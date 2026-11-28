@@ -8,7 +8,7 @@ First inspect the Spaceship account for an existing VPS and confirm administrati
 
 The current shared-hosting plan supports managed Node applications, but its shared-account policy prohibits standalone daemons. It cannot provide the Docker Engine, bridges and per-profile volumes required by this deployment. Do not upload the application into the marketing site's FTPS document root or switch the public app to development process mode. [Node hosting guide](https://www.spaceship.com/knowledgebase/setup-nodejs-application-spaceship-hosting/), [shared-hosting policy](https://www.spaceship.com/legal/hosting-aup/).
 
-Use an Ubuntu server with Node.js **22.12.0 or later**, npm, Docker Engine and Git. Install Node from its [official distribution](https://nodejs.org/en/download) and Docker using the [official Ubuntu instructions](https://docs.docker.com/engine/install/ubuntu/). Install the reverse proxy and certificate client:
+Use an Ubuntu server with Node.js **22.23.4 or later** on the 22 LTS line (earlier 22.x releases are affected by CVE-2026-111497), npm **12.2.3**, Docker Engine and Git. Install Node from its [official distribution](https://nodejs.org/en/download) and Docker using the [official Ubuntu instructions](https://docs.docker.com/engine/install/ubuntu/). Install the reverse proxy and certificate client:
 
 ```sh
 sudo apt-get update
@@ -129,5 +129,45 @@ Mocked-issuer tests and local process-mode tests do not establish these live res
 ## Updates and recovery
 
 Keep the application checkout, gateway state, company registry and Docker volumes distinct. To update, stop `threatlint-web`, select the reviewed release in `/opt/threatlint/current`, install production dependencies, rebuild the profile image and restart the service. Stopping the gateway closes its active workers while preserving volumes.
+
+### Upgrade Node.js and npm
+
+Run this before a release update whenever `node -v` reports a version below 22.23.4 or `npm -v` is not 12.2.3. It installs the latest Node.js 22 LTS from the official distribution, verifies it against the published checksums, and pins npm:
+
+```sh
+sudo systemctl stop threatlint-web
+NODE_VERSION=$(curl -fsSL https://nodejs.org/dist/index.json | python3 -c "import json,sys; print(next(r['version'] for r in json.load(sys.stdin) if r['version'].startswith('v22.') and r['lts']))")
+ARCH=$(dpkg --print-architecture | sed 's/amd64/x64/')
+cd /tmp
+curl -fsSLO "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-linux-${ARCH}.tar.xz"
+curl -fsSLO "https://nodejs.org/dist/${NODE_VERSION}/SHASUMS256.txt"
+grep " node-${NODE_VERSION}-linux-${ARCH}.tar.xz$" SHASUMS256.txt | sha256sum -c -
+sudo tar -xJf "node-${NODE_VERSION}-linux-${ARCH}.tar.xz" -C /usr/local --strip-components=1 --exclude=CHANGELOG.md --exclude=LICENSE --exclude=README.md
+sudo npm install --global npm@12.2.3
+node -v   # v22.23.4 or later
+npm -v    # 12.2.3
+```
+
+npm 12 runs dependency install scripts only for packages on its `allow-scripts` list. The gateway installs with `--ignore-scripts`, so nothing changes for it.
+
+### Update to a release
+
+The reviewed script `scripts/update-app-server.sh` does all of this in one run, including the Node.js and npm upgrade, and rolls the app back to the previous release, dependencies and profile image if the new one fails its health check. Run it as root with the release's full commit SHA:
+
+```sh
+sudo git -C /opt/threatlint/current fetch origin main
+sudo bash -c 'bash <(git -C /opt/threatlint/current show <commit>:scripts/update-app-server.sh) <commit>'
+```
+
+```sh
+sudo systemctl stop threatlint-web
+sudo git -C /opt/threatlint/current status --short   # must print nothing
+sudo git -C /opt/threatlint/current fetch origin main
+sudo git -C /opt/threatlint/current checkout --detach <reviewed-commit-sha>
+sudo npm --prefix /opt/threatlint/current/web ci --omit=dev --ignore-scripts
+sudo docker build -f /opt/threatlint/current/Dockerfile.web -t threatlint-profile:local /opt/threatlint/current
+sudo systemctl start threatlint-web
+curl --fail --header 'Host: app.threatlint.dev' http://127.0.0.1:3000/healthz
+```
 
 Back up `/var/lib/threatlint-web`, `/etc/threatlint-web` and all profile volumes together while the service is stopped. Preserve `THREATLINT_PROFILE_NAMESPACE`, identity-to-profile mappings and organization IDs when restoring. Do not prune profile volumes as deployment cleanup. Restore to the same public origin and repeat the live sign-in and persistence checks before reopening access.

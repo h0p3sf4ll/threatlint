@@ -9,6 +9,9 @@ const express = require('express');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+// Express 5 (send@1) applies dotfiles 'ignore' to the whole absolute path; these files are fixed paths
+// inside the install, which may itself sit under a dot directory (for example ~/.local).
+const SEND_FILE = { dotfiles: 'allow' };
 const { createStore } = require('./lib/store.cjs');
 const { createSourceManagers } = require('./lib/scm.cjs');
 const { createRuntimeScanner } = require('./lib/runtime.cjs');
@@ -112,8 +115,8 @@ function createWorkbench(options = {}) {
   designInputBodyParsers(app);
   app.use('/api/mcp', express.json({ limit: require('./lib/mcp.cjs').MAX_REQUEST_BYTES }));
   app.use(express.json({ limit: BODY_LIMIT }));
-  app.get('/vendor/marked.js', (_req, res) => res.sendFile(path.join(__dirname, 'node_modules/marked/lib/marked.umd.js')));
-  app.get('/vendor/purify.js', (_req, res) => res.sendFile(path.join(__dirname, 'node_modules/dompurify/dist/purify.min.js')));
+  app.get('/vendor/marked.js', (_req, res) => res.sendFile(path.join(__dirname, 'node_modules/marked/lib/marked.umd.js'), SEND_FILE));
+  app.get('/vendor/purify.js', (_req, res) => res.sendFile(path.join(__dirname, 'node_modules/dompurify/dist/purify.min.js'), SEND_FILE));
   app.use(express.static(path.join(__dirname, 'public')));
 
   registerWorkspaceRoutes(app, { store, reports, build: buildInfo(), integrations: options.integrations });
@@ -183,7 +186,8 @@ function createWorkbench(options = {}) {
   });
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Unknown API route' }));
-  app.get('*', (_req, res) => res.sendFile(path.join(__dirname, 'public/index.html')));
+  // Express 5 (path-to-regexp 8): a wildcard must be named; the braces make it match "/" too.
+  app.get('/{*spa}', (_req, res) => res.sendFile(path.join(__dirname, 'public/index.html'), SEND_FILE));
   app.use((error, req, res, _next) => res.status(error.status || 500).json({ error: error.status === 413
     ? (req.path.toLowerCase().startsWith('/api/mcp') ? 'MCP request exceeds the 36 MiB limit' : 'Request exceeds the 7 MB limit') : 'Request could not be processed' }));
 

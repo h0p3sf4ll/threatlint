@@ -102,7 +102,7 @@ function providerRequest(message, purpose = 'review') {
 
 /** One model run with read-only repository tools. `override` replaces the provider in tests and recordings. */
 function runModel({ settings, systemPrompt, userMessage, images = [], history = [], repoPath, signal, onEvent, override, purpose, agentId, maxIterations }) {
-  const args = { systemPrompt, userMessage, images, history, maxIterations, repoPath, key: settings.key, bearer: settings.bearer, headers: settings.headers, model: settings.model, effort: settings.effort || '', baseUrl: settings.baseUrl, signal, onEvent, daybreakBlue: settings.daybreakBlue,
+  const args = { systemPrompt, userMessage, images, history, maxIterations, repoPath, key: settings.key, bearer: settings.bearer, headers: settings.headers, model: settings.model, effort: settings.effort || '', baseUrl: settings.baseUrl, bedrock: settings.provider === 'bedrock', signal, onEvent, daybreakBlue: settings.daybreakBlue,
     accessProgram: settings.provider === 'daybreak-bedrock' ? '' : 'daybreak_blue',
     execute: (name, input) => executeTool(name, input, repoPath) };
   return admitModel(() => {

@@ -95,7 +95,7 @@ function registerSidekickRoutes(app, { integrations = {} } = {}) {
     const found = (runs.runs || []).find(item => item.id === need(req.params.id, ID, 'run'));
     if (!found || !found.workbook || !fs.existsSync(found.workbook)) throw new HttpError('Workbook not found', 404);
     // Wait for the stream: `handle` would otherwise see no payload and end the response as a 204 first.
-    await new Promise((resolve, reject) => res.download(found.workbook, path.basename(found.workbook),
+    await new Promise((resolve, reject) => res.download(found.workbook, path.basename(found.workbook), { dotfiles: 'allow' },
       error => (error && !res.headersSent ? reject(error) : resolve())));
   }));
   app.get('/api/sidekick/trends', handle(req => call(['trends', need(text(req.query.loadout, 80), NAME, 'loadout'), '--months', String(int(req.query.months, 0, 120, 12))])));

@@ -190,10 +190,18 @@ async function runResponses({ systemPrompt, userMessage, images = [], history = 
   throw new Error('Inspection budget reached; analysis is incomplete and was not saved as a final report');
 }
 
-async function runClaude({ systemPrompt, userMessage, images = [], history = [], model, effort = '', key, bearer = false, baseUrl, onEvent, signal, execute, maxIterations = DEFAULT_ITERATIONS }) {
+// Bedrock's native Messages endpoint (bedrock-runtime .../anthropic) accepts API version 2026-10-21 only for
+// Claude 4.7+ models, and the model here is user-entered, so that route stays on 2023-06-01 with the key in
+// X-Api-Key, as before SDK 1.x (migration guide: "If a proxy or gateway reads X-Api-Key"). Direct Claude API
+// calls use the SDK defaults (2026-10-21, Authorization: Bearer).
+const BEDROCK_LEGACY_HEADERS = key => ({ 'X-Api-Key': key, Authorization: null, 'anthropic-version': '2023-06-01' });
+
+async function runClaude({ systemPrompt, userMessage, images = [], history = [], model, effort = '', key, bearer = false, baseUrl, bedrock = false, onEvent, signal, execute, maxIterations = DEFAULT_ITERATIONS }) {
   // ANTHROPIC_AUTH_TOKEN-style credentials are bearer tokens; baseUrl is ANTHROPIC_BASE_URL when a gateway is configured.
+  // SDK 1.x: a client holds exactly one credential (null does not count).
   const client = new Anthropic({ ...(bearer ? { apiKey: null, authToken: key } : { apiKey: key, authToken: null }),
-    ...(baseUrl ? { baseURL: baseUrl } : {}), fetchOptions: { redirect: 'error' } });
+    ...(baseUrl ? { baseURL: baseUrl } : {}), ...(bedrock && !bearer ? { defaultHeaders: BEDROCK_LEGACY_HEADERS(key) } : {}),
+    fetchOptions: { redirect: 'error' } });
   const messages = [...history, { role: 'user', content: claudeContent(userMessage, images) }];
   const partial = [];   // report text from turns cut off at the output limit, joined with the final turn
   let continuations = 0;
