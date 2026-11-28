@@ -3,7 +3,7 @@
 /** *-Shell exposure: choose sources, repositories and branches, then follow a detect-xshell fleet scan. */
 (() => {
   const $ = id => document.getElementById(id);
-  const state = { sources: [], chosen: new Map(), page: 1, search: '', scanId: null, timer: null, loaded: false };
+  const state = { sources: [], unavailable: [], chosen: new Map(), page: 1, search: '', scanId: null, timer: null, loaded: false };
   const rank = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
   const STATUS_LABEL = { vulnerable: 'Vulnerable', clean: 'Clean', 'not-applicable': 'Not applicable', error: 'Could not scan' };
   function node(tag, text, className) {
@@ -27,7 +27,7 @@
     output.classList.toggle('busy', kind === 'busy');
   }
   const radio = name => document.querySelector(`input[name="${name}"]:checked`)?.value;
-  const selectedSources = () => [...document.querySelectorAll('#twoshell-sources input[type=checkbox]:checked')].map(input => input.value);
+  const selectedSources = () => [...document.querySelectorAll('#twoshell-sources input[type=checkbox]:checked:not(:disabled)')].map(input => input.value);
   const running = () => !!state.timer;
 
   function controls() {
@@ -48,11 +48,20 @@
   function renderSources() {
     const list = $('twoshell-sources');
     const live = state.sources;
+    // Saved sources that could not connect stay visible (disabled) so a configured source never looks missing.
+    const unavailable = (state.unavailable || []).map(source => {
+      const item = node('li');
+      const label = node('label', undefined, 'checkbox-label');
+      const input = node('input'); input.type = 'checkbox'; input.disabled = true;
+      const copy = node('span'); copy.append(node('strong', source.label || source.account || 'Saved source'),
+        node('small', ` · ${source.provider === 'github' ? 'GitHub' : 'Azure DevOps'} · not connected: ${source.reason || 'check its token in Settings'}`, 'subtle'));
+      label.append(input, copy); item.append(label); return item;
+    });
     if (!live.length) {
-      const empty = node('li', 'No connected GitHub or Azure DevOps sources. ', 'operations-empty-note');
+      const empty = node('li', unavailable.length ? 'No saved source is connected yet. ' : 'No connected GitHub or Azure DevOps sources. ', 'operations-empty-note');
       const link = node('button', 'Connect a source →', 'text-button'); link.type = 'button';
       link.addEventListener('click', () => document.querySelector('#view-twoshell [data-go-view="sources"]')?.click());
-      empty.append(link); list.replaceChildren(empty); return;
+      empty.append(link); list.replaceChildren(empty, ...unavailable); renderPickerSources(); return;
     }
     list.replaceChildren(...live.map(source => {
       const item = node('li');
@@ -61,7 +70,7 @@
       input.addEventListener('change', () => { renderPickerSources(); controls(); });
       const copy = node('span'); copy.append(node('strong', source.label || source.account), node('small', ` · ${source.source || (source.provider === 'github' ? 'GitHub' : 'Azure DevOps')}`, 'subtle'));
       label.append(input, copy); item.append(label); return item;
-    }));
+    }), ...unavailable);
     renderPickerSources();
   }
 
@@ -77,11 +86,25 @@
   }
 
   async function loadSources() {
+    if (!running()) status('Loading saved and connected sources…', 'busy');
     try {
+      // Session connections are memory-only: activate the sources saved in Settings first (the server
+      // resolves their tokens; the browser only passes record IDs), exactly as the Sources page does.
+      let saved = [];
+      try { saved = await (window.ThreatlintSources?.activateSaved?.() ?? []); } catch { saved = []; }
       const all = await request('/api/scm/connections');
-      state.sources = (Array.isArray(all) ? all : []).filter(item => item.connected !== false && ['github', 'azure-devops'].includes(item.provider));
+      const scm = ['github', 'azure-devops'];
+      const names = new Map(saved.filter(item => item.connected !== false).map(item => [item.id, item.label]));
+      state.sources = (Array.isArray(all) ? all : [])
+        .filter(item => item.connected !== false && scm.includes(item.provider))
+        .map(item => names.has(item.id) ? { ...item, label: names.get(item.id) || item.label } : item);
+      state.unavailable = saved.filter(item => item.connected === false && scm.includes(item.provider));
       renderSources(); state.loaded = true;
-      if (!running()) status(state.sources.length ? `${state.sources.length} connected source${state.sources.length === 1 ? '' : 's'} ready. Choose what to scan.` : 'Connect a GitHub or Azure DevOps source to scan repositories.');
+      if (!running()) {
+        if (state.sources.length) status(`${state.sources.length} connected source${state.sources.length === 1 ? '' : 's'} ready. Choose what to scan.`);
+        else if (state.unavailable.length) status(`${state.unavailable.length} saved source${state.unavailable.length === 1 ? '' : 's'} could not connect. Check the token and permissions in Settings, then Refresh.`, 'error');
+        else status('Connect a GitHub or Azure DevOps source to scan repositories.');
+      }
     } catch (error) { status(error.message, 'error'); }
     controls();
   }

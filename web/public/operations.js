@@ -344,6 +344,9 @@
     }
     return results;
   }
+  // Other pages (the *-Shell fleet scan) activate Settings' saved sources the same way before listing
+  // live connections; session connections are memory-only and empty after a profile restart.
+  window.ThreatlintSources = Object.freeze({ activateSaved: namedSourceConnections });
   async function refreshConnections(preferredId) {
     if (typeof preferredId === 'string') scm.preferredConnectionId = preferredId;
     if (scm.refreshing || sourceLocked()) return;
