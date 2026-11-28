@@ -5,47 +5,63 @@
 #   git -C /opt/threatlint/current fetch origin main
 #   bash <(git -C /opt/threatlint/current show <commit>:scripts/update-app-server.sh) <commit>
 #
-# What it does, in order (stops at the first failure; rolls the app back if the new release is unhealthy):
-#   1. Preflight: root, clean checkout, release commit exists on origin/main.
+# What it does, in order (stops at the first failure; rolls the app back if the new release fails):
+#   1. Preflight: root, clean checkout, release commit exists on origin/main; reads the profile image,
+#      mode and namespace the service is configured with in /etc/threatlint-web/web.env.
 #   2. Node.js: installs the latest official Node 22 LTS into /usr/local if the current one is older than
 #      22.23.4 (Node2Shell, CVE-2026-111497, and npm 12's floor). The tarball is verified against
 #      nodejs.org's SHASUMS256.txt. The service's PATH puts /usr/local/bin first.
 #   3. npm: installs npm 12.2.3 globally.
-#   4. App: stops threatlint-web, checks out the release, `npm ci --omit=dev`, rebuilds the profile image
-#      (keeping the previous one as threatlint-profile:previous), starts the service and checks /healthz.
-#   5. On failure after step 4 starts: restores the previous commit, dependencies and image, restarts.
-# It never touches /etc/threatlint-web, gateway state, Docker volumes, nginx or certificates.
+#   4. App: stops threatlint-web, removes the namespace's profile containers (their volumes, i.e. saved
+#      profile data, are kept), checks out the release, `npm ci --omit=dev`, builds the profile image as
+#      threatlint-profile:<release> (labelled with the release), points THREATLINT_PROFILE_IMAGE in
+#      web.env at it (backing web.env up first), starts the service, checks /healthz and that the image's
+#      Workbench page contains the release's *-Shell exposure entry.
+#   5. On failure after step 4 starts: restores the previous commit, dependencies and web.env,
+#      removes profile containers again and restarts.
+# Only THREATLINT_PROFILE_IMAGE in web.env is changed. Gateway state, Docker volumes, nginx and certificates
+# are not touched.
 set -Eeuo pipefail
 
 RELEASE="${1:?usage: update-app-server.sh <release-commit-sha>}"
 APP=/opt/threatlint/current
 SERVICE=threatlint-web
-IMAGE=threatlint-profile:local
-PREVIOUS_IMAGE=threatlint-profile:previous
+ENV_FILE=/etc/threatlint-web/web.env
 NODE_MIN=22.23.4
 NPM_VERSION=12.2.3
 HEALTH_URL=http://127.0.0.1:3000/healthz
+SYS_PATH=/usr/local/bin:/usr/bin:/bin
 
 log() { printf '\n==> %s\n' "$*"; }
 die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]; }
+env_value() { sed -n "s/^$1=//p" "$ENV_FILE" | tail -n1 | tr -d "\"'"; }
 
 # ─── 1. Preflight ────────────────────────────────────────────────────────────
 log "Preflight"
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo -i)"
 [[ "$RELEASE" =~ ^[0-9a-f]{40}$ ]] || die "pass the full 40-character release commit"
+[ -r "$ENV_FILE" ] || die "$ENV_FILE not found"
 git -C "$APP" rev-parse --git-dir >/dev/null || die "$APP is not a git checkout"
 git config --global --get-all safe.directory | grep -qx "$APP" || git config --global --add safe.directory "$APP"
 [ -z "$(git -C "$APP" status --porcelain --untracked-files=no)" ] || die "$APP has local changes; inspect them first"
 git -C "$APP" fetch --quiet origin main
 git -C "$APP" merge-base --is-ancestor "$RELEASE" origin/main || die "$RELEASE is not on origin/main"
+systemctl cat "$SERVICE" >/dev/null || die "service $SERVICE not found"
 PREVIOUS="$(git -C "$APP" rev-parse HEAD)"
+PROFILE_MODE="$(env_value THREATLINT_PROFILE_MODE)"
+NAMESPACE="$(env_value THREATLINT_PROFILE_NAMESPACE)"
+PREVIOUS_IMAGE="$(env_value THREATLINT_PROFILE_IMAGE)"
+NEW_IMAGE="threatlint-profile:$RELEASE"
+[ "${PROFILE_MODE:-docker}" = docker ] || die "THREATLINT_PROFILE_MODE is '$PROFILE_MODE'; this script handles docker mode"
+[[ "${NAMESPACE:-}" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || die "THREATLINT_PROFILE_NAMESPACE is missing or invalid"
 echo "current release: $PREVIOUS"
 echo "target release:  $RELEASE"
-systemctl cat "$SERVICE" >/dev/null || die "service $SERVICE not found"
+echo "profile image:   ${PREVIOUS_IMAGE:-unset} -> $NEW_IMAGE"
+echo "namespace:       $NAMESPACE"
 
 # ─── 2. Node.js ──────────────────────────────────────────────────────────────
-CURRENT_NODE="$(PATH=/usr/local/bin:/usr/bin:/bin node -v 2>/dev/null | sed 's/^v//' || true)"
+CURRENT_NODE="$(PATH=$SYS_PATH node -v 2>/dev/null | sed 's/^v//' || true)"
 echo "node in service PATH: ${CURRENT_NODE:-none}"
 if [ -z "$CURRENT_NODE" ] || ! version_ge "$CURRENT_NODE" "$NODE_MIN"; then
   log "Installing the latest official Node.js 22 LTS"
@@ -61,23 +77,52 @@ if [ -z "$CURRENT_NODE" ] || ! version_ge "$CURRENT_NODE" "$NODE_MIN"; then
     "node-$VERSION-linux-$ARCH/bin" "node-$VERSION-linux-$ARCH/lib" "node-$VERSION-linux-$ARCH/include" "node-$VERSION-linux-$ARCH/share"
   hash -r
 fi
-NODE_NOW="$(PATH=/usr/local/bin:/usr/bin:/bin node -v | sed 's/^v//')"
+NODE_NOW="$(PATH=$SYS_PATH node -v | sed 's/^v//')"
 version_ge "$NODE_NOW" "$NODE_MIN" || die "node $NODE_NOW is still older than $NODE_MIN in the service PATH"
 echo "node: v$NODE_NOW"
 
 # ─── 3. npm ──────────────────────────────────────────────────────────────────
-log "Installing npm $NPM_VERSION"
-PATH=/usr/local/bin:/usr/bin:/bin npm install -g --no-audit --no-fund "npm@$NPM_VERSION" >/dev/null
-NPM_NOW="$(PATH=/usr/local/bin:/usr/bin:/bin npm -v)"
-[ "$NPM_NOW" = "$NPM_VERSION" ] || die "npm is $NPM_NOW, expected $NPM_VERSION"
-echo "npm: $NPM_NOW"
+if [ "$(PATH=$SYS_PATH npm -v)" != "$NPM_VERSION" ]; then
+  log "Installing npm $NPM_VERSION"
+  PATH=$SYS_PATH npm install -g --no-audit --no-fund "npm@$NPM_VERSION" >/dev/null
+fi
+[ "$(PATH=$SYS_PATH npm -v)" = "$NPM_VERSION" ] || die "npm is not $NPM_VERSION"
+echo "npm: $NPM_VERSION"
 
 # ─── 4. App release ──────────────────────────────────────────────────────────
+ENV_BACKUP="$ENV_FILE.bak-$(date -u +%Y%m%dT%H%M%SZ)"
+
+set_profile_image() {
+  local image="$1"
+  if grep -q '^THREATLINT_PROFILE_IMAGE=' "$ENV_FILE"; then
+    sed -i "s|^THREATLINT_PROFILE_IMAGE=.*|THREATLINT_PROFILE_IMAGE=$image|" "$ENV_FILE"
+  else
+    printf 'THREATLINT_PROFILE_IMAGE=%s\n' "$image" >> "$ENV_FILE"
+  fi
+  [ "$(env_value THREATLINT_PROFILE_IMAGE)" = "$image" ] || return 1
+}
+# Profile containers serve the Workbench UI from the image they started with, so remove the
+# namespace's containers; their named volumes (saved profile data) are kept.
+remove_profile_containers() {
+  local ids
+  ids="$(docker ps -aq --filter "name=^threatlint-$NAMESPACE-")"
+  if [ -n "$ids" ]; then
+    echo "removing $(printf '%s\n' "$ids" | wc -l) profile container(s)"
+    # shellcheck disable=SC2086
+    docker rm -f $ids >/dev/null
+  fi
+}
 deploy() {
-  local commit="$1"
-  git -C "$APP" checkout --quiet --detach "$commit"
-  PATH=/usr/local/bin:/usr/bin:/bin npm --prefix "$APP/web" ci --omit=dev --ignore-scripts --no-audit --no-fund
-  docker build -f "$APP/Dockerfile.web" -t "$IMAGE" "$APP"
+  local label
+  git -C "$APP" checkout --quiet --detach "$RELEASE"
+  PATH=$SYS_PATH npm --prefix "$APP/web" ci --omit=dev --ignore-scripts --no-audit --no-fund
+  docker build -f "$APP/Dockerfile.web" --label "dev.threatlint.release=$RELEASE" -t "$NEW_IMAGE" "$APP"
+  label="$(docker image inspect "$NEW_IMAGE" --format '{{ index .Config.Labels "dev.threatlint.release" }}')"
+  if [ "$label" != "$RELEASE" ]; then
+    echo "image $NEW_IMAGE is labelled '$label', not $RELEASE"
+    return 1
+  fi
+  set_profile_image "$NEW_IMAGE"
 }
 healthy() {
   local i
@@ -89,29 +134,37 @@ healthy() {
 }
 rollback() {
   set +e
-  log "Rolling back to $PREVIOUS"
+  trap - ERR
+  log "Rolling back to $PREVIOUS (image ${PREVIOUS_IMAGE:-unset})"
   systemctl stop "$SERVICE"
+  cp -p "$ENV_BACKUP" "$ENV_FILE"
   git -C "$APP" checkout --quiet --detach "$PREVIOUS"
-  PATH=/usr/local/bin:/usr/bin:/bin npm --prefix "$APP/web" ci --omit=dev --ignore-scripts --no-audit --no-fund
-  if docker image inspect "$PREVIOUS_IMAGE" >/dev/null 2>&1; then docker tag "$PREVIOUS_IMAGE" "$IMAGE"; fi
+  PATH=$SYS_PATH npm --prefix "$APP/web" ci --omit=dev --ignore-scripts --no-audit --no-fund
+  remove_profile_containers
   systemctl start "$SERVICE"
   if healthy; then echo "Rolled back: $PREVIOUS is serving and healthy."; else echo "Rollback is NOT healthy; check: journalctl -u $SERVICE -n 100"; fi
   exit 1
 }
 
-log "Preparing release $RELEASE"
-if docker image inspect "$IMAGE" >/dev/null 2>&1; then docker tag "$IMAGE" "$PREVIOUS_IMAGE"; fi
+log "Backing up $ENV_FILE to $ENV_BACKUP"
+cp -p "$ENV_FILE" "$ENV_BACKUP"
 log "Stopping $SERVICE (active Workbench sessions close; profiles and volumes are kept)"
 systemctl stop "$SERVICE"
 trap rollback ERR
-deploy "$RELEASE"
+remove_profile_containers
+deploy
 log "Starting $SERVICE"
 systemctl start "$SERVICE"
 healthy || { echo "Health check failed for $RELEASE"; rollback; }
+UI_CHECK="$(docker run --rm --entrypoint grep "$NEW_IMAGE" -c 'data-view="twoshell"' /app/web/public/index.html || true)"
+[ "${UI_CHECK:-0}" -ge 1 ] || { echo "The Workbench page in $NEW_IMAGE has no *-Shell exposure entry"; rollback; }
 trap - ERR
 
 log "Done"
 echo "release: $(git -C "$APP" rev-parse --short HEAD) (was ${PREVIOUS:0:7})"
-echo "node $(PATH=/usr/local/bin:/usr/bin:/bin node -v), npm $(PATH=/usr/local/bin:/usr/bin:/bin npm -v)"
+echo "profile image: $(env_value THREATLINT_PROFILE_IMAGE) (was ${PREVIOUS_IMAGE:-unset}); web.env backup: $ENV_BACKUP"
+echo "node $(PATH=$SYS_PATH node -v), npm $(PATH=$SYS_PATH npm -v)"
+echo "Workbench page has the *-Shell exposure entry: yes"
 systemctl --no-pager --lines=0 status "$SERVICE" | head -n 3
 curl -fsS --header 'Host: app.threatlint.dev' "$HEALTH_URL"; echo
+echo "Profile containers start on each user's next visit, from $NEW_IMAGE."
