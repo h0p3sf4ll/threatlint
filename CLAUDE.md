@@ -17,6 +17,7 @@ This project provides read-only application-security subagents for Claude Code.
 - Delegate formal attack tree construction with bypass analysis and leaf node ranking to `appsec-attack-tree`.
 - Delegate adversarial red-team scenario generation with kill chains and purple-team test cases to `appsec-red-team`.
 - Delegate comparison of a prior security report to the current repository state (New/Resolved/Regressed/Unchanged) to `appsec-threat-delta`.
+- Delegate chaining of existing findings into higher-criticality attack chains (linking findings whose gained capability satisfies another's precondition, evidence-gated criticality uplift, weakest-link fixes) to `appsec-chain-analyst`.
 - Delegate verification of whether a specific finding has been remediated to `appsec-verify-fix`.
 - Delegate secure-by-default review of AI/model-generated or newly written code to `appsec-secure-codegen-reviewer`.
 - Delegate privacy and sensitive-data flow reviews (PII inventory, logging/analytics/third-party flows, retention, consent) to `appsec-privacy-reviewer`.

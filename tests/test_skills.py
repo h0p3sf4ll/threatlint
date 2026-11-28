@@ -31,6 +31,7 @@ SPECIALISTS = {
     "secure-codegen-review": ("appsec-secure-codegen-reviewer", ["threatlint-secure-codegen"]),
     "privacy-review": ("appsec-privacy-reviewer", ["threatlint-privacy-review"]),
     "detect-xshell": ("appsec-xshell-detector", ["threatlint-xshell-detection"]),
+    "chain-findings": ("appsec-chain-analyst", ["threatlint-finding-chaining"]),
 }
 
 

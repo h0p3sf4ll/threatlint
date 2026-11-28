@@ -152,7 +152,7 @@ npm 12 runs dependency install scripts only for packages on its `allow-scripts` 
 
 ### Update to a release
 
-The reviewed script `scripts/update-app-server.sh` does all of this in one run, including the Node.js and npm upgrade, and rolls the app back to the previous release, dependencies and profile image if the new one fails its health check. Run it as root with the release's full commit SHA:
+The reviewed script `scripts/update-app-server.sh` does all of this in one run, including the Node.js and npm upgrade, and rolls the app back to the previous release, dependencies and profile image if the new one fails its health check. It builds the profile image as `threatlint-profile:<commit>`, points `THREATLINT_PROFILE_IMAGE` in `web.env` at it (keeping a timestamped `web.env.bak-*`), and after a successful update removes older `threatlint-profile` images, keeping the new one and one version back for a revert. Run it as root with the release's full commit SHA:
 
 ```sh
 sudo git -C /opt/threatlint/current fetch origin main

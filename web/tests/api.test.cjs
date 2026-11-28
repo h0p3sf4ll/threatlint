@@ -96,6 +96,7 @@ describe('GET /api/agents', () => {
       assert.equal(byId[id]?.category, 'Analysis', id);
     }
     assert.equal(byId['appsec-xshell-detector']?.category, 'Supply Chain');
+    assert.equal(byId['appsec-chain-analyst']?.category, 'Adversarial');
   });
 });
 

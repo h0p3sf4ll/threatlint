@@ -19,6 +19,8 @@
 #      Workbench page contains the release's *-Shell exposure entry.
 #   5. On failure after step 4 starts: restores the previous commit, dependencies and web.env,
 #      removes profile containers again and restarts.
+#   6. After success: removes old threatlint-profile images, keeping the new release image and one version
+#      back (the previous web.env image) so a revert stays possible.
 # Only THREATLINT_PROFILE_IMAGE in web.env is changed. Gateway state, Docker volumes, nginx and certificates
 # are not touched.
 set -Eeuo pipefail
@@ -124,6 +126,24 @@ deploy() {
   fi
   set_profile_image "$NEW_IMAGE"
 }
+# Keep the new release image and one version back (the previous web.env image, the rollback target);
+# remove every other threatlint-profile image. Images still used by a container are skipped.
+prune_old_images() {
+  local new_id prev_id ref id
+  new_id="$(docker image inspect --format '{{.Id}}' "$NEW_IMAGE")"
+  prev_id="$(docker image inspect --format '{{.Id}}' "${PREVIOUS_IMAGE:-none}" 2>/dev/null || true)"
+  if [ -z "$prev_id" ] || [ "$prev_id" = "$new_id" ]; then
+    # No usable previous image: keep the newest other build instead (docker lists newest first).
+    prev_id="$(docker images threatlint-profile --no-trunc --format '{{.ID}}' | grep -vx "$new_id" | head -n1 || true)"
+  fi
+  log "Removing old profile images (keeping ${NEW_IMAGE##*:} and one version back)"
+  docker images threatlint-profile --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' | while read -r ref id; do
+    if [ "$id" = "$new_id" ] || [ "$id" = "$prev_id" ]; then continue; fi
+    case "$ref" in *:'<none>') ref="$id" ;; esac
+    if docker image rm "$ref" >/dev/null 2>&1; then echo "removed $ref"; else echo "kept $ref (in use or shared)"; fi
+  done
+  docker images threatlint-profile --format 'kept: {{.Repository}}:{{.Tag}} ({{.CreatedSince}})'
+}
 healthy() {
   local i
   for i in $(seq 1 30); do
@@ -159,6 +179,7 @@ healthy || { echo "Health check failed for $RELEASE"; rollback; }
 UI_CHECK="$(docker run --rm --entrypoint grep "$NEW_IMAGE" -c 'data-view="twoshell"' /app/web/public/index.html || true)"
 [ "${UI_CHECK:-0}" -ge 1 ] || { echo "The Workbench page in $NEW_IMAGE has no *-Shell exposure entry"; rollback; }
 trap - ERR
+prune_old_images || echo "Image cleanup did not complete; the release is deployed. Re-run cleanup later."
 
 log "Done"
 echo "release: $(git -C "$APP" rev-parse --short HEAD) (was ${PREVIOUS:0:7})"

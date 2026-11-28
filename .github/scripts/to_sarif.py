@@ -33,7 +33,7 @@ SECURITY_SEVERITY = {
 }
 
 FINDING_PATTERN = re.compile(
-    r'^#### \[((?:TM|CR|DA|IC|CI|AR|AU|SS|TS)-\d+)\] — (.+)$',
+    r'^#### \[((?:TM|CR|DA|IC|CI|AR|AU|SS|TS|FC)-\d+)\] — (.+)$',
     re.MULTILINE,
 )
 

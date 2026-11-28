@@ -18,7 +18,7 @@ Read [the learning path](learning.md) first for a guided introduction, or
 
 ## System context: shared contracts, separate runtimes
 
-The package ships **23 specialist definitions**, **27 skills**, a canonical agent-to-skill
+The package ships **24 specialist definitions**, **28 skills**, a canonical agent-to-skill
 registry, and explicit execution/handoff contracts. Several entry points consume that material, but they do **not** all run through one
 Python or Node process. Installed native-client bundles, Python CLI runs, Workbench reviews,
 CI snapshots, and Teams conversations have different execution and storage boundaries.
@@ -190,7 +190,7 @@ resolve their own model settings and enforce their own tool boundaries. Every ag
 plus its specialist skills. Assignments come from
 [agent-skills.json](../src/threatlint/data/agent-skills.json).
 
-- **Design and attack paths:** [Threat Modeler](#appsec-threat-modeler) · [Attack Tree](#appsec-attack-tree) · [Red Team](#appsec-red-team)
+- **Design and attack paths:** [Threat Modeler](#appsec-threat-modeler) · [Attack Tree](#appsec-attack-tree) · [Red Team](#appsec-red-team) · [Finding Chain Analyst](#appsec-chain-analyst)
 - **Change review:** [Code Reviewer](#appsec-code-reviewer) · [Secure Codegen Reviewer](#appsec-secure-codegen-reviewer)
 - **Domain deep dives:** [API Security Reviewer](#appsec-api-security-reviewer) · [Auth Reviewer](#appsec-auth-reviewer) · [Business Logic Reviewer](#appsec-business-logic-reviewer) · [Client Security Reviewer](#appsec-client-security-reviewer) · [Crypto Reviewer](#appsec-crypto-reviewer) · [AI Security Reviewer](#appsec-ai-security-reviewer) · [Privacy Reviewer](#appsec-privacy-reviewer)
 - **Supply chain and platform:** [Dependency Auditor](#appsec-dependency-auditor) · [\*-Shell Detector](#appsec-xshell-detector) · [Secrets Scanner](#appsec-secrets-scanner) · [IaC Reviewer](#appsec-iac-reviewer) · [CI/CD Auditor](#appsec-cicd-auditor)
@@ -241,6 +241,21 @@ plus its specialist skills. Assignments come from
 | **Run it** | `/red-team` (add `-local` for LM Studio) |
 | **Skills** | Shared + [Purple team](#threatlint-purple-team) |
 | **Guardrails** | No live exploitation. Missing evidence keeps a scenario slot as a gap, not an invented attack. |
+
+### Finding Chain Analyst
+
+<a id="appsec-chain-analyst"></a>`appsec-chain-analyst` · Design and attack paths
+
+**Chains existing findings into evidence-verified attack chains and rates the chained risk.**
+
+| | |
+| --- | --- |
+| **Use it when** | You have findings from several specialists or scanners and need to know which ones combine into a path worse than any single finding. |
+| **Give it** | Repository plus prior ThreatLint reports (any XX-NNN, including *-Shell TS findings), SARIF, Semgrep/Trivy JSON, detect-xshell output, or ticket exports. |
+| **You get** | FC chains with a per-link evidence table, an explicit `component max → chain` criticality uplift, the weakest link that breaks each chain, remediation order, detections, and NOT RUN regression tests. |
+| **Run it** | `/chain-findings` (add `-local` for LM Studio with `--findings <report-or-sarif>`) |
+| **Skills** | Shared + [Finding chaining](#threatlint-finding-chaining) |
+| **Guardrails** | Chains only supplied findings and cited repository facts. A chain is rated above its most severe component only when every link is CONFIRMED or PLAUSIBLE; a THEORETICAL link caps it. |
 
 ### Code Reviewer
 
@@ -557,7 +572,7 @@ same rules apply in Claude Code, Copilot, Codex, the CLI, and the Workbench. Ful
 - Keep severity separate from confidence: CONFIRMED, PLAUSIBLE, THEORETICAL.
 
 **Produces:** An evidence ledger per claim, and explicit unknowns instead of “secure”.  
-**Used by:** All 23 agents
+**Used by:** All 24 agents
 
 ### Actionable reporting (shared)
 
@@ -568,7 +583,7 @@ same rules apply in Claude Code, Copilot, Codex, the CLI, and the Workbench. Ful
 - Positive, negative, boundary and bypass assertions labeled NOT RUN.
 
 **Produces:** A report that ends in a clear decision and the next engineering action.  
-**Used by:** All 23 agents
+**Used by:** All 24 agents
 
 ### Threat modeling
 
@@ -833,6 +848,17 @@ same rules apply in Claude Code, Copilot, Codex, the CLI, and the Workbench. Ful
 
 **Produces:** A Mermaid tree, ranked leaves and a defense/bypass matrix.  
 **Used by:** [Attack Tree](#appsec-attack-tree)
+
+### Finding chaining
+
+<a id="threatlint-finding-chaining"></a>`threatlint-finding-chaining`: Evidence-gated finding chains.
+
+- Normalize each finding into a precondition and a capability gained; link only within one trust boundary.
+- Verify every link with `path:line` evidence; mark links VERIFIED, PARTIAL, or UNVERIFIED.
+- Impact from the final step, feasibility from the hardest link; uplift only when no link is THEORETICAL.
+
+**Produces:** FC chains with per-link evidence, the criticality uplift and the weakest-link fix.  
+**Used by:** [Finding Chain Analyst](#appsec-chain-analyst)
 
 ### Purple team
 

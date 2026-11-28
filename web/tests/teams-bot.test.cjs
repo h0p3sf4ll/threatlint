@@ -27,6 +27,7 @@ const EXPECTED_ROUTES = {
   'ai-security-review': 'appsec-ai-security-reviewer', 'security-test-plan': 'appsec-security-test-planner',
   'secure-codegen-review': 'appsec-secure-codegen-reviewer', 'privacy-review': 'appsec-privacy-reviewer',
   'detect-xshell': 'appsec-xshell-detector',
+  'chain-findings': 'appsec-chain-analyst',
 };
 const EXPECTED_COMMANDS = Object.keys(EXPECTED_ROUTES);
 const botSrc = fs.readFileSync(BOT_FILE, 'utf8');

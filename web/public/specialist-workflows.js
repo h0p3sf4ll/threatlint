@@ -5,7 +5,7 @@
   const groups = {
     designreviews: [
       ['model', 'Threat model', 'Map assets, actors, trust boundaries, and source-grounded threats.', ['threat-modeler']],
-      ['paths', 'Attack paths', 'Examine how defenses and prerequisites combine into attack paths.', ['attack-tree']],
+      ['paths', 'Attack paths', 'Examine how defenses and prerequisites combine into attack paths, and chain existing findings into higher-criticality attack chains.', ['attack-tree', 'chain-analyst']],
       ['scenarios', 'Adversarial scenarios', 'Develop bounded scenarios and validation plans grounded in the system.', ['red-team']],
     ],
     specialistreviews: [

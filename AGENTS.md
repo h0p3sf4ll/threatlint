@@ -57,6 +57,9 @@ This file configures AI coding agents to perform evidence-based application secu
 **\*-Shell exposure (\*-2Shell / \*-4Shell)** — "React2Shell", "CVE-2025-55182", "CVE-2025-66478", "Next.js RSC RCE", "Log4Shell", "CVE-2021-44228", "Spring4Shell", "CVE-2022-22965", "Text4Shell", "CVE-2022-42889", "PHP2Shell", "WP2Shell", "Node2Shell", "Java4Shell", "CVE-2026-109618", "CVE-2026-63030", "CVE-2026-111497", "CVE-2026-114938", "CVE-2026-126187", "are we vulnerable to 2shell / 4shell / xshell", "detect-xshell", "detect-2shell", "detect-4shell".
 → Use `appsec-xshell-detector` and the [*-Shell protocol](src/threatlint/data/agents/appsec-xshell-detector.md). Run `threatlint detect-xshell scan --path . --format markdown` (aliases `detect-2shell`, `detect-4shell`) first when installed; never probe live hosts, send `${jndi:` payloads, or install packages.
 
+**Finding chains** — "chain these findings", "attack chain", "combine findings", "what can an attacker do with all of these", "criticality uplift", "exploit chain".
+→ Use `appsec-chain-analyst` and the [chain protocol](src/threatlint/data/agents/appsec-chain-analyst.md). Chain only supplied findings and cited repository facts, verify every link in source, rate a chain above its components only when every link is CONFIRMED or PLAUSIBLE, and name the weakest link. Never run exploits or contact live systems.
+
 **No target given** — when a security task is requested with no specified component or scope.
 → Use the threat modeler with autonomous repository discovery. Do not ask for a target before beginning.
 
@@ -242,6 +245,14 @@ git remote get-url origin 2>/dev/null | sed 's/.*[:/]\([^/]*\)\(\.git\)\{0,1\}$/
 # Shell Exposure Review: <Repo Name>
 **Date**: YYYY-MM-DD
 **Reviewed by**: appsec-xshell-detector
+```
+
+**Finding chain header:**
+```
+# Finding Chain Analysis: <Repo Name>
+**Date**: YYYY-MM-DD
+**Inputs**: <reports, SARIF, scanner output>
+**Reviewed by**: appsec-chain-analyst
 ```
 
 **Verify fix header:**

@@ -1,11 +1,11 @@
 ---
 title: Choose a specialist
-description: Choose from 23 security specialists by the question, source evidence, and outcome you need.
+description: Choose from 24 security specialists by the question, source evidence, and outcome you need.
 ---
 
 # Choose a specialist
 
-Choose the specialist that answers your question. The 23 roles use different review instructions and evidence; they are not 23 independently trained models. Start with one role, then add another when its input or decision is needed.
+Choose the specialist that answers your question. The 24 roles use different review instructions and evidence; they are not 24 independently trained models. Start with one role, then add another when its input or decision is needed.
 
 ## Choose by outcome
 
@@ -17,6 +17,7 @@ Choose the specialist that answers your question. The 23 roles use different rev
 | Check a proposed repair | [Verify fix](#appsec-verify-fix) |
 | Plan regression coverage | [Security test planner](#appsec-security-test-planner) |
 | Compare earlier and current findings | [Threat delta](#appsec-threat-delta) |
+| Combine findings into higher-criticality attack chains | [Finding chain analyst](#appsec-chain-analyst) |
 | Check \*-Shell exposures: \*-2Shell (React2Shell, Next.js, PHP2Shell, WP2Shell, Node2Shell) and \*-4Shell (Log4Shell, Spring4Shell, Text4Shell, Java4Shell) | [\*-Shell detector](#appsec-xshell-detector) |
 
 <a name="define-the-assignment-before-choosing-more-agents"></a>
@@ -42,6 +43,12 @@ Provide source, configuration, a component or system question, and optional desi
 ### Attack tree {#appsec-attack-tree}
 
 Provide an attacker goal, relevant assets, source, and available threat findings. Get an AND/OR tree of prerequisites, defensive controls, and candidate validation steps. Use it to investigate one path rather than repeat a broad system review.
+
+<a name="appsec-chain-analyst"></a>
+
+### Finding chain analyst {#appsec-chain-analyst}
+
+Provide findings from earlier reviews or scanners: ThreatLint reports (including \*-Shell `TS` findings), SARIF, scanner JSON, or ticket exports. Get the attack chains they form, from an attacker's entry point to a material end state, with every link verified in source and the chained severity stated against the component findings ("criticality uplift"). A chain is rated above its components only when every link is CONFIRMED or PLAUSIBLE; an unverified link is reported without uplift. Each chain names its weakest link, the cheapest change that breaks it, plus detections and NOT RUN regression tests. Run it with `threatlint run chain-findings --findings <report-or-sarif>` or the `/chain-findings` command.
 
 <a name="appsec-red-team"></a>
 

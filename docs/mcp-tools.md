@@ -1467,7 +1467,7 @@ Start a background specialist review using a configured server-side provider. Re
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `agentIds` | array of string | **Yes** | Min items: 1; Max items: 23; Nested constraints: see full schema |
+| `agentIds` | array of string | **Yes** | Min items: 1; Max items: 24; Nested constraints: see full schema |
 | `target` | string | No | Max length: 12000 |
 | `provider` | string | No | Allowed: `"claude"`, `"claude-code"`, `"bedrock"`, `"daybreak"`, `"daybreak-bedrock"`, `"openai"`, `"copilot"`, `"codex"`, `"lmstudio"` |
 | `model` | string | No | Max length: 200 |
@@ -1492,7 +1492,7 @@ Start a background specialist review using a configured server-side provider. Re
     },
     "agentIds": {
       "minItems": 1,
-      "maxItems": 23,
+      "maxItems": 24,
       "type": "array",
       "items": {
         "type": "string",
@@ -1519,7 +1519,8 @@ Start a background specialist review using a configured server-side provider. Re
           "appsec-security-test-planner",
           "appsec-secure-codegen-reviewer",
           "appsec-privacy-reviewer",
-          "appsec-xshell-detector"
+          "appsec-xshell-detector",
+          "appsec-chain-analyst"
         ]
       }
     },
@@ -4232,7 +4233,7 @@ Save a complete report written by the MCP client model. Marked as a client revie
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `agentId` | string | **Yes** | 23 allowed values; see full schema |
+| `agentId` | string | **Yes** | 24 allowed values; see full schema |
 | `markdown` | string | **Yes** | Min length: 1; Max length: 1048576 |
 | `title` | string | No | Max length: 300 |
 | `confirm` | boolean | **Yes** | Must be `true` |
@@ -4274,7 +4275,8 @@ Save a complete report written by the MCP client model. Marked as a client revie
         "appsec-security-test-planner",
         "appsec-secure-codegen-reviewer",
         "appsec-privacy-reviewer",
-        "appsec-xshell-detector"
+        "appsec-xshell-detector",
+        "appsec-chain-analyst"
       ]
     },
     "markdown": {
