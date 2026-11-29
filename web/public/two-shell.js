@@ -6,6 +6,8 @@
   const state = { sources: [], unavailable: [], chosen: new Map(), page: 1, search: '', scanId: null, timer: null, loaded: false, context: null, job: null };
   const STATUS_LABEL = { collected: 'Sent to the model', 'not-applicable': 'No dependency files', error: 'Could not read' };
   const PHASE_LABEL = { collecting: 'Collecting lockfiles and build files', analysing: 'The model is reviewing', done: 'Done' };
+  // Source providers the *-Shell collector reads (the Workbench's scannable connections).
+  const PROVIDER_NAMES = { github: 'GitHub', 'azure-devops': 'Azure DevOps', bitbucket: 'Bitbucket', 'bitbucket-server': 'Bitbucket Data Center', gitlab: 'GitLab' };
   function node(tag, text, className) {
     const element = document.createElement(tag);
     if (text !== undefined) element.textContent = text;
@@ -73,11 +75,11 @@
       const label = node('label', undefined, 'checkbox-label');
       const input = node('input'); input.type = 'checkbox'; input.disabled = true;
       const copy = node('span'); copy.append(node('strong', source.label || source.account || 'Saved source'),
-        node('small', ` · ${source.provider === 'github' ? 'GitHub' : 'Azure DevOps'} · not connected: ${source.reason || 'check its token in Settings'}`, 'subtle'));
+        node('small', ` · ${PROVIDER_NAMES[source.provider] || source.provider} · not connected: ${source.reason || 'check its token in Settings'}`, 'subtle'));
       label.append(input, copy); item.append(label); return item;
     });
     if (!live.length) {
-      const empty = node('li', unavailable.length ? 'No saved source is connected yet. ' : 'No connected GitHub or Azure DevOps sources. ', 'operations-empty-note');
+      const empty = node('li', unavailable.length ? 'No saved source is connected yet. ' : 'No connected GitHub, Azure DevOps, Bitbucket or GitLab sources. ', 'operations-empty-note');
       const link = node('button', 'Connect a source →', 'text-button'); link.type = 'button';
       link.addEventListener('click', () => document.querySelector('#view-twoshell [data-go-view="sources"]')?.click());
       empty.append(link); list.replaceChildren(empty, ...unavailable); renderPickerSources(); return;
@@ -87,7 +89,7 @@
       const label = node('label', undefined, 'checkbox-label');
       const input = node('input'); input.type = 'checkbox'; input.value = source.id; input.checked = true;
       input.addEventListener('change', () => { renderPickerSources(); controls(); });
-      const copy = node('span'); copy.append(node('strong', source.label || source.account), node('small', ` · ${source.source || (source.provider === 'github' ? 'GitHub' : 'Azure DevOps')}`, 'subtle'));
+      const copy = node('span'); copy.append(node('strong', source.label || source.account), node('small', ` · ${source.source || PROVIDER_NAMES[source.provider] || source.provider}`, 'subtle'));
       label.append(input, copy); item.append(label); return item;
     }), ...unavailable);
     renderPickerSources();
@@ -112,7 +114,7 @@
       let saved = [];
       try { saved = await (window.ThreatlintSources?.activateSaved?.() ?? []); } catch { saved = []; }
       const all = await request('/api/scm/connections');
-      const scm = ['github', 'azure-devops', 'bitbucket', 'bitbucket-server'];
+      const scm = Object.keys(PROVIDER_NAMES);
       const names = new Map(saved.filter(item => item.connected !== false).map(item => [item.id, item.label]));
       state.sources = (Array.isArray(all) ? all : [])
         .filter(item => item.connected !== false && scm.includes(item.provider))
@@ -122,7 +124,7 @@
       if (!running()) {
         if (state.sources.length) status(`${state.sources.length} connected source${state.sources.length === 1 ? '' : 's'} ready. Choose what to scan.`);
         else if (state.unavailable.length) status(`${state.unavailable.length} saved source${state.unavailable.length === 1 ? '' : 's'} could not connect. Check the token and permissions in Settings, then Refresh.`, 'error');
-        else status('Connect a GitHub or Azure DevOps source to scan repositories.');
+        else status('Connect a GitHub, Azure DevOps, Bitbucket or GitLab source to scan repositories.');
       }
     } catch (error) { status(error.message, 'error'); }
     controls();
@@ -206,7 +208,7 @@
     const repo = [result.project, result.repository].filter(Boolean).join(' / ') || result.repository || '—';
     const detail = result.status === 'error' ? (result.error || 'Could not be read')
       : result.commit ? `@ ${String(result.commit).slice(0, 12)}` : '—';
-    const providerName = { github: 'GitHub', 'azure-devops': 'Azure DevOps', bitbucket: 'Bitbucket', 'bitbucket-server': 'Bitbucket DC' }[result.provider] || result.provider;
+    const providerName = { ...PROVIDER_NAMES, 'bitbucket-server': 'Bitbucket DC' }[result.provider] || result.provider;
     row.append(node('td', `${providerName} · ${repo}`), node('td', result.branch || '—'),
       node('td', STATUS_LABEL[result.status] || result.status), node('td', result.files === undefined ? '—' : String(result.files)), node('td', detail));
     return row;

@@ -283,7 +283,7 @@ def _context_lines(item: dict) -> list[str]:
 # ── Repository targets ────────────────────────────────────────────────────────
 
 def repository_target(context: dict[str, str]) -> dict[str, str]:
-    """Clone/web URL and branch for the AVIT's SCM tool (Azure DevOps, GitHub, Bitbucket Cloud or Data Center)."""
+    """Clone/web URL and branch for the AVIT's SCM tool (Azure DevOps, GitHub, Bitbucket Cloud or Data Center, GitLab)."""
     return servicenow_checkout.repository_target(context, error_type=ServiceNowError)
 
 
@@ -309,8 +309,8 @@ def _git_auth_env(scm: str, organization: str = "") -> dict[str, str]:
         host = "https://dev.azure.com/"
     elif scm == "bitbucket":
         host = "https://bitbucket.org/"
-    elif scm == "bitbucket-server":
-        host = organization.rstrip("/") + "/"  # The target's normalized Data Center base URL.
+    elif scm in ("bitbucket-server", "gitlab"):
+        host = organization.rstrip("/") + "/"  # The target's normalized Data Center or GitLab instance base URL.
     else:
         from threatlint.github_repository import GitHubAppError, endpoints  # noqa: PLC0415
         try:

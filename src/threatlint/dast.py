@@ -65,7 +65,8 @@ def save_state(state: dict) -> None:
 
 
 def repository_target(repo: str, branch: str) -> dict[str, str]:
-    """Clone target for --repo / --branch: an HTTPS Git URL (credentials scoped to GitHub / Azure DevOps) or a local repository."""
+    """Clone target for --repo / --branch: an HTTPS Git URL (credentials scoped to GitHub / Azure DevOps / Bitbucket Cloud /
+    GitLab.com) or a local repository."""
     branch = re.sub(r"^refs/heads/", "", (branch or "").strip())
     if not branch or not sn._BRANCH.fullmatch(branch):
         raise ResolveError("Pass a valid --branch")
@@ -80,6 +81,9 @@ def repository_target(repo: str, branch: str) -> dict[str, str]:
         scm, org, project = "azure-devops", parts[0], parts[1]
     elif host == "bitbucket.org" and len(parts) >= 2:
         scm, org, project = "bitbucket", parts[0], ""
+    elif host == "gitlab.com" and len(parts) >= 2:
+        # Like an AVIT target: the instance base names the credential, the group path is the project.
+        scm, org, project = "gitlab", "https://gitlab.com", "/".join(parts[:-1])
     else:
         scm, org, project = ("github" if host == "github.com" else "git"), parts[0] if parts else "", ""
     return {"scm": scm, "clone_url": repo, "web_url": re.sub(r"\.git$", "", repo), "branch": branch, "name": re.sub(r"\.git$", "", parts[-1] if parts else "repo"),

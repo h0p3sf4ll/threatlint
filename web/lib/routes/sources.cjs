@@ -10,6 +10,7 @@ const { publicAdoStatus } = require('../ado-settings.cjs');
 // A failed saved-PAT connection is retried at most this often, so a bad PAT does not hit Azure DevOps on every refresh.
 const SAVED_RETRY_MS = 60_000;
 const SHARED_REFRESH_MS = 5 * 60_000;
+const SAVED_TOKEN_NAMES = { bitbucket: 'Bitbucket', 'bitbucket-server': 'Bitbucket Data Center', gitlab: 'GitLab' };
 
 function registerSourceRoutes(app, { store, scm, integrations = {} }) {
   const cli = (...args) => (integrations.threatlintCli || require('../avit-batch.cjs').runCli)(...args);
@@ -69,10 +70,10 @@ function registerSourceRoutes(app, { store, scm, integrations = {} }) {
         label: `Azure DevOps · ${account}`, host: 'dev.azure.com', source: sharedAdo ? 'AWS Parameter Store (service account)' : 'Saved PAT', connected: false,
         reason: failureReasons.get(account) || 'not connected yet' });
     }
-    for (const target of savedBitbucket) {
+    for (const target of savedTokens) {
       if (live.some(item => item.provider === target.provider && item.account.toLowerCase() === target.account)) continue;
       degraded.push({ id: `saved:${target.provider}:${target.account}`, provider: target.provider, account: target.account,
-        label: `${target.provider === 'bitbucket' ? 'Bitbucket' : 'Bitbucket Data Center'} · ${target.account}`, host: target.host,
+        label: `${SAVED_TOKEN_NAMES[target.provider]} · ${target.account}`, host: target.host,
         source: 'Saved token', connected: false, reason: failureReasons.get(`${target.provider}:${target.account}`) || 'not connected yet' });
     }
     const appLive = appConnection && list.some(item => item.id === appConnection.id);
@@ -124,12 +125,21 @@ function registerSourceRoutes(app, { store, scm, integrations = {} }) {
         failureReasons.set(account, error.code === 'SAVED_PAT_UNREADABLE' ? (sharedAdo ? 'service-account PAT could not be read' : 'saved PAT could not be read') : failureReason(error, 'provider unreachable'));
       }
     }
-    await connectSavedBitbucket();
+    await connectSavedTokens();
   }
-  // Bitbucket workspaces and servers saved with `threatlint bitbucket login` connect the same way: the token is read
-  // over a pipe, held only by the source manager, and never returned. An older CLI without the command is skipped.
-  let savedBitbucket = [];
-  function bitbucketTargets(stdout) {
+  // Bitbucket workspaces and servers saved with `threatlint bitbucket login`, and GitLab instances saved with
+  // `threatlint gitlab login`, connect the same way: the token is read over a pipe, held only by the source manager,
+  // and never returned. An older CLI without the command is skipped.
+  let savedTokens = [];
+  function httpsTarget(provider, baseUrl) {
+    if (typeof baseUrl !== 'string' || baseUrl.length > 512) return [];
+    try {
+      const url = new URL(baseUrl);
+      if (url.protocol === 'https:') return [{ provider, account: url.host.toLowerCase(), host: url.host, baseUrl }];
+    } catch { /* ignore a malformed record */ }
+    return [];
+  }
+  function savedTargets(stdout) {
     let parsed;
     try { parsed = JSON.parse(stdout); } catch { return []; }
     const targets = Array.isArray(parsed?.targets) ? parsed.targets.slice(0, 16) : [];
@@ -138,29 +148,28 @@ function registerSourceRoutes(app, { store, scm, integrations = {} }) {
         const email = typeof item.email === 'string' && item.email.length <= 254 ? item.email : undefined;
         return [{ provider: 'bitbucket', account: item.workspace.toLowerCase(), host: 'bitbucket.org', workspace: item.workspace, email }];
       }
-      if (item?.provider === 'bitbucket-server' && typeof item.baseUrl === 'string') {
-        try {
-          const url = new URL(item.baseUrl);
-          if (url.protocol === 'https:') return [{ provider: 'bitbucket-server', account: url.host.toLowerCase(), host: url.host, baseUrl: item.baseUrl }];
-        } catch { /* ignore a malformed record */ }
-      }
-      return [];
+      return ['bitbucket-server', 'gitlab'].includes(item?.provider) ? httpsTarget(item.provider, item.baseUrl) : [];
     });
   }
-  async function connectSavedBitbucket() {
+  async function savedStatus(command) {
     let status;
-    try { status = await cli(['bitbucket', 'status', '--json']); } catch { status = null; }
-    savedBitbucket = status?.code === 0 ? bitbucketTargets(status.stdout) : [];
-    for (const target of savedBitbucket) {
+    try { status = await cli([command, 'status', '--json']); } catch { status = null; }
+    const owned = command === 'gitlab' ? ['gitlab'] : ['bitbucket', 'bitbucket-server'];
+    return status?.code === 0 ? savedTargets(status.stdout).filter(target => owned.includes(target.provider)) : [];
+  }
+  async function connectSavedTokens() {
+    savedTokens = [...await savedStatus('bitbucket'), ...await savedStatus('gitlab')];
+    for (const target of savedTokens) {
       const key = `${target.provider}:${target.account}`;
       const live = scm.list().some(item => item.provider === target.provider && item.account.toLowerCase() === target.account);
       if (live || Date.now() - (failedAt.get(key) || 0) < SAVED_RETRY_MS) continue;
       try {
-        const token = await cli(['bitbucket', 'token', ...(target.provider === 'bitbucket' ? ['--workspace', target.workspace] : ['--base-url', target.baseUrl])]);
+        const command = target.provider === 'gitlab' ? 'gitlab' : 'bitbucket';
+        const token = await cli([command, 'token', ...(target.provider === 'bitbucket' ? ['--workspace', target.workspace] : ['--base-url', target.baseUrl])]);
         if (token.code !== 0) throw Object.assign(new Error('no saved token'), { code: 'SAVED_TOKEN_UNREADABLE' });
         await scm.connect(target.provider === 'bitbucket'
           ? { provider: 'bitbucket', token: token.stdout.trim(), organization: target.workspace, ...(target.email ? { email: target.email } : {}) }
-          : { provider: 'bitbucket-server', token: token.stdout.trim(), baseUrl: target.baseUrl });
+          : { provider: target.provider, token: token.stdout.trim(), baseUrl: target.baseUrl });
         failedAt.delete(key); failureReasons.delete(key);
       } catch (error) {
         failedAt.set(key, Date.now());

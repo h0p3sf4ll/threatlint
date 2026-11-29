@@ -99,7 +99,7 @@ describe('Bitbucket Cloud source connections', () => {
     assert.equal(CAPABILITIES.providers.bitbucket.apiOrigin, 'https://api.bitbucket.org');
     assert.equal(CAPABILITIES.providers.bitbucket.organizationRequired, true);
     assert.equal(CAPABILITIES.providers['bitbucket-server'].baseUrlRequired, true);
-    assert.deepEqual(CAPABILITIES.customHosts, ['bitbucket-server']);
+    assert.deepEqual(CAPABILITIES.customHosts, ['bitbucket-server', 'gitlab']);
   });
 
   it('connects with an API token and email, pages repositories without following provider URLs, and clones with a scoped header', async t => {

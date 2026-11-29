@@ -416,7 +416,7 @@ No arguments. Send an empty `arguments` object (`{}`).
 
 ### `list_sources`
 
-Activate saved GitHub App and Azure DevOps credentials and list connected source accounts. Credentials are never returned.
+Activate saved GitHub App, Azure DevOps, Bitbucket and GitLab credentials and list connected source accounts. Credentials are never returned.
 
 **MCP annotations:** `readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=false`.
 
@@ -437,17 +437,17 @@ No arguments. Send an empty `arguments` object (`{}`).
 
 ### `connect_source`
 
-Connect a read-only source account with a session-only token. Saved GitHub App and Azure DevOps credentials are activated by list_sources instead.
+Connect a read-only source account with a session-only token. Saved GitHub App, Azure DevOps, Bitbucket and GitLab credentials are activated by list_sources instead.
 
 **MCP annotations:** `readOnlyHint=false`, `destructiveHint=false`, `idempotentHint=false`, `openWorldHint=true`.
 
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
-| `provider` | string | **Yes** | Allowed: `"github"`, `"azure-devops"`, `"bitbucket"`, `"bitbucket-server"` |
+| `provider` | string | **Yes** | Allowed: `"github"`, `"azure-devops"`, `"bitbucket"`, `"bitbucket-server"`, `"gitlab"` |
 | `token` | string | **Yes** | Min length: 1; Max length: 4096 |
-| `organization` | string | No | Min length: 1; Max length: 200; Azure DevOps organization or Bitbucket Cloud workspace |
+| `organization` | string | No | Min length: 1; Max length: 255; Azure DevOps organization, Bitbucket Cloud workspace, or optional GitLab group full path (acme/platform) to list only that group and its subgroups |
 | `email` | string | No | Max length: 254; Atlassian account email, for a Bitbucket Cloud API token |
-| `baseUrl` | string | No | Max length: 512; https:// base URL, for Bitbucket Data Center |
+| `baseUrl` | string | No | Max length: 512; https:// base URL, for Bitbucket Data Center or GitLab Self-Managed/Dedicated (omit for gitlab.com) |
 | `confirm` | boolean | **Yes** | Must be `true` |
 
 <details>
@@ -463,7 +463,8 @@ Connect a read-only source account with a session-only token. Saved GitHub App a
         "github",
         "azure-devops",
         "bitbucket",
-        "bitbucket-server"
+        "bitbucket-server",
+        "gitlab"
       ]
     },
     "token": {
@@ -472,10 +473,10 @@ Connect a read-only source account with a session-only token. Saved GitHub App a
       "maxLength": 4096
     },
     "organization": {
-      "description": "Azure DevOps organization or Bitbucket Cloud workspace",
+      "description": "Azure DevOps organization, Bitbucket Cloud workspace, or optional GitLab group full path (acme/platform) to list only that group and its subgroups",
       "type": "string",
       "minLength": 1,
-      "maxLength": 200
+      "maxLength": 255
     },
     "email": {
       "description": "Atlassian account email, for a Bitbucket Cloud API token",
@@ -483,7 +484,7 @@ Connect a read-only source account with a session-only token. Saved GitHub App a
       "maxLength": 254
     },
     "baseUrl": {
-      "description": "https:// base URL, for Bitbucket Data Center",
+      "description": "https:// base URL, for Bitbucket Data Center or GitLab Self-Managed/Dedicated (omit for gitlab.com)",
       "type": "string",
       "maxLength": 512
     },

@@ -319,6 +319,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_ado_parser(sub)
     from threatlint.bitbucket_login import add_bitbucket_parser
     add_bitbucket_parser(sub)
+    from threatlint.gitlab_login import add_gitlab_parser
+    add_gitlab_parser(sub)
     from threatlint.github_app import add_github_parser
     add_github_parser(sub)
     from threatlint.semgrep_platform import add_semgrep_parser
@@ -394,6 +396,11 @@ def _cmd_bitbucket(args: argparse.Namespace) -> int:
     return cmd_bitbucket(args)
 
 
+def _cmd_gitlab(args: argparse.Namespace) -> int:
+    from threatlint.gitlab_login import cmd_gitlab
+    return cmd_gitlab(args)
+
+
 def _cmd_github(args: argparse.Namespace) -> int:
     from threatlint.github_app import cmd_github
     return cmd_github(args)
@@ -435,7 +442,7 @@ def main() -> None:
         # lookups must use the same selected profile as ServiceNow and Semgrep.
         os.environ["THREATLINT_AWS_PROFILE"] = args.aws_profile
     commands = {"guard": cmd_guard, "ide": cmd_ide, "run": cmd_run, "install": cmd_install,
-                "list": cmd_list, "uninstall": cmd_uninstall, "avit": cmd_avit, "aws": _cmd_aws, "ado": _cmd_ado, "bitbucket": _cmd_bitbucket, "github": _cmd_github, "semgrep": _cmd_semgrep, "setup": _cmd_setup, "sctask": _cmd_sctask, "isst": _cmd_isst, "one-pager": _cmd_one_pager, "sidekick": _cmd_sidekick, "orchestrator": _cmd_orchestrator, "redteam": _cmd_redteam, "assure": _cmd_assure}
+                "list": cmd_list, "uninstall": cmd_uninstall, "avit": cmd_avit, "aws": _cmd_aws, "ado": _cmd_ado, "bitbucket": _cmd_bitbucket, "gitlab": _cmd_gitlab, "github": _cmd_github, "semgrep": _cmd_semgrep, "setup": _cmd_setup, "sctask": _cmd_sctask, "isst": _cmd_isst, "one-pager": _cmd_one_pager, "sidekick": _cmd_sidekick, "orchestrator": _cmd_orchestrator, "redteam": _cmd_redteam, "assure": _cmd_assure}
     # Integration commands (built-in and plugin) register their own handler.
     handler = commands.get(args.command) or getattr(args, "integration_handler", None)
     if handler is None:

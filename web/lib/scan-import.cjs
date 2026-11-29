@@ -1142,7 +1142,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
       workspace = { id: session.id, repoPath: session.repoPath, provenance: session.provenance };
     }
     if (fields.sourceUrl) {
-      require('./source-context.cjs').sourceLink(fields.sourceUrl);
+      require('./source-context.cjs').sourceLink(fields.sourceUrl, integrations.sourceConnections?.() || []);
       if (workspace) fail('Choose either a workspace or a source link, so the reviewed revision is unambiguous');
       if (!integrations.resolveSource) fail('Source checkout is unavailable', 503);
       workspace = await integrations.resolveSource(fields.sourceUrl, fields.sourceBranch || '');

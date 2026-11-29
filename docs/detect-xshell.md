@@ -6,7 +6,7 @@ description: Find *-2Shell and *-4Shell remote-code-execution exposure, includin
 :::info At a glance
 - **What it's for:** Find *-Shell remote-code-execution exposures (Log4Shell, React2Shell, PHP2Shell and others) across one or all of your repositories, with the version to upgrade to.
 - **Who it's for:** Teams responding to a published critical vulnerability.
-- **Before you start:** Read access to your GitHub, Azure DevOps or Bitbucket repositories.
+- **Before you start:** Read access to your GitHub, GitLab, Azure DevOps or Bitbucket repositories.
 :::
 
 `detect-xshell` finds framework, library and runtime versions affected by the *-2Shell and *-4Shell families of critical remote-code-execution flaws. `detect-2shell` and `detect-4shell` are aliases for the same command.
@@ -57,7 +57,7 @@ The **`appsec-xshell-detector` agent** then verifies reachability in source and 
 In the Workbench the review runs on the **model provider you select in Settings**. The Workbench itself evaluates nothing: it only collects the inputs and hands them to the `appsec-xshell-detector` agent.
 
 1. Choose a model provider and model in **Settings**.
-2. Connect GitHub (token or GitHub App), Azure DevOps (PAT), or Bitbucket Cloud or Data Center (token) under **Sources**. See [Bitbucket](bitbucket.md).
+2. Connect GitHub (token or GitHub App), Azure DevOps (PAT), GitLab.com or self-managed GitLab (token), or Bitbucket Cloud or Data Center (token) under **Sources**. See [GitLab](gitlab.md) and [Bitbucket](bitbucket.md).
 3. Open **Test → *-Shell exposure**. The page shows which provider and model the review will run on.
 4. Pick the connected sources, then **All repositories this credential can access** or the repositories you choose.
 5. Pick **Default branch**, **All branches** (up to 5 per repository), or a comma-separated list such as `main, release/*`. A review covers up to 100 repository branches.
@@ -90,7 +90,7 @@ threatlint detect-xshell fleet --all --connection azure-devops
 threatlint detect-xshell scan --path . --fail-on critical
 ```
 
-`fleet` uses your saved logins: the GitHub App, `GH_TOKEN`/`GITHUB_TOKEN` or `gh auth token`, Azure DevOps PATs from `threatlint ado login` (or `THREATLINT_ADO_PAT` with `THREATLINT_ADO_ORG`), and Bitbucket tokens from `threatlint bitbucket login`. For repeatable runs, pass a targets file:
+`fleet` uses your saved logins: the GitHub App, `GH_TOKEN`/`GITHUB_TOKEN` or `gh auth token`, Azure DevOps PATs from `threatlint ado login` (or `THREATLINT_ADO_PAT` with `THREATLINT_ADO_ORG`), GitLab tokens from `threatlint gitlab login` (or `THREATLINT_GITLAB_TOKEN`), and Bitbucket tokens from `threatlint bitbucket login`. For repeatable runs, pass a targets file:
 
 ```json
 {

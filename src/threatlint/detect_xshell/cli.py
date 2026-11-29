@@ -16,6 +16,7 @@ EPILOG = """examples:
   threatlint detect-xshell fleet --all
   threatlint detect-xshell fleet --all --branches all --format markdown --output xshell.md
   threatlint detect-xshell fleet --repo "my-org/*" --repo "Payments/checkout-web" --branches "main,release/*"
+  threatlint detect-xshell fleet --all --connection gitlab --branches default
   threatlint detect-xshell fleet --targets-file targets.json --progress
   threatlint detect-xshell fleet --all --collect-dir ./xshell-inputs   # download inputs only; no evaluation
 
@@ -37,13 +38,13 @@ def add_detect_xshell_parser(sub) -> None:
     scan.add_argument("--path", default=".", help="Repository directory (default: current directory)")
     _output_args(scan)
 
-    fleet = actions.add_parser("fleet", help="Scan repositories and branches through GitHub / Azure DevOps / Bitbucket APIs (no clone)")
+    fleet = actions.add_parser("fleet", help="Scan repositories and branches through GitHub / Azure DevOps / Bitbucket / GitLab APIs (no clone)")
     which = fleet.add_mutually_exclusive_group(required=True)
     which.add_argument("--targets-file", metavar="FILE", help="JSON selection (connections, repositories, branches)")
     which.add_argument("--all", action="store_true", help="Every repository every available credential can read")
-    which.add_argument("--repo", action="append", metavar="PATTERN", help="owner/name or project/repo; wildcards allowed; repeatable")
+    which.add_argument("--repo", action="append", metavar="PATTERN", help="owner/name, project/repo or GitLab group/project; wildcards allowed; repeatable")
     fleet.add_argument("--branches", default="default", help='"default" (default), "all", or comma-separated names/patterns')
-    fleet.add_argument("--connection", default="*", help="Limit --all/--repo to one credential id or provider (github, azure-devops, bitbucket, bitbucket-server)")
+    fleet.add_argument("--connection", default="*", help="Limit --all/--repo to one credential id or provider (github, azure-devops, bitbucket, bitbucket-server, gitlab)")
     fleet.add_argument("--max-repositories", type=int, default=0)
     fleet.add_argument("--workers", type=int, default=4, help="Parallel targets (1-16)")
     fleet.add_argument("--progress", action="store_true", help="Write NDJSON progress events to stderr")

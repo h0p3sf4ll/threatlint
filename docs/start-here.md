@@ -115,15 +115,15 @@ The full reference, including the local browser Workbench, is in [Install Threat
 
 ## Step 3: Open a repository
 
-A **repository** (or "repo") is a project's folder of code, usually stored in GitHub, Azure DevOps or Bitbucket. Use a small one that you are allowed to scan.
+A **repository** (or "repo") is a project's folder of code, usually stored in GitHub, GitLab, Azure DevOps or Bitbucket. Use a small one that you are allowed to scan.
 
 - **Desktop:** in **Review code**, choose **Open repository** and pick the folder.
-- **Web app:** choose **Connect source**, pick GitHub, Azure DevOps or Bitbucket, sign in or paste an access token, choose the repository and branch, then choose **Check out & open workspace**. The web app cannot see folders on your laptop.
+- **Web app:** choose **Connect source**, pick GitHub, GitLab, Azure DevOps or Bitbucket, sign in or paste an access token, choose the repository and branch, then choose **Check out & open workspace**. The web app cannot see folders on your laptop.
 - **CLI:** no separate step. You name the folder in the next command.
 
 **It worked if** the Workbench shows the repository name and its branch.
 
-**If not:** for private repositories, the account or token you connected needs read access to that repository. See [Use the Workbench](workbench.md#source-code-managers) and [Bitbucket](bitbucket.md).
+**If not:** for private repositories, the account or token you connected needs read access to that repository. See [Use the Workbench](workbench.md#source-code-managers), [GitLab](gitlab.md) and [Bitbucket](bitbucket.md).
 
 ## Step 4: Run your first scan (no AI needed)
 

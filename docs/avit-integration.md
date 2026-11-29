@@ -234,6 +234,8 @@ Organization Name, Project Name, Repository, Project Branch, and File Path.
 - **Bitbucket Cloud:** SCM Tool `Bitbucket`; `https://bitbucket.org/{Organization = workspace}/{Repository}`.
 - **Bitbucket Data Center:** SCM Tool `Bitbucket Data Center` (or `Bitbucket Server`, `Stash`); `{server}/scm/{Project = key}/{Repository}.git`,
   with the server from the Organization Name, `THREATLINT_BITBUCKET_URL`, or the one saved server. See [Bitbucket](bitbucket.md).
+- **GitLab:** SCM Tool `GitLab.com`, `GitLab Self-Managed`, `GitLab Dedicated` or `GitLab`; `{instance}/{Organization = group path}/{Repository}.git`,
+  with a self-managed instance from the Organization Name, `THREATLINT_GITLAB_URL`, or the one saved instance. See [GitLab](gitlab.md#servicenow-avits).
 - **Renames:** after an ADO “not found,” Threatlint can follow the repository GUID
   retained by Semgrep to its current name. Semgrep matching keeps the original name.
 - **Deleted branch:** checkout can fall back to the default branch and reports it.
@@ -535,9 +537,9 @@ API is called: `set_invicti_hook(fn)` supplies an optional callback; otherwise
 
 ## Pull requests for proposed fixes
 
-Finding triage opens an Azure DevOps, GitHub or Bitbucket PR after a true-positive report
-has been attached successfully. Bitbucket fix PRs push one deterministic commit
-to a `threatlint/` branch without changing the checkout; see [Bitbucket](bitbucket.md#proposed-fix-pull-requests). GitHub Enterprise Cloud and Enterprise Server
+Finding triage opens an Azure DevOps, GitHub or Bitbucket PR, or a GitLab merge request, after a true-positive report
+has been attached successfully. Bitbucket fix PRs and GitLab fix merge requests push one deterministic commit
+to a `threatlint/` branch without changing the checkout; see [Bitbucket](bitbucket.md#proposed-fix-pull-requests) and [GitLab](gitlab.md#proposed-fix-merge-requests). GitHub Enterprise Cloud and Enterprise Server
 repositories are supported. The Workbench's **Open PRs for proposed fixes**
 option is enabled by default. Headless `run fp-review
 --resolve-avits --yes` includes the same step; pass `--no-fix-pr` to skip it.

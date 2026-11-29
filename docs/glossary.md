@@ -69,7 +69,7 @@ Short, plain explanations of terms used in these docs. If a page uses a word you
 
 ## Code and tools
 
-**Repository (repo)**: a project's folder of code, usually stored in GitHub, Azure DevOps or Bitbucket.
+**Repository (repo)**: a project's folder of code, usually stored in GitHub, GitLab, Azure DevOps or Bitbucket.
 
 **Branch**: a separate line of work in a repository, such as `main` or `feature/login`.
 
@@ -77,7 +77,7 @@ Short, plain explanations of terms used in these docs. If a page uses a word you
 
 **Pull request (PR)**: a proposed set of changes waiting for review before it is merged.
 
-**CI/CD**: Continuous Integration / Continuous Delivery. Automated pipelines (GitHub Actions, Azure Pipelines, Bitbucket Pipelines, Jenkins) that build and check code on every change.
+**CI/CD**: Continuous Integration / Continuous Delivery. Automated pipelines (GitHub Actions, GitLab CI/CD, Azure Pipelines, Bitbucket Pipelines, Jenkins) that build and check code on every change.
 
 **Terminal / command line / shell**: a window where you type commands instead of clicking. On macOS it is **Terminal**; on Windows, **PowerShell**.
 

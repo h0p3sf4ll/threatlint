@@ -2,7 +2,7 @@
 
 /**
  * *-Shell fleet reviews for the Workbench: the appsec-xshell-detector agent analyses the chosen subset, or all, of
- * the repositories and branches that connected GitHub / Azure DevOps / Bitbucket credentials can read, on the model provider the
+ * the repositories and branches that connected GitHub / Azure DevOps / Bitbucket / GitLab credentials can read, on the model provider the
  * user selected. The Workbench does not evaluate exposures itself.
  *
  * 1. Collect: the Python CLI's collect-only mode (`detect-xshell fleet --collect-dir`) downloads the allow-listed
@@ -27,7 +27,7 @@ const { superviseChild } = require('./child-lifecycle.cjs');
 const { createRepositoryDirectory } = require('./repo-store.cjs');
 
 const AGENT_ID = 'appsec-xshell-detector';
-const SCAN_PROVIDERS = ['github', 'azure-devops', 'bitbucket', 'bitbucket-server'];
+const SCAN_PROVIDERS = ['github', 'azure-devops', 'bitbucket', 'bitbucket-server', 'gitlab'];
 const COLLECTION_SCHEMA = 'threatlint.detect-xshell.collection/v1';
 const RETAINED = 25;
 const CONCURRENT = 2;
@@ -40,6 +40,8 @@ const TIMEOUT_MS = 60 * 60_000;
 const STATUSES = new Set(['collected', 'not-applicable', 'error']);
 const SEVERITY_RANK = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1, INFO: 0 };
 const REPOSITORY_SEGMENT = /^[A-Za-z0-9_.][A-Za-z0-9 _.()-]{0,99}$/;
+// GitLab projects are named by their full path: group[/subgroup...]/project, 2 to 21 segments.
+const GITLAB_SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$/;
 const BRANCH_PATTERN = /^[A-Za-z0-9._/*+-]{1,200}$/;
 // Request fields the review pipeline reads to reach the user's provider. Never stored on a job.
 const MODEL_FIELDS = ['provider', 'model', 'effort', 'lmstudioUrl', 'lmstudioModel', 'apiKey', 'bedrockApiKey', 'bedrockRegion',
@@ -59,6 +61,13 @@ function normalizeRepositories(value, connection) {
   for (const raw of value) {
     if (typeof raw !== 'string') throw new HttpError('Repository names must be text');
     let parts = raw.trim().split('/');
+    if (connection.provider === 'gitlab') {
+      if (parts.length < 2 || parts.length > 21 || raw.includes('..') || !parts.every(part => GITLAB_SEGMENT.test(part))) {
+        throw new HttpError('Name GitLab repositories by their full path, as group/project or group/subgroup/project');
+      }
+      names.add(parts.join('/'));
+      continue;
+    }
     if (parts.length === 3 && connection.provider === 'azure-devops') {
       // The Workbench lists Azure DevOps repositories as organization/project/repository.
       if (parts[0].toLowerCase() !== String(connection.account || '').toLowerCase()) throw new HttpError('An Azure DevOps repository belongs to a different organization than its source');
@@ -92,7 +101,7 @@ function normalizeBranches(value) {
 /** Remove every token (and common encodings of it) from text that may reach a user. */
 function redactor(tokens) {
   const secrets = tokens.flatMap(token => [token, encodeURIComponent(token), Buffer.from(`:${token}`).toString('base64'),
-    Buffer.from(`x-access-token:${token}`).toString('base64')]).filter(secret => secret && secret.length >= 8);
+    Buffer.from(`x-access-token:${token}`).toString('base64'), Buffer.from(`oauth2:${token}`).toString('base64')]).filter(secret => secret && secret.length >= 8);
   return text => {
     let value = String(text ?? '');
     for (const secret of secrets) value = value.split(secret).join('[REDACTED]');
@@ -130,7 +139,7 @@ function reviewScope(job, index) {
   const lines = [
     `*-Shell fleet review of ${index.summary.collected} repository branch(es) from ${job.selection.length} connected source(s) (${job.selection.map(item => item.label).join('; ')}).`,
     '',
-    'This workspace is NOT a source checkout. It holds only the dependency manifests, lockfiles, build files and runtime version files that were downloaded through the GitHub / Azure DevOps APIs, one folder per repository branch:',
+    'This workspace is NOT a source checkout. It holds only the dependency manifests, lockfiles, build files and runtime version files that were downloaded through the source provider APIs (GitHub, Azure DevOps, Bitbucket, GitLab), one folder per repository branch:',
     '- `index.json` lists every selected target: provider, repository, branch, commit, its `folder`, the files collected, files skipped, collection notes, and targets that could not be read (status "error").',
     '- Each target folder keeps the repository\'s own relative paths. `.threatlint-tree.txt` in each folder lists every path in that branch (paths only, no contents); use it for exposure context such as a Next.js `app/` directory, WAR packaging or vendored jar names.',
     '',
@@ -186,7 +195,7 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
       if (typeof item.connectionId !== 'string' || !connection) throw new HttpError('A selected source is not connected. Refresh Connected accounts and try again.');
       if (seen.has(item.connectionId)) throw new HttpError('Each source can be selected once');
       seen.add(item.connectionId);
-      if (!SCAN_PROVIDERS.includes(connection.provider)) throw new HttpError('*-Shell reviews support GitHub, Azure DevOps, Bitbucket Cloud and Bitbucket Data Center sources');
+      if (!SCAN_PROVIDERS.includes(connection.provider)) throw new HttpError('*-Shell reviews support GitHub, Azure DevOps, Bitbucket Cloud, Bitbucket Data Center and GitLab sources');
       return { connectionId: connection.id, provider: connection.provider, label: connection.label || `${connection.provider} · ${connection.account}`,
         account: connection.account, repositories: normalizeRepositories(item.repositories, connection), branches: normalizeBranches(item.branches) };
     });

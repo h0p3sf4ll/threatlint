@@ -94,7 +94,7 @@ function createWorkbench(options = {}) {
     isSessionBusy: sessionId => pipeline.isSessionBusy(sessionId),
     onScanComplete: (scan, session) => intelligence.ingest(ingestionFromScan(scan, session)) });
   const conversations = createConversations({ store, reports, runtime, override: options.runProvider });
-  const scanImports = createScanImports({ store, reports, override: options.runProvider, integrations: { ...options.integrations, resolveSource } });
+  const scanImports = createScanImports({ store, reports, override: options.runProvider, integrations: { ...options.integrations, resolveSource, sourceConnections: () => scm.list() } });
   const issueTrackers = require('./lib/ticket-ingestion.cjs');
   const scannerBatch = createScannerBatch({ store, reports, override: options.runProvider, integrations: options.integrations });
   const avitBatch = createAvitBatch({ store, reports, override: options.runProvider, integrations: options.integrations });

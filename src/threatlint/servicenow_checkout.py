@@ -22,6 +22,11 @@ _GH_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
 _BB_WORKSPACE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?")
 _BB_SLUG = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 _BB_PROJECT = re.compile(r"~?[A-Za-z0-9_.-]{1,128}")
+# ServiceNow SCM Tool values for GitLab: GitLab.com, a Self-Managed/Dedicated instance, or whichever one is configured.
+_GITLAB_COM = ("gitlab.com", "gitlab saas", "gitlab cloud")
+_GITLAB_SELF_MANAGED = ("gitlab self-managed", "gitlab self managed", "gitlab selfmanaged", "gitlab dedicated", "gitlab server",
+                        "gitlab enterprise", "gitlab ee", "gitlab on-premises", "gitlab on-prem", "gitlab onprem")
+_GITLAB_ANY = ("gitlab", "gl")
 # git check-ref-format restrictions; commands run without a shell.
 _BRANCH = re.compile(r"(?!-)(?!.*\.\.)(?!.*//)(?!.*@\{)(?!.*\.lock$)[^\x00-\x20\x7f~^:?*\[\\]{1,250}(?<![./])")
 _OWNERSHIP_FILE = "threatlint-checkout-owner.json"
@@ -106,6 +111,7 @@ def checkout_failure(stderr, target):
         return {"azure-devops": "Repository authentication or read access was rejected. Check the configured Azure DevOps PAT and Code: Read permission.",
                 "bitbucket": "Repository authentication or read access was rejected. Check the saved Bitbucket token (`threatlint bitbucket status`) and its read:repository:bitbucket scope.",
                 "bitbucket-server": "Repository authentication or read access was rejected. Check the saved Bitbucket Data Center HTTP access token and its Repository read permission.",
+                "gitlab": "Repository authentication or read access was rejected. Check the saved GitLab token (`threatlint gitlab status`) and its read_repository scope.",
                 }.get(target["scm"], "Repository authentication or read access was rejected. Check the GitHub App installation and Contents: Read permission.")
     if re.search(r"filename too long|invalid path|unable to (?:create|checkout)|cannot create|checkout failed|working tree", text, re.I):
         return "Git downloaded the repository but could not materialize its working tree. Check long paths, reserved file names, case collisions, file permissions, and antivirus locks. Use a shorter checkout location or Linux/WSL for file names incompatible with Windows."
@@ -144,6 +150,10 @@ def git_credential(scm: str, organization: str = "", *, run_tool) -> tuple[str, 
         token, email, source = (bitbucket_login.load(scm, workspace=organization) if scm == "bitbucket"
                                 else bitbucket_login.load(scm, base_url=organization))
         return (bitbucket_login.authorization(scm, token, email, git=True), source) if token else ("", "")
+    if scm == "gitlab":
+        from threatlint import gitlab_login  # noqa: PLC0415
+        token, source = gitlab_login.load(organization)  # The target's normalized instance base URL.
+        return (gitlab_login.authorization(token, git=True), source) if token else ("", "")
     from threatlint.github_repository import token as github_token
     token, source = github_token()
     return ("Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode(), source) if token else ("", "")
@@ -193,8 +203,39 @@ def repository_target(context: dict[str, str], *, error_type) -> dict[str, str]:
         return {"scm": "bitbucket-server", "clone_url": f"{base}/scm/{quote(key.lower())}/{quote(repo)}.git",
                 "web_url": f"{base}/projects/{quote(key)}/repos/{quote(repo)}", "branch": branch, "name": repo,
                 "organization": base, "project": key}
+    if tool in _GITLAB_COM + _GITLAB_SELF_MANAGED + _GITLAB_ANY:
+        return _gitlab_target(tool, org, project, repo, branch, error_type=error_type)
     raise error_type(f"Unsupported or missing SCM Tool on the AVIT: {context.get('scm_tool') or 'not set'} "
-                     "(Azure DevOps, GitHub, Bitbucket Cloud and Bitbucket Data Center are supported)")
+                     "(Azure DevOps, GitHub, Bitbucket Cloud, Bitbucket Data Center and GitLab are supported)")
+
+
+def _gitlab_target(tool: str, org: str, project: str, repo: str, branch: str, *, error_type) -> dict[str, str]:
+    """GitLab project from the Organization Name (group path, or the instance's https:// base URL with the group in
+    Project Name) and the Repository (project path, relative to the group or its full path_with_namespace)."""
+    from threatlint import gitlab_login  # noqa: PLC0415
+    explicit = org.lower().startswith("https://")
+    try:
+        if explicit:
+            base = gitlab_login.normalize_base(org)
+        elif tool in _GITLAB_COM:
+            base = gitlab_login.DEFAULT_BASE
+        elif tool in _GITLAB_SELF_MANAGED:
+            base = gitlab_login.server_base()
+        else:
+            base = gitlab_login.default_base()
+    except gitlab_login.GitLabLoginError as exc:
+        raise error_type(str(exc)) from None
+    if tool in _GITLAB_COM and base != gitlab_login.DEFAULT_BASE:
+        raise error_type("A GitLab.com AVIT cannot name another GitLab instance; set SCM Tool to GitLab Self-Managed")
+    namespace = (project if explicit else org or project).strip("/")
+    path = repo.strip("/")
+    if namespace and not path.lower().startswith(namespace.lower() + "/"):
+        path = f"{namespace}/{path}"
+    if not gitlab_login.valid_project_path(path):
+        raise error_type("The AVIT needs a valid GitLab group path (Organization Name) and project (Repository)")
+    group, name = path.rsplit("/", 1)
+    return {"scm": "gitlab", "clone_url": f"{base}/{path}.git", "web_url": f"{base}/{path}", "branch": branch, "name": name,
+            "organization": base, "project": group}
 
 
 def sparse_clone(git, target, directory, file_path, env, *, error_type):

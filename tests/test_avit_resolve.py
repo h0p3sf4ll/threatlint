@@ -81,10 +81,14 @@ def test_finding_source_only_selects_the_semgrep_product():
 def test_unsafe_repository_values_are_refused():
     base = {"scm_tool": "ADO", "organization": "contoso", "project": "EIP", "repository": "repo"}
     for change in ({"branch": "-c core.sshCommand=x"}, {"branch": "a..b"}, {"organization": "evil.com/x"}, {"scm_tool": "Mercurial"},
-                   {"scm_tool": "Bitbucket", "organization": "evil.com/x"}, {"scm_tool": "Bitbucket", "repository": "../escape"}):
+                   {"scm_tool": "Bitbucket", "organization": "evil.com/x"}, {"scm_tool": "Bitbucket", "repository": "../escape"},
+                   {"scm_tool": "GitLab.com", "repository": "../escape"}, {"scm_tool": "GitLab.com", "organization": "http://gitlab.evil.example"},
+                   {"scm_tool": "GitLab.com", "organization": "https://gitlab.evil.example"}, {"scm_tool": "GitLab.com", "repository": "a b"},
+                   {"scm_tool": "GitLab.com", "organization": "https://user:pw@gitlab.com"}):
         with pytest.raises(sn.ServiceNowError):
             sn.repository_target({**base, **change})
     assert sn.repository_target({"scm_tool": "GitHub", "organization": "acme", "repository": "web"})["clone_url"] == "https://github.com/acme/web.git"
+    assert sn.repository_target({"scm_tool": "GitLab.com", "organization": "acme/platform", "repository": "web"})["clone_url"] == "https://gitlab.com/acme/platform/web.git"
 
 
 def test_checkout_clones_only_the_avit_branch_with_credentials_out_of_argv(monkeypatch, tmp_path):
@@ -98,6 +102,30 @@ def test_checkout_clones_only_the_avit_branch_with_credentials_out_of_argv(monke
     assert ["--branch", "feature-branch"] == seen["command"][seen["command"].index("--branch"):seen["command"].index("--branch") + 2]
     assert "pat-value" not in " ".join(seen["command"])
     assert seen["env"]["GIT_CONFIG_KEY_0"] == "http.https://dev.azure.com/.extraHeader"
+
+
+def test_gitlab_checkout_scopes_the_token_to_its_instance(monkeypatch, tmp_path):
+    import base64
+    from threatlint import gitlab_login
+    monkeypatch.setattr(gitlab_login, "store_path", lambda: tmp_path / "gitlab.json")
+    monkeypatch.setenv("THREATLINT_NO_KEYRING", "1")
+    monkeypatch.setenv(gitlab_login.ENV_TOKEN, "gltest-env-token-12")
+    monkeypatch.setenv(gitlab_login.ENV_URL, "https://gitlab.corp.example/gitlab")
+    seen = {}
+    monkeypatch.setattr(sn.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(sn.subprocess, "run", lambda command, **kw: seen.update(command=command, env=kw["env"]) or types.SimpleNamespace(returncode=0, stderr=""))
+    target = sn.repository_target({"scm_tool": "GitLab", "organization": "pay/team", "project": "", "repository": "billing", "branch": "feature-branch"})
+    assert target["clone_url"] == "https://gitlab.corp.example/gitlab/pay/team/billing.git"
+    sn.checkout_repository(target, str(tmp_path / "co"))
+    assert seen["command"][-2:] == [target["clone_url"], str(tmp_path / "co")] and "gltest-env-token-12" not in " ".join(seen["command"])
+    assert seen["env"]["GIT_CONFIG_KEY_0"] == "http.https://gitlab.corp.example/gitlab/.extraHeader"
+    assert seen["env"]["GIT_CONFIG_VALUE_0"] == "Authorization: Basic " + base64.b64encode(b"oauth2:gltest-env-token-12").decode()
+    # The environment token belongs to one instance; a GitLab.com repository gets no header from it.
+    seen.clear()
+    sn.checkout_repository(sn.repository_target({"scm_tool": "GitLab.com", "organization": "acme", "repository": "web"}), str(tmp_path / "co2"))
+    assert "GIT_CONFIG_KEY_0" not in seen["env"]
+    from threatlint.servicenow_checkout import checkout_failure
+    assert "threatlint gitlab status" in checkout_failure("fatal: Authentication failed for the repository", target)
 
 
 def test_verdict_is_read_from_the_original_finding_line():

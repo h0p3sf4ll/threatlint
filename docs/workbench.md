@@ -34,7 +34,7 @@ The web app cannot browse files on your laptop. See [Installation](setup.md) and
 
 For a folder, choose **Open repository**, select or enter the directory, and choose **Open workspace**. Desktop provides a native folder picker; the web app browses profile folders.
 
-For GitHub or Azure DevOps:
+For GitHub, GitLab, Azure DevOps or Bitbucket:
 
 1. In **Review code**, choose **Connect source** or **Select repo / branch**.
 2. Select a saved account, or connect an account with access to the repository.
@@ -44,7 +44,7 @@ For GitHub or Azure DevOps:
 
 Connected checkouts are pinned to the verified commit. If the branch moves during checkout, select it again. Local folders use the current working tree, including uncommitted changes; avoid editing the source during a review.
 
-Manage saved accounts under **Settings → Integrations**. If an account is listed as disconnected, use **Reconnect** and check its access. See [GitHub App setup](github-app.md) for installation-based access.
+Manage saved accounts under **Settings → Integrations**. If an account is listed as disconnected, use **Reconnect** and check its access. See [GitHub App setup](github-app.md) for installation-based access, and [GitLab](gitlab.md) or [Bitbucket](bitbucket.md) for their tokens and self-hosted servers.
 
 Downloaded repositories use the normal temporary location unless an existing, writable optional repository store is configured. Unavailable optional storage falls back before the download starts. The selected path stays with the workspace and its saved sessions; changing storage settings does not move it. See [Repository storage](setup.md#where-scanned-repositories-are-cloned) for configuration and disconnected-disk behavior.
 

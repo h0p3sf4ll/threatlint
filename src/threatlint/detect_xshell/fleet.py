@@ -7,7 +7,7 @@ downloads only manifests, lockfiles and runtime version files (Dockerfiles, .nvm
 Credentials come from ``THREATLINT_XSHELL_CREDENTIALS`` (JSON, set by the Workbench; the older
 ``THREATLINT_2SHELL_CREDENTIALS`` name is still read
 for the connections a user picked) or, when absent, from ThreatLint's saved logins:
-the GitHub App / GH_TOKEN / ``gh auth token`` and saved Azure DevOps PATs.
+the GitHub App / GH_TOKEN / ``gh auth token``, saved Azure DevOps PATs, and saved Bitbucket and GitLab tokens.
 Tokens are only ever sent to the configured API host and are never logged.
 """
 from __future__ import annotations
@@ -34,9 +34,10 @@ from .scanner import scan_source
 
 CREDENTIALS_ENV = "THREATLINT_XSHELL_CREDENTIALS"
 LEGACY_CREDENTIALS_ENV = "THREATLINT_2SHELL_CREDENTIALS"
-PROVIDERS = ("github", "azure-devops", "bitbucket", "bitbucket-server")
+PROVIDERS = ("github", "azure-devops", "bitbucket", "bitbucket-server", "gitlab")
 BITBUCKET_API = "https://api.bitbucket.org"
-MAX_TREE_PAGES = 200  # Bitbucket file listings are paged; stop and mark the tree truncated past this.
+GITLAB_URL = "https://gitlab.com"  # GitLab connections name the instance base URL; the API root is <base>/api/v4.
+MAX_TREE_PAGES = 200  # Bitbucket and GitLab file listings are paged; stop and mark the tree truncated past this.
 DEFAULT_MAX_REPOSITORIES = 500
 HARD_MAX_REPOSITORIES = 10_000
 DEFAULT_MAX_BRANCHES = 50
@@ -70,7 +71,7 @@ class Connection:
     id: str
     provider: str
     token: str = field(repr=False)
-    organization: str = ""   # Azure DevOps organization or Bitbucket Cloud workspace
+    organization: str = ""   # Azure DevOps organization, Bitbucket Cloud workspace or optional GitLab group path
     api_base: str = ""
     email: str = field(default="", repr=False)  # Atlassian account email for a Bitbucket Cloud API token
 
@@ -150,12 +151,28 @@ def load_connections(environ=os.environ) -> list[Connection]:
             email = str(item.get("email") or "")
             if email and (provider != "bitbucket" or not _EMAIL.match(email)):
                 raise FleetError(f"Credential {index + 1}: an email is only used with a Bitbucket Cloud API token")
+            if provider == "gitlab":
+                connections.append(_gitlab_connection(item, index, org))
+                continue
             default = {"github": "https://api.github.com", "bitbucket": BITBUCKET_API,
                        "bitbucket-server": ""}.get(provider, f"https://dev.azure.com/{org}")
             connections.append(Connection(str(item.get("id") or f"{provider}-{index + 1}"), provider, item["token"], org,
                                           _https_base(item.get("apiBase", ""), default), email))
         return connections
     return _saved_connections()
+
+
+def _gitlab_connection(item: dict, index: int, group: str) -> Connection:
+    """GitLab.com or a Self-Managed/Dedicated instance: https base URL (no /api/v4), optional group full path."""
+    from threatlint import gitlab_login  # noqa: PLC0415
+    if group and not gitlab_login.valid_group(group):
+        raise FleetError(f"Credential {index + 1}: GitLab needs a group full path such as acme or acme/platform")
+    try:
+        base = gitlab_login.instance(str(item.get("apiBase") or ""))
+    except gitlab_login.GitLabLoginError:
+        raise FleetError(f"Credential {index + 1}: GitLab needs its https:// instance base URL, without credentials, "
+                         "query or fragment") from None
+    return Connection(str(item.get("id") or f"gitlab-{index + 1}"), "gitlab", item["token"], group, base)
 
 
 def _saved_connections() -> list[Connection]:
@@ -197,18 +214,36 @@ def _saved_connections() -> list[Connection]:
                                                   _https_base(target["baseUrl"], target["baseUrl"])))
     except Exception:  # noqa: BLE001 - a broken Bitbucket login must not hide the other providers
         pass
+    try:
+        from threatlint import gitlab_login  # noqa: PLC0415
+        for base in gitlab_login.instances():  # THREATLINT_GITLAB_TOKEN's instance first, then saved ones
+            token, _source = gitlab_login.load(base)
+            if token:
+                connections.append(Connection(f"gitlab:{base}", "gitlab", token, "", base))
+    except Exception:  # noqa: BLE001 - a broken GitLab login must not hide the other providers
+        pass
     return connections
 
 
 # ─── HTTP ───────────────────────────────────────────────────────────────────
 
 
-def _opener():
+def _opener(*handlers):
     try:
         from threatlint.tls import ssl_context  # noqa: PLC0415
-        return urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl_context()))
+        return urllib.request.build_opener(*handlers, urllib.request.HTTPSHandler(context=ssl_context()))
     except Exception:  # noqa: BLE001
-        return urllib.request.build_opener()
+        return urllib.request.build_opener(*handlers)
+
+
+class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib forwards Authorization on redirect; follow one only on the same https host (custom GitLab instances)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urlsplit(urllib.parse.urljoin(req.full_url, newurl))
+        if target.scheme != "https" or target.hostname != urllib.parse.urlsplit(req.full_url).hostname:
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 class Http:
@@ -232,6 +267,7 @@ class Http:
                         raise ResponseTooLarge(f"Response too large from {self.host}{path} (over {limit // 1_000_000} MB)")
                     meta = {"link": response.headers.get("Link", ""),
                             "continuation": response.headers.get("x-ms-continuationtoken", ""),
+                            "next_page": response.headers.get("x-next-page", ""),
                             "status": getattr(response, "status", 200)}
                     if raw:
                         return body.decode("utf-8", errors="replace"), meta
@@ -267,7 +303,8 @@ class Repo:
     provider: str
     organization: str
     project: str
-    name: str  # "owner/name" GitHub, "project/repo" Azure DevOps, "workspace/repo" Bitbucket, "PROJECT/repo" Data Center
+    name: str  # "owner/name" GitHub, "project/repo" Azure DevOps, "workspace/repo" Bitbucket, "PROJECT/repo" Data Center,
+    #            "group/subgroup/project" GitLab (path_with_namespace)
     id: str
     default_branch: str
 
@@ -560,12 +597,78 @@ class BitbucketServer:
         return RemoteSource(entries, read, truncated)
 
 
+class GitLab:
+    """GitLab REST v4 (GitLab.com, Self-Managed, Dedicated). Projects are addressed by numeric id; paging takes only the
+    page number from x-next-page and keeps the request path, never a response link or host."""
+
+    def __init__(self, connection: Connection, opener=None, sleep=time.sleep):
+        self.connection = connection
+        base = connection.api_base or GITLAB_URL
+        # Repo.organization names the instance (host, port and context path), so two instances never share a folder.
+        self.instance = base.removeprefix("https://")
+        self.http = Http(f"{base}/api/v4", {"Authorization": f"Bearer {connection.token}", "Accept": "application/json",
+                                            "User-Agent": "threatlint-detect-xshell"}, opener or _opener(_SameHostRedirect()), sleep)
+
+    def _paged(self, path: str, limit: int = 10_000) -> Iterator[dict]:
+        joiner = "&" if "?" in path else "?"
+        page, pages = 1, 0
+        while pages < limit:
+            data, meta = self.http.get(f"{path}{joiner}page={page}")
+            if not isinstance(data, list):
+                raise FleetError("GitLab returned an unexpected listing")
+            yield from (item for item in data if isinstance(item, dict))
+            pages += 1
+            following = str(meta.get("next_page") or "").strip()
+            if not following.isdigit() or int(following) <= page:
+                return
+            page = int(following)
+        raise FleetError("The GitLab listing exceeded the page limit")
+
+    def repositories(self) -> Iterator[Repo]:
+        from threatlint.gitlab_login import valid_project_path  # noqa: PLC0415
+        group = self.connection.organization
+        path = (f"/groups/{_q(group)}/projects?include_subgroups=true&archived=false&per_page=100" if group
+                else "/projects?membership=true&archived=false&per_page=100")
+        for project in self._paged(path):
+            name, number = str(project.get("path_with_namespace") or ""), project.get("id")
+            if project.get("archived") or type(number) is not int or number < 1 or not valid_project_path(name):
+                continue
+            yield Repo("gitlab", self.instance, "", name, str(number), str(project.get("default_branch") or ""))
+
+    def branches(self, repo: Repo) -> Iterator[tuple[str, str]]:
+        for branch in self._paged(f"/projects/{_q(repo.id)}/repository/branches?per_page=100"):
+            yield branch["name"], branch["commit"]["id"]
+
+    def commit(self, repo: Repo, branch: str) -> str:
+        data, _ = self.http.get(f"/projects/{_q(repo.id)}/repository/branches/{_q(branch)}")
+        return data["commit"]["id"]
+
+    def source(self, target: Target) -> RemoteSource:
+        base = f"/projects/{_q(target.repo.id)}/repository"
+        entries: dict[str, int | None] = {}
+        truncated = False
+        try:
+            for item in self._paged(f"{base}/tree?recursive=true&ref={_q(target.commit)}&per_page=100", limit=MAX_TREE_PAGES):
+                if item.get("type") == "blob" and isinstance(item.get("path"), str):
+                    entries[item["path"]] = None  # The tree carries no sizes; downloads stay bounded by MAX_FILE_BYTES.
+        except FleetError as exc:
+            if "page limit" not in str(exc):
+                raise
+            truncated = True
+
+        def read(path: str) -> str:
+            text, _ = self.http.get(f"{base}/files/{_q(path)}/raw?ref={_q(target.commit)}", raw=True, limit=MAX_FILE_BYTES)
+            return text
+        return RemoteSource(entries, read, truncated)
+
+
 def _q(value: str, safe: str = "") -> str:
     return urllib.parse.quote(value, safe=safe)
 
 
 def client(connection: Connection, opener=None, sleep=time.sleep):
-    kind = {"github": GitHub, "bitbucket": BitbucketCloud, "bitbucket-server": BitbucketServer}.get(connection.provider, AzureDevOps)
+    kind = {"github": GitHub, "bitbucket": BitbucketCloud, "bitbucket-server": BitbucketServer,
+            "gitlab": GitLab}.get(connection.provider, AzureDevOps)
     return kind(connection, opener, sleep)
 
 
@@ -651,7 +754,7 @@ def run_fleet(targets_data: dict, *, workers: int = 4, progress: Callable[[dict]
     connections = load_connections(environ)
     if not connections:
         raise FleetError("No SCM credentials are available. Connect a source in ThreatLint, run `threatlint github "
-                         "login` or `threatlint ado login`, or set GH_TOKEN.")
+                         "login`, `threatlint ado login`, `threatlint bitbucket login` or `threatlint gitlab login`, or set GH_TOKEN.")
     notes: list[str] = []
     clients = clients if clients is not None else {}
     targets = plan(selections, connections, max_repos, max_branches, clients=clients, notes=notes)
@@ -724,7 +827,7 @@ def _folders(targets: list[Target]) -> list[str]:
     used: set[str] = set()
     folders = []
     for target in targets:
-        raw = [target.repo.provider, *([target.repo.organization] if target.repo.provider in ("azure-devops", "bitbucket-server") else []),
+        raw = [target.repo.provider, *([target.repo.organization] if target.repo.provider in ("azure-devops", "bitbucket-server", "gitlab") else []),
                *target.repo.name.split("/"), target.branch]
         base = "/".join((_UNSAFE_SEGMENT.sub("_", part).strip("._") or "_")[:80] for part in raw if part)
         folder, n = base, 2

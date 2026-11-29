@@ -18,7 +18,7 @@ const TOOLTIPS = {
   'start-run': 'Starts the pipeline. You can stop at any time; completed reports are kept.',
   severity: 'CRITICAL/HIGH should block a merge. MEDIUM needs a ticket. LOW/INFO are hardening suggestions.',
   confidence: 'CONFIRMED = traced in source. PLAUSIBLE = likely but a link is unverified. THEORETICAL = needs runtime proof.',
-  'scm-token': 'Use a fine-grained read-only token. GitHub: Contents + Metadata read. Azure DevOps: Code (Read).',
+  'scm-token': 'Use a fine-grained read-only token. GitHub: Contents + Metadata read. Azure DevOps: Code (Read). GitLab: read_api + read_repository. Bitbucket: repository read.',
   'scm-checkout': 'Creates a shallow, hook-free temporary checkout and opens it as a workspace.',
   'runtime-target': 'Only scan environments you own or are explicitly allowed to test. Staging, not production.',
   'runtime-paths': 'Exact paths to request with GET. No crawling and no destructive payloads.',

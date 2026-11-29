@@ -364,7 +364,7 @@ def test_invalid_targets_rejected(data):
 
 def test_invalid_credentials_rejected():
     with pytest.raises(fleet.FleetError):
-        fleet.load_connections({fleet.CREDENTIALS_ENV: json.dumps({"connections": [{"provider": "gitlab", "token": "x"}]})})
+        fleet.load_connections({fleet.CREDENTIALS_ENV: json.dumps({"connections": [{"provider": "gitea", "token": "x"}]})})
     with pytest.raises(fleet.FleetError):
         fleet.load_connections({fleet.CREDENTIALS_ENV: json.dumps({"connections": [
             {"provider": "github", "token": "x", "apiBase": "http://insecure.example"}]})})
@@ -861,3 +861,145 @@ def test_bitbucket_data_center_collects_with_bearer_paging_and_default_branches(
 def test_bitbucket_credentials_are_validated(item, message):
     with pytest.raises(fleet.FleetError, match=message):
         fleet.load_connections({fleet.CREDENTIALS_ENV: json.dumps({"connections": [item]})})
+
+
+# ─── GitLab ──────────────────────────────────────────────────────────────────
+
+GL = "https://gitlab.com/api/v4"
+GL_COMMIT = "c" * 40
+
+
+def gitlab_routes(api=GL):
+    tree = f"{api}/projects/11/repository/tree?recursive=true&ref={GL_COMMIT}&per_page=100"
+    return {
+        f"{api}/groups/acme%2Fplatform/projects?include_subgroups=true&archived=false&per_page=100&page=1": FakeResponse(
+            [{"id": 11, "path_with_namespace": "acme/platform/storefront", "default_branch": "main"}],
+            {"x-next-page": "2", "Link": '<https://evil.example/api/v4/groups/1/projects?page=2>; rel="next"'}),
+        f"{api}/groups/acme%2Fplatform/projects?include_subgroups=true&archived=false&per_page=100&page=2": FakeResponse(
+            [{"id": 12, "path_with_namespace": "acme/platform/team/docs", "default_branch": "main"},
+             {"id": 13, "path_with_namespace": "acme/platform/old", "default_branch": "main", "archived": True},
+             {"id": "14", "path_with_namespace": "acme/platform/forged", "default_branch": "main"},
+             {"id": 15, "path_with_namespace": "../escape", "default_branch": "main"}], {"x-next-page": ""}),
+        f"{api}/projects/11/repository/branches/main": FakeResponse({"name": "main", "commit": {"id": GL_COMMIT}}),
+        f"{api}/projects/12/repository/branches/main": FakeResponse({"name": "main", "commit": {"id": GL_COMMIT}}),
+        f"{tree}&page=1": FakeResponse([{"type": "tree", "path": "web"}, {"type": "blob", "path": "web/package.json"}],
+                                       {"x-next-page": "2"}),
+        f"{tree}&page=2": FakeResponse([{"type": "blob", "path": "web/package-lock.json"}, {"type": "blob", "path": "web/app/page.tsx"}]),
+        f"{api}/projects/11/repository/files/web%2Fpackage-lock.json/raw?ref={GL_COMMIT}": FakeResponse(LOCK.encode()),
+        f"{api}/projects/11/repository/files/web%2Fpackage.json/raw?ref={GL_COMMIT}": FakeResponse(b'{"dependencies":{"next":"16.0.3"}}'),
+        f"{api}/projects/12/repository/tree?recursive=true&ref={GL_COMMIT}&per_page=100&page=1": FakeResponse(
+            [{"type": "blob", "path": "README.md"}]),
+    }
+
+
+def gl_env(**extra):
+    return {fleet.CREDENTIALS_ENV: json.dumps({"connections": [
+        {"id": "gl1", "provider": "gitlab", "token": "gltest-synthetic-token", **extra}]})}
+
+
+def test_gitlab_collects_a_group_with_page_numbers_and_bearer_auth(tmp_path):
+    env = gl_env(organization="acme/platform")
+    opener = FakeOpener(gitlab_routes())
+    connection = fleet.load_connections(env)[0]
+    assert (connection.api_base, connection.organization) == ("https://gitlab.com", "acme/platform")
+    index = fleet.collect_fleet({"connections": [{"connection": "gitlab"}]}, str(tmp_path / "inputs"), environ=env,
+                                clients={"gl1": fleet.client(connection, opener, sleep=lambda s: None)})
+    by_repo = {r["repository"]: r for r in index["results"]}
+    assert set(by_repo) == {"acme/platform/storefront", "acme/platform/team/docs"}  # archived, forged id and bad path skipped
+    store = by_repo["acme/platform/storefront"]
+    assert store["status"] == "collected" and store["commit"] == GL_COMMIT and store["organization"] == "gitlab.com"
+    assert store["folder"] == "gitlab/gitlab.com/acme/platform/storefront/main"
+    assert sorted(store["files"]) == ["web/package-lock.json", "web/package.json"]
+    assert (tmp_path / "inputs" / store["folder"] / "web/package-lock.json").read_text(encoding="utf-8") == LOCK
+    assert by_repo["acme/platform/team/docs"]["status"] == "not-applicable"
+    assert {r.get_header("Authorization") for r in opener.requests} == {"Bearer gltest-synthetic-token"}
+    assert all(r.full_url.startswith(GL + "/") for r in opener.requests)  # the Link header is never followed
+    assert "gltest-synthetic-token" not in json.dumps(index)
+
+
+def test_gitlab_self_managed_lists_memberships_and_branches_on_its_own_host(tmp_path):
+    base = "https://gitlab.corp.example:8443/gitlab"
+    api = f"{base}/api/v4"
+    tree = f"{api}/projects/5/repository/tree?recursive=true"
+    routes = {
+        f"{api}/projects?membership=true&archived=false&per_page=100&page=1": FakeResponse(
+            [{"id": 5, "path_with_namespace": "pay/billing", "default_branch": "develop"}]),
+        f"{api}/projects/5/repository/branches?per_page=100&page=1": FakeResponse(
+            [{"name": "develop", "commit": {"id": "d" * 40}}], {"x-next-page": "2"}),
+        f"{api}/projects/5/repository/branches?per_page=100&page=2": FakeResponse([{"name": "release/1.0", "commit": {"id": "e" * 40}}]),
+        f"{tree}&ref={'d' * 40}&per_page=100&page=1": FakeResponse(
+            [{"type": "blob", "path": "pom.xml"}, {"type": "blob", "path": "libs/log4j-core-2.14.1.jar"}]),
+        f"{api}/projects/5/repository/files/pom.xml/raw?ref={'d' * 40}": FakeResponse(b"<project><dependencies/></project>"),
+        f"{tree}&ref={'e' * 40}&per_page=100&page=1": FakeResponse([{"type": "blob", "path": "notes.txt"}]),
+    }
+    env = gl_env(apiBase=base + "/")
+    opener = FakeOpener(routes)
+    connection = fleet.load_connections(env)[0]
+    assert connection.api_base == base and connection.organization == ""
+    index = fleet.collect_fleet({"connections": [{"connection": "gl1", "branches": "all"}]}, str(tmp_path / "inputs"), environ=env,
+                                clients={"gl1": fleet.client(connection, opener, sleep=lambda s: None)})
+    by_branch = {r["branch"]: r for r in index["results"]}
+    develop = by_branch["develop"]
+    assert develop["commit"] == "d" * 40 and develop["files"] == ["pom.xml"] and develop["status"] == "collected"
+    assert develop["folder"] == "gitlab/gitlab.corp.example_8443_gitlab/pay/billing/develop"
+    assert by_branch["release/1.0"]["folder"] == "gitlab/gitlab.corp.example_8443_gitlab/pay/billing/release_1.0"
+    assert "libs/log4j-core-2.14.1.jar" in (tmp_path / "inputs" / develop["folder"] / fleet.TREE_FILE).read_text(encoding="utf-8")
+    assert all(r.full_url.startswith(api + "/") for r in opener.requests)
+    assert not any("/repository/branches/" in r.full_url for r in opener.requests)  # listed branches carry their commits
+
+
+def test_gitlab_branch_names_and_paths_are_encoded_and_paging_stops_on_a_bad_next_page():
+    routes = {
+        f"{GL}/projects?membership=true&archived=false&per_page=100&page=1": FakeResponse(
+            [{"id": 9, "path_with_namespace": "acme/api", "default_branch": "release/2.0"}], {"x-next-page": "1"}),
+        f"{GL}/projects/9/repository/branches/release%2F2.0": FakeResponse({"name": "release/2.0", "commit": {"id": "f" * 40}}),
+    }
+    opener = FakeOpener(routes)
+    api = fleet.client(fleet.load_connections(gl_env())[0], opener, sleep=lambda s: None)
+    [repo] = list(api.repositories())
+    assert (repo.name, repo.id, repo.default_branch) == ("acme/api", "9", "release/2.0")
+    assert api.commit(repo, "release/2.0") == "f" * 40
+    assert len(opener.requests) == 2  # x-next-page that does not advance ends the listing
+    with pytest.raises(fleet.FleetError, match="different host"):
+        api.http.get("https://evil.example/api/v4/projects")
+
+
+def test_gitlab_saved_logins_become_connections(tmp_path, monkeypatch):
+    from threatlint import ado_login, bitbucket_login, github_app, gitlab_login
+    monkeypatch.setattr(github_app, "github_token", lambda warn=False: ("", ""))
+    monkeypatch.setattr(ado_login, "organizations", lambda: [])
+    monkeypatch.setattr(bitbucket_login, "targets", lambda: [])
+    monkeypatch.setattr(gitlab_login, "store_path", lambda: tmp_path / "gitlab.json")
+    monkeypatch.setenv("THREATLINT_NO_KEYRING", "1")
+    for name in ("THREATLINT_ADO_ORG", "AZURE_DEVOPS_ORG", gitlab_login.ENV_URL):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(gitlab_login.ENV_TOKEN, "gltest-env-token-12")
+    gitlab_login.save("gltest-saved-self-12", base_url="https://gitlab.corp.example", username="bob")
+    found = [(c.id, c.provider, c.token, c.api_base) for c in fleet.load_connections({})]
+    assert found == [("gitlab:https://gitlab.com", "gitlab", "gltest-env-token-12", "https://gitlab.com"),
+                     ("gitlab:https://gitlab.corp.example", "gitlab", "gltest-saved-self-12", "https://gitlab.corp.example")]
+
+
+@pytest.mark.parametrize("item, message", [
+    ({"id": "g", "provider": "gitlab", "token": "t", "organization": "acme/../x"}, "group full path"),
+    ({"id": "g", "provider": "gitlab", "token": "t", "organization": "https://gitlab.com/acme"}, "group full path"),
+    ({"id": "g", "provider": "gitlab", "token": "t", "apiBase": "http://gitlab.corp.example"}, "https://"),
+    ({"id": "g", "provider": "gitlab", "token": "t", "apiBase": "https://gitlab.corp.example/api/v4"}, "https://"),
+    ({"id": "g", "provider": "gitlab", "token": "t", "apiBase": "https://user:pw@gitlab.corp.example"}, "https://"),
+    ({"id": "g", "provider": "gitlab", "token": "t", "email": "dev@example.test"}, "email"),
+])
+def test_gitlab_credentials_are_validated(item, message):
+    with pytest.raises(fleet.FleetError, match=message):
+        fleet.load_connections({fleet.CREDENTIALS_ENV: json.dumps({"connections": [item]})})
+
+
+def test_gitlab_follows_redirects_only_on_its_own_https_host():
+    import urllib.request
+    handler = fleet._SameHostRedirect()
+    request = urllib.request.Request("https://gitlab.corp.example/gitlab/api/v4/projects", headers={"Authorization": "Bearer t"})
+    assert handler.redirect_request(request, None, 302, "Found", Message(), "https://sso.example/login") is None
+    assert handler.redirect_request(request, None, 302, "Found", Message(), "http://gitlab.corp.example/gitlab/api/v4/projects") is None
+    followed = handler.redirect_request(request, None, 301, "Moved", Message(), "https://gitlab.corp.example/gitlab/api/v4/projects?page=1")
+    assert followed is not None and followed.full_url == "https://gitlab.corp.example/gitlab/api/v4/projects?page=1"
+    api = fleet.client(fleet.load_connections(gl_env())[0], sleep=lambda s: None)
+    assert any(isinstance(h, fleet._SameHostRedirect) for h in api.http.opener.handlers)

@@ -248,28 +248,40 @@
     for (const node of $('scm-connections').querySelectorAll('button')) node.disabled = locked;
     for (const node of $('scm-repositories').querySelectorAll('button')) node.disabled = locked;
   }
-  const PROVIDER_NAMES = { github: 'GitHub', 'azure-devops': 'Azure DevOps', bitbucket: 'Bitbucket Cloud', 'bitbucket-server': 'Bitbucket Data Center' };
-  const PROVIDER_MARKS = { github: ['GH', ''], 'azure-devops': ['AZ', ' azure'], bitbucket: ['BB', ' bitbucket'], 'bitbucket-server': ['BD', ' bitbucket'] };
+  const PROVIDER_NAMES = { github: 'GitHub', 'azure-devops': 'Azure DevOps', bitbucket: 'Bitbucket Cloud', 'bitbucket-server': 'Bitbucket Data Center', gitlab: 'GitLab' };
+  const PROVIDER_MARKS = { github: ['GH', ''], 'azure-devops': ['AZ', ' azure'], bitbucket: ['BB', ' bitbucket'], 'bitbucket-server': ['BD', ' bitbucket'], gitlab: ['GL', ' gitlab'] };
+  const TOKEN_NOTES = { gitlab: 'Use a GitLab personal, group or project access token with the read_api and read_repository scopes, for this session only.' };
+  const GITLAB_GROUP = /^[a-z0-9_][a-z0-9_.-]*(?:\/[a-z0-9_][a-z0-9_.-]*){0,19}$/i;
   function providerMark(provider) {
     const [label, variant] = PROVIDER_MARKS[provider] || PROVIDER_MARKS['azure-devops'];
     return el('span', `scm-provider-mark${variant}`, label);
   }
   function providerChanged() {
     const provider = $('scm-provider').value;
-    const organization = provider === 'azure-devops' || provider === 'bitbucket';
+    const gitlab = provider === 'gitlab';
+    const organization = provider === 'azure-devops' || provider === 'bitbucket' || gitlab;
     $('scm-organization-field').hidden = !organization;
     $('scm-organization').disabled = !organization;
-    $('scm-organization').required = organization;
-    $('scm-organization-label').textContent = provider === 'bitbucket' ? 'Bitbucket workspace' : 'Azure DevOps organization';
-    $('scm-organization').placeholder = provider === 'bitbucket' ? 'your-workspace' : 'your-organization';
-    $('scm-organization-note').textContent = provider === 'bitbucket'
-      ? 'Workspace ID only, not a URL: the part after bitbucket.org/. For example: your-team.'
-      : 'Organization name only, not a URL. For example: your-team.';
+    $('scm-organization').required = organization && !gitlab;
+    $('scm-organization-label').textContent = gitlab ? 'GitLab group (optional)' : provider === 'bitbucket' ? 'Bitbucket workspace' : 'Azure DevOps organization';
+    $('scm-organization').placeholder = gitlab ? 'group/subgroup' : provider === 'bitbucket' ? 'your-workspace' : 'your-organization';
+    $('scm-organization-note').textContent = gitlab
+      ? 'A group full path such as acme/platform lists only that group and its subgroups. Leave empty for every project you are a member of.'
+      : provider === 'bitbucket'
+        ? 'Workspace ID only, not a URL: the part after bitbucket.org/. For example: your-team.'
+        : 'Organization name only, not a URL. For example: your-team.';
     $('scm-email-field').hidden = provider !== 'bitbucket';
     $('scm-email').disabled = provider !== 'bitbucket';
-    $('scm-base-url-field').hidden = provider !== 'bitbucket-server';
-    $('scm-base-url').disabled = provider !== 'bitbucket-server';
+    const baseUrl = provider === 'bitbucket-server' || gitlab;
+    $('scm-base-url-field').hidden = !baseUrl;
+    $('scm-base-url').disabled = !baseUrl;
     $('scm-base-url').required = provider === 'bitbucket-server';
+    $('scm-base-url-label').textContent = gitlab ? 'GitLab URL (optional)' : 'Bitbucket Data Center URL';
+    $('scm-base-url').placeholder = gitlab ? 'https://gitlab.com' : 'https://bitbucket.example.com';
+    $('scm-base-url-note').textContent = gitlab
+      ? 'Leave empty for gitlab.com. For GitLab Self-Managed or Dedicated, the https:// address you open GitLab at, including any port or relative URL root such as /gitlab.'
+      : 'The https:// address you open Bitbucket at, including any context path such as /bitbucket.';
+    $('scm-token-note').textContent = TOKEN_NOTES[provider] || 'Use a token with repository read access for this session.';
     $('scm-token').value = '';
   }
   function closeConnectionEntry() {
@@ -284,6 +296,7 @@
     $('scm-provider').value = provider || 'github';
     providerChanged();
     if (provider === 'bitbucket-server') $('scm-base-url').value = organization ? `https://${organization}` : '';
+    else if (provider === 'gitlab') $('scm-base-url').value = organization && organization !== 'gitlab.com' ? `https://${organization}` : '';
     else $('scm-organization').value = organization;
     syncSourceControls();
   }
@@ -416,14 +429,20 @@
     if (provider === 'bitbucket-server' && !/^https:\/\/[^\s/?#@]+(?:\/[^\s?#]*)?$/i.test(baseUrl)) {
       localError(new InputError('Enter the https:// address of your Bitbucket Data Center server.', 'scm-base-url'), 'scm-status'); return;
     }
+    if (provider === 'gitlab' && organization && (organization.length > 255 || organization.includes('..') || !GITLAB_GROUP.test(organization))) {
+      localError(new InputError('Enter a GitLab group full path such as acme/platform, not a URL, or leave it empty.', 'scm-organization'), 'scm-status'); return;
+    }
+    if (provider === 'gitlab' && baseUrl && !/^https:\/\/[^\s/?#@]+(?:\/[^\s?#]*)?$/i.test(baseUrl)) {
+      localError(new InputError('Enter the https:// address of your GitLab server, or leave it empty for gitlab.com.', 'scm-base-url'), 'scm-status'); return;
+    }
     scm.connecting = true;
     $('scm-token').value = '';
     syncSourceControls();
     status('scm-status', 'Connecting to the selected source provider…', 'busy');
     try {
       const payload = await api('/api/scm/connections', { method: 'POST', body: { provider, token,
-        ...(provider === 'azure-devops' || provider === 'bitbucket' ? { organization } : {}),
-        ...(provider === 'bitbucket' && email ? { email } : {}), ...(provider === 'bitbucket-server' ? { baseUrl } : {}) } });
+        ...(provider === 'azure-devops' || provider === 'bitbucket' || (provider === 'gitlab' && organization) ? { organization } : {}),
+        ...(provider === 'bitbucket' && email ? { email } : {}), ...(provider === 'bitbucket-server' || (provider === 'gitlab' && baseUrl) ? { baseUrl } : {}) } });
       const item = connection(payload);
       if (!item) throw new Error('Invalid connection.');
       // A reconnected saved source replaces its "not connected" row instead of appearing beside it.
@@ -433,9 +452,9 @@
       scm.connecting = false;
       selectConnection(item.id, true);
     } catch (error) {
-      // Source-manager errors carry fixed, credential-free messages (for example a private Data Center address).
+      // Source-manager errors carry fixed, credential-free messages (for example a private Data Center or GitLab address).
       const detail = /^[A-Z][^<>]{10,240}\.$/.test(error?.message || '') ? ` ${error.message}` : '';
-      status('scm-status', `The source connection was not accepted. Check the provider, organization or workspace, token permissions, and runner availability before retrying.${detail}`, 'error');
+      status('scm-status', `The source connection was not accepted. Check the provider, organization, workspace or group, token permissions, and runner availability before retrying.${detail}`, 'error');
     } finally { $('scm-token').value = ''; scm.connecting = false; syncSourceControls(); }
   }
   async function disconnect(id) {

@@ -339,6 +339,8 @@ def test_repo_arguments_are_validated():
         dast.repository_target("https://github.com/a/b", "-c core.sshCommand=x")
     ado = dast.repository_target("https://dev.azure.com/contoso/Platform/_git/shop", "main")
     assert (ado["scm"], ado["organization"], ado["name"]) == ("azure-devops", "contoso", "shop")
+    gitlab = dast.repository_target("https://gitlab.com/acme/platform/shop.git", "main")
+    assert (gitlab["scm"], gitlab["organization"], gitlab["project"], gitlab["name"]) == ("gitlab", "https://gitlab.com", "acme/platform", "shop")
 
 
 # ── Resolve (mocked ServiceNow) ──────────────────────────────────────────────

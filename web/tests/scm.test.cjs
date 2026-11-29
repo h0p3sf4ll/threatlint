@@ -163,7 +163,7 @@ describe('Source manager public contract and session-only credentials', () => {
     assert.equal(CAPABILITIES.providers['azure-devops'].apiOrigin, 'https://dev.azure.com');
     assert.equal(CAPABILITIES.credentials, 'session-memory-only');
     assert.equal(CAPABILITIES.successfulCheckoutCleanup, 'caller');
-    assert.deepEqual(CAPABILITIES.customHosts, ['bitbucket-server']);
+    assert.deepEqual(CAPABILITIES.customHosts, ['bitbucket-server', 'gitlab']);
     assert.ok(Object.isFrozen(CAPABILITIES.providers.github));
     assert.throws(() => createSourceManagers({ fetch: 'not a function' }), /Invalid source/);
     assert.throws(() => createSourceManagers({ host: 'https://example.test' }), /Invalid source/);
@@ -201,7 +201,7 @@ describe('Source manager public contract and session-only credentials', () => {
   it('validates provider, token, organization, objects, and URL overrides before any API use', async t => {
     const f = fixture(t);
     const invalid = [
-      [{ provider: 'gitlab', token: TOKEN }, 'SCM_INVALID_PROVIDER'],
+      [{ provider: 'gitea', token: TOKEN }, 'SCM_INVALID_PROVIDER'],
       [{ provider: { toString: () => 'github' }, token: TOKEN }, 'SCM_INVALID_PROVIDER'],
       [{ provider: 'github', token: '' }, 'SCM_INVALID_TOKEN'],
       [{ provider: 'github', token: ' token-with-spaces ' }, 'SCM_INVALID_TOKEN'],

@@ -24,14 +24,17 @@
  * Supply a GitHub fine-grained PAT or installation token with Contents: read and
  * Metadata: read, an Azure DevOps PAT with Code: Read (vso.code), a Bitbucket Cloud API token
  * (read:repository:bitbucket, used with the Atlassian account email) or workspace/project/repository
- * access token (Bearer) for one workspace, or a Bitbucket Data Center HTTP access token (Bearer). Providers do
+ * access token (Bearer) for one workspace, a Bitbucket Data Center HTTP access token (Bearer), or a GitLab
+ * personal, group or project access token with read_api and read_repository (Bearer; Git uses oauth2). Providers do
  * not expose a universal token-permission introspection API: provisioning a
  * least-privilege token remains the caller's responsibility. All API calls here
  * are GET; no push, submodules, LFS downloads, or credential store.
  * ADO organization and Bitbucket workspace are slugs, NOT URLs; GitHub organization optionally filters
- * discovered owners. Bitbucket Data Center is the only custom host: an https:// base URL whose DNS answers
- * must be public unless the host allows private addresses (desktop and local installs; never a hosted
- * profile worker unless its operator opts in). GitHub Enterprise and Azure DevOps Server are unsupported.
+ * discovered owners; a GitLab organization is an optional group full path (acme/platform) that limits discovery
+ * to that group and its subgroups. Custom hosts are Bitbucket Data Center and GitLab Self-Managed/Dedicated
+ * (gitlab.com when baseUrl is omitted): an https:// base URL whose DNS answers must be public unless the host
+ * allows private addresses (desktop and local installs; never a hosted profile worker unless its operator opts
+ * in). GitHub Enterprise and Azure DevOps Server are unsupported.
  */
 
 const { randomUUID } = require('node:crypto');
@@ -68,24 +71,27 @@ const SOURCE_MANAGER_CAPABILITIES = Object.freeze({
       organizationRequired: true, emailOptional: true }),
     'bitbucket-server': Object.freeze({ apiOrigin: null, gitOrigin: null, tokenPermissions: 'HTTP access token with Repository read (project or repository tokens use Bearer authentication)',
       baseUrlRequired: true }),
+    gitlab: Object.freeze({ apiOrigin: 'https://gitlab.com', gitOrigin: 'https://gitlab.com',
+      tokenPermissions: 'Personal, group or project access token with read_api and read_repository',
+      baseUrlOptional: true, organizationOptional: true }),
   }),
   pageSize: PAGE_SIZE, maxPage: MAX_PAGE, maxRepositories: MAX_REPOSITORIES,
   apiTimeoutMs: API_TIMEOUT_MS, listTimeoutMs: LIST_TIMEOUT_MS, apiMaxBytes: API_MAX_BYTES,
   azureInventoryMaxBytes: AZURE_INVENTORY_MAX_BYTES,
   azureInventoryTimeoutMs: AZURE_INVENTORY_TIMEOUT_MS,
   gitTimeoutMs: GIT_TIMEOUT_MS, gitMaxBuffer: GIT_MAX_BUFFER,
-  customHosts: Object.freeze(['bitbucket-server']), readOnly: true, credentials: 'session-memory-only',
+  customHosts: Object.freeze(['bitbucket-server', 'gitlab']), readOnly: true, credentials: 'session-memory-only',
   successfulCheckoutCleanup: 'caller',
 });
 
 const ERRORS = Object.freeze({
   SCM_INVALID_INPUT: [400, 'Invalid source manager input.'],
-  SCM_INVALID_PROVIDER: [400, 'Choose GitHub, Azure DevOps, Bitbucket Cloud, or Bitbucket Data Center.'],
-  SCM_INVALID_HOST: [400, 'Use the https:// base URL of your Bitbucket Data Center server, without credentials, query or fragment.'],
+  SCM_INVALID_PROVIDER: [400, 'Choose GitHub, Azure DevOps, Bitbucket Cloud, Bitbucket Data Center, or GitLab.'],
+  SCM_INVALID_HOST: [400, 'Use the https:// base URL of your Bitbucket Data Center or GitLab Self-Managed server, without credentials, query or fragment.'],
   SCM_PRIVATE_HOST: [400, 'This server resolves to a private network address, which this deployment does not allow. Use a publicly reachable URL or the desktop app.'],
   SCM_INVALID_EMAIL: [400, 'Enter the Atlassian account email for a Bitbucket API token, or leave it empty for an access token.'],
   SCM_INVALID_TOKEN: [400, 'A nonempty API token without whitespace or control characters is required.'],
-  SCM_INVALID_ORGANIZATION: [400, 'Use an organization or workspace slug, not a URL. Azure DevOps requires an organization; Bitbucket Cloud requires a workspace.'],
+  SCM_INVALID_ORGANIZATION: [400, 'Use an organization or workspace slug, or a GitLab group path, not a URL. Azure DevOps requires an organization; Bitbucket Cloud requires a workspace.'],
   SCM_INVALID_PAGE: [400, 'Page must be an integer between 1 and 100.'],
   SCM_INVALID_BRANCH: [400, 'Use a valid short branch name, not a tag or revision expression.'],
   SCM_CONNECTION_NOT_FOUND: [404, 'Source connection not found or disconnected.'],
@@ -170,6 +176,7 @@ function assertNonsecret(connection, value) {
   const token = connection.token;
   if (token && [token, encode(token), Buffer.from(`:${token}`).toString('base64'), Buffer.from(`x-access-token:${token}`).toString('base64'),
     Buffer.from(`x-token-auth:${token}`).toString('base64'), Buffer.from(`x-bitbucket-api-token-auth:${token}`).toString('base64'),
+    Buffer.from(`oauth2:${token}`).toString('base64'),
     ...(connection.email ? [Buffer.from(`${connection.email}:${token}`).toString('base64')] : [])]
     .some(secret => value.includes(secret))) throw failure('SCM_INVALID_RESPONSE');
   return value;
@@ -278,7 +285,8 @@ function apiUrl(connection, pathname, query = {}) {
   const url = new URL(`${base}${pathname}`);
   if (url.origin !== origin || url.username || url.password || url.hash || !url.pathname.startsWith(new URL(base).pathname.replace(/\/$/, ''))
       || (connection.provider === 'azure-devops' && !url.pathname.startsWith(`/${encode(connection.organization)}/`))
-      || (connection.provider === 'bitbucket' && !url.pathname.startsWith(`/2.0/repositories/${encode(connection.organization)}`))) throw failure('SCM_INVALID_INPUT');
+      || (connection.provider === 'bitbucket' && !url.pathname.startsWith(`/2.0/repositories/${encode(connection.organization)}`))
+      || (connection.provider === 'gitlab' && !url.pathname.startsWith(`${new URL(base).pathname.replace(/\/$/, '')}/api/v4/`))) throw failure('SCM_INVALID_INPUT');
   for (const [key, value] of Object.entries(query)) url.searchParams.set(key, String(value));
   return url.toString();
 }
@@ -332,12 +340,31 @@ function bitbucketServerRepository(connection, raw) {
   const cloneUrl = `${base}/scm/${encode(projectKey.toLowerCase())}/${encode(slug)}.git`;
   return { id: numeric, name, fullName: `${projectKey}/${slug}`, defaultBranch: '', webUrl, cloneUrl, slug, projectKey };
 }
+const GITLAB_SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$/;
+/** A GitLab group or project full path, split into validated segments; URLs are built from these, segment by segment. */
+function gitlabPath(value, min, max, maxLength, code) {
+  const parts = typeof value === 'string' && value.length <= maxLength ? value.split('/') : [];
+  if (parts.length < min || parts.length > max || value.includes('..') || !parts.every(part => GITLAB_SEGMENT.test(part))) throw failure(code);
+  return parts;
+}
+function gitlabRepository(connection, raw) {
+  const numeric = typeof raw.id === 'number' && Number.isSafeInteger(raw.id) && raw.id > 0 ? String(raw.id) : null;
+  if (!numeric) throw failure('SCM_INVALID_RESPONSE');
+  const parts = gitlabPath(raw.path_with_namespace, 2, 21, 2048, 'SCM_INVALID_RESPONSE');
+  const name = segment(raw.name);
+  // Web and clone URLs come from the validated base URL and path, never from web_url or http_url_to_repo.
+  const webUrl = `${connection.apiBase}/${parts.map(encode).join('/')}`;
+  const defaultBranch = raw.default_branch ? branchName(raw.default_branch, 'SCM_INVALID_RESPONSE') : '';
+  const repo = { id: numeric, name, fullName: parts.join('/'), defaultBranch, webUrl, cloneUrl: `${webUrl}.git`, projectId: numeric };
+  return raw.archived === true ? null : repo;
+}
 // Validation errors are raised before the disabled/filtered check, as in a single combined pass.
 function normalizeRepository(connection, raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw failure('SCM_INVALID_RESPONSE');
   const repo = connection.provider === 'github' ? githubRepository(connection, raw)
     : connection.provider === 'bitbucket' ? bitbucketRepository(connection, raw)
-      : connection.provider === 'bitbucket-server' ? bitbucketServerRepository(connection, raw) : azureRepository(connection, raw);
+      : connection.provider === 'bitbucket-server' ? bitbucketServerRepository(connection, raw)
+        : connection.provider === 'gitlab' ? gitlabRepository(connection, raw) : azureRepository(connection, raw);
   if (!repo) return null;
   for (const value of Object.values(repo)) assertNonsecret(connection, value);
   return Object.freeze(repo);
@@ -366,6 +393,18 @@ function githubHasMore(response, data, count, page) {
   const link = header(response, 'link');
   // Only the relation is used. Never visit a provider-supplied Link URL.
   return link ? /(?:^|[,;])\s*rel\s*=\s*"?next(?:"|\s|;|,|$)/i.test(link) : count === PAGE_SIZE;
+}
+// GitLab offset pagination: x-next-page (empty on the last page), else x-total-pages (omitted for very large
+// collections), else a short page. Never follow a response Link URL.
+function gitlabHasMore(response, count, page) {
+  const next = header(response, 'x-next-page');
+  if (typeof next === 'string' && next.trim()) {
+    if (next.trim() !== String(page + 1)) throw failure('SCM_INVALID_RESPONSE');
+    return true;
+  }
+  if (typeof next === 'string') return false;
+  const total = header(response, 'x-total-pages');
+  return typeof total === 'string' && /^\d{1,7}$/.test(total.trim()) ? page < Number(total) : count === PAGE_SIZE;
 }
 
 function windowsGitPath() {
@@ -427,7 +466,7 @@ function basicAuthorization(user, token) {
   return `Basic ${credential}`;
 }
 function apiAuthorization(connection) {
-  if (connection.provider === 'github' || connection.provider === 'bitbucket-server') return `Bearer ${connection.token}`;
+  if (['github', 'bitbucket-server', 'gitlab'].includes(connection.provider)) return `Bearer ${connection.token}`;
   if (connection.provider === 'bitbucket') return connection.email ? basicAuthorization(connection.email, connection.token) : `Bearer ${connection.token}`;
   return basicAuthorization('', connection.token);
 }
@@ -436,6 +475,7 @@ function gitAuthorization(connection) {
   if (connection.provider === 'github') return basicAuthorization('x-access-token', connection.token);
   if (connection.provider === 'bitbucket') return basicAuthorization(connection.email ? 'x-bitbucket-api-token-auth' : 'x-token-auth', connection.token);
   if (connection.provider === 'bitbucket-server') return `Bearer ${connection.token}`;
+  if (connection.provider === 'gitlab') return basicAuthorization('oauth2', connection.token);
   return basicAuthorization('', connection.token);
 }
 function apiHeaders(connection) {
@@ -487,7 +527,7 @@ function pinnedResolve(host, addresses, port = 443) {
   const list = addresses.map(({ address, family }) => (family === 6 ? `[${address}]` : address)).join(',');
   return `${host}:${port}:${list}`;
 }
-/** Bitbucket Data Center base URL: https, optional port and context path, nothing else. */
+/** Bitbucket Data Center or GitLab Self-Managed base URL: https, optional port and context path, nothing else. */
 function serverBase(value) {
   if (typeof value !== 'string' || value.length > 512 || CONTROLS.test(value)) throw failure('SCM_INVALID_HOST');
   let url;
@@ -505,7 +545,7 @@ options = {}) {
   for (const [key, value] of Object.entries(options)) {
     if (value !== undefined && (key === 'allowPrivateHosts' ? typeof value !== 'boolean' : typeof value !== 'function')) throw failure('SCM_INVALID_INPUT');
   }
-  // Private networks are allowed only for a custom host (Bitbucket Data Center). A hosted profile worker
+  // Private networks are allowed only for a custom host (Bitbucket Data Center, GitLab Self-Managed). A hosted profile worker
   // keeps the public-only rule unless its operator opts in, so one tenant cannot reach the host's network.
   const allowPrivateHosts = options.allowPrivateHosts ?? (!process.env.THREATLINT_PROFILE_WORKER || process.env.THREATLINT_SCM_ALLOW_PRIVATE_HOSTS === '1');
   const lookup = options.lookup || nativeLookup;
@@ -528,7 +568,7 @@ options = {}) {
       let response;
       try {
         response = await fetch(url, { method: 'GET', redirect: 'manual', signal, credentials: 'omit', cache: 'no-store', headers: apiHeaders(connection),
-          ...(connection.allowPrivate ? { allowPrivate: true } : {}), ...(connection.provider === 'bitbucket-server' ? { customHost: true } : {}) });
+          ...(connection.allowPrivate ? { allowPrivate: true } : {}), ...(connection.customHost ? { customHost: true } : {}) });
         validateApiResponse(response, url, maxBytes);
         const body = await readBoundedBody(response.body, signal, maxBytes);
         const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
@@ -600,34 +640,59 @@ options = {}) {
     connection.nextPage += 1;
     return repositories;
   }
+  async function gitlabPage(connection, page, signal) {
+    // With a group filter: that group and its subgroups. Without: every project the token's user is a member of.
+    const pathname = connection.organization ? `/api/v4/groups/${encode(connection.organization)}/projects` : '/api/v4/projects';
+    const result = await requestJson(connection, pathname, { ...(connection.organization ? { include_subgroups: 'true' } : { membership: 'true' }),
+      archived: 'false', per_page: PAGE_SIZE, page, order_by: 'path', sort: 'asc' }, signal);
+    const items = arrayBody(result.data);
+    const repositories = items.map(item => normalizeRepository(connection, item));
+    const hasMore = gitlabHasMore(result.response, items.length, page);
+    remember(connection, repositories);
+    connection.nextPage = page + 1;
+    connection.complete = !hasMore;
+    return repositories;
+  }
   async function loadRepositoryPage(connection, signal) {
     if (connection.azurePaged) return azurePage(connection, signal);
     if (connection.provider === 'bitbucket') return bitbucketPage(connection, connection.nextPage, signal);
     if (connection.provider === 'bitbucket-server') return serverPage(connection, signal);
+    if (connection.provider === 'gitlab') return gitlabPage(connection, connection.nextPage, signal);
     return githubPage(connection, connection.nextPage, signal);
   }
   const connect = publicAsync(async (input = {}) => {
     objectInput(input, ['provider', 'token', 'organization', 'email', 'baseUrl']);
-    const { provider, token, organization } = input;
+    const { provider, token } = input;
     if (typeof provider !== 'string' || !Object.hasOwn(SOURCE_MANAGER_CAPABILITIES.providers, provider)) throw failure('SCM_INVALID_PROVIDER');
+    // GitLab's group filter and base URL are optional; an empty value means none (gitlab.com, every member project).
+    const optional = value => (provider === 'gitlab' && value === '' ? undefined : value);
+    const organization = optional(input.organization), baseUrl = optional(input.baseUrl);
     if (typeof token !== 'string' || token.length < 8 || token.length > 4096 || /[^\x21-\x7e]/.test(token)) throw failure('SCM_INVALID_TOKEN');
     if (provider === 'bitbucket') {
       if (typeof organization !== 'string' || !/^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$/.test(organization)) throw failure('SCM_INVALID_ORGANIZATION');
     } else if (provider === 'bitbucket-server') {
       if (organization !== undefined) throw failure('SCM_INVALID_ORGANIZATION');
+    } else if (provider === 'gitlab') {
+      if (organization !== undefined) gitlabPath(organization, 1, 20, 255, 'SCM_INVALID_ORGANIZATION');
     } else if ((provider === 'azure-devops' || organization !== undefined)
         && (typeof organization !== 'string' || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,48}[A-Za-z0-9])?$/.test(organization)
           || (provider === 'github' && organization.length > 39))) throw failure('SCM_INVALID_ORGANIZATION');
     const email = input.email === undefined || input.email === '' ? undefined : input.email;
     if (email !== undefined && (provider !== 'bitbucket' || typeof email !== 'string' || email.length > 254
         || !/^[^\s@:]{1,64}@[A-Za-z0-9.-]{1,189}\.[A-Za-z]{2,24}$/.test(email))) throw failure('SCM_INVALID_EMAIL');
-    if ((provider === 'bitbucket-server') !== (input.baseUrl !== undefined)) throw failure(provider === 'bitbucket-server' ? 'SCM_INVALID_HOST' : 'SCM_INVALID_INPUT');
-    const apiBase = provider === 'bitbucket-server' ? serverBase(input.baseUrl) : undefined;
+    if (provider === 'bitbucket-server' ? baseUrl === undefined : provider !== 'gitlab' && baseUrl !== undefined) {
+      throw failure(provider === 'bitbucket-server' ? 'SCM_INVALID_HOST' : 'SCM_INVALID_INPUT');
+    }
+    const gitlabCom = SOURCE_MANAGER_CAPABILITIES.providers.gitlab.apiOrigin;
+    const apiBase = baseUrl !== undefined ? serverBase(baseUrl) : provider === 'gitlab' ? gitlabCom : undefined;
+    // gitlab.com is a fixed public origin: no port, context path, or private-network exception.
+    if (provider === 'gitlab' && new URL(apiBase).hostname === 'gitlab.com' && apiBase !== gitlabCom) throw failure('SCM_INVALID_HOST');
+    const customHost = provider === 'bitbucket-server' || (provider === 'gitlab' && apiBase !== gitlabCom);
     if (connections.size + pendingConnections >= MAX_CONNECTIONS) throw failure('SCM_LIMIT');
     pendingConnections++;
-    const connection = { id: randomUUID(), provider, token, organization: organization?.toLowerCase(), email, apiBase,
-      allowPrivate: provider === 'bitbucket-server' && allowPrivateHosts,
-      host: { github: 'github.com', bitbucket: 'bitbucket.org', 'bitbucket-server': apiBase && new URL(apiBase).host }[provider] || 'dev.azure.com', repositories: new Map(), inventory: [],
+    const connection = { id: randomUUID(), provider, token, organization: organization?.toLowerCase(), email, apiBase, customHost,
+      allowPrivate: customHost && allowPrivateHosts,
+      host: apiBase ? new URL(apiBase).host : { github: 'github.com', bitbucket: 'bitbucket.org' }[provider] || 'dev.azure.com', repositories: new Map(), inventory: [],
       branchPages: new Map(), nextPage: 1, complete: false, queue: Promise.resolve(), controller: new AbortController(), closed: false };
     try {
       if (provider === 'github') {
@@ -650,6 +715,10 @@ options = {}) {
         await serverPage(connection);
         connection.account = connection.host;
         connection.label = `Bitbucket Data Center · ${connection.host}`;
+      } else if (provider === 'gitlab') {
+        await gitlabPage(connection, 1);
+        connection.account = connection.host;
+        connection.label = `GitLab · ${connection.host}${connection.organization ? ` · ${connection.organization}` : ''}`;
       } else {
         // ADO Repositories - List has no $top/$skip pagination. Bound the entire
         // snapshot by both bytes and count, then serve stable local 100-item pages.
@@ -756,6 +825,11 @@ options = {}) {
     if (more) state.cursors.set(current + 1, String(next));
     return { names, hasMore: more };
   }
+  async function gitlabBranchPage(connection, repo, current, signal) {
+    const result = await requestJson(connection, `/api/v4/projects/${encode(repo.projectId)}/repository/branches`, { per_page: PAGE_SIZE, page: current }, signal);
+    const items = arrayBody(result.data);
+    return { names: items.map(item => branchName(item?.name, 'SCM_INVALID_RESPONSE')), hasMore: gitlabHasMore(result.response, items.length, current) };
+  }
   function branchState(connection, repo) {
     let state = connection.branchPages.get(repo.id);
     if (!state) {
@@ -769,18 +843,20 @@ options = {}) {
     const fetched = connection.provider === 'github' ? githubBranchPage(connection, repo, current, signal)
       : connection.provider === 'bitbucket' ? bitbucketBranchPage(connection, repo, current, signal)
         : connection.provider === 'bitbucket-server' ? serverBranchPage(connection, repo, state, current, signal)
-          : azureBranchPage(connection, repo, state, current, signal);
+          : connection.provider === 'gitlab' ? gitlabBranchPage(connection, repo, current, signal)
+            : azureBranchPage(connection, repo, state, current, signal);
     const { names, hasMore } = await fetched;
     names.forEach(name => assertNonsecret(connection, name));
     assertActive(connection);
     state.pages.set(current, { branches: [...new Set(names)].map(name => ({ name })), page: current, hasMore: current < MAX_PAGE && hasMore });
   }
   // Azure continuation tokens and Data Center start offsets chain page to page, so those pages load strictly
-  // in order (GitHub and Bitbucket Cloud pages are direct).
-  async function loadBranchPages(connection, repo, state, page, signal, current = ['github', 'bitbucket'].includes(connection.provider) ? page : 1) {
+  // in order (GitHub, Bitbucket Cloud and GitLab pages are direct).
+  const directPages = connection => ['github', 'bitbucket', 'gitlab'].includes(connection.provider);
+  async function loadBranchPages(connection, repo, state, page, signal, current = directPages(connection) ? page : 1) {
     if (current > page) return null;
     if (!state.pages.has(current)) {
-      if (!['github', 'bitbucket'].includes(connection.provider) && !state.cursors.has(current)) return { branches: [], page, hasMore: false };
+      if (!directPages(connection) && !state.cursors.has(current)) return { branches: [], page, hasMore: false };
       await fetchBranchPage(connection, repo, state, current, signal);
     }
     return loadBranchPages(connection, repo, state, page, signal, current + 1);
@@ -810,6 +886,10 @@ options = {}) {
     } else if (connection.provider === 'bitbucket-server') {
       const { data } = await requestJson(connection, `${serverRepoPath(repo)}/branches`, { filterText: branch, limit: PAGE_SIZE, start: 0 }, signal);
       commit = arrayBody(data, 'values').find(ref => ref?.displayId === branch && ref?.id === `refs/heads/${branch}`)?.latestCommit;
+    } else if (connection.provider === 'gitlab') {
+      const { data } = await requestJson(connection, `/api/v4/projects/${encode(repo.projectId)}/repository/branches/${encode(branch)}`, {}, signal);
+      if (data?.name !== branch) throw failure('SCM_BRANCH_NOT_FOUND');
+      commit = data.commit?.id;
     } else {
       const { data } = await requestJson(connection, `/${encode(connection.organization)}/${encode(repo.projectId)}/_apis/git/repositories/${encode(repo.id)}/refs`, {
         'api-version': '7.1', filter: `heads/${branch}`, '$top': PAGE_SIZE,
@@ -872,7 +952,7 @@ options = {}) {
       const expectedCommit = await confirmBranch(connection, repo, branch);
       const cloneUrl = new URL(repo.cloneUrl);
       const host = cloneUrl.hostname;
-      const addresses = await deadline(connection, API_TIMEOUT_MS, signal => resolveHost(lookup, host, signal, { allowPrivate: connection.allowPrivate, customHost: connection.provider === 'bitbucket-server' }));
+      const addresses = await deadline(connection, API_TIMEOUT_MS, signal => resolveHost(lookup, host, signal, { allowPrivate: connection.allowPrivate, customHost: connection.customHost }));
       const resolve = pinnedResolve(host, addresses, Number(cloneUrl.port) || 443);
       assertActive(connection);
       try { tempDir = await allocateDirectory('threatlint-scm-'); }
@@ -908,7 +988,7 @@ options = {}) {
     return Object.freeze({ provider: connection.provider, token: connection.token, account: connection.account,
       ...(connection.organization ? { organization: connection.organization } : {}),
       ...(connection.email ? { email: connection.email } : {}),
-      ...(connection.provider === 'bitbucket-server' ? { apiBase: connection.apiBase } : {}),
+      ...(['bitbucket-server', 'gitlab'].includes(connection.provider) ? { apiBase: connection.apiBase } : {}),
       ...(connection.provider === 'github' ? { kind: connection.kind || 'user', apiBase: 'https://api.github.com' } : {}) });
   }
   function disconnect(id) {
