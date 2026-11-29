@@ -10,7 +10,7 @@ SPEC = importlib.util.spec_from_file_location('appsec_configuration', ROOT / '.g
 CONFIGURATION = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CONFIGURATION)
 AUTOMATIC_WORKFLOWS = [
-    'appsec-api-security', 'appsec-auth-review', 'appsec-cicd-audit',
+    'appsec-api-security', 'appsec-auth-review', 'appsec-chain-findings', 'appsec-cicd-audit',
     'appsec-compliance-check', 'appsec-dependency-audit', 'appsec-detect-xshell', 'appsec-iac-review',
     'appsec-pr-review', 'appsec-red-team', 'appsec-scheduled', 'appsec-secrets-scan',
 ]

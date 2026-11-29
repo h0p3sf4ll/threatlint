@@ -1,0 +1,59 @@
+# threatlint/azure-pipelines/chain-findings.yml
+# Reusable template: chain existing ThreatLint findings into higher-criticality attack chains with
+# appsec-chain-analyst. It needs prior findings: pass the report (Markdown, SARIF or JSON; up to 5 MB)
+# that earlier jobs produced, for example after a DownloadPipelineArtifact step.
+#
+# Usage:
+#   - template: azure-pipelines/chain-findings.yml@threatlint
+#     parameters:
+#       findingsFile: $(Pipeline.Workspace)/appsec-reports/combined.md
+#       anthropicApiKey: $(ANTHROPIC_API_KEY)
+#       dependsOn: [AppsecSecretsScan, AppsecDetectXShell]
+
+parameters:
+  - name: findingsFile
+    type: string
+  - name: provider
+    type: string
+    default: claude
+    values: [claude, openai, github-models]
+  - name: target
+    type: string
+    default: ''
+  - name: model
+    type: string
+    default: ''
+  - name: failOnSeverity
+    type: string
+    default: ''
+  - name: gateMode
+    type: string
+    default: warn
+    values: [warn, fail]
+  - name: anthropicApiKey
+    type: string
+    default: ''
+  - name: openaiApiKey
+    type: string
+    default: ''
+  - name: githubToken
+    type: string
+    default: $(System.AccessToken)
+  - name: dependsOn
+    type: object
+    default: []
+
+jobs:
+  - template: templates/threatlint-job.yml
+    parameters:
+      agents: [appsec-chain-analyst]
+      provider: ${{ parameters.provider }}
+      model: ${{ parameters.model }}
+      target: ${{ parameters.target }}
+      findingsFile: ${{ parameters.findingsFile }}
+      failOnSeverity: ${{ parameters.failOnSeverity }}
+      gateMode: ${{ parameters.gateMode }}
+      anthropicApiKey: ${{ parameters.anthropicApiKey }}
+      openaiApiKey: ${{ parameters.openaiApiKey }}
+      githubToken: ${{ parameters.githubToken }}
+      dependsOn: ${{ parameters.dependsOn }}

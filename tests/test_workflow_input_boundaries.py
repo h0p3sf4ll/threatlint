@@ -15,7 +15,7 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 
 
 @pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="Requires a POSIX workflow shell")
-@pytest.mark.parametrize("workflow", ["attack-tree", "compliance-check", "iac-review", "red-team", "threat-model"])
+@pytest.mark.parametrize("workflow", ["attack-tree", "chain-findings", "compliance-check", "iac-review", "red-team", "threat-model"])
 def test_workflow_dispatch_target_cannot_become_shell_code(tmp_path, workflow):
     text = (WORKFLOWS / f"appsec-{workflow}.yml").read_text()
     step = re.search(r"      - name: Run [^\n]+\(OpenAI / GitHub Models\)\n(.*?)(?=\n      - |\Z)", text, re.S).group(1)

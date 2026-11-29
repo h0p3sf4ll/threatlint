@@ -190,6 +190,14 @@ credentials: `THREATLINT_FLEET_GITHUB_TOKEN` (contents and metadata read, or a G
 installation token), `THREATLINT_FLEET_ADO_PAT` (Code read), and the
 `THREATLINT_FLEET_ADO_ORG` variable.
 
+## Chaining findings into attack chains
+
+`appsec-chain-analyst` turns findings that other ThreatLint runs already produced into attack chains, rating a chain above its most severe finding only when every link is verified in source, and naming the cheapest fix that breaks it.
+
+**GitHub Actions:** `.github/workflows/appsec-chain-findings.yml` (**AppSec Chain Findings**) runs after **AppSec Scheduled Review** succeeds on the default branch, weekly (Monday 09:00 UTC), and on demand with optional `target` and `lookback_days` (1-90, default 14) inputs. It downloads the newest report artifact of each other AppSec workflow from that window (`appsec-<kind>-report-<run id>`; it needs `actions: read`), treats them as untrusted data, and then reports, uploads SARIF (tool `appsec-chain-analyst`, finding prefix `FC`), gates and opens issues like the other workflows. With no recent reports it exits with a notice and spends nothing on a model.
+
+**Azure Pipelines:** `azure-pipelines/chain-findings.yml` wraps the shared job template; pass the prior report as `findingsFile` (Markdown, SARIF or JSON, up to 5 MB), for example after a `DownloadPipelineArtifact` step, and list the producing jobs in `dependsOn`.
+
 ## Gating
 
 The gate step runs [`gate_report.py`](../.github/scripts/gate_report.py) on findings at or above
