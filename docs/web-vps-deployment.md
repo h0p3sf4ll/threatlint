@@ -8,7 +8,7 @@ First inspect the Spaceship account for an existing VPS and confirm administrati
 
 The current shared-hosting plan supports managed Node applications, but its shared-account policy prohibits standalone daemons. It cannot provide the Docker Engine, bridges and per-profile volumes required by this deployment. Do not upload the application into the marketing site's FTPS document root or switch the public app to development process mode. [Node hosting guide](https://www.spaceship.com/knowledgebase/setup-nodejs-application-spaceship-hosting/), [shared-hosting policy](https://www.spaceship.com/legal/hosting-aup/).
 
-Use an Ubuntu server with Node.js **22.23.4 or later** on the 22 LTS line (earlier 22.x releases are affected by CVE-2026-111497), the npm bundled with it, Docker Engine and Git. Install Node from its [official distribution](https://nodejs.org/en/download) and Docker using the [official Ubuntu instructions](https://docs.docker.com/engine/install/ubuntu/). Install the reverse proxy and certificate client:
+Use an Ubuntu server with Node.js **22.23.4 or later** on the 22 LTS line (earlier 22.x releases are affected by CVE-2026-111497), npm **12.2.3**, Docker Engine and Git. Install Node from its [official distribution](https://nodejs.org/en/download) and Docker using the [official Ubuntu instructions](https://docs.docker.com/engine/install/ubuntu/). Install the reverse proxy and certificate client:
 
 ```sh
 sudo apt-get update
@@ -133,9 +133,9 @@ Mocked-issuer tests and local process-mode tests do not establish these live res
 
 Keep the application checkout, gateway state, company registry and Docker volumes distinct. To update, stop `threatlint-web`, select the reviewed release in `/opt/threatlint/current`, install production dependencies, rebuild the profile image and restart the service. Stopping the gateway closes its active workers while preserving volumes.
 
-### Upgrade Node.js
+### Upgrade Node.js and npm
 
-Run this before a release update whenever `node -v` reports a version below 22.23.4. It installs the latest Node.js 22 LTS from the official distribution, verifies it against the published checksums, and keeps the npm that ships with that release:
+Run this before a release update whenever `node -v` reports a version below 22.23.4 or `npm -v` is not 12.2.3. It installs the latest Node.js 22 LTS from the official distribution, verifies it against the published checksums, and pins npm:
 
 ```sh
 sudo systemctl stop threatlint-web
@@ -146,19 +146,16 @@ curl -fsSLO "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-linux-
 curl -fsSLO "https://nodejs.org/dist/${NODE_VERSION}/SHASUMS256.txt"
 grep " node-${NODE_VERSION}-linux-${ARCH}.tar.xz$" SHASUMS256.txt | sha256sum -c -
 sudo tar -xJf "node-${NODE_VERSION}-linux-${ARCH}.tar.xz" -C /usr/local --strip-components=1 --exclude=CHANGELOG.md --exclude=LICENSE --exclude=README.md
+sudo npm install --global npm@12.2.3
 node -v   # v22.23.4 or later
-npm -v    # the npm bundled with that Node release (10.9.x on Node 22)
+npm -v    # 12.2.3
 ```
 
-If a server was moved to npm 12 by an earlier version of the update script, return it to the bundled npm:
-
-```sh
-sudo npm install --global "npm@$(curl -fsSL https://nodejs.org/dist/index.json | python3 -c "import json,sys; print(next(r['npm'] for r in json.load(sys.stdin) if r['version'] == sys.argv[1]))" "$(node -v)")"
-```
+npm 12 runs dependency install scripts only for packages on its `allow-scripts` list. The gateway installs with `--ignore-scripts`, so nothing changes for it.
 
 ### Update to a release
 
-The reviewed script `scripts/update-app-server.sh` does all of this in one run, including the Node.js upgrade and returning npm to the version bundled with Node, and rolls the app back to the previous release, dependencies and profile image if the new one fails its health check. It builds the profile image as `threatlint-profile:<commit>`, points `THREATLINT_PROFILE_IMAGE` in `web.env` at it (keeping a timestamped `web.env.bak-*`), and after a successful update removes older `threatlint-profile` images, keeping the new one and one version back for a revert. Run it as root with the release's full commit SHA:
+The reviewed script `scripts/update-app-server.sh` does all of this in one run, including the Node.js and npm upgrade, and rolls the app back to the previous release, dependencies and profile image if the new one fails its health check. It builds the profile image as `threatlint-profile:<commit>`, points `THREATLINT_PROFILE_IMAGE` in `web.env` at it (keeping a timestamped `web.env.bak-*`), and after a successful update removes older `threatlint-profile` images, keeping the new one and one version back for a revert. Run it as root with the release's full commit SHA:
 
 ```sh
 sudo git -C /opt/threatlint/current fetch origin main

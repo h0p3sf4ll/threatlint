@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07131b">
+  <meta name="description" content="Severity scores price risk one finding at a time. Attackers buy in bundles. ThreatLint's chain analyst links findings into verified attack chains and names the one fix that breaks each, so remediation goes where the risk is.">
+  <meta name="author" content="Amelio Wright, MBA">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="True risk lives in the chain: prioritize remediation by attack path, not by finding">
+  <meta property="og:description" content="Why a medium and a low can add up to a critical, and how ThreatLint's chain analyst ranks remediation by verified attack-chain risk.">
+  <meta property="og:url" content="https://threatlint.dev/blog/attack-chain-prioritization/">
+  <meta property="og:site_name" content="ThreatLint">
+  <meta property="article:published_time" content="2026-11-29">
+  <meta name="twitter:card" content="summary">
+  <link rel="canonical" href="https://threatlint.dev/blog/attack-chain-prioritization/">
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/blog/blog.css">
+  <title>True risk lives in the chain: prioritize by attack path — ThreatLint</title>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <nav class="nav-shell container" aria-label="Primary">
+      <a class="brand" href="/" aria-label="ThreatLint home">
+        <img src="/assets/mark.svg" width="38" height="42" alt="">
+        <span>threat<span class="brand-light">lint</span><small>APPLICATION SECURITY</small></span>
+      </a>
+      <div class="nav-links">
+        <a href="/#capabilities">Capabilities</a>
+        <a href="/blog/" aria-current="page">Blog</a>
+        <a href="/docs/">Docs</a>
+        <a href="https://github.com/h0p3sf4ll/threatlint" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+      <a class="nav-action nav-login" href="https://app.threatlint.dev">Log in <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+
+  <main id="main" class="post container">
+    <article>
+      <header class="post-header">
+        <a class="post-back" href="/blog/"><span aria-hidden="true">←</span> All posts</a>
+        <div class="section-kicker">SECURITY BRIEFING · ATTACK CHAINS</div>
+        <h1>True risk lives in the chain: prioritize remediation by attack path, not by finding</h1>
+        <p class="post-dek">Your backlog prices risk one finding at a time. Attackers buy in bundles. ThreatLint's chain analyst links findings into verified attack chains and names the one fix that breaks each. Same engineering budget, far more risk retired.</p>
+        <div class="byline">
+          <a class="byline-author" href="https://www.linkedin.com/in/ameliowright" target="_blank" rel="noopener noreferrer author">
+            <img src="/assets/authors/amelio-wright.jpg" width="56" height="56" alt="Amelio Wright">
+            <span><strong>Amelio Wright, MBA</strong><span>Connect on LinkedIn <span aria-hidden="true">↗</span></span></span>
+          </a>
+          <span class="byline-meta"><time datetime="2026-11-29">November 29, 2026</time> · 3 min read</span>
+        </div>
+      </header>
+
+      <section class="tldr" aria-labelledby="tldr-title">
+        <h2 id="tldr-title">The executive summary</h2>
+        <ul>
+          <li><strong>The mispricing.</strong> Severity scores rate findings in isolation. A "medium" and a "low" can combine into a critical breach, while a "high" with no path to anything material can wait.</li>
+          <li><strong>The capability.</strong> The chain analyst reads the findings you already have, links them where one step's gain unlocks the next, verifies every link in code, and rates the chain as a whole.</li>
+          <li><strong>The return.</strong> Fix the weakest link, the cheapest change that breaks the chain, and the whole path is retired. That is the most risk removed per engineering hour.</li>
+          <li><strong>The ask.</strong> Run it after every scheduled review, and rank the backlog by chain risk.</li>
+        </ul>
+      </section>
+
+      <h2>A medium plus a low can equal a critical</h2>
+      <figure class="post-figure">
+        <img src="/assets/blog/chain-medium-low-critical.svg" width="960" height="360" alt="Diagram, illustrative: anyone on the internet abuses an SSRF in an image fetcher (medium) to reach a cloud metadata endpoint that allows IMDSv1 and hands over the instance role's keys; the over-broad role (low) reads every bucket, so customer data is exfiltrated (critical). Enforcing IMDSv2 is the weakest link and breaks the chain.">
+        <figcaption>Rated one at a time, nothing here is urgent. Rated as a chain, it is a reportable breach.</figcaption>
+      </figure>
+      <p>Each finding passed triage on its own merits. Together they hand an anonymous attacker the customer database. The cheapest fix is not even on the findings list: one metadata setting severs the path.</p>
+
+      <h2>Why chain risk should set remediation order</h2>
+      <figure class="post-figure">
+        <img src="/assets/blog/chain-priority-matrix.svg" width="960" height="440" alt="Two-by-two matrix: severity on its own runs left to right, risk of the chain it enables runs bottom to top. Top left, hidden criticals to fix first, holds the SSRF and the over-broad role. Top right holds obvious criticals. Bottom right holds isolated highs to schedule. Bottom left is backlog.">
+        <figcaption>Severity lists sort left to right. Attackers sort bottom to top.</figcaption>
+      </figure>
+      <ul class="checks">
+        <li><strong>Capital goes where risk is.</strong> Weakest links first: often a setting or a permission, not a rewrite.</li>
+        <li><strong>Stop over-funding dead ends.</strong> An isolated high with no verified path can move to scheduled work.</li>
+        <li><strong>A plan you can defend.</strong> Every link cites file and line evidence a board, auditor or regulator can follow.</li>
+        <li><strong>A better metric.</strong> Report chains broken, not tickets closed.</li>
+      </ul>
+
+      <h2>How the chain analyst works</h2>
+      <figure class="post-figure">
+        <img src="/assets/blog/chain-analyst-flow.svg" width="960" height="300" alt="Six steps: collect existing findings; normalize what each needs and gives an attacker; link where one step's gain meets the next step's need; verify every link in code; rate the chain, raising severity only when every link holds; break the chain with the weakest-link fix, detections and regression tests.">
+        <figcaption>It uses the findings you already have: ThreatLint reports, SARIF, scanner exports and *-Shell results.</figcaption>
+      </figure>
+      <div class="callout">
+        <h3>Built to be trusted</h3>
+        <ul class="checks">
+          <li><strong>Evidence-gated.</strong> A chain rates above its worst finding only when every link is confirmed or plausible. One unverified link caps it.</li>
+          <li><strong>No invented steps.</strong> A missing link is reported as a coverage gap, never filled in.</li>
+          <li><strong>Read-only.</strong> It changes nothing and sends no traffic to live systems.</li>
+          <li><strong>Actionable.</strong> Each chain names its weakest link, a detection for every step, and regression tests to prove the fix.</li>
+        </ul>
+      </div>
+
+      <h2>Where to run it</h2>
+      <ul class="checks">
+        <li><strong>Workbench:</strong> Design &amp; threats → Attack paths → Finding chain analyst, on the model you choose.</li>
+        <li><strong>CI:</strong> the AppSec Chain Findings workflow runs after each scheduled review, every Monday, or on demand, and files SARIF and issues like any other ThreatLint check. An Azure Pipelines template is included.</li>
+      </ul>
+
+      <h2>Three questions for your next risk review</h2>
+      <ul class="questions">
+        <li>Which of our "mediums" sit on a path to customer data or production credentials?</li>
+        <li>What is the weakest link in each critical chain, and who owns it this sprint?</li>
+        <li>Is our backlog ranked by chain risk, or by isolated severity?</li>
+      </ul>
+
+      <section class="post-cta">
+        <h2>Rank your backlog by true risk</h2>
+        <p>Chain the findings you already have, fix the weakest links, and show the risk you retired. Need help? Email <a href="mailto:amelio@threatlint.dev">amelio@threatlint.dev</a>.</p>
+        <div class="actions actions-center">
+          <a class="button button-primary" href="https://app.threatlint.dev">Open ThreatLint <span aria-hidden="true">↗</span></a>
+          <a class="button button-outline" href="/docs/">Read the docs <span aria-hidden="true">↗</span></a>
+        </div>
+      </section>
+    </article>
+  </main>
+
+  <footer class="footer"><div class="container footer-inner"><div class="footer-brand"><img src="/assets/mark.svg" width="30" height="34" alt=""><div><strong>threatlint</strong><span>Find. Explain. Act.</span></div></div><div class="footer-links"><a href="mailto:amelio@threatlint.dev">Support &amp; contact: amelio@threatlint.dev</a><a href="/blog/">Blog</a><a href="https://github.com/h0p3sf4ll/threatlint" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://github.com/h0p3sf4ll/threatlint/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a></div><small>© 2026 ThreatLint. Evidence first.</small></div></footer>
+</body>
+</html>

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 300" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">How the ThreatLint chain analyst works</title>
+  <desc id="d">Six steps. Collect the findings you already have: ThreatLint reports, SARIF, scanner JSON and *-Shell results. Normalize each into what an attacker needs and what it gives them. Link findings where one step's gain meets the next step's need, inside the same trust boundary. Verify every link in code with file and line evidence. Rate the chain, raising severity only when every link holds. Break the chain: name the weakest link, plus detections and regression tests.</desc>
+  <rect width="960" height="300" rx="18" fill="#0c202a"/>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8ce5c7"/></marker>
+  </defs>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">FROM A LIST OF FINDINGS TO A RANKED SET OF ATTACK PATHS</text>
+  <g stroke-width="2" fill="#10283a" stroke="#81d7df">
+    <rect x="21" y="82" width="138" height="150" rx="14"/>
+    <rect x="177" y="82" width="138" height="150" rx="14"/>
+    <rect x="333" y="82" width="138" height="150" rx="14"/>
+    <rect x="489" y="82" width="138" height="150" rx="14"/>
+    <rect x="645" y="82" width="138" height="150" rx="14" fill="#2a2418" stroke="#f9cb8f"/>
+    <rect x="801" y="82" width="138" height="150" rx="14" fill="#123a35" stroke="#8ce5c7"/>
+  </g>
+  <g stroke="#8ce5c7" stroke-width="2">
+    <path d="M160 157H172" marker-end="url(#a)"/><path d="M316 157H328" marker-end="url(#a)"/>
+    <path d="M472 157H484" marker-end="url(#a)"/><path d="M628 157H640" marker-end="url(#a)"/>
+    <path d="M784 157H796" marker-end="url(#a)"/>
+  </g>
+  <g fill="#8ce5c7" font-size="22" font-weight="800" text-anchor="middle">
+    <text x="90" y="116">1</text><text x="246" y="116">2</text><text x="402" y="116">3</text>
+    <text x="558" y="116">4</text><text x="714" y="116" fill="#f9cb8f">5</text><text x="870" y="116">6</text>
+  </g>
+  <g fill="#edf6f5" font-size="14" font-weight="700" text-anchor="middle">
+    <text x="90" y="146">Collect</text>
+    <text x="246" y="146">Normalize</text>
+    <text x="402" y="146">Link</text>
+    <text x="558" y="146">Verify in code</text>
+    <text x="714" y="146">Rate the chain</text>
+    <text x="870" y="146">Break the chain</text>
+  </g>
+  <g fill="#9db1b6" font-size="11" text-anchor="middle">
+    <text x="90" y="172">reports, SARIF,</text><text x="90" y="188">scanners, *-Shell</text><text x="90" y="204">results you have</text>
+    <text x="246" y="172">what each finding</text><text x="246" y="188">needs, and what</text><text x="246" y="204">it gives an attacker</text>
+    <text x="402" y="172">one step's gain</text><text x="402" y="188">meets the next</text><text x="402" y="204">step's need</text>
+    <text x="558" y="172">every link cited</text><text x="558" y="188">at file:line,</text><text x="558" y="204">same trust boundary</text>
+    <text x="714" y="172">uplift only when</text><text x="714" y="188">every link holds;</text><text x="714" y="204">a weak link caps it</text>
+    <text x="870" y="172">weakest link fix,</text><text x="870" y="188">detections and</text><text x="870" y="204">regression tests</text>
+  </g>
+  <text x="28" y="270" fill="#9db1b6" font-size="13">Read-only and evidence-gated: it never invents a step to complete a chain. A missing step is reported as a coverage gap.</text>
+</svg>

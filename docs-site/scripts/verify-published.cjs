@@ -61,7 +61,8 @@ function collectTargets(base) {
     if (!existing) targets.set(target.resource, target);
   };
   for (const name of ['index.html', 'styles.css', 'assets/mark.svg', 'robots.txt', 'sitemap.xml',
-    'blog/index.html', 'blog/blog.css', 'blog/2shell-code-scanning/index.html',
+    'blog/index.html', 'blog/blog.css', 'blog/2shell-code-scanning/index.html', 'blog/attack-chain-prioritization/index.html',
+    'assets/blog/chain-medium-low-critical.svg', 'assets/blog/chain-priority-matrix.svg', 'assets/blog/chain-analyst-flow.svg',
     'assets/authors/amelio-wright.jpg', 'assets/blog/react2shell-attack-path.svg', 'assets/blog/php2shell-attack-path.svg', 'assets/blog/detect-2shell-fleet-flow.svg']) {
     const resource = name === 'index.html' ? '/' : '/' + name.replace(/(^|\/)index\.html$/, '$1');
     add({ resource, kind: 'root', expected: localBytes(path.join(ROOT, name)) });

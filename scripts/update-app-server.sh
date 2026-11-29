@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Update the app.threatlint.dev gateway VPS to a reviewed release, keeping Node.js patched and npm bundled.
+# Update the app.threatlint.dev gateway VPS to a reviewed release, with Node.js and npm upgrades.
 #
 # Usage (as root on the VPS, from the existing checkout):
 #   git -C /opt/threatlint/current fetch origin main
@@ -9,9 +9,9 @@
 #   1. Preflight: root, clean checkout, release commit exists on origin/main; reads the profile image,
 #      mode and namespace the service is configured with in /etc/threatlint-web/web.env.
 #   2. Node.js: installs the latest official Node 22 LTS into /usr/local if the current one is older than
-#      22.23.4 (Node2Shell, CVE-2026-111497). The tarball is verified against nodejs.org's
-#      SHASUMS256.txt. The service's PATH puts /usr/local/bin first.
-#   3. npm: makes the global npm the version bundled with that Node release (nodejs.org's release index).
+#      22.23.4 (Node2Shell, CVE-2026-111497, and npm 12's floor). The tarball is verified against
+#      nodejs.org's SHASUMS256.txt. The service's PATH puts /usr/local/bin first.
+#   3. npm: installs npm 12.2.3 globally.
 #   4. App: stops threatlint-web, removes the namespace's profile containers (their volumes, i.e. saved
 #      profile data, are kept), checks out the release, `npm ci --omit=dev`, builds the profile image as
 #      threatlint-profile:<release> (labelled with the release), points THREATLINT_PROFILE_IMAGE in
@@ -30,6 +30,7 @@ APP=/opt/threatlint/current
 SERVICE=threatlint-web
 ENV_FILE=/etc/threatlint-web/web.env
 NODE_MIN=22.23.4
+NPM_VERSION=12.2.3
 HEALTH_URL=http://127.0.0.1:3000/healthz
 SYS_PATH=/usr/local/bin:/usr/bin:/bin
 
@@ -83,14 +84,9 @@ version_ge "$NODE_NOW" "$NODE_MIN" || die "node $NODE_NOW is still older than $N
 echo "node: v$NODE_NOW"
 
 # ─── 3. npm ──────────────────────────────────────────────────────────────────
-# npm is the version bundled with the installed Node release (recorded in nodejs.org's release index). This
-# also returns a server that an earlier version of this script moved to npm 12 to the bundled npm.
-NPM_VERSION="$(curl -fsSL https://nodejs.org/dist/index.json | python3 -c 'import json,sys; print(next(r["npm"] for r in json.load(sys.stdin) if r["version"] == sys.argv[1]))' "v$NODE_NOW")"
-[[ "$NPM_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "could not find the npm version bundled with node v$NODE_NOW"
 if [ "$(PATH=$SYS_PATH npm -v)" != "$NPM_VERSION" ]; then
-  log "Installing npm $NPM_VERSION (bundled with node v$NODE_NOW), replacing npm $(PATH=$SYS_PATH npm -v)"
+  log "Installing npm $NPM_VERSION"
   PATH=$SYS_PATH npm install -g --no-audit --no-fund "npm@$NPM_VERSION" >/dev/null
-  hash -r
 fi
 [ "$(PATH=$SYS_PATH npm -v)" = "$NPM_VERSION" ] || die "npm is not $NPM_VERSION"
 echo "npm: $NPM_VERSION"
