@@ -26,10 +26,21 @@ definitions:
           clone:
             depth: full
           script:
-            # The mirror is read with THREATLINT_CLONE_TOKEN (a repository access token with Repositories: Read), sent
-            # as a header so it never appears in a URL. Pin THREATLINT_REF to the same reviewed ref as the import.
-            - AUTH=""; [ -n "${THREATLINT_CLONE_TOKEN:-}" ] && AUTH="Authorization: Basic $(printf 'x-token-auth:%s' "$THREATLINT_CLONE_TOKEN" | base64 | tr -d '\n')"
-            - git init -q .threatlint && git -C .threatlint -c "http.extraHeader=${AUTH}" fetch -q --depth 1 "https://bitbucket.org/${BITBUCKET_WORKSPACE}/${THREATLINT_REPO:-threatlint}.git" "${THREATLINT_REF:?Set THREATLINT_REF to the reviewed Threatlint ref}" && git -C .threatlint checkout -q FETCH_HEAD
+            # The mirror is read with THREATLINT_CLONE_TOKEN (a repository access token with Repositories: Read). It is
+            # sent as a header, so it never appears in a URL, and git takes the header from its environment
+            # (GIT_CONFIG_*), so it never appears on a command line. The subshell ends with the fetch: later git
+            # commands, the runner and the agent do not inherit the header. Pin THREATLINT_REF to the same reviewed
+            # ref as the import.
+            - git init -q .threatlint
+            - |
+              (
+                if [ -n "${THREATLINT_CLONE_TOKEN:-}" ]; then
+                  GIT_CONFIG_VALUE_0="Authorization: Basic $(python3 -c 'import base64, os; print(base64.b64encode(("x-token-auth:" + os.environ["THREATLINT_CLONE_TOKEN"]).encode()).decode())')"
+                  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0
+                fi
+                git -C .threatlint fetch -q --depth 1 "https://bitbucket.org/${BITBUCKET_WORKSPACE}/${THREATLINT_REPO:-threatlint}.git" "${THREATLINT_REF:?Set THREATLINT_REF to the reviewed Threatlint ref}"
+              )
+            - git -C .threatlint checkout -q FETCH_HEAD
             - apt-get update -qq && apt-get install -y -qq nodejs npm > /dev/null
             - export TL_AGENT="${TL_AGENT:-appsec-code-reviewer}" TL_FAIL_ON="${TL_FAIL_ON:-high}" TL_GATE_MODE="${TL_GATE_MODE:-warn}"
             - export TL_ROOT=.threatlint TL_OUTPUT_DIR=threatlint-reports
