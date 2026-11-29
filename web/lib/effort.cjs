@@ -7,6 +7,7 @@
  * - Claude API / Bedrock: output_config.effort (with adaptive thinking so the higher levels take effect)
  * - Claude Code: --effort
  * - Codex CLI: -c model_reasoning_effort=...
+ * - Gemini (OpenAI-compatible Chat Completions): reasoning_effort
  * - OpenAI Responses (Daybreak): reasoning.effort; Chat Completions (OpenAI, Copilot, LM Studio): reasoning_effort
  */
 const CLAUDE = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -15,7 +16,7 @@ const BASIC = ['low', 'medium', 'high'];
 const EFFORT_LEVELS = Object.freeze({
   claude: CLAUDE, bedrock: CLAUDE, 'claude-code': CLAUDE,
   openai: OPENAI, codex: OPENAI, daybreak: OPENAI, 'daybreak-bedrock': OPENAI,
-  copilot: BASIC, lmstudio: BASIC,
+  gemini: BASIC, copilot: BASIC, lmstudio: BASIC,
 });
 
 /** Returns a valid effort for the provider, '' for the default, or null when the value is not accepted. */

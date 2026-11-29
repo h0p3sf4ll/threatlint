@@ -32,6 +32,7 @@ GENERAL_MODEL = 'claude-opus-5-5'
 PROVIDERS = {
     DEFAULT_PROVIDER: {'url': 'https://api.anthropic.com/v1/messages', 'model': GENERAL_MODEL, 'key': 'ANTHROPIC_API_KEY'},
     'openai': {'url': 'https://api.openai.com/v1/chat/completions', 'model': 'gpt-4o', 'key': 'OPENAI_API_KEY'},
+    'gemini': {'url': 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', 'model': 'gemini-3.8-flash', 'key': 'GEMINI_API_KEY'},
     'github-models': {'url': 'https://models.inference.ai.azure.com/chat/completions', 'model': 'openai/gpt-4o', 'key': 'GH_TOKEN'},
     'lmstudio': {'url': None, 'model': '', 'key': None},
 }
@@ -43,6 +44,7 @@ SECRET_PATTERNS = [
     (re.compile(r'\bsk-ant-[A-Za-z0-9_-]{16,}\b'), '[REDACTED API KEY]'),
     (re.compile(r'\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b'), '[REDACTED API KEY]'),
     (re.compile(r'\b(?:AKIA|ASIA)[A-Z0-9]{16}\b'), '[REDACTED AWS KEY]'),
+    (re.compile(r'\bAIza[0-9A-Za-z_-]{35}\b'), '[REDACTED GOOGLE API KEY]'),
     (re.compile(r'\bxox[abposr]-[A-Za-z0-9-]{10,}\b'), '[REDACTED SLACK TOKEN]'),
     (re.compile(r'\bAIza[0-9A-Za-z_-]{35}\b'), '[REDACTED GOOGLE KEY]'),
     (re.compile(r'(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{16,}'), r'\1 [REDACTED]'),

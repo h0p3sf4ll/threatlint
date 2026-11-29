@@ -254,17 +254,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--head", metavar="SHA",
         help="Head commit SHA (security-review only)")
     p_run.add_argument("--model", metavar="MODEL",
-        help="Model ID (default: auto-detect for lmstudio; gpt-5.6 for openai; "
+        help="Model ID (default: auto-detect for lmstudio; gpt-5.6 for openai; gemini-3.8-flash for gemini; "
              f"{_models.SCAN_MODEL} for claude, or THREATLINT_SCAN_MODEL; exact Bedrock ID for bedrock; "
              "gpt-6-sol for daybreak; fixed Bedrock Daybreak Blue ID for daybreak-bedrock)")
     p_run.add_argument("--provider", metavar="PROVIDER", default="lmstudio",
         choices=list(_RUN_PROVIDERS),
-        help="LLM provider: lmstudio (default), openai, claude, claude-code, codex, copilot (signed-in CLI), bedrock (Claude), "
+        help="LLM provider: lmstudio (default), openai, gemini (Google AI Studio key), claude, claude-code, codex, copilot (signed-in CLI), bedrock (Claude), "
              "daybreak (OpenAI API), or daybreak-bedrock (Amazon Bedrock)")
     p_run.add_argument("--daybreak-blue", action="store_true",
         help="Enable approved Daybreak Blue access for --provider codex (uses gpt-6-sol unless --model is set)")
     p_run.add_argument("--api-key", metavar="KEY", dest="api_key",
-        help="API key for the provider (or set OPENAI_API_KEY / ANTHROPIC_API_KEY / AWS_BEARER_TOKEN_BEDROCK / BEDROCK_API_KEY)")
+        help="API key for the provider (or set OPENAI_API_KEY / GEMINI_API_KEY / ANTHROPIC_API_KEY / AWS_BEARER_TOKEN_BEDROCK / BEDROCK_API_KEY)")
     p_run.add_argument("--bedrock-region", metavar="REGION",
         help="Bedrock AWS region (default: AWS_REGION / AWS_DEFAULT_REGION, then ~/.claude/settings.json env, then us-east-1)")
     p_run.add_argument("--base-url", metavar="URL", default="http://localhost:1234/v1",

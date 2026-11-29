@@ -188,3 +188,20 @@ h1{font-size:clamp(45px,5.3vw,75px);line-height:1.11;font-weight:800;margin:29px
 .contribute-areas p{font-size:13px;line-height:1.7;color:#9eafb5;margin:0}
 @media(max-width:760px){.contribute-panel{grid-template-columns:1fr;padding:28px;gap:26px}}
 @media(max-width:760px){.nav-links{flex-wrap:wrap;justify-content:flex-start;column-gap:16px;row-gap:8px}.nav-links a{white-space:nowrap}}
+
+/* One roof: scanners → deterministic findings → AI consolidation → findings that matter */
+.roof-flow{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,1fr);gap:16px;counter-reset:none}
+.roof-stage{position:relative;padding:26px;border:1px solid var(--line);border-radius:var(--radius);background:linear-gradient(140deg,#10252e,#0a1a23)}
+.roof-stage:not(:last-child)::after{content:"→";position:absolute;right:-14px;top:50%;transform:translateY(-50%);color:var(--mint);font-weight:800;z-index:1}
+.roof-stage h3{font-size:19px;margin:10px 0 8px}
+.roof-stage p{font-size:14px;color:#a4b7ba;line-height:1.7;margin:0}
+.roof-step{font-size:11px;letter-spacing:2px;font-weight:800;color:var(--mint)}
+.roof-stage-result{border-color:rgba(140,229,199,.45);background:radial-gradient(ellipse at top left,rgba(56,134,123,.22),transparent 65%),#102630}
+.roof-why{margin:26px 0 34px;padding:22px 26px;border-left:3px solid var(--mint);background:rgba(12,31,41,.72);border-radius:0 14px 14px 0}
+.roof-why p{margin:0;color:#c4d4d6;line-height:1.75;font-size:15px}
+.roof-groups{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.roof-group{padding:22px;border:1px solid var(--line);border-radius:14px;background:rgba(12,31,41,.72)}
+.roof-group h3{font-size:14px;letter-spacing:.4px;margin:0 0 8px;color:var(--aqua)}
+.roof-group p{margin:0;font-size:14px;color:#a4b7ba;line-height:1.7}
+@media(max-width:1000px){.roof-flow{grid-template-columns:repeat(2,1fr)}.roof-stage:nth-child(2)::after{display:none}.roof-groups{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:760px){.roof-flow,.roof-groups{grid-template-columns:1fr}.roof-stage:not(:last-child)::after{content:"↓";right:50%;top:auto;bottom:-15px;transform:translateX(50%)}}

@@ -67,12 +67,15 @@ class _StreamTurn:
         function = call.get("function") or {}
         current["name"] += function.get("name") or ""
         current["args"] += function.get("arguments") or ""
+        if isinstance(call.get("extra_content"), dict):  # Gemini 3 thought signature; must be returned with the call.
+            current["extra_content"] = call["extra_content"]
 
     def assistant_message(self) -> dict:
         message: dict = {"role": "assistant", "content": self.text or None}
         if self.calls:
             message["tool_calls"] = [{"id": call["id"], "type": "function",
-                                      "function": {"name": call["name"], "arguments": call["args"]}}
+                                      "function": {"name": call["name"], "arguments": call["args"]},
+                                      **({"extra_content": call["extra_content"]} if call.get("extra_content") else {})}
                                      for call in self.calls.values()]
         return message
 

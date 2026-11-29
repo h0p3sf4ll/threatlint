@@ -24,7 +24,7 @@ Azure Pipelines (reads TL_EVENT_JSON from the service-hook webhook, SYSTEM_COLLE
 SYSTEM_ACCESSTOKEN):
     python3 threatlint_chat.py --platform azure-devops --provider openai
 
-Providers: claude (ANTHROPIC_API_KEY), openai (OPENAI_API_KEY), github-models (GH_TOKEN),
+Providers: claude (ANTHROPIC_API_KEY), openai (OPENAI_API_KEY), gemini (GEMINI_API_KEY), github-models (GH_TOKEN),
 lmstudio (LMSTUDIO_BASE_URL, LMSTUDIO_MODEL). Dependency-free: only the standard library.
 When copying outside a checkout, include all sibling _chat_*.py modules.
 """

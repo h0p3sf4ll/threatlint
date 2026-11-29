@@ -72,6 +72,23 @@ function registerTriageRoutes(app, { reports, scannerPolicies, integrations = {}
       return { scanner: 'trivy', action: 'saved-local-policy', appliedLocally, content, filename: '.trivyignore.yaml', expires,
         detail: appliedLocally ? 'Approved exception saved for future Workbench Trivy scans of these exact file bytes. Changed files require a new review. The downloadable policy supports external Trivy runs; no validation scan was run by this action.' : 'Path-scoped policy saved with this report. Merge it into your Trivy ignore policy and pass --ignorefile .trivyignore.yaml on subsequent scans. No matching source file was available for automatic Workbench tuning.' };
     }
+    if (origin === 'codesonar' || origin === 'datadog-saist') {
+      let target;
+      try { target = field(finding.body, 'Scanner target') ? JSON.parse(field(finding.body, 'Scanner target')) : report.source?.tuning; } catch { target = null; }
+      if (!target || typeof target.rule !== 'string' || !target.rule || target.rule.length > 200 || /[\r\n]/.test(target.rule) || typeof target.path !== 'string' || !target.path || target.path.length > 600 || /[\r\n*?\[\]{}]/.test(target.path)) throw new HttpError('This finding has no exact rule and file to scope an exception to', 409);
+      const label = origin === 'codesonar' ? 'CodeSonar' : 'Datadog SAIST';
+      const expires = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
+      // A scoped record, not a rule change: one rule, one file, one line, with the review that justified it.
+      const record = { scanner: origin, rule: target.rule, path: target.path, ...(Number.isInteger(target.line) ? { line: target.line } : {}),
+        disposition: 'FALSE POSITIVE', statement: `False positive per Threatlint ${report.id}/${finding.id}: ${String(finding.title || '').slice(0, 200)}`, expires };
+      const content = `${JSON.stringify({ threatlintExceptions: [record] }, null, 2)}\n`;
+      const filename = `${origin}-false-positive-${finding.id}.json`;
+      fs.writeFileSync(require('node:path').join(require('node:path').dirname(report.mdPath), `${report.id}-${filename}`), content, { mode: 0o600 });
+      return { scanner: origin, action: 'prepared-exception', content, filename, type: 'application/json', expires,
+        detail: origin === 'codesonar'
+          ? `${label} exception prepared for ${target.rule} in ${target.path}. Mark the matching warning False Positive in the CodeSonar hub (warnings keep that state across analyses); the record documents the reviewed scope. Nothing was changed in CodeSonar.`
+          : `${label} exception prepared for ${target.rule} in ${target.path}. Suppress the matching finding in Datadog Code Security or your SAIST configuration; the record documents the reviewed scope. Nothing was changed in Datadog.` };
+    }
     throw new HttpError('Use the scanner-specific action for the recorded origin. Unknown scanner origins must be established before tuning.', 409);
   }));
 

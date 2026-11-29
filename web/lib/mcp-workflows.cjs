@@ -6,7 +6,7 @@ function registerWorkflowTools({ tool, z, id, workspace, securityScanner, review
   const mutate = { readOnly: false };
   const external = { readOnly: false, openWorld: true };
   const confirm = { confirm: z.literal(true) };
-  const provider = z.enum(['claude', 'claude-code', 'bedrock', 'daybreak', 'daybreak-bedrock', 'openai', 'copilot', 'codex', 'lmstudio']);
+  const provider = z.enum(['claude', 'claude-code', 'bedrock', 'daybreak', 'daybreak-bedrock', 'openai', 'gemini', 'copilot', 'codex', 'lmstudio']);
   const options = z.record(z.unknown()).optional().describe('Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.');
   const execution = z.object({
     mode: z.enum(['auto', 'sequential']).optional(), maxConcurrency: z.number().int().min(1).max(8).optional(),

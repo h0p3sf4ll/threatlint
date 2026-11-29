@@ -29,8 +29,9 @@ const MAX_ATTACHMENT = 5 * 1024 * 1024;
 const ATTACHMENT_PREVIEW = 100_000;
 const CONTEXT_BUDGET = 48_000;
 const MAX_SCOPE = 12_000;
-const PROVIDERS = ['claude', 'claude-code', 'bedrock', 'daybreak', 'daybreak-bedrock', 'openai', 'copilot', 'codex', 'lmstudio'];
+const PROVIDERS = ['claude', 'claude-code', 'bedrock', 'daybreak', 'daybreak-bedrock', 'openai', 'gemini', 'copilot', 'codex', 'lmstudio'];
 // Providers that authenticate themselves (no key passes through Threatlint).
+const GEMINI_API = require('./model-catalog.cjs').GEMINI_API;
 const KEYLESS = new Set(['lmstudio', 'claude-code', 'codex']);
 const SECRET_PATTERN = /(?:sk-|ghp_|github_pat_)[\w-]+/g;
 
@@ -74,7 +75,7 @@ function buildUserMessage(repoPath, target = '', chainContexts = [], attachment 
 function providerRequest(message, purpose = 'review') {
   const provider = message.provider || 'claude';
   if (!PROVIDERS.includes(provider)) throw new HttpError('Unknown model provider');
-  const sessionKey = { claude: message.apiKey, bedrock: message.bedrockApiKey, daybreak: message.openaiApiKey, 'daybreak-bedrock': message.bedrockApiKey, openai: message.openaiApiKey, copilot: message.copilotToken }[provider];
+  const sessionKey = { claude: message.apiKey, bedrock: message.bedrockApiKey, daybreak: message.openaiApiKey, 'daybreak-bedrock': message.bedrockApiKey, openai: message.openaiApiKey, gemini: message.geminiApiKey, copilot: message.copilotToken }[provider];
   const credential = KEYLESS.has(provider) ? { key: null } : configuredKey(provider, sessionKey, { region: message.bedrockRegion });
   const key = credential.key;
   // Daybreak is also available through the user's signed-in Codex account. Keep
@@ -93,7 +94,7 @@ function providerRequest(message, purpose = 'review') {
   if (provider === 'bedrock' && /^openai\./.test(model.trim())) throw new HttpError('Choose Daybreak Blue on Bedrock for OpenAI models');
   const effort = normalizeEffort(provider, message.effort);
   if (effort === null) throw new HttpError('Choose a supported effort level for this provider in Settings');
-  const baseUrl = { claude: credential.baseUrl, bedrock: credential.baseUrl, daybreak: 'https://api.openai.com/v1', 'daybreak-bedrock': credential.baseUrl, openai: 'https://api.openai.com/v1', copilot: COPILOT_API, lmstudio: provider === 'lmstudio' ? validateBaseUrl(message.lmstudioUrl) : null }[provider] || null;
+  const baseUrl = { claude: credential.baseUrl, bedrock: credential.baseUrl, daybreak: 'https://api.openai.com/v1', 'daybreak-bedrock': credential.baseUrl, openai: 'https://api.openai.com/v1', gemini: GEMINI_API, copilot: COPILOT_API, lmstudio: provider === 'lmstudio' ? validateBaseUrl(message.lmstudioUrl) : null }[provider] || null;
   return { provider, key: codexDaybreak ? null : key, bearer: !!credential.bearer, model: model.trim(), ...(effort ? { effort } : {}), baseUrl: codexDaybreak ? null : baseUrl,
     ...(codexDaybreak ? { transport: 'codex' } : {}),
     daybreakBlue: codexDaybreak || (provider === 'codex' && message.codexDaybreak === true),

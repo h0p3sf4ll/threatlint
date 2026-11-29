@@ -20,9 +20,9 @@
   const DAYBREAK_MODELS = { daybreak: 'gpt-6-sol', 'daybreak-bedrock': 'openai.gpt-daybreak-blue-5.6-sol' };
   // Reasoning effort each provider accepts; keep in sync with lib/effort.cjs. Empty means the provider or model default.
   const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'], OPENAI_EFFORTS = ['low', 'medium', 'high', 'xhigh'], BASIC_EFFORTS = ['low', 'medium', 'high'];
-  const EFFORT_LEVELS = { claude: CLAUDE_EFFORTS, bedrock: CLAUDE_EFFORTS, 'claude-code': CLAUDE_EFFORTS, openai: OPENAI_EFFORTS, codex: OPENAI_EFFORTS, daybreak: OPENAI_EFFORTS, 'daybreak-bedrock': OPENAI_EFFORTS, copilot: BASIC_EFFORTS, lmstudio: BASIC_EFFORTS };
+  const EFFORT_LEVELS = { claude: CLAUDE_EFFORTS, bedrock: CLAUDE_EFFORTS, 'claude-code': CLAUDE_EFFORTS, openai: OPENAI_EFFORTS, codex: OPENAI_EFFORTS, daybreak: OPENAI_EFFORTS, 'daybreak-bedrock': OPENAI_EFFORTS, gemini: BASIC_EFFORTS, copilot: BASIC_EFFORTS, lmstudio: BASIC_EFFORTS };
   const EFFORT_LABELS = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
-  const DEFAULTS = { provider: 'lmstudio', model: '', models: { lmstudio: '', claude: '', 'claude-code': '', bedrock: '', daybreak: DAYBREAK_MODELS.daybreak, 'daybreak-bedrock': DAYBREAK_MODELS['daybreak-bedrock'], openai: '', codex: '', copilot: '' }, efforts: {}, codexDaybreak: false, bedrockRegion: '', lmstudioUrl: 'http://localhost:1234/v1', snowInstance: '' };
+  const DEFAULTS = { provider: 'lmstudio', model: '', models: { lmstudio: '', claude: '', 'claude-code': '', bedrock: '', daybreak: DAYBREAK_MODELS.daybreak, 'daybreak-bedrock': DAYBREAK_MODELS['daybreak-bedrock'], openai: '', gemini: '', codex: '', copilot: '' }, efforts: {}, codexDaybreak: false, bedrockRegion: '', lmstudioUrl: 'http://localhost:1234/v1', snowInstance: '' };
   const FP_REVIEWER = 'appsec-fp-reviewer';
   function modelPreferences(value) {
     const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -41,7 +41,7 @@
     agents: [], skills: [], sessions: [], reports: [], pipeline: ['appsec-threat-modeler', 'appsec-secrets-scanner', 'appsec-dependency-auditor'],
     statuses: {}, session: null, attachment: null, running: false, connected: false, ws: null,
     preferences: { ...DEFAULTS, ...modelPreferences(saved), snowInstance: typeof saved?.snowInstance === 'string' ? saved.snowInstance : '' },
-    credentials: { claude: '', bedrock: '', daybreak: '', 'daybreak-bedrock': '', openai: '', copilot: '', snowClientId: '', snowClientSecret: '' }, config: { providers: {} }, preset: 'full',
+    credentials: { claude: '', bedrock: '', daybreak: '', 'daybreak-bedrock': '', openai: '', gemini: '', copilot: '', snowClientId: '', snowClientSecret: '' }, config: { providers: {} }, preset: 'full',
     view: 'workbench', report: null, asked: (() => { try { return preferencesStorage.getItem('threatlint.asked') === '1'; } catch { return false; } })(), activityCount: 0, toastTimer: null, reconnectTimer: null, intentionalClose: false,
   };
 
@@ -447,7 +447,7 @@
       }));
       if (!state.report.example && state.report.id && state.report.agentId === FP_REVIEWER && finding.disposition === 'FALSE POSITIVE') {
         const origin = /\*\*Scanner origin\*\*:\s*(.+)/i.exec(finding.body)?.[1]?.toLowerCase() || (state.report.source?.tool === 'sonar' ? 'sonarqube' : state.report.source?.scanner || '');
-        if (/sonarqube|^trivy$/.test(origin)) actions.append(button('Tune source scanner…', 'button primary small-button', () => tuneSourceScanner(finding, origin)));
+        if (/sonarqube|^trivy$|^codesonar$|^datadog-saist$/.test(origin)) actions.append(button('Tune source scanner…', 'button primary small-button', () => tuneSourceScanner(finding, origin)));
         else if (!origin || /semgrep/.test(origin)) actions.append(button('Close FP & tune Semgrep…', 'button primary small-button', () => openFalsePositiveActions(finding)));
         else actions.append(el('span', 'small subtle', 'Establish the original scanner and rule before tuning.'));
       }
@@ -473,12 +473,13 @@
     let target;
     try { target = JSON.parse(/^\*\*Scanner target\*\*:\s*(.+)$/m.exec(finding.body)?.[1] || 'null'); } catch { /* Metadata is shown in the finding. */ }
     target ||= state.report.source?.tuning;
-    const scope = origin === 'trivy' && target ? `Save a 90-day exception for ${target.rule} in ${target.path}${target.purl ? ` (${target.purl})` : ''}? This affects every match of that ID within this scope. With matching source, future Workbench Trivy scans use it only for the exact reviewed file bytes. Merge the download into external Trivy configuration. No validation scan has run.` : `Mark the exact SonarQube issue referenced by ${finding.id} as a false positive?`;
+    const label = { codesonar: 'CodeSonar', 'datadog-saist': 'Datadog SAIST' }[origin];
+    const scope = label ? `Prepare a 90-day ${label} false-positive exception for ${target?.rule || 'this rule'} in ${target?.path || 'this file'}? Nothing changes in ${label} until you apply it there.` : origin === 'trivy' && target ? `Save a 90-day exception for ${target.rule} in ${target.path}${target.purl ? ` (${target.purl})` : ''}? This affects every match of that ID within this scope. With matching source, future Workbench Trivy scans use it only for the exact reviewed file bytes. Merge the download into external Trivy configuration. No validation scan has run.` : `Mark the exact SonarQube issue referenced by ${finding.id} as a false positive?`;
     if (!window.confirm(scope)) return;
     try {
       const result = await request('/api/triage/scanner-tuning', { method: 'POST', body: JSON.stringify({ reportId: state.report.id, findingId: finding.id, confirm: true }) });
       if (result.content) {
-        const url = URL.createObjectURL(new Blob([result.content], { type: 'application/yaml' }));
+        const url = URL.createObjectURL(new Blob([result.content], { type: result.type || 'application/yaml' }));
         const link = document.createElement('a'); link.href = url; link.download = result.filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
       toast(result.detail || `${result.scanner}: ${result.action}`);
@@ -594,6 +595,7 @@
 
   function providerKeys(provider) {
     return { apiKey: provider === 'claude' ? state.credentials.claude || undefined : undefined, openaiApiKey: ['openai', 'daybreak'].includes(provider) ? state.credentials[provider] || undefined : undefined,
+      geminiApiKey: provider === 'gemini' ? state.credentials.gemini || undefined : undefined,
       copilotToken: provider === 'copilot' ? state.credentials.copilot || undefined : undefined,
       bedrockApiKey: ['bedrock', 'daybreak-bedrock'].includes(provider) ? state.credentials[provider] || undefined : undefined,
       bedrockRegion: provider === 'bedrock' ? state.preferences.bedrockRegion || undefined : provider === 'daybreak-bedrock' ? 'us-east-2' : undefined,
@@ -601,7 +603,7 @@
       effort: state.preferences.efforts?.[provider] || undefined };
   }
   function updateProviderDisplay() {
-    $('stat-provider').textContent = { lmstudio: cloudProvider() ? 'Remote' : 'Local', claude: 'Claude', 'claude-code': 'Claude Code', bedrock: 'Claude Bedrock', daybreak: 'Daybreak Blue', 'daybreak-bedrock': 'Daybreak Blue Bedrock', openai: 'OpenAI', codex: 'Codex', copilot: 'Copilot' }[state.preferences.provider] || 'Local';
+    $('stat-provider').textContent = { lmstudio: cloudProvider() ? 'Remote' : 'Local', claude: 'Claude', 'claude-code': 'Claude Code', bedrock: 'Claude Bedrock', daybreak: 'Daybreak Blue', 'daybreak-bedrock': 'Daybreak Blue Bedrock', openai: 'OpenAI', gemini: 'Gemini', codex: 'Codex', copilot: 'Copilot' }[state.preferences.provider] || 'Local';
     updateRunControls();
   }
   function showSettings() { showView('settings'); }
@@ -791,8 +793,8 @@
     fillEffortSelect(provider);
     // Claude Code signs itself in; there is no key to enter.
     $('api-key').classList.toggle('hidden', login); $('api-key-label').classList.toggle('hidden', login);
-    $('api-key-label').firstChild.textContent = provider === 'copilot' ? 'GitHub token ' : (bedrock || daybreakBedrock) ? 'Bedrock API key ' : provider === 'daybreak' ? 'OpenAI project API key ' : 'API key ';
-    const source = state.config.providers[provider], where = { claude: 'ANTHROPIC_API_KEY or ~/.claude/settings.json', bedrock: 'AWS_BEARER_TOKEN_BEDROCK, BEDROCK_API_KEY, or ~/.claude/settings.json', daybreak: 'OPENAI_API_KEY from an approved Daybreak Blue project', 'daybreak-bedrock': 'AWS_BEARER_TOKEN_BEDROCK or BEDROCK_API_KEY with Daybreak Blue model access', openai: 'OPENAI_API_KEY', copilot: 'GH_TOKEN/GITHUB_TOKEN or `gh auth login`' }[provider];
+    $('api-key-label').firstChild.textContent = provider === 'copilot' ? 'GitHub token ' : (bedrock || daybreakBedrock) ? 'Bedrock API key ' : provider === 'daybreak' ? 'OpenAI project API key ' : provider === 'gemini' ? 'Gemini API key ' : 'API key ';
+    const source = state.config.providers[provider], where = { claude: 'ANTHROPIC_API_KEY or ~/.claude/settings.json', bedrock: 'AWS_BEARER_TOKEN_BEDROCK, BEDROCK_API_KEY, or ~/.claude/settings.json', daybreak: 'OPENAI_API_KEY from an approved Daybreak Blue project', 'daybreak-bedrock': 'AWS_BEARER_TOKEN_BEDROCK or BEDROCK_API_KEY with Daybreak Blue model access', openai: 'OPENAI_API_KEY', gemini: 'GEMINI_API_KEY or GOOGLE_API_KEY', copilot: 'GH_TOKEN/GITHUB_TOKEN or `gh auth login`' }[provider];
     $('model-policy-note').textContent = CLAUDE_PROVIDERS.has(provider) ? `Default when no model is picked · ${policyLabel()}. A model chosen here is used for every run.` : '';
     $('environment-key-note').textContent = local ? '' : codex ? (source ? `Using your ${source}. Agents run through Codex CLI in a read-only sandbox; no API key is copied into Threatlint.` : 'Codex CLI is not installed or not signed in. Run `codex login` in a terminal, then reload Settings.') : login ? (source ? `Using your ${source}. Agents run through Claude Code in restricted, read-only mode.` : 'Claude Code is not installed or not signed in. Install it and run `claude` once in a terminal to sign in.') : source ? `Using ${source}. Leave this empty, or enter a key for this session only.` : `No key found in ${where}. Enter one for this session.`;
     if (state.modelListProvider !== provider) { state.modelListProvider = provider; fillModelSelect([], $('model-id').value.trim() || state.preferences.models[provider] || ''); $('model-source').textContent = ''; $('settings-error').textContent = ''; }
@@ -1244,7 +1246,7 @@
     document.addEventListener('threatlint:navigate', event => showView(event.detail.view));
     document.addEventListener('threatlint:settings-open', event => showSettingsSection(event.detail?.section));
     document.addEventListener('threatlint:credentials-loaded', async event => {
-      const credentials = { OPENAI_API_KEY: ['openai', 'daybreak'], ANTHROPIC_API_KEY: ['claude'], AWS_BEARER_TOKEN_BEDROCK: ['bedrock', 'daybreak-bedrock'], COPILOT_GITHUB_TOKEN: ['copilot'], THREATLINT_SNOW_CLIENT_ID: ['snowClientId'], THREATLINT_SNOW_CLIENT_SECRET: ['snowClientSecret'] };
+      const credentials = { OPENAI_API_KEY: ['openai', 'daybreak'], ANTHROPIC_API_KEY: ['claude'], GEMINI_API_KEY: ['gemini'], AWS_BEARER_TOKEN_BEDROCK: ['bedrock', 'daybreak-bedrock'], COPILOT_GITHUB_TOKEN: ['copilot'], THREATLINT_SNOW_CLIENT_ID: ['snowClientId'], THREATLINT_SNOW_CLIENT_SECRET: ['snowClientSecret'] };
       for (const key of event.detail?.keys || []) for (const name of credentials[key] || []) delete state.credentials[name];
       if (event.detail?.keys?.includes('THREATLINT_SNOW_INSTANCE')) state.preferences.snowInstance = '';
       try { state.config = await request('/api/config'); state.snowSaved = await request('/api/servicenow/settings'); loadSettingsForm(); }

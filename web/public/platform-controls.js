@@ -14,10 +14,11 @@
   function participant(id, values) {
     const { provider, model = '', key = '', url = '', region = '', consent } = values;
     if (!consent) throw new Error(`Authorize context sharing with the ${id} provider first.`);
-    if (!['openai', 'claude', 'codex', 'claude-code', 'lmstudio', 'bedrock'].includes(provider)) throw new Error('Choose a supported independent provider.');
+    if (!['openai', 'gemini', 'claude', 'codex', 'claude-code', 'lmstudio', 'bedrock'].includes(provider)) throw new Error('Choose a supported independent provider.');
     if (!model.trim() && !['codex', 'claude-code'].includes(provider)) throw new Error(`Choose an explicit model for the ${id} provider.`);
     const settings = { provider, model: model.trim() };
     if (provider === 'openai') settings.openaiApiKey = key;
+    if (provider === 'gemini') settings.geminiApiKey = key;
     if (provider === 'claude') settings.apiKey = key;
     if (provider === 'bedrock') { settings.bedrockApiKey = key; settings.bedrockRegion = region.trim(); }
     if (provider === 'lmstudio') { settings.lmstudioUrl = url.trim(); settings.lmstudioModel = model.trim(); }
@@ -135,7 +136,7 @@
     for (const fieldset of d.querySelectorAll('.ensemble-participant')) {
       function providerFields() {
         const provider = fieldset.querySelector('[data-field="provider"]').value;
-        for (const [name, visible] of [['key', ['openai', 'claude', 'bedrock'].includes(provider)], ['url', provider === 'lmstudio'], ['region', provider === 'bedrock']]) {
+        for (const [name, visible] of [['key', ['openai', 'gemini', 'claude', 'bedrock'].includes(provider)], ['url', provider === 'lmstudio'], ['region', provider === 'bedrock']]) {
           fieldset.querySelector(`[data-field="${name}"]`).closest('label').hidden = !visible;
         }
         fieldset.querySelector('[data-field="model"]').placeholder = ['codex', 'claude-code'].includes(provider) ? 'Optional · native CLI default' : 'Explicit model ID';

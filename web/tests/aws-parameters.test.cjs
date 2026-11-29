@@ -59,7 +59,7 @@ test('missing values never partly replace a credential set and names are read in
   const f = fixture(t, { readParameters: async names => { sizes.push(names.length); return Object.fromEntries(names.filter(n => !n.endsWith('/14')).map(n => [n, 'synthetic-value'])); } });
   f.manager.save(f.settings(Object.fromEntries(FIELDS.map((field, i) => [field.key, `/fixture/${i}`]))));
   await assert.rejects(f.manager.pull());
-  assert.deepEqual(sizes, [10, 5]); assert.equal(f.env.OPENAI_API_KEY, 'previous-key'); assert.equal(f.env.THREATLINT_SNOW_CLIENT_SECRET, undefined);
+  assert.deepEqual(sizes, [10, 6]); assert.equal(f.env.OPENAI_API_KEY, 'previous-key'); assert.equal(f.env.THREATLINT_SNOW_CLIENT_SECRET, undefined);
 });
 test('rejects arbitrary environment binding, shell input, invalid profiles, and hosted access', async t => {
   const f = fixture(t);

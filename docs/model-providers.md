@@ -25,6 +25,7 @@ Saving settings does not start a model request. Starting a review or chat sends 
 | Anthropic | An Anthropic API key, such as `ANTHROPIC_API_KEY`. |
 | Claude Code | Install [Claude Code](https://claude.com/claude-code) and run `claude` once to sign in. No API key is required. |
 | OpenAI | An OpenAI API key. A ChatGPT-account sign-in does not provide this API key. |
+| Google Gemini | A Google AI Studio API key, such as `GEMINI_API_KEY` (or `GOOGLE_API_KEY`). Threatlint uses Gemini's OpenAI-compatible endpoint, `https://generativelanguage.googleapis.com/v1beta/openai`. **Load models** lists the Gemini chat models your key can use. |
 | Codex | A signed-in Codex CLI: run `codex login` first. Leaving the model blank uses Codex's built-in default. |
 | GitHub Copilot | A supported GitHub token or `gh auth login`; available models and quotas depend on your account. |
 | Amazon Bedrock | A Bedrock API key, its region, and an exact Claude model or inference profile ID. |
@@ -49,10 +50,11 @@ threatlint run threat-model --provider claude-code
 threatlint run threat-model --provider codex
 threatlint run security-review --provider claude --base main --head HEAD
 threatlint run threat-model --provider openai --output-dir ./reports
+threatlint run threat-model --provider gemini --model gemini-3.8-flash
 threatlint run threat-model --provider bedrock --bedrock-region us-east-1 --model YOUR_BEDROCK_MODEL_ID
 ```
 
-The direct CLI's `claude` and `openai` providers read `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`. Supply secrets through your approved environment or secret store rather than command history. Although `--api-key` exists, it can expose a key in shell history or process arguments.
+The direct CLI's `claude`, `openai` and `gemini` providers read `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY` (falling back to `GOOGLE_API_KEY`). `--provider gemini` defaults to `gemini-3.8-flash`; pass `--model` for another Gemini model, such as a Pro model, for deeper reviews. Gemini 3 models return a thought signature with each tool call; Threatlint sends it back with the call so multi-step source inspection keeps working. Supply secrets through your approved environment or secret store rather than command history. Although `--api-key` exists, it can expose a key in shell history or process arguments.
 
 Native CLI providers use their own sign-in: Claude Code uses `claude`, Codex uses `codex login`, and `--provider copilot` requires the signed-in Copilot CLI. Threatlint restricts these review runs to source inspection. Claude Code settings and hooks are excluded; Codex uses an ephemeral read-only sandbox but still loads the target repository's `AGENTS.md`. Threatlint does not extract their OAuth credentials. Claude Code runs default to a one-hour limit (`THREATLINT_CLAUDE_CODE_TIMEOUT_S` for the CLI, `THREATLINT_CLAUDE_CODE_TIMEOUT_MS` for the Workbench). A run that produces no output for 15 minutes is treated as stalled and stopped early (`THREATLINT_CLAUDE_CODE_IDLE_S` / `THREATLINT_CLAUDE_CODE_IDLE_MS`); this usually means API rate limiting or overload. The stop message includes Claude Code's last error line, and an AVIT review that stalls or times out is retried once with a fresh run before it is reported as an error. Time the computer spends asleep does not count toward either limit, so waking a laptop does not end a run that was working. While an AVIT queue or headless run is active on macOS, Threatlint keeps the Mac from idle-sleeping with `caffeinate -i` (closing the lid can still sleep it); set `THREATLINT_KEEP_AWAKE=0` to turn that off.
 

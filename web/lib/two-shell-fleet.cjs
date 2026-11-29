@@ -43,7 +43,7 @@ const REPOSITORY_SEGMENT = /^[A-Za-z0-9_.][A-Za-z0-9 _.()-]{0,99}$/;
 const BRANCH_PATTERN = /^[A-Za-z0-9._/*+-]{1,200}$/;
 // Request fields the review pipeline reads to reach the user's provider. Never stored on a job.
 const MODEL_FIELDS = ['provider', 'model', 'effort', 'lmstudioUrl', 'lmstudioModel', 'apiKey', 'bedrockApiKey', 'bedrockRegion',
-  'openaiApiKey', 'copilotToken', 'codexDaybreak'];
+  'openaiApiKey', 'geminiApiKey', 'copilotToken', 'codexDaybreak'];
 const copy = value => structuredClone(value);
 
 function integer(value, fallback, min, max, label) {
@@ -280,7 +280,7 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
     job.phase = 'analysing';
     // Provider errors may echo the user's key; strip it as well as the SCM tokens.
     const scmRedact = job.redact;
-    const keyRedact = redactor(['apiKey', 'bedrockApiKey', 'openaiApiKey', 'copilotToken'].map(key => settings.model.request[key]).filter(value => typeof value === 'string'));
+    const keyRedact = redactor(['apiKey', 'bedrockApiKey', 'openaiApiKey', 'geminiApiKey', 'copilotToken'].map(key => settings.model.request[key]).filter(value => typeof value === 'string'));
     job.redact = text => keyRedact(scmRedact(text));
     const send = event => {
       if (!event || typeof event.type !== 'string') return;

@@ -8,7 +8,7 @@ const { HttpError } = require('./http.cjs');
 const { validateBaseUrl } = require('./providers.cjs');
 const { normalizeEffort } = require('./effort.cjs');
 
-const PROVIDERS = new Set(['lmstudio', 'claude', 'claude-code', 'bedrock', 'daybreak', 'daybreak-bedrock', 'openai', 'codex', 'copilot']);
+const PROVIDERS = new Set(['lmstudio', 'claude', 'claude-code', 'bedrock', 'daybreak', 'daybreak-bedrock', 'openai', 'gemini', 'codex', 'copilot']);
 // Accept the obsolete authorization field from saved files and older clients, but
 // discard it: choosing a provider no longer requires a separate sharing flag.
 const FIELDS = new Set(['provider', 'models', 'efforts', 'codexDaybreak', 'bedrockRegion', 'lmstudioUrl', 'remoteAuthorizations']);

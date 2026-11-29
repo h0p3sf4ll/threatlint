@@ -53,16 +53,23 @@ _OPENAI_BASE_URL = "https://api.openai.com/v1"
 _OPENAI_DEFAULT_MODEL = "gpt-5.6"
 
 
+# Gemini through its OpenAI-compatible Chat Completions endpoint (Google AI Studio API key).
+_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+
+
+_GEMINI_DEFAULT_MODEL = "gemini-3.8-flash"
+
+
 _ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
 
 
-_RUN_PROVIDERS = ("lmstudio", "openai", "claude", "claude-code", "codex", "copilot", "bedrock", "daybreak", "daybreak-bedrock")
+_RUN_PROVIDERS = ("lmstudio", "openai", "gemini", "claude", "claude-code", "codex", "copilot", "bedrock", "daybreak", "daybreak-bedrock")
 
 
-_API_KEY_ENV = {"openai": "OPENAI_API_KEY", "claude": "ANTHROPIC_API_KEY", "daybreak": "OPENAI_API_KEY"}
+_API_KEY_ENV = {"openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY", "claude": "ANTHROPIC_API_KEY", "daybreak": "OPENAI_API_KEY"}
 
 
-_PROVIDER_LABEL = {"openai": "OpenAI", "claude": "Anthropic (Claude)", "claude-code": "Claude Code (your login)",
+_PROVIDER_LABEL = {"openai": "OpenAI", "gemini": "Google Gemini", "claude": "Anthropic (Claude)", "claude-code": "Claude Code (your login)",
                    "codex": "Codex (your login)", "copilot": "GitHub Copilot CLI (your login)",
                    "bedrock": "Amazon Bedrock (Claude API key)", "daybreak": "Daybreak Blue (OpenAI API)",
                    "daybreak-bedrock": "Daybreak Blue (Amazon Bedrock API key)"}
@@ -79,6 +86,8 @@ def _default_run_model(provider: str, explicit: str | None = "") -> str:
     if provider == "daybreak-bedrock":
         from .bedrock import DAYBREAK_BLUE_MODEL  # noqa: PLC0415
         return DAYBREAK_BLUE_MODEL
+    if provider == "gemini":
+        return _GEMINI_DEFAULT_MODEL
     return _OPENAI_DEFAULT_MODEL if provider == "openai" else ""
 
 
@@ -225,10 +234,12 @@ def _resolve_provider(
             return None
         return provider, "", ""
     if provider in _API_KEY_ENV:
-        api_key = api_key or os.environ.get(_API_KEY_ENV[provider], "")
+        api_key = api_key or os.environ.get(_API_KEY_ENV[provider], "") or (os.environ.get("GOOGLE_API_KEY", "") if provider == "gemini" else "")
         if not api_key:
             print(_red(f"ERROR: {_PROVIDER_LABEL[provider]} API key required. Pass --api-key or set {_API_KEY_ENV[provider]}."))
             return None
+        if provider == "gemini":
+            return provider, _GEMINI_BASE_URL, api_key
         return provider, _OPENAI_BASE_URL if provider in ("openai", "daybreak") else _ANTHROPIC_BASE_URL, api_key
     base_url = args.base_url.rstrip("/")
     if not (list_models or _lmstudio_models)(base_url):

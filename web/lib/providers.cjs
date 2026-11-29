@@ -78,6 +78,8 @@ async function openAiTurn({ baseUrl, model, effort = '', messages, key, signal, 
       if (call.id) current.id = call.id;
       if (call.function?.name) current.name += call.function.name;
       if (call.function?.arguments) current.arguments += call.function.arguments;
+      // Gemini 3 returns a thought signature that must accompany the call when it is sent back.
+      if (call.extra_content && typeof call.extra_content === 'object') current.extra_content = call.extra_content;
     }
   }
   for await (const chunk of response.body) {
@@ -108,7 +110,7 @@ async function runOpenAi({ systemPrompt, userMessage, images = [], history = [],
     checkAbort(signal);
     onEvent({ type: 'iteration', n: iteration });
     const turn = await openAiTurn({ baseUrl, model, effort, messages, key, signal, onEvent, headers });
-    messages.push({ role: 'assistant', content: turn.text || null, ...(turn.calls.length ? { tool_calls: turn.calls.map(call => ({ id: call.id, type: 'function', function: { name: call.name, arguments: call.arguments } })) } : {}) });
+    messages.push({ role: 'assistant', content: turn.text || null, ...(turn.calls.length ? { tool_calls: turn.calls.map(call => ({ id: call.id, type: 'function', function: { name: call.name, arguments: call.arguments }, ...(call.extra_content ? { extra_content: call.extra_content } : {}) })) } : {}) });
     if (!turn.calls.length) return turn.text; // Save only the final report, never investigation chatter.
     const results = await executeInspectionCalls(turn.calls.map(call => ({ ...call, input: parseToolInput(call) })), { execute, onEvent, signal });
     messages.push(...turn.calls.map((call, index) => ({ role: 'tool', tool_call_id: call.id, content: results[index] })));

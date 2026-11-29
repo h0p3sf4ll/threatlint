@@ -35,9 +35,9 @@ const REQUEST_LIMIT = 3000;
 const RESPONSE_LIMIT = 4000;
 const TEXT_LIMIT = 4000;
 const MAX_JOBS = 200;
-const SOURCES = { invicti: 'Invicti', mobsf: 'MobSF', defectdojo: 'DefectDojo', sonarqube: 'SonarQube', generic: 'Scanner PDF', semgrep: 'Semgrep', trivy: 'Trivy', sarif: 'SARIF', tickets: 'Tracker tickets' };
+const SOURCES = { invicti: 'Invicti', mobsf: 'MobSF', defectdojo: 'DefectDojo', sonarqube: 'SonarQube', generic: 'Scanner PDF', semgrep: 'Semgrep', trivy: 'Trivy', sarif: 'SARIF', codesonar: 'CodeSonar', 'datadog-saist': 'Datadog SAIST', tickets: 'Tracker tickets' };
 // Code-level sources: findings carry a file and line, and post back to the tool they came from.
-const CODE_SOURCES = new Set(['defectdojo', 'sonarqube', 'semgrep', 'trivy', 'sarif', 'tickets']);
+const CODE_SOURCES = new Set(['defectdojo', 'sonarqube', 'semgrep', 'trivy', 'sarif', 'codesonar', 'datadog-saist', 'tickets']);
 const SOURCE_TOOL = { defectdojo: 'dojo', sonarqube: 'sonar' };
 const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
 const CONFIDENCES = ['CONFIRMED', 'PLAUSIBLE', 'THEORETICAL'];
@@ -190,7 +190,9 @@ const UNSUPPORTED = 'Threatlint could not recognize this scan report. Upload a P
 
 const MOBSF_WEB_PDF = 'This PDF is a browser printout of a paginated results page and may be missing findings. Download the full PDF report or export the findings as JSON from the scanner.';
 const checkHint = hint => { if (hint !== 'auto' && !Object.hasOwn(SOURCES, hint)) fail(`source must be one of: auto, ${Object.keys(SOURCES).join(', ')}`); };
-const checkMatch = (source, hint) => { if (hint !== 'auto' && hint !== source) fail('This report does not match the selected scanner. Choose Auto-detect and try again.'); };
+// SARIF from CodeSonar or Datadog SAIST is still SARIF: choosing "SARIF" accepts it.
+const SARIF_SOURCES = new Set(['sarif', 'codesonar', 'datadog-saist']);
+const checkMatch = (source, hint) => { if (hint !== 'auto' && hint !== source && !(hint === 'sarif' && SARIF_SOURCES.has(source))) fail('This report does not match the selected scanner. Choose Auto-detect and try again.'); };
 const PDF_ADAPTERS = { invicti: parseInvictiPdf, mobsf: parseMobsfPdf };
 
 /** Detects any supported upload (text or PDF) by content and returns its parsed document. */
@@ -232,7 +234,7 @@ function detect(text, hint = 'auto') {
     let value;
     try { value = JSON.parse(text); } catch { fail('The JSON report could not be parsed'); }
     if (Array.isArray(value.threatlintFindings)) detected = { source: 'tickets', format: 'json', document: value };
-    else if (Array.isArray(value.runs) && value.version) detected = { source: 'sarif', format: 'json', document: value };
+    else if (Array.isArray(value.runs) && value.version) detected = { source: sarifSource(value), format: 'json', document: value };
     else if (Array.isArray(value.Results) && value.SchemaVersion) detected = { source: 'trivy', format: 'json', document: value };
     else if (Array.isArray(value.results) && value.version && !dojoList(value)) detected = { source: 'semgrep', format: 'json', document: value };
     else if (isMobsf(value)) detected = { source: 'mobsf', format: 'json', document: value };
@@ -530,23 +532,65 @@ function parseTrivy(document) {
   }
   return { target: document.ArtifactName || 'Trivy scan', host: '', scanDate: dateOf(document.CreatedAt), findings };
 }
-function parseSarif(document) {
+/** CodeSonar and Datadog SAIST publish SARIF; their driver name says which, so each keeps its own label and tuning path. */
+function sarifSource(document) {
+  const names = document.runs.map(run => String(run?.tool?.driver?.name || '') + ' ' + String(run?.tool?.driver?.organization || '')).join(' ').toLowerCase();
+  if (/codesonar|grammatech|codesecure/.test(names)) return 'codesonar';
+  if (/saist|datadog/.test(names)) return 'datadog-saist';
+  return 'sarif';
+}
+const SARIF_LEVEL = { error: 'HIGH', warning: 'MEDIUM', note: 'LOW', none: 'INFO' };
+/** GitHub-style security-severity (0-10) wins over level, which most SAST tools set to "warning" for everything. */
+function sarifSeverity(item, rule) {
+  const score = Number(item.properties?.['security-severity'] ?? rule?.properties?.['security-severity']);
+  if (Number.isFinite(score) && score > 0) return score >= 9 ? 'CRITICAL' : score >= 7 ? 'HIGH' : score >= 4 ? 'MEDIUM' : 'LOW';
+  return SARIF_LEVEL[item.level || rule?.defaultConfiguration?.level] || 'MEDIUM';
+}
+const sarifCwe = (...tagLists) => tagLists.flat().map(tag => String(tag || '').match(/CWE[-: /]*(\d{1,5})/i)?.[1]).find(Boolean);
+/** A short, untrusted scanner opinion (AI validation, rank, confidence) kept as classification, never as a verdict. */
+function sarifSignals(item, rule, source) {
+  const props = { ...(rule?.properties || {}), ...(item.properties || {}) };
+  const pick = names => names.map(name => props[name]).find(value => value != null && typeof value !== 'object');
+  const signals = { precision: pick(['precision']), confidence: pick(['confidence', 'aiConfidence', 'ai_confidence']),
+    scannerVerdict: pick(['verdict', 'aiVerdict', 'ai_verdict', 'validation', 'validationResult', 'validation_result', 'is_true_positive', 'isTruePositive']),
+    kind: item.kind, baseline: item.baselineState, suppressed: item.suppressions?.length ? 'suppressed in source tool' : undefined };
+  if (source === 'codesonar') Object.assign(signals, { rank: pick(['rank', 'score', 'warningRank']), warningClass: pick(['warningClass', 'class', 'category']),
+    significance: pick(['significance']), priority: pick(['priority']), state: pick(['state', 'warningState']) });
+  return signals;
+}
+function parseSarif(document, source = sarifSource(document)) {
   const findings = [];
-  for (const run of document.runs) for (const item of run.results || []) {
-    const loc = item.locations?.[0]?.physicalLocation;
-    const scanner = String(run.tool?.driver?.name || 'unknown').toLowerCase();
-    findings.push({ ...codeFinding({ originalId: `${item.ruleId}-${findings.length + 1}`, rule: item.ruleId, title: item.message?.text,
-      severity: ({ error: 'HIGH', warning: 'MEDIUM', note: 'LOW' })[item.level] || 'MEDIUM', scannerSeverity: item.level,
-      description: item.message?.text, file: loc?.artifactLocation?.uri, line: loc?.region?.startLine }), scanner });
+  for (const run of document.runs) {
+    const driver = run.tool?.driver || {};
+    const rules = new Map([...(driver.rules || []), ...(run.tool?.extensions || []).flatMap(ext => ext.rules || [])].filter(rule => rule?.id).map(rule => [rule.id, rule]));
+    for (const item of run.results || []) {
+      const loc = item.locations?.[0]?.physicalLocation;
+      const rule = rules.get(item.ruleId) || (Number.isInteger(item.ruleIndex) ? driver.rules?.[item.ruleIndex] : undefined);
+      const ruleId = item.ruleId || rule?.id;
+      const scanner = source === 'sarif' ? String(driver.name || 'unknown').toLowerCase() : source;
+      const fingerprint = Object.values(item.partialFingerprints || item.fingerprints || {}).find(value => typeof value === 'string');
+      const flow = (item.codeFlows?.[0]?.threadFlows?.[0]?.locations || []).map(step => step.location?.physicalLocation).filter(Boolean)
+        .slice(0, 12).map(step => `${step.artifactLocation?.uri || '?'}:${step.region?.startLine || '?'}`).join(' → ');
+      const description = [item.message?.text, rule?.fullDescription?.text && rule.fullDescription.text !== item.message?.text ? rule.fullDescription.text : '',
+        flow ? `Data flow reported by the scanner: ${flow}` : ''].filter(Boolean).join('\n\n');
+      findings.push({ ...codeFinding({ originalId: fingerprint ? `${ruleId}-${fingerprint}`.slice(0, 160) : `${ruleId}-${findings.length + 1}`, rule: ruleId,
+        title: rule?.shortDescription?.text && source !== 'sarif' ? `${rule.shortDescription.text}: ${item.message?.text || ''}` : item.message?.text,
+        severity: sarifSeverity(item, rule), scannerSeverity: item.properties?.['security-severity'] ?? item.level ?? rule?.defaultConfiguration?.level,
+        cwe: sarifCwe(rule?.properties?.tags || [], item.properties?.tags || [], rule?.relationships?.map(r => r.target?.id) || []),
+        description, remediation: rule?.help?.text, file: loc?.artifactLocation?.uri, line: loc?.region?.startLine,
+        classification: source === 'sarif' ? {} : sarifSignals(item, rule, source) }), scanner,
+        ...(source === 'sarif' ? {} : { tuning: { scanner: source, rule: ruleId, path: loc?.artifactLocation?.uri, line: loc?.region?.startLine } }) });
+    }
   }
-  return { target: 'SARIF results', host: '', scanDate: '', findings };
+  const target = { codesonar: 'CodeSonar analysis', 'datadog-saist': 'Datadog SAIST scan' }[source] || 'SARIF results';
+  return { target, host: '', scanDate: dateOf(document.runs[0]?.invocations?.[0]?.endTimeUtc || ''), findings };
 }
 
 /** Report parser for each supported source:format. */
 const PARSERS = {
   'invicti:xml': parseInvictiXml, 'invicti:json': parseInvictiJson, 'invicti:pdf': invictiFromPdf,
   'mobsf:json': parseMobsf, 'mobsf:pdf': mobsfFromPdf,
-  'tickets:json': parseTickets, 'semgrep:json': parseSemgrep, 'trivy:json': parseTrivy, 'sarif:json': parseSarif,
+  'tickets:json': parseTickets, 'semgrep:json': parseSemgrep, 'trivy:json': parseTrivy, 'sarif:json': parseSarif, 'codesonar:json': document => parseSarif(document, 'codesonar'), 'datadog-saist:json': document => parseSarif(document, 'datadog-saist'),
   'defectdojo:json': parseDojo, 'sonarqube:json': parseSonar, 'generic:pdf': genericFromPdf,
 };
 
@@ -574,7 +618,7 @@ const evidenceFor = finding => ({ id: finding.id, originalId: finding.originalId
   description: clip(finding.description, 1500) || undefined, scannerRemediation: clip(finding.remediation, 800) || undefined,
   request: clip(finding.request, 1500) || undefined, response: clip(finding.response, 2000) || undefined, passiveObservations: finding.passive.length ? finding.passive : undefined });
 
-const SCANNER_DESCRIPTION = { mobsf: 'MobSF mobile static analysis report', invicti: 'Invicti DAST report', defectdojo: 'DefectDojo findings export report', sonarqube: 'SonarQube issues/hotspots export report', generic: 'scanner PDF', semgrep: 'Semgrep static analysis', trivy: 'Trivy scan', sarif: 'SARIF scanner results', tickets: 'issue tracker tickets' };
+const SCANNER_DESCRIPTION = { mobsf: 'MobSF mobile static analysis report', invicti: 'Invicti DAST report', defectdojo: 'DefectDojo findings export report', sonarqube: 'SonarQube issues/hotspots export report', generic: 'scanner PDF', semgrep: 'Semgrep static analysis', trivy: 'Trivy scan', sarif: 'SARIF scanner results', codesonar: 'CodeSonar static analysis (SARIF)', 'datadog-saist': 'Datadog SAIST AI-native SAST (SARIF)', tickets: 'issue tracker tickets' };
 function triagePrompt(parsed, batch, { workspace, filename, supportingEvidence }) {
   const scanner = SCANNER_DESCRIPTION[parsed.source];
   return [`Triage ${batch.length} finding(s) from a ${scanner} the user uploaded manually (${JSON.stringify(filename)}; target ${JSON.stringify(parsed.target || 'not recorded')}).`,
@@ -770,7 +814,7 @@ function reportMarkdown(parsed, verdicts, { filename, workspace, model, warning,
   const lines = [`# Finding Review: ${scanner} ${scope}`, '',
     `**Status**: ${status.replace(/\s+/g, ' ')}`, `**Date**: ${uploadedAt.toISOString().slice(0, 10)}`,
     `**Input**: ${filename.replace(/[\n|]/g, ' ')} (${parsed.source === 'generic' ? scanner : `${scanner} ${parsed.format.toUpperCase()}`} report, uploaded to the Workbench)`,
-    `**Scanner**: ${({ mobsf: 'MobSF (mobile static analysis)', invicti: 'Invicti DAST', defectdojo: 'DefectDojo (aggregated scanner findings)', sonarqube: 'SonarQube (static analysis)', generic: 'Generic scanner PDF', semgrep: 'Semgrep', trivy: 'Trivy', sarif: 'SARIF', tickets: 'Tracker tickets (scanner origin per finding)' })[parsed.source]}`, `**Target**: ${target}`, `**Scan date**: ${parsed.scanDate || 'not recorded'}`,
+    `**Scanner**: ${({ mobsf: 'MobSF (mobile static analysis)', invicti: 'Invicti DAST', defectdojo: 'DefectDojo (aggregated scanner findings)', sonarqube: 'SonarQube (static analysis)', generic: 'Generic scanner PDF', semgrep: 'Semgrep', trivy: 'Trivy', sarif: 'SARIF', codesonar: 'CodeSonar (static analysis)', 'datadog-saist': 'Datadog SAIST (AI-native SAST; its AI validation is a scanner opinion, not a verdict)', tickets: 'Tracker tickets (scanner origin per finding)' })[parsed.source]}`, `**Target**: ${target}`, `**Scan date**: ${parsed.scanDate || 'not recorded'}`,
     `**Source context**: ${workspace ? workspace.repoPath : 'no repository selected'}`, `**Findings reviewed**: ${reviewed}`,
     `**Reviewed by**: ${AGENT_ID}`, '', '## TIER 1 — EXECUTIVE SUMMARY', '',
     reviewed ? `Threatlint reviewed ${reviewed} of ${parsed.findings.length} ${scanner} finding(s) for ${target}: ${summary.tp} true positive and ${summary.fp} false positive. ${summary.unverified} true-positive finding(s) remain unverified.${untriaged ? ` ${untriaged} finding(s) could not be reviewed and defaulted to TRUE POSITIVE (unverified).` : ''} A precautionary classification is not a verified vulnerability.`

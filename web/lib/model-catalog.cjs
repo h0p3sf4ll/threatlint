@@ -7,6 +7,7 @@
  *   Anthropic: ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN (and ANTHROPIC_BASE_URL for a gateway), then the `env` block of ~/.claude/settings.json
  *              (%USERPROFILE%\.claude\settings.json on Windows). Claude Code's subscription OAuth login
  *              (macOS Keychain / ~/.claude/.credentials.json) is never read.
+ *   Gemini:    GEMINI_API_KEY, then GOOGLE_API_KEY (Google AI Studio key; OpenAI-compatible endpoint).
  *   OpenAI:    OPENAI_API_KEY, then an API key saved by the Codex CLI in ~/.codex/auth.json (API-key sign-in only).
  *   Codex:     the signed-in Codex CLI authenticates itself; Threatlint never reads its login tokens.
  *   Daybreak:  an OpenAI API key takes priority; otherwise the signed-in Codex CLI authenticates itself.
@@ -89,6 +90,9 @@ function configuredKey(provider, sessionKey, { env = process.env, home = os.home
     if (typeof codex.OPENAI_API_KEY === 'string' && codex.OPENAI_API_KEY) return { key: codex.OPENAI_API_KEY,
       source: `${env.CODEX_HOME ? '$CODEX_HOME' : '~/.codex'}/auth.json (Codex API key)` };
   }
+  if (provider === 'gemini') {
+    for (const name of ['GEMINI_API_KEY', 'GOOGLE_API_KEY']) if (env[name]) return { key: env[name], source: name };
+  }
   if (provider === 'copilot') {
     for (const name of ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN']) if (env[name]) return { key: env[name], source: name };
     if (cachedGhToken) return { key: cachedGhToken, source: 'GitHub CLI (gh auth token)' };
@@ -106,7 +110,7 @@ async function resolveKey(provider, sessionKey, { env = process.env, home = os.h
 
 /** Which providers have a credential outside the session, by source label, for the settings UI. */
 async function credentialSources(options = {}) {
-  const entries = await Promise.all(['claude', 'bedrock', 'daybreak', 'daybreak-bedrock', 'openai', 'copilot'].map(async provider => [provider, (await resolveKey(provider, '', options)).source]));
+  const entries = await Promise.all(['claude', 'bedrock', 'daybreak', 'daybreak-bedrock', 'openai', 'gemini', 'copilot'].map(async provider => [provider, (await resolveKey(provider, '', options)).source]));
   const claudeCode = await (options.claudeCodeStatus || require('./claude-code.cjs').status)();
   const codex = await (options.codexStatus || require('./codex.cjs').status)();
   const sources = Object.fromEntries(entries);
@@ -137,6 +141,7 @@ async function listModels(provider, credential, { fetchImpl = fetch } = {}) {
       openai: codexAuth().auth_mode === 'chatgpt'
         ? 'Codex is signed in with ChatGPT. Choose the Codex provider to use that login, or set OPENAI_API_KEY for direct OpenAI API access.'
         : 'Set OPENAI_API_KEY, sign Codex in with an API key, or enter a key here.',
+      gemini: 'Set GEMINI_API_KEY (or GOOGLE_API_KEY) to a Google AI Studio API key, or enter a key here.',
       copilot: 'Run `gh auth login` (GitHub CLI) with an account that has Copilot, set GH_TOKEN, or enter a token here.',
     };
     throw new HttpError(hints[provider] || 'No credential is configured.', 401);
@@ -163,6 +168,13 @@ async function listModels(provider, credential, { fetchImpl = fetch } = {}) {
     return (data.data || []).map(model => model.id).filter(id => typeof id === 'string' && /^(gpt-|o\d|chatgpt-)/.test(id) && !/(audio|realtime|transcribe|tts|image|search|embedding)/.test(id))
       .sort().map(id => ({ id, name: id }));
   }
+  if (provider === 'gemini') {
+    const data = await listJson(fetchImpl, `${GEMINI_API}/models`, { Authorization: `Bearer ${credential.key}` });
+    // The OpenAI-compatible list names models "models/<id>"; reviews need text chat models with tool calling.
+    return (data.data || []).map(model => (typeof model.id === 'string' ? model.id.replace(/^models\//, '') : ''))
+      .filter(id => /^gemini-/.test(id) && !/(embedding|image|tts|live|audio|aqa|vision)/.test(id))
+      .sort().reverse().map(id => ({ id, name: id }));
+  }
   if (provider === 'copilot') {
     const data = await listJson(fetchImpl, `${COPILOT_API}/models`, { Authorization: `Bearer ${credential.key}`, ...COPILOT_HEADERS });
     // Reviews need streaming /chat/completions with tool calls (some models are /responses-only);
@@ -175,4 +187,6 @@ async function listModels(provider, credential, { fetchImpl = fetch } = {}) {
   throw new HttpError('Unknown model provider');
 }
 
-module.exports = { anthropicBaseUrl, resolveKey, configuredKey, credentialSources, listModels, claudeSettingsEnv, COPILOT_API, COPILOT_HEADERS };
+const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta/openai';
+
+module.exports = { GEMINI_API, anthropicBaseUrl, resolveKey, configuredKey, credentialSources, listModels, claudeSettingsEnv, COPILOT_API, COPILOT_HEADERS };

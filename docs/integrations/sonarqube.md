@@ -1,6 +1,6 @@
 ---
 title: "SonarQube and SonarCloud"
-description: "Connect a SonarQube or SonarCloud project, review issues, and post comments or status changes."
+description: "Connect a SonarQube or SonarCloud project, review issues, post comments or status changes, and tune rules from false-positive evidence."
 ---
 
 # SonarQube integration
@@ -124,12 +124,54 @@ Company administrators configure the connection; administrators and analysts can
 The desktop app uses its local profile without a Threatlint login.
 See [Workbench import limits](../workbench.md#triaging-a-scan-report).
 
+## Tune rules
+
+Semgrep tuning publishes a narrower copy of a rule. SonarQube's rules are built into its analyzers, so
+Threatlint tunes them with the two controls SonarQube provides:
+
+| Action | What changes | When Threatlint proposes it |
+| --- | --- | --- |
+| `exclude` | An issue exclusion (`sonar.issue.ignore.multicriteria`) for one rule on one file pattern, on one project | The rule's false positives concentrate under one directory, such as `tests/fixtures/**` |
+| `deactivate` | The rule is deactivated in the project's quality profile | A non-security rule whose false positives are spread across the project, with at least 10 false positives and a false-positive ratio of 90% or more |
+
+The evidence is SonarQube's own resolution history, including the **False Positive** transitions that
+`threatlint sonar resolve` writes after a review. False positives are compared with **Fixed** issues for the same
+rule, so a rule that also finds real problems is not tuned away.
+
+```bash
+# 1. Read only: write the plan and a Markdown summary beside it
+threatlint sonar tune plan --project web-app -o sonar-tuning-plan.json
+
+# 2. Review sonar-tuning-plan.md, then apply with a named approver (asks first)
+threatlint sonar tune apply --plan sonar-tuning-plan.json --approved-by "AppSec lead"
+
+# 3. Undo exactly what apply changed
+threatlint sonar tune rollback --applied sonar-tuning-plan.applied.json
+```
+
+Guardrails:
+
+- `plan` never writes to SonarQube.
+- `apply` runs a preflight first, and changes nothing if any check fails.
+- Security rules (`VULNERABILITY`, `SECURITY_HOTSPOT`) are never deactivated. They are only excluded on the path where the false positives were found.
+- Built-in profiles such as *Sonar way* are never edited. Copy the profile, assign the copy to the project, then plan again.
+- Changing the default profile, or a profile used by more than one project, needs `--allow-shared`.
+- Existing exclusions on the project are kept. `apply` records the previous exclusions and each rule's severity and parameters in `*.applied.json`, so `rollback` restores them exactly.
+- Exclusions take effect at the next analysis.
+
+Permissions: **Administer** on the project for exclusions, and **Administer Quality Profiles** (or profile edit
+rights) for deactivation. Use `--min-false-positives` to require more evidence before a rule is proposed.
+
 ## API calls
 
 Reads: `/api/issues/search`, `/api/hotspots/search`, `/api/hotspots/show`,
 `/api/project_links/search`, `/api/alm_settings/get_binding`, `/api/authentication/validate`.
 Writes: `/api/issues/add_comment`, `/api/issues/do_transition`,
 `/api/hotspots/change_status`, `/api/hotspots/add_comment`.
+
+Tuning reads `/api/rules/show`, `/api/qualityprofiles/search`, `/api/qualityprofiles/projects`,
+and `/api/settings/values`. It writes `/api/settings/set` and `/api/settings/reset` for exclusions, and
+`/api/qualityprofiles/deactivate_rule` and `/api/qualityprofiles/activate_rule` (rollback) for profiles.
 
 ## Limits
 

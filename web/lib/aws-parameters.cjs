@@ -19,7 +19,7 @@ const FIELDS = [
   ['THREATLINT_GITHUB_APP_ID', 'GitHub App ID'],
   ['THREATLINT_GITHUB_APP_INSTALLATION_ID', 'GitHub App installation ID'],
   ['THREATLINT_GITHUB_APP_PRIVATE_KEY', 'GitHub App private key (PEM)', 'githubAppPrivateKeyParameter'],
-  ['OPENAI_API_KEY', 'OpenAI API key'], ['ANTHROPIC_API_KEY', 'Anthropic API key'],
+  ['OPENAI_API_KEY', 'OpenAI API key'], ['ANTHROPIC_API_KEY', 'Anthropic API key'], ['GEMINI_API_KEY', 'Gemini API key'],
   ['AWS_BEARER_TOKEN_BEDROCK', 'Bedrock API key'], ['COPILOT_GITHUB_TOKEN', 'Copilot token'],
   ['THREATLINT_DOJO_TOKEN', 'DefectDojo API token', 'dojoTokenParameter'],
   ['THREATLINT_SONAR_TOKEN', 'SonarQube API token', 'sonarTokenParameter'],

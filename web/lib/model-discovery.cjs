@@ -6,7 +6,7 @@ const { modelPolicy } = require('./model-policy.cjs');
 const { validateBaseUrl } = require('./providers.cjs');
 const { HttpError } = require('./http.cjs');
 
-const MODEL_PROVIDERS = Object.freeze(['claude', 'claude-code', 'bedrock', 'daybreak', 'daybreak-bedrock', 'openai', 'copilot', 'codex', 'lmstudio']);
+const MODEL_PROVIDERS = Object.freeze(['claude', 'claude-code', 'bedrock', 'daybreak', 'daybreak-bedrock', 'openai', 'gemini', 'copilot', 'codex', 'lmstudio']);
 const sourceLabel = value => typeof value === 'string' ? value.slice(0, 2000) : null;
 const redact = (value, secrets) => {
   let text = String(value);

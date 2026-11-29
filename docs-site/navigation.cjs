@@ -6,7 +6,7 @@ const sidebar = [
   'index',
   category('Getting started', ['learning', 'setup', 'profiles', 'model-providers', 'troubleshooting'], false),
   category('Core workflows', ['workbench', 'security-scanner', 'detect-xshell', 'threat-modeling', 'finding-intelligence', 'reports', 'dashboards', 'sidekick']),
-  category('Integrations', ['integrations', 'github-app', 'bitbucket', 'aws-parameters', 'avit-integration', 'integrations/defectdojo', 'integrations/sonarqube', 'teams', 'mcp']),
+  category('Integrations', ['integrations', 'github-app', 'bitbucket', 'aws-parameters', 'avit-integration', 'integrations/defectdojo', 'integrations/sonarqube', 'integrations/codesonar', 'integrations/datadog-saist', 'teams', 'mcp']),
   category('Automation', ['ide', 'github-actions', 'ci-templates', 'review-orchestration', 'avit-orchestrator']),
   category('Reference', ['mcp-tools', 'agents', 'runtime-redteam', 'assurance', 'semgrep-policies', 'integrations/README', 'integrations/authoring', 'web-app']),
 ];

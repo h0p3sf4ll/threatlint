@@ -14,7 +14,7 @@ because that decides where a verdict belongs and what Threatlint may change.
 | Type | What it is | Where the verdict goes | Built in |
 | --- | --- | --- | --- |
 | **Findings management** | A system of record that aggregates findings from many scanners and tracks their status. It does not scan code. | On the platform's finding: report attached, note, status. If the original scanner was Semgrep, Semgrep triage and rule tuning follow. | [DefectDojo](defectdojo.md) (`threatlint dojo`) |
-| **Scanning tool** | A tool that analyzes code itself and owns the issues it raises. | Through the tool's own issue workflow: comment, then its false-positive / confirm transition. | [SonarQube / SonarCloud](sonarqube.md) (`threatlint sonar`) |
+| **Scanning tool** | A tool that analyzes code itself and owns the issues it raises. | Through the tool's own issue workflow: comment, then its false-positive / confirm transition. | [SonarQube / SonarCloud](sonarqube.md) (`threatlint sonar`, including `sonar tune` rule tuning). SARIF imports: [CodeSonar](codesonar.md), [Datadog SAIST](datadog-saist.md) |
 | **Secret validation** | A provider check that reports whether a detected credential is live. | Evidence for the FP reviewer (`VALID` / `INVALID` / `UNVERIFIED`), never the secret itself. | None. Validators come from plugins. |
 
 The types are independent. Each has its own base class and package under

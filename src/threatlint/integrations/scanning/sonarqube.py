@@ -15,6 +15,8 @@ Endpoints used (token as HTTP Basic user with an empty password, which every Son
   POST /api/hotspots/add_comment     TRUE POSITIVE on a hotspot: comment only
   GET  /api/authentication/validate  token check for `threatlint sonar login`
 
+Rule tuning (`threatlint sonar tune plan|apply|rollback`) lives in sonarqube_tuning.py.
+
 SonarQube cannot store attachments, so the comment carries a short summary and says where the full report lives.
 """
 
@@ -334,6 +336,17 @@ class SonarQube(ScanningTool):
             result["action"] = "confirmed"
             print("  ✓ Confirmed; issue left open")
         return result
+
+    # Rule tuning (`threatlint sonar tune`) -----------------------------------
+    def add_extra_parsers(self, actions, common) -> None:
+        from threatlint.integrations.scanning import sonarqube_tuning  # noqa: PLC0415
+        sonarqube_tuning.add_parsers(actions, common)
+
+    def run_extra(self, args, confirm) -> int:
+        from threatlint.integrations.scanning import sonarqube_tuning  # noqa: PLC0415
+        if args.integration_command != "tune":
+            raise IntegrationError(f"Unknown SonarQube command {args.integration_command}")
+        return sonarqube_tuning.cmd_tune(self, args, confirm)
 
     def validate_token(self, url: str, token: str) -> None:
         payload = request(f"{url}/api/authentication/validate", label=self.label, headers=self.auth_headers(token), hints=_HINTS) or {}

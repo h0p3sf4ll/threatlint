@@ -5,6 +5,7 @@
   resolve  REF --report MD [--pdf PDF]   act on the FP reviewer's verdict (asks first; --yes to skip)
   note     REF --message TEXT            add a note/comment only (asks first; --yes to skip)
   login    [--url URL]                   check a token against the server and save it to ~/.threatlint (mode 0600)
+  (extra)                                integrations may add verbs, e.g. `sonar tune plan|apply|rollback`
 
 Type-specific behaviour (attachments, Semgrep triage, report URLs) comes from the integration's own hooks
 (`add_resolve_arguments`, `after_resolve`, `cleanup`), so this module never names a tool. Every write needs
@@ -54,6 +55,8 @@ def add_parsers(sub, integration, *, help_text: str) -> None:
     note.add_argument("--message", required=True, help="Note text")
     note.add_argument("--yes", action="store_true", help="Apply without prompting")
     _common(note, integration)
+    if hasattr(integration, "add_extra_parsers"):
+        integration.add_extra_parsers(actions, lambda sub_parser: _common(sub_parser, integration))
     login = actions.add_parser("login", help=f"Check a {integration.label} token and save it to ~/.threatlint/{integration.config_file}")
     login.add_argument("--token-stdin", action="store_true", help="Read the token from stdin instead of prompting")
     _common(login, integration)
@@ -209,7 +212,8 @@ def cmd_login(integration, args) -> int:
 def cmd_integration(args) -> int:
     from threatlint import avit_resolve as ar  # noqa: PLC0415
     integration = args.integration
-    handler = {"fetch": cmd_fetch, "checkout": cmd_checkout, "resolve": cmd_resolve, "note": cmd_note, "login": cmd_login}[args.integration_command]
+    handlers = {"fetch": cmd_fetch, "checkout": cmd_checkout, "resolve": cmd_resolve, "note": cmd_note, "login": cmd_login}
+    handler = handlers.get(args.integration_command) or (lambda integration, args: integration.run_extra(args, _confirm))
     try:
         return handler(integration, args)
     except (IntegrationError, sn.ServiceNowError, ar.ResolveError, OSError) as exc:

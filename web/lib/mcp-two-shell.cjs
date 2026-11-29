@@ -4,7 +4,7 @@
 function registerTwoShellTools({ tool, z, id, twoShellFleet }) {
   const repositoryName = z.string().min(3).max(300);
   const branches = z.union([z.enum(['default', 'all']), z.array(z.string().min(1).max(200)).min(1).max(20)]);
-  const provider = z.enum(['claude', 'claude-code', 'bedrock', 'daybreak', 'daybreak-bedrock', 'openai', 'copilot', 'codex', 'lmstudio']);
+  const provider = z.enum(['claude', 'claude-code', 'bedrock', 'daybreak', 'daybreak-bedrock', 'openai', 'gemini', 'copilot', 'codex', 'lmstudio']);
   const options = z.record(z.unknown()).optional().describe('Additional existing Workbench request fields, such as provider credentials. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.');
   const paging = { offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(100).optional() };
   const page = (items, { offset = 0, limit = 25 }) => ({ items: items.slice(offset, offset + limit), total: items.length,
