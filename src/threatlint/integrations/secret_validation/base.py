@@ -119,6 +119,20 @@ def _without_secret(text: str, candidate: Candidate) -> str:
     return text
 
 
+HTTPS_PORT = 443
+
+
+def _authority(host: str, port: int | None) -> str:
+    """How an allowed destination is written: the host alone on the HTTPS port, otherwise host:port."""
+    return host if port in (None, HTTPS_PORT) else f"{host}:{port}"
+
+
+def _declared(host: str) -> str:
+    """A validator's declared host in that same form. "api.example.com" means its HTTPS port only."""
+    name, colon, port = host.lower().rpartition(":")
+    return _authority(name, int(port)) if colon and port.isdigit() else host.lower()
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):  # noqa: D102 - refuse every redirect
         return None
@@ -128,7 +142,7 @@ class LockedHTTP:
     """HTTPS client that can reach only the validator's declared hosts and never follows redirects."""
 
     def __init__(self, hosts: tuple[str, ...]):
-        self.hosts = frozenset(host.lower() for host in hosts)
+        self.hosts = frozenset(_declared(host) for host in hosts)
         from threatlint.tls import ssl_context  # noqa: PLC0415
         self._opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=ssl_context()))
 
@@ -140,8 +154,15 @@ class LockedHTTP:
         host = (parts.hostname or "").lower()
         if not host:
             raise HostNotAllowed("the URL has no host")
-        if host not in self.hosts or parts.username or parts.password:
-            raise HostNotAllowed(f"{host!r} is not one of this validator's hosts")
+        try:
+            port = parts.port
+        except ValueError:  # not a number, or out of range: urllib would re-parse this authority differently
+            raise HostNotAllowed("the URL has an invalid port") from None
+        authority = _authority(host, port)
+        if authority not in self.hosts:
+            raise HostNotAllowed(f"{authority!r} is not one of this validator's hosts")
+        if "@" in parts.netloc:  # any user information, even empty
+            raise HostNotAllowed("a URL with user information is not allowed for validation")
         if method not in ("GET", "POST", "HEAD"):
             raise HostNotAllowed(f"method {method} is not allowed for validation")
         request = urllib.request.Request(url, data=data, method=method, headers={"User-Agent": USER_AGENT, **(headers or {})})

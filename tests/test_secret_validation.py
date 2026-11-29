@@ -431,30 +431,67 @@ def test_given_a_url_with_userinfo_when_requested_then_it_is_refused_even_for_th
     ["https://@api.example.test/v1/whoami", "https://:@api.example.test/v1/whoami"],
     ids=["empty-user", "empty-user-and-password"],
 )
-def test_given_empty_userinfo_when_requested_then_today_it_is_sent(opener, url):
-    # Pins a gap: the check treats empty userinfo as none. It should refuse any "@" in the
-    # authority. Not exploitable today, because urllib then fails to resolve "@api.example.test".
-    assert sent(opener, url).host.endswith("@api.example.test")
+def test_given_empty_userinfo_when_requested_then_it_is_refused(opener, url):
+    # Any "@" in the authority is refused, even with nothing before it: urllib would otherwise
+    # be handed a host name that begins with "@".
+    result = refused(opener, url)
+
+    assert result.detail == "blocked: a URL with user information is not allowed for validation"
 
 
-@pytest.mark.parametrize("port", ["443", "8443", "80"])
-def test_given_the_declared_host_on_any_port_when_requested_then_today_it_is_sent(opener, port):
-    # Pins a gap: only the host name is compared, so every port of a declared host is reachable.
-    # It should allow the default port only, unless a validator declares "host:port" itself.
-    request = sent(opener, f"https://{ALLOWED_HOST}:{port}/v1/whoami")
-
-    assert request.host == f"{ALLOWED_HOST}:{port}"
+def test_given_the_declared_host_on_its_default_port_when_requested_then_it_is_sent(opener):
+    assert sent(opener, f"https://{ALLOWED_HOST}:443/v1/whoami").host == f"{ALLOWED_HOST}:443"
 
 
-def test_given_a_port_part_that_hides_another_host_when_requested_then_today_the_check_passes(
+@pytest.mark.parametrize("port", ["8443", "80", "0", "65535"])
+def test_given_the_declared_host_on_another_port_when_requested_then_it_is_refused(opener, port):
+    # A declared host means its HTTPS port. Another service on the same machine is another host.
+    result = refused(opener, f"https://{ALLOWED_HOST}:{port}/v1/whoami")
+
+    assert result.detail == f"blocked: '{ALLOWED_HOST}:{port}' is not one of this validator's hosts"
+
+
+def test_given_a_validator_that_declares_a_port_when_requested_then_only_that_port_is_reached(
     opener,
 ):
-    # Pins a gap: the check reads urlsplit().hostname while urllib re-parses and unquotes the raw
-    # authority, so the two can disagree. It should refuse a non-numeric port. Nothing reaches
-    # evil.test today: the name "api.example.test:@evil.test" cannot resolve.
-    request = sent(opener, "https://api.example.test:%40evil.test:443/v1/whoami")
+    client = LockedHTTP((f"{ALLOWED_HOST}:8443",))
 
-    assert request.host == "api.example.test:@evil.test:443"
+    client.request("GET", f"https://{ALLOWED_HOST}:8443/v1/whoami")
+
+    assert [request.host for request in opener.requests] == [f"{ALLOWED_HOST}:8443"]
+    for elsewhere in (ALLOWED_URL, f"https://{ALLOWED_HOST}:443/v1", f"https://{ALLOWED_HOST}:9443/v1"):
+        with pytest.raises(HostNotAllowed):
+            client.request("GET", elsewhere)
+    assert len(opener.requests) == 1
+
+
+def test_given_a_host_declared_with_its_default_port_when_requested_then_both_spellings_reach_it(
+    opener,
+):
+    client = LockedHTTP((f"{ALLOWED_HOST}:443",))
+
+    client.request("GET", ALLOWED_URL)
+    client.request("GET", f"https://{ALLOWED_HOST}:443/v1/whoami")
+
+    assert len(opener.requests) == 2
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://api.example.test:%40evil.test:443/v1/whoami",
+        "https://api.example.test:https/v1/whoami",
+        "https://api.example.test:99999/v1/whoami",
+        "https://api.example.test:-1/v1/whoami",
+    ],
+    ids=["port-hides-another-host", "port-name", "port-out-of-range", "negative-port"],
+)
+def test_given_a_port_that_is_not_a_port_number_when_requested_then_it_is_refused(opener, url):
+    # The check reads the parsed host while urllib re-parses and unquotes the raw authority; a
+    # port part that is not a number is where the two could disagree, so it never gets that far.
+    result = refused(opener, url)
+
+    assert result.detail == "blocked: the URL has an invalid port"
 
 
 def test_given_a_validator_that_declares_no_hosts_when_validated_then_nothing_runs(opener):
