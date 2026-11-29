@@ -198,13 +198,13 @@ def test_large_findings_disclose_context_truncation(tmp_path):
     assert "TRUNCATED: 1 characters omitted" in findings_context(str(source))
 
 
-def test_cli_tools_do_not_execute_shell_suffixes_or_read_outside_repo(tmp_path):
+def test_cli_tools_do_not_execute_shell_suffixes_or_read_outside_repo(tmp_path, symlink):
     from threatlint.cli import _tool_bash, _tool_grep, _tool_read
     root = tmp_path / "repo"
     root.mkdir()
     secret = tmp_path / "secret.txt"
     secret.write_text("outside-secret", encoding="utf-8")
-    (root / "link").symlink_to(secret)
+    symlink(root / "link", secret)
     assert "not permitted" in _tool_bash(str(root), "git status; touch owned")
     assert not (root / "owned").exists()
     assert "denied" in _tool_read(str(root), "link")

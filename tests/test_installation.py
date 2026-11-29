@@ -120,14 +120,14 @@ def test_codex_install_refuses_to_replace_user_skill(tmp_path):
 
 
 @pytest.mark.parametrize("linked_path", [".codex", ".codex/skills"])
-def test_codex_local_install_and_uninstall_reject_symlink_ancestors(tmp_path, linked_path):
+def test_codex_local_install_and_uninstall_reject_symlink_ancestors(tmp_path, linked_path, symlink):
     repo = tmp_path / "repo"
     repo.mkdir()
     outside = tmp_path / "outside"
     outside.mkdir()
     link = repo / linked_path
     link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(outside, target_is_directory=True)
+    symlink(link, outside, target_is_directory=True)
     protected = outside / "sentinel.txt"
     protected.write_text("untouched", encoding="utf-8")
 

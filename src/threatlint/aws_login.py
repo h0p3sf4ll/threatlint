@@ -235,8 +235,9 @@ def detect_region(start_url: str, preferred: str = "") -> str:
     raise AwsLoginError(f"No IAM Identity Center region accepted {start_url}. Check the access portal URL.")
 
 
-def sso_login(profile: str, opener=open_private, out=sys.stdout, on_event=None) -> None:
+def sso_login(profile: str, opener=open_private, out=None, on_event=None) -> None:
     """Run `aws sso login --no-browser` and open the URL it prints in a private window."""
+    out = sys.stdout if out is None else out
     process = subprocess.Popen([_aws(), "sso", "login", "--no-browser", "--use-device-code", "--profile", profile],
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=tool_env())
     opened, plain = False, None

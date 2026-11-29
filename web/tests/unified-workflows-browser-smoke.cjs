@@ -1,5 +1,6 @@
 'use strict';
 const { chromium } = require('playwright');
+const { browserLaunchOptions } = require('./helpers/browser.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -15,7 +16,7 @@ const { createWorkbench } = require('../server.js');
     fetchImpl: async url => ({ ok: true, json: async () => url.includes('/issues/') ? { number: 42, title: 'SQL injection', body: 'semgrep src/query.js:2', labels: [{ name: 'high' }], state: 'open' } : { id: 1 } }) } });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.THREATLINT_BROWSER_EXECUTABLE || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+  const browser = await chromium.launch(browserLaunchOptions());
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const errors = []; page.on('pageerror', error => errors.push(error.message));

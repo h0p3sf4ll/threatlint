@@ -64,10 +64,10 @@ def test_baseline_covers_categories_redacts_secrets_and_never_claims_full_covera
     assert all(item['evidence'][0]['verification'] == 'reported' for item in report['findings'])
 
 
-def test_snapshot_excludes_symlinks_large_files_and_dependency_lock_is_seen(tmp_path):
+def test_snapshot_excludes_symlinks_large_files_and_dependency_lock_is_seen(tmp_path, symlink):
     outside = tmp_path.parent / 'outside-security-scanner.py'
     outside.write_text('DEBUG = True\n')
-    (tmp_path / 'link.py').symlink_to(outside)
+    symlink(tmp_path / 'link.py', outside)
     (tmp_path / 'large.py').write_text('x' * 1_000_001)
     (tmp_path / 'package.json').write_text('{"dependencies":{"fixture":"*"}}')
     (tmp_path / 'yarn.lock').write_text('# synthetic lock')
@@ -178,12 +178,12 @@ def test_protected_files_and_source_strings_are_never_fixable(tmp_path):
     assert 'ghp_' + 'A' * 40 not in json.dumps(report)
 
 
-def test_symlink_swap_rejects_fix_and_preserves_external_file(tmp_path):
+def test_symlink_swap_rejects_fix_and_preserves_external_file(tmp_path, symlink):
     _report, plan = proposal(tmp_path)
     outside = tmp_path.parent / 'security-scanner-outside-settings.py'
     outside.write_text('DEBUG = True\nvalue = 3\n')
     (tmp_path / 'settings.py').unlink()
-    (tmp_path / 'settings.py').symlink_to(outside)
+    symlink(tmp_path / 'settings.py', outside)
     with pytest.raises(ScannerError):
         apply_fix(plan, confirm=True)
     assert outside.read_text().startswith('DEBUG = True')

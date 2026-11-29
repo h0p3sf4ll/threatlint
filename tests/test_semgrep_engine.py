@@ -95,9 +95,11 @@ def test_real_semgrep_proves_fixture_repair_keeps_positive_control(tmp_path):
     def prove(pattern):
         rule.write_text("rules:\n  - id: fixture-proof\n    languages: [python]\n    message: Synthetic check\n"
                         f"    severity: INFO\n    pattern: {pattern}\n")
+        # Keep the developer's Semgrep login and settings out, but not the OS variables Semgrep needs to start
+        # (on Windows it cannot find a home directory without USERPROFILE).
+        isolated = {key: value for key, value in os.environ.items() if not key.upper().startswith("SEMGREP_")}
         result = engine.run(["--test", "--json", "--metrics", "off", str(tmp_path)],
-                            environment=lambda: {"PATH": os.environ["PATH"],
-                                                 "SEMGREP_SETTINGS_FILE": str(tmp_path / ".settings")},
+                            environment=lambda: {**isolated, "SEMGREP_SETTINGS_FILE": str(tmp_path / ".settings")},
                             error_type=sp.SemgrepError)
         engine._check_fixture_result(result, rule, fixture, [2], [4], error_type=sp.SemgrepError)
 

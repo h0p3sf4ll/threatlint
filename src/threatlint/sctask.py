@@ -107,7 +107,8 @@ def _download(instance: str, token: str, attachment_id: str) -> bytes:
         return response.read()
 
 
-def close(instance: str, token: str, number: str, yes: bool, out=sys.stdout, leave_open: bool = False) -> dict:
+def close(instance: str, token: str, number: str, yes: bool, out=None, leave_open: bool = False) -> dict:
+    out = sys.stdout if out is None else out
     task = fetch(instance, token, number)
     avits = avits_in(task.get("description", "") + "\n" + task.get("short_description", ""))
     if not avits:

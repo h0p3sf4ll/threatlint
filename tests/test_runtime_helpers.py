@@ -78,11 +78,11 @@ def test_compose_build_paths_cannot_escape_checkout(tmp_path, build):
         runtime_compose.parse_services({"services": {"app": {"build": build}}}, str(root), "compose.yml", {})
 
 
-def test_compose_build_symlink_cannot_escape_checkout(tmp_path):
+def test_compose_build_symlink_cannot_escape_checkout(tmp_path, symlink):
     root, outside = tmp_path / "repo", tmp_path / "outside"
     root.mkdir()
     outside.mkdir()
-    (root / "linked").symlink_to(outside, target_is_directory=True)
+    symlink(root / "linked", outside, target_is_directory=True)
     with pytest.raises(runtime_env.EnvError, match="outside the repository"):
         runtime_compose.parse_services({"services": {"app": {"build": "linked"}}}, str(root), "compose.yml", {})
 

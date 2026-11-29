@@ -373,10 +373,11 @@ def _outcomes_with_reports(instance: str, token: str, avits: list[str]) -> list[
     return outcomes
 
 
-def summarize_number(instance: str, token: str, number: str, yes: bool, out=sys.stdout) -> dict:
+def summarize_number(instance: str, token: str, number: str, yes: bool, out=None) -> dict:
     """Discover the ISST's AVITs, attach every true-positive report to the ISST, and comment. The ISST is never
     closed by Threatlint: true positives need remediation, so closure is left to the owner. False-positive reports
     stay on their AVIT only (where the AVIT is closed and its rule tuned)."""
+    out = sys.stdout if out is None else out
     from threatlint.avit_resolve import _confirm  # noqa: PLC0415
     record, avits = discover(instance, token, number)
     if not avits:

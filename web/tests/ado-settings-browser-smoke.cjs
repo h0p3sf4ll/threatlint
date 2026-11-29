@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { browserLaunchOptions } = require('./helpers/browser.cjs');
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-ado-ui-'));
 process.env.THREATLINT_HOME = path.join(temporary, 'home');
 for (const name of ['THREATLINT_GITHUB_APP_ID', 'THREATLINT_GITHUB_APP_INSTALLATION_ID', 'THREATLINT_GITHUB_APP_PRIVATE_KEY_FILE']) delete process.env[name];
@@ -30,11 +31,14 @@ const { createWorkbench } = require('../server.js');
   let browser;
   try {
     await new Promise(resolve => wb.server.listen(0, '127.0.0.1', resolve));
-    browser = await chromium.launch({ headless: true, ...(process.env.THREATLINT_BROWSER_EXECUTABLE ? { executablePath: process.env.THREATLINT_BROWSER_EXECUTABLE } : {}) });
+    browser = await chromium.launch(browserLaunchOptions());
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
+    // Azure DevOps credentials live in Settings → Scanning & triage.
+    const openAdoSettings = () => page.locator('.settings-nav [data-settings-category=scanners]').click();
     await page.goto(`http://127.0.0.1:${wb.server.address().port}/#settings`);
+    await openAdoSettings();
     await page.locator('#ado-auth-mode').selectOption('service-account');
     await page.locator('#ado-pat-parameter').fill(shared.parameter);
     await page.locator('#ado-service-organizations').fill('Contoso, Fabrikam');
@@ -50,6 +54,7 @@ const { createWorkbench } = require('../server.js');
     assert.deepEqual(calls.find(args => args[1] === 'service-account'), ['ado', 'service-account', '--parameter', shared.parameter,
       '--organization', 'Contoso', '--organization', 'Fabrikam', '--aws-profile', shared.profile, '--region', shared.region]);
     await page.reload();
+    await openAdoSettings();
     await page.locator('#ado-status', { hasText: 'personal PATs are not used' }).waitFor();
     assert.equal(await page.locator('#ado-pat-parameter').inputValue(), shared.parameter);
     assert.equal(await page.locator('#ado-pat').isVisible(), false);

@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { chromium } = require('playwright');
+const { browserLaunchOptions } = require('./helpers/browser.cjs');
 const { createWebApp } = require('../web-server.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
 
@@ -16,7 +17,7 @@ const { createAuth0Fixture } = require('./helpers/auth0.cjs');
   const origin = `http://127.0.0.1:${port}`, provider = createAuth0Fixture();
   const app = createWebApp({ directory, origin, mode: 'process', auth0: provider.configuration, auth0Fetch: provider.fetch });
   await new Promise(resolve => app.server.listen(port, '127.0.0.1', resolve));
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.THREATLINT_BROWSER_EXECUTABLE || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+  const browser = await chromium.launch(browserLaunchOptions());
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const errors = []; page.on('pageerror', error => errors.push(error.message));

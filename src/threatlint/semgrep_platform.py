@@ -465,12 +465,13 @@ def _publish_proven(path, original_rule, token, dep, expected_path):
 
 
 def tune_rule(report: str, kind: str, original_rule: str, target_file: str, line: int | None, token: str, dep: dict,
-              out=sys.stdout, *, project: str | None = None, verified_finding: bool = False,
+              out=None, *, project: str | None = None, verified_finding: bool = False,
               allow_live_shortcut: bool = True) -> list[dict]:
     """Make sure the scanner stops reporting this false positive, without human approval but only with proof.
 
     Legacy policies use a stable tuned rule and monitor mode. Unified policies select
     a fresh private version in one project's detection policy after the exact version passes proof."""
+    out = sys.stdout if out is None else out
     scope = {"project": project} if project is not None else {}
     already = existing_tuning(token, dep, kind, original_rule, **scope)
     unified = None

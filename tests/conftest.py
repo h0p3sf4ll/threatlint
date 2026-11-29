@@ -16,3 +16,18 @@ def _isolated_threatlint_home(monkeypatch, tmp_path_factory):
     github_app.clear_cache()
     yield
     github_app.clear_cache()
+
+
+@pytest.fixture
+def symlink():
+    """Create a symbolic link, or skip the test where the OS refuses one.
+
+    Windows creates symlinks only with Developer Mode or administrator rights, so link-handling tests run wherever
+    links can exist and are skipped, not failed, elsewhere.
+    """
+    def create(link, target, *, target_is_directory=False):
+        try:
+            link.symlink_to(target, target_is_directory=target_is_directory)
+        except (OSError, NotImplementedError) as error:
+            pytest.skip(f"symbolic links are unavailable on this system ({error.__class__.__name__})")
+    return create

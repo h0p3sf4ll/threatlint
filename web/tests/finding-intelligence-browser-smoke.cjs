@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { browserLaunchOptions } = require('./helpers/browser.cjs');
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-intelligence-browser-'));
 process.env.THREATLINT_HOME = path.join(temporary, 'home');
 process.env.THREATLINT_STATE_DIR = path.join(temporary, 'default-state');
@@ -21,9 +22,7 @@ const { createWorkbench } = require('../server.js');
   const base = `http://127.0.0.1:${wb.server.address().port}`;
   let browser;
   try {
-    const installedChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-    const executablePath = process.env.THREATLINT_BROWSER_EXECUTABLE || (fs.existsSync(installedChrome) ? installedChrome : undefined);
-    browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+    browser = await chromium.launch(browserLaunchOptions());
     const page = await browser.newPage({ viewport: { width: 1500, height: 1100 }, acceptDownloads: true });
     const errors = [], external = [];
     page.on('pageerror', error => errors.push(error.message));

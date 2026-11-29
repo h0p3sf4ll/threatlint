@@ -48,11 +48,11 @@ def test_ambiguous_stale_and_partial_evidence_blocks_even_with_a_report_line(tmp
         avit_tuning.flagged_location(tmp_path, {**record["context"], **location}, report, AVIT)
 
 
-def test_snippet_lookup_respects_file_branch_and_explicit_scanner_line(tmp_path):
+def test_snippet_lookup_respects_file_branch_and_explicit_scanner_line(tmp_path, symlink):
     root = tmp_path / "repo"
     root.mkdir()
     (tmp_path / "outside").write_text("load(value)\n")
-    (root / "app.py").symlink_to(tmp_path / "outside")
+    symlink(root / "app.py", tmp_path / "outside")
     record = scanner_record("load(value)")
     assert "line_blocker" in avit_repositories.scanner_snippet_location(record, root, TARGET)
     assert avit_repositories.scanner_snippet_location(record, root, {**TARGET, "branch_deleted": "release"}) == {}

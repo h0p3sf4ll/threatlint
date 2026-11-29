@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { browserLaunchOptions } = require('./helpers/browser.cjs');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-saved-sources-'));
 process.env.THREATLINT_HOME = path.join(directory, 'config');
 process.env.THREATLINT_STATE_DIR = path.join(directory, 'default-state');
@@ -43,7 +44,7 @@ const { createWorkbench } = require('../server.js');
   try {
     await new Promise(resolve => wb.server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${wb.server.address().port}`;
-    browser = await chromium.launch({ headless: true, ...(process.env.THREATLINT_BROWSER_EXECUTABLE ? { executablePath: process.env.THREATLINT_BROWSER_EXECUTABLE } : {}) });
+    browser = await chromium.launch(browserLaunchOptions());
     const page = await browser.newPage(); const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());

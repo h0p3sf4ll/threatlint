@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawn } = require('node:child_process');
 const { chromium } = require('playwright');
+const { browserLaunchOptions } = require('./helpers/browser.cjs');
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-platform-ui-'));
 process.env.THREATLINT_HOME = path.join(temporary, 'home');
 process.env.THREATLINT_STATE_DIR = path.join(temporary, 'default-state');
@@ -39,7 +40,7 @@ function cli(args, { input, signal } = {}) {
   const base = `http://127.0.0.1:${wb.server.address().port}`;
   let browser;
   try {
-    browser = await chromium.launch({ headless: true, ...(process.env.THREATLINT_BROWSER_EXECUTABLE ? { executablePath: process.env.THREATLINT_BROWSER_EXECUTABLE } : {}) });
+    browser = await chromium.launch(browserLaunchOptions());
     const page = await browser.newPage({ viewport: { width: 1600, height: 1100 } });
     const errors = [], external = [];
     page.on('pageerror', error => errors.push(error.message));

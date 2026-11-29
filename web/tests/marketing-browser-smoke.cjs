@@ -1,10 +1,12 @@
 'use strict';
+const os = require('node:os');
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const { chromium } = require('playwright');
+const { browserLaunchOptions } = require('./helpers/browser.cjs');
 
 (async () => {
   const directory = path.resolve(__dirname, '../../marketing');
@@ -16,14 +18,15 @@ const { chromium } = require('playwright');
     catch { res.writeHead(404).end(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.THREATLINT_BROWSER_EXECUTABLE || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+  const browser = await chromium.launch(browserLaunchOptions());
   try {
     const page = await browser.newPage();
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     const base = process.env.THREATLINT_MARKETING_URL || `http://127.0.0.1:${server.address().port}`;
     await page.goto(base, { waitUntil: 'networkidle' });
     assert.equal(await page.locator('header .nav-login').getAttribute('href'), 'https://app.threatlint.dev');
-    assert.match(await page.locator('#capabilities').innerText(), /Semgrep Pro/);
+    const capabilities = await page.locator('#capabilities').innerText();
+    for (const tool of ['GitHub', 'GitLab', 'Azure DevOps', 'Bitbucket', 'ServiceNow', 'Semgrep', 'SonarQube']) assert.match(capabilities, new RegExp(tool));
     for (const text of ['Azure DevOps', 'Jira', 'GitHub issues', 'Trivy', 'SonarQube', 'SQL injection', '24', 'React2Shell']) assert.match(await page.locator('main').innerText(), new RegExp(text));
     for (const width of [1440, 768, 390, 320]) {
       await page.setViewportSize({ width, height: 1000 });
@@ -31,7 +34,7 @@ const { chromium } = require('playwright');
       const bounds = await login.boundingBox(); assert.ok(bounds.x >= width / 2); assert.ok(bounds.x + bounds.width <= width);
       assert.ok(bounds.y >= 0 && bounds.y < 90);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `No horizontal overflow at ${width}px`);
-      await page.screenshot({ path: `/tmp/threatlint-marketing-${width}.png`, fullPage: true });
+      await page.screenshot({ path: path.join(os.tmpdir(), `threatlint-marketing-${width}.png`), fullPage: true });
     }
     const destination = await page.evaluate(() => document.querySelector('header .nav-login').href);
     assert.equal(destination, 'https://app.threatlint.dev/');

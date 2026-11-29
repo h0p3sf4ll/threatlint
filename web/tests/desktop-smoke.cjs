@@ -8,7 +8,10 @@ const http = require('node:http');
 const { _electron: electron } = require('playwright');
 const { SKILL_MAP } = require('../lib/agents.cjs');
 
-(async () => {
+// Electron needs a display. Linux CI and SSH sessions have none unless run under xvfb-run.
+const headlessLinux = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
+if (headlessLinux) console.log('SKIP: desktop smoke test needs a display on Linux (run it with xvfb-run).');
+else (async () => {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-desktop-test-'));
   const env = { ...process.env, THREATLINT_HOME: path.join(userData, 'config'), CODEX_HOME: path.join(userData, 'codex'),
     GH_CONFIG_DIR: path.join(userData, 'gh'), CLAUDE_CONFIG_DIR: path.join(userData, 'claude'),

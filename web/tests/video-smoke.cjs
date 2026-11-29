@@ -54,4 +54,9 @@ async function smoke() {
   }
 }
 
-smoke().catch(error => { console.error(error); process.exitCode = 1; });
+// Video narration needs ffmpeg and ffprobe on PATH; without them there is nothing to verify on this machine.
+const missing = ['ffmpeg', 'ffprobe'].filter(tool => {
+  try { execFileSync(tool, ['-version'], { stdio: 'ignore' }); return false; } catch { return true; }
+});
+if (missing.length) console.log(`SKIP: video smoke test needs ${missing.join(' and ')} on PATH.`);
+else smoke().catch(error => { console.error(error); process.exitCode = 1; });

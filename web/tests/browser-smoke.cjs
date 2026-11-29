@@ -139,7 +139,8 @@ async function trackerMetrics(page) {
  */
 async function scanImport(page) {
   const [session] = await page.evaluate(() => fetch('/api/sessions').then(response => response.json()));
-  const [saved] = await page.evaluate(id => fetch(`/api/session/${id}/reports`).then(response => response.json()), session.id);
+  // Reports are listed newest first; these flows import findings into a finding-triage report.
+  const saved = (await page.evaluate(id => fetch(`/api/session/${id}/reports`).then(response => response.json()), session.id)).find(item => item.agentId === 'appsec-fp-reviewer');
   const hostile = '<img src=x onerror="window.__scanImportXss=1">Reflected XSS in search';
   const done = { id: 'imp-1', status: 'done', source: 'generic', format: 'pdf', title: 'PDF scan · staging.example.test · 3 findings', target: 'https://staging.example.test', reportId: saved.id,
     reviewedCount: 2, warning: 'One finding has no completed model review.',
@@ -285,7 +286,7 @@ async function scanImport(page) {
   await page.locator('#scanimport-post').click();
   await page.locator('#scanimport-snow-dialog[open]').waitFor();
   const steps = await page.locator('#scanimport-snow-steps').innerText();
-  assert.match(steps, /Attach the Word report/); assert.match(steps, /Add a work note on this AVIT \(1 unverified finding\)/);
+  assert.match(steps, /Attach the PDF report/); assert.match(steps, /Add a work note on this AVIT \(1 unverified finding\)/);
   assert.equal(await page.locator('#scanimport-snow-avit').inputValue(), 'AVIT0042599');
   await page.locator('#scanimport-snow-avit').fill('');
   await page.locator('#scanimport-snow-confirm').click();
@@ -312,7 +313,8 @@ async function scanImport(page) {
 /** DefectDojo / SonarQube: settings, review page against a stubbed batch, confirmed post, and the import's Post to DefectDojo. */
 async function scannerFlows(page) {
   const [session] = await page.evaluate(() => fetch('/api/sessions').then(response => response.json()));
-  const [saved] = await page.evaluate(id => fetch(`/api/session/${id}/reports`).then(response => response.json()), session.id);
+  // Reports are listed newest first; these flows import findings into a finding-triage report.
+  const saved = (await page.evaluate(id => fetch(`/api/session/${id}/reports`).then(response => response.json()), session.id)).find(item => item.agentId === 'appsec-fp-reviewer');
   const calls = { settings: [], resolve: [], importPost: [] };
   await page.route(/\/api\/scanners\/(dojo|sonar)\/(settings|resolve)$/, async route => {
     const request = route.request(), [, tool, action] = /\/api\/scanners\/(dojo|sonar)\/(settings|resolve)$/.exec(new URL(request.url()).pathname);
@@ -365,7 +367,7 @@ async function scannerFlows(page) {
   assert.equal(calls.resolve.length, 0, 'nothing is posted during the review');
   await page.locator('#scanner-dojo-DOJO-1201 [data-post]').click();
   await page.locator('#scanner-post-dialog[open]').waitFor();
-  assert.match(await page.locator('#scanner-post-steps').innerText(), /Attach the Word report[\s\S]*Closed by Threatlint as a false positive[\s\S]*false_p = true/);
+  assert.match(await page.locator('#scanner-post-steps').innerText(), /Attach the PDF report[\s\S]*Closed by Threatlint as a false positive[\s\S]*false_p = true/);
   await page.locator('#scanner-post-cancel').click();
   assert.equal(calls.resolve.length, 0, 'cancel posts nothing');
   await page.locator('#scanner-dojo-DOJO-1201 [data-post]').click();
@@ -636,7 +638,8 @@ async function fpReviewRun(page) {
     await page.locator('#model-id').fill('fixture-remote-model'); await page.locator('#api-key').fill('synthetic-key-not-a-secret'); await page.locator('#settings-form button[type=submit]').click();
     const saved = await page.evaluate(() => JSON.stringify(Object.fromEntries(Object.entries(localStorage))));
     assert.equal(saved.includes('synthetic-key-not-a-secret'), false);
-    await page.locator('[data-view="workbench"]').click(); await page.locator('#start-run').click();
+    // The scope still holds the cancellation marker from the stopped run; this run should complete.
+    await page.locator('[data-view="workbench"]').click(); await page.locator('#target').fill(''); await page.locator('#start-run').click();
     await page.waitForFunction(() => document.getElementById('activity-badge').textContent.includes('Review complete'));
     assert.equal(await page.locator('#cloud-consent').count(), 0);
     await page.locator('#settings-button').click();

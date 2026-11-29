@@ -288,8 +288,8 @@ def test_patch_paths_cannot_escape_or_change_git_controls(checkout, api, path):
     assert api.calls == []
 
 
-def test_symlink_patch_is_rejected(checkout, api):
-    (checkout / "linked.py").symlink_to("app.py")
+def test_symlink_patch_is_rejected(checkout, api, symlink):
+    symlink(checkout / "linked.py", "app.py")
     git(checkout, "add", "linked.py")
     git(checkout, "commit", "-m", "link fixture")
     with pytest.raises(ResolveError, match="symlink"):

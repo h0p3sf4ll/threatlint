@@ -66,10 +66,10 @@ def test_missing_proof_or_fix_section_requests_substantive_work(checkout, field)
 
 
 @pytest.mark.parametrize("location", ["app.py:999", "app.py:0", "missing.py:1", "../outside.py:1", "linked.py:1"])
-def test_invalid_source_citation_does_not_confirm_a_finding(checkout, tmp_path, location):
+def test_invalid_source_citation_does_not_confirm_a_finding(checkout, tmp_path, location, symlink):
     outside = tmp_path / "outside.py"
     outside.write_bytes(b"outside-sensitive-evidence\n")
-    (checkout / "linked.py").symlink_to(outside)
+    symlink(checkout / "linked.py", outside)
     git(checkout, "add", "linked.py")
     git(checkout, "commit", "-m", "symlink fixture")
     result = assess(checkout, confirmed().replace("app.py:1-2", location))
@@ -124,11 +124,11 @@ def test_clock_times_are_not_source_citations(checkout):
     assert assess(checkout, text) == {"status": "ready", "issues": [], "prompt": ""}
 
 
-def test_short_citation_never_resolves_to_a_symlink(checkout, tmp_path):
+def test_short_citation_never_resolves_to_a_symlink(checkout, tmp_path, symlink):
     outside = tmp_path / "outside.py"
     outside.write_bytes(b"outside-sensitive-evidence\n")
     (checkout / "pkg").mkdir()
-    (checkout / "pkg" / "linked.py").symlink_to(outside)
+    symlink(checkout / "pkg" / "linked.py", outside)
     git(checkout, "add", "pkg/linked.py")
     git(checkout, "commit", "-m", "symlink fixture")
     result = assess(checkout, confirmed().replace("app.py:1-2", "linked.py:1"))
