@@ -49,6 +49,10 @@ class FleetError(Exception):
     pass
 
 
+class ResponseTooLarge(FleetError):
+    pass
+
+
 class HttpError(FleetError):
     def __init__(self, status: int, message: str):
         super().__init__(message)
@@ -196,7 +200,8 @@ class Http:
                 with self.opener.open(request, timeout=HTTP_TIMEOUT_S) as response:
                     body = response.read(limit + 1)
                     if len(body) > limit:
-                        raise FleetError("Response too large")
+                        path = urllib.parse.urlsplit(url).path
+                        raise ResponseTooLarge(f"Response too large from {self.host}{path} (over {limit // 1_000_000} MB)")
                     meta = {"link": response.headers.get("Link", ""),
                             "continuation": response.headers.get("x-ms-continuationtoken", ""),
                             "status": getattr(response, "status", 200)}
@@ -322,14 +327,36 @@ class AzureDevOps:
                                                "User-Agent": "threatlint-detect-xshell"}, opener, sleep)
 
     def repositories(self) -> Iterator[Repo]:
-        data, _ = self.http.get(f"/_apis/git/repositories?{self.API}")
-        for repo in data.get("value", []):
+        try:
+            data, _ = self.http.get(f"/_apis/git/repositories?{self.API}")
+            listed = data.get("value", [])
+        except ResponseTooLarge:
+            # Large organizations return one huge unpaged list; walk projects (paged) and list each one instead.
+            listed = self._repositories_by_project()
+        for repo in listed:
             if repo.get("isDisabled"):
                 continue
             project = repo.get("project", {}).get("name", "")
             branch = (repo.get("defaultBranch") or "").removeprefix("refs/heads/")
             yield Repo("azure-devops", self.connection.organization, project, f"{project}/{repo['name']}", repo["id"],
                        branch)
+
+    def _projects(self) -> Iterator[str]:
+        token = ""
+        while True:
+            suffix = f"&continuationToken={_q(token)}" if token else ""
+            data, meta = self.http.get(f"/_apis/projects?$top=100&{self.API}{suffix}")
+            for project in data.get("value", []):
+                if project.get("name"):
+                    yield project["name"]
+            token = meta["continuation"]
+            if not token:
+                return
+
+    def _repositories_by_project(self) -> Iterator[dict]:
+        for project in self._projects():
+            data, _ = self.http.get(f"/{_q(project)}/_apis/git/repositories?{self.API}")
+            yield from data.get("value", [])
 
     def _repo_url(self, repo: Repo) -> str:
         return f"/{_q(repo.project)}/_apis/git/repositories/{_q(repo.id)}"

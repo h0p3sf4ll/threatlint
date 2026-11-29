@@ -255,7 +255,10 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
       if (outcome.code !== 0) {
         let detail = job.lastError || '';
         try { detail = JSON.parse(String(outcome.stderr || '').trim()).error || detail; } catch { /* free-form stderr is never shown */ }
-        throw new HttpError(detail ? `Collecting review inputs failed: ${redact(detail).slice(0, 300)}` : 'Collecting review inputs failed; no result is claimed');
+        if (!detail) detail = outcome.code === 2
+          ? 'the Python CLI rejected the detect-xshell arguments; update ThreatLint so the Workbench and CLI match'
+          : `the Python collector exited with ${outcome.code === null ? 'a signal' : `code ${outcome.code}`} without an error message`;
+        throw new HttpError(`Collecting review inputs failed: ${redact(detail).slice(0, 300)}; no result is claimed`);
       }
       return readIndex(indexFile, redact);
     } finally {

@@ -39,7 +39,8 @@
     const chosenCount = sources.reduce((total, id) => total + (state.chosen.get(id)?.size || 0), 0);
     $('twoshell-repo-count').textContent = pickerOn ? `${chosenCount} CHOSEN` : 'ALL';
     const branchesOk = !named || $('twoshell-branch-list').value.trim() !== '';
-    const reposOk = !pickerOn || sources.every(id => state.chosen.get(id)?.size);
+    // Choosing repositories needs at least one pick; checked sources with no picks are left out of the scan.
+    const reposOk = !pickerOn || chosenCount > 0;
     const modelOk = !!state.context?.ready && !!state.context?.settings?.provider;
     $('twoshell-start').disabled = running() || !sources.length || !branchesOk || !reposOk || !modelOk;
     renderModel();
@@ -157,7 +158,8 @@
     const branchScope = radio('twoshell-branch-scope');
     const branches = branchScope === 'named' ? $('twoshell-branch-list').value.split(',').map(item => item.trim()).filter(Boolean) : branchScope;
     const pick = radio('twoshell-repo-scope') === 'selected';
-    return { connections: selectedSources().map(connectionId => ({ connectionId, repositories: pick ? [...(state.chosen.get(connectionId) || [])] : 'all', branches })),
+    const ids = pick ? selectedSources().filter(id => state.chosen.get(id)?.size) : selectedSources();
+    return { connections: ids.map(connectionId => ({ connectionId, repositories: pick ? [...state.chosen.get(connectionId)] : 'all', branches })),
       ...(state.context?.settings || {}) };
   }
 
@@ -235,7 +237,7 @@
     event.preventDefault();
     if ($('twoshell-start').disabled) return;
     try {
-      status('Starting the *-Shell review…', 'busy');
+      status('Starting the scan…', 'busy');
       const { id } = await request('/api/detect-xshell/scans', selection());
       state.scanId = id;
       clearInterval(state.timer); state.timer = setInterval(() => void poll(), 1500);

@@ -55,7 +55,7 @@ In the Workbench the review runs on the **model provider you select in Settings*
 3. Open **Test → *-Shell exposure**. The page shows which provider and model the review will run on.
 4. Pick the connected sources, then **All repositories this credential can access** or the repositories you choose.
 5. Pick **Default branch**, **All branches** (up to 5 per repository), or a comma-separated list such as `main, release/*`. A review covers up to 100 repository branches.
-6. Select **Review for *-Shell exposure**.
+6. Select **Start scan**.
    - **Collect:** the Workbench downloads only lockfiles, build files and runtime version files, plus a paths-only listing of each branch, through the provider APIs. Nothing is cloned.
    - **Review:** the agent analyses that folder on your model and saves its report to **Findings** in a new workspace. Branches that could not be read are listed as coverage gaps.
 7. Select **Open report** for the findings and upgrade paths, including *No fix on this line* where applicable. **Collection summary (JSON)** lists what was collected from each branch.

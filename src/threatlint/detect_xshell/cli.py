@@ -89,6 +89,10 @@ def cmd_detect_xshell(args) -> int:
     except (FleetError, ValueError, OSError) as exc:
         print(json.dumps({"error": str(exc)}) if args.format == "json" else f"detect-xshell: {exc}", file=sys.stderr)
         return 1
+    except Exception as exc:  # noqa: BLE001 - the Workbench never shows tracebacks, so name the failure
+        message = f"unexpected {type(exc).__name__}: {exc}"[:300]
+        print(json.dumps({"error": message}) if args.format == "json" else f"detect-xshell: {message}", file=sys.stderr)
+        return 1
     if args.action == "fleet" and args.collect_dir:
         # Collection only: nothing was evaluated, so no findings, metrics or --fail-on gate apply.
         text = json.dumps(index, indent=2)

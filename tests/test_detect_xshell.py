@@ -729,3 +729,27 @@ def test_cli_collect_dir_writes_index_without_metrics(tmp_path, monkeypatch, cap
     args = build_parser().parse_args(["detect-xshell", "fleet", "--all", "--collect-dir", str(tmp_path / "in")])
     assert xcli.cmd_detect_xshell(args) == 0
     assert json.loads(capsys.readouterr().out)["schema"] == fleet.COLLECTION_SCHEMA
+
+
+def test_azure_devops_large_org_lists_repositories_per_project():
+    base = "https://dev.azure.com/contoso"
+    routes = {
+        f"{base}/_apis/git/repositories?": FakeResponse(b"[" + b" " * 64 + b"]"),
+        f"{base}/_apis/projects?$top=100": FakeResponse({"value": [{"name": "Retail"}]}, {"x-ms-continuationtoken": "p2"}),
+        f"{base}/_apis/projects?$top=100&api-version=7.1&continuationToken=p2": FakeResponse({"value": [{"name": "Supply Chain"}]}),
+        f"{base}/Retail/_apis/git/repositories?": FakeResponse({"value": [
+            {"id": "r1", "name": "storefront", "project": {"name": "Retail"}, "defaultBranch": "refs/heads/main"}]}),
+        f"{base}/Supply%20Chain/_apis/git/repositories?": FakeResponse({"value": [
+            {"id": "r2", "name": "planner", "project": {"name": "Supply Chain"}, "defaultBranch": "refs/heads/main"}]}),
+    }
+    connection = fleet.Connection("ado", "azure-devops", "pat", "contoso", base)
+    api = fleet.client(connection, FakeOpener(routes), sleep=lambda s: None)
+    original = api.http.get
+    api.http.get = lambda url, **kw: original(url, **({"limit": 32} if url.startswith("/_apis/git/repositories") else {}), **kw)
+    assert [r.name for r in api.repositories()] == ["Retail/storefront", "Supply Chain/planner"]
+
+
+def test_response_too_large_names_the_endpoint():
+    http = fleet.Http(GH, {}, FakeOpener({f"{GH}/big": FakeResponse(b"x" * 100)}), sleep=lambda s: None)
+    with pytest.raises(fleet.ResponseTooLarge, match="api.github.com/big"):
+        http.get("/big", raw=True, limit=10)
