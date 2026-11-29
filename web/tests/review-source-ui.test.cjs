@@ -1,23 +1,26 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const { it } = require('node:test');
+const { describe, it } = require('node:test');
+const {
+  DetailEvent,
+  createDocument,
+  createStorage,
+  loadPublicScript,
+  plain,
+  response,
+  settle,
+} = require('./helpers/dom.cjs');
 
-// The in-page repository/branch picker's selection rules, run from the real browser module without a DOM.
+// The in-page repository/branch picker's selection rules, run from the real browser module
+// against a page that has no picker mounted.
 function helpers() {
-  const document = new EventTarget();
-  document.readyState = 'complete';
-  document.querySelectorAll = () => [];
+  const document = createDocument();
   const window = {};
-  class DetailEvent extends Event { constructor(name, init = {}) { super(name); this.detail = init.detail; } }
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/review-source.js'), 'utf8'), { document, window, CustomEvent: DetailEvent, URLSearchParams });
+  const globals = { document, window, CustomEvent: DetailEvent, URLSearchParams };
+  loadPublicScript('review-source.js', globals);
   return window.ThreatlintReviewSource.helpers;
 }
-// Values built in the module's own realm are compared as plain data.
-const plain = value => JSON.parse(JSON.stringify(value));
 const checkout = (id, repository, branch, provider = 'github') => ({ id, repoPath: `/tmp/${id}`, provenance: { provider, repository, branch, commit: 'a'.repeat(40) } });
 
 it('describes checkouts by repository, branch and commit, and local folders as working trees', () => {
@@ -46,4 +49,219 @@ it('lists Settings connections first and drops their duplicate or degraded runti
   const runtime = [{ id: 'live-1', provider: 'gitlab', account: 'gitlab.com' }, { id: 'saved:gitlab:GITLAB.COM', provider: 'gitlab', account: 'GITLAB.COM', connected: false },
     { id: 'live-2', provider: 'github', account: 'acme' }];
   assert.deepEqual(plain(mergeConnections(named, runtime).map(item => item.id)), ['live-1', 'live-2']);
+});
+
+describe('Feature: the repository picker draws the selection and applies a choice', () => {
+  const account = { id: 'c1', provider: 'github', account: 'acme' };
+  const repositories = [
+    { id: 'r1', name: 'api', fullName: 'acme/api', defaultBranch: 'main' },
+    { id: 'r2', name: 'web', fullName: 'acme/web', defaultBranch: 'main' },
+  ];
+  const branches = [{ name: 'dev' }, { name: 'main' }];
+  const EVENTS = ['review-targets', 'choose-repository', 'settings-open'];
+
+  // Mounts the real picker on a page with one [data-review-source] element and a fake runner.
+  function picker({ mode = 'multiple', connections = [account], refuse = [] } = {}) {
+    const document = createDocument();
+    const root = document.createElement('section');
+    root.id = 'review-source';
+    root.dataset.reviewSource = mode;
+    document.body.append(root);
+    const requests = [];
+    const emitted = [];
+    const entries = new Map();
+    const fetch = async (url, options) => {
+      const body = options.body ? JSON.parse(options.body) : null;
+      requests.push({ method: options.method, url, ...(body ? { body } : {}) });
+      if (url === '/api/scm/connections') return response(connections);
+      if (url.includes('/repositories?')) return response({ repositories, hasMore: false });
+      if (url.includes('/branches?')) return response({ branches, hasMore: false });
+      if (refuse.includes(body.branch)) {
+        return response({ error: 'Branch is protected' }, { status: 403 });
+      }
+      const provenance = { provider: 'github', repository: 'acme/api', branch: body.branch };
+      return response({ sessionId: `s-${body.branch}`, repoPath: '/tmp/checkout', provenance });
+    };
+    for (const name of EVENTS) {
+      const record = event => emitted.push([name, plain(event.detail)]);
+      document.addEventListener(`threatlint:${name}`, record);
+    }
+    loadPublicScript('review-source.js', {
+      document,
+      window: { localStorage: createStorage(entries) },
+      fetch,
+      CustomEvent: DetailEvent,
+      URLSearchParams,
+      setTimeout,
+      clearTimeout,
+    });
+    const publish = context => {
+      const detail = { initialized: true, targets: [], workspaces: [], ...context };
+      document.dispatchEvent(new DetailEvent('threatlint:context', { detail }));
+    };
+    const find = name => root.querySelector(`.review-source-${name}`);
+    const [repositoryList, branchList] = root.querySelectorAll('.review-source-list');
+    const use = find('footer').children[0];
+    return { root, publish, find, requests, emitted, entries, repositoryList, branchList, use };
+  }
+  const labels = list => list.querySelectorAll('strong').map(label => label.textContent);
+  const sent = (p, method) => p.requests.filter(request => request.method === method);
+  const gets = p => sent(p, 'GET').map(request => request.url);
+  const posts = p => sent(p, 'POST').map(request => request.body);
+  function choose(list, label) {
+    const row = list.children.find(item => item.querySelector('strong').textContent === label);
+    const input = row.querySelector('input');
+    input.checked = true;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  // Opens the picker beside one existing target and ticks both branches of acme/api.
+  async function chooseBothBranches(p) {
+    p.publish({ targets: [checkout('s1', 'acme/web', 'main')] });
+    p.find('toggle').click();
+    await settle(2);
+    choose(p.repositoryList, 'api');
+    await settle(2);
+    choose(p.branchList, 'dev');
+  }
+
+  it('Scenario: Given two selected targets, when the picker is drawn, '
+    + 'then each is listed and can be removed', () => {
+    const p = picker();
+    const elsewhere = checkout('s2', 'acme/web', 'dev', 'gitlab');
+    const targets = [checkout('s1', 'acme/api', 'main'), elsewhere];
+    p.publish({ targets });
+    const rows = p.find('targets').children;
+    const commit = `commit ${'a'.repeat(12)}`;
+    assert.deepEqual(rows.map(row => row.children[0].children.map(part => part.textContent)), [
+      ['acme/api', `GitHub · branch main · ${commit}`],
+      ['acme/web', `GitLab · branch dev · ${commit}`],
+    ]);
+    assert.equal(p.find('count').textContent, '2 selected · reviewed one after another');
+    assert.equal(p.find('empty').hidden, true);
+    assert.equal(p.find('picker').hidden, true);
+    assert.equal(p.find('toggle').textContent, '＋ Add repository or branch');
+    const remove = rows[0].querySelector('button');
+    assert.equal(remove.getAttribute('aria-label'), 'Remove acme/api from this review');
+    remove.click();
+    p.find('clear').click();
+    assert.deepEqual(p.emitted, [
+      ['review-targets', { sessionIds: ['s2'], replace: true }],
+      ['review-targets', { sessionIds: [], replace: true }],
+    ]);
+    p.publish({ targets: targets.slice(0, 1) });
+    assert.equal(p.find('targets').children.length, 1);
+    assert.equal(p.find('targets').querySelectorAll('button').length, 0, 'the last one stays');
+    assert.equal(p.find('clear').hidden, true);
+    assert.equal(p.find('count').textContent, '');
+  });
+
+  it('Scenario: Given a scanner page that takes one repository, when a review is running, '
+    + 'then the picker explains which target is used and cannot be opened', async () => {
+    const p = picker({ mode: 'single' });
+    const targets = [checkout('s1', 'acme/api', 'main'), checkout('s2', 'acme/web', 'dev')];
+    p.publish({ targets });
+    assert.equal(p.find('targets').querySelectorAll('button').length, 0);
+    assert.equal(p.find('clear'), null);
+    assert.equal(p.find('empty').hidden, false);
+    assert.match(p.find('empty').textContent, /^Scanners use the first of your 2 selected/);
+    assert.equal(p.find('toggle').textContent, 'Change repository or branch');
+    assert.equal(p.find('toggle').disabled, false);
+    p.publish({ targets, running: true });
+    assert.equal(p.find('toggle').disabled, true);
+    p.find('toggle').click();
+    // Past the disabled attribute, the script's own lock still refuses.
+    p.find('toggle').dispatchEvent(new Event('click'));
+    await settle();
+    assert.equal(p.find('picker').hidden, true);
+    assert.equal(p.find('toggle').getAttribute('aria-expanded'), 'false');
+    assert.deepEqual(p.requests, [], 'a locked picker asks the runner nothing');
+  });
+
+  it('Scenario: Given a connected account, when a repository and two branches are chosen, '
+    + 'then each branch is checked out and added to the review', async () => {
+    const p = picker();
+    p.publish({ targets: [checkout('s1', 'acme/web', 'main')] });
+    p.find('toggle').click();
+    await settle(2);
+    assert.equal(p.find('picker').hidden, false);
+    assert.equal(p.find('toggle').getAttribute('aria-expanded'), 'true');
+    const source = p.find('connection');
+    const options = source.querySelectorAll('option').map(item => [item.value, item.textContent]);
+    assert.deepEqual(options, [['connection:c1', 'GitHub · acme'], ['local', 'Local folder…']]);
+    assert.equal(source.value, 'connection:c1');
+    assert.deepEqual(labels(p.repositoryList), ['api', 'web']);
+    assert.equal(p.find('status').textContent, 'Choose a repository.');
+    assert.equal(p.find('branches').hidden, true, 'no branches before a repository is chosen');
+    assert.equal(p.use.disabled, true);
+    choose(p.repositoryList, 'api');
+    await settle(2);
+    assert.equal(p.find('branches').hidden, false);
+    assert.deepEqual(labels(p.branchList), ['dev', 'main']);
+    const ticked = () => p.branchList.querySelectorAll('input').map(input => input.checked);
+    assert.deepEqual(ticked(), [false, true], 'the default branch is preselected');
+    assert.equal(p.branchList.querySelector('small').textContent, 'default branch');
+    assert.equal(p.use.textContent, 'Check out and add');
+    assert.equal(p.use.disabled, false);
+    choose(p.branchList, 'dev');
+    assert.equal(p.use.textContent, 'Check out and add 2 branches');
+    p.use.click();
+    await settle(2);
+    assert.deepEqual(gets(p), [
+      '/api/scm/connections',
+      '/api/scm/connections/c1/repositories?page=1',
+      '/api/scm/connections/c1/branches?repositoryId=r1&page=1',
+    ]);
+    assert.deepEqual(posts(p), [
+      { connectionId: 'c1', repositoryId: 'r1', branch: 'main' },
+      { connectionId: 'c1', repositoryId: 'r1', branch: 'dev' },
+    ]);
+    const added = { sessionIds: ['s1', 's-main', 's-dev'], replace: true };
+    assert.deepEqual(p.emitted, [['review-targets', added]]);
+    assert.equal(p.find('picker').hidden, true, 'the picker closes once everything is checked out');
+    assert.equal(p.find('status').textContent, '');
+    const remembered = JSON.parse(p.entries.get('threatlint.review-source.connection.v1'));
+    assert.equal(remembered.id, 'c1');
+  });
+
+  it('Scenario: Given one branch the runner refuses, when two branches are checked out, '
+    + 'then the other is still added and the picker says which one failed', async () => {
+    const p = picker({ refuse: ['dev'] });
+    await chooseBothBranches(p);
+    p.use.click();
+    await settle(2);
+    assert.equal(posts(p).length, 2);
+    const added = { sessionIds: ['s1', 's-main'], replace: true };
+    assert.deepEqual(p.emitted, [['review-targets', added]]);
+    const status = p.find('status');
+    assert.equal(status.textContent, 'Not checked out — dev: Branch is protected');
+    assert.equal(status.classList.contains('form-error'), true);
+    assert.equal(p.find('picker').hidden, false, 'the picker stays open for another try');
+    assert.equal(p.use.disabled, false);
+  });
+
+  it('Scenario: Given no connected account and nothing selected, when the page is ready, '
+    + 'then the picker opens with setup guidance and a local folder choice', async () => {
+    const p = picker({ connections: [] });
+    p.publish({});
+    await settle(2);
+    assert.equal(p.find('picker').hidden, false, 'it opens by itself when nothing is selected');
+    assert.equal(p.find('toggle').hidden, true);
+    assert.match(p.find('empty').textContent, /^No repository selected yet/);
+    assert.equal(p.find('empty').hidden, false);
+    const source = p.find('connection');
+    const options = source.querySelectorAll('option').map(item => [item.value, item.textContent]);
+    assert.deepEqual(options, [['', 'No connected account'], ['local', 'Local folder…']]);
+    const guidance = p.find('setup');
+    assert.match(guidance.textContent, /^No source control account is connected yet/);
+    assert.equal(p.use.hidden, true, 'there is nothing to check out');
+    guidance.querySelector('button').click();
+    source.value = 'local';
+    source.dispatchEvent(new Event('change'));
+    assert.deepEqual(p.emitted, [
+      ['settings-open', { section: 'integrations' }],
+      ['choose-repository', { add: true }],
+    ]);
+    assert.equal(source.value, '', 'the local folder entry is an action, not a lasting choice');
+    assert.deepEqual(gets(p), ['/api/scm/connections']);
+  });
 });

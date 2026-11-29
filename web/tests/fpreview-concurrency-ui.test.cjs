@@ -1,59 +1,49 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const { integer } = require('../public/platform-controls.js');
+const {
+  DetailEvent,
+  createDocument,
+  createStorage,
+  descendants,
+  loadPublicScript,
+  publicSource,
+  replaceOnce,
+  settle,
+} = require('./helpers/dom.cjs');
 
-class Node extends EventTarget {
-  constructor(tag = 'div') {
-    super(); this.tagName = tag.toUpperCase(); this.children = []; this.parentNode = null; this._text = '';
-    this.className = ''; this.dataset = {}; this.style = {}; this.value = ''; this.disabled = false; this.hidden = false;
-    this.classList = {
-      contains: value => this.className.split(/\s+/).includes(value),
-      add: (...values) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...values])].join(' '); },
-      remove: (...values) => { this.className = this.className.split(/\s+/).filter(value => !values.includes(value)).join(' '); },
-      toggle: (value, force) => { const add = force ?? !this.classList.contains(value); this.classList[add ? 'add' : 'remove'](value); return add; },
-    };
-  }
-  get textContent() { return this._text + this.children.map(child => typeof child === 'string' ? child : child.textContent).join(''); }
-  set textContent(value) { this.replaceChildren(); this._text = String(value); }
-  append(...values) { for (const value of values) { if (value instanceof Node) { value.remove(); value.parentNode = this; } this.children.push(value); } }
-  prepend(value) { if (value instanceof Node) { value.remove(); value.parentNode = this; } this.children.unshift(value); }
-  replaceChildren(...values) { for (const child of this.children) if (child instanceof Node) child.parentNode = null; this.children = []; this._text = ''; this.append(...values); }
-  remove() { if (this.parentNode) { const children = this.parentNode.children; children.splice(children.indexOf(this), 1); this.parentNode = null; } }
-  replaceWith(value) { const parent = this.parentNode; if (!parent) return; const index = parent.children.indexOf(this); this.parentNode = null; value.parentNode = parent; parent.children[index] = value; }
-  get firstElementChild() { return this.children.find(child => child instanceof Node); }
-  get lastElementChild() { return this.children.findLast(child => child instanceof Node); }
-  setAttribute(name, value) { this[name] = String(value); }
-  getAttribute(name) { return this[name] ?? null; }
-  removeAttribute(name) { delete this[name]; }
-  matches(selector) { return selector.startsWith('.') ? this.classList.contains(selector.slice(1)) : selector.startsWith('#') ? this.id === selector.slice(1) : this.tagName === selector.toUpperCase(); }
-  querySelectorAll(selector) {
-    const [first, ...rest] = selector.split(' '), found = [];
-    const visit = node => { for (const child of node.children) if (child instanceof Node) { if (child.matches(first)) found.push(...(rest.length ? child.querySelectorAll(rest.join(' ')) : [child])); visit(child); } };
-    visit(this); return found;
-  }
-  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
-  reportValidity() { return true; }
-  focus() {}
-  scrollIntoView() {}
-}
-class DetailEvent extends Event { constructor(name, init = {}) { super(name); this.detail = init.detail; } }
-const source = name => fs.readFileSync(path.join(__dirname, '../public', name), 'utf8');
-const settle = () => new Promise(resolve => setImmediate(resolve));
 const avits = ['AVIT0000001', 'AVIT0000002', 'AVIT0000003', 'AVIT0000004', 'AVIT0000005'];
 
 function client(entries = new Map()) {
-  const root = new Node('main'), nodes = new Map();
-  const node = id => root.querySelector(`#${id}`) || (() => { if (!nodes.has(id)) nodes.set(id, new Node()); return nodes.get(id); })();
-  const document = new EventTarget(); Object.assign(document, { getElementById: node, createElement: tag => new Node(tag), createTextNode: text => String(text), querySelectorAll: () => [], querySelector: node, body: new Node('body') });
-  const storage = { getItem: key => entries.get(key) ?? null, setItem: (key, value) => entries.set(key, value) };
-  const window = new EventTarget(); window.ThreatlintProfile = { sessionStorage: storage };
-  const context = vm.createContext({ document, window, URL, Event, CustomEvent: DetailEvent, sessionStorage: { getItem() { throw new Error('Unscoped session read'); }, setItem() { throw new Error('Unscoped session write'); } }, localStorage: storage,
-    setTimeout: action => { action(); return 1; }, clearTimeout() {}, location: { hash: '' }, console });
-  vm.runInContext(source('fpreview-run.js'), context);
+  const document = createDocument({ autoCreate: true });
+  const root = document.createElement('main');
+  // The run view is mounted on `root`, which no stand-in contains: look there first, then fall
+  // back to one remembered stand-in per id (or per selector, for document.querySelector).
+  const mounted = id => descendants(root, element => element.id === id)[0];
+  const node = id => mounted(id) || document.nodes.get(id) || document.register(id);
+  Object.assign(document, { getElementById: node, querySelector: node });
+  const storage = createStorage(entries);
+  const window = new EventTarget();
+  window.ThreatlintProfile = { sessionStorage: storage };
+  // Run state belongs to the signed-in profile, so the page-wide session store must stay unused.
+  const unscoped = {
+    getItem() { throw new Error('Unscoped session read'); },
+    setItem() { throw new Error('Unscoped session write'); },
+  };
+  const context = loadPublicScript('fpreview-run.js', {
+    document,
+    window,
+    URL,
+    Event,
+    CustomEvent: DetailEvent,
+    sessionStorage: unscoped,
+    localStorage: storage,
+    setTimeout: action => { action(); return 1; },
+    clearTimeout() {},
+    location: { hash: '' },
+    console,
+  });
   const run = window.ThreatlintFpRun.create(root);
   return { root, node, run, entries, context, window, document, storage };
 }
@@ -157,8 +147,10 @@ async function appClient(value = '3') {
   const sent = [], requests = [];
   f.context.fetch = async url => { requests.push(url); return { ok: true, json: async () => ({ items: [] }) }; };
   const bootstrap = '  initialize().catch(error => toast(`Workbench initialization failed: ${error.message}`, true));';
-  assert(source('app.js').includes(bootstrap));
-  vm.runInContext(source('app.js').replace(bootstrap, '  window.appFixture = { state, startAvitBatch, handleEvent, fpreviewRunning };'), f.context);
+  assert(publicSource('app.js').includes(bootstrap));
+  const seam = '  window.appFixture = { state, startAvitBatch, handleEvent, fpreviewRunning };';
+  const transform = source => replaceOnce(source, bootstrap, seam);
+  loadPublicScript('app.js', f.context, { transform });
   await settle(); const app = f.window.appFixture;
   Object.assign(app.state, { connected: true, ws: { readyState: 1, send: message => sent.push(JSON.parse(message)) }, snowSaved: { instance: 'https://fixture.service-now.com', clientId: 'fixture-client', hasSecret: true } });
   app.state.preferences.provider = 'codex'; app.state.preferences.snowInstance = 'https://fixture.service-now.com';

@@ -2,45 +2,49 @@
 
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const {
+  DetailEvent,
+  createDocument,
+  loadPublicScript,
+  plain,
+  settle,
+} = require('./helpers/dom.cjs');
 
-class Node extends EventTarget {
-  constructor(tag = 'div') {
-    super(); this.tagName = tag.toUpperCase(); this.children = []; this.value = ''; this.dataset = {};
-    this.disabled = false; this.hidden = false; this.checked = false; this._text = '';
-    this.classList = { add() {}, remove() {}, toggle() {} };
-  }
-  get textContent() { return this._text + this.children.map(child => typeof child === 'string' ? child : child.textContent).join(''); }
-  set textContent(value) { this._text = String(value); this.children = []; }
-  append(...values) { this.children.push(...values); }
-  replaceChildren(...values) { this._text = ''; this.children = values; }
-  setAttribute(name, value) { this[name] = String(value); }
-  querySelectorAll(selector) {
-    const tags = selector.split(',').map(value => value.trim().toUpperCase());
-    return this.children.flatMap(child => typeof child === 'string' ? [] : [...(tags.includes(child.tagName) ? [child] : []), ...child.querySelectorAll(selector)]);
-  }
-  before() {}
-  reset() {}
-  showModal() { this.open = true; }
-  close() { this.open = false; }
-  scrollIntoView() { this.scrolled = true; }
-  click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
-}
-class DetailEvent extends Event { constructor(name, init = {}) { super(name); this.detail = init.detail; } }
-const settle = () => new Promise(resolve => setImmediate(resolve));
-const plain = value => JSON.parse(JSON.stringify(value));
 const tracker = (id, provider = 'github-issues', extra = {}) => ({ id, name: `${id} source`, kind: 'tracker', provider, available: true, enabled: true, ...extra });
 const providers = ['jira', 'azure-boards', 'github-issues', 'servicenow-avit'].map(id => ({ id, label: id, kind: 'tracker', ...(id === 'servicenow-avit' ? { pullOnly: true } : {}) }));
 
+// Ends management.js just before its boot sequence and hands its internals to the test instead.
+// Coverage of the few lines after the cut is approximate: the seam runs at their offsets.
+const bootstrap = '  initializeAvits();\n  await loadAccess();';
+const INTERNALS = [
+  'state',
+  'issuePull',
+  'loadIssueSources',
+  'loadFindings',
+  'loadAccess',
+  'pullIssues',
+  'invalidateIssuePull',
+  'renderFindings',
+  'renderConnections',
+  'trackerConnections',
+  'openConnection',
+  'openTicket',
+  'safeLink',
+  'syncFindings',
+];
+const seam = `  window.managementFixture = { ${INTERNALS.join(', ')} };\n})();`;
+function exposeInternals(source) {
+  const cuts = source.split(bootstrap).length - 1;
+  assert.equal(cuts, 1, 'only the unrelated initial AVIT form clone is skipped');
+  return `${source.slice(0, source.indexOf(bootstrap))}${seam}`;
+}
+
 async function fixture({ sources = [tracker('github')], permissions = { manageFindings: true, manageSettings: true, review: true }, onPull, onFetch } = {}) {
-  const nodes = new Map(), requests = [], saved = new Map();
-  const node = id => { if (!nodes.has(id)) nodes.set(id, new Node()); return nodes.get(id); };
+  const requests = [], saved = new Map();
+  const document = createDocument({ autoCreate: true });
+  const node = id => document.getElementById(id);
   const old = { id: 'saved-old', connectionId: 'github', provider: 'github-issues', externalId: 'OLD-1', title: 'Previously saved issue', state: 'Open', url: 'https://example.test/old' };
   saved.set(old.id, old);
-  const document = new EventTarget();
-  Object.assign(document, { getElementById: node, createElement: tag => new Node(tag), querySelectorAll: () => [], querySelector: () => null, body: new Node('body') });
   node('management-pull-state').value = 'all';
   node('management-avit-form').entries = [['scm', 'github'], ['state', '101'], ['riskRating', '1'], ['project', 'not-applicable'], ['repository', 'example/repo']];
   const fetch = async (url, options = {}) => {
@@ -68,14 +72,10 @@ async function fixture({ sources = [tracker('github')], permissions = { manageFi
     return { status, ok: status >= 200 && status < 300, json: async () => payload };
   };
   const window = { ThreatlintProfile: { fetch } };
-  const context = vm.createContext({ document, window, fetch, URL, URLSearchParams, CustomEvent: DetailEvent, Event,
+  const globals = { document, window, fetch, URL, URLSearchParams, CustomEvent: DetailEvent, Event,
     FormData: class { constructor(form) { this.entries = form.entries; } [Symbol.iterator]() { return this.entries[Symbol.iterator](); } },
-    location: { replace() {} }, console, setTimeout, clearTimeout });
-  const source = fs.readFileSync(path.join(__dirname, '../public/management.js'), 'utf8');
-  const bootstrap = '  initializeAvits();\n  await loadAccess();';
-  assert.equal(source.split(bootstrap).length, 2, 'only the unrelated initial AVIT form clone is skipped');
-  const prefix = source.slice(0, source.indexOf(bootstrap));
-  vm.runInContext(`${prefix}  window.managementFixture = { state, issuePull, loadIssueSources, loadFindings, loadAccess, pullIssues, invalidateIssuePull, renderFindings, renderConnections, trackerConnections, openConnection, openTicket, safeLink, syncFindings };\n})();`, context);
+    location: { replace() {} }, console, setTimeout, clearTimeout };
+  loadPublicScript('management.js', globals, { transform: exposeInternals });
   await settle();
   const app = window.managementFixture;
   await app.loadAccess();

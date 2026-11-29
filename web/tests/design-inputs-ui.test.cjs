@@ -1,35 +1,48 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const { it } = require('node:test');
+const { describe, it } = require('node:test');
+const {
+  DetailEvent,
+  createDocument,
+  loadPublicScript,
+  plain,
+  response,
+  settle,
+} = require('./helpers/dom.cjs');
 
-// Small DOM seam tests the actual browser module's state machine without a browser dependency.
-class Node extends EventTarget {
-  constructor() { super(); this.children = []; this.textContent = ''; this.disabled = false; this.classes = new Set(); this.classList = { add: name => this.classes.add(name) }; }
-  append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children = nodes; }
-  setAttribute(name, value) { this[name] = value; }
-  click() { this.dispatchEvent(new Event('click')); }
-}
-class DetailEvent extends Event { constructor(name, init = {}) { super(name); this.detail = init.detail; } }
-const settle = () => new Promise(resolve => setImmediate(resolve));
+// The static elements design-inputs.js looks up on the Review code page.
+const IDS = [
+  'add-design-inputs',
+  'design-input-files',
+  'design-input-list',
+  'design-inputs-note',
+  'design-inputs-expiry',
+];
 
+// Runs the real browser module's state machine against the shared fake DOM.
 function fixture(fetch) {
-  const nodes = new Map(['add-design-inputs', 'design-input-files', 'design-input-list', 'design-inputs-note', 'design-inputs-expiry'].map(id => [id, new Node()]));
-  const document = new EventTarget();
-  document.getElementById = id => nodes.get(id);
-  document.createElement = () => new Node();
+  const document = createDocument({ ids: IDS });
+  const nodes = document.nodes;
   const window = {};
   class FileReader {
-    readAsDataURL(file) { this.result = `data:text/plain;base64,${Buffer.from(file.content || 'fixture').toString('base64')}`; this.onload(); }
+    readAsDataURL(file) {
+      const content = Buffer.from(file.content || 'fixture').toString('base64');
+      this.result = `data:text/plain;base64,${content}`;
+      this.onload();
+    }
   }
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/design-inputs.js'), 'utf8'), { document, window, FileReader, fetch, CustomEvent: DetailEvent });
+  const globals = { document, window, FileReader, fetch, CustomEvent: DetailEvent };
+  loadPublicScript('design-inputs.js', globals);
+  const toasts = [];
+  document.addEventListener('threatlint:toast', event => toasts.push(plain(event.detail)));
   document.dispatchEvent(new Event('DOMContentLoaded'));
-  const pick = files => { const input = nodes.get('design-input-files'); input.files = files; input.dispatchEvent(new Event('change')); };
-  return { document, nodes, pick, api: window.ThreatlintDesignInputs };
+  const pick = files => {
+    const input = nodes.get('design-input-files');
+    input.files = files;
+    input.dispatchEvent(new Event('change'));
+  };
+  return { document, nodes, pick, toasts, api: window.ThreatlintDesignInputs };
 }
 const summary = name => ({ name, kind: 'Markdown document', chars: 7, truncated: 0, sha256: 'a'.repeat(64) });
 
@@ -83,4 +96,135 @@ it('rejects empty and oversized files before encoding or uploading', async () =>
     assert.equal(f.api.id(), null);
   }
   assert.equal(requests, 0);
+});
+
+describe('Feature: design inputs replace their bundle and say why a file was refused', () => {
+  const MB = 1024 * 1024;
+  const IDLE = /^Up to 20 files/;
+  const READING = 'Reading design inputs…';
+  const ONE = '1 design input · used as evidence, verified against source';
+  const file = (name, size = 7) => ({ name, size });
+
+  // A runner that accepts every upload as the next bundle and records what it was asked.
+  function runner(refusals = {}) {
+    const uploads = [];
+    const deletes = [];
+    const fetch = async (url, options) => {
+      if (options.method === 'DELETE') {
+        deletes.push(url);
+        return response({});
+      }
+      const names = JSON.parse(options.body).files.map(item => item.name);
+      uploads.push(names);
+      const refusal = refusals[uploads.length];
+      if (refusal) return refusal;
+      return response({ id: `bundle-${uploads.length}`, files: names.map(summary) });
+    };
+    return { fetch, uploads, deletes };
+  }
+  async function pickAndWait(f, files) {
+    f.pick(files);
+    await settle();
+  }
+  const rows = f => f.nodes.get('design-input-list').children;
+  const listed = f => rows(f).map(item => item.children[0].textContent);
+  const note = f => f.nodes.get('design-inputs-note').textContent;
+
+  it('Scenario: Given an uploaded bundle, when another file is added, '
+    + 'then the new bundle replaces it and the old one is deleted', async () => {
+    const server = runner();
+    const f = fixture(server.fetch);
+    assert.match(note(f), IDLE);
+    assert.equal(f.nodes.get('design-input-list').hidden, true);
+    await pickAndWait(f, [file('architecture.md')]);
+    assert.deepEqual(server.deletes, [], 'a first upload has nothing to replace');
+    assert.equal(note(f), ONE);
+    await pickAndWait(f, [file('threats.md')]);
+    assert.deepEqual(server.uploads, [['architecture.md'], ['architecture.md', 'threats.md']]);
+    assert.equal(f.api.id(), 'bundle-2');
+    assert.deepEqual(server.deletes, ['/api/design-inputs/bundle-1']);
+    assert.deepEqual(listed(f), ['architecture.md', 'threats.md']);
+    assert.equal(f.nodes.get('design-input-list').hidden, false);
+    assert.equal(note(f), '2 design inputs · used as evidence, verified against source');
+    assert.deepEqual(f.toasts.map(toast => toast.error), [undefined, undefined]);
+    assert.match(f.toasts[1].message, /^2 design inputs ready\./);
+  });
+
+  it('Scenario: Given two uploaded files, when each is removed with its button, '
+    + 'then the bundle it leaves behind is deleted', async () => {
+    const server = runner();
+    const f = fixture(server.fetch);
+    await pickAndWait(f, [file('architecture.md'), file('threats.md')]);
+    const remove = name => {
+      const button = rows(f).find(item => item.textContent.includes(name)).children.at(-1);
+      assert.equal(button.getAttribute('aria-label'), `Remove ${name}`);
+      button.click();
+      return settle();
+    };
+    await remove('architecture.md');
+    assert.deepEqual(server.uploads.at(-1), ['threats.md'], 'what is left is uploaded again');
+    assert.equal(f.api.id(), 'bundle-2');
+    assert.deepEqual(server.deletes, ['/api/design-inputs/bundle-1']);
+    await remove('threats.md');
+    assert.equal(server.uploads.length, 2, 'removing the last file uploads nothing');
+    assert.equal(f.api.id(), null);
+    assert.deepEqual(server.deletes.at(-1), '/api/design-inputs/bundle-2');
+    assert.deepEqual(listed(f), []);
+    assert.equal(f.nodes.get('design-input-list').hidden, true);
+    assert.match(note(f), IDLE);
+  });
+
+  it('Scenario: Given files the page must refuse, when each is picked, '
+    + 'then its reason is announced and nothing is uploaded or listed', async () => {
+    const server = runner();
+    const f = fixture(server.fetch);
+    const three = ['a', 'b', 'c'].map(name => file(`${name}.pdf`, 9 * MB));
+    const many = Array.from({ length: 21 }, (_, index) => file(`${index}.md`));
+    const refused = [
+      [[file('empty.md', 0)], 'empty.md is empty.'],
+      [[file('large.md', 10 * MB + 1)], 'large.md exceeds 10 MB.'],
+      [[file('photo.PNG', 5 * MB + 1)], 'photo.PNG: images can be at most 5 MB.'],
+      [three, 'Design inputs can total at most 25 MB.'],
+      [many, 'Add at most 20 design inputs.'],
+    ];
+    for (const [files, message] of refused) {
+      await pickAndWait(f, files);
+      assert.deepEqual(f.toasts.at(-1), { message, error: true });
+      assert.match(note(f), IDLE, 'the note returns to the limits and is not left on "Reading"');
+      assert.deepEqual(listed(f), []);
+    }
+    assert.equal(f.toasts.length, refused.length);
+    assert.deepEqual(server.uploads, []);
+    // The limits are inclusive: a file of exactly 10 MB and an image of exactly 5 MB are sent.
+    await pickAndWait(f, [file('limit.md', 10 * MB), file('limit.png', 5 * MB)]);
+    assert.deepEqual(server.uploads, [['limit.md', 'limit.png']]);
+  });
+
+  it('Scenario: Given an upload the runner refuses, when it fails, '
+    + 'then the reason is announced and the earlier bundle stays listed', async () => {
+    const unreadable = {
+      ok: false,
+      status: 502,
+      json: async () => {
+        throw new Error('not JSON');
+      },
+    };
+    const duplicate = response({ error: 'Duplicate design input name' }, { status: 409 });
+    const server = runner({ 2: duplicate, 3: unreadable });
+    const f = fixture(server.fetch);
+    await pickAndWait(f, [file('architecture.md')]);
+    const notes = [];
+    f.document.addEventListener('threatlint:design-inputs', () => notes.push(note(f)));
+    await pickAndWait(f, [file('architecture.md')]);
+    assert.deepEqual(f.toasts.at(-1), { message: 'Duplicate design input name', error: true });
+    await pickAndWait(f, [file('threats.md')]);
+    assert.deepEqual(f.toasts.at(-1), { message: 'Upload failed (502)', error: true });
+    assert.deepEqual(notes, [READING, ONE, READING, ONE]);
+    assert.deepEqual(listed(f), ['architecture.md']);
+    assert.equal(f.api.id(), 'bundle-1');
+    assert.deepEqual(server.deletes, [], 'a failed replacement never deletes the bundle in use');
+    // The refused files are forgotten too, so the next upload does not send them again.
+    await pickAndWait(f, [file('data-flow.md')]);
+    assert.deepEqual(server.uploads.at(-1), ['architecture.md', 'data-flow.md']);
+  });
 });

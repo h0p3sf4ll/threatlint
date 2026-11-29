@@ -1,38 +1,104 @@
 'use strict';
-const { test } = require('node:test');
+const { describe, it, test } = require('node:test');
 const assert = require('node:assert/strict');
-const vm = require('node:vm');
-const fs = require('node:fs');
-const path = require('node:path');
 const crypto = require('node:crypto');
-const script = new vm.Script(fs.readFileSync(path.join(__dirname, '../public/login.js'), 'utf8'));
-const plain = value => JSON.parse(JSON.stringify(value));
-const tick = () => new Promise(resolve => setImmediate(resolve));
-class Node {
-  constructor() { this.hidden = false; this.disabled = false; this.value = ''; this.children = []; this.events = {}; this.textContent = ''; }
-  setAttribute() {}
-  append(...children) { this.children.push(...children); }
-  replaceChildren(...children) { this.children = children; }
-  addEventListener(type, fn) { this.events[type] = fn; }
-  focus() {}
-  async trigger(type) { await this.events[type]?.({ preventDefault() {} }); await tick(); }
+const {
+  FakeElement,
+  createDocument,
+  createStorage,
+  idsFromHtml,
+  loadPublicScript,
+  plain,
+  publicSource,
+  response,
+  settle,
+} = require('./helpers/dom.cjs');
+
+const tick = settle;
+
+// Local extension: the scenarios drive one control and wait for the page to finish reacting.
+class LoginElement extends FakeElement {
+  async trigger(type) {
+    this.dispatchEvent(new Event(type, { cancelable: true }));
+    await settle();
+  }
 }
-function setup({ organizations = [], canCreate = true, callback = true, company, managementAvailable = true, failure = false, search = '', create, redirectFails = 0, storedDraft } = {}) {
-  const ids = ['identity-options','login-status','login-error','identity-sso-divider','company-context','company-name','personal-login-link','login-title','login-description','workspace-options','organization-create','organizations-retry','organization-list','workspace-description','personal-workspace','use-another-account','organization-name'];
-  const nodes = Object.fromEntries(ids.map(id => [id, new Node()]));
-  const buttons = ['google','github','sso'].map(identity => Object.assign(new Node(), { dataset: { identity } }));
+
+const LOGIN_HTML = publicSource('login.html');
+// Every sign-in button the page ships, in page order.
+const IDENTITIES = [...LOGIN_HTML.matchAll(/data-identity="([^"]+)"/g)].map(match => match[1]);
+
+// Stand-ins for login.html, nested like the page wherever login.js selects by structure.
+function loginPage() {
+  const document = createDocument({ ids: idsFromHtml(LOGIN_HTML), Element: LoginElement });
+  const nodes = Object.fromEntries(document.nodes);
+  const buttons = IDENTITIES.map(identity => {
+    const button = document.createElement('button');
+    button.dataset.identity = identity;
+    // The page ships them hidden and disabled; login.js reveals the ones that are configured.
+    button.hidden = true;
+    button.disabled = true;
+    return button;
+  });
+  nodes['identity-options'].append(...buttons);
+  const create = nodes['organization-create'];
+  create.append(nodes['organization-name'], nodes['organization-create-submit']);
+  nodes['workspace-options'].append(
+    nodes['workspace-description'],
+    nodes['organization-list'],
+    nodes['organization-create'],
+    nodes['organizations-retry'],
+    nodes['personal-workspace'],
+    nodes['use-another-account'],
+  );
+  return { document, nodes };
+}
+
+// `signIn` and `opening` are promises a scenario settles itself, to hold the page while it works.
+function setup({
+  organizations = [],
+  canCreate = true,
+  callback = true,
+  company,
+  managementAvailable = true,
+  failure = false,
+  search = '',
+  create,
+  redirectFails = 0,
+  storedDraft,
+  enabledProviders = ['google', 'github', 'sso'],
+  signedIn = true,
+  signIn,
+  opening,
+} = {}) {
+  const { document, nodes } = loginPage();
   const navigations = [], openings = [], requests = [], values = new Map();
+  const logins = [];
   if (storedDraft) values.set('threatlint.organization-create.v1', JSON.stringify(storedDraft));
   const user = { id: 'personal-profile', email: 'member@example.test', ...(company ? { company } : {}) };
   let creationCalls = 0;
-  const auth = { initialize: async () => ({ config: { enabledProviders: ['google','github','sso'] } }), callbackPresent: () => callback,
-    completeRedirect: async () => ({ user }), loginOrganization: async value => { openings.push(plain(value)); if (openings.length <= redirectFails) throw new Error('Sign-in interrupted'); }, login: async () => {}, logout: async () => {} };
-  script.runInContext(vm.createContext({
-    window: { ThreatlintAuth: auth, sessionStorage: { getItem: key => values.get(key) || null, setItem: (key,value) => values.set(key,value), removeItem: key => values.delete(key) } },
-    document: { getElementById: id => nodes[id], querySelectorAll: selector => selector === '[data-identity]' ? buttons : ['personal-workspace','use-another-account','organizations-retry'].map(id => nodes[id]), createElement: () => new Node() },
+  const auth = {
+    initialize: async () => ({ config: { enabledProviders } }),
+    callbackPresent: () => callback,
+    completeRedirect: async () => ({ user }),
+    loginOrganization: async value => {
+      openings.push(plain(value));
+      if (opening) await opening;
+      if (openings.length <= redirectFails) throw new Error('Sign-in interrupted');
+    },
+    login: async identity => {
+      logins.push(identity);
+      if (signIn) await signIn;
+    },
+    logout: async () => {},
+  };
+  loadPublicScript('login.js', {
+    window: { ThreatlintAuth: auth, sessionStorage: createStorage(values) },
+    document,
     location: { search, replace: value => navigations.push(value), assign: value => navigations.push(value) }, URLSearchParams, crypto,
     fetch: async (url, options = {}) => {
       requests.push({ url, options: plain(options) });
+      if (url === '/auth/session' && !signedIn) return response({}, { status: 401 });
       if (url === '/auth/session') return { ok: true, status: 200, json: async () => ({ user }) };
       if (options.method === 'POST') {
         creationCalls++; if (create) return create(creationCalls, options);
@@ -40,8 +106,8 @@ function setup({ organizations = [], canCreate = true, callback = true, company,
       }
       return { ok: !failure, status: failure ? 503 : 200, json: async () => failure ? { error: 'Organization service unavailable' } : { organizations, canCreate, managementAvailable } };
     },
-  }));
-  return { nodes, navigations, openings, requests, values };
+  });
+  return { nodes, navigations, openings, requests, values, logins };
 }
 const acme = { slug: 'acme', name: 'Acme', organizationId: 'org_acme' };
 const beta = { slug: 'beta', name: 'Beta', organizationId: 'org_beta' };
@@ -104,4 +170,112 @@ test('an unfinished creation survives reload for the same profile without reusin
   assert.equal(JSON.parse(ui.requests.find(request => request.options.method === 'POST').options.body).idempotencyKey, draft.idempotencyKey);
   const other = setup({ storedDraft: { ...draft, userId: 'different-profile' } }); await tick(); await tick();
   assert.equal(other.nodes['organization-name'].value, '');
+});
+
+describe('Feature: the sign-in page offers only what is configured and locks while it works', () => {
+  const identity = (ui, name) => (
+    ui.nodes['identity-options'].children.find(button => button.dataset.identity === name)
+  );
+  const shown = ui => IDENTITIES.filter(name => !identity(ui, name).hidden);
+  const enabled = ui => IDENTITIES.filter(name => !identity(ui, name).disabled);
+  const busy = ui => ui.nodes['identity-options'].getAttribute('aria-busy');
+  const text = (ui, id) => ui.nodes[id].textContent;
+  async function signedOut(options) {
+    const ui = setup({ callback: false, signedIn: false, ...options });
+    await tick();
+    await tick();
+    return ui;
+  }
+  // click() respects the disabled attribute; trigger() gets past it, as a stale page could, so
+  // the script's own guard is exercised as well.
+  async function press(control) {
+    control.click();
+    await control.trigger('click');
+  }
+
+  it('Scenario: Given only one provider is configured, when the page loads signed out, '
+    + 'then only that provider can be used', async () => {
+    assert.deepEqual(IDENTITIES, ['google', 'apple', 'github', 'sso'], 'what login.html ships');
+    const ui = await signedOut({ enabledProviders: ['github'] });
+    assert.deepEqual(shown(ui), ['github']);
+    assert.deepEqual(enabled(ui), ['github']);
+    assert.equal(busy(ui), 'false');
+    assert.equal(text(ui, 'login-status'), '');
+    assert.equal(text(ui, 'login-error'), '');
+    for (const name of ['google', 'apple', 'sso']) await press(identity(ui, name));
+    assert.deepEqual(ui.logins, [], 'a provider that is not configured never starts a sign-in');
+    identity(ui, 'github').click();
+    await tick();
+    assert.deepEqual(ui.logins, ['github']);
+  });
+
+  it('Scenario: Given different provider mixes, when the page loads signed out, '
+    + 'then the divider shows only between SSO and a social provider', async () => {
+    const divider = ui => ui.nodes['identity-sso-divider'].hidden;
+    const mixed = await signedOut({ enabledProviders: ['google', 'sso'] });
+    assert.deepEqual(shown(mixed), ['google', 'sso']);
+    assert.equal(divider(mixed), false);
+    assert.equal(divider(await signedOut({ enabledProviders: ['sso'] })), true);
+    assert.equal(divider(await signedOut({ enabledProviders: ['github'] })), true);
+    const none = await signedOut({ enabledProviders: [] });
+    assert.match(text(none, 'login-error'), /Sign-in is not configured/);
+    assert.deepEqual(shown(none), []);
+    assert.deepEqual(enabled(none), []);
+    assert.deepEqual(none.requests, [], 'an unconfigured page does not go on to check a session');
+  });
+
+  it('Scenario: Given a sign-in that is still opening, when the visitor presses again, '
+    + 'then every provider stays locked until it fails', async () => {
+    const signIn = Promise.withResolvers();
+    const ui = await signedOut({ signIn: signIn.promise });
+    assert.deepEqual(enabled(ui), ['google', 'github', 'sso']);
+    identity(ui, 'github').click();
+    await tick();
+    assert.deepEqual(enabled(ui), []);
+    assert.equal(busy(ui), 'true');
+    assert.equal(text(ui, 'login-status'), 'Opening secure sign-in…');
+    await press(identity(ui, 'google'));
+    await press(identity(ui, 'github'));
+    assert.deepEqual(ui.logins, ['github']);
+    signIn.reject(new Error('The sign-in window was closed.'));
+    await tick();
+    assert.equal(text(ui, 'login-error'), 'The sign-in window was closed.');
+    assert.equal(text(ui, 'login-status'), '');
+    assert.equal(busy(ui), 'false');
+    assert.deepEqual(enabled(ui), ['google', 'github', 'sso'], 'apple is not configured');
+  });
+
+  it('Scenario: Given several workspaces, when one is being opened, '
+    + 'then every workspace control stays locked until it fails', async () => {
+    const opening = Promise.withResolvers();
+    const ui = setup({ organizations: [acme, beta], opening: opening.promise });
+    await tick();
+    await tick();
+    const choices = ui.nodes['organization-list'].children;
+    const fixed = [
+      'organization-create-submit',
+      'organizations-retry',
+      'personal-workspace',
+      'use-another-account',
+    ];
+    const controls = [...choices, ...fixed.map(id => ui.nodes[id])];
+    const locked = () => controls.map(control => control.disabled);
+    assert.equal(choices.length, 2);
+    assert.deepEqual(locked(), controls.map(() => false));
+    choices[0].click();
+    await tick();
+    assert.deepEqual(ui.openings, [acme]);
+    assert.deepEqual(locked(), controls.map(() => true));
+    assert.equal(text(ui, 'login-status'), 'Opening Acme…');
+    for (const control of [choices[1], ...controls.slice(3)]) await press(control);
+    assert.deepEqual(ui.openings, [acme], 'a second workspace cannot be opened meanwhile');
+    assert.deepEqual(ui.navigations, []);
+    assert.equal(ui.requests.some(request => request.url === '/auth/logout'), false);
+    opening.reject(new Error('Sign-in interrupted'));
+    await tick();
+    assert.match(text(ui, 'login-error'), /interrupted/);
+    assert.deepEqual(locked(), controls.map(() => false));
+    ui.nodes['personal-workspace'].click();
+    assert.deepEqual(ui.navigations, ['/']);
+  });
 });

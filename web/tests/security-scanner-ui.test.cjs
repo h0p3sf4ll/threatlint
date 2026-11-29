@@ -2,29 +2,22 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const {
+  DetailEvent,
+  createDocument,
+  idsFromIndexHtml,
+  loadPublicScript,
+  response,
+  settle,
+} = require('./helpers/dom.cjs');
 
-class Element extends EventTarget {
-  constructor(tag = 'div') { super(); this.tagName = tag; this.children = []; this._text = ''; this.value = ''; this.checked = false; this.disabled = false; this.hidden = false; this.dataset = {}; this.classList = { toggle() {} }; }
-  get textContent() { return this._text + this.children.map(item => item.textContent).join(''); }
-  set textContent(value) { this._text = String(value); this.children = []; }
-  set innerHTML(_) { throw new Error('Untrusted HTML must not be rendered'); }
-  append(...items) { this.children.push(...items); }
-  replaceChildren(...items) { this.children = items; this._text = ''; }
-  querySelectorAll(tag) { return this.children.flatMap(item => [...(item.tagName === tag ? [item] : []), ...item.querySelectorAll(tag)]); }
-}
-class DetailEvent extends Event { constructor(name, input = {}) { super(name); this.detail = input.detail; } }
-const settle = () => new Promise(resolve => setImmediate(resolve));
-const response = data => ({ ok: true, json: async () => data });
 const scan = { id: 'initial', status: 'partial', findings: [{ id: 'debug', title: '<img src=x> debug setting', severity: 'MEDIUM', path: 'settings.py', line: 1, snippet: 'DEBUG = True', fixAvailable: true, ruleId: 'TL-DEBUG-ENABLED' }], engines: [], coverage: { status: 'partial' } };
 function fixture(fetch, profile) {
-  const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
-  const nodes = new Map([...html.matchAll(/id="([^"]+)"/g)].map(match => [match[1], new Element()]));
-  const document = new EventTarget();
-  document.getElementById = id => nodes.get(id); document.createElement = tag => new Element(tag);
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/security-platform.js'), 'utf8'), { document, fetch, window: { ThreatlintProfile: profile }, CustomEvent: DetailEvent, setTimeout });
+  const document = createDocument({ ids: idsFromIndexHtml() });
+  const nodes = document.nodes;
+  const window = { ThreatlintProfile: profile };
+  const globals = { document, fetch, window, CustomEvent: DetailEvent, setTimeout };
+  loadPublicScript('security-platform.js', globals);
   const session = id => document.dispatchEvent(new DetailEvent('threatlint:context', { detail: { session: { id, repoPath: `/repos/${id}` } } }));
   return { nodes, document, session };
 }

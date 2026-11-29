@@ -2,53 +2,72 @@
 
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const {
+  DetailEvent,
+  FakeElement,
+  createDocument,
+  createStorage,
+  loadPublicScript,
+  publicSource,
+  replaceOnce,
+  settle,
+} = require('./helpers/dom.cjs');
 
-class Node extends EventTarget {
-  constructor() {
-    super(); this.children = []; this.value = ''; this.textContent = ''; this.dataset = {}; this.disabled = false; this.hidden = false;
-    this.classList = { add() {}, remove() {}, toggle() {} };
+// Local extension: app.js wires far more of the page than these scenarios touch, so whatever it
+// selects inside an element simply exists, and lists it would loop over are empty.
+class AppElement extends FakeElement {
+  querySelector() {
+    this.control ||= new AppElement();
+    return this.control;
   }
-  append(...values) { this.children.push(...values); }
-  replaceChildren(...values) { this.children = values; }
-  insertBefore(value) { this.children.push(value); }
-  setAttribute(name, value) { this[name] = value; }
-  removeAttribute(name) { delete this[name]; }
-  querySelector() { return this.control ||= new Node(); }
-  querySelectorAll() { return []; }
-  reportValidity() { return true; }
-  focus() {}
-  scrollIntoView() {}
+
+  querySelectorAll() {
+    return [];
+  }
 }
-class DetailEvent extends Event { constructor(name, init = {}) { super(name); this.detail = init.detail; } }
-const settle = () => new Promise(resolve => setImmediate(resolve));
-const source = name => fs.readFileSync(path.join(__dirname, '../public', name), 'utf8');
 
 async function fixture(preferences) {
-  const nodes = new Map(), entries = new Map([['threatlint.preferences.v2', JSON.stringify(preferences)]]);
-  const node = id => { if (!nodes.has(id)) nodes.set(id, new Node()); return nodes.get(id); };
-  const document = new EventTarget(); document.readyState = 'loading';
-  Object.assign(document, { getElementById: node, querySelector: node, querySelectorAll: () => [], createElement: () => new Node(), createTextNode: text => text });
+  const entries = new Map([['threatlint.preferences.v2', JSON.stringify(preferences)]]);
+  const document = createDocument({ autoCreate: true, readyState: 'loading', Element: AppElement });
+  const node = id => document.getElementById(id);
+  // A selector is answered like an id: one remembered stand-in per distinct selector.
+  Object.assign(document, { querySelector: node, querySelectorAll: () => [] });
   const window = new EventTarget(), sent = [], requests = [];
   window.ThreatlintActivityLog = { createActivityLog: () => ({ clear() {} }) };
-  window.ThreatlintPlatformControls = { batchControls: () => new Node(), reviewOptions: () => ({}), setLocked() {}, workerControl: () => new Node() };
-  const storage = { getItem: key => entries.get(key) || null, setItem: (key, value) => entries.set(key, value) };
+  const control = () => document.createElement('div');
+  window.ThreatlintPlatformControls = {
+    batchControls: control,
+    reviewOptions: () => ({}),
+    setLocked() {},
+    workerControl: control,
+  };
   const fetch = async (url, options = {}) => {
     requests.push({ url, ...options });
     return { ok: true, json: async () => options.method === 'PUT' ? { preferences: JSON.parse(options.body) } : [] };
   };
-  const context = vm.createContext({ document, window, localStorage: storage, fetch, URL, CustomEvent: DetailEvent,
-    setTimeout: () => 0, clearTimeout() {}, location: { hash: '' }, console });
+  const globals = {
+    document,
+    window,
+    localStorage: createStorage(entries),
+    fetch,
+    URL,
+    CustomEvent: DetailEvent,
+    setTimeout: () => 0,
+    clearTimeout() {},
+    location: { hash: '' },
+    console,
+  };
   // Expose the actual state transitions while skipping unrelated boot-time integrations and sockets.
   const bootstrap = '  initialize().catch(error => toast(`Workbench initialization failed: ${error.message}`, true));';
-  assert.ok(source('app.js').includes(bootstrap));
-  vm.runInContext(source('app.js').replace(bootstrap, '  window.modelFixture = { state, publishContext, saveSettings, startRun };'), context);
+  assert.ok(publicSource('app.js').includes(bootstrap));
+  const seam = '  window.modelFixture = { state, publishContext, saveSettings, startRun };';
+  const transform = source => replaceOnce(source, bootstrap, seam);
+  const context = loadPublicScript('app.js', globals, { transform });
   await settle();
   const app = window.modelFixture;
   document.addEventListener('threatlint:request-context', () => app.publishContext());
-  vm.runInContext(source('chat.js'), context); vm.runInContext(source('scan-import.js'), context);
+  loadPublicScript('chat.js', context);
+  loadPublicScript('scan-import.js', context);
   node('view-scanimport').hidden = true;
   document.dispatchEvent(new Event('DOMContentLoaded'));
   Object.assign(app.state, { connected: true, session: { id: 'fixture-session', repoPath: '/fixture/repository' }, ws: { send: value => sent.push(JSON.parse(value)) } });
