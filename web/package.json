@@ -1,7 +1,7 @@
 {
   "name": "threatlint-web",
   "version": "1.0.0",
-  "description": "Threatlint Workbench — evidence-led AppSec agents for desktop and browser",
+  "description": "Threatlint Workbench \u2014 evidence-led AppSec agents for desktop and browser",
   "author": "threatlint contributors",
   "main": "desktop/main.cjs",
   "scripts": {
@@ -114,25 +114,58 @@
     "mac": {
       "category": "public.app-category.developer-tools",
       "target": [
-        "dmg",
-        "zip"
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
       ],
       "hardenedRuntime": true,
-      "icon": "build-assets/icon.icns"
+      "icon": "build-assets/icon.icns",
+      "artifactName": "Threatlint-mac-${arch}.${ext}"
     },
     "win": {
       "target": [
-        "nsis"
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
       ],
-      "icon": "build-assets/icon.ico"
+      "icon": "build-assets/icon.ico",
+      "artifactName": "Threatlint-windows-${arch}-setup.${ext}"
     },
     "linux": {
       "target": [
-        "AppImage",
-        "deb"
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
       ],
       "category": "Development",
-      "icon": "build-assets/icon.png"
+      "icon": "build-assets/icon.png",
+      "artifactName": "Threatlint-linux-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,

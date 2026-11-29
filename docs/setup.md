@@ -18,7 +18,7 @@ Use the interface that fits your work. You can inspect a sample report or run th
 | Interface | What you need |
 | --- | --- |
 | Hosted web app | A permitted sign-in account; organization membership for a company profile |
-| Installed desktop app | The app and access to the repository you want to inspect |
+| Desktop app | macOS 13+, Windows 10+ or a current Linux distribution; [download it below](#install-the-desktop-app). Python 3 for PDF export |
 | CLI from source | Git and Python 3.12 or later |
 | Workbench from source | Node.js 22.12 or later and npm; Python 3.12 or later for CLI workflows and PDF export |
 
@@ -31,6 +31,77 @@ Desktop and the local Workbench do not require a Threatlint sign-in. Model-provi
 3. Open a repository accessible to your web profile, or choose **See a sample findings report**.
 
 Your web profile saves its own settings and history. It cannot browse your laptop's folders or reuse your desktop CLI logins. See [Profiles](profiles.md).
+
+## Install the desktop app
+
+The desktop app is an [Electron](https://www.electronjs.org/) app, so it runs on every platform Electron supports: **macOS Ventura (13) or later** on Apple Silicon or Intel, **Windows 10 or later** on x64 or Arm, and current releases of major **Linux** distributions (Ubuntu, Debian, Fedora and others) on x64 or Arm. It uses the same code as the web app, needs no Threatlint account, and can open folders on your computer.
+
+### 1. Download the installer for your computer
+
+| Your computer | Download |
+| --- | --- |
+| Mac with Apple Silicon (M1, M2, M3, M4…) | [Threatlint-mac-arm64.dmg](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-mac-arm64.dmg) |
+| Mac with an Intel processor | [Threatlint-mac-x64.dmg](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-mac-x64.dmg) |
+| Windows (most PCs) | [Threatlint-windows-x64-setup.exe](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-windows-x64-setup.exe) |
+| Windows on Arm (for example Surface Pro X, Copilot+ PCs with Snapdragon) | [Threatlint-windows-arm64-setup.exe](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-windows-arm64-setup.exe) |
+| Linux, any distribution (x64) | [Threatlint-linux-x64.AppImage](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-linux-x64.AppImage) |
+| Ubuntu or Debian (x64) | [Threatlint-linux-x64.deb](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-linux-x64.deb) |
+| Linux on Arm (arm64) | [AppImage](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-linux-arm64.AppImage) or [.deb](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-linux-arm64.deb) |
+
+All files, plus `SHA256SUMS.txt` for checking a download, are on the [latest desktop release](https://github.com/h0p3sf4ll/threatlint/releases/tag/desktop-latest). A new build is published automatically whenever the app changes.
+
+**Not sure which one you need?**
+- **Mac:** Apple menu → **About This Mac**. "Chip: Apple M…" means Apple Silicon; "Processor: Intel" means Intel.
+- **Windows:** **Settings → System → About**, then **System type**. "x64-based processor" means the x64 installer; "ARM-based processor" means Arm.
+- **Linux:** run `uname -m` in a terminal. `x86_64` means x64; `aarch64` means arm64.
+
+### 2. Install it
+
+The installers are not yet signed with an Apple or Microsoft certificate, so your computer asks you to confirm the first time. This is a one-time step.
+
+**macOS**
+1. Open the `.dmg` and drag **Threatlint** into **Applications**.
+2. Open Threatlint from Applications. If macOS says it cannot verify the app, choose **Done**, then open **System Settings → Privacy & Security**, scroll to Security, and choose **Open Anyway** next to Threatlint. Confirm with your password.
+3. If macOS instead says the app "is damaged", that is the download quarantine flag, not damage. Run this once in Terminal, then open the app again:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Threatlint.app
+   ```
+
+**Windows**
+1. Run the downloaded `setup.exe`.
+2. If you see "Windows protected your PC", choose **More info**, then **Run anyway**.
+3. Follow the installer. Threatlint appears in the Start menu.
+
+**Linux (AppImage, any distribution)**
+1. Make the file executable and run it:
+
+   ```bash
+   chmod +x Threatlint-linux-x64.AppImage
+   ./Threatlint-linux-x64.AppImage
+   ```
+
+2. If it reports a missing `libfuse.so.2`, install FUSE 2: `sudo apt install libfuse2t64` on Ubuntu 24.04 or later, `sudo apt install libfuse2` on older Ubuntu and Debian, or `sudo dnf install fuse-libs` on Fedora.
+
+**Ubuntu or Debian (.deb)**
+
+```bash
+sudo apt install ./Threatlint-linux-x64.deb
+```
+
+Then open **Threatlint** from your applications menu.
+
+### 3. Install Python 3 for PDF reports
+
+The app itself needs nothing else, but PDF report export and a few command-line-backed features (ServiceNow AVIT reviews, *-Shell fleet scans) use Python 3 on your computer.
+
+- **macOS:** run `python3 --version` in Terminal. If macOS offers to install the command line developer tools, accept, or install Python from [python.org](https://www.python.org/downloads/).
+- **Windows:** install Python from [python.org](https://www.python.org/downloads/) and tick **Add python.exe to PATH**.
+- **Linux:** Python 3 is usually installed already (`python3 --version`).
+
+Restart Threatlint after installing Python. To use a specific interpreter, set `THREATLINT_PYTHON` to its path.
+
+**It worked if** the Workbench opens with **Review code** on the left. Continue with the [Quickstart](learning.md). To remove the app, delete it from Applications (macOS), use **Settings → Apps** (Windows), or delete the AppImage or run `sudo apt remove threatlint-web` (Linux).
 
 ## Install from this checkout
 
@@ -72,7 +143,7 @@ Open <http://127.0.0.1:3000>. To launch the desktop interface from the same chec
 npm --prefix web run desktop
 ```
 
-Desktop chooses an available local port and starts its backend. An installed desktop app can be opened through its usual shortcut.
+Desktop chooses an available local port and starts its backend. Most people should use the [prebuilt desktop app](#install-the-desktop-app) instead of building it.
 
 ## Choose your workspace
 

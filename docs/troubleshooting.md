@@ -39,6 +39,10 @@ Install Semgrep using the supported setup, confirm `semgrep --version` works, th
 
 Semgrep Community Edition source scans do not require a Semgrep login. If one engine completes while the overall job is **partial**, inspect the coverage summary for unavailable or unsupported engines. Partial coverage does not mean every configured scanner ran.
 
+## The desktop app will not open
+
+The installers are not yet signed, so the first launch needs one confirmation. On macOS, open **System Settings → Privacy & Security** and choose **Open Anyway**; if macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/Threatlint.app`. On Windows, choose **More info → Run anyway**. On Linux, make the AppImage executable and install FUSE 2 if asked. Full steps are in [Install the desktop app](setup.md#install-the-desktop-app).
+
 ## I have never used a terminal
 
 Use the web app or desktop app; neither needs one. If a guide asks you to run a command, the [guided setup](start-here.md#step-2c-install-the-command-line-cli) shows how to open a terminal and what each install step should print.

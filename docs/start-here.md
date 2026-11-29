@@ -43,9 +43,22 @@ Continue with [Step 3](#step-3-open-a-repository).
 
 ## Step 2b: Install the desktop app
 
-1. Download the desktop app for your system from your administrator or the project's releases page.
-2. Open it like any other app. On macOS, if you see "cannot be opened because it is from an unidentified developer", right-click the app, choose **Open**, then **Open** again.
-3. No Threatlint account is needed on the desktop.
+The desktop app runs on macOS 13 or later, Windows 10 or later, and current Linux distributions (it is built with Electron, which supports all three).
+
+1. Download the installer for your computer:
+   - Mac with Apple Silicon (M1 or newer): [Threatlint-mac-arm64.dmg](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-mac-arm64.dmg)
+   - Mac with Intel: [Threatlint-mac-x64.dmg](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-mac-x64.dmg)
+   - Windows: [Threatlint-windows-x64-setup.exe](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-windows-x64-setup.exe)
+   - Linux: [Threatlint-linux-x64.AppImage](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-linux-x64.AppImage) or, on Ubuntu and Debian, [Threatlint-linux-x64.deb](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-linux-x64.deb)
+
+   Arm Windows and Arm Linux builds, and how to tell which Mac you have, are in [Install the desktop app](setup.md#install-the-desktop-app).
+2. Install it: on a Mac, open the `.dmg` and drag Threatlint into **Applications**; on Windows, run the setup file; on Linux, see the [Linux steps](setup.md#2-install-it).
+3. Open it. The app is not yet signed, so the first launch asks you to confirm:
+   - **macOS:** if it says it cannot verify the app, open **System Settings → Privacy & Security** and choose **Open Anyway**.
+   - **Windows:** on "Windows protected your PC", choose **More info → Run anyway**.
+4. For PDF reports, install Python 3 from [python.org](https://www.python.org/downloads/) if you do not have it (on Windows, tick **Add python.exe to PATH**), then restart Threatlint.
+
+No Threatlint account is needed on the desktop.
 
 **It worked if** the Workbench window opens with **Review code** on the left.
 
