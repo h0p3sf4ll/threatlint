@@ -1,12 +1,12 @@
 ---
 title: "Reusable CI templates"
-description: "Add reusable Threatlint checks to GitHub Actions, Azure Pipelines, Bitbucket Pipelines or Jenkins."
+description: "Add reusable Threatlint checks to GitHub Actions, Azure Pipelines, Bitbucket Pipelines, Jenkins or GitLab CI/CD."
 ---
 
 # Reusable CI templates
 
 :::info At a glance
-- **What it's for:** Add Threatlint checks to GitHub Actions, Azure Pipelines, Bitbucket Pipelines or Jenkins with ready-made templates.
+- **What it's for:** Add Threatlint checks to GitHub Actions, Azure Pipelines, Bitbucket Pipelines, Jenkins or GitLab CI/CD with ready-made templates.
 - **Who it's for:** Whoever maintains your build pipelines.
 - **Before you start:** Permission to edit pipeline files and store secrets.
 :::
@@ -22,8 +22,9 @@ templates publish reports, not source commits.
 | GitHub Actions | [`.github/actions/threatlint/action.yml`](../.github/actions/threatlint/action.yml) | Composite action | Control job permissions and embed one agent in a job |
 | Azure Pipelines | [`azure-pipelines/templates/threatlint-job.yml`](../azure-pipelines/templates/threatlint-job.yml) | Job template | One job per agent, checkouts handled for you |
 | Azure Pipelines | [`azure-pipelines/templates/threatlint-steps.yml`](../azure-pipelines/templates/threatlint-steps.yml) | Steps template | Embed Threatlint in an existing job |
+| GitLab CI/CD | [`gitlab-ci/threatlint.gitlab-ci.yml`](../gitlab-ci/threatlint.gitlab-ci.yml) | Include template (`spec: inputs`) | One job per include in merge-request pipelines, with a Code Quality report |
 
-Copy-ready callers: [GitHub](examples/github-caller.yml) · [Azure DevOps](examples/azure-caller.yml).
+Copy-ready callers: [GitHub](examples/github-caller.yml) · [Azure DevOps](examples/azure-caller.yml) · [GitLab](../gitlab-ci/gitlab-ci.example.yml).
 
 ## GitHub Actions
 
@@ -182,7 +183,7 @@ appropriate SARIF viewer or Advanced Security setup. These options default to
 
 ## Bitbucket Pipelines
 
-Bitbucket Pipelines and Jenkins run the same shared script, [`ci/threatlint-run.sh`](../ci/threatlint-run.sh). It resolves the agent, runs it on Claude, OpenAI or GitHub Models, writes `threatlint-reports/threatlint-<agent>.md` and SARIF, then gates. The script is configured with `TL_*` variables:
+Bitbucket Pipelines, Jenkins and [GitLab CI/CD](#gitlab-cicd) run the same shared script, [`ci/threatlint-run.sh`](../ci/threatlint-run.sh). It resolves the agent, runs it on Claude, OpenAI or GitHub Models, writes `threatlint-reports/threatlint-<agent>.md` and SARIF, then gates. The script is configured with `TL_*` variables:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -191,7 +192,8 @@ Bitbucket Pipelines and Jenkins run the same shared script, [`ci/threatlint-run.
 | `TL_FAIL_ON` | `high` | `none`, `low`, `medium`, `high` or `critical` |
 | `TL_GATE_MODE` | `warn` | `warn` reports qualifying findings; `fail` fails the step |
 | `TL_TARGET`, `TL_FINDINGS`, `TL_MODEL` | empty | Scope, an untrusted findings file to verify, model override |
-| `TL_BASE_BRANCH` | the PR target | Diff base; Bitbucket and Jenkins multibranch PR builds set it automatically |
+| `TL_BASE_BRANCH` | the PR target | Diff base branch; Bitbucket, Jenkins multibranch and GitLab merge-request builds set it automatically |
+| `TL_BASE_SHA` | the MR diff base | Exact diff base commit; GitLab merge-request pipelines set it from `CI_MERGE_REQUEST_DIFF_BASE_SHA`, and it wins over the branch |
 
 1. Copy the step from [`bitbucket-pipelines/bitbucket-pipelines.example.yml`](../bitbucket-pipelines/bitbucket-pipelines.example.yml) into your `bitbucket-pipelines.yml`, and set `THREATLINT_REF` to a reviewed Threatlint commit.
 2. Add `ANTHROPIC_API_KEY` as a **Secured** repository variable.
@@ -218,6 +220,66 @@ pipeline {
 ```
 
 The step ([`vars/threatlint.groovy`](../vars/threatlint.groovy)) reads the key from a **Secret text** credential: `anthropic-api-key` by default, or pass `credentialsId`. It fetches Threatlint at `ref`, runs the shared script, and archives `threatlint-reports/**`. Warn mode marks the build **UNSTABLE** when findings reach the threshold; fail mode fails it. If you'd rather not use a shared library, copy [`jenkins/Jenkinsfile.example`](../jenkins/Jenkinsfile.example). With the Warnings Next Generation plugin, `recordIssues` can show the SARIF findings on the build page.
+
+## GitLab CI/CD
+
+[`gitlab-ci/threatlint.gitlab-ci.yml`](../gitlab-ci/threatlint.gitlab-ci.yml) is an includable template for GitLab 17.0 or later. It runs the [shared script](#bitbucket-pipelines) in merge-request pipelines, keeps `threatlint-reports/` (the Markdown report and SARIF) as job artifacts, and publishes a Code Quality report, so findings appear in the merge-request widget on every GitLab tier.
+
+1. In **Settings → CI/CD → Variables**, add `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY` with `provider: openai`) as a **Masked** variable.
+2. Include the template in `.gitlab-ci.yml`, pinned to a reviewed Threatlint commit. Use the same 40-character SHA in the URL and in `threatlint-ref`:
+
+```yaml
+include:
+  - remote: https://raw.githubusercontent.com/h0p3sf4ll/threatlint/<reviewed-commit-sha>/gitlab-ci/threatlint.gitlab-ci.yml
+    inputs:
+      threatlint-ref: <reviewed-commit-sha>
+      agent: appsec-code-reviewer
+      gate: warn
+```
+
+3. Open a merge request, then read the `threatlint-<agent>` artifact and the Code Quality widget.
+
+A raw URL at a commit SHA can't change after you review it. To keep the template in your own project instead, copy it to, for example, `.gitlab/threatlint.gitlab-ci.yml` and include it with `- local: .gitlab/threatlint.gitlab-ci.yml` and the same inputs. Either way the job fetches Threatlint's scripts at `threatlint-ref`; set `threatlint-repository` to a reviewed mirror to avoid GitHub at run time. [`gitlab-ci/gitlab-ci.example.yml`](../gitlab-ci/gitlab-ci.example.yml) is a complete `.gitlab-ci.yml`.
+
+| Input | Default | Purpose |
+| --- | --- | --- |
+| `threatlint-ref` | required | Reviewed 40-character Threatlint commit SHA. GitLab refuses to create the pipeline for anything else |
+| `agent` | `appsec-code-reviewer` | Agent to run |
+| `provider` | `claude` | `claude` or `openai` |
+| `gate` | `warn` | `warn` or `fail` (see below) |
+| `fail-on` | `high` | `none`, `low`, `medium`, `high` or `critical` |
+| `comment` | `true` | Create or update one merge-request note when `THREATLINT_GITLAB_TOKEN` is set |
+| `rules` | merge-request pipelines | When the job runs, as a list of `rules:` entries |
+| `model`, `target` | empty | Model override; scope (never instructions) |
+| `stage`, `image`, `timeout` | `test`, `python:3.12`, `60 minutes` | Placement. The job has `needs: []`, so it starts at once. For Claude, Node.js is installed with `apt-get` when the image has no `npx` |
+| `job-name` | `threatlint` | Include the template again with another `job-name` and `agent` to run a second agent |
+| `threatlint-repository` | `https://github.com/h0p3sf4ll/threatlint.git` | Where Threatlint is fetched from |
+
+The job clones full history (`GIT_DEPTH: 0`) and diffs from `CI_MERGE_REQUEST_DIFF_BASE_SHA`, falling back to the target branch (`CI_MERGE_REQUEST_TARGET_BRANCH_NAME`) and then `HEAD~1`.
+
+### Variables and the merge-request note
+
+| Variable | Needed for | How to store it |
+| --- | --- | --- |
+| `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` | The provider | Masked |
+| `THREATLINT_GITLAB_TOKEN` | Optional merge-request note | Masked. A project access token with the **`api`** scope and the **Reporter** role |
+
+`CI_JOB_TOKEN` can't write merge-request notes, so the note needs its own token. Create it in the project's **Settings → Access tokens** with the Reporter role, only the `api` scope, and an expiry date. [`ci/gitlab_mr_comment.py`](../ci/gitlab_mr_comment.py) sends it only to an `https` `CI_API_V4_URL`, doesn't follow redirects and never prints it. It updates its earlier note instead of adding another, and skips with exit 0 outside a merge-request pipeline, without a token, or when the API URL isn't `https`. It keeps the report's executive tier only, defuses quick actions (`/merge`, `/approve`) and `@` mentions in the report text, and redacts known credential values. The token is unset before the agent runs; only the note step sees it. A note never fails the job.
+
+**Masked or Protected?** Mark both variables **Masked** (or **Masked and hidden**). GitLab passes a **Protected** variable only to pipelines on protected branches and tags, so a merge request from an unprotected branch runs without it: the job fails without the provider key, and the note is skipped without the token. An unprotected variable can be read by anyone who can push a branch and edit `.gitlab-ci.yml` in it, so keep Developer access tight or review only protected branches. Merge requests from forks run in the fork's project by default and get none of your variables.
+
+### Gate and job status
+
+| `gate` | Findings at or above `fail-on` | Job status |
+| --- | --- | --- |
+| `warn` (default) | `gate_report.py --warn-exit-code 3` exits 3, which `allow_failure: exit_codes: [3]` accepts | **Passed with warnings**. "Pipelines must succeed" still allows the merge |
+| `fail` | Exits 1 | **Failed**. With "Pipelines must succeed", the merge is blocked |
+
+Setup, authentication and analysis errors exit 2 and fail the job in both modes.
+
+### Code Quality
+
+After the run, [`ci/sarif_to_gitlab_codequality.py`](../ci/sarif_to_gitlab_codequality.py) converts the SARIF into `threatlint-reports/gl-code-quality-report.json` for `artifacts:reports:codequality`. Severities map CRITICAL, HIGH, MEDIUM, LOW and INFO to blocker, critical, major, minor and info. Paths are relative to the repository, and each finding has a stable SHA-256 fingerprint. The merge-request widget compares the report with the target branch's latest Code Quality report; without one there, it can't tell new findings from existing ones. Other Code Quality views, such as inline diff annotations, depend on your GitLab tier.
 
 ## \*-Shell exposure scans (\*-2Shell and \*-4Shell)
 

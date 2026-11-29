@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # threatlint/ci/threatlint-run.sh
-# Run ONE Threatlint AppSec agent in any CI system (Bitbucket Pipelines, Jenkins, or a plain shell), write the
+# Run ONE Threatlint AppSec agent in any CI system (GitLab CI/CD, Bitbucket Pipelines, Jenkins, or a plain shell), write the
 # Markdown report and SARIF, and gate on severity. Same behavior as the Azure Pipelines and GitHub Actions templates.
 #
 # Configure with environment variables (all optional except a provider credential):
@@ -18,7 +18,9 @@
 #   TL_ROOT           directory of this script/..   Threatlint checkout
 #   TL_SOURCE         current directory             repository to analyze
 #   TL_OUTPUT_DIR     threatlint-reports            where the report and SARIF are written
-#   TL_BASE_BRANCH    PR target branch              auto: BITBUCKET_PR_DESTINATION_BRANCH, CHANGE_TARGET
+#   TL_BASE_SHA       MR diff base commit           auto: CI_MERGE_REQUEST_DIFF_BASE_SHA (GitLab)
+#   TL_BASE_BRANCH    PR target branch              auto: BITBUCKET_PR_DESTINATION_BRANCH, CHANGE_TARGET,
+#                                                   CI_MERGE_REQUEST_TARGET_BRANCH_NAME (GitLab)
 #   TL_DRY_RUN        0                             1 = resolve and print the plan, call no model
 # Credentials: ANTHROPIC_API_KEY (claude), OPENAI_API_KEY (openai), GH_TOKEN (github-models).
 #
@@ -39,7 +41,11 @@ TL_CLAUDE_VERSION="${TL_CLAUDE_VERSION:-2.1.302}"
 TL_ROOT="$(cd "${TL_ROOT:-$(dirname "${BASH_SOURCE[0]}")/..}" && pwd)"
 TL_SOURCE="$(cd "${TL_SOURCE:-.}" && pwd)"
 TL_OUTPUT_DIR="${TL_OUTPUT_DIR:-threatlint-reports}"
-TL_BASE_BRANCH="${TL_BASE_BRANCH:-${BITBUCKET_PR_DESTINATION_BRANCH:-${CHANGE_TARGET:-}}}"
+# Diff base: an explicit TL_BASE_SHA or TL_BASE_BRANCH wins; then GitLab's merge-request diff base commit; then the
+# PR target branch the CI system sets (Bitbucket, Jenkins multibranch, GitLab); then HEAD~1.
+if [ -z "${TL_BASE_SHA:-}" ] && [ -z "${TL_BASE_BRANCH:-}" ]; then TL_BASE_SHA="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}"; fi
+TL_BASE_SHA="${TL_BASE_SHA:-}"
+TL_BASE_BRANCH="${TL_BASE_BRANCH:-${BITBUCKET_PR_DESTINATION_BRANCH:-${CHANGE_TARGET:-${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}}}}"
 
 die() { echo "threatlint: $*" >&2; exit 2; }
 [[ "$TL_AGENT" =~ ^appsec-[a-z0-9-]{2,60}$ ]] || die "invalid agent ID: $TL_AGENT"
@@ -51,6 +57,7 @@ die() { echo "threatlint: $*" >&2; exit 2; }
 [[ "$TL_MAX_TURNS" =~ ^[0-9]{1,3}$ ]] || die "TL_MAX_TURNS must be a number"
 [[ "$TL_CLAUDE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "TL_CLAUDE_VERSION must be an exact version"
 [[ -z "$TL_BASE_BRANCH" || "$TL_BASE_BRANCH" =~ ^[A-Za-z0-9._/-]{1,250}$ ]] || die "invalid base branch"
+[[ -z "$TL_BASE_SHA" || "$TL_BASE_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "invalid base commit: TL_BASE_SHA must be a full commit SHA"
 [ -f "$TL_ROOT/.github/scripts/appsec_api.py" ] || die "Threatlint was not found at TL_ROOT=$TL_ROOT"
 
 mode="$(python3 - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<'PY'
@@ -67,8 +74,14 @@ PY
 cd "$TL_SOURCE"
 head="$(git rev-parse HEAD)"
 base=""
-if [ -n "$TL_BASE_BRANCH" ]; then
-  git fetch --quiet --no-tags origin "$TL_BASE_BRANCH" 2>/dev/null || true
+if [ -n "$TL_BASE_SHA" ]; then
+  # Shallow or single-ref clones may not hold the base commit yet; fetch it by SHA when missing.
+  git cat-file -e "$TL_BASE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$TL_BASE_SHA" 2>/dev/null || true
+  base="$(git rev-parse --quiet --verify "$TL_BASE_SHA^{commit}" 2>/dev/null || true)"
+fi
+if [ -z "$base" ] && [ -n "$TL_BASE_BRANCH" ]; then
+  # An explicit refspec also works when the clone's fetch refspec does not cover branches (GitLab MR pipelines).
+  git fetch --quiet --no-tags origin "+refs/heads/$TL_BASE_BRANCH:refs/remotes/origin/$TL_BASE_BRANCH" 2>/dev/null || true
   base="$(git merge-base HEAD "origin/$TL_BASE_BRANCH" 2>/dev/null || true)"
 fi
 [ -n "$base" ] || base="$(git rev-parse HEAD~1 2>/dev/null || echo "$head")"

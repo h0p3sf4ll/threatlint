@@ -1,0 +1,34 @@
+# Threatlint for GitLab CI/CD (GitLab 17.0+): copy this into your project's .gitlab-ci.yml, or merge the include in.
+#
+# Settings > CI/CD > Variables, both Masked (read docs/ci-templates.md#gitlab-cicd before marking them Protected):
+#   ANTHROPIC_API_KEY         model provider key (or OPENAI_API_KEY with provider: openai)
+#   THREATLINT_GITLAB_TOKEN   optional: project access token with the api scope and the Reporter role, for the MR note
+#
+# Replace <reviewed-commit-sha> in the URL and in threatlint-ref with the same reviewed 40-character commit SHA of
+# https://github.com/h0p3sf4ll/threatlint, never a branch. GitLab refuses to create the pipeline until you do.
+# Start in warn mode, read the report artifact and the Code Quality widget, and switch gate to fail only after triage.
+
+stages:
+  - test
+
+include:
+  - remote: https://raw.githubusercontent.com/h0p3sf4ll/threatlint/<reviewed-commit-sha>/gitlab-ci/threatlint.gitlab-ci.yml
+    inputs:
+      threatlint-ref: <reviewed-commit-sha>
+      agent: appsec-code-reviewer
+      provider: claude
+      gate: warn
+      fail-on: high
+
+  # A second agent: include the template again with another job-name.
+  # - remote: https://raw.githubusercontent.com/h0p3sf4ll/threatlint/<reviewed-commit-sha>/gitlab-ci/threatlint.gitlab-ci.yml
+  #   inputs:
+  #     threatlint-ref: <reviewed-commit-sha>
+  #     job-name: threatlint-secrets
+  #     agent: appsec-secrets-scanner
+  #     comment: false
+
+  # Or copy gitlab-ci/threatlint.gitlab-ci.yml into this project (reviewed, at the same commit) and include it locally:
+  # - local: .gitlab/threatlint.gitlab-ci.yml
+  #   inputs:
+  #     threatlint-ref: <reviewed-commit-sha>
