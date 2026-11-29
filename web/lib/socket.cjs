@@ -2,6 +2,9 @@
 
 /**
  * WebSocket protocol. One connection runs at most one pipeline or scanner batch and one conversation answer.
+ * run_pipeline reviews one workspace (sessionId) or, with sessionIds, several repositories or branches one after
+ * another with the same specialists and context: pipeline_target precedes each, pipeline_target_error reports a
+ * workspace that could not start, and one pipeline_complete ends the run (complete only when every target completed).
  * Actions: run_pipeline, cancel, run_scanner_batch, chat, chat_cancel, and for finding triage run_avit_batch,
  * avit_batch_attach, avit_batch_cancel. A finding-triage run belongs to the Workbench (avit-runs.cjs), not to the
  * connection: closing the page leaves it running, and any page attaches to replay it and follow its progress.
@@ -11,6 +14,16 @@ const { WebSocketServer } = require('ws');
 const { localRequest } = require('./http.cjs');
 
 const MAX_PAYLOAD = 7 * 1024 * 1024;
+const MAX_TARGETS = 10;
+
+/** The workspaces one run_pipeline reviews: sessionIds (2-10 distinct ids) or the single sessionId. */
+function pipelineTargets(message) {
+  if (message.sessionIds === undefined) return [message.sessionId];
+  const ids = message.sessionIds;
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_TARGETS || ids.some(id => typeof id !== 'string' || !id || id.length > 200)
+      || new Set(ids).size !== ids.length) throw new Error(`Choose between 1 and ${MAX_TARGETS} distinct workspaces to review`);
+  return ids;
+}
 
 function attachSocket(server, { pipeline, conversations, avitRuns, scannerBatch }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
@@ -26,12 +39,35 @@ function attachSocket(server, { pipeline, conversations, avitRuns, scannerBatch 
 
     async function runPipeline(message) {
       if (jobs.pipeline) { send({ type: 'error', message: 'A pipeline is already running on this connection' }); return; }
+      let targets;
+      try { targets = pipelineTargets(message); } catch (error) { send({ type: 'error', message: error.message }); return; }
       const controller = new AbortController();
       jobs.pipeline = controller;
       try {
-        const status = await pipeline.run(message, send, controller);
-        if (status === 'cancelled') send({ type: 'cancelled' });
-        send({ type: 'pipeline_complete', status });
+        if (targets.length === 1) {
+          const status = await pipeline.run({ ...message, sessionId: targets[0], sessionIds: undefined }, send, controller);
+          if (status === 'cancelled') send({ type: 'cancelled' });
+          send({ type: 'pipeline_complete', status });
+          return;
+        }
+        // Each repository or branch is its own review and report; one that cannot start does not stop the others.
+        const results = [];
+        for (const [index, sessionId] of targets.entries()) {
+          if (controller.signal.aborted) break;
+          send({ type: 'pipeline_target', index, total: targets.length, sessionId });
+          let status;
+          try { status = await pipeline.run({ ...message, sessionId, sessionIds: undefined }, send, controller); }
+          catch (error) {
+            if (controller.signal.aborted) status = 'cancelled';
+            else { send({ type: 'pipeline_target_error', index, total: targets.length, sessionId, message: error.message }); status = 'error'; }
+          }
+          results.push({ sessionId, status });
+          if (status === 'cancelled') break;
+        }
+        const cancelled = controller.signal.aborted || results.some(result => result.status === 'cancelled');
+        const status = cancelled ? 'cancelled' : results.length === targets.length && results.every(result => result.status === 'complete') ? 'complete' : 'error';
+        if (cancelled) send({ type: 'cancelled' });
+        send({ type: 'pipeline_complete', status, targets: results });
       } catch (error) { send({ type: 'error', message: error.message }); }
       finally { jobs.pipeline = null; }
     }

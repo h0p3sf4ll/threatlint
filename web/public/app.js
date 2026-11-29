@@ -39,7 +39,7 @@
   const legacyModelPreferences = saved && typeof saved === 'object' && Object.keys(saved).some(key => Object.hasOwn(modelPreferences({}), key));
   const state = {
     agents: [], skills: [], sessions: [], reports: [], pipeline: ['appsec-threat-modeler', 'appsec-secrets-scanner', 'appsec-dependency-auditor'],
-    statuses: {}, session: null, attachment: null, running: false, connected: false, ws: null,
+    statuses: {}, session: null, targets: [], initialized: false, repositoryAdd: false, attachment: null, running: false, connected: false, ws: null,
     preferences: { ...DEFAULTS, ...modelPreferences(saved), snowInstance: typeof saved?.snowInstance === 'string' ? saved.snowInstance : '' },
     credentials: { claude: '', bedrock: '', daybreak: '', 'daybreak-bedrock': '', openai: '', gemini: '', copilot: '', snowClientId: '', snowClientSecret: '' }, config: { providers: {} }, preset: 'full',
     view: 'workbench', report: null, asked: (() => { try { return preferencesStorage.getItem('threatlint.asked') === '1'; } catch { return false; } })(), activityCount: 0, toastTimer: null, reconnectTimer: null, intentionalClose: false,
@@ -172,11 +172,13 @@
     });
     updateRunControls();
   }
+  function publicWorkspace(session) { return { id: session.id, repoPath: session.repoPath, provenance: session.provenance || null }; }
   // Other view modules receive a copy of the workspace and model settings; credentials go only to the runner socket.
   function publishContext() {
     const provider = state.preferences.provider;
     document.dispatchEvent(new CustomEvent('threatlint:context', { detail: Object.freeze({
       session: state.session ? { id: state.session.id, repoPath: state.session.repoPath, provenance: state.session.provenance } : null,
+      targets: state.targets.map(publicWorkspace), workspaces: state.sessions.map(publicWorkspace), initialized: state.initialized,
       connected: state.connected, running: state.running, ready: modelReady(),
       reports: state.reports.length, ran: state.reports.length > 0,
       socket: state.ws, settings: { provider, model: selectedModel(), lmstudioUrl: state.preferences.lmstudioUrl, lmstudioModel: state.preferences.models.lmstudio,
@@ -200,7 +202,6 @@
     $('attach-findings').disabled = state.running;
     window.ThreatlintDesignInputs?.setLocked(state.running);
     window.ThreatlintPlatformControls?.setLocked(state.running);
-    $('review-select-source').disabled = state.running;
     $('pipeline-execution-mode').disabled = state.running;
     $('pipeline-concurrency').disabled = state.running || $('pipeline-execution-mode').value === 'sequential';
     $('avit-list').disabled = state.running;
@@ -211,18 +212,15 @@
     $('configure-provider').disabled = state.running;
     let summary = `${state.pipeline.length} specialist${state.pipeline.length > 1 ? 's' : ''} ready · ${displayModel() || 'configure a model'}`;
     if (!state.pipeline.length) summary = 'Add at least one specialist';
-    if (!state.session) summary = 'Choose a repository to get started';
+    if (state.targets.length > 1) summary = `${state.pipeline.length} specialist${state.pipeline.length > 1 ? 's' : ''} · ${state.targets.length} repositories and branches, one after another · ${displayModel() || 'configure a model'}`;
+    if (!state.pipeline.length) summary = 'Add at least one specialist';
+    if (!state.session) summary = 'Choose a repository and branch above to get started';
     if (!state.connected) summary = 'Connecting to the local runner…';
     if (uploading) summary = 'Reading supporting documents before review…';
     if (state.running) summary = 'Review in progress · source remains unchanged';
     if (profile?.permissions?.review === false) summary = 'Viewer access · browse saved findings and reports. Ask an administrator to enable reviews.';
     $('run-summary').textContent = summary;
     $('run-status-dot').classList.toggle('waiting', !state.session);
-    const source = state.session?.provenance;
-    $('review-source-name').textContent = source?.repository || (state.session ? repoName(state.session.repoPath) : 'No repository selected');
-    $('review-source-name').title = state.session?.repoPath || '';
-    $('review-source-revision').textContent = source ? `${source.provider} · branch ${source.branch} · commit ${source.commit}`
-      : state.session ? `Local working tree · ${state.session.repoPath} · includes uncommitted changes` : 'Choose a connected repository and branch, or open a local folder.';
   }
   function toggleAgent(id) {
     if (state.running) { toast('Wait until the current pipeline has finished.', true); return; }
@@ -300,9 +298,36 @@
     }));
     if (!state.sessions.length) $('session-list').append(el('p', 'subtle small', 'No workspaces yet.'));
   }
-  async function openSession(session) {
+  const TARGETS_KEY = 'threatlint.review-targets.v1', MAX_TARGETS = 10;
+  function saveTargets() {
+    try { preferencesStorage.setItem(TARGETS_KEY, JSON.stringify(state.targets.map(target => target.id))); } catch { /* the selection is still used this visit */ }
+  }
+  function savedTargets() {
+    try { const ids = JSON.parse(preferencesStorage.getItem(TARGETS_KEY) || '[]'); return Array.isArray(ids) ? ids.filter(id => typeof id === 'string').slice(0, MAX_TARGETS) : []; } catch { return []; }
+  }
+  /** The repositories and branches every review type uses; the first is the open workspace. Unknown ids are dropped. */
+  async function setTargets(ids) {
+    await refreshSessions();
+    const targets = [...new Set(ids)].map(id => state.sessions.find(session => session.id === id)).filter(Boolean).slice(0, MAX_TARGETS);
+    state.targets = targets;
+    saveTargets();
+    if (!targets.length) {
+      state.session = null;
+      $('workspace-label').textContent = 'Open repository'; $('workspace-label').title = ''; $('reports-workspace').textContent = '';
+      await refreshReports(); renderSessions(); updateRunControls(); return;
+    }
+    if (state.session?.id !== targets[0].id) await openSession(targets[0]);
+    else updateRunControls();
+  }
+  async function openSession(session, { add = false } = {}) {
     const data = await request(`/api/session/${session.id}`);
     state.session = data;
+    const listed = state.sessions.find(item => item.id === data.id) || data;
+    if (add && !state.targets.some(target => target.id === data.id)) state.targets = [...state.targets, listed].slice(-MAX_TARGETS);
+    else if (!state.targets.some(target => target.id === data.id)) state.targets = [listed];
+    // The open workspace leads the selection, so single-workspace flows (reports, scanners) use it.
+    state.targets = [state.targets.find(target => target.id === data.id), ...state.targets.filter(target => target.id !== data.id)];
+    saveTargets();
     $('workspace-label').textContent = repoName(data.repoPath);
     $('workspace-label').title = data.repoPath;
     $('reports-workspace').textContent = data.repoPath;
@@ -559,15 +584,17 @@
     } catch (error) { fpStatus('fp-semgrep-status', error.message, 'warn'); $('fp-ignore-semgrep').disabled = false; }
   }
 
-  async function chooseRepository() {
+  async function chooseRepository({ add = false } = {}) {
     if (state.running) return;
+    state.repositoryAdd = add === true;
     if (desktop) {
       try { const repoPath = await desktop.selectRepository(); if (repoPath) await connectRepository(repoPath); } catch (error) { toast(error.message, true); }
+      finally { state.repositoryAdd = false; }
     } else { $('repository-error').textContent = ''; $('repo-path').value = state.session?.repoPath || ''; $('directory-browser').classList.add('hidden'); $('repository-dialog').showModal(); }
   }
   async function connectRepository(repoPath) {
     const data = await request('/api/session/local', { method: 'POST', body: JSON.stringify({ repoPath }) });
-    await refreshSessions(); await openSession({ id: data.sessionId });
+    await refreshSessions(); await openSession({ id: data.sessionId }, { add: state.repositoryAdd });
     if ($('repository-dialog').open) $('repository-dialog').close();
     toast(`${repoName(data.repoPath)} is ready for review.`);
   }
@@ -957,6 +984,10 @@
   function logText(text, agentId = '') {
     activity().text(text, agentId);
   }
+  function targetName(target) {
+    const source = target?.provenance;
+    return source?.repository ? `${source.repository} · ${source.branch}` : target ? repoName(target.repoPath) : 'Repository';
+  }
   function finishRun(result) {
     state.running = false;
     for (const id of state.pipeline) if (state.statuses[id] === 'running' || state.statuses[id] === 'ready') state.statuses[id] = result === 'complete' ? state.statuses[id] : result;
@@ -1058,7 +1089,25 @@
       case 'tool_result': break;
       case 'agent_complete': state.statuses[event.agentId] = 'complete'; renderPipeline(); log(`${event.label} report saved ${profile?.web ? 'to your profile' : 'locally'}${event.hasPdf ? ' · PDF ready' : ''}`, 'success'); refreshReports().catch(error => toast(error.message, true)); break;
       case 'agent_error': state.statuses[event.agentId] = 'error'; renderPipeline(); log(event.message, 'error'); toast(event.message, true); break;
-      case 'pipeline_complete': finishRun(event.status || 'complete'); break;
+      case 'pipeline_target': {
+        const target = state.runTargets?.find(item => item.id === event.sessionId);
+        state.statuses = Object.fromEntries(state.pipeline.map(id => [id, 'ready'])); renderPipeline();
+        log(`Repository ${event.index + 1} of ${event.total} · ${targetName(target)}`, 'agent-start');
+        $('activity-detail').textContent = `Reviewing ${targetName(target)} (${event.index + 1} of ${event.total})`;
+        break;
+      }
+      case 'pipeline_target_error': {
+        const name = targetName(state.runTargets?.find(item => item.id === event.sessionId));
+        log(`${name} could not be reviewed: ${event.message}`, 'error'); toast(`${name}: ${event.message}`, true); break;
+      }
+      case 'pipeline_complete':
+        finishRun(event.status || 'complete');
+        if (Array.isArray(event.targets) && state.runTargets) {
+          const done = event.targets.filter(item => item.status === 'complete').length;
+          toast(`${done} of ${state.runTargets.length} repositories and branches reviewed. Each has its own report; switch workspace to open it.`, done < state.runTargets.length);
+        }
+        state.runTargets = null;
+        break;
       case 'cancelled': log('Cancellation acknowledged. No incomplete report will be marked complete.'); break;
       case 'chat_start': case 'chat_chunk': case 'chat_tool': case 'chat_complete': case 'chat_error':
         document.dispatchEvent(new CustomEvent('threatlint:chat-event', { detail: event })); break;
@@ -1126,6 +1175,7 @@
       if (avits.length && state.attachment) { toast('Use either an attached findings file or ServiceNow AVITs for one review, not both.', true); return; }
       if (avits.length && !servicenowReady()) { showSettingsSection('servicenow'); toast('Authenticate through SSO and set the ServiceNow instance, client ID, and secret first.', true); return; }
     }
+    if (avits.length && state.targets.length > 1) { toast('ServiceNow AVITs name their own repositories. Review one repository and branch at a time with AVITs.', true); return; }
     if (!modelReady()) { showSettings(); toast('Choose a model before starting a review.', true); return; }
     const provider = state.preferences.provider;
     if (provider !== 'lmstudio' && !state.credentials[provider] && !state.config.providers[provider]) { showSettings(); toast(provider === 'copilot' ? 'Sign in with the GitHub CLI (gh auth login) or enter a GitHub token for Copilot.' : provider === 'claude-code' ? 'Install Claude Code and run `claude` once in a terminal to sign in.' : provider === 'codex' ? 'Install Codex CLI and run `codex login` in a terminal, then reload Settings.' : 'A provider API key is required for this review.', true); return; }
@@ -1136,7 +1186,9 @@
     state.running = true; state.statuses = Object.fromEntries(state.pipeline.map(id => [id, 'ready']));
     $('activity-empty').classList.add('hidden'); $('activity-log').classList.remove('hidden'); activity().clear();
     $('activity-badge').classList.add('running'); $('activity-badge').replaceChildren(el('span', 'status-dot'), document.createTextNode('Reviewing'));
-    const payload = { action: 'run_pipeline', sessionId: state.session.id, agentIds: [...state.pipeline], target: $('target').value.trim(), provider,
+    const targets = state.targets.length > 1 && state.targets[0].id === state.session.id ? state.targets.map(target => target.id) : null;
+    state.runTargets = targets ? state.targets.map(publicWorkspace) : null;
+    const payload = { action: 'run_pipeline', sessionId: state.session.id, ...(targets ? { sessionIds: targets } : {}), agentIds: [...state.pipeline], target: $('target').value.trim(), provider,
       model: selectedModel(), lmstudioUrl: state.preferences.lmstudioUrl, lmstudioModel: state.preferences.models.lmstudio,
       ...providerKeys(provider),
       attachment: state.attachment || undefined, designInputsId: window.ThreatlintDesignInputs?.id() || undefined, continueOnError: false,
@@ -1157,7 +1209,8 @@
     for (const item of document.querySelectorAll('[data-go-view]')) item.addEventListener('click', () => showView(item.dataset.goView));
     for (const close of document.querySelectorAll('.close-dialog')) close.addEventListener('click', () => close.closest('dialog').close());
     for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('click', event => { if (event.target === dialog) { const rect = dialog.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close(); } });
-    $('choose-repo').addEventListener('click', chooseRepository);
+    $('choose-repo').addEventListener('click', () => chooseRepository());
+    $('repository-dialog').addEventListener('close', () => { state.repositoryAdd = false; });
     $('repository-form').addEventListener('submit', async event => { event.preventDefault(); $('open-repository').disabled = true; $('repository-error').textContent = ''; try { await connectRepository($('repo-path').value.trim()); } catch (error) { $('repository-error').textContent = error.message; } finally { $('open-repository').disabled = false; } });
     $('browse-repository').addEventListener('click', () => browseDirectory($('repo-path').value.trim()).catch(error => { $('repository-error').textContent = error.message; }));
     $('refresh-sessions').addEventListener('click', () => refreshSessions().catch(error => toast(error.message, true)));
@@ -1244,6 +1297,13 @@
       toast(`${state.pipeline.length} specialist${state.pipeline.length > 1 ? 's' : ''} selected. Add context and run when ready.`);
     });
     document.addEventListener('threatlint:navigate', event => showView(event.detail.view));
+    // The in-page repository/branch picker (review-source.js) changes the selection without leaving the page.
+    document.addEventListener('threatlint:review-targets', event => {
+      if (state.running) { toast('Stop the current review before changing repositories.', true); return; }
+      const ids = Array.isArray(event.detail?.sessionIds) ? event.detail.sessionIds.filter(id => typeof id === 'string') : [];
+      setTargets(ids).catch(error => toast(error.message, true));
+    });
+    document.addEventListener('threatlint:choose-repository', event => { void chooseRepository({ add: event.detail?.add === true }); });
     document.addEventListener('threatlint:settings-open', event => showSettingsSection(event.detail?.section));
     document.addEventListener('threatlint:credentials-loaded', async event => {
       const credentials = { OPENAI_API_KEY: ['openai', 'daybreak'], ANTHROPIC_API_KEY: ['claude'], GEMINI_API_KEY: ['gemini'], AWS_BEARER_TOKEN_BEDROCK: ['bedrock', 'daybreak-bedrock'], COPILOT_GITHUB_TOKEN: ['copilot'], THREATLINT_SNOW_CLIENT_ID: ['snowClientId'], THREATLINT_SNOW_CLIENT_SECRET: ['snowClientSecret'] };
@@ -1309,7 +1369,10 @@
       await refreshSessions();
       let last;
       try { last = preferencesStorage.getItem('threatlint.last-session.v2'); } catch { /* browser session history is optional */ }
-      if (last && state.sessions.some(session => session.id === last)) await openSession({ id: last });
+      const remembered = savedTargets().filter(id => state.sessions.some(session => session.id === id));
+      if (remembered.length) await setTargets(remembered);
+      else if (last && state.sessions.some(session => session.id === last)) await openSession({ id: last });
+      state.initialized = true; updateRunControls();
       connectSocket();
     } catch (error) { toast(`Workbench could not initialize: ${error.message}`, true); $('connection-status').textContent = 'Unavailable'; }
     showView(location.hash.slice(1) || 'workbench');

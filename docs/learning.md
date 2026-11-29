@@ -21,7 +21,7 @@ Use a small repository you are authorized to inspect. You do not need to configu
 
 ## 1. Open your source
 
-In **Review code**, choose **Open repository** for an available folder, or **Connect source** to select a GitHub, GitLab, Azure DevOps or Bitbucket repository and branch. Choose **Check out & open workspace** for a connected repository.
+In **Review code**, use **Repository & branch** to pick a GitHub, GitLab, Azure DevOps or Bitbucket repository and one or more branches, a recent workspace, or a local folder, without leaving the page.
 
 Desktop can open folders on your computer. The web app opens source in your server profile; it cannot browse your laptop.
 

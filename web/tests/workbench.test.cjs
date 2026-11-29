@@ -130,6 +130,46 @@ describe('Pipeline integration without paid provider calls', () => {
     assert.ok(events.some(event => event.type === 'cancelled'));
     assert.equal((await api(`/api/session/${session.sessionId}/reports`)).body.length, countBefore);
   });
+  it('reviews several workspaces one after another with one report each, past one that cannot start', async () => {
+    const { body: first } = await api('/api/session/local', { repoPath: root });
+    const { body: second } = await api('/api/session/local', { repoPath: path.join(root, 'src') });
+    const count = async id => (await api(`/api/session/${id}/reports`)).body.length;
+    const before = [await count(first.sessionId), await count(second.sessionId)];
+    const socket = await connect();
+    const events = await run(socket, { action: 'run_pipeline', sessionId: first.sessionId, sessionIds: [first.sessionId, 'missing-workspace', second.sessionId],
+      agentIds: ['appsec-threat-modeler'], provider: 'lmstudio', model: 'test-fixture' });
+    socket.close();
+    assert.deepEqual(events.filter(event => event.type === 'pipeline_target').map(event => [event.index, event.total, event.sessionId]),
+      [[0, 3, first.sessionId], [1, 3, 'missing-workspace'], [2, 3, second.sessionId]]);
+    assert.deepEqual(events.filter(event => event.type === 'pipeline_target_error').map(event => event.sessionId), ['missing-workspace']);
+    assert.equal(events.filter(event => event.type === 'pipeline_start').length, 2);
+    assert.equal(events.filter(event => event.type === 'pipeline_complete').length, 1);
+    assert.equal(events.at(-1).status, 'error', 'a workspace that could not start is not reported as complete');
+    assert.deepEqual(events.at(-1).targets.map(item => item.status), ['complete', 'error', 'complete']);
+    assert.deepEqual([await count(first.sessionId), await count(second.sessionId)], [before[0] + 1, before[1] + 1]);
+  });
+  it('rejects a malformed workspace list before starting anything', async () => {
+    const { body: session } = await api('/api/session/local', { repoPath: root });
+    const socket = await connect();
+    for (const sessionIds of [[session.sessionId, session.sessionId], Array.from({ length: 11 }, (_, index) => `w${index}`), [session.sessionId, 7], []]) {
+      const events = await run(socket, { action: 'run_pipeline', sessionId: session.sessionId, sessionIds, agentIds: ['appsec-threat-modeler'], provider: 'lmstudio', model: 'test-fixture' });
+      assert.equal(events.at(-1).type, 'error');
+      assert.match(events.at(-1).message, /distinct workspaces/);
+      assert.equal(events.some(event => event.type === 'pipeline_start' || event.type === 'pipeline_target'), false);
+    }
+    socket.close();
+  });
+  it('stops the remaining workspaces when a multi-workspace review is cancelled', async () => {
+    const { body: first } = await api('/api/session/local', { repoPath: root });
+    const { body: second } = await api('/api/session/local', { repoPath: path.join(root, 'src') });
+    const socket = await connect();
+    const events = await run(socket, { action: 'run_pipeline', sessionId: first.sessionId, sessionIds: [first.sessionId, second.sessionId], agentIds: ['appsec-threat-modeler'],
+      provider: 'lmstudio', model: 'test-fixture', target: 'WAIT_FOR_CANCELLATION' }, event => { if (event.type === 'agent_start') socket.send(JSON.stringify({ action: 'cancel' })); });
+    socket.close();
+    assert.equal(events.filter(event => event.type === 'pipeline_target').length, 1, 'the second workspace never starts');
+    assert.ok(events.some(event => event.type === 'cancelled'));
+    assert.equal(events.at(-1).status, 'cancelled');
+  });
   it('runs Claude review playbooks on the scanning model unless a model is chosen', async () => {
     const { body: session } = await api('/api/session/local', { repoPath: root });
     const socket = await connect();

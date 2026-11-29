@@ -34,13 +34,17 @@ The web app cannot browse files on your laptop. See [Installation](setup.md) and
 
 For a folder, choose **Open repository**, select or enter the directory, and choose **Open workspace**. Desktop provides a native folder picker; the web app browses profile folders.
 
-For GitHub, GitLab, Azure DevOps or Bitbucket:
+For GitHub, GitLab, Azure DevOps or Bitbucket, choose the repository and branch on the review page itself. You never leave it:
 
-1. In **Review code**, choose **Connect source** or **Select repo / branch**.
-2. Select a saved account, or connect an account with access to the repository.
-3. Choose the repository and branch.
-4. Select **Check out & open workspace**.
+1. Prepare a review, for example **Design & threats → Threat model**, or open **Review code**. When nothing is selected yet, the **Repository & branch** picker is already open.
+2. Under **Source**, pick a connected account. Accounts saved in **Settings → Integrations** (and logins saved with the `threatlint` CLI, such as `threatlint gitlab login`) are listed automatically.
+3. Search for and choose the repository, then tick one or more branches. The default branch is preselected.
+4. Choose **Check out and add**. Each branch is checked out at its latest commit and added to the review.
 5. Check the repository, branch, and commit shown before starting a review.
+
+To review more than one repository or branch, choose **Add repository or branch** and repeat; remove one with **×**. Up to 10 can be selected. The specialists run on each one in turn with the same context, and each gets its own report in its workspace. ServiceNow AVITs name their own repositories, so a review with AVITs uses one repository and branch.
+
+**Recent workspaces** under **Source** reuses earlier checkouts at their pinned commits, and **Local folder…** opens a folder. The selection is shared by every review type, including **Security scan**, which scans the first selected repository, and it is remembered on your next visit. If no source account is connected, the picker links to **Settings → Integrations** to add one.
 
 Connected checkouts are pinned to the verified commit. If the branch moves during checkout, select it again. Local folders use the current working tree, including uncommitted changes; avoid editing the source during a review.
 

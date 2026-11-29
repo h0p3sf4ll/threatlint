@@ -20,6 +20,7 @@
   <link rel="stylesheet" href="/controls.css">
   <script src="/app.js" defer></script>
   <script src="/operations.js" defer></script>
+  <script src="/review-source.js" defer></script>
   <script src="/management.js" defer></script>
   <script src="/aws-parameters.js" defer></script>
   <script src="/scan-import.js" defer></script>
@@ -77,13 +78,13 @@
     <main id="main" tabindex="-1">
       <section class="view specialist-workspace" id="view-designreviews" aria-labelledby="designreviews-title" hidden>
         <div class="page-heading compact"><div><div class="eyebrow"><span class="tiny-line"></span>FOCUSED SECURITY EXPERTISE</div><h1 id="designreviews-title">Design &amp; threats</h1><p class="page-description">Map the system, examine attack paths, and prepare realistic adversarial scenarios.</p></div></div>
-        <p class="specialist-handoff">Choose a specialist to prepare your review. In Review code, select the source, add context, and run when ready.</p>
+        <p class="specialist-handoff">Choose a specialist to prepare your review. On the review page, pick one or more repositories and branches, add context, and run when ready.</p>
         <div class="specialist-tabs" role="tablist" aria-label="Design &amp; threats"></div>
         <div class="specialist-panels"><p role="status">Loading specialists…</p></div>
       </section>
       <section class="view specialist-workspace" id="view-specialistreviews" aria-labelledby="specialistreviews-title" hidden>
         <div class="page-heading compact"><div><div class="eyebrow"><span class="tiny-line"></span>FOCUSED SECURITY EXPERTISE</div><h1 id="specialistreviews-title">Specialist reviews</h1><p class="page-description">Choose focused expertise for your application, AI and data, delivery pipeline, or verification work.</p></div></div>
-        <p class="specialist-handoff">Choose a specialist to prepare your review. In Review code, select the source, add context, and run when ready.</p>
+        <p class="specialist-handoff">Choose a specialist to prepare your review. On the review page, pick one or more repositories and branches, add context, and run when ready.</p>
         <div class="specialist-tabs" role="tablist" aria-label="Specialist reviews"></div>
         <div class="specialist-panels"><p role="status">Loading specialists…</p></div>
       </section>
@@ -114,12 +115,7 @@
         <div class="workbench-grid">
           <section class="panel pipeline-panel" aria-labelledby="pipeline-title">
             <div class="panel-header"><div><span class="eyebrow">REVIEW BUILDER</span><h2 id="pipeline-title">Your agent pipeline <span id="pipeline-count" class="count-pill">0</span><span data-tip="pipeline"></span></h2></div><button class="text-button" id="clear-pipeline">Clear</button></div>
-            <div class="review-source" aria-labelledby="review-source-title">
-              <div class="review-source-heading"><h3 id="review-source-title">Repository &amp; branch</h3><button class="button secondary small-button" id="review-select-source" type="button" data-go-view="sources">Select repo / branch</button></div>
-              <strong id="review-source-name">No repository selected</strong>
-              <p class="small subtle" id="review-source-revision">Choose a connected repository and branch, or open a local folder.</p>
-              <p class="micro subtle">Connected source is pinned to a verified commit. Local folders use the current working tree.</p>
-            </div>
+            <div class="review-source" id="review-source" data-review-source="multiple" role="group"><p class="small subtle">Loading repository selection…</p></div>
             <div class="pipeline-context"><span class="mini-icon">⇢</span><p>Independent specialists can review together. Synthesis agents wait for their required evidence. Every agent stays read-only.</p></div>
             <div class="pipeline-execution-controls">
               <label for="pipeline-execution-mode">Execution<select id="pipeline-execution-mode"><option value="auto">Auto · dependency-aware</option><option value="sequential">Sequential · one at a time</option></select></label>
@@ -168,7 +164,8 @@
       </section>
 
       <section class="view" id="view-security" aria-labelledby="security-title" hidden>
-        <div class="page-heading compact"><div><div class="eyebrow">TEST · UNDERSTAND · IMPROVE</div><h1 id="security-title">Review code · Security scan</h1><p class="page-description">Check your code, dependencies, secrets and infrastructure in one place. Start with a scan, then review the evidence and the proposed change.</p></div><button class="button secondary" data-go-view="sources">Select repo / branch</button></div>
+        <div class="page-heading compact"><div><div class="eyebrow">TEST · UNDERSTAND · IMPROVE</div><h1 id="security-title">Review code · Security scan</h1><p class="page-description">Check your code, dependencies, secrets and infrastructure in one place. Start with a scan, then review the evidence and the proposed change.</p></div></div>
+        <div class="review-source review-source-page" id="security-review-source" data-review-source="single" role="group"><p class="small subtle">Loading repository selection…</p></div>
         <ol class="security-steps"><li><strong>1. Select your code</strong><span id="security-source">Open a local repository or connect a branch.</span></li><li><strong>2. Find what matters</strong><span>See severity, impact, code and coverage.</span></li><li><strong>3. Review a fix</strong><span>Inspect the change, apply it deliberately, then rescan.</span></li></ol>
         <section class="panel security-scan-panel"><div><h2>Scan this workspace</h2><p class="small subtle">The local baseline runs without a model. Installed Semgrep, Trivy and MobSF (mobsfscan) engines extend coverage; MobSF runs only for Android and iOS apps. Unavailable engines remain visible; an incomplete scan is never reported as clean.</p></div><form id="security-scan-form"><fieldset id="security-scan-options"><legend>Checks to include</legend><label class="checkbox-label"><input id="security-semgrep" type="checkbox" checked><span>Semgrep · source code</span></label><label class="checkbox-label"><input id="security-trivy" type="checkbox" checked><span>Trivy · dependencies, secrets and infrastructure</span></label><label class="checkbox-label"><input id="security-mobsf" type="checkbox" checked><span>MobSF · Android and iOS apps (runs only when this workspace is a mobile app)</span></label><details class="advanced-only"><summary>Automatic fixes</summary><p class="small subtle">Off by default. The explicit policy covers supported Python DEBUG=True settings, PyYAML unsafe loaders, and requests calls with verify=False. These changes can affect custom YAML tags or private-CA connectivity; review runtime behavior. Every change is bound to the scan snapshot and followed by a rescan. Other fixes remain proposals.</p><label class="checkbox-label"><input id="security-auto-fix" type="checkbox"><span>Apply supported debug, YAML-loader and TLS-verification fixes for this scan, then rescan.</span></label></details></fieldset><button id="security-scan-start" type="submit" class="button primary" disabled>Scan my code →</button><button id="security-scan-cancel" type="button" class="button secondary" hidden disabled>Cancel scan</button></form></section>
         <output id="security-status" class="operations-status" aria-live="polite">No scan has run in this workspace.</output>

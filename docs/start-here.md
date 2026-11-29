@@ -118,7 +118,7 @@ The full reference, including the local browser Workbench, is in [Install Threat
 A **repository** (or "repo") is a project's folder of code, usually stored in GitHub, GitLab, Azure DevOps or Bitbucket. Use a small one that you are allowed to scan.
 
 - **Desktop:** in **Review code**, choose **Open repository** and pick the folder.
-- **Web app:** choose **Connect source**, pick GitHub, GitLab, Azure DevOps or Bitbucket, sign in or paste an access token, choose the repository and branch, then choose **Check out & open workspace**. The web app cannot see folders on your laptop.
+- **Web app:** add your GitHub, GitLab, Azure DevOps or Bitbucket account once in **Settings → Integrations**. Then, on the review page, pick the repository and one or more branches under **Repository & branch** and choose **Check out and add**. The web app cannot see folders on your laptop.
 - **CLI:** no separate step. You name the folder in the next command.
 
 **It worked if** the Workbench shows the repository name and its branch.
