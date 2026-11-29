@@ -6,6 +6,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 process.env.THREATLINT_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-unified-browser-home-'));
+// The default Workbench built when server.js loads must not open the developer's real state directory.
+process.env.THREATLINT_STATE_DIR = path.join(process.env.THREATLINT_HOME, 'default-state');
 const { createWorkbench } = require('../server.js');
 
 (async () => {

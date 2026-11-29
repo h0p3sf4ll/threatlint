@@ -8,6 +8,8 @@ const path = require('node:path');
 const { makePdf, page: pdfPage } = require('./helpers/pdf-fixture.cjs');
 // Never read the developer's real ~/.threatlint (saved GitHub App, PATs) during tests.
 process.env.THREATLINT_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-home-'));
+// The default Workbench built when server.js loads must not open the developer's real state directory.
+process.env.THREATLINT_STATE_DIR = path.join(process.env.THREATLINT_HOME, 'default-state');
 for (const name of ['THREATLINT_GITHUB_APP_ID', 'THREATLINT_GITHUB_APP_INSTALLATION_ID', 'THREATLINT_GITHUB_APP_PRIVATE_KEY_FILE']) delete process.env[name];
 const { createWorkbench } = require('../server.js');
 const { SKILL_MAP } = require('../lib/agents.cjs');

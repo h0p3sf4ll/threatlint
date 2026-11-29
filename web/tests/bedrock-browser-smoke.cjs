@@ -8,6 +8,8 @@ const { chromium } = require('playwright');
 
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-bedrock-browser-'));
 process.env.THREATLINT_HOME = path.join(temporary, 'config');
+// The default Workbench built when server.js loads must not open the developer's real state directory.
+process.env.THREATLINT_STATE_DIR = path.join(temporary, 'default-state');
 // Isolate the no-key Daybreak path from credentials on the developer's machine.
 process.env.CODEX_HOME = path.join(temporary, 'codex');
 delete process.env.OPENAI_API_KEY;
@@ -177,6 +179,6 @@ async function filesBelow(directory) {
     assert.deepEqual(errors, []);
     console.log('PASS: Claude, Bedrock, Daybreak Blue, and Codex settings; remote consent; provider routing and isolation; secret-free persistence; reload; phone layout.');
   } finally {
-    if (browser) await browser.close(); await workbench.close(); fs.rmSync(temporary, { recursive: true, force: true });
+    if (browser) await browser.close(); await workbench.close(); fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

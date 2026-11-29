@@ -9,6 +9,8 @@ const { chromium } = require('playwright');
 const { browserLaunchOptions } = require('./helpers/browser.cjs');
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-ado-ui-'));
 process.env.THREATLINT_HOME = path.join(temporary, 'home');
+// The default Workbench built when server.js loads must not open the developer's real state directory.
+process.env.THREATLINT_STATE_DIR = path.join(temporary, 'default-state');
 for (const name of ['THREATLINT_GITHUB_APP_ID', 'THREATLINT_GITHUB_APP_INSTALLATION_ID', 'THREATLINT_GITHUB_APP_PRIVATE_KEY_FILE']) delete process.env[name];
 const { createWorkbench } = require('../server.js');
 
@@ -63,6 +65,7 @@ const { createWorkbench } = require('../server.js');
   } finally {
     if (browser) await browser.close();
     await wb.close();
-    fs.rmSync(temporary, { recursive: true, force: true });
+    // Windows refuses to delete a folder another handle still has open; the default Workbench may need a moment.
+    fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
