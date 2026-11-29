@@ -2,5 +2,6 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://threatlint.dev/</loc></url>
   <url><loc>https://threatlint.dev/blog/</loc></url>
+  <url><loc>https://threatlint.dev/blog/attack-chain-prioritization/</loc><lastmod>2026-11-29</lastmod></url>
   <url><loc>https://threatlint.dev/blog/2shell-code-scanning/</loc><lastmod>2026-11-28</lastmod></url>
 </urlset>
