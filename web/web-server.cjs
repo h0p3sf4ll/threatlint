@@ -3,9 +3,6 @@
 const express = require('express');
 const http = require('node:http');
 const path = require('node:path');
-// Express 5 (send@1) applies dotfiles 'ignore' to the whole absolute path; these files are fixed paths
-// inside the install, which may itself sit under a dot directory (for example ~/.local).
-const SEND_FILE = { dotfiles: 'allow' };
 const { createAuth, sessionCookie, clearCookie } = require('./lib/web-auth.cjs');
 const { createProfileWorkers } = require('./lib/profile-workers.cjs');
 const { stateDirectory, acquireStateLock } = require('./lib/web-state.cjs');
@@ -242,22 +239,22 @@ function createWebApp(options = {}) {
     } catch (error) { next(error); }
   });
   app.use('/auth', (_req, res) => res.status(404).json({ error: 'Unknown account route' }));
-  app.get('/vendor/auth0-spa-js.js', (_req, res) => res.sendFile(path.join(__dirname, 'node_modules/@auth0/auth0-spa-js/dist/auth0-spa-js.production.js'), SEND_FILE));
+  app.get('/vendor/auth0-spa-js.js', (_req, res) => res.sendFile(path.join(__dirname, 'node_modules/@auth0/auth0-spa-js/dist/auth0-spa-js.production.js')));
   for (const [url, file] of Object.entries({ '/login': 'login.html', '/login.html': 'login.html', '/login.js': 'login.js', '/auth0-client.js': 'auth0-client.js', '/login.css': 'login.css', '/mark.svg': 'mark.svg' })) {
     app.get(url, (req, res) => {
-      res.sendFile(path.join(PUBLIC, file), SEND_FILE);
+      res.sendFile(path.join(PUBLIC, file));
     });
   }
   // Auth0's configured SPA callback is the root URL, including when replacing an existing login.
   app.get('/', (req, res, next) => {
-    if (!activeSession(req) || (req.query.state && (req.query.code || req.query.error))) return res.sendFile(path.join(PUBLIC, 'login.html'), SEND_FILE);
+    if (!activeSession(req) || (req.query.state && (req.query.code || req.query.error))) return res.sendFile(path.join(PUBLIC, 'login.html'));
     next();
   });
   app.get(['/c/:slug', '/c/:slug/', '/c/:slug/login'], (req, res, next) => {
     const company = companies.get(req.params.slug);
     if (!company) return res.status(404).send('Company workspace not found');
     const session = activeSession(req);
-    if (session?.user.company?.organizationId !== company.organizationId) return res.sendFile(path.join(PUBLIC, 'login.html'), SEND_FILE);
+    if (session?.user.company?.organizationId !== company.organizationId) return res.sendFile(path.join(PUBLIC, 'login.html'));
     if (req.path.endsWith('/login')) return res.redirect(`/c/${company.slug}/`);
     req.workbenchPath = '/';
     next();
