@@ -62,7 +62,7 @@ function collectTargets(base) {
   };
   for (const name of ['index.html', 'styles.css', 'assets/mark.svg', 'robots.txt', 'sitemap.xml',
     'blog/index.html', 'blog/blog.css', 'blog/2shell-code-scanning/index.html',
-    'assets/authors/amelio-wright.jpg', 'assets/blog/react2shell-attack-path.svg', 'assets/blog/detect-2shell-fleet-flow.svg']) {
+    'assets/authors/amelio-wright.jpg', 'assets/blog/react2shell-attack-path.svg', 'assets/blog/php2shell-attack-path.svg', 'assets/blog/detect-2shell-fleet-flow.svg']) {
     const resource = name === 'index.html' ? '/' : '/' + name.replace(/(^|\/)index\.html$/, '$1');
     add({ resource, kind: 'root', expected: localBytes(path.join(ROOT, name)) });
   }
