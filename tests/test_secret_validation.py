@@ -183,6 +183,12 @@ def socket_attempts(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def validation_switched_on(monkeypatch):
+    """The developer's own shell must not switch validation off for these scenarios."""
+    monkeypatch.delenv("THREATLINT_SECRET_VALIDATION", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def tls_context(monkeypatch):
     """A verifying context built in memory: no OS trust store, CA bundle file or proxy lookup."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -785,13 +791,27 @@ def test_given_the_user_interrupts_when_validating_then_the_interrupt_is_not_swa
         validator.validate(a_candidate())
 
 
-def test_given_the_documented_off_switch_when_validated_then_today_the_credential_is_still_sent(
-    opener, monkeypatch
+@pytest.mark.parametrize("value", ["off", "OFF", " off ", "0", "false", "no", "disabled"])
+def test_given_the_off_switch_when_validated_then_nothing_is_sent_and_the_result_is_unverified(
+    opener, monkeypatch, value
 ):
-    # Pins a gap: the module docstring promises that THREATLINT_SECRET_VALIDATION=off reports
-    # UNVERIFIED, but nothing reads the variable. `validate` should return UNVERIFIED before
-    # `check` runs; when it does, this scenario must flip to assert an untouched opener.
-    monkeypatch.setenv("THREATLINT_SECRET_VALIDATION", "off")
+    monkeypatch.setenv("THREATLINT_SECRET_VALIDATION", value)
+    validator = ToyValidator()
+
+    result = validator.validate(a_candidate())
+
+    assert result == Result(UNVERIFIED, "validation is switched off (THREATLINT_SECRET_VALIDATION)")
+    assert validator.checked == []
+    assert opener.built_with == ()
+    assert opener.requests == []
+
+
+@pytest.mark.parametrize("value", ["on", "1", "true", "", "offline"])
+def test_given_any_other_value_of_the_switch_when_validated_then_validation_runs(
+    opener, monkeypatch, value
+):
+    # Only the documented spellings switch validation off; a typo must not look like "off".
+    monkeypatch.setenv("THREATLINT_SECRET_VALIDATION", value)
 
     result = ToyValidator().validate(a_candidate())
 

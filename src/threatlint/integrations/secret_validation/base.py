@@ -11,7 +11,8 @@ Safety contract (enforced here, not left to each validator):
     GetCallerIdentity). Validators must never create, change, or delete anything with the credential.
   - The secret value never leaves this module in output: results carry a masked form and a SHA-256 fingerprint.
     Identity details are limited to the fields a validator explicitly whitelists, truncated.
-  - Validation can be switched off (THREATLINT_SECRET_VALIDATION=off, or --no-network) and then reports UNVERIFIED.
+  - Validation can be switched off with THREATLINT_SECRET_VALIDATION=off (also 0, false, no or disabled). Every
+    candidate then reports UNVERIFIED and nothing is sent.
 
 Statuses: VALID (the provider accepted the credential), INVALID (the provider rejected it: revoked, expired, or
 never real), UNVERIFIED (no validator, validation disabled, network failure, rate limit, or an unexpected answer).
@@ -23,10 +24,12 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
 
 from threatlint.integrations.common import Integration
 
@@ -37,6 +40,14 @@ TIMEOUT_S = 15
 MAX_RESPONSE = 256 * 1024
 _IDENTITY_MAX = 120
 USER_AGENT = "threatlint-secret-validation"
+OFF_SWITCH = "THREATLINT_SECRET_VALIDATION"
+_OFF_VALUES = frozenset({"off", "0", "false", "no", "disabled"})
+
+
+def switched_off(environ: Mapping[str, str] | None = None) -> bool:
+    """True when the user has switched validation off; no credential is sent anywhere then."""
+    value = (os.environ if environ is None else environ).get(OFF_SWITCH, "")
+    return value.strip().lower() in _OFF_VALUES
 
 
 def fingerprint(secret: str) -> str:
@@ -165,6 +176,8 @@ class SecretValidator(Integration):
 
     def validate(self, candidate: Candidate) -> Result:
         """Run `check` inside the safety rails; any failure becomes UNVERIFIED with a value-free reason."""
+        if switched_off():
+            return Result(UNVERIFIED, f"validation is switched off ({OFF_SWITCH})")
         if not self.hosts:
             return Result(UNVERIFIED, f"{self.label} validator declares no hosts")
         try:
