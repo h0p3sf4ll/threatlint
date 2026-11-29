@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 300" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
   <title id="t">How PHP2Shell turns unauthenticated requests into code execution in the PHP runtime</title>
-  <desc id="d">An unauthenticated attacker sends crafted requests to any PHP application on an affected PHP version. The requests drive the PHP runtime out of memory mid-request or leave stale state on a persistent worker, which can lead to attacker code running on the server, exposing every application on that runtime.</desc>
+  <desc id="d">An unauthenticated attacker sends crafted requests to any PHP application on a vulnerable PHP version. The requests drive the PHP runtime out of memory mid-request or leave stale state on a persistent worker, which can lead to attacker code running on the server, exposing every application on that runtime.</desc>
   <rect width="960" height="300" rx="18" fill="#0c202a"/>
   <defs>
     <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#f9cb8f"/></marker>
@@ -19,7 +19,7 @@
     <text x="112" y="152" font-size="15" font-weight="700">the internet</text>
     <text x="112" y="182" font-size="12" fill="#c9b48f">no login, no user action</text>
     <text x="364" y="132" font-size="15" font-weight="700">Any PHP app on</text>
-    <text x="364" y="152" font-size="15" font-weight="700">an affected PHP</text>
+    <text x="364" y="152" font-size="15" font-weight="700">vulnerable PHP</text>
     <text x="364" y="182" font-size="12" fill="#9db1b6">WordPress, Laravel, custom</text>
     <text x="364" y="198" font-size="12" fill="#9db1b6">mod_php validated; FPM likely</text>
     <text x="616" y="132" font-size="15" font-weight="700">Runtime state</text>
