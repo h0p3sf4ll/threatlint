@@ -488,8 +488,7 @@ def test_given_a_validator_that_declares_nothing_when_used_then_it_finds_and_sen
 def test_given_a_scheme_other_than_https_when_requested_then_it_is_refused(opener, scheme):
     result = refused(opener, f"{scheme}://{ALLOWED_HOST}/v1/whoami")
 
-    # The message blames the host although the scheme is at fault; pinned as it reads today.
-    assert result.detail == f"blocked: '{ALLOWED_HOST}' is not one of this validator's hosts"
+    assert result.detail == "blocked: only https URLs are allowed for validation"
 
 
 @pytest.mark.parametrize(
@@ -880,18 +879,35 @@ def test_given_a_secret_in_the_url_of_a_refused_host_when_blocked_then_only_the_
     assert result.detail == "blocked: 'evil.test' is not one of this validator's hosts"
 
 
-def test_given_a_secret_in_a_url_without_a_host_when_blocked_then_today_the_detail_quotes_the_url(
-    opener,
+@pytest.mark.parametrize(
+    ("url", "detail"),
+    [
+        (f"{ALLOWED_HOST}/v1/check?token={SECRET}", "blocked: only https URLs are allowed for validation"),
+        (f"https:{ALLOWED_HOST}/v1/check?token={SECRET}", "blocked: the URL has no host"),
+        (f"https:///v1/check?token={SECRET}", "blocked: the URL has no host"),
+    ],
+    ids=["no-scheme", "no-authority", "empty-authority"],
+)
+def test_given_a_secret_in_a_url_without_a_host_when_blocked_then_the_detail_never_quotes_the_url(
+    opener, url, detail
 ):
-    # Pins a leak: with no host to name, the refusal quotes the whole URL, and `validate` copies
-    # it into the result. The message should never include the URL; when that is fixed this
-    # scenario must flip to `assert not exposes(result.detail)`.
-    url = f"{ALLOWED_HOST}/v1/check?token={SECRET}"
-
+    # A refusal names at most the host: the path and the query may carry the credential.
     result = refused(opener, url)
 
-    assert result.detail == f"blocked: '{url}' is not one of this validator's hosts"
-    assert exposes(result.detail)
+    assert result.detail == detail
+    assert not exposes(result.detail)
+
+
+def test_given_the_secret_as_a_host_name_when_blocked_then_the_detail_masks_it(opener):
+    # The last rail: a refusal names the host, and host names are lower-cased, so the value must
+    # be masked whatever its case.
+    result = ToyValidator(url=f"https://{SECRET}.example.test/v1/whoami").validate(a_candidate())
+
+    assert result.status == UNVERIFIED
+    assert SECRET.lower() not in result.detail.lower()
+    assert SECRET[4:-4].lower() not in result.detail.lower()
+    assert "is not one of this validator's hosts" in result.detail
+    assert opener.requests == []
 
 
 # -- Result and Candidate shapes ---------------------------------------------------------------

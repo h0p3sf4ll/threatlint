@@ -97,6 +97,17 @@ class HostNotAllowed(RuntimeError):
     pass
 
 
+def _without_secret(text: str, candidate: Candidate) -> str:
+    """The last rail for a refusal message: mask the credential if it got in, for example as a host name.
+
+    Host names are lower-cased before they are reported, so the match ignores case."""
+    paired = getattr(candidate, "extra", None) or {}
+    for value in (candidate.secret, *(item for item in paired.values() if isinstance(item, str))):
+        if value:
+            text = re.sub(re.escape(value), lambda _match, value=value: mask(value), text, flags=re.IGNORECASE)
+    return text
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):  # noqa: D102 - refuse every redirect
         return None
@@ -112,8 +123,14 @@ class LockedHTTP:
 
     def request(self, method: str, url: str, *, headers: dict[str, str] | None = None, data: bytes | None = None) -> Response:
         parts = urllib.parse.urlsplit(url)
-        if parts.scheme != "https" or (parts.hostname or "").lower() not in self.hosts or parts.username or parts.password:
-            raise HostNotAllowed(f"{parts.hostname or url!r} is not one of this validator's hosts")
+        # A refusal names at most the host. It never quotes the URL, whose path or query may carry the secret.
+        if parts.scheme != "https":
+            raise HostNotAllowed("only https URLs are allowed for validation")
+        host = (parts.hostname or "").lower()
+        if not host:
+            raise HostNotAllowed("the URL has no host")
+        if host not in self.hosts or parts.username or parts.password:
+            raise HostNotAllowed(f"{host!r} is not one of this validator's hosts")
         if method not in ("GET", "POST", "HEAD"):
             raise HostNotAllowed(f"method {method} is not allowed for validation")
         request = urllib.request.Request(url, data=data, method=method, headers={"User-Agent": USER_AGENT, **(headers or {})})
@@ -153,7 +170,7 @@ class SecretValidator(Integration):
         try:
             return self.check(candidate, LockedHTTP(self.hosts))
         except HostNotAllowed as exc:
-            return Result(UNVERIFIED, f"blocked: {exc}")
+            return Result(UNVERIFIED, _without_secret(f"blocked: {exc}", candidate))
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             reason = getattr(exc, "reason", exc)
             return Result(UNVERIFIED, f"network error: {type(reason).__name__}")
