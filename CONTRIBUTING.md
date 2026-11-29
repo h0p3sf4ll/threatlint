@@ -4,9 +4,10 @@ Serious application security should not depend on a multi-million-dollar budget.
 
 ## Ways to help
 
+- **Integrations, all of them.** ThreatLint started with Semgrep and ServiceNow because that is where the first need was; the goal is every tool a security team relies on. Today that includes GitHub and Azure DevOps (source control and work items), Jira and ServiceNow (tracking), Semgrep, Trivy, SonarQube, DefectDojo, Invicti and any SARIF producer (findings), GitHub Actions and Azure Pipelines (CI), Claude, Bedrock, OpenAI, Copilot, Codex and local LM Studio models (analysis), plus MCP and Microsoft Teams. Add the next scanner, tracker, source-control platform, CI system or model provider, or deepen an existing one. Integrations live in `web/lib` and `src/threatlint`.
 - **Specialist agents and skills.** Turn your review expertise into an agent or skill any team can run. Agents live in `src/threatlint/data/agents` and skills in `src/threatlint/data/skills`; see [docs/agents.md](docs/agents.md) for what each one owns.
-- **Detections and advisories.** Add vendor-verified advisories to the `*-Shell` catalog (`src/threatlint/detect_xshell`), Semgrep rules, and scanner integrations. Cite the vendor source for every version range.
-- **Workbench and integrations.** Improve the web and desktop Workbench (`web/`), source-control, issue-tracker and CI integrations.
+- **Detections and advisories.** Add vendor-verified advisories to the `*-Shell` catalog (`src/threatlint/detect_xshell`) and detection rules for the scanners ThreatLint supports. Cite the vendor source for every version range.
+- **Workbench.** Improve the web and desktop Workbench (`web/`).
 - **Docs, tests and evidence.** Write guides that help someone act, add tests, and keep every claim backed by evidence.
 
 New here? Start with an issue labelled [good first issue](https://github.com/h0p3sf4ll/threatlint/labels/good%20first%20issue) or [help wanted](https://github.com/h0p3sf4ll/threatlint/labels/help%20wanted).
