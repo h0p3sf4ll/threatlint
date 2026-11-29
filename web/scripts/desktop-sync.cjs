@@ -64,12 +64,110 @@ function stamp() {
   console.log(`Desktop build stamped: ${info.version} · ${info.commit} · ${info.fingerprint}`);
 }
 
+const RETRIES = Math.max(1, Number(process.env.THREATLINT_ELECTRON_RETRIES) || 3);
+const RETRY_MS = Number(process.env.THREATLINT_ELECTRON_RETRY_MS ?? 2000);
+const sleep = ms => { if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+
+/**
+ * electron/install.js downloads with Node's built-in fetch, which by default ignores the OS
+ * certificate store and HTTP(S)_PROXY, so it fails behind corporate proxies and TLS inspection
+ * even when git and npm work. Opt in to both; unknown NODE_* variables are ignored by older runtimes.
+ */
+function electronEnv(extra = {}) {
+  const env = { ...process.env, NODE_USE_SYSTEM_CA: process.env.NODE_USE_SYSTEM_CA ?? '1', ...extra };
+  if (['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy'].some(key => process.env[key])) {
+    env.NODE_USE_ENV_PROXY ??= '1';
+    env.ELECTRON_GET_USE_PROXY ??= 'true';
+  }
+  return env;
+}
+
+// Same lookup order @electron/get uses for its mirror settings (.npmrc, then environment).
+function mirrorSetting(name, fallback) {
+  const snake = name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
+  return process.env[`npm_config_electron_${snake}`] || process.env[`NPM_CONFIG_ELECTRON_${snake.toUpperCase()}`]
+    || process.env[`ELECTRON_${snake.toUpperCase()}`] || fallback;
+}
+
+function electronTarget() {
+  const platform = process.env.ELECTRON_INSTALL_PLATFORM || process.env.npm_config_platform || process.platform;
+  let arch = process.env.ELECTRON_INSTALL_ARCH || process.env.npm_config_arch || process.arch;
+  if (platform === 'darwin' && process.platform === 'darwin' && arch === 'x64' && !process.env.npm_config_arch) {
+    try { if (execFileSync('sysctl', ['-in', 'sysctl.proc_translated'], { encoding: 'utf8' }).trim() === '1') arch = 'arm64'; } catch { /* not under Rosetta */ }
+  }
+  return { platform, arch };
+}
+
+/**
+ * Fallback download with curl, which uses the OS TLS stack and certificate store (Keychain on
+ * macOS, Schannel on Windows 10+) and honours HTTPS_PROXY. The verified zip is placed where
+ * @electron/get's cache expects it, so install.js finds it and extracts it without the network.
+ * Returns the cache root, or null when the fallback is unavailable or fails.
+ */
+function seedElectronCache(install) {
+  const electronDir = path.dirname(install);
+  let version, checksums;
+  try {
+    version = JSON.parse(fs.readFileSync(path.join(electronDir, 'package.json'), 'utf8')).version;
+    checksums = JSON.parse(fs.readFileSync(path.join(electronDir, 'checksums.json'), 'utf8'));
+  } catch { return null; }
+  const tag = `v${String(version).replace(/^v/, '')}`;
+  const { platform, arch } = electronTarget();
+  const fileName = mirrorSetting('customFilename', `electron-${tag}-${platform}-${arch}.zip`);
+  const expected = checksums[fileName];
+  if (!expected) return null;
+  const base = mirrorSetting('mirror', 'https://github.com/electron/electron/releases/download/');
+  const dir = mirrorSetting('customDir', tag).replace('{{ version }}', tag.slice(1));
+  const url = `${base}${dir}/${fileName}`;
+  // Mirrors @electron/get's Cache.getCacheDirectory: sha256 of the URL without its file name.
+  const parsed = new URL(url);
+  parsed.hash = ''; parsed.search = ''; parsed.pathname = path.posix.dirname(parsed.pathname);
+  const cacheRoot = path.join(WEB, 'node_modules', '.cache', 'threatlint-electron');
+  const target = path.join(cacheRoot, crypto.createHash('sha256').update(parsed.toString()).digest('hex'), fileName);
+  const partial = `${target}.download`;
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  try {
+    console.log(`Downloading ${fileName} with curl…`);
+    execFileSync(process.platform === 'win32' ? 'curl.exe' : 'curl',
+      ['--fail', '--location', '--silent', '--show-error', '--retry', '3', '--connect-timeout', '30', '--output', partial, url],
+      { stdio: 'inherit', env: process.env });
+    const actual = crypto.createHash('sha256').update(fs.readFileSync(partial)).digest('hex');
+    if (actual !== expected) throw new Error(`checksum mismatch for ${fileName}: expected ${expected}, got ${actual}`);
+    fs.renameSync(partial, target);
+    return cacheRoot;
+  } catch (error) {
+    console.error(`curl fallback failed: ${error.message}`);
+    fs.rmSync(partial, { force: true });
+    return null;
+  }
+}
+
+/** Install the Electron runtime electron-builder packages, retrying and then falling back to curl. */
+function installElectron(run) {
+  const install = require.resolve('electron/install.js', { paths: [WEB] });
+  let lastError;
+  for (let attempt = 1; attempt <= RETRIES; attempt += 1) {
+    try { run([install], electronEnv()); return; } catch (error) {
+      lastError = error;
+      console.error(`Electron runtime download failed (attempt ${attempt} of ${RETRIES}).`);
+      if (attempt < RETRIES) sleep(RETRY_MS * attempt);
+    }
+  }
+  const cacheRoot = seedElectronCache(install);
+  if (cacheRoot) {
+    try { run([install], electronEnv({ electron_config_cache: cacheRoot })); return; } catch (error) { lastError = error; }
+  }
+  throw new Error('Could not download the Electron runtime. If you are behind a proxy, set HTTPS_PROXY; for TLS inspection, '
+    + 'set NODE_EXTRA_CA_CERTS to your root CA bundle; or point ELECTRON_MIRROR at a reachable mirror. '
+    + `Last error: ${lastError?.message}`, { cause: lastError });
+}
+
 // Runs under whichever Node is executing this script (system Node or Electron as Node).
 function stage(output) {
-  const run = args => execFileSync(process.execPath, args, { cwd: WEB, stdio: 'inherit', env: process.env });
+  const run = (args, env = process.env) => execFileSync(process.execPath, args, { cwd: WEB, stdio: 'inherit', env });
   fs.rmSync(output, { recursive: true, force: true });
   // Electron 42+ downloads its runtime on demand; electron-builder uses electronDist directly.
-  run([require.resolve('electron/install.js', { paths: [WEB] })]);
+  installElectron(run);
   run([path.join(WEB, 'desktop/build-icon.cjs')]);
   stamp();
   run([require.resolve('electron-builder/cli.js', { paths: [WEB] }), '--dir', `--config.directories.output=${output}`]);
@@ -141,4 +239,4 @@ function main(command = process.argv[2]) {
 
 if (require.main === module) main();
 
-module.exports = { swapInto, withLock, fingerprint };
+module.exports = { swapInto, withLock, fingerprint, electronEnv };
