@@ -206,8 +206,9 @@ class SecretValidator(Integration):
         except HostNotAllowed as exc:
             return Result(UNVERIFIED, _without_secret(f"blocked: {exc}", candidate))
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            reason = getattr(exc, "reason", exc)
-            return Result(UNVERIFIED, f"network error: {type(reason).__name__}")
+            # URLError wraps the real failure in `reason`. Other errors (ssl.SSLError) have a `reason` of their own.
+            cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+            return Result(UNVERIFIED, f"network error: {type(cause).__name__}")
         except Exception as exc:  # noqa: BLE001 - a validator bug must not leak the value or stop the run
             return Result(UNVERIFIED, f"validator error: {type(exc).__name__}")
 

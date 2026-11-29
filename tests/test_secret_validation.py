@@ -751,22 +751,17 @@ def test_given_a_network_failure_when_validated_then_the_result_names_only_the_f
     assert len(opener.requests) == 1
 
 
-@pytest.mark.parametrize(
-    ("reason", "detail"),
-    [("WRONG_VERSION_NUMBER", "network error: str"), (None, "network error: NoneType")],
-    ids=["reason-code", "no-reason"],
-)
-def test_given_a_tls_failure_raised_by_openssl_when_validated_then_today_its_type_is_misnamed(
-    opener, reason, detail
+@pytest.mark.parametrize("reason", ["WRONG_VERSION_NUMBER", None], ids=["reason-code", "no-reason"])
+def test_given_a_tls_failure_raised_by_openssl_when_validated_then_the_result_names_it(
+    opener, reason
 ):
-    # Pins a quirk: `validate` reads `.reason` to unwrap URLError, but an ssl.SSLError that
-    # arrives unwrapped (while the answer is read) has a `reason` of its own, a code or None, so
-    # the detail names that attribute's type. It should say "network error: SSLError".
+    # An ssl.SSLError that arrives unwrapped (while the answer is read) has a `reason` of its own,
+    # a short code or None. Only URLError is unwrapped, so the detail names the TLS failure.
     opener.outcome = openssl_error(reason)
 
     result = ToyValidator().validate(a_candidate())
 
-    assert result == Result(UNVERIFIED, detail)
+    assert result == Result(UNVERIFIED, "network error: SSLError")
     assert not exposes(repr(result))
 
 
