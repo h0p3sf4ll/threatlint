@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#07131b">
-  <meta name="description" content="React2Shell, PHP2Shell, WP2Shell, Node2Shell, Log4Shell, Spring4Shell, Text4Shell and Java4Shell are critical remote code execution flaws. ThreatLint finds every *-Shell exposure across the repositories and branches your GitHub and Azure DevOps credentials can read.">
+  <meta name="description" content="WP2Shell, PHP2Shell, Node2Shell and Java4Shell (2026), React2Shell, Log4Shell, Spring4Shell and Text4Shell are critical remote code execution flaws. ThreatLint finds every *-Shell exposure across the repositories and branches your GitHub and Azure DevOps credentials can read.">
   <meta name="author" content="Amelio Wright, MBA">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Find every *-Shell exposure across your repositories in one scan">
-  <meta property="og:description" content="What leaders need to know about React2Shell and the Log4Shell family, and how to scan all repositories and branches with ThreatLint.">
+  <meta property="og:description" content="What leaders need to know about 2026's *-Shell flaws (WP2Shell, PHP2Shell, Node2Shell, Java4Shell) and how to scan every repository and branch with ThreatLint.">
   <meta property="og:url" content="https://threatlint.dev/blog/2shell-code-scanning/">
   <meta property="og:site_name" content="ThreatLint">
   <meta property="article:published_time" content="2026-11-28">
@@ -44,7 +44,7 @@
         <a class="post-back" href="/blog/"><span aria-hidden="true">←</span> All posts</a>
         <div class="section-kicker">SECURITY BRIEFING · *-SHELL (*-2SHELL &amp; *-4SHELL)</div>
         <h1>Find every *-Shell exposure across your repositories in one scan</h1>
-        <p class="post-dek">React2Shell lets anyone on the internet run code on servers that use React Server Components, just as Log4Shell, Spring4Shell and Text4Shell did for Java. Each fix is a version bump. The hard part is knowing every repository and branch that still needs it. ThreatLint now answers that in one scan.</p>
+        <p class="post-dek">WP2Shell lets anyone on the internet run code on a stock WordPress site, with no login and no plugin. It is one of four *-Shell flaws that 2026 added to the list React2Shell and Log4Shell started. Each fix is a version bump. The hard part is knowing every repository and branch that still needs it. ThreatLint now answers that in one scan.</p>
         <div class="byline">
           <a class="byline-author" href="https://www.linkedin.com/in/ameliowright" target="_blank" rel="noopener noreferrer author">
             <img src="/assets/authors/amelio-wright.jpg" width="56" height="56" alt="Amelio Wright">
@@ -57,40 +57,40 @@
       <section class="tldr" aria-labelledby="tldr-title">
         <h2 id="tldr-title">For leadership: the two-minute version</h2>
         <ul>
-          <li><strong>The risk.</strong> React2Shell (CVE-2025-55182, and CVE-2025-66478 in Next.js) lets an unauthenticated attacker take over a server with one HTTP request, scoring the maximum CVSS 10.0. 2026 added PHP2Shell, WP2Shell, Node2Shell and Java4Shell, several already exploited in the wild, and the original *-4Shell flaws (Log4Shell, Spring4Shell, Text4Shell) still linger.</li>
-          <li><strong>Why it is still open.</strong> Patches shipped long ago (December 2025 for React2Shell, 2021–2022 for the *-4Shell flaws), but old versions linger in release branches, forks, side projects and apps nobody owns any more. Each one is a full server compromise waiting to happen.</li>
+          <li><strong>The risk.</strong> 2026 added four *-Shell flaws that let an attacker run code on a server: WP2Shell in WordPress core (CVSS 9.8), PHP2Shell in the PHP runtime, Node2Shell in Node.js's Brotli decoder, and Java4Shell in the JDK. The first three are on CISA's Known Exploited Vulnerabilities list. Older ones (React2Shell, Log4Shell, Spring4Shell, Text4Shell) still turn up too.</li>
+          <li><strong>Why it is still open.</strong> Every supported release line has a fix, but old versions linger in release branches, forks, Docker images, side projects and apps nobody owns any more. Some lines (end-of-life Node.js, PHP 8.1 and older, non-LTS JDKs) will never be fixed. Each one is a full server compromise waiting to happen.</li>
           <li><strong>What changed.</strong> ThreatLint's new <code>detect-xshell</code> scan finds *-2Shell and *-4Shell exposures in every repository and branch your GitHub and Azure DevOps access covers. It is read-only, needs no clones, and returns a list of exactly what to upgrade and to which version.</li>
           <li><strong>What to ask your team for.</strong> One code scan this week, every CRITICAL item upgraded and redeployed, secrets rotated where an exposed app was online, and the scan scheduled weekly.</li>
         </ul>
       </section>
 
-      <h2>What React2Shell is, in plain terms</h2>
-      <p>React Server Components let a web server run part of a React app and stream the result to the browser. On December 3, 2025, the React team disclosed that the code that decodes those server requests could be tricked into running an attacker's instructions. No password, no click, no special access: one crafted request is enough.</p>
+      <h2>What WP2Shell is, in plain terms</h2>
+      <p>WordPress has a REST API, and part of it lets a client bundle several API calls into one request: the <code>/batch/v1</code> route. In July 2026 WordPress fixed a flaw where that route can be confused into reaching code it should not, and chained with a SQL injection in <code>WP_Query</code>, it lets an attacker run code on the server. No login, no plugin, no click: a stock WordPress site is enough. It scores CVSS 9.8 and is on CISA's Known Exploited Vulnerabilities list.</p>
       <figure class="post-figure">
-        <img src="/assets/blog/react2shell-attack-path.svg" width="960" height="300" alt="Diagram: anyone on the internet sends one request to a Server Function endpoint; unsafe deserialization runs attacker code on the server, exposing secrets, data and the internal network.">
-        <figcaption>One unauthenticated request can turn into full control of the server and everything it can reach.</figcaption>
+        <img src="/assets/blog/wp2shell-attack-path.svg" width="960" height="300" alt="Diagram: anyone on the internet targets the WordPress REST API batch route on a stock site; route confusion chained with a SQL injection runs attacker code on the server, exposing secrets, data and the internal network.">
+        <figcaption>No account and no plugin: an affected core alone turns into full control of the server and everything it can reach.</figcaption>
       </figure>
-      <p>Next.js applications that use the App Router inherit the flaw, because Next.js bundles React Server Components. A week later the React team fixed several related denial-of-service and source-code-exposure bugs, so “patched in December” may still mean “not fully patched”.</p>
+      <p>Because the flaw is in core, themes and plugins make no difference. Forced auto-updates may already have patched a live site, but containers pinned to an old <code>wordpress</code> image, staging copies and sites with updates switched off stay exposed, and those pins live in your repositories. The rest of 2026 followed the same pattern one layer down: PHP2Shell is in the PHP runtime itself, Node2Shell in Node.js, and Java4Shell in the JDK. When the flaw is in the runtime, every app on that version is in scope.</p>
 
       <div class="callout">
         <h3>*-2Shell: who is affected</h3>
         <table>
-          <caption class="sr-only">Affected packages and the first safe versions</caption>
+          <caption class="sr-only">Affected packages and runtimes and the first safe versions</caption>
           <thead><tr><th scope="col">Package</th><th scope="col">Affected</th><th scope="col">Upgrade to (or later on the same line)</th></tr></thead>
           <tbody>
-            <tr><td><code>react-server-dom-webpack</code> / <code>-parcel</code> / <code>-turbopack</code></td><td>19.0.0 – 19.2.8, 19.3.0 (incl. 2026 follow-up CVE-2026-126187)</td><td>19.0.9 · 19.1.10 · 19.2.9 · 19.3.1</td></tr>
-            <tr><td><code>next</code> (App Router)</td><td>15.x, 16.x, 14.3 canaries; DoS follow-ups from 13.3; 16.0 – 16.4.0 (2026 follow-up)</td><td>14.2.35 · 15.0.8 · 15.1.12 · 15.2.9 · 15.3.9 · 15.4.11 · 15.5.10 · 16.4.1</td></tr>
+            <tr><td>WordPress core: WP2Shell (2026)<br>CVE-2026-63030 (+ -60137)</td><td>6.9.0 – 6.9.4 · 7.0.0 – 7.0.1</td><td>6.9.5 · 7.0.2</td></tr>
             <tr><td>PHP runtime: PHP2Shell (2026)<br>CVE-2026-109618, -109619</td><td>below 8.2.35 · 8.3.36 · 8.4.27 · 8.5.12; 7.4–8.1 <strong>no fix</strong></td><td>8.2.35 · 8.3.36 · 8.4.27 · 8.5.12</td></tr>
             <tr><td>PHP runtime: session serializer RCE (2026)<br>CVE-2026-115560</td><td>below 8.2.36 · 8.3.37 · 8.4.28 · 8.5.13; 8.1 and older <strong>no fix</strong></td><td>8.2.36 · 8.3.37 · 8.4.28 · 8.5.13</td></tr>
-            <tr><td>WordPress core: WP2Shell (2026)<br>CVE-2026-63030 (+ -60137)</td><td>6.9.0 – 6.9.4 · 7.0.0 – 7.0.1</td><td>6.9.5 · 7.0.2</td></tr>
             <tr><td>Node.js runtime and Python Brotli: Node2Shell (2026)<br>CVE-2026-111497</td><td>Node 22, 24, 26 before the fix; Node 20 and older <strong>no fix</strong>; <code>brotli</code> &lt; 1.2.1</td><td>Node 22.23.4 · 24.22.1 · 26.12.1</td></tr>
+            <tr><td>React Server Components: React2Shell and its 2026 follow-up<br><code>react-server-dom-webpack</code> / <code>-parcel</code> / <code>-turbopack</code></td><td>19.0.0 – 19.2.8, 19.3.0 (incl. CVE-2026-126187)</td><td>19.0.9 · 19.1.10 · 19.2.9 · 19.3.1</td></tr>
+            <tr><td><code>next</code> (App Router)</td><td>15.x, 16.x, 14.3 canaries; DoS follow-ups from 13.3; 16.0 – 16.4.0 (2026 follow-up)</td><td>14.2.35 · 15.0.8 · 15.1.12 · 15.2.9 · 15.3.9 · 15.4.11 · 15.5.10 · 16.4.1</td></tr>
           </tbody>
         </table>
-        <p class="callout-note">Not affected by the RCE: Next.js Pages Router apps, the Edge Runtime, and Next.js 13.x/14.x stable. Frameworks that use React Server Components (Waku, React Router RSC, RedwoodSDK, Parcel and Vite RSC plugins) are affected through the packages above. Sources: <a href="https://react.dev/blog/2025/12/03/critical-security-vulnerability-in-react-server-components" target="_blank" rel="noopener noreferrer">React</a>, <a href="https://react.dev/blog/2025/12/11/denial-of-service-and-source-code-exposure-in-react-server-components" target="_blank" rel="noopener noreferrer">React follow-up</a>, <a href="https://nextjs.org/blog/CVE-2025-66478" target="_blank" rel="noopener noreferrer">Next.js</a>, <a href="https://github.com/php/php-src/security/advisories/GHSA-w8hw-w9fx-j79w" target="_blank" rel="noopener noreferrer">PHP</a>, <a href="https://wordpress.org/news/2026/07/wordpress-7-0-2-release/" target="_blank" rel="noopener noreferrer">WordPress</a>, <a href="https://nodejs.org/en/blog/vulnerability/october-2026-security-releases" target="_blank" rel="noopener noreferrer">Node.js</a>.</p>
+        <p class="callout-note">WP2Shell needs no plugin; forced auto-updates may already have patched a live site, so confirm the running version as well as the repository. PHP2Shell was validated on Apache mod_php, and PHP-FPM, FrankenPHP and LSAPI are likely susceptible. Node2Shell is reachable when an app decompresses untrusted Brotli data. React2Shell does not affect Next.js Pages Router apps, the Edge Runtime, or Next.js 13.x/14.x stable. Sources: <a href="https://wordpress.org/news/2026/07/wordpress-7-0-2-release/" target="_blank" rel="noopener noreferrer">WordPress</a>, <a href="https://github.com/php/php-src/security/advisories/GHSA-w8hw-w9fx-j79w" target="_blank" rel="noopener noreferrer">PHP</a>, <a href="https://nodejs.org/en/blog/vulnerability/october-2026-security-releases" target="_blank" rel="noopener noreferrer">Node.js</a>, <a href="https://react.dev/blog/2025/12/03/critical-security-vulnerability-in-react-server-components" target="_blank" rel="noopener noreferrer">React</a>, <a href="https://react.dev/blog/2025/12/11/denial-of-service-and-source-code-exposure-in-react-server-components" target="_blank" rel="noopener noreferrer">React follow-up</a>, <a href="https://nextjs.org/blog/CVE-2025-66478" target="_blank" rel="noopener noreferrer">Next.js</a>.</p>
       </div>
 
       <h2>The *-4Shell family: same pattern, older and still out there</h2>
-      <p>React2Shell joins a family of Java flaws that taught the industry this lesson first. Log4Shell (2021) turned any logged string into code execution through Log4j. Spring4Shell (2022) did the same through Spring's request data binding, and Text4Shell through Apache Commons Text. Years later they still turn up in vendored jars, legacy services and long-lived release branches, so the same scan now checks for them too.</p>
+      <p>Java taught the industry this lesson first. Log4Shell (2021) turned any logged string into code execution through Log4j. Spring4Shell (2022) did the same through Spring's request data binding, and Text4Shell through Apache Commons Text. 2026 added Java4Shell: crafted Base64 input can corrupt memory in the JDK's own decoder, and CISA called for immediate patching on November 17. The older three still turn up in vendored jars, legacy services and long-lived release branches, so the same scan checks for all four.</p>
       <div class="callout">
         <h3>*-4Shell: who is affected</h3>
         <table>
@@ -185,7 +185,7 @@ threatlint detect-xshell scan --path . --fail-on CRITICAL</code></pre>
       <h2>Questions leaders should ask this week</h2>
       <ol class="questions">
         <li>Have we scanned <em>every</em> repository and branch we deploy from, including acquired and archived-but-live apps?</li>
-        <li>Which internet-facing apps ran an affected version while it was public (React2Shell since December 2025, the 2026 PHP, WordPress, Node.js and Java flaws since their disclosure, Log4Shell, Spring4Shell and Text4Shell since 2021–2022), and have their secrets been rotated?</li>
+        <li>Which internet-facing apps ran an affected version while it was public (the 2026 WordPress, PHP, Node.js and Java flaws since their disclosure, React2Shell since December 2025, Log4Shell, Spring4Shell and Text4Shell since 2021–2022), and have their secrets been rotated?</li>
         <li>Is the scan scheduled, so new repositories and branches are checked without anyone remembering to?</li>
       </ol>
 
