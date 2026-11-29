@@ -34,7 +34,7 @@
       'Open Test → Triage a scan report and drop the file, or press Choose file.',
       'Leave Report format on Auto-detect unless you know the export format. Select the workspace at the scanned revision, or add sanitized evidence from the matching deployment.',
       'Choose a model in Settings. Press Triage findings to review the evidence. Without a model, the import extracts findings for later review.',
-      'Review the counts and the findings table, then press Open report, or download it as Markdown or Word. It is also listed in Findings.',
+      'Review the counts and the findings table, then press Open report, or download it as Markdown or PDF. It is also listed in Findings.',
       'To post a result, choose a connected tracker and review what will change before confirming.',
     ] }],
   };
@@ -258,12 +258,12 @@
     document.dispatchEvent(new CustomEvent('threatlint:scanimport-job', { detail: job }));
   }
   function setReportLinks(report) {
-    for (const [id, url] of [['scanimport-download-md', report?.mdUrl], ['scanimport-download-docx', report?.docxUrl]]) {
+    for (const [id, url] of [['scanimport-download-md', report?.mdUrl], ['scanimport-download-pdf', report?.pdfUrl || report?.docxUrl]]) {
       const link = $(id);
       if (url) { link.href = window.ThreatlintProfile?.url?.(url) || url; link.removeAttribute('aria-disabled'); link.removeAttribute('tabindex'); }
       else { link.removeAttribute('href'); link.setAttribute('aria-disabled', 'true'); link.tabIndex = -1; }
     }
-    $('scanimport-download-docx').title = report && !report.docxUrl ? 'Word export is unavailable on this machine' : '';
+    $('scanimport-download-pdf').title = report && !report.pdfUrl && !report.docxUrl ? 'The PDF could not be generated on this machine' : '';
     $('scanimport-open-report').disabled = !report;
   }
   // The finished import is a normal saved report: find its metadata (download and reader URLs) by id.
@@ -300,7 +300,7 @@
     const counts = state.snow?.counts;
     const avitUpdate = Boolean(counts && count(counts.total) && AVIT.test(number));
     const unverified = count(counts?.unverified);
-    $('scanimport-snow-attachment').textContent = avitUpdate ? 'Attach the Word report to the AVIT.' : 'Attach the saved review. Uses Word when available and Markdown otherwise.';
+    $('scanimport-snow-attachment').textContent = avitUpdate ? 'Attach the PDF report to the AVIT.' : 'Attach the saved review. Uses the PDF when available and Markdown otherwise.';
     $('scanimport-snow-verdict').textContent = avitUpdate
       ? count(counts.fp) === count(counts.total) ? 'Close this AVIT as Closed / False Positive after its evidence is attached.'
         : `Add a work note on this AVIT${unverified ? ` (${unverified} unverified finding${unverified === 1 ? '' : 's'})` : ''}.`
@@ -415,7 +415,7 @@
     $('scanimport-snow-avit').addEventListener('input', () => { $('scanimport-snow-error').textContent = ''; updateServiceNowSteps(); });
     $('scanimport-snow-form').addEventListener('submit', postServiceNow);
     $('scanimport-snow-cancel').addEventListener('click', () => $('scanimport-snow-dialog').close());
-    for (const id of ['scanimport-download-md', 'scanimport-download-docx']) $(id).addEventListener('click', event => { if (!$(id).getAttribute('href')) event.preventDefault(); });
+    for (const id of ['scanimport-download-md', 'scanimport-download-pdf']) $(id).addEventListener('click', event => { if (!$(id).getAttribute('href')) event.preventDefault(); });
     document.addEventListener('threatlint:context', event => {
       const previous = state.context?.session?.id; state.context = event.detail; updateControls();
       if (event.detail.session?.id && event.detail.session.id !== previous && !$('view-scanimport').hidden) { state.workspaceChosen = false; $('scanimport-workspace').value = ''; void loadWorkspaces(); }

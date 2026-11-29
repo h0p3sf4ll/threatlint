@@ -1,5 +1,5 @@
 ---
-description: "Map security findings from the most recent report to a named compliance framework. Produces a coverage matrix showing satisfied controls, gaps, and open findings. Saves a Word document."
+description: "Map security findings from the most recent report to a named compliance framework. Produces a coverage matrix showing satisfied controls, gaps, and open findings. Saves a PDF report."
 argument-hint: "Framework to check: OWASP-ASVS, PCI-DSS, HIPAA, SOC2, ISO27001, NIST-CSF, CIS (default: OWASP-ASVS)"
 model: claude-opus-5-5
 ---
@@ -27,7 +27,7 @@ Default to `OWASP-ASVS` if blank.
 
 Look for recent report files in the current working directory and repository root:
 ```bash
-find . -maxdepth 2 -name "threat-model-*.md" -o -name "security-review-*.md" -o -name "*.docx" 2>/dev/null | sort -r | head -5
+find . -maxdepth 2 -name "threat-model-*.md" -o -name "security-review-*.md" -o -name "*.pdf" 2>/dev/null | sort -r | head -5
 ```
 
 ### 3. Inventory current controls
@@ -52,7 +52,7 @@ Status values:
 
 ### 5. Save output
 
-Filename: `<repo-name>-<branch>-compliance-<framework>-YYYY-MM-DD.docx`
+Filename: `<repo-name>-<branch>-compliance-<framework>-YYYY-MM-DD.pdf`
 Directory: repository root (`git rev-parse --show-toplevel 2>/dev/null || pwd`)
 
 ```bash
@@ -65,7 +65,7 @@ TIMESTAMP=$(date +%s)
 
 Write the full report text to `/tmp/compliance_${TIMESTAMP}.md`. Then convert and clean up:
 ```bash
-python3 ~/.claude/scripts/md_to_docx.py /tmp/compliance_${TIMESTAMP}.md "${REPO_ROOT}/${REPO_NAME}-${BRANCH}-compliance-<framework>-YYYY-MM-DD.docx"
+python3 ~/.claude/scripts/md_to_pdf.py /tmp/compliance_${TIMESTAMP}.md "${REPO_ROOT}/${REPO_NAME}-${BRANCH}-compliance-<framework>-YYYY-MM-DD.pdf"
 rm /tmp/compliance_${TIMESTAMP}.md
 ```
 

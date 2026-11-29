@@ -46,15 +46,15 @@ BRANCH=${BRANCH:-no-branch}
 ```
 
 Filename (prefix with `${REPO_NAME}-${BRANCH}-`):
-- No target: `<repo-name>-<branch>-threat-model-deep-local-YYYY-MM-DD.docx`
-- Named target: `<repo-name>-<branch>-threat-model-deep-local-<sanitized-target>-YYYY-MM-DD.docx` (lowercase, spaces → hyphens)
+- No target: `<repo-name>-<branch>-threat-model-deep-local-YYYY-MM-DD.pdf`
+- Named target: `<repo-name>-<branch>-threat-model-deep-local-<sanitized-target>-YYYY-MM-DD.pdf` (lowercase, spaces → hyphens)
 
-### 4. Convert to Word document
+### 4. Convert to PDF
 
 ```bash
-python3 ~/.claude/scripts/md_to_docx.py \
+python3 ~/.claude/scripts/md_to_pdf.py \
   /tmp/tm_deep_local_${TIMESTAMP}.md \
-  <output-dir>/<filename>.docx
+  <output-dir>/<filename>.pdf
 rm /tmp/tm_deep_local_${TIMESTAMP}.md
 ```
 
@@ -62,6 +62,6 @@ rm /tmp/tm_deep_local_${TIMESTAMP}.md
 
 Report the full saved path to the user.
 
-If `md_to_docx.py` is not installed, save as `<filename>.md` instead and note that `python-docx` is not installed (`pip3 install python-docx`).
+If `md_to_pdf.py` is not installed, save as `<filename>.md` instead and note that the Threatlint scripts are not installed (run `threatlint install`).
 
 Do not modify any repository source files.

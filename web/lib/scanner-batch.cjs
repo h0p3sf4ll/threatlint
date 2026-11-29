@@ -5,13 +5,14 @@
  *   1. `threatlint dojo|sonar fetch`     – the findings, by reference or by filter
  *   2. `threatlint dojo|sonar checkout`  – the repository and branch the finding names (skipped when it names none)
  *   3. the Findings triage agent, with the selected model, against that checkout
- *   4. the report, saved to Findings as Markdown and Word (secret values from the flagged files are redacted first)
+ *   4. the report, saved to Findings as Markdown and PDF (secret values from the flagged files are redacted first)
  * Nothing is written back during the run. Posting is a separate, explicit call per finding
  * (POST /api/scanners/:tool/resolve with {confirm: true}) that runs `threatlint dojo|sonar resolve --yes`.
  * The checkout is deleted as soon as the report is written.
  */
 
 const fs = require('node:fs');
+const { reportDocument, UNAVAILABLE: DOCUMENT_UNAVAILABLE } = require('./report-document.cjs');
 const os = require('node:os');
 const path = require('node:path');
 const { AGENTS } = require('./agents.cjs');
@@ -192,9 +193,10 @@ function createScannerBatch({ store, reports, override, integrations = {} }) {
     const finding = reports.read(report).findings.find(item => scanners.mentions(item.body.match(/Original finding\W*:\s*(.+)/i)?.[1] || '', reference));
     if (!finding) throw new HttpError(`The report has no finding whose Original finding is ${reference}`);
     if (!['TRUE POSITIVE', 'FALSE POSITIVE'].includes(finding.disposition)) throw new HttpError(`${finding.id} has no TRUE POSITIVE / FALSE POSITIVE disposition`);
-    if (spec.attachments && (!report.docxPath || !fs.existsSync(report.docxPath))) throw new HttpError('The Word report is unavailable; install python-docx so the report can be attached', 409);
+    const document = reportDocument(report);
+    if (spec.attachments && !document) throw new HttpError(DOCUMENT_UNAVAILABLE, 409);
     const args = [spec.id, 'resolve', reference, '--report', report.mdPath, '--yes'];
-    if (report.docxPath && fs.existsSync(report.docxPath)) args.push('--docx', report.docxPath);
+    if (document) args.push('--pdf', document.path);
     if (spec.id === 'dojo' && body.semgrep === false && report.source?.semgrep) throw new HttpError('Semgrep false positives require rule tuning; this workflow cannot skip it.');
     if (spec.id === 'sonar' && body.reportUrl) {
       let url;

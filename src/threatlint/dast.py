@@ -233,11 +233,12 @@ def invicti_mark_false_positive(finding: dict, verdict: dict) -> str:
     return _INVICTI_HOOK(finding, verdict)
 
 
-def to_docx(markdown: str, docx: str) -> None:
-    script = os.path.join(os.path.dirname(__file__), "data", "scripts", "md_to_docx.py")
-    result = subprocess.run([sys.executable, script, markdown, docx], capture_output=True, text=True, timeout=180, check=False)
-    if result.returncode != 0 or not os.path.isfile(docx):
-        raise ResolveError(f"Could not convert the report to Word (python-docx installed?): {(result.stderr.strip().splitlines() or ['failed'])[-1][:200]}")
+def to_pdf(markdown: str, pdf: str) -> None:
+    from threatlint import report_document  # noqa: PLC0415
+    try:
+        report_document.to_pdf(markdown, pdf)
+    except (report_document.DocumentError, OSError, subprocess.SubprocessError) as exc:
+        raise ResolveError(str(exc)) from exc
 
 
 def step_resolve(args, state: dict, env: rt.EnvironmentProvider | None = None) -> dict:
@@ -246,11 +247,11 @@ def step_resolve(args, state: dict, env: rt.EnvironmentProvider | None = None) -
         raise ResolveError(f"No FP review report at {report}; run the review first")
     with open(report, encoding="utf-8") as handle:
         verdict = ar.verdict_for(handle.read(), state["avit"])
-    docx = getattr(args, "docx", None) or os.path.join(state["work"], f"{state['avit']}-threatlint-fp-review.docx")
-    if not os.path.isfile(docx):
-        to_docx(report, docx)
+    document = getattr(args, "document", None) or os.path.join(state["work"], f"{state['avit']}-threatlint-fp-review.pdf")
+    if not os.path.isfile(document):
+        to_pdf(report, document)
     # Same path as SAST: attach, close a false positive, note a true positive. Semgrep has nothing for an Invicti finding.
-    resolve_args = argparse.Namespace(number=state["avit"], report=report, docx=docx, semgrep_deployment=None, skip_semgrep=True, skip_rule_tuning=True,
+    resolve_args = argparse.Namespace(number=state["avit"], report=report, document=document, semgrep_deployment=None, skip_semgrep=True, skip_rule_tuning=True,
                                       checkout=None, keep_checkout=True, yes=args.yes, snow_instance=args.snow_instance, aws_profile=args.aws_profile, avit_command="resolve")
     code = ar.cmd_resolve(resolve_args)
     if code:

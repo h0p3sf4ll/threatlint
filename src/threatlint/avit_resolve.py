@@ -1,10 +1,10 @@
 """Act on an FP review of AVITs: upload the report to ServiceNow, close false positives, and tune Semgrep.
 
-`threatlint avit resolve <AVIT> --report report.md [--docx report.docx]` reads the AVIT's disposition
+`threatlint avit resolve <AVIT> --report report.md --pdf report.pdf` reads the AVIT's disposition
 from the report the FP reviewer wrote and then:
-  TRUE POSITIVE  -> attaches the Word report (prefixed with the AVIT number) and adds the work note
+  TRUE POSITIVE  -> attaches the PDF report (prefixed with the AVIT number) and adds the work note
                     "True positive, see attached report."; stays open.
-  FALSE POSITIVE -> attaches the Word report, closes the AVIT (state 3, substate 3) with the work note
+  FALSE POSITIVE -> attaches the PDF report, closes the AVIT (state 3, substate 3) with the work note
                     "Closed by Threatlint as a false positive, see attached report.", and ignores the matching
                     open Semgrep finding(s) as false_positive (Code for SAST, Supply Chain for SCA, Secrets for Secrets).
   Legacy AMBIGUOUS decisions become conservative TRUE POSITIVE decisions with uncertainty retained;
@@ -24,7 +24,7 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
-from threatlint import one_pager, servicenow as sn, tuning_backlog
+from threatlint import one_pager, report_document, servicenow as sn, tuning_backlog
 from threatlint import avit_cli, avit_repositories, avit_semgrep, avit_semgrep_triage
 from threatlint.avit_cli import add_resolve_parsers, confirm as _confirm, session as _session
 from threatlint.avit_repositories import checkout_branch as _checkout_branch, renamed_ado_repository, repository_removed
@@ -42,7 +42,7 @@ REPO_REMOVED_COMMENT = "Closed by Threatlint, repo removed."
 CLOSED_STATE, CLOSED_SUBSTATE = "3", "3"
 # semgrep.dev serves the same API as semgrep.app and resolves on networks that block semgrep.app.
 SEMGREP_API = os.environ.get("THREATLINT_SEMGREP_API", "https://semgrep.dev").rstrip("/") + "/api/v1"
-_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+_DOCX = report_document.DOCX_TYPE  # Reports attached before PDF export.
 
 
 # ── ServiceNow writes ────────────────────────────────────────────────────────
@@ -80,14 +80,15 @@ def attach(instance: str, token: str, sys_id: str, name: str, content: bytes, co
 
 
 def report_family(number: str) -> re.Pattern[str]:
-    """Every Threatlint report file for one AVIT or ticket number: the Word or Markdown report and its one-page summary.
+    """Every Threatlint report file for one AVIT or ticket number: the PDF (or earlier Word) or Markdown report and its
+    one-page summary.
 
-    Covers AVIT reports ({AVIT}-threatlint-fp-review[-<timestamp>].docx) and Workbench reviews
-    ({number}-threatlint-review-<fingerprint>.docx|.md). ServiceNow cannot overwrite an attachment,
+    Covers AVIT reports ({AVIT}-threatlint-fp-review[-<timestamp>].pdf|.docx) and Workbench reviews
+    ({number}-threatlint-review-<fingerprint>.pdf|.docx|.md). ServiceNow cannot overwrite an attachment,
     so a new report replaces this whole family by deletion before upload.
     """
     stem = rf"{re.escape(number)}-threatlint-(?:fp-review(?:-\d{{8}}T\d{{12}}Z)?|review-[0-9a-f]{{20}})"
-    return re.compile(rf"{stem}\.(?:docx|md)|{re.escape(one_pager.PREFIX)}{stem}\.pdf")
+    return re.compile(rf"{stem}\.(?:pdf|docx|md)|{re.escape(one_pager.PREFIX)}{stem}\.pdf")
 
 
 def _report_attachments(instance: str, token: str, sys_id: str, number: str, table: str = sn.AVIT_TABLE) -> set[str]:
@@ -149,7 +150,7 @@ def replace_reports(instance: str, token: str, sys_id: str, number: str, files: 
             attached[file_name] = attach(instance, token, sys_id, file_name, data, content_type, table)
         except (ResolveError, sn.ServiceNowError) as exc:
             if index:
-                raise ResolveError(f"The Word report for {number} was attached to {label}, but its one-page summary could not be confirmed; "
+                raise ResolveError(f"The PDF report for {number} was attached to {label}, but its one-page summary could not be confirmed; "
                                    f"{partial or 'run the step again to replace both.'} {exc}") from exc
             if previous:
                 raise ResolveError(f"The previous Threatlint report for {number} was removed from {label}, but the replacement attachment could not be confirmed. {exc}") from exc
@@ -160,8 +161,8 @@ def replace_reports(instance: str, token: str, sys_id: str, number: str, files: 
 
 def _replace_report(instance: str, token: str, sys_id: str, avit: str, name: str, content: bytes,
                     summary: bytes | None = None) -> None:
-    """Replace earlier Threatlint reports and one-page summaries, then attach the Word report and its summary."""
-    files = [(name, content, _DOCX)] + ([(one_pager.attachment_name(name), summary, one_pager.CONTENT_TYPE)] if summary is not None else [])
+    """Replace earlier Threatlint reports and one-page summaries, then attach the report and its summary."""
+    files = [(name, content, report_document.content_type(name))] + ([(one_pager.attachment_name(name), summary, one_pager.CONTENT_TYPE)] if summary is not None else [])
     replace_reports(instance, token, sys_id, avit, files,
                     partial="the AVIT state was not changed. Run resolve again to replace both.")
 
@@ -435,14 +436,15 @@ def cmd_resolve(args) -> int:
     code_security = sn.in_code_security_view(record)
     kind = sn.finding_kind(record)
     false_positive = verdict["disposition"] == "FALSE POSITIVE"
-    name = getattr(args, "attachment_name", None) or f"{avit}-threatlint-fp-review.docx"
-    report_name = re.compile(rf"{re.escape(avit)}-threatlint-fp-review(?:-\d{{8}}T\d{{12}}Z)?\.docx")
+    document = args.document
+    name = getattr(args, "attachment_name", None) or f"{avit}-threatlint-fp-review.{report_document.extension(document)}"
+    report_name = re.compile(rf"{re.escape(avit)}-threatlint-fp-review(?:-\d{{8}}T\d{{12}}Z)?\.{report_document.EXTENSIONS}")
     if not report_name.fullmatch(name):
         raise ResolveError("The AVIT report attachment name is invalid")
-    with open(os.path.expanduser(args.docx), "rb") as handle:
+    with open(os.path.expanduser(document), "rb") as handle:
         content = handle.read()
-    if not content.startswith(b"PK"):
-        raise ResolveError("The new AVIT report is not a Word document")
+    if not report_document.matches(name, content):
+        raise ResolveError(f"The new AVIT report is not a valid {report_document.extension(name).upper()} document")
     try:
         summary = one_pager.build(markdown, avit, verdict["id"])
     except Exception as exc:  # noqa: BLE001 - nothing is written without both attachments

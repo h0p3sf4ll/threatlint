@@ -291,7 +291,7 @@ def _git_repo(tmp_path):
 def _dast_args(tmp_path, repo, **extra):
     values = dict(number=None, avit_file=str(FIXTURES / "invicti-xss-search.json"), repo=str(repo), branch="release/1.0", work=str(tmp_path / "run"), step=None,
                   env_provider="docker", service=None, port=None, health_path=None, test_command=None, start_command=None, keep_env=False, review_provider=None,
-                  model=None, base_url="", api_key=None, resolve=False, report=None, docx=None, yes=True, snow_instance=INSTANCE, aws_profile=None)
+                  model=None, base_url="", api_key=None, resolve=False, report=None, document=None, yes=True, snow_instance=INSTANCE, aws_profile=None)
     return types.SimpleNamespace(**{**values, **extra})
 
 
@@ -401,7 +401,7 @@ def test_resolve_uses_the_sast_path_without_semgrep(monkeypatch, tmp_path, dispo
     if managed:
         mark_checkout(str(work / "repo"))
     (work / dast.REPORT_FILE).write_text(_report(disposition), encoding="utf-8")
-    (work / "AVIT0000000900001-threatlint-fp-review.docx").write_bytes(b"PK-docx")
+    (work / "AVIT0000000900001-threatlint-fp-review.pdf").write_bytes(b"%PDF-report")
     state = {"work": str(work), "run_id": "tl-dast-0123456789", "avit": "AVIT0000000900001", "finding": finding(), "checkout": str(work / "repo")}
     try:
         dast.step_resolve(_dast_args(tmp_path, "unused", step="resolve"), state)
@@ -410,7 +410,7 @@ def test_resolve_uses_the_sast_path_without_semgrep(monkeypatch, tmp_path, dispo
     body = json.loads(next(d for m, _u, d in fake.calls if m == "PATCH"))
     assert body["work_notes"] == note and (body.get("state") == "3") is closed
     uploads = [u for m, u, _d in fake.calls if u.endswith("/attachment/file")]
-    assert len(uploads) == 2  # Word report and one-page summary
+    assert len(uploads) == 2  # PDF report and one-page summary
     assert hook == ([("synthetic-issue-0001", "FALSE POSITIVE")] if closed else [])
     assert ("Semgrep not applicable" in out.getvalue()) is closed
     assert (work / "repo").exists() is not managed, "only the run-owned checkout is deleted after resolving"

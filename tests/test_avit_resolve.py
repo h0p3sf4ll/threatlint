@@ -145,7 +145,7 @@ def _args(tmp_path, report, **extra):
     path, docx = tmp_path / "report.md", tmp_path / "report.docx"
     path.write_text(report, encoding="utf-8")
     docx.write_bytes(b"PK-docx")
-    return types.SimpleNamespace(number=AVIT, report=str(path), docx=str(docx), snow_instance=INSTANCE, aws_profile=None,
+    return types.SimpleNamespace(number=AVIT, report=str(path), document=str(docx), snow_instance=INSTANCE, aws_profile=None,
                                  semgrep_deployment=None, semgrep_rule_hash_id="synthetic-hash", skip_semgrep=False,
                                  skip_rule_tuning=True, checkout=None, yes=True, **extra)
 
@@ -738,9 +738,9 @@ def test_invalid_new_report_preserves_an_existing_attachment(monkeypatch, tmp_pa
     monkeypatch.setattr(sn, "_request_json", fake)
     monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
     args = _args(tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE"))
-    with open(args.docx, "wb") as report:
+    with open(args.document, "wb") as report:
         report.write(b"Invalid document")
-    with pytest.raises(ar.ResolveError, match="not a Word document"):
+    with pytest.raises(ar.ResolveError, match="not a valid DOCX document"):
         ar.cmd_resolve(args)
     assert fake.attachments and not any(method == "DELETE" for method, _, _ in fake.calls)
 

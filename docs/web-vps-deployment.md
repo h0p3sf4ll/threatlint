@@ -35,7 +35,7 @@ sudo docker build -f /opt/threatlint/current/Dockerfile.web -t threatlint-profil
 
 If the account or checkout already exists, inspect and reuse it rather than recreating it. Docker-group membership gives the gateway administrative control over Docker on this host. Use a dedicated VPS service account; profile containers receive neither the Docker socket nor that group access.
 
-The profile image includes its own Python environment, Threatlint CLI, Word export, Git, Semgrep, Codex, Claude Code, AWS CLI and GitHub CLI. Configure each profile's credentials before using connected workflows. A manual browser sign-in window is unavailable through the remote web app; use the supported token, cookie or browser-state inputs instead. See the [tool availability notes](web-app.md#what-is-saved-to-a-profile).
+The profile image includes its own Python environment, Threatlint CLI, PDF export, Git, Semgrep, Codex, Claude Code, AWS CLI and GitHub CLI. Configure each profile's credentials before using connected workflows. A manual browser sign-in window is unavailable through the remote web app; use the supported token, cookie or browser-state inputs instead. See the [tool availability notes](web-app.md#what-is-saved-to-a-profile).
 
 Install the environment file, then edit it for the server:
 

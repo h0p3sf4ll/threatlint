@@ -13,15 +13,14 @@ import re
 import sys
 import urllib.parse
 
-from threatlint import one_pager, servicenow as sn
+from threatlint import one_pager, report_document, servicenow as sn
 from threatlint.avit_report import ResolveError
 
 
 _ISST = re.compile(r"ISST\d{7,15}")
 _TABLE = re.compile(r"[a-z][a-z0-9_]{1,79}")
 _SYS_ID = re.compile(r"[0-9a-f]{32}")
-_REPORT = re.compile(r"(AVIT\d{7,15})-threatlint-fp-review(?:-\d{8}T\d{12}Z)?\.docx")
-_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+_REPORT = re.compile(r"(AVIT\d{7,15})-threatlint-fp-review(?:-\d{8}T\d{12}Z)?\.(?:pdf|docx)")
 _PAGE = 200
 _MAX_PAGES = 20
 _FIELD_NAMES = {
@@ -310,14 +309,14 @@ def summarize(instance: str, token: str, record: dict, outcomes: list[dict]) -> 
         name = str(item.get("attachment_name") or "")
         content = item.get("report_bytes")
         match = _REPORT.fullmatch(name)
-        if not match or match.group(1) != item["avit"] or not isinstance(content, bytes) or not content.startswith(b"PK"):
-            raise ResolveError(f"{item['avit']} has no valid Word report to attach to {record['number']}")
+        if not match or match.group(1) != item["avit"] or not isinstance(content, bytes) or not report_document.matches(name, content):
+            raise ResolveError(f"{item['avit']} has no valid PDF report to attach to {record['number']}")
     from threatlint.avit_resolve import replace_reports  # noqa: PLC0415 - loaded on use, like the SCTASK lookup below
     links: dict[str, str] = {}
     for item in positives:
         # ServiceNow cannot overwrite an attachment: earlier reports for this AVIT on the ISST are deleted first.
         name = item["attachment_name"]
-        files = [(name, item["report_bytes"], _DOCX)]
+        files = [(name, item["report_bytes"], report_document.content_type(name))]
         summary = item.get("summary_bytes")
         if isinstance(summary, bytes) and summary.startswith(b"%PDF-"):
             files.append((one_pager.attachment_name(name), summary, one_pager.CONTENT_TYPE))
@@ -357,7 +356,7 @@ def summarize(instance: str, token: str, record: dict, outcomes: list[dict]) -> 
 
 
 def _outcomes_with_reports(instance: str, token: str, avits: list[str]) -> list[dict]:
-    """Read each associated AVIT's recorded disposition and, for true positives, its attached Word report bytes."""
+    """Read each associated AVIT's recorded disposition and, for true positives, its attached PDF report bytes."""
     from threatlint import sctask  # noqa: PLC0415
     outcomes: list[dict] = []
     for avit in avits:

@@ -1,4 +1,4 @@
-"""One-page PDF summary of a Finding Review verdict, attached beside the Word report.
+"""One-page PDF summary of a Finding Review verdict, attached beside the full PDF report.
 
 The page leads with the verdict and a one-sentence bottom line, then the facts an owner needs:
 for a TRUE POSITIVE, the risk, the code reviewed, the proposed fix and its acceptance criteria;
@@ -30,10 +30,13 @@ class NoFindings(OnePagerError):
     """The report has no structured finding at all (for example a narrative-only review)."""
 
 
-def attachment_name(word_name: str) -> str:
-    """`[ONE PAGER SUMMARY] <Word report name>.pdf`, so the two attachments sort and read as a pair."""
-    stem = Path(word_name).name
-    return f"{PREFIX}{stem[:-5] if stem.lower().endswith('.docx') else stem}.pdf"
+def attachment_name(report_name: str) -> str:
+    """`[ONE PAGER SUMMARY] <report name>.pdf`, so the two attachments sort and read as a pair."""
+    stem = Path(report_name).name
+    for suffix in (".docx", ".pdf"):
+        if stem.lower().endswith(suffix):
+            stem = stem[: -len(suffix)]
+    return f"{PREFIX}{stem}.pdf"
 
 
 # ── Report parsing ───────────────────────────────────────────────────────────
@@ -295,7 +298,7 @@ def _clip_code(code: str, lines: int) -> list[str]:
         rows.pop(0)
     clipped = rows[:lines]
     if len(rows) > lines:
-        clipped.append(f"... {len(rows) - lines} more line(s) in the Word report")
+        clipped.append(f"... {len(rows) - lines} more line(s) in the full PDF report")
     return clipped
 
 
@@ -757,7 +760,7 @@ def render(page: dict) -> bytes:
     canvas.rule(footer_top)
     for index, line in enumerate(note):
         canvas.text(_LEFT, footer_top + 7 + index * 8.6, line, "R", 6.8, _FAINT)
-    pointer = _encode(f"Full evidence: Word review attached to {page['avit'] or 'the record'}")
+    pointer = _encode(f"Full evidence: PDF review attached to {page['avit'] or 'the record'}")
     canvas.text(_PAGE_W - _RIGHT - _width(pointer, "R", 6.8), footer_top + 7, pointer, "R", 6.8, _FAINT)
     return _pdf(b"\n".join(canvas.ops), f"{page['avit'] or page['id']} {page['disposition'].title()} summary")
 

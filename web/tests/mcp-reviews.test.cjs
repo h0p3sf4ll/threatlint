@@ -10,7 +10,7 @@ const { createPipeline } = require('../lib/pipeline.cjs');
 const { createStore } = require('../lib/store.cjs');
 const { createReportWriter } = require('../lib/report-writer.cjs');
 const { createConversations } = require('../lib/chat.cjs');
-const { convertToWord } = require('./helpers/docx.cjs');
+const { convertToPdf } = require('./helpers/pdf.cjs');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes; }); return { promise, resolve }; };
 const settings = { provider: 'lmstudio', model: 'fixture' };
@@ -19,7 +19,7 @@ function fixture(t, override, limits = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-mcp-review-'));
   const store = createStore(root), workspaces = createWorkspaces({ store });
   const { sessionId } = workspaces.open({ repoPath: root });
-  const reports = createReportWriter(store, { convertToWord });
+  const reports = createReportWriter(store, { convertToPdf });
   const pipeline = createPipeline({ sessions: store.sessions, reports, override });
   const jobs = createMcpReviews({ store, pipeline, ...limits });
   t.after(async () => { await jobs.close(); await pipeline.close(); fs.rmSync(root, { recursive: true, force: true }); });

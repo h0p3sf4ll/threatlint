@@ -131,7 +131,7 @@ Model triage uses **Settings → Model provider**. **Import without review** mak
 
 Only one ServiceNow batch is active in that Workbench. Leaving the page, reloading, or briefly losing the connection does not stop it; reconnecting replays its progress. **Stop batch** cancels queued and cancellable active reviews, waits for updates already underway, and preserves completed outcomes. Normal Workbench shutdown also waits for started updates; unfinished reviews do not automatically resume after restart.
 
-The automatic AVIT batch attaches Word reports to ServiceNow and attempts to remove temporary local reports, workspace entries, and checkouts, including on failure. SCTASKs receive their AVIT reports; ISSTs receive true-positive reports and their state stays unchanged. When all findings are false positives, the ISST comment says the owner can close it and the SCAN request. Check each item's attachment, error history, and cleanup warnings: a local fallback in Findings is not guaranteed. The [report destination guide](reports.md#where-the-report-goes) explains the other workflows' retention.
+The automatic AVIT batch attaches PDF reports to ServiceNow and attempts to remove temporary local reports, workspace entries, and checkouts, including on failure. SCTASKs receive their AVIT reports; ISSTs receive true-positive reports and their state stays unchanged. When all findings are false positives, the ISST comment says the owner can close it and the SCAN request. Check each item's attachment, error history, and cleanup warnings: a local fallback in Findings is not guaranteed. The [report destination guide](reports.md#where-the-report-goes) explains the other workflows' retention.
 
 ### Pull an issue inbox
 
@@ -141,7 +141,7 @@ Pulling, importing ticket IDs, or refreshing this inbox does not call a model, g
 
 ## Use findings and reports
 
-In **Findings**, open a saved report to inspect locations, evidence, proposed corrections, and verification steps. Download **Markdown** or available **Word**. **One pager (PDF)** summarizes one structured finding on a single page, either the report's top finding or the selected finding. **Triage finding** prepares a review of that finding; it does not start the model automatically.
+In **Findings**, open a saved report to inspect locations, evidence, proposed corrections, and verification steps. Download **Markdown** or **PDF**. **One pager (PDF)** summarizes one structured finding on a single page, either the report's top finding or the selected finding. **Triage finding** prepares a review of that finding; it does not start the model automatically.
 
 Source-scanner engine results and scan history are separate from saved Findings reports. Runtime scans have their own **JSON, Markdown, and HTML** exports; their **Review evidence with specialists** action can start a report-producing specialist review. Metrics exports retained findings from selected report, runtime, and synced tracker sources as **CSV**. See [Reports and exports](reports.md) for the complete destination and format table.
 

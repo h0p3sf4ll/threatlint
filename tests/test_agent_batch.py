@@ -203,7 +203,7 @@ def test_packaged_cli_children_use_scoped_targets_and_produce_reports(tmp_path, 
     prompts = [body["messages"][-1]["content"] for body, _ in requests]
     assert sum("Focus area / target: src/auth" in prompt for prompt in prompts) == 1
     assert sum("Focus area / target: src/api" in prompt for prompt in prompts) == 1
-    reports = [item for item in (tmp_path / "reports").glob("*/scope-*/*") if item.suffix in (".md", ".docx")]
+    reports = [item for item in (tmp_path / "reports").glob("*/scope-*/*") if item.suffix in (".md", ".pdf")]
     assert len(reports) == 2
 
 

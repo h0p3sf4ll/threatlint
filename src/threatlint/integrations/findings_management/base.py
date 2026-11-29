@@ -5,7 +5,7 @@ A findings-management platform is a **system of record**: it aggregates findings
 not scan code itself. DefectDojo is the built-in example; ThreadFix, Faraday, Kenna, or ArmorCode would fit here.
 
 What this type adds to `ReviewableIntegration`:
-  - the Word report is required and attached first, so a finding is never closed without its evidence;
+  - the PDF report is required and attached first, so a finding is never closed without its evidence;
   - the finding's original scanner is recorded (`finding_source`), so Threatlint can also triage the matching
     finding in that scanner. For Semgrep-sourced findings a FALSE POSITIVE ignores the open Semgrep finding and
     tunes the rule (tuned rules run in monitor mode; enforced in semgrep_platform).
@@ -38,7 +38,7 @@ class FindingsManagementPlatform(ReviewableIntegration):
 
     # Hooks -------------------------------------------------------------------
     def add_resolve_arguments(self, parser) -> None:
-        parser.add_argument("--docx", required=True, help="Word report to attach")
+        parser.add_argument("--pdf", "--docx", dest="document", required=True, help="PDF report to attach (a Word report from an earlier run is also accepted)")
         parser.add_argument("--semgrep-deployment", help="Semgrep deployment slug when the token can access several")
         parser.add_argument("--semgrep-rule-hash-id", help="Authoritative ruleHashId for Secrets-product correlation")
         parser.add_argument("--skip-semgrep", action="store_true", help="Do not change Semgrep triage or rules")

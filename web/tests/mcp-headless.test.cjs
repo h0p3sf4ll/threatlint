@@ -11,7 +11,7 @@ const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js');
 const { StdioClientTransport, getDefaultEnvironment } = require('@modelcontextprotocol/sdk/client/stdio.js');
 const { createWorkbench } = require('../server.js');
-const { convertToWord } = require('./helpers/docx.cjs');
+const { convertToPdf } = require('./helpers/pdf.cjs');
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes; }); return { promise, resolve }; };
@@ -45,7 +45,7 @@ function fixture(t, options = {}) {
   fs.mkdirSync(repo); fs.mkdirSync(other); fs.writeFileSync(path.join(repo, 'app.py'), source);
   fs.writeFileSync(path.join(root, 'outside.txt'), 'This file must not be inspectable through the repository.');
   execFileSync('git', ['init', '--quiet', repo], { windowsHide: true });
-  const workbench = createWorkbench({ storageDir, ...options, integrations: { convertToWord, ...options.integrations } });
+  const workbench = createWorkbench({ storageDir, ...options, integrations: { convertToPdf, ...options.integrations } });
   t.after(async () => { await workbench.close(); fs.rmSync(root, { recursive: true, force: true }); });
   return { root, repo, other, storageDir, workbench };
 }
@@ -120,8 +120,8 @@ test('background specialist reviews survive protocol-instance closure and yield 
     chunks.push(Buffer.from(part.content, 'base64')); offset = part.nextOffset;
   } while (offset !== null);
   assert.equal(Buffer.concat(chunks).toString('utf8'), markdown);
-  const word = await call(second.client, 'export_report', { sessionId, reportId, format: 'docx' });
-  assert.equal(Buffer.from(word.content, 'base64').toString(), 'PK-docx');
+  const pdf = await call(second.client, 'export_report', { sessionId, reportId, format: 'report-pdf' });
+  assert.equal(Buffer.from(pdf.content, 'base64').toString(), '%PDF-test');
   const json = await call(second.client, 'export_report', { sessionId, reportId, format: 'json' });
   assert.equal(JSON.parse(Buffer.from(json.content, 'base64').toString()).markdown, markdown);
 

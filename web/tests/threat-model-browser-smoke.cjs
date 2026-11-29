@@ -35,7 +35,7 @@ const deferred = () => { let resolve; const promise = new Promise(done => { reso
     },
     integrations: {
       threatlintCli: async () => ({ code: 0, stdout: JSON.stringify({ organizations: [] }) }),
-      convertToWord: async () => { throw new Error('Word conversion intentionally not exercised in this UI fixture'); },
+      convertToPdf: async () => { throw new Error('Word conversion intentionally not exercised in this UI fixture'); },
     },
     runProvider: async args => {
       observed.push(args); started.resolve();

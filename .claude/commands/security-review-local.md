@@ -56,16 +56,16 @@ BRANCH=${BRANCH:-no-branch}
 ```
 
 Filename (prefix with `${REPO_NAME}-${BRANCH}-`):
-- No argument: `<repo-name>-<branch>-security-review-local-YYYY-MM-DD.docx`
-- Branch/range: `<repo-name>-<branch>-security-review-local-<sanitized-ref>-YYYY-MM-DD.docx`
-- PR number: `<repo-name>-<branch>-security-review-local-pr<N>-YYYY-MM-DD.docx`
+- No argument: `<repo-name>-<branch>-security-review-local-YYYY-MM-DD.pdf`
+- Branch/range: `<repo-name>-<branch>-security-review-local-<sanitized-ref>-YYYY-MM-DD.pdf`
+- PR number: `<repo-name>-<branch>-security-review-local-pr<N>-YYYY-MM-DD.pdf`
 
-### 5. Convert to Word document
+### 5. Convert to PDF
 
 ```bash
-python3 ~/.claude/scripts/md_to_docx.py \
+python3 ~/.claude/scripts/md_to_pdf.py \
   /tmp/cr_local_${TIMESTAMP}.md \
-  <repo-root>/<filename>.docx
+  <repo-root>/<filename>.pdf
 rm /tmp/cr_local_${TIMESTAMP}.md
 ```
 
@@ -73,6 +73,6 @@ rm /tmp/cr_local_${TIMESTAMP}.md
 
 Report the full saved path to the user.
 
-If `md_to_docx.py` is not installed, save as `<filename>.md` instead and note that `python-docx` is not installed (`pip3 install python-docx`).
+If `md_to_pdf.py` is not installed, save as `<filename>.md` instead and note that the Threatlint scripts are not installed (run `threatlint install`).
 
 Do not modify any repository source files.

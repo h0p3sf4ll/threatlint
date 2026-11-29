@@ -1,5 +1,5 @@
 ---
-description: "Deep-dive authentication and authorization security review: OAuth/OIDC, JWT, sessions, CSRF, MFA, RBAC, privilege escalation paths, and multi-tenancy isolation. Saves a Word document."
+description: "Deep-dive authentication and authorization security review: OAuth/OIDC, JWT, sessions, CSRF, MFA, RBAC, privilege escalation paths, and multi-tenancy isolation. Saves a PDF report."
 argument-hint: "Optional: specific auth component, file, or flow to focus on (default: full auth system)"
 model: claude-opus-5-5
 ---
@@ -13,7 +13,7 @@ The agent will:
 4. Produce a Coverage Matrix and Privilege Escalation Path map
 5. Report findings with component, file location, exploit path, and specific library/API remediation
 
-After the agent completes, save the report as a Word document.
+After the agent completes, save the report as a PDF.
 
 ## Output
 
@@ -27,12 +27,12 @@ TIMESTAMP=$(date +%s)
 ```
 
 Filename:
-- No argument: `<repo-name>-<branch>-auth-review-YYYY-MM-DD.docx`
-- With path: `<repo-name>-<branch>-auth-review-<sanitized>-YYYY-MM-DD.docx`
+- No argument: `<repo-name>-<branch>-auth-review-YYYY-MM-DD.pdf`
+- With path: `<repo-name>-<branch>-auth-review-<sanitized>-YYYY-MM-DD.pdf`
 
-Write the full report text to `/tmp/auth_${TIMESTAMP}.md`. Then convert to Word and remove the temp file:
+Write the full report text to `/tmp/auth_${TIMESTAMP}.md`. Then convert to PDF and remove the temp file:
 ```bash
-python3 ~/.claude/scripts/md_to_docx.py /tmp/auth_${TIMESTAMP}.md "${REPO_ROOT}/<filename>.docx"
+python3 ~/.claude/scripts/md_to_pdf.py /tmp/auth_${TIMESTAMP}.md "${REPO_ROOT}/<filename>.pdf"
 rm /tmp/auth_${TIMESTAMP}.md
 ```
 

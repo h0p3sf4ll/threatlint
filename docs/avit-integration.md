@@ -55,16 +55,16 @@ a linked scan assessment when the task stores those fields there), then
 reviews the AVITs matching that exact identity. Do not combine `--isst` with
 an explicit AVIT list. This command fetches each AVIT,
 checks out its recorded repository and branch, reviews the evidence, attaches
-its Word report and one-page PDF summary, and applies the disposition. It prints each result and removes
+its PDF report and one-page PDF summary, and applies the disposition. It prints each result and removes
 the temporary checkout and report files. An AVIT with a true-positive verdict
 gets the report and a work note while staying open. A false positive gets the
 report, a closure request, and scoped Semgrep triage. For SAST and Secrets, the
 runner also asks the selected model to repair a missing or invalid rule proposal.
-If the proposal fails validation, the AVIT can still close with its Word report. If re-examining the code during that repair establishes a true positive instead, Threatlint continues as a true positive: it attaches the revised report with a disposition-history note, adds the true-positive work note, leaves the AVIT open, and opens a fix PR when the patch validates. A later revision that returns to false positive stops without changing the AVIT, so it is never closed on conflicting evidence. The CLI
+If the proposal fails validation, the AVIT can still close with its PDF report. If re-examining the code during that repair establishes a true positive instead, Threatlint continues as a true positive: it attaches the revised report with a disposition-history note, adds the true-positive work note, leaves the AVIT open, and opens a fix PR when the patch validates. A later revision that returns to false positive stops without changing the AVIT, so it is never closed on conflicting evidence. The CLI
 does this without Dia or UI actions. Omit `--resolve-avits --yes` for a
 report-only AVIT review.
 
-For an ISST, Threatlint also attaches each true-positive Word report and its
+For an ISST, Threatlint also attaches each true-positive PDF report and its
 one-page summary to the ISST and comments with direct links to those attachments. If every associated
 AVIT completes as a false positive, it comments that the ISST and SCAN request
 can be closed; it does not change the ISST state. A partial review or any true
@@ -81,9 +81,9 @@ For explicit control, run the underlying stages:
 ```bash
 threatlint avit fetch AVIT000000095938462 -o avit.md
 threatlint avit checkout AVIT000000095938462 --dir avit-checkout
-# Review avit.md against avit-checkout; create review.md and review.docx.
+# Review avit.md against avit-checkout; create review.md and review.pdf.
 threatlint avit resolve AVIT000000095938462 \
-  --report review.md --docx review.docx --checkout avit-checkout
+  --report review.md --pdf review.pdf --checkout avit-checkout
 ```
 
 The CLI asks before writing. Add `--yes` only after reviewing the verdict for a
@@ -94,7 +94,7 @@ If the evidence cannot establish either claim, use **TRUE POSITIVE** with
 reports are normalized to this unverified decision without discarding their uncertainty.
 `resolve` reads Markdown and attaches Word; it does not generate either report.
 It renders the one-page PDF summary from the Markdown and attaches it beside the Word
-report as `[ONE PAGER SUMMARY] <Word report name>.pdf`. If the summary cannot be
+report as `[ONE PAGER SUMMARY] <report name>.pdf`. If the summary cannot be
 rendered, `resolve` stops before changing the AVIT. To preview the summary first, run
 `threatlint one-pager review.md summary.pdf --avit AVIT...`.
 Use `--snow-instance URL` or saved instance settings, and `--aws-profile PROFILE`
@@ -196,8 +196,8 @@ effort on normal process exit. Fix certificate trust rather than disabling TLS.
 ```mermaid
 flowchart TD
     A["Fetch AVIT evidence"] --> B["Checkout source when available"]
-    B --> C["Review; write Markdown and Word reports"]
-    C --> D["Confirm write-back; attach Word report and one-page summary"]
+    B --> C["Review; write Markdown and PDF reports"]
+    C --> D["Confirm write-back; attach PDF report and one-page summary"]
     D --> E{"Disposition"}
     E -- "TRUE POSITIVE" --> F["Add work note with evidence gaps; leave state unchanged"]
     E -- "FALSE POSITIVE" --> G["Request closure; report stored state"]
@@ -243,18 +243,18 @@ plausibility without printing the value: cite path, line, and key name instead.
 
 ### Write-back
 
-Threatlint attaches one Word report and its one-page PDF summary to the AVIT.
-A manual `avit resolve` uses `<AVIT>-threatlint-fp-review.docx` and
+Threatlint attaches one PDF report and its one-page PDF summary to the AVIT.
+A manual `avit resolve` uses `<AVIT>-threatlint-fp-review.pdf` and
 `[ONE PAGER SUMMARY] <AVIT>-threatlint-fp-review.pdf`. Workbench and headless
 reviews add a UTC timestamp suffix to both names to identify the review. The
 summary leads with the verdict and a one-sentence bottom line on a single US
-Letter page; the Word report keeps the full evidence.
+Letter page; the PDF report keeps the full evidence.
 
 ServiceNow cannot overwrite an attachment, so every Threatlint write replaces
 earlier reports by deleting them first. Before uploading a report for an AVIT,
 Threatlint deletes that record's earlier Threatlint reports for the same AVIT:
-`<AVIT>-threatlint-fp-review[-<timestamp>].docx`, Workbench reviews named
-`<AVIT>-threatlint-review-<fingerprint>.docx` or `.md`, and the one-page summary
+`<AVIT>-threatlint-fp-review[-<timestamp>].pdf` (or `.docx` from earlier runs), Workbench reviews named
+`<AVIT>-threatlint-review-<fingerprint>.pdf`, `.docx`, or `.md`, and the one-page summary
 of either. It then checks that ServiceNow no longer lists them. If removal fails or
 cannot be verified, Threatlint stops before uploading or updating the record.
 Other attachments, including other AVITs' reports on a shared ISST or SCTASK, are
@@ -262,7 +262,7 @@ preserved. The same replacement applies to `avit resolve`, the Workbench AVIT an
 ticket posts, ISST summaries, and SCTASK updates. Removal and upload are separate
 ServiceNow requests. If an upload fails after deletion, Threatlint reports the
 failed replacement and stops before the state update. The same applies when the
-summary upload is not confirmed after the Word report: the record state is
+summary upload is not confirmed after the PDF report: the record state is
 unchanged, and rerunning the step replaces both. An SCTASK copies the latest AVIT
 report and its summary when the AVIT has one.
 
@@ -340,7 +340,7 @@ local checkout cannot reproduce the line.
 Workbench and the headless runner check the proposed rule and fixtures against
 the flagged file. The configured model gets up to two attempts to repair an
 invalid proposal. When proof is still missing, Threatlint attaches the reviewed
-Word report, requests closure of the evidence-backed FP, and reports **Rule not
+PDF report, requests closure of the evidence-backed FP, and reports **Rule not
 tuned** with the remaining reason. Failed report replacement, unconfirmed
 closure, and an explicitly conflicting verdict still require attention.
 
@@ -409,7 +409,7 @@ threatlint sctask close SCTASK14120565 --yes
 
 `/fp-review SCTASK14120565` and the Workbench also accept tasks. Each AVIT gets
 its own decision; a requester's proposed verdict is not evidence. Task closure
-reads AVIT outcomes and attached Word reports, copies reports to the task, and
+reads AVIT outcomes and attached PDF reports, copies reports to the task, and
 adds a “Closed by Threatlint” summary. It requests Closed Complete (`3`, overridden
 by `THREATLINT_SNOW_SCTASK_CLOSED_STATE`) only when every outcome is a decided,
 non-conservative TRUE POSITIVE or FALSE POSITIVE with its report; otherwise it
@@ -429,7 +429,7 @@ threatlint isst summarize ISST0012345 --yes
 
 `/fp-review ISST0012345` and the Workbench also accept ISSTs, as does
 `threatlint run --resolve-avits --isst ISST0012345 --yes`. Summarizing attaches
-each **true-positive** AVIT's Word report to the ISST and adds a comment that lists
+each **true-positive** AVIT's PDF report to the ISST and adds a comment that lists
 the attached reports (and, when every reviewed AVIT was a false positive, notes the
 ISST and SCAN request can be closed). **Threatlint never closes an ISST**: true
 positives need remediation, so closure stays with the owner. Each false-positive
@@ -468,7 +468,7 @@ Credential-like values in the flagged file and neighboring files are heuristical
 redacted from the generated report; still review sensitive content before sharing.
 
 The desktop app bundles Python source under `Resources/python`. It chooses an
-interpreter favoring `python-docx` and `keyring`; set `THREATLINT_PYTHON` if needed.
+interpreter favoring `keyring` (PDF export needs only the standard library); set `THREATLINT_PYTHON` if needed.
 
 ## Workbench: report reader
 
@@ -636,7 +636,7 @@ not treated as citations.
 | OAuth client | Saved config or AWS Parameter Store → ServiceNow token endpoint |
 | AVIT evidence | ServiceNow → Markdown → reviewer; treat record content as untrusted data |
 | Source | ADO/GitHub → checkout → reviewer/model tools; not just a local-only operation when using a hosted model |
-| Report | Reviewer → temporary Markdown/Word → ServiceNow Word attachment when upload succeeds; manual CLI stages retain their reports, while headless AVIT workflows and Workbench batches attempt cleanup even after failure |
+| Report | Reviewer → temporary Markdown/PDF → ServiceNow PDF attachment when upload succeeds; manual CLI stages retain their reports, while headless AVIT workflows and Workbench batches attempt cleanup even after failure |
 | Semgrep token | Credential source → Semgrep API and rule publishing |
 | ADO service-account PAT | Configured AWS parameter → runtime memory → Azure DevOps; no local PAT copy |
 | Proposed fix | Reviewed diff → isolated applicability check → separate Azure DevOps or GitHub branch and PR with reviewers notified |

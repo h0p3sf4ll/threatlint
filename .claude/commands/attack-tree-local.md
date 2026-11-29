@@ -24,7 +24,7 @@ python3 ~/.claude/scripts/appsec_api.py \
 ```
 
 ### 3. Save output
-Filename: `<repo-name>-<branch>-attack-tree-local-<sanitized-target>-YYYY-MM-DD.docx`
+Filename: `<repo-name>-<branch>-attack-tree-local-<sanitized-target>-YYYY-MM-DD.pdf`
 Directory: current working directory
 
 ```bash
@@ -32,10 +32,10 @@ REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 REPO_NAME=$(basename "$REPO_ROOT" | tr '[:upper:]' '[:lower:]' | tr ' ' '-')
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null | tr '/' '-' | tr '[:upper:]' '[:lower:]')
 BRANCH=${BRANCH:-no-branch}
-python3 ~/.claude/scripts/md_to_docx.py /tmp/atree_local_${TIMESTAMP}.md ./${REPO_NAME}-${BRANCH}-<filename>.docx
+python3 ~/.claude/scripts/md_to_pdf.py /tmp/atree_local_${TIMESTAMP}.md ./${REPO_NAME}-${BRANCH}-<filename>.pdf
 rm /tmp/atree_local_${TIMESTAMP}.md
 ```
 
-If `md_to_docx.py` or `python-docx` is not installed, save as `.md` instead by omitting the conversion step.
+If `md_to_pdf.py` is not installed, save as `.md` instead by omitting the conversion step.
 
 Report the saved path. Do not modify any repository source files.

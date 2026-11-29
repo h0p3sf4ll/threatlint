@@ -33,7 +33,7 @@ def configure_parser(actions, description: str | None = None) -> None:
     dast.add_argument("--api-key", help="Provider API key (or OPENAI_API_KEY / ANTHROPIC_API_KEY)")
     dast.add_argument("--resolve", action="store_true", help="After the review, resolve the AVIT in ServiceNow (attach; close FP / note TP)")
     dast.add_argument("--report", help="FP review report for --step resolve (default: WORK/fp_review.md)")
-    dast.add_argument("--docx", help="Word report to attach (default: converted from the report)")
+    dast.add_argument("--pdf", "--docx", dest="document", help="PDF report to attach (default: rendered from the report)")
     dast.add_argument("--yes", action="store_true", help="Apply ServiceNow changes without prompting")
     dast.add_argument("--snow-instance", default=os.environ.get(sn.INSTANCE_ENV, "") or sn.saved_config().get("instance", ""), help="ServiceNow instance URL")
     dast.add_argument("--aws-profile", help="AWS CLI profile with access to the ServiceNow parameters")

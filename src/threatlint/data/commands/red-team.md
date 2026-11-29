@@ -1,5 +1,5 @@
 ---
-description: "Adversarial scenario generation: produce realistic, detailed attack scenarios from multiple threat actor perspectives. Covers kill chain steps, MITRE ATT&CK techniques, detection gaps, and proof-of-concept descriptions. Saves a Word document."
+description: "Adversarial scenario generation: produce realistic, detailed attack scenarios from multiple threat actor perspectives. Covers kill chain steps, MITRE ATT&CK techniques, detection gaps, and proof-of-concept descriptions. Saves a PDF report."
 argument-hint: "Target component, service, or asset to red-team (leave blank for autonomous highest-risk selection)"
 model: claude-opus-5-5
 ---
@@ -33,8 +33,8 @@ After generating scenarios, also produce:
 ## Output
 
 Filename (prefix with `<repo-name>-<branch>-`):
-- No argument: `<repo-name>-<branch>-red-team-YYYY-MM-DD.docx`
-- With target: `<repo-name>-<branch>-red-team-<sanitized-target>-YYYY-MM-DD.docx`
+- No argument: `<repo-name>-<branch>-red-team-YYYY-MM-DD.pdf`
+- With target: `<repo-name>-<branch>-red-team-<sanitized-target>-YYYY-MM-DD.pdf`
 
 Directory: current working directory
 
@@ -48,7 +48,7 @@ TIMESTAMP=$(date +%s)
 
 Write the full report text to `/tmp/red_team_${TIMESTAMP}.md`. Then convert and clean up:
 ```bash
-python3 ~/.claude/scripts/md_to_docx.py /tmp/red_team_${TIMESTAMP}.md ./<filename>.docx
+python3 ~/.claude/scripts/md_to_pdf.py /tmp/red_team_${TIMESTAMP}.md ./<filename>.pdf
 rm /tmp/red_team_${TIMESTAMP}.md
 ```
 

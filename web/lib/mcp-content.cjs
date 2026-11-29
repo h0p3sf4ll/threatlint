@@ -70,13 +70,13 @@ function registerContent({ server, tool, z, id, workspace, reportFor, reports, s
     sessionId: id, reportId: id, confirm: z.literal(true),
   }, ({ sessionId, reportId }) => ({ removed: reports.remove(reportFor(sessionId, reportId)) }), { readOnly: false, destructive: true });
 
-  tool('export_report', 'Export a saved report as base64 byte chunks. Decode and concatenate chunks locally; no HTTP/UI or server path is needed.', {
-    sessionId: id, reportId: id, format: z.enum(['md', 'json', 'docx', 'pdf']).default('md'),
+  tool('export_report', 'Export a saved report as base64 byte chunks: md, json, report-pdf (the full PDF report), pdf (the one-page summary of a finding), or docx (reports saved before PDF export). Decode and concatenate chunks locally; no HTTP/UI or server path is needed.', {
+    sessionId: id, reportId: id, format: z.enum(['md', 'json', 'report-pdf', 'docx', 'pdf']).default('md'),
     findingId: z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/).max(40).optional(),
     offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(256 * 1024).optional(),
   }, async ({ sessionId, reportId, format, findingId, offset = 0, limit = 256 * 1024 }) => {
     const report = reportFor(sessionId, reportId);
-    const mime = { md: 'text/markdown', json: 'application/json', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', pdf: 'application/pdf' };
+    const mime = { md: 'text/markdown', json: 'application/json', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', pdf: 'application/pdf', 'report-pdf': 'application/pdf' };
     let buffer;
     if (format === 'pdf') {
       const cacheKey = JSON.stringify([sessionId, reportId, findingId || null]);
@@ -96,19 +96,19 @@ function registerContent({ server, tool, z, id, workspace, reportFor, reports, s
       try { buffer = await pending; } catch (error) { artifacts.delete(cacheKey); throw error; }
     } else if (format === 'json') buffer = Buffer.from(JSON.stringify({ ...reports.read(report), ...reports.metadata(report) }));
     else {
-      const file = format === 'md' ? report.mdPath : report.docxPath;
-      if (!file || !fs.existsSync(file)) throw new Error('Report format unavailable; Word export requires Python and python-docx');
+      const file = format === 'md' ? report.mdPath : format === 'report-pdf' ? report.pdfPath : report.docxPath;
+      if (!file || !fs.existsSync(file)) throw new Error(format === 'docx' ? 'Word files exist only for reports saved before PDF export; export report-pdf instead' : 'Report format unavailable; the PDF needs Python 3');
       // Read only the requested bytes, including for large artifacts.
       const handle = fs.openSync(file, 'r');
       try {
         const totalBytes = fs.fstatSync(handle).size;
         buffer = Buffer.alloc(Math.max(0, Math.min(limit, totalBytes - offset)));
         const bytes = fs.readSync(handle, buffer, 0, buffer.length, offset);
-        return { filename: `${report.id}.${format}`, mimeType: mime[format], encoding: 'base64', offset, totalBytes,
+        return { filename: `${report.id}.${format === 'report-pdf' ? 'pdf' : format}`, mimeType: mime[format], encoding: 'base64', offset, totalBytes,
           content: buffer.subarray(0, bytes).toString('base64'), nextOffset: offset + bytes < totalBytes ? offset + bytes : null };
       } finally { fs.closeSync(handle); }
     }
-    return { filename: `${report.id}.${format}`, mimeType: mime[format], encoding: 'base64', offset, totalBytes: buffer.length,
+    return { filename: `${report.id}.${format === 'report-pdf' ? 'pdf' : format}`, mimeType: mime[format], encoding: 'base64', offset, totalBytes: buffer.length,
       content: buffer.subarray(offset, offset + limit).toString('base64'), nextOffset: offset + limit < buffer.length ? offset + limit : null };
   });
 }

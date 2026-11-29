@@ -40,7 +40,7 @@ function abortable(promise, signal) {
 }
 function fixture(t, hooks = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-parallel-'));
-  const store = createStore(directory), reports = createReportWriter(store, { convertToWord: async (_md, docx) => { await Promise.resolve(); fs.writeFileSync(docx, 'Synthetic Word artifact'); } });
+  const store = createStore(directory), reports = createReportWriter(store, { convertToPdf: async (_md, docx) => { await Promise.resolve(); fs.writeFileSync(docx, 'Synthetic Word artifact'); } });
   const events = [], calls = [], models = [], removals = [], held = [], pending = [], waiters = [];
   const context = {
     directory, store, reports, events, calls, models, removals,
@@ -68,7 +68,7 @@ function fixture(t, hooks = {}) {
         if (command === 'resolve') {
           const report = args[args.indexOf('--report') + 1], markdown = fs.readFileSync(report, 'utf8');
           assert.ok(markdown.includes(id)); assert.deepEqual([...new Set(markdown.match(/AVIT\d+/g))], [id]);
-          assert.ok(fs.existsSync(args[args.indexOf('--docx') + 1]));
+          assert.ok(fs.existsSync(args[args.indexOf('--pdf') + 1]));
         }
         if (hooks.write) await hooks.write(args, context);
         if (command === 'fix-pr') return { code: 0, stdout: JSON.stringify({ status: 'created', url: 'https://github.com/fixture/repo/pull/1' }), stderr: '' };
@@ -208,7 +208,7 @@ test('Workbench shutdown waits for an active AVIT update and its cleanup, and st
   const writingPromise = new Promise(resolve => { writing = resolve; }), cleaningPromise = new Promise(resolve => { cleaning = resolve; });
   const f = fixture(t, { write: async () => { writing(); await writeGate.promise; }, cleanup: async () => { cleaning(); await cleanupGate.promise; } }), writeGate = f.gate(), cleanupGate = f.gate();
   const { createWorkbench } = require('../server.js');
-  const workbench = createWorkbench({ storageDir: f.directory, runProvider: f.override, integrations: { ...f.integrations, convertToWord: async (_md, docx) => fs.writeFileSync(docx, 'Synthetic Word artifact') } });
+  const workbench = createWorkbench({ storageDir: f.directory, runProvider: f.override, integrations: { ...f.integrations, convertToPdf: async (_md, docx) => fs.writeFileSync(docx, 'Synthetic Word artifact') } });
   await new Promise(resolve => workbench.server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + workbench.server.address().port;
   const socket = new WebSocket(origin.replace('http:', 'ws:'), { origin });

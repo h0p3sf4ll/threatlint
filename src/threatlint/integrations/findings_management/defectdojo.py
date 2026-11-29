@@ -9,7 +9,7 @@ Endpoints used (all under <url>/api/v2/, header `Authorization: Token <token>`):
   GET   findings/?<filters>&limit&offset  a filtered list (follows `next` only on the same base URL)
   GET   tests/{id}/, engagements/{id}/, test_types/{id}/   repository/branch/commit and tool context
   GET   findings/{id}/files/           files already attached (skips re-uploading the same report)
-  POST  findings/{id}/files/           attach the Word report (multipart: title, file)
+  POST  findings/{id}/files/           attach the PDF report (multipart: title, file)
   POST  findings/{id}/notes/           the Threatlint note ({"entry": …})
   PATCH findings/{id}/                 FALSE POSITIVE: false_p=true, active=false, verified=false
                                        TRUE POSITIVE:  verified=true (false_p=false, active=true when it was a FP)

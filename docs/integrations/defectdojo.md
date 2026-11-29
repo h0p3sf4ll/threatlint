@@ -98,7 +98,7 @@ pagination stays on the validated base URL.
 Inspect the matching report section first. To update **only DefectDojo**:
 
 ```bash
-threatlint dojo resolve DOJO-123 --report fp_review.md --docx fp_review.docx --skip-semgrep
+threatlint dojo resolve DOJO-123 --report fp_review.md --pdf fp_review.pdf --skip-semgrep
 ```
 
 The CLI asks first; `--yes` authorizes writes without prompting. `note` asks and changes no status:
@@ -109,7 +109,7 @@ threatlint dojo note DOJO-123 --message "Review blocked: repository archived."
 
 | Verdict | Applied changes, in order |
 | --- | --- |
-| FALSE POSITIVE | Attach Word report; note “Closed by Threatlint as a false positive, see attached report.”; set `false_p=true, active=false, verified=false` |
+| FALSE POSITIVE | Attach PDF report; note “Closed by Threatlint as a false positive, see attached report.”; set `false_p=true, active=false, verified=false` |
 | Evidence-backed TRUE POSITIVE | Attach; note “True positive, see attached report.”; set `verified=true`; if previously false positive, clear `false_p` and reactivate |
 | Conservative TRUE POSITIVE | Attach and note the evidence gaps; do not add a verification claim. The CLI reactivates a finding previously marked false positive |
 

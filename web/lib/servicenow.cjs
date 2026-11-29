@@ -755,13 +755,13 @@ const ONE_PAGER_PREFIX = '[ONE PAGER SUMMARY] ';
 const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
- * Every Threatlint report file for one AVIT or ticket number: AVIT reports ({AVIT}-threatlint-fp-review[-<timestamp>].docx),
- * Workbench reviews ({number}-threatlint-review-<fingerprint>.docx|.md), and the one-page summary of either.
+ * Every Threatlint report file for one AVIT or ticket number: AVIT reports ({AVIT}-threatlint-fp-review[-<timestamp>].pdf|.docx),
+ * Workbench reviews ({number}-threatlint-review-<fingerprint>.pdf|.docx|.md), and the one-page summary of either.
  * Matches src/threatlint/avit_resolve.py report_family.
  */
 function reportFamily(number) {
   const stem = `${escapeRegExp(number)}-threatlint-(?:fp-review(?:-\\d{8}T\\d{12}Z)?|review-[0-9a-f]{20})`;
-  return new RegExp(`^(?:${stem}\\.(?:docx|md)|${escapeRegExp(ONE_PAGER_PREFIX)}${stem}\\.pdf)$`);
+  return new RegExp(`^(?:${stem}\\.(?:pdf|docx|md)|${escapeRegExp(ONE_PAGER_PREFIX)}${stem}\\.pdf)$`);
 }
 
 /** IDs of earlier Threatlint reports for `number` on this record. Unrelated attachments are never listed. */
@@ -819,7 +819,7 @@ async function replaceReports(instance, headers, target, files, fetchImpl, signa
     try { const uploaded = await attachFile(instance, headers, sysId, file, fetchImpl, signal, table); id = fieldValue(uploaded.sys_id?.value ?? uploaded.sys_id); }
     catch (error) { if (signal?.aborted) throw error; }
     if (!SYS_ID_PATTERN.test(id)) {
-      throw new HttpError(index ? `The Word report for ${number} was attached to ${label}, but its one-page summary could not be confirmed; the record was not changed further. Run it again to replace both.`
+      throw new HttpError(index ? `The report for ${number} was attached to ${label}, but its one-page summary could not be confirmed; the record was not changed further. Run it again to replace both.`
         : previous.size ? `The previous Threatlint report for ${number} was removed from ${label}, but the replacement ${file.name} could not be confirmed. Check the record before retrying.`
           : `ServiceNow did not confirm the ${file.name} attachment for ${label}. Check the record before retrying.`, 502);
     }
@@ -888,14 +888,14 @@ const pendingReviewAttachments = new Set();
 /** Attaches a saved review to a verified ticket. Never writes its state, work notes, or other fields. */
 async function attachReview(credentials, value, report, { fetchImpl = fetch, signal } = {}) {
   const number = parseReviewTicket(value);
-  const document = report.docxPath && fs.existsSync(report.docxPath);
-  const filePath = document ? report.docxPath : report.mdPath;
+  const document = require('./report-document.cjs').reportDocument(report);
+  const filePath = document ? document.path : report.mdPath;
   if (!filePath || !fs.existsSync(filePath)) throw new HttpError('No downloadable copy of this review is available', 409);
   const content = fs.readFileSync(filePath);
   const fingerprint = createHash('sha256').update(content).digest('hex').slice(0, 20);
-  const name = `${number}-threatlint-review-${fingerprint}.${document ? 'docx' : 'md'}`;
-  const type = document ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'text/markdown; charset=utf-8';
-  // A Word review always travels with its one-page summary; render it before any write.
+  const name = `${number}-threatlint-review-${fingerprint}.${document ? document.ext : 'md'}`;
+  const type = document ? document.type : 'text/markdown; charset=utf-8';
+  // A PDF review always travels with its one-page summary; render it before any write.
   // A narrative-only review (no structured finding) has nothing to summarize and goes alone.
   const summary = document ? await require('./one-pager.cjs').optionalAttachment(report.mdPath, name, { signal }) : null;
   const files = [{ name, content, type }, ...(summary ? [summary] : [])];

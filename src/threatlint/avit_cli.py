@@ -35,7 +35,7 @@ def add_resolve_parsers(actions) -> None:
     resolve = actions.add_parser("resolve", help="Upload the FP report to the AVIT; close it and tune Semgrep when it is a false positive")
     resolve.add_argument("number", metavar="AVIT")
     resolve.add_argument("--report", required=True, help="FP review report (Markdown) naming the AVIT in Original finding")
-    resolve.add_argument("--docx", required=True, help="Word report to attach (the only file attached to the AVIT)")
+    resolve.add_argument("--pdf", "--docx", dest="document", required=True, help="PDF report to attach (a Word report from an earlier run is also accepted)")
     resolve.add_argument("--attachment-name", help="Filename for the new AVIT report that replaces any previous Threatlint report")
     resolve.add_argument("--semgrep-deployment", help="Semgrep deployment slug when the token can access several")
     resolve.add_argument("--semgrep-rule-hash-id", help="Authoritative ruleHashId for Secrets-product correlation")

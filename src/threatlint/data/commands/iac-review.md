@@ -1,5 +1,5 @@
 ---
-description: "Security review of all IaC: Terraform, Kubernetes, Helm, Dockerfile, docker-compose. Finds misconfigured IAM, open network rules, missing encryption, and hardcoded secrets. Saves a Word document report."
+description: "Security review of all IaC: Terraform, Kubernetes, Helm, Dockerfile, docker-compose. Finds misconfigured IAM, open network rules, missing encryption, and hardcoded secrets. Saves a PDF report."
 argument-hint: "Optional: specific path or IaC tool to focus on (default: all IaC in repository)"
 model: claude-opus-5-5
 ---
@@ -12,7 +12,7 @@ The agent will:
 3. Construct an IaC Inventory and Prioritized Remediation Roadmap
 4. Produce a report with resource name, misconfiguration detail, blast radius, and exact attribute to change
 
-After the agent completes, save the report as a Word document.
+After the agent completes, save the report as a PDF.
 
 ## Output
 
@@ -26,12 +26,12 @@ TIMESTAMP=$(date +%s)
 ```
 
 Filename:
-- No argument: `<repo-name>-<branch>-iac-review-YYYY-MM-DD.docx`
-- With path: `<repo-name>-<branch>-iac-review-<sanitized-path>-YYYY-MM-DD.docx`
+- No argument: `<repo-name>-<branch>-iac-review-YYYY-MM-DD.pdf`
+- With path: `<repo-name>-<branch>-iac-review-<sanitized-path>-YYYY-MM-DD.pdf`
 
-Write the full report text to `/tmp/iac_${TIMESTAMP}.md`. Then convert to Word and remove the temp file:
+Write the full report text to `/tmp/iac_${TIMESTAMP}.md`. Then convert to PDF and remove the temp file:
 ```bash
-python3 ~/.claude/scripts/md_to_docx.py /tmp/iac_${TIMESTAMP}.md "${REPO_ROOT}/<filename>.docx"
+python3 ~/.claude/scripts/md_to_pdf.py /tmp/iac_${TIMESTAMP}.md "${REPO_ROOT}/<filename>.pdf"
 rm /tmp/iac_${TIMESTAMP}.md
 ```
 

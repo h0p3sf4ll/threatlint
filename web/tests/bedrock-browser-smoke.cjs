@@ -39,7 +39,7 @@ async function filesBelow(directory) {
     fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ data: [{ id: 'claude-opus-5-5', display_name: 'Synthetic Claude' }] }) }),
     semgrepVersion: async () => 'synthetic-version',
     threatlintCli: async () => ({ code: 0, stdout: '', stderr: '' }),
-    convertToWord: async () => {},
+    convertToPdf: async () => {},
   }, runProvider: async args => {
     observed.push(args); args.onEvent({ type: 'text_chunk', text: fixture }); return fixture;
   } });

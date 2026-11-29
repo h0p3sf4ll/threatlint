@@ -37,7 +37,7 @@ Semgrep rule-tuning workflow. Do not use a browser or UI for record actions.
 ## Tracker workflow outcomes
 
 The shared CLI keeps its source checkout and report files in a temporary
-directory and removes them after the run. It writes a Word report to each
+directory and removes them after the run. It writes a PDF report to each
 reviewed AVIT. A true positive retains an open AVIT with the report attached.
 A false positive attaches the report, closes the AVIT, triages the matching
 Semgrep finding, and tunes eligible SAST or Secrets rules. SCA false positives
@@ -60,10 +60,10 @@ The agent must keep the workspace read-only and label unrun validation
 **NOT RUN**. For a false positive, require the original Semgrep rule before
 claiming an exact tuned patch; never invent a rule or a passing test result.
 
-Save a findings-file report as a Word document in the repository root, or the
+Save a findings-file report as a PDF in the repository root, or the
 current directory when there is no repository. Use the filename
-`<repo-name>-<branch>-fp-review-YYYY-MM-DD.docx` and the bundled
-`md_to_docx.py` converter. Confirm the saved path. This local output rule does
+`<repo-name>-<branch>-fp-review-YYYY-MM-DD.pdf` and the bundled
+`md_to_pdf.py` converter. Confirm the saved path. This local output rule does
 not apply to tracker reviews, whose reports are stored as AVIT attachments.
 
 

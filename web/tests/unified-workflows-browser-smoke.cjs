@@ -11,7 +11,7 @@ const { createWorkbench } = require('../server.js');
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-unified-browser-'));
   const app = createWorkbench({ storageDir: directory, runProvider: async () => JSON.stringify({ verdicts: [{ id: 'FP-001', disposition: 'TRUE POSITIVE',
     rationale: 'Synthetic fixture review', evidence: 'src/query.js:2', confidence: 'PLAUSIBLE', proposedFix: 'Bind parameters', acceptanceCriteria: ['Regression assertion'] }] }),
-  integrations: { convertToWord: async () => {}, semgrepEngineStatus: async () => ({ engine: 'pro', descriptor: 'Semgrep Pro — synthetic verified engine' }),
+  integrations: { convertToPdf: async () => {}, semgrepEngineStatus: async () => ({ engine: 'pro', descriptor: 'Semgrep Pro — synthetic verified engine' }),
     fetchImpl: async url => ({ ok: true, json: async () => url.includes('/issues/') ? { number: 42, title: 'SQL injection', body: 'semgrep src/query.js:2', labels: [{ name: 'high' }], state: 'open' } : { id: 1 } }) } });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${app.server.address().port}`;

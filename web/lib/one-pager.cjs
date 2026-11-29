@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * The one-page PDF summary that accompanies every Finding Review Word report sent to a tracker.
+ * The one-page PDF summary that accompanies every Finding Review PDF report sent to a tracker.
  * The Python package renders it (threatlint/one_pager.py), so the CLI, headless runs, and the Workbench share one layout.
  */
 const fs = require('node:fs');
@@ -13,14 +13,14 @@ const PREFIX = '[ONE PAGER SUMMARY] ';
 const PDF_TYPE = 'application/pdf';
 const FINDING_ID = /^[A-Z][A-Z0-9]*-\d+$/;
 
-/** `[ONE PAGER SUMMARY] <Word report name>.pdf`, so the pair sorts and reads together. */
-function attachmentName(wordName) {
-  return `${PREFIX}${path.basename(wordName).replace(/\.docx$/i, '')}.pdf`;
+/** `[ONE PAGER SUMMARY] <report name>.pdf`, so the pair sorts and reads together. */
+function attachmentName(reportName) {
+  return `${PREFIX}${path.basename(reportName).replace(/\.(?:docx|pdf)$/i, '')}.pdf`;
 }
 
 /**
  * Renders the summary of one finding in a saved Markdown report. options: { avit, findingId, signal, runCli }.
- * Throws an HttpError when the PDF cannot be produced, so callers attach nothing rather than a Word report alone.
+ * Throws an HttpError when the PDF cannot be produced, so callers attach nothing rather than a report alone.
  */
 async function render(mdPath, { avit = '', findingId = '', signal, runCli = require('./avit-batch.cjs').runCli } = {}) {
   if (!mdPath || !fs.existsSync(mdPath)) throw new HttpError('The Markdown report for the one-page summary is unavailable', 409);
@@ -44,7 +44,7 @@ async function render(mdPath, { avit = '', findingId = '', signal, runCli = requ
   }
 }
 
-/** The attachment object ({ name, content, type }) for a Word report attachment name. */
+/** The attachment object ({ name, content, type }) for a report attachment name. */
 async function attachment(mdPath, wordName, options = {}) {
   return { name: attachmentName(wordName), content: await render(mdPath, options), type: PDF_TYPE };
 }

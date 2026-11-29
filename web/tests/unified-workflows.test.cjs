@@ -89,7 +89,7 @@ test('Jira pagination and ADO batch reads retain all returned tickets', async ()
 
 test('ticket triage and multi-source metrics share the real routes and saved report store', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-unified-api-'));
-  const app = createWorkbench({ storageDir: directory, integrations: { convertToWord: async () => {}, fetchImpl: async url => {
+  const app = createWorkbench({ storageDir: directory, integrations: { convertToPdf: async () => {}, fetchImpl: async url => {
     if (url.includes('/issues/')) return json({ number: 42, title: 'SQL injection', body: 'Trivy reports a vulnerable dependency', labels: [{ name: 'high' }], state: 'open' });
     if (url.includes('/issues?')) return json([{ number: 42, title: 'SQL injection', body: '', labels: [], state: 'open' }]);
     return json({ id: 1 });
@@ -140,7 +140,7 @@ test('scanner tuning rejects unproven verdicts and targets SonarQube or Trivy wi
   fs.writeFileSync(path.join(directory, 'package-lock.json'), '{"lockfileVersion":3}');
   const calls = [];
   let approved, policyFile;
-  const app = createWorkbench({ storageDir: directory, integrations: { convertToWord: async () => {}, securityScannerCli: async (_args, options) => {
+  const app = createWorkbench({ storageDir: directory, integrations: { convertToPdf: async () => {}, securityScannerCli: async (_args, options) => {
     policyFile = options.env.THREATLINT_REVIEWED_TRIVY_POLICY;
     approved = JSON.parse(fs.readFileSync(policyFile, 'utf8'));
     return { code: 0, stdout: JSON.stringify({ status: 'partial', findings: [], engines: [], coverage: { status: 'partial' } }) };

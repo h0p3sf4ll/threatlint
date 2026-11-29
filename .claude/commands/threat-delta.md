@@ -1,5 +1,5 @@
 ---
-description: "Compare two threat model reports to surface new risks, resolved findings, regressions, and severity changes. Saves a delta report as a Word document."
+description: "Compare two threat model reports to surface new risks, resolved findings, regressions, and severity changes. Saves a delta report as a PDF."
 argument-hint: "Previous report path or git ref (e.g., path/to/old-report.md, HEAD~1, main)"
 model: claude-opus-5-5
 ---
@@ -18,7 +18,7 @@ From `$ARGUMENTS`:
 - If blank: look for the most recent report file in the current directory and repo root
 
 ```bash
-find . -maxdepth 2 \( -name "threat-model-*.md" -o -name "threat-model-*.docx" \) 2>/dev/null | sort | tail -2
+find . -maxdepth 2 \( -name "threat-model-*.md" -o -name "threat-model-*.pdf" -o -name "threat-model-*.docx" \) 2>/dev/null | sort | tail -2
 ```
 
 ### 2. Locate the current report
@@ -50,7 +50,7 @@ One paragraph summarizing whether the overall risk posture improved, regressed, 
 
 ### 4. Save output
 
-Filename: `<repo-name>-<branch>-threat-delta-YYYY-MM-DD.docx`
+Filename: `<repo-name>-<branch>-threat-delta-YYYY-MM-DD.pdf`
 Directory: current working directory
 
 ```bash
@@ -63,7 +63,7 @@ TIMESTAMP=$(date +%s)
 
 Write the full report text to `/tmp/delta_${TIMESTAMP}.md`. Then convert and clean up:
 ```bash
-python3 ~/.claude/scripts/md_to_docx.py /tmp/delta_${TIMESTAMP}.md ./${REPO_NAME}-${BRANCH}-threat-delta-YYYY-MM-DD.docx
+python3 ~/.claude/scripts/md_to_pdf.py /tmp/delta_${TIMESTAMP}.md ./${REPO_NAME}-${BRANCH}-threat-delta-YYYY-MM-DD.pdf
 rm /tmp/delta_${TIMESTAMP}.md
 ```
 

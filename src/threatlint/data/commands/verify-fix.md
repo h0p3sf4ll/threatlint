@@ -70,7 +70,7 @@ REMEDIATED / PARTIALLY FIXED / STILL PRESENT / REGRESSED
 [Reproduce the original exploit path and confirm it is blocked]
 ```
 
-Save the report to a temp file and convert to Word:
+Save the report to a temp file and convert to PDF:
 ```bash
 REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 REPO_NAME=$(basename "$REPO_ROOT" | tr '[:upper:]' '[:lower:]' | tr ' ' '-')
@@ -81,7 +81,7 @@ TIMESTAMP=$(date +%s)
 
 Write the report text to `/tmp/verify_${TIMESTAMP}.md`. Then convert and clean up:
 ```bash
-python3 ~/.claude/scripts/md_to_docx.py /tmp/verify_${TIMESTAMP}.md ${REPO_NAME}-${BRANCH}-verify-<finding-id>-YYYY-MM-DD.docx
+python3 ~/.claude/scripts/md_to_pdf.py /tmp/verify_${TIMESTAMP}.md ${REPO_NAME}-${BRANCH}-verify-<finding-id>-YYYY-MM-DD.pdf
 rm /tmp/verify_${TIMESTAMP}.md
 ```
 

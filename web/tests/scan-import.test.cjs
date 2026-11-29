@@ -13,7 +13,7 @@ const { parseMultipart, JSON_LIMIT } = require('../lib/routes/scan-import.cjs');
 const { parseReport } = require('../lib/reports.cjs');
 const servicenow = require('../lib/servicenow.cjs');
 const { CONSERVATIVE_NOTE } = require('../lib/finding-disposition.cjs');
-const { convertToWord } = require('./helpers/docx.cjs');
+const { convertToPdf } = require('./helpers/pdf.cjs');
 const { makePdf, page } = require('./helpers/pdf-fixture.cjs');
 
 const FIXTURES = path.join(__dirname, 'fixtures/scan-import');
@@ -285,9 +285,9 @@ describe('ServiceNow resolve for imported reports', () => {
     assert.ok(calls[0].args.includes('--resolve-avits') && calls[0].args.includes('--yes'));
     assert.ok(!calls[0].args.includes('--skip-rule-tuning') && !calls[0].args.includes('--skip-semgrep'));
   });
-  it('requires the Word attachment receipt for a closed false positive', async () => {
+  it('requires the PDF attachment receipt for a closed false positive', async () => {
     await assert.rejects(scan.reviewSemgrepAvit(AVIT, { body: { provider: 'claude-code' }, credentials: CREDENTIALS,
-      integrations: { threatlintCli: async () => ({ code: 0, stderr: '', stdout: '  ✓ Closed as false positive\n  ✓ Semgrep ignored 1 finding(s) as false_positive\n' + JSON.stringify({ outcomes: [{ avit: AVIT, completed: true, kind: 'sast', disposition: 'FALSE POSITIVE' }] }) }) } }), /both Word attachment and false-positive closure/);
+      integrations: { threatlintCli: async () => ({ code: 0, stderr: '', stdout: '  ✓ Closed as false positive\n  ✓ Semgrep ignored 1 finding(s) as false_positive\n' + JSON.stringify({ outcomes: [{ avit: AVIT, completed: true, kind: 'sast', disposition: 'FALSE POSITIVE' }] }) }) } }), /both report attachment and false-positive closure/);
   });
   it('retains a verified closure with independent tuning and triage decisions', async () => {
     const outcome = { avit: AVIT, completed: true, kind: 'sast', disposition: 'FALSE POSITIVE', status: 'rule_not_tuned',
@@ -296,7 +296,7 @@ describe('ServiceNow resolve for imported reports', () => {
       integrations: { threatlintCli: async () => ({ code: 0, stderr: '', stdout: '  ✓ Attached report.docx\n  ✓ Closed as false positive\n  ✓ Published org-private rule x.tuned\n'
         + JSON.stringify({ type: 'finding_review_result', outcomes: [outcome] }) }) } });
     assert.ok(result.closed && !result.tuned);
-    assert.match(result.detail, /Word report attached.*Closed as false positive.*Rule not tuned.*safe fixture.*Five peers/);
+    assert.match(result.detail, /PDF report attached.*Closed as false positive.*Rule not tuned.*safe fixture.*Five peers/);
   });
   it('reports a blocked review for this AVIT without sending another tracker write', async () => {
     const calls = [];
@@ -333,7 +333,7 @@ describe('Scan import routes', () => {
       prompts.push(args);
       if (args.model === 'fixture-credit-failure') throw new Error('Your credit balance is too low to run the selected model.');
       return verdictsFor(args.userMessage);
-    }, integrations: { convertToWord, fetchImpl: fakeServiceNow(snowCalls) } });
+    }, integrations: { convertToPdf, fetchImpl: fakeServiceNow(snowCalls) } });
     await new Promise(resolve => instance.server.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${instance.server.address().port}`;
     ({ sessionId: workspaceId } = await api('/api/session/local', { repoPath: root }).then(response => response.body));
@@ -391,7 +391,7 @@ describe('Scan import routes', () => {
     assert.doesNotMatch(prompts.at(-1).userMessage, /example-review-cookie/);
     assert.equal(prompts.at(-1).apiKey, undefined);
     assert.ok(job.reportId);
-    assert.equal(job.report.sessionId, workspaceId); assert.ok(job.report.previewUrl && job.report.mdUrl && job.report.docxUrl);
+    assert.equal(job.report.sessionId, workspaceId); assert.ok(job.report.previewUrl && job.report.mdUrl && job.report.pdfUrl);
     const listed = (await api(`/api/session/${workspaceId}/reports`)).body;
     const report = listed.find(item => item.id === job.reportId);
     assert.equal(report.title, job.title); assert.equal(report.agentId, 'appsec-fp-reviewer');
@@ -399,8 +399,8 @@ describe('Scan import routes', () => {
     assert.equal(md.status, 200); assert.match(md.body.toString(), /\*\*Original finding\*\*: 11111111-aaaa-bbbb-cccc-000000000001; CrossSiteScripting; Invicti;/);
     assert.match(md.headers.get('content-disposition'), /Finding-Review-Invicti-DAST-shop.example.test-2026-10-20.*\.md/);
     assert.doesNotMatch(md.body.toString(), /abc123SESSIONVALUE456|eyJhbGciOiJIUzI1NiJ9/);
-    const docx = await api(report.docxUrl);
-    assert.equal(docx.status, 200); assert.equal(docx.body.toString(), 'PK-docx');
+    const pdf = await api(report.pdfUrl);
+    assert.equal(pdf.status, 200); assert.equal(pdf.body.toString(), '%PDF-test');
     const preview = (await api(report.previewUrl)).body;
     assert.deepEqual(preview.findings.map(finding => finding.disposition), ['TRUE POSITIVE', 'FALSE POSITIVE']);
     assert.ok(events.some(event => event.type === 'scan_import_update' && event.id === job.id && event.status === 'triaging'));
@@ -474,7 +474,7 @@ describe('Scan import routes', () => {
     assert.doesNotMatch(markdown, /example-sensitive-value|example-cookie-value/);
     const preview = (await api(job.report.previewUrl)).body;
     assert.equal(preview.findings[0].disposition, 'TRUE POSITIVE');
-    assert.equal((await api(job.report.docxUrl)).status, 200);
+    assert.equal((await api(job.report.pdfUrl)).status, 200);
   });
 
   it('forwards Bedrock credentials and region for scan triage without persisting the key', async () => {
@@ -521,9 +521,9 @@ describe('Scan import routes', () => {
     assert.equal(patches[0].work_notes, 'Closed by Threatlint as a false positive, see attached report.'); assert.equal(patches[0].state, '3'); assert.equal(patches[0].substate, '3');
     assert.deepEqual(patches[1], { work_notes: 'True positive, see attached report.' });
     const attached = snowCalls.filter(call => call.url.includes('/attachment/file')).map(call => [new URL(call.url).searchParams.get('file_name'), call.options.headers['Content-Type']]);
-    assert.deepEqual(attached.map(([name]) => name), [`${AVIT}-threatlint-fp-review.docx`, `[ONE PAGER SUMMARY] ${AVIT}-threatlint-fp-review.pdf`,
-      `${AVIT2}-threatlint-fp-review.docx`, `[ONE PAGER SUMMARY] ${AVIT2}-threatlint-fp-review.pdf`], 'each AVIT gets its Word report and one-page summary');
-    assert.deepEqual(attached.filter(([name]) => name.endsWith('.pdf')).map(([, type]) => type), ['application/pdf', 'application/pdf']);
+    assert.deepEqual(attached.map(([name]) => name), [`${AVIT}-threatlint-fp-review.pdf`, `[ONE PAGER SUMMARY] ${AVIT}-threatlint-fp-review.pdf`,
+      `${AVIT2}-threatlint-fp-review.pdf`, `[ONE PAGER SUMMARY] ${AVIT2}-threatlint-fp-review.pdf`], 'each AVIT gets its PDF report and one-page summary');
+    assert.deepEqual(attached.filter(([name]) => name.endsWith('.pdf')).map(([, type]) => type), ['application/pdf', 'application/pdf', 'application/pdf', 'application/pdf']);
     assert.ok(snowCalls.filter(call => call.url.includes('/attachment/file') && call.url.includes('.pdf')).every(call => Buffer.from(call.options.body).subarray(0, 5).toString() === '%PDF-'));
     assert.ok(snowCalls.every(call => call.options.redirect === 'error'));
     const after = (await api(`/api/scan-import/${job.id}`)).body;
@@ -556,7 +556,7 @@ describe('Scan import routes', () => {
     const uploads = calls.filter(call => new URL(call.url).pathname === '/api/now/attachment/file');
     assert.deepEqual(uploads.map(call => new URL(call.url).searchParams.get('table_name')), [ISST_TABLE, ISST_TABLE, 'sc_task', 'sc_task']);
     assert.deepEqual(uploads.map(call => /^\[ONE PAGER SUMMARY\] .+\.pdf$/.test(new URL(call.url).searchParams.get('file_name'))), [false, true, false, true],
-      'the Word review is followed by its one-page summary');
+      'the PDF review is followed by its one-page summary');
     assert.ok(uploads.every(call => new URL(call.url).searchParams.get('table_sys_id') === SYS_ID));
   });
 
@@ -569,7 +569,7 @@ describe('Scan import routes', () => {
     const result = await api('/api/servicenow/attach-review', { ...data, confirm: true });
     assert.equal(result.status, 200, JSON.stringify(result.body));
     const first = result.body.actions[0].attachments[0];
-    assert.match(first.name, /^AVIT\d+-threatlint-review-[0-9a-f]+\.docx$/);
+    assert.match(first.name, /^AVIT\d+-threatlint-review-[0-9a-f]+\.pdf$/);
     // ServiceNow cannot overwrite an attachment: attaching again deletes the earlier copy, then uploads the new one.
     const beforeRepeat = snowCalls.length;
     const repeated = await api('/api/servicenow/attach-review', { ...data, confirm: true });

@@ -27,7 +27,7 @@ const integrations = {
   fetchImpl: async () => { throw new Error('No external requests in the preferences test'); },
   semgrepVersion: async () => 'fixture',
   threatlintCli: async () => ({ code: 0, stdout: '', stderr: '' }),
-  convertToWord: async () => {},
+  convertToPdf: async () => {},
 };
 
 async function start(storage) {

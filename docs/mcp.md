@@ -35,8 +35,8 @@ npm --prefix web ci
 ```
 
 Use an active Python virtual environment if preferred. `THREATLINT_PYTHON` can select its
-absolute interpreter path; this interpreter needs the Threatlint package and `python-docx`
-for scanning, CLI-backed integrations, and Word output. On Windows, `py -3 -m pip install -e .`
+absolute interpreter path; this interpreter needs the Threatlint package
+for scanning, CLI-backed integrations, and PDF output. On Windows, `py -3 -m pip install -e .`
 can install into your selected Python. Optional Semgrep and Trivy engines must be installed
 separately; they are not required for baseline scans.
 

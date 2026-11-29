@@ -176,7 +176,7 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
       try { return res.json({ ...reports.read(report), ...reports.metadata(report) }); }
       catch { return res.status(404).json({ error: 'The report file is no longer available' }); }
     }
-    const filePath = { md: report.mdPath, docx: report.docxPath }[fmt];
+    const filePath = { md: report.mdPath, pdf: report.pdfPath, docx: report.docxPath }[fmt];
     if (!filePath || !fs.existsSync(filePath)) return res.status(404).json({ error: 'Report format unavailable' });
     const name = report.title ? report.title.normalize('NFKD').replace(/[^\w.-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 120) : '';
     return res.download(filePath, `${name || `threatlint-${agentId}-${ts}`}.${fmt}`);

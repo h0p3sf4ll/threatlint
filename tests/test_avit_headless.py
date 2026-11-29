@@ -47,21 +47,21 @@ def test_headless_batch_attaches_each_verdict_from_temporary_artifacts(monkeypat
         return f"# False Positive Review\n\n#### [FP-001] — Finding\n**Original finding**: {avit}; js.rule; Semgrep; src/flagged.js:2\n**Disposition**: {disposition}\n**Confidence**: CONFIRMED\n**Evidence**: `src/flagged.js:2` uses a literal.\n**Verified Safe Behavior**: The literal cannot be influenced by a caller.\n"
 
     monkeypatch.setattr(codex_cli, "run_agent", model)
-    monkeypatch.setattr(dast, "to_docx", lambda _markdown, docx: Path(docx).write_bytes(b"word report"))
+    monkeypatch.setattr(dast, "to_pdf", lambda _markdown, pdf: Path(pdf).write_bytes(b"%PDF-report"))
     resolved = []
 
     def resolve(call):
         assert call.attachment_name.startswith(f"{call.number}-threatlint-fp-review-")
-        assert call.attachment_name.endswith("Z.docx")
+        assert call.attachment_name.endswith("Z.pdf")
         assert call.require_complete_semgrep is True
-        resolved.append((call.number, Path(call.report).read_text(), Path(call.docx).read_bytes(), call.yes, call.checkout))
+        resolved.append((call.number, Path(call.report).read_text(), Path(call.document).read_bytes(), call.yes, call.checkout))
         return 0
 
     monkeypatch.setattr(avit_resolve, "cmd_resolve", resolve)
     assert avit_headless.run(args, "reviewer instructions", "", "1.99") == 0
     assert [row[0] for row in resolved] == [AVIT_FP, AVIT_TP]
     assert ["FALSE POSITIVE" in row[1] for row in resolved] == [True, False]
-    assert all(row[2] == b"word report" and row[3] is True for row in resolved)
+    assert all(row[2] == b"%PDF-report" and row[3] is True for row in resolved)
     assert all("Evidence for " + row[0] in row[2] for row in reviewed)
     assert all(not Path(row[1]).exists() for row in reviewed), "temporary checkouts must be removed"
 
@@ -88,7 +88,7 @@ def test_headless_true_positive_runs_draft_pr_after_report_writeback(monkeypatch
 
     monkeypatch.setattr(avit_headless, "_run_review_model", review)
     monkeypatch.setattr(avit_evidence, "assess_review", lambda *_: {"status": "ready", "issues": [], "prompt": ""})
-    monkeypatch.setattr(dast, "to_docx", lambda _md, docx: Path(docx).write_bytes(b"PKword"))
+    monkeypatch.setattr(dast, "to_pdf", lambda _md, pdf: Path(pdf).write_bytes(b"%PDF-word"))
     calls = []
     monkeypatch.setattr(avit_resolve, "cmd_resolve", lambda _args: calls.append("resolve") or 0)
 
@@ -107,7 +107,7 @@ def test_headless_true_positive_runs_draft_pr_after_report_writeback(monkeypatch
     monkeypatch.setattr(avit_pr, "create_fix_pr", publish)
     outcome = avit_headless._review_one(args, _item(AVIT_TP), "https://test.service-now.com", "reviewer", "", "1.99")
     assert outcome["completed"] is (pr_status not in ("error", "spawn-error"))
-    assert outcome["report_bytes"] == b"PKword", "a PR failure must preserve the completed report outcome"
+    assert outcome["report_bytes"] == b"%PDF-word", "a PR failure must preserve the completed report outcome"
     if pr_status == "disabled":
         assert calls == ["resolve"] and "pull_request" not in outcome
     else:
@@ -133,9 +133,9 @@ def test_no_resolve_when_word_report_fails_but_later_avit_continues(monkeypatch)
         converted.append(markdown)
         if len(converted) == 1:
             raise RuntimeError("converter failed")
-        Path(docx).write_bytes(b"word report")
+        Path(docx).write_bytes(b"%PDF-report")
 
-    monkeypatch.setattr(dast, "to_docx", convert)
+    monkeypatch.setattr(dast, "to_pdf", convert)
     resolved = []
     monkeypatch.setattr(avit_resolve, "cmd_resolve", lambda call: resolved.append(call.number) or 0)
     assert avit_headless.run(args, "reviewer", "", "1.99") == 1
@@ -250,7 +250,7 @@ def test_headless_rule_repair_precedes_any_avit_write(monkeypatch):
                         prompts.append(prompt) or next(responses))
     proof = []
     monkeypatch.setattr(avit_headless, "_prove_tuned_rule", lambda *_args: proof.append("validated"))
-    monkeypatch.setattr(dast, "to_docx", lambda _markdown, docx: Path(docx).write_bytes(b"PKword"))
+    monkeypatch.setattr(dast, "to_pdf", lambda _markdown, pdf: Path(pdf).write_bytes(b"%PDF-word"))
     writes = []
     monkeypatch.setattr(avit_resolve, "cmd_resolve", lambda _args: writes.append("resolved") or 0)
     outcome = avit_headless._review_one(args, item, "https://test.service-now.com", "reviewer", "", "1.99")
@@ -323,7 +323,7 @@ def test_headless_reports_fp_closure_independently_from_semgrep(monkeypatch, cap
     resolved = []
     def resolve(call):
         resolved.append(call.number)
-        assert Path(call.docx).read_bytes() == b"PKword"
+        assert Path(call.document).read_bytes() == b"%PDF-word"
         assert avit_headless.verdict_for(Path(call.report).read_text(), AVIT_FP)["disposition"] == "FALSE POSITIVE"
         assert call.skip_rule_tuning == (case not in ("scope", "publication", "uncertain"))
         if case == "scope":
@@ -337,7 +337,7 @@ def test_headless_reports_fp_closure_independently_from_semgrep(monkeypatch, cap
 
     monkeypatch.setattr(avit_headless, "_run_review_model", model)
     monkeypatch.setattr(avit_headless, "_prove_tuned_rule", prove)
-    monkeypatch.setattr(dast, "to_docx", lambda _md, docx: Path(docx).write_bytes(b"PKword"))
+    monkeypatch.setattr(dast, "to_pdf", lambda _md, pdf: Path(pdf).write_bytes(b"%PDF-word"))
     monkeypatch.setattr(avit_resolve, "cmd_resolve", resolve)
     assert avit_headless.run(args, "reviewer", "", "1.99") == 0, "Semgrep follow-ups never fail the review"
     assert len(prompts) == reviews
@@ -373,8 +373,8 @@ def test_isst_discovery_drives_same_avit_review_and_summary(monkeypatch):
     def review(_args, item, *_rest, **_kwargs):
         avit = item["fields"]["number"]
         return {"avit": avit, "disposition": "FALSE POSITIVE" if avit == AVIT_FP else "TRUE POSITIVE",
-                "completed": True, "attachment_name": f"{avit}-threatlint-fp-review.docx",
-                "report_bytes": b"PKword" if avit == AVIT_TP else b""}
+                "completed": True, "attachment_name": f"{avit}-threatlint-fp-review.pdf",
+                "report_bytes": b"%PDF-word" if avit == AVIT_TP else b""}
 
     monkeypatch.setattr(avit_headless, "_review_one", review)
     monkeypatch.setattr(isst, "summarize", lambda _instance, _token, _record, result: outcomes.extend(result))
@@ -402,7 +402,7 @@ def test_repeated_isst_inputs_review_shared_avits_once_and_summarize_each(monkey
         number = item["fields"]["number"]
         reviewed.append(number)
         return {"avit": number, "disposition": "TRUE POSITIVE", "completed": True,
-                "attachment_name": f"{number}-threatlint-fp-review.docx", "report_bytes": b"PKword"}
+                "attachment_name": f"{number}-threatlint-fp-review.pdf", "report_bytes": b"%PDF-word"}
 
     monkeypatch.setattr(avit_headless, "_review_one", review)
     monkeypatch.setattr(isst, "summarize", lambda _instance, _token, record, outcomes:
@@ -520,7 +520,7 @@ def _overturn_setup(monkeypatch, revisions, prepare_fix=False, readiness=None):
     monkeypatch.setattr(avit_headless, "_prove_tuned_rule", prove)
     if readiness is not None:
         monkeypatch.setattr(avit_evidence, "assess_review", readiness)
-    monkeypatch.setattr(dast, "to_docx", lambda _md, docx: Path(docx).write_bytes(b"PKword"))
+    monkeypatch.setattr(dast, "to_pdf", lambda _md, pdf: Path(pdf).write_bytes(b"%PDF-word"))
     resolved = []
     monkeypatch.setattr(avit_resolve, "cmd_resolve", lambda call: resolved.append(call) or 0)
     return args, prompts, resolved
@@ -534,7 +534,7 @@ def test_tuning_repair_that_finds_a_true_positive_reports_it_and_keeps_the_avit_
     assert call.skip_rule_tuning is False
     out = capsys.readouterr().out
     assert "found a TRUE POSITIVE; continuing as a true positive (the AVIT stays open)" in out
-    assert "TRUE POSITIVE · Word report ready" in out
+    assert "TRUE POSITIVE · PDF report ready" in out
 
 
 def test_overturned_report_carries_the_disposition_history(monkeypatch):

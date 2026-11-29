@@ -44,7 +44,7 @@ Reviewable integrations (findings management and scanning) implement these membe
 | `describe(disposition)` | The confirmation prompt text for each verdict |
 | `resolve(url, token, item, verdict, *, files, args)` | Write the verdict back. Return `{"reference", "disposition", "action", "closed", ...}` |
 | `note(url, token, item, message)` | Add a note without changing status |
-| `attach(...)` | Findings management only: upload the Word report |
+| `attach(...)` | Findings management only: upload the PDF report |
 
 An **item** is a plain dict: `reference`, `id`, `title`, `severity`, `kind`, `web_url`, `fields`
 (flat, untrusted strings) and `context` (`scm_tool`, `organization`, `project`, `repository`, `branch`,

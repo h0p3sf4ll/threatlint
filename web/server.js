@@ -63,7 +63,7 @@ function buildInfo() {
 /**
  * options: storageDir, sourceManagers, runtimeScanner (test seams),
  * runProvider (replaces model calls for reviews and conversations in tests/recordings),
- * integrations ({ semgrepVersion, fetchImpl, readParameterStore, semgrepToken, threatlintCli, convertToWord } for external I/O).
+ * integrations ({ semgrepVersion, fetchImpl, readParameterStore, semgrepToken, threatlintCli, convertToPdf } for external I/O).
  */
 function createWorkbench(options = {}) {
   // OS certificate store and the user's PATH, so gateways behind TLS inspection and CLIs like `gh` work from the Dock.
@@ -72,7 +72,7 @@ function createWorkbench(options = {}) {
   app.disable('x-powered-by');
   const server = http.createServer(app);
   const store = createStore(options.storageDir ?? defaultStorageDir());
-  const reports = createReportWriter(store, { convertToWord: options.integrations?.convertToWord });
+  const reports = createReportWriter(store, { convertToPdf: options.integrations?.convertToPdf });
   const scm = options.sourceManagers || createSourceManagers();
   const activateSavedSource = createSavedSourceActivator(scm);
   const resolveSource = require('./lib/source-context.cjs').createSourceResolver({ scm, store });

@@ -10,7 +10,7 @@ const { createStore } = require('../lib/store.cjs');
 const { createReportWriter } = require('../lib/report-writer.cjs');
 const { createDesignInputs } = require('../lib/design-inputs.cjs');
 const { createScanImports } = require('../lib/scan-import.cjs');
-const { convertToWord } = require('./helpers/docx.cjs');
+const { convertToPdf } = require('./helpers/pdf.cjs');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes; }); return { promise, resolve }; };
 const settings = { provider: 'lmstudio', model: 'fixture' };
@@ -20,7 +20,7 @@ function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-workflow-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const store = createStore(root), sessionId = store.create(root);
-  const reports = createReportWriter(store, { convertToWord });
+  const reports = createReportWriter(store, { convertToPdf });
   return { root, store, reports, sessionId };
 }
 

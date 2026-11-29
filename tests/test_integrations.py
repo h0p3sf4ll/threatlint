@@ -229,7 +229,7 @@ def _resolve_args(tmp_path, disposition, **extra):
     report, docx = tmp_path / "fp.md", tmp_path / "fp.docx"
     report.write_text(REPORT.format(disposition=disposition), encoding="utf-8")
     docx.write_bytes(DOCX)
-    values = {"command": "dojo", "integration_command": "resolve", "reference": "DOJO-123", "report": str(report), "docx": str(docx), "url": DOJO,
+    values = {"command": "dojo", "integration_command": "resolve", "reference": "DOJO-123", "report": str(report), "document": str(docx), "url": DOJO,
               "aws_profile": None, "yes": True, "skip_semgrep": True, "skip_rule_tuning": True, "semgrep_deployment": None, "checkout": None, "keep_checkout": False}
     values.update(extra)
     return types.SimpleNamespace(**values)
@@ -374,7 +374,7 @@ def test_sonar_search_queries_vulnerabilities_and_hotspots_for_the_branch(monkey
 def _sonar_args(tmp_path, reference, disposition, **extra):
     report = tmp_path / "fp.md"
     report.write_text(REPORT.replace("DOJO-123", reference).format(disposition=disposition), encoding="utf-8")
-    values = {"command": "sonar", "integration_command": "resolve", "reference": reference, "report": str(report), "docx": None, "report_url": "https://wiki.example.test/reports/42",
+    values = {"command": "sonar", "integration_command": "resolve", "reference": reference, "report": str(report), "document": None, "report_url": "https://wiki.example.test/reports/42",
               "url": SONAR, "aws_profile": None, "yes": True}
     values.update(extra)
     return types.SimpleNamespace(**values)

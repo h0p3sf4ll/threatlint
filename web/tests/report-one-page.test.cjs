@@ -34,7 +34,7 @@ test('a saved report downloads a one-page PDF for the default or selected findin
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-test-onepager-'));
   const repo = path.join(dir, 'repo');
   fs.mkdirSync(repo);
-  const workbench = createWorkbench({ storageDir: dir, integrations: { convertToWord: async () => {} } });
+  const workbench = createWorkbench({ storageDir: dir, integrations: { convertToPdf: async () => {} } });
   try {
     const sessionId = workbench.store.create(repo);
     const report = await workbench.generateReport('appsec-fp-reviewer', REVIEW, sessionId);

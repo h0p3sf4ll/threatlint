@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "reportStyle": "Write for two readers: a leader who decides from the executive summary, and a developer who fixes from each finding. Keep every heading, field label, finding ID, severity, confidence, disposition, and PROPOSED / NOT RUN marker exactly as the report format specifies; they are parsed. Within that structure, be brief. Lead the executive summary with the decision and the few actions that matter; keep it to what fits on one page, with no methodology or background. For each finding, state what is wrong and where (file:line), why it matters in one or two sentences, then the fix; put the exact code change before supporting discussion. Say each thing once: refer to a finding by its ID instead of restating its evidence in later sections. Keep table cells to a short phrase and put explanation in the text; a table the format does not define has at most four columns. Leave out optional sections that have nothing to report; for a required section write \"None\".",
   "agents": {
     "appsec-threat-modeler": {
       "evidenceMode": "source",

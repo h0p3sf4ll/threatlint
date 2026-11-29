@@ -11,7 +11,7 @@ const { createWorkbench } = require('../server.js');
 const { closeAvitAsFalsePositive } = require('../lib/servicenow.cjs');
 const { matchFindings, ignoreAsFalsePositive, validateTarget } = require('../lib/semgrep-cloud.cjs');
 const { avitFor } = require('../lib/routes/triage.cjs');
-const { convertToWord } = require('./helpers/docx.cjs');
+const { convertToPdf } = require('./helpers/pdf.cjs');
 
 const INSTANCE = 'https://example.service-now.com';
 const SYS_ID = 'a'.repeat(32);
@@ -178,7 +178,7 @@ describe('False-positive action routes', () => {
     storage = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-triage-store-'));
     const snow = fakeServiceNow(snowCalls), sg = fakeSemgrep(semgrepCalls);
     instance = createWorkbench({ storageDir: storage, runProvider: async args => { args.onEvent({ type: 'text_chunk', text: report }); return report; },
-      integrations: { convertToWord, threatlintCli: async (args, options) => {
+      integrations: { convertToPdf, threatlintCli: async (args, options) => {
         cliCalls.push({ args, options });
         return sharedFailure ? { code: 1, stdout: '', stderr: 'Synthetic tuning proof failed' } : { code: 0, stderr: '', stdout: '  ✓ Attached report\n  ✓ Closed as false positive\n  ✓ Rule tuning verified: acme.xss.tuned\n' + JSON.stringify({ type: 'finding_review_result', outcomes: [{ avit: 'AVIT000000000010001', completed: true, disposition: 'FALSE POSITIVE', kind: 'sast' }] }) + '\n' };
       }, semgrepVersion: async () => '1.99.0', semgrepToken: async () => 'sg-token',

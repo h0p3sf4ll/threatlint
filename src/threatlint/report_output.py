@@ -9,7 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .installation import _SCRIPTS_SRC, _DOCX_SCRIPT, _CLAUDE_DIR
+from .installation import _SCRIPTS_SRC, _PDF_SCRIPT, _CLAUDE_DIR
 from .finding_review import normalize_report
 
 
@@ -24,20 +24,20 @@ def _report_basename(repo_root: str, mode: str) -> str:
 
 
 def _save_report(output: str, out_dir: Path, base_name: str, mode: str) -> Path:
-    """Save as Word when the converter succeeds, otherwise as Markdown."""
+    """Save as PDF when the converter succeeds, otherwise as Markdown."""
     if mode == "fp-review":
         output = normalize_report(output)
     out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(suffix=".md", delete=False, prefix=f"{mode}_") as tf:
         tf.write(output.encode())
         tmp_md = Path(tf.name)
-    docx_script = _SCRIPTS_SRC / _DOCX_SCRIPT
-    if not docx_script.exists():
-        docx_script = Path.home() / _CLAUDE_DIR / "scripts" / _DOCX_SCRIPT
-    out_docx = out_dir / f"{base_name}.docx"
-    if docx_script.exists() and subprocess.run([sys.executable, str(docx_script), str(tmp_md), str(out_docx)], check=False).returncode == 0:
+    pdf_script = _SCRIPTS_SRC / _PDF_SCRIPT
+    if not pdf_script.exists():
+        pdf_script = Path.home() / _CLAUDE_DIR / "scripts" / _PDF_SCRIPT
+    out_pdf = out_dir / f"{base_name}.pdf"
+    if pdf_script.exists() and subprocess.run([sys.executable, str(pdf_script), str(tmp_md), str(out_pdf)], check=False).returncode == 0:
         tmp_md.unlink(missing_ok=True)
-        return out_docx
+        return out_pdf
     out_md = out_dir / f"{base_name}.md"
     shutil.move(str(tmp_md), out_md)
     return out_md

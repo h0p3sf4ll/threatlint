@@ -1,5 +1,5 @@
 ---
-description: "Scan the entire repository and git history for hardcoded secrets, API keys, credentials, private keys, and high-entropy tokens. Saves a Word document report."
+description: "Scan the entire repository and git history for hardcoded secrets, API keys, credentials, private keys, and high-entropy tokens. Saves a PDF report."
 argument-hint: "Optional: path to limit scan scope (default: full repository)"
 model: claude-opus-5-5
 ---
@@ -12,7 +12,7 @@ The agent will:
 3. Assess each finding's production risk and service impact
 4. Produce a report with rotation and removal steps for each finding
 
-After the agent completes, save the report as a Word document.
+After the agent completes, save the report as a PDF.
 
 ## Output
 
@@ -26,12 +26,12 @@ TIMESTAMP=$(date +%s)
 ```
 
 Filename:
-- No argument: `<repo-name>-<branch>-secrets-scan-YYYY-MM-DD.docx`
-- With path: `<repo-name>-<branch>-secrets-scan-<sanitized-path>-YYYY-MM-DD.docx`
+- No argument: `<repo-name>-<branch>-secrets-scan-YYYY-MM-DD.pdf`
+- With path: `<repo-name>-<branch>-secrets-scan-<sanitized-path>-YYYY-MM-DD.pdf`
 
-Write the full report text to `/tmp/secrets_${TIMESTAMP}.md`. Then convert to Word and remove the temp file:
+Write the full report text to `/tmp/secrets_${TIMESTAMP}.md`. Then convert to PDF and remove the temp file:
 ```bash
-python3 ~/.claude/scripts/md_to_docx.py /tmp/secrets_${TIMESTAMP}.md "${REPO_ROOT}/<filename>.docx"
+python3 ~/.claude/scripts/md_to_pdf.py /tmp/secrets_${TIMESTAMP}.md "${REPO_ROOT}/<filename>.pdf"
 rm /tmp/secrets_${TIMESTAMP}.md
 ```
 

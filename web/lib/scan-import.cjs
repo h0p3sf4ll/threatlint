@@ -42,7 +42,7 @@ const SOURCE_TOOL = { defectdojo: 'dojo', sonarqube: 'sonar' };
 const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
 const CONFIDENCES = ['CONFIRMED', 'PLAUSIBLE', 'THEORETICAL'];
 const NOT_TRIAGED = 'not triaged: no model configured';
-const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const { reportDocument, UNAVAILABLE: DOCUMENT_UNAVAILABLE } = require('./report-document.cjs');
 
 class ScanImportError extends HttpError {}
 const fail = (message, status = 400) => { throw new ScanImportError(message, status); };
@@ -903,7 +903,7 @@ async function reviewSemgrepAvit(avit, { job = {}, body = {}, credentials, integ
     if (result.code === 1 && summary?.type === 'finding_review_result' && actual?.status === 'semgrep_error' && actual.closed === true
         && actual.disposition === 'FALSE POSITIVE' && outcome.attached && outcome.closed === true && typeof actual.reason === 'string') {
       return { avit, disposition: actual.disposition, closed: true, leftOpen: false, action: 'closed', attachments: [],
-        error: actual.reason, detail: `Word report attached. Closed as false positive. ${actual.reason}`, tuned: outcome.tuned };
+        error: actual.reason, detail: `PDF report attached. Closed as false positive. ${actual.reason}`, tuned: outcome.tuned };
     }
     if (result.code === 1 && summary?.type === 'finding_review_result' && summary.completed === 0 && summary.blocked === 1 && summary.failed === 0
       && actual?.completed === false && actual.status === 'blocked' && actual.disposition === 'FALSE POSITIVE'
@@ -917,8 +917,8 @@ async function reviewSemgrepAvit(avit, { job = {}, body = {}, credentials, integ
   }
   if (!actual?.completed || !['TRUE POSITIVE', 'FALSE POSITIVE'].includes(actual.disposition)) throw new HttpError('Shared Finding Review returned no complete binary outcome; inspect its ServiceNow and Semgrep results before retrying.', 502);
   const fp = actual.disposition === 'FALSE POSITIVE';
-  if (fp && (!outcome.attached || outcome.closed !== true)) throw new HttpError('The shared review did not confirm both Word attachment and false-positive closure. Inspect the tracker receipt before retrying.', 502);
-  const details = fp ? ['Word report attached. Closed as false positive.'] : ['Report attached. True positive left open.'];
+  if (fp && (!outcome.attached || outcome.closed !== true)) throw new HttpError('The shared review did not confirm both report attachment and false-positive closure. Inspect the tracker receipt before retrying.', 502);
+  const details = fp ? ['PDF report attached. Closed as false positive.'] : ['Report attached. True positive left open.'];
   if (fp && actual.kind !== 'sca') {
     const reason = actual.status === 'rule_not_tuned' && actual.reason || outcome.tuningReason;
     details.push(outcome.tuned ? 'Semgrep rule tuning verified.' : `Rule not tuned. ${reason || 'Semgrep did not confirm that tuning was applied.'}`);
@@ -1010,7 +1010,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
       const markdown = reportMarkdown(parsed, verdicts, { filename: job.filename, workspace, model: settings ? `${settings.provider} ${settings.model}` : null, warning, uploadedAt });
       const sessionId = workspace?.id || importSession();
       const report = await reports.save(AGENT_ID, markdown, sessionId, { title, source: { kind: 'scan-import', scanner: SOURCES[parsed.source], importId: job.id, execution: job.execution } });
-      update(job, { status: 'done', detail: report.docxPath ? 'Report saved (Markdown and Word)' : 'Report saved (Markdown only; Word export unavailable)', title, counts: tally, reviewedCount, warning, reportId: report.id, sessionId,
+      update(job, { status: 'done', detail: report.pdfPath ? 'Report saved (Markdown and PDF)' : 'Report saved (Markdown only; PDF export unavailable)', title, counts: tally, reviewedCount, warning, reportId: report.id, sessionId,
         findings: parsed.findings.map(finding => { const verdict = verdicts.get(finding.id); return { id: finding.id, originalId: finding.originalId, title: finding.title,
           severity: verdict.severity, disposition: verdict.disposition, unverified: verdict.unverified, confidence: verdict.confidence, location: finding.location }; }) });
     } catch (error) {
@@ -1083,7 +1083,8 @@ function createScanImports({ store, reports, override, integrations = {} }) {
     if (!located) fail('The triage report is no longer available', 404);
     const { report } = located;
     const attachmentNumber = attachmentOnly ? number : !job.findings.length && typeof mapping === 'string' ? mapping : null;
-    if (!attachmentNumber && (!report.docxPath || !fs.existsSync(report.docxPath))) fail('The Word report is unavailable; install python-docx so the report can be attached', 409);
+    const document = reportDocument(report);
+    if (!attachmentNumber && !document) fail(DOCUMENT_UNAVAILABLE, 409);
     const credentials = servicenow.validateCredentials(body.servicenow);
     if (attachmentNumber) {
       const action = await servicenow.attachReview(credentials, attachmentNumber, report, { fetchImpl: integrations.fetchImpl });
@@ -1091,12 +1092,12 @@ function createScanImports({ store, reports, override, integrations = {} }) {
       return { ok: true, actions: [action] };
     }
     const targets = avitTargets(mapping, job.findings);
-    const content = fs.readFileSync(report.docxPath);
+    const content = fs.readFileSync(document.path);
     const actions = [];
     for (const target of targets) {
-      const name = `${target.avit}-threatlint-fp-review.docx`;
+      const name = `${target.avit}-threatlint-fp-review.${document.ext}`;
       try {
-        const files = [{ name, content, type: DOCX_TYPE },
+        const files = [{ name, content, type: document.type },
           await onePager.attachment(report.mdPath, name, { avit: target.avit, findingId: target.findings[0] })];
         const result = await servicenow.resolveAvit(credentials, target.avit, { disposition: target.disposition, unverified: target.unverified, files }, { fetchImpl: integrations.fetchImpl, reviewSemgrep: avit => reviewSemgrepAvit(avit, { job, body, credentials, integrations }) });
         const attached = result.attachments.map(item => `${item.name}${item.alreadyAttached ? ' (already attached)' : ''}`).join(', ');
@@ -1117,7 +1118,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
 
   /**
    * The explicit, confirmed post to DefectDojo or SonarQube. Findings imported from that tool map to themselves; others
-   * need a reference for the whole upload or finding-id=reference pairs. DefectDojo gets the Word report attached;
+   * need a reference for the whole upload or finding-id=reference pairs. DefectDojo gets the PDF report attached;
    * SonarQube (no attachments) gets a summary comment naming where the report lives.
    */
   async function postScanner(id, body = {}) {
@@ -1131,7 +1132,8 @@ function createScanImports({ store, reports, override, integrations = {} }) {
     const located = job.reportId && reports.find(job.reportId);
     if (!located) fail('The triage report is no longer available', 404);
     const { report } = located;
-    if (spec.attachments && (!report.docxPath || !fs.existsSync(report.docxPath))) fail('The Word report is unavailable; install python-docx so the report can be attached', 409);
+    const document = reportDocument(report);
+    if (spec.attachments && !document) fail(DOCUMENT_UNAVAILABLE, 409);
     let where = '';
     if (spec.id === 'sonar') {
       if (body.reportUrl) {
@@ -1139,17 +1141,17 @@ function createScanImports({ store, reports, override, integrations = {} }) {
         try { url = new URL(String(body.reportUrl)); } catch { fail('The report location must be an https:// URL'); }
         if (url.protocol !== 'https:' || url.username || url.password) fail('The report location must be an https:// URL');
         where = url.href;
-      } else where = `Threatlint Workbench report "${String(job.title).slice(0, 200)}" (Findings; Word export ${report.docxPath ? path.basename(report.docxPath) : 'unavailable'})`;
+      } else where = `Threatlint Workbench report "${String(job.title).slice(0, 200)}" (Findings; PDF ${document ? path.basename(document.path) : 'unavailable'})`;
     }
     const targets = groupTargets(mapping, job.findings);
     const connection = scanners.connection(spec.id);
-    const content = spec.attachments ? fs.readFileSync(report.docxPath) : null;
+    const content = spec.attachments ? fs.readFileSync(document.path) : null;
     const actions = [];
     for (const target of targets) {
       try {
         const result = spec.id === 'dojo'
-          ? await scanners.resolveDojo(connection, target.reference, { disposition: target.disposition, unverified: target.unverified, files: [{ name: `${target.reference}-threatlint-fp-review.docx`, content, type: DOCX_TYPE },
-            await onePager.attachment(report.mdPath, `${target.reference}-threatlint-fp-review.docx`, { findingId: target.findings[0] })] }, { fetchImpl: integrations.fetchImpl })
+          ? await scanners.resolveDojo(connection, target.reference, { disposition: target.disposition, unverified: target.unverified, files: [{ name: `${target.reference}-threatlint-fp-review.${document.ext}`, content, type: document.type },
+            await onePager.attachment(report.mdPath, `${target.reference}-threatlint-fp-review.${document.ext}`, { findingId: target.findings[0] })] }, { fetchImpl: integrations.fetchImpl })
           : await scanners.resolveSonar(connection, target.reference, { disposition: target.disposition, unverified: target.unverified, summary: `${target.findings.join(', ')} ${target.disposition} in ${String(job.title).slice(0, 200)}`, where }, { fetchImpl: integrations.fetchImpl });
         const attached = result.attachments.map(item => `${item.name}${item.alreadyAttached ? ' (already attached)' : ''}`).join(', ');
         const detail = { closed: spec.id === 'dojo' ? 'marked false positive (inactive)' : 'marked false positive / safe', 'close not applied': 'false positive not applied', verified: 'marked verified; left active',

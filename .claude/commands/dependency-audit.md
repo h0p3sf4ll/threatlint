@@ -1,5 +1,5 @@
 ---
-description: "Software supply chain audit: third-party dependency risk, unpinned versions, dependency confusion, typosquatting, lockfile integrity, and malicious install hooks. Saves a Word document report."
+description: "Software supply chain audit: third-party dependency risk, unpinned versions, dependency confusion, typosquatting, lockfile integrity, and malicious install hooks. Saves a PDF report."
 argument-hint: "Optional: specific manifest file or ecosystem to audit (default: all manifests)"
 model: claude-opus-5-5
 ---
@@ -12,7 +12,7 @@ The agent will:
 3. Produce a Dependency Inventory table
 4. Report findings with package name, manifest location, attack vector, and specific remediation steps
 
-After the agent completes, save the report as a Word document.
+After the agent completes, save the report as a PDF.
 
 ## Output
 
@@ -26,12 +26,12 @@ TIMESTAMP=$(date +%s)
 ```
 
 Filename:
-- No argument: `<repo-name>-<branch>-dependency-audit-YYYY-MM-DD.docx`
-- With path: `<repo-name>-<branch>-dependency-audit-<sanitized>-YYYY-MM-DD.docx`
+- No argument: `<repo-name>-<branch>-dependency-audit-YYYY-MM-DD.pdf`
+- With path: `<repo-name>-<branch>-dependency-audit-<sanitized>-YYYY-MM-DD.pdf`
 
-Write the full report text to `/tmp/dep_${TIMESTAMP}.md`. Then convert to Word and remove the temp file:
+Write the full report text to `/tmp/dep_${TIMESTAMP}.md`. Then convert to PDF and remove the temp file:
 ```bash
-python3 ~/.claude/scripts/md_to_docx.py /tmp/dep_${TIMESTAMP}.md "${REPO_ROOT}/<filename>.docx"
+python3 ~/.claude/scripts/md_to_pdf.py /tmp/dep_${TIMESTAMP}.md "${REPO_ROOT}/<filename>.pdf"
 rm /tmp/dep_${TIMESTAMP}.md
 ```
 

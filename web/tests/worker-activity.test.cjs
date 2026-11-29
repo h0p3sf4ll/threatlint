@@ -78,7 +78,7 @@ it('keeps a normal async command busy after its HTTP caller disconnects', async 
 });
 
 it('keeps queued scan imports busy through final report conversion after the upload responds', async t => {
-  const conversion = deferred(), f = await fixture(t, { integrations: { convertToWord: () => conversion.promise } });
+  const conversion = deferred(), f = await fixture(t, { integrations: { convertToPdf: () => conversion.promise } });
   const content = fs.readFileSync(path.join(__dirname, 'fixtures/scan-import/invicti.json')).toString('base64');
   const upload = await f.call('/api/scan-import', { method: 'POST', json: { filename: 'fixture.json', content } });
   assert.equal(upload.status, 201); assert.deepEqual((await f.call('/internal/activity')).body, { busy: true });

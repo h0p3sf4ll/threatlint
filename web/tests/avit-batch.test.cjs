@@ -8,7 +8,7 @@ const path = require('node:path');
 const { WebSocket } = require('ws');
 const { createWorkbench } = require('../server.js');
 const { redactSecrets, resolveOutcome, parseBatchInput, planBatch, terminalResult, outcomeActions, errorOf, avitRecordUrl } = require('../lib/avit-batch.cjs');
-const { convertToWord } = require('./helpers/docx.cjs');
+const { convertToPdf } = require('./helpers/pdf.cjs');
 
 const FP = 'AVIT000000000000001', TP = 'AVIT000000000000002', OUT = 'AVIT000000000000003';
 const SLOW = 'AVIT000000000000077';
@@ -160,11 +160,11 @@ describe('False positive review batch', () => {
         const md = fs.readFileSync(args[args.indexOf('--report') + 1], 'utf8');
         resolvedReports.push(md);
         const attachment = args[args.indexOf('--attachment-name') + 1];
-        assert.match(attachment, new RegExp(`^${avit}-threatlint-fp-review-\\d{8}T\\d{12}Z\\.docx$`));
+        assert.match(attachment, new RegExp(`^${avit}-threatlint-fp-review-\\d{8}T\\d{12}Z\\.pdf$`));
         assert.equal(attachmentNames.has(attachment), false, 'every final report gets a new attachment name on rerun');
         attachmentNames.add(attachment);
         assert.ok(!md.includes(SECRET), 'the secret is redacted before the report is saved or uploaded');
-        assert.ok(fs.existsSync(args[args.indexOf('--docx') + 1]));
+        assert.ok(fs.existsSync(args[args.indexOf('--pdf') + 1]));
         if (resolveResult) return resolveResult;
         return /\*\*Disposition\*\*: FALSE POSITIVE/.test(md) ? { code: 0, stdout: '  ✓ Attached x.docx\n  ✓ Closed as false positive\n  ✓ Semgrep ignored 1 finding(s)\n' + (omitTuning || args.includes('--skip-rule-tuning') ? '' : '  ✓ Rule tuning verified: synthetic.rule.tuned\n'), stderr: '' }
           : { code: 0, stdout: '  ✓ Attached x.docx\n  ✓ Work note added; AVIT left open\n', stderr: '' };
@@ -181,7 +181,7 @@ describe('False positive review batch', () => {
         if (text instanceof Error) throw text;
         args.onEvent({ type: 'text_chunk', text }); return text;
       },
-      integrations: { convertToWord, semgrepVersion: async () => '1.107.0', threatlintCli } });
+      integrations: { convertToPdf, semgrepVersion: async () => '1.107.0', threatlintCli } });
     await new Promise(resolve => wb.server.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${wb.server.address().port}`;
   });
@@ -834,7 +834,7 @@ describe('False positive review batch', () => {
     const replaced = resolveOutcome('  ✓ Removed 2 earlier Threatlint report files for AVIT0000001\n  ✓ Attached a.docx\n');
     assert.equal(replaced.replaced, 2);
     assert.deepEqual(replaced.semgrep, []);
-    assert.equal(outcomeActions(replaced, 'TRUE POSITIVE')[0].detail, 'Replaced 2 earlier Threatlint report files; Word report attached to the AVIT');
+    assert.equal(outcomeActions(replaced, 'TRUE POSITIVE')[0].detail, 'Replaced 2 earlier Threatlint report files; PDF report attached to the AVIT');
     assert.equal(resolveOutcome('  ✓ Attached a.docx\n').replaced, 0);
   });
 });

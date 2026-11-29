@@ -140,7 +140,7 @@ function mentions(text, reference) {
 // ── Write-back (scan-import posts) ──────────────────────────────────────────
 
 /**
- * DefectDojo: attach the Word report (skipping one already attached), add the Threatlint note, then
+ * DefectDojo: attach the PDF report (skipping one already attached), add the Threatlint note, then
  * FALSE POSITIVE -> false_p / inactive; verified TRUE POSITIVE -> verified; unverified TRUE POSITIVE -> note only.
  */
 async function resolveDojo(conn, reference, { disposition, unverified = false, files = [] }, { fetchImpl = fetch } = {}) {

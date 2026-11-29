@@ -1,5 +1,5 @@
 ---
-description: "Build a formal attack tree for a named asset: maps all attack paths from root goal to leaf conditions, with AND/OR nodes, control effectiveness, and prioritized mitigations. Saves a Word document."
+description: "Build a formal attack tree for a named asset: maps all attack paths from root goal to leaf conditions, with AND/OR nodes, control effectiveness, and prioritized mitigations. Saves a PDF report."
 argument-hint: "Asset to attack-tree: database, payment-service, admin-panel, auth-service, or any named component"
 model: claude-opus-5-5
 ---
@@ -45,7 +45,7 @@ For each leaf node:
 
 ### 3. Save output
 
-Filename: `<repo-name>-<branch>-attack-tree-<sanitized-asset>-YYYY-MM-DD.docx`
+Filename: `<repo-name>-<branch>-attack-tree-<sanitized-asset>-YYYY-MM-DD.pdf`
 Directory: current working directory
 
 ```bash
@@ -58,7 +58,7 @@ TIMESTAMP=$(date +%s)
 
 Write the full report text to `/tmp/attack_tree_${TIMESTAMP}.md`. Then convert and clean up:
 ```bash
-python3 ~/.claude/scripts/md_to_docx.py /tmp/attack_tree_${TIMESTAMP}.md ./<filename>.docx
+python3 ~/.claude/scripts/md_to_pdf.py /tmp/attack_tree_${TIMESTAMP}.md ./<filename>.pdf
 rm /tmp/attack_tree_${TIMESTAMP}.md
 ```
 

@@ -225,7 +225,7 @@ def test_invalid_true_positive_report_stops_before_writes(monkeypatch):
     fake = FakeServiceNow()
     monkeypatch.setattr(sn, "_request_json", fake)
     record = {"number": ISST, "table": "u_isst_task", "sys_id": SYS_ID, "avits": [AVIT]}
-    with pytest.raises(ResolveError, match="valid Word report"):
+    with pytest.raises(ResolveError, match="valid PDF report"):
         isst.summarize(INSTANCE, "token", record, [{"avit": AVIT, "disposition": "TRUE POSITIVE", "completed": True,
                                                     "attachment_name": f"{AVIT}-threatlint-fp-review.docx", "report_bytes": b"not Word"}])
     assert not any(method in ("POST", "PATCH") for method, _url, _data in fake.calls)

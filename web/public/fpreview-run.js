@@ -317,7 +317,7 @@
       const o = event.outcome || {};
       const semgrep = o.semgrep || [];
       const diagnostics = [event.detail || '', ...semgrep].join('\n');
-      if (o.attached) list.append(el('li', '', 'Word report attached to the AVIT'));
+      if (o.attached) list.append(el('li', '', 'PDF report attached to the AVIT'));
       if (o.closed === true) list.append(el('li', '', 'Closed as false positive with the Threatlint work note'));
       if (/Semgrep affected IDs\/count differ from the requested branch scope/i.test(diagnostics)) {
         list.append(el('li', 'fp-status-warn', 'Review the triage audit and reconcile the affected findings before making any further Semgrep updates.'));

@@ -1,5 +1,5 @@
 ---
-description: "Run an application security code review. Analyzes the working-tree diff by default, or a specified branch, commit range, or PR target. Produces a two-tier report with merge recommendation, structured findings, and codebase-specific remediation guidance. Saves the report as a Word document in the repository root."
+description: "Run an application security code review. Analyzes the working-tree diff by default, or a specified branch, commit range, or PR target. Produces a two-tier report with merge recommendation, structured findings, and codebase-specific remediation guidance. Saves the report as a PDF in the repository root."
 argument-hint: "Optional: branch, commit range (base..head), PR number, or path to review (defaults to working-tree diff)"
 model: claude-opus-5-5
 ---
@@ -24,9 +24,9 @@ Tell the agent:
 5. If the diff is empty or unavailable, say so explicitly — do not invent scope.
 6. Do not modify the workspace.
 
-## Output: Save as Word Document
+## Output: Save as PDF
 
-After the agent delivers its report, save the full report to a Word document:
+After the agent delivers its report, save the full report as a PDF:
 
 1. **Output directory**: the root of the current git repository (`git rev-parse --show-toplevel`). Fall back to the current working directory if not in a git repo.
 
@@ -36,18 +36,18 @@ After the agent delivers its report, save the full report to a Word document:
    BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null | tr '/' '-' | tr '[:upper:]' '[:lower:]')
    BRANCH=${BRANCH:-no-branch}
    ```
-   - No argument: `<repo-name>-<branch>-security-review-YYYY-MM-DD.docx`
-   - Branch/range: `<repo-name>-<branch>-security-review-<sanitized-ref>-YYYY-MM-DD.docx` (lowercase, `/` and `..` → `-`)
-   - PR number: `<repo-name>-<branch>-security-review-pr<N>-YYYY-MM-DD.docx`
+   - No argument: `<repo-name>-<branch>-security-review-YYYY-MM-DD.pdf`
+   - Branch/range: `<repo-name>-<branch>-security-review-<sanitized-ref>-YYYY-MM-DD.pdf` (lowercase, `/` and `..` → `-`)
+   - PR number: `<repo-name>-<branch>-security-review-pr<N>-YYYY-MM-DD.pdf`
    - Use today's date.
 
-3. **Convert to Word document** by running these shell steps:
+3. **Convert to PDF** by running these shell steps:
    ```
    # Write markdown to a temp file
    Write the full report text to /tmp/cr_report_<timestamp>.md
 
    # Convert using the helper script
-   python3 ~/.claude/scripts/md_to_docx.py /tmp/cr_report_<timestamp>.md <repo-root>/<filename>.docx
+   python3 ~/.claude/scripts/md_to_pdf.py /tmp/cr_report_<timestamp>.md <repo-root>/<filename>.pdf
 
    # Remove the temp file
    rm /tmp/cr_report_<timestamp>.md

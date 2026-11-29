@@ -137,7 +137,7 @@ it('keeps settings, integration secrets, sessions and reports separate and persi
   await fixture.web.close();
   assert.equal(fs.existsSync(path.join(root, 'gateway.lock')), false);
   const store = createStore(path.join(root, 'profiles', alice.body.user.id, '.threatlint/workbench'));
-  const reports = createReportWriter(store, { convertToWord: async () => {} });
+  const reports = createReportWriter(store, { convertToPdf: async () => {} });
   const report = await reports.save('appsec-code-reviewer', '# Alice private report\n\nPrivate fixture findings for Alice only.', sessionId);
   const reportPath = `/api/report/${sessionId}/${report.agentId}/${report.timestamp}`;
   fixture = await start(root);

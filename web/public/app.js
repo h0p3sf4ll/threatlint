@@ -327,11 +327,12 @@
     for (const report of state.reports) {
       const agent = agentById(report.agentId);
       const card = el('article', 'report-card');
-      const info = el('div', 'report-card-info'); info.append(el('h3', '', report.title || report.label), el('p', '', `${formatTime(report.timestamp)} · ${report.findings?.length || 0} parsed findings · ${report.hasDocx ? 'Markdown + Word' : 'Markdown'}`));
+      const info = el('div', 'report-card-info'); info.append(el('h3', '', report.title || report.label), el('p', '', `${formatTime(report.timestamp)} · ${report.findings?.length || 0} parsed findings · ${report.hasPdf ? 'Markdown + PDF' : report.hasDocx ? 'Markdown + Word' : 'Markdown'}`));
       if (report.quality?.issues?.length) info.append(el('div', 'report-card-status', `${report.quality.issues.length} format item${report.quality.issues.length > 1 ? 's' : ''} need review`));
       const actions = el('div', 'report-card-actions'); actions.append(button('Read report ↗', 'button primary small-button', () => openReportUrl(report.previewUrl).catch(error => toast(error.message, true))));
       const download = el('a', 'button secondary small-button', '↓ Markdown'); download.href = profile?.url?.(report.mdUrl) || report.mdUrl; download.download = ''; actions.append(download);
-      if (report.docxUrl) { const word = el('a', 'button secondary small-button', '↓ Word'); word.href = profile?.url?.(report.docxUrl) || report.docxUrl; word.download = ''; actions.append(word); }
+      const documentUrl = report.pdfUrl || report.docxUrl;
+      if (documentUrl) { const file = el('a', 'button secondary small-button', report.pdfUrl ? '↓ PDF' : '↓ Word'); file.href = profile?.url?.(documentUrl) || documentUrl; file.download = ''; actions.append(file); }
       actions.append(button('Delete…', 'button danger small-button', event => deleteReport(report, event.currentTarget), `Delete ${report.title || report.label}`));
       card.append(el('span', 'agent-monogram', agent?.initials || 'TL'), info, actions); list.append(card);
     }
@@ -377,7 +378,8 @@
     }
     $('report-ask').hidden = !!report.example || !report.id;
     $('report-attach-review').hidden = !!report.example || !report.id || report.agentId !== FP_REVIEWER;
-    for (const [id, url] of [['download-md', report.mdUrl], ['download-docx', report.docxUrl], ['download-onepager', onePagerUrl(report)]]) {
+    $('download-pdf').textContent = !report.pdfUrl && report.docxUrl ? '↓ Word' : '↓ PDF';
+    for (const [id, url] of [['download-md', report.mdUrl], ['download-pdf', report.pdfUrl || report.docxUrl], ['download-onepager', onePagerUrl(report)]]) {
       $(id).classList.toggle('hidden', !url || report.example); if (url) $(id).href = profile?.url?.(url) || url; else $(id).removeAttribute('href');
     }
     $('reader-finding-count').textContent = report.findings?.length || 0;
@@ -1052,7 +1054,7 @@
       case 'text_chunk': logText(event.text, event.agentId); break;
       case 'tool_executing': { const input = event.input || {}; const detail = input.file_path || input.pattern || input.command || ''; log(`↳ ${event.tool} ${String(detail).slice(0, 180)}`); break; }
       case 'tool_result': break;
-      case 'agent_complete': state.statuses[event.agentId] = 'complete'; renderPipeline(); log(`${event.label} report saved ${profile?.web ? 'to your profile' : 'locally'}${event.hasDocx ? ' · Word export ready' : ''}`, 'success'); refreshReports().catch(error => toast(error.message, true)); break;
+      case 'agent_complete': state.statuses[event.agentId] = 'complete'; renderPipeline(); log(`${event.label} report saved ${profile?.web ? 'to your profile' : 'locally'}${event.hasPdf ? ' · PDF ready' : ''}`, 'success'); refreshReports().catch(error => toast(error.message, true)); break;
       case 'agent_error': state.statuses[event.agentId] = 'error'; renderPipeline(); log(event.message, 'error'); toast(event.message, true); break;
       case 'pipeline_complete': finishRun(event.status || 'complete'); break;
       case 'cancelled': log('Cancellation acknowledged. No incomplete report will be marked complete.'); break;

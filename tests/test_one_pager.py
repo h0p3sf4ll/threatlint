@@ -78,7 +78,7 @@ def test_long_reviews_are_shrunk_and_shortened_to_one_page():
     pdf = one_pager.build(report)
     assert _pages(pdf) == 1
     text = _text(pdf)
-    assert "EVIDENCE STILL NEEDED" in text and "more line(s) in the Word report" in text
+    assert "EVIDENCE STILL NEEDED" in text and "more line(s) in the full PDF report" in text
 
 
 def test_non_latin_text_is_encoded_without_failing():

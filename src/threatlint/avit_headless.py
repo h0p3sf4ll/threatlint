@@ -1,7 +1,7 @@
 """Headless, per-AVIT findings review using the signed-in Codex CLI.
 
 The model only inspects a temporary checkout. Threatlint owns ServiceNow and
-Semgrep writes after a complete report has been checked and converted to Word.
+Semgrep writes after a complete report has been checked and rendered as a PDF.
 """
 
 from __future__ import annotations
@@ -370,15 +370,15 @@ def _review_one(args, item: dict, instance: str, system_prompt: str, model: str,
             output = reviewed_output + f"\n\n**Rule tuning status**: Rule not tuned. {tuning_reason}\n"
             print(f"  ! Rule not tuned: {tuning_reason}", flush=True)
         markdown = Path(work) / f"{avit}-review.md"
-        docx = Path(work) / f"{avit}-review.docx"
+        document = Path(work) / f"{avit}-review.pdf"
         markdown.write_text(output, encoding="utf-8")
-        dast.to_docx(str(markdown), str(docx))
-        if not docx.is_file() or not docx.stat().st_size:
-            raise ResolveError("The Word report was not generated; the AVIT was not changed")
-        print(f"  {verdict['disposition']} · Word report ready" + (f" · {redacted} credential value(s) redacted" if redacted else ""), flush=True)
+        dast.to_pdf(str(markdown), str(document))
+        if not document.is_file() or not document.stat().st_size:
+            raise ResolveError("The PDF report was not generated; the AVIT was not changed")
+        print(f"  {verdict['disposition']} · PDF report ready" + (f" · {redacted} credential value(s) redacted" if redacted else ""), flush=True)
         resolve_args = SimpleNamespace(
-            number=avit, report=str(markdown), docx=str(docx), checkout=str(repo) if target else None,
-            attachment_name=f"{avit}-threatlint-fp-review-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}.docx",
+            number=avit, report=str(markdown), document=str(document), checkout=str(repo) if target else None,
+            attachment_name=f"{avit}-threatlint-fp-review-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}.pdf",
             snow_instance=args.snow_instance, aws_profile=args.aws_profile,
             semgrep_deployment=getattr(args, "semgrep_deployment", None),
             semgrep_rule_hash_id=getattr(args, "semgrep_rule_hash_id", None),
@@ -437,7 +437,7 @@ def _review_one(args, item: dict, instance: str, system_prompt: str, model: str,
                 "unverified": bool(verdict.get("unverified") or (readiness and readiness.get("unverified"))),
                 "decision_basis": verdict.get("decision_basis", ""),
                 "attachment_name": resolve_args.attachment_name,
-                "report_bytes": docx.read_bytes() if verdict["disposition"] == "TRUE POSITIVE" else b"",
+                "report_bytes": document.read_bytes() if verdict["disposition"] == "TRUE POSITIVE" else b"",
                 "summary_bytes": (one_pager.build(markdown.read_text(encoding="utf-8"), avit, verdict["id"])
                                   if verdict["disposition"] == "TRUE POSITIVE" else b"")}
 

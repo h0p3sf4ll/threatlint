@@ -10,9 +10,9 @@
   const $ = id => document.getElementById(id);
   const TOOLS = {
     dojo: { label: 'DefectDojo', example: '123, DOJO-124', settings: 'defectdojo', attachments: true,
-      outcomes: [['False positive', 'Word report attached, note “Closed by Threatlint as a false positive, see attached report.”, then false_p and inactive.'],
-        ['True positive', 'Word report attached, note “True positive, see attached report.”, then verified (stays active).'],
-        ['Ambiguous', 'Word report attached and note “Ambiguous, see attached report. …”; nothing else changes.']] },
+      outcomes: [['False positive', 'PDF report attached, note “Closed by Threatlint as a false positive, see attached report.”, then false_p and inactive.'],
+        ['True positive', 'PDF report attached, note “True positive, see attached report.”, then verified (stays active).'],
+        ['Ambiguous', 'PDF report attached and note “Ambiguous, see attached report. …”; nothing else changes.']] },
     sonar: { label: 'SonarQube', example: 'AYxExampleKey01, SONAR-HOTSPOT-AYxExampleKey02', settings: 'sonarqube', attachments: false,
       outcomes: [['False positive', 'Comment with a summary and where the report lives, then False Positive (hotspots: Reviewed / Safe).'],
         ['True positive', 'Comment, then Confirm when the server offers it (hotspots: comment only).'],
@@ -185,7 +185,8 @@
     if (event.report && !node.querySelector('.avit-actions button')) {
       const actions = node.querySelector('.avit-actions');
       actions.append(button('Read report ↗', 'button secondary small-button', () => document.dispatchEvent(new CustomEvent('threatlint:open-report', { detail: { sessionId: event.report.sessionId, previewUrl: event.report.previewUrl } }))));
-      if (event.report.docxUrl) { const word = el('a', 'button secondary small-button', '↓ Word'); word.href = window.ThreatlintProfile?.url?.(event.report.docxUrl) || event.report.docxUrl; word.download = ''; actions.append(word); }
+      const documentUrl = event.report.pdfUrl || event.report.docxUrl;
+      if (documentUrl) { const file = el('a', 'button secondary small-button', event.report.pdfUrl ? '↓ PDF' : '↓ Word'); file.href = window.ThreatlintProfile?.url?.(documentUrl) || documentUrl; file.download = ''; actions.append(file); }
       if (['TRUE POSITIVE', 'FALSE POSITIVE'].includes(event.disposition)) {
         const post = button(`Post to ${TOOLS[event.tool].label}…`, 'button primary small-button', () => openPost({ kind: 'review', tool: event.tool, reference: event.reference, disposition: event.disposition, unverified: event.unverified, reportId: event.report.id, semgrep: event.report.source?.semgrep === true, card: node }));
         post.dataset.post = 'true'; actions.append(post);
@@ -208,8 +209,8 @@
 
   // ── Confirmed posting (review results and imported scans) ────────────────
   const DESCRIBE = {
-    dojo: { 'FALSE POSITIVE': ['Attach the Word report to the finding.', 'Add the note “Closed by Threatlint as a false positive, see attached report.”', 'Set false_p = true and active = false.'],
-      'TRUE POSITIVE': ['Attach the Word report to the finding.', 'Add the note “True positive, see attached report.”', 'Keep it active. Mark verified only when the review establishes the finding; conservative true positives receive a note only.'] },
+    dojo: { 'FALSE POSITIVE': ['Attach the PDF report to the finding.', 'Add the note “Closed by Threatlint as a false positive, see attached report.”', 'Set false_p = true and active = false.'],
+      'TRUE POSITIVE': ['Attach the PDF report to the finding.', 'Add the note “True positive, see attached report.”', 'Keep it active. Mark verified only when the review establishes the finding; conservative true positives receive a note only.'] },
     sonar: { 'FALSE POSITIVE': ['Add a comment with a short summary and where the full report lives (SonarQube stores no attachments).', 'Mark the issue False Positive (a hotspot: Reviewed / Safe).'],
       'TRUE POSITIVE': ['Add a comment with a short summary and where the full report lives.', 'Confirm only an evidence-backed finding when the server offers Confirm. Conservative true positives receive a comment only.'] },
   };

@@ -5,8 +5,8 @@
  *   1. `threatlint avit fetch`    – the AVIT (CodeSecurity, or another tool/view: no Semgrep step)
  *   2. `threatlint avit checkout` – its repository and branch, from the AVIT fields
  *   3. the Findings triage agent, with the selected model, against that checkout
- *   4. preflight eligible false-positive rule tuning before writing the redacted Markdown and Word report
- *   5. `threatlint avit resolve`  – attach the Word report; close a false positive and tune Semgrep; note an unverified true positive;
+ *   4. preflight eligible false-positive rule tuning before writing the redacted Markdown and PDF report
+ *   5. `threatlint avit resolve`  – attach the PDF report; close a false positive and tune Semgrep; note an unverified true positive;
  *                                   leave a true positive open with a work note; deletes the checkout
  * ServiceNow, Git, and Semgrep work goes through the Python CLI so the Workbench and `/fp-review` behave
  * identically. Each AVIT gets its own report and its own closure; one AVIT failing does not stop the rest.
@@ -47,7 +47,7 @@ function reviewAttachmentName(avit) {
   lastAttachmentMicros = now > lastAttachmentMicros ? now : lastAttachmentMicros + 1n;
   const milliseconds = new Date(Number(lastAttachmentMicros / 1000n)).toISOString().replace(/[-:.]/g, '').slice(0, -1);
   const remainder = String(lastAttachmentMicros % 1000n).padStart(3, '0');
-  return `${avit}-threatlint-fp-review-${milliseconds}${remainder}Z.docx`;
+  return `${avit}-threatlint-fp-review-${milliseconds}${remainder}Z.pdf`;
 }
 
 /** The Python package: bundled in the desktop app's resources, or the repository's src/ in development. */
@@ -57,7 +57,7 @@ function pythonPath() {
   return path.resolve(__dirname, '../../src');
 }
 
-// Word export and the OS keychain need python-docx and keyring; prefer an interpreter on PATH that has both.
+// The OS keychain needs keyring; prefer an interpreter on PATH that has it (PDF export needs only the standard library).
 let chosenPython;
 function python() {
   if (process.env.THREATLINT_PYTHON) return process.env.THREATLINT_PYTHON;
@@ -65,7 +65,7 @@ function python() {
   const { spawnSync } = require('node:child_process');
   const names = process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'];
   const candidates = String(process.env.PATH || '').split(path.delimiter).flatMap(dir => names.map(name => path.join(dir, process.platform === 'win32' ? `${name}.exe` : name))).filter(file => fs.existsSync(file));
-  const score = file => { const probe = spawnSync(file, ['-c', 'import importlib.util as u;print(int(bool(u.find_spec("docx")))+int(bool(u.find_spec("keyring"))))'], { encoding: 'utf8', timeout: 10_000, windowsHide: true }); return Number(probe.stdout?.trim()) || 0; };
+  const score = file => { const probe = spawnSync(file, ['-c', 'import importlib.util as u;print(int(bool(u.find_spec("keyring"))))'], { encoding: 'utf8', timeout: 10_000, windowsHide: true }); return Number(probe.stdout?.trim()) || 0; };
   chosenPython = candidates.map(file => [file, score(file)]).sort((a, b) => b[1] - a[1])[0]?.[0] || names[0];
   return chosenPython;
 }
@@ -218,8 +218,8 @@ function avitRecordUrl(instance, avit, markdown = '') {
 function outcomeActions(outcome, disposition) {
   const actions = [];
   if (outcome.attached) actions.push({ kind: 'attached', detail: outcome.replaced
-    ? `Replaced ${outcome.replaced} earlier Threatlint report file${outcome.replaced > 1 ? 's' : ''}; Word report attached to the AVIT`
-    : 'Word report attached to the AVIT' });
+    ? `Replaced ${outcome.replaced} earlier Threatlint report file${outcome.replaced > 1 ? 's' : ''}; PDF report attached to the AVIT`
+    : 'PDF report attached to the AVIT' });
   if (outcome.closed === true) actions.push({ kind: 'closed', detail: 'Closed as false positive with the Threatlint work note' });
   else if (outcome.closed === 'state not applied') actions.push({ kind: 'warning', detail: 'ServiceNow did not keep the closed state/substate' });
   if (outcome.leftOpen) actions.push({ kind: 'noted', detail: `Work note added; left open (${'true positive'})` });
@@ -481,14 +481,14 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
         return step('error', 'The saved report differs from the Semgrep-validated draft. The AVIT was not changed.', { disposition, done: true });
       }
       step('reported', count ? `Report written (${count} credential value${count > 1 ? 's' : ''} redacted)` : 'Report written', { disposition });
-      if (!report.docxPath) return step('error', 'The Word report could not be generated (install python-docx for THREATLINT_PYTHON); nothing was attached or closed', { disposition, done: true });
+      if (!report.pdfPath) return step('error', 'The PDF report could not be generated (check Python 3 or THREATLINT_PYTHON); nothing was attached or closed', { disposition, done: true });
 
       return await writeback(async () => {
         const closing = tuning?.status === 'ready' ? 'Attaching the report, closing the AVIT, and tuning Semgrep' : 'Attaching the report and closing the AVIT';
         step('resolving', disposition === 'FALSE POSITIVE' ? closing : disposition === 'TRUE POSITIVE' ? 'Attaching the report and adding the true-positive work note' : 'No change for this disposition');
         // Not cancellable: once ServiceNow writes start, they finish so an AVIT is never left half-updated.
         const createFixPr = prepareFix && preparation?.status === 'ready' && disposition === 'TRUE POSITIVE';
-        const resolved = await cli(['avit', 'resolve', avit, '--report', report.mdPath, '--docx', report.docxPath,
+        const resolved = await cli(['avit', 'resolve', avit, '--report', report.mdPath, '--pdf', report.pdfPath,
           '--attachment-name', reviewAttachmentName(avit), '--checkout', repo, ...(missingSemgrepToken ? ['--skip-semgrep'] : tuningReason ? ['--skip-rule-tuning', '--tuning-reason', tuningReason.slice(0, 1500)] : []), ...(createFixPr ? ['--keep-checkout'] : []), '--yes', ...profile], { env });
         const outcome = resolveOutcome(`${resolved.stdout}\n${resolved.stderr}`);
         if (tuningReason) outcome.tuningReason = tuningReason;
@@ -501,7 +501,7 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
         }
         if (disposition === 'FALSE POSITIVE' && [0, 3, 4, 5].includes(resolved.code)) {
           if (!outcome.attached || outcome.closed !== true) {
-            return step('error', 'ServiceNow did not confirm both Word report attachment and false-positive closure.', { disposition, outcome, done: true });
+            return step('error', 'ServiceNow did not confirm both PDF report attachment and false-positive closure.', { disposition, outcome, done: true });
           }
           if (outcome.tuningReason || resolved.code === 4 || (tuning?.status === 'ready' && !outcome.tuned)) {
             return step('rule-not-tuned', outcome.tuningReason || (resolved.code === 5 && outcome.triageReason) || 'Semgrep did not confirm that tuning was applied.', { disposition, outcome, done: true });

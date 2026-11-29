@@ -1,5 +1,5 @@
 ---
-description: "Security audit of all CI/CD pipeline configuration: GitHub Actions, Jenkins, GitLab CI, CircleCI. Finds script injection, unpinned actions, excessive permissions, and fork PR exposure. Saves a Word document report."
+description: "Security audit of all CI/CD pipeline configuration: GitHub Actions, Jenkins, GitLab CI, CircleCI. Finds script injection, unpinned actions, excessive permissions, and fork PR exposure. Saves a PDF report."
 argument-hint: "Optional: specific workflow file or CI tool to focus on (default: all pipeline config)"
 model: claude-opus-5-5
 ---
@@ -12,7 +12,7 @@ The agent will:
 3. Produce a Secret Exposure Map and Action Provenance Audit table
 4. Report findings with workflow file, trigger, attack path, and exact YAML fix
 
-After the agent completes, save the report as a Word document.
+After the agent completes, save the report as a PDF.
 
 ## Output
 
@@ -26,12 +26,12 @@ TIMESTAMP=$(date +%s)
 ```
 
 Filename:
-- No argument: `<repo-name>-<branch>-cicd-audit-YYYY-MM-DD.docx`
-- With path or tool: `<repo-name>-<branch>-cicd-audit-<sanitized>-YYYY-MM-DD.docx`
+- No argument: `<repo-name>-<branch>-cicd-audit-YYYY-MM-DD.pdf`
+- With path or tool: `<repo-name>-<branch>-cicd-audit-<sanitized>-YYYY-MM-DD.pdf`
 
-Write the full report text to `/tmp/cicd_${TIMESTAMP}.md`. Then convert to Word and remove the temp file:
+Write the full report text to `/tmp/cicd_${TIMESTAMP}.md`. Then convert to PDF and remove the temp file:
 ```bash
-python3 ~/.claude/scripts/md_to_docx.py /tmp/cicd_${TIMESTAMP}.md "${REPO_ROOT}/<filename>.docx"
+python3 ~/.claude/scripts/md_to_pdf.py /tmp/cicd_${TIMESTAMP}.md "${REPO_ROOT}/<filename>.pdf"
 rm /tmp/cicd_${TIMESTAMP}.md
 ```
 

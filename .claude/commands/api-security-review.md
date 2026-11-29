@@ -1,5 +1,5 @@
 ---
-description: "OWASP API Security Top 10 (2023) review of REST, GraphQL, or gRPC APIs. Finds broken object-level auth, excessive data exposure, missing rate limits, function-level auth gaps, and more. Saves a Word document."
+description: "OWASP API Security Top 10 (2023) review of REST, GraphQL, or gRPC APIs. Finds broken object-level auth, excessive data exposure, missing rate limits, function-level auth gaps, and more. Saves a PDF report."
 argument-hint: "Optional: specific API path, router file, or service to review (default: all APIs discovered)"
 model: claude-opus-5-5
 ---
@@ -12,7 +12,7 @@ The agent will:
 3. Produce an API Endpoint Inventory and OWASP API Top 10 Coverage Matrix
 4. Report findings with endpoint, handler file location, exploit path, and framework-specific remediation
 
-After the agent completes, save the report as a Word document.
+After the agent completes, save the report as a PDF.
 
 ## Output
 
@@ -26,12 +26,12 @@ TIMESTAMP=$(date +%s)
 ```
 
 Filename:
-- No argument: `<repo-name>-<branch>-api-security-review-YYYY-MM-DD.docx`
-- With path: `<repo-name>-<branch>-api-security-review-<sanitized>-YYYY-MM-DD.docx`
+- No argument: `<repo-name>-<branch>-api-security-review-YYYY-MM-DD.pdf`
+- With path: `<repo-name>-<branch>-api-security-review-<sanitized>-YYYY-MM-DD.pdf`
 
-Write the full report text to `/tmp/api_${TIMESTAMP}.md`. Then convert to Word and remove the temp file:
+Write the full report text to `/tmp/api_${TIMESTAMP}.md`. Then convert to PDF and remove the temp file:
 ```bash
-python3 ~/.claude/scripts/md_to_docx.py /tmp/api_${TIMESTAMP}.md "${REPO_ROOT}/<filename>.docx"
+python3 ~/.claude/scripts/md_to_pdf.py /tmp/api_${TIMESTAMP}.md "${REPO_ROOT}/<filename>.pdf"
 rm /tmp/api_${TIMESTAMP}.md
 ```
 

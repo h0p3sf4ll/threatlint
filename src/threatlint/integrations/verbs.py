@@ -2,7 +2,7 @@
 
   fetch    [REF ...] [filters] -o FILE   findings as a Markdown artifact for /fp-review or `run fp-review --findings`
   checkout REF --dir DIR                 clone the finding's repository and branch (and commit, when recorded)
-  resolve  REF --report MD [--docx DOCX] act on the FP reviewer's verdict (asks first; --yes to skip)
+  resolve  REF --report MD [--pdf PDF]   act on the FP reviewer's verdict (asks first; --yes to skip)
   note     REF --message TEXT            add a note/comment only (asks first; --yes to skip)
   login    [--url URL]                   check a token against the server and save it to ~/.threatlint (mode 0600)
 
@@ -17,10 +17,9 @@ import json
 import os
 import sys
 
-from threatlint import servicenow as sn
+from threatlint import report_document, servicenow as sn
 from threatlint.integrations.common import IntegrationError, save_config, saved_config, verdict_for
 
-_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
 def _common(parser, integration) -> None:
@@ -170,8 +169,9 @@ def cmd_resolve(integration, args) -> int:
     print(f"  {reference} : {verdict['id']} · {verdict['disposition']} ({verdict['confidence'] or 'confidence not stated'}) · {verdict['title']}")
     files = []
     if integration.supports_attachments:
-        with open(os.path.expanduser(args.docx), "rb") as handle:
-            files.append((f"{reference}-threatlint-fp-review.docx", handle.read(), _DOCX))
+        name = f"{reference}-threatlint-fp-review.{report_document.extension(args.document)}"
+        with open(os.path.expanduser(args.document), "rb") as handle:
+            files.append((name, handle.read(), report_document.content_type(name)))
     url, token = integration.session(args)
     item = integration.get(url, token, reference)
     from threatlint.finding_review import is_conservative  # noqa: PLC0415

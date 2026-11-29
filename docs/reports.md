@@ -7,7 +7,7 @@ Use a report to decide what needs attention, inspect the supporting evidence, an
 
 ## Before you start
 
-Finish a review or import a scan report. Word conversion needs Python with `python-docx`; viewing an existing report does not require a model request.
+Finish a review or import a scan report. PDF export needs only Python 3 (no extra packages); viewing an existing report does not require a model request.
 
 ## Choose a finding source
 
@@ -60,14 +60,14 @@ Connected DefectDojo and SonarQube reviews use one model run per finding, with a
 1. Finish a review that saves to Findings, such as [scan-report triage](workbench.md#triaging-a-scan-report). ServiceNow AVIT batches have the separate destination described below.
 2. Open **Findings**, then choose **Read report** on its card.
 3. Check the finding ID, inspected file/line, impact, proposed correction, and validation status.
-4. Download **Markdown** or **Word** where available. Choose **One pager (PDF)** for a one-page summary of the top finding; the report's **Findings** tab can export a specific finding.
+4. Download **Markdown** or **PDF**. Reports saved before PDF export offer **Word** instead. Choose **One pager (PDF)** for a one-page summary of the top finding; the report's **Findings** tab can export a specific finding.
 5. Keep the original Markdown when you need a diffable review history.
 
-The one pager is a **single-finding summary**, not a conversion of the whole report. It is available when the report has a structured finding. It leads with the verdict and a specific bottom line: the confidence, severity, and file:line of the finding; what an attacker can do, taken from the report's impact; and the fix. A true positive shows the risk, the code reviewed, the proposed fix code (not applied) beside the steps to apply it, and acceptance criteria. A false positive shows why the finding is not exploitable and what any scanner change requires. Long content is shrunk and shortened so the summary always fits one US Letter page; the Word report keeps the full evidence.
+The one pager is a **single-finding summary**, not a conversion of the whole report. It is available when the report has a structured finding. It leads with the verdict and a specific bottom line: the confidence, severity, and file:line of the finding; what an attacker can do, taken from the report's impact; and the fix. A true positive shows the risk, the code reviewed, the proposed fix code (not applied) beside the steps to apply it, and acceptance criteria. A false positive shows why the finding is not exploitable and what any scanner change requires. Long content is shrunk and shortened so the summary always fits one US Letter page; the PDF report keeps the full evidence.
 
 The report API also exposes its structured JSON view. Markdown, Word, and the one-page PDF summary are the report reader's download formats.
 
-Wherever Threatlint attaches a Finding Review Word report to a tracker record (AVIT, ISST, SCTASK, or DefectDojo finding), it attaches the one-page summary beside it as `[ONE PAGER SUMMARY] <Word report name>.pdf`. Threatlint renders the summary before any write; if it cannot, nothing is posted. A narrative-only review with no structured finding is attached without a summary. ServiceNow cannot overwrite an attachment, so before attaching to an AVIT, ISST, or SCTASK, Threatlint deletes that record's earlier Threatlint reports and summaries for the same AVIT or ticket and confirms they are gone; if it cannot, nothing new is posted. See [AVIT write-back](avit-integration.md#write-back).
+Wherever Threatlint attaches a Finding Review PDF report to a tracker record (AVIT, ISST, SCTASK, or DefectDojo finding), it attaches the one-page summary beside it as `[ONE PAGER SUMMARY] <report name>.pdf`. Threatlint renders the summary before any write; if it cannot, nothing is posted. A narrative-only review with no structured finding is attached without a summary. ServiceNow cannot overwrite an attachment, so before attaching to an AVIT, ISST, or SCTASK, Threatlint deletes that record's earlier Threatlint reports and summaries for the same AVIT or ticket and confirms they are gone; if it cannot, nothing new is posted. See [AVIT write-back](avit-integration.md#write-back).
 
 To remove a saved report and its files, choose **Delete…** on its card and confirm. Scan run history, downloaded copies, and tracker attachments remain.
 
@@ -86,9 +86,9 @@ A proposed test is **NOT RUN** unless execution and its result are recorded. Rea
 | Workbench specialist review | Saved in **Findings** for its workspace; Markdown, Word when conversion succeeds, and a single-finding one-page PDF |
 | Uploaded report or Jira / Azure Boards / GitHub ticket triage | A consolidated Finding Review in **Findings**, under the selected workspace or **Scan imports**; Markdown and available Word |
 | DefectDojo / SonarQube connected review | A separate report per reference in the corresponding review workspace in **Findings**; posting back is a later confirmed action |
-| ServiceNow AVIT batch | The Word report is attached to the AVIT; SCTASKs receive their AVIT reports, and ISSTs receive true-positive reports. The batch attempts to remove temporary local reports, workspace entries, and checkouts, including on failure; check any cleanup warnings |
+| ServiceNow AVIT batch | The PDF report is attached to the AVIT; SCTASKs receive their AVIT reports, and ISSTs receive true-positive reports. The batch attempts to remove temporary local reports, workspace entries, and checkouts, including on failure; check any cleanup warnings |
 | Issue management Pull / Import ticket IDs | Saved issue inbox rows with source links and status; no review report is generated |
-| Built-in source scanner | Engine findings, coverage, scan history, and Repository risk evidence; it does not automatically generate a Markdown/Word Findings report |
+| Built-in source scanner | Engine findings, coverage, scan history, and Repository risk evidence; it does not automatically generate a Markdown/PDF Findings report |
 | Runtime scan | Separate observation exports in **JSON, Markdown, or HTML**; **Review evidence with specialists** can subsequently produce normal Findings reports |
 | Metrics | A separate **CSV** export of retained findings from selected report, runtime, and synced tracker sources; the aggregate ServiceNow AVIT count panel is excluded |
 | Sidekick vReports / trends | vReport workbooks are **XLSX**; the trends executive summary uses the browser print dialog for PDF. These are separate from Finding Review downloads; see [Sidekick](sidekick.md) |
@@ -101,7 +101,7 @@ For a ServiceNow batch, inspect each item's attachment and error history before 
 
 ServiceNow batches review up to **three findings concurrently by default**, with **Parallel reviews** from **1–8**. Each finding can finish independently; shared external updates run one at a time. **Stop batch** cancels queued and cancellable active work, waits for updates already started, and retains completed outcomes. Reloading the page replays the active run. Normal Workbench shutdown also waits for started updates; unfinished reviews do not automatically resume after restart. See [ServiceNow batch progress](avit-integration.md).
 
-DefectDojo posting attaches the Word report and applies the confirmed note/status action. SonarQube stores no attachments: posting adds a summary/report-location comment and the supported issue or hotspot transition. An uploaded report can also be posted to ServiceNow, DefectDojo, or SonarQube after confirmation and exact destination mapping; importing or reviewing alone does not perform that post.
+DefectDojo posting attaches the PDF report and applies the confirmed note/status action. SonarQube stores no attachments: posting adds a summary/report-location comment and the supported issue or hotspot transition. An uploaded report can also be posted to ServiceNow, DefectDojo, or SonarQube after confirmation and exact destination mapping; importing or reviewing alone does not perform that post.
 
 Use `--output-dir DIR` for a direct CLI destination; otherwise it uses the repository root. Its basename is:
 
@@ -130,24 +130,31 @@ From a Threatlint checkout, install the package and complete script bundle in th
 ```bash
 python3 -m pip install -e .
 threatlint install -y
-python3 ~/.claude/scripts/md_to_docx.py report.md report.docx
+python3 ~/.claude/scripts/md_to_pdf.py report.md report.pdf
 ```
 
 On Windows, use your installation's `python` or `py -3` and the full script path:
 
 ```powershell
-py -3 "$env:USERPROFILE\.claude\scripts\md_to_docx.py" report.md report.docx
+py -3 "$env:USERPROFILE\.claude\scripts\md_to_pdf.py" report.md report.pdf
 ```
 
-Threatlint declares `python-docx` as a dependency. The converter supports headings, tables, lists, emphasis, and fenced code. It does not execute tests or turn Mermaid source into a verified architecture.
+The converter uses only the Python standard library and one typeface (Helvetica, regular and bold). It supports headings, tables, lists, emphasis, and fenced code. It does not execute tests or turn Mermaid source into a verified architecture.
 
-## No Word file
+### How the PDF is laid out
+
+- **Page one is for decisions.** The report's facts sit in a compact grid, followed by finding counts by severity (and by true/false positive for Finding Reviews) and an index of every finding with its severity and file:line. The executive summary follows.
+- **Each finding is a card for the developer fixing it.** A severity bar runs down the card. The verdict, severity, and confidence show as chips, and the evidence and fix follow. Code is full width, and diffs show removed lines in red and added lines in green.
+- **Tables do not squeeze.** Columns are sized from their content. A table too wide to read as columns becomes one stacked record per row.
+- **Noise is left out.** Horizontal rules, empty template tables, and empty sections are not drawn. Detailed tiers start on a new page, so the summary stands on its own.
+
+## No PDF file
 
 Check the interpreter and converter:
 
 ```bash
-python3 -c "import docx; print('python-docx available')"
-python3 ~/.claude/scripts/md_to_docx.py
+python3 --version
+python3 ~/.claude/scripts/md_to_pdf.py
 ```
 
 The second command prints usage and exits nonzero because no files were supplied; that is expected. If a script or sibling helper is missing, re-run the installer. If the library is missing, install Threatlint in that interpreter's environment. The direct CLI falls back to Markdown when conversion fails, so check its saved-path message.

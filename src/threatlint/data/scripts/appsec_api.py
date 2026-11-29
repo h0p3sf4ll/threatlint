@@ -87,6 +87,8 @@ def required_workflows(mode):
         if contracts.get('schemaVersion') != 1:
             raise RuntimeError('Unsupported Threatlint agent contract version')
         contract = contracts['agents'][agent_id]
+        if isinstance(contracts.get('reportStyle'), str) and contracts['reportStyle'].strip():
+            bodies.append('## Report Writing\n\n' + contracts['reportStyle'].strip())
         bodies.append('## Execution and Handoff Contract\n\n'
                       f"Inputs: {contract['inputs']}\n\nOutputs: {contract['outputs']}\n\n"
                       f"Boundaries: {contract['boundaries']}\n\n"

@@ -3,7 +3,7 @@
 /**
  * Apps opened from Finder, the Dock, Spotlight, or a desktop launcher start with a minimal PATH
  * (/usr/bin:/bin:/usr/sbin:/sbin on macOS), not the one a terminal has. Without the user's PATH, the Workbench
- * cannot find Homebrew's Semgrep, the Python that has python-docx (Word export), git, or node for self-updates.
+ * cannot find Homebrew's Semgrep, the Python that has keyring (OS keychain), git, or node for self-updates.
  * userPath() asks the login shell for its PATH once and merges it ahead of the inherited one.
  * Windows launchers can keep an old environment after an installer updates User PATH. Read that
  * one registry value at startup and append new entries without changing inherited precedence.

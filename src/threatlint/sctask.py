@@ -7,7 +7,7 @@
 The task is closed (Closed Complete) only when every AVIT it names has a TRUE POSITIVE or FALSE POSITIVE
 verdict. Otherwise the comment is added and the task stays open, listing what still needs a decision.
 Each AVIT's outcome and report are read back from the AVIT itself (its Threatlint work note and attached
-Word report), so nothing is kept locally between the review and the close.
+PDF report), so nothing is kept locally between the review and the close.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from threatlint.sctask_cli import add_sctask_parser
 TABLE = "sc_task"
 # Closed Complete; override for instances with a different choice list.
 CLOSED_STATE = os.environ.get("THREATLINT_SNOW_SCTASK_CLOSED_STATE", "3")
-REPORT_SUFFIX = "-threatlint-fp-review.docx"
+REPORT_SUFFIX = "-threatlint-fp-review.pdf"
 REPORT_STEM = "-threatlint-fp-review"
 ACCESS_HELP = ("The OAuth client needs read and write access to the sc_task table (and to sys_attachment for it). "
                "Ask the ServiceNow team to add sc_task to the client's ACLs.")
@@ -75,7 +75,7 @@ def avit_outcome(instance: str, token: str, avit: str) -> dict:
     attachments = sn._request_json(f"{instance}/api/now/attachment?{query}", headers=_auth(token)).get("result")
     if not isinstance(attachments, list):
         raise ResolveError(f"ServiceNow did not return a readable report attachment list for {avit}")
-    valid_name = re.compile(rf"{re.escape(avit)}{re.escape(REPORT_STEM)}(?:-(\d{{8}}T\d{{12}}Z))?\.docx")
+    valid_name = re.compile(rf"{re.escape(avit)}{re.escape(REPORT_STEM)}(?:-(\d{{8}}T\d{{12}}Z))?\.(?:pdf|docx)")
     reports = [(match.group(1) or "", item) for item in attachments if isinstance(item, dict)
                if (match := valid_name.fullmatch(str(item.get("file_name", ""))))
                and re.fullmatch(r"[0-9a-f]{32}", str(item.get("sys_id", "")))]
@@ -130,13 +130,15 @@ def close(instance: str, token: str, number: str, yes: bool, out=sys.stdout, lea
         print(f"  {item['avit']} : {item['disposition']}{' · report attached' if item['report'] else ' · no Threatlint report'}", file=out)
     _confirm(f"{number}: attach {sum(bool(item['report']) for item in outcomes)} report(s), add the comment"
              f"{' and close the task' if closing else ' (the task stays open)'}?", yes)
-    from threatlint.avit_resolve import _DOCX, replace_reports  # noqa: PLC0415
+    from threatlint import report_document  # noqa: PLC0415
+    from threatlint.avit_resolve import replace_reports  # noqa: PLC0415
     for item in outcomes:
         if not item["report"]:
             continue
         # Read the AVIT's current report first; ServiceNow cannot overwrite an attachment, so earlier
         # Threatlint reports for this AVIT on the task are deleted before the current one is attached.
-        files = [(item.get("report_name") or f"{item['avit']}{REPORT_SUFFIX}", _download(instance, token, item["report"]), _DOCX)]
+        report_name = item.get("report_name") or f"{item['avit']}{REPORT_SUFFIX}"
+        files = [(report_name, _download(instance, token, item["report"]), report_document.content_type(report_name))]
         if item.get("summary") and item.get("summary_name"):
             files.append((item["summary_name"], _download(instance, token, item["summary"]), "application/pdf"))
         replace_reports(instance, token, task["sys_id"], item["avit"], files, table=TABLE, label=number, out=out,

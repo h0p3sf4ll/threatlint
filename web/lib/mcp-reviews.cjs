@@ -7,7 +7,7 @@ const { HttpError } = require('./http.cjs');
 const SECRET_KEY = /(?:api.?key|token|secret|password|authorization|private.?key|credential)/i;
 const EVENT_FIELDS = ['agentId', 'participantId', 'stage', 'workerId', 'tool', 'n', 'label', 'skills', 'message',
   'agentIds', 'execution', 'provider', 'model', 'scopeCount', 'reference', 'references', 'disposition', 'findingId', 'done', 'cancelled'];
-const REPORT_FIELDS = ['id', 'sessionId', 'agentId', 'label', 'title', 'timestamp', 'hasDocx'];
+const REPORT_FIELDS = ['id', 'sessionId', 'agentId', 'label', 'title', 'timestamp', 'hasPdf', 'hasDocx'];
 const copy = value => structuredClone(value);
 
 function createMcpReviews({ pipeline, store, scannerBatch, conversations, maxJobs = 25, maxEvents = 250,

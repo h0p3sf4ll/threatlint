@@ -39,7 +39,7 @@ def workflow(monkeypatch):
     monkeypatch.setattr(avit_headless, "_rule_base", lambda *_: "Original scanner rule: dangerous eval use")
     monkeypatch.setattr(sn, "avits_markdown", lambda *_: f"AVIT evidence for {AVIT}, app.py:2")
     monkeypatch.setattr(sn, "finding_kind", lambda *_: "sast")
-    monkeypatch.setattr(dast, "to_docx", lambda _md, docx: Path(docx).write_bytes(b"PKword"))
+    monkeypatch.setattr(dast, "to_pdf", lambda _md, docx: Path(docx).write_bytes(b"%PDF-word"))
     monkeypatch.setattr(ado_login, "service_account_pat", lambda *_: (PAT, "service account"))
     monkeypatch.setattr(avit_pr, "_request", lambda *args, **kwargs: state["api"](*args, **kwargs))
     def resolve(args):

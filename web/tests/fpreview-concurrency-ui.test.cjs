@@ -91,13 +91,13 @@ test('distinguishes an unverified Semgrep triage write from an incomplete rule p
 
   const card = avit => f.node(`avit-${avit}`);
   const outcomes = avit => card(avit).querySelector('.avit-outcome').textContent;
-  assert.match(outcomes(avits[0]), /Word report attached.*Closed as false positive.*Review the triage audit and reconcile the affected findings/);
+  assert.match(outcomes(avits[0]), /PDF report attached.*Closed as false positive.*Review the triage audit and reconcile the affected findings/);
   assert.equal(card(avits[0]).querySelector('.avit-detail').textContent, mismatch);
   assert.doesNotMatch(outcomes(avits[0]), /Correct the proposal|Re-run this AVIT/);
   assert.equal(card(avits[1]).querySelector('.avit-stage').textContent, 'Rule not tuned');
   assert.equal(card(avits[1]).dataset.result, 'closed');
   assert.equal(card(avits[1]).querySelector('.avit-detail').textContent, missingFixtures);
-  assert.match(outcomes(avits[1]), /Word report attached.*Closed as false positive/);
+  assert.match(outcomes(avits[1]), /PDF report attached.*Closed as false positive/);
   assert.doesNotMatch(outcomes(avits[2]), /attached|Closed as false positive/);
   assert.doesNotMatch(f.root.textContent, /Re-run this AVIT/);
 });
@@ -134,7 +134,7 @@ test('retains blocked proof and triage as distinct from errors and successful wr
   const unwritten = restored.node(`avit-${avits[0]}`);
   assert.equal(unwritten.querySelector('.avit-stage').textContent, 'Blocked');
   assert.equal(unwritten.querySelector('.avit-outcome').textContent, '');
-  assert.match(restored.node(`avit-${avits[1]}`).querySelector('.avit-outcome').textContent, /Word report attached.*Closed as false positive/);
+  assert.match(restored.node(`avit-${avits[1]}`).querySelector('.avit-outcome').textContent, /PDF report attached.*Closed as false positive/);
 });
 
 test('tracks shared task progress while separate findings finish and uses authoritative batch concurrency', () => {

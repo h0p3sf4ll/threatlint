@@ -21,9 +21,9 @@ Tell the agent:
 4. End the report with **Suggested Focused Follow-Ups** — three to five ready-to-send prompts that name actual discovered components and ask narrow, high-value security questions about them.
 5. Do not modify the workspace.
 
-## Output: Save as Word Document
+## Output: Save as PDF
 
-After the agent delivers its report, save the full report to a Word document:
+After the agent delivers its report, save the full report as a PDF:
 
 1. **Determine the output directory.**
    - If `$ARGUMENTS` is an existing file path: use its parent directory.
@@ -36,17 +36,17 @@ After the agent delivers its report, save the full report to a Word document:
    BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null | tr '/' '-' | tr '[:upper:]' '[:lower:]')
    BRANCH=${BRANCH:-no-branch}
    ```
-   - No target argument: `<repo-name>-<branch>-threat-model-YYYY-MM-DD.docx`
-   - Named target: `<repo-name>-<branch>-threat-model-<sanitized-target>-YYYY-MM-DD.docx` (lowercase, spaces → hyphens, strip slashes)
+   - No target argument: `<repo-name>-<branch>-threat-model-YYYY-MM-DD.pdf`
+   - Named target: `<repo-name>-<branch>-threat-model-<sanitized-target>-YYYY-MM-DD.pdf` (lowercase, spaces → hyphens, strip slashes)
    - Use today's date.
 
-3. **Convert to Word document** by running these shell steps:
+3. **Convert to PDF** by running these shell steps:
    ```
    # Write markdown to a temp file
    Write the full report text to /tmp/tm_report_<timestamp>.md
 
    # Convert using the helper script
-   python3 ~/.claude/scripts/md_to_docx.py /tmp/tm_report_<timestamp>.md <output-dir>/<filename>.docx
+   python3 ~/.claude/scripts/md_to_pdf.py /tmp/tm_report_<timestamp>.md <output-dir>/<filename>.pdf
 
    # Remove the temp file
    rm /tmp/tm_report_<timestamp>.md

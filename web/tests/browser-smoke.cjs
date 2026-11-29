@@ -583,7 +583,7 @@ async function fpReviewRun(page) {
   // Word export for the false positive review flow is deterministic; every other python call is unchanged.
   const avitBatch = require('../lib/avit-batch.cjs'); const realPython = avitBatch.python();
   const wrapper = path.join(temporary, 'python-wrapper.sh');
-  fs.writeFileSync(wrapper, `#!/bin/sh\ncase "$1" in *md_to_docx.py) printf PK-docx > "$3"; exit 0;; esac\nexec "${realPython}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(wrapper, `#!/bin/sh\ncase "$1" in *md_to_pdf.py) printf %PDF-test > "$3"; exit 0;; esac\nexec "${realPython}" "$@"\n`, { mode: 0o755 });
   if (process.platform !== 'win32') avitBatch.python = () => wrapper;
   const workbench = createWorkbench({ storageDir: path.join(temporary, 'history'), integrations: { semgrepEngineStatus: async () => ({ engine: null, descriptor: 'Synthetic engine status' }), semgrepVersion: async () => 'synthetic-browser-fixture', threatlintCli: fprCli }, runProvider: async args => {
     const fpr = await fprProvider(args); if (fpr) return fpr;

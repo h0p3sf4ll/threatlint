@@ -244,27 +244,30 @@ def test_copied_snapshot_workflow_fallback_reads_installed_data_without_package(
     assert 'READ ONLY' in result.stdout
 
 
-def test_docx_renderer_remains_standalone_and_preserves_document_blocks(tmp_path):
-    pytest.importorskip('docx')
-    from docx import Document
+def test_pdf_renderer_remains_standalone_and_uses_one_typeface(tmp_path):
+    import zlib
 
-    script = tmp_path / 'md_to_docx.py'
+    script = tmp_path / 'md_to_pdf.py'
     shutil.copy2(PACKAGED / script.name, script)
-    source, output = tmp_path / 'fixture.md', tmp_path / 'fixture.docx'
+    source, output = tmp_path / 'fixture.md', tmp_path / 'fixture.pdf'
     source.write_text(
-        '# Report **title**\n\nText with `code` and *emphasis*.\n'
+        '# Report **title**\n\n**Date**: 2026-11-28\n\nText with `code` and *emphasis*.\n\n'
         '| Finding | Level |\n| --- | --- |\n| F-001 | **HIGH** |\n\n'
-        '- Bullet\n1. Numbered\n---\n```python\nprint("fixture")\n```\n',
+        '#### [F-001] — Unsigned webhook\n**Severity**: HIGH\n**Confidence**: CONFIRMED\n\n'
+        'See `src/routes/hook.ts:18`.\n\n'
+        '- Bullet\n1. Numbered\n---\n```diff\n-old()\n+new()\n```\n',
         encoding='utf-8')
     result = subprocess.run(
         [sys.executable, '-I', str(script), str(source), str(output)],
         cwd=tmp_path, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    document = Document(output)
-    texts = [paragraph.text for paragraph in document.paragraphs]
-    assert 'Report title' in texts and 'print("fixture")' in texts
-    assert document.tables[0].cell(1, 1).text == 'HIGH'
-    assert any(run.bold for run in document.paragraphs[0].runs)
+    data = output.read_bytes()
+    assert data.startswith(b'%PDF-1.4') and data.rstrip().endswith(b'%%EOF')
+    fonts = set(re.findall(rb'/BaseFont /([A-Za-z-]+)', data))
+    assert fonts == {b'Helvetica', b'Helvetica-Bold'}
+    text = b''.join(zlib.decompress(stream) for stream in re.findall(rb'stream\n(.*?)\nendstream', data, re.S))
+    for expected in (b'Report title', b'F-001', b'Unsigned', b'webhook', b'HIGH', b'new\\(\\)', b'FINDINGS AT A GLANCE'):
+        assert expected in text, expected
 
 
 def test_script_helpers_are_installed_as_siblings(tmp_path):
