@@ -248,33 +248,52 @@
     for (const node of $('scm-connections').querySelectorAll('button')) node.disabled = locked;
     for (const node of $('scm-repositories').querySelectorAll('button')) node.disabled = locked;
   }
+  const PROVIDER_NAMES = { github: 'GitHub', 'azure-devops': 'Azure DevOps', bitbucket: 'Bitbucket Cloud', 'bitbucket-server': 'Bitbucket Data Center' };
+  const PROVIDER_MARKS = { github: ['GH', ''], 'azure-devops': ['AZ', ' azure'], bitbucket: ['BB', ' bitbucket'], 'bitbucket-server': ['BD', ' bitbucket'] };
+  function providerMark(provider) {
+    const [label, variant] = PROVIDER_MARKS[provider] || PROVIDER_MARKS['azure-devops'];
+    return el('span', `scm-provider-mark${variant}`, label);
+  }
   function providerChanged() {
-    const azure = $('scm-provider').value === 'azure-devops';
-    $('scm-organization-field').hidden = !azure;
-    $('scm-organization').disabled = !azure;
-    $('scm-organization').required = azure;
+    const provider = $('scm-provider').value;
+    const organization = provider === 'azure-devops' || provider === 'bitbucket';
+    $('scm-organization-field').hidden = !organization;
+    $('scm-organization').disabled = !organization;
+    $('scm-organization').required = organization;
+    $('scm-organization-label').textContent = provider === 'bitbucket' ? 'Bitbucket workspace' : 'Azure DevOps organization';
+    $('scm-organization').placeholder = provider === 'bitbucket' ? 'your-workspace' : 'your-organization';
+    $('scm-organization-note').textContent = provider === 'bitbucket'
+      ? 'Workspace ID only, not a URL: the part after bitbucket.org/. For example: your-team.'
+      : 'Organization name only, not a URL. For example: your-team.';
+    $('scm-email-field').hidden = provider !== 'bitbucket';
+    $('scm-email').disabled = provider !== 'bitbucket';
+    $('scm-base-url-field').hidden = provider !== 'bitbucket-server';
+    $('scm-base-url').disabled = provider !== 'bitbucket-server';
+    $('scm-base-url').required = provider === 'bitbucket-server';
     $('scm-token').value = '';
   }
   function closeConnectionEntry() {
     scm.addingConnection = false;
     $('scm-organization').value = '';
+    $('scm-email').value = '';
+    $('scm-base-url').value = '';
     $('scm-token').value = '';
   }
   function openConnectionEntry(provider, organization = '') {
     scm.addingConnection = true;
     $('scm-provider').value = provider || 'github';
     providerChanged();
-    $('scm-organization').value = organization;
+    if (provider === 'bitbucket-server') $('scm-base-url').value = organization ? `https://${organization}` : '';
+    else $('scm-organization').value = organization;
     syncSourceControls();
   }
   function liveConnectionRow(item) {
     const row = el('li', `scm-connection${item.id === scm.connectionId ? ' selected' : ''}`);
     const select = button('', 'scm-connection-select', () => selectConnection(item.id, true));
     select.setAttribute('aria-pressed', String(item.id === scm.connectionId));
-    const azure = item.provider !== 'github';
     const copy = el('span', 'scm-connection-copy');
-    copy.append(el('strong', '', item.label || (azure ? 'Azure DevOps' : 'GitHub')), el('small', '', [item.account, item.host].filter(Boolean).join(' · ') || 'Session connection'));
-    select.append(el('span', `scm-provider-mark${azure ? ' azure' : ''}`, azure ? 'AZ' : 'GH'), copy);
+    copy.append(el('strong', '', item.label || PROVIDER_NAMES[item.provider] || 'Source'), el('small', '', [...new Set([item.account, item.host].filter(Boolean))].join(' · ') || 'Session connection'));
+    select.append(providerMark(item.provider), copy);
     row.append(select, button('×', 'icon-button', () => disconnect(item.id), `Disconnect ${item.label || item.account || 'source connection'}`));
     return row;
   }
@@ -282,11 +301,10 @@
   // non-selectable, with a Reconnect affordance — it never silently vanishes from the list.
   function savedConnectionRow(item) {
     const row = el('li', 'scm-connection saved');
-    const azure = item.provider !== 'github';
     const info = el('span', 'scm-connection-select');
     const copy = el('span', 'scm-connection-copy');
-    copy.append(el('strong', '', item.label || (azure ? 'Azure DevOps' : 'GitHub')), el('small', '', `${item.source || 'Saved'} · not connected${item.reason ? ` — ${item.reason}` : ''}`));
-    info.append(el('span', `scm-provider-mark${azure ? ' azure' : ''}`, azure ? 'AZ' : 'GH'), copy);
+    copy.append(el('strong', '', item.label || PROVIDER_NAMES[item.provider] || 'Source'), el('small', '', `${item.source || 'Saved'} · not connected${item.reason ? ` — ${item.reason}` : ''}`));
+    info.append(providerMark(item.provider), copy);
     row.append(info, button('Reconnect', 'text-button scm-reconnect', () => reconnectSaved(item), `Reconnect ${item.label || item.account || 'saved source'}`));
     return row;
   }
@@ -306,8 +324,7 @@
       finally { scm.connectionBusy = false; syncSourceControls(); }
       return;
     }
-    const azure = item.provider !== 'github';
-    openConnectionEntry(azure ? 'azure-devops' : 'github', azure ? item.account : '');
+    openConnectionEntry(item.provider, item.provider === 'github' ? '' : item.account);
     $('scm-token').focus();
     status('scm-status', `Enter a new token to reconnect ${item.label || item.account}.`);
   }
@@ -384,16 +401,29 @@
     const provider = $('scm-provider').value;
     const token = $('scm-token').value.trim();
     const organization = $('scm-organization').value.trim();
+    const email = $('scm-email').value.trim();
+    const baseUrl = $('scm-base-url').value.trim();
     if (!token) { localError(new InputError('Enter a repository-read token.', 'scm-token'), 'scm-status'); return; }
     if (provider === 'azure-devops' && !/^[a-z0-9][a-z0-9-]{0,99}$/i.test(organization)) {
       localError(new InputError('Enter an Azure DevOps organization name, not a URL.', 'scm-organization'), 'scm-status'); return;
+    }
+    if (provider === 'bitbucket' && !/^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$/i.test(organization)) {
+      localError(new InputError('Enter the Bitbucket workspace ID (the part after bitbucket.org/), not a URL.', 'scm-organization'), 'scm-status'); return;
+    }
+    if (provider === 'bitbucket' && email && !/^[^\s@:]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) {
+      localError(new InputError('Enter a valid Atlassian account email, or leave it empty for an access token.', 'scm-email'), 'scm-status'); return;
+    }
+    if (provider === 'bitbucket-server' && !/^https:\/\/[^\s/?#@]+(?:\/[^\s?#]*)?$/i.test(baseUrl)) {
+      localError(new InputError('Enter the https:// address of your Bitbucket Data Center server.', 'scm-base-url'), 'scm-status'); return;
     }
     scm.connecting = true;
     $('scm-token').value = '';
     syncSourceControls();
     status('scm-status', 'Connecting to the selected source provider…', 'busy');
     try {
-      const payload = await api('/api/scm/connections', { method: 'POST', body: { provider, token, ...(provider === 'azure-devops' ? { organization } : {}) } });
+      const payload = await api('/api/scm/connections', { method: 'POST', body: { provider, token,
+        ...(provider === 'azure-devops' || provider === 'bitbucket' ? { organization } : {}),
+        ...(provider === 'bitbucket' && email ? { email } : {}), ...(provider === 'bitbucket-server' ? { baseUrl } : {}) } });
       const item = connection(payload);
       if (!item) throw new Error('Invalid connection.');
       // A reconnected saved source replaces its "not connected" row instead of appearing beside it.
@@ -402,8 +432,10 @@
       scm.initialized = true;
       scm.connecting = false;
       selectConnection(item.id, true);
-    } catch {
-      status('scm-status', 'The source connection was not accepted. Check the provider, organization, token permissions, and runner availability before retrying.', 'error');
+    } catch (error) {
+      // Source-manager errors carry fixed, credential-free messages (for example a private Data Center address).
+      const detail = /^[A-Z][^<>]{10,240}\.$/.test(error?.message || '') ? ` ${error.message}` : '';
+      status('scm-status', `The source connection was not accepted. Check the provider, organization or workspace, token permissions, and runner availability before retrying.${detail}`, 'error');
     } finally { $('scm-token').value = ''; scm.connecting = false; syncSourceControls(); }
   }
   async function disconnect(id) {

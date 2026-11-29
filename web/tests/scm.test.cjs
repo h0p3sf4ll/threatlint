@@ -163,7 +163,7 @@ describe('Source manager public contract and session-only credentials', () => {
     assert.equal(CAPABILITIES.providers['azure-devops'].apiOrigin, 'https://dev.azure.com');
     assert.equal(CAPABILITIES.credentials, 'session-memory-only');
     assert.equal(CAPABILITIES.successfulCheckoutCleanup, 'caller');
-    assert.equal(CAPABILITIES.customHosts, false);
+    assert.deepEqual(CAPABILITIES.customHosts, ['bitbucket-server']);
     assert.ok(Object.isFrozen(CAPABILITIES.providers.github));
     assert.throws(() => createSourceManagers({ fetch: 'not a function' }), /Invalid source/);
     assert.throws(() => createSourceManagers({ host: 'https://example.test' }), /Invalid source/);

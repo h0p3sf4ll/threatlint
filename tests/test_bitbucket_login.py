@@ -1,0 +1,87 @@
+"""Bitbucket credential store, authorization headers and AVIT repository mapping (all synthetic)."""
+import base64
+import io
+import json
+
+import pytest
+
+from threatlint import bitbucket_login as bl, servicenow as sn
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    monkeypatch.setattr(bl, "store_path", lambda: tmp_path / "bitbucket.json")
+    monkeypatch.setenv("THREATLINT_NO_KEYRING", "1")
+    for name in (bl.ENV_TOKEN, bl.ENV_EMAIL, bl.ENV_URL):
+        monkeypatch.delenv(name, raising=False)
+
+
+class Response(io.BytesIO):
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_headers_follow_bitbucket_rules():
+    assert bl.authorization("bitbucket", "tok-12345678", "dev@example.test") == "Basic " + base64.b64encode(b"dev@example.test:tok-12345678").decode()
+    assert bl.authorization("bitbucket", "tok-12345678") == "Bearer tok-12345678"
+    assert bl.authorization("bitbucket", "tok-12345678", "dev@example.test", git=True) == "Basic " + base64.b64encode(b"x-bitbucket-api-token-auth:tok-12345678").decode()
+    assert bl.authorization("bitbucket", "tok-12345678", git=True) == "Basic " + base64.b64encode(b"x-token-auth:tok-12345678").decode()
+    assert bl.authorization("bitbucket-server", "tok-12345678", git=True) == "Bearer tok-12345678"
+
+
+@pytest.mark.parametrize("value", ["http://bb.example", "https://user:p@bb.example", "https://10.0.0.1", "https://bb.example/?q=1", "https://bb.example/#x", ""])
+def test_base_urls_must_be_plain_https_hostnames(value):
+    with pytest.raises(bl.BitbucketLoginError):
+        bl.normalize_base(value)
+
+
+def test_validate_save_load_and_logout_per_workspace_and_server(tmp_path):
+    seen = []
+    opener = lambda request, timeout: seen.append((request.full_url, request.get_header("Authorization"))) or Response(b'{"values":[]}')
+    bl.validate("bitbucket", "cloud-token-1234", workspace="acme", email="dev@example.test", opener=opener)
+    bl.validate("bitbucket-server", "server-token-1234", base_url="https://BB.corp.example/bb/", opener=opener)
+    assert seen[0][0] == "https://api.bitbucket.org/2.0/repositories/acme?pagelen=1"
+    assert seen[1] == ("https://bb.corp.example/bb/rest/api/1.0/repos?limit=1", "Bearer server-token-1234")
+    bl.save("bitbucket", "cloud-token-1234", workspace="acme", email="dev@example.test")
+    bl.save("bitbucket-server", "server-token-1234", base_url="https://bb.corp.example/bb")
+    assert bl.load("bitbucket", workspace="ACME")[:2] == ("cloud-token-1234", "dev@example.test")
+    assert bl.load("bitbucket-server", base_url="https://bb.corp.example/bb/")[0] == "server-token-1234"
+    assert bl.server_base() == "https://bb.corp.example/bb"
+    listed = bl.targets()
+    assert all("token" not in item for item in listed) and {item["provider"] for item in listed} == {"bitbucket", "bitbucket-server"}
+    assert oct((tmp_path / "bitbucket.json").stat().st_mode & 0o777) == "0o600"
+    assert bl.logout(workspace="acme") and bl.load("bitbucket", workspace="acme") == ("", "", "")
+    assert bl.logout() and not (tmp_path / "bitbucket.json").exists()
+
+
+def test_environment_token_wins_for_ci(monkeypatch):
+    monkeypatch.setenv(bl.ENV_TOKEN, "env-token-1234")
+    monkeypatch.setenv(bl.ENV_EMAIL, "ci@example.test")
+    assert bl.load("bitbucket", workspace="acme")[:2] == ("env-token-1234", "ci@example.test")
+    assert bl.load("bitbucket-server", base_url="https://bb.corp.example")[:2] == ("env-token-1234", "")
+
+
+def test_avit_repository_targets_for_bitbucket(monkeypatch):
+    cloud = sn.repository_target({"scm_tool": "Bitbucket Cloud", "organization": "acme", "repository": "store", "branch": "refs/heads/main"})
+    assert cloud == {"scm": "bitbucket", "clone_url": "https://bitbucket.org/acme/store.git", "web_url": "https://bitbucket.org/acme/store",
+                     "branch": "main", "name": "store", "organization": "acme", "project": ""}
+    monkeypatch.setenv(bl.ENV_URL, "https://bb.corp.example/bb")
+    server = sn.repository_target({"scm_tool": "Bitbucket Data Center", "project": "PAY", "repository": "billing", "branch": "develop"})
+    assert server["clone_url"] == "https://bb.corp.example/bb/scm/pay/billing.git" and server["organization"] == "https://bb.corp.example/bb"
+    explicit = sn.repository_target({"scm_tool": "stash", "organization": "https://other.corp.example", "project": "OPS", "repository": "tools"})
+    assert explicit["clone_url"] == "https://other.corp.example/scm/ops/tools.git"
+    with pytest.raises(sn.ServiceNowError, match="workspace"):
+        sn.repository_target({"scm_tool": "bitbucket", "organization": "https://bitbucket.org/acme", "repository": "store"})
+
+
+def test_status_json_never_prints_tokens(capsys):
+    bl.save("bitbucket", "cloud-token-1234", workspace="acme")
+    from threatlint.cli import build_parser
+    assert bl.cmd_bitbucket(build_parser().parse_args(["bitbucket", "status", "--json"])) == 0
+    out = capsys.readouterr().out
+    assert "cloud-token-1234" not in out and json.loads(out)["targets"][0]["workspace"] == "acme"

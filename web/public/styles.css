@@ -718,3 +718,4 @@ output.operations-status,output.field-note,output.toast{display:block}
   #fpreview-model{overflow-wrap:anywhere}
 }
 #model-effort{width:100%}
+.scm-provider-mark.bitbucket{color:#8fb6f2;background:#1b2740;border-color:#34507e}

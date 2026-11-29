@@ -51,7 +51,7 @@ The **`appsec-xshell-detector` agent** then verifies reachability in source and 
 In the Workbench the review runs on the **model provider you select in Settings**. The Workbench itself evaluates nothing: it only collects the inputs and hands them to the `appsec-xshell-detector` agent.
 
 1. Choose a model provider and model in **Settings**.
-2. Connect GitHub (token or GitHub App) or Azure DevOps (PAT) under **Sources**.
+2. Connect GitHub (token or GitHub App), Azure DevOps (PAT), or Bitbucket Cloud or Data Center (token) under **Sources**. See [Bitbucket](bitbucket.md).
 3. Open **Test → *-Shell exposure**. The page shows which provider and model the review will run on.
 4. Pick the connected sources, then **All repositories this credential can access** or the repositories you choose.
 5. Pick **Default branch**, **All branches** (up to 5 per repository), or a comma-separated list such as `main, release/*`. A review covers up to 100 repository branches.
@@ -84,7 +84,7 @@ threatlint detect-xshell fleet --all --connection azure-devops
 threatlint detect-xshell scan --path . --fail-on critical
 ```
 
-`fleet` uses your saved logins: the GitHub App, `GH_TOKEN`/`GITHUB_TOKEN` or `gh auth token`, and Azure DevOps PATs from `threatlint ado login` (or `THREATLINT_ADO_PAT` with `THREATLINT_ADO_ORG`). For repeatable runs, pass a targets file:
+`fleet` uses your saved logins: the GitHub App, `GH_TOKEN`/`GITHUB_TOKEN` or `gh auth token`, Azure DevOps PATs from `threatlint ado login` (or `THREATLINT_ADO_PAT` with `THREATLINT_ADO_ORG`), and Bitbucket tokens from `threatlint bitbucket login`. For repeatable runs, pass a targets file:
 
 ```json
 {

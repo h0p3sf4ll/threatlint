@@ -2,7 +2,7 @@
 
 /**
  * *-Shell fleet reviews for the Workbench: the appsec-xshell-detector agent analyses the chosen subset, or all, of
- * the repositories and branches that connected GitHub / Azure DevOps credentials can read, on the model provider the
+ * the repositories and branches that connected GitHub / Azure DevOps / Bitbucket credentials can read, on the model provider the
  * user selected. The Workbench does not evaluate exposures itself.
  *
  * 1. Collect: the Python CLI's collect-only mode (`detect-xshell fleet --collect-dir`) downloads the allow-listed
@@ -27,6 +27,7 @@ const { superviseChild } = require('./child-lifecycle.cjs');
 const { createRepositoryDirectory } = require('./repo-store.cjs');
 
 const AGENT_ID = 'appsec-xshell-detector';
+const SCAN_PROVIDERS = ['github', 'azure-devops', 'bitbucket', 'bitbucket-server'];
 const COLLECTION_SCHEMA = 'threatlint.detect-xshell.collection/v1';
 const RETAINED = 25;
 const CONCURRENT = 2;
@@ -64,7 +65,8 @@ function normalizeRepositories(value, connection) {
       parts = parts.slice(1);
     }
     if (parts.length !== 2 || !parts.every(part => REPOSITORY_SEGMENT.test(part) && part.trim() === part && !part.includes('..'))) {
-      throw new HttpError(connection.provider === 'github' ? 'Name GitHub repositories as owner/name' : 'Name Azure DevOps repositories as project/repository');
+      throw new HttpError({ github: 'Name GitHub repositories as owner/name', bitbucket: 'Name Bitbucket Cloud repositories as workspace/repository',
+        'bitbucket-server': 'Name Bitbucket Data Center repositories as PROJECT/repository' }[connection.provider] || 'Name Azure DevOps repositories as project/repository');
     }
     names.add(parts.join('/'));
   }
@@ -184,7 +186,7 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
       if (typeof item.connectionId !== 'string' || !connection) throw new HttpError('A selected source is not connected. Refresh Connected accounts and try again.');
       if (seen.has(item.connectionId)) throw new HttpError('Each source can be selected once');
       seen.add(item.connectionId);
-      if (!['github', 'azure-devops'].includes(connection.provider)) throw new HttpError('*-Shell reviews support GitHub and Azure DevOps sources');
+      if (!SCAN_PROVIDERS.includes(connection.provider)) throw new HttpError('*-Shell reviews support GitHub, Azure DevOps, Bitbucket Cloud and Bitbucket Data Center sources');
       return { connectionId: connection.id, provider: connection.provider, label: connection.label || `${connection.provider} · ${connection.account}`,
         account: connection.account, repositories: normalizeRepositories(item.repositories, connection), branches: normalizeBranches(item.branches) };
     });
@@ -236,7 +238,8 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
         tokens.push(credential.token);
         connections.push({ id: item.connectionId, provider: credential.provider, token: credential.token,
           ...(credential.organization ? { organization: credential.organization } : item.provider === 'azure-devops' ? { organization: item.account } : {}),
-          ...(credential.kind ? { kind: credential.kind } : {}), ...(credential.apiBase ? { apiBase: credential.apiBase } : {}) });
+          ...(credential.kind ? { kind: credential.kind } : {}), ...(credential.apiBase ? { apiBase: credential.apiBase } : {}),
+          ...(credential.email ? { email: credential.email } : {}) });
       }
       redact = redactor(tokens);
       job.redact = redact;

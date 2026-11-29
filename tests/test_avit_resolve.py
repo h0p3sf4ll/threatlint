@@ -80,7 +80,8 @@ def test_finding_source_only_selects_the_semgrep_product():
 
 def test_unsafe_repository_values_are_refused():
     base = {"scm_tool": "ADO", "organization": "contoso", "project": "EIP", "repository": "repo"}
-    for change in ({"branch": "-c core.sshCommand=x"}, {"branch": "a..b"}, {"organization": "evil.com/x"}, {"scm_tool": "Bitbucket"}):
+    for change in ({"branch": "-c core.sshCommand=x"}, {"branch": "a..b"}, {"organization": "evil.com/x"}, {"scm_tool": "Mercurial"},
+                   {"scm_tool": "Bitbucket", "organization": "evil.com/x"}, {"scm_tool": "Bitbucket", "repository": "../escape"}):
         with pytest.raises(sn.ServiceNowError):
             sn.repository_target({**base, **change})
     assert sn.repository_target({"scm_tool": "GitHub", "organization": "acme", "repository": "web"})["clone_url"] == "https://github.com/acme/web.git"

@@ -19,6 +19,9 @@ from threatlint import tls
 _ADO_ORG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,49}")
 _ADO_NAME = re.compile(r"[^/\\:*?\"<>|#%&\x00-\x1f]{1,64}")
 _GH_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
+_BB_WORKSPACE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?")
+_BB_SLUG = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+_BB_PROJECT = re.compile(r"~?[A-Za-z0-9_.-]{1,128}")
 # git check-ref-format restrictions; commands run without a shell.
 _BRANCH = re.compile(r"(?!-)(?!.*\.\.)(?!.*//)(?!.*@\{)(?!.*\.lock$)[^\x00-\x20\x7f~^:?*\[\\]{1,250}(?<![./])")
 _OWNERSHIP_FILE = "threatlint-checkout-owner.json"
@@ -100,8 +103,10 @@ def checkout_failure(stderr, target):
     """Classify Git's whole diagnostic; its final line often just says 'git restore'."""
     text = stderr or ""
     if re.search(r"authentication failed|could not read.*username|HTTP.*(?:401|403)|access denied|TF401019", text, re.I):
-        return ("Repository authentication or read access was rejected. Check the configured Azure DevOps PAT and Code: Read permission."
-                if target["scm"] == "azure-devops" else "Repository authentication or read access was rejected. Check the GitHub App installation and Contents: Read permission.")
+        return {"azure-devops": "Repository authentication or read access was rejected. Check the configured Azure DevOps PAT and Code: Read permission.",
+                "bitbucket": "Repository authentication or read access was rejected. Check the saved Bitbucket token (`threatlint bitbucket status`) and its read:repository:bitbucket scope.",
+                "bitbucket-server": "Repository authentication or read access was rejected. Check the saved Bitbucket Data Center HTTP access token and its Repository read permission.",
+                }.get(target["scm"], "Repository authentication or read access was rejected. Check the GitHub App installation and Contents: Read permission.")
     if re.search(r"filename too long|invalid path|unable to (?:create|checkout)|cannot create|checkout failed|working tree", text, re.I):
         return "Git downloaded the repository but could not materialize its working tree. Check long paths, reserved file names, case collisions, file permissions, and antivirus locks. Use a shorter checkout location or Linux/WSL for file names incompatible with Windows."
     if re.search(r"certificate|SSL peer|unable to get.*issuer", text, re.I):
@@ -134,6 +139,11 @@ def git_credential(scm: str, organization: str = "", *, run_tool) -> tuple[str, 
             return f"Bearer {token}", "az login"
         pat, source = load()
         return ("Basic " + base64.b64encode(f":{pat}".encode()).decode(), source) if pat else ("", "")
+    if scm in ("bitbucket", "bitbucket-server"):
+        from threatlint import bitbucket_login  # noqa: PLC0415
+        token, email, source = (bitbucket_login.load(scm, workspace=organization) if scm == "bitbucket"
+                                else bitbucket_login.load(scm, base_url=organization))
+        return (bitbucket_login.authorization(scm, token, email, git=True), source) if token else ("", "")
     from threatlint.github_repository import token as github_token
     token, source = github_token()
     return ("Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode(), source) if token else ("", "")
@@ -162,7 +172,29 @@ def repository_target(context: dict[str, str], *, error_type) -> dict[str, str]:
             raise error_type(str(exc)) from None
         return {"scm": "github", "clone_url": f"{origin}/{owner}/{repo}.git", "web_url": f"{origin}/{owner}/{repo}",
                 "branch": branch, "name": repo, "organization": owner, "project": ""}
-    raise error_type(f"Unsupported or missing SCM Tool on the AVIT: {context.get('scm_tool') or 'not set'} (ADO and GitHub are supported)")
+    if tool in ("bitbucket", "bitbucket cloud", "bitbucket.org", "bb"):
+        workspace = org or project
+        if not (_BB_WORKSPACE.fullmatch(workspace) and _BB_SLUG.fullmatch(repo)):
+            raise error_type("The AVIT needs a valid workspace (Organization Name) and Repository for Bitbucket Cloud")
+        web = f"https://bitbucket.org/{workspace}/{repo}"
+        return {"scm": "bitbucket", "clone_url": f"{web}.git", "web_url": web, "branch": branch, "name": repo,
+                "organization": workspace, "project": ""}
+    if tool in ("bitbucket server", "bitbucket data center", "bitbucket dc", "bitbucket datacenter", "stash"):
+        from threatlint import bitbucket_login  # noqa: PLC0415
+        try:
+            # The Organization Name may carry the server URL; otherwise the one configured server is used.
+            base = bitbucket_login.normalize_base(org) if org.lower().startswith("https://") else bitbucket_login.server_base()
+        except bitbucket_login.BitbucketLoginError as exc:
+            raise error_type(str(exc)) from None
+        key = project or ("" if org.lower().startswith("https://") else org)
+        if not (_BB_PROJECT.fullmatch(key) and _BB_SLUG.fullmatch(repo)):
+            raise error_type("The AVIT needs a valid Project Name (project key) and Repository for Bitbucket Data Center")
+        quote = lambda value: urllib.parse.quote(value, safe="")
+        return {"scm": "bitbucket-server", "clone_url": f"{base}/scm/{quote(key.lower())}/{quote(repo)}.git",
+                "web_url": f"{base}/projects/{quote(key)}/repos/{quote(repo)}", "branch": branch, "name": repo,
+                "organization": base, "project": key}
+    raise error_type(f"Unsupported or missing SCM Tool on the AVIT: {context.get('scm_tool') or 'not set'} "
+                     "(Azure DevOps, GitHub, Bitbucket Cloud and Bitbucket Data Center are supported)")
 
 
 def sparse_clone(git, target, directory, file_path, env, *, error_type):

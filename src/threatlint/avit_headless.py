@@ -137,7 +137,8 @@ def _checkout(item: dict, args, repo: Path) -> dict[str, str]:
         return {}
     header, _source = sn.git_credential(target["scm"], target.get("organization", ""))
     if not header:
-        setup = "threatlint ado login" if target["scm"] == "azure-devops" else "threatlint github login"
+        setup = {"azure-devops": "threatlint ado login", "bitbucket": f"threatlint bitbucket login --workspace {target.get('organization', '')}",
+                 "bitbucket-server": f"threatlint bitbucket login --base-url {target.get('organization', '')}"}.get(target["scm"], "threatlint github login")
         raise ResolveError(f"No noninteractive read credential for {target['web_url']}; run `{setup}` first")
     file_path = context.get("file_path", "")
     try:
@@ -251,7 +252,7 @@ def _review_one(args, item: dict, instance: str, system_prompt: str, model: str,
             "Never reproduce a secret, key, token, password, or connection-string value; "
             "use [REDACTED] in excerpts. " + _RULE_GUIDANCE
         )
-        prepare_fix = not getattr(args, "no_fix_pr", False) and target.get("scm") in ("azure-devops", "github")
+        prepare_fix = not getattr(args, "no_fix_pr", False) and target.get("scm") in ("azure-devops", "github", "bitbucket", "bitbucket-server")
         if prepare_fix:
             prompt += (
                 "\nFor a supported true positive, include quoted Evidence with checkout file:line references "

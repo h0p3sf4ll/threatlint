@@ -1,3 +1,4 @@
+import base64
 import importlib.util
 import io
 import json
@@ -753,3 +754,110 @@ def test_response_too_large_names_the_endpoint():
     http = fleet.Http(GH, {}, FakeOpener({f"{GH}/big": FakeResponse(b"x" * 100)}), sleep=lambda s: None)
     with pytest.raises(fleet.ResponseTooLarge, match="api.github.com/big"):
         http.get("/big", raw=True, limit=10)
+
+
+# ─── Bitbucket ───────────────────────────────────────────────────────────────
+
+BB = "https://api.bitbucket.org"
+BB_COMMIT = "b" * 40
+
+
+def bitbucket_routes(next_host=BB):
+    src = f"{BB}/2.0/repositories/acme/storefront/src/{BB_COMMIT}"
+    return {
+        f"{BB}/2.0/repositories/acme?pagelen=100": lambda r: FakeResponse(
+            {"values": [{"slug": "storefront", "uuid": "{11111111-0000-4000-8000-000000000000}", "mainbranch": {"name": "main"}}],
+             "next": f"{next_host}/2.0/repositories/acme?pagelen=100&page=2"}),
+        f"{BB}/2.0/repositories/acme?pagelen=100&page=2": FakeResponse(
+            {"values": [{"slug": "docs", "uuid": "{22222222-0000-4000-8000-000000000000}", "mainbranch": {"name": "main"}}]}),
+        f"{BB}/2.0/repositories/acme/storefront/refs/branches/main": FakeResponse({"name": "main", "target": {"hash": BB_COMMIT}}),
+        f"{BB}/2.0/repositories/acme/docs/refs/branches/main": FakeResponse({"name": "main", "target": {"hash": BB_COMMIT}}),
+        f"{src}/?max_depth=50": FakeResponse({"values": [
+            {"type": "commit_directory", "path": "web"}, {"type": "commit_file", "path": "web/package.json", "size": 20},
+            {"type": "commit_file", "path": "web/package-lock.json", "size": len(LOCK)}, {"type": "commit_file", "path": "web/app/page.tsx", "size": 9}]}),
+        f"{src}/web/package-lock.json": FakeResponse(LOCK.encode()),
+        f"{src}/web/package.json": FakeResponse(b'{"dependencies":{"next":"16.0.3"}}'),
+        f"{BB}/2.0/repositories/acme/docs/src/{BB_COMMIT}/?max_depth=50": FakeResponse({"values": [{"type": "commit_file", "path": "README.md", "size": 3}]}),
+    }
+
+
+def bb_env(email="dev@example.test"):
+    return {fleet.CREDENTIALS_ENV: json.dumps({"connections": [
+        {"id": "bb1", "provider": "bitbucket", "token": "bb-synthetic-token", "organization": "acme", **({"email": email} if email else {})}]})}
+
+
+def test_bitbucket_cloud_collects_through_the_api_with_api_token_auth(tmp_path):
+    opener = FakeOpener(bitbucket_routes())
+    connection = fleet.load_connections(bb_env())[0]
+    index = fleet.collect_fleet({"connections": [{"connection": "bb1"}]}, str(tmp_path / "inputs"), environ=bb_env(),
+                                clients={"bb1": fleet.client(connection, opener, sleep=lambda s: None)})
+    by_repo = {r["repository"]: r for r in index["results"]}
+    store = by_repo["acme/storefront"]
+    assert store["status"] == "collected" and store["folder"] == "bitbucket/acme/storefront/main"
+    assert sorted(store["files"]) == ["web/package-lock.json", "web/package.json"]
+    assert (tmp_path / "inputs/bitbucket/acme/storefront/main/web/package-lock.json").read_text(encoding="utf-8") == LOCK
+    assert by_repo["acme/docs"]["status"] == "not-applicable"
+    expected = "Basic " + base64.b64encode(b"dev@example.test:bb-synthetic-token").decode()
+    assert {r.get_header("Authorization") for r in opener.requests} == {expected}
+
+
+def test_bitbucket_cloud_access_token_uses_bearer_and_refuses_a_foreign_next_link(tmp_path):
+    connection = fleet.load_connections(bb_env(email=""))[0]
+    api = fleet.client(connection, FakeOpener(bitbucket_routes(next_host="https://evil.example")), sleep=lambda s: None)
+    with pytest.raises(fleet.FleetError, match="different host"):
+        list(api.repositories())
+    assert api.http.headers["Authorization"] == "Bearer bb-synthetic-token"
+
+
+DC = "https://bitbucket.corp.example/bb"
+
+
+def server_routes():
+    repo = f"{DC}/rest/api/1.0/projects/PAY/repos/billing"
+    return {
+        f"{DC}/rest/api/1.0/repos?limit=100&start=0": FakeResponse({"values": [{"id": 7, "slug": "billing", "project": {"key": "PAY"}}],
+                                                                   "isLastPage": False, "nextPageStart": 1}),
+        f"{DC}/rest/api/1.0/repos?limit=100&start=1": FakeResponse({"values": [{"id": 8, "slug": "home", "project": {"key": "~JDOE"}}],
+                                                                   "isLastPage": True}),
+        f"{repo}/default-branch": FakeResponse({"id": "refs/heads/develop", "displayId": "develop"}),
+        f"{DC}/rest/api/1.0/users/JDOE/repos/home/default-branch": 404,
+        f"{DC}/rest/api/1.0/users/JDOE/repos/home/branches/default": FakeResponse({"id": "refs/heads/master", "displayId": "master"}),
+        f"{repo}/branches?filterText=develop": FakeResponse({"values": [{"id": "refs/heads/develop", "displayId": "develop", "latestCommit": "d" * 40}]}),
+        f"{DC}/rest/api/1.0/users/JDOE/repos/home/branches?filterText=master": FakeResponse(
+            {"values": [{"id": "refs/heads/master", "displayId": "master", "latestCommit": "e" * 40}]}),
+        f"{repo}/files?at={'d' * 40}&limit=1000&start=0": FakeResponse({"values": ["pom.xml", "src/Main.java"], "isLastPage": False, "nextPageStart": 2}),
+        f"{repo}/files?at={'d' * 40}&limit=1000&start=2": FakeResponse({"values": ["libs/log4j-core-2.14.1.jar"], "isLastPage": True}),
+        f"{repo}/raw/pom.xml?at={'d' * 40}": FakeResponse(b"<project><dependencies/></project>"),
+        f"{DC}/rest/api/1.0/users/JDOE/repos/home/files?at={'e' * 40}&limit=1000&start=0": FakeResponse({"values": ["notes.txt"], "isLastPage": True}),
+    }
+
+
+def dc_env():
+    return {fleet.CREDENTIALS_ENV: json.dumps({"connections": [
+        {"id": "dc1", "provider": "bitbucket-server", "token": "dc-synthetic-token", "apiBase": DC}]})}
+
+
+def test_bitbucket_data_center_collects_with_bearer_paging_and_default_branches(tmp_path):
+    opener = FakeOpener(server_routes())
+    connection = fleet.load_connections(dc_env())[0]
+    index = fleet.collect_fleet({"connections": [{"connection": "dc1"}]}, str(tmp_path / "inputs"), environ=dc_env(),
+                                clients={"dc1": fleet.client(connection, opener, sleep=lambda s: None)})
+    by_repo = {r["repository"]: r for r in index["results"]}
+    billing = by_repo["PAY/billing"]
+    assert billing["branch"] == "develop" and billing["commit"] == "d" * 40
+    assert billing["status"] == "collected" and billing["files"] == ["pom.xml"]
+    assert billing["folder"] == "bitbucket-server/bitbucket.corp.example/PAY/billing/develop"
+    assert "libs/log4j-core-2.14.1.jar" in (tmp_path / "inputs" / billing["folder"] / fleet.TREE_FILE).read_text(encoding="utf-8")
+    assert by_repo["~JDOE/home"]["branch"] == "master" and by_repo["~JDOE/home"]["status"] == "not-applicable"
+    assert {r.get_header("Authorization") for r in opener.requests} == {"Bearer dc-synthetic-token"}
+
+
+@pytest.mark.parametrize("item, message", [
+    ({"id": "b", "provider": "bitbucket", "token": "t"}, "valid workspace"),
+    ({"id": "b", "provider": "bitbucket-server", "token": "t"}, "base URL"),
+    ({"id": "b", "provider": "bitbucket-server", "token": "t", "apiBase": "http://bitbucket.corp.example"}, "https://"),
+    ({"id": "b", "provider": "github", "token": "t", "email": "dev@example.test"}, "email"),
+])
+def test_bitbucket_credentials_are_validated(item, message):
+    with pytest.raises(fleet.FleetError, match=message):
+        fleet.load_connections({fleet.CREDENTIALS_ENV: json.dumps({"connections": [item]})})

@@ -1,4 +1,4 @@
-"""Publish a bounded reviewer proposal as an Azure DevOps or GitHub pull request.
+"""Publish a bounded reviewer proposal as an Azure DevOps, GitHub or Bitbucket pull request.
 
 The reviewer remains read-only. This host workflow proves the diff against an
 isolated Git index, then uses the configured credential for one branch and one
@@ -322,14 +322,15 @@ def create_fix_pr(avit: str, report: str, checkout: str, target: dict, *, profil
     originals = report_fields(report, "Original finding")
     if len(originals) != 1 or re.findall(r"(?i)(?<![A-Z0-9])AVIT\d{7,15}(?![A-Z0-9])", originals[0]) != [avit]:
         return _skip("Automatic fix PRs require a report for this AVIT alone")
-    if target.get("scm") not in ("azure-devops", "github"):
-        return _skip("Automatic fix PRs support Azure DevOps and GitHub repositories")
+    if target.get("scm") not in ("azure-devops", "github", "bitbucket", "bitbucket-server"):
+        return _skip("Automatic fix PRs support Azure DevOps, GitHub and Bitbucket repositories")
     if not target.get("branch") or target.get("branch_deleted"):
         return _skip("A fix PR requires the exact reviewed AVIT branch")
     repo = Path(checkout).resolve()
     if not (repo / ".git").is_dir() or (repo / ".git").is_symlink():
         return _skip("A fix PR requires a complete Git checkout")
-    canonical = sn.repository_target({"scm_tool": "ado" if target["scm"] == "azure-devops" else "github", "organization": target.get("organization", ""),
+    tool = {"azure-devops": "ado", "bitbucket": "bitbucket", "bitbucket-server": "bitbucket data center"}.get(target["scm"], "github")
+    canonical = sn.repository_target({"scm_tool": tool, "organization": target.get("organization", ""),
                                       "project": target.get("project", ""), "repository": target.get("renamed_to") or target.get("name", ""),
                                       "branch": target["branch"]})
     if _git(repo, ["remote", "get-url", "origin"]).decode().strip().removesuffix(".git") != canonical["clone_url"].removesuffix(".git"):
@@ -363,6 +364,9 @@ def create_fix_pr(avit: str, report: str, checkout: str, target: dict, *, profil
     if canonical["scm"] == "github":
         from .avit_github_pr import publish
         return publish(avit, verdict, repo, canonical, patch, head, changes, tree, avit_label)
+    if canonical["scm"] in ("bitbucket", "bitbucket-server"):
+        from .avit_bitbucket_pr import publish as publish_bitbucket
+        return publish_bitbucket(avit, verdict, repo, canonical, patch, head, changes, tree, avit_label)
     from .ado_login import AdoLoginError, service_account_pat
     try:
         pat, _source = service_account_pat(canonical["organization"], profile)

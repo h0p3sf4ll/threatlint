@@ -34,7 +34,9 @@ from .scanner import scan_source
 
 CREDENTIALS_ENV = "THREATLINT_XSHELL_CREDENTIALS"
 LEGACY_CREDENTIALS_ENV = "THREATLINT_2SHELL_CREDENTIALS"
-PROVIDERS = ("github", "azure-devops")
+PROVIDERS = ("github", "azure-devops", "bitbucket", "bitbucket-server")
+BITBUCKET_API = "https://api.bitbucket.org"
+MAX_TREE_PAGES = 200  # Bitbucket file listings are paged; stop and mark the tree truncated past this.
 DEFAULT_MAX_REPOSITORIES = 500
 HARD_MAX_REPOSITORIES = 10_000
 DEFAULT_MAX_BRANCHES = 50
@@ -43,6 +45,7 @@ MAX_WORKERS = 16
 HTTP_TIMEOUT_S = 30
 _NAME = re.compile(r"^[A-Za-z0-9._/*?\[\]-][A-Za-z0-9 ._/*?\[\]-]{0,199}$")
 _SAFE_ORG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+_EMAIL = re.compile(r"^[^\s@:]{1,64}@[A-Za-z0-9.-]{1,189}\.[A-Za-z]{2,24}$")
 
 
 class FleetError(Exception):
@@ -67,8 +70,9 @@ class Connection:
     id: str
     provider: str
     token: str = field(repr=False)
-    organization: str = ""
+    organization: str = ""   # Azure DevOps organization or Bitbucket Cloud workspace
     api_base: str = ""
+    email: str = field(default="", repr=False)  # Atlassian account email for a Bitbucket Cloud API token
 
 
 @dataclass
@@ -139,9 +143,17 @@ def load_connections(environ=os.environ) -> list[Connection]:
             org = str(item.get("organization") or "")
             if provider == "azure-devops" and not _SAFE_ORG.match(org):
                 raise FleetError(f"Credential {index + 1}: Azure DevOps needs a valid organization")
-            default = "https://api.github.com" if provider == "github" else f"https://dev.azure.com/{org}"
+            if provider == "bitbucket" and not _SAFE_ORG.match(org):
+                raise FleetError(f"Credential {index + 1}: Bitbucket Cloud needs a valid workspace")
+            if provider == "bitbucket-server" and not item.get("apiBase"):
+                raise FleetError(f"Credential {index + 1}: Bitbucket Data Center needs its https:// base URL")
+            email = str(item.get("email") or "")
+            if email and (provider != "bitbucket" or not _EMAIL.match(email)):
+                raise FleetError(f"Credential {index + 1}: an email is only used with a Bitbucket Cloud API token")
+            default = {"github": "https://api.github.com", "bitbucket": BITBUCKET_API,
+                       "bitbucket-server": ""}.get(provider, f"https://dev.azure.com/{org}")
             connections.append(Connection(str(item.get("id") or f"{provider}-{index + 1}"), provider, item["token"], org,
-                                          _https_base(item.get("apiBase", ""), default)))
+                                          _https_base(item.get("apiBase", ""), default), email))
         return connections
     return _saved_connections()
 
@@ -168,6 +180,22 @@ def _saved_connections() -> list[Connection]:
             if pat and _SAFE_ORG.match(org):
                 connections.append(Connection(f"azure-devops:{org}", "azure-devops", pat, org, f"https://dev.azure.com/{org}"))
     except Exception:  # noqa: BLE001
+        pass
+    try:
+        from threatlint import bitbucket_login  # noqa: PLC0415
+        for target in bitbucket_login.targets():
+            provider = target.get("provider")
+            if provider == "bitbucket" and _SAFE_ORG.match(target.get("workspace", "")):
+                token, email, _source = bitbucket_login.load(provider, workspace=target["workspace"])
+                if token:
+                    connections.append(Connection(f"bitbucket:{target['workspace'].lower()}", provider, token, target["workspace"],
+                                                  BITBUCKET_API, email))
+            elif provider == "bitbucket-server" and target.get("baseUrl"):
+                token, _email, _source = bitbucket_login.load(provider, base_url=target["baseUrl"])
+                if token:
+                    connections.append(Connection(f"bitbucket-server:{target['baseUrl']}", provider, token, "",
+                                                  _https_base(target["baseUrl"], target["baseUrl"])))
+    except Exception:  # noqa: BLE001 - a broken Bitbucket login must not hide the other providers
         pass
     return connections
 
@@ -239,7 +267,7 @@ class Repo:
     provider: str
     organization: str
     project: str
-    name: str  # "owner/name" for GitHub, "project/repo" for Azure DevOps
+    name: str  # "owner/name" GitHub, "project/repo" Azure DevOps, "workspace/repo" Bitbucket, "PROJECT/repo" Data Center
     id: str
     default_branch: str
 
@@ -393,12 +421,152 @@ class AzureDevOps:
         return RemoteSource(entries, read, False)
 
 
+def _bitbucket_headers(connection: Connection) -> dict:
+    if connection.email:  # A personal API token authenticates with the Atlassian account email (Basic).
+        auth = "Basic " + base64.b64encode(f"{connection.email}:{connection.token}".encode()).decode()
+    else:                 # Workspace, project and repository access tokens use Bearer.
+        auth = f"Bearer {connection.token}"
+    return {"Authorization": auth, "Accept": "application/json", "User-Agent": "threatlint-detect-xshell"}
+
+
+class BitbucketCloud:
+    def __init__(self, connection: Connection, opener=None, sleep=time.sleep):
+        self.connection = connection
+        self.workspace = connection.organization
+        self.http = Http(connection.api_base or BITBUCKET_API, _bitbucket_headers(connection), opener, sleep)
+
+    def _pages(self, url: str, limit: int = 10_000) -> Iterator[dict]:
+        """Follows `next`; Http refuses any URL on a different host, so a forged link cannot leak the token."""
+        pages = 0
+        while url and pages < limit:
+            data, _ = self.http.get(url)
+            yield from data.get("values", [])
+            url, pages = data.get("next") or "", pages + 1
+        if url:
+            raise FleetError("The Bitbucket listing exceeded the page limit")
+
+    def _repo(self, repo: Repo) -> str:
+        return f"/2.0/repositories/{_q(self.workspace)}/{_q(repo.name.split('/', 1)[1])}"
+
+    def repositories(self) -> Iterator[Repo]:
+        for repo in self._pages(f"/2.0/repositories/{_q(self.workspace)}?pagelen=100&sort=full_name"):
+            slug = str(repo.get("slug") or "")
+            if not slug:
+                continue
+            yield Repo("bitbucket", self.workspace, "", f"{self.workspace}/{slug}", str(repo.get("uuid") or slug),
+                       (repo.get("mainbranch") or {}).get("name") or "")
+
+    def branches(self, repo: Repo) -> Iterator[tuple[str, str]]:
+        for branch in self._pages(f"{self._repo(repo)}/refs/branches?pagelen=100&sort=name"):
+            yield branch["name"], branch["target"]["hash"]
+
+    def commit(self, repo: Repo, branch: str) -> str:
+        data, _ = self.http.get(f"{self._repo(repo)}/refs/branches/{_q(branch, '/')}")
+        return data["target"]["hash"]
+
+    def source(self, target: Target) -> RemoteSource:
+        base = f"{self._repo(target.repo)}/src/{_q(target.commit)}"
+        entries: dict[str, int | None] = {}
+        truncated = False
+        try:
+            for item in self._pages(f"{base}/?max_depth=50&pagelen=100", limit=MAX_TREE_PAGES):
+                if item.get("type") == "commit_file":
+                    entries[item["path"]] = item.get("size")
+        except FleetError as exc:
+            if "page limit" not in str(exc):
+                raise
+            truncated = True
+
+        def read(path: str) -> str:
+            text, _ = self.http.get(f"{base}/{_q(path, '/')}", raw=True, limit=MAX_FILE_BYTES)
+            return text
+        return RemoteSource(entries, read, truncated)
+
+
+class BitbucketServer:
+    """Bitbucket Data Center REST 1.0. Paths are built from validated keys and slugs, never from response links."""
+
+    def __init__(self, connection: Connection, opener=None, sleep=time.sleep):
+        self.connection = connection
+        self.host = urllib.parse.urlsplit(connection.api_base).netloc
+        self.http = Http(connection.api_base, {"Authorization": f"Bearer {connection.token}", "Accept": "application/json",
+                                               "User-Agent": "threatlint-detect-xshell"}, opener, sleep)
+
+    def _paged(self, path: str, limit: int = 10_000) -> Iterator:
+        start, pages = 0, 0
+        joiner = "&" if "?" in path else "?"
+        while pages < limit:
+            data, _ = self.http.get(f"{path}{joiner}limit=1000&start={start}" if "/files" in path else f"{path}{joiner}limit=100&start={start}")
+            yield from data.get("values", [])
+            pages += 1
+            following = data.get("nextPageStart")
+            if data.get("isLastPage", True) or not isinstance(following, int) or following <= start:
+                return
+            start = following
+        raise FleetError("The Bitbucket listing exceeded the page limit")
+
+    @staticmethod
+    def _repo(repo: Repo) -> str:
+        key, slug = repo.project, repo.name.split("/", 1)[1]
+        owner = f"users/{_q(key[1:])}" if key.startswith("~") else f"projects/{_q(key)}"
+        return f"/rest/api/1.0/{owner}/repos/{_q(slug)}"
+
+    def _default_branch(self, repo: Repo) -> str:
+        for path in ("/default-branch", "/branches/default"):  # The second is Bitbucket Server before 7.6.
+            try:
+                data, _ = self.http.get(self._repo(repo) + path)
+                return str(data.get("displayId") or "")
+            except HttpError as exc:
+                if exc.status not in (404, 405):
+                    return ""
+        return ""
+
+    def repositories(self) -> Iterator[Repo]:
+        for repo in self._paged("/rest/api/1.0/repos"):
+            key, slug = str((repo.get("project") or {}).get("key") or ""), str(repo.get("slug") or "")
+            if not key or not slug:
+                continue
+            found = Repo("bitbucket-server", self.host, key, f"{key}/{slug}", str(repo.get("id") or f"{key}/{slug}"), "")
+            found.default_branch = self._default_branch(found)
+            yield found
+
+    def branches(self, repo: Repo) -> Iterator[tuple[str, str]]:
+        for branch in self._paged(f"{self._repo(repo)}/branches?orderBy=ALPHABETICAL"):
+            yield branch["displayId"], branch["latestCommit"]
+
+    def commit(self, repo: Repo, branch: str) -> str:
+        data, _ = self.http.get(f"{self._repo(repo)}/branches?filterText={_q(branch)}&limit=100")
+        for ref in data.get("values", []):
+            if ref.get("id") == f"refs/heads/{branch}":
+                return ref["latestCommit"]
+        raise HttpError(404, f"branch {branch} not found")
+
+    def source(self, target: Target) -> RemoteSource:
+        base = self._repo(target.repo)
+        entries: dict[str, int | None] = {}
+        truncated = False
+        try:
+            for path in self._paged(f"{base}/files?at={_q(target.commit)}", limit=MAX_TREE_PAGES):
+                if isinstance(path, str):
+                    entries[path] = None  # The files listing carries no sizes; downloads stay bounded by MAX_FILE_BYTES.
+        except FleetError as exc:
+            if "page limit" not in str(exc):
+                raise
+            truncated = True
+
+        def read(path: str) -> str:
+            text, _ = self.http.get(f"{base}/raw/{_q(path, '/')}?at={_q(target.commit)}", raw=True, limit=MAX_FILE_BYTES)
+            return text
+        return RemoteSource(entries, read, truncated)
+
+
 def _q(value: str, safe: str = "") -> str:
     return urllib.parse.quote(value, safe=safe)
 
 
 def client(connection: Connection, opener=None, sleep=time.sleep):
-    return (GitHub if connection.provider == "github" else AzureDevOps)(connection, opener, sleep)
+    kind = {"github": GitHub, "bitbucket": BitbucketCloud, "bitbucket-server": BitbucketServer}.get(connection.provider, AzureDevOps)
+    return kind(connection, opener, sleep)
 
 
 # ─── Planning and execution ─────────────────────────────────────────────────
@@ -556,7 +724,7 @@ def _folders(targets: list[Target]) -> list[str]:
     used: set[str] = set()
     folders = []
     for target in targets:
-        raw = [target.repo.provider, *([target.repo.organization] if target.repo.provider == "azure-devops" else []),
+        raw = [target.repo.provider, *([target.repo.organization] if target.repo.provider in ("azure-devops", "bitbucket-server") else []),
                *target.repo.name.split("/"), target.branch]
         base = "/".join((_UNSAFE_SEGMENT.sub("_", part).strip("._") or "_")[:80] for part in raw if part)
         folder, n = base, 2

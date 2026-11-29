@@ -112,7 +112,7 @@
       let saved = [];
       try { saved = await (window.ThreatlintSources?.activateSaved?.() ?? []); } catch { saved = []; }
       const all = await request('/api/scm/connections');
-      const scm = ['github', 'azure-devops'];
+      const scm = ['github', 'azure-devops', 'bitbucket', 'bitbucket-server'];
       const names = new Map(saved.filter(item => item.connected !== false).map(item => [item.id, item.label]));
       state.sources = (Array.isArray(all) ? all : [])
         .filter(item => item.connected !== false && scm.includes(item.provider))
@@ -206,7 +206,8 @@
     const repo = [result.project, result.repository].filter(Boolean).join(' / ') || result.repository || '—';
     const detail = result.status === 'error' ? (result.error || 'Could not be read')
       : result.commit ? `@ ${String(result.commit).slice(0, 12)}` : '—';
-    row.append(node('td', `${result.provider === 'azure-devops' ? 'Azure DevOps' : 'GitHub'} · ${repo}`), node('td', result.branch || '—'),
+    const providerName = { github: 'GitHub', 'azure-devops': 'Azure DevOps', bitbucket: 'Bitbucket', 'bitbucket-server': 'Bitbucket DC' }[result.provider] || result.provider;
+    row.append(node('td', `${providerName} · ${repo}`), node('td', result.branch || '—'),
       node('td', STATUS_LABEL[result.status] || result.status), node('td', result.files === undefined ? '—' : String(result.files)), node('td', detail));
     return row;
   }

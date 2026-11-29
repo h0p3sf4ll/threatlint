@@ -78,6 +78,8 @@ def repository_target(repo: str, branch: str) -> dict[str, str]:
     host, parts = url.hostname.lower(), [urllib.parse.unquote(part) for part in url.path.strip("/").split("/") if part]
     if host == "dev.azure.com" and len(parts) >= 4 and parts[2] == "_git":
         scm, org, project = "azure-devops", parts[0], parts[1]
+    elif host == "bitbucket.org" and len(parts) >= 2:
+        scm, org, project = "bitbucket", parts[0], ""
     else:
         scm, org, project = ("github" if host == "github.com" else "git"), parts[0] if parts else "", ""
     return {"scm": scm, "clone_url": repo, "web_url": re.sub(r"\.git$", "", repo), "branch": branch, "name": re.sub(r"\.git$", "", parts[-1] if parts else "repo"),

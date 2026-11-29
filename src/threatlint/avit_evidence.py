@@ -105,8 +105,8 @@ def assess_review(avit: str, report: str, checkout: str, target: dict) -> dict:
     """
     if not re.fullmatch(r"AVIT\d{7,15}", avit):
         raise ResolveError("Evidence preparation requires a valid AVIT number")
-    if target.get("scm") not in ("azure-devops", "github"):
-        return _result("skipped", ["Automatic source-fix preparation requires an Azure DevOps or GitHub repository"])
+    if target.get("scm") not in ("azure-devops", "github", "bitbucket", "bitbucket-server"):
+        return _result("skipped", ["Automatic source-fix preparation requires an Azure DevOps, GitHub or Bitbucket repository"])
     branch = target.get("branch")
     if not branch or target.get("branch_deleted"):
         return _result("skipped", ["The exact AVIT branch is unavailable; evidence from another revision cannot confirm this finding"])

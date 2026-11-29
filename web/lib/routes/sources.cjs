@@ -69,6 +69,12 @@ function registerSourceRoutes(app, { store, scm, integrations = {} }) {
         label: `Azure DevOps · ${account}`, host: 'dev.azure.com', source: sharedAdo ? 'AWS Parameter Store (service account)' : 'Saved PAT', connected: false,
         reason: failureReasons.get(account) || 'not connected yet' });
     }
+    for (const target of savedBitbucket) {
+      if (live.some(item => item.provider === target.provider && item.account.toLowerCase() === target.account)) continue;
+      degraded.push({ id: `saved:${target.provider}:${target.account}`, provider: target.provider, account: target.account,
+        label: `${target.provider === 'bitbucket' ? 'Bitbucket' : 'Bitbucket Data Center'} · ${target.account}`, host: target.host,
+        source: 'Saved token', connected: false, reason: failureReasons.get(`${target.provider}:${target.account}`) || 'not connected yet' });
+    }
     const appLive = appConnection && list.some(item => item.id === appConnection.id);
     if (!appLive) {
       const config = githubAppModule.readConfig();
@@ -116,6 +122,50 @@ function registerSourceRoutes(app, { store, scm, integrations = {} }) {
       } catch (error) {
         failedAt.set(organization, Date.now());
         failureReasons.set(account, error.code === 'SAVED_PAT_UNREADABLE' ? (sharedAdo ? 'service-account PAT could not be read' : 'saved PAT could not be read') : failureReason(error, 'provider unreachable'));
+      }
+    }
+    await connectSavedBitbucket();
+  }
+  // Bitbucket workspaces and servers saved with `threatlint bitbucket login` connect the same way: the token is read
+  // over a pipe, held only by the source manager, and never returned. An older CLI without the command is skipped.
+  let savedBitbucket = [];
+  function bitbucketTargets(stdout) {
+    let parsed;
+    try { parsed = JSON.parse(stdout); } catch { return []; }
+    const targets = Array.isArray(parsed?.targets) ? parsed.targets.slice(0, 16) : [];
+    return targets.flatMap(item => {
+      if (item?.provider === 'bitbucket' && typeof item.workspace === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(item.workspace)) {
+        const email = typeof item.email === 'string' && item.email.length <= 254 ? item.email : undefined;
+        return [{ provider: 'bitbucket', account: item.workspace.toLowerCase(), host: 'bitbucket.org', workspace: item.workspace, email }];
+      }
+      if (item?.provider === 'bitbucket-server' && typeof item.baseUrl === 'string') {
+        try {
+          const url = new URL(item.baseUrl);
+          if (url.protocol === 'https:') return [{ provider: 'bitbucket-server', account: url.host.toLowerCase(), host: url.host, baseUrl: item.baseUrl }];
+        } catch { /* ignore a malformed record */ }
+      }
+      return [];
+    });
+  }
+  async function connectSavedBitbucket() {
+    let status;
+    try { status = await cli(['bitbucket', 'status', '--json']); } catch { status = null; }
+    savedBitbucket = status?.code === 0 ? bitbucketTargets(status.stdout) : [];
+    for (const target of savedBitbucket) {
+      const key = `${target.provider}:${target.account}`;
+      const live = scm.list().some(item => item.provider === target.provider && item.account.toLowerCase() === target.account);
+      if (live || Date.now() - (failedAt.get(key) || 0) < SAVED_RETRY_MS) continue;
+      try {
+        const token = await cli(['bitbucket', 'token', ...(target.provider === 'bitbucket' ? ['--workspace', target.workspace] : ['--base-url', target.baseUrl])]);
+        if (token.code !== 0) throw Object.assign(new Error('no saved token'), { code: 'SAVED_TOKEN_UNREADABLE' });
+        await scm.connect(target.provider === 'bitbucket'
+          ? { provider: 'bitbucket', token: token.stdout.trim(), organization: target.workspace, ...(target.email ? { email: target.email } : {}) }
+          : { provider: 'bitbucket-server', token: token.stdout.trim(), baseUrl: target.baseUrl });
+        failedAt.delete(key); failureReasons.delete(key);
+      } catch (error) {
+        failedAt.set(key, Date.now());
+        failureReasons.set(key, error.code === 'SAVED_TOKEN_UNREADABLE' ? 'saved token could not be read'
+          : error.code === 'SCM_PRIVATE_HOST' ? 'server is on a private network this deployment does not allow' : failureReason(error, 'provider unreachable'));
       }
     }
   }
