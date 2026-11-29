@@ -30,7 +30,8 @@ jobs:
   build:
     if: github.repository == 'h0p3sf4ll/threatlint'
     strategy:
-      fail-fast: true
+      # Report every platform's result; publish still needs all of them to succeed.
+      fail-fast: false
       matrix:
         include:
           - os: macos-latest

@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "Threatlint Workbench \u2014 evidence-led AppSec agents for desktop and browser",
   "author": "threatlint contributors",
+  "homepage": "https://threatlint.dev",
   "main": "desktop/main.cjs",
   "scripts": {
     "start:web": "node web-server.cjs",
@@ -164,6 +165,7 @@
         }
       ],
       "category": "Development",
+      "maintainer": "ThreatLint <amelio@threatlint.dev>",
       "icon": "build-assets/icon.png",
       "artifactName": "Threatlint-linux-${arch}.${ext}"
     },
