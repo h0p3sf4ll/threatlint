@@ -1,0 +1,138 @@
+name: Desktop release
+
+# Publishes the installers that threatlint.dev and docs/setup.md link to:
+#   https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/<file>
+# Builds are unsigned (docs/setup.md explains the one-time OS prompt). Every run refreshes the same
+# desktop-latest release, so the download links never change.
+#
+# package.json pins electronDist to the locally installed Electron (fast local packaging), so each
+# architecture reinstalls the official Electron build for that architecture (checksum-verified by
+# Electron's own installer) before packaging, and targets are named per architecture (nsis:arm64).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'web/**'
+      - 'src/threatlint/**'
+      - 'pyproject.toml'
+      - '.github/workflows/desktop-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release
+  # Never cancel a publish half way; a newer commit queues and publishes after.
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'h0p3sf4ll/threatlint'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: macos-latest
+            platform: --mac
+            targets: 'dmg:ARCH zip:ARCH'
+          - os: windows-latest
+            platform: --win
+            targets: 'nsis:ARCH'
+          - os: ubuntu-latest
+            platform: --linux
+            targets: 'AppImage:ARCH deb:ARCH'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          lfs: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install
+        working-directory: web
+        run: npm ci
+      - name: Icons and build stamp
+        working-directory: web
+        run: |
+          node desktop/build-icon.cjs
+          node scripts/desktop-sync.cjs stamp
+      - name: Build installers (unsigned) for x64 and arm64
+        working-directory: web
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          PLATFORM: ${{ matrix.platform }}
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          set -euo pipefail
+          for arch in x64 arm64; do
+            rm -rf node_modules/electron/dist node_modules/electron/path.txt
+            ELECTRON_INSTALL_ARCH="$arch" node node_modules/electron/install.js
+            # shellcheck disable=SC2086  # TARGETS is a fixed list from the matrix
+            npx electron-builder "$PLATFORM" ${TARGETS//ARCH/$arch} --publish never
+          done
+      - name: Collect installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find web/release -maxdepth 1 -type f -name 'Threatlint-*' \
+            \( -name '*.dmg' -o -name '*.zip' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \) \
+            -exec cp {} dist/ \;
+          ls -l dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-installers-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir downloads
+      - name: Check the files the site links to and write checksums
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find downloads -type f -name 'Threatlint-*' -exec mv {} dist/ \;
+          for file in Threatlint-mac-arm64.dmg Threatlint-mac-x64.dmg \
+                      Threatlint-windows-x64-setup.exe Threatlint-windows-arm64-setup.exe \
+                      Threatlint-linux-x64.AppImage Threatlint-linux-arm64.AppImage \
+                      Threatlint-linux-x64.deb Threatlint-linux-arm64.deb; do
+            test -s "dist/$file" || { echo "::error::$file was not built; not publishing a partial release"; exit 1; }
+          done
+          (cd dist && sha256sum Threatlint-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - name: Publish desktop-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          notes="ThreatLint desktop app built from ${SHA:0:7}. Installers are unsigned: see https://github.com/${REPO}/blob/main/docs/setup.md for the one-time prompt on each OS, and SHA256SUMS.txt to check a download."
+          if gh release view desktop-latest --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload desktop-latest dist/* --repo "$REPO" --clobber
+            # Drop assets this build no longer produces.
+            gh release view desktop-latest --repo "$REPO" --json assets --jq '.assets[].name' | while read -r name; do
+              [ -e "dist/$name" ] || gh release delete-asset desktop-latest "$name" --repo "$REPO" --yes
+            done
+            gh api -X PATCH "repos/$REPO/git/refs/tags/desktop-latest" -f sha="$SHA" -F force=true >/dev/null
+            gh release edit desktop-latest --repo "$REPO" --title "ThreatLint desktop (latest)" --notes "$notes"
+          else
+            gh release create desktop-latest dist/* --repo "$REPO" --target "$SHA" \
+              --title "ThreatLint desktop (latest)" --notes "$notes"
+          fi
