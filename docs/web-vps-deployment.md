@@ -92,6 +92,9 @@ Install the HTTP-only ACME configuration. Back up an existing vhost for this sam
 sudo mkdir -p /var/www/letsencrypt
 sudo install -o root -g root -m 0644 /opt/threatlint/current/deploy/nginx/threatlint-web.http.conf /etc/nginx/sites-available/threatlint-web
 sudo ln -s /etc/nginx/sites-available/threatlint-web /etc/nginx/sites-enabled/threatlint-web
+sudo install -o root -g root -m 0644 /opt/threatlint/current/deploy/nginx/default-server.conf /etc/nginx/sites-available/threatlint-default
+sudo ln -sf /etc/nginx/sites-available/threatlint-default /etc/nginx/sites-enabled/threatlint-default
+sudo rm -f /etc/nginx/sites-enabled/default
 sudo nginx -t
 sudo systemctl reload nginx
 ```
