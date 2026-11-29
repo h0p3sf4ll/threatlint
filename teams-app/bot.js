@@ -186,8 +186,9 @@ const bot = new ThreatLintBot();
 const server = restify.createServer({ name: 'threatlint-teams-bot' });
 server.use(restify.plugins.bodyParser());
 
-server.post('/api/messages', (req, res) => {
-  adapter.processActivity(req, res, async context => {
+// restify requires handlers to be async (req, res) or callback-style (req, res, next).
+server.post('/api/messages', async (req, res) => {
+  await adapter.processActivity(req, res, async context => {
     await bot.run(context);
   });
 });

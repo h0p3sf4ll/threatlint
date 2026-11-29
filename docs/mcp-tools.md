@@ -119,7 +119,6 @@ Read a specialist system prompt, including required skills, for analysis with th
   "required": [
     "agentId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -223,7 +222,6 @@ List models available to a provider using existing environment/CLI credentials o
   "required": [
     "provider"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -308,7 +306,6 @@ Open a local repository folder without Workbench. The path is on the MCP server 
     "repoPath",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -341,7 +338,6 @@ Read workspace metadata and source revision provenance.
   "required": [
     "sessionId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -369,8 +365,8 @@ Clone an HTTPS repository without embedded credentials into managed storage and 
   "properties": {
     "url": {
       "type": "string",
-      "format": "uri",
-      "maxLength": 4096
+      "maxLength": 4096,
+      "format": "uri"
     },
     "branch": {
       "type": "string",
@@ -386,7 +382,6 @@ Clone an HTTPS repository without embedded credentials into managed storage and 
     "url",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -486,7 +481,6 @@ Connect a read-only source account with a session-only token. Saved GitHub App a
     "token",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -524,7 +518,6 @@ Refresh the saved GitHub App connection after its configuration or credentials c
     "provider",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -563,7 +556,6 @@ Disconnect a source account in this profile. Saved credential configuration is r
     "connectionId",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -607,7 +599,6 @@ Browse repositories using a connected source account, refreshing saved credentia
   "required": [
     "connectionId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -623,7 +614,7 @@ List short branch names for a repository discovered through this connection.
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `connectionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `repositoryId` | any JSON value | **Yes** | — |
+| `repositoryId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `page` | integer | No | Minimum: 1; Maximum: 100 |
 
 <details>
@@ -639,7 +630,9 @@ List short branch names for a repository discovered through this connection.
       "maxLength": 200
     },
     "repositoryId": {
-      "$ref": "#/properties/connectionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "page": {
       "type": "integer",
@@ -651,7 +644,6 @@ List short branch names for a repository discovered through this connection.
     "connectionId",
     "repositoryId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -667,7 +659,7 @@ Check out a discovered repository into a managed workspace at a pinned revision.
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `connectionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `repositoryId` | any JSON value | **Yes** | — |
+| `repositoryId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `branch` | string | No | Min length: 1; Max length: 255 |
 | `confirm` | boolean | **Yes** | Must be `true` |
 
@@ -684,7 +676,9 @@ Check out a discovered repository into a managed workspace at a pinned revision.
       "maxLength": 200
     },
     "repositoryId": {
-      "$ref": "#/properties/connectionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "branch": {
       "type": "string",
@@ -701,7 +695,6 @@ Check out a discovered repository into a managed workspace at a pinned revision.
     "repositoryId",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -722,7 +715,7 @@ Read repository-confined file lines (zero-based offset) with bounded read-only r
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `path` | string | **Yes** | Min length: 1; Max length: 4096 |
-| `offset` | integer | No | Minimum: 0 |
+| `offset` | integer | No | Minimum: 0; Maximum: 9007199254740991 |
 | `limit` | integer | No | Minimum: 1; Maximum: 2000 |
 
 <details>
@@ -744,7 +737,8 @@ Read repository-confined file lines (zero-based offset) with bounded read-only r
     },
     "offset": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 9007199254740991
     },
     "limit": {
       "type": "integer",
@@ -756,7 +750,6 @@ Read repository-confined file lines (zero-based offset) with bounded read-only r
     "sessionId",
     "path"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -796,7 +789,6 @@ Find repository files by glob; skips symlinks and dependency directories.
     "sessionId",
     "pattern"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -849,7 +841,6 @@ Search repository text with a bounded native regex engine.
     "sessionId",
     "pattern"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -897,19 +888,18 @@ Inspect repository status, revisions, history, diffs or blame with the existing 
       ]
     },
     "args": {
+      "maxItems": 100,
       "type": "array",
       "items": {
         "type": "string",
         "maxLength": 1000
-      },
-      "maxItems": 100
+      }
     }
   },
   "required": [
     "sessionId",
     "command"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -945,6 +935,7 @@ Start a repository security scan; select optional installed Semgrep/Trivy engine
       "maxLength": 200
     },
     "engines": {
+      "maxItems": 2,
       "type": "array",
       "items": {
         "type": "string",
@@ -952,8 +943,7 @@ Start a repository security scan; select optional installed Semgrep/Trivy engine
           "semgrep",
           "trivy"
         ]
-      },
-      "maxItems": 2
+      }
     },
     "confirm": {
       "type": "boolean",
@@ -964,7 +954,6 @@ Start a repository security scan; select optional installed Semgrep/Trivy engine
     "sessionId",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -980,7 +969,7 @@ List scans in the selected workspace, with bounded pagination.
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `offset` | integer | No | Minimum: 0 |
+| `offset` | integer | No | Minimum: 0; Maximum: 9007199254740991 |
 | `limit` | integer | No | Minimum: 1; Maximum: 100 |
 
 <details>
@@ -997,7 +986,8 @@ List scans in the selected workspace, with bounded pagination.
     },
     "offset": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 9007199254740991
     },
     "limit": {
       "type": "integer",
@@ -1008,7 +998,6 @@ List scans in the selected workspace, with bounded pagination.
   "required": [
     "sessionId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -1024,9 +1013,9 @@ Read a workspace scan, or paginate its findings for large scans.
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `scanId` | any JSON value | **Yes** | — |
+| `scanId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `section` | string | No | Must be `"findings"` |
-| `offset` | integer | No | Minimum: 0 |
+| `offset` | integer | No | Minimum: 0; Maximum: 9007199254740991 |
 | `limit` | integer | No | Minimum: 1; Maximum: 100 |
 
 <details>
@@ -1042,7 +1031,9 @@ Read a workspace scan, or paginate its findings for large scans.
       "maxLength": 200
     },
     "scanId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "section": {
       "type": "string",
@@ -1050,7 +1041,8 @@ Read a workspace scan, or paginate its findings for large scans.
     },
     "offset": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 9007199254740991
     },
     "limit": {
       "type": "integer",
@@ -1062,7 +1054,6 @@ Read a workspace scan, or paginate its findings for large scans.
     "sessionId",
     "scanId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -1078,7 +1069,7 @@ Cancel a scan in the selected workspace.
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `scanId` | any JSON value | **Yes** | — |
+| `scanId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `confirm` | boolean | **Yes** | Must be `true` |
 
 <details>
@@ -1094,7 +1085,9 @@ Cancel a scan in the selected workspace.
       "maxLength": 200
     },
     "scanId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "confirm": {
       "type": "boolean",
@@ -1106,7 +1099,6 @@ Cancel a scan in the selected workspace.
     "scanId",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -1122,8 +1114,8 @@ Prepare an advisory diff bound to a completed scan and finding; does not edit so
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `scanId` | any JSON value | **Yes** | — |
-| `findingId` | any JSON value | **Yes** | — |
+| `scanId` | string | **Yes** | Min length: 1; Max length: 200 |
+| `findingId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `confirm` | boolean | **Yes** | Must be `true` |
 
 <details>
@@ -1139,10 +1131,14 @@ Prepare an advisory diff bound to a completed scan and finding; does not edit so
       "maxLength": 200
     },
     "scanId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "findingId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "confirm": {
       "type": "boolean",
@@ -1155,7 +1151,6 @@ Prepare an advisory diff bound to a completed scan and finding; does not edit so
     "findingId",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -1171,7 +1166,7 @@ Apply a reviewed supported fix to its bound source snapshot, then rescan. Explic
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `proposalId` | any JSON value | **Yes** | — |
+| `proposalId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `confirm` | boolean | **Yes** | Must be `true` |
 
 <details>
@@ -1187,7 +1182,9 @@ Apply a reviewed supported fix to its bound source snapshot, then rescan. Explic
       "maxLength": 200
     },
     "proposalId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "confirm": {
       "type": "boolean",
@@ -1199,7 +1196,6 @@ Apply a reviewed supported fix to its bound source snapshot, then rescan. Explic
     "proposalId",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -1236,6 +1232,8 @@ Review many repositories for *-2Shell exposures (React2Shell / Next.js and RSC f
   "type": "object",
   "properties": {
     "connections": {
+      "minItems": 1,
+      "maxItems": 16,
       "type": "array",
       "items": {
         "type": "object",
@@ -1246,26 +1244,27 @@ Review many repositories for *-2Shell exposures (React2Shell / Next.js and RSC f
             "maxLength": 200
           },
           "repositories": {
+            "default": "all",
+            "description": "\"all\", or owner/name (GitHub) and project/repository or organization/project/repository (Azure DevOps).",
             "anyOf": [
               {
                 "type": "string",
                 "const": "all"
               },
               {
+                "minItems": 1,
+                "maxItems": 1000,
                 "type": "array",
                 "items": {
                   "type": "string",
                   "minLength": 3,
                   "maxLength": 300
-                },
-                "minItems": 1,
-                "maxItems": 1000
+                }
               }
-            ],
-            "default": "all",
-            "description": "\"all\", or owner/name (GitHub) and project/repository or organization/project/repository (Azure DevOps)."
+            ]
           },
           "branches": {
+            "default": "default",
             "anyOf": [
               {
                 "type": "string",
@@ -1275,17 +1274,16 @@ Review many repositories for *-2Shell exposures (React2Shell / Next.js and RSC f
                 ]
               },
               {
+                "minItems": 1,
+                "maxItems": 20,
                 "type": "array",
                 "items": {
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 200
-                },
-                "minItems": 1,
-                "maxItems": 20
+                }
               }
-            ],
-            "default": "default"
+            ]
           }
         },
         "required": [
@@ -1293,8 +1291,6 @@ Review many repositories for *-2Shell exposures (React2Shell / Next.js and RSC f
         ],
         "additionalProperties": false
       },
-      "minItems": 1,
-      "maxItems": 16,
       "description": "Connection IDs from list_sources."
     },
     "provider": {
@@ -1317,9 +1313,12 @@ Review many repositories for *-2Shell exposures (React2Shell / Next.js and RSC f
       "maxLength": 200
     },
     "options": {
+      "description": "Additional existing Workbench request fields, such as provider credentials. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.",
       "type": "object",
-      "additionalProperties": {},
-      "description": "Additional existing Workbench request fields, such as provider credentials. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials."
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {}
     },
     "workers": {
       "type": "integer",
@@ -1337,10 +1336,10 @@ Review many repositories for *-2Shell exposures (React2Shell / Next.js and RSC f
       "maximum": 20
     },
     "maxTargets": {
+      "description": "Repository branches sent to the model (default 100).",
       "type": "integer",
       "minimum": 1,
-      "maximum": 200,
-      "description": "Repository branches sent to the model (default 100)."
+      "maximum": 200
     },
     "confirm": {
       "type": "boolean",
@@ -1352,7 +1351,6 @@ Review many repositories for *-2Shell exposures (React2Shell / Next.js and RSC f
     "provider",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -1367,7 +1365,7 @@ List retained *-Shell fleet reviews with status, phase, collection counts, model
 
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
-| `offset` | integer | No | Minimum: 0 |
+| `offset` | integer | No | Minimum: 0; Maximum: 9007199254740991 |
 | `limit` | integer | No | Minimum: 1; Maximum: 100 |
 
 <details>
@@ -1379,7 +1377,8 @@ List retained *-Shell fleet reviews with status, phase, collection counts, model
   "properties": {
     "offset": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 9007199254740991
     },
     "limit": {
       "type": "integer",
@@ -1387,7 +1386,6 @@ List retained *-Shell fleet reviews with status, phase, collection counts, model
       "maximum": 100
     }
   },
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -1405,7 +1403,7 @@ Read a *-Shell fleet review. Use section=results with offset/limit to page per-b
 | `scanId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `section` | string | No | Allowed: `"results"`, `"recent"` |
 | `status` | string | No | Allowed: `"collected"`, `"not-applicable"`, `"error"` |
-| `offset` | integer | No | Minimum: 0 |
+| `offset` | integer | No | Minimum: 0; Maximum: 9007199254740991 |
 | `limit` | integer | No | Minimum: 1; Maximum: 100 |
 
 <details>
@@ -1437,7 +1435,8 @@ Read a *-Shell fleet review. Use section=results with offset/limit to page per-b
     },
     "offset": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 9007199254740991
     },
     "limit": {
       "type": "integer",
@@ -1448,7 +1447,6 @@ Read a *-Shell fleet review. Use section=results with offset/limit to page per-b
   "required": [
     "scanId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -1487,7 +1485,6 @@ Cancel a running *-Shell fleet review. Partial results are never reported as cle
     "scanId",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -1514,7 +1511,7 @@ Start a background specialist review using a configured server-side provider. Re
 | `options` | object | No | Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.; Nested constraints: see full schema |
 | `execution` | object | No | Nested constraints: see full schema |
 | `attachment` | object | No | Nested constraints: see full schema |
-| `designInputsId` | any JSON value | No | — |
+| `designInputsId` | string | No | Min length: 1; Max length: 200 |
 | `continueOnError` | boolean | No | — |
 | `confirm` | boolean | **Yes** | Must be `true` |
 
@@ -1531,6 +1528,8 @@ Start a background specialist review using a configured server-side provider. Re
       "maxLength": 200
     },
     "agentIds": {
+      "minItems": 1,
+      "maxItems": 24,
       "type": "array",
       "items": {
         "type": "string",
@@ -1560,9 +1559,7 @@ Start a background specialist review using a configured server-side provider. Re
           "appsec-xshell-detector",
           "appsec-chain-analyst"
         ]
-      },
-      "minItems": 1,
-      "maxItems": 24
+      }
     },
     "target": {
       "type": "string",
@@ -1587,9 +1584,12 @@ Start a background specialist review using a configured server-side provider. Re
       "maxLength": 200
     },
     "options": {
+      "description": "Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.",
       "type": "object",
-      "additionalProperties": {},
-      "description": "Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials."
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {}
     },
     "execution": {
       "type": "object",
@@ -1618,6 +1618,9 @@ Start a background specialist review using a configured server-side provider. Re
         },
         "roleWorkerCounts": {
           "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
           "additionalProperties": {
             "type": "integer",
             "minimum": 1,
@@ -1626,10 +1629,15 @@ Start a background specialist review using a configured server-side provider. Re
         },
         "dependencies": {
           "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
           "additionalProperties": {
             "type": "array",
             "items": {
-              "$ref": "#/properties/sessionId"
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
             }
           }
         }
@@ -1655,7 +1663,9 @@ Start a background specialist review using a configured server-side provider. Re
       "additionalProperties": false
     },
     "designInputsId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "continueOnError": {
       "type": "boolean"
@@ -1670,7 +1680,6 @@ Start a background specialist review using a configured server-side provider. Re
     "agentIds",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -1686,7 +1695,7 @@ List background review jobs in this workspace.
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `offset` | integer | No | Minimum: 0 |
+| `offset` | integer | No | Minimum: 0; Maximum: 9007199254740991 |
 | `limit` | integer | No | Minimum: 1; Maximum: 100 |
 
 <details>
@@ -1703,7 +1712,8 @@ List background review jobs in this workspace.
     },
     "offset": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 9007199254740991
     },
     "limit": {
       "type": "integer",
@@ -1714,7 +1724,6 @@ List background review jobs in this workspace.
   "required": [
     "sessionId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -1730,8 +1739,8 @@ Poll a background job and bounded progress events. Pass after=nextCursor to cont
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `reviewId` | any JSON value | **Yes** | — |
-| `after` | integer | No | Minimum: 0 |
+| `reviewId` | string | **Yes** | Min length: 1; Max length: 200 |
+| `after` | integer | No | Minimum: 0; Maximum: 9007199254740991 |
 | `limit` | integer | No | Minimum: 1; Maximum: 100 |
 
 <details>
@@ -1747,11 +1756,14 @@ Poll a background job and bounded progress events. Pass after=nextCursor to cont
       "maxLength": 200
     },
     "reviewId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "after": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 9007199254740991
     },
     "limit": {
       "type": "integer",
@@ -1763,7 +1775,6 @@ Poll a background job and bounded progress events. Pass after=nextCursor to cont
     "sessionId",
     "reviewId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -1779,7 +1790,7 @@ Stop a workspace review job and drain running provider work.
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `reviewId` | any JSON value | **Yes** | — |
+| `reviewId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `confirm` | boolean | **Yes** | Must be `true` |
 
 <details>
@@ -1795,7 +1806,9 @@ Stop a workspace review job and drain running provider work.
       "maxLength": 200
     },
     "reviewId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "confirm": {
       "type": "boolean",
@@ -1807,7 +1820,6 @@ Stop a workspace review job and drain running provider work.
     "reviewId",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -1828,8 +1840,8 @@ Ask the security conversation assistant about a workspace or report; poll get_re
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `question` | string | **Yes** | Min length: 1; Max length: 8000 |
-| `conversationId` | any JSON value | No | — |
-| `reportId` | any JSON value | No | — |
+| `conversationId` | string | No | Min length: 1; Max length: 200 |
+| `reportId` | string | No | Min length: 1; Max length: 200 |
 | `provider` | string | No | Allowed: `"claude"`, `"claude-code"`, `"bedrock"`, `"daybreak"`, `"daybreak-bedrock"`, `"openai"`, `"copilot"`, `"codex"`, `"lmstudio"` |
 | `model` | string | No | Max length: 200 |
 | `options` | object | No | Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.; Nested constraints: see full schema |
@@ -1853,10 +1865,14 @@ Ask the security conversation assistant about a workspace or report; poll get_re
       "maxLength": 8000
     },
     "conversationId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "reportId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "provider": {
       "type": "string",
@@ -1877,9 +1893,12 @@ Ask the security conversation assistant about a workspace or report; poll get_re
       "maxLength": 200
     },
     "options": {
+      "description": "Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.",
       "type": "object",
-      "additionalProperties": {},
-      "description": "Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials."
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {}
     },
     "confirm": {
       "type": "boolean",
@@ -1891,7 +1910,6 @@ Ask the security conversation assistant about a workspace or report; poll get_re
     "question",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -1907,7 +1925,7 @@ List saved conversations in a workspace.
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `offset` | integer | No | Minimum: 0 |
+| `offset` | integer | No | Minimum: 0; Maximum: 9007199254740991 |
 | `limit` | integer | No | Minimum: 1; Maximum: 100 |
 
 <details>
@@ -1924,7 +1942,8 @@ List saved conversations in a workspace.
     },
     "offset": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 9007199254740991
     },
     "limit": {
       "type": "integer",
@@ -1935,7 +1954,6 @@ List saved conversations in a workspace.
   "required": [
     "sessionId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -1951,7 +1969,7 @@ Read one workspace conversation and its final answers.
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `conversationId` | any JSON value | **Yes** | — |
+| `conversationId` | string | **Yes** | Min length: 1; Max length: 200 |
 
 <details>
 <summary>Full input schema</summary>
@@ -1966,14 +1984,15 @@ Read one workspace conversation and its final answers.
       "maxLength": 200
     },
     "conversationId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     }
   },
   "required": [
     "sessionId",
     "conversationId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2003,6 +2022,8 @@ Upload supporting diagrams, documents, specifications or images as base64; use t
   "type": "object",
   "properties": {
     "files": {
+      "minItems": 1,
+      "maxItems": 10,
       "type": "array",
       "items": {
         "type": "object",
@@ -2022,9 +2043,7 @@ Upload supporting diagrams, documents, specifications or images as base64; use t
           "content"
         ],
         "additionalProperties": false
-      },
-      "minItems": 1,
-      "maxItems": 10
+      }
     },
     "confirm": {
       "type": "boolean",
@@ -2035,7 +2054,6 @@ Upload supporting diagrams, documents, specifications or images as base64; use t
     "files",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2074,7 +2092,6 @@ Forget a temporary design-input bundle.
     "designInputsId",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2146,9 +2163,12 @@ Import a supported scanner report (including SARIF, JSON or PDF) as base64. Opti
       "maxLength": 200
     },
     "options": {
+      "description": "Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.",
       "type": "object",
-      "additionalProperties": {},
-      "description": "Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials."
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {}
     },
     "confirm": {
       "type": "boolean",
@@ -2160,7 +2180,6 @@ Import a supported scanner report (including SARIF, JSON or PDF) as base64. Opti
     "content",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2175,7 +2194,7 @@ List scan-report import jobs in this profile.
 
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
-| `offset` | integer | No | Minimum: 0 |
+| `offset` | integer | No | Minimum: 0; Maximum: 9007199254740991 |
 | `limit` | integer | No | Minimum: 1; Maximum: 100 |
 
 <details>
@@ -2187,7 +2206,8 @@ List scan-report import jobs in this profile.
   "properties": {
     "offset": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 9007199254740991
     },
     "limit": {
       "type": "integer",
@@ -2195,7 +2215,6 @@ List scan-report import jobs in this profile.
       "maximum": 100
     }
   },
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2228,7 +2247,6 @@ Poll a scan-report import and read its report ID and triage status.
   "required": [
     "importId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2276,9 +2294,12 @@ Review selected DefectDojo or SonarQube findings with the existing scanner-revie
       "maxLength": 12000
     },
     "filter": {
+      "description": "Scanner-specific filter; a filter or explicit references is required by the shared service.",
       "type": "object",
-      "additionalProperties": {},
-      "description": "Scanner-specific filter; a filter or explicit references is required by the shared service."
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {}
     },
     "provider": {
       "type": "string",
@@ -2299,9 +2320,12 @@ Review selected DefectDojo or SonarQube findings with the existing scanner-revie
       "maxLength": 200
     },
     "options": {
+      "description": "Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.",
       "type": "object",
-      "additionalProperties": {},
-      "description": "Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials."
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {}
     },
     "confirm": {
       "type": "boolean",
@@ -2313,7 +2337,6 @@ Review selected DefectDojo or SonarQube findings with the existing scanner-revie
     "tool",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2380,9 +2403,12 @@ Pull explicit Jira, Azure Boards or GitHub issue references into the shared back
       "maxLength": 200
     },
     "options": {
+      "description": "Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.",
       "type": "object",
-      "additionalProperties": {},
-      "description": "Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials."
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {}
     },
     "confirm": {
       "type": "boolean",
@@ -2394,7 +2420,6 @@ Pull explicit Jira, Azure Boards or GitHub issue references into the shared back
     "references",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2435,9 +2460,12 @@ Post a completed import review to ServiceNow, DefectDojo or SonarQube after expl
       ]
     },
     "options": {
+      "description": "Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.",
       "type": "object",
-      "additionalProperties": {},
-      "description": "Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials."
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {}
     },
     "confirm": {
       "type": "boolean",
@@ -2449,7 +2477,6 @@ Post a completed import review to ServiceNow, DefectDojo or SonarQube after expl
     "destination",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2465,7 +2492,7 @@ Post a completed Finding Review to its exact DefectDojo or SonarQube reference. 
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `reportId` | any JSON value | **Yes** | — |
+| `reportId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `tool` | string | **Yes** | Allowed: `"dojo"`, `"sonar"` |
 | `reference` | string | **Yes** | Min length: 1; Max length: 200 |
 | `reportUrl` | string | No | Max length: 4096; Format: `uri` |
@@ -2484,7 +2511,9 @@ Post a completed Finding Review to its exact DefectDojo or SonarQube reference. 
       "maxLength": 200
     },
     "reportId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "tool": {
       "type": "string",
@@ -2500,8 +2529,8 @@ Post a completed Finding Review to its exact DefectDojo or SonarQube reference. 
     },
     "reportUrl": {
       "type": "string",
-      "format": "uri",
-      "maxLength": 4096
+      "maxLength": 4096,
+      "format": "uri"
     },
     "confirm": {
       "type": "boolean",
@@ -2515,7 +2544,6 @@ Post a completed Finding Review to its exact DefectDojo or SonarQube reference. 
     "reference",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2573,13 +2601,16 @@ Review ServiceNow AVIT/SCTASK/ISST references and WRITE BACK results using the e
       "maxLength": 200
     },
     "options": {
+      "description": "Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.",
       "type": "object",
-      "additionalProperties": {},
-      "description": "Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials."
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {}
     },
     "createFixPr": {
-      "type": "boolean",
-      "default": false
+      "default": false,
+      "type": "boolean"
     },
     "confirmWriteback": {
       "type": "boolean",
@@ -2595,7 +2626,6 @@ Review ServiceNow AVIT/SCTASK/ISST references and WRITE BACK results using the e
     "confirmWriteback",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2611,7 +2641,7 @@ Poll the current or most recent profile-wide ServiceNow batch. Event offsets are
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `runId` | string | No | Min length: 1; Max length: 200 |
-| `offset` | integer | No | Minimum: 0 |
+| `offset` | integer | No | Minimum: 0; Maximum: 9007199254740991 |
 | `limit` | integer | No | Minimum: 1; Maximum: 100 |
 
 <details>
@@ -2628,7 +2658,8 @@ Poll the current or most recent profile-wide ServiceNow batch. Event offsets are
     },
     "offset": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 9007199254740991
     },
     "limit": {
       "type": "integer",
@@ -2636,7 +2667,6 @@ Poll the current or most recent profile-wide ServiceNow batch. Event offsets are
       "maximum": 100
     }
   },
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2675,7 +2705,6 @@ Stop the selected ServiceNow batch; already-admitted external writes and cleanup
     "runId",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2706,6 +2735,9 @@ Start an explicitly authorized bounded runtime scan of a target or source sandbo
   "properties": {
     "config": {
       "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
       "additionalProperties": {}
     },
     "confirm": {
@@ -2717,7 +2749,6 @@ Start an explicitly authorized bounded runtime scan of a target or source sandbo
     "config",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2771,7 +2802,6 @@ Read a runtime scan and its coverage limitations.
   "required": [
     "scanId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2810,7 +2840,6 @@ Cancel a runtime scan.
     "scanId",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2841,19 +2870,18 @@ Export a runtime scan as JSON, Markdown or HTML.
       "maxLength": 200
     },
     "format": {
+      "default": "json",
       "type": "string",
       "enum": [
         "json",
         "md",
         "html"
-      ],
-      "default": "json"
+      ]
     }
   },
   "required": [
     "scanId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2880,6 +2908,9 @@ Start interactive browser sign-in on the MCP server host for an authorized runti
   "properties": {
     "config": {
       "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
       "additionalProperties": {}
     },
     "confirm": {
@@ -2891,7 +2922,6 @@ Start interactive browser sign-in on the MCP server host for an authorized runti
     "config",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2930,7 +2960,6 @@ Finish an existing runtime browser sign-in; authentication material remains serv
     "browserId",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -2954,7 +2983,7 @@ Read revision-bound findings, composites and review status in a workspace.
 | `commit` | string | No | Max length: 200 |
 | `contentDigest` | string | No | Max length: 200 |
 | `section` | string | No | Allowed: `"findings"`, `"revisionFindings"`, `"observations"`, `"composites"`, `"trends"` |
-| `offset` | integer | No | Minimum: 0 |
+| `offset` | integer | No | Minimum: 0; Maximum: 9007199254740991 |
 | `limit` | integer | No | Minimum: 1; Maximum: 100 |
 
 <details>
@@ -2993,7 +3022,8 @@ Read revision-bound findings, composites and review status in a workspace.
     },
     "offset": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 9007199254740991
     },
     "limit": {
       "type": "integer",
@@ -3004,7 +3034,6 @@ Read revision-bound findings, composites and review status in a workspace.
   "required": [
     "sessionId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -3020,9 +3049,9 @@ Read one finding or paginate its evidence, observations and review history.
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `findingId` | any JSON value | **Yes** | — |
+| `findingId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `section` | string | No | Allowed: `"evidence"`, `"reviewHistory"`, `"observations"` |
-| `offset` | integer | No | Minimum: 0 |
+| `offset` | integer | No | Minimum: 0; Maximum: 9007199254740991 |
 | `limit` | integer | No | Minimum: 1; Maximum: 100 |
 
 <details>
@@ -3038,7 +3067,9 @@ Read one finding or paginate its evidence, observations and review history.
       "maxLength": 200
     },
     "findingId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "section": {
       "type": "string",
@@ -3050,7 +3081,8 @@ Read one finding or paginate its evidence, observations and review history.
     },
     "offset": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 9007199254740991
     },
     "limit": {
       "type": "integer",
@@ -3062,7 +3094,6 @@ Read one finding or paginate its evidence, observations and review history.
     "sessionId",
     "findingId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -3157,17 +3188,17 @@ Import revision-bound scanner or external observations into a workspace. Importe
           "maxLength": 3000
         },
         "limitations": {
+          "maxItems": 50,
           "type": "array",
           "items": {
             "type": "string",
             "maxLength": 2000
-          },
-          "maxItems": 50
+          }
         }
-      },
-      "additionalProperties": false
+      }
     },
     "findings": {
+      "maxItems": 10000,
       "type": "array",
       "items": {
         "type": "object",
@@ -3219,6 +3250,7 @@ Import revision-bound scanner or external observations into a workspace. Importe
             "maxLength": 100
           },
           "evidence": {
+            "maxItems": 100,
             "type": "array",
             "items": {
               "anyOf": [
@@ -3268,16 +3300,14 @@ Import revision-bound scanner or external observations into a workspace. Importe
                       "type": "string",
                       "maxLength": 100
                     }
-                  },
-                  "additionalProperties": false
+                  }
                 },
                 {
                   "type": "string",
                   "maxLength": 3000
                 }
               ]
-            },
-            "maxItems": 100
+            }
           },
           "path": {
             "type": "string",
@@ -3300,10 +3330,8 @@ Import revision-bound scanner or external observations into a workspace. Importe
         "required": [
           "ruleId",
           "title"
-        ],
-        "additionalProperties": false
-      },
-      "maxItems": 10000
+        ]
+      }
     }
   },
   "required": [
@@ -3313,7 +3341,6 @@ Import revision-bound scanner or external observations into a workspace. Importe
     "sourceId",
     "findings"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -3330,7 +3357,7 @@ Ingest this workspace’s saved reports into findings history. Historical report
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `confirm` | boolean | **Yes** | Must be `true` |
-| `reportIds` | array of any JSON value | No | Min items: 1; Max items: 1000; Nested constraints: see full schema |
+| `reportIds` | array of string | No | Min items: 1; Max items: 1000; Nested constraints: see full schema |
 
 <details>
 <summary>Full input schema</summary>
@@ -3349,19 +3376,20 @@ Ingest this workspace’s saved reports into findings history. Historical report
       "const": true
     },
     "reportIds": {
+      "minItems": 1,
+      "maxItems": 1000,
       "type": "array",
       "items": {
-        "$ref": "#/properties/sessionId"
-      },
-      "minItems": 1,
-      "maxItems": 1000
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      }
     }
   },
   "required": [
     "sessionId",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -3377,7 +3405,7 @@ Record an explicitly attested, evidence-backed disposition. Verification must de
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `findingId` | any JSON value | **Yes** | — |
+| `findingId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `confirm` | boolean | **Yes** | Must be `true` |
 | `review` | object | **Yes** | Nested constraints: see full schema |
 
@@ -3394,7 +3422,9 @@ Record an explicitly attested, evidence-backed disposition. Verification must de
       "maxLength": 200
     },
     "findingId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "confirm": {
       "type": "boolean",
@@ -3417,6 +3447,7 @@ Record an explicitly attested, evidence-backed disposition. Verification must de
           "maxLength": 8000
         },
         "newEvidence": {
+          "maxItems": 100,
           "type": "array",
           "items": {
             "anyOf": [
@@ -3466,18 +3497,18 @@ Record an explicitly attested, evidence-backed disposition. Verification must de
                     "type": "string",
                     "maxLength": 100
                   }
-                },
-                "additionalProperties": false
+                }
               },
               {
                 "type": "string",
                 "maxLength": 3000
               }
             ]
-          },
-          "maxItems": 100
+          }
         },
         "basis": {
+          "minItems": 1,
+          "maxItems": 30,
           "type": "array",
           "items": {
             "type": "object",
@@ -3488,11 +3519,15 @@ Record an explicitly attested, evidence-backed disposition. Verification must de
                 "maxLength": 4000
               },
               "evidenceIds": {
+                "minItems": 1,
+                "maxItems": 100,
                 "type": "array",
                 "items": {
                   "anyOf": [
                     {
-                      "$ref": "#/properties/sessionId"
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
                     },
                     {
                       "type": "integer",
@@ -3500,19 +3535,14 @@ Record an explicitly attested, evidence-backed disposition. Verification must de
                       "maximum": 99
                     }
                   ]
-                },
-                "minItems": 1,
-                "maxItems": 100
+                }
               }
             },
             "required": [
               "claim",
               "evidenceIds"
-            ],
-            "additionalProperties": false
-          },
-          "minItems": 1,
-          "maxItems": 30
+            ]
+          }
         },
         "safeBehavior": {
           "type": "string",
@@ -3538,8 +3568,7 @@ Record an explicitly attested, evidence-backed disposition. Verification must de
         "reason",
         "newEvidence",
         "basis"
-      ],
-      "additionalProperties": false
+      ]
     }
   },
   "required": [
@@ -3548,7 +3577,6 @@ Record an explicitly attested, evidence-backed disposition. Verification must de
     "confirm",
     "review"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -3564,7 +3592,7 @@ Atomically mark 1–100 selected workspace findings remediated, with new verifie
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `findingIds` | array of any JSON value | **Yes** | Min items: 1; Max items: 100; Nested constraints: see full schema |
+| `findingIds` | array of string | **Yes** | Min items: 1; Max items: 100; Nested constraints: see full schema |
 | `confirm` | boolean | **Yes** | Must be `true` |
 | `review` | object | **Yes** | Nested constraints: see full schema |
 
@@ -3581,12 +3609,14 @@ Atomically mark 1–100 selected workspace findings remediated, with new verifie
       "maxLength": 200
     },
     "findingIds": {
+      "minItems": 1,
+      "maxItems": 100,
       "type": "array",
       "items": {
-        "$ref": "#/properties/sessionId"
-      },
-      "minItems": 1,
-      "maxItems": 100
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      }
     },
     "confirm": {
       "type": "boolean",
@@ -3601,6 +3631,7 @@ Atomically mark 1–100 selected workspace findings remediated, with new verifie
           "maxLength": 8000
         },
         "newEvidence": {
+          "maxItems": 100,
           "type": "array",
           "items": {
             "anyOf": [
@@ -3650,18 +3681,18 @@ Atomically mark 1–100 selected workspace findings remediated, with new verifie
                     "type": "string",
                     "maxLength": 100
                   }
-                },
-                "additionalProperties": false
+                }
               },
               {
                 "type": "string",
                 "maxLength": 3000
               }
             ]
-          },
-          "maxItems": 100
+          }
         },
         "basis": {
+          "minItems": 1,
+          "maxItems": 30,
           "type": "array",
           "items": {
             "type": "object",
@@ -3672,11 +3703,15 @@ Atomically mark 1–100 selected workspace findings remediated, with new verifie
                 "maxLength": 4000
               },
               "evidenceIds": {
+                "minItems": 1,
+                "maxItems": 100,
                 "type": "array",
                 "items": {
                   "anyOf": [
                     {
-                      "$ref": "#/properties/sessionId"
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
                     },
                     {
                       "type": "integer",
@@ -3684,19 +3719,14 @@ Atomically mark 1–100 selected workspace findings remediated, with new verifie
                       "maximum": 99
                     }
                   ]
-                },
-                "minItems": 1,
-                "maxItems": 100
+                }
               }
             },
             "required": [
               "claim",
               "evidenceIds"
-            ],
-            "additionalProperties": false
-          },
-          "minItems": 1,
-          "maxItems": 30
+            ]
+          }
         },
         "safeBehavior": {
           "type": "string",
@@ -3721,8 +3751,7 @@ Atomically mark 1–100 selected workspace findings remediated, with new verifie
         "reason",
         "newEvidence",
         "basis"
-      ],
-      "additionalProperties": false
+      ]
     }
   },
   "required": [
@@ -3731,7 +3760,6 @@ Atomically mark 1–100 selected workspace findings remediated, with new verifie
     "confirm",
     "review"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -3780,12 +3808,16 @@ Save an evidence-backed attack chain without changing standalone dispositions or
       "maxLength": 1000
     },
     "contributors": {
+      "minItems": 2,
+      "maxItems": 30,
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
           "findingId": {
-            "$ref": "#/properties/sessionId"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
           },
           "role": {
             "type": "string",
@@ -3804,22 +3836,25 @@ Save an evidence-backed attack chain without changing standalone dispositions or
           "findingId",
           "role",
           "rationale"
-        ],
-        "additionalProperties": false
-      },
-      "minItems": 2,
-      "maxItems": 30
+        ]
+      }
     },
     "links": {
+      "minItems": 1,
+      "maxItems": 100,
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
           "prerequisite": {
-            "$ref": "#/properties/sessionId"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
           },
           "effect": {
-            "$ref": "#/properties/sessionId"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
           },
           "rationale": {
             "type": "string",
@@ -3827,12 +3862,14 @@ Save an evidence-backed attack chain without changing standalone dispositions or
             "maxLength": 4000
           },
           "evidenceIds": {
+            "minItems": 1,
+            "maxItems": 100,
             "type": "array",
             "items": {
-              "$ref": "#/properties/sessionId"
-            },
-            "minItems": 1,
-            "maxItems": 100
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
           }
         },
         "required": [
@@ -3840,11 +3877,8 @@ Save an evidence-backed attack chain without changing standalone dispositions or
           "effect",
           "rationale",
           "evidenceIds"
-        ],
-        "additionalProperties": false
-      },
-      "minItems": 1,
-      "maxItems": 100
+        ]
+      }
     },
     "impact": {
       "type": "object",
@@ -3864,15 +3898,21 @@ Save an evidence-backed attack chain without changing standalone dispositions or
           "maxLength": 8000
         },
         "evidenceIds": {
-          "$ref": "#/properties/links/items/properties/evidenceIds"
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
         }
       },
       "required": [
         "severity",
         "description",
         "evidenceIds"
-      ],
-      "additionalProperties": false
+      ]
     },
     "complexity": {
       "type": "object",
@@ -3894,8 +3934,7 @@ Save an evidence-backed attack chain without changing standalone dispositions or
       "required": [
         "level",
         "rationale"
-      ],
-      "additionalProperties": false
+      ]
     },
     "riskRationale": {
       "type": "string",
@@ -3903,13 +3942,13 @@ Save an evidence-backed attack chain without changing standalone dispositions or
       "maxLength": 8000
     },
     "uncertainty": {
+      "maxItems": 30,
       "type": "array",
       "items": {
         "type": "string",
         "minLength": 1,
         "maxLength": 3000
-      },
-      "maxItems": 30
+      }
     },
     "coverage": {
       "type": "string",
@@ -3943,7 +3982,6 @@ Save an evidence-backed attack chain without changing standalone dispositions or
     "uncertainty",
     "coverage"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -3959,7 +3997,7 @@ Read one saved attack chain and its evidence links within the selected workspace
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `compositeId` | any JSON value | **Yes** | — |
+| `compositeId` | string | **Yes** | Min length: 1; Max length: 200 |
 
 <details>
 <summary>Full input schema</summary>
@@ -3974,14 +4012,15 @@ Read one saved attack chain and its evidence links within the selected workspace
       "maxLength": 200
     },
     "compositeId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     }
   },
   "required": [
     "sessionId",
     "compositeId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -4001,7 +4040,7 @@ Build an offline ServiceNow mapping preview for a reviewed attack chain. No netw
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `compositeId` | any JSON value | **Yes** | — |
+| `compositeId` | string | **Yes** | Min length: 1; Max length: 200 |
 
 <details>
 <summary>Full input schema</summary>
@@ -4016,14 +4055,15 @@ Build an offline ServiceNow mapping preview for a reviewed attack chain. No netw
       "maxLength": 200
     },
     "compositeId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     }
   },
   "required": [
     "sessionId",
     "compositeId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -4071,22 +4111,27 @@ Build an explicitly opted-in private coaching preview using verified introductio
       "maximum": 100000
     },
     "observations": {
+      "maxItems": 1000,
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
           "findingId": {
-            "$ref": "#/properties/sessionId"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
           },
           "introduced": {
             "type": "boolean"
           },
           "introductionEvidenceIds": {
+            "maxItems": 100,
             "type": "array",
             "items": {
-              "$ref": "#/properties/sessionId"
-            },
-            "maxItems": 100
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
           },
           "exposure": {
             "type": "string",
@@ -4098,11 +4143,13 @@ Build an explicitly opted-in private coaching preview using verified introductio
             ]
           },
           "exposureEvidenceIds": {
+            "maxItems": 100,
             "type": "array",
             "items": {
-              "$ref": "#/properties/sessionId"
-            },
-            "maxItems": 100
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
           }
         },
         "required": [
@@ -4110,10 +4157,8 @@ Build an explicitly opted-in private coaching preview using verified introductio
           "introduced",
           "introductionEvidenceIds",
           "exposure"
-        ],
-        "additionalProperties": false
-      },
-      "maxItems": 1000
+        ]
+      }
     }
   },
   "required": [
@@ -4123,7 +4168,6 @@ Build an explicitly opted-in private coaching preview using verified introductio
     "observedChangeCount",
     "observations"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -4143,7 +4187,7 @@ List saved reports with optional pagination. Omit offset/limit for the legacy ar
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `offset` | integer | No | Minimum: 0 |
+| `offset` | integer | No | Minimum: 0; Maximum: 9007199254740991 |
 | `limit` | integer | No | Minimum: 1; Maximum: 100 |
 
 <details>
@@ -4160,7 +4204,8 @@ List saved reports with optional pagination. Omit offset/limit for the legacy ar
     },
     "offset": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 9007199254740991
     },
     "limit": {
       "type": "integer",
@@ -4171,7 +4216,6 @@ List saved reports with optional pagination. Omit offset/limit for the legacy ar
   "required": [
     "sessionId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -4187,7 +4231,7 @@ Read a structured report. Use export_report for large reports or original Markdo
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `reportId` | any JSON value | **Yes** | — |
+| `reportId` | string | **Yes** | Min length: 1; Max length: 200 |
 
 <details>
 <summary>Full input schema</summary>
@@ -4202,14 +4246,15 @@ Read a structured report. Use export_report for large reports or original Markdo
       "maxLength": 200
     },
     "reportId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     }
   },
   "required": [
     "sessionId",
     "reportId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -4291,7 +4336,6 @@ Save a complete report written by the MCP client model. Marked as a client revie
     "markdown",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -4307,10 +4351,10 @@ Export a saved report as base64 byte chunks: md, json, report-pdf (the full PDF 
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `reportId` | any JSON value | **Yes** | — |
+| `reportId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `format` | string | No | Allowed: `"md"`, `"json"`, `"report-pdf"`, `"docx"`, `"pdf"`; Default: `"md"` |
 | `findingId` | string | No | Max length: 40; Pattern: `^[A-Z][A-Z0-9]*-\d+$` |
-| `offset` | integer | No | Minimum: 0 |
+| `offset` | integer | No | Minimum: 0; Maximum: 9007199254740991 |
 | `limit` | integer | No | Minimum: 1; Maximum: 262144 |
 
 <details>
@@ -4326,9 +4370,12 @@ Export a saved report as base64 byte chunks: md, json, report-pdf (the full PDF 
       "maxLength": 200
     },
     "reportId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "format": {
+      "default": "md",
       "type": "string",
       "enum": [
         "md",
@@ -4336,17 +4383,17 @@ Export a saved report as base64 byte chunks: md, json, report-pdf (the full PDF 
         "report-pdf",
         "docx",
         "pdf"
-      ],
-      "default": "md"
+      ]
     },
     "findingId": {
       "type": "string",
-      "pattern": "^[A-Z][A-Z0-9]*-\\d+$",
-      "maxLength": 40
+      "maxLength": 40,
+      "pattern": "^[A-Z][A-Z0-9]*-\\d+$"
     },
     "offset": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 9007199254740991
     },
     "limit": {
       "type": "integer",
@@ -4358,7 +4405,6 @@ Export a saved report as base64 byte chunks: md, json, report-pdf (the full PDF 
     "sessionId",
     "reportId"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
@@ -4374,7 +4420,7 @@ Delete one saved report and its managed artifacts from this workspace.
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `reportId` | any JSON value | **Yes** | — |
+| `reportId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `confirm` | boolean | **Yes** | Must be `true` |
 
 <details>
@@ -4390,7 +4436,9 @@ Delete one saved report and its managed artifacts from this workspace.
       "maxLength": 200
     },
     "reportId": {
-      "$ref": "#/properties/sessionId"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "confirm": {
       "type": "boolean",
@@ -4402,7 +4450,6 @@ Delete one saved report and its managed artifacts from this workspace.
     "reportId",
     "confirm"
   ],
-  "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#"
 }
 ```
