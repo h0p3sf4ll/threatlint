@@ -800,9 +800,9 @@ class Layout:
             return sum(_width(_encode(piece), "B" if f == "B" else ("C" if f == "C" else "R"), SMALL)
                        for f, piece in runs(text, font))
 
-        minimum = [min(max([word_max(header[c], "B")] + [word_max(row[c], "B") for row in body]), width * 0.42) + 2 * pad + 1
+        minimum = [min(max([word_max(header[c].upper(), "B")] + [word_max(row[c], "B") for row in body]), width * 0.42) + 2 * pad + 1
                    for c in range(columns)]
-        natural = [max([text_w(header[c], "B")] + [text_w(row[c], "B") for row in body]) + 2 * pad + 1 for c in range(columns)]
+        natural = [max([text_w(header[c].upper(), "B")] + [text_w(row[c], "B") for row in body]) + 2 * pad + 1 for c in range(columns)]
         # Two columns of label/value stay a table; wide tables become stacked records instead of squeezed columns.
         stacked = sum(minimum) > width or (columns >= 5 and sum(natural) > width * 1.4) or (
             columns >= 3 and sum(min(n, width * 0.5) for n in natural) > width * 1.9)
@@ -910,8 +910,11 @@ def paginate(rows: list[Row]) -> list[Canvas]:
         row = rows[index]
         index += 1
         if row.page_break:
-            if y > TOP:
+            # A new tier starts a page only when most of this one is used, so no page is left half empty.
+            if y > TOP + (bottom - TOP) * 0.6:
                 new_page()
+            elif y > TOP:
+                y += 18
             continue
         if row.gap:
             if y > TOP:

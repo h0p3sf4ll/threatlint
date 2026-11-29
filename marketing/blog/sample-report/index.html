@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07131b">
+  <meta name="description" content="Scanners produce alerts. Leaders need a decision and developers need a fix. Download a sample ThreatLint report and see how one PDF serves both.">
+  <meta name="author" content="Amelio Wright, MBA">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="One report, two readers: inside a ThreatLint finding review">
+  <meta property="og:description" content="A sample ThreatLint report, page by page: the decision on page one, the evidence and the fix after it.">
+  <meta property="og:url" content="https://threatlint.dev/blog/sample-report/">
+  <meta property="og:site_name" content="ThreatLint">
+  <meta property="article:published_time" content="2026-11-29">
+  <meta name="twitter:card" content="summary">
+  <link rel="canonical" href="https://threatlint.dev/blog/sample-report/">
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/blog/blog.css">
+  <title>One report, two readers: inside a ThreatLint finding review — ThreatLint</title>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <nav class="nav-shell container" aria-label="Primary">
+      <a class="brand" href="/" aria-label="ThreatLint home">
+        <img src="/assets/mark.svg" width="38" height="42" alt="">
+        <span>threat<span class="brand-light">lint</span><small>APPLICATION SECURITY</small></span>
+      </a>
+      <div class="nav-links">
+        <a href="/#capabilities">Capabilities</a>
+        <a href="/blog/" aria-current="page">Blog</a>
+        <a href="/docs/">Docs</a>
+        <a href="https://github.com/h0p3sf4ll/threatlint" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+      <a class="nav-action nav-login" href="https://app.threatlint.dev">Log in <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+
+  <main id="main" class="post container">
+    <article>
+      <header class="post-header">
+        <a class="post-back" href="/blog/"><span aria-hidden="true">←</span> All posts</a>
+        <div class="section-kicker">PRODUCT TOUR · SAMPLE REPORT</div>
+        <h1>One report, two readers: inside a ThreatLint finding review</h1>
+        <p class="post-dek">Scanners produce alerts. Leaders need a decision, and developers need a fix. Here is a sample ThreatLint report, page by page, and why one PDF serves both.</p>
+        <div class="byline">
+          <a class="byline-author" href="https://www.linkedin.com/in/ameliowright" target="_blank" rel="noopener noreferrer author">
+            <img src="/assets/authors/amelio-wright.jpg" width="56" height="56" alt="Amelio Wright">
+            <span><strong>Amelio Wright, MBA</strong><span>Connect on LinkedIn <span aria-hidden="true">↗</span></span></span>
+          </a>
+          <span class="byline-meta"><time datetime="2026-11-29">November 29, 2026</time> · 3 min read</span>
+        </div>
+      </header>
+
+      <section class="tldr" aria-labelledby="tldr-title">
+        <h2 id="tldr-title">The executive summary</h2>
+        <ul>
+          <li><strong>The problem.</strong> Most scanner output is noise. Teams spend hours proving alerts false before they fix anything real.</li>
+          <li><strong>The product.</strong> ThreatLint reads the code behind every finding, separates real issues from false alarms, and writes the fix.</li>
+          <li><strong>The output.</strong> Page one gives leaders the decision. Every page after it gives engineers the evidence and the change to make.</li>
+          <li><strong>The ask.</strong> Read the four-page sample, then run ThreatLint on one repository this week.</li>
+        </ul>
+      </section>
+
+      <div class="actions">
+        <a class="button button-primary" href="/blog/sample-report/threatlint-sample-report.pdf" download>Download the sample report (PDF, 4 pages) <span aria-hidden="true">↓</span></a>
+      </div>
+      <p class="callout-note">The sample is synthetic: a fictional payments API with two findings. It shows the format, not a real assessment.</p>
+
+      <h2>Page one is the decision</h2>
+      <figure class="post-figure">
+        <img src="/blog/sample-report/page-1.png" width="1020" height="1320" loading="lazy" alt="Page one of the sample report: a facts grid, counts of two findings (one true positive, one false positive), a findings-at-a-glance table with severity and location, a short executive summary, and priority actions with owner, effort and acceptance criteria.">
+        <figcaption>A leader can stop reading here and still make the right call.</figcaption>
+      </figure>
+      <p>Two findings came in. One is real and one is not. The real one gets a priority, an owner, an effort estimate and a definition of done. That is everything a leader needs to fund the work and track it to closure.</p>
+      <ul class="checks">
+        <li><strong>Counts first.</strong> Findings, true positives, false positives and severity, in one row.</li>
+        <li><strong>Every finding at a glance.</strong> ID, verdict, title and exact location, sorted by severity.</li>
+        <li><strong>Plain-language summary.</strong> What to prioritize, what not to do, and what was not tested.</li>
+        <li><strong>Priority actions.</strong> Owner, effort and acceptance criteria, so planning starts from the report itself.</li>
+      </ul>
+
+      <h2>The rest of the report is the work</h2>
+      <figure class="post-figure">
+        <img src="/blog/sample-report/page-2.png" width="1020" height="1320" loading="lazy" alt="Page two of the sample report: a finding card for a SQL injection, with verdict chips, the vulnerable code, a source-to-sink evidence table, and the proposed fix as a red and green diff marked proposed and not applied.">
+        <figcaption>One card per finding: evidence, fix and proof of done.</figcaption>
+      </figure>
+      <p>Each finding gets a card a developer can act on without a meeting. It shows where untrusted input enters, how it reaches the database, and the exact change that closes the gap.</p>
+      <ul class="checks">
+        <li><strong>Evidence, not assertion.</strong> The path from input to impact, with file and line for each step.</li>
+        <li><strong>The fix as a diff.</strong> Marked <em>proposed, not applied</em>. Nothing changes without your approval.</li>
+        <li><strong>Proof of done.</strong> Regression tests and acceptance criteria, clearly labelled <em>not run</em> until they are.</li>
+      </ul>
+
+      <h2>The false positive is the point</h2>
+      <p>The second finding is a safe query that the scanner flagged anyway. ThreatLint proves it safe from the code. It then declines to switch the rule off, because a broad exclusion would also hide the real injection on page two. Instead it proposes the narrowest tuning change and the tests that must pass before anyone approves it.</p>
+      <p>That restraint is what makes the output safe to act on. Fewer alerts are only a win if the real ones still get through.</p>
+
+      <div class="callout">
+        <h3>Why the report holds up</h3>
+        <ul class="checks">
+          <li><strong>Evidence-gated.</strong> A false positive needs proof from the code. Without it, the finding stays open and is labelled unverified.</li>
+          <li><strong>Honest about scope.</strong> What was not run, tested or available is stated, not glossed over.</li>
+          <li><strong>Every scanner, one roof.</strong> The same format for Semgrep, SonarQube, Trivy, MobSF, CodeSonar, Datadog SAIST, the OWASP ABAP Code Scanner and any SARIF tool.</li>
+          <li><strong>Your model, your rules.</strong> Claude, OpenAI, Gemini, Bedrock, Copilot, Codex or a local model, so code stays where your policy says.</li>
+        </ul>
+      </div>
+
+      <h2>What it changes for the business</h2>
+      <ul class="checks">
+        <li><strong>Engineering hours go to real risk.</strong> Triage time moves from disproving alerts to fixing confirmed issues.</li>
+        <li><strong>Planning gets easier.</strong> Owner and effort arrive with every finding, so remediation can be scheduled like any other work.</li>
+        <li><strong>Audits get simpler.</strong> Every decision carries its evidence, and every tuning change records who approved it.</li>
+      </ul>
+
+      <h2>Three questions for your next security review</h2>
+      <ul class="questions">
+        <li>How many of last quarter's scanner findings did we close as false positives, and what did that cost?</li>
+        <li>Can our leaders read our security reports in one page?</li>
+        <li>When we silence a noisy rule, how do we know we did not silence a real issue too?</li>
+      </ul>
+
+      <section class="post-cta">
+        <h2>Get this report for your own code</h2>
+        <p>Scans need no AI model. Open ThreatLint, connect one repository, and see your own page one in minutes. Questions? Email <a href="mailto:amelio@threatlint.dev">amelio@threatlint.dev</a>.</p>
+        <div class="actions actions-center">
+          <a class="button button-primary" href="https://app.threatlint.dev">Try ThreatLint <span aria-hidden="true">↗</span></a>
+          <a class="button button-outline" href="/docs/start-here/">Guided setup <span aria-hidden="true">↗</span></a>
+        </div>
+      </section>
+    </article>
+  </main>
+
+  <footer class="footer"><div class="container footer-inner"><div class="footer-brand"><img src="/assets/mark.svg" width="30" height="34" alt=""><div><strong>threatlint</strong><span>Find. Explain. Act.</span></div></div><div class="footer-links"><a href="mailto:amelio@threatlint.dev">Support &amp; contact: amelio@threatlint.dev</a><a href="/blog/">Blog</a><a href="https://github.com/h0p3sf4ll/threatlint" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://github.com/h0p3sf4ll/threatlint/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a></div><small>© 2026 ThreatLint. Evidence first.</small></div></footer>
+</body>
+</html>

@@ -59,6 +59,7 @@
 .post-card{display:grid;grid-template-columns:240px 1fr;gap:26px;align-items:center;border:1px solid var(--line);border-radius:var(--radius);background:linear-gradient(140deg,#10252e,#0a1a23);padding:22px;margin-top:34px;transition:border-color .2s,transform .2s}
 .post-card:hover{border-color:rgba(140,229,199,.45);transform:translateY(-2px)}
 .post-card img{border-radius:12px;border:1px solid var(--line);display:block}
+.post-card img.post-card-cover{width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;object-position:top;background:#fff}
 .post-card h2{font-size:24px;line-height:1.25;margin:8px 0 8px}
 .post-card p{font-size:14px;color:#a4b7ba;line-height:1.75;margin:0 0 12px}
 .post-card-meta{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--muted)}
