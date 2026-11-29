@@ -1,6 +1,7 @@
 """Bitbucket Pipelines and Jenkins share ci/threatlint-run.sh; check its resolution, gating and helpers offline."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -9,6 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "ci" / "threatlint-run.sh"
+POSIX_SHELL = pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="Requires a POSIX shell (the runner targets Linux CI agents)")
 
 
 def _source(tmp_path):
@@ -26,6 +28,7 @@ def _run(tmp_path, **variables):
     return subprocess.run(["bash", str(RUNNER)], capture_output=True, text=True, env=env, cwd=repo)
 
 
+@POSIX_SHELL
 def test_runner_resolves_agent_mode_and_commit_range_without_calling_a_model(tmp_path):
     result = _run(tmp_path, TL_AGENT="appsec-code-reviewer")
     assert result.returncode == 0, result.stderr
@@ -38,6 +41,7 @@ def test_runner_resolves_agent_mode_and_commit_range_without_calling_a_model(tmp
     ({"TL_GATE_MODE": "maybe"}, "TL_GATE_MODE"), ({"TL_BASE_BRANCH": "main; rm -rf /"}, "base branch"),
     ({"TL_CLAUDE_VERSION": "latest"}, "exact version"), ({"TL_AGENT": "appsec-not-a-real-agent"}, "Unknown Threatlint agent"),
 ])
+@POSIX_SHELL
 def test_runner_rejects_unsafe_or_unknown_inputs(tmp_path, variables, message):
     result = _run(tmp_path, **variables)
     assert result.returncode != 0 and message in (result.stderr + result.stdout)
