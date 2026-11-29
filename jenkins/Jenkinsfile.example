@@ -1,0 +1,46 @@
+// Threatlint for Jenkins without the shared library: copy into your Jenkinsfile.
+//
+// Credentials (Manage Jenkins > Credentials, kind "Secret text"):
+//   anthropic-api-key   the model provider key (or openai-api-key with TL_PROVIDER=openai)
+// Agent requirements: git, bash, python3, and Node.js 18+ for the Claude provider.
+// Pin THREATLINT_REF to a reviewed commit of https://github.com/h0p3sf4ll/threatlint.
+
+pipeline {
+  agent { label 'linux' }
+  options { timeout(time: 60, unit: 'MINUTES') }
+  environment {
+    THREATLINT_REF = '<reviewed-commit-sha>'
+    TL_AGENT       = 'appsec-code-reviewer'
+    TL_FAIL_ON     = 'high'      // none | low | medium | high | critical
+    TL_GATE_MODE   = 'warn'      // warn marks the build UNSTABLE; fail fails it
+    TL_WARN_EXIT   = '3'
+    TL_OUTPUT_DIR  = 'threatlint-reports'
+  }
+  stages {
+    stage('Threatlint') {
+      steps {
+        sh '''
+          set -eu
+          rm -rf .threatlint && git init -q .threatlint
+          git -C .threatlint fetch -q --depth 1 https://github.com/h0p3sf4ll/threatlint.git "$THREATLINT_REF"
+          git -C .threatlint checkout -q FETCH_HEAD
+        '''
+        withCredentials([string(credentialsId: 'anthropic-api-key', variable: 'ANTHROPIC_API_KEY')]) {
+          script {
+            // Multibranch PR builds set CHANGE_TARGET, which the runner uses as the diff base.
+            def status = sh(script: 'TL_ROOT="$WORKSPACE/.threatlint" bash .threatlint/ci/threatlint-run.sh', returnStatus: true)
+            if (status == 3) { unstable("Threatlint: findings at or above ${env.TL_FAIL_ON} (warn mode)") }
+            else if (status != 0) { error("Threatlint failed the gate or could not run (exit ${status})") }
+          }
+        }
+      }
+      post {
+        always {
+          archiveArtifacts artifacts: 'threatlint-reports/**', allowEmptyArchive: true
+          // With the Warnings Next Generation plugin installed, show findings on the build page:
+          // recordIssues tools: [sarif(pattern: 'threatlint-reports/*.sarif', id: 'threatlint', name: 'Threatlint')]
+        }
+      }
+    }
+  }
+}

@@ -80,13 +80,16 @@ def level_for(mode):
     return LEVEL_ERROR if mode == FAIL else LEVEL_WARNING
 
 
+WARN_EXIT = 0  # Set from --warn-exit-code; lets Jenkins mark a warn-mode build UNSTABLE.
+
+
 def finish(mode):
     """Exit according to the gate mode once a gate condition has been met."""
     if mode == FAIL:
         sys.exit(1)
     if platform() == AZURE:
         print('##vso[task.complete result=SucceededWithIssues;]Threatlint gate in warn mode')
-    sys.exit(0)
+    sys.exit(WARN_EXIT)
 
 
 def parse_args(argv=None):
@@ -101,7 +104,13 @@ def parse_args(argv=None):
     parser.add_argument('--mode', type=str.lower, choices=MODES,
                         default=(os.environ.get('APPSEC_GATE_MODE') or WARN).lower(),
                         help='warn (default) reports findings without failing; fail exits 1')
+    parser.add_argument('--warn-exit-code', type=int, default=int(os.environ.get('APPSEC_GATE_WARN_EXIT') or 0),
+                        help='exit code when warn mode finds qualifying findings (default 0; Jenkins can map 3 to UNSTABLE)')
     args = parser.parse_args(argv)
+    global WARN_EXIT
+    if not 0 <= args.warn_exit_code <= 125:
+        parser.error('--warn-exit-code must be between 0 and 125')
+    WARN_EXIT = args.warn_exit_code
     if args.mode not in MODES:
         parser.error('APPSEC_GATE_MODE must be warn or fail')
     if args.allow_theoretical:

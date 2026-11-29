@@ -1,6 +1,6 @@
 ---
 title: "Reusable CI templates"
-description: "Add reusable Threatlint checks to GitHub Actions or Azure Pipelines."
+description: "Add reusable Threatlint checks to GitHub Actions, Azure Pipelines, Bitbucket Pipelines or Jenkins."
 ---
 
 # Reusable CI templates
@@ -173,6 +173,45 @@ build service **Contribute to pull requests**; the template uses `System.AccessT
 Set `uploadSarif: true` to publish `CodeAnalysisLogs`; viewing it requires the
 appropriate SARIF viewer or Advanced Security setup. These options default to
 **true** in the generic templates, so the starter explicitly disables them.
+
+## Bitbucket Pipelines
+
+Bitbucket Pipelines and Jenkins run the same shared script, [`ci/threatlint-run.sh`](../ci/threatlint-run.sh). It resolves the agent, runs it on Claude, OpenAI or GitHub Models, writes `threatlint-reports/threatlint-<agent>.md` and SARIF, then gates. The script is configured with `TL_*` variables:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `TL_AGENT` | `appsec-code-reviewer` | Agent to run |
+| `TL_PROVIDER` | `claude` | `claude`, `openai` or `github-models` |
+| `TL_FAIL_ON` | `high` | `none`, `low`, `medium`, `high` or `critical` |
+| `TL_GATE_MODE` | `warn` | `warn` reports qualifying findings; `fail` fails the step |
+| `TL_TARGET`, `TL_FINDINGS`, `TL_MODEL` | empty | Scope, an untrusted findings file to verify, model override |
+| `TL_BASE_BRANCH` | the PR target | Diff base; Bitbucket and Jenkins multibranch PR builds set it automatically |
+
+1. Copy the step from [`bitbucket-pipelines/bitbucket-pipelines.example.yml`](../bitbucket-pipelines/bitbucket-pipelines.example.yml) into your `bitbucket-pipelines.yml`, and set `THREATLINT_REF` to a reviewed Threatlint commit.
+2. Add `ANTHROPIC_API_KEY` as a **Secured** repository variable.
+3. Optional PR comments: add a repository access token with **Pull requests: Write** as the Secured variable `BITBUCKET_ACCESS_TOKEN`. A comment never fails the build.
+
+Bitbucket Pipelines has no "warning" status, so warn mode prints the findings and passes. Download the `threatlint-reports` artifact to read the report.
+
+On Bitbucket Cloud Premium you can share one pipeline across a workspace instead. Mirror Threatlint into the workspace and import [`bitbucket-pipelines/threatlint-shared-pipelines.yml`](../bitbucket-pipelines/threatlint-shared-pipelines.yml) as `threatlint-review@threatlint`. Imported pipelines are configured only through variables; the file's header lists them.
+
+## Jenkins
+
+Register this repository as a Global Pipeline Library named `threatlint`, pinned to a reviewed commit, and call the step:
+
+```groovy
+@Library('threatlint@<reviewed-commit-sha>') _
+pipeline {
+  agent { label 'linux' }   // git, bash, python3; Node.js 18+ for the Claude provider
+  stages {
+    stage('Threatlint') {
+      steps { threatlint(agent: 'appsec-code-reviewer', failOnSeverity: 'high', gateMode: 'warn', ref: '<reviewed-commit-sha>') }
+    }
+  }
+}
+```
+
+The step ([`vars/threatlint.groovy`](../vars/threatlint.groovy)) reads the key from a **Secret text** credential: `anthropic-api-key` by default, or pass `credentialsId`. It fetches Threatlint at `ref`, runs the shared script, and archives `threatlint-reports/**`. Warn mode marks the build **UNSTABLE** when findings reach the threshold; fail mode fails it. If you'd rather not use a shared library, copy [`jenkins/Jenkinsfile.example`](../jenkins/Jenkinsfile.example). With the Warnings Next Generation plugin, `recordIssues` can show the SARIF findings on the build page.
 
 ## \*-Shell exposure scans (\*-2Shell and \*-4Shell)
 
