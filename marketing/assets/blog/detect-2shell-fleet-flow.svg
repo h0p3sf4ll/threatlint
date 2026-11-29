@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
-  <title id="t">How ThreatLint detect-2shell scans a whole fleet for *-2Shell and *-4Shell exposures</title>
+  <title id="t">How ThreatLint detect-2shell code scanning finds *-2Shell and *-4Shell exposures across your repositories</title>
   <desc id="d">ThreatLint uses the GitHub and Azure DevOps credentials you have already connected to list repositories and branches, reads only package manifests, lockfiles, Java build files and runtime version files through the API without cloning, matches resolved versions against a vendor-verified *-2Shell and *-4Shell advisory catalog, and produces an executive summary, per-finding evidence, SARIF and tracker issues. The appsec-2shell-detector agent then verifies exposure in source.</desc>
   <rect width="960" height="420" rx="18" fill="#0c202a"/>
   <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8ce5c7"/></marker></defs>

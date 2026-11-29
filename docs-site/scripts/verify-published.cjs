@@ -61,7 +61,7 @@ function collectTargets(base) {
     if (!existing) targets.set(target.resource, target);
   };
   for (const name of ['index.html', 'styles.css', 'assets/mark.svg', 'robots.txt', 'sitemap.xml',
-    'blog/index.html', 'blog/blog.css', 'blog/react2shell-fleet-scanning/index.html',
+    'blog/index.html', 'blog/blog.css', 'blog/2shell-code-scanning/index.html',
     'assets/authors/amelio-wright.jpg', 'assets/blog/react2shell-attack-path.svg', 'assets/blog/detect-2shell-fleet-flow.svg']) {
     const resource = name === 'index.html' ? '/' : '/' + name.replace(/(^|\/)index\.html$/, '$1');
     add({ resource, kind: 'root', expected: localBytes(path.join(ROOT, name)) });
@@ -102,6 +102,13 @@ function collectTargets(base) {
       check(!targets.has(resource), 'An active and retired route overlap');
       targets.set(resource, { resource, kind: 'retired', status: item.redirect ? 301 : 410,
         destination: item.redirect ? new URL(item.redirect, base) : null });
+    }
+  }
+  // Moved blog posts (marketing/.htaccess) must redirect permanently to their new location.
+  for (const [from, to] of [['/blog/react2shell-fleet-scanning', '/blog/2shell-code-scanning/']]) {
+    for (const suffix of ['', '/', '/index.html']) {
+      check(!targets.has(from + suffix), 'An active and moved blog route overlap');
+      targets.set(from + suffix, { resource: from + suffix, kind: 'moved', status: 301, destination: new URL(to, base) });
     }
   }
   return [...targets.values()];

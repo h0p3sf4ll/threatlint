@@ -9,11 +9,11 @@
   <meta property="og:type" content="article">
   <meta property="og:title" content="Find every *-Shell exposure across your repositories in one scan">
   <meta property="og:description" content="What leaders need to know about React2Shell and the Log4Shell family, and how to scan all repositories and branches with ThreatLint.">
-  <meta property="og:url" content="https://threatlint.dev/blog/react2shell-fleet-scanning/">
+  <meta property="og:url" content="https://threatlint.dev/blog/2shell-code-scanning/">
   <meta property="og:site_name" content="ThreatLint">
   <meta property="article:published_time" content="2026-11-28">
   <meta name="twitter:card" content="summary">
-  <link rel="canonical" href="https://threatlint.dev/blog/react2shell-fleet-scanning/">
+  <link rel="canonical" href="https://threatlint.dev/blog/2shell-code-scanning/">
   <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/blog/blog.css">
@@ -60,7 +60,7 @@
           <li><strong>The risk.</strong> React2Shell (CVE-2025-55182, and CVE-2025-66478 in Next.js) lets an unauthenticated attacker take over a server with one HTTP request, scoring the maximum CVSS 10.0. 2026 added PHP2Shell, WP2Shell, Node2Shell and Java4Shell, several already exploited in the wild, and the original *-4Shell flaws (Log4Shell, Spring4Shell, Text4Shell) still linger.</li>
           <li><strong>Why it is still open.</strong> Patches shipped long ago (December 2025 for React2Shell, 2021–2022 for the *-4Shell flaws), but old versions linger in release branches, forks, side projects and apps nobody owns any more. Each one is a full server compromise waiting to happen.</li>
           <li><strong>What changed.</strong> ThreatLint's new <code>detect-xshell</code> scan finds *-2Shell and *-4Shell exposures in every repository and branch your GitHub and Azure DevOps access covers. It is read-only, needs no clones, and returns a list of exactly what to upgrade and to which version.</li>
-          <li><strong>What to ask your team for.</strong> One fleet scan this week, every CRITICAL item upgraded and redeployed, secrets rotated where an exposed app was online, and the scan scheduled weekly.</li>
+          <li><strong>What to ask your team for.</strong> One code scan this week, every CRITICAL item upgraded and redeployed, secrets rotated where an exposed app was online, and the scan scheduled weekly.</li>
         </ul>
       </section>
 
@@ -118,7 +118,7 @@
       <p><code>detect-xshell</code> is a new ThreatLint scan with two parts. A <strong>deterministic detector</strong> reads JavaScript, Java and Python lockfiles and builds, plus pinned runtime versions (Dockerfiles, <code>.nvmrc</code>, CI setup actions, WordPress core), and compares them with a vendor-verified advisory catalog, so the same input always gives the same answer. A <strong>specialist agent</strong>, <code>appsec-xshell-detector</code>, then confirms the result in source code and writes the remediation plan.</p>
       <figure class="post-figure">
         <img src="/assets/blog/detect-2shell-fleet-flow.svg" width="960" height="420" alt="Diagram: select connected sources, repositories and branches; ThreatLint enumerates them through the GitHub and Azure DevOps APIs; reads only package manifests, lockfiles and Java build files without cloning; matches against a verified catalog and produces an executive summary, per-repository fix versions, SARIF and issues; then the appsec-2shell-detector agent verifies exposure in source.">
-        <figcaption>Fleet scanning reads only manifests, lockfiles and build files through the SCM API. No clones, no source downloads, nothing written back.</figcaption>
+        <figcaption>Code scanning reads only manifests, lockfiles and build files through the SCM API. No clones, no source downloads, nothing written back.</figcaption>
       </figure>
       <ul class="checks">
         <li><strong>Your whole estate or a slice of it.</strong> Every source you have connected, every repository those credentials can read, and the default branch, all branches, or patterns such as <code>release/*</code>.</li>
@@ -158,7 +158,7 @@ threatlint detect-xshell scan --path . --fail-on CRITICAL</code></pre>
         </li>
         <li>
           <h3>In CI</h3>
-          <p>The <strong>AppSec Detect *-Shell</strong> GitHub Actions workflow (and its Azure Pipelines twin) runs when lockfiles, builds, Dockerfiles, runtime version files or vendored jars change, and weekly. To sweep the fleet, open <strong>Actions → AppSec Detect *-Shell → Run workflow</strong> and set <strong>fleet</strong> to true.</p>
+          <p>The <strong>AppSec Detect *-Shell</strong> GitHub Actions workflow (and its Azure Pipelines twin) runs when lockfiles, builds, Dockerfiles, runtime version files or vendored jars change, and weekly. To run a code scan across every repository, open <strong>Actions → AppSec Detect *-Shell → Run workflow</strong> and set <strong>fleet</strong> to true.</p>
         </li>
         <li>
           <h3>From an AI assistant over MCP</h3>
@@ -195,7 +195,7 @@ threatlint detect-xshell scan --path . --fail-on CRITICAL</code></pre>
       </section>
 
       <section class="post-cta">
-        <h2>Run your first fleet scan</h2>
+        <h2>Run your first code scan</h2>
         <p>Connect GitHub or Azure DevOps, choose what to include, and get an answer for every branch you ship. Need help? Email <a href="mailto:amelio@threatlint.dev">amelio@threatlint.dev</a>.</p>
         <div class="actions actions-center">
           <a class="button button-primary" href="https://app.threatlint.dev">Open ThreatLint <span aria-hidden="true">↗</span></a>

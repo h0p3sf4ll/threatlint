@@ -3,6 +3,12 @@
 DirectoryIndex index.html
 Options -Indexes
 
+# Moved blog posts keep their old links working (shared posts and bookmarks).
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^blog/react2shell-fleet-scanning(?:/.*)?$ /blog/2shell-code-scanning/ [R=301,L]
+</IfModule>
+
 <IfModule mod_headers.c>
   Header always set X-Content-Type-Options "nosniff"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
