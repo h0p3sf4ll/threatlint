@@ -1,0 +1,147 @@
+{
+  "schema": "threatlint.bench/v1",
+  "recordedAt": "2026-11-29T15:05:47.584Z",
+  "machine": {
+    "platform": "win32",
+    "arch": "x64",
+    "cpus": 24,
+    "node": "v24.11.1"
+  },
+  "results": [
+    {
+      "name": "workbench-load",
+      "unit": "ms",
+      "samples": [
+        1086,
+        1033,
+        997,
+        1013,
+        1005,
+        1035,
+        1000
+      ],
+      "median": 1013,
+      "min": 997,
+      "max": 1086,
+      "extra": {
+        "modules": 830,
+        "heavy": {
+          "anthropic": true,
+          "auth0": false,
+          "jszip": false,
+          "mcp": true,
+          "pdfjs": false,
+          "zod": true
+        }
+      }
+    },
+    {
+      "name": "agents-load",
+      "unit": "ms",
+      "samples": [
+        13,
+        11,
+        12,
+        11,
+        10,
+        11,
+        12
+      ],
+      "median": 11,
+      "min": 10,
+      "max": 13,
+      "extra": {
+        "modules": 1,
+        "heavy": {
+          "anthropic": false,
+          "auth0": false,
+          "jszip": false,
+          "mcp": false,
+          "pdfjs": false,
+          "zod": false
+        }
+      }
+    },
+    {
+      "name": "providers-load",
+      "unit": "ms",
+      "samples": [
+        441,
+        421,
+        414,
+        407,
+        415,
+        424,
+        425
+      ],
+      "median": 421,
+      "min": 407,
+      "max": 441,
+      "extra": {
+        "modules": 329,
+        "heavy": {
+          "anthropic": true,
+          "auth0": false,
+          "jszip": false,
+          "mcp": false,
+          "pdfjs": false,
+          "zod": false
+        }
+      }
+    },
+    {
+      "name": "scan-import-load",
+      "unit": "ms",
+      "samples": [
+        500,
+        473,
+        460,
+        476,
+        465,
+        483,
+        462
+      ],
+      "median": 473,
+      "min": 460,
+      "max": 500,
+      "extra": {
+        "modules": 373,
+        "heavy": {
+          "anthropic": true,
+          "auth0": false,
+          "jszip": false,
+          "mcp": false,
+          "pdfjs": false,
+          "zod": false
+        }
+      }
+    },
+    {
+      "name": "mcp-load",
+      "unit": "ms",
+      "samples": [
+        316,
+        329,
+        298,
+        308,
+        308,
+        299,
+        312
+      ],
+      "median": 308,
+      "min": 298,
+      "max": 329,
+      "extra": {
+        "modules": 264,
+        "heavy": {
+          "anthropic": false,
+          "auth0": false,
+          "jszip": false,
+          "mcp": true,
+          "pdfjs": false,
+          "zod": true
+        }
+      }
+    }
+  ]
+}

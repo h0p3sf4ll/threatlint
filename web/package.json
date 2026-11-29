@@ -23,6 +23,8 @@
     "test:bedrock-browser": "node tests/bedrock-browser-smoke.cjs",
     "test:videos": "node tests/video-smoke.cjs",
     "test": "node --test tests/*.test.cjs",
+    "test:coverage": "node --test --experimental-test-coverage tests/*.test.cjs",
+    "bench": "node scripts/bench.cjs",
     "test:agents": "node --test tests/agents.test.cjs",
     "test:tools": "node --test tests/tools.test.cjs",
     "test:api": "node --test tests/api.test.cjs",

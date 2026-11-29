@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Benchmarks that record a baseline before an optimization and prove the result after it.
+
+    py -3 scripts/bench.py                       run every benchmark and print a table
+    py -3 scripts/bench.py --json out.json       also write the machine-readable report
+    py -3 scripts/bench.py --compare base.json   run, then exit 1 on a regression against base.json
+    py -3 scripts/bench.py --only cli-help --runs 9
+
+Timings are only comparable on the same machine, so CI pins structure, not milliseconds. Nothing here calls a
+model, a scanner or the network, and every run uses a private Threatlint home. The report format is the one
+web/scripts/bench.cjs writes.
+
+To add a benchmark, add one Bench entry to BENCHES.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCHEMA = "threatlint.bench/v1"
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_RUNS = 5
+DEFAULT_TOLERANCE = 0.25
+
+
+def summarize(name: str, unit: str, samples: Sequence[float], extra: dict | None = None) -> dict:
+    if not samples:
+        raise ValueError(f"Benchmark {name} needs at least one sample")
+    return {"name": name, "unit": unit, "samples": list(samples), "median": statistics.median(samples),
+            "min": min(samples), "max": max(samples), "extra": extra or {}}
+
+
+def report(results: list[dict], now: datetime | None = None) -> dict:
+    return {
+        "schema": SCHEMA,
+        "recordedAt": (now or datetime.now(timezone.utc)).isoformat(),
+        "machine": {"platform": sys.platform, "arch": platform.machine(), "cpus": os.cpu_count(), "python": platform.python_version()},
+        "results": results,
+    }
+
+
+def _results(value) -> dict[str, dict]:
+    if not isinstance(value, dict) or value.get("schema") != SCHEMA or not isinstance(value.get("results"), list):
+        raise ValueError("This is not a Threatlint benchmark report")
+    return {item["name"]: item for item in value["results"]}
+
+
+def compare(baseline: dict, current: dict, *, tolerance: float = DEFAULT_TOLERANCE) -> dict:
+    """Compare two reports by median: slower than the tolerance is a regression, faster is an improvement."""
+    before, after = _results(baseline), _results(current)
+    outcome: dict[str, list] = {"regressions": [], "improvements": [], "unchanged": [], "missing": [], "added": []}
+    for name, was in before.items():
+        now = after.get(name)
+        if now is None:
+            outcome["missing"].append(name)
+            continue
+        change = round((now["median"] - was["median"]) / was["median"], 2)
+        row = {"name": name, "unit": was["unit"], "baseline": was["median"], "current": now["median"], "change": change}
+        bucket = "regressions" if change > tolerance else "improvements" if change < -tolerance else "unchanged"
+        outcome[bucket].append(row)
+    outcome["added"] = [name for name in after if name not in before]
+    return outcome
+
+
+def _environment(home: str) -> dict[str, str]:
+    """This checkout's package first on the path, and a private home so no real settings are read."""
+    source = str(ROOT / "src")
+    existing = os.environ.get("PYTHONPATH")
+    return {**os.environ, "PYTHONPATH": source + (os.pathsep + existing if existing else ""), "THREATLINT_HOME": home}
+
+
+def _run(command: list[str], home: str) -> tuple[float, subprocess.CompletedProcess]:
+    started = time.perf_counter()
+    done = subprocess.run(command, capture_output=True, text=True, env=_environment(home), timeout=120, check=False)
+    elapsed = (time.perf_counter() - started) * 1000
+    if done.returncode != 0:
+        raise RuntimeError(f"Benchmark command failed ({done.returncode}): {' '.join(command[1:])}")
+    return elapsed, done
+
+
+def _wall(name: str, arguments: list[str]) -> Callable[[int, str], dict]:
+    """Wall-clock time of one Python command, in milliseconds."""
+    def run(runs: int, home: str) -> dict:
+        return summarize(name, "ms", [round(_run([sys.executable, *arguments], home)[0]) for _ in range(runs)])
+    return run
+
+
+def _import_time(runs: int, home: str) -> dict:
+    """Cumulative import time of threatlint.cli, with the package modules that cost the most on their own."""
+    samples, slowest = [], {}
+    for _ in range(runs):
+        _elapsed, done = _run([sys.executable, "-X", "importtime", "-c", "import threatlint.cli"], home)
+        own: dict[str, float] = {}
+        total = 0.0
+        for line in done.stderr.splitlines():
+            parts = line.removeprefix("import time:").split("|")
+            if len(parts) != 3 or not parts[0].strip().isdigit():
+                continue
+            module = parts[2].strip()
+            if module == "threatlint.cli":
+                total = int(parts[1]) / 1000
+            if module.startswith("threatlint"):
+                own[module] = round(int(parts[0]) / 1000, 1)
+        samples.append(round(total, 1))
+        slowest = dict(sorted(own.items(), key=lambda item: item[1], reverse=True)[:5])
+    return summarize("cli-import", "ms", samples, {"slowest": slowest})
+
+
+@dataclass(frozen=True, slots=True)
+class Bench:
+    name: str
+    unit: str
+    about: str
+    run: Callable[[int, str], dict]
+
+
+BENCHES: tuple[Bench, ...] = (
+    Bench("interpreter-start", "ms", "A bare interpreter start, for reference", _wall("interpreter-start", ["-c", "pass"])),
+    Bench("cli-help", "ms", "threatlint --help: the floor every command pays", _wall("cli-help", ["-m", "threatlint", "--help"])),
+    Bench("cli-import", "ms", "Importing threatlint.cli, and which modules cost the most", _import_time),
+    Bench("cli-gitlab-status", "ms", "A command that needs no network: threatlint gitlab status --json",
+          _wall("cli-gitlab-status", ["-m", "threatlint", "gitlab", "status", "--json"])),
+)
+
+
+def run_benches(*, only: Sequence[str] = (), runs: int = DEFAULT_RUNS, home: str | None = None) -> list[dict]:
+    known = {entry.name: entry for entry in BENCHES}
+    unknown = [name for name in only if name not in known]
+    if unknown:
+        raise ValueError(f"Unknown benchmark: {', '.join(unknown)}")
+    selected = [known[name] for name in only] if only else list(BENCHES)
+    if home is not None:
+        return [entry.run(runs, home) for entry in selected]
+    with tempfile.TemporaryDirectory(prefix="threatlint-bench-") as private:
+        return [entry.run(runs, private) for entry in selected]
+
+
+def _table(results: list[dict]) -> str:
+    rows = [(item["name"], f"{item['median']} {item['unit']}", f"{item['min']}-{item['max']}",
+             " ".join(f"{name}={cost}" for name, cost in item["extra"].get("slowest", {}).items())) for item in results]
+    widths = [max(len(row[column]) for row in rows) for column in range(3)]
+    return "\n".join("  ".join([*(row[column].ljust(widths[column]) for column in range(3)), row[3]]).rstrip() for row in rows)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Record or compare Threatlint command-line benchmarks.")
+    parser.add_argument("--only", action="append", default=[], help="Benchmark name; repeat or separate with commas")
+    parser.add_argument("--runs", type=int, default=DEFAULT_RUNS)
+    parser.add_argument("--json", help="Write the report to this file")
+    parser.add_argument("--compare", help="Baseline report; exit 1 when a benchmark is slower than the tolerance allows")
+    parser.add_argument("--tolerance", type=float, default=DEFAULT_TOLERANCE)
+    args = parser.parse_args(argv)
+    if not 1 <= args.runs <= 50:
+        parser.error("--runs must be between 1 and 50")
+    only = [name for value in args.only for name in value.split(",") if name]
+    current = report(run_benches(only=only, runs=args.runs))
+    print(_table(current["results"]))
+    if args.json:
+        Path(args.json).write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+    if not args.compare:
+        return 0
+    outcome = compare(json.loads(Path(args.compare).read_text(encoding="utf-8")), current, tolerance=args.tolerance)
+    for title, key in (("Faster than the baseline:", "improvements"), ("Slower than the baseline:", "regressions")):
+        if outcome[key]:
+            print(title)
+            for item in outcome[key]:
+                print(f"  {item['name']}: {item['baseline']} -> {item['current']} {item['unit']} ({item['change']:+.0%})")
+    return 1 if outcome["regressions"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

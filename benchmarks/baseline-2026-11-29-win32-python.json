@@ -1,0 +1,88 @@
+{
+  "schema": "threatlint.bench/v1",
+  "recordedAt": "2026-11-29T15:06:03.427280+00:00",
+  "machine": {
+    "platform": "win32",
+    "arch": "AMD64",
+    "cpus": 24,
+    "python": "3.13.7"
+  },
+  "results": [
+    {
+      "name": "interpreter-start",
+      "unit": "ms",
+      "samples": [
+        55,
+        51,
+        51,
+        55,
+        53,
+        49,
+        52
+      ],
+      "median": 52,
+      "min": 49,
+      "max": 55,
+      "extra": {}
+    },
+    {
+      "name": "cli-help",
+      "unit": "ms",
+      "samples": [
+        899,
+        874,
+        850,
+        870,
+        850,
+        849,
+        850
+      ],
+      "median": 850,
+      "min": 849,
+      "max": 899,
+      "extra": {}
+    },
+    {
+      "name": "cli-import",
+      "unit": "ms",
+      "samples": [
+        368.6,
+        366.6,
+        373.4,
+        398.3,
+        379.3,
+        369.1,
+        387.4
+      ],
+      "median": 373.4,
+      "min": 366.6,
+      "max": 398.3,
+      "extra": {
+        "slowest": {
+          "threatlint.servicenow": 184.3,
+          "threatlint.servicenow_checkout": 1.0,
+          "threatlint.skills": 0.9,
+          "threatlint.parameter_store": 0.8,
+          "threatlint.agent_tools": 0.8
+        }
+      }
+    },
+    {
+      "name": "cli-gitlab-status",
+      "unit": "ms",
+      "samples": [
+        875,
+        880,
+        868,
+        859,
+        875,
+        859,
+        878
+      ],
+      "median": 875,
+      "min": 859,
+      "max": 880,
+      "extra": {}
+    }
+  ]
+}
