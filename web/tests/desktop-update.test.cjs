@@ -87,7 +87,7 @@ it('clears asset caches without deleting preferences, cookies, or saved work', a
   assert.deepEqual(calls, ['http', {}, { storages: ['serviceworkers', 'cachestorage', 'shadercache'] }]);
 });
 
-function updater(t, { argv = [], env = {}, failFetch = false, fingerprint = 'fresh', failBuild = false, localBuild } = {}) {
+function updater(t, { argv = [], env = {}, failFetch = false, fingerprint = 'fresh', failBuild = false, localBuild, platform = 'linux', helperExit = 0 } = {}) {
   const root = temporary(t), calls = [], logs = [];
   const installed = path.join(root, 'installed');
   const staged = path.join(root, 'staged');
@@ -96,12 +96,12 @@ function updater(t, { argv = [], env = {}, failFetch = false, fingerprint = 'fre
   fs.writeFileSync(path.join(staged, 'marker'), 'new');
   const electron = { app: { getPath: () => root,
     relaunch: options => calls.push(['relaunch', options]),
-    exit: () => { throw new Error('exited to relaunch'); },
+    exit: () => { calls.push(['exit']); throw new Error('exited to relaunch'); },
   }, BrowserWindow: {} };
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../desktop/updater.cjs'), 'utf8'), {
     module, __dirname: path.join(__dirname, '../desktop'),
-    process: { platform: 'linux', execPath: path.join(installed, 'threatlint'), resourcesPath: path.join(installed, 'resources'), env, argv },
+    process: { platform, pid: 4242, execPath: path.join(installed, platform === 'win32' ? 'Threatlint.exe' : 'threatlint'), resourcesPath: path.join(installed, 'resources'), env, argv: [path.join(installed, 'Threatlint.exe'), ...argv] },
     require: name => {
       if (name === 'electron') return electron;
       if (name === './user-path.cjs') return { userPath: () => process.env.PATH };
@@ -110,6 +110,12 @@ function updater(t, { argv = [], env = {}, failFetch = false, fingerprint = 'fre
         calls.push(['fetch', directory]); if (failFetch) throw new Error('offline'); return path.join(root, 'managed/web');
       } };
       if (name === 'node:child_process') return { spawn: (_node, args, options) => {
+        if (_node === 'powershell.exe') {
+          calls.push(['helper', args.at(-1)]);
+          const child = new EventEmitter();
+          queueMicrotask(() => child.emit('exit', helperExit));
+          return child;
+        }
         assert.equal(Object.hasOwn(options.env, 'THREATLINT_LOCAL_DESKTOP_BUILD'), false);
         calls.push(['script', ...args]);
         const child = new EventEmitter(); child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
@@ -166,4 +172,40 @@ it('keeps the installed bundle when a new build fails', async t => {
   await assert.rejects(fixture.update(), /desktop-sync stage exited with 1/);
   assert.equal(fs.readFileSync(path.join(fixture.installed, 'marker'), 'utf8'), 'old');
   assert.equal(fixture.calls.some(call => call[0] === 'relaunch'), false);
+});
+
+it('on Windows, starts the swap helper through WMI and exits only once it is running', async t => {
+  const fixture = updater(t, { fingerprint: 'old', platform: 'win32', argv: [String.raw`--user-data-dir=D:\Apps\ThreatlintData`] });
+  await assert.rejects(fixture.update(), /exited to relaunch/);
+  const helper = fixture.calls.find(call => call[0] === 'helper');
+  assert.match(helper[1], /Invoke-CimMethod -ClassName Win32_Process -MethodName Create/);
+  const encoded = /-EncodedCommand ([A-Za-z0-9+/=]+)/.exec(helper[1])[1];
+  const script = Buffer.from(encoded, 'base64').toString('utf16le');
+  assert.match(script, /Rename-Item -LiteralPath \$bundle/);
+  assert.doesNotMatch(script, /robocopy/);
+  assert.match(script, /\$_\.Id -eq 4242/);
+  assert.ok(script.includes(String.raw`'--user-data-dir=D:\Apps\ThreatlintData', '--threatlint-updated'`), script.split('\n').pop());
+  assert.equal(fixture.calls.at(-1)[0], 'exit');
+  assert.equal(fs.readFileSync(path.join(fixture.installed, 'marker'), 'utf8'), 'old', 'the helper swaps after exit, not this process');
+  assert.ok(fixture.logs.some(line => /Update helper started/.test(line)));
+});
+
+it('on Windows, keeps running the installed build when the helper cannot start', async t => {
+  const fixture = updater(t, { fingerprint: 'old', platform: 'win32', helperExit: 9 });
+  await assert.rejects(fixture.update(), /update helper could not start \(WMI returned 9\)/);
+  assert.equal(fixture.calls.some(call => call[0] === 'exit'), false);
+});
+
+it('the Windows swap script quotes paths and arguments and restores the old build if the move fails', () => {
+  const module = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../desktop/updater.cjs'), 'utf8'), {
+    module, __dirname: path.join(__dirname, '../desktop'), process,
+    require: name => (name === 'electron' ? { app: {}, BrowserWindow: {} } : require(name.startsWith('./') ? path.join(__dirname, '../desktop', name) : name)),
+  });
+  const script = module.exports.windowsSwapScript({ pid: 7, staged: String.raw`D:\Apps\.threatlint-update\win-unpacked`, bundle: String.raw`D:\O'Brien\Threatlint`,
+    exe: String.raw`D:\O'Brien\Threatlint\Threatlint.exe`, args: [String.raw`--user-data-dir=D:\My Apps\Data`, '--threatlint-updated'], log: String.raw`D:\Data\updater.log` });
+  assert.ok(script.includes(String.raw`$bundle = 'D:\O''Brien\Threatlint'`));
+  assert.ok(script.includes(String.raw`-ArgumentList @('"--user-data-dir=D:\My Apps\Data"', '--threatlint-updated')`));
+  assert.match(script, /catch \{ Rename-Item -LiteralPath \$previous -NewName \(Split-Path -Leaf \$bundle\)/);
+  assert.match(script, /kept the installed build/);
 });

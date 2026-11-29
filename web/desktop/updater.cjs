@@ -7,6 +7,7 @@
  */
 
 const { app, BrowserWindow } = require('electron');
+const { Buffer } = require('node:buffer');
 const { spawn } = require('node:child_process');
 const { userPath } = require('./user-path.cjs');
 const fs = require('node:fs');
@@ -57,14 +58,58 @@ function installedBundle() {
   return process.platform === 'darwin' ? path.resolve(process.resourcesPath, '..', '..') : path.dirname(process.execPath);
 }
 
-function swapAndRelaunch(staged, bundle) {
+// Arguments to relaunch with: the user's own (for example --user-data-dir from a shortcut), then the update marker.
+function relaunchArgs() {
+  return [...process.argv.slice(1).filter(arg => arg !== RELAUNCHED), RELAUNCHED];
+}
+
+const psQuote = value => `'${String(value).replaceAll("'", "''")}'`;
+
+/**
+ * PowerShell that runs after this app exits: wait until no process runs from the bundle (main, renderer, GPU,
+ * crashpad), swap the folders by renames (the old build stays as <bundle>.previous and is restored if the move
+ * fails), then relaunch with the original arguments. A locked bundle keeps the installed build.
+ */
+function windowsSwapScript({ pid, staged, bundle, exe, args, log }) {
+  const argument = arg => psQuote(/[\s"]/.test(arg) ? `"${arg.replaceAll('"', '\\"')}"` : arg);
+  return [
+    `$log = ${psQuote(log)}`,
+    "function Note($m) { try { Add-Content -LiteralPath $log -Value ((Get-Date).ToUniversalTime().ToString('o') + ' ' + $m) } catch {} }",
+    `$bundle = ${psQuote(bundle)}; $staged = ${psQuote(staged)}; $previous = $bundle + '.previous'`,
+    '$deadline = (Get-Date).AddSeconds(60)',
+    `while ((Get-Date) -lt $deadline) { $busy = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -eq ${Number(pid)} -or ($_.Path -and $_.Path.StartsWith($bundle + '\\', [StringComparison]::OrdinalIgnoreCase)) }); if ($busy.Count -eq 0) { break }; Start-Sleep -Milliseconds 250 }`,
+    '$swapped = $false; $reason = \'\'',
+    "for ($i = 0; $i -lt 40 -and -not $swapped; $i++) { try { if (Test-Path -LiteralPath $previous) { Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction Stop }; Rename-Item -LiteralPath $bundle -NewName (Split-Path -Leaf $previous) -ErrorAction Stop; try { Move-Item -LiteralPath $staged -Destination $bundle -ErrorAction Stop } catch { Rename-Item -LiteralPath $previous -NewName (Split-Path -Leaf $bundle) -ErrorAction SilentlyContinue; throw }; $swapped = $true } catch { $reason = $_.Exception.Message; Start-Sleep -Milliseconds 500 } }",
+    "if ($swapped) { Note 'Update helper: installed the new build.' } else { Note ('Update helper: kept the installed build; it could not be replaced: ' + $reason) }",
+    `try { Start-Process -FilePath ${psQuote(exe)}${args.length ? ` -ArgumentList @(${args.map(argument).join(', ')})` : ''} -ErrorAction Stop } catch { Note ('Update helper: could not relaunch Threatlint: ' + $_.Exception.Message) }`,
+  ].join('\n');
+}
+
+/**
+ * Start the swap helper outside this process tree. Electron cannot start a usable detached powershell.exe on
+ * Windows (it never runs), so a short-lived PowerShell asks WMI to create the hidden helper; WMI-created processes
+ * run in the user's session and outlive this app. Resolves once the helper exists.
+ */
+function launchWindowsHelper(script, spawnImpl = spawn) {
+  const encoded = Buffer.from(script, 'utf16le').toString('base64');
+  const command = `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand ${encoded}`;
+  if (command.length > 32_000) return Promise.reject(new Error('The update helper command is too long'));
+  const launcher = `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${command}' }; exit [int]$r.ReturnValue`;
+  return new Promise((resolve, reject) => {
+    const child = spawnImpl('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', launcher], { stdio: 'ignore', windowsHide: true });
+    child.on('error', reject);
+    child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`The Windows update helper could not start (WMI returned ${code}); the installed build keeps running.`))));
+  });
+}
+
+async function swapAndRelaunch(staged, bundle, log = () => {}) {
   const previous = `${bundle}.previous`;
   if (process.platform === 'win32') {
-    // A running executable cannot be replaced on Windows; a detached helper copies once this process exits.
+    // A running executable cannot be replaced on Windows; the helper swaps once every process from the bundle exits.
     const exe = path.join(bundle, path.basename(process.execPath));
-    const script = `$p=${process.pid}; while (Get-Process -Id $p -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 200 }; ` +
-      `robocopy '${staged}' '${bundle}' /MIR /NFL /NDL /NJH /NJS | Out-Null; Start-Process '${exe}' -ArgumentList '${RELAUNCHED}'`;
-    spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', script], { detached: true, stdio: 'ignore' }).unref();
+    const script = windowsSwapScript({ pid: process.pid, staged, bundle, exe, args: relaunchArgs(), log: path.join(app.getPath('userData'), 'updater.log') });
+    await launchWindowsHelper(script);
+    log('Update helper started; exiting so it can swap in the new build and relaunch.');
     app.exit(0);
     return;
   }
@@ -72,7 +117,7 @@ function swapAndRelaunch(staged, bundle) {
   fs.rmSync(previous, { recursive: true, force: true });
   fs.renameSync(bundle, previous);
   try { fs.renameSync(staged, bundle); } catch (error) { fs.renameSync(previous, bundle); throw error; }
-  app.relaunch({ execPath: process.execPath, args: [...process.argv.slice(1).filter(arg => arg !== RELAUNCHED), RELAUNCHED] });
+  app.relaunch({ execPath: process.execPath, args: relaunchArgs() });
   app.exit(0);
 }
 
@@ -107,8 +152,8 @@ async function updateOnLaunch(info, splash, log) {
   const staged = /^STAGED (.+)$/m.exec(output)?.[1];
   if (!staged || !fs.existsSync(staged)) throw new Error('The rebuilt app could not be found');
   splash.status('Restarting…', current.commit);
-  swapAndRelaunch(staged, bundle);
+  await swapAndRelaunch(staged, bundle, log);
   return new Promise(() => {});
 }
 
-module.exports = { createSplash, updateOnLaunch };
+module.exports = { createSplash, updateOnLaunch, windowsSwapScript, launchWindowsHelper };
