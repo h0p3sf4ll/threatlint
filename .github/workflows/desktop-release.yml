@@ -39,7 +39,7 @@ jobs:
             targets: 'dmg:ARCH zip:ARCH'
           - os: windows-latest
             platform: --win
-            targets: 'nsis:ARCH'
+            targets: 'nsis:ARCH zip:ARCH'
           - os: ubuntu-latest
             platform: --linux
             targets: 'AppImage:ARCH deb:ARCH'
@@ -110,18 +110,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir downloads
-      - name: Check the files the site links to and write checksums
+      - name: Check the files the site and the app updater use; write checksums and the manifest
+        env:
+          SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           mkdir -p dist
           find downloads -type f -name 'Threatlint-*' -exec mv {} dist/ \;
+          # Installers the site links to, then the archives the desktop app updates from.
           for file in Threatlint-mac-arm64.dmg Threatlint-mac-x64.dmg \
                       Threatlint-windows-x64-setup.exe Threatlint-windows-arm64-setup.exe \
                       Threatlint-linux-x64.AppImage Threatlint-linux-arm64.AppImage \
-                      Threatlint-linux-x64.deb Threatlint-linux-arm64.deb; do
+                      Threatlint-linux-x64.deb Threatlint-linux-arm64.deb \
+                      Threatlint-mac-arm64.zip Threatlint-mac-x64.zip \
+                      Threatlint-windows-x64.zip Threatlint-windows-arm64.zip; do
             test -s "dist/$file" || { echo "::error::$file was not built; not publishing a partial release"; exit 1; }
           done
           (cd dist && sha256sum Threatlint-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          # desktop-latest.json: what the desktop app reads on launch (web/desktop/release-update.cjs).
+          for file in dist/Threatlint-*; do
+            jq -n --arg name "${file##*/}" --arg sha256 "$(sha256sum "$file" | cut -d' ' -f1)" --argjson size "$(stat -c%s "$file")" \
+              '{($name): {sha256: $sha256, size: $size}}'
+          done | jq -s --arg commit "$SHA" --arg published "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{schema: "threatlint.desktop-release/v1", commit: $commit, publishedAt: $published, files: add}' > dist/desktop-latest.json
+          jq . dist/desktop-latest.json
       - name: Publish desktop-latest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -131,7 +143,9 @@ jobs:
           set -euo pipefail
           notes="ThreatLint desktop app built from ${SHA:0:7}. Installers are unsigned: see https://github.com/${REPO}/blob/main/docs/setup.md for the one-time prompt on each OS, and SHA256SUMS.txt to check a download."
           if gh release view desktop-latest --repo "$REPO" >/dev/null 2>&1; then
-            gh release upload desktop-latest dist/* --repo "$REPO" --clobber
+            # The manifest goes last, so an app never reads checksums for files not uploaded yet.
+            find dist -type f ! -name desktop-latest.json -print0 | xargs -0 gh release upload desktop-latest --repo "$REPO" --clobber
+            gh release upload desktop-latest dist/desktop-latest.json --repo "$REPO" --clobber
             # Drop assets this build no longer produces.
             gh release view desktop-latest --repo "$REPO" --json assets --jq '.assets[].name' | while read -r name; do
               [ -e "dist/$name" ] || gh release delete-asset desktop-latest "$name" --repo "$REPO" --yes

@@ -87,7 +87,9 @@ it('clears asset caches without deleting preferences, cookies, or saved work', a
   assert.deepEqual(calls, ['http', {}, { storages: ['serviceworkers', 'cachestorage', 'shadercache'] }]);
 });
 
-function updater(t, { argv = [], env = {}, failFetch = false, fingerprint = 'fresh', failBuild = false, localBuild, platform = 'linux', helperExit = 0 } = {}) {
+function updater(t, { argv = [], env = {}, failFetch = false, fingerprint = 'fresh', failBuild = false, localBuild, platform = 'linux', helperExit = 0, release } = {}) {
+  // Without a release stub these tests exercise the source-rebuild path (THREATLINT_UPDATE_FROM_SOURCE=1).
+  env = release ? env : { THREATLINT_UPDATE_FROM_SOURCE: '1', ...env };
   const root = temporary(t), calls = [], logs = [];
   const installed = path.join(root, 'installed');
   const staged = path.join(root, 'staged');
@@ -97,7 +99,7 @@ function updater(t, { argv = [], env = {}, failFetch = false, fingerprint = 'fre
   const electron = { app: { getPath: () => root,
     relaunch: options => calls.push(['relaunch', options]),
     exit: () => { calls.push(['exit']); throw new Error('exited to relaunch'); },
-  }, BrowserWindow: {} };
+  }, BrowserWindow: {}, session: { fromPartition: name => ({ fetch: async url => { calls.push(['network', name, url]); throw new Error('no network in tests'); } }) } };
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../desktop/updater.cjs'), 'utf8'), {
     module, __dirname: path.join(__dirname, '../desktop'),
@@ -105,6 +107,10 @@ function updater(t, { argv = [], env = {}, failFetch = false, fingerprint = 'fre
     require: name => {
       if (name === 'electron') return electron;
       if (name === './user-path.cjs') return { userPath: () => process.env.PATH };
+      if (name === './release-update.cjs') return { NEW_APPIMAGE: '.threatlint-new', prepareReleaseUpdate: async options => {
+        calls.push(['release', options.stageDir, typeof options.fetchImpl]);
+        return release({ staged, root, options });
+      } };
       if (name === './update-source.cjs') return { prepareSource: async (directory, runtime) => {
         assert.equal(Object.hasOwn(runtime.env, 'THREATLINT_LOCAL_DESKTOP_BUILD'), false);
         calls.push(['fetch', directory]); if (failFetch) throw new Error('offline'); return path.join(root, 'managed/web');
@@ -208,4 +214,33 @@ it('the Windows swap script quotes paths and arguments and restores the old buil
   assert.ok(script.includes(String.raw`-ArgumentList @('"--user-data-dir=D:\My Apps\Data"', '--threatlint-updated')`));
   assert.match(script, /catch \{ Rename-Item -LiteralPath \$previous -NewName \(Split-Path -Leaf \$bundle\)/);
   assert.match(script, /kept the installed build/);
+});
+
+it('updates from the release by default: swaps in the verified build and relaunches', async t => {
+  const fixture = updater(t, { fingerprint: 'old', release: ({ staged }) => ({ action: 'swap', staged, commit: 'b'.repeat(40) }) });
+  await assert.rejects(fixture.update(), /exited to relaunch/);
+  assert.deepEqual(fixture.calls[0], ['release', path.join(path.dirname(fixture.installed), '.threatlint-update'), 'function']);
+  assert.equal(fixture.calls.some(call => call[0] === 'fetch' || call[0] === 'script'), false, 'no Git checkout or local build');
+  assert.equal(fs.readFileSync(path.join(fixture.installed, 'marker'), 'utf8'), 'new');
+  assert.ok(fixture.calls.find(call => call[0] === 'relaunch')[1].args.includes('--threatlint-updated'));
+});
+
+it('keeps running the installed build when the release has nothing newer', async t => {
+  const fixture = updater(t, { release: () => ({ action: 'none' }) });
+  assert.equal(await fixture.update(), true);
+  assert.equal(fixture.calls.some(call => ['relaunch', 'exit', 'fetch', 'script'].includes(call[0])), false);
+});
+
+it('replaces a running AppImage with the verified download and relaunches it', async t => {
+  const root = temporary(t);
+  const appImage = path.join(root, 'Threatlint.AppImage');
+  fs.writeFileSync(appImage, 'old');
+  const fixture = updater(t, { env: { APPIMAGE: appImage }, release: () => {
+    fs.writeFileSync(`${appImage}.threatlint-new`, 'new');
+    return { action: 'replace-file', file: `${appImage}.threatlint-new`, target: appImage, commit: 'c'.repeat(40) };
+  } });
+  await assert.rejects(fixture.update(), /exited to relaunch/);
+  assert.equal(fs.readFileSync(appImage, 'utf8'), 'new');
+  assert.equal(fs.existsSync(`${appImage}.threatlint-new`), false);
+  assert.equal(fixture.calls.find(call => call[0] === 'relaunch')[1].execPath, appImage);
 });

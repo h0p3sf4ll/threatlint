@@ -91,6 +91,16 @@ sudo apt install ./Threatlint-linux-x64.deb
 
 Then open **Threatlint** from your applications menu.
 
+### Updates
+
+Threatlint checks the [latest desktop release](https://github.com/h0p3sf4ll/threatlint/releases/tag/desktop-latest) each time it starts. When a newer build is published, it downloads the file for your computer, checks it against the release's SHA-256 checksums, installs it beside the current copy and restarts. Nothing else is needed: no Git, Node.js or npm.
+
+- **AppImage** replaces itself the same way.
+- **Ubuntu or Debian (.deb):** update through the package manager. Download the new `.deb` and run `sudo apt install ./Threatlint-linux-x64.deb`.
+- **Offline, or behind a proxy that blocks GitHub:** the installed version starts and the check runs again next time. To use an internal mirror of the release files, set `THREATLINT_UPDATE_URL` to its `https://` address.
+- **Installed where your account cannot write** (for example Program Files for all users, or Applications without administrator rights): the update cannot be installed and the current version keeps running. Reinstall from the download link.
+- **Turn updates off** with `THREATLINT_SKIP_UPDATE=1`. Developers who want the newest source instead of the published release can set `THREATLINT_UPDATE_FROM_SOURCE=1` (needs Git and Node.js).
+
 ### 3. Install Python 3 for PDF reports
 
 The app itself needs nothing else, but PDF report export and a few command-line-backed features (ServiceNow AVIT reviews, *-Shell fleet scans) use Python 3 on your computer.

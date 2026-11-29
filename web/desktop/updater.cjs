@@ -1,9 +1,13 @@
 'use strict';
 
 /**
- * Launch-time updater for packaged builds. Fetch upstream into an app-owned checkout;
- * when its fingerprint no longer matches the stamp written by scripts/desktop-sync.cjs, the
- * splash window stays up while a fresh unpacked app is built beside this one, swapped in, and relaunched.
+ * Launch-time updater for packaged builds. By default the app updates from the published desktop release
+ * (release-update.cjs): when desktop-latest.json names a newer build, the splash window stays up while this
+ * platform's archive is downloaded, verified against the release checksums, unpacked beside the installed app,
+ * swapped in and relaunched. No Git, Node.js or npm is needed on the user's computer.
+ *
+ * Developers can set THREATLINT_UPDATE_FROM_SOURCE=1 to keep the previous behaviour instead: fetch upstream into
+ * an app-owned checkout and, when its fingerprint differs from scripts/desktop-sync.cjs's stamp, rebuild locally.
  */
 
 const { app, BrowserWindow } = require('electron');
@@ -13,6 +17,7 @@ const { userPath } = require('./user-path.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { prepareSource } = require('./update-source.cjs');
+const { prepareReleaseUpdate, NEW_APPIMAGE } = require('./release-update.cjs');
 
 const RELAUNCHED = '--threatlint-updated';
 
@@ -121,6 +126,31 @@ async function swapAndRelaunch(staged, bundle, log = () => {}) {
   app.exit(0);
 }
 
+/** Chromium's network stack (system proxy and certificate store) in a session apart from the Workbench UI's. */
+function releaseFetch() {
+  const { session } = require('electron');
+  const updater = session.fromPartition('threatlint-updater');
+  return url => updater.fetch(url, { redirect: 'follow', cache: 'no-store' });
+}
+
+/** A running AppImage can be replaced (its mounted image keeps the old file open); relaunch the new one. */
+function replaceAppImage(file, target, log) {
+  fs.chmodSync(file, 0o755);
+  fs.renameSync(file, target);
+  log('Installed the new AppImage; relaunching.');
+  app.relaunch({ execPath: target, args: relaunchArgs() });
+  app.exit(0);
+}
+
+async function updateFromRelease(info, splash, log, bundle, stageDir) {
+  const result = await prepareReleaseUpdate({ info, stageDir, fetchImpl: releaseFetch(), log, status: splash.status });
+  if (result.action === 'none') return true;
+  splash.status('Restarting…', result.commit.slice(0, 7));
+  if (result.action === 'replace-file') replaceAppImage(result.file, result.target, log);
+  else await swapAndRelaunch(result.staged, bundle, log);
+  return new Promise(() => {});
+}
+
 /**
  * Resolves to true when the app is current (or cannot update) and startup should continue;
  * never resolves when an update was installed, because the process exits to relaunch.
@@ -130,14 +160,21 @@ async function updateOnLaunch(info, splash, log) {
   const bundle = installedBundle();
   const stageDir = path.join(path.dirname(bundle), '.threatlint-update');
   // Leftovers from the previous update; the old process has exited by the time this one runs.
-  for (const leftover of [`${bundle}.previous`, stageDir]) {
+  const leftovers = [`${bundle}.previous`, stageDir, ...(process.env.APPIMAGE ? [`${process.env.APPIMAGE}${NEW_APPIMAGE}`] : [])];
+  for (const leftover of leftovers) {
     try { fs.rmSync(leftover, { recursive: true, force: true, maxRetries: 3 }); } catch (error) { log(`Could not remove ${leftover}: ${error.message}`); }
   }
   if (process.env.THREATLINT_SKIP_UPDATE === '1') { log('Update check explicitly disabled by THREATLINT_SKIP_UPDATE.'); return true; }
   if (process.argv.includes(RELAUNCHED)) {
-    log('Continuing with the build just installed; next normal launch will fetch upstream again.');
+    log('Continuing with the build just installed; the next normal launch checks for updates again.');
     return true;
   }
+  if (process.env.THREATLINT_UPDATE_FROM_SOURCE !== '1') return updateFromRelease(info, splash, log, bundle, stageDir);
+  return updateFromSource(info, splash, log, bundle, stageDir);
+}
+
+/** THREATLINT_UPDATE_FROM_SOURCE=1: rebuild from the latest source (needs Git and Node.js), as before release updates. */
+async function updateFromSource(info, splash, log, bundle, stageDir) {
   const runtime = userEnvironment();
   splash.status('Fetching latest Threatlint…', 'h0p3sf4ll/threatlint · default branch');
   const source = await prepareSource(path.join(app.getPath('userData'), 'update-source'), {

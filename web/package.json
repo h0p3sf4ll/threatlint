@@ -142,10 +142,17 @@
             "x64",
             "arm64"
           ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
         }
       ],
       "icon": "build-assets/icon.ico",
-      "artifactName": "Threatlint-windows-${arch}-setup.${ext}"
+      "artifactName": "Threatlint-windows-${arch}.${ext}"
     },
     "linux": {
       "target": [
@@ -170,6 +177,7 @@
       "artifactName": "Threatlint-linux-${arch}.${ext}"
     },
     "nsis": {
+      "artifactName": "Threatlint-windows-${arch}-setup.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "installerSidebar": "desktop/installer-assets/installer-sidebar.bmp",
