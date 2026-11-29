@@ -25,7 +25,8 @@ parameters:
     default: ''
   - name: failOnSeverity
     type: string
-    default: ''
+    default: high
+    values: [none, low, medium, high, critical]
   - name: gateMode
     type: string
     default: warn

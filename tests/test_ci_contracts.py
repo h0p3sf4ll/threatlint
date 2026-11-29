@@ -787,9 +787,6 @@ DRIFT = {
     ("gitlab-template", "env-only"): ["$[[ inputs.comment ]]"],
     # PR chat goes through appsec_api.py, which also knows lmstudio; the runner does not.
     ("azure-pr-chat", "vocabulary"): ["provider: claude|openai|github-models|lmstudio"],
-    # The wrapper defaults failOnSeverity to '' and hands it to templates/threatlint-job.yml,
-    # whose allowed values are none|low|medium|high|critical: '' is not one of them.
-    ("azure-chain-findings", "defaults"): ["fail_on: '' instead of 'high'"],
     # The detector's own threshold has no "low", and provider "none" runs the detector alone.
     ("azure-detect-xshell", "vocabulary"): [
         "fail_on: none|medium|high|critical",
@@ -888,6 +885,21 @@ def test_given_the_ci_folders_when_listed_then_every_file_is_a_variant_under_con
     # A new CI file joins the table, and so every contract, before it ships.
     assert on_disk == listed - {".github/workflows/threatlint-reusable.yml"}
     assert len(BY_NAME) == len(VARIANTS), "variant names must be unique"
+
+
+def test_given_the_chain_findings_wrapper_when_it_hands_on_its_defaults_then_the_job_allows_them():
+    wrapper = BY_NAME["azure-chain-findings"]
+    allowed = declared_options(BY_NAME["azure-job"].text(), "azure")
+
+    defaults = declared_settings(wrapper.text(), "azure")
+
+    # The wrapper passes these straight to templates/threatlint-job.yml, which lists the values
+    # it accepts. A default outside that list is a pipeline that cannot start as documented.
+    assert set(wrapper.declares) == set(allowed)
+    outside = {name: value for name, value in defaults.items() if value not in allowed[name]}
+    assert outside == {}
+    # It lists the same values itself, so a wrong one is refused here, under the wrapper's name.
+    assert declared_options(wrapper.text(), "azure") == allowed
 
 
 # --- The reference the variants are held to ------------------------------------------------------
