@@ -1212,16 +1212,20 @@ Apply a reviewed supported fix to its bound source snapshot, then rescan. Explic
 
 ### `start_xshell_scan`
 
-Scan many repositories for *-2Shell exposures (React2Shell / Next.js and RSC follow-ups, PHP2Shell, WP2Shell, Node2Shell) and *-4Shell exposures (Log4Shell, Spring4Shell, Text4Shell, Java4Shell) using connected GitHub and Azure DevOps sources. Choose all repositories or named ones, and the default branch, all branches, or named branches/wildcards per source. Reads lockfiles, Maven/Gradle build files and runtime pins (Dockerfile FROM tags, .nvmrc, .tool-versions, WordPress core) through provider APIs without cloning. Release lines with no fix are still reported (fixAvailable=false). Poll get_xshell_scan.
+Review many repositories for *-2Shell exposures (React2Shell / Next.js and RSC follow-ups, PHP2Shell, WP2Shell, Node2Shell) and *-4Shell exposures (Log4Shell, Spring4Shell, Text4Shell, Java4Shell) with the appsec-xshell-detector agent on the model provider you choose. Choose all repositories or named ones, and the default branch, all branches, or named branches/wildcards per source. The Workbench only downloads lockfiles, Maven/Gradle build files and runtime pins through the GitHub / Azure DevOps APIs (no clone); the selected model performs the analysis and the report is saved to a new workspace. Poll get_xshell_scan.
 
 **MCP annotations:** `readOnlyHint=false`, `destructiveHint=false`, `idempotentHint=false`, `openWorldHint=true`.
 
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `connections` | array of object | **Yes** | Min items: 1; Max items: 16; Connection IDs from list_sources.; Nested constraints: see full schema |
+| `provider` | string | **Yes** | Allowed: `"claude"`, `"claude-code"`, `"bedrock"`, `"daybreak"`, `"daybreak-bedrock"`, `"openai"`, `"copilot"`, `"codex"`, `"lmstudio"`; Model provider that performs the review. |
+| `model` | string | No | Max length: 200 |
+| `options` | object | No | Additional existing Workbench request fields, such as provider credentials. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.; Nested constraints: see full schema |
 | `workers` | integer | No | Minimum: 1; Maximum: 8 |
-| `maxRepositories` | integer | No | Minimum: 1; Maximum: 10000 |
-| `maxBranchesPerRepository` | integer | No | Minimum: 1; Maximum: 500 |
+| `maxRepositories` | integer | No | Minimum: 1; Maximum: 200 |
+| `maxBranchesPerRepository` | integer | No | Minimum: 1; Maximum: 20 |
+| `maxTargets` | integer | No | Minimum: 1; Maximum: 200; Repository branches sent to the model (default 100). |
 | `confirm` | boolean | **Yes** | Must be `true` |
 
 <details>
@@ -1293,6 +1297,30 @@ Scan many repositories for *-2Shell exposures (React2Shell / Next.js and RSC fol
       "maxItems": 16,
       "description": "Connection IDs from list_sources."
     },
+    "provider": {
+      "type": "string",
+      "enum": [
+        "claude",
+        "claude-code",
+        "bedrock",
+        "daybreak",
+        "daybreak-bedrock",
+        "openai",
+        "copilot",
+        "codex",
+        "lmstudio"
+      ],
+      "description": "Model provider that performs the review."
+    },
+    "model": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "options": {
+      "type": "object",
+      "additionalProperties": {},
+      "description": "Additional existing Workbench request fields, such as provider credentials. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials."
+    },
     "workers": {
       "type": "integer",
       "minimum": 1,
@@ -1301,12 +1329,18 @@ Scan many repositories for *-2Shell exposures (React2Shell / Next.js and RSC fol
     "maxRepositories": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 10000
+      "maximum": 200
     },
     "maxBranchesPerRepository": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 500
+      "maximum": 20
+    },
+    "maxTargets": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "description": "Repository branches sent to the model (default 100)."
     },
     "confirm": {
       "type": "boolean",
@@ -1315,6 +1349,7 @@ Scan many repositories for *-2Shell exposures (React2Shell / Next.js and RSC fol
   },
   "required": [
     "connections",
+    "provider",
     "confirm"
   ],
   "additionalProperties": false,
@@ -1326,7 +1361,7 @@ Scan many repositories for *-2Shell exposures (React2Shell / Next.js and RSC fol
 
 ### `list_xshell_scans`
 
-List retained detect-xshell fleet scans with status, progress and summary counts.
+List retained *-Shell fleet reviews with status, phase, collection counts, model and saved report references.
 
 **MCP annotations:** `readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=false`.
 
@@ -1361,7 +1396,7 @@ List retained detect-xshell fleet scans with status, progress and summary counts
 
 ### `get_xshell_scan`
 
-Read a detect-xshell fleet scan. Use section=results with offset/limit to page per-branch results, or section=recent for live progress events.
+Read a *-Shell fleet review. Use section=results with offset/limit to page per-branch collection results, or section=recent for live collection events. Findings are in the saved report (reports[].id, readable with the report tools in sessionId).
 
 **MCP annotations:** `readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=false`.
 
@@ -1369,7 +1404,7 @@ Read a detect-xshell fleet scan. Use section=results with offset/limit to page p
 | --- | --- | --- | --- |
 | `scanId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `section` | string | No | Allowed: `"results"`, `"recent"` |
-| `status` | string | No | Allowed: `"vulnerable"`, `"clean"`, `"not-applicable"`, `"error"` |
+| `status` | string | No | Allowed: `"collected"`, `"not-applicable"`, `"error"` |
 | `offset` | integer | No | Minimum: 0 |
 | `limit` | integer | No | Minimum: 1; Maximum: 100 |
 
@@ -1395,8 +1430,7 @@ Read a detect-xshell fleet scan. Use section=results with offset/limit to page p
     "status": {
       "type": "string",
       "enum": [
-        "vulnerable",
-        "clean",
+        "collected",
         "not-applicable",
         "error"
       ]
@@ -1423,7 +1457,7 @@ Read a detect-xshell fleet scan. Use section=results with offset/limit to page p
 
 ### `cancel_xshell_scan`
 
-Cancel a running detect-xshell fleet scan. Partial results are never reported as clean.
+Cancel a running *-Shell fleet review. Partial results are never reported as clean.
 
 **MCP annotations:** `readOnlyHint=false`, `destructiveHint=false`, `idempotentHint=false`, `openWorldHint=false`.
 

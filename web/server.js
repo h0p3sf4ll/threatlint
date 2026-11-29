@@ -131,7 +131,7 @@ function createWorkbench(options = {}) {
   registerDesignInputRoutes(app, { designInputs });
   registerScannerRoutes(app, { scannerBatch, integrations: options.integrations });
   registerSecurityScannerRoutes(app, { securityScanner });
-  const twoShellFleet = require('./lib/two-shell-fleet.cjs').createTwoShellFleet({ sources, integrations: options.integrations });
+  const twoShellFleet = require('./lib/two-shell-fleet.cjs').createTwoShellFleet({ sources, store, pipeline, integrations: options.integrations });
   require('./lib/routes/two-shell.cjs').registerTwoShellRoutes(app, { twoShellFleet });
   registerFindingIntelligenceRoutes(app, { intelligence, store });
   const mcpActivity = { active: 0 };

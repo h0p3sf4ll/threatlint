@@ -656,3 +656,76 @@ def test_cve_2026_115560_config_context(tmp_path):
                             "app/.user.ini": "session.upload_progress.enabled=0\n"})
     finding = next(f for f in scanner.scan_path(str(tmp_path / "on")).findings if "CVE-2026-115560" in f["cves"])
     assert "explicitly On (`php.ini:1`)" in finding["exposure"]
+
+
+# ─── collect-only (model-driven Workbench scans) ──────────────────────────────
+
+def _collect(tmp_path, targets=None, routes=None, **kwargs):
+    opener = FakeOpener(routes or github_routes())
+    connection = fleet.load_connections(gh_env())[0]
+    events = []
+    index = fleet.collect_fleet(targets or {"connections": [{"connection": "gh1"}]}, str(tmp_path / "inputs"),
+                                progress=events.append, environ=gh_env(),
+                                clients={"gh1": fleet.client(connection, opener, sleep=lambda s: None)}, **kwargs)
+    return index, events, opener
+
+
+def test_collect_downloads_allow_listed_files_and_evaluates_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(fleet, "scan_source", lambda *_a, **_k: pytest.fail("collect mode must not evaluate"))
+    index, events, opener = _collect(tmp_path)
+    root = tmp_path / "inputs"
+    by_repo = {r["repository"]: r for r in index["results"]}
+    web = by_repo["acme/web"]
+    assert index["schema"] == fleet.COLLECTION_SCHEMA
+    assert web["status"] == "collected" and web["commit"] == "a" * 40 and web["folder"] == "github/acme/web/main"
+    assert sorted(web["files"]) == ["package-lock.json", "package.json"]
+    assert (root / "github/acme/web/main/package-lock.json").read_text(encoding="utf-8") == LOCK
+    tree = (root / "github/acme/web/main" / fleet.TREE_FILE).read_text(encoding="utf-8").split()
+    assert "app/page.tsx" in tree and not (root / "github/acme/web/main/app").exists()  # paths only, no source
+    assert by_repo["acme/api"]["status"] == "not-applicable" and by_repo["acme/api"]["files"] == []
+    assert all("findings" not in r and "severity" not in json.dumps(r) for r in index["results"])
+    assert json.loads((root / fleet.INDEX_FILE).read_text(encoding="utf-8"))["summary"] == index["summary"]
+    assert index["summary"]["collected"] == 1 and index["summary"]["notApplicable"] == 1
+    assert {e["status"] for e in events if e["event"] == "target"} == {"collected", "not-applicable"}
+    fetched = [r.full_url for r in opener.requests if "/contents/" in r.full_url]
+    assert all("package" in u for u in fetched)
+    assert "ghs_test" not in json.dumps(index) and "ghs_test" not in json.dumps(events)
+
+
+def test_collect_caps_targets_and_requires_an_empty_folder(tmp_path):
+    index, _events, _opener = _collect(tmp_path, {"connections": [{"connection": "gh1", "repositories": ["acme/web"],
+                                                                   "branches": "all"}], "maxTargets": 2})
+    assert index["summary"]["targets"] == 2 and any("maxTargets" in note for note in index["notes"])
+    assert len({r["folder"] for r in index["results"]}) == 2  # release/1 and feature/x get distinct, flat folders
+    assert all("/" not in r["folder"].split("/", 3)[-1] for r in index["results"])
+    with pytest.raises(fleet.FleetError, match="empty"):
+        _collect(tmp_path)
+
+
+def test_collect_skips_unsafe_and_oversized_paths(tmp_path):
+    routes = github_routes()
+    routes[f"{GH}/repos/acme/web/git/trees/"] = lambda r: FakeResponse({"tree": [
+        {"path": "package.json", "type": "blob", "size": 40},
+        {"path": "a/../package-lock.json", "type": "blob", "size": 9},
+        {"path": "big/package-lock.json", "type": "blob", "size": fleet.MAX_FILE_BYTES + 1}]})
+    index, _events, opener = _collect(tmp_path, {"connections": [{"connection": "gh1", "repositories": ["acme/web"]}]},
+                                      routes=routes)
+    web = index["results"][0]
+    assert web["files"] == ["package.json"]
+    assert {s["reason"] for s in web["skipped"]} == {"unsupported path", f"larger than {fleet.MAX_FILE_BYTES // 1_000_000} MB"}
+    assert not any(".." in r.full_url or "big/" in r.full_url for r in opener.requests if "/contents/" in r.full_url)
+    assert not (tmp_path / "package-lock.json").exists()
+
+
+def test_cli_collect_dir_writes_index_without_metrics(tmp_path, monkeypatch, capsys):
+    from threatlint.detect_xshell import cli as xcli
+    calls = {}
+    monkeypatch.setattr(xcli, "collect_fleet", lambda data, directory, **kw: calls.setdefault("index", {
+        "schema": fleet.COLLECTION_SCHEMA, "summary": {"targets": 1, "collected": 1, "notApplicable": 0, "errors": 0,
+                                                       "files": 2, "bytes": 10}, "results": [], "notes": []}))
+    monkeypatch.setattr(xcli.metrics, "record", lambda *a, **k: pytest.fail("collection is not a scan"))
+    monkeypatch.setattr(xcli, "run_fleet", lambda *a, **k: pytest.fail("collect mode must not scan"))
+    from threatlint.cli import build_parser
+    args = build_parser().parse_args(["detect-xshell", "fleet", "--all", "--collect-dir", str(tmp_path / "in")])
+    assert xcli.cmd_detect_xshell(args) == 0
+    assert json.loads(capsys.readouterr().out)["schema"] == fleet.COLLECTION_SCHEMA

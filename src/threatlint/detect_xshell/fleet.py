@@ -485,5 +485,172 @@ def run_fleet(targets_data: dict, *, workers: int = 4, progress: Callable[[dict]
     return doc
 
 
+# ─── Collect-only mode ──────────────────────────────────────────────────────
+# Downloads the same allow-listed files the scanner would read (manifests, lockfiles, build and runtime version
+# files) into a folder per repository branch, plus a paths-only listing of the branch. Nothing is evaluated: the
+# Workbench hands the folder to the appsec-xshell-detector agent on the model the user selected.
+
+COLLECTION_SCHEMA = "threatlint.detect-xshell.collection/v1"
+INDEX_FILE = "index.json"
+TREE_FILE = ".threatlint-tree.txt"
+DEFAULT_MAX_TARGETS = 200
+HARD_MAX_TARGETS = 1000
+MAX_COLLECT_FILES = 400          # per repository branch
+MAX_COLLECT_BYTES = 256_000_000  # whole collection
+MAX_TREE_PATHS = 20_000
+_UNSAFE_SEGMENT = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+class _Budget:
+    def __init__(self, limit: int):
+        self.limit, self.used, self.lock = limit, 0, threading.Lock()
+
+    def take(self, size: int) -> bool:
+        with self.lock:
+            if self.used + size > self.limit:
+                return False
+            self.used += size
+            return True
+
+
+def collectable(path: str) -> bool:
+    return not excluded(path) and (is_lockfile(path) or is_manifest(path) or is_runtime_file(path))
+
+
+def _relative_parts(path: str) -> list[str] | None:
+    parts = path.split("/")
+    if (not path or path.startswith("/") or "\\" in path or "\x00" in path or ":" in path
+            or any(part in ("", ".", "..") for part in parts)):
+        return None
+    return parts
+
+
+def _folders(targets: list[Target]) -> list[str]:
+    used: set[str] = set()
+    folders = []
+    for target in targets:
+        raw = [target.repo.provider, *([target.repo.organization] if target.repo.provider == "azure-devops" else []),
+               *target.repo.name.split("/"), target.branch]
+        base = "/".join((_UNSAFE_SEGMENT.sub("_", part).strip("._") or "_")[:80] for part in raw if part)
+        folder, n = base, 2
+        while folder.lower() in used:
+            folder, n = f"{base}-{n}", n + 1
+        used.add(folder.lower())
+        folders.append(folder)
+    return folders
+
+
+def collect_target(target: Target, api, root: str, folder: str, budget: _Budget) -> dict:
+    result = {"provider": target.repo.provider, "organization": target.repo.organization, "project": target.repo.project,
+              "repository": target.repo.name, "branch": target.branch, "commit": target.commit, "folder": folder,
+              "status": "error", "files": [], "skipped": [], "notes": []}
+    try:
+        if not target.commit:
+            target.commit = api.commit(target.repo, target.branch)
+        result["commit"] = target.commit
+        source = api.source(target)
+        paths = sorted(source.paths())
+        base = os.path.join(root, *folder.split("/"))
+        os.makedirs(base, exist_ok=True)
+        with open(os.path.join(base, TREE_FILE), "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("\n".join(paths[:MAX_TREE_PATHS]) + "\n")
+        if source.truncated:
+            result["notes"].append("The SCM truncated the file tree; very large repositories may be partly covered.")
+        if len(paths) > MAX_TREE_PATHS:
+            result["notes"].append(f"{TREE_FILE} lists the first {MAX_TREE_PATHS} of {len(paths)} paths.")
+        wanted = [path for path in paths if collectable(path)]
+        if len(wanted) > MAX_COLLECT_FILES:
+            result["notes"].append(f"Downloaded the first {MAX_COLLECT_FILES} of {len(wanted)} relevant files.")
+            wanted = wanted[:MAX_COLLECT_FILES]
+        for path in wanted:
+            parts = _relative_parts(path)
+            size = source.size(path)
+            if parts is None:
+                result["skipped"].append({"path": path[:300], "reason": "unsupported path"})
+                continue
+            if size is not None and size > MAX_FILE_BYTES:
+                result["skipped"].append({"path": path[:300], "reason": f"larger than {MAX_FILE_BYTES // 1_000_000} MB"})
+                continue
+            data = source.read(path).encode("utf-8")
+            if not budget.take(len(data)):
+                result["notes"].append("The collection size limit was reached; remaining files were not downloaded.")
+                break
+            destination = os.path.join(base, *parts)
+            try:
+                os.makedirs(os.path.dirname(destination), exist_ok=True)
+                with open(destination, "wb") as handle:
+                    handle.write(data)
+            except OSError:
+                result["skipped"].append({"path": path[:300], "reason": "could not be written"})
+                continue
+            result["files"].append(path)
+        result["status"] = "collected" if result["files"] else "not-applicable"
+    except FleetError as exc:
+        result["error"] = str(exc)
+    except Exception as exc:  # noqa: BLE001 - one bad repository must not stop the fleet
+        result["error"] = f"unexpected {type(exc).__name__}"
+    return result
+
+
+def collect_fleet(targets_data: dict, collect_dir: str, *, workers: int = 4,
+                  progress: Callable[[dict], None] | None = None, environ=os.environ, clients=None) -> dict:
+    """Download allow-listed files for each selected repository branch; evaluate nothing."""
+    selections, max_repos, max_branches = load_targets(targets_data)
+    try:
+        max_targets = int(targets_data.get("maxTargets", DEFAULT_MAX_TARGETS))
+    except (TypeError, ValueError):
+        raise FleetError("maxTargets must be an integer") from None
+    if not 1 <= max_targets <= HARD_MAX_TARGETS:
+        raise FleetError(f"maxTargets must be 1-{HARD_MAX_TARGETS}")
+    connections = load_connections(environ)
+    if not connections:
+        raise FleetError("No SCM credentials are available. Connect a source in ThreatLint first.")
+    root = os.path.abspath(collect_dir)
+    os.makedirs(root, exist_ok=True)
+    if os.listdir(root):
+        raise FleetError("The collection folder must be empty")
+    notes: list[str] = []
+    clients = clients if clients is not None else {}
+    targets = plan(selections, connections, max_repos, max_branches, clients=clients, notes=notes)
+    if len(targets) > max_targets:
+        notes.append(f"Collected {max_targets} of {len(targets)} repository branches (maxTargets).")
+        targets = targets[:max_targets]
+    folders = _folders(targets)
+    emit = progress or (lambda _event: None)
+    emit({"event": "plan", "total": len(targets)})
+    budget = _Budget(MAX_COLLECT_BYTES)
+    results: list[dict | None] = [None] * len(targets)
+    lock = threading.Lock()
+    done = 0
+
+    def work(index: int):
+        nonlocal done
+        target = targets[index]
+        result = collect_target(target, clients[target.connection.id], root, folders[index], budget)
+        results[index] = result
+        with lock:
+            done += 1
+            emit({"event": "target", "index": done, "total": len(targets), "provider": result["provider"],
+                  "repository": result["repository"], "branch": result["branch"], "status": result["status"]})
+
+    with ThreadPoolExecutor(max_workers=max(1, min(int(workers), MAX_WORKERS))) as pool:
+        list(pool.map(work, range(len(targets))))
+    items = [r for r in results if r]
+    index = {
+        "schema": COLLECTION_SCHEMA,
+        "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "summary": {"targets": len(items), "collected": sum(r["status"] == "collected" for r in items),
+                    "notApplicable": sum(r["status"] == "not-applicable" for r in items),
+                    "errors": sum(r["status"] == "error" for r in items),
+                    "files": sum(len(r["files"]) for r in items), "bytes": budget.used},
+        "results": items,
+        "notes": notes,
+    }
+    with open(os.path.join(root, INDEX_FILE), "w", encoding="utf-8") as handle:
+        json.dump(index, handle, indent=2)
+    emit({"event": "done"})
+    return index
+
+
 def stderr_progress(event: dict) -> None:
     print(json.dumps(event), file=sys.stderr, flush=True)

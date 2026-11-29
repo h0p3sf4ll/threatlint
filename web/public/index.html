@@ -179,7 +179,7 @@
       </section>
 
       <section class="view operations-view two-shell-view" id="view-twoshell" aria-labelledby="twoshell-title" hidden>
-        <div class="page-heading compact"><div><div class="eyebrow">TEST · EVERY REPOSITORY · EVERY BRANCH</div><h1 id="twoshell-title">*-Shell exposure</h1><p class="page-description">Find *-2Shell exposures (React2Shell and Next.js with their React Server Components follow-ups, PHP2Shell, WP2Shell, Node2Shell) and *-4Shell exposures (Log4Shell, Spring4Shell, Text4Shell, Java4Shell) across the repositories your connected GitHub and Azure DevOps credentials can read. Lockfiles, build files and runtime pins are read through the provider API; nothing is cloned. Release lines with no fix are still reported, so you know you are impacted.</p></div><button class="button secondary" type="button" data-go-view="sources">Manage sources</button></div>
+        <div class="page-heading compact"><div><div class="eyebrow">TEST · EVERY REPOSITORY · EVERY BRANCH</div><h1 id="twoshell-title">*-Shell exposure</h1><p class="page-description">Find *-2Shell exposures (React2Shell and Next.js with their React Server Components follow-ups, PHP2Shell, WP2Shell, Node2Shell) and *-4Shell exposures (Log4Shell, Spring4Shell, Text4Shell, Java4Shell) across the repositories your connected GitHub and Azure DevOps credentials can read. The Workbench only downloads lockfiles, build files and runtime pins through the provider API (nothing is cloned); the appsec-xshell-detector agent reviews them on the model you selected in Settings and saves its report to Findings. Release lines with no fix are still reported, so you know you are impacted.</p></div><button class="button secondary" type="button" data-go-view="sources">Manage sources</button></div>
         <output class="operations-status" id="twoshell-status" aria-live="polite" aria-atomic="true">Loading connected sources…</output>
         <form id="twoshell-form" class="two-shell-form" autocomplete="off" novalidate>
           <section class="panel" aria-labelledby="twoshell-sources-title">
@@ -211,21 +211,22 @@
             <div class="operations-panel-body">
               <fieldset class="operations-fieldset"><legend class="operations-sr-only">Branch scope</legend>
                 <label class="checkbox-label"><input type="radio" name="twoshell-branch-scope" value="default" checked><span>Default branch</span></label>
-                <label class="checkbox-label"><input type="radio" name="twoshell-branch-scope" value="all"><span>All branches <span class="subtle">(up to 50 per repository)</span></span></label>
+                <label class="checkbox-label"><input type="radio" name="twoshell-branch-scope" value="all"><span>All branches <span class="subtle">(up to 5 per repository, 100 in total)</span></span></label>
                 <label class="checkbox-label"><input type="radio" name="twoshell-branch-scope" value="named"><span>These branches</span></label>
               </fieldset>
               <div class="operations-field"><label for="twoshell-branch-list">Branch names <span class="subtle">comma-separated, * wildcards allowed</span></label><input id="twoshell-branch-list" placeholder="main, release/*" maxlength="2000" spellcheck="false" disabled></div>
-              <button class="button primary operations-full-button" id="twoshell-start" type="submit" disabled>Scan for *-Shell exposure →</button>
-              <button class="button secondary operations-full-button" id="twoshell-cancel" type="button" hidden>Cancel scan</button>
+              <p class="small subtle" id="twoshell-model" aria-live="polite">Checking your model settings…</p>
+              <button class="button primary operations-full-button" id="twoshell-start" type="submit" disabled>Review for *-Shell exposure →</button>
+              <button class="button secondary operations-full-button" id="twoshell-cancel" type="button" hidden>Cancel review</button>
             </div>
           </section>
         </form>
         <section class="panel two-shell-results" aria-labelledby="twoshell-results-title">
-          <div class="panel-header"><div><span class="eyebrow">04 / RESULTS</span><h2 id="twoshell-results-title">Exposure across your fleet</h2></div><div class="two-shell-downloads"><button class="button secondary small-button" id="twoshell-download-json" type="button" disabled>Download JSON</button><button class="button secondary small-button" id="twoshell-download-md" type="button" disabled>Download report</button></div></div>
+          <div class="panel-header"><div><span class="eyebrow">04 / RESULTS</span><h2 id="twoshell-results-title">Exposure across your fleet</h2></div><div class="two-shell-downloads"><button class="button secondary small-button" id="twoshell-download-json" type="button" disabled>Collection summary (JSON)</button><button class="button primary small-button" id="twoshell-download-md" type="button" disabled>Open report</button></div></div>
           <div class="operations-panel-body">
-            <div class="two-shell-progress"><progress id="twoshell-progress" max="1" value="0" aria-label="Scan progress"></progress><span class="small subtle" id="twoshell-progress-label">No scan yet.</span></div>
+            <div class="two-shell-progress"><progress id="twoshell-progress" max="1" value="0" aria-label="Review progress"></progress><span class="small subtle" id="twoshell-progress-label">No review yet.</span></div>
             <div class="platform-coverage two-shell-tiles" id="twoshell-tiles"></div>
-            <div class="two-shell-table-wrap"><table class="two-shell-table" aria-describedby="twoshell-results-title"><thead><tr><th scope="col">Repository</th><th scope="col">Branch</th><th scope="col">Status</th><th scope="col">Family</th><th scope="col">Severity</th><th scope="col">Package → fix</th></tr></thead><tbody id="twoshell-rows"><tr><td colspan="6" class="subtle">Start a scan to see results.</td></tr></tbody></table></div>
+            <div class="two-shell-table-wrap"><table class="two-shell-table" aria-describedby="twoshell-results-title"><thead><tr><th scope="col">Repository</th><th scope="col">Branch</th><th scope="col">Collection</th><th scope="col">Files</th><th scope="col">Commit or reason</th></tr></thead><tbody id="twoshell-rows"><tr><td colspan="5" class="subtle">Start a review to see what is collected and sent to your model.</td></tr></tbody></table></div>
           </div>
         </section>
       </section>

@@ -6,7 +6,7 @@ import os
 import sys
 
 from . import metrics
-from .fleet import FleetError, run_fleet, stderr_progress
+from .fleet import FleetError, collect_fleet, run_fleet, stderr_progress
 from .report import document, markdown, target_result
 from .scanner import SEVERITY_RANK, scan_path
 
@@ -17,6 +17,7 @@ EPILOG = """examples:
   threatlint detect-xshell fleet --all --branches all --format markdown --output xshell.md
   threatlint detect-xshell fleet --repo "my-org/*" --repo "Payments/checkout-web" --branches "main,release/*"
   threatlint detect-xshell fleet --targets-file targets.json --progress
+  threatlint detect-xshell fleet --all --collect-dir ./xshell-inputs   # download inputs only; no evaluation
 
 metrics:
   """ + metrics.NOTICE + "\n"
@@ -46,6 +47,9 @@ def add_detect_xshell_parser(sub) -> None:
     fleet.add_argument("--max-repositories", type=int, default=0)
     fleet.add_argument("--workers", type=int, default=4, help="Parallel targets (1-16)")
     fleet.add_argument("--progress", action="store_true", help="Write NDJSON progress events to stderr")
+    fleet.add_argument("--collect-dir", metavar="DIR",
+                       help="Only download manifests, lockfiles and runtime version files into DIR (one folder per "
+                            "repository branch, plus index.json) for a model-driven review; nothing is evaluated")
     _output_args(fleet)
     parser.set_defaults(integration_handler=cmd_detect_xshell)
 
@@ -76,12 +80,27 @@ def cmd_detect_xshell(args) -> int:
         if args.action == "scan":
             path = os.path.abspath(args.path)
             doc = document([target_result(scan_path(path), repository=os.path.basename(path))], scope=os.path.basename(path))
+        elif args.collect_dir:
+            index = collect_fleet(_targets_from_args(args), args.collect_dir, workers=args.workers,
+                                  progress=stderr_progress if args.progress else None)
         else:
             doc = run_fleet(_targets_from_args(args), workers=args.workers,
                             progress=stderr_progress if args.progress else None)
     except (FleetError, ValueError, OSError) as exc:
         print(json.dumps({"error": str(exc)}) if args.format == "json" else f"detect-xshell: {exc}", file=sys.stderr)
         return 1
+    if args.action == "fleet" and args.collect_dir:
+        # Collection only: nothing was evaluated, so no findings, metrics or --fail-on gate apply.
+        text = json.dumps(index, indent=2)
+        if args.output:
+            with open(args.output, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        else:
+            sys.stdout.write(text + "\n")
+        summary = index["summary"]
+        print(f"detect-xshell: collected {summary['files']} file(s) from {summary['collected']} of "
+              f"{summary['targets']} repository branches ({summary['errors']} errors) -> {args.collect_dir}", file=sys.stderr)
+        return 0
     metrics.record(doc, mode=args.action)
     text = json.dumps(doc, indent=2) if args.format == "json" else markdown(doc)
     if args.output:

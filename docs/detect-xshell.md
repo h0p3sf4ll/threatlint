@@ -48,11 +48,19 @@ The **`appsec-xshell-detector` agent** then verifies reachability in source and 
 
 ## Run it in the Workbench
 
-1. Connect GitHub (token or GitHub App) or Azure DevOps (PAT) under **Sources**.
-2. Open **Test → *-Shell exposure**.
-3. Pick the connected sources, then **All repositories this credential can access** or the repositories you choose.
-4. Pick **Default branch**, **All branches**, or a comma-separated list such as `main, release/*`.
-5. Select **Scan for *-Shell exposure**. Results stream in per repository and branch, labelled 2Shell or 4Shell, with *No fix on this line* where applicable. Download the JSON or Markdown report when the run finishes.
+In the Workbench the review runs on the **model provider you select in Settings**. The Workbench itself evaluates nothing: it only collects the inputs and hands them to the `appsec-xshell-detector` agent.
+
+1. Choose a model provider and model in **Settings**.
+2. Connect GitHub (token or GitHub App) or Azure DevOps (PAT) under **Sources**.
+3. Open **Test → *-Shell exposure**. The page shows which provider and model the review will run on.
+4. Pick the connected sources, then **All repositories this credential can access** or the repositories you choose.
+5. Pick **Default branch**, **All branches** (up to 5 per repository), or a comma-separated list such as `main, release/*`. A review covers up to 100 repository branches.
+6. Select **Review for *-Shell exposure**.
+   - **Collect:** the Workbench downloads only lockfiles, build files and runtime version files, plus a paths-only listing of each branch, through the provider APIs. Nothing is cloned.
+   - **Review:** the agent analyses that folder on your model and saves its report to **Findings** in a new workspace. Branches that could not be read are listed as coverage gaps.
+7. Select **Open report** for the findings and upgrade paths, including *No fix on this line* where applicable. **Collection summary (JSON)** lists what was collected from each branch.
+
+If none of the selected branches contain dependency or runtime files, nothing is sent to the model.
 
 ## Run it from the command line
 
@@ -93,13 +101,21 @@ threatlint detect-xshell scan --path . --fail-on critical
 threatlint detect-xshell fleet --targets-file targets.json --format json --output exposure.json --progress
 ```
 
+To review the inputs with a model instead of the deterministic catalog, collect them without evaluating anything. Then point a model-driven review (for example `/detect-xshell` or the `appsec-xshell-detector` agent) at the folder. This is what the Workbench does.
+
+```bash
+threatlint detect-xshell fleet --targets-file targets.json --collect-dir ./xshell-inputs
+```
+
+`--collect-dir` writes one folder per repository branch, with that branch's own relative paths, a `.threatlint-tree.txt` paths-only listing, and `index.json` describing every target, file and gap. It records no findings or metrics. Add `"maxTargets"` (default 200) to the targets file to cap how many branches are collected.
+
 ## Run it in CI
 
 The **AppSec Detect *-Shell** workflow (`.github/workflows/appsec-detect-xshell.yml`, with `azure-pipelines/detect-xshell.yml` for Azure Pipelines) runs when a lockfile, build file, Dockerfile, runtime version file or vendored jar changes, and weekly. To sweep the fleet, choose **Actions → AppSec Detect *-Shell → Run workflow** and set **fleet** to true; leave **targets** empty for every repository's default branch. Fleet runs read the `THREATLINT_FLEET_GITHUB_TOKEN` and `THREATLINT_FLEET_ADO_PAT` secrets and the `THREATLINT_FLEET_ADO_ORG` variable.
 
 ## Run it over MCP
 
-Assistants connected to the Workbench MCP server can call `start_xshell_scan` (with `confirm: true`), `get_xshell_scan`, `list_xshell_scans` and `cancel_xshell_scan`. See [MCP tools](mcp-tools.md).
+Assistants connected to the Workbench MCP server can call `start_xshell_scan` (with a `provider`, optional `model` and `confirm: true`), `get_xshell_scan`, `list_xshell_scans` and `cancel_xshell_scan`. As on the page, the Workbench collects the inputs and the chosen model performs the review; read the findings from the saved report referenced in `reports`. See [MCP tools](mcp-tools.md).
 
 ## Read the results
 

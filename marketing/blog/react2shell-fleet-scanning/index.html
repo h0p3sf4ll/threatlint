@@ -128,17 +128,17 @@
       </ul>
 
       <h2 id="run-it">How to run it</h2>
-      <p>Pick whichever entry point your team already uses. All four run the same scanner.</p>
+      <p>Pick whichever entry point your team already uses. The command line and CI run the scanner; the Workbench runs the same analysis on the model you choose.</p>
 
       <ol class="run-steps">
         <li>
           <h3>In the ThreatLint Workbench</h3>
-          <p>Open <a href="https://app.threatlint.dev">app.threatlint.dev</a>, then go to <strong>Test → *-Shell exposure</strong>.</p>
+          <p>Open <a href="https://app.threatlint.dev">app.threatlint.dev</a>, choose your model provider in <strong>Settings</strong>, then go to <strong>Test → *-Shell exposure</strong>.</p>
           <ol class="ui-steps">
             <li>Tick the connected sources to include, or <strong>All connected sources</strong>.</li>
             <li>Choose <strong>All repositories this credential can access</strong>, or search and select specific ones.</li>
             <li>Choose <strong>Default branch</strong>, <strong>All branches</strong>, or list branches such as <code>main, release/*</code>.</li>
-            <li>Select <strong>Scan for *-Shell exposure</strong>. Progress and results stream in, each labelled 2Shell or 4Shell (and <em>No fix on this line</em> where that applies); download the JSON or Markdown report when it finishes.</li>
+            <li>Select <strong>Review for *-Shell exposure</strong>. ThreatLint collects only the lockfiles, build files and runtime pins, and the <code>appsec-xshell-detector</code> agent reviews them on your model. Select <strong>Open report</strong> for the findings, including <em>No fix on this line</em> where that applies.</li>
           </ol>
         </li>
         <li>

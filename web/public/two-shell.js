@@ -1,11 +1,11 @@
 'use strict';
 
-/** *-Shell exposure: choose sources, repositories and branches, then follow a detect-xshell fleet scan. */
+/** *-Shell exposure: choose sources, repositories and branches; appsec-xshell-detector reviews them on the user's selected model. */
 (() => {
   const $ = id => document.getElementById(id);
-  const state = { sources: [], unavailable: [], chosen: new Map(), page: 1, search: '', scanId: null, timer: null, loaded: false };
-  const rank = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
-  const STATUS_LABEL = { vulnerable: 'Vulnerable', clean: 'Clean', 'not-applicable': 'Not applicable', error: 'Could not scan' };
+  const state = { sources: [], unavailable: [], chosen: new Map(), page: 1, search: '', scanId: null, timer: null, loaded: false, context: null, job: null };
+  const STATUS_LABEL = { collected: 'Sent to the model', 'not-applicable': 'No dependency files', error: 'Could not read' };
+  const PHASE_LABEL = { collecting: 'Collecting lockfiles and build files', analysing: 'The model is reviewing', done: 'Done' };
   function node(tag, text, className) {
     const element = document.createElement(tag);
     if (text !== undefined) element.textContent = text;
@@ -40,9 +40,27 @@
     $('twoshell-repo-count').textContent = pickerOn ? `${chosenCount} CHOSEN` : 'ALL';
     const branchesOk = !named || $('twoshell-branch-list').value.trim() !== '';
     const reposOk = !pickerOn || sources.every(id => state.chosen.get(id)?.size);
-    $('twoshell-start').disabled = running() || !sources.length || !branchesOk || !reposOk;
+    const modelOk = !!state.context?.ready && !!state.context?.settings?.provider;
+    $('twoshell-start').disabled = running() || !sources.length || !branchesOk || !reposOk || !modelOk;
+    renderModel();
     $('twoshell-cancel').hidden = !running();
     $('twoshell-all-sources').checked = state.sources.length > 0 && sources.length === state.sources.length;
+  }
+
+  /** The review runs on the provider and model chosen in Settings; nothing is evaluated by the Workbench itself. */
+  function renderModel() {
+    const target = $('twoshell-model');
+    if (!target) return;
+    const context = state.context;
+    if (!context?.ready || !context.settings?.provider) {
+      target.replaceChildren(node('span', 'Choose a model provider in Settings to run this review. '));
+      const open = node('button', 'Open Settings →', 'text-button'); open.type = 'button';
+      open.addEventListener('click', () => document.dispatchEvent(new CustomEvent('threatlint:settings-open', { detail: { section: 'model' } })));
+      target.append(open);
+      return;
+    }
+    const model = context.models?.review || context.settings.model || 'default model';
+    target.replaceChildren(node('span', 'Runs on '), node('strong', `${context.settings.provider} · ${model}`), node('span', ' (your Settings choice).'));
   }
 
   function renderSources() {
@@ -139,7 +157,8 @@
     const branchScope = radio('twoshell-branch-scope');
     const branches = branchScope === 'named' ? $('twoshell-branch-list').value.split(',').map(item => item.trim()).filter(Boolean) : branchScope;
     const pick = radio('twoshell-repo-scope') === 'selected';
-    return { connections: selectedSources().map(connectionId => ({ connectionId, repositories: pick ? [...(state.chosen.get(connectionId) || [])] : 'all', branches })) };
+    return { connections: selectedSources().map(connectionId => ({ connectionId, repositories: pick ? [...(state.chosen.get(connectionId) || [])] : 'all', branches })),
+      ...(state.context?.settings || {}) };
   }
 
   function tile(label, value, tone) {
@@ -149,50 +168,44 @@
   }
 
   function renderJob(job) {
+    state.job = job;
     const progress = job.progress || {};
     const total = progress.total || job.summary?.targets || 0;
+    const analysing = job.status === 'running' && job.phase === 'analysing';
     $('twoshell-progress').max = Math.max(total, 1);
-    $('twoshell-progress').value = Math.min(progress.done || 0, Math.max(total, 1));
+    if (analysing) $('twoshell-progress').removeAttribute('value');
+    else $('twoshell-progress').value = Math.min(progress.done || 0, Math.max(total, 1));
     $('twoshell-progress-label').textContent = job.status === 'running'
-      ? `${progress.done || 0} of ${total || '…'} repository branches scanned`
-      : `${job.status === 'completed' ? 'Completed' : job.status === 'cancelled' ? 'Cancelled' : 'Failed'} · ${progress.done || 0} of ${total} repository branches`;
-    const summary = job.summary || { vulnerable: progress.vulnerable, clean: progress.clean, notApplicable: progress.notApplicable, errors: progress.errors };
-    $('twoshell-tiles').replaceChildren(tile('Vulnerable', summary.vulnerable, 'bad'), tile('Clean', summary.clean, 'good'),
-      tile('Not applicable', summary.notApplicable), tile('Could not scan', summary.errors, summary.errors ? 'warn' : ''),
-      ...(summary.families ? [tile('*-2Shell findings', summary.families['2Shell'] ?? 0, summary.families['2Shell'] ? 'bad' : ''),
-        tile('*-4Shell findings', summary.families['4Shell'] ?? 0, summary.families['4Shell'] ? 'bad' : '')] : []));
+      ? (analysing ? `${PHASE_LABEL.analysing} · ${job.model?.provider || ''} · ${job.model?.model || ''}${job.analysis?.toolCalls ? ` · ${job.analysis.toolCalls} file reads` : ''}`
+        : `${PHASE_LABEL.collecting} · ${progress.done || 0} of ${total || '…'} repository branches`)
+      : `${job.status === 'completed' ? 'Completed' : job.status === 'cancelled' ? 'Cancelled' : 'Failed'} · ${progress.done || 0} of ${total} repository branches collected`;
+    const summary = job.summary || { collected: progress.collected, notApplicable: progress.notApplicable, errors: progress.errors };
+    const report = job.reports?.[0];
+    $('twoshell-tiles').replaceChildren(tile('Sent to the model', summary.collected, ''), tile('No dependency files', summary.notApplicable),
+      tile('Could not read', summary.errors, summary.errors ? 'warn' : ''),
+      ...(report ? [tile('Findings in the report', report.findingCount ?? 0, report.findingCount ? 'bad' : 'good')] : []));
     const rows = $('twoshell-rows');
-    const results = job.result?.results;
+    const results = job.results;
     if (results) {
-      const sorted = [...results].sort((a, b) => {
-        const order = { vulnerable: 0, error: 1, clean: 2, 'not-applicable': 3 };
-        return (order[a.status] ?? 4) - (order[b.status] ?? 4) || worst(a) - worst(b) || String(a.repository).localeCompare(String(b.repository));
-      });
+      const order = { error: 0, collected: 1, 'not-applicable': 2 };
+      const sorted = [...results].sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3) || String(a.repository).localeCompare(String(b.repository)));
       rows.replaceChildren(...(sorted.length ? sorted.slice(0, 2000).map(resultRow) : [emptyRow('No repository branches matched this selection.')]));
-      if (sorted.length > 2000) rows.append(emptyRow(`Showing 2,000 of ${sorted.length} rows. Download the JSON or report for every result.`));
+      if (sorted.length > 2000) rows.append(emptyRow(`Showing 2,000 of ${sorted.length} rows. Download the collection summary for every branch.`));
     } else if (job.recent?.length) {
-      rows.replaceChildren(...[...job.recent].reverse().slice(0, 200).map(event => resultRow({ ...event, findings: [] })));
-    } else rows.replaceChildren(emptyRow(job.status === 'running' ? 'Planning targets…' : (job.error || 'No results.')));
+      rows.replaceChildren(...[...job.recent].reverse().slice(0, 200).map(resultRow));
+    } else rows.replaceChildren(emptyRow(job.status === 'running' ? 'Planning targets…' : (job.error || job.note || 'No results.')));
     const done = job.status === 'completed';
-    $('twoshell-download-json').disabled = !done; $('twoshell-download-md').disabled = !done;
+    $('twoshell-download-json').disabled = !done;
+    $('twoshell-download-md').disabled = !(done && report?.previewUrl);
   }
-  function worst(result) { return Math.min(...(result.findings || []).map(finding => rank[finding.severity] ?? 9), 9); }
-  function emptyRow(message) { const row = node('tr'); const cell = node('td', message, 'subtle'); cell.colSpan = 6; row.append(cell); return row; }
+  function emptyRow(message) { const row = node('tr'); const cell = node('td', message, 'subtle'); cell.colSpan = 5; row.append(cell); return row; }
   function resultRow(result) {
     const row = node('tr', undefined, `two-shell-row status-${result.status}`);
-    const findings = [...(result.findings || [])].sort((a, b) => (rank[a.severity] ?? 9) - (rank[b.severity] ?? 9));
-    const top = findings[0];
     const repo = [result.project, result.repository].filter(Boolean).join(' / ') || result.repository || '—';
-    const severity = node('td'); if (top) severity.append(node('span', top.severity, `severity-badge severity-${top.severity}`)); else severity.textContent = '—';
-    const families = [...new Set(findings.map(finding => finding.family).filter(Boolean))].sort();
-    const family = node('td'); if (families.length) family.append(...families.map(name => node('span', `*-${name}`, 'two-shell-family'))); else family.textContent = '—';
-    const fix = node('td', top ? `${top.package}@${top.version} → ${top.fixedIn || 'move to a supported line'}` : (result.status === 'error' ? (result.error || 'Could not be read') : '—'));
-    // Impacted with no fix on the installed release line: say so plainly, so teams still know they are affected.
-    const unfixable = findings.filter(finding => finding.fixAvailable === false).length;
-    if (unfixable) fix.prepend(node('span', unfixable > 1 ? `No fix on this line (${unfixable})` : 'No fix on this line', 'two-shell-nofix'), ' ');
-    if (findings.length > 1) fix.append(node('small', ` +${findings.length - 1} more`, 'subtle'));
+    const detail = result.status === 'error' ? (result.error || 'Could not be read')
+      : result.commit ? `@ ${String(result.commit).slice(0, 12)}` : '—';
     row.append(node('td', `${result.provider === 'azure-devops' ? 'Azure DevOps' : 'GitHub'} · ${repo}`), node('td', result.branch || '—'),
-      node('td', STATUS_LABEL[result.status] || result.status), family, severity, fix);
+      node('td', STATUS_LABEL[result.status] || result.status), node('td', result.files === undefined ? '—' : String(result.files)), node('td', detail));
     return row;
   }
 
@@ -201,14 +214,19 @@
     try {
       const job = await request(`/api/detect-xshell/scans/${encodeURIComponent(state.scanId)}`);
       renderJob(job);
-      if (job.status === 'running') { status(`Scanning… ${job.progress.done} of ${job.progress.total || '…'} repository branches.`, 'busy'); return; }
+      if (job.status === 'running') {
+        status(job.phase === 'analysing' ? `${PHASE_LABEL.analysing} the files from ${job.summary?.collected ?? '…'} repository branches.`
+          : `${PHASE_LABEL.collecting}… ${job.progress.done} of ${job.progress.total || '…'} repository branches.`, 'busy');
+        return;
+      }
       clearInterval(state.timer); state.timer = null;
       if (job.status === 'completed') {
-        const s = job.summary || {};
-        status(s.vulnerable ? `${s.vulnerable} repository branch${s.vulnerable === 1 ? '' : 'es'} need${s.vulnerable === 1 ? 's' : ''} an upgrade. Highest severity: ${job.topSeverity || 'see results'}.`
-          : s.errors ? `No affected versions found, but ${s.errors} branch${s.errors === 1 ? '' : 'es'} could not be scanned. This is not a clean result.`
-            : 'No *-2Shell or *-4Shell affected versions found in the scanned branches.', s.vulnerable ? 'error' : '');
-      } else status(job.error || `Scan ${job.status}.`, 'error');
+        const report = job.reports?.[0];
+        const gaps = job.summary?.errors ? ` ${job.summary.errors} branch${job.summary.errors === 1 ? '' : 'es'} could not be read; the report lists them as coverage gaps.` : '';
+        if (!report) status(job.note || 'Nothing was sent to the model.', job.summary?.errors ? 'error' : '');
+        else status(report.findingCount ? `The model's report has ${report.findingCount} finding${report.findingCount === 1 ? '' : 's'}${report.topSeverity ? `, highest ${report.topSeverity}` : ''}. Open the report for upgrade paths.${gaps}`
+          : `The model's report has no findings. Open it to check its coverage notes.${gaps}`, report.findingCount || gaps ? 'error' : '');
+      } else status(job.error || `Review ${job.status}.`, 'error');
     } catch (error) { clearInterval(state.timer); state.timer = null; status(error.message, 'error'); }
     controls();
   }
@@ -217,7 +235,7 @@
     event.preventDefault();
     if ($('twoshell-start').disabled) return;
     try {
-      status('Starting detect-xshell…', 'busy');
+      status('Starting the *-Shell review…', 'busy');
       const { id } = await request('/api/detect-xshell/scans', selection());
       state.scanId = id;
       clearInterval(state.timer); state.timer = setInterval(() => void poll(), 1500);
@@ -225,15 +243,20 @@
     } catch (error) { status(error.message, 'error'); controls(); }
   }
 
-  async function download(format) {
+  async function downloadSummary() {
     if (!state.scanId) return;
     try {
-      const body = await request(`/api/detect-xshell/scans/${encodeURIComponent(state.scanId)}/report?format=${format}`, undefined, { text: true });
-      const url = URL.createObjectURL(new Blob([body], { type: format === 'json' ? 'application/json' : 'text/markdown' }));
-      const link = node('a'); link.href = url; link.download = `detect-xshell-${state.scanId}.${format === 'json' ? 'json' : 'md'}`;
+      const body = await request(`/api/detect-xshell/scans/${encodeURIComponent(state.scanId)}/report?format=json`, undefined, { text: true });
+      const url = URL.createObjectURL(new Blob([body], { type: 'application/json' }));
+      const link = node('a'); link.href = url; link.download = `xshell-collection-${state.scanId}.json`;
       document.body.append(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch (error) { status(error.message, 'error'); }
+  }
+  function openReport() {
+    const report = state.job?.reports?.[0];
+    if (!report?.previewUrl) return;
+    document.dispatchEvent(new CustomEvent('threatlint:open-report', { detail: { sessionId: state.job.sessionId, previewUrl: report.previewUrl } }));
   }
 
   async function resume() {
@@ -266,8 +289,10 @@
       if (!state.scanId) return;
       try { await request(`/api/detect-xshell/scans/${encodeURIComponent(state.scanId)}/cancel`, {}); status('Cancelling…', 'busy'); } catch (error) { status(error.message, 'error'); }
     });
-    $('twoshell-download-json').addEventListener('click', () => void download('json'));
-    $('twoshell-download-md').addEventListener('click', () => void download('markdown'));
+    $('twoshell-download-json').addEventListener('click', () => void downloadSummary());
+    $('twoshell-download-md').addEventListener('click', openReport);
+    document.addEventListener('threatlint:context', event => { state.context = event.detail; controls(); });
+    document.dispatchEvent(new CustomEvent('threatlint:request-context'));
     document.addEventListener('threatlint:view', event => { if (event.detail.view === 'twoshell') { void loadSources(); void resume(); } });
     if (location.hash === '#twoshell') { void loadSources(); void resume(); }
     controls();
