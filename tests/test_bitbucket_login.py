@@ -2,6 +2,7 @@
 import base64
 import io
 import json
+import os
 
 import pytest
 
@@ -54,7 +55,8 @@ def test_validate_save_load_and_logout_per_workspace_and_server(tmp_path):
     assert bl.server_base() == "https://bb.corp.example/bb"
     listed = bl.targets()
     assert all("token" not in item for item in listed) and {item["provider"] for item in listed} == {"bitbucket", "bitbucket-server"}
-    assert oct((tmp_path / "bitbucket.json").stat().st_mode & 0o777) == "0o600"
+    if os.name != "nt":
+        assert oct((tmp_path / "bitbucket.json").stat().st_mode & 0o777) == "0o600"
     assert bl.logout(workspace="acme") and bl.load("bitbucket", workspace="acme") == ("", "", "")
     assert bl.logout() and not (tmp_path / "bitbucket.json").exists()
 

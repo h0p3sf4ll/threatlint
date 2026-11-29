@@ -448,9 +448,11 @@ Connect a read-only source account with a session-only token. Saved GitHub App a
 
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
-| `provider` | string | **Yes** | Allowed: `"github"`, `"azure-devops"` |
+| `provider` | string | **Yes** | Allowed: `"github"`, `"azure-devops"`, `"bitbucket"`, `"bitbucket-server"` |
 | `token` | string | **Yes** | Min length: 1; Max length: 4096 |
-| `organization` | string | No | Min length: 1; Max length: 200 |
+| `organization` | string | No | Min length: 1; Max length: 200; Azure DevOps organization or Bitbucket Cloud workspace |
+| `email` | string | No | Max length: 254; Atlassian account email, for a Bitbucket Cloud API token |
+| `baseUrl` | string | No | Max length: 512; https:// base URL, for Bitbucket Data Center |
 | `confirm` | boolean | **Yes** | Must be `true` |
 
 <details>
@@ -464,7 +466,9 @@ Connect a read-only source account with a session-only token. Saved GitHub App a
       "type": "string",
       "enum": [
         "github",
-        "azure-devops"
+        "azure-devops",
+        "bitbucket",
+        "bitbucket-server"
       ]
     },
     "token": {
@@ -473,9 +477,20 @@ Connect a read-only source account with a session-only token. Saved GitHub App a
       "maxLength": 4096
     },
     "organization": {
+      "description": "Azure DevOps organization or Bitbucket Cloud workspace",
       "type": "string",
       "minLength": 1,
       "maxLength": 200
+    },
+    "email": {
+      "description": "Atlassian account email, for a Bitbucket Cloud API token",
+      "type": "string",
+      "maxLength": 254
+    },
+    "baseUrl": {
+      "description": "https:// base URL, for Bitbucket Data Center",
+      "type": "string",
+      "maxLength": 512
     },
     "confirm": {
       "type": "boolean",

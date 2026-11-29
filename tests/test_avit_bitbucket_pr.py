@@ -25,7 +25,7 @@ def _repo(tmp_path: Path, clone_url: str) -> tuple[Path, str]:
                                               env={"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(tmp_path),
                                                    "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", **env})
     run("init", "-q", "-b", "main")
-    (repo / "app.py").write_text("query = f\"SELECT * FROM t WHERE id = '{value}'\"\n")
+    (repo / "app.py").write_bytes(b"query = f\"SELECT * FROM t WHERE id = '{value}'\"\n")
     run("add", "app.py")
     run("commit", "-q", "-m", "init", GIT_AUTHOR_NAME="Dana Dev", GIT_AUTHOR_EMAIL="dana@example.test",
         GIT_COMMITTER_NAME="Dana Dev", GIT_COMMITTER_EMAIL="dana@example.test")
