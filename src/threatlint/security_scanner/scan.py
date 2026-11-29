@@ -12,8 +12,8 @@ from .snapshot import ScannerError, snapshot
 
 def scan_repository(repository: str, *, engines=None, external=external_scans) -> dict:
     engines = engines or []
-    if not isinstance(engines, list) or any(item not in {"semgrep", "trivy"} for item in engines):
-        raise ScannerError("Choose semgrep and/or trivy; the baseline always runs")
+    if not isinstance(engines, list) or any(item not in {"semgrep", "trivy", "mobsf"} for item in engines):
+        raise ScannerError("Choose semgrep, trivy and/or mobsf; the baseline always runs")
     binding, files, coverage = snapshot(repository)
     findings = baseline(files)
     baseline_count = len(findings)
@@ -36,6 +36,7 @@ def scan_repository(repository: str, *, engines=None, external=external_scans) -
                               for category in ("sast", "sca", "secrets", "iac")}
     coverage["limitations"] = ["Pattern matches require security review; no exploitability claim.",
                                "Dependency CVE coverage requires a successful opted-in Trivy run and its database.",
+                               "Mobile coverage requires an Android or iOS app with source and a successful mobsfscan run.",
                                "Generated, binary, excluded, oversized, and unsupported files and git history are not scanned."]
     if finding_limit:
         coverage["limitations"].append("Finding budget reached; additional matches may be omitted. Narrow the scan scope for full output.")

@@ -59,7 +59,7 @@ def test_baseline_covers_categories_redacts_secrets_and_never_claims_full_covera
     assert credential not in json.dumps(report)
     assert report['status'] == 'partial'
     assert report['coverage']['status'] == 'partial'
-    assert [engine['status'] for engine in report['engines']] == ['completed', 'unavailable', 'unavailable']
+    assert [engine['status'] for engine in report['engines']] == ['completed', 'unavailable', 'unavailable', 'not_applicable']
     assert report['findings'][0]['severity'] == 'CRITICAL'
     assert all(item['evidence'][0]['verification'] == 'reported' for item in report['findings'])
 
@@ -85,7 +85,8 @@ def test_engine_errors_are_not_clean_and_scanners_only_receive_snapshot(tmp_path
         return SimpleNamespace(returncode=2, stdout='secret output', stderr='credential output')
     findings, engines = external_scans({'fixture.py': b'print(1)'}, ['semgrep', 'trivy'], runner=runner, which=lambda name: '/synthetic/' + name)
     assert not findings and seen == ['semgrep', 'trivy']
-    assert all(engine['status'] == 'failed' for engine in engines)
+    assert all(engine['status'] == 'failed' for engine in engines if engine['id'] != 'mobsf')
+    assert next(engine for engine in engines if engine['id'] == 'mobsf')['status'] == 'not_applicable'
     assert 'credential' not in json.dumps(engines)
 
 

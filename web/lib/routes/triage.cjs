@@ -72,6 +72,37 @@ function registerTriageRoutes(app, { reports, scannerPolicies, integrations = {}
       return { scanner: 'trivy', action: 'saved-local-policy', appliedLocally, content, filename: '.trivyignore.yaml', expires,
         detail: appliedLocally ? 'Approved exception saved for future Workbench Trivy scans of these exact file bytes. Changed files require a new review. The downloadable policy supports external Trivy runs; no validation scan was run by this action.' : 'Path-scoped policy saved with this report. Merge it into your Trivy ignore policy and pass --ignorefile .trivyignore.yaml on subsequent scans. No matching source file was available for automatic Workbench tuning.' };
     }
+    if (origin === 'mobsf' || origin === 'mobsfscan') {
+      let target = null;
+      try { target = field(finding.body, 'Scanner target') ? JSON.parse(field(finding.body, 'Scanner target')) : report.source?.tuning || null; } catch { target = null; }
+      const evidencePath = String(finding.evidence?.[0] || '').split(':')[0];
+      const rule = target?.rule || field(finding.body, 'Scanner rule');
+      const relative = target?.path || evidencePath;
+      if (typeof rule !== 'string' || !/^[A-Za-z0-9_.-]{1,120}$/.test(rule) || typeof relative !== 'string' || !relative || relative.length > 600 || /[\r\n*?\[\]{}]/.test(relative) || relative.startsWith('/') || relative.split('/').some(part => part === '..' || part === '.')) throw new HttpError('This MobSF finding has no exact rule and repository file to scope an exception to', 409);
+      const expires = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
+      const appliedLocally = scannerPolicies?.save(session, { kind: 'mobsf', rule, path: relative }, expires, report.id, finding.id) || false;
+      return { scanner: 'mobsf', action: appliedLocally ? 'saved-local-exception' : 'not-saved', appliedLocally, expires,
+        detail: appliedLocally
+          ? `Exception saved: future Workbench MobSF scans skip ${rule} in ${relative} while that file's contents stay exactly as reviewed (until ${expires}). To change the ruleset itself (ignore a rule or path everywhere), use \`threatlint mobsf ruleset plan\`.`
+          : `No matching source file is available in this workspace, so no exception was saved. Use \`threatlint mobsf ruleset plan\` to tune the ruleset, or add // mobsf-ignore: ${rule} on the reviewed line.` };
+    }
+    if (origin === 'owasp-abap') {
+      let target;
+      try { target = field(finding.body, 'Scanner target') ? JSON.parse(field(finding.body, 'Scanner target')) : report.source?.tuning; } catch { target = null; }
+      if (!target || !/^(?:Check|Custom)[A-Za-z0-9]{2,80}$/.test(target.rule || '') || typeof target.path !== 'string' || !target.path || target.path.length > 600 || /[\r\n*?\[\]{}]/.test(target.path)) throw new HttpError('This ABAP finding has no exact check and file to scope a suppression to', 409);
+      const segments = target.path.replaceAll('\\', '/').split('/').filter(Boolean);
+      // Absolute paths from the scanner's machine become a suffix glob that also matches the repository-relative path.
+      const scoped = /^(?:[A-Za-z]:)?[\\/]/.test(target.path) ? `**/${segments.slice(-3).join('/')}` : segments.join('/');
+      if (!/^[\w./*?-]{1,300}$/.test(scoped)) throw new HttpError('The ABAP file path cannot be expressed as a safe suppression pattern', 409);
+      const expires = new Date(Date.now() + 180 * 86400000).toISOString().slice(0, 10);
+      const entry = { check: target.rule, path: scoped, ...(typeof target.fingerprint === 'string' && /^[0-9a-f]{32}$/.test(target.fingerprint) ? { fingerprint: target.fingerprint } : {}),
+        reason: `Reviewed false positive: Threatlint ${report.id}/${finding.id}`, review: `${report.id}/${finding.id}`, approved_by: req.body?.approvedBy ? String(req.body.approvedBy).slice(0, 200) : 'Workbench reviewer', expires };
+      const content = `${JSON.stringify({ schema: 'threatlint.abap-tuning/1', suppressions: [entry], disabled_checks: [] }, null, 2)}\n`;
+      const filename = `threatlint-abap-tuning-${finding.id}.json`;
+      fs.writeFileSync(require('node:path').join(require('node:path').dirname(report.mdPath), `${report.id}-${filename}`), content, { mode: 0o600 });
+      return { scanner: 'owasp-abap', action: 'prepared-suppression', content, filename, type: 'application/json', expires,
+        detail: `Suppression prepared for ${target.rule} in ${scoped}${entry.fingerprint ? ' (this matched line only)' : ''}, expiring ${expires}. Merge it into threatlint-abap-tuning.json; \`threatlint abap scan --tuning\` then marks the finding suppressed in its SARIF. Nothing else changed.` };
+    }
     if (origin === 'codesonar' || origin === 'datadog-saist') {
       let target;
       try { target = field(finding.body, 'Scanner target') ? JSON.parse(field(finding.body, 'Scanner target')) : report.source?.tuning; } catch { target = null; }

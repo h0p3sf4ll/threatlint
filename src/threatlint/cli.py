@@ -323,6 +323,10 @@ def build_parser() -> argparse.ArgumentParser:
     add_github_parser(sub)
     from threatlint.semgrep_platform import add_semgrep_parser
     add_semgrep_parser(sub)
+    from threatlint.abap_scanner import add_abap_parser
+    add_abap_parser(sub)
+    from threatlint.mobsf_ruleset import add_mobsf_parser
+    add_mobsf_parser(sub)
     from threatlint.setup_wizard import add_setup_parser
     add_setup_parser(sub)
     from threatlint.sctask import add_sctask_parser

@@ -447,7 +447,7 @@
       }));
       if (!state.report.example && state.report.id && state.report.agentId === FP_REVIEWER && finding.disposition === 'FALSE POSITIVE') {
         const origin = /\*\*Scanner origin\*\*:\s*(.+)/i.exec(finding.body)?.[1]?.toLowerCase() || (state.report.source?.tool === 'sonar' ? 'sonarqube' : state.report.source?.scanner || '');
-        if (/sonarqube|^trivy$|^codesonar$|^datadog-saist$/.test(origin)) actions.append(button('Tune source scanner…', 'button primary small-button', () => tuneSourceScanner(finding, origin)));
+        if (/sonarqube|^trivy$|^codesonar$|^datadog-saist$|^owasp-abap$|^mobsf(?:scan)?$/.test(origin)) actions.append(button('Tune source scanner…', 'button primary small-button', () => tuneSourceScanner(finding, origin)));
         else if (!origin || /semgrep/.test(origin)) actions.append(button('Close FP & tune Semgrep…', 'button primary small-button', () => openFalsePositiveActions(finding)));
         else actions.append(el('span', 'small subtle', 'Establish the original scanner and rule before tuning.'));
       }
@@ -473,8 +473,8 @@
     let target;
     try { target = JSON.parse(/^\*\*Scanner target\*\*:\s*(.+)$/m.exec(finding.body)?.[1] || 'null'); } catch { /* Metadata is shown in the finding. */ }
     target ||= state.report.source?.tuning;
-    const label = { codesonar: 'CodeSonar', 'datadog-saist': 'Datadog SAIST' }[origin];
-    const scope = label ? `Prepare a 90-day ${label} false-positive exception for ${target?.rule || 'this rule'} in ${target?.path || 'this file'}? Nothing changes in ${label} until you apply it there.` : origin === 'trivy' && target ? `Save a 90-day exception for ${target.rule} in ${target.path}${target.purl ? ` (${target.purl})` : ''}? This affects every match of that ID within this scope. With matching source, future Workbench Trivy scans use it only for the exact reviewed file bytes. Merge the download into external Trivy configuration. No validation scan has run.` : `Mark the exact SonarQube issue referenced by ${finding.id} as a false positive?`;
+    const label = { codesonar: 'CodeSonar', 'datadog-saist': 'Datadog SAIST', 'owasp-abap': 'OWASP ABAP Code Scanner', mobsf: 'MobSF', mobsfscan: 'MobSF' }[origin];
+    const scope = label === 'MobSF' ? `Save a 90-day MobSF exception for ${target?.rule || 'this rule'} in ${target?.path || 'this file'}? Future Workbench scans skip it while that file stays exactly as reviewed.` : label ? `Prepare a 90-day ${label} false-positive exception for ${target?.rule || 'this rule'} in ${target?.path || 'this file'}? Nothing changes in ${label} until you apply it there.` : origin === 'trivy' && target ? `Save a 90-day exception for ${target.rule} in ${target.path}${target.purl ? ` (${target.purl})` : ''}? This affects every match of that ID within this scope. With matching source, future Workbench Trivy scans use it only for the exact reviewed file bytes. Merge the download into external Trivy configuration. No validation scan has run.` : `Mark the exact SonarQube issue referenced by ${finding.id} as a false positive?`;
     if (!window.confirm(scope)) return;
     try {
       const result = await request('/api/triage/scanner-tuning', { method: 'POST', body: JSON.stringify({ reportId: state.report.id, findingId: finding.id, confirm: true }) });

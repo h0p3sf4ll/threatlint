@@ -15,7 +15,7 @@ def add_security_scanner_parser(sub):
     parser = sub.add_parser("security-scanner", help="Scan SAST, dependency hygiene, secrets, and infrastructure")
     parser.add_argument("action", choices=("scan", "propose", "apply"))
     parser.add_argument("--repo", default=".")
-    parser.add_argument("--engine", action="append", choices=("semgrep", "trivy"), default=[])
+    parser.add_argument("--engine", action="append", choices=("semgrep", "trivy", "mobsf"), default=[])
     parser.add_argument("--confirm", action="store_true", help="Apply a reviewed, snapshot-bound plan from stdin")
     parser.set_defaults(integration_handler=cmd_security_scanner)
 

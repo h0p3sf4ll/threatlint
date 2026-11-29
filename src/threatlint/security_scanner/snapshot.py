@@ -10,6 +10,9 @@ from pathlib import Path
 
 from threatlint.guard.scanning import MAX_FILE_BYTES, SKIP_DIRS, _scannable
 
+# Mobile sources and project files mobsfscan reads; the shared text scanner does not.
+MOBILE_EXTENSIONS = frozenset({".swift", ".m", ".mm", ".h", ".plist", ".gradle", ".kts", ".entitlements", ".pbxproj", ".storyboard", ".xib"})
+
 MAX_FILES = 10000
 MAX_BYTES = 30_000_000
 
@@ -60,7 +63,7 @@ def snapshot(repository: str) -> tuple[dict, dict[str, bytes], dict]:
             if file.is_symlink():
                 skipped["symlink"] += 1
                 continue
-            if not (_scannable(file) or file.suffix == ".lock" or name.startswith("Dockerfile") or name in {"Gemfile", "go.mod", "go.sum", "Pipfile"}):
+            if not (_scannable(file) or file.suffix.lower() in MOBILE_EXTENSIONS or file.suffix == ".lock" or name.startswith("Dockerfile") or name in {"Gemfile", "go.mod", "go.sum", "Pipfile", "Podfile"}):
                 skipped["unsupported"] += 1
                 continue
             try:

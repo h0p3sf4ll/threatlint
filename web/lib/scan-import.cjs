@@ -35,9 +35,9 @@ const REQUEST_LIMIT = 3000;
 const RESPONSE_LIMIT = 4000;
 const TEXT_LIMIT = 4000;
 const MAX_JOBS = 200;
-const SOURCES = { invicti: 'Invicti', mobsf: 'MobSF', defectdojo: 'DefectDojo', sonarqube: 'SonarQube', generic: 'Scanner PDF', semgrep: 'Semgrep', trivy: 'Trivy', sarif: 'SARIF', codesonar: 'CodeSonar', 'datadog-saist': 'Datadog SAIST', tickets: 'Tracker tickets' };
+const SOURCES = { invicti: 'Invicti', mobsf: 'MobSF', defectdojo: 'DefectDojo', sonarqube: 'SonarQube', generic: 'Scanner PDF', semgrep: 'Semgrep', trivy: 'Trivy', sarif: 'SARIF', codesonar: 'CodeSonar', 'datadog-saist': 'Datadog SAIST', 'owasp-abap': 'OWASP ABAP Code Scanner', tickets: 'Tracker tickets' };
 // Code-level sources: findings carry a file and line, and post back to the tool they came from.
-const CODE_SOURCES = new Set(['defectdojo', 'sonarqube', 'semgrep', 'trivy', 'sarif', 'codesonar', 'datadog-saist', 'tickets']);
+const CODE_SOURCES = new Set(['defectdojo', 'sonarqube', 'semgrep', 'trivy', 'sarif', 'codesonar', 'datadog-saist', 'owasp-abap', 'tickets']);
 const SOURCE_TOOL = { defectdojo: 'dojo', sonarqube: 'sonar' };
 const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
 const CONFIDENCES = ['CONFIRMED', 'PLAUSIBLE', 'THEORETICAL'];
@@ -129,6 +129,8 @@ function passiveObservations(rawResponse, url) {
 }
 
 const { parseXml, descendants, localName, child, textOf } = require('./xml.cjs');
+const zip = require('./zip.cjs');
+const abapChecks = require('./abap-checks.cjs');
 
 // ── Format detection ─────────────────────────────────────────────────────────
 
@@ -171,6 +173,36 @@ function invictiList(value) {
   return get(sample, 'Severity') !== undefined && (get(sample, 'Url') !== undefined || get(sample, 'HttpRequest') !== undefined || get(sample, 'LookupId') !== undefined) ? list : null;
 }
 
+const isXlsx = buffer => buffer[0] === 0x50 && buffer[1] === 0x4b && (() => { try { return zip.entries(buffer).some(entry => entry.name === 'xl/workbook.xml'); } catch { return false; } })();
+const ABAP_HEADERS = ['Severity', 'Title', 'File Path', 'Line Number', 'Message'];
+const cellText = node => (node ? descendants(node, 't').map(item => item.text).join('') || node.text : '');
+/** First worksheet's rows as strings (shared and inline strings), using the bounded ZIP reader and DTD-refusing XML parser. */
+function xlsxRows(buffer) {
+  const names = new Set(zip.entries(buffer).map(entry => entry.name));
+  const part = name => parseXml(zip.read(buffer, zip.entries(buffer).find(entry => entry.name === name)).toString('utf8'));
+  const shared = names.has('xl/sharedStrings.xml') ? descendants(part('xl/sharedStrings.xml'), 'si').map(cellText) : [];
+  const sheet = names.has('xl/worksheets/sheet1.xml') ? 'xl/worksheets/sheet1.xml' : [...names].filter(name => /^xl\/worksheets\/sheet\d+\.xml$/.test(name)).sort()[0];
+  if (!sheet) fail('The XLSX workbook has no worksheet');
+  const column = ref => [...(/^[A-Z]+/.exec(ref || 'A')?.[0] || 'A')].reduce((total, letter) => total * 26 + letter.charCodeAt(0) - 64, 0) - 1;
+  return descendants(part(sheet), 'row').map(row => {
+    const values = [];
+    for (const cell of row.children.filter(item => localName(item.name) === 'c')) {
+      const value = child(cell, 'v');
+      const text = cell.attrs.t === 's' ? shared[Number(textOf(value))] ?? '' : cell.attrs.t === 'inlineStr' ? cellText(child(cell, 'is')) : textOf(value);
+      const at = column(cell.attrs.r);
+      while (values.length < at) values.push('');
+      values.push(String(text ?? ''));
+    }
+    return values;
+  });
+}
+function detectXlsx(buffer, hint) {
+  let rows;
+  try { rows = xlsxRows(buffer); } catch (error) { fail(error.statusCode ? error.message : `The XLSX report could not be read: ${error.message}`); }
+  if (!ABAP_HEADERS.every((header, index) => (rows[0]?.[index] || '').trim() === header)) fail('This XLSX file is not a supported scanner report. Supported: the OWASP ABAP Code Scanner report (abap_security_scan_report.xlsx).');
+  checkMatch('owasp-abap', hint);
+  return { source: 'owasp-abap', format: 'xlsx', document: rows };
+}
 const isPdf = buffer => buffer.subarray(0, 5).toString('latin1') === '%PDF-';
 function checkSize(buffer) {
   if (!Buffer.isBuffer(buffer) || !buffer.length) fail('The uploaded file is empty');
@@ -191,7 +223,7 @@ const UNSUPPORTED = 'Threatlint could not recognize this scan report. Upload a P
 const MOBSF_WEB_PDF = 'This PDF is a browser printout of a paginated results page and may be missing findings. Download the full PDF report or export the findings as JSON from the scanner.';
 const checkHint = hint => { if (hint !== 'auto' && !Object.hasOwn(SOURCES, hint)) fail(`source must be one of: auto, ${Object.keys(SOURCES).join(', ')}`); };
 // SARIF from CodeSonar or Datadog SAIST is still SARIF: choosing "SARIF" accepts it.
-const SARIF_SOURCES = new Set(['sarif', 'codesonar', 'datadog-saist']);
+const SARIF_SOURCES = new Set(['sarif', 'codesonar', 'datadog-saist', 'owasp-abap']);
 const checkMatch = (source, hint) => { if (hint !== 'auto' && hint !== source && !(hint === 'sarif' && SARIF_SOURCES.has(source))) fail('This report does not match the selected scanner. Choose Auto-detect and try again.'); };
 const PDF_ADAPTERS = { invicti: parseInvictiPdf, mobsf: parseMobsfPdf };
 
@@ -199,6 +231,7 @@ const PDF_ADAPTERS = { invicti: parseInvictiPdf, mobsf: parseMobsfPdf };
 async function readReport(buffer, hint = 'auto') {
   checkHint(hint);
   checkSize(buffer);
+  if (isXlsx(buffer)) return detectXlsx(buffer, hint);
   if (!isPdf(buffer)) return detect(decodeUpload(buffer), hint);
   let lines;
   try { lines = await pdfLines(buffer); } catch (error) { fail(error.message); }
@@ -537,6 +570,7 @@ function sarifSource(document) {
   const names = document.runs.map(run => String(run?.tool?.driver?.name || '') + ' ' + String(run?.tool?.driver?.organization || '')).join(' ').toLowerCase();
   if (/codesonar|grammatech|codesecure/.test(names)) return 'codesonar';
   if (/saist|datadog/.test(names)) return 'datadog-saist';
+  if (/owasp abap|abap code scanner/.test(names)) return 'owasp-abap';
   return 'sarif';
 }
 const SARIF_LEVEL = { error: 'HIGH', warning: 'MEDIUM', note: 'LOW', none: 'INFO' };
@@ -564,6 +598,8 @@ function parseSarif(document, source = sarifSource(document)) {
     const driver = run.tool?.driver || {};
     const rules = new Map([...(driver.rules || []), ...(run.tool?.extensions || []).flatMap(ext => ext.rules || [])].filter(rule => rule?.id).map(rule => [rule.id, rule]));
     for (const item of run.results || []) {
+      // A result the producer suppressed (accepted, or no status given) is not a finding to review, as in code scanning.
+      if ((item.suppressions || []).some(entry => !entry?.status || entry.status === 'accepted')) continue;
       const loc = item.locations?.[0]?.physicalLocation;
       const rule = rules.get(item.ruleId) || (Number.isInteger(item.ruleIndex) ? driver.rules?.[item.ruleIndex] : undefined);
       const ruleId = item.ruleId || rule?.id;
@@ -582,15 +618,37 @@ function parseSarif(document, source = sarifSource(document)) {
         ...(source === 'sarif' ? {} : { tuning: { scanner: source, rule: ruleId, path: loc?.artifactLocation?.uri, line: loc?.region?.startLine } }) });
     }
   }
-  const target = { codesonar: 'CodeSonar analysis', 'datadog-saist': 'Datadog SAIST scan' }[source] || 'SARIF results';
+  const target = { codesonar: 'CodeSonar analysis', 'datadog-saist': 'Datadog SAIST scan', 'owasp-abap': 'OWASP ABAP Code Scanner' }[source] || 'SARIF results';
   return { target, host: '', scanDate: dateOf(document.runs[0]?.invocations?.[0]?.endTimeUtc || ''), findings };
+}
+
+const ABAP_SEVERITY = { Critical: 'CRITICAL', High: 'HIGH', Medium: 'MEDIUM', Low: 'LOW', Info: 'INFO' };
+/** The ABAP scanner's Message is the matched source line: literals from secret checks are removed before anything else sees it. */
+function parseAbapXlsx(rows) {
+  const findings = [];
+  for (const row of rows.slice(1)) {
+    const [severity, title, file, line, message] = [...row, '', '', '', '', ''].slice(0, 5).map(value => String(value).trim());
+    if (!title && !file) continue;
+    const check = abapChecks.checkForTitle(title);
+    const meta = abapChecks.CHECKS[check];
+    let snippet = message.replace(/\s+/g, ' ').slice(0, 500);
+    if (abapChecks.SECRET_CHECKS.has(check)) snippet = snippet.replace(/'[^']*'|`[^`]*`|"[^"]*"/g, "'[REDACTED]'").replace(/\b\d{3}-?\d{2}-?\d{4}\b/g, '[REDACTED]');
+    const path = file.replaceAll('\\', '/');
+    const lineNumber = /^\d+(?:\.0)?$/.test(line) ? Math.trunc(Number(line)) : undefined;
+    findings.push({ ...codeFinding({ originalId: `${check}; ${path}:${lineNumber || ''}`, rule: check, title, severity: ABAP_SEVERITY[severity] || ABAP_SEVERITY[meta?.[1]] || 'MEDIUM',
+      scannerSeverity: severity, cwe: meta?.[3] ? `CWE-${meta[3]}` : undefined, description: `${title}${meta ? ` (${meta[2]})` : ''}. Matched line: ${snippet || 'not recorded'}`,
+      file: path, line: lineNumber, classification: { check, vulnerabilityType: meta?.[2] } }), scanner: 'owasp-abap',
+      tuning: { scanner: 'owasp-abap', rule: check, path, line: lineNumber,
+        fingerprint: crypto.createHash('sha256').update(`${check}\0${message.replace(/\s+/g, ' ').trim().toLowerCase()}`).digest('hex').slice(0, 32) } });
+  }
+  return { target: 'OWASP ABAP Code Scanner report', host: '', scanDate: '', findings };
 }
 
 /** Report parser for each supported source:format. */
 const PARSERS = {
   'invicti:xml': parseInvictiXml, 'invicti:json': parseInvictiJson, 'invicti:pdf': invictiFromPdf,
   'mobsf:json': parseMobsf, 'mobsf:pdf': mobsfFromPdf,
-  'tickets:json': parseTickets, 'semgrep:json': parseSemgrep, 'trivy:json': parseTrivy, 'sarif:json': parseSarif, 'codesonar:json': document => parseSarif(document, 'codesonar'), 'datadog-saist:json': document => parseSarif(document, 'datadog-saist'),
+  'tickets:json': parseTickets, 'semgrep:json': parseSemgrep, 'trivy:json': parseTrivy, 'sarif:json': parseSarif, 'codesonar:json': document => parseSarif(document, 'codesonar'), 'datadog-saist:json': document => parseSarif(document, 'datadog-saist'), 'owasp-abap:json': document => parseSarif(document, 'owasp-abap'), 'owasp-abap:xlsx': parseAbapXlsx,
   'defectdojo:json': parseDojo, 'sonarqube:json': parseSonar, 'generic:pdf': genericFromPdf,
 };
 
@@ -618,7 +676,7 @@ const evidenceFor = finding => ({ id: finding.id, originalId: finding.originalId
   description: clip(finding.description, 1500) || undefined, scannerRemediation: clip(finding.remediation, 800) || undefined,
   request: clip(finding.request, 1500) || undefined, response: clip(finding.response, 2000) || undefined, passiveObservations: finding.passive.length ? finding.passive : undefined });
 
-const SCANNER_DESCRIPTION = { mobsf: 'MobSF mobile static analysis report', invicti: 'Invicti DAST report', defectdojo: 'DefectDojo findings export report', sonarqube: 'SonarQube issues/hotspots export report', generic: 'scanner PDF', semgrep: 'Semgrep static analysis', trivy: 'Trivy scan', sarif: 'SARIF scanner results', codesonar: 'CodeSonar static analysis (SARIF)', 'datadog-saist': 'Datadog SAIST AI-native SAST (SARIF)', tickets: 'issue tracker tickets' };
+const SCANNER_DESCRIPTION = { mobsf: 'MobSF mobile static analysis report', invicti: 'Invicti DAST report', defectdojo: 'DefectDojo findings export report', sonarqube: 'SonarQube issues/hotspots export report', generic: 'scanner PDF', semgrep: 'Semgrep static analysis', trivy: 'Trivy scan', sarif: 'SARIF scanner results', codesonar: 'CodeSonar static analysis (SARIF)', 'datadog-saist': 'Datadog SAIST AI-native SAST (SARIF)', 'owasp-abap': 'OWASP ABAP Code Scanner (SAP ABAP static analysis)', tickets: 'issue tracker tickets' };
 function triagePrompt(parsed, batch, { workspace, filename, supportingEvidence }) {
   const scanner = SCANNER_DESCRIPTION[parsed.source];
   return [`Triage ${batch.length} finding(s) from a ${scanner} the user uploaded manually (${JSON.stringify(filename)}; target ${JSON.stringify(parsed.target || 'not recorded')}).`,
@@ -814,7 +872,7 @@ function reportMarkdown(parsed, verdicts, { filename, workspace, model, warning,
   const lines = [`# Finding Review: ${scanner} ${scope}`, '',
     `**Status**: ${status.replace(/\s+/g, ' ')}`, `**Date**: ${uploadedAt.toISOString().slice(0, 10)}`,
     `**Input**: ${filename.replace(/[\n|]/g, ' ')} (${parsed.source === 'generic' ? scanner : `${scanner} ${parsed.format.toUpperCase()}`} report, uploaded to the Workbench)`,
-    `**Scanner**: ${({ mobsf: 'MobSF (mobile static analysis)', invicti: 'Invicti DAST', defectdojo: 'DefectDojo (aggregated scanner findings)', sonarqube: 'SonarQube (static analysis)', generic: 'Generic scanner PDF', semgrep: 'Semgrep', trivy: 'Trivy', sarif: 'SARIF', codesonar: 'CodeSonar (static analysis)', 'datadog-saist': 'Datadog SAIST (AI-native SAST; its AI validation is a scanner opinion, not a verdict)', tickets: 'Tracker tickets (scanner origin per finding)' })[parsed.source]}`, `**Target**: ${target}`, `**Scan date**: ${parsed.scanDate || 'not recorded'}`,
+    `**Scanner**: ${({ mobsf: 'MobSF (mobile static analysis)', invicti: 'Invicti DAST', defectdojo: 'DefectDojo (aggregated scanner findings)', sonarqube: 'SonarQube (static analysis)', generic: 'Generic scanner PDF', semgrep: 'Semgrep', trivy: 'Trivy', sarif: 'SARIF', codesonar: 'CodeSonar (static analysis)', 'datadog-saist': 'Datadog SAIST (AI-native SAST; its AI validation is a scanner opinion, not a verdict)', 'owasp-abap': 'OWASP ABAP Code Scanner (pattern-based; matched lines need data-flow review)', tickets: 'Tracker tickets (scanner origin per finding)' })[parsed.source]}`, `**Target**: ${target}`, `**Scan date**: ${parsed.scanDate || 'not recorded'}`,
     `**Source context**: ${workspace ? workspace.repoPath : 'no repository selected'}`, `**Findings reviewed**: ${reviewed}`,
     `**Reviewed by**: ${AGENT_ID}`, '', '## TIER 1 — EXECUTIVE SUMMARY', '',
     reviewed ? `Threatlint reviewed ${reviewed} of ${parsed.findings.length} ${scanner} finding(s) for ${target}: ${summary.tp} true positive and ${summary.fp} false positive. ${summary.unverified} true-positive finding(s) remain unverified.${untriaged ? ` ${untriaged} finding(s) could not be reviewed and defaulted to TRUE POSITIVE (unverified).` : ''} A precautionary classification is not a verified vulnerability.`

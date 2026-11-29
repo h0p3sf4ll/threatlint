@@ -62,7 +62,7 @@ function createSecurityScanner({ store, scannerPolicies, integrations = {}, onSc
     const session = sessionFor(body.sessionId);
     checkIdle(session);
     const engines = body.engines ?? [];
-    if (!Array.isArray(engines) || engines.length > 2 || engines.some(engine => !['semgrep', 'trivy'].includes(engine))) throw new HttpError('Choose supported scanner engines');
+    if (!Array.isArray(engines) || engines.length > 3 || engines.some(engine => !['semgrep', 'trivy', 'mobsf'].includes(engine))) throw new HttpError('Choose supported scanner engines');
     if ([...scans.values()].filter(item => item.status === 'running').length >= 3) throw new HttpError('Three scans are already running', 429);
     const id = crypto.randomUUID();
     const controller = new AbortController();

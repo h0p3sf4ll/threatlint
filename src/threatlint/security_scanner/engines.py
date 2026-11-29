@@ -19,7 +19,8 @@ from threatlint.assurance.sast import _severity
 from .normalize import finding, MAX_FINDINGS
 from .snapshot import ScannerError
 
-ENGINE_CATEGORIES = {"semgrep": ["sast"], "trivy": ["sca", "secrets", "iac"]}
+ENGINE_CATEGORIES = {"semgrep": ["sast"], "trivy": ["sca", "secrets", "iac"], "mobsf": ["sast"]}
+ENGINE_EXECUTABLE = {"semgrep": "semgrep", "trivy": "trivy", "mobsf": "mobsfscan"}
 
 
 class EngineUnavailable(ScannerError):
@@ -40,6 +41,8 @@ def reviewed_trivy_policy(root: str) -> dict:
     policy = {}
     for entry in entries:
         kind, relative = entry.get("kind"), entry.get("path", "")
+        if kind == "mobsf":
+            continue  # MobSF exceptions are applied by security_scanner.mobile after its scan.
         if kind not in {"vulnerabilities", "misconfigurations", "secrets", "licenses"} or not isinstance(relative, str):
             raise ScannerError("Reviewed Trivy policy has an invalid finding scope")
         if not relative or Path(relative).is_absolute() or any(part in {"..", "."} for part in relative.split("/")) or re.search(r"[\r\n*?\[\]{}]", relative):
@@ -149,9 +152,14 @@ def _run(args: list[str], root: str, env: dict):
             process.wait(timeout=10)
 
 
-def run_engine(engine: str, root: str):
+def run_engine(engine: str, root: str, profile: dict | None = None):
     from threatlint.tls import tool_env
     environment = tool_env()
+    if engine == "mobsf":
+        from . import mobile
+        completed, provenance = mobile.run(root, profile or {"platforms": []}, _run)
+        completed.provenance = provenance
+        return completed
     if engine == "semgrep":
         from threatlint import semgrep_platform
         from threatlint import semgrep_engine
@@ -232,8 +240,20 @@ def external_scans(files: dict[str, bytes], requested: list[str], *, runner=run_
                   "detail": "Available but not requested; opt-in may download rules or vulnerability databases."}
         if engine == "semgrep":
             status["mode"] = "auto"
-        if not which(engine):
-            status.update(status="unavailable", detail=f"{engine} is not installed; its detection coverage was not evaluated.")
+        profile = None
+        if engine == "mobsf":
+            from . import mobile
+            profile = mobile.mobile_profile(files)
+            status["detail"] = "Runs for Android and iOS apps; opt-in."
+            if profile is None or not profile["platforms"]:
+                why = "; ".join((profile or {}).get("missing") or []) or "No AndroidManifest.xml or Xcode project with mobile source was found"
+                status.update(status="not_applicable", detail=f"Not a mobile app: {why}.")
+                statuses.append(status)
+                continue
+            status["platforms"] = profile["platforms"]
+        if not which(ENGINE_EXECUTABLE[engine]):
+            hint = " Install it with `pip install mobsfscan`." if engine == "mobsf" else ""
+            status.update(status="unavailable", detail=f"{ENGINE_EXECUTABLE[engine]} is not installed; its detection coverage was not evaluated.{hint}")
         elif engine in requested:
             try:
                 # Engines see only the bounded captured text snapshot, never repository hooks/config outside it.
@@ -242,18 +262,26 @@ def external_scans(files: dict[str, bytes], requested: list[str], *, runner=run_
                         target = Path(directory) / name
                         target.parent.mkdir(parents=True, exist_ok=True)
                         target.write_bytes(data)
-                    completed = runner(engine, directory)
+                    completed = runner(engine, directory, profile) if engine == "mobsf" else runner(engine, directory)
                     if completed.returncode != 0:
                         raise ScannerError("Engine exited unsuccessfully")
                     payload = json.loads(completed.stdout)
                     if not isinstance(payload, dict):
                         raise ScannerError("Engine returned an invalid object")
-                    normalized = (normalize_semgrep if engine == "semgrep" else normalize_trivy)(payload, directory, files)
+                    excepted = 0
+                    if engine == "mobsf":
+                        from . import mobile
+                        normalized, excepted = mobile.normalize(payload, directory, files, _path, mobile.reviewed_exceptions(directory))
+                    else:
+                        normalized = (normalize_semgrep if engine == "semgrep" else normalize_trivy)(payload, directory, files)
                     findings.extend(normalized)
-                    partial = (bool(payload.get("errors")) if engine == "semgrep" else False) or len(normalized) >= MAX_FINDINGS
+                    partial = (bool(payload.get("errors")) if engine in ("semgrep", "mobsf") else False) or len(normalized) >= MAX_FINDINGS
                     status.update(status="partial" if partial else "completed", findings=len(normalized),
                                   detail="Engine reported incomplete coverage." if partial else "Scanned the bounded text snapshot; engine matches require review.")
                     status["provenance"] = getattr(completed, "provenance", engine_provenance(engine, completed.stdout if engine == "semgrep" else "{}"))
+                    if engine == "mobsf":
+                        status["provenance"]["reviewedExceptions"] = excepted
+                        status["detail"] = f"Scanned {', '.join(profile['platforms'])} source with Threatlint's reviewed ruleset; matches require review."
                     if engine == "semgrep":
                         status["mode"] = status["provenance"].get("engineMode", "unrecorded")
                         status["descriptor"] = status["provenance"].get("descriptor", "Semgrep engine mode not recorded")

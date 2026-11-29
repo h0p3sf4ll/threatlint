@@ -126,7 +126,7 @@
     $('security-auto-fix').checked = false;
     state.busy = true; controls(); status('Scanning the selected workspace. Coverage and engine status will appear with the results…');
     try {
-      const engines = ['semgrep', 'trivy'].filter(id => $(`security-${id}`).checked);
+      const engines = ['semgrep', 'trivy', 'mobsf'].filter(id => $(`security-${id}`)?.checked);
       const started = await request('/api/security-scanner/scans', { sessionId: state.session.id, engines });
       if (generation !== state.generation) return;
       state.activeScan = started.id; controls();

@@ -53,7 +53,7 @@ function registerWorkflowTools({ tool, z, id, workspace, securityScanner, review
       return scan;
     };
     tool('start_scan', 'Start a repository security scan; select optional installed Semgrep/Trivy engines and poll get_scan.', {
-      sessionId: id, engines: z.array(z.enum(['semgrep', 'trivy'])).max(2).optional(), ...confirm,
+      sessionId: id, engines: z.array(z.enum(['semgrep', 'trivy', 'mobsf'])).max(3).optional(), ...confirm,
     }, ({ sessionId, engines }) => { workspace(sessionId); return securityScanner.start({ sessionId, engines }); }, external);
     tool('list_scans', 'List scans in the selected workspace, with bounded pagination.', { sessionId: id, ...paging }, ({ sessionId, ...input }) => {
       workspace(sessionId); return page(securityScanner.list(sessionId).map(({ id, sessionId, status, startedAt, finishedAt, coverage, requestedEngines, findings }) =>
