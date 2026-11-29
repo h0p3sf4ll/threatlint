@@ -116,7 +116,7 @@ Temporary review copies are normally removed afterward. Cleanup errors are repor
 
 You should be able to open the Workbench or run `threatlint --help`. A sample report is labelled synthetic; it is not a scan of your code. A real review should name inspected evidence and distinguish completed checks from proposed tests.
 
-For a missing command, use the installation interpreter. For missing native commands, restart the client after installation. For missing credentials, run `threatlint setup --check` and follow [AWS Parameter Store](aws-parameters.md) or the relevant integration guide. For missing exports, see [No Word file](reports.md#no-word-file).
+For a missing command, use the installation interpreter. For missing native commands, restart the client after installation. For missing credentials, run `threatlint setup --check` and follow [AWS Parameter Store](aws-parameters.md) or the relevant integration guide. For missing exports, see [No PDF file](reports.md#no-pdf-file).
 
 ## Next steps
 
