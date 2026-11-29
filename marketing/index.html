@@ -70,14 +70,19 @@
     </section>
 
     <section class="featured-post container" aria-labelledby="featured-title">
-      <a class="featured-media" href="/blog/2shell-code-scanning/" tabindex="-1" aria-hidden="true">
-        <img src="/assets/blog/php2shell-attack-path.svg" width="960" height="300" alt="">
-      </a>
+      <div class="featured-media">
+        <a href="/blog/2shell-code-scanning/" tabindex="-1" aria-hidden="true"><img src="/assets/blog/php2shell-attack-path.svg" width="960" height="300" alt=""></a>
+        <ul class="featured-facts" aria-label="PHP2Shell at a glance">
+          <li><strong>9.2</strong><span>CVSS v4 score</span></li>
+          <li><strong>KEV</strong><span>on CISA's exploited list</span></li>
+          <li><strong>RCE</strong><span>no login needed</span></li>
+        </ul>
+      </div>
       <div class="featured-copy">
         <div class="section-kicker">FEATURED BRIEFING</div>
-        <h2 id="featured-title"><a href="/blog/2shell-code-scanning/">PHP2Shell and the *-Shell family: find every exposure across your repositories in one scan</a></h2>
-        <p>PHP2Shell lets attackers run code through the PHP runtime itself, so every PHP app on an affected version is exposed. With React2Shell, WP2Shell, Node2Shell, Log4Shell, Spring4Shell, Text4Shell and Java4Shell, the *-Shell family covers most server stacks. ThreatLint checks every repository and branch your GitHub and Azure DevOps access covers, flags lines that have no fix, and tells you exactly what to upgrade.</p>
-        <div class="featured-byline"><img src="/assets/authors/amelio-wright.jpg" width="32" height="32" alt=""><span>By <a href="https://www.linkedin.com/in/ameliowright" target="_blank" rel="noopener noreferrer author">Amelio Wright, MBA</a> · 8 min read</span></div>
+        <h2 id="featured-title"><a href="/blog/2shell-code-scanning/">PHP2Shell and the <span class="nowrap">*-Shell</span> family: find every exposure across your repositories in one scan</a></h2>
+        <p>PHP2Shell lets attackers run code through the PHP runtime itself, so every PHP app on an affected version is exposed. With React2Shell, WP2Shell, Node2Shell, Log4Shell, Spring4Shell, Text4Shell and Java4Shell, the *-Shell family covers most server stacks. ThreatLint checks every repository and branch your GitHub, GitLab, Azure DevOps and Bitbucket access covers, flags lines that have no fix, and tells you exactly what to upgrade.</p>
+        <div class="featured-byline"><img src="/assets/authors/amelio-wright.jpg" width="36" height="36" alt=""><span>By <a href="https://www.linkedin.com/in/ameliowright" target="_blank" rel="noopener noreferrer author">Amelio Wright, MBA</a> · 8 min read</span></div>
         <div class="actions"><a class="button button-primary" href="/blog/2shell-code-scanning/">Read the briefing <span aria-hidden="true">→</span></a><a class="button button-outline" href="/blog/2shell-code-scanning/#run-it">How to run it <span aria-hidden="true">→</span></a></div>
         <p class="featured-contact">Questions or support: <a href="mailto:amelio@threatlint.dev">amelio@threatlint.dev</a></p>
       </div>
