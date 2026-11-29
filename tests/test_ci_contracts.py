@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -65,7 +66,7 @@ LEGACY = tuple(f"azure-{stem}" for stem in LEGACY_REPORT_SLUGS)
 
 
 def _legacy(stem):
-    declares = ("provider", "fail_on") if stem == "red-team" else ("provider", "gate", "fail_on")
+    declares = ("provider", "gate", "fail_on")
     traits = ("appsec-artifacts", "literal-mode")
     return Variant(f"azure-{stem}", f"azure-pipelines/{stem}.yml", "azure", traits, declares)
 
@@ -794,9 +795,6 @@ DRIFT = {
         "fail_on: none|medium|high|critical",
         "provider: claude|openai|github-models|none",
     ],
-    # red-team.yml reads parameters.gateMode but never declares it, so GATE_MODE is empty and
-    # gate_report.py is called with --mode "" whenever gateSeverity is set.
-    ("azure-red-team", "declared"): ["parameters.gateMode"],
     # Red team is advisory: its gate is off unless the caller sets gateSeverity.
     ("azure-red-team", "defaults"): ["fail_on: '' instead of 'high'"],
     # auto-fix pushes a branch, so it keeps the checkout credentials. It is the one write-enabled
@@ -1046,6 +1044,33 @@ def test_given_two_commits_when_the_runner_plans_a_run_then_the_base_is_the_prev
     base, head = re.search(r" range=([0-9a-f]{40})\.\.([0-9a-f]{40}) gate=", result.stdout).groups()
     assert result.returncode == 0, result.stderr
     assert base != head
+
+
+@pytest.mark.parametrize("mode, code", [("warn", 0), ("fail", 1), ("", 2)])
+def test_given_a_report_over_the_threshold_when_the_gate_runs_then_only_a_named_mode_decides(
+    tmp_path, mode, code
+):
+    report = tmp_path / "report.md"
+    lines = [
+        "### [RT-001] — Reachable admin API",
+        "**Severity**: CRITICAL",
+        "**Confidence**: CONFIRMED",
+    ]
+    report.write_text("\n".join(lines), encoding="utf-8")
+    script = str(ROOT / ".github" / "scripts" / "gate_report.py")
+    arguments = ["--report", str(report), "--severity", "CRITICAL", "--mode", mode]
+    ci_markers = ("GITHUB_ACTIONS", "TF_BUILD")
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("APPSEC_") and name not in ci_markers
+    }
+
+    result = subprocess.run([sys.executable, script, *arguments], capture_output=True, env=env)
+
+    # An empty mode is a usage error, not a verdict: a pipeline that hands the gate a parameter
+    # it never declared fails this step whatever the report says.
+    assert result.returncode == code
 
 
 # --- The checkers bite: real variants broken in memory -------------------------------------------

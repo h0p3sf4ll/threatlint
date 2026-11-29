@@ -28,6 +28,10 @@ parameters:
   - name: gateSeverity
     type: string
     default: ''  # empty = no gate (red-team is advisory by default)
+  - name: gateMode
+    type: string
+    default: warn
+    values: [warn, fail]
   - name: minIssueSeverity
     type: string
     default: CRITICAL
