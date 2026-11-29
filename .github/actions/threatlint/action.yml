@@ -144,7 +144,7 @@ runs:
         base="${TL_BASE:-${EVENT_PR_BASE:-${EVENT_BEFORE:-}}}"
         head="${TL_HEAD:-${EVENT_PR_HEAD:-$GITHUB_SHA}}"
         if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-          base="$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)"
+          base="$(git rev-parse --quiet --verify HEAD~1 2>/dev/null || git rev-parse HEAD)"
         fi
         if [[ -n "$TL_FINDINGS" && ! -f "$TL_FINDINGS" ]]; then echo "::error::findings-file does not exist"; exit 1; fi
         {

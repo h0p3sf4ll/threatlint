@@ -84,7 +84,7 @@ if [ -z "$base" ] && [ -n "$TL_BASE_BRANCH" ]; then
   git fetch --quiet --no-tags origin "+refs/heads/$TL_BASE_BRANCH:refs/remotes/origin/$TL_BASE_BRANCH" 2>/dev/null || true
   base="$(git merge-base HEAD "origin/$TL_BASE_BRANCH" 2>/dev/null || true)"
 fi
-[ -n "$base" ] || base="$(git rev-parse HEAD~1 2>/dev/null || echo "$head")"
+[ -n "$base" ] || base="$(git rev-parse --quiet --verify HEAD~1 2>/dev/null || echo "$head")"
 mkdir -p "$TL_OUTPUT_DIR"
 output="$(cd "$TL_OUTPUT_DIR" && pwd)"
 report="$output/threatlint-$TL_AGENT.md"

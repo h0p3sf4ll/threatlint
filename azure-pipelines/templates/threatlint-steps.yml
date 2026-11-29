@@ -103,7 +103,7 @@ steps:
         git fetch --quiet --no-tags origin "$target_branch" 2>/dev/null || true
         base="$(git merge-base HEAD "origin/$target_branch" 2>/dev/null || true)"
       fi
-      [ -n "$base" ] || base="$(git rev-parse HEAD~1 2>/dev/null || echo "$head")"
+      [ -n "$base" ] || base="$(git rev-parse --quiet --verify HEAD~1 2>/dev/null || echo "$head")"
       echo "##vso[task.setvariable variable=TL_MODE]$mode"
       echo "##vso[task.setvariable variable=TL_BASE]$base"
       echo "##vso[task.setvariable variable=TL_HEAD]$head"

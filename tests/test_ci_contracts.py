@@ -649,6 +649,20 @@ def tool_problems(text, reference, required=False):
     return problems
 
 
+UNVERIFIED_PARENT = re.compile(r"git rev-parse (?!--quiet --verify )[^\n|)]*HEAD~1")
+
+
+def diff_base_problems(text):
+    """A script that falls back to the previous commit asks git to verify it, quietly.
+
+    A clone holding one commit has no HEAD~1. Plain `git rev-parse HEAD~1` then prints the
+    unresolved "HEAD~1" before it fails, so `|| echo "$head"` adds the head to it and the diff
+    base is two lines. With `--quiet --verify` git prints nothing and the fallback stands alone.
+    """
+    unverified = UNVERIFIED_PARENT.search(text)
+    return ["falls back to HEAD~1 without --quiet --verify"] if unverified else []
+
+
 # --- Contracts: which variants each applies to, and its checker --------------------------------
 
 
@@ -720,6 +734,7 @@ CONTRACTS = {
     ),
     "script-root": (_everywhere, lambda v, text: script_root_problems(text)),
     "tools": (_everywhere, _tools),
+    "diff-base": (_everywhere, lambda v, text: diff_base_problems(text)),
 }
 CASES = [
     (variant.name, contract)
@@ -1013,15 +1028,24 @@ def test_given_each_documented_value_when_the_runner_plans_a_run_then_it_accepts
 
 
 @POSIX_SHELL
-def test_given_a_single_commit_when_the_runner_plans_a_run_then_the_base_is_two_lines(tmp_path):
+def test_given_a_single_commit_when_the_runner_plans_a_run_then_the_base_is_the_head(tmp_path):
     result = _dry_run(tmp_path, commits=1)
 
-    # Defect, pinned as it is today: with no parent commit `git rev-parse HEAD~1` prints the
-    # unresolved "HEAD~1" before it fails, so the fallback appends the head to it and the base is
-    # two lines. It should be the head alone (`git rev-parse --verify --quiet HEAD~1`). The Azure
-    # steps template and the GitHub action carry the same fallback.
+    # With no parent commit there is nothing to diff against: the range is head..head, one line.
     assert result.returncode == 0, result.stderr
-    assert re.search(r"range=HEAD~1\n([0-9a-f]{40})\.\.\1 gate=", result.stdout)
+    assert re.search(r"(?m) range=([0-9a-f]{40})\.\.\1 gate=", result.stdout)
+    assert "HEAD~1" not in result.stdout
+
+
+@POSIX_SHELL
+def test_given_two_commits_when_the_runner_plans_a_run_then_the_base_is_the_previous_commit(
+    tmp_path,
+):
+    result = _dry_run(tmp_path, commits=2)
+
+    base, head = re.search(r" range=([0-9a-f]{40})\.\.([0-9a-f]{40}) gate=", result.stdout).groups()
+    assert result.returncode == 0, result.stderr
+    assert base != head
 
 
 # --- The checkers bite: real variants broken in memory -------------------------------------------
@@ -1201,6 +1225,13 @@ MUTATIONS = [
         '--allowedTools "Read,Grep,Glob,Bash"',
         '--allowedTools "Read,Grep,Glob,Bash,Write"',
         ["allows Read,Grep,Glob,Bash,Write"],
+    ),
+    (
+        "azure-steps",
+        "diff-base",
+        "git rev-parse --quiet --verify HEAD~1",
+        "git rev-parse HEAD~1",
+        ["falls back to HEAD~1 without --quiet --verify"],
     ),
     # The other direction: once a drifted variant is fixed, its DRIFT row stops matching.
     ("github-reusable", "refs", "        default: main\n", "", []),
@@ -1579,6 +1610,10 @@ BROKEN = {
         lambda: tool_problems("npx claude -p hi", "Read,Grep,Glob,Bash", True),
         ["passes no --allowedTools"],
     ),
+    "a fallback to a previous commit that may not exist": (
+        lambda: diff_base_problems('base="$(git rev-parse HEAD~1 2>/dev/null || echo "$head")"'),
+        ["falls back to HEAD~1 without --quiet --verify"],
+    ),
 }
 
 
@@ -1625,6 +1660,11 @@ SOUND = {
     "only declared parameters": lambda: undeclared_references(SOUND_AZURE, "azure"),
     "helper scripts from the pinned checkout": lambda: script_root_problems(
         SOUND_AZURE + SOUND_RUNNER_STEP
+    ),
+    "a verified fallback, a merge base, and HEAD~1 as a word": lambda: diff_base_problems(
+        'base="$(git rev-parse --quiet --verify HEAD~1 || echo "$head")"\n'
+        'BASE=$(git merge-base HEAD origin/main 2>/dev/null || echo "HEAD~1")\n'
+        "head=$(git rev-parse HEAD)  # then HEAD~1"
     ),
 }
 
