@@ -86,6 +86,11 @@ jobs:
           find web/release -maxdepth 1 -type f -name 'Threatlint-*' \
             \( -name '*.dmg' -o -name '*.zip' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \) \
             -exec cp {} dist/ \;
+          # AppImage and deb name x64 "x86_64" and "amd64"; the site links to stable "-x64" names.
+          for file in dist/Threatlint-linux-x86_64.* dist/Threatlint-linux-amd64.*; do
+            [ -e "$file" ] || continue
+            mv "$file" "$(printf '%s' "$file" | sed -e 's/-x86_64\./-x64./' -e 's/-amd64\./-x64./')"
+          done
           ls -l dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
