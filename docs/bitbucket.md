@@ -5,6 +5,12 @@ description: "Connect Bitbucket workspaces and servers to browse and review repo
 
 # Bitbucket Cloud and Data Center
 
+:::info At a glance
+- **What it's for:** Connect Bitbucket Cloud or Data Center to browse, review and scan repositories and open proposed-fix pull requests.
+- **Who it's for:** Teams whose code is in Bitbucket.
+- **Before you start:** A Bitbucket API or access token with repository read access (write access only for pull requests).
+:::
+
 Threatlint works with Bitbucket Cloud (bitbucket.org) and self-hosted Bitbucket Data Center the same way it works with GitHub and Azure DevOps. You can:
 
 - browse and check out repositories for a review

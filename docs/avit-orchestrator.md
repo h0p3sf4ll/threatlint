@@ -5,6 +5,12 @@ description: "Manage an AVIT queue, run bounded batches, and recover safely from
 
 # AVIT orchestrator
 
+:::info At a glance
+- **What it's for:** Run large ServiceNow AVIT queues in safe, resumable batches.
+- **Who it's for:** Teams processing many AVITs.
+- **Before you start:** A working ServiceNow AVIT setup.
+:::
+
 Batch reviews need a reliable answer to “what ran, what failed, and what is safe to
 retry?” The orchestrator records that local queue state and limits concurrent work.
 **It does not fetch, review, or close ServiceNow AVITs.** Your Python handlers perform

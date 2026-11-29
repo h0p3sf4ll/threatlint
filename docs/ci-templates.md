@@ -5,6 +5,12 @@ description: "Add reusable Threatlint checks to GitHub Actions, Azure Pipelines,
 
 # Reusable CI templates
 
+:::info At a glance
+- **What it's for:** Add Threatlint checks to GitHub Actions, Azure Pipelines, Bitbucket Pipelines or Jenkins with ready-made templates.
+- **Who it's for:** Whoever maintains your build pipelines.
+- **Before you start:** Permission to edit pipeline files and store secrets.
+:::
+
 Review evidence before blocking merges. Start with one agent in **warn** mode,
 then opt into comments, Code Scanning, or blocking. These generic analysis
 templates publish reports, not source commits.

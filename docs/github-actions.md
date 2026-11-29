@@ -5,6 +5,12 @@ description: "Run security reviews in GitHub Actions and configure the permissio
 
 # GitHub Actions
 
+:::info At a glance
+- **What it's for:** Run Threatlint reviews automatically in GitHub Actions on pull requests and schedules.
+- **Who it's for:** Teams using GitHub for code and CI.
+- **Before you start:** Admin access to the repository and a model provider key stored as a secret.
+:::
+
 Put evidence beside a change, then decide what should block a merge. Start with
 the [warn-mode, report-only caller](ci-templates.md#60-second-setup). It disables
 PR comments and Code Scanning and needs only `contents: read` with the OpenAI

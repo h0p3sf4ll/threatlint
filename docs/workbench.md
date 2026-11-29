@@ -5,6 +5,12 @@ description: Open source code, run scans and specialist reviews, and work with f
 
 # Use the Workbench
 
+:::info At a glance
+- **What it's for:** A tour of the Workbench: connecting code, scanning, running specialist reviews and working with findings.
+- **Who it's for:** Everyone using the web or desktop app.
+- **Before you start:** Threatlint open. A model provider only for AI reviews.
+:::
+
 The Workbench brings source code, security scans, specialist reviews, and findings into one place. Start with a small repository and one question. Follow the [Quickstart](learning.md) for a first scan.
 
 <a name="requirements-and-first-launch"></a>
@@ -121,7 +127,7 @@ Open **Finding triage** and choose **Finding source**. The current source option
 - **Jira, Azure DevOps Boards, or GitHub Issues:** configure that system's dedicated connection under **Settings → Scanning & triage**, enter ticket IDs, and choose **Triage tickets**. Optionally select the current workspace or supply a source link and branch. The tickets are imported into a consolidated Finding Review; a ticket's text alone is not proof of its scanner claim.
 - **Scan report upload:** choose **Upload a scan report**, provide the scanner's complete export, and check the extracted findings. Select source at the scanned revision where available, and add sanitized supporting evidence for deployment-specific claims.
 
-Supported upload formats are **Invicti XML/JSON/PDF, MobSF JSON/PDF, DefectDojo JSON, SonarQube issues/hotspots JSON, Semgrep JSON, Trivy JSON, and SARIF**. **Auto-detect** can also extract identifiable findings from other scanner PDFs with selectable text. Upload one file up to 25 MB; image-only PDFs need OCR outside Threatlint. See [Supported uploaded reports](reports.md#supported-uploaded-reports) for exact shapes and limits. Architecture and design attachments under **Add supporting docs** remain context for a specialist review rather than a scanner import.
+Supported upload formats are **Invicti XML/JSON/PDF, MobSF JSON/PDF, DefectDojo JSON, SonarQube issues/hotspots JSON, Semgrep JSON, Trivy JSON, SARIF (including CodeSonar and Datadog SAIST), and the OWASP ABAP Code Scanner XLSX report**. **Auto-detect** can also extract identifiable findings from other scanner PDFs with selectable text. Upload one file up to 25 MB; image-only PDFs need OCR outside Threatlint. See [Supported uploaded reports](reports.md#supported-uploaded-reports) for exact shapes and limits. Architecture and design attachments under **Add supporting docs** remain context for a specialist review rather than a scanner import.
 
 Model triage uses **Settings → Model provider**. **Import without review** makes no model request and saves unverified true positives with a not-triaged explanation. Inspect each disposition, evidence gap, and coverage note before deciding on an action. Do not treat an imported scanner verdict as independently verified.
 

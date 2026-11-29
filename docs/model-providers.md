@@ -3,6 +3,12 @@ title: Choose a model provider
 description: Connect a local model, API provider, or signed-in CLI for security reviews.
 ---
 
+:::info At a glance
+- **What it's for:** Connect the AI model that powers reviews, threat models and finding triage: Claude, OpenAI, Gemini, Bedrock, Copilot, Codex or a local model.
+- **Who it's for:** Anyone moving beyond scans to AI reviews.
+- **Before you start:** An account with one provider (an API key) or a signed-in Claude Code or Codex app, and permission to send code to it.
+:::
+
 Choose one provider for your first review. Sample reports and the built-in [security scanner](security-scanner.md) do not need a model.
 
 ## Before you start

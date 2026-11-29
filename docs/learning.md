@@ -5,6 +5,12 @@ description: Open a workspace, run a small scan, and optionally follow up with a
 
 # Quickstart
 
+:::info At a glance
+- **What it's for:** Run your first scan, read one result, and optionally ask an AI specialist a question.
+- **Who it's for:** Anyone trying Threatlint for the first time.
+- **Before you start:** The web app or desktop app open, and a small repository you may scan. No AI model needed for the scan. Never used a terminal? Start with the [guided setup](start-here.md).
+:::
+
 Run a first scan, inspect one result, and learn how to request a focused review. The built-in baseline does not need a model account or API key.
 
 ## Before you start
@@ -15,7 +21,7 @@ Use a small repository you are authorized to inspect. You do not need to configu
 
 ## 1. Open your source
 
-In **Review code**, choose **Open repository** for an available folder, or **Connect source** to select a GitHub or Azure DevOps repository and branch. Choose **Check out & open workspace** for a connected repository.
+In **Review code**, choose **Open repository** for an available folder, or **Connect source** to select a GitHub, Azure DevOps or Bitbucket repository and branch. Choose **Check out & open workspace** for a connected repository.
 
 Desktop can open folders on your computer. The web app opens source in your server profile; it cannot browse your laptop.
 
@@ -25,7 +31,7 @@ Desktop can open folders on your computer. The web app opens source in your serv
 
 1. Set **Experience** to **Guided**.
 2. Choose **Scan my code** to open the scanner.
-3. Select the checks you want. The baseline runs without a model; installed Semgrep and Trivy engines add coverage.
+3. Select the checks you want. The baseline runs without a model; installed Semgrep, Trivy and MobSF engines add coverage (MobSF only for Android and iOS apps).
 4. Start the scan. Leave automatic fixes off for this first run.
 
 **Expected result:** findings and engine-status cards. An unavailable engine means that coverage was not obtained. Read [Scan source code](security-scanner.md) if you need to install an optional engine.

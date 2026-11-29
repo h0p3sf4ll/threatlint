@@ -5,6 +5,12 @@ description: "Use Threatlint from MCP clients, scripts, and coding assistants wi
 
 # Threatlint MCP
 
+:::info At a glance
+- **What it's for:** Use Threatlint from AI assistants and scripts (MCP) without opening the Workbench.
+- **Who it's for:** Developers who work in Claude Code, Copilot, Cursor or similar tools.
+- **Before you start:** Threatlint installed from the CLI.
+:::
+
 Use Threatlint from an MCP client without opening the browser or desktop app. Open a local
 workspace or check out a connected repository, inspect source, run scans or specialist
 reviews, review findings, and retrieve report artifacts through the same profile services
@@ -488,7 +494,7 @@ byte chunks for `md`, `json`, `docx`, or a one-finding `pdf` summary:
 
 Decode each `content` chunk from base64, concatenate decoded bytes in offset order, and repeat
 with `nextOffset` until it is `null`. Offsets count bytes, not base64 characters. The maximum
-chunk size is 256 KiB. Word output requires successful report conversion. PPTX exports the
+chunk size is 256 KiB. PDF report output requires successful report rendering. PPTX exports the
 selected `findingId`, or the primary finding when omitted. No Workbench download URL or
 server filesystem access is needed.
 PPTX artifacts are limited to 8 MiB; the profile retains eight generated presentations for

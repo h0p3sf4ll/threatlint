@@ -3,6 +3,12 @@ title: Load values from AWS Parameter Store
 description: Use an authorized AWS session to load named integration credentials without copying them into forms.
 ---
 
+:::info At a glance
+- **What it's for:** Load integration credentials from AWS Parameter Store instead of typing them into forms.
+- **Who it's for:** Teams that keep secrets in AWS.
+- **Before you start:** An AWS account and a signed-in AWS CLI profile that can read the parameters.
+:::
+
 Threatlint Desktop can load the Parameter Store values you name into its current app session. It saves references rather than decrypted secrets. Teams can also use the CLI setup wizard to import shared configuration.
 
 ## Before you start

@@ -5,6 +5,12 @@ description: "Implement and register a Threatlint integration with its connectio
 
 # Writing an integration
 
+:::info At a glance
+- **What it's for:** Build and register your own Threatlint integration.
+- **Who it's for:** Developers adding support for a new tool.
+- **Before you start:** Python experience and the Threatlint source code.
+:::
+
 New integrations are welcome. You can ship one as **your own Python package** without forking
 Threatlint, or contribute it upstream. The steps are the same either way.
 

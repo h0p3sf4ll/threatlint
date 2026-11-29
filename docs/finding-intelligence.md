@@ -5,6 +5,12 @@ description: Verify scanner findings, record review decisions, and inspect repos
 
 # Review findings
 
+:::info At a glance
+- **What it's for:** Check scanner findings against the code, record decisions, and track a repository's risk over time.
+- **Who it's for:** People triaging findings from any scanner.
+- **Before you start:** Imported or scanned findings and, ideally, the source at the scanned commit.
+:::
+
 Use **Repository risk** to bring scanner results and saved specialist reports into one review. Findings begin as unreviewed leads. A severity label or model recommendation does not establish that an issue is exploitable.
 
 ## Load the evidence

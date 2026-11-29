@@ -5,6 +5,12 @@ description: "Filter saved findings and tracker data, build dashboards, and expo
 
 # Metrics and dashboards
 
+:::info At a glance
+- **What it's for:** Filter saved findings and tracker tickets, build dashboards and export the results.
+- **Who it's for:** Leads and program owners tracking progress.
+- **Before you start:** Some saved findings; tracker connections are optional.
+:::
+
 Find the next investigation without rereading every report. **Metrics** groups saved findings,
 current-session runtime observations, and synced defect-tracker findings by severity, workspace,
 specialist, and time.

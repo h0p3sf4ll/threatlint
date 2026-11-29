@@ -5,6 +5,12 @@ description: Run static and dynamic checks from the CLI and use the combined ver
 
 # Assurance gate
 
+:::info At a glance
+- **What it's for:** Combine static and dynamic checks into one pass or fail result for CI.
+- **Who it's for:** Teams gating releases on security checks.
+- **Before you start:** Threatlint CLI and the scanners you want to include.
+:::
+
 The assurance command checks out a repository, runs static analysis, and performs the applicable dynamic stage. Use its combined verdict as a CI gate. A Critical or High finding disqualifies the run, but does not skip later scans.
 
 ```bash

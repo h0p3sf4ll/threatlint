@@ -5,6 +5,12 @@ description: Sign in to a personal or company workspace and understand where Thr
 
 # Profiles and saved settings
 
+:::info At a glance
+- **What it's for:** How sign-in works and which settings are saved where: personal, company and desktop profiles.
+- **Who it's for:** Web app users, and administrators who manage company members.
+- **Before you start:** A sign-in for the web app. The desktop app needs no account.
+:::
+
 The web app saves your work to a signed-in profile. The desktop app uses your local operating-system user profile and works without a Threatlint login.
 
 ## Sign in to the web app

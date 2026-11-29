@@ -3,16 +3,22 @@ title: Run a security scan
 description: Scan source without a model, check engine coverage, and review supported fixes.
 ---
 
+:::info At a glance
+- **What it's for:** Scan code with Threatlint's built-in checks plus Semgrep, Trivy and MobSF, and review suggested fixes.
+- **Who it's for:** Anyone who wants findings quickly, with no AI needed.
+- **Before you start:** A repository open in the Workbench. Extra scanners are optional installs.
+:::
+
 Use the security scanner to find source, secret, infrastructure, and dependency-hygiene patterns. The built-in baseline needs no model provider or additional scanner installation.
 
 ## Before you start
 
-Open an authorized repository in the [Workbench](workbench.md). Install Semgrep or Trivy only if you want their additional checks. A hosted web scan uses tools and files inside your web profile, rather than tools installed on your laptop.
+Open an authorized repository in the [Workbench](workbench.md). Install Semgrep, Trivy or mobsfscan only if you want their additional checks. A hosted web scan uses tools and files inside your web profile, rather than tools installed on your laptop.
 
 ## Run the scan
 
 1. Open **Review code → Run scanners**.
-2. Leave optional engines unchecked for a baseline scan, or select the installed **Semgrep** and/or **Trivy** engines you want.
+2. Leave optional engines unchecked for a baseline scan, or select the installed **Semgrep**, **Trivy** and **MobSF** engines you want. MobSF only runs when the workspace is an Android or iOS app; see [Scan mobile apps with MobSF](mobsf.md).
 3. Choose **Scan my code** and wait for the terminal result.
 4. Read each engine card before reviewing the findings.
 
@@ -23,6 +29,7 @@ For CLI use:
 ```bash
 threatlint security-scanner scan --repo /path/to/repository
 threatlint security-scanner scan --repo /path/to/repository --engine semgrep --engine trivy
+threatlint security-scanner scan --repo /path/to/android-app --engine mobsf
 ```
 
 The CLI prints JSON evidence. Optional engines must already be installed.
@@ -34,6 +41,7 @@ The CLI prints JSON evidence. Optional engines must already be installed.
 | `completed` | That engine returned results for the captured scope |
 | `partial` | The engine reported incomplete coverage |
 | `not_requested` | An available engine was not selected |
+| `not_applicable` | The engine does not apply to this repository, for example MobSF on a repository that is not a mobile app. The card says why |
 | `unavailable` | The engine could not run, for example because it is not installed |
 | `failed` | No successful result from that engine is claimed |
 
@@ -42,6 +50,8 @@ A completed **baseline** card does not establish that Semgrep or Trivy ran. Chec
 Semgrep uses `p/security-audit`. Threatlint selects Pro only when the current authentication and installed Pro engine pass verification; otherwise it explicitly selects Community Edition and explains that choice. A selected Pro scan that fails is not retried as Community Edition. Community scanning needs no Semgrep login.
 
 Trivy adds vulnerability-database, infrastructure, and secret checks. Its card records available database schema and update/download timestamps. The baseline's npm lockfile checks do not identify known CVEs; that requires a successful Trivy run and its database.
+
+MobSF (mobsfscan) adds Android and iOS checks, such as insecure storage, weak cryptography, WebView and logging issues. Its card lists the detected platforms and how many reviewed exceptions were applied. It always uses Threatlint's reviewed ruleset, never a `.mobsf` file from the scanned repository. See [Scan mobile apps with MobSF](mobsf.md).
 
 Overall coverage remains **partial**, even when the selected engines complete. Scans exclude git history, generated/binary content, excluded directories, unsupported files, and files over 1 MB. The snapshot is limited to 10,000 files and 30 MB; at most 2,000 findings are retained. Engines have a five-minute/20 MB output budget. The result records skipped content and reached limits. Rule sources are recorded, but an immutable registry rule revision is not pinned.
 

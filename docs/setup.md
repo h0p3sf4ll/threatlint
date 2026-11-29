@@ -3,6 +3,14 @@ title: Install Threatlint
 description: Choose the web app, desktop Workbench, or CLI and prepare your first review.
 ---
 
+:::info At a glance
+- **What it's for:** Install Threatlint as the desktop app, the command line, or a local browser Workbench, and add it to Claude Code, Copilot or Codex.
+- **Who it's for:** People who want to work on their own computer or automate reviews.
+- **Before you start:** Git and Python 3.12+ for the CLI; Node.js 22.12+ for the local Workbench. New to terminals? Follow the [guided setup](start-here.md) instead.
+:::
+
+New to terminals or Python? The [guided setup](start-here.md) walks through every step and says what success looks like at each one. This page is the complete reference.
+
 Use the interface that fits your work. You can inspect a sample report or run the built-in security scanner before configuring a model provider.
 
 ## Before you start
@@ -49,7 +57,7 @@ py -3 -m venv .venv
 $env:THREATLINT_PYTHON = (Resolve-Path '.venv\Scripts\python.exe').Path
 ```
 
-Use the same environment for later commands. If it is not activated, replace `threatlint` with the environment's Python followed by `-m threatlint`. The Windows setting above also selects that interpreter for local Workbench CLI workflows and Word conversion.
+Use the same environment for later commands. If it is not activated, replace `threatlint` with the environment's Python followed by `-m threatlint`. The Windows setting above also selects that interpreter for local Workbench CLI workflows and PDF export.
 
 For the local browser Workbench:
 

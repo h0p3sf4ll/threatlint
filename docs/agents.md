@@ -5,6 +5,12 @@ description: Choose from 24 security specialists by the question, source evidenc
 
 # Choose a specialist
 
+:::info At a glance
+- **What it's for:** Pick the right AI specialist (24 of them) for your question.
+- **Who it's for:** Anyone running a specialist review.
+- **Before you start:** A model provider.
+:::
+
 Choose the specialist that answers your question. The 24 roles use different review instructions and evidence; they are not 24 independently trained models. Start with one role, then add another when its input or decision is needed.
 
 ## Choose by outcome

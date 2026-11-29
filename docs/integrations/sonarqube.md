@@ -5,6 +5,12 @@ description: "Connect a SonarQube or SonarCloud project, review issues, post com
 
 # SonarQube integration
 
+:::info At a glance
+- **What it's for:** Review SonarQube or SonarCloud issues against the code, post decisions back, and tune SonarQube rules from reviewed evidence.
+- **Who it's for:** Teams that use SonarQube or SonarCloud.
+- **Before you start:** A SonarQube URL and user token.
+:::
+
 **Integration type: scanning tool.** SonarQube and SonarCloud analyze code themselves and own the issues
 they raise, so verdicts go through SonarQube's own issue workflow. Compare the
 [DefectDojo findings-management integration](defectdojo.md) and the [integration types](README.md).
@@ -89,7 +95,7 @@ threatlint sonar resolve SONAR-AYxExampleKey01 --report fp_review.md \
 ```
 
 The CLI asks first; `--yes` authorizes writes without prompting. Without `--report-url`, comments
-name a local file, not a shared report. `--docx` names a file but does not upload it.
+name a local file, not a shared report. `--pdf` names a file but does not upload it.
 
 | Verdict | Issue | Security hotspot |
 | --- | --- | --- |

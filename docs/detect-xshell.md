@@ -3,6 +3,12 @@ title: Scan for *-Shell exposures (detect-xshell)
 description: Find *-2Shell and *-4Shell remote-code-execution exposure, including impacted versions with no fix, in one repository or every repository and branch your SCM credentials can read.
 ---
 
+:::info At a glance
+- **What it's for:** Find *-Shell remote-code-execution exposures (Log4Shell, React2Shell, PHP2Shell and others) across one or all of your repositories, with the version to upgrade to.
+- **Who it's for:** Teams responding to a published critical vulnerability.
+- **Before you start:** Read access to your GitHub, Azure DevOps or Bitbucket repositories.
+:::
+
 `detect-xshell` finds framework, library and runtime versions affected by the *-2Shell and *-4Shell families of critical remote-code-execution flaws. `detect-2shell` and `detect-4shell` are aliases for the same command.
 
 It reports **every impacted version, including release lines that have no fix**. An end-of-life Node.js, PHP or JDK line is still flagged, marked *no fix on this line*, so teams know they are affected and that the only remedy is moving to a supported release.

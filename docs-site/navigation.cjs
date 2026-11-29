@@ -4,9 +4,9 @@
 const category = (label, items, collapsed = true) => ({ type: 'category', label, collapsed, items });
 const sidebar = [
   'index',
-  category('Getting started', ['learning', 'setup', 'profiles', 'model-providers', 'troubleshooting'], false),
-  category('Core workflows', ['workbench', 'security-scanner', 'detect-xshell', 'threat-modeling', 'finding-intelligence', 'reports', 'dashboards', 'sidekick']),
-  category('Integrations', ['integrations', 'github-app', 'bitbucket', 'aws-parameters', 'avit-integration', 'integrations/defectdojo', 'integrations/sonarqube', 'integrations/codesonar', 'integrations/datadog-saist', 'teams', 'mcp']),
+  category('Getting started', ['start-here', 'learning', 'setup', 'model-providers', 'profiles', 'glossary', 'troubleshooting'], false),
+  category('Core workflows', ['workbench', 'security-scanner', 'mobsf', 'detect-xshell', 'threat-modeling', 'finding-intelligence', 'reports', 'dashboards', 'sidekick']),
+  category('Integrations', ['integrations', 'github-app', 'bitbucket', 'aws-parameters', 'avit-integration', 'integrations/defectdojo', 'integrations/sonarqube', 'integrations/codesonar', 'integrations/datadog-saist', 'integrations/owasp-abap', 'teams', 'mcp']),
   category('Automation', ['ide', 'github-actions', 'ci-templates', 'review-orchestration', 'avit-orchestrator']),
   category('Reference', ['mcp-tools', 'agents', 'runtime-redteam', 'assurance', 'semgrep-policies', 'integrations/README', 'integrations/authoring', 'web-app']),
 ];

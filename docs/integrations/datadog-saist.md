@@ -5,6 +5,12 @@ description: "Import Datadog's open-source AI-native SAST results and adjudicate
 
 # Datadog SAIST integration
 
+:::info At a glance
+- **What it's for:** Import results from Datadog's open-source AI-native SAST and have them reviewed alongside rule-based scanners.
+- **Who it's for:** Teams trying Datadog SAIST.
+- **Before you start:** SAIST's SARIF output.
+:::
+
 **Integration type: scanning tool (file import).** [Datadog SAIST](https://github.com/DataDog/datadog-saist) is
 Datadog's open-source, AI-native static analyzer. It uses a detection model and a validation model to reason about
 data flow, and writes its results as SARIF. Threatlint imports those results into the same review queue as your

@@ -5,6 +5,12 @@ description: "Configure specialist workers, provider challenges, and bounded rev
 
 # Review more source without losing the evidence trail
 
+:::info At a glance
+- **What it's for:** Split large reviews across workers, or have several AI providers challenge each other's findings.
+- **Who it's for:** Advanced users running big or high-stakes reviews.
+- **Before you start:** A working model provider; a second provider for challenges.
+:::
+
 Use additional workers when a source review has enough independent files to divide. Use
 independent providers when a second assessment is worth the additional source disclosure,
 latency, and model usage. Both options produce one report per selected specialist, with

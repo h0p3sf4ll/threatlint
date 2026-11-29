@@ -5,6 +5,12 @@ description: Pull issues from ServiceNow, Azure DevOps, Jira, and GitHub, then t
 
 # Manage connections and tickets
 
+:::info At a glance
+- **What it's for:** Connect Jira, Azure Boards, GitHub Issues and source providers, pull tickets in, and track them next to reviewed findings.
+- **Who it's for:** Teams whose findings live in a ticket tracker.
+- **Before you start:** An access token for each system, with the permissions listed in the table.
+:::
+
 Use **Settings → Integrations** to save named source and tracker connections. You can keep multiple connections for different projects, repositories, or credentials and choose an enabled default for each kind. Company administrators manage these connections; analysts can use them to manage issues, and viewers can read the inbox.
 
 On the web, company connections and tracked ticket records are shared within the company, subject to your role. Personal users have their own scope. Repository checkouts and review reports remain in each user's profile. Desktop connections use the local Workbench scope.

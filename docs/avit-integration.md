@@ -5,6 +5,12 @@ description: "Fetch, review, and resolve ServiceNow AVIT findings with recorded 
 
 # AVIT triage integration: from finding to recorded decision
 
+:::info At a glance
+- **What it's for:** Review ServiceNow AVIT vulnerability records with evidence and write the outcome back after you confirm.
+- **Who it's for:** Teams that track vulnerabilities in ServiceNow.
+- **Before you start:** ServiceNow access with an OAuth client, and a model provider.
+:::
+
 A scanner alert is not yet a decision. Threatlint connects a ServiceNow
 Application Vulnerable Item (AVIT) to its source or runtime evidence, produces a
 review report, and records the outcome where the team tracks the work.
@@ -92,8 +98,8 @@ state `**Disposition**: TRUE POSITIVE` or `FALSE POSITIVE`.
 If the evidence cannot establish either claim, use **TRUE POSITIVE** with
 `**Decision basis**: CONSERVATIVE DEFAULT` and name the gaps. Legacy `AMBIGUOUS`
 reports are normalized to this unverified decision without discarding their uncertainty.
-`resolve` reads Markdown and attaches Word; it does not generate either report.
-It renders the one-page PDF summary from the Markdown and attaches it beside the Word
+`resolve` reads Markdown and attaches the PDF report (or a Word file from earlier runs); it does not generate either report.
+It renders the one-page PDF summary from the Markdown and attaches it beside the full
 report as `[ONE PAGER SUMMARY] <report name>.pdf`. If the summary cannot be
 rendered, `resolve` stops before changing the AVIT. To preview the summary first, run
 `threatlint one-pager review.md summary.pdf --avit AVIT...`.
@@ -517,12 +523,12 @@ WAF, proxy, or authentication context cannot prove those edge controls vulnerabl
 | Run one stage | `--step STEP --work DIR`, using a stage named above or `resolve` |
 | Select app/test behavior | `--service`, `--port`, `--health-path`, `--start-command`, `--test-command` |
 | Retain a successful environment | `--keep-env`; later run `--step teardown --work DIR` |
-| Explicit write-back | `--step resolve --work DIR` or `--resolve` after a full model-reviewed run; `--report`, `--docx`, `--yes` control inputs/confirmation |
+| Explicit write-back | `--step resolve --work DIR` or `--resolve` after a full model-reviewed run; `--report`, `--pdf` (alias `--docx`), `--yes` control inputs/confirmation |
 | Review provider | `--review-provider`, `--model`, `--base-url` (LM Studio); prefer provider key environment variables over `--api-key` in shell history |
 | Resource limits | `THREATLINT_DAST_CPUS`, `THREATLINT_DAST_MEMORY` |
 | Timeouts / images | `THREATLINT_DAST_BUILD_TIMEOUT`, `THREATLINT_DAST_START_TIMEOUT`, `THREATLINT_DAST_TEST_TIMEOUT`, `THREATLINT_DAST_*_IMAGE` |
 
-Only the Docker environment provider is implemented. Resolve converts Word when
+Only the Docker environment provider is implemented. Resolve renders the PDF when
 needed, uses the AVIT resolver, skips Semgrep, and deletes the checkout. No Invicti
 API is called: `set_invicti_hook(fn)` supplies an optional callback; otherwise
 `invicti_mark_false_positive` only reports the issue ID.

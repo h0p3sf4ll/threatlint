@@ -5,6 +5,12 @@ description: "Import CodeSonar SARIF, triage its warnings with the rest of your 
 
 # CodeSonar integration
 
+:::info At a glance
+- **What it's for:** Import CodeSonar's SARIF export and review its warnings with your other scanners.
+- **Who it's for:** Teams using CodeSonar for C, C++, Java or C#.
+- **Before you start:** A SARIF export from CodeSonar.
+:::
+
 **Integration type: scanning tool (file import).** CodeSonar, from CodeSecure (formerly GrammaTech), is a deep
 static analyzer for C, C++, Java, C# and binaries. Threatlint reads its SARIF export. It triages the warnings in the
 same review queue as SonarQube, Semgrep, Trivy, Datadog SAIST and DefectDojo findings.

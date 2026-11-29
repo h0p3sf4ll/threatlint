@@ -5,6 +5,12 @@ description: "Compare repository reports, track review coverage, and manage auth
 
 # Make portfolio reviews comparable
 
+:::info At a glance
+- **What it's for:** Compare reviews across many repositories, track coverage and run authorized bulk actions.
+- **Who it's for:** Teams responsible for a portfolio of repositories.
+- **Before you start:** Reports for several repositories.
+:::
+
 A falling finding count can mean improvement—or that this week's report covers
 different repositories. Sidekick groups repositories into **loadouts** and keeps
 report history so teams can discuss scope, ownership, and progress together.

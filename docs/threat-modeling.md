@@ -5,6 +5,12 @@ description: Review source code and design documents together to identify trust 
 
 # Create a threat model
 
+:::info At a glance
+- **What it's for:** Have an AI reviewer read your code and design documents together to map attack paths and missing protections.
+- **Who it's for:** Engineers and architects planning or reviewing a system.
+- **Before you start:** A repository, optional design documents, and a model provider.
+:::
+
 Use a threat model to examine entry points, trust boundaries, sensitive data, and security controls. Threatlint can review the implementation alongside supporting design documents.
 
 ## Before you begin

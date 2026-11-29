@@ -5,6 +5,12 @@ description: "Configure the Threatlint Teams bot and ask questions about connect
 
 # Bring the security conversation to Teams
 
+:::info At a glance
+- **What it's for:** Ask a Microsoft Teams bot questions about your security reports.
+- **Who it's for:** Teams that live in Microsoft Teams.
+- **Before you start:** Permission to register a bot in your Microsoft 365 tenant.
+:::
+
 Use Teams when the team already has a finding and needs to discuss its evidence
 or next action. Use the Workbench or CLI when the reviewer needs to inspect a repository.
 

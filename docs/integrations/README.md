@@ -5,6 +5,12 @@ description: "Use the common fetch, checkout, resolve, and note commands for sup
 
 # Integrations
 
+:::info At a glance
+- **What it's for:** The common commands every connected integration supports (fetch, checkout, resolve, note, login).
+- **Who it's for:** CLI users and integration authors.
+- **Before you start:** Threatlint installed from the CLI.
+:::
+
 This reference covers the Python integration registry and its CLI commands. For the Workbench's ServiceNow, Jira, Azure Boards, and GitHub issue inbox, use [Manage connections and tickets](../integrations.md). Those issue connections are separate from the Python plugin types below.
 
 Threatlint connects to the tools where findings live, so a reviewed verdict and its evidence end up
@@ -40,8 +46,8 @@ Findings-management and scanning integrations both get these commands:
 | `note REF --message TEXT` | Adds a note only | Yes, after confirmation |
 | `login [--url URL]` | Checks a token, then saves it to `~/.threatlint/` (mode 0600) | No |
 
-How the types differ: `resolve` on a findings-management platform requires `--docx` (the report is
-attached before any status change) and accepts the Semgrep options. On a scanning tool `--docx` is
+How the types differ: `resolve` on a findings-management platform requires `--pdf` (the report is
+attached before any status change; `--docx` still works as an alias) and accepts the Semgrep options. On a scanning tool `--pdf` is
 optional and `--report-url` names where the full report lives.
 
 ## Secret validation and the FP reviewer

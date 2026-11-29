@@ -5,6 +5,12 @@ description: "Run authorized attack and defense exercises in an isolated environ
 
 # Runtime red team
 
+:::info At a glance
+- **What it's for:** Run authorized attack and defense exercises against an isolated copy of an application.
+- **Who it's for:** Security teams with explicit authorization to test.
+- **Before you start:** An isolated environment and written authorization.
+:::
+
 Build an application from its own repository in an isolated, throwaway environment, attack the *running* app with
 Threatlint's runtime ruleset, and let each assessment teach the ruleset to test the next one better. It complements
 the static agents: they read the code; this runs it and observes how it actually behaves.

@@ -5,6 +5,12 @@ description: Resolve common repository, sign-in, model, scanner, and report prob
 
 # Troubleshooting
 
+:::info At a glance
+- **What it's for:** Fixes for the most common problems, organized by what you see.
+- **Who it's for:** Anyone whose step did not work.
+- **Before you start:** The exact error message, and which profile, repository and provider you selected.
+:::
+
 Start with the job's status and error message. Check which profile, repository, and provider were selected before retrying an action.
 
 ## I cannot select a repository
@@ -33,11 +39,31 @@ Install Semgrep using the supported setup, confirm `semgrep --version` works, th
 
 Semgrep Community Edition source scans do not require a Semgrep login. If one engine completes while the overall job is **partial**, inspect the coverage summary for unavailable or unsupported engines. Partial coverage does not mean every configured scanner ran.
 
+## I have never used a terminal
+
+Use the web app or desktop app; neither needs one. If a guide asks you to run a command, the [guided setup](start-here.md#step-2c-install-the-command-line-cli) shows how to open a terminal and what each install step should print.
+
+## `threatlint: command not found`
+
+The virtual environment is not active in this terminal. Run `cd threatlint`, then `source .venv/bin/activate` (macOS/Linux) or `.\.venv\Scripts\Activate.ps1` (Windows), and try again. See [Install Threatlint](setup.md).
+
+## The MobSF card says not applicable or unavailable
+
+**Not applicable** means the repository is not detected as an Android or iOS app; the card says which file is missing. **Unavailable** means mobsfscan is not installed: run `python3 -m pip install mobsfscan`, then restart Threatlint. See [Scan mobile apps with MobSF](mobsf.md).
+
+## The OWASP ABAP scan fails
+
+Point `--scanner` at the folder that contains the scanner's `main.py`, and install its requirements into the Python you use (`--python`). See [OWASP ABAP Code Scanner](integrations/owasp-abap.md#troubleshooting).
+
+## Gemini says the key is missing
+
+Set `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) to a Google AI Studio key in the terminal or environment Threatlint starts from, or paste the key in **Settings → Model provider**. See [Model providers](model-providers.md).
+
 ## A scan returned no findings
 
 Check the selected repository, revision, rules, file scope, and engine status. An empty or partial result is not proof that the code is secure. Read [Scan source code](security-scanner.md) and record any coverage limits with the report.
 
-## A report has no Word download
+## A report has no PDF download
 
 Some paths save Markdown first or require an explicit conversion step. Open the saved report and follow [Convert an existing report](reports.md#convert-an-existing-report). Keep the original report if conversion fails.
 

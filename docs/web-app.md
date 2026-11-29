@@ -5,6 +5,12 @@ description: Configure Auth0, organization access, isolated workers, and persist
 
 # Self-host the web app
 
+:::info At a glance
+- **What it's for:** Host your own copy of the Threatlint web app.
+- **Who it's for:** Platform engineers and administrators.
+- **Before you start:** A server, an Auth0 tenant and Node.js.
+:::
+
 The web app adds Auth0 sign-in to the same Workbench used by the desktop app. Users sign in through the configured Google, Apple, GitHub or approved enterprise SSO connections. The login page advertises only providers explicitly enabled in the deployment configuration. Threatlint does not provide a local username/password login or password registration. Each verified identity has its own settings, repository sessions, reports, conversations, dashboards and running jobs. Visitors cannot select another identity's workspace by supplying a profile ID.
 
 The default deployment runs each user's Workbench in a separate Docker container with a separate named home volume. The gateway authenticates HTTP and WebSocket requests before forwarding them to that user's container. Desktop startup remains available through `npm run desktop` and the original local Workbench through `npm start`. Those local entry points keep the operating-system user's existing storage and credentials; they require neither Auth0 nor a company registry.

@@ -5,6 +5,12 @@ description: "Connect GitHub repositories with an installation token and manage 
 
 # GitHub App authentication
 
+:::info At a glance
+- **What it's for:** Connect GitHub through a GitHub App instead of a personal token.
+- **Who it's for:** GitHub organization administrators.
+- **Before you start:** Permission to create and install a GitHub App in your organization.
+:::
+
 Give Threatlint access to selected repositories without tying reviews to a personal token.
 A GitHub App supplies short-lived installation tokens for Workbench Sources, CLI checkouts,
 and optional PR comments/issues. Start with read-only permissions; add write access only for

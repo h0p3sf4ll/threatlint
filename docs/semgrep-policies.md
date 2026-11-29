@@ -5,6 +5,12 @@ description: "Read project rules, publish scoped tuning, and handle versioned po
 
 # Semgrep policy compatibility and tuning
 
+:::info At a glance
+- **What it's for:** How Threatlint publishes scoped Semgrep rule tuning and rolls it back safely.
+- **Who it's for:** Semgrep administrators.
+- **Before you start:** A Semgrep organization and API token.
+:::
+
 Threatlint reads legacy policies first. Only **HTTP 410** selects Unified Policies
 V2; authentication, authorization, transport, and other errors are not hidden by
 a fallback. Unified reads inspect both Code and Secrets, since a finding classified

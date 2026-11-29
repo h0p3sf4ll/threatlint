@@ -5,6 +5,12 @@ description: "Connect DefectDojo, review findings against source, and post an ap
 
 # DefectDojo integration
 
+:::info At a glance
+- **What it's for:** Pull findings from DefectDojo, review them against the code, and post the decision back after you confirm.
+- **Who it's for:** Teams that aggregate scanner results in DefectDojo.
+- **Before you start:** A DefectDojo URL and API token.
+:::
+
 **Integration type: findings management.** DefectDojo is a centralized system of record: it aggregates
 findings that many scanners produced and tracks their status. It does not scan code. Compare the
 [SonarQube scanning-tool integration](sonarqube.md) and the [integration types](README.md).

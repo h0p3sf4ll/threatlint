@@ -3,6 +3,12 @@ title: Reports
 description: Read a review, export the result, and share findings with the right evidence and validation status.
 ---
 
+:::info At a glance
+- **What it's for:** Read a review, download it as Markdown or PDF, and share the right level of detail.
+- **Who it's for:** Anyone sharing results with developers, leaders or auditors.
+- **Before you start:** A saved review in Findings.
+:::
+
 Use a report to decide what needs attention, inspect the supporting evidence, and agree on the next action. A file attachment does not establish that a proposed fix or test has been executed.
 
 ## Before you start
@@ -44,10 +50,13 @@ Choose **Auto-detect** or the matching **Report format**. Detection reads the co
 | SonarQube | JSON | Issue-search `issues` and/or hotspot-search `hotspots`, with their keys and components |
 | Semgrep | JSON | Scan output containing `version` and `results`, with rule IDs and source locations |
 | Trivy | JSON | Scan output containing `SchemaVersion` and `Results`; vulnerability, misconfiguration, secret, and license findings are read |
-| SARIF | JSON / `.sarif` | A SARIF document with `version`, `runs`, and result records; scanner identity and source locations are retained where supplied |
+| SARIF | JSON / `.sarif` | A SARIF document with `version`, `runs`, and result records; scanner identity and source locations are retained where supplied. Results the producer marked as suppressed are left out of the review |
+| CodeSonar | SARIF | CodeSonar's SARIF export; recognized automatically. See [CodeSonar](integrations/codesonar.md) |
+| Datadog SAIST | SARIF | SAIST's SARIF output; its AI validation is kept as the scanner's opinion. See [Datadog SAIST](integrations/datadog-saist.md) |
+| OWASP ABAP Code Scanner | XLSX or SARIF | The scanner's `abap_security_scan_report.xlsx`, or SARIF from `threatlint abap`. See [OWASP ABAP Code Scanner](integrations/owasp-abap.md) |
 | Other scanner PDFs | PDF through **Auto-detect** | Selectable text with identifiable individual finding titles and evidence; extraction depends on the report layout |
 
-Upload one report at a time, up to **25 MB** (25 × 1024 × 1024 bytes). PDF extraction reads selectable text, up to 1,000 pages and 8,388,608 extracted characters; it does not run OCR. Image-only PDFs, application archives such as APK/IPA/ZIP, and browser printouts of paginated MobSF results are not complete supported exports. Prefer the scanner's structured export when available, and check the extracted count and evidence.
+Upload one report at a time, up to **25 MB** (25 × 1024 × 1024 bytes). PDF extraction reads selectable text, up to 1,000 pages and 8,388,608 extracted characters; it does not run OCR. Image-only PDFs, application archives such as APK/IPA/ZIP (XLSX is read only for the OWASP ABAP report), and browser printouts of paginated MobSF results are not complete supported exports. Prefer the scanner's structured export when available, and check the extracted count and evidence.
 
 The ticket workflow internally produces a Threatlint-normalized `threatlintFindings` JSON payload. This is a ticket/API payload, not support for arbitrary ticket JSON or an additional format choice in the upload menu.
 
@@ -65,7 +74,7 @@ Connected DefectDojo and SonarQube reviews use one model run per finding, with a
 
 The one pager is a **single-finding summary**, not a conversion of the whole report. It is available when the report has a structured finding. It leads with the verdict and a specific bottom line: the confidence, severity, and file:line of the finding; what an attacker can do, taken from the report's impact; and the fix. A true positive shows the risk, the code reviewed, the proposed fix code (not applied) beside the steps to apply it, and acceptance criteria. A false positive shows why the finding is not exploitable and what any scanner change requires. Long content is shrunk and shortened so the summary always fits one US Letter page; the PDF report keeps the full evidence.
 
-The report API also exposes its structured JSON view. Markdown, Word, and the one-page PDF summary are the report reader's download formats.
+The report API also exposes its structured JSON view. Markdown, the PDF report, and the one-page PDF summary are the report reader's download formats (older reports may offer Word instead of PDF).
 
 Wherever Threatlint attaches a Finding Review PDF report to a tracker record (AVIT, ISST, SCTASK, or DefectDojo finding), it attaches the one-page summary beside it as `[ONE PAGER SUMMARY] <report name>.pdf`. Threatlint renders the summary before any write; if it cannot, nothing is posted. A narrative-only review with no structured finding is attached without a summary. ServiceNow cannot overwrite an attachment, so before attaching to an AVIT, ISST, or SCTASK, Threatlint deletes that record's earlier Threatlint reports and summaries for the same AVIT or ticket and confirms they are gone; if it cannot, nothing new is posted. See [AVIT write-back](avit-integration.md#write-back).
 
@@ -83,8 +92,8 @@ A proposed test is **NOT RUN** unless execution and its result are recorded. Rea
 
 | Workflow | Report or export destination |
 | --- | --- |
-| Workbench specialist review | Saved in **Findings** for its workspace; Markdown, Word when conversion succeeds, and a single-finding one-page PDF |
-| Uploaded report or Jira / Azure Boards / GitHub ticket triage | A consolidated Finding Review in **Findings**, under the selected workspace or **Scan imports**; Markdown and available Word |
+| Workbench specialist review | Saved in **Findings** for its workspace; Markdown, a PDF report when rendering succeeds, and a single-finding one-page PDF |
+| Uploaded report or Jira / Azure Boards / GitHub ticket triage | A consolidated Finding Review in **Findings**, under the selected workspace or **Scan imports**; Markdown and the PDF report when available |
 | DefectDojo / SonarQube connected review | A separate report per reference in the corresponding review workspace in **Findings**; posting back is a later confirmed action |
 | ServiceNow AVIT batch | The PDF report is attached to the AVIT; SCTASKs receive their AVIT reports, and ISSTs receive true-positive reports. The batch attempts to remove temporary local reports, workspace entries, and checkouts, including on failure; check any cleanup warnings |
 | Issue management Pull / Import ticket IDs | Saved issue inbox rows with source links and status; no review report is generated |
@@ -92,7 +101,7 @@ A proposed test is **NOT RUN** unless execution and its result are recorded. Rea
 | Runtime scan | Separate observation exports in **JSON, Markdown, or HTML**; **Review evidence with specialists** can subsequently produce normal Findings reports |
 | Metrics | A separate **CSV** export of retained findings from selected report, runtime, and synced tracker sources; the aggregate ServiceNow AVIT count panel is excluded |
 | Sidekick vReports / trends | vReport workbooks are **XLSX**; the trends executive summary uses the browser print dialog for PDF. These are separate from Finding Review downloads; see [Sidekick](sidekick.md) |
-| `threatlint run MODE` | Word when conversion succeeds, otherwise Markdown |
+| `threatlint run MODE` | PDF when rendering succeeds (`--pdf`), otherwise Markdown |
 | Claude Code slash command | The command coordinates export after analysis |
 | Native agent or chat | Client-dependent; chat text is not necessarily a saved file |
 | CI or Teams | Configured artifacts or conversation output; see [CI templates](ci-templates.md) and [Teams](teams.md) |

@@ -5,6 +5,12 @@ description: "Set up Threatlint in your editor to review code and use local secu
 
 # Threatlint in the IDE: secure-by-default code generation
 
+:::info At a glance
+- **What it's for:** Set up Threatlint in your editor for reviews and local security checks while you code.
+- **Who it's for:** Developers using VS Code, JetBrains or similar editors.
+- **Before you start:** Threatlint installed from the CLI.
+:::
+
 Catch a risky pattern while the code is still in front of you. Threatlint pairs secure-coding
 instructions for your AI assistant with an offline pattern checker, `threatlint guard`.
 Findings name the rule, CWE, and secure alternative; specialist reviews provide the deeper
