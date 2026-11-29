@@ -4300,7 +4300,7 @@ Save a complete report written by the MCP client model. Marked as a client revie
 
 ### `export_report`
 
-Export a saved report as base64 byte chunks. Decode and concatenate chunks locally; no HTTP/UI or server path is needed.
+Export a saved report as base64 byte chunks: md, json, report-pdf (the full PDF report), pdf (the one-page summary of a finding), or docx (reports saved before PDF export). Decode and concatenate chunks locally; no HTTP/UI or server path is needed.
 
 **MCP annotations:** `readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=false`.
 
@@ -4308,7 +4308,7 @@ Export a saved report as base64 byte chunks. Decode and concatenate chunks local
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `reportId` | any JSON value | **Yes** | — |
-| `format` | string | No | Allowed: `"md"`, `"json"`, `"docx"`, `"pdf"`; Default: `"md"` |
+| `format` | string | No | Allowed: `"md"`, `"json"`, `"report-pdf"`, `"docx"`, `"pdf"`; Default: `"md"` |
 | `findingId` | string | No | Max length: 40; Pattern: `^[A-Z][A-Z0-9]*-\d+$` |
 | `offset` | integer | No | Minimum: 0 |
 | `limit` | integer | No | Minimum: 1; Maximum: 262144 |
@@ -4333,6 +4333,7 @@ Export a saved report as base64 byte chunks. Decode and concatenate chunks local
       "enum": [
         "md",
         "json",
+        "report-pdf",
         "docx",
         "pdf"
       ],
