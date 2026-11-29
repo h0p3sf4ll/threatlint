@@ -108,10 +108,3 @@ body[data-experience="advanced"] .guided-only{display:none}
 @media(max-width:640px){.two-shell-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.two-shell-table th:nth-child(4),.two-shell-table td:nth-child(4){display:none}}
 .two-shell-nofix{display:inline-block;margin:0 4px 2px 0;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:800;color:#fff;background:#b3261e;white-space:nowrap}
 .two-shell-family{display:inline-block;margin:0 4px 2px 0;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:700;background:var(--surface-2,rgba(127,127,127,.14));white-space:nowrap}
-
-/* Top bar: always-visible entry to the free *-Shell fleet scan. */
-.topbar-cta{white-space:nowrap}
-.topbar-cta-short{display:none}
-@media(max-width:760px){.topbar-cta-long{display:none}.topbar-cta-short{display:inline}}
-/* "(free)" marker on the *-Shell exposure nav entry: the scan is deterministic, no model provider needed. */
-.nav-free{color:#f5d042;font-weight:600}

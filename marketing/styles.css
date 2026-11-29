@@ -156,7 +156,7 @@ h1{font-size:clamp(45px,5.3vw,75px);line-height:1.11;font-weight:800;margin:29px
 .capability-wide .inline-link{font-size:13px;margin-top:4px}
 @media(max-width:760px){.capability-wide{flex-direction:column}}
 
-/* Featured briefing + free *-Shell scan (homepage). */
+/* Featured briefing (homepage). */
 .featured-post{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:36px;align-items:center;margin-bottom:56px;padding:30px;border:1px solid rgba(140,229,199,.35);border-radius:20px;background:radial-gradient(ellipse at top right,rgba(56,134,123,.18),transparent 60%),#0f2630}
 .featured-media img{display:block;width:100%;border-radius:14px;border:1px solid var(--line)}
 .featured-copy h2{font-size:clamp(26px,3vw,36px);line-height:1.18;margin:14px 0 12px;letter-spacing:-.04em}
