@@ -1,6 +1,7 @@
 """OWASP ABAP Code Scanner: XLSX reading, redaction, SARIF with suppressions, scanner runs, and ruleset tuning."""
 
 import json
+import os
 import re
 import sys
 import textwrap
@@ -184,3 +185,14 @@ def test_cli_convert_writes_sarif(tmp_path, capsys):
     assert args.integration_handler(args) == 0
     assert len(json.loads(out.read_text())["runs"][0]["results"]) == 6
     assert "to review" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("path, root, expected", [
+    ("/src/sap/zfi/zcl_pay.abap", "/src/sap", "zfi/zcl_pay.abap"),      # Linux report converted on any OS
+    (r"C:\Work\Repo\zfi\zcl_pay.abap", r"c:\work\repo", "zfi/zcl_pay.abap") if os.name == "nt"
+    else ("/work/repo/zfi/zcl_pay.abap", "/work/repo/", "zfi/zcl_pay.abap"),
+    ("./.github/workflows/scan.yml", None, ".github/workflows/scan.yml"),  # keep dot directories
+    ("src2/zcl_pay.abap", "src", "src2/zcl_pay.abap"),                    # a lookalike prefix is not the root
+])
+def test_paths_become_repository_relative_on_every_os(path, root, expected):
+    assert abap._relative(path, root) == expected

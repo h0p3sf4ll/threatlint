@@ -33,7 +33,6 @@ import fnmatch
 import hashlib
 import json
 import os
-import posixpath
 import re
 import shutil
 import subprocess
@@ -195,13 +194,21 @@ def fingerprint(check: str, path: str, line_text: str) -> str:
 def _relative(path: str, root: str | None) -> str:
     text = str(path or "").replace("\\", "/")
     if root:
-        base = str(Path(root).resolve()).replace("\\", "/").rstrip("/") + "/"
-        if text.startswith(base):
-            text = text[len(base):]
-        elif not posixpath.isabs(text):
-            prefix = str(root).replace("\\", "/").rstrip("/") + "/"
-            text = text[len(prefix):] if text.startswith(prefix) else text
-    return text.lstrip("./") if text.startswith("./") else text
+        # Match the root as given and as resolved: on Windows, resolving a POSIX root such as /src/sap adds a
+        # drive letter, so a report path from a Linux scan would otherwise never match. Windows paths ignore case.
+        bases = [str(root).replace("\\", "/").rstrip("/") + "/"]
+        try:
+            bases.append(str(Path(root).resolve()).replace("\\", "/").rstrip("/") + "/")
+        except (OSError, RuntimeError):
+            pass
+        fold = (lambda value: value.lower()) if os.name == "nt" else (lambda value: value)
+        for base in bases:
+            if fold(text).startswith(fold(base)):
+                text = text[len(base):]
+                break
+    while text.startswith("./"):
+        text = text[2:]
+    return text
 
 
 def findings_from_rows(rows: list[list[str]], source_root: str | None = None) -> list[dict]:
