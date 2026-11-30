@@ -245,6 +245,35 @@ function publicAddress(address) {
   return first >= 0x2000 && first <= 0x3fff && first !== 0x2002 && first !== 0x3fff
     && !(first === 0x2001 && (second < 0x200 || second === 0xdb8));
 }
+// Expand any IPv6 spelling (compressed, expanded, zoned, dotted tail) into its eight 16-bit groups.
+function ipv6Groups(address) {
+  let text = address.replace(/%.*$/, '');
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(1).map(Number);
+    text = `${text.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, tail] = text.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const groups = tail === undefined ? left : [...left, ...Array(8 - left.length - right.length).fill('0'), ...right];
+  return groups.map(group => Number.parseInt(group, 16));
+}
+// Loopback, link-local and unspecified addresses, including the IPv4 forms embedded in IPv6
+// (mapped, translated, compatible, NAT64, 6to4 and Teredo) and every IPv6 spelling.
+function reservedAddress(address) {
+  if (isIP(address) === 4) return /^(?:127\.|0\.|169\.254\.)/.test(address);
+  if (isIP(address) !== 6) return true;
+  const g = ipv6Groups(address);
+  const v4 = (high, low) => reservedAddress(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
+  const zero = count => g.slice(0, count).every(group => group === 0);
+  return (zero(7) && g[7] <= 1) || (g[0] & 0xffc0) === 0xfe80
+    || (zero(5) && (g[5] === 0 || g[5] === 0xffff) && v4(g[6], g[7]))
+    || (zero(4) && g[4] === 0xffff && g[5] === 0 && v4(g[6], g[7]))
+    || (g[0] === 0x64 && g[1] === 0xff9b && g[2] <= 1 && v4(g[6], g[7]))
+    || (g[0] === 0x2002 && v4(g[1], g[2]))
+    || (g[0] === 0x2001 && g[1] === 0 && v4(g[6] ^ 0xffff, g[7] ^ 0xffff));
+}
 async function resolveHost(lookup, host, signal, { allowPrivate = false, customHost = false } = {}) {
   signal.throwIfAborted();
   const results = await invoke(lookup, [host, { all: true, verbatim: true }]);
@@ -252,7 +281,7 @@ async function resolveHost(lookup, host, signal, { allowPrivate = false, customH
   if (!Array.isArray(results) || !results.length || results.length > 32
       || results.some(result => !result || result.family !== isIP(result.address))) throw failure('SCM_PROVIDER_FAILED');
   // Loopback, link-local and unspecified addresses are never a source server, even where private networks are allowed.
-  const reserved = address => /^(?:127\.|0\.|169\.254\.)/.test(address) || address === '::1' || address === '::' || /^fe[89ab]/i.test(address);
+  const reserved = reservedAddress;
   if (results.some(result => !publicAddress(result.address) && (!allowPrivate || reserved(result.address)))) {
     // Only a user-entered custom host gets the specific explanation; fixed cloud origins keep the generic error.
     throw failure(customHost && !allowPrivate && results.every(result => publicAddress(result.address) || !reserved(result.address)) ? 'SCM_PRIVATE_HOST' : 'SCM_PROVIDER_FAILED');

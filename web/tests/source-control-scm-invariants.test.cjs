@@ -269,23 +269,28 @@ describe('Feature: DNS-pinned HTTPS transport for provider APIs', () => {
 });
 
 describe('Feature: Address policy for custom hosts on private networks', () => {
-  // Defect, pinned as it is today: with private hosts allowed, IPv4-mapped, expanded and NAT64
-  // forms of loopback or link-local are not classified as reserved, so Git is pinned to them.
-  for (const address of ['::ffff:127.0.0.1', '::ffff:169.254.169.254', '0:0:0:0:0:0:0:1',
-    '64:ff9b::7f00:1']) {
-    it(`Scenario: Given a self-managed GitLab resolving to ${address} with private hosts allowed, `
-      + 'when checking out, then Git is pinned to that address (known defect)', async t => {
-      const lookup = async () => [{ address, family: 6 }];
-      const s = sandbox(t, { allowPrivateHosts: true, lookup });
+  for (const address of ['10.0.0.8', '::ffff:10.0.0.8', 'fd12:3456::8', '64:ff9b::a00:8']) {
+    it(`Scenario: Given a self-managed GitLab resolving to the private address ${address} with private hosts allowed, `
+      + 'when checking out, then Git is pinned to that address', async t => {
+      const family = address.includes(':') ? 6 : 4;
+      const s = sandbox(t, { allowPrivateHosts: true, lookup: async () => [{ address, family }] });
       const { connection } = await s.discovered({ provider: 'gitlab', baseUrl: SELF });
       const result = await s.managers.checkout(connection.id, { repositoryId: '7' });
       assert.equal(result.provenance.commit, COMMIT);
       const resolve = gitConfig(s.executions[0].options.env).get('http.curloptResolve');
-      assert.equal(resolve, `git.corp.example:8443:[${address}]`);
+      assert.equal(resolve, family === 6 ? `git.corp.example:8443:[${address}]` : `git.corp.example:8443:${address}`);
     });
   }
 
-  for (const address of ['::1', '::', 'fe80::1', '127.0.0.2', '169.254.0.1', '0.0.0.0']) {
+  for (const address of ['::1', '::', 'fe80::1', '127.0.0.2', '169.254.0.1', '0.0.0.0',
+    // Expanded, mixed-case and zoned spellings of the IPv6 forms.
+    '0:0:0:0:0:0:0:1', '0:0:0:0:0:0:0:0', '0::1', 'FE80::1', 'fe80:0:0:0:0:0:0:1', 'febf::1', 'fe80::1%eth0',
+    // IPv4-mapped, IPv4-translated and IPv4-compatible forms of loopback, link-local and metadata.
+    '::ffff:127.0.0.1', '::FFFF:127.0.0.1', '::ffff:7f00:1', '::ffff:169.254.169.254', '::ffff:a9fe:a9fe',
+    '::ffff:0.0.0.0', '::ffff:0:127.0.0.1', '::127.0.0.1', '::169.254.169.254',
+    // NAT64 (well-known and local-use prefixes), 6to4 and Teredo embeddings.
+    '64:ff9b::7f00:1', '64:ff9b::a9fe:a9fe', '64:ff9b::127.0.0.1', '64:ff9b:1::a9fe:a9fe',
+    '2002:7f00:1::1', '2002:a9fe:a9fe::1', '2001:0:4136:e378:8000:63bf:80ff:fffe']) {
     it(`Scenario: Given a self-managed GitLab resolving to ${address} with private hosts allowed, `
       + 'when checking out, then Git never runs', async t => {
       const family = address.includes(':') ? 6 : 4;
