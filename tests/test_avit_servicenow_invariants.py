@@ -740,14 +740,36 @@ def test_given_a_semgrep_failure_after_closure_when_resolving_then_the_avit_stay
     assert "  ! Semgrep follow-up needed (logged for repair later): Policy readback failed" in lines
 
 
-# Defect, pinned as it is today: the module promises entries never hold credentials, but the reason
-# text is stored as given, without scrubbing.
-def test_given_a_reason_with_a_credential_when_logging_a_followup_then_it_is_stored_verbatim():
-    assert tuning_backlog.record(
-        AVIT, "semgrep", f"Semgrep said client_secret={SECRET}", out=io.StringIO()
-    )
+@pytest.mark.parametrize(
+    ("reason", "stored"),
+    [
+        (f"Semgrep said client_secret={SECRET}", "Semgrep said client_secret=[REDACTED]"),
+        (f"Password : {SECRET} retry", "Password=[REDACTED] retry"),
+        (f"Authorization: Bearer {SECRET}", "Authorization=[REDACTED]"),
+        (f"sent Bearer {SECRET} upstream", "sent Bearer [REDACTED] upstream"),
+        (f"key sk-{SECRET} and ghp_{SECRET}", "key [REDACTED] and [REDACTED]"),
+        (f"line one\napi_key={SECRET}", "line one\napi_key=[REDACTED]"),
+    ],
+)
+def test_given_a_reason_with_a_credential_when_logging_a_followup_then_it_is_scrubbed(
+    reason, stored
+):
+    assert tuning_backlog.record(AVIT, "semgrep", reason, triage_reason=reason, out=io.StringIO())
     [entry] = tuning_backlog.entries()
-    assert entry["reason"] == f"Semgrep said client_secret={SECRET}"
+    assert (entry["reason"], entry["triage_reason"]) == (stored, stored)
+    assert SECRET not in tuning_backlog.path().read_text(encoding="utf-8")
+
+
+def test_given_an_unwritable_backlog_when_a_reason_has_a_credential_then_the_notice_is_scrubbed(
+    monkeypatch, tmp_path
+):
+    blocker = tmp_path / "file-not-folder"
+    blocker.write_text("x")
+    monkeypatch.setenv("THREATLINT_HOME", str(blocker))
+    err = io.StringIO()
+    assert tuning_backlog.record(AVIT, "semgrep", f"client_secret={SECRET}", out=err) is False
+    assert SECRET not in err.getvalue()
+    assert err.getvalue().endswith("note it manually: client_secret=[REDACTED]\n")
 
 
 @pytest.mark.parametrize(

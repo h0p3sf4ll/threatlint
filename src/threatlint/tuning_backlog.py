@@ -16,6 +16,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from threatlint.avit_report import redact_credentials
+
 FILE_NAME = "semgrep-tuning-backlog.jsonl"
 STAGES = ("tuning", "triage", "semgrep")
 _MAX_TEXT = 2_000
@@ -40,7 +42,8 @@ def record(avit: str, stage: str, reason: str, *, context: dict | None = None, m
     entry = {
         "recorded_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "avit": avit, "disposition": disposition, "stage": stage if stage in STAGES else "semgrep",
-        "reason": str(reason or "")[:_MAX_TEXT], "triage_reason": str(triage_reason or "")[:_MAX_TEXT],
+        "reason": redact_credentials(str(reason or "")[:_MAX_TEXT]),
+        "triage_reason": redact_credentials(str(triage_reason or "")[:_MAX_TEXT]),
         **{key: str(context.get(key) or "") for key in ("rule", "scm_tool", "organization", "project", "repository",
                                                        "branch", "file_path", "line", "finding_source")},
         "report_attachment": report_attachment, "tuned_rule": tuned_rule(markdown), "status": "open",
