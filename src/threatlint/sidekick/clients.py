@@ -32,6 +32,10 @@ class SidekickError(RuntimeError):
 class _Redirected(SidekickError):
     """A 3xx answer; the request, Authorization included, was not sent on to the new location."""
 
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
+
 
 def _safe(value: str, what: str) -> str:
     value = str(value or "").strip()
@@ -65,7 +69,8 @@ def _http(
                 exc.close()
                 raise _Redirected(
                     f"HTTP {exc.code} from {urllib.parse.urlsplit(url).netloc}: "
-                    "the request was redirected and was not sent on"
+                    "the request was redirected and was not sent on",
+                    exc.code,
                 ) from exc
             if exc.code in RETRY_STATUS and attempt < attempts:
                 last = exc
@@ -108,10 +113,12 @@ class Ado:
             _status, headers, body = _http(
                 url, headers={"Authorization": self._auth, "Accept": "application/json"}
             )
-        except _Redirected:
-            # Azure DevOps answers a refused PAT with a redirect to its sign-in page.
+        except _Redirected as exc:
+            # Azure DevOps answers a refused PAT with a redirect to its sign-in page; the status is kept, so a
+            # renamed organization or a proxy that redirects can still be told apart.
             raise SidekickError(
-                f"Azure DevOps did not accept the PAT for {self.organization}"
+                f"Azure DevOps did not accept the PAT for {self.organization} "
+                f"(it redirected the request, HTTP {exc.status}, and the PAT was not sent on)"
             ) from None
         if not body.lstrip().startswith(b"{"):
             raise SidekickError(f"Azure DevOps did not accept the PAT for {self.organization}")

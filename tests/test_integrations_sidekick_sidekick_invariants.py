@@ -520,12 +520,16 @@ def ado_over_loopback(monkeypatch):
         thread.join(10)
 
 
-def test_given_ado_redirects_to_a_sign_in_page_when_called_then_the_pat_is_named_as_refused(
+def test_given_ado_redirects_to_a_sign_in_page_when_called_then_the_refusal_names_the_redirect_status(
     ado_over_loopback,
 ):
     with pytest.raises(clients.SidekickError) as error:
         clients.Ado("contoso")._get("_apis/projects")
-    assert str(error.value) == "Azure DevOps did not accept the PAT for contoso"
+    assert str(error.value) == (
+        "Azure DevOps did not accept the PAT for contoso "
+        "(it redirected the request, HTTP 302, and the PAT was not sent on)"
+    )
+    assert "synthetic-pat" not in str(error.value)
 
 
 @pytest.mark.parametrize(
