@@ -126,6 +126,60 @@ def test_given_seeded_random_text_when_fitted_then_every_cut_equals_the_old_sear
         assert pdf._fit(data, font, size, room) == _reference_cut(pdf, data, font, size, room)
 
 
+# ── _truncate ────────────────────────────────────────────────────────────────
+
+
+def _reference_truncate(pdf, label, font, size, limit):
+    """The footer loop before _truncate; it never ends when b"..." itself does not fit."""
+    while label and _reference_width(pdf, label, font, size) > limit:
+        label = label[:-4] + b"..."
+    return label
+
+
+def test_given_a_label_that_fits_when_truncated_then_it_is_returned_unchanged(pdf):
+    label = b"Threatlint \xb7 Synthetic report"
+
+    assert pdf._truncate(label, "R", 7.2, pdf._width(label, "R", 7.2)) == label
+    assert pdf._truncate(label, "R", 7.2, 422.0) == label
+    assert pdf._truncate(b"", "R", 7.2, -1.0) == b""
+
+
+def test_given_a_label_one_unit_too_wide_when_truncated_then_the_last_four_bytes_become_dots(pdf):
+    label = b"x" * 40 + b"WWW"
+    limit = (pdf._widths("R")[ord("x")] * 40 + 944 * 3 - 1) * 7.2 / 1000.0
+
+    # Dropping three W for "..." would fit, but the cut always drops four bytes first.
+    assert pdf._truncate(label, "R", 7.2, limit) == b"x" * 39 + b"..."
+
+
+def test_given_a_limit_equal_to_a_cut_width_when_truncated_then_that_cut_is_kept(pdf):
+    label = b"abcdefghijklmnopqrstuvwxyz"
+
+    for keep in range(len(label) - 4):
+        limit = pdf._width(label[:keep] + b"...", "B", 7.2)
+        assert pdf._truncate(label, "B", 7.2, limit) == label[:keep] + b"..."
+
+
+def test_given_a_limit_narrower_than_the_dots_when_truncated_then_only_the_dots_are_returned(pdf):
+    # The old loop never ended here; the footer's constant limit of 422 pt never reaches it.
+    assert pdf._truncate(b"Threatlint \xb7 report", "R", 7.2, 1.0) == b"..."
+    assert pdf._truncate(b"WWW", "R", 7.2, 0.0) == b"..."
+
+
+def test_given_seeded_random_labels_when_truncated_then_every_result_equals_the_old_loop(pdf):
+    chance = random.Random(20261130)
+    for _ in range(1000):
+        label = bytes(chance.randrange(256) for _ in range(chance.randrange(4, 161)))
+        font = chance.choice("RB")
+        size = chance.choice(SIZES)
+        floor = _reference_width(pdf, b"...", font, size)
+        limit = chance.uniform(floor, _reference_width(pdf, label, font, size) + 10.0)
+        expected = _reference_truncate(pdf, label, font, size, limit)
+        result = pdf._truncate(label, font, size, limit)
+        assert result == expected
+        assert result == label or result.endswith(b"...")
+
+
 # ── Measuring stays linear ───────────────────────────────────────────────────
 
 
@@ -166,7 +220,6 @@ def test_given_a_1200_char_code_line_when_laid_out_then_measuring_is_linear(pdf,
     assert measured[0] <= 5 * 1200
 
 
-@pytest.mark.xfail(strict=True, reason="the footer still shortens the title byte by byte")
 def test_given_a_2000_char_title_when_the_footer_is_drawn_then_measuring_is_linear(pdf, measured):
     title = " ".join("Finding%04d" % n for n in range(200))[:2000]
 
@@ -192,9 +245,6 @@ assert data.startswith(b"%PDF-1.4")
 """
 
 
-@pytest.mark.xfail(
-    strict=True, raises=subprocess.TimeoutExpired, reason="a caller still measures byte by byte"
-)
 def test_given_8000_char_tokens_and_title_when_rendered_then_it_finishes_within_seconds():
     # Before _fit the token, the code line and the footers of this report each took well over 6 s
     # on a fast machine; the timeout fails a regression fast instead of hanging.

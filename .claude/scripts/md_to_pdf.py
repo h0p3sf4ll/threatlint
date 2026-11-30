@@ -583,6 +583,25 @@ def _fit(data: bytes, font: str, size: float, room: float) -> int:
     return len(data)
 
 
+def _truncate(label: bytes, font: str, size: float, limit: float) -> bytes:
+    """label when it fits in limit, else its longest start that fits followed by "...", in one pass.
+
+    The cut drops at least the last four bytes, as the footer always has, and gives b"..." when even
+    that does not fit. Each candidate is measured as one integer sum, as _width measures it.
+    """
+    widths = _widths(font)
+    if not label or sum(map(widths.__getitem__, label)) * size / 1000.0 <= limit:
+        return label
+    total = sum(map(widths.__getitem__, b"..."))
+    keep = 0
+    for index in range(len(label) - 4):
+        total += widths[label[index]]
+        if total * size / 1000.0 > limit:
+            break
+        keep = index + 1
+    return label[:keep] + b"..."
+
+
 def _literal(data: bytes) -> bytes:
     return (
         b"("
@@ -1659,9 +1678,7 @@ def paginate(rows: list[Row]) -> list[Canvas]:
 
 def _footer(page: Canvas, number: int, total: int, title: str) -> None:
     page.hline(LEFT, PAGE_H - BOTTOM + 16, WIDTH, RULE, 0.5)
-    label = _encode(f"Threatlint \u00b7 {title}")
-    while label and _width(label, "R", 7.2) > WIDTH - 90:
-        label = label[:-4] + b"..."
+    label = _truncate(_encode(f"Threatlint \u00b7 {title}"), "R", 7.2, WIDTH - 90)
     page.text(LEFT, PAGE_H - BOTTOM + 22, label, "R", 7.2, FAINT)
     count = _encode(f"Page {number} of {total}")
     page.text(
