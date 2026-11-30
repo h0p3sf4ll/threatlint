@@ -83,34 +83,61 @@ def test_given_a_lockfile_symlink_leaving_the_root_when_scanning_then_the_scan_a
         scanner.scan_path(str(repo))
 
 
-# Defect, pinned as it is today: the root is abspath but each file is realpath, so a checkout
-# reached through a symlinked folder reads nothing and reports a parse note instead of findings.
-def test_given_a_root_reached_through_a_symlink_when_scanning_then_no_manifest_is_read(
+def test_given_a_root_reached_through_a_symlink_when_scanning_then_it_reads_the_same_files(
     tmp_path, symlink
 ):
-    real = write(tmp_path / "real", {"package.json": VULNERABLE_MANIFEST})
+    real = write(
+        tmp_path / "real",
+        {"package.json": VULNERABLE_MANIFEST, "package-lock.json": VULNERABLE_LOCK},
+    )
     link = tmp_path / "link"
     symlink(link, real, target_is_directory=True)
-    assert len(scanner.scan_path(str(real)).findings) == 1
+    direct = scanner.scan_path(str(real))
     through_link = scanner.scan_path(str(link))
-    assert through_link.findings == []
-    assert through_link.coverage == [ESCAPE_NOTE]
-    write(real, {"package-lock.json": VULNERABLE_LOCK})
-    with pytest.raises(ValueError, match="Path escapes the repository"):
-        scanner.scan_path(str(link))
+    assert direct.findings
+    assert through_link.coverage == []
+    assert through_link.findings == direct.findings
+    assert through_link.files_examined == direct.files_examined == 2
 
 
-# Defect, pinned as it is today: on Windows a differently cased path fails the same prefix test.
-@pytest.mark.skipif(sys.platform != "win32", reason="needs Windows case-insensitive paths")
-def test_given_a_differently_cased_windows_path_when_scanning_then_no_manifest_is_read(
-    tmp_path,
+@pytest.mark.parametrize("outside_name", ["outside", "real-sibling"])
+def test_given_a_symlinked_root_with_a_manifest_link_leaving_it_when_scanning_then_it_is_not_read(
+    outside_name, tmp_path, symlink
 ):
-    real = write(tmp_path / "CaseRepo", {"package.json": VULNERABLE_MANIFEST})
-    cased = real.parent / real.name.swapcase()
-    assert len(scanner.scan_path(str(real)).findings) == 1
-    result = scanner.scan_path(str(cased))
+    outside = write(tmp_path / outside_name, {"package.json": VULNERABLE_MANIFEST})
+    real = tmp_path / "real"
+    real.mkdir()
+    symlink(real / "package.json", outside / "package.json")
+    link = tmp_path / "link"
+    symlink(link, real, target_is_directory=True)
+    result = scanner.scan_path(str(link))
     assert result.findings == []
+    assert result.inventory == []
     assert result.coverage == [ESCAPE_NOTE]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="needs Windows case-insensitive paths")
+@pytest.mark.parametrize(
+    "recase",
+    [
+        lambda path: path.parent / path.name.swapcase(),
+        lambda path: Path(str(path).lower()),
+        lambda path: Path(str(path).upper()),
+    ],
+    ids=["folder-swapped", "all-lower", "all-upper"],
+)
+def test_given_a_differently_cased_windows_path_when_scanning_then_it_reads_the_same_files(
+    recase, tmp_path
+):
+    real = write(
+        tmp_path / "CaseRepo",
+        {"package.json": VULNERABLE_MANIFEST, "package-lock.json": VULNERABLE_LOCK},
+    )
+    direct = scanner.scan_path(str(real))
+    result = scanner.scan_path(str(recase(real)))
+    assert direct.findings
+    assert result.coverage == []
+    assert result.findings == direct.findings
 
 
 def pom(version: str, doctype: str = "") -> str:

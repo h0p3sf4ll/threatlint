@@ -35,7 +35,7 @@ class FileSource(Protocol):
 
 class LocalSource:
     def __init__(self, root: str, max_files: int = 400_000):
-        self.root = os.path.abspath(root)
+        self.root = os.path.realpath(root)
         if not os.path.isdir(self.root):
             raise ValueError(f"Not a directory: {root}")
         self.max_files = max_files
