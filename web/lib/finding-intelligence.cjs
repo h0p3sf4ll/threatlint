@@ -200,11 +200,6 @@ function observedSeverity(finding, at = Infinity) {
     severityConflict: observedSeverities.length > 1,
   };
 }
-function selectedFindings(state, filters = {}, at = Infinity) {
-  return state.findings.filter(
-    finding => finding.firstObservedAt <= at && matchesScope(finding.provenance, filters),
-  );
-}
 function matchesScope(provenance, filters) {
   return (
     (!filters.repoId || provenance.repo.id === filters.repoId) &&
@@ -213,17 +208,43 @@ function matchesScope(provenance, filters) {
     )
   );
 }
-function latestFindings(state, filters = {}, at = Infinity) {
+/** Every recorded observedAt for each ingestion id, in ledger order (a hand-edited ledger may repeat an id). */
+function observationTimes(state) {
+  const times = new Map();
+  for (const ingestion of state.ingestions) {
+    if (times.has(ingestion.id)) times.get(ingestion.id).push(ingestion.observedAt);
+    else times.set(ingestion.id, [ingestion.observedAt]);
+  }
+  return times;
+}
+/**
+ * The findings in scope, in ledger order, each with its latest-finding key and the times of the ingestions
+ * that observed it. Scope does not depend on time, so one list serves every trend point.
+ */
+function scopedEntries(state, filters, times = observationTimes(state)) {
+  return state.findings
+    .filter(finding => matchesScope(finding.provenance, filters))
+    .map(finding => ({
+      finding,
+      key: `${finding.lineageId}|${finding.provenance.branch}`,
+      times: [...new Set(finding.observationIds)].flatMap(id => times.get(id) || []),
+    }));
+}
+/** The latest observation at or before `at`; -Infinity when there is none. */
+function latestTime(times, at) {
+  if (times.length === 1) return times[0] <= at ? Math.max(times[0]) : -Infinity;
+  return Math.max(...times.filter(time => time <= at));
+}
+function latestFindings(
+  state,
+  filters = {},
+  at = Infinity,
+  entries = scopedEntries(state, filters),
+) {
   const latest = new Map();
-  for (const finding of selectedFindings(state, filters, at)) {
-    const key = `${finding.lineageId}|${finding.provenance.branch}`;
-    const time = Math.max(
-      ...state.ingestions
-        .filter(
-          ingestion => ingestion.observedAt <= at && finding.observationIds.includes(ingestion.id),
-        )
-        .map(ingestion => ingestion.observedAt),
-    );
+  for (const { finding, key, times } of entries) {
+    if (!(finding.firstObservedAt <= at)) continue;
+    const time = latestTime(times, at);
     if (!latest.has(key) || latest.get(key).observedAt <= time)
       latest.set(key, { finding, observedAt: time });
   }
@@ -252,7 +273,15 @@ function summarize(findings) {
   };
 }
 function overview(state, filters = {}) {
-  const findings = latestFindings(state, filters);
+  const times = observationTimes(state);
+  const entries = scopedEntries(state, filters, times);
+  const selected = entries
+    .filter(({ finding }) => finding.firstObservedAt <= Infinity)
+    .map(({ finding }) => finding);
+  const findingById = new Map();
+  for (const finding of state.findings)
+    if (!findingById.has(finding.id)) findingById.set(finding.id, finding);
+  const findings = latestFindings(state, filters, Infinity, entries);
   const ingestions = state.ingestions.filter(item => matchesScope(item.provenance, filters));
   const repositories = [];
   for (const id of new Set(ingestions.map(item => item.provenance.repo.id))) {
@@ -280,9 +309,7 @@ function overview(state, filters = {}) {
   const eventTimes = [
     ...new Set([
       ...ingestions.map(item => item.observedAt),
-      ...selectedFindings(state, filters).flatMap(item =>
-        item.reviewHistory.map(event => event.at),
-      ),
+      ...selected.flatMap(item => item.reviewHistory.map(event => event.at)),
     ]),
   ].sort((a, b) => a - b);
   const trends = eventTimes.map(at => {
@@ -292,25 +319,28 @@ function overview(state, filters = {}) {
       .at(-1);
     return {
       at,
-      ...summarize(latestFindings(state, filters, at)),
+      ...summarize(latestFindings(state, filters, at, entries)),
       coverage: recent?.coverage.status || 'unknown',
       resolutionPolicy:
         'An evidence-backed remediation or false-positive decision closes a finding. Absence is unknown; false positives are not counted as verified fixes.',
     };
   });
-  const ids = new Set(selectedFindings(state, filters).map(item => item.id));
+  const ids = new Set(selected.map(item => item.id));
   // Selecting an older revision must not promote a historical chain back to current.
   const currentIds = new Set(
-    latestFindings(state, { repoId: filters.repoId, branch: filters.branch }).map(item => item.id),
+    latestFindings(
+      state,
+      { repoId: filters.repoId, branch: filters.branch },
+      Infinity,
+      scopedEntries(state, { repoId: filters.repoId, branch: filters.branch }, times),
+    ).map(item => item.id),
   );
   const composites = state.composites
     .filter(item => item.contributors.every(node => ids.has(node.findingId)))
     .map(item => ({
       ...item,
       assessmentStatus: item.contributors.some(
-        node =>
-          state.findings.find(finding => finding.id === node.findingId)?.reviewHistory.at(-1)
-            ?.id !== node.reviewId,
+        node => findingById.get(node.findingId)?.reviewHistory.at(-1)?.id !== node.reviewId,
       )
         ? 'needs-reassessment'
         : item.contributors.some(node => !currentIds.has(node.findingId))
@@ -340,7 +370,7 @@ function overview(state, filters = {}) {
       observedAt,
       coverage,
     })),
-    revisionFindings: selectedFindings(state, filters).map(item => ({
+    revisionFindings: selected.map(item => ({
       ...item,
       ...observedSeverity(item),
       disposition: effectiveDisposition(item),
