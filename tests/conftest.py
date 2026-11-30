@@ -66,6 +66,7 @@ class _NetworkGuard:
 
     def __init__(self):
         self.blocked = []
+        self._socket_class = socket.socket
         self._connect = socket.socket.connect
         self._connect_ex = socket.socket.connect_ex
         self._create_connection = socket.create_connection
@@ -112,7 +113,14 @@ class _NetworkGuard:
         def create_connection(address, *args, **kwargs):
             host = address[0]
             literal = _literal_address(_host_text(host))
-            if literal is not None and not literal.is_loopback:
+            # A literal is parsed locally and connected through socket.socket. Refuse it early only while the guarded
+            # class and connect are in place; a test's own socket class or connect then answers instead.
+            if (
+                literal is not None
+                and not literal.is_loopback
+                and socket.socket is guard._socket_class
+                and socket.socket.connect is connect
+            ):
                 guard.refuse("connect to", host)
             # A name is resolved through socket.getaddrinfo: this guard refuses it, or a test's own fake answers.
             if literal is None and not _is_loopback(host) and socket.getaddrinfo is getaddrinfo:
@@ -129,8 +137,8 @@ class _NetworkGuard:
 def network_guard(monkeypatch):
     """No test reaches the network: connecting to, or resolving, any host but loopback fails at once.
 
-    A test that patches socket.getaddrinfo, socket.create_connection or a socket method itself replaces this guard
-    for its own run. A refusal the code under test swallowed still fails the test when it ends.
+    A test that patches socket.getaddrinfo, socket.create_connection, the socket class or one of its methods itself
+    replaces this guard for its own run. A refusal the code under test swallowed still fails the test when it ends.
     """
     guard = _NetworkGuard()
     guard.install(monkeypatch)

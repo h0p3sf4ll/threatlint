@@ -172,6 +172,39 @@ def test_given_a_test_fakes_create_connection_when_the_code_connects_then_its_fa
     assert network_guard.blocked == []
 
 
+def test_given_a_test_fakes_the_socket_class_when_create_connection_names_a_public_address_then_its_fake_answers(
+    network_guard,
+):
+    # The real create_connection parses the address locally and connects the test's fake: nothing leaves the machine.
+    with unittest.mock.patch.object(socket, "socket", unittest.mock.MagicMock()) as fake:
+        connection = socket.create_connection((PUBLIC_ADDRESS, 443), timeout=1)
+    assert connection is fake.return_value
+    connection.connect.assert_called_once_with((PUBLIC_ADDRESS, 443))
+    assert network_guard.blocked == []
+
+
+def test_given_a_test_fakes_socket_connect_when_create_connection_names_a_public_address_then_its_fake_answers(
+    network_guard, monkeypatch
+):
+    calls = []
+    monkeypatch.setattr(socket.socket, "connect", lambda sock, address: calls.append(address))
+    with socket.create_connection((PUBLIC_ADDRESS, 443), timeout=1):
+        pass
+    assert calls == [(PUBLIC_ADDRESS, 443)]
+    assert network_guard.blocked == []
+
+
+def test_given_a_test_fakes_the_socket_class_when_create_connection_names_a_public_host_then_the_lookup_is_still_refused(
+    network_guard,
+):
+    # Without a getaddrinfo fake the name would really be resolved, so the guard still refuses it.
+    with unittest.mock.patch.object(socket, "socket", unittest.mock.MagicMock()) as fake:
+        with pytest.raises(network_guard.error, match=PUBLIC_NAME):
+            socket.create_connection((PUBLIC_NAME, 443), timeout=1)
+    fake.assert_not_called()
+    _expect_refusal(network_guard, "resolve", PUBLIC_NAME)
+
+
 def test_given_a_test_fakes_socket_connect_when_the_code_connects_then_its_fake_answers(
     network_guard, monkeypatch
 ):
