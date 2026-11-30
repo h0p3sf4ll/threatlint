@@ -940,11 +940,18 @@ def test_given_a_missing_report_when_gate_report_runs_in_fail_mode_then_it_exits
     assert result.returncode == 2
 
 
-REMOTE_GIT = re.compile(r"\bgit\s+(?:-c\s+\S+\s+)*(?:fetch|pull|push|clone|ls-remote|submodule)\b")
+# A remote git command as shell text (`git -c x=y fetch`) or as a Python argument list
+# (`['git', 'fetch', ...]`).
+REMOTE_GIT = re.compile(
+    r"\bgit(?:\s+-c\s+\S+)*\s+(?:fetch|pull|push|clone|ls-remote|submodule)\b"
+    r"|['\"]git['\"]\s*,\s*(?:['\"]-c['\"]\s*,\s*\S+\s*,\s*)*"
+    r"['\"](?:fetch|pull|push|clone|ls-remote|submodule)['\"]"
+)
 
 
 @pytest.mark.parametrize("name", APPSEC)
 def test_given_a_model_job_when_its_checkouts_are_read_then_none_persists_the_job_token(name):
+    """The job and every .github/scripts file it runs are scanned for remote git commands."""
     for job_name, job in model_jobs(read(name)).items():
         checkouts = [step for step in steps(job) if "actions/checkout@" in step]
 
@@ -952,6 +959,36 @@ def test_given_a_model_job_when_its_checkouts_are_read_then_none_persists_the_jo
         for step in checkouts:
             assert value(step, "persist-credentials", 10) == "false", f"{name}:{job_name}"
         assert not REMOTE_GIT.search(job), f"{name}:{job_name} needs a git credential"
+        for script in sorted(set(re.findall(r"\.github/scripts/([\w-]+\.py)", job))):
+            source = (SCRIPTS / script).read_text(encoding="utf-8")
+            assert not REMOTE_GIT.search(source), f"{name}:{job_name} runs {script}"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git fetch origin",
+        "git -c http.extraheader=x push origin HEAD",
+        "run(['git', 'ls-remote', url])",
+        'subprocess.run(["git", "-c", "core.x=y", "clone", url])',
+    ],
+)
+def test_given_a_remote_git_command_when_scanned_then_it_is_found(line):
+    assert REMOTE_GIT.search(line)
+
+
+@pytest.mark.parametrize("name", APPSEC)
+def test_given_a_model_job_without_the_full_claude_action_when_scoped_then_it_has_no_id_token(
+    name,
+):
+    """Only anthropics/claude-code-action (not base-action) uses the OIDC token: its GitHub App
+    authentication. Elsewhere id-token: write would only put an OIDC request token in the
+    environment the model's Bash tool inherits."""
+    text = read(name)
+    for job_name, job in model_jobs(text).items():
+        if re.search(r"uses: anthropics/claude-code-action@", job):
+            continue
+        assert _effective_permissions(text, job).get("id-token") in (None, "none"), job_name
 
 
 def test_given_the_review_jobs_when_scopes_are_resolved_then_the_token_can_write_issues():

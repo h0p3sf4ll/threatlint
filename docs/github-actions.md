@@ -221,7 +221,12 @@ The included workflows use these safeguards:
 - A same-repository branch guard before the PR job runs.
 - `contents: read`; PR review also requests `pull-requests: write` for comments,
   `issues: write` for filing, and `security-events: write` for SARIF.
-- `id-token: write`, required by the Claude Code Action's GitHub App authentication flow.
+- `id-token: write`, required by the Claude Code Action's GitHub App authentication flow,
+  only in workflows that run the full `anthropics/claude-code-action`; the workflows that run
+  its `base-action` (CI/CD audit, IaC review, secrets scan, chain findings, *-Shell detection)
+  do not grant it.
+- `persist-credentials: false` on every checkout in a job that runs a model, so the job token
+  is not left in `.git/config` where the model's Bash tool could read it.
 - Full SHA pins for `actions/checkout` and `anthropics/claude-code-action`
   (not every action in these per-agent workflows is SHA-pinned).
 - Job timeouts and per-PR concurrency cancellation.
