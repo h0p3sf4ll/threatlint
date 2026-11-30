@@ -299,6 +299,56 @@ describe('Bedrock native Messages transport', () => {
     assert.ok(requests[0].body.tools.some(tool => tool.name === 'Read'));
   });
 
+  it('Scenario: Given the Bedrock route through runModel when the first request answers 400 then the run fails with the generic message', async () => {
+    const root = home();
+    const original = global.fetch;
+    const requests = [];
+    const events = [];
+    global.fetch = async (url, options) => {
+      requests.push({ url: String(url), options, body: JSON.parse(options.body) });
+      return new Response(
+        JSON.stringify({ error: { type: 'invalid_request_error', message: 'echoed-body' } }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      );
+    };
+    try {
+      const settings = providerRequest({
+        provider: 'bedrock',
+        bedrockApiKey: 'bedrock-key',
+        bedrockRegion: 'us-east-1',
+        model: 'global.anthropic.claude-sonnet-5',
+      });
+      await assert.rejects(
+        runModel({
+          settings,
+          systemPrompt: 'Required skills',
+          userMessage: 'Inspect fixture',
+          repoPath: root,
+          onEvent: event => events.push(event),
+        }),
+        {
+          message:
+            'Model request failed (HTTP 400). Check the model, credentials, region, and provider availability.',
+        },
+      );
+    } finally {
+      global.fetch = original;
+    }
+    assert.equal(requests.length, 1);
+    assert.deepEqual(events, [{ type: 'iteration', n: 1 }]);
+    for (const request of requests) {
+      assert.equal(
+        request.url,
+        'https://bedrock-runtime.us-east-1.amazonaws.com/anthropic/v1/messages',
+      );
+      const headers = new Headers(request.options.headers);
+      assert.equal(headers.get('x-api-key'), 'bedrock-key');
+      assert.equal(headers.get('authorization'), null);
+      assert.equal(headers.get('anthropic-version'), '2023-06-01');
+      assert.equal(request.options.redirect, 'error');
+    }
+  });
+
   it('does not expose an error response containing the key', async () => {
     const original = global.fetch;
     global.fetch = async () =>

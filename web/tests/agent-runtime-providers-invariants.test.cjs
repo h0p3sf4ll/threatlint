@@ -541,3 +541,245 @@ describe('Feature: retry policy differs by transport', () => {
     );
   }
 });
+
+const DIRECT = 'https://api.anthropic.com';
+const MODEL_400 =
+  'Model request failed (HTTP 400). Check the model, credentials, region, and provider ' +
+  'availability.';
+
+function deepFreeze(value) {
+  if (value && typeof value === 'object') {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+/** Sets process environment variables for one test and restores them afterwards. */
+function withEnvironment(t, values) {
+  const previous = {};
+  for (const [name, value] of Object.entries(values)) {
+    previous[name] = process.env[name];
+    if (value == null) delete process.env[name];
+    else process.env[name] = value;
+  }
+  t.after(() => {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value == null) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+}
+
+/** Three Claude requests: two tool turns, then the report. */
+const threeTurnLoop = (_request, index) =>
+  index < 2
+    ? claudeStream([{ type: 'text', text: `Turn ${index}.` }, readTool(`t${index}`)], 'tool_use')
+    : claudeStream([{ type: 'text', text: '# Report' }]);
+
+describe('Feature: Claude request prefix stays stable from one loop step to the next', () => {
+  for (const baseUrl of [DIRECT, GATEWAY]) {
+    it(
+      `Scenario: Given a three-turn Claude tool loop on ${baseUrl} when it completes then every ` +
+        'request carries byte-identical system and tools, and each earlier message is replayed ' +
+        'unchanged in the next request',
+      async t => {
+        const requests = stubFetch(t, threeTurnLoop);
+        const report = await runClaude({
+          ...claudeArgs,
+          baseUrl,
+          execute: async (name, input) => `${name}:${input.file_path}`,
+        });
+        assert.equal(report, '# Report');
+        assert.equal(requests.length, 3);
+        const system = JSON.stringify(requests[0].body.system);
+        const tools = JSON.stringify(requests[0].body.tools);
+        for (const request of requests) {
+          assert.equal(JSON.stringify(request.body.system), system);
+          assert.equal(JSON.stringify(request.body.tools), tools);
+        }
+        for (let n = 0; n + 1 < requests.length; n++) {
+          const earlier = requests[n].body.messages;
+          const later = requests[n + 1].body.messages;
+          assert.equal(later.length, earlier.length + 2);
+          assert.deepEqual(later.slice(0, earlier.length - 1), earlier.slice(0, -1));
+        }
+      },
+    );
+  }
+
+  it(
+    'Scenario: Given a deep-frozen caller history when a Claude tool loop completes then the ' +
+      'history array and its messages are unchanged',
+    async t => {
+      stubFetch(t, threeTurnLoop);
+      const history = deepFreeze([
+        { role: 'user', content: 'Earlier question' },
+        { role: 'assistant', content: [{ type: 'text', text: 'Earlier answer' }] },
+      ]);
+      const snapshot = structuredClone(history);
+      const report = await runClaude({ ...claudeArgs, history, execute: async () => 'x' });
+      assert.equal(report, '# Report');
+      assert.deepEqual(history, snapshot);
+    },
+  );
+});
+
+describe('Feature: a failed first Claude request is reported once', () => {
+  for (const baseUrl of [DIRECT, GATEWAY]) {
+    it(
+      `Scenario: Given ${baseUrl} when the first request answers 400 then one request is made ` +
+        'and only one iteration event is emitted',
+      async t => {
+        const requests = stubFetch(t, () => errorResponse(400));
+        const events = [];
+        await assert.rejects(
+          runClaude({
+            ...claudeArgs,
+            baseUrl,
+            onEvent: event => events.push(event),
+            execute: async () => '',
+          }),
+          { message: MODEL_400 },
+        );
+        assert.equal(requests.length, 1);
+        assert.ok(requests[0].url.startsWith(`${baseUrl}/v1/messages`));
+        assert.deepEqual(events, [{ type: 'iteration', n: 1 }]);
+      },
+    );
+  }
+
+  for (const [label, envBase, host] of [
+    [
+      'ANTHROPIC_BASE_URL set to a gateway',
+      'https://env-gateway.example',
+      'https://env-gateway.example',
+    ],
+    ['ANTHROPIC_BASE_URL unset', null, DIRECT],
+  ]) {
+    it(
+      `Scenario: Given no baseUrl and ${label} when the first request answers 400 then the ` +
+        'request goes to the host the SDK chose and one request is made',
+      async t => {
+        withEnvironment(t, { ANTHROPIC_BASE_URL: envBase });
+        const requests = stubFetch(t, () => errorResponse(400));
+        await assert.rejects(runClaude({ ...base, baseUrl: undefined, execute: async () => '' }), {
+          message: MODEL_400,
+        });
+        assert.equal(requests.length, 1);
+        assert.ok(requests[0].url.startsWith(`${host}/v1/messages`));
+      },
+    );
+  }
+
+  for (const status of [401, 403]) {
+    it(
+      `Scenario: Given a gateway when the first request answers ${status} then one request is ` +
+        'made',
+      async t => {
+        const requests = stubFetch(t, () => errorResponse(status));
+        await assert.rejects(runClaude({ ...claudeArgs, execute: async () => '' }), {
+          message: `Model request failed (HTTP ${status}). Check the model, credentials, region, and provider availability.`,
+        });
+        assert.equal(requests.length, 1);
+      },
+    );
+  }
+
+  it(
+    'Scenario: Given a gateway when a 400 arrives after a tool already ran then no further ' +
+      'request is made and the tool ran once',
+    async t => {
+      const requests = stubFetch(t, (_request, index) =>
+        index === 0 ? claudeStream([readTool('t0')], 'tool_use') : errorResponse(400),
+      );
+      let executed = 0;
+      const events = [];
+      await assert.rejects(
+        runClaude({
+          ...claudeArgs,
+          onEvent: event => events.push(event),
+          execute: async () => {
+            executed++;
+            return 'x';
+          },
+        }),
+        { message: MODEL_400 },
+      );
+      assert.equal(requests.length, 2);
+      assert.equal(executed, 1);
+      assert.deepEqual(
+        events.filter(event => event.type === 'iteration'),
+        [
+          { type: 'iteration', n: 1 },
+          { type: 'iteration', n: 2 },
+        ],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a gateway when the run is cancelled while the first request fails then ' +
+      'Cancelled is thrown after one request',
+    async t => {
+      const controller = new AbortController();
+      const requests = stubFetch(t, () => {
+        controller.abort();
+        return errorResponse(400);
+      });
+      await assert.rejects(
+        runClaude({ ...claudeArgs, signal: controller.signal, execute: async () => '' }),
+        { message: 'Cancelled' },
+      );
+      assert.equal(requests.length, 1);
+    },
+  );
+});
+
+describe('Feature: OpenAI-compatible request bodies never carry cache_control', () => {
+  const urls = [
+    'http://localhost:1234/v1',
+    'https://api.openai.com/v1',
+    'https://bedrock-mantle.us-east-2.api.aws/openai/v1',
+  ];
+  for (const [name, run] of [
+    ['Chat Completions', runOpenAi],
+    ['Responses', runResponses],
+  ]) {
+    for (const baseUrl of urls) {
+      it(
+        `Scenario: Given the ${name} adapter on ${baseUrl} when a tool loop runs then no ` +
+          'serialized request body contains cache_control',
+        async t => {
+          const requests = stubFetch(t, (request, index) => {
+            if (request.url.endsWith('/chat/completions'))
+              return index === 0
+                ? openAiToolCall('call_0')
+                : openAiFrames({ delta: { content: '# Report' }, finish_reason: 'stop' });
+            return index === 0
+              ? completed([
+                  {
+                    type: 'function_call',
+                    call_id: 'call_0',
+                    name: 'Read',
+                    arguments: '{"file_path":"a.js"}',
+                  },
+                ])
+              : completed([
+                  { type: 'message', content: [{ type: 'output_text', text: '# Report' }] },
+                ]);
+          });
+          const report = await run({
+            ...base,
+            systemPrompt: 'S'.repeat(5000),
+            baseUrl,
+            execute: async () => 'x',
+          });
+          assert.equal(report, '# Report');
+          assert.equal(requests.length, 2);
+          for (const request of requests) assert.ok(!request.init.body.includes('cache_control'));
+        },
+      );
+    }
+  }
+});
