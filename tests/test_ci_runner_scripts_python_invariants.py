@@ -933,14 +933,29 @@ def test_given_a_report_echoing_a_credential_when_bitbucket_posts_then_it_is_red
 
 
 @pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
-def test_given_a_level_3_tier_2_heading_when_the_body_is_built_then_the_technical_tier_is_kept(
-    monkeypatch, poster
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "# TIER 2 — TECHNICAL REVIEW",
+        "## TIER 2 — TECHNICAL REVIEW",
+        "### TIER 2 — TECHNICAL REVIEW",
+        "###### TIER 2 — TECHNICAL REVIEW",
+        "### Tier 2 — Technical Review",
+        "   ### TIER 2 — TECHNICAL FINDINGS",
+        "####\tTIER 2 — DETAILED FINDINGS",
+    ],
+    ids=["h1", "h2", "h3", "h6", "h3-title-case", "h3-indented", "h4-tab"],
+)
+def test_given_a_tier_2_heading_of_any_level_when_the_body_is_built_then_the_technical_tier_is_cut(
+    monkeypatch, poster, heading
 ):
     monkeypatch.syspath_prepend(str(CI))
     module = importlib.import_module(poster)
-    report = "# Review\n\nSummary\n\n### TIER 2 — TECHNICAL REVIEW\n\nfull technical detail\n"
-    split = "# Review\n\nSummary\n\n## TIER 2 — TECHNICAL REVIEW\n\nfull technical detail\n"
+    report = f"# Review\n\nSummary\n\n{heading}\n\nfull technical detail\n"
+    leading = f"{heading}\n\nfull technical detail\n"
 
-    # Defect, pinned as it is today: only h1/h2 TIER 2 headings end the executive summary.
-    assert "full technical detail" in module.body_for(report, "appsec-code-reviewer", "")
-    assert "full technical detail" not in module.body_for(split, "appsec-code-reviewer", "")
+    body = module.body_for(report, "appsec-code-reviewer", "")
+
+    assert "Summary" in body
+    assert "full technical detail" not in body
+    assert "full technical detail" not in module.body_for(leading, "appsec-code-reviewer", "")

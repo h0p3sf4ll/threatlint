@@ -47,7 +47,7 @@ def redact(text: str, environ=os.environ, names=SECRET_VARIABLES) -> str:
 
 def body_for(report: str, agent: str, run_url: str, environ=os.environ, names=SECRET_VARIABLES) -> str:
     # Executive tier only; the full report stays in the pipeline artifact.
-    summary = re.split(r"\n#{1,2} .*TIER 2|\n#{1,2} Technical", report, maxsplit=1)[0][:30000]
+    summary = re.split(r"(?:^|\n) {0,3}#{1,6}[ \t]+.*(?i:TIER 2)|\n#{1,2} Technical", report, maxsplit=1)[0][:30000]
     summary = neutralize(redact(summary, environ, names))
     return (f"<!-- threatlint:report agent={agent} -->\n## Threatlint · {agent}\n\n{summary}\n\n---\n"
             f"[Full report and SARIF]({run_url}) · Proposed fixes are advisory and NOT APPLIED.")

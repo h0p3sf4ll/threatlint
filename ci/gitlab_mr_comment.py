@@ -63,7 +63,7 @@ def redact(text: str, environ=os.environ) -> str:
 
 def body_for(report: str, agent: str, run_url: str, environ=os.environ) -> str:
     # Executive tier only; the full report and SARIF stay in the job artifacts.
-    summary = re.split(r"\n#{1,2} .*TIER 2|\n#{1,2} Technical", report, maxsplit=1)[0][:MAX_SUMMARY]
+    summary = re.split(r"(?:^|\n) {0,3}#{1,6}[ \t]+.*(?i:TIER 2)|\n#{1,2} Technical", report, maxsplit=1)[0][:MAX_SUMMARY]
     summary = neutralize(redact(summary, environ))
     link = f"[Full report and SARIF]({run_url}) · " if run_url else ""
     return (f"{marker_for(agent)}\n## Threatlint · {agent}\n\n{summary}\n\n---\n"
