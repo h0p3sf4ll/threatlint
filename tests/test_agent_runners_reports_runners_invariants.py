@@ -267,11 +267,11 @@ def test_given_openai_compatible_and_responses_tool_loops_when_run_then_no_body_
     ]
     chat_bodies = []
 
-    def urlopen(request, timeout):
+    def chat_open(request, timeout):
         chat_bodies.append(request.data)
         return _Body(b"".join(chat_streams.pop(0)))
 
-    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    monkeypatch.setattr(agent_runner, "_open", chat_open)
     monkeypatch.setattr("builtins.print", lambda *args, **kwargs: None)
     assert agent_runner._run_agent("http://127.0.0.1:9/v1", "model", "s", "u", str(tmp_path)) == "R"
     function_call = {"type": "function_call", "call_id": "c1", "name": "Read", "arguments": "{}"}

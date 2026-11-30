@@ -98,7 +98,18 @@ class _StreamTurn:
         return message
 
 
+_REDIRECTS = (301, 302, 303, 307, 308)
+
+
+def _open(request, timeout):
+    """urllib resends Authorization on redirect; the key must reach only the configured model server."""
+    from threatlint.kernel import transport
+
+    return transport.no_redirect_opener().open(request, timeout=timeout)
+
+
 def _stream_turn(base_url: str, model: str, messages: list[dict], api_key: str) -> _StreamTurn:
+    import urllib.error
     import urllib.request as _req
 
     body = _json.dumps(
@@ -117,13 +128,20 @@ def _stream_turn(base_url: str, model: str, messages: list[dict], api_key: str) 
     request = _req.Request(f"{base_url}/chat/completions", data=body, headers=headers)
     turn = _StreamTurn()
     try:
-        with _req.urlopen(request, timeout=_MODEL_REQUEST_TIMEOUT_S) as resp:
+        with _open(request, timeout=_MODEL_REQUEST_TIMEOUT_S) as resp:
             buffer = ""
             for raw in resp:
                 buffer += raw.decode("utf-8", errors="replace")
                 *lines, buffer = buffer.split("\n")
                 for line in lines:
                     turn.feed_line(line)
+    except urllib.error.HTTPError as exc:
+        if exc.code in _REDIRECTS:
+            raise RuntimeError(
+                f"Model request failed: the model server answered with a redirect (HTTP {exc.code}), "
+                "which is not followed"
+            ) from exc
+        raise RuntimeError(f"Model request failed: {exc}") from exc
     except (OSError, http.client.HTTPException) as exc:
         raise RuntimeError(f"Model request failed: {exc}") from exc
     if turn.finish_reason not in ("stop", "tool_calls"):

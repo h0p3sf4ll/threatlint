@@ -13,6 +13,7 @@ import base64
 import http.client
 import ssl
 import threading
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -100,17 +101,70 @@ def _redirect_to(base: str):
 # ── OpenAI-compatible chat transport ──────────────────────────────────────────
 
 
-def test_defect_pinned_as_it_is_today_given_a_redirect_when_the_chat_transport_streams_then_the_key_follows(
+CHAT_REDIRECTED = (
+    "Model request failed: the model server answered with a redirect (HTTP {status}), "
+    "which is not followed"
+)
+
+
+def test_given_a_redirect_when_the_chat_transport_streams_then_the_key_stays_put(
     servers, monkeypatch
 ):
-    """Defect, pinned as it is today: the chat transport follows a redirect with the API key."""
     start, seen, _route = servers
     elsewhere = start("elsewhere", lambda _path: (200, None, STREAM))
-    origin = start("origin", lambda _path: (302, elsewhere + "/landed", b""))
+    origin = start("origin", lambda _path: (302, elsewhere + "/landed", b"redirect-body-marker"))
     monkeypatch.setattr("builtins.print", lambda *a, **k: None)
-    turn = agent_runner._stream_turn(
-        origin + "/v1", "model", [{"role": "user", "content": "u"}], KEY
-    )
-    assert turn.text == "R"
+    with pytest.raises(RuntimeError) as caught:
+        agent_runner._stream_turn(origin + "/v1", "model", [{"role": "user", "content": "u"}], KEY)
+    assert str(caught.value) == CHAT_REDIRECTED.format(status=302)
+    assert "redirect-body-marker" not in str(caught.value)
     assert seen["origin"] == [("POST", "/v1/chat/completions", "Bearer " + KEY)]
-    assert seen["elsewhere"] == [("GET", "/landed", "Bearer " + KEY)]
+    assert seen["elsewhere"] == []
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_given_a_redirect_status_when_the_chat_transport_streams_then_it_names_the_redirect(
+    monkeypatch, status
+):
+    def refuse(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, status, "moved", {}, None)
+
+    monkeypatch.setattr(agent_runner, "_open", refuse)
+    with pytest.raises(RuntimeError) as caught:
+        agent_runner._stream_turn("https://models.example.test/v1", "m", [], KEY)
+    assert str(caught.value) == CHAT_REDIRECTED.format(status=status)
+    assert KEY not in str(caught.value)
+
+
+def test_given_an_http_error_when_the_chat_transport_streams_then_the_message_is_unchanged(
+    monkeypatch,
+):
+    def refuse(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 500, "Server Error", {}, None)
+
+    monkeypatch.setattr(agent_runner, "_open", refuse)
+    with pytest.raises(RuntimeError) as caught:
+        agent_runner._stream_turn("https://models.example.test/v1", "m", [], KEY)
+    assert str(caught.value) == "Model request failed: HTTP Error 500: Server Error"
+
+
+def test_given_the_chat_transport_when_it_opens_a_request_then_it_refuses_redirects(monkeypatch):
+    built = []
+
+    class Opener:
+        def open(self, request, timeout):
+            return ("opened", request.full_url, timeout)
+
+    def build_opener(*handlers):
+        built.append(handlers)
+        return Opener()
+
+    monkeypatch.setattr(urllib.request, "build_opener", build_opener)
+    request = urllib.request.Request("https://models.example.test/v1/chat/completions")
+    assert agent_runner._open(request, 600) == (
+        "opened",
+        "https://models.example.test/v1/chat/completions",
+        600,
+    )
+    [handlers] = built
+    assert any(isinstance(handler, urllib.request.HTTPRedirectHandler) for handler in handlers)
