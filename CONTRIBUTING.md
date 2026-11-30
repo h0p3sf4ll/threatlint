@@ -30,6 +30,17 @@ npm --prefix web test               # Workbench
 npm --prefix web run docs:mcp:check # MCP tool reference
 ```
 
+Code is formatted by tools, and CI fails on a file they would change or on a new lint violation:
+
+```bash
+python3 -m ruff format . && python3 -m ruff check .   # Python
+npm --prefix web run format && npm --prefix web run lint   # JavaScript
+```
+
+A commit that only reformats code is listed in `.git-blame-ignore-revs` and is proven to leave every file
+the same program with `python3 scripts/format_proof.py --base <commit>` and
+`node web/scripts/format-proof.cjs --base <commit>`.
+
 ## Pull requests
 
 - Keep each pull request focused on one change, with tests for new behaviour.
