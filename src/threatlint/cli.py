@@ -618,11 +618,13 @@ class _Command:
     names: the top-level commands the row adds, each as (name, *aliases).
     register / handler: names of functions in this module, looked up when called, so patches on cli apply and
     no string is ever imported. handler is None where the parser's own integration_handler default dispatches.
+    fast: whether a command line naming it builds only this row's parsers, with name-only stubs for the rest.
     """
 
     names: tuple[tuple[str, ...], ...]
     register: str
     handler: str | None = None
+    fast: bool = True
 
 
 # In registration order, which is the order of the top-level usage line and help.
@@ -649,7 +651,8 @@ _COMMANDS: tuple[_Command, ...] = (
     _Command((("isst",),), "_add_isst_parser", "_cmd_isst"),
     _Command((("sidekick",),), "_add_sidekick_parser", "_cmd_sidekick"),
     # The integration registry: built-in dojo and sonar, installed plugins, and `integrations`.
-    _Command((("dojo",), ("sonar",), ("integrations",)), "_add_integration_parsers"),
+    # Its commands come from plugin discovery, so naming one always builds the full parser.
+    _Command((("dojo",), ("sonar",), ("integrations",)), "_add_integration_parsers", fast=False),
     _Command((("redteam",),), "_add_redteam_parser", "_cmd_redteam"),
     _Command((("assure",),), "_add_assure_parser", "_cmd_assure"),
     _Command((("security-scanner",),), "_add_security_scanner_parser"),
@@ -660,6 +663,10 @@ _COMMANDS: tuple[_Command, ...] = (
 _RESERVED = frozenset(
     name for command in _COMMANDS for names in command.names for name in names
 ) - {"dojo", "sonar"}
+# Built-in commands whose command line builds only their own parser (and never discovers plugins).
+_FAST = frozenset(
+    name for command in _COMMANDS if command.fast for names in command.names for name in names
+)
 _HANDLERS = {
     name: command.handler
     for command in _COMMANDS
@@ -669,7 +676,12 @@ _HANDLERS = {
 }
 
 
-def build_parser() -> argparse.ArgumentParser:
+def _build(only: str | None = None) -> argparse.ArgumentParser:
+    """The top-level parser: every command in full, or only the row naming `only` with the rest as stubs.
+
+    Stubs carry just their names and aliases, so the top-level usage line, and the errors that print it, stay
+    the same; installed plugin commands appear only in the full parser.
+    """
     parser = argparse.ArgumentParser(
         prog="threatlint",
         description="Manage threatlint AppSec agents and security workflows",
@@ -678,8 +690,26 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command")
     for command in _COMMANDS:
-        globals()[command.register](sub)
+        if only is None or any(only in names for names in command.names):
+            globals()[command.register](sub)
+        else:
+            for name, *aliases in command.names:
+                sub.add_parser(name, aliases=aliases)
     return parser
+
+
+def build_parser() -> argparse.ArgumentParser:
+    return _build(None)
+
+
+def _parser_for(argv: list[str]) -> argparse.ArgumentParser:
+    """The parser for this command line: just the named built-in when it is in _FAST, otherwise the full one.
+
+    argv[0] is only ever a key into a fixed set; it never names anything to import or call.
+    """
+    if argv and argv[0] in _FAST:
+        return _build(argv[0])
+    return _build(None)
 
 
 def _cmd_guard(args: argparse.Namespace) -> int:
@@ -796,8 +826,9 @@ def main() -> None:
             else:
                 reconfigure(encoding="utf-8", errors="replace")
 
-    parser = build_parser()
-    args = parser.parse_args()
+    argv = sys.argv[1:]
+    parser = _parser_for(argv)
+    args = parser.parse_args(argv)
     if getattr(args, "aws_profile", None):
         # Each CLI invocation is its own process; nested clone/Sidekick credential
         # lookups must use the same selected profile as ServiceNow and Semgrep.

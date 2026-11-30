@@ -229,30 +229,52 @@ def test_given_an_extra_argument_when_main_runs_then_the_top_level_usage_names_e
         assert name in usage
 
 
-# Changes when built-in commands stop discovering plugins: today every command line, `list`
-# included, loads plugin entry points and prints their warnings.
-def test_given_a_plugin_claiming_gitlab_when_main_runs_list_then_the_skip_warning_is_printed(
+GITLAB_SKIPPED = "  ! threatlint plugin skipped: command 'gitlab' is already a Threatlint command"
+LOAD_FAILED = "  ! threatlint plugin skipped: claimant (threatlint-claimant): RuntimeError: synthetic load failure"
+
+
+# A built-in command builds only its own parser, so it never loads plugin entry points or prints
+# their warnings; the full parser (help, a bare command line, the registry and plugin commands) does.
+def test_given_a_plugin_claiming_gitlab_when_main_runs_list_then_no_plugin_warning_is_printed(
     cli, plugin, monkeypatch, capsys
 ):
     plugin(command="gitlab")
     monkeypatch.setattr(cli, "cmd_list", lambda args: 0)
     assert _main(cli, monkeypatch, ["list"]) == 0
-    assert (
-        "  ! threatlint plugin skipped: command 'gitlab' is already a Threatlint command"
-        in capsys.readouterr().err
-    )
+    assert capsys.readouterr().err == ""
 
 
-def test_given_a_plugin_whose_load_raises_when_main_runs_list_then_the_load_warning_is_printed(
+def test_given_a_plugin_whose_load_raises_when_main_runs_list_then_no_plugin_warning_is_printed(
     cli, plugin, monkeypatch, capsys
 ):
     plugin(failure=RuntimeError("synthetic load failure"))
     monkeypatch.setattr(cli, "cmd_list", lambda args: 0)
     assert _main(cli, monkeypatch, ["list"]) == 0
-    assert (
-        "  ! threatlint plugin skipped: claimant (threatlint-claimant): RuntimeError: synthetic load failure"
-        in capsys.readouterr().err
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("argv", [[], ["integrations", "list"]])
+def test_given_a_plugin_claiming_gitlab_when_the_full_parser_runs_then_the_skip_warning_is_printed(
+    cli, plugin, monkeypatch, capsys, argv
+):
+    plugin(command="gitlab")
+    monkeypatch.setattr(
+        importlib.import_module("threatlint.integrations.cli"), "cmd_integrations", lambda a: 0
     )
+    assert _main(cli, monkeypatch, argv) == 0
+    assert GITLAB_SKIPPED in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [[], ["integrations", "list"]])
+def test_given_a_plugin_whose_load_raises_when_the_full_parser_runs_then_the_load_warning_is_printed(
+    cli, plugin, monkeypatch, capsys, argv
+):
+    plugin(failure=RuntimeError("synthetic load failure"))
+    monkeypatch.setattr(
+        importlib.import_module("threatlint.integrations.cli"), "cmd_integrations", lambda a: 0
+    )
+    assert _main(cli, monkeypatch, argv) == 0
+    assert LOAD_FAILED in capsys.readouterr().err
 
 
 def test_given_a_cp1252_pipe_when_the_full_parser_warns_then_the_warning_is_written_as_utf8(

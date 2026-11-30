@@ -7,8 +7,19 @@ patch the functions it names. Plugins are disabled or synthetic; handlers are fa
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
+import os
+import subprocess
+import sys
+import types
+from pathlib import Path
 
 import pytest
+from test_cli_contract import describe
+from test_cli_dispatch_invariants import DISPATCH
+
+SRC = Path(__file__).resolve().parents[1] / "src"
 
 
 @pytest.fixture
@@ -93,3 +104,165 @@ def test_given_handlers_patched_on_cli_after_import_when_looked_up_then_the_patc
 )
 def test_given_a_command_without_a_table_handler_when_looked_up_then_none_is_returned(cli, command):
     assert cli._handler_for(command) is None
+
+
+# ── Fast path: a built-in command builds only its own parser ──────────────────
+
+
+def _subparser(parser, name):
+    subparsers = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    return subparsers.choices[name]
+
+
+def _fast_names(cli):
+    return sorted(cli._FAST)
+
+
+def test_given_the_fast_set_then_it_is_every_built_in_name_except_the_registry_commands(cli):
+    names = {name for row in cli._COMMANDS for group in row.names for name in group}
+    assert cli._FAST == frozenset(names - {"dojo", "sonar", "integrations"})
+
+
+def test_given_each_fast_command_when_its_parser_is_built_then_it_matches_the_full_parser(
+    cli, monkeypatch
+):
+    monkeypatch.setenv("COLUMNS", "100")
+    full = cli.build_parser()
+    for name in _fast_names(cli):
+        fast = cli._parser_for([name])
+        assert fast is not full
+        assert describe(_subparser(fast, name)) == describe(_subparser(full, name)), name
+        assert _subparser(fast, name).format_help() == _subparser(full, name).format_help(), name
+        assert fast.format_usage() == full.format_usage(), name
+        assert _top_level(fast) == _top_level(full), name
+
+
+def test_given_each_fast_command_when_a_minimal_command_line_is_parsed_then_the_namespace_matches(
+    cli,
+):
+    full = cli.build_parser()
+    for name in _fast_names(cli):
+        argv = DISPATCH[name][0]
+        assert vars(cli._parser_for(argv).parse_args(argv)) == vars(full.parse_args(argv)), name
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [[], ["-h"], ["--version"], ["dojo"], ["sonar", "login"], ["integrations"], ["bogus"]],
+)
+def test_given_a_command_line_outside_the_fast_set_when_the_parser_is_chosen_then_it_is_full(
+    cli, argv
+):
+    parser = cli._parser_for(argv)
+    assert describe(parser) == describe(cli.build_parser())
+
+
+def test_given_a_plugin_command_when_the_parser_is_chosen_then_plugins_are_discovered(
+    cli, monkeypatch
+):
+    import importlib.metadata as metadata
+
+    from threatlint import integrations as registry
+    from threatlint.integrations.findings_management import FindingsManagementPlatform
+
+    class Plugin(FindingsManagementPlatform):
+        name, label, command = "synthetic-findings", "Synthetic", "synthetic"
+        summary = "Synthetic plugin command"
+        reference_example = "SYN-1"
+
+    class Entry:
+        name, value = "synthetic", "threatlint-synthetic:Plugin"
+        dist = types.SimpleNamespace(name="threatlint-synthetic")
+
+        def load(self):
+            return Plugin
+
+    monkeypatch.setattr(
+        metadata,
+        "entry_points",
+        lambda: types.SimpleNamespace(
+            select=lambda *, group: [Entry()] if group == registry.ENTRY_POINT_GROUP else []
+        ),
+    )
+    monkeypatch.delenv("THREATLINT_DISABLE_PLUGINS", raising=False)
+    registry.reload()
+    assert "synthetic" in _top_level(cli._parser_for(["synthetic", "login"]))
+
+
+def test_given_each_fast_command_when_built_and_parsed_then_plugin_discovery_never_runs(
+    cli, monkeypatch
+):
+    import importlib.metadata as metadata
+
+    from threatlint import integrations as registry
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("plugin discovery must not run for a built-in command")
+
+    forbidden.cache_clear = lambda: None  # the fixture's registry.reload() still runs at teardown
+    monkeypatch.delenv("THREATLINT_DISABLE_PLUGINS", raising=False)
+    monkeypatch.setattr(metadata, "entry_points", forbidden)
+    monkeypatch.setattr(registry, "_all", forbidden)
+    for name in _fast_names(cli):
+        argv = DISPATCH[name][0]
+        cli._parser_for(argv).parse_args(argv)
+
+
+@pytest.mark.parametrize("command", ["threatlint.guard:cmd_guard", "cmd_run", "_cmd_ado"])
+def test_given_a_function_name_as_the_command_when_main_runs_then_it_is_an_invalid_choice(
+    cli, monkeypatch, capsys, command
+):
+    monkeypatch.setattr(cli, "cmd_run", lambda args: pytest.fail("nothing may dispatch"))
+    monkeypatch.setattr(sys, "argv", ["threatlint", command])
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main()
+    assert exit_info.value.code == 2
+    assert f"invalid choice: {command!r}" in capsys.readouterr().err
+
+
+def test_given_each_fast_command_when_main_prints_its_help_then_it_is_the_full_parsers_help(
+    cli, monkeypatch
+):
+    monkeypatch.setenv("COLUMNS", "100")
+    full = cli.build_parser()
+    for name in _fast_names(cli):
+        out = io.StringIO()
+        monkeypatch.setattr(sys, "argv", ["threatlint", name, "--help"])
+        with contextlib.redirect_stdout(out), pytest.raises(SystemExit) as exit_info:
+            cli.main()
+        assert exit_info.value.code == 0, name
+        assert out.getvalue() == _subparser(full, name).format_help(), name
+
+
+_SMOKE = """
+import importlib.metadata, sys
+def forbidden(*args, **kwargs):
+    raise AssertionError("plugin entry points read for a built-in command")
+importlib.metadata.entry_points = forbidden
+sys.argv = ["threatlint", "list"]
+from threatlint.cli import main
+main()
+"""
+
+
+def test_given_a_fresh_process_when_list_runs_then_no_plugin_entry_point_is_read(tmp_path):
+    env = {key: value for key, value in os.environ.items() if key != "THREATLINT_DISABLE_PLUGINS"}
+    env.update(
+        PYTHONPATH=str(SRC),
+        THREATLINT_HOME=str(tmp_path / "home"),
+        HOME=str(tmp_path),
+        USERPROFILE=str(tmp_path),
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", _SMOKE],
+        env=env,
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "appsec-threat-modeler" in result.stdout
+    assert result.stderr == ""
