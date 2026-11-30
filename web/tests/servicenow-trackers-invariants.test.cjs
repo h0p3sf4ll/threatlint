@@ -243,26 +243,63 @@ describe('Feature: ServiceNow record links use two encodings and the tracker acc
   });
 });
 
-describe('Feature: only resolveAvit enforces the Semgrep review gate', () => {
-  // Defect, pinned as it is today: the exported closeAvitAsFalsePositive has no production
-  // caller and no Semgrep-review gate, so it closes a code-scanner FP that resolveAvit refuses.
-  it('Scenario: Given a Semgrep CodeSecurity AVIT, when each close path runs without a review '
-    + 'executor, then closeAvitAsFalsePositive closes it and resolveAvit refuses', async () => {
-    const ungated = [];
-    const closed = await sn.closeAvitAsFalsePositive(CREDS, AVIT, { note: 'fixture', files: [] },
-      { fetchImpl: fakeRecord(ungated, { fields: SEMGREP_CODE }) });
-    assert.equal(closed.closed, true);
-    const patch = ungated.find(call => call.options.method === 'PATCH');
-    assert.equal(JSON.parse(patch.options.body).state, '3');
-    const gated = [];
-    const pending = sn.resolveAvit(CREDS, AVIT, { disposition: 'FALSE POSITIVE' },
-      { fetchImpl: fakeRecord(gated, { fields: SEMGREP_CODE }) });
-    await assert.rejects(pending, error => {
-      assert.equal(error.status, 409);
-      assert.match(error.message, /requires the shared Finding Review workflow/);
-      return true;
+describe('Feature: every false-positive close path enforces the Semgrep review gate', () => {
+  const report = [{ name: `${AVIT}-threatlint-fp-review.pdf`, content: Buffer.from('%PDF'),
+    type: 'application/pdf' }];
+  const wrote = calls => calls.some(call => call.options.method === 'PATCH'
+    || call.options.method === 'DELETE' || call.url.includes('/api/now/attachment/file'));
+  const gated = [
+    ['a Semgrep CodeSecurity AVIT', SEMGREP_CODE],
+    ['an AVIT with SCM tool and repository only', { scm_tool: { display_value: 'ADO' },
+      repository: { display_value: 'web' } }],
+    ['a Semgrep-sourced AVIT outside CodeSecurity', { source: { display_value: 'Semgrep' } }],
+    ['a SAST-sourced AVIT', { u_security_finding_source: { display_value: 'SAST' } }],
+    ['an SCA-sourced AVIT', { finding_source: { display_value: 'sca' } }],
+    ['a Secrets-sourced AVIT', { security_finding_source: { display_value: 'Secrets' } }],
+  ];
+  for (const [label, fields] of gated) {
+    it(`Scenario: Given ${label}, when each close path runs without a review executor, then both `
+      + 'refuse with 409 and nothing is attached or changed', async () => {
+      for (const close of [
+        fetchImpl => sn.closeAvitAsFalsePositive(CREDS, AVIT, { note: 'fixture', files: report },
+          { fetchImpl }),
+        fetchImpl => sn.resolveAvit(CREDS, AVIT, { disposition: 'FALSE POSITIVE', files: report },
+          { fetchImpl }),
+      ]) {
+        const calls = [];
+        await assert.rejects(close(fakeRecord(calls, { fields })), error => {
+          assert.equal(error.status, 409);
+          assert.match(error.message, /requires the shared Finding Review workflow/);
+          return true;
+        });
+        assert.equal(wrote(calls), false);
+      }
     });
-    assert.equal(gated.some(call => call.options.method === 'PATCH'), false);
+
+    it(`Scenario: Given ${label}, when closeAvitAsFalsePositive runs with a review executor, `
+      + 'then the executor decides and nothing is attached or changed', async () => {
+      const calls = [];
+      const seen = [];
+      const reviewSemgrep = async (avit, record) => {
+        seen.push([avit, record.number]);
+        return { action: 'reviewed' };
+      };
+      const result = await sn.closeAvitAsFalsePositive(CREDS, AVIT, { note: 'fixture',
+        files: report }, { fetchImpl: fakeRecord(calls, { fields }), reviewSemgrep });
+      assert.deepEqual(result, { action: 'reviewed' });
+      assert.deepEqual(seen, [[AVIT, AVIT]]);
+      assert.equal(wrote(calls), false);
+    });
+  }
+
+  it('Scenario: Given a non-code-scanner AVIT, when closeAvitAsFalsePositive runs without a '
+    + 'review executor, then it attaches the report and closes it', async () => {
+    const calls = [];
+    const closed = await sn.closeAvitAsFalsePositive(CREDS, AVIT, { note: 'fixture',
+      files: report }, { fetchImpl: fakeRecord(calls, { fields: OTHER_TOOL }) });
+    assert.equal(closed.closed, true);
+    const patch = calls.find(call => call.options.method === 'PATCH');
+    assert.equal(JSON.parse(patch.options.body).state, '3');
   });
 });
 

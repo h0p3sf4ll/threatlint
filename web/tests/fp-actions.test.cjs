@@ -23,7 +23,8 @@ const CHOICES = [
   { name: 'sn_vul_app_vulnerable_item', element: 'substate', value: '6', label: 'False Positive' },
 ];
 
-function fakeServiceNow(calls, { storedState = '3', inView = true, attachments = [] } = {}) {
+// The default AVIT has no SCM tool or repository: a code-scanner AVIT (scm: true) needs the Semgrep review.
+function fakeServiceNow(calls, { storedState = '3', inView = true, attachments = [], scm = false } = {}) {
   return async (url, options = {}) => {
     calls.push({ url, options });
     if (url.endsWith('/oauth_token.do')) return json({ access_token: 'snow-token' });
@@ -42,7 +43,7 @@ function fakeServiceNow(calls, { storedState = '3', inView = true, attachments =
     if (options.method === 'PATCH') return json({ result: { number: 'AVIT000000000010001', state: storedState, substate: '3' } });
     if (url.includes('/sysrule_view')) return json({ result: [{ condition: 'u_scm_toolISNOTEMPTY' }] });
     if (url.includes('u_scm_toolISNOTEMPTY')) return json({ result: inView ? [{ number: 'AVIT000000000010001' }] : [] });
-    if (url.includes('/api/now/table/sn_vul_app_vulnerable_item')) return json({ result: [{ sys_id: { value: SYS_ID, display_value: SYS_ID }, number: { value: 'AVIT000000000010001' }, state: { value: '1' }, u_scm_tool: { display_value: 'ADO' }, u_repository: { display_value: 'web' } }] });
+    if (url.includes('/api/now/table/sn_vul_app_vulnerable_item')) return json({ result: [{ sys_id: { value: SYS_ID, display_value: SYS_ID }, number: { value: 'AVIT000000000010001' }, state: { value: '1' }, ...(scm ? { u_scm_tool: { display_value: 'ADO' }, u_repository: { display_value: 'web' } } : {}) }] });
     throw new Error(`unexpected ${url}`);
   };
 }
@@ -134,6 +135,12 @@ describe('Closing an AVIT as a false positive', () => {
       { fetchImpl: fakeServiceNow([], { inView: false }) });
     assert.equal(result.closed, true);
   });
+  it('refuses a code-scanner AVIT without the Semgrep review, as resolveAvit does, attaching nothing', async () => {
+    const calls = [];
+    await assert.rejects(closeAvitAsFalsePositive(CREDENTIALS, 'AVIT000000000010001', { note: 'n', files: [{ name: 'f.docx', content: Buffer.from('x'), type: 'application/octet-stream' }] },
+      { fetchImpl: fakeServiceNow(calls, { scm: true }) }), error => error.status === 409 && /requires the shared Finding Review workflow/.test(error.message));
+    assert.ok(!calls.some(call => call.url.includes('/attachment') || call.options.method === 'PATCH'));
+  });
   it('requires exactly one AVIT per finding', () => {
     assert.equal(avitFor({ id: 'FP-001', title: 't', body: '**Original finding**: AVIT000000000010001; rule.x.y' }), 'AVIT000000000010001');
     assert.throws(() => avitFor({ id: 'FP-001', title: 't', body: '**Original finding**: AVIT000000000010001, AVIT000000000010002' }), /several AVITs/);
@@ -176,7 +183,7 @@ describe('False-positive action routes', () => {
   before(async () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-triage-repo-'));
     storage = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-triage-store-'));
-    const snow = fakeServiceNow(snowCalls), sg = fakeSemgrep(semgrepCalls);
+    const snow = fakeServiceNow(snowCalls, { scm: true }), sg = fakeSemgrep(semgrepCalls);
     instance = createWorkbench({ storageDir: storage, runProvider: async args => { args.onEvent({ type: 'text_chunk', text: report }); return report; },
       integrations: { convertToPdf, threatlintCli: async (args, options) => {
         cliCalls.push({ args, options });

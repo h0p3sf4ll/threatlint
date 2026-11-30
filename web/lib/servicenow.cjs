@@ -705,7 +705,7 @@ async function falsePositiveChoices() {
  * Attaches the report files to the AVIT, then closes it as a false positive with a work note.
  * Attachments go first so an AVIT is never closed without its evidence. files: [{ name, content: Buffer, type }].
  */
-async function closeAvitAsFalsePositive(credentials, number, { note, files }, { fetchImpl = fetch, signal } = {}) {
+async function closeAvitAsFalsePositive(credentials, number, { note, files }, { fetchImpl = fetch, signal, reviewSemgrep } = {}) {
   const [avit] = parseAvitNumbers(number);
   const { instance } = credentials;
   const headers = { Authorization: `Bearer ${await accessToken(credentials, fetchImpl, signal)}` };
@@ -713,6 +713,11 @@ async function closeAvitAsFalsePositive(credentials, number, { note, files }, { 
   const row = (await requestJson(fetchImpl, `${instance}/api/now/table/${AVIT_TABLE}?${lookup}`, { headers }, signal)).result?.[0];
   const record = row && { sys_id: fieldValue(row.sys_id?.value ?? row.sys_id), fields: flatten(row), references: {} };
   if (!record?.sys_id || !/^[0-9a-f]{32}$/.test(record.sys_id)) throw new HttpError(`${avit} was not found or is not readable by the OAuth client`, 404);
+  // The same gate as resolveAvit, before anything is attached or changed.
+  if (needsSemgrepReview(record.fields)) {
+    if (!reviewSemgrep) throw new HttpError(SEMGREP_REVIEW_REQUIRED, 409);
+    return reviewSemgrep(avit, record.fields);
+  }
   const members = await viewMembers(instance, headers, [avit], fetchImpl, signal);
   record.inView = members ? members.has(avit) : null;
   const choices = await falsePositiveChoices(instance, headers, fetchImpl, signal);
@@ -924,6 +929,14 @@ async function updateAvit(instance, headers, sysId, values, fetchImpl, signal) {
  * `threatlint avit resolve` for a report the Workbench wrote: replace earlier Threatlint reports with the files, then
  * FALSE POSITIVE -> close (state/substate 3/3) with CLOSING_COMMENT; TRUE POSITIVE (including unverified) -> work note, left open.
  */
+const SEMGREP_REVIEW_REQUIRED = 'This code-scanner false positive requires the shared Finding Review workflow so Semgrep rule tuning is validated before completion.';
+
+/** A code-scanner AVIT, whose false-positive closure must go through the Semgrep review. */
+function needsSemgrepReview(fields) {
+  const source = ['source', 'scanner', 'u_security_finding_source', 'security_finding_source', 'finding_source'].map(name => fields[name] || '').join(' ');
+  return isCodeSecurity({ fields }) || /semgrep|\b(?:sast|sca|secrets)\b/i.test(source);
+}
+
 async function resolveAvit(credentials, number, { disposition, unverified = false, files = [] }, { fetchImpl = fetch, signal, reviewSemgrep } = {}) {
   const [avit] = parseAvitNumbers(number);
   if (!['TRUE POSITIVE', 'FALSE POSITIVE', 'AMBIGUOUS'].includes(disposition)) throw new HttpError(`${avit} has no TRUE POSITIVE / FALSE POSITIVE disposition`);
@@ -931,9 +944,8 @@ async function resolveAvit(credentials, number, { disposition, unverified = fals
   const { instance } = credentials;
   const headers = { Authorization: `Bearer ${await accessToken(credentials, fetchImpl, signal)}` };
   const { sysId, fields } = await avitRecord(instance, headers, avit, fetchImpl, signal);
-  const source = ['source', 'scanner', 'u_security_finding_source', 'security_finding_source', 'finding_source'].map(name => fields[name] || '').join(' ');
-  if (disposition === 'FALSE POSITIVE' && (isCodeSecurity({ fields }) || /semgrep|\b(?:sast|sca|secrets)\b/i.test(source))) {
-    if (!reviewSemgrep) throw new HttpError('This code-scanner false positive requires the shared Finding Review workflow so Semgrep rule tuning is validated before completion.', 409);
+  if (disposition === 'FALSE POSITIVE' && needsSemgrepReview(fields)) {
+    if (!reviewSemgrep) throw new HttpError(SEMGREP_REVIEW_REQUIRED, 409);
     return reviewSemgrep(avit, fields);
   }
   // Attach first so an AVIT is never closed without its evidence. ServiceNow cannot overwrite an attachment,
