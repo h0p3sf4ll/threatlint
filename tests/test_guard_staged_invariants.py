@@ -163,6 +163,25 @@ def test_given_a_staged_file_in_a_subfolder_when_guarded_from_the_repository_roo
     assert _guard(capsys) == (0, [(os.path.join("pkg", "deep", "mod.py"), "TL-PY-EVAL")])
 
 
+def test_given_staged_files_when_guarded_from_a_subfolder_then_the_staged_files_are_the_ones_read(
+    repo, capsys, monkeypatch
+):
+    _write(repo / "app.py")
+    _write(repo / "pkg" / "mod.py")
+    # Not staged: it only shares the name of the staged file at the root.
+    _write(repo / "pkg" / "app.py", AWS_LINE)
+    _git("add", "app.py", "pkg/mod.py")
+    monkeypatch.chdir(repo / "pkg")
+
+    code, findings = _guard(capsys)
+
+    assert code == 0
+    assert [(os.path.realpath(path), rule) for path, rule in findings] == [
+        (os.path.realpath(repo / "app.py"), "TL-PY-EVAL"),
+        (os.path.realpath(repo / "pkg" / "mod.py"), "TL-PY-EVAL"),
+    ]
+
+
 def test_given_staged_names_outside_ascii_when_guarded_then_each_is_read(repo, capsys):
     accented = "cl\N{LATIN SMALL LETTER E WITH ACUTE}.env"
     capital = "\N{LATIN CAPITAL LETTER A WITH ACUTE}pp.py"

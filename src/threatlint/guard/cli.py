@@ -41,6 +41,16 @@ def _repository_root(cwd: str | None = None) -> str:
     return _git(["rev-parse", "--show-toplevel"], cwd).rstrip("\r\n")
 
 
+def _staged_paths(names: list[str], root: str) -> list[str]:
+    """Each staged name as a path the scan can open from the working folder.
+
+    Git lists names from the repository root wherever the command runs, so anywhere else each name is joined to it.
+    """
+    if os.path.samefile(root, os.curdir):
+        return names
+    return [os.path.join(root, name) for name in names]
+
+
 def run_hook(stdin_text: str) -> int:
     """Claude Code PostToolUse hook: exit 2 with findings on stderr so the model fixes them."""
     try:
@@ -78,17 +88,17 @@ def cmd_guard(args) -> int:
     root = None
     if args.staged:
         try:
-            staged = staged_files()
             # Git stores a link, not what it points to: a staged name that resolves outside the repository is not
             # what is being committed, so it is not read. Names given on the command line are read as named.
             root = _repository_root()
+            staged = _staged_paths(staged_files(), root)
         except (OSError, subprocess.CalledProcessError):
             print("threatlint guard: --staged requires a git repository", file=sys.stderr)
             return 2
         # Git stages files and links, never folders: a staged name that is a folder here is a link to one or an
         # embedded repository, and none of its files is part of the commit. Only an empty staged selection falls
         # back to the current directory (docs/ide.md).
-        paths = [name for name in staged if not os.path.isdir(name)] if staged else ["."]
+        paths = [path for path in staged if not os.path.isdir(path)] if staged else ["."]
     findings = scan_paths(paths, root=root)
     rendered = {"text": to_text, "json": to_json, "sarif": to_sarif}[args.format](findings)
     if args.output:
