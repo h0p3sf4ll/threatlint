@@ -1,6 +1,10 @@
 """Execution tests use synthetic items and never run an AVIT integration."""
 
 import asyncio
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -298,3 +302,22 @@ def test_progress_failure_cancels_and_joins_sibling_handlers(tmp_path):
     asyncio.run(run())
     assert len(orch.list_queue(AVITStatus.COMPLETED)) == 1
     assert len(orch.list_queue(AVITStatus.PENDING)) == 1
+
+
+def test_given_a_fresh_interpreter_when_the_package_is_imported_then_asyncio_is_not_loaded():
+    """The full command-line parser imports this package; only a running batch needs an event loop."""
+    src = Path(__file__).resolve().parents[1] / "src"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; import threatlint.avit_orchestrator; print('asyncio' in sys.modules)",
+        ],
+        env={**os.environ, "PYTHONPATH": str(src)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "False"

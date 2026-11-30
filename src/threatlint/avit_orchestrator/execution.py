@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from .models import AVITQueueItem, AVITStatus
@@ -17,6 +16,10 @@ async def process_batch(
     max_concurrent: int,
     on_progress: Callable[[int, int], None] | None,
 ) -> dict[str, int]:
+    # Imported here, not with the module: the full command-line parser imports this package, and only a
+    # running batch needs asyncio, which its caller's event loop has loaded already.
+    import asyncio  # noqa: PLC0415
+
     if max_concurrent <= 0:
         raise ValueError("max_concurrent must be positive")
     pending = orchestrator.list_queue(AVITStatus.PENDING)
