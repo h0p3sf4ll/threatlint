@@ -114,8 +114,10 @@ def _save_state_without_private(state: dict) -> None:
 def finalize(args, state: dict, env) -> dict:
     """Write the report and AVIT drafts (posting stubbed), applying credential redaction when real secrets were used."""
     findings = state.get("findings", [])
-    drafts = servicenow_stub.publish_drafts([servicenow_stub.avit_draft(item, state["target"], state["run_id"])
-                                             for item in findings if item["severity"] in ("CRITICAL", "HIGH", "MEDIUM")])
+    # Redact first, publish second: a registered publisher never receives a resolved credential.
+    drafts = servicenow_stub.publish_drafts(creds.redact_values(
+        [servicenow_stub.avit_draft(item, state["target"], state["run_id"])
+         for item in findings if item["severity"] in ("CRITICAL", "HIGH", "MEDIUM")], state.get("_resolved") or {}))
     state["avit_drafts"] = drafts
     ruleset = state.get("_ruleset") or load_ruleset(getattr(args, "rules", None))
     document = report.render(state, findings, ruleset, drafts, state.get("learned", {}))

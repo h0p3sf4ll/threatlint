@@ -471,28 +471,38 @@ def test_given_a_secret_in_a_finding_when_finalized_then_report_and_avits_json_a
     assert "<resolved-credential>" in report
 
 
-# Defect, pinned as it is today: drafts go to the registered publisher before redaction, so a live
-# publisher receives the resolved credential.
-def test_given_a_registered_publisher_when_finalized_then_it_receives_unredacted_drafts(
-    tmp_path, fake_repo, removed, creds_config, monkeypatch
+# Redact first, publish second: a registered publisher never receives a resolved credential, in
+# the title, the evidence or a value JSON would escape, and a publisher error that echoes the
+# draft it was given cannot carry one into avits.json or the report either.
+@pytest.mark.parametrize("secret", [SECRET, 'q"uote-secret-77', "p|pe-secret-88"])
+@pytest.mark.parametrize("fails", [False, True])
+def test_given_a_registered_publisher_when_finalized_then_it_receives_only_redacted_drafts(
+    tmp_path, fake_repo, removed, creds_config, monkeypatch, secret, fails
 ):
-    monkeypatch.setattr(engine, "assess_endpoint", lambda *a, **k: [_finding_with(SECRET)])
+    monkeypatch.setattr(engine, "assess_endpoint", lambda *a, **k: [_finding_with(secret)])
     received = []
 
     def publisher(draft):
-        received.append(json.dumps(draft))
+        received.append(draft)
+        if fails:
+            raise RuntimeError(f"rejected {draft['short_description']}")
         return "AVIT0001"
 
     monkeypatch.setattr(servicenow_stub, "_PUBLISHER", publisher)
-    assessment.run(_args(tmp_path, credentials=creds_config({"TOKEN": SECRET})), env=FakeEnv())
+    assessment.run(_args(tmp_path, credentials=creds_config({"TOKEN": secret})), env=FakeEnv())
 
     assert len(received) == 1
-    assert SECRET in received[0]
-    assert SECRET not in _read(tmp_path / "run" / assessment.AVITS_FILE)
+    assert secret not in repr(received[0])
+    assert "<resolved-credential>" in received[0]["short_description"]
+    assert "<resolved-credential>" in received[0]["evidence"][0]
+    avits = json.loads(_read(tmp_path / "run" / assessment.AVITS_FILE))
+    assert secret not in repr(avits)
+    assert avits[0]["posted"] is not fails
 
 
 # Defect, pinned as it is today: redaction is a literal replace on serialised text, so a secret that
-# JSON escapes (a quote) or the Markdown table escapes (a pipe) survives in the written files.
+# the Markdown table escapes (a pipe) survives in the report. The AVIT drafts are already redacted
+# value by value before they are published, so avits.json no longer carries the JSON-escaped form.
 def test_given_secrets_with_escaped_characters_when_finalized_then_the_escaped_forms_survive(
     tmp_path, fake_repo, removed, creds_config, monkeypatch
 ):
@@ -507,7 +517,7 @@ def test_given_secrets_with_escaped_characters_when_finalized_then_the_escaped_f
     work = tmp_path / "run"
     avits = _read(work / assessment.AVITS_FILE)
     report = _read(work / assessment.REPORT_FILE)
-    assert quoted in json.loads(avits)[0]["evidence"][0]
+    assert quoted not in json.loads(avits)[0]["evidence"][0]
     assert "p\\|pe-secret-88" in report
 
 
