@@ -60,7 +60,7 @@ function registerTriageRoutes(app, { reports, scannerPolicies, integrations = {}
     }
     if (origin === 'trivy') {
       let target;
-      try { target = field(finding.body, 'Scanner target') ? JSON.parse(field(finding.body, 'Scanner target')) : report.source?.tuning; if (!target) throw new Error(); } catch { throw new HttpError('The original Trivy finding has no precise ignore scope', 409); }
+      try { target = field(finding.body, 'Scanner target', { verbatim: true }) ? JSON.parse(field(finding.body, 'Scanner target', { verbatim: true })) : report.source?.tuning; if (!target) throw new Error(); } catch { throw new HttpError('The original Trivy finding has no precise ignore scope', 409); }
       if (!['vulnerabilities', 'misconfigurations', 'secrets', 'licenses'].includes(target.kind) || typeof target.rule !== 'string' || !target.rule || target.rule.length > 200 || /[\r\n]/.test(target.rule) || typeof target.path !== 'string' || !target.path || target.path.length > 600 || /[\r\n*?\[\]{}]/.test(target.path)) throw new HttpError('Trivy tuning requires a finding kind, ID, and exact target path', 409);
       const expires = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
       // JSON is valid YAML and quotes untrusted paths/IDs safely. An explicit path avoids a global ID suppression.
@@ -74,7 +74,7 @@ function registerTriageRoutes(app, { reports, scannerPolicies, integrations = {}
     }
     if (origin === 'mobsf' || origin === 'mobsfscan') {
       let target = null;
-      try { target = field(finding.body, 'Scanner target') ? JSON.parse(field(finding.body, 'Scanner target')) : report.source?.tuning || null; } catch { target = null; }
+      try { target = field(finding.body, 'Scanner target', { verbatim: true }) ? JSON.parse(field(finding.body, 'Scanner target', { verbatim: true })) : report.source?.tuning || null; } catch { target = null; }
       const evidencePath = String(finding.evidence?.[0] || '').split(':')[0];
       const rule = target?.rule || field(finding.body, 'Scanner rule');
       const relative = target?.path || evidencePath;
@@ -88,7 +88,7 @@ function registerTriageRoutes(app, { reports, scannerPolicies, integrations = {}
     }
     if (origin === 'owasp-abap') {
       let target;
-      try { target = field(finding.body, 'Scanner target') ? JSON.parse(field(finding.body, 'Scanner target')) : report.source?.tuning; } catch { target = null; }
+      try { target = field(finding.body, 'Scanner target', { verbatim: true }) ? JSON.parse(field(finding.body, 'Scanner target', { verbatim: true })) : report.source?.tuning; } catch { target = null; }
       if (!target || !/^(?:Check|Custom)[A-Za-z0-9]{2,80}$/.test(target.rule || '') || typeof target.path !== 'string' || !target.path || target.path.length > 600 || /[\r\n*?\[\]{}]/.test(target.path)) throw new HttpError('This ABAP finding has no exact check and file to scope a suppression to', 409);
       const segments = target.path.replaceAll('\\', '/').split('/').filter(Boolean);
       // Absolute paths from the scanner's machine become a suffix glob that also matches the repository-relative path.
@@ -105,7 +105,7 @@ function registerTriageRoutes(app, { reports, scannerPolicies, integrations = {}
     }
     if (origin === 'codesonar' || origin === 'datadog-saist') {
       let target;
-      try { target = field(finding.body, 'Scanner target') ? JSON.parse(field(finding.body, 'Scanner target')) : report.source?.tuning; } catch { target = null; }
+      try { target = field(finding.body, 'Scanner target', { verbatim: true }) ? JSON.parse(field(finding.body, 'Scanner target', { verbatim: true })) : report.source?.tuning; } catch { target = null; }
       if (!target || typeof target.rule !== 'string' || !target.rule || target.rule.length > 200 || /[\r\n]/.test(target.rule) || typeof target.path !== 'string' || !target.path || target.path.length > 600 || /[\r\n*?\[\]{}]/.test(target.path)) throw new HttpError('This finding has no exact rule and file to scope an exception to', 409);
       const label = origin === 'codesonar' ? 'CodeSonar' : 'Datadog SAIST';
       const expires = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);

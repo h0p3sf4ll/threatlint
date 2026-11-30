@@ -5,16 +5,20 @@ const { dispositionState, normalizeReviewMarkdown, structure } = require('./find
 
 function plain(text) { return text.replaceAll(/[*_`]/g, '').trim(); }
 
-function field(body, name) {
+// With { verbatim: true } only the label is read as Markdown; the value keeps its *, _ and backticks (JSON, paths, rule IDs).
+function field(body, name, { verbatim = false } = {}) {
   const names = new Set(name.toLowerCase().split('|'));
   for (const raw of structure(body).split('\n')) {
     if (/^(?: {4}| {0,3}\t)/.test(raw)) continue;
-    const line = plain(raw.replace(/^[ \t]*[-*+][ \t]+/, ''));
+    const item = raw.replace(/^[ \t]*[-*+][ \t]+/, '');
+    const line = plain(item);
     const colon = line.indexOf(':');
-    if (colon > 0 && names.has(line.slice(0, colon).trim().toLowerCase())) return line.slice(colon + 1).trim();
+    if (colon > 0 && names.has(line.slice(0, colon).trim().toLowerCase())) {
+      return verbatim ? item.slice(item.indexOf(':') + 1).replace(/^[ \t]*[*_]+(?=[ \t])/, '').trim() : line.slice(colon + 1).trim();
+    }
     if (line.startsWith('|')) {
       const cells = line.split('|').map(cell => cell.trim());
-      if (names.has(cells[1]?.toLowerCase())) return cells[2] || '';
+      if (names.has(cells[1]?.toLowerCase())) return (verbatim ? item.trim().split('|').map(cell => cell.trim())[2] : cells[2]) || '';
     }
   }
   return '';

@@ -667,17 +667,52 @@ describe('Feature: scanner-tuning files are named from trusted ids beside the re
     assert.deepEqual(fs.readdirSync(f.dir), [`${REPORT_ID}.md`]);
   });
 
-  // Defect, pinned as it is today: "Scanner target" is read through the Markdown field reader,
-  // which strips *, _ and backticks, so the wildcard check never sees "*" and underscores vanish
-  // from the path and rule; the saved exception names a different file than the scanner reported.
-  it('Scenario: Given a Trivy target with "*" and "_" in it, when tuning is confirmed, then the '
-    + 'characters are stripped before validation and the altered values are saved', async t => {
-    const target = { kind: 'vulnerabilities', rule: 'CVE_2026_0001', path: 'src/my_file*.py' };
-    const f = triageFixture(t, finding('FP-001', 'trivy', target));
+  for (const [origin, rule, error] of [
+    ['trivy', 'CVE-2026-0001', /exact target path/],
+    ['owasp-abap', 'CheckSqlInjection', /exact check and file/],
+    ['codesonar', 'NULL.DEREF', /exact rule and file/],
+    ['datadog-saist', 'js-sqli', /exact rule and file/],
+    ['mobsf', 'android_logging', /exact rule and repository file/],
+  ]) {
+    for (const wildcard of ['src/my_file*.py', 'src/**/app.py', '*/app.py', 'src/`x`*.py']) {
+      it(`Scenario: Given a ${origin} target whose path is ${wildcard}, when tuning is confirmed, `
+        + 'then the wildcard is refused and nothing is written', async t => {
+        const target = { kind: 'vulnerabilities', rule, path: wildcard };
+        const f = triageFixture(t, finding('FP-001', origin, target));
+        const response = await f.tune({ findingId: 'FP-001', confirm: true });
+        assert.equal(response.statusCode, 409);
+        assert.match(response.body.error, error);
+        assert.deepEqual(fs.readdirSync(f.dir), [`${REPORT_ID}.md`]);
+      });
+    }
+  }
+
+  for (const [origin, rule, file, saved] of [
+    ['trivy', 'CVE_2026_0001', TRIVY_FILE, written => [written.vulnerabilities[0].id,
+      written.vulnerabilities[0].paths[0]]],
+    ['owasp-abap', 'CheckSqlInjection', `${REPORT_ID}-threatlint-abap-tuning-FP-001.json`,
+      written => [written.suppressions[0].check, written.suppressions[0].path]],
+    ['codesonar', 'NULL_DEREF', `${REPORT_ID}-codesonar-false-positive-FP-001.json`,
+      written => [written.threatlintExceptions[0].rule, written.threatlintExceptions[0].path]],
+    ['datadog-saist', 'js_sqli', `${REPORT_ID}-datadog-saist-false-positive-FP-001.json`,
+      written => [written.threatlintExceptions[0].rule, written.threatlintExceptions[0].path]],
+  ]) {
+    it(`Scenario: Given a ${origin} target with "_" in its rule or path, when tuning is confirmed, `
+      + 'then the exact rule and path are saved', async t => {
+      const target = { kind: 'vulnerabilities', rule, path: 'src/my_file__v2.py' };
+      const f = triageFixture(t, finding('FP-001', origin, target));
+      const response = await f.tune({ findingId: 'FP-001', confirm: true });
+      assert.equal(response.statusCode, 200);
+      assert.deepEqual(saved(f.readJson(file)), [rule, 'src/my_file__v2.py']);
+    });
+  }
+
+  it('Scenario: Given a mobsf target with "_" in its rule and path, when tuning is confirmed, '
+    + 'then the reply names the exact rule and path', async t => {
+    const target = { rule: 'android_logging', path: 'src/my_file__v2.java' };
+    const f = triageFixture(t, finding('FP-001', 'mobsf', target));
     const response = await f.tune({ findingId: 'FP-001', confirm: true });
     assert.equal(response.statusCode, 200);
-    const written = f.readJson(TRIVY_FILE);
-    assert.deepEqual(written.vulnerabilities[0].paths, ['src/myfile.py']);
-    assert.equal(written.vulnerabilities[0].id, 'CVE20260001');
+    assert.ok(response.body.detail.includes('// mobsf-ignore: android_logging'), response.body.detail);
   });
 });
