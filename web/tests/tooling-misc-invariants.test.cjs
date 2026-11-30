@@ -179,18 +179,20 @@ describe('Feature: Teams bot wiring and prompt', () => {
     assert.deepEqual(sent, [reply]);
   });
 
-  // Defect, pinned as it is today: COMMAND_TO_AGENT[cmd] resolves inherited Object keys, so
-  // "/constructor" is treated as an agent id instead of an unknown command.
-  it('Scenario: Given an inherited key as a command'
-    + ' when it arrives then it is read as an agent id', async () => {
-    const { seen } = loadBot();
+  // Only the registry's own keys are commands; Object.prototype names are unknown commands.
+  for (const command of ['constructor', '__proto__', 'CONSTRUCTOR']) {
+    it(`Scenario: Given the inherited key /${command} as a command`
+      + ' when it arrives then it is an unknown command', async () => {
+      const { seen } = loadBot();
 
-    const sent = await say(seen, '/constructor');
+      const sent = await say(seen, `/${command}`);
 
-    assert.equal(seen.streams.length, 0);
-    assert.equal(sent.length, 1);
-    assert.match(sent[0], /^Agent `function Object\(.*` not found\./s);
-  });
+      assert.equal(seen.streams.length, 0);
+      const reply = `Unknown command: \`/${command.toLowerCase()}\`.`
+        + ' Type `/help` for the list of available commands.';
+      assert.deepEqual(sent, [reply]);
+    });
+  }
 
   // Defect, pinned as it is today: the provider's error text is relayed into the channel.
   it('Scenario: Given a provider failure when a command runs'

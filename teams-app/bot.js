@@ -134,7 +134,7 @@ class ThreatLintBot extends ActivityHandler {
         return next();
       }
 
-      const agentId = COMMAND_TO_AGENT[cmd];
+      const agentId = Object.hasOwn(COMMAND_TO_AGENT, cmd) ? COMMAND_TO_AGENT[cmd] : undefined;
       if (!agentId) {
         await context.sendActivity(
           `Unknown command: \`/${cmd}\`. Type \`/help\` for the list of available commands.`
