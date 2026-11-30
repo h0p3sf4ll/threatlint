@@ -94,8 +94,10 @@ function references(id, value) {
   return refs;
 }
 async function fetchItems(id, { refs = '', connection, ...options } = {}) {
-  const conn = connection || readConfig(id);
+  let conn = connection || readConfig(id);
   if (!conn.token) throw new HttpError(`Configure ${spec(id)} in Settings first`, 412);
+  // A saved file may have been edited since it was checked: validate it again before the token is sent.
+  if (!connection) conn = validate(id, conn);
   const selected = references(id, refs);
   const rows = [];
   if (id === 'github') {

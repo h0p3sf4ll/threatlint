@@ -406,20 +406,45 @@ describe('Feature: tracker requests', () => {
     );
   });
 
-  // Defect, pinned as it is today: a saved tracker file is used without validating it again
-  // (scanners.connection re-validates), so an edited tracker-jira.json sends the Jira token to
-  // any URL, including plain HTTP on a private address.
-  it('Scenario: Given a saved Jira URL that validation would refuse, when tickets are fetched, '
-    + 'then the request and token go to that URL unchecked', async t => {
+  // A saved tracker file is validated again before any request carries its token, with the
+  // same rules the settings route applies (scanners.connection does the same for scanners).
+  it('Scenario: Given a saved tracker connection that validation would refuse, when tickets '
+    + 'are fetched, then it is refused before any request carries the token', async t => {
+    const jira = { token: 'jira-token-0123', email: 'a@example.test', query: 'project = SEC' };
+    const refused = [
+      ['jira', { ...jira, url: 'http://127.0.0.1:9' }, /Jira Cloud/],
+      ['jira', { ...jira, url: 'http://team.atlassian.net' }, /Jira Cloud/],
+      ['jira', { ...jira, url: 'https://10.0.0.5' }, /Jira Cloud/],
+      ['jira', { ...jira, url: 'https://team.atlassian.net.evil.example' }, /Jira Cloud/],
+      ['jira', { ...jira, url: 'https://user:pass@team.atlassian.net' }, /Jira Cloud/],
+      ['jira', { ...jira, url: 'https://team.atlassian.net/jira' }, /Jira Cloud/],
+      ['jira', { token: jira.token, email: jira.email, query: jira.query }, /Jira Cloud/],
+      ['jira', { ...jira, url: 'https://team.atlassian.net', token: 'has space' }, /whitespace/],
+      ['github', { token: 'gh-token-0123', repository: 'owner/..' }, /owner\/repository/],
+      ['azure-devops', { token: 'ado-token-0123', organization: '../x', project: 'Web' }, /ADO/],
+    ];
+    for (const [id, saved, message] of refused) {
+      const home = freshHome(t);
+      fs.writeFileSync(path.join(home, `tracker-${id}.json`), JSON.stringify(saved));
+      const calls = [];
+      const refs = id === 'jira' ? 'SEC-1' : id === 'github' ? '#1' : 'ADO-1';
+      await assert.rejects(
+        tickets.fetchItems(id, { refs, fetchImpl: recordingFetch(calls) }),
+        error => error.status === 400 && message.test(error.message)
+          && !error.message.includes(saved.token),
+        JSON.stringify(saved.url || saved.repository || saved.organization || saved.token),
+      );
+      assert.deepEqual(calls, [], JSON.stringify(saved));
+    }
     const home = freshHome(t);
-    const saved = { token: 'jira-token-0123', url: 'http://127.0.0.1:9', email: 'a@example.test' };
-    fs.writeFileSync(path.join(home, 'tracker-jira.json'), JSON.stringify(saved));
+    const valid = { ...jira, url: 'https://team.atlassian.net' };
+    fs.writeFileSync(path.join(home, 'tracker-jira.json'), JSON.stringify(valid));
     const calls = [];
     await tickets.fetchItems('jira', {
       refs: 'SEC-1',
       fetchImpl: recordingFetch(calls, () => reply({ key: 'SEC-1', fields: {} })),
     });
-    assert.deepEqual(calls.map(call => call.url), ['http://127.0.0.1:9/rest/api/3/issue/SEC-1']);
+    assert.deepEqual(calls.map(call => call.url), ['https://team.atlassian.net/rest/api/3/issue/SEC-1']);
     const basic = `Basic ${Buffer.from('a@example.test:jira-token-0123').toString('base64')}`;
     assert.equal(calls[0].options.headers.Authorization, basic);
   });
