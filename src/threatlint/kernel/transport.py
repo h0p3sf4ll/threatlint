@@ -5,12 +5,18 @@ A request that carries a credential should go through an opener built here: no_r
 3xx surfaces as an HTTPError for the caller to explain instead of resending the credential elsewhere,
 or, for a download that a service may redirect to storage on another host,
 same_origin_authorization_opener, which follows the redirect without Authorization.
+servicenow_checkout.ado_folder_download uses both: its folder listing refuses a redirect, and a file
+download follows one, carrying Authorization only within the same scheme and host.
 
-Not every credential-carrying request does. Known exceptions:
+Not every credential-carrying request in the package does. Known exceptions:
 
-- The packaged CI scripts cannot import this module; _chat_api keeps its own _NoRedirect handler.
 - github_app keeps its own handler, which raises GitHubAppError on a redirect, deliberately.
 - detect_xshell.fleet follows a redirect only to the same https host, for custom GitLab instances.
+
+Scripts that run standalone in CI cannot import this module, so each refuses redirects with a small
+handler of its own: the packaged PR chat script's _chat_api (data/scripts, mirrored in .github/scripts),
+ci/bitbucket_pr_comment.py, ci/gitlab_mr_comment.py and the pull-request comment step of
+azure-pipelines/templates/threatlint-steps.yml.
 """
 
 from __future__ import annotations
