@@ -18,6 +18,10 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
+from typing import TYPE_CHECKING, Callable
+
+if TYPE_CHECKING:
+    from urllib.request import OpenerDirector
 
 _MAC_KEYCHAINS = (
     "/System/Library/Keychains/SystemRootCertificates.keychain",
@@ -132,3 +136,32 @@ def ssl_context() -> ssl.SSLContext:
     if bundle:
         context.load_verify_locations(cafile=bundle)
     return context
+
+
+class LazyOpener:
+    """A shared urllib opener built on first use, so importing its module builds no TLS context.
+
+    The builder runs once, under a lock. A failed build propagates, is not cached, and never falls
+    back to another opener or a default context. No __slots__, so tests can replace `open`.
+    """
+
+    def __init__(self, build: Callable[[], OpenerDirector]) -> None:
+        self._build = build
+        self._opener: OpenerDirector | None = None
+        self._lock = threading.Lock()
+
+    def _get(self) -> OpenerDirector:
+        opener = self._opener
+        if opener is None:
+            with self._lock:
+                opener = self._opener
+                if opener is None:
+                    opener = self._opener = self._build()
+        return opener
+
+    def open(self, *args, **kwargs):
+        return self._get().open(*args, **kwargs)
+
+    @property
+    def handlers(self) -> list:
+        return self._get().handlers
