@@ -21,6 +21,7 @@ const { spawn, execFile } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { StringDecoder } = require('node:string_decoder');
 const { superviseChild } = require('./child-lifecycle.cjs');
 
 const READ_ONLY_TOOLS = ['Read', 'Grep', 'Glob'];
@@ -228,6 +229,8 @@ async function runClaudeCode({
         result = null,
         lastOutput = Date.now(),
         lastCheck = Date.now();
+      // Chunks can end inside a multi-byte character; the decoder holds the partial bytes.
+      const decoder = new StringDecoder('utf8');
       const idle = setInterval(() => {
         const now = Date.now();
         // A gap far longer than the check interval means the computer slept: time asleep is not a stall.
@@ -267,7 +270,7 @@ async function runClaudeCode({
       child.stdout.on('data', chunk => {
         lastOutput = Date.now();
         if (lifecycle.settled || lifecycle.stopping) return;
-        buffer += chunk;
+        buffer += decoder.write(chunk);
         const lines = buffer.split('\n');
         buffer = lines.pop();
         for (const line of lines) {

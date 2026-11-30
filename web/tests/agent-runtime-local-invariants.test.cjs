@@ -392,18 +392,41 @@ describe('Feature: CLI event stream readers', () => {
     },
   );
 
-  // Defect, pinned as it is today: Claude Code stdout chunks are joined as strings, so a
-  // multi-byte character split across two chunks becomes two replacement characters.
   it(
     'Scenario: Given a Claude Code result whose character is split across chunks when it is ' +
-      'read then the character is replaced',
+      'read then the character arrives intact',
     async () => {
       const bytes = Buffer.from(`${result('Report π')}\n`);
       const split = bytes.indexOf(Buffer.from('π')) + 1;
       const report = await claudeRun(
         claudeSpawn([bytes.subarray(0, split), bytes.subarray(split)]),
       );
-      assert.equal(report, 'Report ��');
+      assert.equal(report, 'Report π');
+    },
+  );
+
+  it(
+    'Scenario: Given Claude Code assistant text whose character is split across chunks when it ' +
+      'is read then the text_chunk event carries the character intact',
+    async () => {
+      const assistant = JSON.stringify({
+        type: 'assistant',
+        message: { content: [{ type: 'text', text: 'Working π' }] },
+      });
+      const bytes = Buffer.from(`${assistant}\n${result('# Report')}\n`);
+      const split = bytes.indexOf(Buffer.from('π')) + 1;
+      const events = [];
+      const report = await claudeCode.runClaudeCode({
+        systemPrompt: 's',
+        userMessage: 'u',
+        repoPath: os.tmpdir(),
+        claudePath: path.join(os.tmpdir(), 'claude-fake'),
+        env: {},
+        onEvent: event => events.push(event),
+        spawnImpl: claudeSpawn([bytes.subarray(0, split), bytes.subarray(split)]),
+      });
+      assert.equal(report, '# Report');
+      assert.deepEqual(events, [{ type: 'text_chunk', text: 'Working π' }]);
     },
   );
 
