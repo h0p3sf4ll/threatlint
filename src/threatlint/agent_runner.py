@@ -134,14 +134,12 @@ def _stream_turn(base_url: str, model: str, messages: list[dict], api_key: str) 
                 *lines, buffer = buffer.split("\n")
                 for line in lines:
                     turn.feed_line(line)
-    except urllib.error.HTTPError as exc:
-        if exc.code in transport.REDIRECT_STATUSES:
+    except (OSError, http.client.HTTPException) as exc:
+        if isinstance(exc, urllib.error.HTTPError) and exc.code in transport.REDIRECT_STATUSES:
             raise RuntimeError(
                 f"Model request failed: the model server answered with a redirect (HTTP {exc.code}), "
                 "which is not followed"
             ) from exc
-        raise RuntimeError(f"Model request failed: {exc}") from exc
-    except (OSError, http.client.HTTPException) as exc:
         raise RuntimeError(f"Model request failed: {exc}") from exc
     if turn.finish_reason not in ("stop", "tool_calls"):
         raise RuntimeError("Model stream did not complete successfully; no final report was saved")
