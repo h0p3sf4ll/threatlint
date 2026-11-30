@@ -212,7 +212,7 @@ function createWebApp(options = {}) {
       let permitted = false;
       try {
         const session = activeSession(tunnel.req);
-        permitted = !!session && access.access(session.user).permissions.review;
+        permitted = !!session && access.permissionsFor(session.user).permissions.review;
       } catch {
         /* A broken role store cannot leave an existing socket authorized. */
       }
@@ -226,7 +226,7 @@ function createWebApp(options = {}) {
           let permitted = false;
           try {
             const session = await verifiedSession(tunnel.req);
-            permitted = !!session && access.access(session.user).permissions.review;
+            permitted = !!session && access.permissionsFor(session.user).permissions.review;
           } catch {}
           if (!permitted) closeTunnel(tunnel);
         }),
@@ -283,7 +283,7 @@ function createWebApp(options = {}) {
           .set('X-Threatlint-Auth', 'required')
           .status(401)
           .json({ error: 'Sign in to continue' });
-      const current = access.access(session.user);
+      const current = access.permissionsFor(session.user);
       res.json({
         user: session.user,
         web: true,
@@ -531,14 +531,13 @@ function createWebApp(options = {}) {
           target.searchParams.delete('_profile');
           req.workbenchPath = target.pathname + target.search;
         }
-        const current = access.access(session.user);
+        const current = access.permissionsFor(session.user);
         const permission = requiredPermission(req.method, req.path);
         if (!current.permissions[permission])
           return res.status(403).json({
             error: `Your ${current.role} role cannot perform this action`,
             code: 'role_forbidden',
           });
-        req.threatlintAccess = current;
       }
       req.threatlintSession = session;
       next();
@@ -547,8 +546,8 @@ function createWebApp(options = {}) {
     }
   });
   async function memberAccess(actor) {
-    const current = access.access(actor);
-    if (!actor.company || !current.permissions.manageMembers) return current;
+    if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
+      return access.access(actor);
     if (!organizations.available) throw unavailable();
     const members = await organizations.management.listMembers(actor.company.organizationId);
     const actorIdentity = auth.identity(actor.id);
@@ -575,7 +574,7 @@ function createWebApp(options = {}) {
   app.get('/api/access/candidates', async (req, res, next) => {
     try {
       const actor = req.threatlintSession.user;
-      if (!actor.company || !access.access(actor).permissions.manageMembers)
+      if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
         return res
           .status(403)
           .json({ error: 'Only company administrators can find existing users' });
@@ -624,7 +623,7 @@ function createWebApp(options = {}) {
         await expireTunnels();
         return res.json(current);
       }
-      if (!actor.company || !access.access(actor).permissions.manageMembers)
+      if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
         return res.status(403).json({ error: 'Only company administrators can manage members' });
       if (!organizations.available) throw unavailable();
       await organizations.serialize(async () => {
@@ -678,7 +677,7 @@ function createWebApp(options = {}) {
   app.delete('/api/access/members/:subject', async (req, res, next) => {
     try {
       const actor = req.threatlintSession.user;
-      if (!actor.company || !access.access(actor).permissions.manageMembers)
+      if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
         return res.status(403).json({ error: 'Only company administrators can manage members' });
       if (!organizations.available) throw unavailable();
       if (!permittedSubject(req.params.subject))
@@ -732,7 +731,9 @@ function createWebApp(options = {}) {
       }
       if (
         req.path.toLowerCase().startsWith('/api/') &&
-        !access.access(currentSession.user).permissions[requiredPermission(req.method, req.path)]
+        !access.permissionsFor(currentSession.user).permissions[
+          requiredPermission(req.method, req.path)
+        ]
       ) {
         lease.release();
         return res
@@ -815,7 +816,7 @@ function createWebApp(options = {}) {
     }
     if (!session) return reject('401 Unauthorized');
     try {
-      if (!access.access(session.user).permissions.review) return reject('403 Forbidden');
+      if (!access.permissionsFor(session.user).permissions.review) return reject('403 Forbidden');
     } catch {
       return reject('403 Forbidden');
     }
@@ -851,7 +852,7 @@ function createWebApp(options = {}) {
         lease.release();
         return reject('401 Unauthorized');
       }
-      if (!access.access(currentSession.user).permissions.review) {
+      if (!access.permissionsFor(currentSession.user).permissions.review) {
         lease.release();
         return reject('403 Forbidden');
       }
