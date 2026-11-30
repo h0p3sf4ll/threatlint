@@ -102,6 +102,22 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
     assert.equal(message.content[0], messages[0].content[0]);
   });
 
+  it('Scenario: Given a last tool result whose content is a list of non-empty text and image blocks when the breakpoint is added then the tool result itself is marked and its inner blocks are unchanged', () => {
+    const inner = [
+      { type: 'text', text: 'listing' },
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'cG5n' } },
+    ];
+    const messages = deepFreeze([
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: inner }] },
+    ]);
+    const [message] = withConversationBreakpoint(messages);
+    assert.deepEqual(message.content, [
+      { type: 'tool_result', tool_use_id: 't1', content: inner, cache_control: EPHEMERAL },
+    ]);
+    assert.equal(message.content[0].content, messages[0].content[0].content);
+    assert.equal(markers(message), 1);
+  });
+
   for (const [label, last] of [
     ['an assistant message', { role: 'assistant', content: [{ type: 'text', text: 'a' }] }],
     ['a user message with empty string content', { role: 'user', content: '' }],
