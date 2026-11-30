@@ -91,9 +91,35 @@ def _scm_gates(path: Path) -> list[tuple[str, set[str]]]:
             continue
         if not isinstance(node.ops[0], (ast.In, ast.NotIn)):
             continue
-        values = ast.literal_eval(node.comparators[0])
+        try:
+            values = ast.literal_eval(node.comparators[0])
+        except ValueError:
+            shown = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else path.name
+            raise AssertionError(
+                f"{shown}:{node.lineno}: the scm gate's providers are not an inline literal tuple. "
+                "Keep the gate an inline literal tuple, or teach _scm_gates to resolve the constant."
+            ) from None
         gates.append((type(node.ops[0]).__name__, set(values)))
     return gates
+
+
+def test_given_a_gate_whose_providers_moved_into_a_constant_when_collected_then_the_failure_names_file_and_line(
+    tmp_path,
+):
+    module = tmp_path / "moved_gate.py"
+    module.write_text(
+        'PROVIDERS = ("github", "gitlab")\n\n\ndef gate(target):\n'
+        '    return target.get("scm") not in PROVIDERS\n',
+        encoding="utf-8",
+    )
+    try:
+        _scm_gates(module)
+    except AssertionError as error:
+        message = str(error)
+    else:
+        raise AssertionError("_scm_gates accepted a gate it cannot read")
+    assert message.startswith("moved_gate.py:5: ")
+    assert "inline literal tuple" in message and "resolve the constant" in message
 
 
 def test_given_the_fix_pr_gates_when_collected_then_exactly_three_exist_and_each_holds_the_catalog_providers():
