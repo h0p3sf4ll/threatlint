@@ -411,15 +411,11 @@ def run_agent(
         }
         for tool in _TOOLS
     ]
+    # Requests to the direct Anthropic API carry the two cache breakpoints; `messages` itself stays
+    # unmarked. The system prompt and tools are the same bytes on every turn.
+    cache = not _cache_fallback_allowed(endpoint)
     for _iteration in range(_MAX_AGENT_ITERATIONS):
-        body = {
-            "model": model,
-            "system": system_prompt,
-            "messages": messages,
-            "tools": tools,
-            "max_tokens": _MAX_OUTPUT_TOKENS,
-            "stream": True,
-        }
+        body = _request_body(model, system_prompt, messages, tools, cache=cache)
         turn = _stream_turn(endpoint, body, api_key, progress, opener)
         if turn.stop_reason != "tool_use":
             return turn.text

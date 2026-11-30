@@ -183,10 +183,16 @@ def test_given_a_400_on_the_second_turn_after_a_tool_ran_when_run_then_nothing_i
 def test_given_a_direct_run_when_the_first_request_is_sent_then_its_body_bytes_keep_their_key_order():
     script = _Script(_turn("Report."))
     _run(claude_api.ANTHROPIC_MESSAGES_URL, script)
+    marker = {"type": "ephemeral"}
     expected = {
         "model": "synthetic-model",
-        "system": "synthetic system prompt",
-        "messages": [{"role": "user", "content": [{"type": "text", "text": "synthetic request"}]}],
+        "system": [{"type": "text", "text": "synthetic system prompt", "cache_control": marker}],
+        "messages": [
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": "synthetic request", "cache_control": marker}],
+            }
+        ],
         "tools": _native_tools(),
         "max_tokens": 16000,
         "stream": True,
@@ -404,3 +410,64 @@ def test_given_an_endpoint_when_the_cache_fallback_is_asked_then_only_bedrock_ma
     assert claude_api._cache_fallback_allowed(BEDROCK_URL) is True
     assert claude_api._cache_fallback_allowed(bedrock.endpoint("eu-west-1")) is True
     assert claude_api._cache_fallback_allowed(claude_api.ANTHROPIC_MESSAGES_URL) is False
+
+
+CACHED_ENDPOINTS = [claude_api.ANTHROPIC_MESSAGES_URL]
+SYSTEM_PROMPT = "Synthetic agent instructions.\r\nRéport ✅  " * 40
+
+
+@pytest.mark.parametrize("endpoint", CACHED_ENDPOINTS)
+def test_given_a_scripted_multi_turn_loop_when_run_then_each_request_carries_a_cacheable_prefix(
+    endpoint, tmp_path
+):
+    script = _Script(
+        _turn("Look.", "app.py"),
+        _turn("", "notes.txt"),
+        _turn("Both.", "app.py", "notes.txt"),
+        _turn("Report."),
+    )
+    assert _run(endpoint, script, _repo(tmp_path), system=SYSTEM_PROMPT) == "Report."
+    bodies = script.bodies
+    assert len(bodies) == 4
+    system = [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": EPHEMERAL}]
+    assert all(body["system"] == system for body in bodies)
+    assert len({json.dumps(body["system"]).encode() for body in bodies}) == 1
+    for body in bodies:
+        assert _markers(body) == [EPHEMERAL, EPHEMERAL]
+        assert body["messages"][-1]["content"][-1]["cache_control"] == EPHEMERAL
+        assert _markers(body["tools"]) == [] and _markers(body["messages"][:-1]) == []
+    for earlier, later in zip(bodies, bodies[1:]):
+        before = _strip(earlier["messages"])
+        assert _strip(later["messages"])[: len(before)] == before
+
+
+@pytest.mark.parametrize("endpoint", CACHED_ENDPOINTS)
+def test_given_empty_tool_results_when_sent_then_no_marker_sits_on_an_empty_block(
+    endpoint, tmp_path
+):
+    script = _Script(_turn("", "app.py", "empty.txt"), _turn("", "empty.txt"), _turn("Report."))
+    _run(endpoint, script, _repo(tmp_path))
+    second, third = script.bodies[1], script.bodies[2]
+    assert second["messages"][-1]["content"] == [
+        {
+            "type": "tool_result",
+            "tool_use_id": "read_1",
+            "content": "1\tsource evidence\n",
+            "cache_control": EPHEMERAL,
+        },
+        {"type": "tool_result", "tool_use_id": "read_2", "content": ""},
+    ]
+    assert third["messages"][-1]["content"] == [
+        {"type": "tool_result", "tool_use_id": "read_1", "content": ""}
+    ]
+    assert _markers(third) == [EPHEMERAL] and third["system"][0]["cache_control"] == EPHEMERAL
+
+
+@pytest.mark.parametrize("endpoint", CACHED_ENDPOINTS)
+def test_given_an_empty_system_prompt_when_requests_are_sent_then_it_stays_an_empty_string(
+    endpoint,
+):
+    script = _Script(_turn("Report."))
+    _run(endpoint, script, system="")
+    body = script.bodies[0]
+    assert body["system"] == "" and _markers(body) == [EPHEMERAL]

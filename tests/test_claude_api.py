@@ -122,7 +122,11 @@ def test_native_http_contract_images_and_fragmented_utf8(endpoint):
     assert headers["x-api-key"] == "provider-key" and headers["anthropic-version"] == "2023-06-01"
     assert "authorization" not in headers
     body = json.loads(request.data)
-    assert body["model"] == "global.synthetic-profile" and body["system"] == "system instructions"
+    cached = endpoint == claude_api.ANTHROPIC_MESSAGES_URL
+    marker = {"cache_control": {"type": "ephemeral"}} if cached else {}
+    system = [{"type": "text", "text": "system instructions", **marker}] if cached else None
+    assert body["model"] == "global.synthetic-profile"
+    assert body["system"] == (system or "system instructions")
     assert body["stream"] is True and body["max_tokens"] == 16000
     assert all("input_schema" in tool and "function" not in tool for tool in body["tools"])
     assert body["messages"] == [
@@ -133,6 +137,7 @@ def test_native_http_contract_images_and_fragmented_utf8(endpoint):
                 {
                     "type": "image",
                     "source": {"type": "base64", "media_type": "image/png", "data": "c3ludGhldGlj"},
+                    **marker,
                 },
             ],
         }
