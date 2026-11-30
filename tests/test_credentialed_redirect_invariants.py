@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import http.client
+import importlib
 import ssl
 import threading
 import types
@@ -274,3 +275,45 @@ def test_given_the_ado_lookups_when_they_open_a_request_then_they_refuse_redirec
     [handlers] = built
     assert any(isinstance(handler, urllib.request.HTTPRedirectHandler) for handler in handlers)
     assert [h._context for h in handlers if isinstance(h, urllib.request.HTTPSHandler)] == [context]
+
+
+# ── PR chat script HTTP helper ────────────────────────────────────────────────
+
+
+@pytest.fixture
+def chat_api(monkeypatch):
+    import sys
+
+    monkeypatch.syspath_prepend(str(PACKAGED_SCRIPTS))
+    saved = {
+        name: sys.modules.pop(name) for name in ("_chat_api", "_chat_policy") if name in sys.modules
+    }
+    try:
+        yield importlib.import_module("_chat_api")
+    finally:
+        for name in ("_chat_api", "_chat_policy"):
+            sys.modules.pop(name, None)
+        sys.modules.update(saved)
+
+
+def test_defect_pinned_as_it_is_today_given_a_redirect_when_the_chat_script_calls_then_authorization_follows(
+    servers, chat_api
+):
+    """Defect, pinned as it is today: the PR chat script's HTTP helper follows a redirect with
+    Authorization when no opener is given."""
+    start, seen, _route = servers
+    elsewhere = start("elsewhere", lambda _path: (200, None, b'{"values": []}'))
+    origin = start("origin", lambda _path: (302, elsewhere + "/landed", b""))
+    result = chat_api.http(
+        "GET",
+        origin + "/repos/acme/app/pulls/7",
+        {"Authorization": "Bearer " + KEY},
+        None,
+        False,
+        30,
+        None,
+        max_bytes=1 << 20,
+        error=RuntimeError,
+    )
+    assert result == {"values": []}
+    assert seen["elsewhere"] == [("GET", "/landed", "Bearer " + KEY)]
