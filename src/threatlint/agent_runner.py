@@ -126,6 +126,8 @@ def _user_content(text: str, images=()) -> str | list[dict]:
 def _run_agent(base_url: str, model: str, system_prompt: str,
                user_message: str, repo_root: str, api_key: str = "", images=()) -> str:
     """Stream a full tool-use agentic loop against an OpenAI-compatible server. Returns output text."""
+    if any(character in api_key for character in "\r\n\0"):
+        raise RuntimeError("A valid API key is required for this provider.")
     model = model or _lmstudio_auto_model(base_url)
     messages: list[dict] = [
         {"role": "system", "content": system_prompt},

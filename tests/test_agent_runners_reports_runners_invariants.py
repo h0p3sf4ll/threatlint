@@ -60,11 +60,13 @@ def _chain(error):
     return found
 
 
-def test_given_a_chat_key_with_crlf_when_the_request_is_built_then_the_key_reaches_the_error(
-    monkeypatch,
+@pytest.mark.parametrize(
+    "key",
+    ["synthetic-crlf-key\r\n", "synthetic-crlf\nkey", "synthetic-crlf\rkey", "synthetic-crlf\0key"],
+)
+def test_given_a_chat_key_with_a_line_break_or_nul_when_the_agent_runs_then_it_is_refused_unsent(
+    monkeypatch, key
 ):
-    # Defect, pinned as it is today: agent_runner does not validate CR/LF/NUL in the key, and
-    # http.client's ValueError quotes the header value and escapes the RuntimeError handling.
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY"):
         monkeypatch.delenv(name, raising=False)
 
@@ -72,17 +74,12 @@ def test_given_a_chat_key_with_crlf_when_the_request_is_built_then_the_key_reach
         pytest.fail("no connection may be attempted")
 
     monkeypatch.setattr(http.client.HTTPConnection, "connect", refuse_connect)
-    with pytest.raises(ValueError) as error:
+    with pytest.raises(RuntimeError) as error:
         agent_runner._run_agent(
-            "http://127.0.0.1:9/v1",
-            "synthetic-model",
-            "system",
-            "user",
-            ".",
-            api_key="synthetic-crlf-key\r\n",
+            "http://127.0.0.1:9/v1", "synthetic-model", "system", "user", ".", api_key=key
         )
-    assert not isinstance(error.value, RuntimeError)
-    assert "synthetic-crlf-key" in str(error.value)
+    assert str(error.value) == "A valid API key is required for this provider."
+    assert all("synthetic-crlf" not in str(found) for found in _chain(error.value))
 
 
 @pytest.mark.parametrize("key", ["synthetic-key\r\n", "synthetic\nkey", "synthetic\0key", ""])
