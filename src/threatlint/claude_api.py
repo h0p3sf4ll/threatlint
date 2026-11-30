@@ -245,9 +245,11 @@ class _Turn:
             raise MessagesError("Model returned an invalid tool-use response.")
 
 
-# Prompt-cache breakpoints, the twins of web/lib/prompt-cache.cjs. The cache prefix renders tools,
-# then system, then messages: one marker on the system block caches the tools with it, and one on
-# the last non-empty block of the newest user message caches the conversation so far. That is two
+# Prompt-cache breakpoints, the twins of web/lib/prompt-cache.cjs (_cached_system is cachedSystem,
+# _has_content hasContent, _as_text_block asTextBlock, _cached_messages cachedMessages, and
+# _cache_fallback_allowed cacheFallbackAllowed). The cache prefix renders tools, then system, then
+# messages: one marker on the system block caches the tools with it, and one on the last
+# non-empty block of the newest user message caches the conversation so far. That is two
 # of the four markers a request may carry, block-level only (Bedrock's legacy Messages endpoint
 # rejects top-level automatic caching), with the default 5-minute TTL. The helpers never mutate
 # their input: the loop's history stays exactly what the model returned and never gathers markers.
@@ -282,20 +284,22 @@ def _has_content(block) -> bool:
     return isinstance(content, list) and any(_has_content(item) for item in content)
 
 
-def _with_conversation_breakpoint(messages: list[dict]) -> list[dict]:
-    """A new message list for one request. Every user message whose content is a non-empty string
-    goes out as one text block, so each request's messages (cache_control aside) begin with the
-    previous request's; the newest user message is copied with cache_control on its last non-empty
-    block. Every other message and block is the same object. Without a non-empty block, or when the
-    newest message is not a user message, the list carries no marker."""
-    result = [
-        {**message, "content": [{"type": "text", "text": message["content"]}]}
-        if message.get("role") == "user"
-        and isinstance(message.get("content"), str)
-        and message["content"]
-        else message
-        for message in messages
-    ]
+def _as_text_block(message: dict) -> dict:
+    """A user message whose content is a non-empty string, as a copy holding one text block; any
+    other message as is."""
+    content = message.get("content")
+    if message.get("role") != "user" or not isinstance(content, str) or not content:
+        return message
+    return {**message, "content": [{"type": "text", "text": content}]}
+
+
+def _cached_messages(messages: list[dict]) -> list[dict]:
+    """The messages of a cached request, as a new list. Every user message whose content is a
+    non-empty string goes out as one text block, so each request's messages (cache_control aside)
+    begin with the previous request's; the newest user message is copied with cache_control on its
+    last non-empty block. Every other message and block is the same object. Without a non-empty
+    block, or when the newest message is not a user message, the list carries no marker."""
+    result = [_as_text_block(message) for message in messages]
     if not result or result[-1].get("role") != "user":
         return result
     content = result[-1].get("content")
@@ -319,7 +323,7 @@ def _request_body(
     return {
         "model": model,
         "system": _cached_system(system_prompt) if cache else system_prompt,
-        "messages": _with_conversation_breakpoint(messages) if cache else messages,
+        "messages": _cached_messages(messages) if cache else messages,
         "tools": tools,
         "max_tokens": _MAX_OUTPUT_TOKENS,
         "stream": True,

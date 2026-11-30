@@ -260,7 +260,7 @@ def test_given_history_ending_in_tool_results_when_marked_then_only_a_copy_of_th
     r2 = {"type": "tool_result", "tool_use_id": "b", "content": "two"}
     history = [first, reply, {"role": "user", "content": [r1, r2]}]
     snapshot = copy.deepcopy(history)
-    marked = claude_api._with_conversation_breakpoint(history)
+    marked = claude_api._cached_messages(history)
     assert history == snapshot and marked is not history
     assert marked[0] is first and marked[1] is reply and marked[2]["content"][0] is r1
     assert marked[2]["content"][1] == {**r2, "cache_control": EPHEMERAL}
@@ -276,7 +276,7 @@ def test_given_string_user_messages_when_marked_then_each_is_one_text_block_and_
         {"role": "user", "content": "Continue..."},
     ]
     snapshot = copy.deepcopy(history)
-    marked = claude_api._with_conversation_breakpoint(history)
+    marked = claude_api._cached_messages(history)
     assert history == snapshot
     assert marked == [
         {"role": "user", "content": [{"type": "text", "text": "first request"}]},
@@ -290,13 +290,40 @@ def test_given_string_user_messages_when_marked_then_each_is_one_text_block_and_
     ]
 
 
+def test_given_a_user_message_with_a_non_empty_string_when_made_a_text_block_then_a_copy_holds_it():
+    message = {"role": "user", "content": "first request\r\n  ", "extra": 1}
+    snapshot = copy.deepcopy(message)
+    block = claude_api._as_text_block(message)
+    assert message == snapshot and block is not message
+    assert block == {
+        "role": "user",
+        "content": [{"type": "text", "text": "first request\r\n  "}],
+        "extra": 1,
+    }
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"role": "user", "content": ""},
+        {"role": "user"},
+        {"role": "user", "content": [{"type": "text", "text": "request"}]},
+        {"role": "assistant", "content": "an answer"},
+    ],
+)
+def test_given_a_message_that_is_not_a_non_empty_user_string_when_made_a_text_block_then_it_is_returned(
+    message,
+):
+    assert claude_api._as_text_block(message) is message
+
+
 def test_given_messages_that_need_no_text_block_when_marked_then_each_is_the_same_object():
     assistant_string = {"role": "assistant", "content": "an answer"}
     empty_user = {"role": "user", "content": ""}
     user_blocks = {"role": "user", "content": [{"type": "text", "text": "request"}]}
     no_content = {"role": "user"}
     history = [user_blocks, assistant_string, empty_user, no_content, assistant_string]
-    marked = claude_api._with_conversation_breakpoint(history)
+    marked = claude_api._cached_messages(history)
     assert marked is not history
     assert all(after is before for after, before in zip(marked, history, strict=True))
 
@@ -343,7 +370,7 @@ def test_given_trailing_empty_blocks_when_marked_then_the_marker_sits_on_the_las
 ):
     history = [{"role": "user", "content": content}]
     snapshot = copy.deepcopy(history)
-    marked = claude_api._with_conversation_breakpoint(history)
+    marked = claude_api._cached_messages(history)
     assert history == snapshot
     assert marked[0]["content"][index] == {**content[index], "cache_control": EPHEMERAL}
     assert _markers(marked) == [EPHEMERAL]
@@ -363,13 +390,13 @@ def test_given_trailing_empty_blocks_when_marked_then_the_marker_sits_on_the_las
 )
 def test_given_a_newest_message_without_a_markable_block_when_marked_then_no_marker_is_added(last):
     history = [{"role": "user", "content": [{"type": "text", "text": "request"}]}, last]
-    marked = claude_api._with_conversation_breakpoint(history)
+    marked = claude_api._cached_messages(history)
     assert marked == history and _markers(marked) == []
 
 
 def test_given_a_history_marked_on_turn_n_when_it_grows_and_is_marked_again_then_markers_never_accumulate():
     history = [{"role": "user", "content": [{"type": "text", "text": "request"}]}]
-    first = claude_api._with_conversation_breakpoint(history)
+    first = claude_api._cached_messages(history)
     history.append(
         {
             "role": "assistant",
@@ -379,7 +406,7 @@ def test_given_a_history_marked_on_turn_n_when_it_grows_and_is_marked_again_then
     history.append(
         {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": "x"}]}
     )
-    second = claude_api._with_conversation_breakpoint(history)
+    second = claude_api._cached_messages(history)
     assert (
         _markers(history) == []
         and _markers(first) == [EPHEMERAL]
