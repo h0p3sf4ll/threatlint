@@ -500,25 +500,38 @@ def test_given_a_registered_publisher_when_finalized_then_it_receives_only_redac
     assert avits[0]["posted"] is not fails
 
 
-# Defect, pinned as it is today: redaction is a literal replace on serialised text, so a secret that
-# the Markdown table escapes (a pipe) survives in the report. The AVIT drafts are already redacted
-# value by value before they are published, so avits.json no longer carries the JSON-escaped form.
-def test_given_secrets_with_escaped_characters_when_finalized_then_the_escaped_forms_survive(
-    tmp_path, fake_repo, removed, creds_config, monkeypatch
+# Resolved values are redacted before anything is serialised, so no encoded form survives: not the
+# JSON escape of a quote, backslash, newline or non-ASCII letter in avits.json or the state file,
+# and not the Markdown table escape of a pipe in the report.
+@pytest.mark.parametrize(
+    "secret",
+    [
+        'q"uote-secret-77',
+        "p|pe-secret-88",
+        "back\\slash-secret-55",
+        "new\nline-secret-44",
+        "sécret-66",
+    ],
+)
+def test_given_secrets_with_escaped_characters_when_finalized_then_no_encoded_form_survives(
+    tmp_path, fake_repo, removed, creds_config, monkeypatch, secret
 ):
-    quoted = 'q"uote-secret-77'
-    piped = "p|pe-secret-88"
-    found = [_finding_with(f"{quoted} {piped}")]
+    found = [_finding_with(secret)]
     monkeypatch.setattr(engine, "assess_endpoint", lambda *a, **k: found)
-    resolved = {"A": quoted, "B": piped}
 
-    assessment.run(_args(tmp_path, credentials=creds_config(resolved)), env=FakeEnv())
+    assessment.run(_args(tmp_path, credentials=creds_config({"A": secret})), env=FakeEnv())
 
     work = tmp_path / "run"
-    avits = _read(work / assessment.AVITS_FILE)
-    report = _read(work / assessment.REPORT_FILE)
-    assert quoted not in json.loads(avits)[0]["evidence"][0]
-    assert "p\\|pe-secret-88" in report
+    forms = {secret, json.dumps(secret)[1:-1], secret.replace("|", "\\|")}
+    written = {
+        name: _read(work / name)
+        for name in (assessment.AVITS_FILE, assessment.REPORT_FILE, "redteam-state.json")
+    }
+    for name, text in written.items():
+        for form in forms:
+            assert form not in text, name
+    assert secret not in repr(json.loads(written[assessment.AVITS_FILE]))
+    assert "Reflected <resolved-credential>" in written[assessment.REPORT_FILE]
 
 
 def test_given_threatlint_home_when_the_store_is_saved_without_a_path_then_it_lands_under_home(

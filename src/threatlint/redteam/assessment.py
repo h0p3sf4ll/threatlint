@@ -120,7 +120,10 @@ def finalize(args, state: dict, env) -> dict:
          for item in findings if item["severity"] in ("CRITICAL", "HIGH", "MEDIUM")], state.get("_resolved") or {}))
     state["avit_drafts"] = drafts
     ruleset = state.get("_ruleset") or load_ruleset(getattr(args, "rules", None))
-    document = report.render(state, findings, ruleset, drafts, state.get("learned", {}))
+    # Redact values before rendering, so no escaped form of a credential (a Markdown table pipe) survives.
+    resolved = state.get("_resolved") or {}
+    document = report.render(creds.redact_values(state, resolved), creds.redact_values(findings, resolved), ruleset,
+                             drafts, creds.redact_values(state.get("learned", {}), resolved))
     avits_json = json.dumps(drafts, indent=1)
     if state.get("_resolved"):
         document = creds.redact_resolved(document, state["_resolved"])
