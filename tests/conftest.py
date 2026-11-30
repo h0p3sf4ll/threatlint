@@ -1,7 +1,9 @@
 """Keep every test away from the developer's real ~/.threatlint settings, GitHub credentials and the network."""
 
 import ipaddress
+import os
 import socket
+import urllib.request
 
 import pytest
 
@@ -127,6 +129,13 @@ class _NetworkGuard:
                 guard.refuse("resolve", host)
             return guard._create_connection(address, *args, **kwargs)
 
+        # A proxy on loopback would carry a request past these checks (urllib connects to the proxy and never
+        # resolves the target), so no test inherits one: not from the environment, the Windows registry or the macOS
+        # system settings. A test of proxy routing sets its own variables and getproxies again.
+        for name in list(os.environ):
+            if name.lower().endswith("_proxy"):
+                monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr(urllib.request, "getproxies", dict)
         monkeypatch.setattr(socket.socket, "connect", connect)
         monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
         monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
@@ -136,6 +145,8 @@ class _NetworkGuard:
 @pytest.fixture(autouse=True)
 def network_guard(monkeypatch):
     """No test reaches the network: connecting to, or resolving, any host but loopback fails at once.
+
+    No proxy is inherited either: the *_proxy variables are removed and urllib.request.getproxies answers {}.
 
     A test that patches socket.getaddrinfo, socket.create_connection, the socket class or one of its methods itself
     replaces this guard for its own run. A refusal the code under test swallowed still fails the test when it ends.

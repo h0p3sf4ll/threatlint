@@ -6,6 +6,7 @@ reserved names and documentation addresses: nothing below leaves the machine, wi
 """
 
 import contextlib
+import os
 import socket
 import unittest.mock
 import urllib.request
@@ -214,6 +215,49 @@ def test_given_a_test_fakes_socket_connect_when_the_code_connects_then_its_fake_
         sock.connect((PUBLIC_ADDRESS, 443))
     assert calls == [(PUBLIC_ADDRESS, 443)]
     assert network_guard.blocked == []
+
+
+PROXY_VARIABLES = (
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+)
+
+
+def test_given_a_proxy_variable_points_at_a_loopback_listener_when_urllib_opens_a_public_https_url_then_it_is_refused_and_the_proxy_hears_nothing(
+    network_guard, monkeypatch
+):
+    # A local proxy (px, cntlm, Fiddler, mitmproxy) is loopback, so only ignoring proxies keeps the target in view.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as proxy:
+        proxy.bind(("127.0.0.1", 0))
+        proxy.listen(4)
+        host, port = proxy.getsockname()[:2]
+        for name in PROXY_VARIABLES:
+            monkeypatch.setenv(name, f"http://{host}:{port}")
+        opener = urllib.request.build_opener()
+        with pytest.raises(network_guard.error, match=PUBLIC_NAME):
+            opener.open(f"https://{PUBLIC_NAME}/", timeout=1)
+        proxy.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            proxy.accept()
+    _expect_refusal(network_guard, "resolve", PUBLIC_NAME)
+
+
+def test_given_the_shell_sets_proxy_variables_when_the_guard_is_installed_then_none_remains_and_no_system_proxy_is_read(
+    network_guard, monkeypatch
+):
+    for name in (*PROXY_VARIABLES, "SOCKS_PROXY"):
+        monkeypatch.setenv(name, "http://127.0.0.1:3128")
+
+    network_guard.install(monkeypatch)
+
+    assert [name for name in os.environ if name.lower().endswith("_proxy")] == []
+    # urllib's getproxies also reads the Windows registry and the macOS system proxy.
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
+    assert urllib.request.getproxies() == {}
 
 
 def test_given_the_guard_when_urllib_opens_a_public_https_url_then_it_is_refused_before_anything_is_sent(
