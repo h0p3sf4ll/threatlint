@@ -1,6 +1,11 @@
 'use strict';
 
 const { mapBounded, environmentLimit } = require('./concurrency.cjs');
+const {
+  cachedSystem,
+  withConversationBreakpoint,
+  cacheFallbackAllowed,
+} = require('./prompt-cache.cjs');
 
 const TOOL_SCHEMAS = [
   {
@@ -505,6 +510,23 @@ function loadAnthropic() {
   }
 }
 
+/**
+ * One Claude Messages request body. With `cache`, the system block (which caches the tools with it) and the last
+ * block of the newest user message carry cache_control; `messages`, the loop's history, is never modified.
+ * The system prompt and tools are the same bytes on every turn, so later turns read the cached prefix.
+ */
+function claudeParams({ model, systemPrompt, messages, effort, cache }) {
+  return {
+    model,
+    max_tokens: CLAUDE_MAX_OUTPUT_TOKENS,
+    system: cache ? cachedSystem(systemPrompt) : systemPrompt,
+    tools: TOOL_SCHEMAS,
+    messages: cache ? withConversationBreakpoint(messages) : messages,
+    // Effort governs thinking depth; adaptive thinking lets the model use it (without thinking, effort is capped at high).
+    ...(effort ? { thinking: { type: 'adaptive' }, output_config: { effort } } : {}),
+  };
+}
+
 async function runClaude({
   systemPrompt,
   userMessage,
@@ -534,19 +556,14 @@ async function runClaude({
   const messages = [...history, { role: 'user', content: claudeContent(userMessage, images) }];
   const partial = []; // report text from turns cut off at the output limit, joined with the final turn
   let continuations = 0;
+  // Breakpoints go only to the direct Anthropic API, which accepts block-level cache_control. A gateway or
+  // Bedrock might reject the field, so those routes stay uncached until a first-turn 400 can fall back.
+  const cache = !cacheFallbackAllowed({ baseUrl, bedrock });
   for (let iteration = 1; iteration <= maxIterations; iteration++) {
     checkAbort(signal);
     onEvent({ type: 'iteration', n: iteration });
     const stream = client.messages.stream(
-      {
-        model,
-        max_tokens: CLAUDE_MAX_OUTPUT_TOKENS,
-        system: systemPrompt,
-        tools: TOOL_SCHEMAS,
-        messages,
-        // Effort governs thinking depth; adaptive thinking lets the model use it (without thinking, effort is capped at high).
-        ...(effort ? { thinking: { type: 'adaptive' }, output_config: { effort } } : {}),
-      },
+      claudeParams({ model, systemPrompt, messages, effort, cache }),
       { signal },
     );
     let final;

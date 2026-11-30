@@ -2,7 +2,13 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { runClaude, runOpenAi, runResponses, validateBaseUrl } = require('../lib/providers.cjs');
+const {
+  runClaude,
+  runOpenAi,
+  runResponses,
+  validateBaseUrl,
+  TOOL_SCHEMAS,
+} = require('../lib/providers.cjs');
 const { anthropicBaseUrl } = require('../lib/model-catalog.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -732,6 +738,65 @@ describe('Feature: a failed first Claude request is reported once', () => {
         { message: 'Cancelled' },
       );
       assert.equal(requests.length, 1);
+    },
+  );
+});
+
+const EPHEMERAL = { type: 'ephemeral' };
+const countMarkers = value => JSON.stringify(value).split('"cache_control"').length - 1;
+/** A message as history holds it: no cache_control, and a lone text block as the string it was. */
+function unmarked(message) {
+  const content = Array.isArray(message.content)
+    ? message.content.map(({ cache_control: _marker, ...block }) => block)
+    : message.content;
+  const loneText =
+    Array.isArray(content) &&
+    content.length === 1 &&
+    content[0].type === 'text' &&
+    Object.keys(content[0]).length === 2;
+  return loneText ? { ...message, content: content[0].text } : { ...message, content };
+}
+
+describe('Feature: Claude requests carry prompt-cache breakpoints', () => {
+  it(
+    'Scenario: Given a three-turn Claude tool loop on the direct Anthropic API when it ' +
+      'completes then each request marks the system block and the last block of the newest ' +
+      'user message, and nothing else',
+    async t => {
+      const requests = stubFetch(t, threeTurnLoop);
+      const report = await runClaude({
+        ...claudeArgs,
+        systemPrompt: 'Agent skills\r\nwith Unicode é  ',
+        baseUrl: DIRECT,
+        execute: async (name, input) => `${name}:${input.file_path}`,
+      });
+      assert.equal(report, '# Report');
+      assert.equal(requests.length, 3);
+      for (const [n, { body }] of requests.entries()) {
+        assert.deepEqual(body.system, [
+          { type: 'text', text: 'Agent skills\r\nwith Unicode é  ', cache_control: EPHEMERAL },
+        ]);
+        assert.deepEqual(body.tools, TOOL_SCHEMAS);
+        assert.equal(countMarkers(body.tools), 0);
+        assert.equal(countMarkers(body), 2, `request ${n + 1}`);
+        const last = body.messages.at(-1);
+        assert.equal(last.role, 'user');
+        assert.deepEqual(last.content.at(-1).cache_control, EPHEMERAL);
+        assert.equal(countMarkers(body.messages.slice(0, -1)), 0);
+      }
+      assert.deepEqual(requests[0].body.messages, [
+        { role: 'user', content: [{ type: 'text', text: 'inspect', cache_control: EPHEMERAL }] },
+      ]);
+      // The block marked in request N is replayed unmarked, as history holds it, in request N+1.
+      for (let n = 0; n + 1 < requests.length; n++) {
+        const marked = requests[n].body.messages.at(-1);
+        const index = requests[n].body.messages.length - 1;
+        assert.deepEqual(requests[n + 1].body.messages[index], unmarked(marked));
+      }
+      assert.deepEqual(requests[2].body.messages[2], {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 't0', content: 'Read:t0.js' }],
+      });
     },
   );
 });
