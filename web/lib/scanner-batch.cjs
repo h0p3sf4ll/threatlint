@@ -55,13 +55,13 @@ function filterArgs(toolId, filter) {
     for (const [key, flag] of [['product', '--product'], ['engagement', '--engagement'], ['test', '--test']]) { const id = positiveInt(filter[key], key); if (id) args.push(flag, id); }
     for (const key of ['active', 'verified']) if (filter[key] !== undefined && filter[key] !== '') { if (!['true', 'false'].includes(String(filter[key]))) throw new HttpError(`${key} must be true or false`); args.push(`--${key}`, String(filter[key])); }
     for (const severity of choices(list(filter.severity), DOJO_SEVERITIES, 'severity')) args.push('--severity', severity);
-    for (const tag of list(filter.tags)) { if (!/^[\w.:-]{1,100}$/.test(tag)) throw new HttpError('Tags may contain letters, digits, and . _ : - only'); args.push('--tag', tag); }
+    for (const tag of list(filter.tags)) { if (!/^[\w.:-]{1,100}$/.test(tag) || tag.startsWith('-')) throw new HttpError('Tags may contain letters, digits, and . _ : - only, and may not start with -'); args.push('--tag', tag); }
     if (!args.length) return [];
     if (!args.some(item => ['--product', '--engagement', '--test', '--tag'].includes(item))) throw new HttpError('Narrow the DefectDojo search with a product, engagement, test, or tag');
   } else {
     const project = String(filter.project || '').trim();
     if (!project) return [];
-    if (!/^[\w.:-]{1,400}$/.test(project)) throw new HttpError('Not a SonarQube project key');
+    if (!/^[\w.:-]{1,400}$/.test(project) || project.startsWith('-')) throw new HttpError('Not a SonarQube project key');
     args.push('--project', project);
     for (const [key, flag] of [['branch', '--branch'], ['pullRequest', '--pull-request'], ['organization', '--organization']]) {
       const value = String(filter[key] || '').trim();

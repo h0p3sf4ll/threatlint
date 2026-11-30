@@ -328,16 +328,20 @@ describe('Feature: scanner review batches', () => {
     assert.ok(calls.every(args => !args.includes('--aws-profile')));
   });
 
-  // Defect, pinned as it is today: a DefectDojo tag or SonarQube project key may start with "-",
-  // so filterArgs places an option-like value in argv; branch, pull request and organization
-  // values are refused for the same thing.
+  // No filter value may start with "-": it would reach argv as an option-like value.
   it('Scenario: Given a filter value that starts with "-", when fetch arguments are built, '
-    + 'then tags and project keys pass and branch-like values are refused', () => {
-    assert.deepEqual(filterArgs('dojo', { tags: '--yes' }), ['--tag', '--yes']);
-    assert.deepEqual(filterArgs('sonar', { project: '-x' }), ['--project', '-x']);
+    + 'then it is refused, whether it is a tag, a project key or a branch-like value', () => {
+    for (const tags of ['--yes', '-p', '-', 'web, --yes', ['web', ' -x ']]) {
+      assert.throws(() => filterArgs('dojo', { tags }), /Tags may contain/, String(tags));
+    }
+    for (const project of ['-x', '--yes', ' --yes ', '-']) {
+      assert.throws(() => filterArgs('sonar', { project }), /Not a SonarQube project key/, project);
+    }
     for (const key of ['branch', 'pullRequest', 'organization']) {
       assert.throws(() => filterArgs('sonar', { project: 'web', [key]: '-x' }), /Not a valid/);
     }
+    assert.deepEqual(filterArgs('dojo', { tags: 'web-app' }), ['--tag', 'web-app']);
+    assert.deepEqual(filterArgs('sonar', { project: 'org:web-app' }), ['--project', 'org:web-app']);
     assert.throws(() => filterArgs('dojo', { tags: 'a;b' }), /Tags may contain/);
     assert.throws(() => filterArgs('dojo', { product: 3, severity: 'Urgent' }),
       /severity must be/);
