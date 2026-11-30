@@ -18,6 +18,7 @@ from threatlint import guard
 
 AWS_LINE = "AWS_KEY=" + "AKIA" + "IOSFODNN7EXAMPLE" + "\n"
 EVAL_LINE = "result = eval(user_input)\n"
+IDENTITY = ("-c", "user.name=Guard Test", "-c", "user.email=guard@example.invalid")
 
 
 def _write(path, text=EVAL_LINE):
@@ -98,6 +99,45 @@ def test_given_a_staged_symlink_to_a_folder_outside_the_repository_when_guarded_
     _git("add", "notes", "app.py")
 
     assert _guard(capsys) == (0, [("app.py", "TL-PY-EVAL")])
+
+
+def test_given_a_staged_symlink_to_a_folder_inside_the_repository_when_guarded_then_it_is_not_walked(
+    repo, capsys, symlink
+):
+    _write(repo / "private" / "keys.env", AWS_LINE)
+    symlink(repo / "shortcut", repo / "private", target_is_directory=True)
+    _write(repo / "app.py")
+    _git("add", "shortcut", "app.py")
+
+    assert _guard(capsys) == (0, [("app.py", "TL-PY-EVAL")])
+
+
+def _embedded_repository(folder):
+    """A repository of its own inside the working tree, with one committed file that holds a secret."""
+    _write(folder / "keys.env", AWS_LINE)
+    _git("init", "-q", str(folder))
+    _git("-C", str(folder), "add", "keys.env")
+    _git("-C", str(folder), *IDENTITY, "commit", "-q", "-m", "inner")
+
+
+def test_given_a_staged_repository_inside_the_repository_when_guarded_then_its_files_are_not_walked(
+    repo, capsys
+):
+    _embedded_repository(repo / "vendored")
+    _write(repo / "app.py")
+    _git("-c", "advice.addEmbeddedRepo=false", "add", "vendored", "app.py")
+
+    assert _guard(capsys) == (0, [("app.py", "TL-PY-EVAL")])
+
+
+def test_given_every_staged_name_is_a_folder_when_guarded_then_nothing_is_scanned_in_its_place(
+    repo, capsys
+):
+    _embedded_repository(repo / "vendored")
+    _write(repo / "unstaged.py")
+    _git("-c", "advice.addEmbeddedRepo=false", "add", "vendored")
+
+    assert _guard(capsys) == (0, [])
 
 
 def test_given_a_staged_file_whose_folder_became_a_link_outside_when_guarded_then_it_is_not_read(

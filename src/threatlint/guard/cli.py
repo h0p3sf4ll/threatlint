@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -73,18 +74,22 @@ def cmd_guard(args) -> int:
         for rule in RULES:
             print(f"{rule.id:30} {rule.severity:8} {rule.cwe:8} {rule.message}")
         return 0
-    paths = list(args.paths)
+    paths = list(args.paths) or ["."]
     root = None
     if args.staged:
         try:
-            paths = staged_files()
+            staged = staged_files()
             # Git stores a link, not what it points to: a staged name that resolves outside the repository is not
             # what is being committed, so it is not read. Names given on the command line are read as named.
             root = _repository_root()
         except (OSError, subprocess.CalledProcessError):
             print("threatlint guard: --staged requires a git repository", file=sys.stderr)
             return 2
-    findings = scan_paths(paths or ["."], root=root)
+        # Git stages files and links, never folders: a staged name that is a folder here is a link to one or an
+        # embedded repository, and none of its files is part of the commit. Only an empty staged selection falls
+        # back to the current directory (docs/ide.md).
+        paths = [name for name in staged if not os.path.isdir(name)] if staged else ["."]
+    findings = scan_paths(paths, root=root)
     rendered = {"text": to_text, "json": to_json, "sarif": to_sarif}[args.format](findings)
     if args.output:
         Path(args.output).write_text(rendered + "\n", encoding="utf-8")
