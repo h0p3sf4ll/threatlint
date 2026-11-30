@@ -174,14 +174,19 @@ describe('Feature: local preview server stays inside marketing/', () => {
     });
   }
 
-  // Defect, pinned as it is today: only the last path segment is checked, so a file inside a
-  // dot-directory is served.
-  it('Scenario: Given a file inside a dot-directory when requested then it is served', async t => {
-    const response = await get(preview(t), '/.private/notes.txt');
+  // Every path segment is checked, so nothing inside a dot-directory is served however the
+  // request spells the path.
+  const dotDirectoryPaths = ['/.private/notes.txt', '/%2eprivate/notes.txt',
+    '/.private%2fnotes.txt', '/.private%5cnotes.txt', '/docs/..%2f.private%2fnotes.txt',
+    '/.private/', '/docs/..%2findex.html'];
+  for (const url of dotDirectoryPaths) {
+    it(`Scenario: Given ${url} with a dot-segment when requested then it is not found`, async t => {
+      const response = await get(preview(t), url);
 
-    assert.equal(response.status, 200);
-    assert.equal(response.body, 'private notes');
-  });
+      assert.equal(response.status, 404);
+      assert.ok(!response.body.includes('private notes'));
+    });
+  }
 
   it('Scenario: Given retired routes when requested then they answer 410 or 301', async t => {
     const handler = preview(t);

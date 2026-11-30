@@ -18,7 +18,7 @@ function createPreviewServer() {
       let file = path.resolve(root, '.' + pathname);
       if (!file.startsWith(root + path.sep) && file !== root) { res.writeHead(403).end(); return; }
       if (fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
-      if (path.basename(file).startsWith('.')) { res.writeHead(404).end(); return; }
+      if (pathname.split(/[\\/]/).some(segment => segment.startsWith('.'))) { res.writeHead(404).end(); return; }
       if (pathname.startsWith('/docs/')) {
         const headers = fs.readFileSync(path.join(root, 'docs/.htaccess'), 'utf8');
         const csp = /Content-Security-Policy "([^"]+)"/.exec(headers)?.[1];
