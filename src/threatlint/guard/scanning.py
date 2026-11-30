@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -155,9 +156,15 @@ def scan_text(text: str, path: str = "<memory>", language: str | None = None) ->
 
 
 def _walk(root: Path) -> Iterable[Path]:
-    for path in sorted(root.rglob("*")):
-        skipped = any(part in SKIP_DIRS for part in path.relative_to(root).parts[:-1])
-        if not skipped and path.is_file() and _scannable(path):
+    # Skipped folders are pruned before they are opened. os.walk does not follow directory symlinks (followlinks
+    # stays False) but enters Windows junctions, as rglob did; Path.walk would not. Sorting the whole list keeps
+    # rglob's part-by-part Path order, and is_file() is still asked first, as before.
+    found: list[Path] = []
+    for directory, folders, names in os.walk(root):
+        folders[:] = [name for name in folders if name not in SKIP_DIRS]
+        found.extend(Path(directory, name) for name in names)
+    for path in sorted(found):
+        if path.is_file() and _scannable(path):
             yield path
 
 

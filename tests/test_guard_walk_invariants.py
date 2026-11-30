@@ -443,7 +443,6 @@ def _pruning_tree(root):
     _write(root / "src" / "app.py")
 
 
-@pytest.mark.xfail(strict=True, reason="rglob walks skipped folders today")
 def test_given_skipped_folders_when_walked_then_they_are_never_opened(tmp_path, scandirs):
     _pruning_tree(tmp_path)
 
@@ -461,7 +460,6 @@ def test_given_the_pruning_tree_when_walked_then_the_result_equals_the_original_
     assert _walked(tmp_path) == _rglob_oracle(tmp_path)
 
 
-@pytest.mark.xfail(strict=True, reason="rglob walks skipped folders today")
 def test_given_a_skipped_folder_nested_in_a_scanned_one_when_walked_then_only_it_is_not_opened(
     tmp_path, scandirs
 ):
