@@ -151,12 +151,25 @@ function readDirectory(directory) {
   }
 }
 
-function walkFiles(root, limit = 20_000) {
+async function readDirectoryAsync(directory) {
+  try {
+    return await fs.promises.readdir(directory, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The one set of inventory rules: depth first from a last-in-first-out stack, symlinks and SKIP_DIRS never
+ * followed, at most `limit` files, sorted by code unit. It yields each directory to read and is resumed with
+ * that directory's entries, so the synchronous and asynchronous walks cannot drift apart.
+ */
+function* inventory(root, limit) {
   const files = [];
   const stack = [''];
   while (stack.length && files.length < limit) {
     const relative = stack.pop();
-    for (const entry of readDirectory(path.join(root, relative))) {
+    for (const entry of yield path.join(root, relative)) {
       if (files.length >= limit) break;
       if (entry.isSymbolicLink()) continue;
       const candidate = path.join(relative, entry.name);
@@ -167,10 +180,26 @@ function walkFiles(root, limit = 20_000) {
   return files.sort((a, b) => (a < b ? -1 : Number(a > b)));
 }
 
+function walkFiles(root, limit = 20_000) {
+  const walk = inventory(root, limit);
+  let step = walk.next();
+  while (!step.done) step = walk.next(readDirectory(step.value));
+  return step.value;
+}
+
+/** walkFiles without blocking the event loop: the same rules, reading each directory asynchronously. */
+async function walkFilesAsync(root, limit = 20_000) {
+  const walk = inventory(root, limit);
+  let step = walk.next();
+  while (!step.done) step = walk.next(await readDirectoryAsync(step.value));
+  return step.value;
+}
+
 const READ_MAX_BYTES = 2 * 1024 * 1024;
 const GREP_FILE_MAX_BYTES = 1024 * 1024;
 const GREP_MAX_FILES = 3000;
 const GREP_BATCH = 100;
+const GREP_STAT_GROUP = 64;
 const OUTPUT_LIMIT = 50_000;
 const integerOr = (value, fallback) => (Number.isInteger(value) ? value : fallback);
 
@@ -190,10 +219,12 @@ function readTool(root, input) {
     .join('\n');
 }
 
-function globTool(root, input) {
+async function globTool(root, input) {
   if (typeof input.pattern !== 'string' || input.pattern.length > 500)
     return 'Error: a bounded glob pattern is required';
-  const matches = walkFiles(root).filter(file => minimatch(file, input.pattern, { dot: true }));
+  const matches = (await walkFilesAsync(root)).filter(file =>
+    minimatch(file, input.pattern, { dot: true }),
+  );
   return matches.slice(0, 1000).join('\n') || '(no matches within the 20,000-file inventory limit)';
 }
 
@@ -250,15 +281,22 @@ async function grepTool(root, input) {
     return 'Error: a bounded pattern is required';
   const target = safeResolvePath(root, input.path || '.');
   if (!target) return 'Error: search path is outside the repository';
-  const files = fs.statSync(target).isFile()
+  const files = (await fs.promises.stat(target)).isFile()
     ? [target]
-    : walkFiles(target).map(file => path.join(target, file));
+    : (await walkFilesAsync(target)).map(file => path.join(target, file));
   // Use Git's native regex engine rather than an unbounded model-controlled JavaScript regex.
-  // Files are checked in order and checking stops at the cap, so files past it are never statted.
+  // Files are checked in order and selection stops at the cap. Sizes are read a small group at a time,
+  // and only a failure before the cap counts, so the outcome matches checking one file after another.
   const selected = [];
-  for (const file of files) {
-    if (selected.length >= GREP_MAX_FILES) break;
-    if (fs.statSync(file).size <= GREP_FILE_MAX_BYTES) selected.push(file);
+  for (let start = 0; start < files.length && selected.length < GREP_MAX_FILES;) {
+    const group = files.slice(start, start + GREP_STAT_GROUP);
+    start += group.length;
+    const sizes = await Promise.allSettled(group.map(file => fs.promises.stat(file)));
+    for (const [index, result] of sizes.entries()) {
+      if (selected.length >= GREP_MAX_FILES) break;
+      if (result.status === 'rejected') throw result.reason;
+      if (result.value.size <= GREP_FILE_MAX_BYTES) selected.push(group[index]);
+    }
   }
   const flags = String(input.flags || '').includes('i') ? '-nHiE' : '-nHE';
   try {
@@ -334,5 +372,6 @@ module.exports = {
   parseReadCommand,
   safeResolvePath,
   walkFiles,
+  walkFilesAsync,
   inside,
 };
