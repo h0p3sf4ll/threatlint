@@ -25,11 +25,10 @@ import json
 import os
 import sys
 import urllib.error
-import urllib.request
 from pathlib import Path
 
 from threatlint import org_config, parameter_store
-from threatlint.kernel import secret_store
+from threatlint.kernel import secret_store, transport
 from threatlint.ado_payloads import (
     AdoLoginError,
     _ORG,
@@ -57,10 +56,14 @@ def _keyring():
     return secret_store.optional_keyring("THREATLINT_PROFILE_WORKER")
 
 
+_REDIRECTS = (301, 302, 303, 307, 308)
+
+
 def _urlopen(request, timeout):
+    """urllib forwards Authorization on redirect; the PAT must reach only dev.azure.com."""
     from threatlint.tls import ssl_context  # noqa: PLC0415
 
-    return urllib.request.urlopen(request, timeout=timeout, context=ssl_context())  # noqa: S310 - fixed HTTPS host
+    return transport.no_redirect_opener(ssl_context()).open(request, timeout=timeout)
 
 
 def validate(organization: str, pat: str, opener=_urlopen) -> None:
@@ -74,6 +77,10 @@ def validate(organization: str, pat: str, opener=_urlopen) -> None:
                     f"Azure DevOps did not accept the PAT for {organization}. {PAT_HELP}"
                 )
     except urllib.error.HTTPError as exc:
+        if exc.code in _REDIRECTS:
+            raise AdoLoginError(
+                f"Azure DevOps redirected the PAT check (HTTP {exc.code}) and the PAT was not sent on"
+            ) from exc
         reason = {
             401: "the PAT is invalid or expired",
             403: "the PAT lacks access to this organization",

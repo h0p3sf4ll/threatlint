@@ -648,23 +648,82 @@ def test_given_a_redirecting_server_when_gitlab_validates_then_it_stops_at_the_r
     assert seen["elsewhere"] == []
 
 
-def test_defect_pinned_as_it_is_today_given_a_redirect_when_ado_validates_then_the_pat_follows(
-    loopback, monkeypatch
-):
-    """Defect, pinned as it is today: the ADO validator follows a redirect with the PAT."""
+ADO_REDIRECTED = "Azure DevOps redirected the PAT check (HTTP {status}) and the PAT was not sent on"
+
+
+def test_given_a_redirect_when_ado_validates_then_the_pat_stays_put(loopback, monkeypatch):
     start, seen = loopback
     start("elsewhere", _elsewhere_answer)
     origin = start("origin", _redirect_elsewhere)
     monkeypatch.setattr(
         "threatlint.tls.ssl_context", lambda: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     )
-    ado_login.validate(
-        "contoso",
-        PAT,
-        opener=_via(origin, lambda request, timeout: ado_login._urlopen(request, timeout)),
+    with pytest.raises(ado_login.AdoLoginError) as caught:
+        ado_login.validate(
+            "contoso",
+            PAT,
+            opener=_via(origin, lambda request, timeout: ado_login._urlopen(request, timeout)),
+        )
+    assert str(caught.value) == ADO_REDIRECTED.format(status=302)
+    [(_path, authorization)] = seen["origin"]
+    assert authorization is not None
+    assert seen["elsewhere"] == []
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_given_a_redirect_status_when_ado_validates_then_it_names_the_redirect_not_the_pat(status):
+    def opener(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, status, "no", {}, None)
+
+    with pytest.raises(ado_login.AdoLoginError) as caught:
+        ado_login.validate("contoso", PAT, opener=opener)
+    assert str(caught.value) == ADO_REDIRECTED.format(status=status)
+    assert PAT not in str(caught.value)
+    assert ado_login.PAT_HELP not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        (401, "the PAT is invalid or expired"),
+        (403, "the PAT lacks access to this organization"),
+        (304, "HTTP 304"),
+        (404, "HTTP 404"),
+        (500, "HTTP 500"),
+    ],
+)
+def test_given_an_http_error_when_ado_validates_then_the_reason_is_mapped(status, reason):
+    def opener(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, status, "no", {}, None)
+
+    with pytest.raises(ado_login.AdoLoginError) as caught:
+        ado_login.validate("contoso", PAT, opener=opener)
+    assert str(caught.value) == f"Azure DevOps rejected the PAT: {reason}. {ado_login.PAT_HELP}"
+
+
+def test_given_the_tls_context_when_ado_opens_a_request_then_it_refuses_redirects_with_it(
+    monkeypatch,
+):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    built = []
+
+    class Opener:
+        def open(self, request, timeout):
+            return ("opened", request, timeout)
+
+    def build_opener(*handlers):
+        built.append(handlers)
+        return Opener()
+
+    monkeypatch.setattr("threatlint.tls.ssl_context", lambda: context)
+    monkeypatch.setattr(urllib.request, "build_opener", build_opener)
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda *a, **k: pytest.fail("no default redirect handling")
     )
-    [(_path, authorization)] = seen["elsewhere"]
-    assert authorization is not None and authorization == seen["origin"][0][1]
+    assert ado_login._urlopen("request", 30) == ("opened", "request", 30)
+    [handlers] = built
+    assert any(isinstance(handler, urllib.request.HTTPRedirectHandler) for handler in handlers)
+    assert [h._context for h in handlers if isinstance(h, urllib.request.HTTPSHandler)] == [context]
 
 
 def test_defect_pinned_as_it_is_today_given_a_redirect_when_sidekick_calls_then_authorization_follows(
