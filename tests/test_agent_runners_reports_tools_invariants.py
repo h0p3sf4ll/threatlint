@@ -421,6 +421,9 @@ def test_given_a_model_tool_call_when_dispatched_then_handlers_coerce_or_refuse(
         "grep -nR token .",
         "grep -Rn token .",
         "grep -iRl token src",
+        "grep -rS token .",
+        "grep -nSr token .",
+        "grep -S -r token .",
         "grep --dereference-recursive token .",
         "grep --deref token .",
         "grep --der token .",
@@ -464,7 +467,10 @@ def test_given_a_planted_symlink_when_bash_runs_grep_dereferencing_then_it_is_re
     assert calls == []
 
 
-@pytest.mark.parametrize("command", ["grep -nR outside-secret .", "grep -rn outside-secret ."])
+@pytest.mark.parametrize(
+    "command",
+    ["grep -nR outside-secret .", "grep -rS outside-secret .", "grep -rn outside-secret ."],
+)
 def test_given_a_planted_symlink_when_bash_greps_the_repository_then_the_outside_file_is_not_read(
     repo, symlink, command
 ):

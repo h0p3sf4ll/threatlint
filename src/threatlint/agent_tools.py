@@ -59,7 +59,7 @@ _BLOCKED_OPTION_PREFIXES = ("-exec", "-ok", "-delete", "-fprint", "-fprintf", "-
                             "--git-dir", "--work-tree")
 _BLOCKED_OPTIONS = frozenset({"-o", "-f", "-C", "-c"})
 _SYMLINK_FOLLOWING_OPTIONS = ("-follow", "--der")
-_SYMLINK_FOLLOWING_FLAGS = {"grep": "R", "ls": "L"}
+_SYMLINK_FOLLOWING_FLAGS = {"grep": "RS", "ls": "L"}
 _SAFE_ENV_KEYS = frozenset({"PATH", "HOME", "LANG", "SYSTEMROOT", "WINDIR"})
 
 
@@ -94,8 +94,8 @@ def _check_bash_command(args: list[str]) -> None:
 
 
 def _check_symlink_following(program: str, argument: str) -> None:
-    flag = _SYMLINK_FOLLOWING_FLAGS.get(program)
-    in_cluster = flag is not None and argument.startswith("-") and not argument.startswith("--") and flag in argument
+    flags = _SYMLINK_FOLLOWING_FLAGS.get(program, "")
+    in_cluster = argument.startswith("-") and not argument.startswith("--") and any(c in argument for c in flags)
     if in_cluster or argument.startswith(_SYMLINK_FOLLOWING_OPTIONS):
         raise ValueError("command not permitted — unsafe inspection option")
 
