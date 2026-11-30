@@ -130,13 +130,16 @@ def test_given_the_guard_when_connecting_to_ipv6_loopback_then_it_is_allowed(net
 
 
 @pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="no Unix domain sockets on this system")
-def test_given_the_guard_when_a_unix_socket_connects_then_it_is_allowed(network_guard, tmp_path):
-    path = str(tmp_path / "s")
+def test_given_the_guard_when_a_unix_socket_connects_then_it_is_allowed(
+    network_guard, tmp_path, monkeypatch
+):
+    # Bound by a relative name: a socket path may be about 100 bytes long, and macOS temp folders alone exceed that.
+    monkeypatch.chdir(tmp_path)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
-        server.bind(path)
+        server.bind("guard.sock")
         server.listen(1)
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-            client.connect(path)
+            client.connect("guard.sock")
     assert network_guard.blocked == []
 
 
