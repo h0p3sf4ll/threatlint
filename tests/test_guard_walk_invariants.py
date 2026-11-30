@@ -596,7 +596,7 @@ class _Listing:
 
 
 @_WINDOWS_ONLY
-def test_given_a_reparse_point_that_is_not_a_junction_to_an_outside_folder_when_walked_then_it_is_entered(
+def test_given_a_reparse_point_that_is_not_a_junction_to_an_outside_folder_when_walked_then_it_is_not_entered(
     tmp_path, monkeypatch
 ):
     outside = tmp_path / "outside"
@@ -611,7 +611,24 @@ def test_given_a_reparse_point_that_is_not_a_junction_to_an_outside_folder_when_
         patch.setattr(os, "scandir", lambda path: _Listing(real_scandir(path)))
         found = _walked(root)
 
-    assert _relative(root, found) == ["joined/x.py", "keep.py"]
+    assert _relative(root, found) == ["keep.py"]
+
+
+@_WINDOWS_ONLY
+def test_given_reparse_points_that_are_not_junctions_inside_the_root_when_walked_then_only_the_loop_is_skipped(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "root"
+    _write(root / "real" / "x.py")
+    _junction(root / "joined", root / "real")
+    _junction(root / "real" / "up", root)
+    real_scandir = os.scandir
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", lambda path: _Listing(real_scandir(path)))
+        found = _walked(root)
+
+    assert _relative(root, found) == ["joined/x.py", "real/x.py"]
 
 
 def test_given_ordinary_files_and_folders_when_walked_then_no_real_path_is_resolved(

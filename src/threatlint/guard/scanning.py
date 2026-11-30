@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
@@ -233,9 +234,24 @@ def _is_link(entry: os.DirEntry) -> bool:
         return False
 
 
+def _is_reparse_point(entry: os.DirEntry) -> bool:
+    """Whether a folder entry that is not a symlink may still lead elsewhere: on Windows, any reparse point.
+
+    That covers junctions, mount points and every other kind of directory reparse point, read from the attributes
+    the listing already returned, so no system call is made. POSIX has none: a directory symlink is refused first.
+    """
+    if os.name != "nt":
+        return False
+    try:
+        attributes = entry.stat(follow_symlinks=False).st_file_attributes
+    except OSError:
+        return True  # Unknown: let the root check decide, which fails closed.
+    return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
 def _walk(root: Path) -> Iterable[Path]:
     # Skipped folders are pruned before they are opened. Directory symlinks are never entered; a Windows junction
-    # (or other mount point) is entered only when its real location lies inside the root's, is not the folder that
+    # (or any other directory reparse point, such as a mount point) is entered only when its real location lies inside the root's, is not the folder that
     # holds it or one of that folder's ancestors, and was not entered already, and a link to a file is read only
     # when its target lies inside, so the walk never reads outside the folder it was given or loops. Both are
     # decided from the directory entries scandir returns, so ordinary files and folders cost no extra system
@@ -263,7 +279,7 @@ def _walk(root: Path) -> Iterable[Path]:
                     links.add(path)
             elif entry.name in SKIP_DIRS or _is_link(entry):
                 continue
-            elif not entry.is_junction() or bounds.enters(directory, entry.path):
+            elif not _is_reparse_point(entry) or bounds.enters(directory, entry.path):
                 pending.append(entry.path)
     for path in sorted(found):
         if (
