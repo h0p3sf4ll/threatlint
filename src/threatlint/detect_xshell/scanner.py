@@ -61,7 +61,7 @@ class LocalSource:
     def size(self, path: str) -> int | None:
         try:
             return os.path.getsize(self._abs(path))
-        except OSError:
+        except (OSError, ValueError):  # a link leaving the root: read() raises again and the caller notes it
             return None
 
     def read(self, path: str) -> str:

@@ -70,17 +70,27 @@ def test_given_a_manifest_symlink_leaving_the_root_when_scanning_then_it_is_not_
     assert result.coverage == [ESCAPE_NOTE]
 
 
-# Defect, pinned as it is today: size() catches only OSError, so a lockfile symlink leaving the
-# root aborts the whole scan with the containment ValueError instead of being skipped.
-def test_given_a_lockfile_symlink_leaving_the_root_when_scanning_then_the_scan_aborts(
-    tmp_path, symlink
+@pytest.mark.parametrize(
+    "name, content",
+    [
+        ("package-lock.json", VULNERABLE_LOCK),
+        ("yarn.lock", 'next@16.0.3:\n  version "16.0.3"\n'),
+        ("Dockerfile", "FROM node:20\n"),
+        (".nvmrc", "20\n"),
+    ],
+)
+def test_given_a_lockfile_symlink_leaving_the_root_when_scanning_then_it_is_skipped_with_a_note(
+    name, content, tmp_path, symlink
 ):
-    outside = write(tmp_path / "outside", {"package-lock.json": VULNERABLE_LOCK})
+    outside = write(tmp_path / "outside", {name: content})
     repo = (tmp_path / "repo").resolve()
-    repo.mkdir()
-    symlink(repo / "package-lock.json", outside / "package-lock.json")
-    with pytest.raises(ValueError, match="Path escapes the repository"):
-        scanner.scan_path(str(repo))
+    write(repo, {"app/package.json": VULNERABLE_MANIFEST})
+    (repo / "linked").mkdir()
+    symlink(repo / "linked" / name, outside / name)
+    result = scanner.scan_path(str(repo))
+    assert result.coverage == [f"Could not parse linked/{name}: ValueError."]
+    assert [f["file"] for f in result.findings] == ["app/package.json"]
+    assert all(not entry["file"].startswith("linked/") for entry in result.inventory)
 
 
 def test_given_a_root_reached_through_a_symlink_when_scanning_then_it_reads_the_same_files(
