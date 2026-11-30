@@ -48,3 +48,82 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "threatlint" = ["data/**/*", "data/*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+# Fixtures are scanner input: their line numbers and spelling are evidence, not style.
+extend-exclude = ["tests/fixtures"]
+
+[tool.ruff.per-file-target-version]
+# CI scripts run on the agent's own python3 and must keep the 3.8 grammar
+# (tests/test_ci_runner_scripts_python_invariants.py). Mirrors share a target so they format alike.
+"src/threatlint/data/scripts/*.py" = "py38"
+".github/scripts/*.py" = "py38"
+".claude/scripts/*.py" = "py38"
+"ci/*.py" = "py38"
+
+[tool.ruff.format]
+quote-style = "double"
+docstring-code-format = false
+line-ending = "lf"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+# Facade modules re-export names that tests and callers import or monkeypatch: "ruff check --fix"
+# must never delete an import. Remove an unused import by hand, after checking who reads it.
+unfixable = ["F401"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests import pytest fixtures by name and take them as parameters of the same name.
+"tests/**" = ["F811"]
+# Facades: these modules re-export what moved out of them (tests patch names on the facade).
+".github/scripts/_appsec_prompts.py" = ["F401"]
+"src/threatlint/data/scripts/_appsec_prompts.py" = ["F401"]
+"src/threatlint/dast.py" = ["F401"]
+"src/threatlint/runtime_env.py" = ["F401"]
+"src/threatlint/github_app.py" = ["F401"]
+"src/threatlint/servicenow.py" = ["F401"]
+"src/threatlint/sctask.py" = ["F401"]
+"src/threatlint/avit_resolve.py" = ["E731", "F401"]
+"src/threatlint/integrations/common.py" = ["F401"]
+# CI scripts put their own folder on sys.path before importing their siblings.
+".github/scripts/appsec_api.py" = ["E402"]
+"src/threatlint/data/scripts/appsec_api.py" = ["E402"]
+".github/scripts/threatlint_chat.py" = ["E402", "F401"]
+"src/threatlint/data/scripts/threatlint_chat.py" = ["E402", "F401"]
+# Baseline debt, recorded on 2026-11-30: clear an entry by fixing its file, never by adding one.
+".github/scripts/create_issues.py" = ["E741"]
+"src/threatlint/assurance/appclass.py" = ["E731"]
+"src/threatlint/avit_bitbucket_pr.py" = ["E731"]
+"src/threatlint/avit_github_pr.py" = ["E731"]
+"src/threatlint/avit_headless.py" = ["E731"]
+"src/threatlint/avit_pr.py" = ["E731"]
+"src/threatlint/avit_repositories.py" = ["E731"]
+"src/threatlint/dast_passive.py" = ["E731"]
+"src/threatlint/dast_probe.py" = ["E731"]
+"src/threatlint/design_inputs.py" = ["E731"]
+"src/threatlint/integrations/verbs.py" = ["E731"]
+"src/threatlint/isst.py" = ["E731"]
+"src/threatlint/runtime_compose.py" = ["E731"]
+"src/threatlint/servicenow_checkout.py" = ["E731"]
+"tests/test_avit_bitbucket_pr.py" = ["E731", "F841"]
+"tests/test_avit_cli.py" = ["E731"]
+"tests/test_avit_evidence.py" = ["F401"]
+"tests/test_avit_gitlab_mr.py" = ["E731"]
+"tests/test_avit_resolve.py" = ["E731", "F541"]
+"tests/test_bitbucket_login.py" = ["E731"]
+"tests/test_cli.py" = ["E402"]
+"tests/test_dast.py" = ["E731"]
+"tests/test_dast_helpers.py" = ["E401"]
+"tests/test_detect_xshell.py" = ["F401"]
+"tests/test_github_app.py" = ["E731", "F401"]
+"tests/test_isst.py" = ["E731"]
+"tests/test_keep_awake.py" = ["E731"]
+"tests/test_mobsf.py" = ["F401"]
+"tests/test_pr_chat.py" = ["E731"]
+"tests/test_sctask.py" = ["F401"]
+"tests/test_semgrep_credentials.py" = ["F401"]
+"tests/test_semgrep_review.py" = ["F401"]
+"tests/test_skills.py" = ["E402"]
+"tests/test_sonarqube_tuning.py" = ["F401"]
