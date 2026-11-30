@@ -77,7 +77,8 @@ threatlint redteam run --repo … --branch … --credentials creds.json
 ```
 
 Only **store references** are allowed; literal secrets in the config are rejected. Resolved values are injected into
-the app environment for the run only, redacted from the report, `avits.json` and `redteam-state.json` (which keeps
+the app environment for the run only, redacted (raw or in the JSON, HTML or URL encoding an app may echo them in)
+from the report, `avits.json` and `redteam-state.json` (which keeps
 the variable names only), redacted from each AVIT draft before a registered publisher receives it, and — like
 everything else — cannot leave the no-egress sandbox.
 

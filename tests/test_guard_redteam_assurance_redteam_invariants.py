@@ -4,6 +4,7 @@ Characterisation pins for threatlint.redteam with a fake provider: no Docker, no
 no scanner. The clone and stack detection are synthetic stand-ins in a temporary directory.
 """
 
+import html
 import json
 import os
 import types
@@ -557,6 +558,74 @@ def test_given_secrets_with_escaped_characters_when_finalized_then_no_encoded_fo
             assert form not in text, name
     assert secret not in repr(json.loads(written[assessment.AVITS_FILE]))
     assert "Reflected <resolved-credential>" in written[assessment.REPORT_FILE]
+
+
+def _strings(data):
+    if isinstance(data, str):
+        yield data
+    elif isinstance(data, dict):
+        for key, item in data.items():
+            yield from _strings(key)
+            yield from _strings(item)
+    elif isinstance(data, list):
+        for item in data:
+            yield from _strings(item)
+
+
+def _json_escaped(value):
+    return json.dumps(value)[1:-1]
+
+
+# A credential the app encoded itself before echoing it is redacted too: its JSON escape (ASCII or
+# not, with an escaped solidus), its HTML escape and its URL encoding (either hex case) never reach
+# the publisher, avits.json, the report or the state file.
+@pytest.mark.parametrize(
+    ("secret", "encode"),
+    [
+        ('q"u\\ote-secret-77', _json_escaped),
+        ("sécret-66", _json_escaped),
+        ('q"sécret-67', lambda value: json.dumps(value, ensure_ascii=False)[1:-1]),
+        ("a/b-secret-33", lambda value: _json_escaped(value).replace("/", "\\/")),
+        ("q\"u'o<te>&-22", html.escape),
+        ("q'uote-secret-11", lambda value: value.replace("'", "&#39;")),
+        ("k/ey+b64=-secret", lambda value: urllib.parse.quote(value, safe="")),
+        ("k/ey+b64 =-secret", urllib.parse.quote_plus),
+        ("k/ey+b64=-secret", lambda value: urllib.parse.quote(value, safe="").lower()),
+    ],
+    ids=[
+        "json",
+        "json-ascii",
+        "json-utf8",
+        "json-solidus",
+        "html",
+        "html-39",
+        "url",
+        "url-plus",
+        "url-lower",
+    ],
+)
+def test_given_a_credential_the_app_encoded_when_finalized_then_no_encoded_form_survives(
+    tmp_path, fake_repo, removed, creds_config, monkeypatch, secret, encode
+):
+    encoded = encode(secret)
+    assert encoded != secret
+    monkeypatch.setattr(engine, "assess_endpoint", lambda *a, **k: [_finding_with(encoded)])
+    received = []
+    monkeypatch.setattr(servicenow_stub, "_PUBLISHER", lambda draft: received.append(draft) or "A1")
+
+    assessment.run(_args(tmp_path, credentials=creds_config({"A": secret})), env=FakeEnv())
+
+    work = tmp_path / "run"
+    report = _read(work / assessment.REPORT_FILE)
+    written = {
+        "publisher": received,
+        "avits.json": json.loads(_read(work / assessment.AVITS_FILE)),
+        "state": json.loads(_read(work / "redteam-state.json")),
+        "report": report,
+    }
+    for name, data in written.items():
+        assert not [text for text in _strings(data) if encoded in text], name
+    assert "Reflected <resolved-credential>" in report
 
 
 def test_given_threatlint_home_when_the_store_is_saved_without_a_path_then_it_lands_under_home(

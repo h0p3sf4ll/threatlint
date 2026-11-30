@@ -15,7 +15,10 @@ Threatlint reads as configuration. The store reader is injectable for testing.
 
 from __future__ import annotations
 
+import html
 import json
+import re
+from urllib.parse import quote, quote_plus
 
 from threatlint.avit_resolve import ResolveError
 
@@ -59,11 +62,23 @@ def resolve(config: dict, profile: str | None = None, *, reader=None) -> dict[st
     return resolved
 
 
+def _encoded_forms(value: str) -> set[str]:
+    """The value and the forms an app or a serialiser may have encoded it in: JSON, HTML, URL, Markdown table."""
+    escaped = html.escape(value)
+    forms = {value, value.replace("|", "\\|"), escaped, escaped.replace("&#x27;", "&#39;"), html.escape(value, quote=False),
+             quote(value, safe=""), quote(value), quote_plus(value)}
+    for ascii_only in (True, False):
+        encoded = json.dumps(value, ensure_ascii=ascii_only)[1:-1]
+        forms |= {encoded, encoded.replace("/", "\\/")}
+    forms |= {re.sub(r"%[0-9A-F]{2}", lambda match: match.group(0).lower(), form) for form in forms}
+    return forms
+
+
 def redact_resolved(text: str, values: dict[str, str]) -> str:
-    """Replace any resolved credential literal that slipped into output with a placeholder."""
-    for value in sorted(set(values.values()), key=len, reverse=True):
-        if value:
-            text = text.replace(value, "<resolved-credential>")
+    """Replace any resolved credential that slipped into output, raw or in an encoded form, with a placeholder."""
+    forms = {form for value in set(values.values()) if value for form in _encoded_forms(value)}
+    for form in sorted(forms, key=len, reverse=True):
+        text = text.replace(form, "<resolved-credential>")
     return text
 
 
