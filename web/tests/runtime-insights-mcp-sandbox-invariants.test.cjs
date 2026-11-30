@@ -1,0 +1,495 @@
+'use strict';
+
+const { describe, it, before, after, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createSandboxRuntime } = require('../lib/runtime-sandbox.cjs');
+const { AUTH_TYPES } = require('../lib/runtime.cjs');
+const { pythonPath } = require('../lib/avit-batch.cjs');
+
+const BRIDGE = path.join(__dirname, '..', '..', 'src', 'threatlint', 'runtime_workbench.py');
+// python() would otherwise probe every interpreter on PATH; the fake spawn never runs it.
+const FAKE_PYTHON = 'synthetic-python-not-run';
+const FAKE_PYTHONPATH = path.join(os.tmpdir(), 'synthetic-pythonpath');
+const saved = {};
+const spawned = [];
+let repo;
+
+before(() => {
+  for (const name of ['THREATLINT_PYTHON', 'PYTHONPATH']) saved[name] = process.env[name];
+  process.env.THREATLINT_PYTHON = FAKE_PYTHON;
+  process.env.PYTHONPATH = FAKE_PYTHONPATH;
+  repo = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-sandbox-invariants-'));
+});
+after(() => {
+  for (const [name, value] of Object.entries(saved)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  fs.rmSync(repo, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+});
+// Every child must close: an open one keeps its real 30-minute timer alive.
+afterEach(() => {
+  for (const child of spawned.splice(0)) {
+    if (!child.closed) child.emit('close', null);
+  }
+});
+
+function harness() {
+  const children = [];
+  const liveCalls = [];
+  const live = {
+    active: false,
+    start: config => {
+      liveCalls.push(['start', config]);
+      return { id: 'live' };
+    },
+    get: id => {
+      liveCalls.push(['get', id]);
+      throw new Error('Scan not found');
+    },
+    cancel: id => {
+      liveCalls.push(['cancel', id]);
+      return true;
+    },
+    exportScan: id => {
+      liveCalls.push(['export', id]);
+      return {};
+    },
+  };
+  const spawnImpl = (command, args, options) => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kills = [];
+    child.kill = signal => { child.kills.push(signal); };
+    child.stdin = { end: text => { child.input = JSON.parse(text); } };
+    Object.assign(child, { command, args, options, closed: false });
+    child.once('close', () => { child.closed = true; });
+    children.push(child);
+    spawned.push(child);
+    return child;
+  };
+  const store = { sessions: new Map([['ws', { id: 'ws', repoPath: repo }]]) };
+  const runtime = createSandboxRuntime({ live, store, spawnImpl, resolveSource: async () => {
+    throw new Error('resolveSource is not used by these scenarios');
+  } });
+  return { runtime, children, liveCalls };
+}
+
+function config(overrides = {}) {
+  return {
+    source: { workspaceId: 'ws', confirmBuild: true },
+    authorization: { confirmed: true, reason: 'owned synthetic sandbox' },
+    paths: ['/'],
+    auth: { type: 'bearer', token: 'synthetic-token' },
+    limits: { maxRequests: 10 },
+    ...overrides,
+  };
+}
+
+const line = value => `${JSON.stringify(value)}\n`;
+const result = (extra = {}) => ({
+  responses: [{ id: '0', status: 200, headers: [['content-type', 'text/plain']], body: 'ok',
+    elapsed_ms: 12 }],
+  identities: { 0: { path: '/', identity: 'primary' } },
+  cleanup: 'complete',
+  ...extra,
+});
+
+function complete(child, payload = result()) {
+  child.stdout.emit('data', line({ result: payload }));
+  child.emit('close', 0);
+}
+
+const VALID_AUTH = {
+  none: { type: 'none' },
+  bearer: { type: 'bearer', token: 't' },
+  basic: { type: 'basic', username: 'u', password: 'p' },
+  'api-key': { type: 'api-key', name: 'X-Key', value: 'v', location: 'header' },
+  headers: { type: 'headers', headers: { 'X-Test': '1' } },
+  cookie: { type: 'cookie', cookie: 'a=b' },
+  'oauth-client-credentials': { type: 'oauth-client-credentials',
+    tokenUrl: 'https://id.example/token', clientId: 'c', clientSecret: 's' },
+  'oauth-refresh-token': { type: 'oauth-refresh-token', tokenUrl: 'https://id.example/token',
+    clientId: 'c', refreshToken: 'r' },
+  'oauth-password': { type: 'oauth-password', tokenUrl: 'https://id.example/token',
+    clientId: 'c', username: 'u', password: 'p' },
+  'form-login': { type: 'form-login', loginUrl: 'https://app.example/login', username: 'u',
+    password: 'p' },
+  mtls: { type: 'mtls', cert: '-----BEGIN CERTIFICATE-----\nx',
+    key: '-----BEGIN PRIVATE KEY-----\nx' },
+  'browser-state': { type: 'browser-state',
+    storageState: { cookies: [{ name: 's', value: 'v', domain: 'app.example' }] } },
+  'browser-session': { type: 'browser-session',
+    sessionId: '00000000-0000-4000-8000-000000000000' },
+};
+
+describe('Feature: isolated scans accept only sandbox test credentials', () => {
+  for (const type of ['oauth-client-credentials', 'oauth-refresh-token', 'oauth-password',
+    'form-login', 'mtls', 'browser-state', 'browser-session']) {
+    it(`Scenario: Given ${type} authentication when an isolated scan starts then it is refused`,
+      async () => {
+        const { runtime, children } = harness();
+        await assert.rejects(() => runtime.start(config({ auth: VALID_AUTH[type] })),
+          /use sandbox test credentials: bearer, basic, cookie, API key, or custom headers/);
+        const roles = [{ label: 'reader', auth: VALID_AUTH[type] }];
+        await assert.rejects(() => runtime.start(config({ roles })), /sandbox test credentials/);
+        assert.equal(children.length, 0);
+      });
+  }
+
+  it('Scenario: Given an API key placed in the query when an isolated scan starts then refused',
+    async () => {
+      const { runtime, children } = harness();
+      const auth = { ...VALID_AUTH['api-key'], location: 'query' };
+      await assert.rejects(() => runtime.start(config({ auth })),
+        /Isolated scans support API keys in headers; query placement is unavailable/);
+      assert.equal(children.length, 0);
+    });
+
+  it('Scenario: Given the Python bridge when compared then both accept the same auth types',
+    async () => {
+      const source = fs.readFileSync(BRIDGE, 'utf8');
+      const block = source.slice(source.indexOf('def auth_headers'), source.indexOf('def run('));
+      const python = new Set([...block.matchAll(/kind == "([a-z-]+)"/g)].map(match => match[1]));
+      const { runtime, children } = harness();
+      const accepted = new Set();
+      for (const type of AUTH_TYPES) {
+        const source = { workspaceId: 'ws', confirmBuild: true, anonymousConfirmed: true };
+        try {
+          await runtime.start(config({ source, auth: VALID_AUTH[type] }));
+          accepted.add(type);
+          complete(children.at(-1));
+        } catch (error) {
+          assert.match(error.message, /sandbox test credentials|API keys in headers/, type);
+        }
+      }
+      assert.deepEqual([...accepted].sort(), [...python].sort());
+      assert.deepEqual([...python].sort(),
+        ['api-key', 'basic', 'bearer', 'cookie', 'headers', 'none']);
+    });
+});
+
+describe('Feature: isolated scan admission rules and resource bounds', () => {
+  const refusals = [
+    ['more than 40 requests', { limits: { maxRequests: 41 } },
+      /supports at most 40 requests/],
+    ['paths times identities above the budget', { paths: ['/a', '/b', '/c'],
+      roles: [{ label: 'reader', auth: { type: 'bearer', token: 'r' } }],
+      checks: { compareAnonymous: true }, limits: { maxRequests: 8 } },
+    /exceed the shared sandbox request budget/],
+    ['a role named primary', { roles: [{ label: 'Primary', auth: VALID_AUTH.bearer }] },
+      /distinct role names other than primary or anonymous/],
+    ['a role named anonymous', { roles: [{ label: 'anonymous', auth: VALID_AUTH.bearer }] },
+      /distinct role names/],
+    ['duplicate role names', { roles: [{ label: 'r', auth: VALID_AUTH.bearer },
+      { label: 'r', auth: VALID_AUTH.basic }] }, /distinct role names/],
+    ['assertions without anonymous comparison', { assertions: [{ path: '/',
+      expectedAnonymousStatus: [401] }] }, /Enable anonymous comparison/],
+    ['an anonymous scan without explicit choice', { auth: { type: 'none' } },
+      /explicitly choose an anonymous-only scan/],
+    ['both a workspace and a URL', { source: { workspaceId: 'ws', url: 'https://example.com/r',
+      confirmBuild: true } }, /Choose a workspace or a source URL/],
+    ['no source-build consent', { source: { workspaceId: 'ws' } }, /Authorize building/],
+  ];
+  for (const [label, overrides, expected] of refusals) {
+    it(`Scenario: Given ${label} when an isolated scan starts then it is refused`, async () => {
+      const { runtime, children } = harness();
+      await assert.rejects(() => runtime.start(config(overrides)), expected);
+      assert.equal(children.length, 0);
+    });
+  }
+
+  it('Scenario: Given an unknown workspace when an isolated scan starts then it is not found',
+    async () => {
+      const { runtime } = harness();
+      const source = { workspaceId: 'missing', confirmBuild: true };
+      await assert.rejects(() => runtime.start(config({ source })), error => error.status === 404);
+    });
+
+  it('Scenario: Given exactly 40 requests within the budget when started then it is admitted',
+    async () => {
+      const { runtime, children } = harness();
+      await runtime.start(config({ limits: { maxRequests: 40 } }));
+      const paths = ['/a', '/b', '/c'];
+      const roles = [{ label: 'reader', auth: VALID_AUTH.basic }];
+      const checks = { compareAnonymous: true };
+      await runtime.start(config({ paths, roles, checks, limits: { maxRequests: 9 } }));
+      assert.equal(children.length, 2);
+      assert.equal(children[0].input.limits.maxRequests, 40);
+    });
+
+  it('Scenario: Given two running children when a third scan starts then it waits for capacity',
+    async () => {
+      const { runtime, children } = harness();
+      await runtime.start(config());
+      await runtime.start(config());
+      assert.equal(runtime.active, true);
+      await assert.rejects(() => runtime.start(config()),
+        error => error.status === 429 && /Two source-backed runtime scans/.test(error.message));
+      assert.equal(children.length, 2);
+      complete(children[0]);
+      await runtime.start(config());
+      assert.equal(children.length, 3);
+    });
+
+  it('Scenario: Given a child that writes more than 20MB when reading then it is terminated',
+    async () => {
+      const { runtime, children } = harness();
+      const { id } = await runtime.start(config());
+      children[0].stdout.emit('data', 'x'.repeat(20 * 1024 * 1024 + 1));
+      assert.deepEqual(children[0].kills, ['SIGTERM']);
+      children[0].emit('close', null);
+      const scan = runtime.get(id);
+      assert.equal(scan.status, 'failed');
+      assert.equal(scan.coverage.cleanup, 'unverified');
+    });
+
+  it('Scenario: Given a child that runs for 30 minutes when the timer fires then it is stopped',
+    async t => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const { runtime, children } = harness();
+      const { id } = await runtime.start(config());
+      t.mock.timers.tick(30 * 60_000 - 1);
+      assert.deepEqual(children[0].kills, []);
+      t.mock.timers.tick(1);
+      assert.deepEqual(children[0].kills, ['SIGTERM']);
+      children[0].emit('close', null);
+      assert.equal(runtime.get(id).status, 'failed');
+    });
+
+  it('Scenario: Given a finished child when the timer would fire then it is not killed',
+    async t => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const { runtime, children } = harness();
+      await runtime.start(config());
+      complete(children[0]);
+      t.mock.timers.tick(30 * 60_000);
+      assert.deepEqual(children[0].kills, []);
+    });
+});
+
+describe('Feature: the Python bridge child is hidden and finds its package on PYTHONPATH', () => {
+  it('Scenario: Given an isolated scan when the child spawns then its options are fixed',
+    async () => {
+      const { runtime, children } = harness();
+      await runtime.start(config());
+      const [child] = children;
+      assert.equal(child.command, FAKE_PYTHON);
+      assert.deepEqual(child.args, ['-m', 'threatlint.runtime_workbench']);
+      assert.equal(child.options.windowsHide, true);
+      assert.equal(child.options.env.PYTHONPATH,
+        [pythonPath(), FAKE_PYTHONPATH].join(path.delimiter));
+      assert.equal(child.options.env.PYTHONIOENCODING, 'utf-8');
+      assert.deepEqual(child.input, { repoPath: repo, paths: ['/'],
+        auth: { type: 'bearer', token: 'synthetic-token' }, roles: [],
+        checks: { compareAnonymous: false },
+        limits: { maxRequests: 10, timeoutMs: 10_000, delayMs: 150 } });
+    });
+});
+
+describe('Feature: sandbox results never carry credentials or build output', () => {
+  it('Scenario: Given echoed secrets with JSON escapes when the result arrives then redacted',
+    async () => {
+      const { runtime, children } = harness();
+      const header = 'hdr"sec\\ret';
+      const token = 'tok"en\\value';
+      const roles = [{ label: 'reader', auth: { type: 'bearer', token } }];
+      const auth = { type: 'headers', headers: { 'X-Synthetic': header } };
+      const { id } = await runtime.start(config({ auth, roles }));
+      complete(children[0], result({
+        responses: [{ id: '0', status: 200, headers: [['server', `app/1.0 ${header}`]],
+          body: `echo ${token}` }],
+        isolation: `observed ${token}`,
+        tests: { status: `passed ${header}` },
+      }));
+      const scan = runtime.get(id);
+      const serialized = JSON.stringify(scan);
+      for (const secret of [header, token]) {
+        assert.equal(serialized.includes(secret), false);
+        assert.equal(serialized.includes(JSON.stringify(secret).slice(1, -1)), false);
+      }
+      assert.equal(scan.coverage.isolation, 'observed <redacted credential>');
+      assert.equal(scan.coverage.tests.status, 'passed <redacted credential>');
+      const version = scan.findings.find(finding => finding.rule === 'RT-DISCLOSE-VERSION');
+      assert.equal(version.description, 'server: app/1.0 <redacted credential>');
+    });
+
+  it('Scenario: Given stderr output and long stage text when streamed then neither leaks',
+    async () => {
+      const { runtime, children } = harness();
+      const { id } = await runtime.start(config());
+      children[0].stderr.emit('data', 'build log synthetic-token');
+      children[0].stdout.emit('data', line({ stage: 's'.repeat(500) }));
+      complete(children[0]);
+      const scan = runtime.get(id);
+      assert.doesNotMatch(JSON.stringify(scan), /synthetic-token|build log/);
+      assert.equal(scan.events[0].message.length, 200);
+    });
+
+  it('Scenario: Given an echoed password, cookie and API key value when the result arrives '
+    + 'then each is redacted', async () => {
+    const { runtime, children } = harness();
+    const password = 'pass"word-synthetic';
+    const cookie = 'sid=cookie-synthetic';
+    const value = 'apikey-synthetic';
+    const auth = { type: 'basic', username: 'synthetic-user', password };
+    const roles = [
+      { label: 'cookie-role', auth: { type: 'cookie', cookie } },
+      { label: 'key-role', auth: { type: 'api-key', name: 'X-Key', value, location: 'header' } },
+    ];
+    const { id } = await runtime.start(config({ auth, roles }));
+    complete(children[0], result({ isolation: `observed ${password} ${cookie} ${value}` }));
+    const scan = runtime.get(id);
+    const redacted = '<redacted credential>';
+    assert.equal(scan.coverage.isolation, `observed ${redacted} ${redacted} ${redacted}`);
+  });
+
+  it('Scenario: Given one secret that is a prefix of another when redacted then the longer goes '
+    + 'first', async () => {
+    const { runtime, children } = harness();
+    const auth = { type: 'bearer', token: 'prefix-secret' };
+    const roles = [{ label: 'reader', auth: { type: 'bearer', token: 'prefix-secret-tail' } }];
+    const { id } = await runtime.start(config({ auth, roles }));
+    complete(children[0], result({ isolation: 'observed prefix-secret-tail and prefix-secret' }));
+    const scan = runtime.get(id);
+    // Shortest-first would leave "<redacted credential>-tail".
+    assert.equal(scan.coverage.isolation,
+      'observed <redacted credential> and <redacted credential>');
+  });
+
+  it('Scenario: Given a stage line with a bearer credential when streamed then it is redacted',
+    async () => {
+      const { runtime, children } = harness();
+      const { id } = await runtime.start(config());
+      const credential = ['stage', 'credential', 'synthetic'].join('-');
+      children[0].stdout.emit('data', line({ stage: `pulling with Bearer ${credential}` }));
+      complete(children[0]);
+      const message = runtime.get(id).events[0].message;
+      assert.equal(message.includes(credential), false);
+      assert.match(message, /^pulling with Bearer <redacted: \d+ chars, [a-z0-9 -]+>$/i);
+    });
+
+  it('Scenario: Given the bridge and the sandbox when their secret key lists are compared then '
+    + 'they match', () => {
+    const bridge = fs.readFileSync(BRIDGE, 'utf8');
+    const pythonKeys = bridge.match(/if key in \(([^)]*)\) and value/)[1];
+    const sandboxSource = path.join(__dirname, '..', 'lib', 'runtime-sandbox.cjs');
+    const sandbox = fs.readFileSync(sandboxSource, 'utf8');
+    const sandboxKeys = sandbox.match(/: \[([^\]]*)\]\.includes\(key\)/)[1];
+    const keys = text => [...text.matchAll(/["']([a-z]+)["']/g)].map(match => match[1]).sort();
+    assert.deepEqual(keys(pythonKeys), ['cookie', 'password', 'token', 'value']);
+    assert.deepEqual(keys(sandboxKeys), keys(pythonKeys));
+  });
+});
+
+describe('Feature: sandbox child failures are reported, never treated as clean', () => {
+  it('Scenario: Given the child cannot spawn when it errors then the scan is failed', async () => {
+    const { runtime, children } = harness();
+    const { id } = await runtime.start(config());
+    children[0].emit('error', new Error('spawn ENOENT'));
+    const scan = runtime.get(id);
+    assert.equal(scan.status, 'failed');
+    assert.ok(scan.events.some(item => item.message === 'Python runtime bridge could not start'));
+  });
+
+  const failures = [
+    ['malformed NDJSON before a result', child => {
+      child.stdout.emit('data', 'not json\n');
+      complete(child);
+    }],
+    ['a bridge error line', child => {
+      child.stdout.emit('data', line({ error: 'Isolated runtime scan could not complete.' }));
+      child.emit('close', 1);
+    }],
+    ['a non-zero exit after a result', child => {
+      child.stdout.emit('data', line({ result: result() }));
+      child.emit('close', 1);
+    }],
+    ['a clean exit with no result', child => child.emit('close', 0)],
+  ];
+  for (const [label, act] of failures) {
+    it(`Scenario: Given ${label} when the child closes then the scan is failed`, async () => {
+      const { runtime, children } = harness();
+      const { id } = await runtime.start(config());
+      act(children[0]);
+      assert.equal(runtime.get(id).status, 'failed');
+    });
+  }
+
+  it('Scenario: Given no result when the child closes then cleanup is reported unverified',
+    async () => {
+      const { runtime, children } = harness();
+      const { id } = await runtime.start(config());
+      children[0].emit('close', null);
+      const scan = runtime.get(id);
+      assert.equal(scan.coverage.cleanup, 'unverified');
+      assert.ok(scan.events.some(item => /^Scan incomplete\./.test(item.message)));
+    });
+
+  it('Scenario: Given a running scan when cancelled then it is cancelled after the child exits',
+    async () => {
+      const { runtime, children, liveCalls } = harness();
+      const { id } = await runtime.start(config());
+      assert.equal(runtime.cancel(id), true);
+      assert.deepEqual(children[0].kills, ['SIGTERM']);
+      assert.equal(runtime.get(id).status, 'cancelling');
+      children[0].emit('close', null);
+      assert.equal(runtime.get(id).status, 'cancelled');
+      runtime.cancel('unknown-live-id');
+      assert.deepEqual(liveCalls, [['cancel', 'unknown-live-id']]);
+    });
+
+  it('Scenario: Given 25 finished scans when another starts then the oldest one is evicted',
+    async () => {
+      const { runtime, children, liveCalls } = harness();
+      const ids = [];
+      for (let index = 0; index < 25; index++) {
+        ids.push((await runtime.start(config())).id);
+        complete(children.at(-1));
+      }
+      await runtime.start(config());
+      assert.throws(() => runtime.get(ids[0]), /Scan not found/);
+      assert.deepEqual(liveCalls, [['get', ids[0]]]);
+      assert.equal(runtime.get(ids[1]).status, 'complete');
+    });
+});
+
+describe('Feature: sandbox snapshots and exports', () => {
+  // Defect, pinned as it is today: sandbox records use elapsedMs and {at}, unlike live scans
+  // (durationMs, {timestamp}), so the Markdown request log shows a dash; there are no edges,
+  // Markdown has no charset, and an unknown format falls through to HTML instead of an error.
+  it('Scenario: Given a completed sandbox scan when exported then it diverges from live scans',
+    async () => {
+      const { runtime, children } = harness();
+      const { id } = await runtime.start(config());
+      children[0].stdout.emit('data', line({ stage: 'Building application' }));
+      complete(children[0]);
+      const scan = runtime.get(id);
+      assert.equal(scan.requests[0].elapsedMs, 12);
+      assert.equal(Object.hasOwn(scan.requests[0], 'durationMs'), false);
+      assert.equal(typeof scan.events[0].at, 'number');
+      assert.equal(Object.hasOwn(scan.events[0], 'timestamp'), false);
+      assert.deepEqual(scan.edges, []);
+      const markdown = runtime.exportScan(id, 'md');
+      assert.equal(markdown.contentType, 'text/markdown');
+      assert.match(markdown.body, /^\| primary \| GET \| \/ \| 200 \| — \|$/m);
+      assert.equal(runtime.exportScan(id, 'pdf').contentType, 'text/html');
+    });
+
+  it('Scenario: Given a sandbox snapshot when it is modified then the stored scan is unchanged',
+    async () => {
+      const { runtime, children } = harness();
+      const { id } = await runtime.start(config());
+      complete(children[0]);
+      const scan = runtime.get(id);
+      scan.findings.length = 0;
+      scan.coverage.cleanup = 'tampered';
+      assert.notEqual(runtime.get(id).findings.length, 0);
+      assert.equal(runtime.get(id).coverage.cleanup, 'complete');
+    });
+});

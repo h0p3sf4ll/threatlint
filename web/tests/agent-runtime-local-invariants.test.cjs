@@ -1,0 +1,258 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const childProcess = require('node:child_process');
+const { EventEmitter } = require('node:events');
+const { PassThrough } = require('node:stream');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const claudeCode = require('../lib/claude-code.cjs');
+const codex = require('../lib/codex.cjs');
+
+const OS_NULL = process.platform === 'win32' ? 'NUL' : '/dev/null';
+const OUTSIDE_REPOSITORY = 'Tool error: Command path is outside the repository';
+
+/**
+ * A private copy of tools.cjs whose execFile is a recorder, so no command really runs.
+ * tools.cjs binds execFile when it loads, so the fake must be in place for that require only.
+ */
+function loadToolsWithFakeExecFile() {
+  const modulePath = require.resolve('../lib/tools.cjs');
+  const original = childProcess.execFile;
+  const calls = [];
+  delete require.cache[modulePath];
+  childProcess.execFile = (file, args, options, callback) => {
+    calls.push({ file, args, options });
+    process.nextTick(() => callback(null, { stdout: 'fake-output\n', stderr: '' }));
+  };
+  try {
+    return { tools: require(modulePath), calls };
+  } finally {
+    childProcess.execFile = original;
+    delete require.cache[modulePath];
+  }
+}
+
+function fixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-pin-runtime-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }));
+  const repo = path.join(root, 'repo');
+  fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'src', 'a.js'), 'const visible = 1;\n');
+  fs.mkdirSync(path.join(root, 'outside'));
+  const secret = path.join(root, 'outside', 'secret.txt');
+  fs.writeFileSync(secret, 'outside-secret\n');
+  // Forward slashes: shell-quote treats a backslash as an escape character.
+  return { repo, secret: secret.split(path.sep).join('/') };
+}
+
+describe('Feature: the Bash inspection tool path boundary', () => {
+  it('Scenario: Given a bare operand outside the repository when Bash runs then it is refused '
+    + 'before any process starts', async t => {
+    const { repo, secret } = fixture(t);
+    const { tools, calls } = loadToolsWithFakeExecFile();
+    assert.equal(await tools.executeTool('Bash', { command: `cat "${secret}"` }, repo),
+      OUTSIDE_REPOSITORY);
+    assert.equal(calls.length, 0);
+  });
+
+  // Defect, pinned as it is today: a path attached to a flag (--flag=value) is never
+  // path-checked, so the same outside file reaches the command through wc --files0-from.
+  it('Scenario: Given an outside path attached to a flag when Bash runs then the command starts '
+    + 'with that path unchecked', async t => {
+    const { repo, secret } = fixture(t);
+    const { tools, calls } = loadToolsWithFakeExecFile();
+    const command = `wc --files0-from="${secret}"`;
+    const result = await tools.executeTool('Bash', { command }, repo);
+    assert.equal(result, 'fake-output\n');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].file, 'wc');
+    assert.deepEqual(calls[0].args, [`--files0-from=${secret}`]);
+  });
+
+  // Defect, pinned as it is today: git grep's short -O<pager> flag (open matches in a
+  // pager program) passes the parser, while the long --open-files-in-pager is refused.
+  it('Scenario: Given git grep with an attached -O pager when Bash runs then git starts with '
+    + 'that flag', async t => {
+    const { repo } = fixture(t);
+    const { tools, calls } = loadToolsWithFakeExecFile();
+    assert.equal(tools.isCommandSafe('git grep --open-files-in-pager=less needle'), false);
+    await tools.executeTool('Bash', { command: 'git grep -Oless needle' }, repo);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].file, 'git');
+    assert.deepEqual(calls[0].args.slice(-3), ['grep', '-Oless', 'needle']);
+  });
+
+  it('Scenario: Given a slash-prefixed operand such as sort /O when Bash runs then it is treated '
+    + 'as an absolute path and refused', async t => {
+    const { repo } = fixture(t);
+    const { tools, calls } = loadToolsWithFakeExecFile();
+    const command = 'sort /O written.txt src/a.js';
+    const result = await tools.executeTool('Bash', { command }, repo);
+    assert.equal(result, OUTSIDE_REPOSITORY);
+    assert.equal(calls.length, 0);
+  });
+});
+
+describe('Feature: tool child processes get a minimal environment', () => {
+  const PARENT_HOME = path.join(os.tmpdir(), 'threatlint-pin-parent-home');
+
+  function setParentVariable(t, name, value) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+
+  // HOME gets a sentinel so the child's HOME is shown to come from process.env.HOME.
+  function withParentSecret(t) {
+    setParentVariable(t, 'THREATLINT_PIN_PARENT_SECRET', 'parent-secret-value');
+    setParentVariable(t, 'HOME', PARENT_HOME);
+  }
+
+  it('Scenario: Given a parent secret when the Bash tool starts git then only PATH, HOME, LANG, '
+    + 'Git and ripgrep settings are passed', async t => {
+    withParentSecret(t);
+    const { repo } = fixture(t);
+    const { tools, calls } = loadToolsWithFakeExecFile();
+    await tools.executeTool('Bash', { command: 'git status' }, repo);
+    const { env } = calls[0].options;
+    assert.deepEqual(Object.keys(env).sort(), ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM',
+      'GIT_TERMINAL_PROMPT', 'HOME', 'LANG', 'PATH', 'RG_CONFIG_PATH']);
+    assert.equal(env.GIT_CONFIG_GLOBAL, OS_NULL);
+    assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
+    assert.equal(env.GIT_TERMINAL_PROMPT, '0');
+    assert.equal(env.LANG, 'en_US.UTF-8');
+    assert.equal(env.RG_CONFIG_PATH, '');
+    assert.equal(env.PATH, process.env.PATH);
+    assert.equal(env.HOME, PARENT_HOME);
+    assert.doesNotMatch(JSON.stringify(env), /parent-secret-value/);
+    assert.equal(calls[0].options.cwd, fs.realpathSync(repo));
+  });
+
+  it('Scenario: Given a parent secret when the Grep tool starts git then only PATH, HOME, LANG '
+    + 'and Git settings are passed', async t => {
+    withParentSecret(t);
+    const { repo } = fixture(t);
+    const { tools, calls } = loadToolsWithFakeExecFile();
+    await tools.executeTool('Grep', { pattern: 'visible' }, repo);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].file, 'git');
+    const { env } = calls[0].options;
+    assert.deepEqual(Object.keys(env).sort(), ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM',
+      'GIT_TERMINAL_PROMPT', 'HOME', 'LANG', 'PATH']);
+    assert.equal(env.GIT_CONFIG_GLOBAL, OS_NULL);
+    assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
+    assert.equal(env.GIT_TERMINAL_PROMPT, '0');
+    assert.equal(env.LANG, 'en_US.UTF-8');
+    assert.equal(env.PATH, process.env.PATH);
+    assert.equal(env.HOME, PARENT_HOME);
+    assert.doesNotMatch(JSON.stringify(env), /parent-secret-value/);
+  });
+});
+
+describe('Feature: the two CLI children use different environment policies', () => {
+  const parent = {
+    PATH: '/usr/bin', HOME: '/home/reviewer', CODEX_HOME: '/home/reviewer/.codex',
+    HTTPS_PROXY: 'http://proxy.test:8080', SSL_CERT_FILE: '/etc/ca.pem',
+    NODE_EXTRA_CA_CERTS: '/company/ca.pem', CLAUDE_CODE_OAUTH_TOKEN: 'oauth-fixture',
+    ANTHROPIC_API_KEY: 'sk-ant-fixture', AWS_BEARER_TOKEN_BEDROCK: 'bedrock-fixture',
+    OPENAI_API_KEY: 'sk-openai-fixture', CUSTOM_PARENT_SETTING: 'custom',
+  };
+
+  it('Scenario: Given one parent environment when Claude Code builds its child environment then '
+    + 'only the provider denylist is removed', () => {
+    const expected = { ...parent };
+    delete expected.ANTHROPIC_API_KEY;
+    delete expected.AWS_BEARER_TOKEN_BEDROCK;
+    assert.deepEqual(claudeCode.childEnv(parent), expected);
+  });
+
+  it('Scenario: Given the same parent environment when Codex builds its child environment then '
+    + 'only allowlisted string values remain', () => {
+    assert.deepEqual(codex.childEnv({ ...parent, TMPDIR: undefined }), {
+      PATH: '/usr/bin', HOME: '/home/reviewer', CODEX_HOME: '/home/reviewer/.codex',
+      HTTPS_PROXY: 'http://proxy.test:8080', SSL_CERT_FILE: '/etc/ca.pem',
+    });
+  });
+});
+
+/** spawn() stand-in for Claude Code that writes the given stdout chunks, then closes. */
+function claudeSpawn(chunks, code = 0) {
+  return () => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = signal => { child.killed = signal; };
+    child.stdin = { end: () => setImmediate(() => {
+      for (const chunk of chunks) child.stdout.emit('data', chunk);
+      child.emit('close', code);
+    }) };
+    return child;
+  };
+}
+
+/** spawn() stand-in for Codex that writes the given stdout text, then closes. */
+function codexSpawn(text, code = 0) {
+  return () => {
+    const child = new EventEmitter();
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.kill = () => {
+      child.killed = true;
+      return true;
+    };
+    process.nextTick(() => {
+      child.stdout.write(text);
+      child.emit('close', code);
+    });
+    return child;
+  };
+}
+
+const claudeRun = spawnImpl => claudeCode.runClaudeCode({ systemPrompt: 's', userMessage: 'u',
+  repoPath: os.tmpdir(), claudePath: path.join(os.tmpdir(), 'claude-fake'), env: {}, spawnImpl });
+const result = text => JSON.stringify({ type: 'result', subtype: 'success', is_error: false,
+  result: text });
+
+describe('Feature: CLI event stream readers', () => {
+  it('Scenario: Given Claude Code output with unparsable lines when the result follows then the '
+    + 'bad lines are skipped and the report is returned', async () => {
+    const report = await claudeRun(claudeSpawn([`not json\n{"broken":\n${result('# Report')}\n`]));
+    assert.equal(report, '# Report');
+  });
+
+  it('Scenario: Given a Claude Code result line without a final newline when the child closes '
+    + 'then the line is not read and the run fails', async () => {
+    await assert.rejects(claudeRun(claudeSpawn([result('# Report')])),
+      { message: 'Claude Code run failed: exit code 0.' });
+  });
+
+  // Defect, pinned as it is today: Claude Code stdout chunks are joined as strings, so a
+  // multi-byte character split across two chunks becomes two replacement characters.
+  it('Scenario: Given a Claude Code result whose character is split across chunks when it is '
+    + 'read then the character is replaced', async () => {
+    const bytes = Buffer.from(`${result('Report π')}\n`);
+    const split = bytes.indexOf(Buffer.from('π')) + 1;
+    const report = await claudeRun(claudeSpawn([bytes.subarray(0, split), bytes.subarray(split)]));
+    assert.equal(report, 'Report ��');
+  });
+
+  it('Scenario: Given Codex output with one invalid line when a valid completion follows then '
+    + 'the run still stops as invalid', async () => {
+    const valid = [
+      { type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: '# Report' } },
+      { type: 'turn.completed', turn: { status: 'completed' } },
+    ].map(event => JSON.stringify(event));
+    await assert.rejects(codex.runCodex({ systemPrompt: 's', userMessage: 'u',
+      repoPath: os.tmpdir(),
+      codexPath: path.join(os.tmpdir(), 'codex-fake'), env: {},
+      spawnImpl: codexSpawn(['not json', ...valid].join('\n') + '\n') }),
+    { message: 'Codex returned an invalid event stream' });
+  });
+});

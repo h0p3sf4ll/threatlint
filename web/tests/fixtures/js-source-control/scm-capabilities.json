@@ -1,0 +1,52 @@
+{
+  "providers": {
+    "github": {
+      "apiOrigin": "https://api.github.com",
+      "gitOrigin": "https://github.com",
+      "tokenPermissions": "Contents: read; Metadata: read"
+    },
+    "azure-devops": {
+      "apiOrigin": "https://dev.azure.com",
+      "gitOrigin": "https://dev.azure.com",
+      "tokenPermissions": "Code: Read (vso.code)",
+      "organizationRequired": true
+    },
+    "bitbucket": {
+      "apiOrigin": "https://api.bitbucket.org",
+      "gitOrigin": "https://bitbucket.org",
+      "tokenPermissions": "API token with read:repository:bitbucket (enter your Atlassian account email), or a workspace, project or repository access token with Repositories: Read",
+      "organizationRequired": true,
+      "emailOptional": true
+    },
+    "bitbucket-server": {
+      "apiOrigin": null,
+      "gitOrigin": null,
+      "tokenPermissions": "HTTP access token with Repository read (project or repository tokens use Bearer authentication)",
+      "baseUrlRequired": true
+    },
+    "gitlab": {
+      "apiOrigin": "https://gitlab.com",
+      "gitOrigin": "https://gitlab.com",
+      "tokenPermissions": "Personal, group or project access token with read_api and read_repository",
+      "baseUrlOptional": true,
+      "organizationOptional": true
+    }
+  },
+  "pageSize": 100,
+  "maxPage": 100,
+  "maxRepositories": 10000,
+  "apiTimeoutMs": 15000,
+  "listTimeoutMs": 30000,
+  "apiMaxBytes": 4194304,
+  "azureInventoryMaxBytes": 33554432,
+  "azureInventoryTimeoutMs": 120000,
+  "gitTimeoutMs": 120000,
+  "gitMaxBuffer": 1048576,
+  "customHosts": [
+    "bitbucket-server",
+    "gitlab"
+  ],
+  "readOnly": true,
+  "credentials": "session-memory-only",
+  "successfulCheckoutCleanup": "caller"
+}

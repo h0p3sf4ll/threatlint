@@ -1,0 +1,33 @@
+{
+  "names": {
+    "accept": [
+      "/threatlint/snow/client-id",
+      "threatlint.snow-secret",
+      "arn:aws:ssm:us-west-2:123456789012:parameter/threatlint/client",
+      "arn:aws-us-gov:ssm:us-gov-west-1:123456789012:parameter/x"
+    ],
+    "reject": [
+      "-flag",
+      "--names",
+      "a b",
+      "/x;rm",
+      "$(whoami)",
+      "arn:aws:ssm:us-west-2:12345:parameter/x",
+      "x\ny",
+      ""
+    ]
+  },
+  "profiles": {
+    "accept": ["appsec", "dev.user@corp+1", "a"],
+    "reject": ["-p", "a b", "x;y", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+  },
+  "regions": {
+    "accept": ["us-west-2", "us-gov-west-1", "eu-central-1"],
+    "reject": ["us-west", "US-WEST-2", "us-west-2;x", "x"]
+  },
+  "divergent": {
+    "note": "Python str patterns treat word and digit classes as Unicode; the JavaScript patterns are ASCII.",
+    "profiles": ["d\u00e9v"],
+    "regions": ["us-west-\u0661"]
+  }
+}

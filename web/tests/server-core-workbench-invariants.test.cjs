@@ -1,0 +1,410 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const crypto = require('node:crypto');
+const childProcess = require('node:child_process');
+const express = require('express');
+const { startWorkbench } = require('./helpers/workbench.cjs');
+const { localRequest, handle, activeRequestCount } = require('../lib/http.cjs');
+
+const SERVER_ENTRY = require.resolve('../server.js');
+const SYSTEM_ENV = require.resolve('../lib/system-env.cjs');
+
+function withEnvironment(t, values) {
+  const previous = Object.fromEntries(Object.keys(values).map(name => [name, process.env[name]]));
+  const apply = entries => {
+    for (const [name, value] of Object.entries(entries)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  };
+  apply(values);
+  t.after(() => apply(previous));
+}
+
+// Declared first on purpose: the default Workbench is built once per process, when server.js is
+// first required, and that happens inside this scenario's startWorkbench.
+describe('Feature: tests never write Workbench state to the default storage location', () => {
+  it(
+    'Scenario: Given node --test, when server.js builds its default Workbench, then no default ' +
+      'storage directory is created',
+    async t => {
+      assert.equal(require.cache[SERVER_ENTRY], undefined, 'server.js must load in this test');
+      withEnvironment(t, { NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT || 'child-v8' });
+      const harness = await startWorkbench(t);
+      assert.ok(require.cache[SERVER_ENTRY]);
+      // The harness points THREATLINT_STATE_DIR here; only an ignored NODE_TEST_CONTEXT creates it.
+      assert.equal(fs.existsSync(path.join(harness.root, 'default-state')), false);
+    },
+  );
+});
+
+describe('Feature: the runner accepts only same-origin loopback requests', () => {
+  const server = { address: () => ({ port: 4321 }) };
+  const request = headers => ({ headers });
+  const host = '127.0.0.1:4321';
+  const cases = [
+    ['127.0.0.1 with the listening port', { host: '127.0.0.1:4321' }, true],
+    ['localhost with the listening port', { host: 'localhost:4321' }, true],
+    ['bracketed IPv6 loopback', { host: '[::1]:4321' }, true],
+    ['a non-loopback host name', { host: 'evil.example:4321' }, false],
+    ['a private address', { host: '192.168.1.5:4321' }, false],
+    ['another port', { host: '127.0.0.1:9999' }, false],
+    ['no port while the server has one', { host: '127.0.0.1' }, false],
+    ['a malformed Host', { host: 'exa mple:4321' }, false],
+    ['no Host', {}, false],
+    ['Sec-Fetch-Site cross-site', { host, 'sec-fetch-site': 'cross-site' }, false],
+    ['Sec-Fetch-Site same-site', { host, 'sec-fetch-site': 'same-site' }, true],
+    ['Sec-Fetch-Site none', { host, 'sec-fetch-site': 'none' }, true],
+    ['a matching Origin', { host, origin: 'http://127.0.0.1:4321' }, true],
+    // Only host:port is compared, never the scheme.
+    ['an https Origin on the same host', { host, origin: 'https://127.0.0.1:4321' }, true],
+    ['an Origin with another loopback name', { host, origin: 'http://localhost:4321' }, false],
+    ['an Origin on another port', { host, origin: 'http://127.0.0.1:1' }, false],
+    ['the opaque Origin null', { host, origin: 'null' }, false],
+  ];
+  for (const [name, headers, expected] of cases) {
+    const outcome = expected ? 'accepts' : 'refuses';
+    it(`Scenario: Given ${name}, when the guard runs, then it ${outcome}`, t => {
+      withEnvironment(t, { THREATLINT_PROFILE_WORKER: undefined });
+      assert.equal(localRequest(request(headers), server), expected);
+    });
+  }
+
+  it(
+    'Scenario: Given a server that is not listening yet, when any loopback port is named, then ' +
+      'the port check is skipped',
+    t => {
+      withEnvironment(t, { THREATLINT_PROFILE_WORKER: undefined });
+      const idle = { address: () => null };
+      assert.equal(localRequest(request({ host: '127.0.0.1:1' }), idle), true);
+      assert.equal(localRequest(request({ host: 'evil.example:1' }), idle), false);
+    },
+  );
+
+  it(
+    'Scenario: Given a profile worker, when requests carry no, a forged or the launch token, ' +
+      'then only the launch token passes',
+    t => {
+      withEnvironment(t, {
+        THREATLINT_PROFILE_WORKER: '1',
+        THREATLINT_WORKER_TOKEN: 'launch-token',
+      });
+      assert.equal(localRequest(request({ host }), server), false);
+      assert.equal(localRequest(request({ host, 'x-threatlint-worker': 'forged' }), server), false);
+      const accepted = request({ host, 'x-threatlint-worker': 'launch-token' });
+      assert.equal(localRequest(accepted, server), true);
+      const foreign = 'evil.example:4321';
+      const wrongHost = request({ host: foreign, 'x-threatlint-worker': 'launch-token' });
+      assert.equal(localRequest(wrongHost, server), false);
+    },
+  );
+
+  it(
+    'Scenario: Given a profile worker launched without a token, when a request sends an empty ' +
+      'token header, then it is refused',
+    t => {
+      withEnvironment(t, { THREATLINT_PROFILE_WORKER: '1', THREATLINT_WORKER_TOKEN: undefined });
+      const empty = request({ host, 'x-threatlint-worker': '' });
+      assert.equal(localRequest(empty, server), false);
+    },
+  );
+});
+
+function rawUpgrade(base, headers) {
+  const { port } = new URL(base);
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: '/',
+      headers: {
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Key': crypto.randomBytes(16).toString('base64'),
+        'Sec-WebSocket-Version': '13',
+        ...headers,
+      },
+    });
+    req.once('upgrade', (response, socket) => {
+      socket.destroy();
+      resolve(response.statusCode);
+    });
+    req.once('response', response => {
+      response.resume();
+      resolve(response.statusCode);
+    });
+    req.once('error', reject);
+    req.end();
+  });
+}
+
+describe('Feature: WebSocket upgrades pass the same loopback guard', () => {
+  it(
+    'Scenario: Given a running Workbench, when upgrades name a foreign Host, a cross-site fetch ' +
+      'or the own origin, then only the own origin is switched',
+    async t => {
+      const harness = await startWorkbench(t, { env: { THREATLINT_PROFILE_WORKER: undefined } });
+      const { host, port } = new URL(harness.base);
+      const foreign = { Host: `evil.example:${port}` };
+      assert.equal(await rawUpgrade(harness.base, foreign), 403);
+      const crossSite = { Host: host, 'Sec-Fetch-Site': 'cross-site' };
+      assert.equal(await rawUpgrade(harness.base, crossSite), 403);
+      assert.equal(await rawUpgrade(harness.base, { Host: host, Origin: harness.base }), 101);
+    },
+  );
+});
+
+describe('Feature: the worker busy signal counts every handler in the process', () => {
+  function response() {
+    return {
+      headersSent: false,
+      statusCode: 0,
+      body: undefined,
+      status(code) {
+        this.statusCode = code;
+        return this;
+      },
+      json(value) {
+        this.body = value;
+        this.headersSent = true;
+        return this;
+      },
+      end() {
+        this.headersSent = true;
+        return this;
+      },
+    };
+  }
+
+  it(
+    'Scenario: Given two handlers from separate routes in flight, when they settle or throw, ' +
+      'then one module-wide count rises and returns to its start',
+    async () => {
+      const start = activeRequestCount();
+      let finishFirst;
+      let failSecond;
+      const first = handle(
+        () =>
+          new Promise(resolve => {
+            finishFirst = resolve;
+          }),
+      );
+      const second = handle(
+        () =>
+          new Promise((_resolve, reject) => {
+            failSecond = reject;
+          }),
+      );
+      const firstResponse = response();
+      const secondResponse = response();
+      const running = [first({}, firstResponse), second({}, secondResponse)];
+      assert.equal(activeRequestCount(), start + 2);
+      finishFirst({ ok: true });
+      failSecond(Object.assign(new Error('Refused'), { status: 409, code: 'conflict' }));
+      await Promise.all(running);
+      assert.equal(activeRequestCount(), start);
+      assert.equal(firstResponse.statusCode, 200);
+      assert.deepEqual(secondResponse.body, { error: 'Refused', code: 'conflict' });
+      assert.equal(secondResponse.statusCode, 409);
+    },
+  );
+});
+
+/** Source managers that never reach a provider; `connects` records every connection attempt. */
+function offlineSourceManagers() {
+  const connects = [];
+  const managers = {
+    list: () => [],
+    connect: async input => {
+      connects.push(input);
+      throw new Error('offline source manager');
+    },
+    disconnect: () => false,
+    repositories: async () => {
+      throw new Error('offline source manager');
+    },
+  };
+  return { managers, connects };
+}
+
+describe('Feature: worker-only /internal routes stay hidden outside profile workers', () => {
+  const routes = [
+    ['GET', '/internal/management/report/00000000-0000-4000-8000-000000000000'],
+    ['POST', '/internal/management/source'],
+    ['GET', '/internal/management/servicenow/source'],
+    ['POST', '/internal/management/servicenow/page'],
+    ['GET', '/internal/activity'],
+  ];
+  const source = { provider: 'github', token: 'synthetic' };
+
+  it(
+    'Scenario: Given a desktop Workbench, when each private worker route is called, then it ' +
+      'answers 404 Not found and no source connection is attempted',
+    async t => {
+      // A guard regression must fail here offline, never reach a source provider.
+      const offline = offlineSourceManagers();
+      const harness = await startWorkbench(t, {
+        sourceManagers: offline.managers,
+        env: { THREATLINT_PROFILE_WORKER: undefined },
+      });
+      for (const [method, route] of routes) {
+        const payload = method === 'POST' ? source : undefined;
+        const result = await harness.request(method, route, payload);
+        assert.equal(result.status, 404, route);
+        assert.deepEqual(result.body, { error: 'Not found' }, route);
+      }
+      assert.deepEqual(offline.connects, []);
+    },
+  );
+
+  it(
+    'Scenario: Given a profile worker, when a private route is called without and with the ' +
+      'launch token, then it is refused and then reaches the route itself',
+    async t => {
+      const token = crypto.randomBytes(16).toString('hex');
+      const offline = offlineSourceManagers();
+      const harness = await startWorkbench(t, {
+        sourceManagers: offline.managers,
+        env: { THREATLINT_PROFILE_WORKER: '1', THREATLINT_WORKER_TOKEN: token },
+      });
+      const route = routes[0][1];
+      const refused = await harness.request('GET', route);
+      assert.equal(refused.status, 403);
+      const headers = { 'x-threatlint-worker': token };
+      const reached = await harness.request('GET', route, undefined, headers);
+      assert.equal(reached.status, 404);
+      assert.deepEqual(reached.body, { error: 'Report not found' });
+      assert.equal((await harness.request('POST', routes[1][1], source)).status, 403);
+      assert.deepEqual(offline.connects, []);
+      const activated = await harness.request('POST', routes[1][1], source, headers);
+      assert.equal(activated.status, 502);
+      assert.deepEqual(activated.body, {
+        error: 'Source connection could not be activated. Check its credentials and permissions.',
+      });
+      assert.deepEqual(offline.connects, [{ ...source, organization: undefined }]);
+    },
+  );
+});
+
+describe('Feature: Workbench body-size limits depend on parser order', () => {
+  it(
+    'Scenario: Given a 7.5 MB JSON body, when it is posted to an ordinary route and to MCP, ' +
+      'then only the ordinary route refuses it with the 7 MB message',
+    async t => {
+      const harness = await startWorkbench(t, { env: { THREATLINT_PROFILE_WORKER: undefined } });
+      const body = { pad: 'x'.repeat(7.5 * 1024 * 1024) };
+      const ordinary = await harness.request('POST', '/api/session/local', body);
+      assert.equal(ordinary.status, 413);
+      assert.deepEqual(ordinary.body, { error: 'Request exceeds the 7 MB limit' });
+      const mcp = await harness.request('POST', '/api/mcp', body);
+      // The parser let the body through: the MCP transport itself answers, here about Accept.
+      assert.equal(mcp.status, 406);
+      assert.equal(mcp.body.jsonrpc, '2.0');
+      assert.equal(mcp.body.error.code, -32000);
+      assert.match(mcp.body.error.message, /^Not Acceptable/);
+    },
+  );
+
+  it(
+    'Scenario: Given a JSON body just over 36 MiB, when it is posted to MCP, then MCP refuses ' +
+      'it as too large with its own message',
+    async t => {
+      const harness = await startWorkbench(t, { env: { THREATLINT_PROFILE_WORKER: undefined } });
+      const body = { pad: 'x'.repeat(36 * 1024 * 1024 + 1024) };
+      const mcp = await harness.request('POST', '/api/mcp', body);
+      assert.equal(mcp.status, 413);
+      assert.deepEqual(mcp.body, { error: 'MCP request exceeds the 36 MiB limit' });
+    },
+  );
+});
+
+describe('Feature: Workbench files are served from installs under dot directories', () => {
+  it(
+    'Scenario: Given vendor scripts and the app shell, when they are served, then sendFile ' +
+      'allows dot directories in the install path',
+    async t => {
+      const original = express.response.sendFile;
+      const served = [];
+      express.response.sendFile = function recordSendFile(file, settings, ...rest) {
+        served.push({ name: path.basename(file), settings });
+        return original.call(this, file, settings, ...rest);
+      };
+      t.after(() => {
+        express.response.sendFile = original;
+      });
+      const harness = await startWorkbench(t, { env: { THREATLINT_PROFILE_WORKER: undefined } });
+      for (const route of ['/vendor/marked.js', '/vendor/purify.js', '/workspace/deep/link']) {
+        const response = await fetch(harness.base + route);
+        await response.arrayBuffer();
+        assert.equal(response.status, 200, route);
+      }
+      assert.deepEqual(
+        served.map(entry => entry.name),
+        ['marked.umd.js', 'purify.min.js', 'index.html'],
+      );
+      for (const entry of served) assert.equal(entry.settings.dotfiles, 'allow', entry.name);
+    },
+  );
+});
+
+describe('Feature: tests never spawn a login shell to extend PATH', () => {
+  function loadSystemEnv(t, spawnSync) {
+    const cached = require.cache[SYSTEM_ENV];
+    const original = childProcess.spawnSync;
+    delete require.cache[SYSTEM_ENV];
+    childProcess.spawnSync = spawnSync;
+    try {
+      return require(SYSTEM_ENV);
+    } finally {
+      childProcess.spawnSync = original;
+      if (cached) require.cache[SYSTEM_ENV] = cached;
+      else delete require.cache[SYSTEM_ENV];
+    }
+  }
+
+  function privateHome(t) {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-core-path-'));
+    const original = os.homedir;
+    os.homedir = () => home;
+    t.after(() => {
+      os.homedir = original;
+      fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+    });
+  }
+
+  it(
+    'Scenario: Given NODE_TEST_CONTEXT on a POSIX platform, when PATH is extended, then no ' +
+      'login-shell probe runs, while without it the probe would run',
+    t => {
+      privateHome(t);
+      const probes = [];
+      const spawnSync = (command, args) => {
+        probes.push({ command, args });
+        return { stdout: '__PATH__/probe/bin' };
+      };
+      withEnvironment(t, { NODE_TEST_CONTEXT: 'child-v8' });
+      const underTest = { PATH: '/existing/bin', SHELL: '/bin/sh' };
+      loadSystemEnv(t, spawnSync).extendPath(underTest, 'linux');
+      assert.deepEqual(probes, []);
+      assert.ok(underTest.PATH.split(path.delimiter).includes('/existing/bin'));
+      assert.equal(underTest.PATH.includes('/probe/bin'), false);
+      const outsideTests = { PATH: '/existing/bin', SHELL: '/bin/sh' };
+      const extendPath = loadSystemEnv(t, spawnSync).extendPath;
+      delete process.env.NODE_TEST_CONTEXT;
+      try {
+        extendPath(outsideTests, 'linux');
+      } finally {
+        process.env.NODE_TEST_CONTEXT = 'child-v8';
+      }
+      assert.equal(probes.length, 1);
+      assert.equal(probes[0].command, '/bin/sh');
+      assert.ok(outsideTests.PATH.split(path.delimiter).includes('/probe/bin'));
+    },
+  );
+});

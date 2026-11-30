@@ -1,0 +1,92 @@
+[
+  {
+    "name": "list_source_providers",
+    "description": "List supported source providers, paging limits, and required read permissions.",
+    "fields": {},
+    "options": {}
+  },
+  {
+    "name": "list_sources",
+    "description": "Activate saved GitHub App, Azure DevOps, Bitbucket and GitLab credentials and list connected source accounts. Credentials are never returned.",
+    "fields": {},
+    "options": {}
+  },
+  {
+    "name": "connect_source",
+    "description": "Connect a read-only source account with a session-only token. Saved GitHub App, Azure DevOps, Bitbucket and GitLab credentials are activated by list_sources instead.",
+    "fields": {
+      "provider": null,
+      "token": null,
+      "organization": "Azure DevOps organization, Bitbucket Cloud workspace, or optional GitLab group full path (acme/platform) to list only that group and its subgroups",
+      "email": "Atlassian account email, for a Bitbucket Cloud API token",
+      "baseUrl": "https:// base URL, for Bitbucket Data Center or GitLab Self-Managed/Dedicated (omit for gitlab.com)",
+      "confirm": null
+    },
+    "options": {
+      "readOnly": false,
+      "openWorld": true
+    }
+  },
+  {
+    "name": "reconnect_source",
+    "description": "Refresh the saved GitHub App connection after its configuration or credentials change.",
+    "fields": {
+      "provider": null,
+      "confirm": null
+    },
+    "options": {
+      "readOnly": false,
+      "openWorld": true
+    }
+  },
+  {
+    "name": "disconnect_source",
+    "description": "Disconnect a source account in this profile. Saved credential configuration is retained.",
+    "fields": {
+      "connectionId": null,
+      "confirm": null
+    },
+    "options": {
+      "readOnly": false,
+      "destructive": true
+    }
+  },
+  {
+    "name": "list_repositories",
+    "description": "Browse repositories using a connected source account, refreshing saved credentials before access. Use returned repository IDs for branches and checkout.",
+    "fields": {
+      "connectionId": null,
+      "search": null,
+      "page": null
+    },
+    "options": {
+      "openWorld": true
+    }
+  },
+  {
+    "name": "list_branches",
+    "description": "List short branch names for a repository discovered through this connection.",
+    "fields": {
+      "connectionId": null,
+      "repositoryId": null,
+      "page": null
+    },
+    "options": {
+      "openWorld": true
+    }
+  },
+  {
+    "name": "checkout_repository",
+    "description": "Check out a discovered repository into a managed workspace at a pinned revision. Returns the sessionId for scans and reviews.",
+    "fields": {
+      "connectionId": null,
+      "repositoryId": null,
+      "branch": null,
+      "confirm": null
+    },
+    "options": {
+      "readOnly": false,
+      "openWorld": true
+    }
+  }
+]

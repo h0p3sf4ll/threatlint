@@ -1,0 +1,98 @@
+{
+  "SCM_INVALID_INPUT": [
+    400,
+    "Invalid source manager input."
+  ],
+  "SCM_INVALID_PROVIDER": [
+    400,
+    "Choose GitHub, Azure DevOps, Bitbucket Cloud, Bitbucket Data Center, or GitLab."
+  ],
+  "SCM_INVALID_HOST": [
+    400,
+    "Use the https:// base URL of your Bitbucket Data Center or GitLab Self-Managed server, without credentials, query or fragment."
+  ],
+  "SCM_PRIVATE_HOST": [
+    400,
+    "This server resolves to a private network address, which this deployment does not allow. Use a publicly reachable URL or the desktop app."
+  ],
+  "SCM_INVALID_EMAIL": [
+    400,
+    "Enter the Atlassian account email for a Bitbucket API token, or leave it empty for an access token."
+  ],
+  "SCM_INVALID_TOKEN": [
+    400,
+    "A nonempty API token without whitespace or control characters is required."
+  ],
+  "SCM_INVALID_ORGANIZATION": [
+    400,
+    "Use an organization or workspace slug, or a GitLab group path, not a URL. Azure DevOps requires an organization; Bitbucket Cloud requires a workspace."
+  ],
+  "SCM_INVALID_PAGE": [
+    400,
+    "Page must be an integer between 1 and 100."
+  ],
+  "SCM_INVALID_BRANCH": [
+    400,
+    "Use a valid short branch name, not a tag or revision expression."
+  ],
+  "SCM_CONNECTION_NOT_FOUND": [
+    404,
+    "Source connection not found or disconnected."
+  ],
+  "SCM_REPOSITORY_NOT_FOUND": [
+    400,
+    "Select a repository discovered by this connection first."
+  ],
+  "SCM_BRANCH_NOT_FOUND": [
+    400,
+    "The selected branch is unavailable. Refresh the repository and branch lists."
+  ],
+  "SCM_BRANCH_MOVED": [
+    409,
+    "The selected branch changed during checkout. Refresh it and try again. No workspace was opened."
+  ],
+  "SCM_AUTHORIZATION_FAILED": [
+    403,
+    "Source provider authentication or repository access failed. Check the token and read permissions."
+  ],
+  "SCM_PROVIDER_FAILED": [
+    502,
+    "Source provider request failed. Check read access and service availability."
+  ],
+  "SCM_INVALID_RESPONSE": [
+    502,
+    "Source provider returned an unsupported response."
+  ],
+  "SCM_RESPONSE_TOO_LARGE": [
+    502,
+    "Source provider response exceeded the supported size limit."
+  ],
+  "SCM_LIMIT": [
+    429,
+    "Source manager resource or inventory limit reached."
+  ],
+  "SCM_TIMEOUT": [
+    504,
+    "Source manager operation timed out."
+  ],
+  "SCM_CHECKOUT_FAILED": [
+    400,
+    "Repository checkout failed. Check the selected branch, read permissions, and Git availability."
+  ],
+  "SCM_GIT_NOT_FOUND": [
+    503,
+    "Git could not be found. Install Git and restart Threatlint."
+  ],
+  "SCM_GIT_TLS_FAILED": [
+    502,
+    "Git could not verify the source server certificate. Configure the trusted certificate chain for Git and retry."
+  ],
+  "SCM_GIT_NETWORK_FAILED": [
+    502,
+    "Git could not reach the source server. Check network or proxy access and retry."
+  ],
+  "SCM_STORAGE_UNAVAILABLE": [
+    503,
+    "Repository storage is unavailable. Check local disk space and folder permissions, then retry."
+  ]
+}
