@@ -189,10 +189,10 @@ const { createWorkbench } = require('../server.js');
       quote: 'Synthetic new alternate caller bypasses the guard.',
     });
     assert.equal(rejected.response.status(), 400);
-    assert.match(
-      await rejected.form.locator('output').textContent(),
-      /refuting its original decision basis/,
-    );
+    // The form writes the refusal after it has read the 400 response: wait for the text to arrive.
+    const refusal = rejected.form.locator('output');
+    await refusal.filter({ hasText: /\S/ }).waitFor();
+    assert.match(await refusal.textContent(), /refuting its original decision basis/);
     await rejected.form
       .getByLabel('Original decision basis refuted by this new evidence', { exact: true })
       .selectOption(originalEvent.basis[0].id);

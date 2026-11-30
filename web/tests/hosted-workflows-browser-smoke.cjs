@@ -32,6 +32,9 @@ const { createAuth0Fixture } = require('./helpers/auth0.cjs');
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     async function signIn(subject) {
+      // Leave the app first. One still running under the previous account would see its session
+      // replaced, get a 401 and send the browser to /login while the next account is loading.
+      await page.goto('about:blank');
       const token = provider.issue({
         subject: `github|${subject}`,
         email: `${subject}@example.test`,
