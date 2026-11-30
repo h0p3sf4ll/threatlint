@@ -54,6 +54,7 @@ The source and model provider lists are copied on purpose into the Python packag
 ## Pull requests
 
 - Keep each pull request focused on one change, with tests for new behaviour.
+- Write characters a reviewer cannot see (zero-width and no-break spaces, byte order marks, bidirectional controls) as escapes, or build them in code. `tests/test_source_hygiene.py` fails on a literal one in any tracked file.
 - Update the docs your change affects. If you change an MCP tool, run `npm --prefix web run docs:mcp` and commit `docs/mcp-tools.md`.
 - Never commit credentials, private reports, customer data or organization-specific settings. The repository hooks and CI check for organization references.
 - Agents stay analysis-only and evidence-grounded: label assumptions and unknowns, and never claim a test ran when it did not.
