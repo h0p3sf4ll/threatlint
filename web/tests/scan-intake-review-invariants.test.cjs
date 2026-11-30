@@ -195,6 +195,7 @@ describe('Feature: reviewed scanner policies', () => {
       const { state, session, target, file } = policyFixture(t);
       const lock = target('package-lock.json');
       createScannerPolicies(state).save(session, lock, FOREVER, 'r', 'FP-1');
+      // Exact: the new temporary file is created with the open mode 0o600, then renamed.
       assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     });
 });

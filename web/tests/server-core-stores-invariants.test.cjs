@@ -225,6 +225,8 @@ describe('Feature: gateway stores are written atomically and privately', () => {
     { skip: process.platform === 'win32' && 'POSIX file modes are not enforced on Windows' },
     async t => {
       const root = temporaryDirectory(t, 'threatlint-core-modes-');
+      // Exact: each store creates its file with flag wx and mode 0o600. A cleared umask shows the
+      // mode comes from that open call, not from the runner's umask.
       const previous = process.umask(0o000);
       t.after(() => process.umask(previous));
       for (const store of gatewayStores(root)) {

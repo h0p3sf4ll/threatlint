@@ -422,19 +422,36 @@ def test_given_a_symlink_following_flag_when_validated_then_it_passes_today(repo
 
 
 def _gnu_grep() -> bool:
+    """True only for GNU grep; macOS BSD grep prints "grep (BSD grep, GNU compatible)"."""
     if shutil.which("grep") is None:
         return False
-    version = subprocess.run(
-        ["grep", "--version"], capture_output=True, text=True, timeout=10, check=False
-    )
-    return "GNU" in version.stdout
+    try:
+        version = subprocess.run(
+            ["grep", "--version"], capture_output=True, text=True, timeout=10, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    lines = version.stdout.splitlines()
+    return bool(lines) and lines[0].startswith("grep (GNU grep)")
+
+
+def test_given_a_planted_symlink_when_bash_runs_grep_r_then_the_policy_lets_it_through(
+    repo, recorded_run, symlink
+):
+    # Defect, pinned as it is today: the Bash policy accepts `grep -nR` beside a repository symlink
+    # that leads out of the root, and hands it to the process runner unrefused.
+    symlink(repo / "escape.txt", repo.parent / "outside.txt")
+    calls = recorded_run(stdout="ran")
+    assert agent_tools._tool_bash(str(repo), "grep -nR outside-secret .") == "ran"
+    assert [argv for argv, _ in calls] == [["grep", "-nR", "outside-secret", "."]]
+    assert calls[0][1]["cwd"] == str(repo)
 
 
 def test_given_a_planted_symlink_when_bash_runs_grep_r_then_the_outside_file_is_read(repo, symlink):
     # Defect, pinned as it is today: Bash `grep -nR` follows a repository symlink out of the root,
     # while the Grep tool's -r recursion does not.
     if not _gnu_grep():
-        pytest.skip("needs GNU grep, whose -R follows symlinks (BSD grep does not by default)")
+        pytest.skip("needs GNU grep, whose -R follows symlinks (BSD grep on macOS does not)")
     symlink(repo / "escape.txt", repo.parent / "outside.txt")
     assert OUTSIDE_SECRET in agent_tools._tool_bash(str(repo), "grep -nR outside-secret .")
     assert OUTSIDE_SECRET not in agent_tools._tool_grep(str(repo), "outside-secret")

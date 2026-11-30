@@ -176,6 +176,7 @@ describe('Feature: the scan-import job index', () => {
   it('Scenario: Given a finished import on POSIX, when the index is written, '
     + 'then it is owner-only', { skip: WINDOWS_MODES }, async t => {
       const { index } = await importWithEvidence(t);
+      // Exact: each new temporary index is created with the open mode 0o600, then renamed.
       assert.equal(fs.statSync(index).mode & 0o777, 0o600);
     });
 });

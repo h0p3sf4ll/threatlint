@@ -159,6 +159,7 @@ describe('Feature: Fleet scratch files are private and short-lived', () => {
     const { fleet, runs } = fleetFixture(t, ({ value }) => writeIndex(value, index([])));
     const { id } = await start(fleet, [{ connectionId: 'github-1' }]);
     await settle(fleet, id);
+    // The file is created with the open mode 0o600; only group and other bits are pinned.
     assert.equal(runs[0].mode & 0o077, 0);
   });
 });

@@ -194,12 +194,15 @@ function discoverPython(dirs) {
 
 describe('Feature: Python workflow processes receive secrets through env and stdin only', () => {
   it('Scenario: Given THREATLINT_PYTHON changes between calls, when python() runs, '
-    + 'then each call reads the current value', () => {
+    + 'then each call reads the current value', t => {
+    // Unset at file start; restored even when an assertion fails, so later scenarios probe PATH.
+    t.after(() => {
+      delete process.env.THREATLINT_PYTHON;
+    });
     process.env.THREATLINT_PYTHON = path.join(os.tmpdir(), 'first-python');
     assert.equal(avitBatch.python(), path.join(os.tmpdir(), 'first-python'));
     process.env.THREATLINT_PYTHON = path.join(os.tmpdir(), 'second-python');
     assert.equal(avitBatch.python(), path.join(os.tmpdir(), 'second-python'));
-    delete process.env.THREATLINT_PYTHON;
   });
 
   it('Scenario: Given no override and no interpreter on PATH, when python() runs, '
@@ -233,6 +236,7 @@ describe('Feature: Python workflow processes receive secrets through env and std
       + 'cannot spawn without a shell',
   }, t => {
     const without = pathFixture(t, { python3: '' });
+    // An executable shell stub that answers the keyring probe with 1; chmod ignores the umask.
     const withKeyring = pathFixture(t, { python: '#!/bin/sh\necho 1\n' });
     fs.chmodSync(path.join(withKeyring, 'python'), 0o755);
     const [chosen] = discoverPython([without, withKeyring]);
@@ -440,7 +444,7 @@ describe('Feature: Sidekick jobs cancel through a polled file, never by signal o
     const jobId = (await s.startReport()).body.jobId;
     const args = await s.started;
     const cancelFile = args[args.indexOf('--cancel-file') + 1];
-    t.after(() => fs.rmSync(cancelFile, { force: true }));
+    t.after(() => rm(cancelFile));
     assert.equal(args.at(-2), '--cancel-file');
     assert.equal(cancelFile, path.join(os.tmpdir(), `threatlint-sidekick-cancel-${jobId}`));
     const cancelled = await s.call('POST /api/sidekick/jobs/:id/cancel', { params: { id: jobId } });
@@ -510,7 +514,7 @@ describe('Feature: Sidekick jobs cancel through a polled file, never by signal o
     const jobId = started.body.jobId;
     await settle();
     const cancelFile = path.join(os.tmpdir(), `threatlint-sidekick-cancel-${jobId}`);
-    t.after(() => fs.rmSync(cancelFile, { force: true }));
+    t.after(() => rm(cancelFile));
     assert.equal(spawned.file, 'stub-python');
     assert.deepEqual(spawned.args, ['-c', 'from threatlint.cli import main; main()',
       'sidekick', 'find', '--cancel-file', cancelFile]);
@@ -607,6 +611,7 @@ describe('Feature: scanner-tuning files are named from trusted ids beside the re
     const target = { kind: 'vulnerabilities', rule: 'CVE-2026-0001', path: 'src/app.js' };
     const f = triageFixture(t, finding('FP-001', 'trivy', target));
     await f.tune({ findingId: 'FP-001', confirm: true });
+    // Exact: the route creates this new file with the open mode 0o600, which umask cannot widen.
     assert.equal(fs.statSync(path.join(f.dir, TRIVY_FILE)).mode & 0o777, 0o600);
   });
 

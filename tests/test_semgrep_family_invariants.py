@@ -597,8 +597,12 @@ def test_given_a_live_rule_check_when_scanned_then_cleanup_errors_are_ignored(
 def test_given_an_os_when_pro_binaries_are_located_then_the_name_carries_its_suffix(
     monkeypatch, tmp_path, name, suffix
 ):
+    # The Windows layout sits under the entry's own folder and the POSIX one under its parent, so
+    # "Lib" and "lib" never share a folder: on a case-insensitive file system (macOS, Windows) they
+    # would be one directory, and the POSIX glob, which matches case-sensitively, would miss it.
     root = tmp_path / "venv"
-    windows = root / "Lib" / "site-packages" / "semgrep" / "bin" / "semgrep-core-proprietary.exe"
+    windows = root / "bin" / "Lib" / "site-packages" / "semgrep" / "bin"
+    windows = windows / "semgrep-core-proprietary.exe"
     posix = root / "lib" / "python3.12" / "site-packages" / "semgrep" / "bin"
     posix = posix / "semgrep-core-proprietary"
     for binary in (windows, posix):

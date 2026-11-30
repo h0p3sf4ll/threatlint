@@ -1,11 +1,15 @@
 """Feature: saved reports and the one-page summary keep their shape and their temporary files.
 
 _save_report writes the report to a temporary Markdown file before converting it, and the one-pager
-draws exactly one cp1252 page whose decompressed content stream is a stable golden.
+draws exactly one cp1252 page whose decompressed content stream is a stable golden. The fixture
+review has no Date field, so the page shows today's date: every scenario fixes today to the day
+the golden was drawn, and both fixtures are read with line endings normalised, so neither the
+runner's clock and time zone nor the checkout's line endings can change the result.
 """
 
 from __future__ import annotations
 
+import datetime
 import re
 import tempfile
 import zlib
@@ -17,6 +21,21 @@ from threatlint import one_pager, report_output
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "py-agent-runners-reports"
 AVIT = "AVIT000000000000001"
+GOLDEN_DAY = (2026, 11, 29)
+
+
+class _GoldenDay(datetime.date):
+    """datetime.date whose today() is the day the golden content stream was drawn."""
+
+    @classmethod
+    def today(cls):
+        return cls(*GOLDEN_DAY)
+
+
+@pytest.fixture(autouse=True)
+def golden_day(monkeypatch):
+    """The one-pager dates an undated review with date.today(); fix today for every scenario."""
+    monkeypatch.setattr(one_pager, "date", _GoldenDay)
 
 
 @pytest.fixture
@@ -77,13 +96,37 @@ def _content_stream(pdf: bytes) -> bytes:
     return zlib.decompress(re.search(rb"stream\n(.*?)\nendstream", pdf, re.S).group(1))
 
 
-def _report() -> str:
-    return (FIXTURES / "one-pager-review.md").read_text(encoding="utf-8")
+def _lf(data: bytes) -> bytes:
+    return data.replace(b"\r\n", b"\n")
+
+
+def _report(path: Path = FIXTURES / "one-pager-review.md") -> str:
+    return _lf(path.read_bytes()).decode("utf-8")
+
+
+def _golden(path: Path = FIXTURES / "one-pager-content.golden") -> bytes:
+    return _lf(path.read_bytes())
 
 
 def test_given_the_fixture_review_when_the_one_pager_is_drawn_then_the_content_stream_is_golden():
-    golden = (FIXTURES / "one-pager-content.golden").read_bytes().replace(b"\r\n", b"\n")
-    assert _content_stream(one_pager.build(_report(), AVIT)) == golden
+    assert _content_stream(one_pager.build(_report(), AVIT)) == _golden()
+
+
+@pytest.mark.parametrize("ending", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_given_fixtures_checked_out_with_either_line_ending_when_drawn_then_the_stream_is_golden(
+    tmp_path, ending
+):
+    copies = {}
+    for name in ("one-pager-review.md", "one-pager-content.golden"):
+        copies[name] = tmp_path / name
+        copies[name].write_bytes(_lf((FIXTURES / name).read_bytes()).replace(b"\n", ending))
+    stream = _content_stream(one_pager.build(_report(copies["one-pager-review.md"]), AVIT))
+    assert stream == _golden(copies["one-pager-content.golden"]) == _golden()
+
+
+def test_given_an_undated_review_when_drawn_then_the_page_shows_today():
+    stream = _content_stream(one_pager.build(_report(), AVIT))
+    assert b"(2026-11-29) Tj" in stream
 
 
 def test_given_the_fixture_review_when_the_one_pager_is_drawn_then_it_is_one_winansi_page():

@@ -150,6 +150,7 @@ describe('Feature: scanner base URLs and saved connections', () => {
     { skip: process.platform === 'win32' && 'file modes are not enforced on Windows' }, t => {
       const home = freshHome(t);
       scanners.writeConfig('sonar', { url: SONAR, token: 'sonar-token-01' });
+      // Exact: writeConfig chmods the saved file to 0o600 on POSIX, so the umask cannot change it.
       assert.equal(fs.statSync(path.join(home, 'sonarqube.json')).mode & 0o777, 0o600);
     });
 

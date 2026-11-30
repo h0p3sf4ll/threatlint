@@ -41,7 +41,7 @@ class EchoProvider:
 def scan_config(tmp_path, auth, roles=()):
     repo = tmp_path / "source"
     repo.mkdir()
-    (repo / "package.json").write_text('{"scripts":{"start":"node app.js"}}')
+    (repo / "package.json").write_text('{"scripts":{"start":"node app.js"}}', encoding="utf-8")
     return {
         "repoPath": str(repo),
         "paths": ["/"],
