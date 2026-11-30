@@ -102,6 +102,26 @@ else
         contextIsolation: true,
         nodeIntegration: false,
       });
+      // The Anthropic and MCP SDKs load on first use, so a clean launch no longer proves they ship. Resolve them
+      // from the app's own main module (inside app.asar when packaged) without loading them.
+      const unresolved = await application.evaluate(() => {
+        const main = process.mainModule;
+        const { resolve } = main.require('node:module').createRequire(main.filename);
+        return [
+          '@anthropic-ai/sdk',
+          '@modelcontextprotocol/sdk/server/mcp.js',
+          '@modelcontextprotocol/sdk/server/streamableHttp.js',
+          'zod',
+        ].filter(specifier => {
+          try {
+            resolve(specifier);
+            return false;
+          } catch {
+            return true;
+          }
+        });
+      });
+      assert.deepEqual(unresolved, [], 'the lazily loaded SDKs must resolve in the desktop build');
       await page.keyboard.press('Escape');
       await page.locator('#settings-button').click();
       await page.locator('input[name=provider][value=codex]').check();
