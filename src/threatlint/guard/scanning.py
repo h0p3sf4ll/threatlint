@@ -155,16 +155,90 @@ def scan_text(text: str, path: str = "<memory>", language: str | None = None) ->
     return findings
 
 
+class _RootBounds:
+    """Whether a path's real location (symlinks and junctions resolved) lies inside a walked root's.
+
+    The root's real location is worked out on first use, so a walk that meets no link pays nothing for it.
+    """
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+        self._prefix = ""
+        self._real = ""
+        self._stat: os.stat_result | None = None
+
+    def contains(self, path: str) -> bool:
+        if not self._real:
+            self._real = os.path.normcase(os.path.realpath(self._root))
+            self._prefix = self._real if self._real.endswith(os.sep) else self._real + os.sep
+        real = os.path.realpath(path)
+        normal = os.path.normcase(real)
+        if normal == self._real or normal.startswith(self._prefix):
+            return True
+        # A case-blind disk can spell the root's folder in another case (normcase folds case only on Windows),
+        # so compare folder identities before calling the path outside.
+        if self._stat is None:
+            try:
+                self._stat = os.stat(self._root)
+            except OSError:
+                return False
+        folder = os.path.dirname(real)
+        while True:
+            try:
+                if os.path.samestat(os.stat(folder), self._stat):
+                    return True
+            except OSError:
+                pass
+            parent = os.path.dirname(folder)
+            if parent == folder:
+                return False
+            folder = parent
+
+
+def _is_link(entry: os.DirEntry) -> bool:
+    try:
+        return entry.is_symlink()
+    except OSError:
+        return False
+
+
 def _walk(root: Path) -> Iterable[Path]:
-    # Skipped folders are pruned before they are opened. os.walk does not follow directory symlinks (followlinks
-    # stays False) but enters Windows junctions, as rglob did; Path.walk would not. Sorting the whole list keeps
-    # rglob's part-by-part Path order, and is_file() is still asked first, as before.
+    # Skipped folders are pruned before they are opened. Directory symlinks are never entered; a Windows junction
+    # (or other mount point) is entered only when its real location lies inside the root's, and a link to a file
+    # is read only when its target does, so the walk never reads outside the folder it was given. Both are
+    # decided from the directory entries scandir returns, so ordinary files and folders cost no extra system
+    # call. Sorting the whole list keeps rglob's part-by-part Path order, and is_file() is still asked first.
+    bounds = _RootBounds(root)
     found: list[Path] = []
-    for directory, folders, names in os.walk(root):
-        folders[:] = [name for name in folders if name not in SKIP_DIRS]
-        found.extend(Path(directory, name) for name in names)
+    links: set[Path] = set()
+    pending = [os.fspath(root)]
+    while pending:
+        directory = pending.pop()
+        try:
+            with os.scandir(directory) as listing:
+                entries = list(listing)
+        except OSError:
+            continue  # As os.walk did: an unreadable folder is left out whole.
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir()
+            except OSError:
+                is_dir = False
+            if not is_dir:
+                path = Path(directory, entry.name)
+                found.append(path)
+                if _is_link(entry):
+                    links.add(path)
+            elif entry.name in SKIP_DIRS or _is_link(entry):
+                continue
+            elif not entry.is_junction() or bounds.contains(entry.path):
+                pending.append(entry.path)
     for path in sorted(found):
-        if path.is_file() and _scannable(path):
+        if (
+            path.is_file()
+            and _scannable(path)
+            and (not links or path not in links or bounds.contains(os.fspath(path)))
+        ):
             yield path
 
 

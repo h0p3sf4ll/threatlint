@@ -2,7 +2,9 @@
 
 Characterisation pins for threatlint.guard.iter_files over a directory: which files come out, in which order and
 spelled how. The oracle below is the walk as it was written before any optimisation (every entry under the root,
-sorted as Paths, then filtered), so a faster walk must give exactly the same list on every operating system.
+sorted as Paths, then filtered), so a faster walk must give exactly the same list on every operating system. The
+one deliberate difference: the walk never reads a file, or enters a folder, whose real location lies outside the
+real location of the root it was given.
 """
 
 import os
@@ -279,21 +281,118 @@ def test_given_links_to_a_folder_and_to_nothing_with_source_names_when_walked_th
     assert _relative(root, _walked(root)) == ["keep.py"]
 
 
-# Defect, pinned as it is today: a file symlink is followed to its target, even one outside the scan root, and
-# that target's findings (with their non-secret snippets) are reported under the link's path.
-def test_given_a_file_symlink_to_a_file_outside_the_root_when_scanned_then_its_target_is_reported(
+def test_given_a_file_symlink_to_a_file_outside_the_root_when_scanned_then_it_is_not_read(
     tmp_path, symlink
 ):
     outside = _write(tmp_path / "outside" / "target.py")
     root = tmp_path / "root"
-    root.mkdir()
+    _write(root / "keep.py", "x = 1\n")
     symlink(root / "mod.py", outside)
 
-    findings = guard.scan_paths([str(root)])
+    assert guard.scan_paths([str(root)]) == []
+    assert _relative(root, _walked(root)) == ["keep.py"]
 
-    assert [(finding.rule_id, finding.path) for finding in findings] == [
-        ("TL-PY-EVAL", str(root / "mod.py"))
+
+def test_given_a_symlink_chain_that_ends_outside_the_root_when_walked_then_no_link_in_it_is_yielded(
+    tmp_path, symlink
+):
+    outside = _write(tmp_path / "outside" / "target.py")
+    root = tmp_path / "root"
+    _write(root / "keep.py")
+    symlink(root / "last.py", outside)
+    symlink(root / "first.py", root / "last.py")
+
+    assert _relative(root, _walked(root)) == ["keep.py"]
+    assert [finding.path for finding in guard.scan_paths([str(root)])] == [str(root / "keep.py")]
+
+
+def test_given_a_dangling_link_to_a_path_outside_the_root_when_scanned_then_it_is_skipped_quietly(
+    tmp_path, symlink
+):
+    root = tmp_path / "root"
+    _write(root / "keep.py")
+    symlink(root / "gone.py", tmp_path / "outside" / "missing.py")
+
+    assert _relative(root, _walked(root)) == ["keep.py"]
+    assert [finding.path for finding in guard.scan_paths([str(root)])] == [str(root / "keep.py")]
+
+
+def test_given_a_file_symlink_to_a_file_inside_the_root_when_scanned_then_it_is_read_under_the_link(
+    tmp_path, symlink
+):
+    root = tmp_path / "root"
+    _write(root / "real" / "target.py")
+    symlink(root / "mod.py", root / "real" / "target.py")
+    symlink(root / "relative.py", Path("real") / "target.py")
+
+    found = _walked(root)
+
+    assert _relative(root, found) == ["mod.py", "real/target.py", "relative.py"]
+    assert found == _rglob_oracle(root)
+    assert [finding.path for finding in guard.scan_paths([str(root)])] == [
+        str(root / "mod.py"),
+        str(root / "real" / "target.py"),
+        str(root / "relative.py"),
     ]
+
+
+def test_given_a_root_reached_through_a_symlinked_parent_when_walked_then_inside_links_are_read(
+    tmp_path, symlink
+):
+    real_parent = tmp_path / "real-parent"
+    _write(real_parent / "root" / "real.py")
+    _write(tmp_path / "outside" / "target.py")
+    symlink(tmp_path / "parent", real_parent, target_is_directory=True)
+    symlink(real_parent / "root" / "inside.py", real_parent / "root" / "real.py")
+    symlink(real_parent / "root" / "away.py", tmp_path / "outside" / "target.py")
+    root = tmp_path / "parent" / "root"
+
+    found = [str(path) for path in _walked(root)]
+
+    assert found == [str(root / "inside.py"), str(root / "real.py")]
+
+
+def test_given_a_root_with_a_trailing_separator_when_walked_then_links_are_judged_the_same(
+    tmp_path, symlink
+):
+    root = tmp_path / "root"
+    _write(root / "real.py")
+    _write(tmp_path / "outside" / "target.py")
+    symlink(root / "inside.py", root / "real.py")
+    symlink(root / "away.py", tmp_path / "outside" / "target.py")
+
+    found = [str(path) for path in guard.iter_files([str(root) + os.sep])]
+
+    assert found == [str(root / "inside.py"), str(root / "real.py")]
+
+
+def test_given_a_root_spelled_in_another_case_on_a_case_blind_disk_when_walked_then_links_are_judged_the_same(
+    tmp_path, symlink
+):
+    real_root = tmp_path / "web"
+    _write(real_root / "real.py")
+    _write(tmp_path / "outside" / "target.py")
+    raw = tmp_path / "WEB"
+    if not raw.exists():
+        pytest.skip("this filesystem keeps case, so WEB and web are different folders")
+    symlink(real_root / "inside.py", real_root / "real.py")
+    symlink(real_root / "away.py", tmp_path / "outside" / "target.py")
+
+    found = [str(path) for path in guard.iter_files([str(raw)])]
+
+    assert found == [os.path.join(raw, "inside.py"), os.path.join(raw, "real.py")]
+
+
+def test_given_a_file_symlink_named_on_the_command_line_when_scanned_then_its_target_is_read(
+    tmp_path, symlink
+):
+    outside = _write(tmp_path / "outside" / "target.py")
+    link = tmp_path / "root" / "mod.py"
+    link.parent.mkdir()
+    symlink(link, outside)
+
+    assert list(guard.iter_files([str(link)])) == [link]
+    assert [finding.path for finding in guard.scan_paths([str(link)])] == [str(link)]
 
 
 def test_given_a_root_that_is_a_directory_symlink_when_walked_then_files_keep_the_link_path(
@@ -307,11 +406,9 @@ def test_given_a_root_that_is_a_directory_symlink_when_walked_then_files_keep_th
     assert [str(path) for path in _walked(link)] == [str(link / "pkg" / "a.py")]
 
 
-# Defect, pinned as it is today: a Windows junction is entered like a folder, so its target's files are scanned
-# even when the target lies outside the scan root. The target here is a sibling folder, never an ancestor.
 @_WINDOWS_ONLY
-def test_given_a_junction_to_a_sibling_folder_when_walked_then_its_files_are_yielded_under_it(
-    tmp_path,
+def test_given_a_junction_to_a_folder_outside_the_root_when_walked_then_it_is_not_entered(
+    tmp_path, scandirs
 ):
     outside = tmp_path / "outside"
     _write(outside / "x.py")
@@ -321,8 +418,33 @@ def test_given_a_junction_to_a_sibling_folder_when_walked_then_its_files_are_yie
 
     found = _walked(root)
 
+    assert _relative(root, found) == ["keep.py"]
+    assert _opened_under(scandirs, root / "joined") == []
+    assert _opened_under(scandirs, outside) == []
+
+
+@_WINDOWS_ONLY
+def test_given_a_junction_to_a_folder_inside_the_root_when_walked_then_it_is_entered_like_a_folder(
+    tmp_path,
+):
+    root = tmp_path / "root"
+    _write(root / "real" / "x.py")
+    _junction(root / "joined", root / "real")
+
+    found = _walked(root)
+
     assert found == _rglob_oracle(root)
-    assert _relative(root, found) == ["joined/x.py", "keep.py"]
+    assert _relative(root, found) == ["joined/x.py", "real/x.py"]
+
+
+@_WINDOWS_ONLY
+def test_given_a_root_that_is_a_junction_when_walked_then_files_keep_the_junction_path(tmp_path):
+    target = tmp_path / "target"
+    _write(target / "pkg" / "a.py")
+    link = tmp_path / "link"
+    _junction(link, target)
+
+    assert [str(path) for path in _walked(link)] == [str(link / "pkg" / "a.py")]
 
 
 @_WINDOWS_ONLY
