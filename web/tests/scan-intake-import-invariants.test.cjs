@@ -496,3 +496,16 @@ describe('Feature: the Semgrep AVIT bridge to the Python CLI', () => {
     },
   );
 });
+
+describe('Feature: a byte order mark at the start of an uploaded report is dropped', () => {
+  // Written as bytes so the mark is visible in this file.
+  const BYTE_ORDER_MARK = Buffer.from([0xef, 0xbb, 0xbf]);
+
+  for (const name of ['mobsf.json', 'invicti.xml']) {
+    it(`Scenario: Given ${name} saved with a byte order mark, when it is parsed, then the result is the same as without the mark`, async () => {
+      const plain = await scan.parseScanReport(fixture(name));
+      const marked = await scan.parseScanReport(Buffer.concat([BYTE_ORDER_MARK, fixture(name)]));
+      assert.deepEqual(marked, plain);
+    });
+  }
+});

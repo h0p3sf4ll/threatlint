@@ -307,3 +307,28 @@ describe('design inputs: bundles and prompts', () => {
     assert.equal(calls[0].images[0].name, 'board.png');
   });
 });
+
+describe('Feature: a byte order mark at the start of a design input is dropped', () => {
+  // Written as bytes so the mark is visible in this file.
+  const BYTE_ORDER_MARK = Buffer.from([0xef, 0xbb, 0xbf]);
+  const marked = content => Buffer.concat([BYTE_ORDER_MARK, Buffer.from(content)]);
+
+  it('Scenario: Given a Markdown file saved with a byte order mark, when it is extracted, then its text starts with the first character of the document', async () => {
+    assert.deepEqual(
+      await extract('notes.md', marked('# Notes')),
+      await extract('notes.md', '# Notes'),
+    );
+    assert.equal(
+      (await extract('notes.md', marked('# Notes'))).text.charCodeAt(0),
+      '#'.charCodeAt(0),
+    );
+  });
+
+  it('Scenario: Given a draw.io diagram saved with a byte order mark, when it is extracted, then it is read like the unmarked diagram', async () => {
+    const diagram = `<mxfile><diagram name="Flows">${DRAWIO_MODEL}</diagram></mxfile>`;
+    assert.deepEqual(
+      await extract('flows.drawio', marked(diagram)),
+      await extract('flows.drawio', diagram),
+    );
+  });
+});
