@@ -234,6 +234,59 @@ def test_given_each_fast_command_when_main_prints_its_help_then_it_is_the_full_p
         assert out.getvalue() == _subparser(full, name).format_help(), name
 
 
+def _fresh_process_env(tmp_path: Path, **extra: str) -> dict[str, str]:
+    env = dict(os.environ)
+    env.update(
+        PYTHONPATH=str(SRC),
+        THREATLINT_HOME=str(tmp_path / "home"),
+        HOME=str(tmp_path),
+        USERPROFILE=str(tmp_path),
+        PYTHONIOENCODING="utf-8",
+    )
+    env.update(extra)
+    return env
+
+
+_FULL_HELP: dict[str, str] = {}
+
+
+def _full_parser_help(cli, name: str) -> str:
+    """Each subcommand's help from one full parser built with COLUMNS=100 and plugins disabled."""
+    if not _FULL_HELP:
+        full = cli.build_parser()
+        _FULL_HELP.update({each: _subparser(full, each).format_help() for each in cli._FAST})
+    return _FULL_HELP[name]
+
+
+def _fast_command_names() -> list[str]:
+    from threatlint import cli as module
+
+    return sorted(module._FAST)
+
+
+# A fresh process imports only what the fast path loads, so a fast command whose parser or handler relied
+# on a module some other command's parser used to import would fail here, never in-process.
+@pytest.mark.parametrize("name", _fast_command_names())
+def test_given_a_fresh_process_when_a_fast_command_prints_its_help_then_it_is_the_full_parsers_help(
+    cli, monkeypatch, tmp_path, name
+):
+    monkeypatch.setenv("COLUMNS", "100")
+    expected = _full_parser_help(cli, name)
+    result = subprocess.run(
+        [sys.executable, "-m", "threatlint", name, "--help"],
+        env=_fresh_process_env(tmp_path, COLUMNS="100", THREATLINT_DISABLE_PLUGINS="1"),
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert result.stdout == expected
+
+
 _SMOKE = """
 import importlib.metadata, sys
 def forbidden(*args, **kwargs):
