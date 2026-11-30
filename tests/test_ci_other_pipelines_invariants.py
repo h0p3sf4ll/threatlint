@@ -36,7 +36,10 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98"
 UPSTREAM = "https://github.com/h0p3sf4ll/threatlint.git"
 REF_MESSAGE = "threatlint: threatlint-ref must be a reviewed 40-character commit SHA"
-REPOSITORY_MESSAGE = "threatlint: threatlint-repository must be an https URL"
+REPOSITORY_MESSAGE = (
+    "threatlint: threatlint-repository must be an https URL with no user information, query or"
+    " fragment"
+)
 
 
 def _bash():
@@ -155,6 +158,9 @@ GITLAB_INPUT_SAMPLES = [
     ("threatlint-repository", "git@github.com:acme/threatlint.git", False),
     ("threatlint-repository", "ssh://github.com/acme/threatlint.git", False),
     ("threatlint-repository", "https://github.com/acme/threatlint.git?token=abc", False),
+    ("threatlint-repository", "https://github.com/acme/threatlint.git#secret", False),
+    ("threatlint-repository", "https://user@git.example.test:8443/mirror.git", False),
+    ("threatlint-repository", "https://github.com@evil.test/acme/threatlint.git", False),
     ("agent", AGENT, True),
     ("agent", "../../etc/passwd", False),
     ("agent", "appsec-x$(id)", False),
@@ -197,7 +203,7 @@ def test_given_the_gitlab_job_script_when_read_then_the_guard_runs_before_the_fe
     markers = [
         "- unset THREATLINT_GITLAB_TOKEN",
         "grep -Eqx '[0-9a-f]{40}'",
-        'case "$THREATLINT_REPOSITORY" in https://*)',
+        'case "$THREATLINT_REPOSITORY" in',
         '--depth 1 "$THREATLINT_REPOSITORY" "$THREATLINT_REF"',
         "checkout -q FETCH_HEAD",
         "- bash .threatlint/ci/threatlint-run.sh",
@@ -211,6 +217,7 @@ def test_given_the_gitlab_job_script_when_read_then_the_guard_runs_before_the_fe
 GITLAB_GUARD_CASES = [
     ({}, 0, ""),
     ({"THREATLINT_REPOSITORY": "https://git.example.test/mirror.git"}, 0, ""),
+    ({"THREATLINT_REPOSITORY": "https://git.example.test:8443/mirrors/threatlint.git"}, 0, ""),
     ({"THREATLINT_REF": "main"}, 2, REF_MESSAGE),
     ({"THREATLINT_REF": "v1.2.3"}, 2, REF_MESSAGE),
     ({"THREATLINT_REF": "<reviewed-commit-sha>"}, 2, REF_MESSAGE),
@@ -238,18 +245,53 @@ def test_given_a_gitlab_ref_or_repository_when_the_job_guard_runs_then_only_a_pi
     assert result.stderr.strip() == message
 
 
-# Defect, pinned as it is today: the runtime guard checks only the `https://` prefix, so a
-# repository URL carrying credentials passes it (the input regex refuses it, but a project
-# variable bypasses the input), and grep matches line by line, so a multi-line ref whose first
-# line is a SHA passes the 40-hex check.
+# Project CI/CD variables outrank the job's variables, so the script guard has to refuse what the
+# input regex refuses: user information, a query or a fragment in the repository URL.
+@NEEDS_BASH
+@pytest.mark.parametrize(
+    "repository",
+    [
+        "https://user:secret@github.com/acme/threatlint.git",
+        "https://secret@github.com/acme/threatlint.git",
+        "https://user:secret@git.example.test:8443/mirror.git",
+        "https://github.com@evil.test/acme/threatlint.git",
+        "https://github.com/acme/threatlint.git?token=secret",
+        "https://github.com/acme/threatlint.git#secret",
+        "https://github.com/acme/threatlint.git\nhttps://user:secret@evil.test/t.git",
+        "https://github.com/acme/threatlint.git --upload-pack=secret",
+    ],
+    ids=[
+        "user-and-password",
+        "token-as-user",
+        "credentials-with-port",
+        "host-as-user",
+        "query",
+        "fragment",
+        "multi-line",
+        "whitespace",
+    ],
+)
+def test_given_a_repository_url_the_input_regex_refuses_when_the_job_guard_runs_then_it_exits_2(
+    tmp_path, repository
+):
+    env = {"THREATLINT_REF": SHA, "THREATLINT_REPOSITORY": repository}
+
+    result = _run_bash(tmp_path, _gitlab_item("grep -Eqx"), env)
+
+    assert result.returncode == 2
+    assert result.stderr.strip() == REPOSITORY_MESSAGE
+
+
+# Defect, pinned as it is today: grep matches line by line, so a multi-line ref whose first line
+# is a SHA passes the 40-hex check (the input regex refuses it, but a project variable bypasses
+# the input).
 @NEEDS_BASH
 @pytest.mark.parametrize(
     "variables",
     [
-        {"THREATLINT_REPOSITORY": "https://user:secret@github.com/acme/threatlint.git"},
         {"THREATLINT_REF": f"{SHA}\nmain"},
     ],
-    ids=["credentials-in-url", "multi-line-ref"],
+    ids=["multi-line-ref"],
 )
 def test_given_a_value_the_input_regex_refuses_when_the_job_guard_runs_then_it_still_passes(
     tmp_path, variables

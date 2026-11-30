@@ -99,7 +99,7 @@ spec:
     - unset THREATLINT_GITLAB_TOKEN
     - |
       printf '%s' "$THREATLINT_REF" | grep -Eqx '[0-9a-f]{40}' || { echo "threatlint: threatlint-ref must be a reviewed 40-character commit SHA" >&2; exit 2; }
-      case "$THREATLINT_REPOSITORY" in https://*) ;; *) echo "threatlint: threatlint-repository must be an https URL" >&2; exit 2 ;; esac
+      case "$THREATLINT_REPOSITORY" in *[!A-Za-z0-9._~:/-]*) false ;; https://*) ;; *) false ;; esac || { echo "threatlint: threatlint-repository must be an https URL with no user information, query or fragment" >&2; exit 2; }
     - rm -rf .threatlint && git init -q .threatlint
     - git -C .threatlint fetch -q --depth 1 "$THREATLINT_REPOSITORY" "$THREATLINT_REF" && git -C .threatlint checkout -q FETCH_HEAD
     - |
