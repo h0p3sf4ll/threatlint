@@ -21,10 +21,13 @@ _HELP = {
 }
 
 
-def add_parsers(sub) -> None:
-    """Add every reviewable integration's command (skipping names already taken) and `threatlint integrations`."""
+def add_parsers(sub, reserved: frozenset[str] = frozenset()) -> None:
+    """Add every reviewable integration's command and `threatlint integrations`.
+
+    A command already taken, or reserved for a built-in registered later, is skipped with a warning.
+    """
     for command, integration in registry.reviewable().items():
-        if command in sub.choices:
+        if command in sub.choices or command in reserved:
             print(
                 f"  ! threatlint plugin skipped: command {command!r} is already a Threatlint command",
                 file=sys.stderr,

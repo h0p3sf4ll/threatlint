@@ -584,7 +584,7 @@ def _add_sidekick_parser(sub) -> None:
 def _add_integration_parsers(sub) -> None:
     from threatlint.integrations.cli import add_parsers  # noqa: PLC0415
 
-    add_parsers(sub)
+    add_parsers(sub, reserved=_RESERVED)
 
 
 def _add_redteam_parser(sub) -> None:
@@ -655,6 +655,11 @@ _COMMANDS: tuple[_Command, ...] = (
     _Command((("security-scanner",),), "_add_security_scanner_parser"),
     _Command((("detect-xshell", "detect-2shell", "detect-4shell"),), "_add_detect_xshell_parser"),
 )
+# Built-in names a plugin may never claim, whether registered before or after the integration commands.
+# dojo and sonar are the registry's own built-in commands, so they are not reserved against it.
+_RESERVED = frozenset(
+    name for command in _COMMANDS for names in command.names for name in names
+) - {"dojo", "sonar"}
 _HANDLERS = {
     name: command.handler
     for command in _COMMANDS

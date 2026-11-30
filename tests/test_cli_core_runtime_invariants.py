@@ -62,33 +62,82 @@ def plugin_with_command(monkeypatch):
     registry.reload()
 
 
-# Defect, pinned as it is today: integrations/__init__.py promises that a plugin reusing a
-# built-in command "never breaks the CLI", but integrations/cli.py only checks names already in
-# sub.choices. Commands registered after it (and `integrations` itself) collide in argparse,
-# so build_parser() raises for every command line, including `run`; aliases collide as well.
-@pytest.mark.parametrize(
-    "command",
-    [
-        "integrations",
-        "redteam",
-        "assure",
-        "security-scanner",
-        "detect-xshell",
-        "detect-2shell",
-        "detect-4shell",
-    ],
-)
-def test_given_a_plugin_claiming_a_late_built_in_command_when_the_parser_builds_then_it_raises(
-    cli, plugin_with_command, monkeypatch, command
+LATE_BUILT_INS = [
+    "integrations",
+    "redteam",
+    "assure",
+    "security-scanner",
+    "detect-xshell",
+    "detect-2shell",
+    "detect-4shell",
+]
+
+
+# integrations/__init__.py promises that a plugin reusing a built-in command "never breaks the CLI".
+# Built-in names registered after the integration commands (and `integrations` itself, and aliases)
+# are reserved, so the plugin is skipped with the same warning an early collision prints.
+@pytest.mark.parametrize("command", LATE_BUILT_INS)
+def test_given_a_plugin_claiming_a_late_built_in_command_when_main_runs_then_the_built_in_wins(
+    cli, plugin_with_command, monkeypatch, capsys, command
 ):
+    from threatlint import integrations as registry
+
+    monkeypatch.setenv("THREATLINT_DISABLE_PLUGINS", "1")
+    registry.reload()
+    built_in = _command_parser(cli.build_parser(), command)
     plugin_with_command(command)
-    conflict = rf"conflicting subparser( alias)?: {command}"
-    with pytest.raises(argparse.ArgumentError, match=conflict):
-        cli.build_parser()
-    monkeypatch.setattr(cli, "cmd_run", lambda args: pytest.fail("dispatch must not be reached"))
+    parser = cli.build_parser()
+    claimed = _command_parser(parser, command)
+    handler = "integration_handler"
+    assert claimed.get_default(handler) is built_in.get_default(handler)
+    assert claimed.format_help() == built_in.format_help()
+    warnings = capsys.readouterr().err
+    assert f"command {command!r} is already a Threatlint command" in warnings
+    seen = []
+    monkeypatch.setattr(cli, "cmd_run", lambda args: seen.append(args.mode) or 0)
     monkeypatch.setattr(sys, "argv", ["threatlint", "run", "threat-model"])
-    with pytest.raises(argparse.ArgumentError):
+    with pytest.raises(SystemExit) as exit_info:
         cli.main()
+    assert exit_info.value.code == 0
+    assert seen == ["threat-model"]
+
+
+def test_given_the_reserved_names_then_they_are_every_built_in_except_the_registry_commands(cli):
+    names = {name for row in cli._COMMANDS for group in row.names for name in group}
+    assert cli._RESERVED == frozenset(names - {"dojo", "sonar"})
+    assert "integrations" in cli._RESERVED
+    assert {"detect-2shell", "detect-4shell"} <= cli._RESERVED
+    assert not {"dojo", "sonar"} & cli._RESERVED
+
+
+def test_given_plugins_disabled_when_the_parser_builds_then_dojo_and_sonar_are_still_commands(
+    cli, monkeypatch
+):
+    from threatlint import integrations as registry
+
+    monkeypatch.setenv("THREATLINT_DISABLE_PLUGINS", "1")
+    registry.reload()
+    parser = cli.build_parser()
+    for command in ("dojo", "sonar"):
+        assert _command_parser(parser, command).get_default("integration") is not None
+
+
+# A reserved name stops the plugin's command, but the registry still lists the plugin with the
+# command it claims (as it already did for early collisions).
+def test_given_a_plugin_claiming_a_reserved_name_when_integrations_are_listed_then_it_keeps_its_claim(
+    cli, plugin_with_command, monkeypatch, capsys
+):
+    import json
+
+    plugin_with_command("redteam")
+    monkeypatch.setattr(sys, "argv", ["threatlint", "integrations", "list", "--json"])
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main()
+    assert exit_info.value.code == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert {"name": "claimant-findings", "command": "redteam"}.items() <= next(
+        row for row in rows if row["name"] == "claimant-findings"
+    ).items()
 
 
 EARLY_BUILT_INS = [
