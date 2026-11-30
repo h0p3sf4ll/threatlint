@@ -16,6 +16,8 @@ import tomllib
 from importlib import resources
 from pathlib import Path
 
+import pytest
+
 from threatlint import gitlab_login, run_context
 from threatlint.detect_xshell import fleet
 from threatlint.integrations.findings_management.defectdojo import DefectDojo
@@ -112,12 +114,9 @@ def test_given_a_gate_whose_providers_moved_into_a_constant_when_collected_then_
         '    return target.get("scm") not in PROVIDERS\n',
         encoding="utf-8",
     )
-    try:
+    with pytest.raises(AssertionError) as error:
         _scm_gates(module)
-    except AssertionError as error:
-        message = str(error)
-    else:
-        raise AssertionError("_scm_gates accepted a gate it cannot read")
+    message = str(error.value)
     assert message.startswith("moved_gate.py:5: ")
     assert "inline literal tuple" in message and "resolve the constant" in message
 

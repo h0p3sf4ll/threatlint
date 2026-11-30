@@ -149,7 +149,11 @@ def network_guard(monkeypatch):
     No proxy is inherited either: the *_proxy variables are removed and urllib.request.getproxies answers {}.
 
     A test that patches socket.getaddrinfo, socket.create_connection, the socket class or one of its methods itself
-    replaces this guard for its own run. A refusal the code under test swallowed still fails the test when it ends.
+    replaces this guard for its own run. A refusal the code under test swallowed still fails the test when it ends,
+    so one the test let through is reported twice: as its failure, and as an error at teardown.
+
+    Not covered: UDP sends, the older resolver calls (socket.gethostbyname and its relatives), asyncio's proactor
+    connects on Windows, and child processes, which only inherit the proxy-free environment.
     """
     guard = _NetworkGuard()
     guard.install(monkeypatch)

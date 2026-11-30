@@ -119,16 +119,13 @@ def test_given_the_guard_when_an_ip_address_is_spelled_to_getaddrinfo_then_nothi
 
 @pytest.mark.skipif(not socket.has_ipv6, reason="IPv6 is unavailable on this system")
 def test_given_the_guard_when_connecting_to_ipv6_loopback_then_it_is_allowed(network_guard):
-    try:
-        listener = _listener(socket.AF_INET6, "::1")
-        address = listener.__enter__()
-    except OSError as error:
-        pytest.skip(f"::1 cannot be bound here ({error.__class__.__name__})")
-    try:
+    with contextlib.ExitStack() as stack:
+        try:
+            address = stack.enter_context(_listener(socket.AF_INET6, "::1"))
+        except OSError as error:
+            pytest.skip(f"::1 cannot be bound here ({error.__class__.__name__})")
         with socket.create_connection(address, timeout=5):
             pass
-    finally:
-        listener.__exit__(None, None, None)
     assert network_guard.blocked == []
 
 

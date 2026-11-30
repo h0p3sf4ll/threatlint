@@ -25,6 +25,7 @@ HTTP_400_MESSAGE = (
 HTTP_422_MESSAGE = (
     "Model request failed (HTTP 422). Check the API key, model access, and provider region."
 )
+REJECTION_MESSAGES = {400: HTTP_400_MESSAGE, 422: HTTP_422_MESSAGE}
 EPHEMERAL = {"type": "ephemeral"}
 IMAGE = {
     "type": "image",
@@ -201,7 +202,7 @@ def test_given_a_400_or_422_on_the_second_turn_after_a_tool_ran_when_run_then_no
     script = _Script(_turn("Look.", "app.py"), _http_error(status), _turn("Report."))
     with pytest.raises(claude_api.MessagesError) as error:
         _run(endpoint, script, _repo(tmp_path))
-    assert str(error.value) == HTTP_400_MESSAGE.replace("400", str(status))
+    assert str(error.value) == REJECTION_MESSAGES[status]
     assert len(script.requests) == 2 and executed == ["Read"]
 
 
@@ -608,22 +609,26 @@ def _chain(error):
     return found
 
 
-@pytest.mark.parametrize("second", [_http_error(400), OSError("synthetic network failure")])
+@pytest.mark.parametrize(
+    "second",
+    [
+        pytest.param(_http_error(422), id="http-422"),
+        pytest.param(OSError("synthetic network failure"), id="network"),
+    ],
+)
 def test_given_a_bedrock_retry_that_fails_when_run_then_the_first_rejection_is_not_in_its_exception_chain(
     second,
 ):
+    # The first rejection is the only HTTP 400 in the run, so its status marks it wherever it hides.
     script = _Script(_http_error(400), second)
     with pytest.raises(claude_api.MessagesError) as error:
         _run(BEDROCK_URL, script)
     assert len(script.requests) == 2
-    chain = _chain(error.value)
-    assert sum(isinstance(item, claude_api._HttpStatusError) for item in chain) == (
-        1 if isinstance(second, urllib.error.HTTPError) else 0
-    )
-    assert not any(
-        isinstance(item, urllib.error.HTTPError) and item.code == 400 and item is not second
-        for item in chain
-    )
+    # _chain follows __cause__ and __context__ even where "from None" keeps them out of a traceback.
+    statuses = [
+        getattr(item, "status", getattr(item, "code", None)) for item in _chain(error.value)
+    ]
+    assert 400 not in statuses
 
 
 def _tool_turn(*calls):
