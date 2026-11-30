@@ -360,27 +360,32 @@ describe('Feature: the Semgrep AVIT bridge to the Python CLI', () => {
     assert.equal(calls.length, 0);
   });
 
-  // Defect, pinned as it is today: the model name is only checked for length and emptiness,
-  // so a "-"-leading value reaches argv right after --model as an option-like value, while
-  // the AWS profile beside it is refused for the same thing.
-  it('Scenario: Given a model name that starts with "-", when the shared review runs, '
-    + 'then it reaches the CLI right after --model', async () => {
+  // The model name follows the rule the CI entry points apply ([A-Za-z0-9._:/@-], at most 120
+  // characters) and may not start with "-", so it never reaches argv as an option-like value.
+  it('Scenario: Given a model name that starts with "-" or is outside the allowed characters, '
+    + 'when the shared review is asked for, then it is refused before the CLI runs', async () => {
     const calls = [];
     const threatlintCli = async args => {
       calls.push(args);
       return { code: 0, stdout: completed, stderr: '' };
     };
-    for (const model of ['--yes', '-p']) {
+    const refused = ['--yes', '-p', '-', ' --yes', '--model=evil', 'has space', 'a;b', 'x'.repeat(121)];
+    for (const model of refused) {
+      await assert.rejects(scan.reviewSemgrepAvit(AVIT, {
+        body: { provider: 'claude-code', model },
+        credentials: CREDENTIALS,
+        integrations: { threatlintCli },
+      }), /Invalid model name/, model);
+    }
+    assert.equal(calls.length, 0);
+    const accepted = ['claude-opus-5-5', 'us.anthropic.claude:1', 'org/model@v1', 'x'.repeat(120)];
+    for (const model of accepted) {
       await scan.reviewSemgrepAvit(AVIT, {
         body: { provider: 'claude-code', model },
         credentials: CREDENTIALS,
         integrations: { threatlintCli },
       });
     }
-    assert.equal(calls.length, 2);
-    for (const [args, model] of [[calls[0], '--yes'], [calls[1], '-p']]) {
-      const at = args.indexOf('--model');
-      assert.deepEqual(args.slice(at, at + 2), ['--model', model]);
-    }
+    assert.deepEqual(calls.map(args => args[args.indexOf('--model') + 1]), accepted);
   });
 });

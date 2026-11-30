@@ -991,7 +991,10 @@ async function reviewSemgrepAvit(avit, { job = {}, body = {}, credentials, integ
   const env = { THREATLINT_SNOW_INSTANCE: credentials.instance, THREATLINT_SNOW_CLIENT_ID: credentials.clientId, THREATLINT_SNOW_CLIENT_SECRET: credentials.clientSecret };
   if (settings.key) env[{ claude: 'ANTHROPIC_API_KEY', copilot: 'COPILOT_GITHUB_TOKEN' }[provider] || 'ANTHROPIC_API_KEY'] = settings.key;
   const args = ['run', 'fp-review', '--provider', provider, '--avit', avit, '--resolve-avits', '--yes'];
-  if (settings.model) args.push('--model', settings.model);
+  if (settings.model) {
+    if (!/^[A-Za-z0-9._:/@][A-Za-z0-9._:/@-]{0,119}$/.test(settings.model)) fail('Invalid model name');
+    args.push('--model', settings.model);
+  }
   if (body.awsProfile) {
     if (!/^[\w.@+][\w.@+-]{0,127}$/.test(body.awsProfile)) fail('Invalid AWS profile name');
     args.push('--aws-profile', body.awsProfile);
