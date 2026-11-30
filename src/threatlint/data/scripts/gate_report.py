@@ -44,15 +44,23 @@ class Finding(NamedTuple):
 HEADING_RE = re.compile(r'(?m)^#{3,5}\s+\[([A-Z]{2,3}-\d+)\]\s+[—\-–]+\s+(.+)$')
 
 
+def field_value(block, name, ranks):
+    """First known value of a field: **Name**: X, **Name:** X, __Name__: X, | Name | X |, Name: X; any letter case."""
+    pattern = r'(?im)(?:(?:\*\*|__)' + name + r'[ \t]*:?[ \t]*(?:\*\*|__)|^[ \t>*+\-|]*' + name + r'\b)[\s*_`:|]*([A-Za-z]+)'
+    for match in re.finditer(pattern, block):
+        if match.group(1).upper() in ranks:
+            return match.group(1).upper()
+    return 'UNKNOWN'
+
+
 def parse_findings(text):
     findings = []
     positions = [(m.start(), m.group(1), m.group(2).strip()) for m in HEADING_RE.finditer(text)]
     for i, (start, fid, title) in enumerate(positions):
         end = positions[i + 1][0] if i + 1 < len(positions) else len(text)
         block = text[start:end]
-        sev_m = re.search(r'\*\*Severity\*\*[:\s]+([A-Z]+)', block)
-        conf_m = re.search(r'\*\*Confidence\*\*[:\s]+([A-Z]+)', block)
-        findings.append(Finding(fid, title, sev_m.group(1) if sev_m else 'UNKNOWN', conf_m.group(1) if conf_m else 'UNKNOWN'))
+        findings.append(Finding(fid, title, field_value(block, 'Severity', SEVERITY_RANK),
+                                field_value(block, 'Confidence', CONFIDENCE_RANK)))
     return findings
 
 

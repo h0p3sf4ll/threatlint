@@ -423,20 +423,61 @@ def _gate_exit(gate, tmp_path, monkeypatch, capsys, text, *args):
 HEADING = "#### [CR-001] — Unsigned webhook\n"
 
 
-# Defect, pinned as it is today: severity written in a format the parser does not read gates as
-# UNKNOWN (rank 0), and a report with no finding headings passes, even in fail mode.
 @pytest.mark.parametrize(
     "text",
     [
         HEADING + "**Severity:** HIGH\n**Confidence:** CONFIRMED\n",
         HEADING + "**Severity**: high\n**Confidence**: confirmed\n",
+        HEADING + "**Severity:** High\n**Confidence:** Plausible\n",
         HEADING + "| **Severity** | HIGH |\n| **Confidence** | CONFIRMED |\n",
-        "",
-        "## Findings\n\n1. Unsigned webhook — HIGH, CONFIRMED\n",
+        HEADING + "| Severity | high |\n| Confidence | confirmed |\n",
+        HEADING + "- **Severity:** `HIGH`\n- **Confidence:** `CONFIRMED`\n",
+        HEADING + "__Severity__: HIGH\n__Confidence__: CONFIRMED\n",
+        HEADING + "Severity: HIGH\nConfidence: CONFIRMED\n",
+        HEADING + "**Severity**: HIGH | **Confidence**: CONFIRMED\n",
+        HEADING + "**Severity:** **CRITICAL**\n**Confidence:** **CONFIRMED**\n",
     ],
-    ids=["bold-colon", "lower-case", "table-row", "empty", "no-headings"],
+    ids=[
+        "bold-colon",
+        "lower-case",
+        "title-case",
+        "table-row",
+        "plain-table-row",
+        "list-backticks",
+        "underscore-bold",
+        "plain-field",
+        "one-line",
+        "bold-value",
+    ],
 )
-def test_given_an_unreadable_severity_when_the_gate_runs_in_fail_mode_then_it_passes(
+def test_given_a_formatting_variant_of_the_fields_when_the_gate_runs_in_fail_mode_then_it_blocks(
+    gate, tmp_path, monkeypatch, capsys, text
+):
+    code, out = _gate_exit(gate, tmp_path, monkeypatch, capsys, text)
+
+    assert code == 1
+    assert "gate: BLOCK — 1 finding(s) at or above HIGH/PLAUSIBLE" in out
+
+
+def test_given_a_prior_severity_field_when_the_gate_runs_then_only_the_current_severity_counts(
+    gate, tmp_path, monkeypatch, capsys
+):
+    text = HEADING + "**Prior Severity**: CRITICAL\n**Severity**: low\n**Confidence**: CONFIRMED\n"
+
+    code, out = _gate_exit(gate, tmp_path, monkeypatch, capsys, text)
+
+    assert code == 0
+    assert out.startswith("gate: PASS — 1 finding(s) total")
+
+
+# Defect, pinned as it is today: a report with no finding headings passes, even in fail mode.
+# Whether an empty or heading-less report should fail the gate is an open product decision.
+@pytest.mark.parametrize(
+    "text",
+    ["", "## Findings\n\n1. Unsigned webhook — HIGH, CONFIRMED\n"],
+    ids=["empty", "no-headings"],
+)
+def test_given_a_report_without_finding_headings_when_the_gate_runs_in_fail_mode_then_it_passes(
     gate, tmp_path, monkeypatch, capsys, text
 ):
     code, out = _gate_exit(gate, tmp_path, monkeypatch, capsys, text)
