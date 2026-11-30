@@ -254,9 +254,12 @@ async function grepTool(root, input) {
     ? [target]
     : walkFiles(target).map(file => path.join(target, file));
   // Use Git's native regex engine rather than an unbounded model-controlled JavaScript regex.
-  const selected = files
-    .filter(file => fs.statSync(file).size <= GREP_FILE_MAX_BYTES)
-    .slice(0, GREP_MAX_FILES);
+  // Files are checked in order and checking stops at the cap, so files past it are never statted.
+  const selected = [];
+  for (const file of files) {
+    if (selected.length >= GREP_MAX_FILES) break;
+    if (fs.statSync(file).size <= GREP_FILE_MAX_BYTES) selected.push(file);
+  }
   const flags = String(input.flags || '').includes('i') ? '-nHiE' : '-nHE';
   try {
     const result = await grepBatches(root, flags, input.pattern, selected);
