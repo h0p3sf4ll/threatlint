@@ -279,11 +279,30 @@ def test_given_a_very_long_error_when_it_is_shown_then_it_is_cut_to_500_characte
     assert safe_error(RuntimeError("x" * 900)) == "x" * 500
 
 
-# Defect, pinned as it is today: "Authorization: Bearer <token>" redacts only the word "Bearer",
-# so the token itself is still shown.
-def test_given_a_bearer_authorization_header_when_an_error_is_shown_then_the_token_survives():
-    shown = safe_error(RuntimeError("Authorization: Bearer synthetic-bearer-token"))
-    assert shown == "Authorization=[REDACTED] synthetic-bearer-token"
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Authorization: Bearer synthetic-bearer-token", "Authorization=[REDACTED]"),
+        ("authorization=bearer synthetic-bearer-token", "authorization=[REDACTED]"),
+        ("Authorization:Bearer   synthetic-bearer-token next", "Authorization=[REDACTED] next"),
+        ("Proxy-Authorization: Bearer synthetic-bearer-token", "Proxy-Authorization=[REDACTED]"),
+        ("Authorization: Basic c3ludGhldGljLWJlYXJlci10b2tlbg==", "Authorization=[REDACTED]"),
+        ("Authorization: token synthetic-bearer-token", "Authorization=[REDACTED]"),
+        ("Authorization: TOKEN synthetic-bearer-token", "Authorization=[REDACTED]"),
+        (
+            "{'Authorization': 'Bearer synthetic-bearer-token'}",
+            "{'Authorization': 'Bearer [REDACTED]'}",
+        ),
+        ("sent Bearer synthetic-bearer-token upstream", "sent Bearer [REDACTED] upstream"),
+    ],
+)
+def test_given_an_authorization_credential_when_an_error_is_shown_then_the_credential_is_redacted(
+    message, expected
+):
+    shown = safe_error(RuntimeError(message))
+    assert shown == expected
+    assert "synthetic-bearer-token" not in shown
+    assert "c3ludGhldGljLWJlYXJlci10b2tlbg" not in shown
 
 
 def _headless_args():

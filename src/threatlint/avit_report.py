@@ -143,7 +143,9 @@ def report_line(report: str, avit: str, expected_path: str = "") -> int | None:
 def safe_error(exc: Exception) -> str:
     """Keep actionable diagnostics without echoing likely credential values."""
     message = str(exc).replace("\n", " ")[:500]
-    message = re.sub(r"(?i)\b(password|passwd|client[_-]?secret|api[_-]?key|access[_-]?token|authorization)\b\s*[:=]\s*\S+",
-                     r"\1=[REDACTED]", message)
+    # An Authorization value is "<scheme> <credential>": redact the credential, not just the scheme word.
+    message = re.sub(r"(?i)\b(password|passwd|client[_-]?secret|api[_-]?key|access[_-]?token|authorization)\b\s*[:=]\s*"
+                     r"(?:(?:bearer|basic|token)\s+)?\S+", r"\1=[REDACTED]", message)
+    message = re.sub(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]+", r"\1 [REDACTED]", message)
     message = re.sub(r"\b(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]+", "[REDACTED]", message)
     return message or type(exc).__name__
