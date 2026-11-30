@@ -21,6 +21,9 @@ ENDPOINTS = [claude_api.ANTHROPIC_MESSAGES_URL, BEDROCK_URL]
 HTTP_400_MESSAGE = (
     "Model request failed (HTTP 400). Check the API key, model access, and provider region."
 )
+HTTP_422_MESSAGE = (
+    "Model request failed (HTTP 422). Check the API key, model access, and provider region."
+)
 
 
 def _sse(*events):
@@ -164,9 +167,10 @@ def test_given_the_bedrock_endpoint_when_the_first_request_answers_400_twice_the
     assert b"cache_control" not in script.requests[1].data
 
 
+@pytest.mark.parametrize("status", [400, 422])
 @pytest.mark.parametrize("endpoint", ENDPOINTS)
-def test_given_a_400_on_the_second_turn_after_a_tool_ran_when_run_then_nothing_is_repeated(
-    endpoint, tmp_path, monkeypatch
+def test_given_a_400_or_422_on_the_second_turn_after_a_tool_ran_when_run_then_nothing_is_repeated(
+    endpoint, status, tmp_path, monkeypatch
 ):
     executed = []
     real_execute = claude_api._execute_tool
@@ -175,10 +179,10 @@ def test_given_a_400_on_the_second_turn_after_a_tool_ran_when_run_then_nothing_i
         "_execute_tool",
         lambda root, name, args: executed.append(name) or real_execute(root, name, args),
     )
-    script = _Script(_turn("Look.", "app.py"), _http_error(400), _turn("Report."))
+    script = _Script(_turn("Look.", "app.py"), _http_error(status), _turn("Report."))
     with pytest.raises(claude_api.MessagesError) as error:
         _run(endpoint, script, _repo(tmp_path))
-    assert str(error.value) == HTTP_400_MESSAGE
+    assert str(error.value) == HTTP_400_MESSAGE.replace("400", str(status))
     assert len(script.requests) == 2 and executed == ["Read"]
 
 
@@ -540,6 +544,32 @@ def test_given_bedrock_rejects_the_first_cached_request_when_run_then_one_uncach
     assert all(request.full_url == BEDROCK_URL for request in script.requests)
     headers = [dict(request.header_items()) for request in script.requests]
     assert headers[0] == headers[1] == headers[2]
+
+
+def test_given_bedrock_answers_422_to_the_first_cached_request_when_run_then_one_uncached_retry_carries_the_run():
+    script = _Script(_http_error(422), _turn("Report."))
+    assert _run(BEDROCK_URL, script) == "Report."
+    assert len(script.requests) == 2
+    assert _markers(script.bodies[0]) == [EPHEMERAL, EPHEMERAL]
+    assert b"cache_control" not in script.requests[1].data
+    assert script.bodies[1]["system"] == "synthetic system prompt"
+
+
+def test_given_the_bedrock_endpoint_when_the_first_request_answers_422_twice_then_one_retry_fails():
+    script = _Script(_http_error(422), _http_error(422), _turn("Report."))
+    with pytest.raises(claude_api.MessagesError) as error:
+        _run(BEDROCK_URL, script)
+    assert str(error.value) == HTTP_422_MESSAGE and "private-upstream-body" not in str(error.value)
+    assert len(script.requests) == 2
+    assert b"cache_control" not in script.requests[1].data
+
+
+def test_given_the_direct_anthropic_url_when_the_first_request_answers_422_then_one_request_fails():
+    script = _Script(_http_error(422), _turn("Report."))
+    with pytest.raises(claude_api.MessagesError) as error:
+        _run(claude_api.ANTHROPIC_MESSAGES_URL, script)
+    assert str(error.value) == HTTP_422_MESSAGE
+    assert len(script.requests) == 1
 
 
 @pytest.mark.parametrize("status", [401, 403, 429, 500])

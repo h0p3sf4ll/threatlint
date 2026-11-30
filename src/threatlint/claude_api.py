@@ -246,7 +246,7 @@ class _Turn:
 
 
 # Prompt-cache breakpoints, the twins of web/lib/prompt-cache.cjs (_cached_system is cachedSystem,
-# _has_content hasContent, _as_text_block asTextBlock, _cached_messages cachedMessages, and
+# _has_content hasContent, _as_text_block asTextBlockMessage, _cached_messages cachedMessages, and
 # _cache_fallback_allowed cacheFallbackAllowed). The cache prefix renders tools, then system, then
 # messages: one marker on the system block caches the tools with it, and one on the last
 # non-empty block of the newest user message caches the conversation so far. That is two
@@ -330,9 +330,14 @@ def _request_body(
     }
 
 
+# The statuses with which a route rejects cache_control: 400, or the 422 that gateways built on
+# strict request models answer to an unknown field. The twin of CACHE_REJECTED in web/lib/providers.cjs.
+_CACHE_REJECTED = frozenset({400, 422})
+
+
 def _cache_fallback_allowed(endpoint: str) -> bool:
-    """Whether a first-turn HTTP 400 may be retried once without cache_control: on every route but
-    the direct Anthropic API (in Python, that is the Bedrock runtime endpoint)."""
+    """Whether a first-turn HTTP 400 or 422 may be retried once without cache_control: on every
+    route but the direct Anthropic API (in Python, that is the Bedrock runtime endpoint)."""
     return endpoint != ANTHROPIC_MESSAGES_URL
 
 
@@ -426,9 +431,9 @@ def run_agent(
     ]
     # Every request carries the two cache breakpoints; `messages` itself stays unmarked, and the
     # system prompt and tools are the same bytes on every turn. Bedrock may reject cache_control, so
-    # there an HTTP 400 to the first request of the run (before any event or tool) is retried once
-    # without markers, on the same endpoint with the same headers, and the run stays uncached. Only
-    # the status decides; the body is never read. The direct Anthropic API never retries.
+    # there an HTTP 400 or 422 to the first request of the run (before any event or tool) is retried
+    # once without markers, on the same endpoint with the same headers, and the run stays uncached.
+    # Only the status decides; the body is never read. The direct Anthropic API never retries.
     cache = True
     fallback = _cache_fallback_allowed(endpoint)
 
@@ -441,7 +446,7 @@ def run_agent(
         try:
             turn = send()
         except _HttpStatusError as error:
-            if not (fallback and error.status == 400):
+            if not (fallback and error.status in _CACHE_REJECTED):
                 raise
             retry = True
         if retry:
