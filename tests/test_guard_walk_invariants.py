@@ -1,0 +1,228 @@
+"""Feature: the guard's directory walk keeps its order, its skipped folders and its path strings.
+
+Characterisation pins for threatlint.guard.iter_files over a directory: which files come out, in which order and
+spelled how. The oracle below is the walk as it was written before any optimisation (every entry under the root,
+sorted as Paths, then filtered), so a faster walk must give exactly the same list on every operating system.
+"""
+
+import os
+import random
+import sys
+from pathlib import Path
+
+import pytest
+
+from threatlint import guard
+from threatlint.guard import scanning
+
+EVAL_LINE = "result = eval(user_input)\n"
+
+
+def _rglob_oracle(root):
+    """The original walk: sorted rglob, no skipped ancestor below the root, a regular file, a scannable name."""
+    root = Path(root)
+    return [
+        path
+        for path in sorted(root.rglob("*"))
+        if not any(part in scanning.SKIP_DIRS for part in path.relative_to(root).parts[:-1])
+        and path.is_file()
+        and scanning._scannable(path)
+    ]
+
+
+def _write(path, text=EVAL_LINE):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _relative(root, paths):
+    return [Path(path).relative_to(root).as_posix() for path in paths]
+
+
+def _walked(root):
+    return list(guard.iter_files([str(root)]))
+
+
+def test_given_files_and_folders_sharing_a_prefix_when_walked_then_paths_sort_part_by_part(
+    tmp_path,
+):
+    for name in ("a.py", "a-b.py", "a/z.py", "b/c.py"):
+        _write(tmp_path / name)
+
+    assert _relative(tmp_path, _walked(tmp_path)) == ["a/z.py", "a-b.py", "a.py", "b/c.py"]
+
+
+def test_given_names_differing_in_case_when_walked_then_only_windows_folds_case_when_sorting(
+    tmp_path,
+):
+    _write(tmp_path / "B.py")
+    _write(tmp_path / "a.py")
+
+    expected = ["a.py", "B.py"] if os.name == "nt" else ["B.py", "a.py"]
+    assert _relative(tmp_path, _walked(tmp_path)) == expected
+
+
+def test_given_skipped_folder_names_at_any_depth_when_walked_then_only_exact_names_are_skipped(
+    tmp_path,
+):
+    for name in ("src/node_modules/x.js", "a/b/.git/hook.py", "Build/m.py", "build.py", "keep.py"):
+        _write(tmp_path / name)
+
+    assert _relative(tmp_path, _walked(tmp_path)) == ["Build/m.py", "build.py", "keep.py"]
+
+
+def test_given_a_scan_root_named_like_a_skipped_folder_when_walked_then_its_files_are_yielded(
+    tmp_path,
+):
+    root = tmp_path / "node_modules"
+    _write(root / "x.js")
+    _write(root / "deep" / "y.py")
+
+    assert _relative(root, _walked(root)) == ["deep/y.py", "x.js"]
+
+
+def test_given_hidden_folders_and_files_when_walked_then_they_are_yielded(tmp_path):
+    _write(tmp_path / ".github" / "workflows" / "ci.yml", "on: push\n")
+    _write(tmp_path / ".env", "API_KEY=x\n")
+
+    assert _relative(tmp_path, _walked(tmp_path)) == [".env", ".github/workflows/ci.yml"]
+
+
+def test_given_a_relative_dot_root_when_walked_then_paths_carry_no_dot_prefix(
+    tmp_path, monkeypatch
+):
+    _write(tmp_path / "pkg" / "mod.py")
+    _write(tmp_path / "top.py")
+    monkeypatch.chdir(tmp_path)
+
+    found = [str(path) for path in guard.iter_files(["."])]
+
+    assert found == [os.path.join("pkg", "mod.py"), "top.py"]
+
+
+def test_given_a_root_with_a_trailing_separator_when_walked_then_the_path_strings_are_unchanged(
+    tmp_path,
+):
+    _write(tmp_path / "pkg" / "mod.py")
+
+    plain = [str(path) for path in guard.iter_files([str(tmp_path)])]
+    trailing = [str(path) for path in guard.iter_files([str(tmp_path) + os.sep])]
+
+    assert trailing == plain == [str(tmp_path / "pkg" / "mod.py")]
+
+
+def test_given_a_root_spelled_with_forward_slashes_when_walked_then_paths_keep_the_root_spelling(
+    tmp_path,
+):
+    _write(tmp_path / "pkg" / "mod.py")
+    raw = tmp_path.as_posix()
+
+    found = list(guard.iter_files([raw]))
+
+    assert found == _rglob_oracle(raw)
+    assert [str(path) for path in found] == [str(Path(raw) / "pkg" / "mod.py")]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows folds the case of an existing folder")
+def test_given_a_root_spelled_in_another_case_when_walked_then_paths_keep_the_callers_spelling(
+    tmp_path,
+):
+    _write(tmp_path / "web" / "pkg" / "mod.py")
+    raw = str(tmp_path / "WEB")
+
+    found = list(guard.iter_files([raw]))
+
+    assert found == _rglob_oracle(raw)
+    assert [str(path) for path in found] == [os.path.join(raw, "pkg", "mod.py")]
+
+
+def test_given_a_folder_and_a_file_inside_it_when_both_are_listed_then_each_input_is_walked_in_turn(
+    tmp_path,
+):
+    _write(tmp_path / "a.py")
+    _write(tmp_path / "b.py")
+
+    found = list(guard.iter_files([str(tmp_path), str(tmp_path / "a.py")]))
+
+    assert _relative(tmp_path, found) == ["a.py", "b.py", "a.py"]
+
+
+def test_given_names_differing_only_in_case_when_the_filesystem_keeps_both_then_both_are_yielded(
+    tmp_path,
+):
+    _write(tmp_path / "a.py")
+    _write(tmp_path / "A.py")
+    if len(os.listdir(tmp_path)) < 2:
+        pytest.skip("this filesystem folds case, so the two names are one file")
+
+    found = _walked(tmp_path)
+
+    assert found == _rglob_oracle(tmp_path)
+    assert sorted(_relative(tmp_path, found)) == ["A.py", "a.py"]
+
+
+_ALPHABET = "aAbBzZ-._09"
+_SUFFIXES = (".py", ".PY", ".js", ".md", ".bin", ".png", "", ".env", ".Yml")
+
+
+def _seed_tree(root, *, seed=1729, count=200):
+    """A reproducible tree of mixed-case names with '-', '.', '_' and digits, and skipped folders at depths 0-3."""
+    rng = random.Random(seed)
+    folders = [root]
+    taken = set()
+    made = 0
+    while made < count:
+        parent = rng.choice(folders)
+        depth = len(parent.relative_to(root).parts)
+        roll = rng.random()
+        if roll < 0.05 and depth <= 3:
+            name, folder = rng.choice(sorted(scanning.SKIP_DIRS)), True
+        elif roll < 0.35 and depth <= 3:
+            name, folder = "".join(rng.choice(_ALPHABET) for _ in range(rng.randint(1, 4))), True
+        else:
+            stem = "".join(rng.choice(_ALPHABET) for _ in range(rng.randint(1, 4)))
+            name, folder = stem + rng.choice(_SUFFIXES), False
+        # Windows drops trailing dots and spaces, and case-insensitive filesystems merge case-only twins.
+        key = (parent / name).relative_to(root).as_posix().casefold()
+        if name.strip(".") == "" or name.endswith(".") or key in taken:
+            continue
+        taken.add(key)
+        made += 1
+        if folder:
+            (parent / name).mkdir()
+            folders.append(parent / name)
+        else:
+            _write(parent / name, "x = 1\n")
+
+
+def test_given_a_seeded_mixed_tree_when_walked_then_the_result_equals_the_original_walk(tmp_path):
+    _seed_tree(tmp_path)
+
+    found = _walked(tmp_path)
+    everything = [path for path in tmp_path.rglob("*") if path.is_file()]
+
+    assert found == _rglob_oracle(tmp_path)
+    assert 0 < len(found) < len(everything)
+    assert any(
+        set(path.relative_to(tmp_path).parts[:-1]) & scanning.SKIP_DIRS for path in everything
+    )
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="only Linux allows the path length"
+)
+def test_given_two_hundred_nested_folders_when_walked_then_the_deepest_file_is_yielded(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    for _ in range(200):
+        os.mkdir("d")
+        os.chdir("d")
+    Path("deep.py").write_text(EVAL_LINE, encoding="utf-8")
+    deepest = tmp_path.joinpath(*["d"] * 200, "deep.py")
+    os.chdir(tmp_path)
+
+    found = _walked(tmp_path)
+
+    assert found == _rglob_oracle(tmp_path) == [deepest]
