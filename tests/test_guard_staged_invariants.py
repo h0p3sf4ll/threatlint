@@ -77,37 +77,83 @@ def test_given_a_staged_symlink_to_a_file_inside_the_repository_when_guarded_the
     assert _guard(capsys) == (0, [("app.py", "TL-PY-EVAL")])
 
 
-def test_given_a_staged_symlink_to_a_file_outside_the_repository_when_guarded_then_its_target_is_read(
+def test_given_a_staged_symlink_to_a_file_outside_the_repository_when_guarded_then_it_is_not_read(
     repo, capsys, symlink
 ):
     home_file = _write(repo.parent / "home" / "credentials.env", AWS_LINE)
     symlink(repo / "config.env", home_file)
-    _git("add", "config.env")
+    _write(repo / "app.py")
+    _git("add", "config.env", "app.py")
 
-    assert _guard(capsys) == (0, [("config.env", "TL-SECRET-AWS")])
+    assert _guard(capsys) == (0, [("app.py", "TL-PY-EVAL")])
 
 
-def test_given_a_staged_symlink_to_a_folder_outside_the_repository_when_guarded_then_the_folder_is_walked(
+def test_given_a_staged_symlink_to_a_folder_outside_the_repository_when_guarded_then_it_is_not_walked(
     repo, capsys, symlink
 ):
     _write(repo.parent / "home" / "notes" / "keys.env", AWS_LINE)
     symlink(repo / "notes", repo.parent / "home" / "notes", target_is_directory=True)
-    _git("add", "notes")
+    _write(repo / "app.py")
+    _git("add", "notes", "app.py")
 
-    assert _guard(capsys) == (0, [(os.path.join("notes", "keys.env"), "TL-SECRET-AWS")])
+    assert _guard(capsys) == (0, [("app.py", "TL-PY-EVAL")])
 
 
-def test_given_a_staged_file_whose_folder_became_a_link_outside_when_guarded_then_the_linked_file_is_read(
+def test_given_a_staged_file_whose_folder_became_a_link_outside_when_guarded_then_it_is_not_read(
     repo, capsys, symlink
 ):
     _write(repo / "conf" / "app.env", "x=1\n")
-    _git("add", "conf/app.env")
+    _write(repo / "app.py")
+    _git("add", "conf/app.env", "app.py")
     (repo / "conf" / "app.env").unlink()
     (repo / "conf").rmdir()
     _write(repo.parent / "home" / "app.env", AWS_LINE)
     symlink(repo / "conf", repo.parent / "home", target_is_directory=True)
 
-    assert _guard(capsys) == (0, [(os.path.join("conf", "app.env"), "TL-SECRET-AWS")])
+    assert _guard(capsys) == (0, [("app.py", "TL-PY-EVAL")])
+
+
+def test_given_a_staged_file_in_a_subfolder_when_guarded_from_the_repository_root_then_it_is_reported(
+    repo, capsys
+):
+    _write(repo / "pkg" / "deep" / "mod.py")
+    _git("add", "pkg/deep/mod.py")
+
+    assert _guard(capsys) == (0, [(os.path.join("pkg", "deep", "mod.py"), "TL-PY-EVAL")])
+
+
+def test_given_names_bounded_by_a_root_when_listed_then_only_names_whose_real_location_is_inside_come_out(
+    tmp_path, symlink
+):
+    root = tmp_path / "repo"
+    _write(root / "plain.py")
+    _write(root / "real" / "target.py")
+    outside = _write(tmp_path / "home" / "target.py")
+    symlink(root / "inside.py", root / "real" / "target.py")
+    symlink(root / "away.py", outside)
+    symlink(root / "dangling.py", tmp_path / "home" / "missing.py")
+    names = [str(root / name) for name in ("plain.py", "inside.py", "away.py", "dangling.py")]
+
+    assert list(guard.iter_files(names, root=str(root))) == [root / "plain.py", root / "inside.py"]
+    assert [finding.path for finding in guard.scan_paths(names, root=str(root))] == [
+        str(root / "plain.py"),
+        str(root / "inside.py"),
+    ]
+
+
+def test_given_relative_names_behind_a_linked_folder_when_bounded_by_the_working_folder_then_they_are_skipped(
+    tmp_path, symlink, monkeypatch
+):
+    root = tmp_path / "repo"
+    _write(root / "src" / "app.py")
+    _write(tmp_path / "home" / "app.py")
+    symlink(root / "linked", tmp_path / "home", target_is_directory=True)
+    monkeypatch.chdir(root)
+    names = [os.path.join("src", "app.py"), os.path.join("linked", "app.py"), "linked"]
+
+    assert [str(path) for path in guard.iter_files(names, root=".")] == [
+        os.path.join("src", "app.py")
+    ]
 
 
 def test_given_a_symlink_to_a_file_outside_named_on_the_command_line_when_guarded_then_its_target_is_read(

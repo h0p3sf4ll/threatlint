@@ -160,7 +160,7 @@ _NORMCASE_FOLDS_CASE = os.path.normcase("A") == os.path.normcase("a")
 
 
 class _RootBounds:
-    """Whether a path's real location (symlinks and junctions resolved) lies inside a walked root's.
+    """Whether a path's real location (symlinks and junctions resolved) lies inside a root's.
 
     The root's real location is worked out on first use, so a walk that meets no link pays nothing for it.
     """
@@ -252,18 +252,28 @@ def _walk(root: Path) -> Iterable[Path]:
             yield path
 
 
-def iter_files(paths: Iterable[str]) -> Iterable[Path]:
+def iter_files(paths: Iterable[str], *, root: str | None = None) -> Iterable[Path]:
+    """The scannable files under each folder, and each scannable file, named in ``paths``.
+
+    A name is followed wherever it points, as a file named on the command line is. Given ``root``, a name whose
+    real location (links and junctions resolved) lies outside root's is skipped instead, so a link, or a name
+    behind a linked folder, cannot carry the scan out of it.
+    """
+    bounds = _RootBounds(Path(root)) if root is not None else None
     for raw in paths:
-        root = Path(raw)
-        if root.is_dir():
-            yield from _walk(root)
-        elif root.is_file() and _scannable(root):
-            yield root
+        if bounds is not None and not bounds.contains(raw):
+            continue
+        named = Path(raw)
+        if named.is_dir():
+            yield from _walk(named)
+        elif named.is_file() and _scannable(named):
+            yield named
 
 
-def scan_paths(paths: Iterable[str]) -> list[Finding]:
+def scan_paths(paths: Iterable[str], *, root: str | None = None) -> list[Finding]:
+    """Findings for the files iter_files lists, with ``root`` bounding the names as it does there."""
     findings: list[Finding] = []
-    for path in iter_files(paths):
+    for path in iter_files(paths, root=root):
         try:
             if path.stat().st_size > MAX_FILE_BYTES:
                 continue

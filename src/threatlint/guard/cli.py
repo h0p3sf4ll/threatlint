@@ -27,6 +27,19 @@ def staged_files(cwd: str | None = None) -> list[str]:
     return [name for name in result.stdout.split("\0") if name]
 
 
+def _repository_root(cwd: str | None = None) -> str:
+    # Git prints the folder in UTF-8 on every platform; surrogateescape keeps other POSIX bytes as os.fsdecode does.
+    result = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        cwd=cwd,
+        capture_output=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+        check=True,
+    )
+    return result.stdout.rstrip("\r\n")
+
+
 def run_hook(stdin_text: str) -> int:
     """Claude Code PostToolUse hook: exit 2 with findings on stderr so the model fixes them."""
     try:
@@ -61,13 +74,17 @@ def cmd_guard(args) -> int:
             print(f"{rule.id:30} {rule.severity:8} {rule.cwe:8} {rule.message}")
         return 0
     paths = list(args.paths)
+    root = None
     if args.staged:
         try:
             paths = staged_files()
+            # Git stores a link, not what it points to: a staged name that resolves outside the repository is not
+            # what is being committed, so it is not read. Names given on the command line are read as named.
+            root = _repository_root()
         except (OSError, subprocess.CalledProcessError):
             print("threatlint guard: --staged requires a git repository", file=sys.stderr)
             return 2
-    findings = scan_paths(paths or ["."])
+    findings = scan_paths(paths or ["."], root=root)
     rendered = {"text": to_text, "json": to_json, "sarif": to_sarif}[args.format](findings)
     if args.output:
         Path(args.output).write_text(rendered + "\n", encoding="utf-8")
