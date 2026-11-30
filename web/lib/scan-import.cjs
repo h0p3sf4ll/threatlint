@@ -9,6 +9,7 @@
  */
 
 const crypto = require('node:crypto');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -2621,11 +2622,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
 
   function persist() {
     if (!index) return;
-    const temporary = `${index}.${crypto.randomUUID()}.tmp`;
-    fs.writeFileSync(temporary, JSON.stringify([...jobs.values()].slice(-MAX_JOBS), null, 2), {
-      mode: 0o600,
-    });
-    fs.renameSync(temporary, index);
+    writeFileAtomic(index, JSON.stringify([...jobs.values()].slice(-MAX_JOBS), null, 2));
   }
 
   function summary(job, withFindings = true) {

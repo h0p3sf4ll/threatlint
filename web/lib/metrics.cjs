@@ -15,6 +15,7 @@
 
 const { findingType } = require('./finding-types.cjs');
 const crypto = require('node:crypto');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -393,9 +394,7 @@ function createDashboardStore(directory) {
   function persist() {
     if (!file) return;
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-    fs.writeFileSync(temporary, JSON.stringify(dashboards, null, 2), { mode: 0o600 });
-    fs.renameSync(temporary, file);
+    writeFileAtomic(file, JSON.stringify(dashboards, null, 2));
   }
   return {
     list: () => [DEFAULT_DASHBOARD, ...dashboards],

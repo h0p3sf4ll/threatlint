@@ -11,6 +11,7 @@
  */
 
 const crypto = require('node:crypto');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { HttpError } = require('./http.cjs');
@@ -55,11 +56,7 @@ function createConversations({ store, reports, runtime, override }) {
 
   function persist() {
     if (!file) return;
-    const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-    fs.writeFileSync(temporary, JSON.stringify([...conversations.values()], null, 2), {
-      mode: 0o600,
-    });
-    fs.renameSync(temporary, file);
+    writeFileAtomic(file, JSON.stringify([...conversations.values()], null, 2));
   }
 
   function summary({ id, sessionId, title, context, createdAt, updatedAt, messages }) {

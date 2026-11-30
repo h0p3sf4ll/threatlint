@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 
 function createStore(directory) {
   const sessions = new Map();
@@ -35,9 +36,7 @@ function createStore(directory) {
       updatedAt: session.updatedAt,
       reports: session.reports,
     }));
-    const temporary = `${index}.${crypto.randomUUID()}.tmp`;
-    fs.writeFileSync(temporary, JSON.stringify(records, null, 2), { mode: 0o600 });
-    fs.renameSync(temporary, index);
+    writeFileAtomic(index, JSON.stringify(records, null, 2));
   }
   function create(repoPath, isTempRepo = false, tempDir = null) {
     const id = crypto.randomUUID();

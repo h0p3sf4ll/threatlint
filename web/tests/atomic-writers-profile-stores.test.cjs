@@ -22,6 +22,17 @@ function directory(t) {
 
 const leftovers = root => fs.readdirSync(root).filter(name => name.endsWith('.tmp'));
 
+/** Runs action with process.platform reading as `platform` until it settles, then restores it. */
+async function onPlatform(platform, action) {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...descriptor, value: platform });
+  try {
+    return await action();
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor);
+  }
+}
+
 /**
  * Each profile store as { name, file, write(n) }: write(n) performs the nth write through the
  * store's public API and resolves once the store file has been written.
@@ -113,7 +124,7 @@ describe('Feature: profile stores are replaced through a temporary file', () => 
     ]);
   });
 
-  it('Scenario: Given each profile store when it is written then one write goes to a UUID sibling with mode 0600 and no exclusive flag, then one rename onto the store file', async t => {
+  it('Scenario: Given each profile store when it is written then one exclusive write goes to a UUID sibling with mode 0600, then one rename onto the store file', async t => {
     const root = directory(t);
     const { stores, background } = profileStores(root);
     for (const store of stores) {
@@ -138,16 +149,14 @@ describe('Feature: profile stores are replaced through a temporary file', () => 
         const [first, second] = mine.slice(index, index + 2);
         assert.equal(first.op, 'write', store.name);
         assert.match(first.file.slice(store.file.length), TEMPORARY_SUFFIX, store.name);
-        assert.deepEqual(first.options, { mode: 0o600 }, store.name);
+        assert.deepEqual(first.options, { mode: 0o600, flag: 'wx' }, store.name);
         assert.deepEqual(second, { op: 'rename', from: first.file, to: store.file }, store.name);
       }
     }
     await Promise.allSettled(background);
   });
 
-  // Defect, pinned as it is today: these stores write and rename with no cleanup, so a failed
-  // rename leaves its temporary file beside the store.
-  it('Scenario: Given each profile store already written when a later rename fails then the same error surfaces, the store file is unchanged and the temporary file remains', async t => {
+  it('Scenario: Given each profile store already written when a later rename fails then the same error surfaces, the store file is unchanged and no temporary file remains', async t => {
     const root = directory(t);
     const { stores, background } = profileStores(root);
     for (const store of stores) {
@@ -168,9 +177,66 @@ describe('Feature: profile stores are replaced through a temporary file', () => 
       );
       rename.mock.restore();
       assert.deepEqual(fs.readFileSync(store.file), before, store.name);
-      assert.equal(leftovers(path.dirname(store.file)).length, 1, store.name);
+      assert.deepEqual(leftovers(path.dirname(store.file)), [], store.name);
     }
     await Promise.allSettled(background);
+  });
+
+  it('Scenario: Given each profile store on a POSIX platform when it is written then the store file is set to 0600 after each rename', async t => {
+    const root = directory(t);
+    const { stores, background } = profileStores(root);
+    for (const store of stores) {
+      const chmod = t.mock.method(fs, 'chmodSync', () => {});
+      await onPlatform('linux', async () => {
+        await store.write(1);
+        await Promise.allSettled(background);
+      });
+      const calls = chmod.mock.calls
+        .map(call => call.arguments)
+        .filter(([file]) => String(file) === store.file);
+      chmod.mock.restore();
+      assert.ok(calls.length >= 1, store.name);
+      assert.ok(
+        calls.every(([, mode]) => mode === 0o600),
+        store.name,
+      );
+    }
+  });
+
+  it('Scenario: Given each profile store when process.platform reads win32 at write time then chmodSync is never called', async t => {
+    const root = directory(t);
+    const { stores, background } = profileStores(root);
+    for (const store of stores) {
+      const chmod = t.mock.method(fs, 'chmodSync', () => {});
+      await onPlatform('win32', async () => {
+        await store.write(1);
+        await Promise.allSettled(background);
+      });
+      const count = chmod.mock.callCount();
+      chmod.mock.restore();
+      assert.equal(count, 0, store.name);
+    }
+  });
+
+  it('Scenario: Given each profile store already written when chmod fails after the rename then the error surfaces although the new bytes are already on disk and no temporary file remains', async t => {
+    const root = directory(t);
+    const { stores, background } = profileStores(root);
+    for (const store of stores) {
+      await store.write(1);
+      await Promise.allSettled(background);
+      const before = fs.readFileSync(store.file);
+      const chmod = t.mock.method(fs, 'chmodSync', () => {
+        throw Object.assign(new Error('injected chmod failure'), { code: 'EPERM' });
+      });
+      await assert.rejects(
+        onPlatform('linux', () => store.write(2)),
+        /injected chmod failure/,
+        store.name,
+      );
+      chmod.mock.restore();
+      assert.notDeepEqual(fs.readFileSync(store.file), before, store.name);
+      assert.deepEqual(leftovers(path.dirname(store.file)), [], store.name);
+    }
   });
 
   it(
