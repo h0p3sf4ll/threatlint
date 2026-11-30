@@ -267,7 +267,7 @@ def _probed_state(tmp_path, kind, headers):
     return state
 
 
-def test_given_header_text_with_a_secret_when_probed_then_saved_state_keeps_it_raw(
+def test_given_header_text_with_a_secret_when_probed_then_saved_state_redacts_it(
     tmp_path,
 ):
     server = ["Server", f"edge/1.0 token={SECRET}"]
@@ -275,9 +275,12 @@ def test_given_header_text_with_a_secret_when_probed_then_saved_state_keeps_it_r
     dast.save_state(state)
     saved = json.loads((tmp_path / dast.STATE_FILE).read_text(encoding="utf-8"))
     probe = saved["probe"]
-    assert f"RT-DISCLOSE-VERSION: server: edge/1.0 token={SECRET}" in probe["assessment"]["signals"]
+    assert (
+        "RT-DISCLOSE-VERSION: server: edge/1.0 token=<redacted>" in probe["assessment"]["signals"]
+    )
     observations = [item["observation"] for item in probe["passive"]]
-    assert f"server: edge/1.0 token={SECRET}" in observations
+    assert "server: edge/1.0 token=<redacted>" in observations
+    assert SECRET not in json.dumps(probe)
     assert probe["responses"][0]["headers"][1] == ["Server", "edge/1.0 token=<redacted>"]
 
 
@@ -302,34 +305,77 @@ JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlMTIz"
 AWS_KEY_ID = "AKIAABCDEFGHIJKLMNOP"
 
 
+# The '@' of the URL credentials is the 81st character of the header value.
+URL_PAST_CUT = "edge/1.0 " + "x" * 47 + " https://admin:hunter2pw@origin.invalid"
+# The JWT signature starts one character before the 80-character cut.
+JWT_PAST_CUT = "edge/1.0 " + "x" * 20 + " " + JWT
+JWT_PAYLOAD = JWT.split(".")[1]
+# The cookie name holds a JWT whose signature starts at the 80-character cut.
+COOKIE_PAST_CUT = "x" * 30 + " " + JWT + "; Path=/"
+
+
 @pytest.mark.parametrize(
-    ("header", "secret", "redacted"),
+    ("kind", "header", "secret", "line"),
     [
-        (["Server", f"edge/1.0 token={SECRET}"], SECRET, "server: edge/1.0 token=<redacted>"),
         (
+            "disclosure",
+            ["Server", f"edge/1.0 token={SECRET}"],
+            SECRET,
+            "- RT-DISCLOSE-VERSION (INFO): server: edge/1.0 token=<redacted>",
+        ),
+        (
+            "disclosure",
             ["X-Powered-By", f"PHP/8.2 password={SECRET}"],
             SECRET,
-            "x-powered-by: PHP/8.2 password=<redacted>",
+            "- RT-DISCLOSE-VERSION (INFO): x-powered-by: PHP/8.2 password=<redacted>",
         ),
-        (["Server", f"edge/1.0 {JWT}"], JWT, "server: edge/1.0 <redacted jwt>"),
         (
+            "disclosure",
+            ["Server", f"edge/1.0 {JWT}"],
+            JWT,
+            "- RT-DISCLOSE-VERSION (INFO): server: edge/1.0 <redacted jwt>",
+        ),
+        (
+            "disclosure",
             ["Server", f"edge/1.0 {AWS_KEY_ID}"],
             AWS_KEY_ID,
-            "server: edge/1.0 <redacted aws key id>",
+            "- RT-DISCLOSE-VERSION (INFO): server: edge/1.0 <redacted aws key id>",
         ),
         (
+            "disclosure",
             ["Server", "edge/1.0 https://admin:hunter2pw@origin.invalid"],
             "hunter2pw",
-            "server: edge/1.0 https://admin:<redacted>@origin.invalid",
+            "- RT-DISCLOSE-VERSION (INFO): server: edge/1.0 https://admin:<redacted>@origin.invalid",
+        ),
+        (
+            "disclosure",
+            ["Server", URL_PAST_CUT],
+            "hunter2pw",
+            "- RT-DISCLOSE-VERSION (INFO): server: "
+            + ("edge/1.0 " + "x" * 47 + " https://admin:<redacted>@origin.invalid")[:80],
+        ),
+        (
+            "disclosure",
+            ["Server", JWT_PAST_CUT],
+            JWT_PAYLOAD,
+            "- RT-DISCLOSE-VERSION (INFO): server: edge/1.0 " + "x" * 20 + " <redacted jwt>",
+        ),
+        (
+            "cookie",
+            ["Set-Cookie", COOKIE_PAST_CUT],
+            JWT_PAYLOAD,
+            "- RT-COOKIE-FLAGS (LOW): Set-Cookie for "
+            + "x" * 30
+            + " <redacted jwt>; Path lacks HttpOnly, SameSite",
         ),
     ],
 )
 def test_given_a_passive_observation_with_a_secret_when_evidence_is_rendered_then_it_is_redacted(
-    tmp_path, header, secret, redacted
+    tmp_path, kind, header, secret, line
 ):
-    state = _probed_state(tmp_path, "disclosure", (header,))
-    assert any(secret in item["observation"] for item in state["probe"]["passive"])
-    line = f"- RT-DISCLOSE-VERSION (INFO): {redacted}"
+    assert secret in header[1]
+    state = _probed_state(tmp_path, kind, (header,))
+    assert secret not in json.dumps(state["probe"]["passive"])
     for rendered in (evidence_markdown(state), review_request(state)):
         assert line in rendered.splitlines()
         assert secret not in rendered
