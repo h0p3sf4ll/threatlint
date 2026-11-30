@@ -112,6 +112,8 @@ staged selection currently falls back to the current directory. A clean result i
 - Suppress only a verified false positive, naming a rule and reason on the same/preceding line:
   `# threatlint-ignore: TL-PY-SHELL constant command; no user input`.
 - `ALL` is line-scoped, not file-wide. A reason is required.
+- A suppression hides nothing from the rules it does not name: they still match the whole line,
+  comment text included.
 - Fixtures/rule definitions may name specific rules in the first 10 lines:
   `# threatlint-ignore-file: TL-PY-EVAL intentionally insecure fixture`.
 - The extension quick fix inserts a comment **and changes source**. Replace

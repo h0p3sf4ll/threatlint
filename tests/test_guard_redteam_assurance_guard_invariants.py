@@ -74,9 +74,8 @@ def test_given_a_named_rule_then_a_reason_starting_with_all_when_scanned_then_on
     assert _ids(scan_text(line, language="python")) == ["TL-PY-PICKLE"]
 
 
-# Only a suppression comment in the documented form (the token, a colon and a rule id) ends the
-# scanned code. A bare token, a token with no rule id, the token inside a string or a longer word
-# hides nothing, so code after it is still matched.
+# A bare token, a token with no rule id, the token inside a string or a longer word names no rule,
+# so it hides nothing and code after it is still matched.
 @pytest.mark.parametrize(
     "line",
     [
@@ -92,14 +91,39 @@ def test_given_code_after_a_bare_ignore_token_when_scanned_then_that_code_is_mat
     assert _ids(scan_text(line, language="javascript")) == ["TL-JS-EVAL"]
 
 
-# The comment names a different rule, so only the cut at the token keeps eval() out of the match.
-def test_given_the_insecure_call_only_in_the_ignore_comment_when_scanned_then_it_is_not_matched():
-    comment = "reviewed eval(user_input) in comment"
-    line = "value = 1  # threatlint-ignore: TL-PY-PICKLE " + comment
-    control = "value = 1  # " + comment
+JS_EVAL = "eval(userInput);"
 
-    assert _ids(scan_text(control, language="python")) == ["TL-PY-EVAL"]
-    assert scan_text(line, language="python") == []
+
+# A suppression hides code only from the rules it names (or ALL, with a reason). Every other rule
+# scans the whole line, comment included: a reason for another rule, an id no rule has, the token
+# inside a string, and a file suppression on any line are all still matched. A named rule stays
+# silenced.
+@pytest.mark.parametrize(
+    ("language", "text", "expected"),
+    [
+        (
+            "python",
+            "x = 1  # threatlint-ignore: TL-PY-PICKLE reviewed eval(user_input)",
+            ["TL-PY-EVAL"],
+        ),
+        ("javascript", "/* threatlint-ignore: TL-NONE */ " + JS_EVAL, ["TL-JS-EVAL"]),
+        ("javascript", "/* threatlint-ignore: TL-JS-INNERHTML ok */ " + JS_EVAL, ["TL-JS-EVAL"]),
+        ("javascript", 'const s = "threatlint-ignore: TL-X r"; ' + JS_EVAL, ["TL-JS-EVAL"]),
+        ("javascript", "/* threatlint-ignore-file: TL-NONE r */ " + JS_EVAL, ["TL-JS-EVAL"]),
+        (
+            "javascript",
+            "\n" * 12 + "/* threatlint-ignore-file: TL-NONE r */ " + JS_EVAL,
+            ["TL-JS-EVAL"],
+        ),
+        ("javascript", "/* threatlint-ignore: TL-JS-EVAL reviewed */ " + JS_EVAL, []),
+        ("javascript", JS_EVAL + " // threatlint-ignore: ALL generated fixture", []),
+    ],
+)
+def test_given_a_suppression_for_other_rules_when_scanned_then_every_other_rule_scans_the_line(
+    language, text, expected
+):
+    assert _ids(scan_text(JS_EVAL, language="javascript")) == ["TL-JS-EVAL"]
+    assert _ids(scan_text(text, language=language)) == expected
 
 
 def test_given_code_before_a_suppression_for_another_rule_when_scanned_then_the_code_is_matched():
