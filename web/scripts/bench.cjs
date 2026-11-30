@@ -113,39 +113,114 @@ async function isolatedNode(code, home) {
   return JSON.parse(stdout.trim().split('\n').at(-1));
 }
 
-/** Snippet: time require(specifier), count the modules it loaded and note which heavy packages are among them. */
-function loadProbe(specifier) {
+/**
+ * Snippet: run `setup` untimed, then time `timed` (async code that may `await`), count the modules loaded so far
+ * and note which heavy packages are among them, then run `cleanup` untimed.
+ */
+function probe({ setup = '', timed, cleanup = '' }) {
   return `
     const heavy = ${JSON.stringify(HEAVY_PACKAGES)};
-    const started = process.hrtime.bigint();
-    const loaded = require(${JSON.stringify(specifier)});
-    const ms = Number(process.hrtime.bigint() - started) / 1e6;
-    const files = Object.keys(require.cache).map(file => file.split(String.fromCharCode(92)).join('/'));
-    const found = Object.fromEntries(Object.entries(heavy).map(([name, needle]) => [name, files.some(file => file.includes('/node_modules/' + needle))]));
-    console.log(JSON.stringify({ ms, modules: files.length, heavy: found }));
-    Promise.resolve(typeof loaded.close === 'function' ? loaded.close() : null).catch(() => {}).finally(() => process.exit(0));
+    (async () => {
+      ${setup}
+      const started = process.hrtime.bigint();
+      ${timed}
+      const ms = Number(process.hrtime.bigint() - started) / 1e6;
+      const files = Object.keys(require.cache).map(file => file.split(String.fromCharCode(92)).join('/'));
+      const found = Object.fromEntries(Object.entries(heavy).map(([name, needle]) => [name, files.some(file => file.includes('/node_modules/' + needle))]));
+      console.log(JSON.stringify({ ms, modules: files.length, heavy: found }));
+      try { ${cleanup} } catch {}
+    })().then(() => process.exit(0), error => { console.error(error.message); process.exit(1); });
     setTimeout(() => process.exit(0), 5000).unref();
   `;
 }
 
-async function loadBench(name, specifier, { runs, home }) {
+/** Snippet: time require(specifier), reading `touch` inside the timed window, then close what it built. */
+function loadProbe(specifier, touch) {
+  return probe({
+    timed: `const loaded = require(${JSON.stringify(specifier)});${touch ? ` void loaded[${JSON.stringify(touch)}];` : ''}`,
+    cleanup: `if (typeof loaded.close === 'function') await loaded.close();`,
+  });
+}
+
+async function probeBench(name, code, { runs, home }) {
   const samples = [];
   let last;
   for (let index = 0; index < runs; index++) {
-    last = await isolatedNode(loadProbe(specifier), home);
+    last = await isolatedNode(code, home);
     samples.push(Math.round(last.ms));
   }
   return summarize(name, 'ms', samples, { modules: last.modules, heavy: last.heavy });
 }
 
-const load = (name, specifier, about) =>
-  Object.freeze({ name, unit: 'ms', about, run: options => loadBench(name, specifier, options) });
+const load = (name, specifier, about, touch) =>
+  Object.freeze({
+    name,
+    unit: 'ms',
+    about,
+    run: options => probeBench(name, loadProbe(specifier, touch), options),
+  });
+
+const timedProbe = (name, about, code) =>
+  Object.freeze({ name, unit: 'ms', about, run: options => probeBench(name, code, options) });
+
+/** Desktop launch: main.cjs requires server.js, then builds its own Workbench on the state directory. */
+const WORKBENCH_CREATE = probe({
+  timed: `
+    const loaded = require('./server.js');
+    const created = loaded.createWorkbench({ storageDir: process.env.THREATLINT_STATE_DIR });`,
+  cleanup: `await created.close(); await loaded.close();`,
+});
+
+/** The first Claude run in a process, against a stubbed fetch that serves one short Messages stream. */
+const CLAUDE_FIRST_CALL = probe({
+  setup: `
+    const frames = [
+      { type: 'message_start', message: { id: 'msg_bench', type: 'message', role: 'assistant', model: 'bench', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '# Report' } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } },
+      { type: 'message_stop' },
+    ];
+    const body = frames.map(frame => 'event: ' + frame.type + '\\ndata: ' + JSON.stringify(frame) + '\\n\\n').join('');
+    globalThis.fetch = async () => new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });`,
+  timed: `
+    const { runClaude } = require('./lib/providers.cjs');
+    const text = await runClaude({ systemPrompt: 'bench', userMessage: 'bench', model: 'bench', key: 'k-bench', baseUrl: 'http://127.0.0.1:9', onEvent: () => {}, execute: async () => '' });
+    if (text !== '# Report') throw new Error('Unexpected Claude benchmark result');`,
+});
+
+/** The first Streamable HTTP request to /api/mcp in a process: load the MCP route, then answer initialize. */
+const MCP_FIRST_POST = probe({
+  setup: `
+    const express = require('express');
+    const app = express();
+    app.use(express.json());
+    const listener = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => listener.once('listening', resolve));`,
+  timed: `
+    require('./lib/mcp.cjs').registerMcpRoutes(app, { store: { sessions: new Map() }, reports: {}, intelligence: {} });
+    const response = await fetch('http://127.0.0.1:' + listener.address().port + '/api/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'bench', version: '1' } } }),
+    });
+    if (response.status !== 200) throw new Error('Unexpected MCP benchmark status ' + response.status);
+    await response.json();`,
+  cleanup: `await new Promise(resolve => listener.close(resolve));`,
+});
 
 const BENCHES = Object.freeze([
   load(
     'workbench-load',
     './server.js',
-    'Load the Workbench in a fresh process: paid at desktop launch and by every hosted profile worker',
+    'Require server.js and build its default Workbench in a fresh process: paid by every hosted profile worker and the MCP stdio server',
+    'server',
+  ),
+  timedProbe(
+    'workbench-create',
+    'Require server.js, then createWorkbench on the state directory: paid at desktop launch',
+    WORKBENCH_CREATE,
   ),
   load(
     'agents-load',
@@ -155,6 +230,16 @@ const BENCHES = Object.freeze([
   load('providers-load', './lib/providers.cjs', 'Load the model provider adapters'),
   load('scan-import-load', './lib/scan-import.cjs', 'Load the scan and report import pipeline'),
   load('mcp-load', './lib/mcp.cjs', 'Load the MCP server and its tools'),
+  timedProbe(
+    'claude-first-call',
+    'Load the provider adapters and complete a first Claude run against a stubbed fetch: paid at the first review in a process',
+    CLAUDE_FIRST_CALL,
+  ),
+  timedProbe(
+    'mcp-first-post',
+    'Load the MCP route and answer a first Streamable HTTP initialize on loopback: paid at the first MCP request in a process',
+    MCP_FIRST_POST,
+  ),
 ]);
 
 async function runBenches({ only = [], runs = DEFAULT_RUNS, home } = {}) {

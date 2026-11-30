@@ -87,6 +87,36 @@ describe('Feature: benchmark baselines that prove an optimization', () => {
     assert.ok(names.includes('workbench-load'));
   });
 
+  it('Scenario: Given the benchmark table, then each start-up benchmark says which start-up path it measures', () => {
+    const about = Object.fromEntries(bench.BENCHES.map(entry => [entry.name, entry.about]));
+    assert.match(about['workbench-load'], /build its default Workbench/);
+    assert.match(about['workbench-load'], /profile worker/);
+    assert.match(about['workbench-create'], /createWorkbench/);
+    assert.match(about['workbench-create'], /desktop launch/);
+    assert.match(about['claude-first-call'], /first Claude run/);
+    assert.match(about['mcp-first-post'], /first MCP request/);
+  });
+
+  it('Scenario: Given a fresh process and a private home, when the desktop start-up and the first Claude and MCP calls are measured once, then each records a time, a module count and heavy packages', async t => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-bench-test-'));
+    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+    const only = ['workbench-create', 'claude-first-call', 'mcp-first-post'];
+    const results = await bench.runBenches({ only, runs: 1, home });
+    assert.deepEqual(
+      results.map(result => result.name),
+      only,
+    );
+    for (const result of results) {
+      assert.equal(result.samples.length, 1, result.name);
+      assert.ok(result.median > 0 && result.extra.modules > 1, result.name);
+      assert.equal(typeof result.extra.heavy.anthropic, 'boolean', result.name);
+    }
+    const [, claude, mcp] = results;
+    assert.equal(claude.extra.heavy.anthropic, true, 'the first Claude run loads the SDK');
+    assert.equal(mcp.extra.heavy.mcp, true, 'the first MCP request loads the MCP SDK');
+    assert.equal(mcp.extra.heavy.zod, true);
+  });
+
   it('Scenario: Given a fresh process and a private home, when the Workbench is loaded once, then the time, module count and heavy packages are recorded', async t => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-bench-test-'));
     t.after(() => fs.rmSync(home, { recursive: true, force: true }));
