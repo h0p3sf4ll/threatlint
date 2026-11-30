@@ -47,6 +47,7 @@ HTTP_TIMEOUT_S = 30
 _NAME = re.compile(r"^[A-Za-z0-9._/*?\[\]-][A-Za-z0-9 ._/*?\[\]-]{0,199}$")
 _SAFE_ORG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 _EMAIL = re.compile(r"^[^\s@:]{1,64}@[A-Za-z0-9.-]{1,189}\.[A-Za-z]{2,24}$")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")  # CR, LF, NUL and the other controls: a header value must be one line
 
 
 class FleetError(Exception):
@@ -129,6 +130,10 @@ def _https_base(value: str, default: str) -> str:
     return base
 
 
+def _one_line(value) -> bool:
+    return isinstance(value, str) and value == value.strip() and not _CONTROL.search(value)
+
+
 def load_connections(environ=os.environ) -> list[Connection]:
     raw = environ.get(CREDENTIALS_ENV, "") or environ.get(LEGACY_CREDENTIALS_ENV, "")
     if raw:
@@ -141,6 +146,8 @@ def load_connections(environ=os.environ) -> list[Connection]:
             provider = item.get("provider")
             if provider not in PROVIDERS or not item.get("token"):
                 raise FleetError(f"Credential {index + 1} needs a provider ({', '.join(PROVIDERS)}) and a token")
+            if not _one_line(item["token"]):
+                raise FleetError(f"Credential {index + 1}: the token must be one line without surrounding spaces")
             org = str(item.get("organization") or "")
             if provider == "azure-devops" and not _SAFE_ORG.match(org):
                 raise FleetError(f"Credential {index + 1}: Azure DevOps needs a valid organization")
@@ -251,6 +258,8 @@ class Http:
         self.base, self.headers, self.sleep = base, headers, sleep
         self.opener = opener or _opener()
         self.host = urllib.parse.urlsplit(base).hostname
+        if not all(_one_line(value) for value in headers.values()):
+            raise FleetError(f"Refusing a credential for {self.host} that is not one line without surrounding spaces")
 
     def get(self, url: str, *, accept: str = "", raw: bool = False, limit: int = 20_000_000):
         url = url if url.startswith("https://") else self.base + url
@@ -271,7 +280,7 @@ class Http:
                             "status": getattr(response, "status", 200)}
                     if raw:
                         return body.decode("utf-8", errors="replace"), meta
-                    if meta["status"] == 203 or not body.lstrip()[:1] in (b"{", b"["):
+                    if meta["status"] == 203 or body.lstrip()[:1] not in (b"{", b"["):
                         raise HttpError(401, "The SCM returned a sign-in page; the credential was not accepted")
                     return json.loads(body), meta
             except urllib.error.HTTPError as exc:

@@ -448,11 +448,8 @@ def test_given_a_github_installation_whose_second_page_is_denied_when_listed_the
     assert [r.name for r in api.repositories()] == ["me/site"]
 
 
-# Defect, pinned as it is today: a token is only checked for truthiness, http.client rejects the
-# header with a ValueError that quotes it, and the CLI prints that message on stderr.
-def test_given_a_token_ending_in_a_newline_when_the_cli_runs_then_its_error_quotes_the_token(
-    monkeypatch, capsys
-):
+def offline_cli(monkeypatch, capsys):
+    """Run the fleet CLI with an opener that records every connection and never opens a socket."""
     from threatlint.cli import build_parser
     from threatlint.detect_xshell import cli as xcli
 
@@ -474,17 +471,64 @@ def test_given_a_token_ending_in_a_newline_when_the_cli_runs_then_its_error_quot
         return urllib.request.build_opener(*handlers, NoNetwork())
 
     monkeypatch.setattr(fleet, "_opener", offline_opener)
-    token = "tok-synthetic-newline\n"
-    monkeypatch.setenv(fleet.CREDENTIALS_ENV, gh_env(token)[fleet.CREDENTIALS_ENV])
-    assert fleet.load_connections()[0].token == token
     args = build_parser().parse_args(["detect-xshell", "fleet", "--all", "--format", "json"])
-    assert xcli.cmd_detect_xshell(args) == 1
-    error = json.loads(capsys.readouterr().err)["error"]
-    assert error.startswith("Invalid header value")
-    assert "tok-synthetic-newline" in error
-    # http.client validates headers after building the connection and before connect(), so the
-    # error comes without a socket; a refactor that bypasses fleet._opener would leave this empty.
-    assert built
+    code = xcli.cmd_detect_xshell(args)
+    captured = capsys.readouterr()
+    return code, captured, built
+
+
+@pytest.mark.parametrize("provider", ["github", "gitlab", "azure-devops"])
+@pytest.mark.parametrize(
+    "token",
+    [
+        "tok-synthetic-newline\n",
+        "tok-synthetic-newline\r\n",
+        "tok-synthetic-newline\r",
+        "\ntok-synthetic-newline",
+        "tok-synthetic\nnewline",
+        "tok-synthetic\x00newline",
+        " tok-synthetic-newline",
+        "tok-synthetic-newline ",
+        "tok-synthetic-newline\t",
+    ],
+    ids=["lf", "crlf", "cr", "leading-lf", "inner-lf", "nul", "leading-space", "space", "tab"],
+)
+def test_given_a_token_that_is_not_one_clean_line_when_the_cli_runs_then_it_is_refused_unquoted(
+    token, provider, monkeypatch, capsys
+):
+    item = {"id": "c1", "provider": provider, "token": token, "organization": "contoso"}
+    monkeypatch.setenv(fleet.CREDENTIALS_ENV, json.dumps({"connections": [item]}))
+    with pytest.raises(fleet.FleetError) as refused:
+        fleet.load_connections()
+    assert "tok-synthetic" not in str(refused.value)
+    code, captured, built = offline_cli(monkeypatch, capsys)
+    assert code == 1
+    assert captured.out == ""
+    error = json.loads(captured.err)["error"]
+    assert error.startswith("Credential 1:")
+    assert "tok-synthetic" not in captured.err
+    assert "newline" not in captured.err
+    assert built == []
+
+
+@pytest.mark.parametrize("token", ["tok-synthetic-saved\n", "tok-synthetic\r\nX-Injected: 1"])
+def test_given_a_saved_token_that_is_not_one_line_when_the_cli_runs_then_it_is_never_printed(
+    token, monkeypatch, capsys
+):
+    stub_saved_logins(monkeypatch, github=lambda **_kwargs: (token, "s"), bitbucket=lambda: [])
+    monkeypatch.delenv(fleet.CREDENTIALS_ENV, raising=False)
+    monkeypatch.delenv(fleet.LEGACY_CREDENTIALS_ENV, raising=False)
+    from threatlint import ado_login, gitlab_login
+
+    monkeypatch.setattr(ado_login, "organizations", lambda: [])
+    monkeypatch.setattr(gitlab_login, "instances", lambda: [])
+    code, captured, built = offline_cli(monkeypatch, capsys)
+    assert code == 1
+    assert "tok-synthetic" not in captured.err + captured.out
+    assert "X-Injected" not in captured.err + captured.out
+    with pytest.raises(fleet.FleetError) as refused:
+        fleet.Http(GH, {"Authorization": f"Bearer {token}"})
+    assert "tok-synthetic" not in str(refused.value)
 
 
 def broken(*_args, **_kwargs):
