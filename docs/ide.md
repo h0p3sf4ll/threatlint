@@ -99,7 +99,8 @@ threatlint guard --list-rules
 
 The 21 rules cover patterns in injection, unsafe deserialization, disabled TLS verification,
 weak password hashing/token randomness, secret-like values, dynamic HTML, CORS, request-derived
-paths, JWT verification, and debug mode. Secret-rule snippets are redacted.
+paths, JWT verification, and debug mode. Every snippet is cut before any secret-like value on its
+line, whichever rule matched, and ends in `[redacted]`.
 
 **Limits:** line-oriented matching is not data-flow analysis. Files over 1,000,000 bytes, lines
 over 4,000 characters, unsupported types, and excluded build/vendor directories are skipped.

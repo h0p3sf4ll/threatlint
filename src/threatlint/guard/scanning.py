@@ -82,10 +82,15 @@ def _rule_findings(rule: Rule, regex: re.Pattern[str], lines: Sequence[str], pat
         # Match only the code before a suppression comment, never the comment text itself.
         # Only a comment in the documented form ends the code; a bare token hides nothing.
         comments = [found.start() for found in (SUPPRESS.search(line), SUPPRESS_FILE.search(line)) if found]
-        match = regex.search(line[: min(comments)] if comments else line)
+        code = line[: min(comments)] if comments else line
+        match = regex.search(code)
         if not match or _suppressed(lines, index, rule.id):
             continue
-        snippet = line[: match.start()].strip() + " [redacted]" if rule.id.startswith("TL-SECRET") else line.strip()
+        # No snippet carries a secret value, whichever rule it belongs to: cut before the first one.
+        secrets = [match.start()] if rule.id.startswith("TL-SECRET") else []
+        secrets += [found.start() for secret, pattern in _COMPILED_RULES if secret.id.startswith("TL-SECRET")
+                    for found in (pattern.search(line), pattern.search(code)) if found]
+        snippet = line[: min(secrets)].strip() + " [redacted]" if secrets else line.strip()
         yield Finding(rule.id, rule.severity, path, index + 1, match.start() + 1,
                       rule.message, rule.fix, rule.cwe, snippet[:SNIPPET_CHARS])
 

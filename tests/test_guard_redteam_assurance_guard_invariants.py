@@ -234,21 +234,40 @@ def test_given_a_rule_id_without_the_secret_prefix_when_it_matches_a_secret_then
     by_id = {f.rule_id: f.snippet for f in scan_text(f"t = '{token}'", language="python")}
 
     assert by_id["TL-SECRET-SYNTH"] == "t = ' [redacted]"
-    assert by_id["TL-TOKEN-SYNTH"] == f"t = '{token}'"
+    assert by_id["TL-TOKEN-SYNTH"] == "t = ' [redacted]"
+
+    monkeypatch.setattr(scanning, "_COMPILED_RULES", rules[1:])
+    alone = scan_text(f"t = '{token}'", language="python")
+
+    assert [(f.rule_id, f.snippet) for f in alone] == [("TL-TOKEN-SYNTH", f"t = '{token}'")]
 
 
-# Defect, pinned as it is today: only the secret rule's own snippet is redacted. Another rule that
-# matches the same line keeps the whole line, so the JSON output carries the secret.
-def test_given_a_secret_and_another_finding_on_a_line_when_rendered_as_json_then_the_secret_leaks():
-    findings = scan_text(f'key = "{AWS}"; eval(x)', language="python")
+# A secret value reaches no snippet, whichever rule the snippet belongs to: another rule matching
+# the same line, a second secret before the one a rule found, a private key body after its header,
+# or a secret rule that is suppressed for the file or the line.
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        (f'key = "{AWS}"; eval(x)', AWS),
+        (f'eval(x); key = "{AWS}"', AWS),
+        (f"t = '{GH}'; k = '{AWS}'; eval(x)", GH),
+        (f"pem = '-----BEGIN RSA PRIVATE KEY-----{PEM_BODY}'; eval(x)", PEM_BODY),
+        (f'api_key = "{GENERIC}"; eval(x)', GENERIC),
+        (f'# threatlint-ignore-file: TL-SECRET-AWS fixture\nk = "{AWS}"; eval(x)', AWS),
+        (f'k = "{AWS}"; eval(x)  # threatlint-ignore: TL-SECRET-AWS fixture', AWS),
+    ],
+)
+def test_given_a_secret_and_another_finding_on_a_line_when_rendered_then_no_output_carries_it(
+    text, secret
+):
+    findings = scan_text(text, language="python")
 
-    snippets = {finding.rule_id: finding.snippet for finding in findings}
-
-    assert AWS not in snippets["TL-SECRET-AWS"]
-    assert AWS in snippets["TL-PY-EVAL"]
-    assert AWS in guard.to_json(findings)
-    assert AWS not in guard.to_text(findings)
-    assert AWS not in guard.to_sarif(findings)
+    assert "TL-PY-EVAL" in _ids(findings)
+    for finding in findings:
+        assert secret not in finding.snippet
+        assert AWS not in finding.snippet
+    for render in (guard.to_text, guard.to_json, guard.to_sarif):
+        assert secret not in render(findings)
 
 
 def test_given_a_secret_in_a_written_file_when_the_hook_blocks_then_stderr_omits_the_value(
