@@ -17,14 +17,20 @@ import urllib.request
 
 from threatlint import ado_login
 from threatlint import servicenow as sn
+from threatlint.kernel import transport
 from threatlint.tls import ssl_context
 
 ADO_API = "7.1"
 RETRY_STATUS = (429, 500, 502, 503, 504)
+REDIRECT_STATUS = (301, 302, 303, 307, 308)
 
 
 class SidekickError(RuntimeError):
     """A user-actionable failure; messages never contain credentials."""
+
+
+class _Redirected(SidekickError):
+    """A 3xx answer; the request, Authorization included, was not sent on to the new location."""
 
 
 def _safe(value: str, what: str) -> str:
@@ -43,16 +49,24 @@ def _http(
     timeout: int = 120,
     attempts: int = 5,
 ):
-    """(status, headers, body) with retries on 429/5xx and network errors; 2-second linear backoff."""
+    """(status, headers, body) with retries on 429/5xx and network errors; 2-second linear backoff.
+
+    Redirects are refused (urllib would resend Authorization to the new location): a 3xx fails at once,
+    naming the status but not the body."""
     last = None
     for attempt in range(1, attempts + 1):
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(  # noqa: S310 - fixed HTTPS hosts
-                request, timeout=timeout, context=ssl_context()
-            ) as response:
+            opener = transport.no_redirect_opener(ssl_context())
+            with opener.open(request, timeout=timeout) as response:
                 return response.status, dict(response.headers), response.read()
         except urllib.error.HTTPError as exc:
+            if exc.code in REDIRECT_STATUS:
+                exc.close()
+                raise _Redirected(
+                    f"HTTP {exc.code} from {urllib.parse.urlsplit(url).netloc}: "
+                    "the request was redirected and was not sent on"
+                ) from exc
             if exc.code in RETRY_STATUS and attempt < attempts:
                 last = exc
                 time.sleep(2 * attempt)
@@ -90,9 +104,15 @@ class Ado:
     def _get(self, path: str, **query) -> tuple[dict, dict]:
         query["api-version"] = ADO_API
         url = f"https://dev.azure.com/{urllib.parse.quote(self.organization)}/{path}?{urllib.parse.urlencode(query)}"
-        _status, headers, body = _http(
-            url, headers={"Authorization": self._auth, "Accept": "application/json"}
-        )
+        try:
+            _status, headers, body = _http(
+                url, headers={"Authorization": self._auth, "Accept": "application/json"}
+            )
+        except _Redirected:
+            # Azure DevOps answers a refused PAT with a redirect to its sign-in page.
+            raise SidekickError(
+                f"Azure DevOps did not accept the PAT for {self.organization}"
+            ) from None
         if not body.lstrip().startswith(b"{"):
             raise SidekickError(f"Azure DevOps did not accept the PAT for {self.organization}")
         return json.loads(body), headers

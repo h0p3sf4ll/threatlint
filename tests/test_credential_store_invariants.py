@@ -726,16 +726,95 @@ def test_given_the_tls_context_when_ado_opens_a_request_then_it_refuses_redirect
     assert [h._context for h in handlers if isinstance(h, urllib.request.HTTPSHandler)] == [context]
 
 
-def test_defect_pinned_as_it_is_today_given_a_redirect_when_sidekick_calls_then_authorization_follows(
+def test_given_a_redirect_when_sidekick_calls_then_authorization_stays_put_and_it_is_not_retried(
     loopback, monkeypatch
 ):
-    """Defect, pinned as it is today: sidekick's _http follows a redirect with Authorization."""
     start, seen = loopback
     start("elsewhere", _elsewhere_answer)
-    origin = start("origin", _redirect_elsewhere)
+
+    def redirect_with_a_body(_path):
+        return 302, lambda servers: servers["elsewhere"][0] + "/landed", b"redirect-body-marker"
+
+    origin = start("origin", redirect_with_a_body)
+    slept = []
     monkeypatch.setattr(clients, "ssl_context", lambda: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
-    status, _headers, body = clients._http(
-        f"{origin}/api/now/table/x", headers={"Authorization": "Bearer " + TOKEN}, attempts=1
+    monkeypatch.setattr(clients.time, "sleep", slept.append)
+    with pytest.raises(clients.SidekickError) as caught:
+        clients._http(
+            f"{origin}/api/now/table/x", headers={"Authorization": "Bearer " + TOKEN}, attempts=5
+        )
+    host = origin.split("//", 1)[1]
+    assert str(caught.value) == (
+        f"HTTP 302 from {host}: the request was redirected and was not sent on"
     )
-    assert (status, body) == (200, b'{"values": []}')
-    assert seen["elsewhere"] == [("/landed", "Bearer " + TOKEN)]
+    assert "redirect-body-marker" not in str(caught.value)
+    assert TOKEN not in str(caught.value)
+    assert seen["origin"] == [("/api/now/table/x", "Bearer " + TOKEN)]
+    assert seen["elsewhere"] == []
+    assert slept == []
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_given_a_redirect_status_when_servicenow_requests_then_the_token_is_not_refreshed(
+    monkeypatch, status
+):
+    tokens = []
+    monkeypatch.setattr(clients.sn, "access_token", lambda *a: tokens.append(a) or "tok")
+    snow = clients.ServiceNow("https://example.service-now.com", "id", "secret")
+    opened = []
+
+    class Opener:
+        def open(self, request, timeout):
+            opened.append(request.full_url)
+            raise urllib.error.HTTPError(request.full_url, status, "moved", {}, None)
+
+    monkeypatch.setattr(clients.transport, "no_redirect_opener", lambda context=None: Opener())
+    monkeypatch.setattr(clients.time, "sleep", lambda _s: pytest.fail("a redirect is not retried"))
+    with pytest.raises(clients.SidekickError) as caught:
+        snow.request("/api/now/x")
+    assert str(caught.value) == (
+        f"HTTP {status} from example.service-now.com: the request was redirected and was not sent on"
+    )
+    assert opened == ["https://example.service-now.com/api/now/x"]
+    assert len(tokens) == 1
+
+
+def test_given_the_tls_context_when_sidekick_opens_a_request_then_it_refuses_redirects_with_it(
+    monkeypatch,
+):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    built = []
+
+    class Response:
+        status, headers = 200, {"Content-Type": "application/json"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    class Opener:
+        def open(self, request, timeout):
+            return Response()
+
+    def build_opener(*handlers):
+        built.append(handlers)
+        return Opener()
+
+    monkeypatch.setattr(clients, "ssl_context", lambda: context)
+    monkeypatch.setattr(urllib.request, "build_opener", build_opener)
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda *a, **k: pytest.fail("no default redirect handling")
+    )
+    assert clients._http("https://example.test/x", headers={}) == (
+        200,
+        {"Content-Type": "application/json"},
+        b"{}",
+    )
+    [handlers] = built
+    assert any(isinstance(handler, urllib.request.HTTPRedirectHandler) for handler in handlers)
+    assert [h._context for h in handlers if isinstance(h, urllib.request.HTTPSHandler)] == [context]
