@@ -1,6 +1,5 @@
 'use strict';
 
-const Anthropic = require('@anthropic-ai/sdk');
 const { mapBounded, environmentLimit } = require('./concurrency.cjs');
 
 const TOOL_SCHEMAS = [
@@ -491,6 +490,21 @@ const BEDROCK_LEGACY_HEADERS = key => ({
   'anthropic-version': '2023-06-01',
 });
 
+/**
+ * The Anthropic SDK is loaded on the first Claude run, not with the adapters: most processes that load them never
+ * call Claude. The specifier stays a string literal so it resolves from web/, never from a workspace directory.
+ * A failed load carries absolute paths and a require stack, so it maps to the generic model message.
+ */
+function loadAnthropic() {
+  try {
+    return require('@anthropic-ai/sdk');
+  } catch {
+    throw new Error(
+      'Model request failed. Check the model, credentials, region, and provider availability.',
+    );
+  }
+}
+
 async function runClaude({
   systemPrompt,
   userMessage,
@@ -509,6 +523,8 @@ async function runClaude({
 }) {
   // ANTHROPIC_AUTH_TOKEN-style credentials are bearer tokens; baseUrl is ANTHROPIC_BASE_URL when a gateway is configured.
   // SDK 1.x: a client holds exactly one credential (null does not count).
+  checkAbort(signal);
+  const Anthropic = loadAnthropic();
   const client = new Anthropic({
     ...(bearer ? { apiKey: null, authToken: key } : { apiKey: key, authToken: null }),
     ...(baseUrl ? { baseURL: baseUrl } : {}),

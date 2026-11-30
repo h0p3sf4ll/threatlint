@@ -135,13 +135,13 @@ describe('Feature: Workbench modules keep their exports', () => {
 
 /** Which SDK families requiring each module puts in require.cache. */
 const LOADS = {
-  './server.js': { anthropic: true, mcp: true, zod: true },
-  './lib/providers.cjs': { anthropic: true, mcp: false, zod: false },
-  './lib/pipeline.cjs': { anthropic: true, mcp: false, zod: false },
-  './lib/chat.cjs': { anthropic: true, mcp: false, zod: false },
-  './lib/scan-import.cjs': { anthropic: true, mcp: false, zod: false },
-  './lib/model-discovery.cjs': { anthropic: true, mcp: false, zod: false },
-  './lib/model-preferences.cjs': { anthropic: true, mcp: false, zod: false },
+  './server.js': { anthropic: false, mcp: true, zod: true },
+  './lib/providers.cjs': { anthropic: false, mcp: false, zod: false },
+  './lib/pipeline.cjs': { anthropic: false, mcp: false, zod: false },
+  './lib/chat.cjs': { anthropic: false, mcp: false, zod: false },
+  './lib/scan-import.cjs': { anthropic: false, mcp: false, zod: false },
+  './lib/model-discovery.cjs': { anthropic: false, mcp: false, zod: false },
+  './lib/model-preferences.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/mcp.cjs': { anthropic: false, mcp: true, zod: true },
   './lib/agents.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/tools.cjs': { anthropic: false, mcp: false, zod: false },
@@ -353,5 +353,127 @@ describe('Feature: runClaude honours cancellation before any provider work', () 
     );
     assert.deepEqual(events, []);
     assert.equal(requests, 0);
+  });
+});
+
+/** Child code: a fetch stub that records requests and serves one short Anthropic Messages stream. */
+const CLAUDE_FETCH = `
+  const requests = [];
+  const frames = [
+    { type: 'message_start', message: { id: 'msg_pin', type: 'message', role: 'assistant', model: 'fixture', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '# Report' } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } },
+    { type: 'message_stop' },
+  ];
+  const newline = String.fromCharCode(10);
+  const body = frames
+    .map(frame => 'event: ' + frame.type + newline + 'data: ' + JSON.stringify(frame) + newline + newline)
+    .join('');
+  globalThis.fetch = async (url, init = {}) => {
+    const headers = new Headers(init.headers);
+    requests.push({
+      url: String(url),
+      redirect: init.redirect,
+      apiKey: headers.get('x-api-key'),
+      authorization: headers.get('authorization'),
+      body: JSON.parse(init.body),
+    });
+    return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+  const claudeArgs = {
+    systemPrompt: 'skills',
+    userMessage: 'inspect',
+    model: 'fixture',
+    key: 'k-fixture',
+    baseUrl: 'http://127.0.0.1:9',
+    onEvent: () => {},
+    execute: async () => '',
+  };
+`;
+
+/** Child code: makes require('@anthropic-ai/sdk') fail the way a broken install does, with a path. */
+const BREAK_ANTHROPIC = `
+  const Module = require('node:module');
+  const resolveFilename = Module._resolveFilename;
+  Module._resolveFilename = function (request, ...rest) {
+    if (request === '@anthropic-ai/sdk') {
+      const error = new Error("Cannot find module '@anthropic-ai/sdk'" + String.fromCharCode(10) + 'Require stack:' + String.fromCharCode(10) + '- ' + __filename);
+      error.code = 'MODULE_NOT_FOUND';
+      throw error;
+    }
+    return resolveFilename.call(this, request, ...rest);
+  };
+`;
+
+const MODEL_FAILED =
+  'Model request failed. Check the model, credentials, region, and provider availability.';
+
+describe('Feature: the Anthropic SDK loads on the first Claude run', () => {
+  it('Scenario: Given providers.cjs is loaded, when the first runClaude completes against a stubbed stream, then the SDK is loaded and the request and result are unchanged', t => {
+    const { seen } = runChild(
+      t,
+      `${HEAVY}${CLAUDE_FETCH}
+        const { runClaude } = require('./lib/providers.cjs');
+        const before = heavy().anthropic;
+        runClaude(claudeArgs).then(text => {
+          console.log(JSON.stringify({ before, after: heavy().anthropic, text, requests }));
+        });
+      `,
+    );
+    assert.equal(seen.before, false);
+    assert.equal(seen.after, true);
+    assert.equal(seen.text, '# Report');
+    assert.equal(seen.requests.length, 1);
+    const [request] = seen.requests;
+    assert.equal(request.url, 'http://127.0.0.1:9/v1/messages');
+    assert.equal(request.redirect, 'error');
+    // SDK 1.x sends a direct API key as a bearer token; only the Bedrock route uses X-Api-Key.
+    assert.equal(request.authorization, 'Bearer k-fixture');
+    assert.equal(request.apiKey, null);
+    assert.equal(request.body.model, 'fixture');
+    assert.equal(request.body.max_tokens, 64000);
+    assert.equal(request.body.system, 'skills');
+    assert.equal(request.body.stream, true);
+    assert.deepEqual(request.body.messages, [{ role: 'user', content: 'inspect' }]);
+  });
+
+  it('Scenario: Given the Anthropic SDK cannot be loaded, when runClaude is called twice, then each call rejects with the generic model message and no path or require stack', t => {
+    const { seen } = runChild(
+      t,
+      `${BREAK_ANTHROPIC}${CLAUDE_FETCH}
+        const { runClaude } = require('./lib/providers.cjs');
+        const events = [];
+        const attempt = () =>
+          runClaude({ ...claudeArgs, onEvent: event => events.push(event) }).then(
+            () => null,
+            error => error.message,
+          );
+        (async () => {
+          const messages = [await attempt(), await attempt()];
+          console.log(JSON.stringify({ messages, events, requests: requests.length }));
+        })();
+      `,
+    );
+    assert.deepEqual(seen.messages, [MODEL_FAILED, MODEL_FAILED]);
+    assert.deepEqual(seen.events, []);
+    assert.equal(seen.requests, 0);
+  });
+
+  it('Scenario: Given an already-aborted signal and an SDK that cannot be loaded, when runClaude is called, then it rejects with Cancelled', t => {
+    const { seen } = runChild(
+      t,
+      `${BREAK_ANTHROPIC}${CLAUDE_FETCH}
+        const { runClaude } = require('./lib/providers.cjs');
+        const controller = new AbortController();
+        controller.abort();
+        runClaude({ ...claudeArgs, signal: controller.signal }).then(
+          () => console.log(JSON.stringify({ message: null })),
+          error => console.log(JSON.stringify({ message: error.message })),
+        );
+      `,
+    );
+    assert.deepEqual(seen, { message: 'Cancelled' });
   });
 });
