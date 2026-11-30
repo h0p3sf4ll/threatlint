@@ -290,6 +290,17 @@ def test_given_string_user_messages_when_marked_then_each_is_one_text_block_and_
     ]
 
 
+def test_given_messages_that_need_no_text_block_when_marked_then_each_is_the_same_object():
+    assistant_string = {"role": "assistant", "content": "an answer"}
+    empty_user = {"role": "user", "content": ""}
+    user_blocks = {"role": "user", "content": [{"type": "text", "text": "request"}]}
+    no_content = {"role": "user"}
+    history = [user_blocks, assistant_string, empty_user, no_content, assistant_string]
+    marked = claude_api._with_conversation_breakpoint(history)
+    assert marked is not history
+    assert all(after is before for after, before in zip(marked, history, strict=True))
+
+
 @pytest.mark.parametrize(
     ("content", "index"),
     [
