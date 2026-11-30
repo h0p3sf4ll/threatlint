@@ -93,9 +93,12 @@ async function download(fetchImpl, url, file, { sha256, size }, onProgress = () 
 
 /** Unpack a release archive with the tools every supported OS ships (ditto on macOS, bsdtar on Windows 10+). */
 function unzip(archive, destination, { platform = process.platform, env = process.env, run = execFile } = {}) {
+  // Only a drive-letter SystemRoot (as user-path.cjs requires): a UNC or relative one would choose which tar.exe runs.
+  const systemRoot = env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows';
+  if (platform === 'win32' && !/^[a-z]:[\\/]/i.test(systemRoot)) return Promise.reject(new Error('The update archive could not be unpacked (SystemRoot is not a local drive path)'));
   fs.mkdirSync(destination, { recursive: true });
   const [command, args] = platform === 'darwin' ? ['/usr/bin/ditto', ['-x', '-k', archive, destination]]
-    : platform === 'win32' ? [path.join(env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', archive, '-C', destination]]
+    : platform === 'win32' ? [path.join(systemRoot, 'System32', 'tar.exe'), ['-xf', archive, '-C', destination]]
       : [];
   if (!command) return Promise.reject(new Error(`Unpacking updates is not supported on ${platform}`));
   return new Promise((resolve, reject) => run(command, args, { windowsHide: true, timeout: 10 * 60_000 },

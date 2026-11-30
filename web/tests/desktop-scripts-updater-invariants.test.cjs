@@ -515,8 +515,7 @@ describe('Feature: release download and unpack hardening', () => {
     assert.equal(fs.readFileSync(file, 'utf8'), 'release bytes');
   });
 
-  async function tarCommand(env) {
-    const calls = [];
+  async function tarCommand(env, calls = []) {
     const destination = path.join(os.tmpdir(), `threatlint-unzip-${crypto.randomUUID()}`);
     try {
       await release.unzip('archive.zip', destination, {
@@ -539,13 +538,24 @@ describe('Feature: release download and unpack hardening', () => {
     assert.equal(await tarCommand({ SYSTEMROOT: 'D:\\Win' }), upper);
   });
 
-  // Defect, pinned as it is today: unlike user-path.cjs, unzip() does not require a drive-letter
-  // SystemRoot, so a UNC or relative value decides which tar.exe runs.
-  it('Scenario: Given a non-drive SystemRoot when unpacking'
-    + ' then tar.exe is taken from it', async () => {
-    for (const root of ['\\\\attacker.test\\share', 'relative-root']) {
-      const expected = path.join(root, 'System32', 'tar.exe');
-      assert.equal(await tarCommand({ SystemRoot: root }), expected);
+  it('Scenario: Given a SystemRoot that is not a drive-letter path when unpacking on Windows'
+    + ' then the update is refused before any tar.exe runs', async () => {
+    const roots = [
+      '\\\\attacker.test\\share', '//attacker.test/share', '\\\\?\\C:\\Windows',
+      '\\\\?\\UNC\\attacker.test\\share', '\\\\.\\C:\\Windows', 'relative-root', 'C:Windows',
+      '\\Windows', '/Windows',
+    ];
+    for (const root of roots) {
+      for (const env of [{ SystemRoot: root }, { SYSTEMROOT: root }]) {
+        const calls = [];
+        await assert.rejects(tarCommand(env, calls), error => {
+          assert.equal(error.message,
+            'The update archive could not be unpacked (SystemRoot is not a local drive path)');
+          return true;
+        });
+        assert.deepEqual(calls, [], JSON.stringify(env));
+      }
     }
+    assert.equal(await tarCommand({ SystemRoot: 'E:/Win' }), path.join('E:/Win', 'System32', 'tar.exe'));
   });
 });
