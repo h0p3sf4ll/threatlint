@@ -1,6 +1,8 @@
 'use strict';
 // OWASP ABAP Code Scanner checks: class -> [title, severity, vulnerability type, CWE (0 = none)].
 // Mirrors CHECKS in src/threatlint/abap_scanner.py (tests/test_abap_scanner.py keeps them in sync).
+// That test reads this table as text, one double-quoted row per line, so the formatter leaves it alone.
+// prettier-ignore
 const CHECKS = Object.freeze({
   CheckAbapOutgoingFtpConn: ["Insecure Outgoing FTP Connection", "Low", "Unencrypted Communications", 319],
   CheckBrokenAuthCheck: ["Insufficient Authorization Check Vulnerability", "Medium", "Access Control Bypass", 285],

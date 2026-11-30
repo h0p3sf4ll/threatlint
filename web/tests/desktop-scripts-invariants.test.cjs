@@ -265,8 +265,9 @@ describe('Feature: MCP reference generation uses inert services', () => {
   const source = fs.readFileSync(path.join(scripts, 'mcp-reference.cjs'), 'utf8');
   const reference = path.resolve(scripts, '..', '..', 'docs', 'mcp-tools.md');
   // One tool per grouped name, so render() succeeds and the --check branch is reached.
-  const grouped = [...source.matchAll(/^ {2}\['[^']+', '[^']+', \[([^\]]+)\]\],$/gm)]
-    .flatMap(([, names]) => names.split(',').map(name => name.trim().slice(1, -1)));
+  // A group row may sit on one line or be wrapped over several; the names read the same.
+  const grouped = [...source.matchAll(/^ {2}\[\s*'[^']+',\s*'[^']+',\s*\[([^\]]+)\],?\s*\],$/gm)]
+    .flatMap(([, names]) => names.match(/'[^']+'/g).map(name => name.slice(1, -1)));
   const tools = grouped.map(name => ({
     name, description: `Does ${name}.`, annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: {} },
@@ -483,7 +484,7 @@ describe('Feature: video builder drives only local fixtures', () => {
 
   it('Scenario: Given the video Workbench when it is created'
     + ' then the model and source accounts are fakes', () => {
-    const call = source.match(/createWorkbench\(\{([^\n]*)/);
+    const call = source.match(/createWorkbench\(\{([\s\S]*?)\}\)/);
     assert.ok(call, 'the Workbench is created in build-videos.cjs');
     assert.match(call[1], /sourceManagers: fakeSourceManagers\(repo\)/);
     assert.match(call[1], /runProvider: async args =>/);

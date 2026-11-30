@@ -173,7 +173,7 @@ async function extract(name, buffer) {
   if (isBinary(buffer)) fail(`${name}: binary files of this type are not supported (use text, PDF, Office, diagram, or image files)`);
   const text = buffer.toString('utf8').replace(/^﻿/, '');
   const trimmed = text.trimStart();
-  if (ext === '.drawio' || (trimmed.startsWith('<mxfile') || trimmed.startsWith('<mxGraphModel'))) {
+  if (ext === '.drawio' || trimmed.startsWith('<mxfile') || trimmed.startsWith('<mxGraphModel')) {
     const pages = drawioPages(parseXml(text));
     return { kind: 'draw.io diagram', text: pages.map(drawioPage).join('\n\n') || 'The diagram has no labelled shapes.' };
   }

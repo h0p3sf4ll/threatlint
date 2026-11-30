@@ -44,7 +44,7 @@ describe('Effort levels', () => {
     const lists = {};
     for (const [, name, body] of app.matchAll(/(CLAUDE_EFFORTS|OPENAI_EFFORTS|BASIC_EFFORTS) = (\[[^\]]*\])/g)) lists[name] = JSON.parse(body.replace(/'/g, '"'));
     const map = app.match(/const EFFORT_LEVELS = \{([^}]*)\}/)[1];
-    const browser = Object.fromEntries(map.split(',').map(entry => entry.split(':').map(part => part.trim().replace(/'/g, ''))).map(([provider, list]) => [provider, lists[list]]));
+    const browser = Object.fromEntries(map.split(',').filter(entry => entry.trim()).map(entry => entry.split(':').map(part => part.trim().replace(/'/g, ''))).map(([provider, list]) => [provider, lists[list]]));
     assert.deepEqual(browser, { ...EFFORT_LEVELS });
   });
 });

@@ -56,11 +56,3 @@ fixtures/
 golden/
 goldens/
 __snapshots__/
-
-# 5. Held back until a preparation commit lands; each can then leave this list.
-# tests/test_abap_scanner.py reads the CHECKS table as text: one double-quoted row per line.
-# Preparation: a "// prettier-ignore" line directly above "const CHECKS = Object.freeze({".
-/web/lib/abap-checks.cjs
-# Prettier rewrites "a || (b || c)" as "a || b || c", a different syntax tree (same result).
-# Preparation: drop the redundant parentheses in the .drawio test of extract() (line 176).
-/web/lib/design-inputs.cjs
