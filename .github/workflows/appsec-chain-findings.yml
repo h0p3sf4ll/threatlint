@@ -100,16 +100,19 @@ jobs:
             || { echo "::error::lookback_days must be a whole number from 1 to 90"; exit 1; }
           mkdir -p "$FINDINGS_DIR"
           since="$(date -u -d "-$LOOKBACK_DAYS days" +%Y-%m-%dT%H:%M:%SZ)"
-          # Latest unexpired artifact per report kind (appsec-<kind>-report-<run id>), excluding this workflow's own.
+          default_branch="$(gh api "repos/$REPOSITORY" --jq .default_branch || true)"
+          [ -n "$default_branch" ] || { echo "::error::Could not read the default branch of this repository"; exit 1; }
+          # Latest unexpired artifact per report kind (appsec-<kind>-report-<run id>) from a run of this
+          # repository's default branch (not a fork's branch of the same name), excluding this workflow's own.
           gh api --paginate "repos/$REPOSITORY/actions/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.expired | not) | [.id, .name, .created_at, .size_in_bytes] | @tsv' \
-            | awk -F'\t' -v since="$since" '$3 >= since' \
+            --jq '.artifacts[] | select(.expired | not) | [.id, .name, .created_at, .size_in_bytes, .workflow_run.head_repository_id, .workflow_run.repository_id, .workflow_run.head_branch] | @tsv' \
+            | awk -F'\t' -v since="$since" -v branch="$default_branch" '$3 >= since && $5 != "" && $5 == $6 && $7 == branch' \
             | grep -E $'\tappsec-[a-z0-9-]+-report-[0-9]+\t' | grep -v $'\tappsec-chain-findings-report-' \
             | sort -t$'\t' -k3,3r \
             | awk -F'\t' '{ kind=$2; sub(/-report-[0-9]+$/, "", kind); if (!(kind in seen)) { seen[kind]=1; print } }' \
             > /tmp/artifacts.tsv || true
           count=0
-          while IFS=$'\t' read -r id name created size; do
+          while IFS=$'\t' read -r id name created size _; do
             [ -n "$id" ] || continue
             if [ "$size" -gt 20000000 ]; then echo "::warning::Skipping $name: larger than 20 MB"; continue; fi
             kind="${name%-report-*}"

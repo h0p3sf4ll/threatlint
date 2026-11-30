@@ -516,7 +516,7 @@ def _gnu_tools_missing():
     return None if probe.returncode == 0 else "the collector needs GNU date (date -d)"
 
 
-def _run_collector(tmp_path, rows, zips, lookback="14"):
+def _run_collector(tmp_path, rows, zips, lookback="14", default_branch="main"):
     reason = _gnu_tools_missing()
     if reason:
         pytest.skip(reason)
@@ -529,6 +529,8 @@ def _run_collector(tmp_path, rows, zips, lookback="14"):
             for entry, content in files.items():
                 archive.writestr(entry, content)
     listing = tmp_path / "artifacts.txt"
+    # Rows without run columns come from the default branch of this repository (ids 1 and 1).
+    rows = [row if len(row) > 4 else (*row, 1, 1, "main") for row in rows]
     listing.write_text("".join("\t".join(map(str, row)) + "\n" for row in rows), encoding="utf-8")
     fakes = fake_bin(
         tmp_path,
@@ -538,6 +540,7 @@ def _run_collector(tmp_path, rows, zips, lookback="14"):
         'case "$all" in\n'
         '  */zip) id="${all##*/artifacts/}"; cat "$FAKE_ZIPS/${id%/zip}.zip" ;;\n'
         '  *"actions/artifacts?per_page=100"*) cat "$FAKE_ARTIFACTS" ;;\n'
+        '  "api repos/fixture/repo --jq .default_branch") printf "%s\\n" "$FAKE_BRANCH" ;;\n'
         "esac\n",
     )
     # The step keeps its listing and downloads under a hard-coded /tmp; redirect them here.
@@ -548,6 +551,7 @@ def _run_collector(tmp_path, rows, zips, lookback="14"):
         FAKE_GH_LOG=(tmp_path / "gh.log").as_posix(),
         FAKE_ZIPS=archives.as_posix(),
         FAKE_ARTIFACTS=listing.as_posix(),
+        FAKE_BRANCH=default_branch,
         GITHUB_OUTPUT=(tmp_path / "output").as_posix(),
         REPOSITORY="fixture/repo",
         GH_TOKEN="synthetic-token",
@@ -659,21 +663,56 @@ def test_given_untrusted_artifacts_when_collected_then_size_age_and_paths_are_bo
     assert (tmp_path / "output").read_text(encoding="utf-8") == "count=2\n"
 
 
-# Defect, pinned as it is today: the header promises default-branch reports, but the artifact
-# query projects no branch, so a report from any branch's run is chained.
-@POSIX_SHELL
-def test_given_the_artifact_query_when_sent_then_it_filters_expiry_but_not_branch(tmp_path):
-    rows = [(21, "appsec-api-report-1", "2999-01-01T00:00:00Z", 100)]
+def test_given_the_artifact_query_when_read_then_it_projects_the_run_branch_and_repositories():
+    listing = _collector().split("gh api --paginate", 1)[1].split("> /tmp/artifacts.tsv", 1)[0]
 
-    result, calls = _run_collector(tmp_path, rows, {21: {"report.md": "x\n"}})
+    assert "default branch" in read(CHAIN).split("on:", 1)[0]
+    assert "select(.expired | not)" in listing
+    assert (
+        "[.id, .name, .created_at, .size_in_bytes, .workflow_run.head_repository_id, "
+        ".workflow_run.repository_id, .workflow_run.head_branch]"
+    ) in listing
+
+
+@POSIX_SHELL
+def test_given_artifacts_from_many_runs_when_collected_then_only_default_branch_ones_are_read(
+    tmp_path,
+):
+    rows = [
+        (31, "appsec-api-report-1", "2999-01-03T00:00:00Z", 100, 1, 1, "main"),
+        (32, "appsec-iac-report-2", "2999-01-03T00:00:00Z", 100, 1, 1, "feature/x"),
+        (33, "appsec-auth-report-3", "2999-01-03T00:00:00Z", 100, 2, 1, "main"),
+        (34, "appsec-cicd-report-4", "2999-01-03T00:00:00Z", 100, "", "", ""),
+        (35, "appsec-secrets-report-5", "2999-01-03T00:00:00Z", 100, 1, 1, "main-old"),
+        (36, "appsec-red-team-report-6", "2999-01-02T00:00:00Z", 100, 1, 1, "feature/y"),
+        (37, "appsec-red-team-report-7", "2999-01-01T00:00:00Z", 100, 1, 1, "main"),
+    ]
+    zips = {row[0]: {"report.md": f"report {row[0]}\n"} for row in rows}
+
+    result, calls = _run_collector(tmp_path, rows, zips)
 
     assert result.returncode == 0, result.stderr
-    listing = next(call for call in calls if "per_page=100" in call)
-    assert listing.startswith("api --paginate repos/fixture/repo/actions/artifacts?per_page=100")
-    assert "select(.expired | not)" in listing
-    assert "head_branch" not in listing
-    assert "workflow_run" not in listing
-    assert "default branch" in read(CHAIN).split("on:", 1)[0]
+    assert "api repos/fixture/repo --jq .default_branch" in calls
+    assert [call for call in calls if call.endswith("/zip")] == [
+        "api repos/fixture/repo/actions/artifacts/31/zip",
+        "api repos/fixture/repo/actions/artifacts/37/zip",
+    ]
+    assert sorted(path.name for path in (tmp_path / "findings").iterdir()) == [
+        "appsec-api",
+        "appsec-red-team",
+    ]
+    assert (tmp_path / "output").read_text(encoding="utf-8") == "count=2\n"
+
+
+@POSIX_SHELL
+def test_given_no_default_branch_when_the_collector_runs_then_it_stops_before_listing(tmp_path):
+    rows = [(41, "appsec-api-report-1", "2999-01-01T00:00:00Z", 100)]
+
+    result, calls = _run_collector(tmp_path, rows, {41: {"report.md": "x\n"}}, default_branch="")
+
+    assert result.returncode == 1
+    assert "::error::Could not read the default branch" in result.stdout
+    assert not [call for call in calls if "per_page=100" in call or call.endswith("/zip")]
 
 
 XSHELL = "appsec-detect-xshell.yml"
