@@ -1,12 +1,15 @@
-"""Feature: a shared HTTPS opener is built once, on first use, and never falls back.
+"""Feature: a shared HTTPS opener is built once, on first use, and never falls back to another opener.
 
 LazyOpener stands in for a module-level urllib opener so that importing a module builds no TLS
-context. These scenarios use counting builders and fake openers; nothing touches the network.
+context. A failed build is retried on the next use; when the OS roots failed to export, that retry
+verifies with the default roots only. These scenarios use counting builders and fake openers;
+nothing touches the network.
 """
 
 from __future__ import annotations
 
 import os
+import ssl
 import subprocess
 import sys
 import threading
@@ -139,3 +142,40 @@ def test_given_tls_is_imported_in_a_fresh_interpreter_then_urllib_request_is_not
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "False"
+
+
+def test_given_the_bundle_export_raised_once_when_the_opener_is_built_again_then_it_verifies_with_the_default_roots(
+    monkeypatch,
+):
+    from threatlint import servicenow  # noqa: PLC0415 - its builder is the product's own
+
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.setattr(tls, "_built", False)
+    monkeypatch.setattr(tls, "_bundle", None)
+    exports, loaded = [], []
+
+    def broken_export():
+        exports.append(1)
+        raise OSError("synthetic trust store failure")
+
+    real_load = ssl.SSLContext.load_verify_locations
+
+    def load_verify_locations(context, cafile=None, *args, **kwargs):
+        # Windows loads its default roots as cadata through here too; only a file is an exported bundle.
+        if cafile is not None:
+            loaded.append(cafile)
+        return real_load(context, cafile, *args, **kwargs)
+
+    monkeypatch.setattr(tls, "_export_bundle", broken_export)
+    monkeypatch.setattr(ssl.SSLContext, "load_verify_locations", load_verify_locations)
+    proxy = tls.LazyOpener(servicenow._opener)
+
+    with pytest.raises(OSError, match="synthetic trust store failure"):
+        proxy.handlers  # noqa: B018 - the property is what is under test
+    handlers = proxy.handlers
+
+    assert exports == [1]
+    assert loaded == []
+    contexts = [h._context for h in handlers if isinstance(h, urllib.request.HTTPSHandler)]
+    assert len(contexts) == 1
+    assert contexts[0].verify_mode == ssl.CERT_REQUIRED and contexts[0].check_hostname is True
