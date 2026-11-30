@@ -496,6 +496,11 @@ HEADING = "#### [CR-001] — Unsigned webhook\n"
         HEADING + "Severity: HIGH\nConfidence: CONFIRMED\n",
         HEADING + "**Severity**: HIGH | **Confidence**: CONFIRMED\n",
         HEADING + "**Severity:** **CRITICAL**\n**Confidence:** **CONFIRMED**\n",
+        HEADING + "**Severity**: \U0001f534 HIGH\n**Confidence**: \U0001f7e2 Confirmed\n",
+        HEADING + "| Severity | \U0001f534 High |\n| Confidence | \U0001f7e2 Confirmed |\n",
+        HEADING + "**Severity**: [HIGH]\n**Confidence**: [CONFIRMED]\n",
+        HEADING + "**Severity**: (HIGH)\n**Confidence**: (CONFIRMED)\n",
+        HEADING + "**Severity** — HIGH\n**Confidence** — CONFIRMED\n",
     ],
     ids=[
         "bold-colon",
@@ -508,6 +513,11 @@ HEADING = "#### [CR-001] — Unsigned webhook\n"
         "plain-field",
         "one-line",
         "bold-value",
+        "emoji",
+        "emoji-table-row",
+        "brackets",
+        "parentheses",
+        "em-dash",
     ],
 )
 def test_given_a_formatting_variant_of_the_fields_when_the_gate_runs_in_fail_mode_then_it_blocks(
@@ -517,6 +527,68 @@ def test_given_a_formatting_variant_of_the_fields_when_the_gate_runs_in_fail_mod
 
     assert code == 1
     assert "gate: BLOCK — 1 finding(s) at or above HIGH/PLAUSIBLE" in out
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        (
+            HEADING + "**Severity (CVSS 8.1)**: HIGH\n**Confidence**: CONFIRMED\n",
+            "[CR-001] severity unreadable — Unsigned webhook",
+        ),
+        (
+            HEADING + "**Severity/Confidence**: HIGH/CONFIRMED\n",
+            "[CR-001] severity and confidence unreadable — Unsigned webhook",
+        ),
+        (
+            HEADING + "**Severity**\nLow-traffic endpoint.\n**Confidence**: CONFIRMED\n",
+            "[CR-001] severity unreadable — Unsigned webhook",
+        ),
+        (
+            HEADING + "**Severity**: HIGH\n**Confidence**: unsure\n",
+            "[CR-001] confidence unreadable — Unsigned webhook",
+        ),
+        (HEADING + "No fields here.\n", "[CR-001] severity and confidence unreadable"),
+    ],
+    ids=["label-suffix", "combined-label", "value-on-next-line", "confidence-only", "no-fields"],
+)
+def test_given_an_unreadable_finding_when_the_gate_runs_in_fail_mode_then_it_blocks(
+    gate, tmp_path, monkeypatch, capsys, text, message
+):
+    code, out = _gate_exit(gate, tmp_path, monkeypatch, capsys, text)
+
+    assert code == 1
+    assert "gate: BLOCK — 1 finding(s) whose severity or confidence could not be read" in out
+    assert f"ERROR: {message}" in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        HEADING + "**Severity**: LOW\n**Confidence**: unsure\n",
+        HEADING + "**Severity**: unclear\n**Confidence**: THEORETICAL\n",
+    ],
+    ids=["readable-severity-below", "readable-confidence-below"],
+)
+def test_given_a_partly_readable_finding_below_the_threshold_when_the_gate_runs_then_it_passes(
+    gate, tmp_path, monkeypatch, capsys, text
+):
+    code, out = _gate_exit(gate, tmp_path, monkeypatch, capsys, text)
+
+    assert code == 0
+    assert out.startswith("gate: PASS — 1 finding(s) total")
+
+
+def test_given_an_unreadable_finding_when_the_gate_runs_in_warn_mode_then_it_warns(
+    gate, tmp_path, monkeypatch, capsys
+):
+    text = HEADING + "**Severity (CVSS 8.1)**: HIGH\n**Confidence**: CONFIRMED\n"
+
+    code, out = _gate_exit(gate, tmp_path, monkeypatch, capsys, text, "--mode", "warn")
+
+    assert code == 0
+    assert "gate: WARN — 1 finding(s) whose severity or confidence could not be read" in out
+    assert "WARNING: [CR-001] severity unreadable — Unsigned webhook" in out
 
 
 def test_given_a_prior_severity_field_when_the_gate_runs_then_only_the_current_severity_counts(

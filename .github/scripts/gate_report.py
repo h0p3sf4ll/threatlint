@@ -28,6 +28,7 @@ SEVERITY_RANK = {'CRITICAL': 5, 'HIGH': 4, 'MEDIUM': 3, 'LOW': 2, 'INFO': 1}
 CONFIDENCE_RANK = {'CONFIRMED': 3, 'PLAUSIBLE': 2, 'THEORETICAL': 1}
 DEFAULT_CONFIDENCE = 'PLAUSIBLE'
 THEORETICAL = 'THEORETICAL'
+UNKNOWN = 'UNKNOWN'
 WARN, FAIL = 'warn', 'fail'
 MODES = (WARN, FAIL)
 LEVEL_WARNING, LEVEL_ERROR = 'warning', 'error'
@@ -45,12 +46,15 @@ HEADING_RE = re.compile(r'(?m)^#{3,5}\s+\[([A-Z]{2,3}-\d+)\]\s+[—\-–]+\s+(.+
 
 
 def field_value(block, name, ranks):
-    """First known value of a field: **Name**: X, **Name:** X, __Name__: X, | Name | X |, Name: X; any letter case."""
-    pattern = r'(?im)(?:(?:\*\*|__)' + name + r'[ \t]*:?[ \t]*(?:\*\*|__)|^[ \t>*+\-|]*' + name + r'\b)[\s*_`:|]*([A-Za-z]+)'
+    """First known value of a field: **Name**: X, **Name:** X, __Name__: X, | Name | X |, Name: X; any letter case.
+
+    The value is the first word on the same line, past any marks, emoji or brackets ("**Name**: [HIGH]").
+    """
+    pattern = r'(?im)(?:(?:\*\*|__)' + name + r'[ \t]*:?[ \t]*(?:\*\*|__)|^[ \t>*+\-|]*' + name + r'\b)[^A-Za-z\n]*([A-Za-z]+)'
     for match in re.finditer(pattern, block):
         if match.group(1).upper() in ranks:
             return match.group(1).upper()
-    return 'UNKNOWN'
+    return UNKNOWN
 
 
 def parse_findings(text):
@@ -143,18 +147,36 @@ def gated(findings, severity, confidence):
             if SEVERITY_RANK.get(f.severity, 0) >= min_sev and CONFIDENCE_RANK.get(f.confidence, 0) >= min_conf]
 
 
+def unreadable(findings, severity, confidence):
+    """Findings with an unreadable severity or confidence that could still be at or above the threshold."""
+    min_sev, min_conf = SEVERITY_RANK[severity], CONFIDENCE_RANK[confidence]
+    return [f for f in findings if UNKNOWN in (f.severity, f.confidence)
+            and (f.severity == UNKNOWN or SEVERITY_RANK[f.severity] >= min_sev)
+            and (f.confidence == UNKNOWN or CONFIDENCE_RANK[f.confidence] >= min_conf)]
+
+
 def main(argv=None):
     args = parse_args(argv)
     findings = parse_findings(read_report(args.report, args.mode))
     threshold = f'{args.severity}/{args.confidence}'
     blocking = gated(findings, args.severity, args.confidence)
-    if not blocking:
+    unclear = unreadable(findings, args.severity, args.confidence)
+    if not blocking and not unclear:
         print(f'gate: PASS — {len(findings)} finding(s) total, 0 at or above {threshold}.')
         sys.exit(0)
     verdict = 'BLOCK' if args.mode == FAIL else 'WARN'
-    print(f'gate: {verdict} — {len(blocking)} finding(s) at or above {threshold}:')
+    if blocking:
+        print(f'gate: {verdict} — {len(blocking)} finding(s) at or above {threshold}:')
     for f in blocking:
         annotate(level_for(args.mode), f'[{f.id}] {f.severity}/{f.confidence} — {f.title}')
+    if unclear:
+        print(f'gate: {verdict} — {len(unclear)} finding(s) whose severity or confidence could not be read:')
+    for f in unclear:
+        fields = ' and '.join(name for name, value in (('severity', f.severity), ('confidence', f.confidence))
+                              if value == UNKNOWN)
+        annotate(level_for(args.mode), f'[{f.id}] {fields} unreadable — {f.title}')
+    if unclear:
+        print('Write each finding as "**Severity**: HIGH" and "**Confidence**: CONFIRMED" so the gate can read it.')
     print()
     if args.mode == FAIL:
         print('Resolve these findings, raise the gate severity, or set the gate mode to warn to allow merge.')
