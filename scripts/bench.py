@@ -164,6 +164,25 @@ def _import_time(runs: int, home: str) -> dict:
     return summarize("cli-import", "ms", samples, {"slowest": slowest})
 
 
+_PDF_SCRIPT = ROOT / "src" / "threatlint" / "data" / "scripts" / "md_to_pdf.py"
+# Renders a synthetic report in memory with the packaged PDF converter: no file is written. "long" has a
+# 2,000-char inline token, a 2,000-char code line and a 600-char title on every footer of about ten pages;
+# "typical" is the same report without the long tokens, as a control.
+_PDF_BENCH = """
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("md_to_pdf_bench", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+long = sys.argv[2] == "long"
+title = " ".join("Finding%03d" % n for n in range(60))[: 600 if long else 60]
+body = "".join("Paragraph %d of evidence. " % n + "Words follow here. " * 8 + "\\n\\n" for n in range(160))
+token = "q" * 2000 if long else "short_token"
+code = "a" * 2000 if long else "call(a, b)"
+module.render("# " + title + "\\n\\nToken `" + token + "` here.\\n\\n```\\n" + code + "\\n```\\n\\n" + body)
+"""
+
+
 @dataclass(frozen=True, slots=True)
 class Bench:
     name: str
@@ -196,6 +215,18 @@ BENCHES: tuple[Bench, ...] = (
         "ms",
         "A command that needs no network: threatlint gitlab status --json",
         _wall("cli-gitlab-status", ["-m", "threatlint", "gitlab", "status", "--json"]),
+    ),
+    Bench(
+        "pdf-long-token",
+        "ms",
+        "md_to_pdf: a report with a 2,000-char token, a 2,000-char code line and a 600-char title",
+        _wall("pdf-long-token", ["-c", _PDF_BENCH, str(_PDF_SCRIPT), "long"]),
+    ),
+    Bench(
+        "pdf-typical",
+        "ms",
+        "md_to_pdf: the same report without long tokens, as a control",
+        _wall("pdf-typical", ["-c", _PDF_BENCH, str(_PDF_SCRIPT), "typical"]),
     ),
 )
 
