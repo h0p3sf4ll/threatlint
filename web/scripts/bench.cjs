@@ -240,6 +240,7 @@ const BENCHES = Object.freeze([
     'Load the MCP route and answer a first Streamable HTTP initialize on loopback: paid at the first MCP request in a process',
     MCP_FIRST_POST,
   ),
+  ...require('./bench-hot-paths.cjs').hotPathBenches(summarize),
 ]);
 
 async function runBenches({ only = [], runs = DEFAULT_RUNS, home } = {}) {
