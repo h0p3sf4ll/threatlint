@@ -207,13 +207,30 @@ function createAccessControl({
     }
     Object.assign(state, { members, legacyMembers, removed });
   }
-  const bound = (state, value) => state.members.find(member => key(member) === key(value));
+  // Lookup maps per stored array. save() always installs new arrays and nothing edits them in place,
+  // so a map keyed by the array identity can never be stale. The first entry wins, as Array.find did.
+  const keyIndexes = new WeakMap(),
+    userIdIndexes = new WeakMap();
+  function indexed(indexes, values, name) {
+    let index = indexes.get(values);
+    if (!index) {
+      index = new Map();
+      for (const value of values) if (!index.has(name(value))) index.set(name(value), value);
+      indexes.set(values, index);
+    }
+    return index;
+  }
+  const byKey = values => indexed(keyIndexes, values, key);
+  const bound = (state, value) => byKey(state.members).get(key(value));
   const legacy = (state, userId) =>
-    userId ? state.legacyMembers.find(member => member.userId === userId) : undefined;
+    userId
+      ? indexed(userIdIndexes, state.legacyMembers, member => member.userId).get(userId)
+      : undefined;
+  const removedIdentity = (state, value) => byKey(state.removed).get(key(value));
   function currentMembers(state) {
     if (!state.active) return [...state.members, ...state.legacyMembers];
     return state.active.map(value => {
-      const blocked = state.removed.some(member => key(member) === key(value));
+      const blocked = byKey(state.removed).has(key(value));
       return {
         ...value,
         role: blocked
@@ -297,8 +314,7 @@ function createAccessControl({
     if (!user.company) return access(user);
     const value = identity(input),
       state = load(user);
-    if (state.removed.some(member => key(member) === key(value)))
-      throw fail('Company membership was removed', 403);
+    if (byKey(state.removed).has(key(value))) throw fail('Company membership was removed', 403);
     checkProfileBinding(state, value, user.id);
     const existing = bound(state, value) || legacy(state, user.id);
     const identityRole = bootstrap.has(value.subject)
@@ -340,7 +356,7 @@ function createAccessControl({
       input.userId ??
       existing?.userId ??
       active?.userId ??
-      state.removed.find(member => key(member) === key(value))?.userId ??
+      removedIdentity(state, value)?.userId ??
       null;
     checkProfileBinding(state, value, userId);
     guardLastAdministrator(state, existing, input.role);
@@ -418,7 +434,7 @@ function createAccessControl({
       state = loadScope(companyDirectory(company)),
       existing = bound(state, value);
     if (
-      state.removed.some(member => key(member) === key(value)) ||
+      byKey(state.removed).has(key(value)) ||
       (existing?.source === 'administrator' && existing.role !== 'administrator')
     )
       throw fail('The creator assignment was already changed', 409);
@@ -465,11 +481,7 @@ function createAccessControl({
         throw fail('Company profile could not be resolved', 503);
       if (known?.userId && profile?.id && known.userId !== profile.id)
         throw fail('Company profile binding changed', 503);
-      const userId =
-        known?.userId ||
-        profile?.id ||
-        state.removed.find(member => key(member) === key(value))?.userId ||
-        null;
+      const userId = known?.userId || profile?.id || removedIdentity(state, value)?.userId || null;
       if (userId && profileIds.has(userId)) throw fail('Company profile binding is ambiguous', 503);
       if (userId) profileIds.add(userId);
       checkProfileBinding(state, value, userId);
@@ -500,11 +512,7 @@ function createAccessControl({
     guardLastAdministrator(state, member, null);
     return {
       ...value,
-      userId:
-        member?.userId ||
-        active?.userId ||
-        state.removed.find(item => key(item) === key(value))?.userId ||
-        null,
+      userId: member?.userId || active?.userId || removedIdentity(state, value)?.userId || null,
     };
   }
   function removeIdentity(actor, input) {
