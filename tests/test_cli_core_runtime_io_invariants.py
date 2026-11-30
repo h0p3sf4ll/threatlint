@@ -183,8 +183,11 @@ def test_given_a_local_claude_install_when_written_then_agents_render_and_others
         (installation._SKILLS_SRC, base / "skills"),
     ]
     for source_dir, target_dir in copies:
-        for source in sorted(path for path in source_dir.rglob("*") if path.is_file()):
+        files = sorted(path for path in source_dir.rglob("*") if path.is_file())
+        # A byte-code cache appears beside a script once something imports it; it is not installed.
+        for source in (path for path in files if "__pycache__" not in path.parts):
             target = target_dir / source.relative_to(source_dir)
             assert target.read_bytes() == source.read_bytes(), str(target)
+        assert not list(target_dir.rglob("__pycache__")), str(target_dir)
     for name in ("agent-skills.json", "agent-contracts.json"):
         assert (base / name).read_bytes() == (installation._DATA / name).read_bytes()
