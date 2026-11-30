@@ -49,6 +49,15 @@ if (!BOT_APP_ID.trim() || !BOT_APP_PASSWORD.trim()) {
   throw new Error('BOT_APP_ID and BOT_APP_PASSWORD must both be set; the threatlint Teams bot will not start without them.');
 }
 
+/** Remove the configured credentials and API-key-shaped tokens from text bound for the server log. */
+function redactCredentials(text) {
+  let value = String(text);
+  for (const secret of [process.env.ANTHROPIC_API_KEY, BOT_APP_PASSWORD]) {
+    if (secret && secret.trim()) value = value.split(secret).join('[REDACTED]');
+  }
+  return value.replace(/\bsk-[A-Za-z0-9_-]{8,}/g, '[REDACTED]');
+}
+
 const adapter = new BotFrameworkAdapter({
   appId: BOT_APP_ID,
   appPassword: BOT_APP_PASSWORD,
@@ -172,8 +181,9 @@ class ThreatLintBot extends ActivityHandler {
 
         await sendInOrder(context, report ? chunks(report, TEAMS_MESSAGE_CHARS) : ['The model returned an empty report.']);
       } catch (err) {
-        console.error('[threatlint] API error:', err);
-        await context.sendActivity(`Analysis failed: ${err.message || String(err)}`);
+        // Provider text can carry keys and internal detail: keep it in the server log, redacted.
+        console.error('[threatlint] API error:', redactCredentials(err?.message || String(err)));
+        await context.sendActivity('Analysis failed. Check the bot logs for details.');
       }
 
       await next();

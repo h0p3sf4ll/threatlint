@@ -30,7 +30,7 @@ function temporary(t) {
 const BOT_CREDENTIALS = { BOT_APP_ID: 'test-app-id', BOT_APP_PASSWORD: 'test-app-password' };
 
 function loadBot({ env = {}, dirname = TEAMS_DIR, stream } = {}) {
-  const seen = { requests: [], adapterOptions: null, streams: [], handlers: {} };
+  const seen = { requests: [], adapterOptions: null, streams: [], handlers: {}, logs: [] };
   class ActivityHandler {
     onMessage(handler) {
       seen.handlers.message = handler;
@@ -80,7 +80,7 @@ function loadBot({ env = {}, dirname = TEAMS_DIR, stream } = {}) {
   const params = 'exports, require, module, __filename, __dirname, process, console';
   const code = `(function (${params}) {${source}\n})`;
   const wrapper = vm.runInThisContext(code, { filename: BOT_FILE });
-  const quiet = { log() {}, error() {} };
+  const quiet = { log() {}, error: (...args) => { seen.logs.push(args.map(String).join(' ')); } };
   const processEnv = { ...BOT_CREDENTIALS, ...env };
   wrapper(module.exports, fakeRequire, module, BOT_FILE, dirname, { env: processEnv }, quiet);
   return { seen, exports: module.exports };
@@ -194,16 +194,32 @@ describe('Feature: Teams bot wiring and prompt', () => {
     });
   }
 
-  // Defect, pinned as it is today: the provider's error text is relayed into the channel.
-  it('Scenario: Given a provider failure when a command runs'
-    + ' then its text reaches the channel', async () => {
-    const stream = async () => { throw new Error('401 invalid x-api-key sk-test-0000'); };
-    const { seen } = loadBot({ stream });
+  // Provider error text can carry keys and internal detail: the channel gets a fixed message and
+  // the server log keeps the detail with credentials removed.
+  const providerFailures = [
+    ['an Error naming a key', () => new Error('401 invalid x-api-key sk-test-0000-abcdefghijkl'),
+      'sk-test-0000-abcdefghijkl'],
+    ['an Error quoting the configured key', () => new Error('401 key operator-key-123456 rejected'),
+      'operator-key-123456'],
+    ['a thrown string quoting the bot password', () => '500 upstream test-app-password leaked',
+      'test-app-password'],
+  ];
+  for (const [label, failure, secret] of providerFailures) {
+    it(`Scenario: Given ${label} from the provider when a command runs`
+      + ' then the channel gets a fixed message and the log keeps the detail without it', async () => {
+      const stream = async () => { throw failure(); };
+      const env = { ANTHROPIC_API_KEY: 'operator-key-123456' };
+      const { seen } = loadBot({ env, stream });
 
-    const sent = await say(seen, '/secrets-scan');
+      const sent = await say(seen, '/secrets-scan');
 
-    assert.equal(sent.at(-1), 'Analysis failed: 401 invalid x-api-key sk-test-0000');
-  });
+      assert.equal(sent.at(-1), 'Analysis failed. Check the bot logs for details.');
+      assert.ok(sent.every(message => !message.includes(secret)));
+      const log = seen.logs.join('\n');
+      assert.match(log, /\[threatlint\] API error:.*(401|500)/);
+      assert.ok(!log.includes(secret), log);
+    });
+  }
 
   it('Scenario: Given CRLF frontmatter when the prompt loads'
     + ' then the frontmatter is kept', async t => {
