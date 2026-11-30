@@ -1,11 +1,6 @@
 'use strict';
 
 const { mapBounded, environmentLimit } = require('./concurrency.cjs');
-const {
-  cachedSystem,
-  withConversationBreakpoint,
-  cacheFallbackAllowed,
-} = require('./prompt-cache.cjs');
 
 const TOOL_SCHEMAS = [
   {
@@ -510,12 +505,17 @@ function loadAnthropic() {
   }
 }
 
+let promptCacheModule;
+/** The prompt-cache helpers load with the first Claude run, like the SDK: most processes that load the adapters never call Claude. */
+const promptCache = () => (promptCacheModule ??= require('./prompt-cache.cjs'));
+
 /**
  * One Claude Messages request body. With `cache`, the system block (which caches the tools with it) and the last
  * block of the newest user message carry cache_control; `messages`, the loop's history, is never modified.
  * The system prompt and tools are the same bytes on every turn, so later turns read the cached prefix.
  */
 function claudeParams({ model, systemPrompt, messages, effort, cache }) {
+  const { cachedSystem, withConversationBreakpoint } = promptCache();
   return {
     model,
     max_tokens: CLAUDE_MAX_OUTPUT_TOKENS,
@@ -573,7 +573,7 @@ async function runClaude({
   // a 400 to the first request of the run, before any stream event or tool, is retried once without markers
   // (same client, URL and headers) and the run stays uncached. Only the status decides; the body is never read.
   let cache = true;
-  let fallback = cacheFallbackAllowed({ baseUrl, bedrock });
+  let fallback = promptCache().cacheFallbackAllowed({ baseUrl, bedrock });
   let streamed = false;
   const streamTurn = async () => {
     streamed = false;
