@@ -215,14 +215,18 @@ describe('Feature: finding and tracker ledgers are replaced through a temporary 
     }
   });
 
-  it('Scenario: Given each ledger on a POSIX platform when it is written then the ledger file is set to 0600 after the rename', t => {
+  it('Scenario: Given each ledger on a POSIX platform when it is written then only its UUID temporary file is set to 0600 and never the ledger file', t => {
     const root = directory(t);
     for (const ledger of ledgers(root)) {
       const chmod = t.mock.method(fs, 'chmodSync', () => {});
       onPlatform('linux', () => ledger.write(1));
       const calls = chmod.mock.calls.map(call => call.arguments);
       chmod.mock.restore();
-      assert.deepEqual(calls, [[ledger.file, 0o600]], ledger.name);
+      assert.equal(calls.length, 1, ledger.name);
+      const [[temporary, mode]] = calls;
+      assert.ok(String(temporary).startsWith(ledger.file), ledger.name);
+      assert.match(String(temporary).slice(ledger.file.length), TEMPORARY_SUFFIX, ledger.name);
+      assert.equal(mode, 0o600, ledger.name);
     }
   });
 
@@ -237,7 +241,7 @@ describe('Feature: finding and tracker ledgers are replaced through a temporary 
     }
   });
 
-  it('Scenario: Given each ledger already written when chmod fails after the rename then the error surfaces, the new bytes are on disk, the open ledger keeps its old contents and no temporary file remains', t => {
+  it('Scenario: Given each ledger already written when chmod fails then the error surfaces, the ledger file keeps its old bytes, the open ledger keeps its old contents and no temporary file remains', t => {
     const root = directory(t);
     for (const ledger of ledgers(root)) {
       ledger.write(1);
@@ -252,7 +256,7 @@ describe('Feature: finding and tracker ledgers are replaced through a temporary 
         ledger.name,
       );
       chmod.mock.restore();
-      assert.notDeepEqual(fs.readFileSync(ledger.file), before, ledger.name);
+      assert.deepEqual(fs.readFileSync(ledger.file), before, ledger.name);
       assert.deepEqual(ledger.memory(), remembered, ledger.name);
       assert.deepEqual(leftovers(path.dirname(ledger.file)), [], ledger.name);
     }

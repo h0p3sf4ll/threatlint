@@ -58,7 +58,10 @@ async function onPlatform(platform, action) {
   }
 }
 
-/** Replaces chmodSync with `fake` while action runs and returns the calls aimed at target. */
+/**
+ * Replaces chmodSync with `fake` while action runs and returns the calls aimed at target or at a
+ * file whose name starts with it (its temporary siblings).
+ */
 async function withChmod(t, target, fake, action) {
   const chmod = t.mock.method(fs, 'chmodSync', fake);
   try {
@@ -66,12 +69,22 @@ async function withChmod(t, target, fake, action) {
   } finally {
     chmod.mock.restore();
   }
-  return chmod.mock.calls.map(call => call.arguments).filter(([file]) => String(file) === target);
+  return chmod.mock.calls
+    .map(call => call.arguments)
+    .filter(([file]) => String(file).startsWith(target));
 }
 
 const chmodFailure = () => {
   throw Object.assign(new Error('injected chmod failure'), { code: 'EPERM' });
 };
+
+/** Exactly one chmod 0600, aimed at a UUID temporary sibling of target and never at target. */
+function assertTemporaryChmod(calls, target, label) {
+  assert.equal(calls.length, 1, label);
+  const [[file, mode]] = calls;
+  assert.match(String(file).slice(target.length), TEMPORARY_SUFFIX, label);
+  assert.equal(mode, 0o600, label);
+}
 
 /** One exclusive 0600 write to a UUID sibling of target, then one rename onto target. */
 function assertUuidWrite(calls, target, label) {
@@ -282,7 +295,7 @@ describe('Feature: credential writers that name temporary files after the proces
     }
   });
 
-  it('Scenario: Given each writer on a POSIX platform when it saves then the file is set to 0600 after the rename, and never when the platform reads win32', async t => {
+  it('Scenario: Given each writer on a POSIX platform when it saves then only its UUID temporary file is set to 0600 and never the saved file, and nothing when the platform reads win32', async t => {
     for (const writer of pidWriters(t)) {
       const posix = await withChmod(
         t,
@@ -290,7 +303,7 @@ describe('Feature: credential writers that name temporary files after the proces
         () => {},
         () => onPlatform('linux', () => writer.write(1)),
       );
-      assert.deepEqual(posix, [[writer.file, 0o600]], writer.name);
+      assertTemporaryChmod(posix, writer.file, writer.name);
       const windows = await withChmod(
         t,
         writer.file,
@@ -301,9 +314,10 @@ describe('Feature: credential writers that name temporary files after the proces
     }
   });
 
-  it('Scenario: Given each writer already saved when chmod fails after the rename then the error surfaces although the new credential is already on disk and no temporary file remains', async t => {
+  it('Scenario: Given each writer already saved when chmod fails then the error surfaces, the saved file keeps the old credential and no temporary file remains', async t => {
     for (const writer of pidWriters(t)) {
       await writer.write(1);
+      const before = fs.readFileSync(writer.file, 'utf8');
       await withChmod(t, writer.file, chmodFailure, () =>
         assert.rejects(
           onPlatform('linux', () => writer.write(2)),
@@ -311,7 +325,8 @@ describe('Feature: credential writers that name temporary files after the proces
           writer.name,
         ),
       );
-      assert.ok(fs.readFileSync(writer.file, 'utf8').includes(writer.marker(2)), writer.name);
+      assert.equal(fs.readFileSync(writer.file, 'utf8'), before, writer.name);
+      assert.ok(before.includes(writer.marker(1)), writer.name);
       assert.deepEqual(temporaries(writer.file), [], writer.name);
     }
   });
@@ -378,7 +393,7 @@ describe('Feature: the AVIT cleanup retry queue is replaced through a temporary 
     assert.deepEqual(temporaries(file), []);
   });
 
-  it('Scenario: Given a cleanup that fails on a POSIX platform when it is queued then the queue file is set to 0600 after the rename', async t => {
+  it('Scenario: Given a cleanup that fails on a POSIX platform when it is queued then only its UUID temporary file is set to 0600 and never the queue file', async t => {
     const { file, entry, queue } = cleanupQueue(t);
     const calls = await withChmod(
       t,
@@ -386,10 +401,10 @@ describe('Feature: the AVIT cleanup retry queue is replaced through a temporary 
       () => {},
       () => onPlatform('linux', () => queue.cleanup(entry(1))),
     );
-    assert.deepEqual(calls, [[file, 0o600]]);
+    assertTemporaryChmod(calls, file, 'cleanup queue');
   });
 
-  it('Scenario: Given a queued cleanup when chmod fails after the next rename then the cleanup reports it was not scheduled although the queue file already holds it', async t => {
+  it('Scenario: Given a queued cleanup when chmod fails on the next write then the cleanup reports it was not scheduled and the queue file still holds only the first entry', async t => {
     const { file, entry, queue } = cleanupQueue(t);
     await queue.cleanup(entry(1));
     let result;
@@ -397,7 +412,7 @@ describe('Feature: the AVIT cleanup retry queue is replaced through a temporary 
       result = await onPlatform('linux', () => queue.cleanup(entry(2)));
     });
     assert.deepEqual(result, { removed: false, scheduled: false });
-    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), [entry(1), entry(2)]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), [entry(1)]);
     assert.deepEqual(temporaries(file), []);
   });
 });

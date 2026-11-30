@@ -182,7 +182,7 @@ describe('Feature: profile stores are replaced through a temporary file', () => 
     await Promise.allSettled(background);
   });
 
-  it('Scenario: Given each profile store on a POSIX platform when it is written then the store file is set to 0600 after each rename', async t => {
+  it('Scenario: Given each profile store on a POSIX platform when it is written then each UUID temporary file is set to 0600 and never the store file', async t => {
     const root = directory(t);
     const { stores, background } = profileStores(root);
     for (const store of stores) {
@@ -193,13 +193,13 @@ describe('Feature: profile stores are replaced through a temporary file', () => 
       });
       const calls = chmod.mock.calls
         .map(call => call.arguments)
-        .filter(([file]) => String(file) === store.file);
+        .filter(([file]) => String(file).startsWith(store.file));
       chmod.mock.restore();
       assert.ok(calls.length >= 1, store.name);
-      assert.ok(
-        calls.every(([, mode]) => mode === 0o600),
-        store.name,
-      );
+      for (const [file, mode] of calls) {
+        assert.match(String(file).slice(store.file.length), TEMPORARY_SUFFIX, store.name);
+        assert.equal(mode, 0o600, store.name);
+      }
     }
   });
 
@@ -218,7 +218,7 @@ describe('Feature: profile stores are replaced through a temporary file', () => 
     }
   });
 
-  it('Scenario: Given each profile store already written when chmod fails after the rename then the error surfaces although the new bytes are already on disk and no temporary file remains', async t => {
+  it('Scenario: Given each profile store already written when chmod fails then the error surfaces, the store file keeps its old bytes and no temporary file remains', async t => {
     const root = directory(t);
     const { stores, background } = profileStores(root);
     for (const store of stores) {
@@ -234,7 +234,7 @@ describe('Feature: profile stores are replaced through a temporary file', () => 
         store.name,
       );
       chmod.mock.restore();
-      assert.notDeepEqual(fs.readFileSync(store.file), before, store.name);
+      assert.deepEqual(fs.readFileSync(store.file), before, store.name);
       assert.deepEqual(leftovers(path.dirname(store.file)), [], store.name);
     }
   });

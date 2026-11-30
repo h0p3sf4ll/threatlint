@@ -102,18 +102,24 @@ describe('Feature: writeFileAtomic replaces a file through a private temporary f
     },
   );
 
-  it('Scenario: Given a POSIX platform when it writes then chmodSync sets 0600 on the target after the rename', t => {
+  it('Scenario: Given a POSIX platform when it writes then chmodSync sets 0600 on the temporary file before the rename and never on the target', t => {
     const root = directory(t);
     const file = path.join(root, 'store.json');
     const order = [];
     const { renameSync } = fs;
     t.mock.method(fs, 'renameSync', (from, to) => {
-      order.push('rename');
+      order.push(['rename', String(from), String(to)]);
       return renameSync.call(fs, from, to);
     });
     t.mock.method(fs, 'chmodSync', (target, mode) => order.push(['chmod', String(target), mode]));
     onPlatform('linux', () => writeFileAtomic(file, 'x'));
-    assert.deepEqual(order, ['rename', ['chmod', file, 0o600]]);
+    assert.equal(order.length, 2);
+    const [[op, temporary, mode], rename] = order;
+    assert.equal(op, 'chmod');
+    assert.equal(mode, 0o600);
+    assert.match(temporary.slice(file.length), TEMPORARY_SUFFIX);
+    assert.ok(temporary.startsWith(file));
+    assert.deepEqual(rename, ['rename', temporary, file]);
   });
 
   it('Scenario: Given process.platform reads win32 at call time when it writes then chmodSync is not called', t => {
@@ -147,18 +153,20 @@ describe('Feature: writeFileAtomic replaces a file through a private temporary f
     assert.deepEqual(fs.readdirSync(root), []);
   });
 
-  it('Scenario: Given a chmodSync that throws after the rename when it writes then the error surfaces, the new bytes are in place and no temporary file remains', t => {
+  it('Scenario: Given an existing file and a chmodSync that throws when it writes then the error surfaces before any rename, the old bytes stay and no temporary file remains', t => {
     const root = directory(t);
     const file = path.join(root, 'store.json');
     fs.writeFileSync(file, 'old');
     t.mock.method(fs, 'chmodSync', () => {
       throw Object.assign(new Error('injected chmod failure'), { code: 'EPERM' });
     });
+    const rename = t.mock.method(fs, 'renameSync');
     assert.throws(
       () => onPlatform('linux', () => writeFileAtomic(file, 'new')),
       /injected chmod failure/,
     );
-    assert.equal(fs.readFileSync(file, 'utf8'), 'new');
+    assert.equal(rename.mock.callCount(), 0);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'old');
     assert.deepEqual(leftovers(root), []);
   });
 

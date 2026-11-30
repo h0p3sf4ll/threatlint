@@ -92,7 +92,10 @@ async function onPlatform(platform, action) {
   }
 }
 
-/** Replaces chmodSync with `fake` while action runs and returns the calls aimed at target. */
+/**
+ * Replaces chmodSync with `fake` while action runs and returns the calls aimed at target or at a
+ * file whose name starts with it (its temporary siblings).
+ */
 async function withChmod(t, target, fake, action) {
   const chmod = t.mock.method(fs, 'chmodSync', fake);
   try {
@@ -100,12 +103,22 @@ async function withChmod(t, target, fake, action) {
   } finally {
     chmod.mock.restore();
   }
-  return chmod.mock.calls.map(call => call.arguments).filter(([file]) => String(file) === target);
+  return chmod.mock.calls
+    .map(call => call.arguments)
+    .filter(([file]) => String(file).startsWith(target));
 }
 
 const chmodFailure = () => {
   throw Object.assign(new Error('injected chmod failure'), { code: 'EPERM' });
 };
+
+/** Exactly one chmod 0600, aimed at a UUID temporary sibling of target and never at target. */
+function assertTemporaryChmod(calls, target, label) {
+  assert.equal(calls.length, 1, label);
+  const [[file, mode]] = calls;
+  assert.match(String(file).slice(target.length), TEMPORARY_SUFFIX, label);
+  assert.equal(mode, 0o600, label);
+}
 
 const trackerFetch = async () => ({
   ok: true,
@@ -189,7 +202,7 @@ describe('Feature: route-level settings are replaced through a temporary file', 
     assert.deepEqual(leftovers(harness.home, 'tracker-github.json'), []);
   });
 
-  it('Scenario: Given each route-level writer on a POSIX platform when it saves then its file is set to 0600 after the rename, and never when the platform reads win32', async t => {
+  it('Scenario: Given each route-level writer on a POSIX platform when it saves then only its UUID temporary file is set to 0600 and never the saved file, and nothing when the platform reads win32', async t => {
     const harness = await startWorkbench(t, { integrations: { fetchImpl: trackerFetch } });
     const { state, session, target, file: policyFile } = policyFixture(t);
     const policies = createScannerPolicies(state);
@@ -221,7 +234,7 @@ describe('Feature: route-level settings are replaced through a temporary file', 
         () => {},
         () => onPlatform('linux', writer.save),
       );
-      assert.deepEqual(posix, [[writer.file, 0o600]], writer.name);
+      assertTemporaryChmod(posix, writer.file, writer.name);
       const windows = await withChmod(
         t,
         writer.file,
@@ -232,7 +245,7 @@ describe('Feature: route-level settings are replaced through a temporary file', 
     }
   });
 
-  it('Scenario: Given saved metrics sources when chmod fails after the rename then the route answers 400 and keeps serving the old sources although the new file is on disk', async t => {
+  it('Scenario: Given saved metrics sources when chmod fails then the route answers 400, keeps serving the old sources and the file keeps them', async t => {
     const harness = await startWorkbench(t);
     const file = path.join(harness.storage, 'metrics-preferences.json');
     await harness.api('/api/metrics/preferences', { sources: ['report'] });
@@ -243,15 +256,16 @@ describe('Feature: route-level settings are replaced through a temporary file', 
       );
     });
     assert.equal(saved.status, 400);
-    assert.equal(fs.readFileSync(file, 'utf8'), '{"sources":["runtime"]}');
+    assert.equal(fs.readFileSync(file, 'utf8'), '{"sources":["report"]}');
     assert.deepEqual((await harness.api('/api/metrics/preferences')).body, { sources: ['report'] });
     assert.deepEqual(leftovers(harness.storage, 'metrics-preferences.json'), []);
   });
 
-  it('Scenario: Given a saved scanner policy when chmod fails after the next rename then the error surfaces and the open policies keep their old entries although the new file is on disk', async t => {
+  it('Scenario: Given a saved scanner policy when chmod fails on the next save then the error surfaces, the open policies keep their old entries and the policy file is unchanged', async t => {
     const { state, session, target, file } = policyFixture(t);
     const policies = createScannerPolicies(state);
     policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FP-1');
+    const before = fs.readFileSync(file, 'utf8');
     await withChmod(t, file, chmodFailure, () =>
       onPlatform('linux', async () =>
         assert.throws(
@@ -260,7 +274,7 @@ describe('Feature: route-level settings are replaced through a temporary file', 
         ),
       ),
     );
-    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).length, 2);
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
     assert.deepEqual(
       policies.forSession(session).map(entry => entry.path),
       ['package-lock.json'],
@@ -268,11 +282,12 @@ describe('Feature: route-level settings are replaced through a temporary file', 
     assert.deepEqual(leftovers(state, 'reviewed-scanner-policies.json'), []);
   });
 
-  it('Scenario: Given saved GitHub tracker settings when chmod fails after the next rename then the route answers 400 with no token in the body although the new file is on disk', async t => {
+  it('Scenario: Given saved GitHub tracker settings when chmod fails on the next save then the route answers 400 with no token in the body and the settings file is unchanged', async t => {
     const harness = await startWorkbench(t, { integrations: { fetchImpl: trackerFetch } });
     const file = path.join(harness.home, 'tracker-github.json');
     const body = { token: TRACKER_TOKEN, repository: 'owner/repo' };
     await harness.api('/api/issue-trackers/github/settings', body);
+    const before = fs.readFileSync(file, 'utf8');
     let saved;
     await withChmod(t, file, chmodFailure, async () => {
       saved = await onPlatform('linux', () =>
@@ -281,7 +296,8 @@ describe('Feature: route-level settings are replaced through a temporary file', 
     });
     assert.equal(saved.status, 400);
     assert.doesNotMatch(JSON.stringify(saved.body), /atomicWriterPinSecret/);
-    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).repository, 'owner/next');
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+    assert.equal(JSON.parse(before).repository, 'owner/repo');
     assert.deepEqual(leftovers(harness.home, 'tracker-github.json'), []);
   });
 
