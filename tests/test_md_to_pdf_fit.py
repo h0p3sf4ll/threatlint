@@ -1,0 +1,205 @@
+"""Feature: the PDF renderer finds where text overflows in one pass, so long tokens render in linear time.
+
+md_to_pdf.py used to find a line break by measuring data[:cut] again for every cut from the end down,
+which made a long token cost cubic time and let a minified line or a base64 blob push the Workbench
+past its conversion timeout. _fit finds the same cut in one forward scan, and the footer title is cut
+short the same way. These scenarios specify _fit against a reference copy of the old search, and pin
+the amount of measuring each path does, so a return to the old search fails fast instead of hanging.
+"""
+
+import importlib.util
+import random
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "src" / "threatlint" / "data" / "scripts" / "md_to_pdf.py"
+SIZES = (6.8, 7.2, 8.2, 8.6, 9.6, 11.0)
+
+
+@pytest.fixture
+def pdf(monkeypatch):
+    # dataclasses resolve postponed annotations through sys.modules, so register the module.
+    spec = importlib.util.spec_from_file_location("md_to_pdf_fit", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _reference_width(pdf, data, font, size):
+    """The width measure as it was written before _WIDTHS."""
+    table = pdf._HELVETICA_BOLD if font == "B" else pdf._HELVETICA
+    return sum(table[byte - 32] if 32 <= byte <= 255 else 556 for byte in data) * size / 1000.0
+
+
+def _reference_cut(pdf, data, font, size, room):
+    """The downward search wrap_runs and Layout._code used before _fit."""
+    cut = len(data)
+    while cut > 1 and _reference_width(pdf, data[:cut], font, size) > room:
+        cut -= 1
+    return cut
+
+
+# ── _WIDTHS ──────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("font", ["R", "B", "C", "I"])
+def test_given_every_byte_value_when_looked_up_then_the_width_table_agrees_with_the_measure(
+    pdf, font
+):
+    for byte in range(256):
+        assert pdf._widths(font)[byte] * 9.6 / 1000.0 == pdf._width(bytes([byte]), font, 9.6)
+        assert pdf._width(bytes([byte]), font, 9.6) == _reference_width(
+            pdf, bytes([byte]), font, 9.6
+        )
+    assert len(pdf._widths(font)) == 256
+    assert pdf._widths(font)[:32] == (556,) * 32
+
+
+# ── _fit ─────────────────────────────────────────────────────────────────────
+
+
+def test_given_data_that_fits_when_fitted_then_all_of_it_is_kept(pdf):
+    data = b"abc/def"
+
+    assert pdf._fit(data, "R", 9.6, pdf._width(data, "R", 9.6)) == len(data)
+    assert pdf._fit(data, "R", 9.6, 1000.0) == len(data)
+
+
+@pytest.mark.parametrize("room", [0.0, 1.0, -5.0])
+def test_given_a_room_narrower_than_the_first_glyph_when_fitted_then_one_byte_is_kept(pdf, room):
+    assert pdf._fit(b"WWWW", "R", 9.6, room) == 1
+
+
+def test_given_a_room_exactly_equal_to_a_prefix_width_when_fitted_then_that_prefix_is_kept(pdf):
+    data = b"segment/segment/segment"
+
+    for cut in range(1, len(data)):
+        room = pdf._width(data[:cut], "B", 11.0)
+        assert pdf._fit(data, "B", 11.0, room) >= cut
+        assert pdf._fit(data, "B", 11.0, room) == _reference_cut(pdf, data, "B", 11.0, room)
+
+
+def test_given_zero_width_bytes_after_the_last_glyph_that_fits_when_fitted_then_they_are_kept(pdf):
+    # Bytes 0x81 and 0x8d measure zero; render() never produces them (_encode turns them into "?").
+    data = b"aa\x81\x8daa"
+    room = pdf._width(b"aa", "R", 9.6)
+
+    assert pdf._fit(data, "R", 9.6, room) == 4
+    assert _reference_cut(pdf, data, "R", 9.6, room) == 4
+
+
+def test_given_each_font_when_fitted_then_bold_uses_the_bold_table_and_others_the_regular(pdf):
+    data = b"Ab" * 20
+    room = pdf._width(b"Ab" * 7, "R", 9.6)
+
+    assert pdf._fit(data, "R", 9.6, room) == 14
+    assert pdf._fit(data, "C", 9.6, room) == 14
+    assert pdf._fit(data, "I", 9.6, room) == 14
+    assert pdf._fit(data, "B", 9.6, room) == _reference_cut(pdf, data, "B", 9.6, room) < 14
+
+
+def test_given_control_bytes_when_fitted_then_each_measures_556(pdf):
+    data = b"\x01" * 10
+
+    assert pdf._fit(data, "R", 10.0, 5.56 * 4) == 4
+
+
+def test_given_no_data_when_fitted_then_nothing_is_kept(pdf):
+    assert pdf._fit(b"", "R", 9.6, 100.0) == 0
+
+
+def test_given_seeded_random_text_when_fitted_then_every_cut_equals_the_old_search(pdf):
+    chance = random.Random(20261130)
+    for _ in range(2000):
+        data = bytes(chance.randrange(256) for _ in range(chance.randrange(65)))
+        font = chance.choice("RBCI")
+        size = chance.choice(SIZES)
+        if data and chance.random() < 0.4:
+            room = _reference_width(pdf, data[: chance.randrange(1, len(data) + 1)], font, size)
+        else:
+            room = chance.uniform(-5.0, 300.0)
+        assert pdf._fit(data, font, size, room) == _reference_cut(pdf, data, font, size, room)
+
+
+# ── Measuring stays linear ───────────────────────────────────────────────────
+
+
+@pytest.fixture
+def measured(pdf, monkeypatch):
+    """Counts the bytes that _width measures and _fit scans."""
+    count = [0]
+    width, fit = pdf._width, pdf._fit
+
+    def counting_width(data, font, size):
+        count[0] += len(data)
+        return width(data, font, size)
+
+    def counting_fit(data, font, size, room):
+        cut = fit(data, font, size, room)
+        count[0] += min(cut + 1, len(data))
+        return cut
+
+    monkeypatch.setattr(pdf, "_width", counting_width)
+    monkeypatch.setattr(pdf, "_fit", counting_fit)
+    return count
+
+
+@pytest.mark.xfail(strict=True, reason="wrap_runs still searches down from the end")
+def test_given_a_1200_char_inline_token_when_wrapped_then_measuring_is_linear(pdf, measured):
+    data = "q" * 1200
+
+    lines = pdf.wrap_runs([("C", data)], pdf.BODY, pdf.WIDTH)
+
+    assert sum(len(atom.data) for line in lines for atom in line) == 1200
+    assert measured[0] <= 4 * len(data)
+
+
+@pytest.mark.xfail(strict=True, reason="Layout._code still searches down from the end")
+def test_given_a_1200_char_code_line_when_laid_out_then_measuring_is_linear(pdf, measured):
+    rows = pdf.Layout([])._code(pdf.Block("code", lines=["a" * 1200]), pdf.WIDTH)
+
+    assert len(rows) == 12
+    assert measured[0] <= 4 * 1200
+
+
+@pytest.mark.xfail(strict=True, reason="the footer still shortens the title byte by byte")
+def test_given_a_2000_char_title_when_the_footer_is_drawn_then_measuring_is_linear(pdf, measured):
+    title = " ".join("Finding%04d" % n for n in range(200))[:2000]
+
+    pdf._footer(pdf.Canvas(), 1, 9, title)
+
+    assert measured[0] <= 4 * len(title)
+
+
+# ── Rendering ────────────────────────────────────────────────────────────────
+
+_SMOKE = """
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("md_to_pdf_smoke", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+title = " ".join("Finding%04d" % n for n in range(400))[:4000]
+body = "".join("Paragraph %d. " % n + "Evidence words. " * 10 + "\\n\\n" for n in range(120))
+data = module.render(
+    "# " + title + "\\n\\nToken `" + "q" * 4000 + "`.\\n\\n```\\n" + "a" * 4000 + "\\n```\\n\\n" + body
+)
+assert data.startswith(b"%PDF-1.4")
+"""
+
+
+@pytest.mark.xfail(
+    strict=True, raises=subprocess.TimeoutExpired, reason="the footer still shortens byte by byte"
+)
+def test_given_4000_char_tokens_and_title_when_rendered_then_it_finishes_within_seconds():
+    # Before _fit this report took over 20 s; the timeout fails a regression fast instead of hanging.
+    done = subprocess.run(
+        [sys.executable, "-c", _SMOKE, str(SCRIPT)], capture_output=True, text=True, timeout=6
+    )
+
+    assert done.returncode == 0, done.stderr

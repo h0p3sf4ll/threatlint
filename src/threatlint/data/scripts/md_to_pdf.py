@@ -555,9 +555,32 @@ def _encode(text: str) -> bytes:
     return text.encode("cp1252", errors="replace")
 
 
+# The width of every byte value 0-255, built from the tables above; bytes below 32 measure 556.
+_WIDTHS = {"R": (556,) * 32 + _HELVETICA, "B": (556,) * 32 + _HELVETICA_BOLD}
+
+
+def _widths(font: str) -> tuple:
+    """Bold text is measured with the bold table; regular, italic and code text with the regular one."""
+    return _WIDTHS["B"] if font == "B" else _WIDTHS["R"]
+
+
 def _width(data: bytes, font: str, size: float) -> float:
-    table = _HELVETICA_BOLD if font == "B" else _HELVETICA
-    return sum(table[byte - 32] if 32 <= byte <= 255 else 556 for byte in data) * size / 1000.0
+    return sum(map(_widths(font).__getitem__, data)) * size / 1000.0
+
+
+def _fit(data: bytes, font: str, size: float, room: float) -> int:
+    """How many leading bytes of data fit in room: the most whose width is not more than room, at least one.
+
+    No glyph is narrower than zero, so the first byte that overflows ends the scan, and the cut is the one
+    a byte-by-byte search from the end finds, in one pass. The comparison is _width's own expression.
+    """
+    widths = _widths(font)
+    total = 0
+    for index, byte in enumerate(data):
+        total += widths[byte]
+        if total * size / 1000.0 > room:
+            return index or 1
+    return len(data)
 
 
 def _literal(data: bytes) -> bytes:
