@@ -249,16 +249,20 @@ def _is_reparse_point(entry: os.DirEntry) -> bool:
     return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
+def _first(item: tuple[Path, bool]) -> Path:
+    return item[0]
+
+
 def _walk(root: Path) -> Iterable[Path]:
     # Skipped folders are pruned before they are opened. Directory symlinks are never entered; a Windows junction
-    # (or any other directory reparse point, such as a mount point) is entered only when its real location lies inside the root's, is not the folder that
-    # holds it or one of that folder's ancestors, and was not entered already, and a link to a file is read only
-    # when its target lies inside, so the walk never reads outside the folder it was given or loops. Both are
-    # decided from the directory entries scandir returns, so ordinary files and folders cost no extra system
-    # call. Sorting the whole list keeps rglob's part-by-part Path order, and is_file() is still asked first.
+    # (or any other directory reparse point, such as a mount point) is entered only when its real location lies
+    # inside the root's, is not the folder that holds it or one of that folder's ancestors, and was not entered
+    # already, and a link to a file is read only when its target lies inside, so the walk never reads outside the
+    # folder it was given or loops. Both are decided from the directory entries scandir returns, so ordinary files
+    # and folders cost no extra system call. Sorting the whole list keeps rglob's part-by-part Path order, and
+    # is_file() is still asked first.
     bounds = _RootBounds(root)
-    found: list[Path] = []
-    links: set[Path] = set()
+    found: list[tuple[Path, bool]] = []  # Each file, and whether its entry is a symlink.
     pending = [os.fspath(root)]
     while pending:
         directory = pending.pop()
@@ -273,21 +277,17 @@ def _walk(root: Path) -> Iterable[Path]:
             except OSError:
                 is_dir = False
             if not is_dir:
-                path = Path(directory, entry.name)
-                found.append(path)
-                if _is_link(entry):
-                    links.add(path)
+                found.append((Path(directory, entry.name), _is_link(entry)))
             elif entry.name in SKIP_DIRS or _is_link(entry):
                 continue
             elif not _is_reparse_point(entry) or bounds.enters(directory, entry.path):
                 pending.append(entry.path)
-    for path in sorted(found):
-        if (
-            path.is_file()
-            and _scannable(path)
-            and (not links or path not in links or bounds.contains(os.fspath(path)))
-        ):
-            yield path
+    for path, linked in sorted(found, key=_first):
+        if not path.is_file() or not _scannable(path):
+            continue
+        if linked and not bounds.contains(os.fspath(path)):
+            continue  # A link to a file outside the root.
+        yield path
 
 
 def iter_files(paths: Iterable[str], *, root: str | None = None) -> Iterable[Path]:
