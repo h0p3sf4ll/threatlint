@@ -430,12 +430,19 @@ data: [DONE]
         role: 'assistant',
         content: [{ type: 'text', text: 'Part one, ' }],
       });
+      // The continuation prompt is the newest user message, so it goes out as one marked text block.
       assert.deepEqual(messages[2], {
         role: 'user',
-        content:
-          'Your response was cut off at the ' +
-          'output limit. Continue exactly where it stopped, without repeating anything already ' +
-          'written.',
+        content: [
+          {
+            type: 'text',
+            text:
+              'Your response was cut off at the ' +
+              'output limit. Continue exactly where it stopped, without repeating anything ' +
+              'already written.',
+            cache_control: { type: 'ephemeral' },
+          },
+        ],
       });
     },
   );
@@ -484,7 +491,12 @@ describe('Feature: Claude tool-loop message shape', () => {
         role: 'user',
         content: [
           { type: 'tool_result', tool_use_id: 't1', content: 'Read:t1.js' },
-          { type: 'tool_result', tool_use_id: 't2', content: 'Read:t2.js' },
+          {
+            type: 'tool_result',
+            tool_use_id: 't2',
+            content: 'Read:t2.js',
+            cache_control: { type: 'ephemeral' },
+          },
         ],
       });
     },
@@ -507,13 +519,13 @@ describe('Feature: retry policy differs by transport', () => {
     );
   }
 
-  it('Scenario: Given the Claude SDK path when the provider answers 400 then it is not retried', async t => {
+  it('Scenario: Given the Claude SDK path on a gateway when the provider answers 400 then the SDK does not retry it and only the uncached fallback is sent', async t => {
     const requests = stubFetch(t, () => errorResponse(400));
     await assert.rejects(
       runClaude({ ...claudeArgs, execute: async () => '' }),
       /: Model request failed \(HTTP 400\)\./,
     );
-    assert.equal(requests.length, 1);
+    assert.equal(requests.length, 2);
   });
 
   for (const [name, run] of [
@@ -632,10 +644,13 @@ describe('Feature: Claude request prefix stays stable from one loop step to the 
 });
 
 describe('Feature: a failed first Claude request is reported once', () => {
-  for (const baseUrl of [DIRECT, GATEWAY]) {
+  for (const [baseUrl, sent] of [
+    [DIRECT, 1],
+    [GATEWAY, 2],
+  ]) {
     it(
-      `Scenario: Given ${baseUrl} when the first request answers 400 then one request is made ` +
-        'and only one iteration event is emitted',
+      `Scenario: Given ${baseUrl} when the first request answers 400 then ${sent} request(s) ` +
+        'are made and only one iteration event is emitted',
       async t => {
         const requests = stubFetch(t, () => errorResponse(400));
         const events = [];
@@ -648,7 +663,7 @@ describe('Feature: a failed first Claude request is reported once', () => {
           }),
           { message: MODEL_400 },
         );
-        assert.equal(requests.length, 1);
+        assert.equal(requests.length, sent);
         assert.ok(requests[0].url.startsWith(`${baseUrl}/v1/messages`));
         assert.deepEqual(events, [{ type: 'iteration', n: 1 }]);
       },
@@ -665,15 +680,16 @@ describe('Feature: a failed first Claude request is reported once', () => {
   ]) {
     it(
       `Scenario: Given no baseUrl and ${label} when the first request answers 400 then the ` +
-        'request goes to the host the SDK chose and one request is made',
+        'request goes to the host the SDK chose and, the host being unknown, one uncached ' +
+        'fallback follows',
       async t => {
         withEnvironment(t, { ANTHROPIC_BASE_URL: envBase });
         const requests = stubFetch(t, () => errorResponse(400));
         await assert.rejects(runClaude({ ...base, baseUrl: undefined, execute: async () => '' }), {
           message: MODEL_400,
         });
-        assert.equal(requests.length, 1);
-        assert.ok(requests[0].url.startsWith(`${host}/v1/messages`));
+        assert.equal(requests.length, 2);
+        for (const request of requests) assert.ok(request.url.startsWith(`${host}/v1/messages`));
       },
     );
   }
@@ -797,6 +813,90 @@ describe('Feature: Claude requests carry prompt-cache breakpoints', () => {
         role: 'user',
         content: [{ type: 'tool_result', tool_use_id: 't0', content: 'Read:t0.js' }],
       });
+    },
+  );
+});
+
+describe('Feature: a gateway or Bedrock that rejects cache_control gets one uncached retry', () => {
+  for (const [label, args] of [
+    ['a gateway', { baseUrl: GATEWAY }],
+    ['the Bedrock route', { baseUrl: 'https://bedrock.example/anthropic', bedrock: true }],
+    ['no baseUrl', { baseUrl: undefined }],
+  ]) {
+    it(
+      `Scenario: Given ${label} that accepts cache_control when a three-turn loop runs then ` +
+        'every request carries exactly two markers',
+      async t => {
+        withEnvironment(t, { ANTHROPIC_BASE_URL: null });
+        const requests = stubFetch(t, threeTurnLoop);
+        const report = await runClaude({ ...base, ...args, execute: async () => 'x' });
+        assert.equal(report, '# Report');
+        assert.equal(requests.length, 3);
+        for (const request of requests) assert.equal(countMarkers(request.body), 2);
+      },
+    );
+  }
+
+  it(
+    'Scenario: Given a gateway that answers the first request with 400 and then streams ' +
+      'normally when the run proceeds then turn 1 is resent once without markers to the same ' +
+      'host and headers, later turns stay uncached, and the events and report are unchanged',
+    async t => {
+      const requests = stubFetch(t, (_request, index) =>
+        index === 0 ? errorResponse(400) : threeTurnLoop(_request, index - 1),
+      );
+      const events = [];
+      const report = await runClaude({
+        ...claudeArgs,
+        onEvent: event => events.push(event),
+        execute: async () => 'x',
+      });
+      assert.equal(report, '# Report');
+      assert.equal(requests.length, 4);
+      assert.equal(countMarkers(requests[0].body), 2);
+      for (const request of requests.slice(1)) {
+        assert.ok(!request.init.body.includes('cache_control'));
+        assert.equal(request.body.system, 'skills');
+      }
+      assert.deepEqual(requests[1].body.messages, [{ role: 'user', content: 'inspect' }]);
+      const sameRoute = request => {
+        const headers = new Headers(request.init.headers);
+        return {
+          url: request.url,
+          redirect: request.init.redirect,
+          authorization: headers.get('authorization'),
+          apiKey: headers.get('x-api-key'),
+          version: headers.get('anthropic-version'),
+        };
+      };
+      for (const request of requests.slice(1))
+        assert.deepEqual(sameRoute(request), sameRoute(requests[0]));
+      assert.equal(requests[0].init.redirect, 'error');
+      assert.deepEqual(
+        events.filter(event => event.type === 'iteration'),
+        [1, 2, 3].map(n => ({ type: 'iteration', n })),
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a gateway that answers 400 twice when the run starts then two requests ' +
+      'are made, the generic error is thrown and no text is streamed',
+    async t => {
+      const requests = stubFetch(t, () => errorResponse(400));
+      const events = [];
+      await assert.rejects(
+        runClaude({
+          ...claudeArgs,
+          onEvent: event => events.push(event),
+          execute: async () => '',
+        }),
+        { message: MODEL_400 },
+      );
+      assert.equal(requests.length, 2);
+      assert.equal(countMarkers(requests[0].body), 2);
+      assert.ok(!requests[1].init.body.includes('cache_control'));
+      assert.deepEqual(events, [{ type: 'iteration', n: 1 }]);
     },
   );
 });

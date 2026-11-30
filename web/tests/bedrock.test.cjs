@@ -289,17 +289,20 @@ describe('Bedrock native Messages transport', () => {
       assert.equal(headers.get('anthropic-version'), '2023-06-01');
       assert.equal(request.options.redirect, 'error');
     }
-    assert.equal(requests[0].body.system, 'Required skills');
+    assert.deepEqual(requests[0].body.system, [
+      { type: 'text', text: 'Required skills', cache_control: { type: 'ephemeral' } },
+    ]);
     assert.equal(requests[0].body.messages[0].content, 'Earlier question');
     assert.deepEqual(requests[0].body.messages[2].content[1], {
       type: 'image',
       source: { type: 'base64', media_type: 'image/png', data: 'cG5n' },
+      cache_control: { type: 'ephemeral' },
     });
     assert.match(requests[1].body.messages.at(-1).content[0].content, /Fixture contents/);
     assert.ok(requests[0].body.tools.some(tool => tool.name === 'Read'));
   });
 
-  it('Scenario: Given the Bedrock route through runModel when the first request answers 400 then the run fails with the generic message', async () => {
+  it('Scenario: Given the Bedrock route through runModel when the first request answers 400 then one uncached retry is sent and the run fails with the generic message', async () => {
     const root = home();
     const original = global.fetch;
     const requests = [];
@@ -334,7 +337,10 @@ describe('Bedrock native Messages transport', () => {
     } finally {
       global.fetch = original;
     }
-    assert.equal(requests.length, 1);
+    assert.equal(requests.length, 2);
+    assert.match(JSON.stringify(requests[0].body), /"cache_control"/);
+    assert.doesNotMatch(requests[1].options.body, /cache_control/);
+    assert.equal(requests[1].body.system, 'Required skills');
     assert.deepEqual(events, [{ type: 'iteration', n: 1 }]);
     for (const request of requests) {
       assert.equal(
@@ -347,6 +353,51 @@ describe('Bedrock native Messages transport', () => {
       assert.equal(headers.get('anthropic-version'), '2023-06-01');
       assert.equal(request.options.redirect, 'error');
     }
+  });
+
+  it('Scenario: Given the Bedrock route through runModel when the first request answers 400 and the retry streams then the report is returned from the uncached retry', async () => {
+    const root = home();
+    const original = global.fetch;
+    const requests = [];
+    global.fetch = async (url, options) => {
+      requests.push({ url: String(url), options });
+      return requests.length === 1
+        ? new Response(JSON.stringify({ error: { type: 'invalid_request_error' } }), {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+          })
+        : response(events({ type: 'text', text: '# Complete report' }));
+    };
+    try {
+      const settings = providerRequest({
+        provider: 'bedrock',
+        bedrockApiKey: 'bedrock-key',
+        bedrockRegion: 'us-east-1',
+        model: 'global.anthropic.claude-sonnet-5',
+      });
+      const report = await runModel({
+        settings,
+        systemPrompt: 'Required skills',
+        userMessage: 'Inspect fixture',
+        repoPath: root,
+        onEvent: () => {},
+      });
+      assert.equal(report, '# Complete report');
+    } finally {
+      global.fetch = original;
+    }
+    assert.equal(requests.length, 2);
+    assert.deepEqual(
+      requests.map(request => request.url),
+      [
+        'https://bedrock-runtime.us-east-1.amazonaws.com/anthropic/v1/messages',
+        'https://bedrock-runtime.us-east-1.amazonaws.com/anthropic/v1/messages',
+      ],
+    );
+    const retry = JSON.parse(requests[1].options.body);
+    assert.equal(retry.system, 'Required skills');
+    assert.deepEqual(retry.messages, [{ role: 'user', content: 'Inspect fixture' }]);
+    assert.equal(new Headers(requests[1].options.headers).get('x-api-key'), 'bedrock-key');
   });
 
   it('does not expose an error response containing the key', async () => {

@@ -527,6 +527,19 @@ function claudeParams({ model, systemPrompt, messages, effort, cache }) {
   };
 }
 
+/** The error a failed Claude request surfaces. Provider error bodies may echo request headers or context. */
+function claudeFailure(error, signal) {
+  if (signal?.aborted) return new Error('Cancelled');
+  if (error?.status === 429)
+    return new Error(
+      'The model provider rate-limited this request or the plan quota is used up (HTTP 429). Wait, or choose another model or provider.',
+    );
+  const status = Number.isInteger(error?.status) ? ` (HTTP ${error.status})` : '';
+  return new Error(
+    `Model request failed${status}. Check the model, credentials, region, and provider availability.`,
+  );
+}
+
 async function runClaude({
   systemPrompt,
   userMessage,
@@ -556,36 +569,43 @@ async function runClaude({
   const messages = [...history, { role: 'user', content: claudeContent(userMessage, images) }];
   const partial = []; // report text from turns cut off at the output limit, joined with the final turn
   let continuations = 0;
-  // Breakpoints go only to the direct Anthropic API, which accepts block-level cache_control. A gateway or
-  // Bedrock might reject the field, so those routes stay uncached until a first-turn 400 can fall back.
-  const cache = !cacheFallbackAllowed({ baseUrl, bedrock });
-  for (let iteration = 1; iteration <= maxIterations; iteration++) {
-    checkAbort(signal);
-    onEvent({ type: 'iteration', n: iteration });
+  // Every request carries cache breakpoints. A gateway or Bedrock may reject cache_control, so on those routes
+  // a 400 to the first request of the run, before any stream event or tool, is retried once without markers
+  // (same client, URL and headers) and the run stays uncached. Only the status decides; the body is never read.
+  let cache = true;
+  let fallback = cacheFallbackAllowed({ baseUrl, bedrock });
+  let streamed = false;
+  const streamTurn = async () => {
+    streamed = false;
     const stream = client.messages.stream(
       claudeParams({ model, systemPrompt, messages, effort, cache }),
       { signal },
     );
+    for await (const event of stream) {
+      streamed = true;
+      checkAbort(signal);
+      if (event.type === 'content_block_delta' && event.delta.type === 'text_delta')
+        onEvent({ type: 'text_chunk', text: event.delta.text });
+    }
+    return stream.finalMessage();
+  };
+  for (let iteration = 1; iteration <= maxIterations; iteration++) {
+    checkAbort(signal);
+    onEvent({ type: 'iteration', n: iteration });
     let final;
     try {
-      for await (const event of stream) {
-        checkAbort(signal);
-        if (event.type === 'content_block_delta' && event.delta.type === 'text_delta')
-          onEvent({ type: 'text_chunk', text: event.delta.text });
+      try {
+        final = await streamTurn();
+      } catch (error) {
+        if (!(fallback && error?.status === 400 && !streamed && !signal?.aborted)) throw error;
+        fallback = false;
+        cache = false;
+        final = await streamTurn();
       }
-      final = await stream.finalMessage();
     } catch (error) {
-      if (signal?.aborted) throw new Error('Cancelled');
-      // Provider error bodies may echo request headers or context. Keep them out of reports and UI events.
-      if (error.status === 429)
-        throw new Error(
-          'The model provider rate-limited this request or the plan quota is used up (HTTP 429). Wait, or choose another model or provider.',
-        );
-      const status = Number.isInteger(error.status) ? ` (HTTP ${error.status})` : '';
-      throw new Error(
-        `Model request failed${status}. Check the model, credentials, region, and provider availability.`,
-      );
+      throw claudeFailure(error, signal);
     }
+    fallback = false;
     if (!['end_turn', 'stop_sequence', 'tool_use', 'max_tokens'].includes(final.stop_reason)) {
       throw new Error(
         'The model stopped before completing the report. Check the selected model and provider.',

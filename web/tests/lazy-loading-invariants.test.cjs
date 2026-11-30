@@ -434,9 +434,16 @@ describe('Feature: the Anthropic SDK loads on the first Claude run', () => {
     assert.equal(request.apiKey, null);
     assert.equal(request.body.model, 'fixture');
     assert.equal(request.body.max_tokens, 64000);
-    assert.equal(request.body.system, 'skills');
+    assert.deepEqual(request.body.system, [
+      { type: 'text', text: 'skills', cache_control: { type: 'ephemeral' } },
+    ]);
     assert.equal(request.body.stream, true);
-    assert.deepEqual(request.body.messages, [{ role: 'user', content: 'inspect' }]);
+    assert.deepEqual(request.body.messages, [
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'inspect', cache_control: { type: 'ephemeral' } }],
+      },
+    ]);
   });
 
   it('Scenario: Given the Anthropic SDK cannot be loaded, when runClaude is called twice, then each call rejects with the generic model message and no path or require stack', t => {
