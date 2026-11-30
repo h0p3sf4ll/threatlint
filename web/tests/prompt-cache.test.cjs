@@ -8,7 +8,7 @@ const path = require('node:path');
 const {
   DIRECT_ANTHROPIC_API,
   cachedSystem,
-  withConversationBreakpoint,
+  cachedMessages,
   cacheFallbackAllowed,
 } = require('../lib/prompt-cache.cjs');
 const { anthropicBaseUrl } = require('../lib/model-catalog.cjs');
@@ -49,7 +49,7 @@ describe('Feature: the system prompt becomes one cached text block', () => {
 });
 
 describe('Feature: one breakpoint moves to the newest user message', () => {
-  it('Scenario: Given deep-frozen history ending in a user message with two tool results when the breakpoint is added then only the last result copy is marked and nothing else changes', () => {
+  it('Scenario: Given deep-frozen history ending in a user message with two tool results when the breakpoint is added then only the last result copy is marked, the first user string becomes one text block, and nothing else changes', () => {
     const r1 = { type: 'tool_result', tool_use_id: 't1', content: 'one' };
     const r2 = { type: 'tool_result', tool_use_id: 't2', content: 'two' };
     const messages = deepFreeze([
@@ -65,10 +65,10 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
       { role: 'user', content: [r1, r2] },
     ]);
     const snapshot = structuredClone(messages);
-    const result = withConversationBreakpoint(messages);
+    const result = cachedMessages(messages);
     assert.notEqual(result, messages);
     assert.equal(result.length, 3);
-    assert.equal(result[0], messages[0]);
+    assert.deepEqual(result[0], { role: 'user', content: [{ type: 'text', text: 'inspect' }] });
     assert.equal(result[1], messages[1]);
     assert.notEqual(result[2], messages[2]);
     assert.equal(result[2].content[0], r1);
@@ -79,7 +79,7 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
 
   it('Scenario: Given a last user message whose content is a string when the breakpoint is added then its copy holds one marked text block', () => {
     const messages = deepFreeze([{ role: 'user', content: 'Continue...' }]);
-    assert.deepEqual(withConversationBreakpoint(messages), [
+    assert.deepEqual(cachedMessages(messages), [
       { role: 'user', content: [{ type: 'text', text: 'Continue...', cache_control: EPHEMERAL }] },
     ]);
     assert.deepEqual(messages, [{ role: 'user', content: 'Continue...' }]);
@@ -96,7 +96,7 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
         ],
       },
     ]);
-    const [message] = withConversationBreakpoint(messages);
+    const [message] = cachedMessages(messages);
     assert.deepEqual(message.content[1], { type: 'image', source, cache_control: EPHEMERAL });
     assert.equal(message.content[1].source, source);
     assert.equal(message.content[0], messages[0].content[0]);
@@ -110,7 +110,7 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
     const messages = deepFreeze([
       { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: inner }] },
     ]);
-    const [message] = withConversationBreakpoint(messages);
+    const [message] = cachedMessages(messages);
     assert.deepEqual(message.content, [
       { type: 'tool_result', tool_use_id: 't1', content: inner, cache_control: EPHEMERAL },
     ]);
@@ -138,20 +138,24 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
       const r1 = { type: 'tool_result', tool_use_id: 't1', content: 'one' };
       const messages = deepFreeze([{ role: 'user', content: [r1, empty] }]);
       const snapshot = structuredClone(messages);
-      const [message] = withConversationBreakpoint(messages);
+      const [message] = cachedMessages(messages);
       assert.deepEqual(message.content[0], { ...r1, cache_control: EPHEMERAL });
       assert.equal(message.content[1], empty);
       assert.equal(markers(message), 1);
       assert.deepEqual(messages, snapshot);
     });
 
-    it(`Scenario: Given a last user message whose only block is ${label} when the breakpoint is added then the result deep-equals the input and has no marker`, () => {
+    it(`Scenario: Given a last user message whose only block is ${label} when the breakpoint is added then the earlier string is one text block, the last message is the same reference, and nothing is marked`, () => {
       const messages = deepFreeze([
         { role: 'user', content: 'q' },
         { role: 'user', content: [empty] },
       ]);
-      const result = withConversationBreakpoint(messages);
-      assert.deepEqual(result, messages);
+      const result = cachedMessages(messages);
+      assert.deepEqual(result, [
+        { role: 'user', content: [{ type: 'text', text: 'q' }] },
+        messages[1],
+      ]);
+      assert.equal(result[1], messages[1]);
       assert.equal(markers(result), 0);
     });
   }
@@ -161,10 +165,11 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
     ['a user message with empty string content', { role: 'user', content: '' }],
     ['a user message with an empty block list', { role: 'user', content: [] }],
   ]) {
-    it(`Scenario: Given history ending in ${label} when the breakpoint is added then the result deep-equals the input and has no marker`, () => {
+    it(`Scenario: Given history ending in ${label} when the breakpoint is added then the earlier string is one text block, the last message is the same reference, and nothing is marked`, () => {
       const messages = deepFreeze([{ role: 'user', content: 'q' }, last]);
-      const result = withConversationBreakpoint(messages);
-      assert.deepEqual(result, messages);
+      const result = cachedMessages(messages);
+      assert.deepEqual(result, [{ role: 'user', content: [{ type: 'text', text: 'q' }] }, last]);
+      assert.equal(result[1], last);
       assert.equal(markers(result), 0);
     });
   }
@@ -178,7 +183,7 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
       { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'x' }] },
     ]);
     const snapshot = structuredClone(messages);
-    const result = withConversationBreakpoint(messages);
+    const result = cachedMessages(messages);
     for (const index of [0, 1, 2, 3]) assert.equal(result[index], messages[index]);
     assert.equal(markers(result.slice(0, -1)), 0);
     assert.equal(markers(result), 1);
@@ -186,22 +191,67 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
   });
 
   it('Scenario: Given an empty history when the breakpoint is added then an empty array is returned', () => {
-    assert.deepEqual(withConversationBreakpoint([]), []);
+    assert.deepEqual(cachedMessages([]), []);
   });
 
   it('Scenario: Given the breakpoint for turn N when the original history grows and the breakpoint is added for turn N+1 then exactly one message is marked, so with the system block the request holds two', () => {
     const history = [{ role: 'user', content: 'inspect' }];
-    const turnN = withConversationBreakpoint(history);
+    const turnN = cachedMessages(history);
     history.push(
       { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Read', input: {} }] },
       { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'x' }] },
     );
-    const turnNext = withConversationBreakpoint(history);
+    const turnNext = cachedMessages(history);
     assert.equal(markers(turnN), 1);
     assert.equal(markers(turnNext), 1);
     assert.equal(markers(history), 0);
     assert.equal(markers(cachedSystem('s')) + markers(turnNext), 2);
-    assert.equal(turnNext[0].content, 'inspect');
+    assert.deepEqual(turnNext[0].content, [{ type: 'text', text: 'inspect' }]);
+    assert.deepEqual(history[0], { role: 'user', content: 'inspect' });
+  });
+});
+
+describe('Feature: a user message is spelled the same way on every turn of a cached request', () => {
+  it('Scenario: Given deep-frozen history with several non-empty user strings when the messages are prepared then each becomes one text block copy, only the newest is marked, and the history is unchanged', () => {
+    const assistant = { role: 'assistant', content: 'answer' };
+    const messages = deepFreeze([
+      { role: 'user', content: 'first' },
+      assistant,
+      { role: 'user', content: '' },
+      { role: 'user', content: 'Line\r\nUnicode é中  ' },
+    ]);
+    const snapshot = structuredClone(messages);
+    const result = cachedMessages(messages);
+    assert.deepEqual(result, [
+      { role: 'user', content: [{ type: 'text', text: 'first' }] },
+      assistant,
+      { role: 'user', content: '' },
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'Line\r\nUnicode é中  ', cache_control: EPHEMERAL }],
+      },
+    ]);
+    assert.equal(result[1], assistant);
+    assert.equal(result[2], messages[2]);
+    assert.equal(markers(result), 1);
+    assert.deepEqual(messages, snapshot);
+  });
+
+  it('Scenario: Given a string turn prepared as the newest message and again once history grows when the two results are compared without markers then the earlier one is the start of the later one', () => {
+    const history = [{ role: 'user', content: 'inspect' }];
+    const unmark = list =>
+      list.map(message =>
+        Array.isArray(message.content)
+          ? { ...message, content: message.content.map(({ cache_control: _c, ...block }) => block) }
+          : message,
+      );
+    const turnN = unmark(cachedMessages(history));
+    history.push(
+      { role: 'assistant', content: [{ type: 'text', text: 'cut' }] },
+      { role: 'user', content: 'Continue.' },
+    );
+    const turnNext = unmark(cachedMessages(history));
+    assert.deepEqual(turnNext.slice(0, turnN.length), turnN);
   });
 });
 

@@ -292,7 +292,11 @@ describe('Bedrock native Messages transport', () => {
     assert.deepEqual(requests[0].body.system, [
       { type: 'text', text: 'Required skills', cache_control: { type: 'ephemeral' } },
     ]);
-    assert.equal(requests[0].body.messages[0].content, 'Earlier question');
+    // A cached request spells every non-empty user string as one text block; assistant turns are unchanged.
+    assert.deepEqual(requests[0].body.messages[0].content, [
+      { type: 'text', text: 'Earlier question' },
+    ]);
+    assert.equal(requests[0].body.messages[1].content, 'Earlier answer');
     assert.deepEqual(requests[0].body.messages[2].content[1], {
       type: 'image',
       source: { type: 'base64', media_type: 'image/png', data: 'cG5n' },

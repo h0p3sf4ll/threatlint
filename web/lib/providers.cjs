@@ -510,19 +510,21 @@ let promptCacheModule;
 const promptCache = () => (promptCacheModule ??= require('./prompt-cache.cjs'));
 
 /**
- * One Claude Messages request body. With `cache`, the system block (which caches the tools with it) and the last
- * non-empty block of the newest user message carry cache_control (an empty tool result is never marked);
- * `messages`, the loop's history, is never modified.
- * The system prompt and tools are the same bytes on every turn, so later turns read the cached prefix.
+ * One Claude Messages request body. With `cache`, every user message whose content is a non-empty string goes out
+ * as one text block, and the system block (which caches the tools with it) and the last non-empty block of the
+ * newest user message carry cache_control (an empty tool result is never marked); `messages`, the loop's
+ * history, is never modified. Without `cache`, `messages` goes out as it is.
+ * The system prompt and tools are the same bytes on every turn, and each user message is spelled the same way on
+ * every turn, so later turns read the cached prefix.
  */
 function claudeParams({ model, systemPrompt, messages, effort, cache }) {
-  const { cachedSystem, withConversationBreakpoint } = promptCache();
+  const { cachedSystem, cachedMessages } = promptCache();
   return {
     model,
     max_tokens: CLAUDE_MAX_OUTPUT_TOKENS,
     system: cache ? cachedSystem(systemPrompt) : systemPrompt,
     tools: TOOL_SCHEMAS,
-    messages: cache ? withConversationBreakpoint(messages) : messages,
+    messages: cache ? cachedMessages(messages) : messages,
     // Effort governs thinking depth; adaptive thinking lets the model use it (without thinking, effort is capped at high).
     ...(effort ? { thinking: { type: 'adaptive' }, output_config: { effort } } : {}),
   };

@@ -760,18 +760,16 @@ describe('Feature: a failed first Claude request is reported once', () => {
 
 const EPHEMERAL = { type: 'ephemeral' };
 const countMarkers = value => JSON.stringify(value).split('"cache_control"').length - 1;
-/** A message as history holds it: no cache_control, and a lone text block as the string it was. */
-function unmarked(message) {
-  const content = Array.isArray(message.content)
-    ? message.content.map(({ cache_control: _marker, ...block }) => block)
-    : message.content;
-  const loneText =
-    Array.isArray(content) &&
-    content.length === 1 &&
-    content[0].type === 'text' &&
-    Object.keys(content[0]).length === 2;
-  return loneText ? { ...message, content: content[0].text } : { ...message, content };
-}
+/** Messages with every cache_control removed, as the documented cache-prefix check compares them. */
+const withoutMarkers = messages =>
+  messages.map(message =>
+    Array.isArray(message.content)
+      ? {
+          ...message,
+          content: message.content.map(({ cache_control: _marker, ...block }) => block),
+        }
+      : message,
+  );
 
 describe('Feature: Claude requests carry prompt-cache breakpoints', () => {
   it(
@@ -803,11 +801,11 @@ describe('Feature: Claude requests carry prompt-cache breakpoints', () => {
       assert.deepEqual(requests[0].body.messages, [
         { role: 'user', content: [{ type: 'text', text: 'inspect', cache_control: EPHEMERAL }] },
       ]);
-      // The block marked in request N is replayed unmarked, as history holds it, in request N+1.
+      // The message marked in request N is replayed in request N+1 with only the marker removed.
       for (let n = 0; n + 1 < requests.length; n++) {
         const marked = requests[n].body.messages.at(-1);
         const index = requests[n].body.messages.length - 1;
-        assert.deepEqual(requests[n + 1].body.messages[index], unmarked(marked));
+        assert.deepEqual(requests[n + 1].body.messages[index], withoutMarkers([marked])[0]);
       }
       assert.deepEqual(requests[2].body.messages[2], {
         role: 'user',
@@ -898,6 +896,125 @@ describe('Feature: Claude requests carry prompt-cache breakpoints', () => {
         role: 'user',
         content: [{ type: 'tool_result', tool_use_id: 't0', content: '' }],
       });
+    },
+  );
+});
+
+/**
+ * For every pair of consecutive requests, the earlier request's messages without markers are the
+ * first messages of the later one without markers; no user message goes out as a non-empty string,
+ * and no request carries more than two markers.
+ */
+function assertStablePrefixes(requests) {
+  assert.ok(requests.length >= 3);
+  for (const [n, { body }] of requests.entries()) {
+    assert.ok(countMarkers(body) <= 2, `request ${n + 1}`);
+    for (const message of body.messages) {
+      if (message.role === 'user')
+        assert.ok(typeof message.content !== 'string' || !message.content);
+    }
+  }
+  for (let n = 0; n + 1 < requests.length; n++) {
+    const earlier = withoutMarkers(requests[n].body.messages);
+    const later = withoutMarkers(requests[n + 1].body.messages);
+    assert.ok(later.length > earlier.length);
+    assert.deepEqual(later.slice(0, earlier.length), earlier, `requests ${n + 1} and ${n + 2}`);
+  }
+}
+
+describe('Feature: each cached Claude request starts with the previous request, markers aside', () => {
+  it(
+    'Scenario: Given a first user message that is a string when a cached three-turn tool loop ' +
+      'runs then each request without markers starts with the previous one without markers',
+    async t => {
+      const requests = stubFetch(t, threeTurnLoop);
+      const report = await runClaude({ ...claudeArgs, baseUrl: DIRECT, execute: async () => 'x' });
+      assert.equal(report, '# Report');
+      assertStablePrefixes(requests);
+      assert.deepEqual(requests[1].body.messages[0], {
+        role: 'user',
+        content: [{ type: 'text', text: 'inspect' }],
+      });
+    },
+  );
+
+  it(
+    'Scenario: Given a first user message with an image when a cached three-turn tool loop ' +
+      'runs then each request without markers starts with the previous one without markers',
+    async t => {
+      const requests = stubFetch(t, threeTurnLoop);
+      const report = await runClaude({
+        ...claudeArgs,
+        baseUrl: DIRECT,
+        images: [{ mediaType: 'image/png', data: 'cG5n' }],
+        execute: async () => 'x',
+      });
+      assert.equal(report, '# Report');
+      assertStablePrefixes(requests);
+    },
+  );
+
+  it(
+    'Scenario: Given a turn cut off at max_tokens when the continuation prompt and a tool turn ' +
+      'follow then each request without markers starts with the previous one without markers',
+    async t => {
+      const requests = stubFetch(t, (_request, index) => {
+        if (index === 0) return claudeStream([{ type: 'text', text: 'Part one, ' }], 'max_tokens');
+        if (index === 1) return claudeStream([readTool('t1')], 'tool_use');
+        return claudeStream([{ type: 'text', text: 'part two.' }]);
+      });
+      const report = await runClaude({ ...claudeArgs, baseUrl: DIRECT, execute: async () => 'x' });
+      assert.equal(report, 'Part one, part two.');
+      assertStablePrefixes(requests);
+      assert.equal(requests[1].body.messages.at(-1).content[0].cache_control.type, 'ephemeral');
+    },
+  );
+
+  it(
+    'Scenario: Given tool turns that return an empty result when the cached loop continues then ' +
+      'each request without markers starts with the previous one without markers',
+    async t => {
+      const requests = stubFetch(t, (_request, index) => {
+        if (index === 0) return claudeStream([readTool('t0'), readTool('t1')], 'tool_use');
+        if (index === 1) return claudeStream([readTool('t2')], 'tool_use');
+        return claudeStream([{ type: 'text', text: '# Report' }]);
+      });
+      const report = await runClaude({
+        ...claudeArgs,
+        baseUrl: DIRECT,
+        execute: async (_name, input) => (input.file_path === 't0.js' ? 'zero' : ''),
+      });
+      assert.equal(report, '# Report');
+      assertStablePrefixes(requests);
+      assert.equal(countMarkers(requests[2].body), 1);
+    },
+  );
+
+  it(
+    'Scenario: Given a chat history with earlier string turns when a cached three-turn tool loop ' +
+      'runs then each request without markers starts with the previous one without markers',
+    async t => {
+      const requests = stubFetch(t, threeTurnLoop);
+      const history = deepFreeze([
+        { role: 'user', content: 'Earlier question' },
+        { role: 'assistant', content: 'Earlier answer' },
+        { role: 'user', content: 'Follow-up' },
+        { role: 'assistant', content: [{ type: 'text', text: 'Noted.' }] },
+      ]);
+      const report = await runClaude({
+        ...claudeArgs,
+        baseUrl: DIRECT,
+        history,
+        execute: async () => 'x',
+      });
+      assert.equal(report, '# Report');
+      assertStablePrefixes(requests);
+      assert.deepEqual(requests[0].body.messages.slice(0, 4), [
+        { role: 'user', content: [{ type: 'text', text: 'Earlier question' }] },
+        history[1],
+        { role: 'user', content: [{ type: 'text', text: 'Follow-up' }] },
+        history[3],
+      ]);
     },
   );
 });
