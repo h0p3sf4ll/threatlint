@@ -103,10 +103,12 @@ else
         nodeIntegration: false,
       });
       // The Anthropic and MCP SDKs load on first use, so a clean launch no longer proves they ship. Resolve them
-      // from the app's own main module (inside app.asar when packaged) without loading them.
-      const unresolved = await application.evaluate(() => {
-        const main = process.mainModule;
-        const { resolve } = main.require('node:module').createRequire(main.filename);
+      // from the app's own folder (app.asar when packaged) without loading them. The main module's filename is
+      // the bare word "electron" in the main process, so the app path is the anchor.
+      const unresolved = await application.evaluate(({ app }) => {
+        const load = process.mainModule.require.bind(process.mainModule);
+        const anchor = load('node:path').join(app.getAppPath(), 'package.json');
+        const { resolve } = load('node:module').createRequire(anchor);
         return [
           '@anthropic-ai/sdk',
           '@modelcontextprotocol/sdk/server/mcp.js',
