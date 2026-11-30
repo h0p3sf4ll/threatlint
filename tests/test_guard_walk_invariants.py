@@ -383,6 +383,59 @@ def test_given_a_root_spelled_in_another_case_on_a_case_blind_disk_when_walked_t
     assert found == [os.path.join(raw, "inside.py"), os.path.join(raw, "real.py")]
 
 
+@pytest.fixture
+def zero_identities(monkeypatch):
+    """Every os.stat answers st_ino 0 on one device, as some virtual and network volumes report.
+
+    The mode, size and times stay real, so is_file() and the size check still work; only the identities that
+    os.path.samestat compares are made to match everywhere.
+    """
+    real_stat = os.stat
+
+    def degenerate(*args, **kwargs):
+        st = real_stat(*args, **kwargs)
+        return os.stat_result(
+            (st.st_mode, 0, 1, st.st_nlink, st.st_uid, st.st_gid, st.st_size)
+            + (int(st.st_atime), int(st.st_mtime), int(st.st_ctime))
+        )
+
+    monkeypatch.setattr(os, "stat", degenerate)
+
+
+@pytest.fixture(params=["platform", "case-blind fallback"])
+def identity_fallback(request, monkeypatch):
+    """Run once as the platform is, and once as if normcase kept case, so the identity fallback is used."""
+    if request.param != "platform":
+        monkeypatch.setattr(scanning, "_NORMCASE_FOLDS_CASE", False)
+    return request.param
+
+
+def test_given_zero_stat_identities_when_walked_then_an_outside_file_symlink_is_not_read(
+    tmp_path, symlink, zero_identities, identity_fallback
+):
+    outside = _write(tmp_path / "outside" / "secrets.py")
+    root = tmp_path / "root"
+    _write(root / "keep.py", "x = 1\n")
+    symlink(root / "leak.py", outside)
+
+    assert _relative(root, _walked(root)) == ["keep.py"]
+    assert guard.scan_paths([str(root)]) == []
+
+
+@_WINDOWS_ONLY
+def test_given_zero_stat_identities_when_walked_then_an_outside_junction_is_not_entered(
+    tmp_path, scandirs, zero_identities, identity_fallback
+):
+    outside = tmp_path / "outside"
+    _write(outside / "x.py")
+    root = tmp_path / "root"
+    _write(root / "keep.py")
+    _junction(root / "joined", outside)
+
+    assert _relative(root, _walked(root)) == ["keep.py"]
+    assert _opened_under(scandirs, outside) == []
+
+
 def test_given_a_file_symlink_named_on_the_command_line_when_scanned_then_its_target_is_read(
     tmp_path, symlink
 ):

@@ -155,6 +155,10 @@ def scan_text(text: str, path: str = "<memory>", language: str | None = None) ->
     return findings
 
 
+# Windows' normcase folds case, so the prefix test alone already sees a root spelled in another case.
+_NORMCASE_FOLDS_CASE = os.path.normcase("A") == os.path.normcase("a")
+
+
 class _RootBounds:
     """Whether a path's real location (symlinks and junctions resolved) lies inside a walked root's.
 
@@ -175,17 +179,23 @@ class _RootBounds:
         normal = os.path.normcase(real)
         if normal == self._real or normal.startswith(self._prefix):
             return True
-        # A case-blind disk can spell the root's folder in another case (normcase folds case only on Windows),
-        # so compare folder identities before calling the path outside.
+        # A case-blind POSIX disk (macOS) can spell the root's folder in another case, which normcase does not
+        # fold there, so compare folder identities before calling the path outside. It fails closed: a volume
+        # that reports inode 0 has no usable identity, and samestat would match every folder on it.
+        if _NORMCASE_FOLDS_CASE:
+            return False
         if self._stat is None:
             try:
                 self._stat = os.stat(self._root)
             except OSError:
                 return False
+        if not self._stat.st_ino:
+            return False
         folder = os.path.dirname(real)
         while True:
             try:
-                if os.path.samestat(os.stat(folder), self._stat):
+                found = os.stat(folder)
+                if found.st_ino and os.path.samestat(found, self._stat):
                     return True
             except OSError:
                 pass
