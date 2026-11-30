@@ -122,11 +122,9 @@ def test_native_http_contract_images_and_fragmented_utf8(endpoint):
     assert headers["x-api-key"] == "provider-key" and headers["anthropic-version"] == "2023-06-01"
     assert "authorization" not in headers
     body = json.loads(request.data)
-    cached = endpoint == claude_api.ANTHROPIC_MESSAGES_URL
-    marker = {"cache_control": {"type": "ephemeral"}} if cached else {}
-    system = [{"type": "text", "text": "system instructions", **marker}] if cached else None
+    marker = {"cache_control": {"type": "ephemeral"}}
     assert body["model"] == "global.synthetic-profile"
-    assert body["system"] == (system or "system instructions")
+    assert body["system"] == [{"type": "text", "text": "system instructions", **marker}]
     assert body["stream"] is True and body["max_tokens"] == 16000
     assert all("input_schema" in tool and "function" not in tool for tool in body["tools"])
     assert body["messages"] == [
@@ -189,7 +187,12 @@ def test_tool_roundtrip_uses_native_blocks_and_actual_repository_confinement(tmp
     assert messages[-1] == {
         "role": "user",
         "content": [
-            {"type": "tool_result", "tool_use_id": "call_1", "content": "1\tsource evidence\n"},
+            {
+                "type": "tool_result",
+                "tool_use_id": "call_1",
+                "content": "1\tsource evidence\n",
+                "cache_control": {"type": "ephemeral"},
+            },
         ],
     }
     assert (

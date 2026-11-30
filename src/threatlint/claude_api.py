@@ -32,6 +32,14 @@ class MessagesError(RuntimeError):
     """A failed request or incomplete report; safe to display to the user."""
 
 
+class _HttpStatusError(MessagesError):
+    """An HTTP error answer: the same safe message, plus the status code. The body is never read."""
+
+    def __init__(self, message: str, status: int):
+        super().__init__(message)
+        self.status = status
+
+
 _NoRedirect = transport.NoRedirect
 
 
@@ -345,8 +353,9 @@ def _stream_turn(
                 turn.feed(event)
     except urllib.error.HTTPError as exc:
         # Never read/print an upstream body: it may include request content or keys.
-        raise MessagesError(
-            f"Model request failed (HTTP {exc.code}). Check the API key, model access, and provider region."
+        raise _HttpStatusError(
+            f"Model request failed (HTTP {exc.code}). Check the API key, model access, and provider region.",
+            exc.code,
         ) from None
     except (OSError, http.client.HTTPException, ValueError):
         raise MessagesError(
@@ -411,12 +420,30 @@ def run_agent(
         }
         for tool in _TOOLS
     ]
-    # Requests to the direct Anthropic API carry the two cache breakpoints; `messages` itself stays
-    # unmarked. The system prompt and tools are the same bytes on every turn.
-    cache = not _cache_fallback_allowed(endpoint)
-    for _iteration in range(_MAX_AGENT_ITERATIONS):
+    # Every request carries the two cache breakpoints; `messages` itself stays unmarked, and the
+    # system prompt and tools are the same bytes on every turn. Bedrock may reject cache_control, so
+    # there an HTTP 400 to the first request of the run (before any event or tool) is retried once
+    # without markers, on the same endpoint with the same headers, and the run stays uncached. Only
+    # the status decides; the body is never read. The direct Anthropic API never retries.
+    cache = True
+    fallback = _cache_fallback_allowed(endpoint)
+
+    def send() -> _Turn:
         body = _request_body(model, system_prompt, messages, tools, cache=cache)
-        turn = _stream_turn(endpoint, body, api_key, progress, opener)
+        return _stream_turn(endpoint, body, api_key, progress, opener)
+
+    for _iteration in range(_MAX_AGENT_ITERATIONS):
+        retry = False
+        try:
+            turn = send()
+        except _HttpStatusError as error:
+            if not (fallback and error.status == 400):
+                raise
+            retry = True
+        if retry:
+            cache = False
+            turn = send()
+        fallback = False
         if turn.stop_reason != "tool_use":
             return turn.text
         messages.append({"role": "assistant", "content": turn.content})

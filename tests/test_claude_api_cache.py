@@ -154,12 +154,14 @@ def test_given_the_direct_anthropic_url_when_the_first_request_answers_400_then_
     assert len(script.requests) == 1
 
 
-def test_given_the_bedrock_endpoint_when_the_first_request_answers_400_then_one_request_fails():
-    script = _Script(_http_error(400), _turn("Report."))
+def test_given_the_bedrock_endpoint_when_the_first_request_answers_400_twice_then_one_retry_fails():
+    script = _Script(_http_error(400), _http_error(400), _turn("Report."))
     with pytest.raises(claude_api.MessagesError) as error:
         _run(BEDROCK_URL, script)
     assert str(error.value) == HTTP_400_MESSAGE and "private-upstream-body" not in str(error.value)
-    assert len(script.requests) == 1
+    assert len(script.requests) == 2
+    assert "cache_control" in script.bodies[0]["system"][0]
+    assert b"cache_control" not in script.requests[1].data
 
 
 @pytest.mark.parametrize("endpoint", ENDPOINTS)
@@ -412,7 +414,7 @@ def test_given_an_endpoint_when_the_cache_fallback_is_asked_then_only_bedrock_ma
     assert claude_api._cache_fallback_allowed(claude_api.ANTHROPIC_MESSAGES_URL) is False
 
 
-CACHED_ENDPOINTS = [claude_api.ANTHROPIC_MESSAGES_URL]
+CACHED_ENDPOINTS = ENDPOINTS
 SYSTEM_PROMPT = "Synthetic agent instructions.\r\nRéport ✅  " * 40
 
 
@@ -471,3 +473,63 @@ def test_given_an_empty_system_prompt_when_requests_are_sent_then_it_stays_an_em
     _run(endpoint, script, system="")
     body = script.bodies[0]
     assert body["system"] == "" and _markers(body) == [EPHEMERAL]
+
+
+def test_given_bedrock_rejects_the_first_cached_request_when_run_then_one_uncached_retry_carries_the_run(
+    tmp_path, monkeypatch
+):
+    executed = []
+    real_execute = claude_api._execute_tool
+    monkeypatch.setattr(
+        claude_api,
+        "_execute_tool",
+        lambda root, name, args: executed.append(name) or real_execute(root, name, args),
+    )
+    script = _Script(_http_error(400), _turn("Look.", "app.py"), _turn("Report."))
+    assert _run(BEDROCK_URL, script, _repo(tmp_path)) == "Report."
+    assert len(script.requests) == 3 and executed == ["Read"]
+    assert _markers(script.bodies[0]) == [EPHEMERAL, EPHEMERAL]
+    uncached = {
+        "model": "synthetic-model",
+        "system": "synthetic system prompt",
+        "messages": [{"role": "user", "content": [{"type": "text", "text": "synthetic request"}]}],
+        "tools": _native_tools(),
+        "max_tokens": 16000,
+        "stream": True,
+    }
+    assert script.requests[1].data == json.dumps(uncached).encode("utf-8")
+    assert all(b"cache_control" not in request.data for request in script.requests[1:])
+    assert all(request.full_url == BEDROCK_URL for request in script.requests)
+    headers = [dict(request.header_items()) for request in script.requests]
+    assert headers[0] == headers[1] == headers[2]
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 500])
+def test_given_bedrock_answers_another_status_when_the_first_request_fails_then_nothing_is_retried(
+    status,
+):
+    script = _Script(_http_error(status), _turn("Report."))
+    with pytest.raises(claude_api.MessagesError) as error:
+        _run(BEDROCK_URL, script)
+    assert str(error.value) == (
+        f"Model request failed (HTTP {status}). "
+        "Check the API key, model access, and provider region."
+    )
+    assert len(script.requests) == 1 and "private-upstream-body" not in str(error.value)
+
+
+def test_given_a_bedrock_run_fell_back_when_the_next_run_starts_then_it_is_cached_again():
+    first = _Script(_http_error(400), _turn("Report."))
+    second = _Script(_turn("Report."))
+    assert _run(BEDROCK_URL, first) == _run(BEDROCK_URL, second) == "Report."
+    assert _markers(second.bodies[0]) == [EPHEMERAL, EPHEMERAL]
+
+
+def test_given_a_bedrock_retry_that_fails_on_the_network_when_run_then_the_network_message_is_shown():
+    script = _Script(_http_error(400), OSError("synthetic-key private-upstream-body"))
+    with pytest.raises(claude_api.MessagesError) as error:
+        _run(BEDROCK_URL, script)
+    assert str(error.value) == (
+        "Model request failed. Check network connectivity and provider configuration."
+    )
+    assert len(script.requests) == 2
