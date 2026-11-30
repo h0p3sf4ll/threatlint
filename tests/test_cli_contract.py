@@ -38,6 +38,24 @@ def _plain(value, replacements):
     return f"<{type(value).__name__}>"
 
 
+# A positional with one of these nargs may be left out. CPython before 3.12.7 also marked nargs='*'
+# required, so a positional's required flag is derived from nargs, the rule argparse follows since.
+_OPTIONAL_POSITIONAL_NARGS = (
+    argparse.OPTIONAL,
+    argparse.ZERO_OR_MORE,
+    argparse.REMAINDER,
+    argparse.SUPPRESS,
+    0,
+)
+
+
+def _required(action):
+    """An option's own required flag; for a positional, whether its nargs demands at least one value."""
+    if action.option_strings:
+        return bool(action.required)
+    return action.nargs not in _OPTIONAL_POSITIONAL_NARGS
+
+
 def _argument(action, replacements):
     return {
         "flags": list(action.option_strings),
@@ -46,7 +64,7 @@ def _argument(action, replacements):
         "nargs": action.nargs
         if action.nargs is None or isinstance(action.nargs, int)
         else str(action.nargs),
-        "required": bool(action.required),
+        "required": _required(action),
         "default": _plain(action.default, replacements),
         "choices": None
         if action.choices is None
@@ -160,3 +178,34 @@ def test_given_the_golden_then_it_covers_the_whole_command_tree():
         "threatlint detect-xshell fleet",
     ):
         assert expected in paths
+
+
+@pytest.mark.parametrize(
+    ("nargs", "required"),
+    [
+        (None, True),
+        (1, True),
+        (2, True),
+        ("+", True),
+        ("?", False),
+        ("*", False),
+        (argparse.REMAINDER, False),
+    ],
+)
+def test_given_a_positional_when_described_then_required_follows_its_nargs_on_every_patch_release(
+    nargs, required
+):
+    parser = argparse.ArgumentParser()
+    action = parser.add_argument("paths", nargs=nargs)
+    # CPython 3.12.0 to 3.12.6 marked nargs='*' required: the recorded field must not follow it.
+    action.required = not required
+
+    assert describe(parser)["arguments"][0]["required"] is required
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_given_an_option_when_described_then_its_own_required_flag_is_recorded(required):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--paths", nargs="*", required=required)
+
+    assert describe(parser)["arguments"][0]["required"] is required
