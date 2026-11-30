@@ -78,7 +78,7 @@ def evidence_markdown(state: dict) -> str:
     lines += [f"- {redact_text(signal)}" for signal in result.get("signals", [])]
     if probe.get("passive"):
         lines += ["", "Passive observations (Workbench runtime checks; hardening signals, not vulnerabilities by themselves):", ""]
-        lines += [f"- {item['rule']} ({item['severity']}): {item['observation']}" for item in probe["passive"]]
+        lines += [f"- {redact_text(str(item['rule']) + ' (' + str(item['severity']) + '): ' + str(item['observation']))}" for item in probe["passive"]]
     for request, response in zip(probe.get("requests", []), probe.get("responses", [])):
         head = "\n".join(f"{k}: {v}" for k, v in request["headers"].items())
         lines += ["", f"### Request `{request['id']}`", "", _fence(f"{request['method']} {request['path']}\n{head}" + (f"\n\n{request['body']}" if request.get("body") else "")),

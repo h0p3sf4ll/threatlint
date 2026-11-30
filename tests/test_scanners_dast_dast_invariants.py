@@ -298,16 +298,41 @@ def test_given_a_signal_with_a_secret_when_evidence_is_rendered_then_the_signal_
     assert "Server: edge/1.0 token=<redacted>" in markdown.splitlines()
 
 
-# Defect, pinned as it is today: passive observations are written to evidence.md, and so into
-# the reviewer's request, without redact_text (dast_evidence.py:81), so a secret-shaped header
-# value that is redacted in the signal line and the response block appears raw in this list.
-def test_given_a_passive_observation_with_a_secret_when_evidence_is_rendered_then_it_stays_raw(
-    tmp_path,
+JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlMTIz"
+AWS_KEY_ID = "AKIAABCDEFGHIJKLMNOP"
+
+
+@pytest.mark.parametrize(
+    ("header", "secret", "redacted"),
+    [
+        (["Server", f"edge/1.0 token={SECRET}"], SECRET, "server: edge/1.0 token=<redacted>"),
+        (
+            ["X-Powered-By", f"PHP/8.2 password={SECRET}"],
+            SECRET,
+            "x-powered-by: PHP/8.2 password=<redacted>",
+        ),
+        (["Server", f"edge/1.0 {JWT}"], JWT, "server: edge/1.0 <redacted jwt>"),
+        (
+            ["Server", f"edge/1.0 {AWS_KEY_ID}"],
+            AWS_KEY_ID,
+            "server: edge/1.0 <redacted aws key id>",
+        ),
+        (
+            ["Server", "edge/1.0 https://admin:hunter2pw@origin.invalid"],
+            "hunter2pw",
+            "server: edge/1.0 https://admin:<redacted>@origin.invalid",
+        ),
+    ],
+)
+def test_given_a_passive_observation_with_a_secret_when_evidence_is_rendered_then_it_is_redacted(
+    tmp_path, header, secret, redacted
 ):
-    state = _probed_state(tmp_path, "disclosure", (["Server", f"edge/1.0 token={SECRET}"],))
-    raw_line = f"- RT-DISCLOSE-VERSION (INFO): server: edge/1.0 token={SECRET}"
-    assert raw_line in evidence_markdown(state).splitlines()
-    assert raw_line in review_request(state).splitlines()
+    state = _probed_state(tmp_path, "disclosure", (header,))
+    assert any(secret in item["observation"] for item in state["probe"]["passive"])
+    line = f"- RT-DISCLOSE-VERSION (INFO): {redacted}"
+    for rendered in (evidence_markdown(state), review_request(state)):
+        assert line in rendered.splitlines()
+        assert secret not in rendered
 
 
 def _store(tmp_path, entries):
