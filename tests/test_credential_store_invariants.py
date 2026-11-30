@@ -165,6 +165,16 @@ def test_given_a_legacy_single_pat_file_when_another_organization_is_saved_then_
     )
 
 
+def test_given_an_ado_store_on_disk_when_a_record_makes_the_payload_fail_then_the_file_keeps_its_bytes():
+    # The payload is built before ado.json is opened, so a failure cannot leave a truncated store.
+    ado_login.save("Contoso", PAT)
+    path = ado_login.store_path()
+    before = path.read_bytes()
+    with pytest.raises(AttributeError):
+        ado_login._write_store({"contoso": ["not", "a", "record"]})
+    assert path.read_bytes() == before
+
+
 def test_given_no_keyring_when_a_gitlab_token_is_saved_then_the_file_has_version_and_targets():
     assert gl.save(TOKEN, base_url=GITLAB_BASE + "/", username="dev") == str(gl.store_path())
     assert _text(gl.store_path()) == (
