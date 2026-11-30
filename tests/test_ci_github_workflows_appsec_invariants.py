@@ -516,6 +516,13 @@ def _gnu_tools_missing():
     return None if probe.returncode == 0 else "the collector needs GNU date (date -d)"
 
 
+# Head commits and what `compare/<default branch>...<commit>` says about them: identical or
+# behind means the commit is on the default branch; ahead and diverged mean it is not (a run on a
+# tag or other ref named like the default branch). A commit missing here answers 404.
+ON_DEFAULT = "a" * 40
+COMPARE = {ON_DEFAULT: "behind", "b" * 40: "identical", "c" * 40: "ahead", "d" * 40: "diverged"}
+
+
 def _run_collector(tmp_path, rows, zips, lookback="14", default_branch="main"):
     reason = _gnu_tools_missing()
     if reason:
@@ -529,9 +536,13 @@ def _run_collector(tmp_path, rows, zips, lookback="14", default_branch="main"):
             for entry, content in files.items():
                 archive.writestr(entry, content)
     listing = tmp_path / "artifacts.txt"
-    # Rows without run columns come from the default branch of this repository (ids 1 and 1).
+    # Rows without run columns come from the default branch of this repository (ids 1 and 1), and
+    # rows without a head commit ran a commit already on that branch.
     rows = [row if len(row) > 4 else (*row, 1, 1, "main") for row in rows]
+    rows = [row if len(row) > 7 else (*row, ON_DEFAULT) for row in rows]
     listing.write_text("".join("\t".join(map(str, row)) + "\n" for row in rows), encoding="utf-8")
+    statuses = tmp_path / "compare.txt"
+    statuses.write_text("".join(f"{sha} {state}\n" for sha, state in COMPARE.items()), "utf-8")
     fakes = fake_bin(
         tmp_path,
         "gh",
@@ -541,6 +552,9 @@ def _run_collector(tmp_path, rows, zips, lookback="14", default_branch="main"):
         '  */zip) id="${all##*/artifacts/}"; cat "$FAKE_ZIPS/${id%/zip}.zip" ;;\n'
         '  *"actions/artifacts?per_page=100"*) cat "$FAKE_ARTIFACTS" ;;\n'
         '  "api repos/fixture/repo --jq .default_branch") printf "%s\\n" "$FAKE_BRANCH" ;;\n'
+        '  "api repos/fixture/repo/compare/main..."*" --jq .status")\n'
+        '    sha="${all#*...}"; sha="${sha%% *}"\n'
+        '    grep "^$sha " "$FAKE_COMPARE" | cut -d" " -f2 | grep . || exit 1 ;;\n'
         "esac\n",
     )
     # The step keeps its listing and downloads under a hard-coded /tmp; redirect them here.
@@ -552,6 +566,7 @@ def _run_collector(tmp_path, rows, zips, lookback="14", default_branch="main"):
         FAKE_ZIPS=archives.as_posix(),
         FAKE_ARTIFACTS=listing.as_posix(),
         FAKE_BRANCH=default_branch,
+        FAKE_COMPARE=statuses.as_posix(),
         GITHUB_OUTPUT=(tmp_path / "output").as_posix(),
         REPOSITORY="fixture/repo",
         GH_TOKEN="synthetic-token",
@@ -663,14 +678,14 @@ def test_given_untrusted_artifacts_when_collected_then_size_age_and_paths_are_bo
     assert (tmp_path / "output").read_text(encoding="utf-8") == "count=2\n"
 
 
-def test_given_the_artifact_query_when_read_then_it_projects_the_run_branch_and_repositories():
+def test_given_the_artifact_query_when_read_then_it_projects_the_run_branch_commit_and_repos():
     listing = _collector().split("gh api --paginate", 1)[1].split("> /tmp/artifacts.tsv", 1)[0]
 
     assert "default branch" in read(CHAIN).split("on:", 1)[0]
     assert "select(.expired | not)" in listing
     assert (
         "[.id, .name, .created_at, .size_in_bytes, .workflow_run.head_repository_id, "
-        ".workflow_run.repository_id, .workflow_run.head_branch]"
+        ".workflow_run.repository_id, .workflow_run.head_branch, .workflow_run.head_sha]"
     ) in listing
 
 
@@ -701,6 +716,37 @@ def test_given_artifacts_from_many_runs_when_collected_then_only_default_branch_
         "appsec-api",
         "appsec-red-team",
     ]
+    assert (tmp_path / "output").read_text(encoding="utf-8") == "count=2\n"
+
+
+@POSIX_SHELL
+def test_given_runs_named_like_the_default_branch_when_collected_then_only_its_commits_count(
+    tmp_path,
+):
+    rows = [
+        (51, "appsec-api-report-1", "2999-01-03T00:00:00Z", 100, 1, 1, "main", "b" * 40),
+        (52, "appsec-iac-report-2", "2999-01-03T00:00:00Z", 100, 1, 1, "main", "c" * 40),
+        (53, "appsec-auth-report-3", "2999-01-03T00:00:00Z", 100, 1, 1, "main", "d" * 40),
+        (54, "appsec-cicd-report-4", "2999-01-03T00:00:00Z", 100, 1, 1, "main", "e" * 40),
+        (55, "appsec-secrets-report-5", "2999-01-03T00:00:00Z", 100, 1, 1, "main", ""),
+        (56, "appsec-xshell-report-6", "2999-01-03T00:00:00Z", 100, 1, 1, "main", "HEAD"),
+        (57, "appsec-scheduled-report-7", "2999-01-03T00:00:00Z", 100, 1, 1, "main", "../x"),
+        (58, "appsec-red-team-report-8", "2999-01-02T00:00:00Z", 100, 1, 1, "main", "c" * 40),
+        (59, "appsec-red-team-report-9", "2999-01-01T00:00:00Z", 100, 1, 1, "main", ON_DEFAULT),
+    ]
+    zips = {row[0]: {"report.md": f"report {row[0]}\n"} for row in rows}
+
+    result, calls = _run_collector(tmp_path, rows, zips)
+
+    assert result.returncode == 0, result.stderr
+    assert [call for call in calls if call.endswith("/zip")] == [
+        "api repos/fixture/repo/actions/artifacts/51/zip",
+        "api repos/fixture/repo/actions/artifacts/59/zip",
+    ]
+    assert sorted(call for call in calls if "/compare/" in call) == sorted(
+        f"api repos/fixture/repo/compare/main...{sha} --jq .status"
+        for sha in {"b" * 40, "c" * 40, "d" * 40, "e" * 40, ON_DEFAULT}
+    )
     assert (tmp_path / "output").read_text(encoding="utf-8") == "count=2\n"
 
 

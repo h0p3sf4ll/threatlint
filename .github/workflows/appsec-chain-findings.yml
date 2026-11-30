@@ -104,10 +104,21 @@ jobs:
           [ -n "$default_branch" ] || { echo "::error::Could not read the default branch of this repository"; exit 1; }
           # Latest unexpired artifact per report kind (appsec-<kind>-report-<run id>) from a run of this
           # repository's default branch (not a fork's branch of the same name), excluding this workflow's own.
+          # A run on a tag or other ref named like the branch also reports that name, so the commit it ran
+          # must be on the default branch too (compare: identical or behind); anything else is dropped.
           gh api --paginate "repos/$REPOSITORY/actions/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.expired | not) | [.id, .name, .created_at, .size_in_bytes, .workflow_run.head_repository_id, .workflow_run.repository_id, .workflow_run.head_branch] | @tsv' \
+            --jq '.artifacts[] | select(.expired | not) | [.id, .name, .created_at, .size_in_bytes, .workflow_run.head_repository_id, .workflow_run.repository_id, .workflow_run.head_branch, .workflow_run.head_sha] | @tsv' \
             | awk -F'\t' -v since="$since" -v branch="$default_branch" '$3 >= since && $5 != "" && $5 == $6 && $7 == branch' \
             | grep -E $'\tappsec-[a-z0-9-]+-report-[0-9]+\t' | grep -v $'\tappsec-chain-findings-report-' \
+            | { declare -A on_default=()
+                while IFS= read -r row; do
+                  sha="${row##*$'\t'}"
+                  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || continue
+                  if [ -z "${on_default[$sha]-}" ]; then
+                    on_default[$sha]="$(gh api "repos/$REPOSITORY/compare/$default_branch...$sha" --jq .status < /dev/null || true)"
+                  fi
+                  case "${on_default[$sha]}" in identical|behind) printf '%s\n' "$row" ;; esac
+                done; } \
             | sort -t$'\t' -k3,3r \
             | awk -F'\t' '{ kind=$2; sub(/-report-[0-9]+$/, "", kind); if (!(kind in seen)) { seen[kind]=1; print } }' \
             > /tmp/artifacts.tsv || true
