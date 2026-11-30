@@ -203,17 +203,29 @@ def test_given_an_api_base_with_credentials_query_or_fragment_when_loaded_then_i
     assert str(error.value) == "API base must be an https:// URL without credentials or query"
 
 
-# Defect, pinned as it is today: _https_base checks parsed.username, query and fragment for
-# truthiness, so a password-only userinfo and empty "?" or "#" delimiters pass validation.
+@pytest.mark.parametrize("provider", ["github", "azure-devops", "bitbucket", "bitbucket-server"])
 @pytest.mark.parametrize(
     "api_base",
-    ["https://:pw-synthetic@scm.example", "https://scm.example?", "https://scm.example#"],
+    [
+        "https://:pw-synthetic@scm.example",
+        "https://:@scm.example",
+        "https://@scm.example",
+        "https://:pw-synthetic@scm.example:8443/rest",
+        "https://scm.example?",
+        "https://scm.example/api?",
+        "https://scm.example#",
+        "https://scm.example/api#",
+        "https://scm.example/?#",
+        "https://scm.example/api?/",
+    ],
 )
-def test_given_an_api_base_with_an_empty_username_query_or_fragment_when_loaded_then_it_is_kept(
-    api_base,
+def test_given_an_api_base_with_an_empty_userinfo_query_or_fragment_when_loaded_then_it_is_refused(
+    provider, api_base
 ):
-    [connection] = fleet.load_connections(credential("github", api_base))
-    assert connection.api_base == api_base
+    with pytest.raises(fleet.FleetError) as error:
+        fleet.load_connections(credential(provider, api_base))
+    assert str(error.value) == "API base must be an https:// URL without credentials or query"
+    assert "pw-synthetic" not in str(error.value)
 
 
 @pytest.mark.parametrize(

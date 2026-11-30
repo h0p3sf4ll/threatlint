@@ -125,7 +125,8 @@ def load_targets(data: dict) -> tuple[list[Selection], int, int]:
 def _https_base(value: str, default: str) -> str:
     base = (value or default).rstrip("/")
     parsed = urllib.parse.urlsplit(base)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.query or parsed.fragment:
+    # Any "@", "?" or "#" counts, even with nothing around it: ":pw@host", "@host", "host?" and "host#".
+    if parsed.scheme != "https" or not parsed.hostname or "@" in parsed.netloc or "?" in base or "#" in base:
         raise FleetError("API base must be an https:// URL without credentials or query")
     return base
 
