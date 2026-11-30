@@ -169,7 +169,8 @@ function addPageMarkup(document) {
  * snowSaved, profile ({ review, company, id } for a web profile), desktop, hash, protocol,
  * route (request => reply | undefined), confirm (answer), markdown ({ marked, DOMPurify }),
  * allowInnerHTML, hidden, stored (entries already in localStorage), profileStored (entries
- * already in the profile's own storage, kept apart from localStorage).
+ * already in the profile's own storage, kept apart from localStorage). profile.storage replaces
+ * the profile's storage outright.
  */
 async function bootShell(options = {}) {
   const document = createDocument({
@@ -234,7 +235,7 @@ async function bootShell(options = {}) {
       user: { id: options.profile.id || 'profile-1', company: options.profile.company || null },
       role: options.profile.review === false ? 'viewer' : 'member',
       permissions: { read: true, review: options.profile.review !== false, manageFindings: true },
-      storage: createStorage(profileEntries),
+      storage: options.profile.storage || createStorage(profileEntries),
       url: url => url,
       fetch: (url, init) => {
         viaProfile.push(String(url));
@@ -814,14 +815,31 @@ describe('Feature: boot retires the old UI\'s secret-bearing browser keys', () =
     assert.equal(f.entries.get('threatlint.asked'), '1');
   });
 
-  // Defect, pinned as it is today: under a web profile the purge goes through profile.storage,
-  // which web-profile.js scopes to threatlint.profile.<id>.<key>, so the unscoped keys the old UI
-  // wrote stay in localStorage.
+  // web-profile.js scopes profile.storage to threatlint.profile.<id>.<key>, while the old UI
+  // wrote these names unscoped, so a web profile must purge both stores.
   it('Scenario: Given legacy keys in the profile storage and in plain localStorage, when a web '
-    + 'profile boots, then only the profile storage is purged', async () => {
-    const f = await bootShell({ profile: {}, stored: legacy, profileStored: legacy });
+    + 'profile boots, then both stores are purged and other entries are kept', async () => {
+    const kept = ['threatlint.asked', '1'];
+    const f = await bootShell({
+      profile: {}, stored: [...legacy, kept], profileStored: [...legacy, kept],
+    });
     assert.deepEqual(LEGACY_KEYS.filter(key => f.profileEntries.has(key)), []);
-    assert.deepEqual(LEGACY_KEYS.filter(key => f.entries.has(key)), LEGACY_KEYS);
+    assert.deepEqual(LEGACY_KEYS.filter(key => f.entries.has(key)), []);
+    assert.equal(f.profileEntries.get('threatlint.asked'), '1');
+    assert.equal(f.entries.get('threatlint.asked'), '1');
+  });
+
+  it('Scenario: Given a web profile whose storage refuses removal, when it boots, then the '
+    + 'legacy keys in plain localStorage are still purged', async () => {
+    const refusing = {
+      getItem: () => null,
+      setItem() {},
+      removeItem() {
+        throw new Error('Profile is still loading.');
+      },
+    };
+    const f = await bootShell({ profile: { storage: refusing }, stored: legacy });
+    assert.deepEqual(LEGACY_KEYS.filter(key => f.entries.has(key)), []);
   });
 });
 

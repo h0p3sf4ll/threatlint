@@ -1343,8 +1343,13 @@
 
   async function initialize() {
     // Retire secret-bearing preferences used by the old UI; do not migrate stored credentials.
+    // The old UI wrote them unscoped, so a web profile also clears them from plain localStorage.
+    const legacyKeys = ['tl_apikey', 'tl_openai_apikey', 'tl-settings', 'threatlint-settings', 'apiKey', 'openaiApiKey', 'anthropicApiKey', 'tl_api_key', 'tl_openai_key', 'tlApiKey'];
     try {
-      for (const key of ['tl_apikey', 'tl_openai_apikey', 'tl-settings', 'threatlint-settings', 'apiKey', 'openaiApiKey', 'anthropicApiKey', 'tl_api_key', 'tl_openai_key', 'tlApiKey']) preferencesStorage.removeItem(key);
+      for (const key of legacyKeys) preferencesStorage.removeItem(key);
+    } catch { /* durable model settings also work when browser storage is unavailable */ }
+    try {
+      if (preferencesStorage !== localStorage) for (const key of legacyKeys) localStorage.removeItem(key);
     } catch { /* durable model settings also work when browser storage is unavailable */ }
     await restoreModelPreferences();
     wireEvents(); renderPresets(); renderPipeline(); renderReports(); updateProviderDisplay();
