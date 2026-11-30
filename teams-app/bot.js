@@ -30,23 +30,31 @@ const MAX_OUTPUT_TOKENS = 8192;
 // Teams accepts roughly 28 KB per activity; leave headroom for formatting.
 const TEAMS_MESSAGE_CHARS = 25000;
 
-const WELCOME_TEXT = 'Welcome to **threatlint**! I run application security agents powered by Claude AI.\n\nType `/help` to see all available commands.';
+const WELCOME_TEXT =
+  'Welcome to **threatlint**! I run application security agents powered by Claude AI.\n\nType `/help` to see all available commands.';
 
 /** Send activities strictly in order; Teams shows them in arrival order, so report chunks must not race. */
 function sendInOrder(context, messages) {
-  return messages.reduce((previous, message) => previous.then(() => context.sendActivity(message)), Promise.resolve());
+  return messages.reduce(
+    (previous, message) => previous.then(() => context.sendActivity(message)),
+    Promise.resolve(),
+  );
 }
 
 /** Split text into Teams-sized chunks, preserving order. */
 function chunks(text, size) {
-  return Array.from({ length: Math.ceil(text.length / size) }, (_, index) => text.slice(index * size, (index + 1) * size));
+  return Array.from({ length: Math.ceil(text.length / size) }, (_, index) =>
+    text.slice(index * size, (index + 1) * size),
+  );
 }
 
 const BOT_APP_ID = process.env.BOT_APP_ID || '';
 const BOT_APP_PASSWORD = process.env.BOT_APP_PASSWORD || '';
 // Empty credentials make Bot Framework skip request authentication, so refuse to start without them.
 if (!BOT_APP_ID.trim() || !BOT_APP_PASSWORD.trim()) {
-  throw new Error('BOT_APP_ID and BOT_APP_PASSWORD must both be set; the threatlint Teams bot will not start without them.');
+  throw new Error(
+    'BOT_APP_ID and BOT_APP_PASSWORD must both be set; the threatlint Teams bot will not start without them.',
+  );
 }
 
 /** Remove the configured credentials and API-key-shaped tokens from text bound for the server log. */
@@ -73,30 +81,30 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 // ── Agent registry ─────────────────────────────────────────────────────────────
 
 const COMMAND_TO_AGENT = {
-  'threat-model':        'appsec-threat-modeler',
-  'security-review':     'appsec-code-reviewer',
-  'dependency-audit':    'appsec-dependency-auditor',
-  'secrets-scan':        'appsec-secrets-scanner',
-  'iac-review':          'appsec-iac-reviewer',
-  'cicd-audit':          'appsec-cicd-auditor',
+  'threat-model': 'appsec-threat-modeler',
+  'security-review': 'appsec-code-reviewer',
+  'dependency-audit': 'appsec-dependency-auditor',
+  'secrets-scan': 'appsec-secrets-scanner',
+  'iac-review': 'appsec-iac-reviewer',
+  'cicd-audit': 'appsec-cicd-auditor',
   'api-security-review': 'appsec-api-security-reviewer',
-  'auth-review':         'appsec-auth-reviewer',
-  'fp-review':           'appsec-fp-reviewer',
-  'compliance-check':    'appsec-compliance-checker',
-  'attack-tree':         'appsec-attack-tree',
-  'red-team':            'appsec-red-team',
-  'threat-delta':        'appsec-threat-delta',
-  'verify-fix':          'appsec-verify-fix',
-  'runtime-review':      'appsec-runtime-reviewer',
+  'auth-review': 'appsec-auth-reviewer',
+  'fp-review': 'appsec-fp-reviewer',
+  'compliance-check': 'appsec-compliance-checker',
+  'attack-tree': 'appsec-attack-tree',
+  'red-team': 'appsec-red-team',
+  'threat-delta': 'appsec-threat-delta',
+  'verify-fix': 'appsec-verify-fix',
+  'runtime-review': 'appsec-runtime-reviewer',
   'business-logic-review': 'appsec-business-logic-reviewer',
   'client-security-review': 'appsec-client-security-reviewer',
-  'crypto-review':       'appsec-crypto-reviewer',
-  'ai-security-review':  'appsec-ai-security-reviewer',
-  'security-test-plan':  'appsec-security-test-planner',
+  'crypto-review': 'appsec-crypto-reviewer',
+  'ai-security-review': 'appsec-ai-security-reviewer',
+  'security-test-plan': 'appsec-security-test-planner',
   'secure-codegen-review': 'appsec-secure-codegen-reviewer',
-  'privacy-review':      'appsec-privacy-reviewer',
-  'detect-xshell':       'appsec-xshell-detector',
-  'chain-findings':      'appsec-chain-analyst',
+  'privacy-review': 'appsec-privacy-reviewer',
+  'detect-xshell': 'appsec-xshell-detector',
+  'chain-findings': 'appsec-chain-analyst',
 };
 
 function loadAgentPrompt(agentId) {
@@ -127,7 +135,9 @@ function parseCommand(text) {
 }
 
 function helpText() {
-  const rows = Object.keys(COMMAND_TO_AGENT).map(cmd => `• \`/${cmd}\``).join('\n');
+  const rows = Object.keys(COMMAND_TO_AGENT)
+    .map(cmd => `• \`/${cmd}\``)
+    .join('\n');
   return `**threatlint — AppSec Agents**\n\nAvailable commands:\n${rows}\n\nUsage: \`/threat-model [target]\` or \`@threatlint threat-model [target]\`\n\nAll agents are read-only. No files are modified. Teams reviews supplied evidence only; it cannot inspect repositories, capture traffic, log in, or run tests. Supply redacted evidence without credentials or session tokens.`;
 }
 
@@ -138,7 +148,8 @@ class ThreatLintBot extends ActivityHandler {
     super();
 
     this.onMessage(async (context, next) => {
-      const text = TurnContext.removeRecipientMention(context.activity) || context.activity.text || '';
+      const text =
+        TurnContext.removeRecipientMention(context.activity) || context.activity.text || '';
       const { cmd, args } = parseCommand(text);
 
       if (!cmd || cmd === 'help') {
@@ -149,14 +160,16 @@ class ThreatLintBot extends ActivityHandler {
       const agentId = Object.hasOwn(COMMAND_TO_AGENT, cmd) ? COMMAND_TO_AGENT[cmd] : undefined;
       if (!agentId) {
         await context.sendActivity(
-          `Unknown command: \`/${cmd}\`. Type \`/help\` for the list of available commands.`
+          `Unknown command: \`/${cmd}\`. Type \`/help\` for the list of available commands.`,
         );
         return next();
       }
 
       const systemPrompt = loadAgentPrompt(agentId);
       if (!systemPrompt) {
-        await context.sendActivity(`Agent \`${agentId}\` not found. Ensure the threatlint agents are installed.`);
+        await context.sendActivity(
+          `Agent \`${agentId}\` not found. Ensure the threatlint agents are installed.`,
+        );
         return next();
       }
 
@@ -182,7 +195,10 @@ class ThreatLintBot extends ActivityHandler {
           }
         }
 
-        await sendInOrder(context, report ? chunks(report, TEAMS_MESSAGE_CHARS) : ['The model returned an empty report.']);
+        await sendInOrder(
+          context,
+          report ? chunks(report, TEAMS_MESSAGE_CHARS) : ['The model returned an empty report.'],
+        );
       } catch (err) {
         // Provider text can carry keys and internal detail: keep it in the server log, redacted.
         console.error('[threatlint] API error:', redactCredentials(err?.message || String(err)));
@@ -193,8 +209,13 @@ class ThreatLintBot extends ActivityHandler {
     });
 
     this.onMembersAdded(async (context, next) => {
-      const newMembers = (context.activity.membersAdded || []).filter(member => member.id !== context.activity.recipient.id);
-      await sendInOrder(context, newMembers.map(() => WELCOME_TEXT));
+      const newMembers = (context.activity.membersAdded || []).filter(
+        member => member.id !== context.activity.recipient.id,
+      );
+      await sendInOrder(
+        context,
+        newMembers.map(() => WELCOME_TEXT),
+      );
       await next();
     });
   }
