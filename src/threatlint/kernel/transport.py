@@ -1,8 +1,16 @@
 """HTTPS openers that never follow a redirect.
 
 urllib's redirect handler copies every request header, Authorization included, to the redirect target.
-Any request that carries a credential goes through an opener built here, so a 3xx surfaces as an
+A request that carries a credential should go through an opener built here, so a 3xx surfaces as an
 HTTPError for the caller to explain instead of resending the credential elsewhere.
+
+Not every credential-carrying request does yet. Known exceptions:
+
+- ado_login's validate (ado_login._urlopen) and sidekick.clients._http still use urllib's default
+  redirect handling and resend Authorization to the redirect target. Both are defects, pinned as
+  they are today in tests/test_credential_store_invariants.py.
+- github_app keeps its own handler, which raises GitHubAppError on a redirect, deliberately.
+- detect_xshell.fleet follows a redirect only to the same https host, for custom GitLab instances.
 """
 
 from __future__ import annotations
