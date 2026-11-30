@@ -44,7 +44,7 @@ function createMcpServer(dependencies) {
       const scrub = value => {
         if (!value || typeof value !== 'object') return;
         for (const [key, item] of Object.entries(value)) {
-          if (/token|secret|password|apiKey|privateKey|authorization/i.test(key) && typeof item === 'string' && item) message = message.split(item).join('[REDACTED]');
+          if (/token|secret|password|passphrase|cookie|credential|apiKey|privateKey|authorization|(?:^|[-_])key$/i.test(key) && typeof item === 'string' && item) message = message.split(item).join('[REDACTED]');
           else if (item && typeof item === 'object') scrub(item);
         }
       };

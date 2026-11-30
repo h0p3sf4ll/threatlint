@@ -101,17 +101,31 @@ describe('Feature: the MCP tool envelope bounds results and scrubs diagnostics',
       });
   }
 
-  // Defect, pinned as it is today: the credential-key pattern misses cookie, passphrase, key
-  // and credential, so an error that echoes those input values returns them unredacted.
-  for (const key of ['cookie', 'passphrase', 'key', 'credential']) {
-    it(`Scenario: Given a nested ${key} echoed by an error when returned then it is kept`,
+  for (const key of ['cookie', 'cookies', 'Cookie', 'sessionCookie', 'passphrase',
+    'keyPassphrase', 'key', 'KEY', 'api_key', 'private_key', 'x-api-key', 'credential',
+    'credentials', 'clientCredential']) {
+    it(`Scenario: Given a nested ${key} echoed by an error when returned then it is redacted`,
       async t => {
         const deps = dependencies({ runtime: runtimeFailure(), history: { add() {} } });
         const client = await connect(t, deps);
         const secret = `synthetic-${key}-value`;
         const response = await client.callTool({ name: 'start_runtime_scan',
           arguments: { config: { auth: { [key]: secret } }, confirm: true } });
-        assert.equal(errorText(response).includes(secret), true);
+        const text = errorText(response);
+        assert.equal(text.includes(secret), false);
+        assert.match(text, /[REDACTED]/);
+      });
+  }
+
+  for (const key of ['keyword', 'monkey', 'keyId', 'sortKey', 'name']) {
+    it(`Scenario: Given an unrelated ${key} echoed by an error when returned then it is kept`,
+      async t => {
+        const deps = dependencies({ runtime: runtimeFailure(), history: { add() {} } });
+        const client = await connect(t, deps);
+        const value = `synthetic-${key}-value`;
+        const response = await client.callTool({ name: 'start_runtime_scan',
+          arguments: { config: { auth: { [key]: value } }, confirm: true } });
+        assert.equal(errorText(response).includes(value), true);
       });
   }
 });
