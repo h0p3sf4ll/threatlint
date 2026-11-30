@@ -41,6 +41,16 @@ A commit that only reformats code is listed in `.git-blame-ignore-revs` and is p
 the same program with `python3 scripts/format_proof.py --base <commit>` and
 `node web/scripts/format-proof.cjs --base <commit>`.
 
+## Add a source or model provider
+
+The source and model provider lists are copied on purpose into the Python package, the Workbench and its MCP tools. [`src/threatlint/data/integrations.json`](src/threatlint/data/integrations.json) is the reference copy, and two drift tests name every copy that disagrees with it.
+
+1. Add the provider to `integrations.json` first: its id, labels, origins, token permissions and the `xshellFleet` and `fixPullRequests` flags.
+2. Run `node --test web/tests/integration-catalog-drift.test.cjs` and `python3 -m pytest -q tests/test_integration_catalog.py`, then update each literal they name.
+3. Keep every gate a literal. Several send an unknown provider to a default client, tool or model runner, so reading them from data could send a credential to the wrong host.
+4. Labels are per surface: Bitbucket is "Bitbucket Cloud" in the source form, "Bitbucket" in saved-source rows and the *-Shell page, and "Bitbucket DC" in *-Shell results.
+5. Some messages name every provider in prose and are pinned by tests: `SCM_INVALID_PROVIDER` in `web/lib/scm.cjs`, the *-Shell source refusal in `web/lib/two-shell-fleet.cjs`, and the fix-PR skip reason in `src/threatlint/avit_pr.py`. Changing one changes what users see, so say so in the commit and update its test.
+
 ## Pull requests
 
 - Keep each pull request focused on one change, with tests for new behaviour.
