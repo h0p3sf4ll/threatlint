@@ -335,6 +335,19 @@ def test_direct_fix_pr_command_checks_source_evidence(checkout, tmp_path, monkey
     assert result["status"] == "skipped" and "invalid source citation" in result["reason"]
 
 
+@pytest.mark.parametrize("scm", ["unsupported", ""])
+def test_given_a_target_outside_the_five_providers_when_a_fix_pr_is_requested_then_the_fixed_reason_names_them(
+    checkout, monkeypatch, scm
+):
+    monkeypatch.setattr(
+        pr, "_request", lambda *_args, **_kwargs: pytest.fail("No network for a skipped proposal")
+    )
+    assert pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), {**TARGET, "scm": scm}) == {
+        "status": "skipped",
+        "reason": "Automatic fix PRs support Azure DevOps, GitHub, Bitbucket and GitLab repositories",
+    }
+
+
 def test_folder_download_cannot_publish_a_pr(tmp_path):
     assert pr.create_fix_pr(AVIT, confirmed_report(), str(tmp_path), TARGET)["status"] == "skipped"
 
