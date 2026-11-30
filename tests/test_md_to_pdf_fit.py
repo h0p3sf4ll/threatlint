@@ -185,22 +185,31 @@ def test_given_seeded_random_labels_when_truncated_then_every_result_equals_the_
 
 @pytest.fixture
 def measured(pdf, monkeypatch):
-    """Counts the bytes that _width measures and _fit scans."""
+    """Counts every lookup in the width tables: the work _width, _fit and _truncate really do."""
     count = [0]
-    width, fit = pdf._width, pdf._fit
 
-    def counting_width(data, font, size):
-        count[0] += len(data)
-        return width(data, font, size)
+    class CountingWidths(tuple):
+        def __getitem__(self, index):
+            count[0] += 1
+            return tuple.__getitem__(self, index)
 
-    def counting_fit(data, font, size, room):
-        cut = fit(data, font, size, room)
-        count[0] += min(cut + 1, len(data))
-        return cut
-
-    monkeypatch.setattr(pdf, "_width", counting_width)
-    monkeypatch.setattr(pdf, "_fit", counting_fit)
+    tables = {font: CountingWidths(table) for font, table in pdf._WIDTHS.items()}
+    monkeypatch.setattr(pdf, "_WIDTHS", tables)
     return count
+
+
+def test_given_counting_tables_when_text_is_measured_then_every_lookup_is_counted(pdf, measured):
+    label = b"Threatlint \xb7 Synthetic report"
+
+    assert pdf._width(label, "R", 7.2) == _reference_width(pdf, label, "R", 7.2)
+    assert measured[0] == len(label)
+    assert pdf._fit(b"abcdef", "B", 7.2, pdf._width(b"abc", "B", 7.2)) == 3
+    assert measured[0] == len(label) + 3 + 4
+    assert pdf._truncate(label, "R", 7.2, 422.0) == label
+    assert measured[0] == 2 * len(label) + 7
+    # Too wide: the whole label, the dots, and each kept byte plus the one that overflows.
+    assert pdf._truncate(b"WWWWWWWW", "R", 7.2, pdf._width(b"WW...", "R", 7.2)) == b"WW..."
+    assert measured[0] == 2 * len(label) + 7 + len(b"WW...") + 8 + 3 + 3
 
 
 def test_given_a_1200_char_inline_token_when_wrapped_then_measuring_is_linear(pdf, measured):
