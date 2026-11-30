@@ -95,8 +95,11 @@ describe('Feature: chat answers are sanitised and questions carry the shared set
       node('chat-input').value = question;
       node('chat-form').dispatchEvent(new Event('submit', { cancelable: true }));
     };
-    const assistantBody = () => node('chat-messages').querySelectorAll('.chat-message.assistant')
-      .at(-1).querySelector('.chat-body');
+    const assistantBody = () =>
+      node('chat-messages')
+        .querySelectorAll('.chat-message.assistant')
+        .at(-1)
+        .querySelector('.chat-body');
     // The context and a completed answer start conversation fetches; drain lets them settle.
     const drain = () => settle(5);
     return { document, node, sent, emit, ask, assistantBody, drain };
@@ -121,62 +124,76 @@ describe('Feature: chat answers are sanitised and questions carry the shared set
     return { calls, markdown };
   }
 
-  it('Scenario: Given a question, when it is sent, then the runner message spreads the '
-    + 'context settings, session API key included, onto the socket', async () => {
-    const page = chatPage();
-    page.ask('Where is the SQL built?');
-    assert.equal(page.sent.length, 1);
-    assert.deepEqual(plain(page.sent[0]), {
-      action: 'chat',
-      provider: 'openai',
-      model: 'fixture-model',
-      openaiApiKey: SESSION_KEY,
-      sessionId: 's1',
-      question: 'Where is the SQL built?',
-      context: { type: 'workspace' },
-    });
-    await page.drain();
-  });
+  it(
+    'Scenario: Given a question, when it is sent, then the runner message spreads the ' +
+      'context settings, session API key included, onto the socket',
+    async () => {
+      const page = chatPage();
+      page.ask('Where is the SQL built?');
+      assert.equal(page.sent.length, 1);
+      assert.deepEqual(plain(page.sent[0]), {
+        action: 'chat',
+        provider: 'openai',
+        model: 'fixture-model',
+        openaiApiKey: SESSION_KEY,
+        sessionId: 's1',
+        question: 'Where is the SQL built?',
+        context: { type: 'workspace' },
+      });
+      await page.drain();
+    },
+  );
 
-  it('Scenario: Given marked and DOMPurify, when an answer completes, then it is sanitised '
-    + 'with the shell forbid lists and only https links survive', async () => {
-    const { calls, markdown } = sanitiser();
-    const page = chatPage({ markdown });
-    page.ask('How do I fix it?');
-    page.emit('threatlint:chat-event', {
-      type: 'chat_complete', conversationId: 'c1', message: { content: '# Answer' },
-    });
-    const body = page.assistantBody();
-    // The empty placeholder of the streaming reply is rendered first, then the answer.
-    assert.deepEqual(plain(calls.parse.map(call => call.text)), ['', '# Answer']);
-    assert.deepEqual(plain(calls.parse.at(-1).options), { gfm: true });
-    for (const call of calls.sanitize) assert.deepEqual(plain(call.config), SANITIZE_CONFIG);
-    assert.equal(calls.sanitize.at(-1).html, '<p># Answer</p>');
-    const anchors = Object.fromEntries(body.querySelectorAll('a')
-      .map(anchor => [anchor.textContent, anchor]));
-    assert.equal(anchors.https.getAttribute('href'), 'https://docs.example.test/fix');
-    assert.equal(anchors.https.target, '_blank');
-    assert.equal(anchors.https.rel, 'noopener noreferrer');
-    // Unlike the report reader, chat drops in-page fragments too.
-    for (const name of ['fragment', 'http', 'script', 'relative']) {
-      assert.equal(anchors[name].getAttribute('href'), null, name);
-    }
-    await page.drain();
-  });
+  it(
+    'Scenario: Given marked and DOMPurify, when an answer completes, then it is sanitised ' +
+      'with the shell forbid lists and only https links survive',
+    async () => {
+      const { calls, markdown } = sanitiser();
+      const page = chatPage({ markdown });
+      page.ask('How do I fix it?');
+      page.emit('threatlint:chat-event', {
+        type: 'chat_complete',
+        conversationId: 'c1',
+        message: { content: '# Answer' },
+      });
+      const body = page.assistantBody();
+      // The empty placeholder of the streaming reply is rendered first, then the answer.
+      assert.deepEqual(plain(calls.parse.map(call => call.text)), ['', '# Answer']);
+      assert.deepEqual(plain(calls.parse.at(-1).options), { gfm: true });
+      for (const call of calls.sanitize) assert.deepEqual(plain(call.config), SANITIZE_CONFIG);
+      assert.equal(calls.sanitize.at(-1).html, '<p># Answer</p>');
+      const anchors = Object.fromEntries(
+        body.querySelectorAll('a').map(anchor => [anchor.textContent, anchor]),
+      );
+      assert.equal(anchors.https.getAttribute('href'), 'https://docs.example.test/fix');
+      assert.equal(anchors.https.target, '_blank');
+      assert.equal(anchors.https.rel, 'noopener noreferrer');
+      // Unlike the report reader, chat drops in-page fragments too.
+      for (const name of ['fragment', 'http', 'script', 'relative']) {
+        assert.equal(anchors[name].getAttribute('href'), null, name);
+      }
+      await page.drain();
+    },
+  );
 
-  it('Scenario: Given streamed chunks with markup and no sanitiser, when they arrive, '
-    + 'then the answer is shown as text', async () => {
-    const page = chatPage();
-    page.ask('Explain');
-    const hostile = '<img src=x onerror=alert(1)>';
-    page.emit('threatlint:chat-event', { type: 'chat_chunk', text: hostile });
-    assert.equal(page.assistantBody().textContent, hostile);
-    page.emit('threatlint:chat-event', {
-      type: 'chat_complete', conversationId: 'c1', message: { content: hostile },
-    });
-    assert.equal(page.assistantBody().textContent, hostile);
-    await page.drain();
-  });
+  it(
+    'Scenario: Given streamed chunks with markup and no sanitiser, when they arrive, ' +
+      'then the answer is shown as text',
+    async () => {
+      const page = chatPage();
+      page.ask('Explain');
+      const hostile = '<img src=x onerror=alert(1)>';
+      page.emit('threatlint:chat-event', { type: 'chat_chunk', text: hostile });
+      assert.equal(page.assistantBody().textContent, hostile);
+      page.emit('threatlint:chat-event', {
+        type: 'chat_complete',
+        conversationId: 'c1',
+        message: { content: hostile },
+      });
+      assert.equal(page.assistantBody().textContent, hostile);
+      await page.drain();
+    },
+  );
 });
 
 describe('Feature: a web profile is rechecked on focus, visibility, a timer and 409', () => {
@@ -188,7 +205,7 @@ describe('Feature: a web profile is rechecked on focus, visibility, a timer and 
     const json = body => ({
       ok: true,
       status: 200,
-      headers: { get: name => name.toLowerCase() === 'content-type' ? 'application/json' : null },
+      headers: { get: name => (name.toLowerCase() === 'content-type' ? 'application/json' : null) },
       json: async () => body,
     });
     const user = { id: 'alice', email: 'alice@example.test', displayName: 'Alice' };
@@ -215,8 +232,12 @@ describe('Feature: a web profile is rechecked on focus, visibility, a timer and 
       URL,
       Headers,
       location: {
-        origin, pathname: '/', hash: '', href: `${origin}/`,
-        replace: target => navigations.push(target), reload() {},
+        origin,
+        pathname: '/',
+        hash: '',
+        href: `${origin}/`,
+        replace: target => navigations.push(target),
+        reload() {},
       },
       setInterval: (callback, delay) => intervals.push({ callback, delay }),
       BroadcastChannel: class {
@@ -227,7 +248,11 @@ describe('Feature: a web profile is rechecked on focus, visibility, a timer and 
     loadPublicScript('web-profile.js', globals);
     await window.ThreatlintProfile.ready;
     return {
-      window, document, checks, intervals, navigations,
+      window,
+      document,
+      checks,
+      intervals,
+      navigations,
       profile: window.ThreatlintProfile,
       expire: () => {
         sessionStatus = 401;
@@ -235,83 +260,106 @@ describe('Feature: a web profile is rechecked on focus, visibility, a timer and 
     };
   }
 
-  it('Scenario: Given a signed-in web profile, when the tab regains focus or becomes visible, '
-    + 'then the session is rechecked, but not while it stays hidden', async () => {
-    const page = await webProfile();
-    assert.equal(page.checks.length, 1);
-    page.window.dispatchEvent(new Event('focus'));
-    await settle(3);
-    assert.equal(page.checks.length, 2);
-    page.document.dispatchEvent(new Event('visibilitychange'));
-    await settle(3);
-    assert.equal(page.checks.length, 3);
-    page.document.hidden = true;
-    page.document.dispatchEvent(new Event('visibilitychange'));
-    await settle(3);
-    assert.equal(page.checks.length, 3);
-    assert.ok(page.checks.every(cache => cache === 'no-store'));
-  });
+  it(
+    'Scenario: Given a signed-in web profile, when the tab regains focus or becomes visible, ' +
+      'then the session is rechecked, but not while it stays hidden',
+    async () => {
+      const page = await webProfile();
+      assert.equal(page.checks.length, 1);
+      page.window.dispatchEvent(new Event('focus'));
+      await settle(3);
+      assert.equal(page.checks.length, 2);
+      page.document.dispatchEvent(new Event('visibilitychange'));
+      await settle(3);
+      assert.equal(page.checks.length, 3);
+      page.document.hidden = true;
+      page.document.dispatchEvent(new Event('visibilitychange'));
+      await settle(3);
+      assert.equal(page.checks.length, 3);
+      assert.ok(page.checks.every(cache => cache === 'no-store'));
+    },
+  );
 
-  it('Scenario: Given a signed-in web profile, when the 60 second timer fires after expiry, '
-    + 'then the session is rechecked and the page goes to login', async () => {
-    const page = await webProfile();
-    assert.deepEqual(page.intervals.map(interval => interval.delay), [60_000]);
-    page.expire();
-    page.intervals[0].callback();
-    await settle(3);
-    assert.equal(page.checks.length, 2);
-    assert.deepEqual(page.navigations, ['/login']);
-  });
+  it(
+    'Scenario: Given a signed-in web profile, when the 60 second timer fires after expiry, ' +
+      'then the session is rechecked and the page goes to login',
+    async () => {
+      const page = await webProfile();
+      assert.deepEqual(
+        page.intervals.map(interval => interval.delay),
+        [60_000],
+      );
+      page.expire();
+      page.intervals[0].callback();
+      await settle(3);
+      assert.equal(page.checks.length, 2);
+      assert.deepEqual(page.navigations, ['/login']);
+    },
+  );
 
-  it('Scenario: Given a signed-in web profile, when an API call answers 409, '
-    + 'then the session is rechecked, while other answers are not', async () => {
-    const page = await webProfile();
-    await page.profile.fetch('/api/sessions');
-    await settle(3);
-    assert.equal(page.checks.length, 1);
-    const conflict = await page.profile.fetch('/api/session/s1/conflict');
-    await settle(3);
-    assert.equal(conflict.status, 409);
-    assert.equal(page.checks.length, 2);
-  });
+  it(
+    'Scenario: Given a signed-in web profile, when an API call answers 409, ' +
+      'then the session is rechecked, while other answers are not',
+    async () => {
+      const page = await webProfile();
+      await page.profile.fetch('/api/sessions');
+      await settle(3);
+      assert.equal(page.checks.length, 1);
+      const conflict = await page.profile.fetch('/api/session/s1/conflict');
+      await settle(3);
+      assert.equal(conflict.status, 409);
+      assert.equal(page.checks.length, 2);
+    },
+  );
 });
 
 describe('Feature: pages load only deferred same-origin scripts, the profile first', () => {
   const SCRIPT = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
-  const scripts = page => [...publicSource(page).matchAll(SCRIPT)]
-    .map(([, attributes, body]) => ({
+  const scripts = page =>
+    [...publicSource(page).matchAll(SCRIPT)].map(([, attributes, body]) => ({
       src: /\ssrc="([^"]*)"/i.exec(attributes)?.[1] ?? null,
       deferred: /\sdefer(?:\s|=|$)/i.test(attributes),
       body,
     }));
 
   for (const page of ['index.html', 'login.html']) {
-    it(`Scenario: Given ${page}, when its scripts are listed, `
-      + 'then each is an empty, deferred tag loading a root-relative same-origin file', () => {
-      const listed = scripts(page);
-      assert.ok(listed.length > 0);
-      for (const script of listed) {
-        assert.match(script.src ?? '', /^\/(?![/\\])[\w./-]+\.js$/, JSON.stringify(script));
-        assert.equal(script.deferred, true, script.src);
-        assert.equal(script.body.trim(), '', script.src);
-      }
-    });
+    it(
+      `Scenario: Given ${page}, when its scripts are listed, ` +
+        'then each is an empty, deferred tag loading a root-relative same-origin file',
+      () => {
+        const listed = scripts(page);
+        assert.ok(listed.length > 0);
+        for (const script of listed) {
+          assert.match(script.src ?? '', /^\/(?![/\\])[\w./-]+\.js$/, JSON.stringify(script));
+          assert.equal(script.deferred, true, script.src);
+          assert.equal(script.body.trim(), '', script.src);
+        }
+      },
+    );
   }
 
-  it('Scenario: Given index.html, when its script order is read, then the profile, the '
-    + 'sanitiser and the shell helpers run before app.js', () => {
-    const order = scripts('index.html').map(script => script.src);
-    const app = order.indexOf('/app.js');
-    assert.ok(app > 0);
-    const before = [
-      '/auth0-client.js', '/web-profile.js', '/vendor/marked.js', '/vendor/purify.js',
-      '/fpreview-run.js', '/activity-log.js', '/platform-controls.js',
-    ];
-    for (const src of before) {
-      const index = order.indexOf(src);
-      assert.ok(index >= 0 && index < app, `${src} loads before /app.js`);
-    }
-  });
+  it(
+    'Scenario: Given index.html, when its script order is read, then the profile, the ' +
+      'sanitiser and the shell helpers run before app.js',
+    () => {
+      const order = scripts('index.html').map(script => script.src);
+      const app = order.indexOf('/app.js');
+      assert.ok(app > 0);
+      const before = [
+        '/auth0-client.js',
+        '/web-profile.js',
+        '/vendor/marked.js',
+        '/vendor/purify.js',
+        '/fpreview-run.js',
+        '/activity-log.js',
+        '/platform-controls.js',
+      ];
+      for (const src of before) {
+        const index = order.indexOf(src);
+        assert.ok(index >= 0 && index < app, `${src} loads before /app.js`);
+      }
+    },
+  );
 });
 
 describe('Feature: the web gateway serves every login asset before sign-in', () => {
@@ -328,63 +376,73 @@ describe('Feature: the web gateway serves every login asset before sign-in', () 
     });
   }
 
-  it('Scenario: Given a visitor without a session, when login.html assets are requested, '
-    + 'then each one is served', async t => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-ui-shell-'));
-    const origin = 'http://127.0.0.1:3000';
-    const auth0 = {
-      domain: 'tenant.auth0.test',
-      clientId: 'fixture-client',
-      audience: 'https://threatlint.dev/api',
-    };
-    const auth0Fetch = async () => {
-      throw new Error('This test must not reach the identity provider');
-    };
-    const web = createWebApp({ directory, origin, mode: 'process', auth0, auth0Fetch });
-    t.after(async () => {
-      await web.close();
-      fs.rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
-    });
-    await new Promise(resolve => web.server.listen(0, '127.0.0.1', resolve));
-    const { port } = web.server.address();
-    const host = new URL(origin).host;
-    const html = publicSource('login.html');
-    const assets = [...html.matchAll(/<(?:script|link)\b[^>]*\s(?:src|href)="(\/[^"]*)"/gi)]
-      .map(match => match[1]);
-    assert.ok(assets.includes('/login.js') && assets.includes('/auth0-client.js'));
-    for (const asset of assets) assert.equal(await get(port, host, asset), 200, asset);
-  });
+  it(
+    'Scenario: Given a visitor without a session, when login.html assets are requested, ' +
+      'then each one is served',
+    async t => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-ui-shell-'));
+      const origin = 'http://127.0.0.1:3000';
+      const auth0 = {
+        domain: 'tenant.auth0.test',
+        clientId: 'fixture-client',
+        audience: 'https://threatlint.dev/api',
+      };
+      const auth0Fetch = async () => {
+        throw new Error('This test must not reach the identity provider');
+      };
+      const web = createWebApp({ directory, origin, mode: 'process', auth0, auth0Fetch });
+      t.after(async () => {
+        await web.close();
+        fs.rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+      });
+      await new Promise(resolve => web.server.listen(0, '127.0.0.1', resolve));
+      const { port } = web.server.address();
+      const host = new URL(origin).host;
+      const html = publicSource('login.html');
+      const assets = [...html.matchAll(/<(?:script|link)\b[^>]*\s(?:src|href)="(\/[^"]*)"/gi)].map(
+        match => match[1],
+      );
+      assert.ok(assets.includes('/login.js') && assets.includes('/auth0-client.js'));
+      for (const asset of assets) assert.equal(await get(port, host, asset), 200, asset);
+    },
+  );
 });
 
 describe('Feature: the desktop fingerprint covers web/public', () => {
-  it('Scenario: Given a staged tree, when a public script is added or changed, '
-    + 'then the fingerprint changes, and it is stable otherwise', t => {
-    const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-ui-shell-fingerprint-'));
-    // desktop-sync also hashes ../src/threatlint, so stage web/ inside the temporary root.
-    const root = path.join(temporary, 'web');
-    const cleanup = { recursive: true, force: true, maxRetries: 20, retryDelay: 250 };
-    t.after(() => fs.rmSync(temporary, cleanup));
-    const write = (relative, text) => {
-      const target = path.join(root, ...relative.split('/'));
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, text);
-    };
-    const script = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'desktop-sync.cjs'));
-    write('scripts/desktop-sync.cjs', script);
-    write('package.json', JSON.stringify({ version: '1.0.0' }));
-    write('public/app.js', "'use strict';\n");
-    const current = () => {
-      const entry = path.join(root, 'scripts', 'desktop-sync.cjs');
-      const run = spawnSync(process.execPath, [entry, 'current'], { cwd: root, encoding: 'utf8' });
-      assert.equal(run.status, 0, run.stderr);
-      return JSON.parse(run.stdout).fingerprint;
-    };
-    const first = current();
-    assert.equal(current(), first);
-    write('public/new-feature.js', "'use strict';\n");
-    const added = current();
-    assert.notEqual(added, first);
-    write('public/new-feature.js', "'use strict';\n// changed\n");
-    assert.notEqual(current(), added);
-  });
+  it(
+    'Scenario: Given a staged tree, when a public script is added or changed, ' +
+      'then the fingerprint changes, and it is stable otherwise',
+    t => {
+      const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-ui-shell-fingerprint-'));
+      // desktop-sync also hashes ../src/threatlint, so stage web/ inside the temporary root.
+      const root = path.join(temporary, 'web');
+      const cleanup = { recursive: true, force: true, maxRetries: 20, retryDelay: 250 };
+      t.after(() => fs.rmSync(temporary, cleanup));
+      const write = (relative, text) => {
+        const target = path.join(root, ...relative.split('/'));
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, text);
+      };
+      const script = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'desktop-sync.cjs'));
+      write('scripts/desktop-sync.cjs', script);
+      write('package.json', JSON.stringify({ version: '1.0.0' }));
+      write('public/app.js', "'use strict';\n");
+      const current = () => {
+        const entry = path.join(root, 'scripts', 'desktop-sync.cjs');
+        const run = spawnSync(process.execPath, [entry, 'current'], {
+          cwd: root,
+          encoding: 'utf8',
+        });
+        assert.equal(run.status, 0, run.stderr);
+        return JSON.parse(run.stdout).fingerprint;
+      };
+      const first = current();
+      assert.equal(current(), first);
+      write('public/new-feature.js', "'use strict';\n");
+      const added = current();
+      assert.notEqual(added, first);
+      write('public/new-feature.js', "'use strict';\n// changed\n");
+      assert.notEqual(current(), added);
+    },
+  );
 });

@@ -11,18 +11,57 @@ before(() => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-tool-tests-'));
   outside = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-outside-'));
   fs.mkdirSync(path.join(directory, 'src'));
-  fs.writeFileSync(path.join(directory, 'src/example.js'), 'const name = "visible";\nmodule.exports = name;\n');
+  fs.writeFileSync(
+    path.join(directory, 'src/example.js'),
+    'const name = "visible";\nmodule.exports = name;\n',
+  );
   fs.writeFileSync(path.join(directory, 'src/example[1].js'), 'literal-path-target\n');
   fs.writeFileSync(path.join(outside, 'secret.txt'), 'outside-secret');
   fs.symlinkSync(outside, path.join(directory, 'escape'));
 });
-after(() => { fs.rmSync(directory, { recursive: true, force: true }); fs.rmSync(outside, { recursive: true, force: true }); });
+after(() => {
+  fs.rmSync(directory, { recursive: true, force: true });
+  fs.rmSync(outside, { recursive: true, force: true });
+});
 
 describe('Actual read-only command parser', () => {
-  for (const command of ['git log --oneline', 'git show HEAD', 'git diff HEAD~1', 'git status', 'git ls-files', 'find . -name "*.js"', 'grep -rn "name" src/', 'ls -la', 'cat src/example.js', 'sort -u src/example.js']) {
+  for (const command of [
+    'git log --oneline',
+    'git show HEAD',
+    'git diff HEAD~1',
+    'git status',
+    'git ls-files',
+    'find . -name "*.js"',
+    'grep -rn "name" src/',
+    'ls -la',
+    'cat src/example.js',
+    'sort -u src/example.js',
+  ]) {
     it(`permits inspection: ${command}`, () => assert.equal(isCommandSafe(command), true));
   }
-  for (const command of ['git log; touch owned', 'git status && node -e "1"', 'git remote add attacker https://example.com', 'git branch attacker', 'git tag attacker', 'git archive HEAD -o owned.zip', 'git show HEAD --output=owned', 'find . -delete', 'find . -exec touch owned \\;', 'cat file > owned', 'ls | cat', 'cat $(whoami)', 'python3 -c "print(1)"', 'node -e "console.log(1)"', 'env', 'printenv', 'awk "BEGIN{system(\"touch owned\")}"', 'sort -oowned src/example.js', 'uniq input output', 'curl https://example.com', 'git -c core.pager=evil log']) {
+  for (const command of [
+    'git log; touch owned',
+    'git status && node -e "1"',
+    'git remote add attacker https://example.com',
+    'git branch attacker',
+    'git tag attacker',
+    'git archive HEAD -o owned.zip',
+    'git show HEAD --output=owned',
+    'find . -delete',
+    'find . -exec touch owned \\;',
+    'cat file > owned',
+    'ls | cat',
+    'cat $(whoami)',
+    'python3 -c "print(1)"',
+    'node -e "console.log(1)"',
+    'env',
+    'printenv',
+    'awk "BEGIN{system(\"touch owned\")}"',
+    'sort -oowned src/example.js',
+    'uniq input output',
+    'curl https://example.com',
+    'git -c core.pager=evil log',
+  ]) {
     it(`blocks mutation or escape: ${command}`, () => assert.equal(isCommandSafe(command), false));
   }
   it('never executes a shell operator hidden after a safe prefix', async () => {
@@ -34,7 +73,11 @@ describe('Actual read-only command parser', () => {
 
 describe('Actual repository tool boundary', () => {
   it('reads numbered source lines', async () => {
-    const result = await executeTool('Read', { file_path: 'src/example.js', offset: 1, limit: 1 }, directory);
+    const result = await executeTool(
+      'Read',
+      { file_path: 'src/example.js', offset: 1, limit: 1 },
+      directory,
+    );
     assert.match(result, /^2\tmodule.exports/);
     assert.doesNotMatch(result, /visible/);
   });
@@ -56,13 +99,26 @@ describe('Actual repository tool boundary', () => {
     assert.match(result, /visible/);
   });
   it('searches case-insensitively and passes patterns as data without a shell', async () => {
-    assert.match(await executeTool('Grep', { pattern: 'VISIBLE', flags: 'i', path: 'src' }, directory), /example.js:1:/);
-    assert.equal(await executeTool('Grep', { pattern: 'VISIBLE', path: 'src' }, directory), '(no matches within inspection limits)');
-    assert.equal(await executeTool('Grep', { pattern: 'visible; touch owned', path: 'src' }, directory), '(no matches within inspection limits)');
+    assert.match(
+      await executeTool('Grep', { pattern: 'VISIBLE', flags: 'i', path: 'src' }, directory),
+      /example.js:1:/,
+    );
+    assert.equal(
+      await executeTool('Grep', { pattern: 'VISIBLE', path: 'src' }, directory),
+      '(no matches within inspection limits)',
+    );
+    assert.equal(
+      await executeTool('Grep', { pattern: 'visible; touch owned', path: 'src' }, directory),
+      '(no matches within inspection limits)',
+    );
     assert.equal(fs.existsSync(path.join(directory, 'owned')), false);
   });
   it('searches a literal file name without interpreting Git pathspec syntax', async () => {
-    const result = await executeTool('Grep', { pattern: 'literal-path-target', path: 'src/example[1].js' }, directory);
+    const result = await executeTool(
+      'Grep',
+      { pattern: 'literal-path-target', path: 'src/example[1].js' },
+      directory,
+    );
     assert.match(result, /example\[1\]\.js:1:literal-path-target/);
   });
   it('does not read outside the selected repository when given a grep path', async () => {

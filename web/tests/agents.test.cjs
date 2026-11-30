@@ -78,7 +78,10 @@ describe('Agent field validation', () => {
       const allowed = new Set(['Read', 'Grep', 'Glob', 'Bash']);
       const tools = agents[id].tools.split(',').map(tool => tool.trim());
       assert.ok(tools.length > 0);
-      assert.ok(tools.every(tool => allowed.has(tool)), `${id}: unexpected tool`);
+      assert.ok(
+        tools.every(tool => allowed.has(tool)),
+        `${id}: unexpected tool`,
+      );
     });
 
     it(`${id}: AGENT_META has label, color, emoji, category`, () => {
@@ -92,11 +95,16 @@ describe('Agent field validation', () => {
 describe('Agent content integrity', () => {
   it('specialists expose their distinct finding prefixes and advisory deliverables', () => {
     const prefixes = {
-      'appsec-runtime-reviewer': 'DX', 'appsec-business-logic-reviewer': 'BL',
-      'appsec-client-security-reviewer': 'CL', 'appsec-crypto-reviewer': 'CY',
-      'appsec-ai-security-reviewer': 'AI', 'appsec-security-test-planner': 'ST',
-      'appsec-secure-codegen-reviewer': 'SG', 'appsec-privacy-reviewer': 'PD',
-      'appsec-xshell-detector': 'TS', 'appsec-chain-analyst': 'FC',
+      'appsec-runtime-reviewer': 'DX',
+      'appsec-business-logic-reviewer': 'BL',
+      'appsec-client-security-reviewer': 'CL',
+      'appsec-crypto-reviewer': 'CY',
+      'appsec-ai-security-reviewer': 'AI',
+      'appsec-security-test-planner': 'ST',
+      'appsec-secure-codegen-reviewer': 'SG',
+      'appsec-privacy-reviewer': 'PD',
+      'appsec-xshell-detector': 'TS',
+      'appsec-chain-analyst': 'FC',
     };
     for (const [id, prefix] of Object.entries(prefixes)) {
       assert.equal(AGENT_META[id].initials, prefix);

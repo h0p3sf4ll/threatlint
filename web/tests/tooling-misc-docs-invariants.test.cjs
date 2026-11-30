@@ -14,14 +14,28 @@ const { Writable } = require('node:stream');
 const { describe, it } = require('node:test');
 
 const DOCS_SITE = path.join(__dirname, '..', '..', 'docs-site');
-const ROOT_FILES = ['index.html', 'styles.css', 'assets/mark.svg', 'robots.txt', 'sitemap.xml',
-  'blog/index.html', 'blog/blog.css', 'blog/2shell-code-scanning/index.html',
-  'blog/attack-chain-prioritization/index.html', 'blog/sample-report/index.html',
-  'blog/sample-report/threatlint-sample-report.pdf', 'blog/sample-report/page-1.png',
-  'blog/sample-report/page-2.png', 'assets/blog/chain-medium-low-critical.svg',
-  'assets/blog/chain-priority-matrix.svg', 'assets/blog/chain-analyst-flow.svg',
-  'assets/authors/amelio-wright.jpg', 'assets/blog/react2shell-attack-path.svg',
-  'assets/blog/php2shell-attack-path.svg', 'assets/blog/detect-2shell-fleet-flow.svg'];
+const ROOT_FILES = [
+  'index.html',
+  'styles.css',
+  'assets/mark.svg',
+  'robots.txt',
+  'sitemap.xml',
+  'blog/index.html',
+  'blog/blog.css',
+  'blog/2shell-code-scanning/index.html',
+  'blog/attack-chain-prioritization/index.html',
+  'blog/sample-report/index.html',
+  'blog/sample-report/threatlint-sample-report.pdf',
+  'blog/sample-report/page-1.png',
+  'blog/sample-report/page-2.png',
+  'assets/blog/chain-medium-low-critical.svg',
+  'assets/blog/chain-priority-matrix.svg',
+  'assets/blog/chain-analyst-flow.svg',
+  'assets/authors/amelio-wright.jpg',
+  'assets/blog/react2shell-attack-path.svg',
+  'assets/blog/php2shell-attack-path.svg',
+  'assets/blog/detect-2shell-fleet-flow.svg',
+];
 const CSP = "default-src 'self'; script-src 'self'; frame-ancestors 'none'";
 const CSP_LINE = `Header always set Content-Security-Policy "${CSP}"\n`;
 
@@ -61,8 +75,9 @@ const sha = text => `'sha256-${crypto.createHash('sha256').update(text).digest('
 describe('Feature: documentation CSP and retired routes in .htaccess', () => {
   function build(t) {
     const fixture = site(t);
-    const index = '<script>boot()</script><script src="/docs/a.js"></script>'
-      + '<script type="application/ld+json">{"a":1}</script>';
+    const index =
+      '<script>boot()</script><script src="/docs/a.js"></script>' +
+      '<script type="application/ld+json">{"a":1}</script>';
     fixture.write('marketing/docs/index.html', index);
     const guide = '<script>\n  guide();\n</script><script> </script>';
     fixture.write('marketing/docs/guide/index.html', guide);
@@ -70,33 +85,40 @@ describe('Feature: documentation CSP and retired routes in .htaccess', () => {
     return fs.readFileSync(path.join(fixture.marketing, 'docs', '.htaccess'), 'utf8');
   }
 
-  it('Scenario: Given inline scripts when headers build'
-    + ' then script-src lists only their hashes', t => {
-    const htaccess = build(t);
-    const policy = /Header always set Content-Security-Policy "([^"]+)"/.exec(htaccess)[1];
-    const scriptSrc = /script-src ([^;]+);/.exec(policy)[1].split(' ');
+  it(
+    'Scenario: Given inline scripts when headers build' +
+      ' then script-src lists only their hashes',
+    t => {
+      const htaccess = build(t);
+      const policy = /Header always set Content-Security-Policy "([^"]+)"/.exec(htaccess)[1];
+      const scriptSrc = /script-src ([^;]+);/.exec(policy)[1].split(' ');
 
-    const expected = [sha('boot()'), sha('{"a":1}'), sha('\n  guide();\n')];
-    assert.deepEqual(scriptSrc.slice(1).sort(), expected.sort());
-    assert.equal(scriptSrc[0], "'self'");
-    assert.match(policy, /frame-ancestors 'none'/);
-    assert.match(policy, /base-uri 'self'/);
-    assert.doesNotMatch(policy, /unsafe-eval|script-src[^;]*unsafe-inline/);
-    assert.match(htaccess, /^Options -Indexes$/m);
-  });
+      const expected = [sha('boot()'), sha('{"a":1}'), sha('\n  guide();\n')];
+      assert.deepEqual(scriptSrc.slice(1).sort(), expected.sort());
+      assert.equal(scriptSrc[0], "'self'");
+      assert.match(policy, /frame-ancestors 'none'/);
+      assert.match(policy, /base-uri 'self'/);
+      assert.doesNotMatch(policy, /unsafe-eval|script-src[^;]*unsafe-inline/);
+      assert.match(htaccess, /^Options -Indexes$/m);
+    },
+  );
 
-  it('Scenario: Given retired routes when headers build'
-    + ' then gone and moved rules are written', t => {
-    const htaccess = build(t);
-    const { retired } = require(path.join(DOCS_SITE, 'navigation.cjs'));
-    const rules = htaccess.split('\n').filter(line => line.startsWith('RewriteRule '));
+  it(
+    'Scenario: Given retired routes when headers build' + ' then gone and moved rules are written',
+    t => {
+      const htaccess = build(t);
+      const { retired } = require(path.join(DOCS_SITE, 'navigation.cjs'));
+      const rules = htaccess.split('\n').filter(line => line.startsWith('RewriteRule '));
 
-    assert.equal(rules.length, retired.length);
-    assert.ok(rules.includes('RewriteRule ^architecture(?:/.*)?$ - [G,L]'));
-    const moved = 'RewriteRule ^security-platform(?:/.*)?$ /docs/security-scanner/ [R=301,L]';
-    assert.ok(rules.includes(moved));
-    assert.ok(rules.includes('RewriteRule ^detect-2shell(?:/.*)?$ /docs/detect-xshell/ [R=301,L]'));
-  });
+      assert.equal(rules.length, retired.length);
+      assert.ok(rules.includes('RewriteRule ^architecture(?:/.*)?$ - [G,L]'));
+      const moved = 'RewriteRule ^security-platform(?:/.*)?$ /docs/security-scanner/ [R=301,L]';
+      assert.ok(rules.includes(moved));
+      assert.ok(
+        rules.includes('RewriteRule ^detect-2shell(?:/.*)?$ /docs/detect-xshell/ [R=301,L]'),
+      );
+    },
+  );
 });
 
 class FakeResponse extends Writable {
@@ -115,14 +137,21 @@ class FakeResponse extends Writable {
     for (const [key, value] of Object.entries(headers)) this.headers[key.toLowerCase()] = value;
     return this;
   }
-  setHeader(key, value) { this.headers[key.toLowerCase()] = value; }
+  setHeader(key, value) {
+    this.headers[key.toLowerCase()] = value;
+  }
 }
 
 function get(handler, url) {
   return new Promise((resolve, reject) => {
     const response = new FakeResponse();
-    response.on('finish', () => resolve({ status: response.statusCode, headers: response.headers,
-      body: Buffer.concat(response.chunks).toString('utf8') }));
+    response.on('finish', () =>
+      resolve({
+        status: response.statusCode,
+        headers: response.headers,
+        body: Buffer.concat(response.chunks).toString('utf8'),
+      }),
+    );
     response.on('error', reject);
     handler({ url }, response);
   });
@@ -155,8 +184,11 @@ describe('Feature: local preview server stays inside marketing/', () => {
     assert.equal(home.headers['content-security-policy'], undefined);
   });
 
-  const escapes = ['/..%2fsecret.txt', '/..%2fmarketing-evil%2fx.txt',
-    '/docs/..%2f..%2fsecret.txt'];
+  const escapes = [
+    '/..%2fsecret.txt',
+    '/..%2fmarketing-evil%2fx.txt',
+    '/docs/..%2f..%2fsecret.txt',
+  ];
   for (const url of escapes) {
     it(`Scenario: Given ${url} when requested then the preview refuses with 403`, async t => {
       const response = await get(preview(t), url);
@@ -176,9 +208,15 @@ describe('Feature: local preview server stays inside marketing/', () => {
 
   // Every path segment is checked, so nothing inside a dot-directory is served however the
   // request spells the path.
-  const dotDirectoryPaths = ['/.private/notes.txt', '/%2eprivate/notes.txt',
-    '/.private%2fnotes.txt', '/.private%5cnotes.txt', '/docs/..%2f.private%2fnotes.txt',
-    '/.private/', '/docs/..%2findex.html'];
+  const dotDirectoryPaths = [
+    '/.private/notes.txt',
+    '/%2eprivate/notes.txt',
+    '/.private%2fnotes.txt',
+    '/.private%5cnotes.txt',
+    '/docs/..%2f.private%2fnotes.txt',
+    '/.private/',
+    '/docs/..%2findex.html',
+  ];
   for (const url of dotDirectoryPaths) {
     it(`Scenario: Given ${url} with a dot-segment when requested then it is not found`, async t => {
       const response = await get(preview(t), url);
@@ -215,8 +253,12 @@ describe('Feature: publication verifier refuses unsafe bases and unexpected buil
     const offline = fixture.write('offline.cjs', stub);
     const childEnv = { ...process.env, ...env };
     if (!('GITHUB_SHA' in env)) delete childEnv.GITHUB_SHA;
-    const options = { env: childEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 30_000 };
+    const options = {
+      env: childEnv,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 30_000,
+    };
     try {
       execFileSync(process.execPath, ['--require', offline, script, ...args], options);
       return { status: 0 };
@@ -272,27 +314,36 @@ describe('Feature: publication verifier refuses unsafe bases and unexpected buil
   }
   const base = new URL('http://127.0.0.1:8088');
 
-  it('Scenario: Given a clean build when targets are collected'
-    + ' then CSP and retired routes are expected', t => {
-    const fixture = built(t);
-    const { collectTargets } = fixture.load('verify-published.cjs');
+  it(
+    'Scenario: Given a clean build when targets are collected' +
+      ' then CSP and retired routes are expected',
+    t => {
+      const fixture = built(t);
+      const { collectTargets } = fixture.load('verify-published.cjs');
 
-    const targets = collectTargets(base);
-    const byResource = new Map(targets.map(target => [target.resource, target]));
+      const targets = collectTargets(base);
+      const byResource = new Map(targets.map(target => [target.resource, target]));
 
-    assert.equal(byResource.get('/docs/').csp, CSP);
-    assert.equal(byResource.get('/docs/app.js').kind, 'asset');
-    assert.equal(byResource.get('/docs/architecture/').status, 410);
-    const moved = byResource.get('/docs/security-platform');
-    assert.equal(moved.status, 301);
-    assert.equal(moved.destination.href, 'http://127.0.0.1:8088/docs/security-scanner/');
-  });
+      assert.equal(byResource.get('/docs/').csp, CSP);
+      assert.equal(byResource.get('/docs/app.js').kind, 'asset');
+      assert.equal(byResource.get('/docs/architecture/').status, 410);
+      const moved = byResource.get('/docs/security-platform');
+      assert.equal(moved.status, 301);
+      assert.equal(moved.destination.href, 'http://127.0.0.1:8088/docs/security-scanner/');
+    },
+  );
 
   for (const [name, docsIndex, message] of [
-    ['a cross-origin script', '<script src="https://cdn.example.com/x.js"></script>',
-      'A documentation script or stylesheet points outside the published site'],
-    ['an asset path that climbs out', '<script src="/..%2f..%2fsecret.js"></script>',
-      'Referenced file escapes the built website'],
+    [
+      'a cross-origin script',
+      '<script src="https://cdn.example.com/x.js"></script>',
+      'A documentation script or stylesheet points outside the published site',
+    ],
+    [
+      'an asset path that climbs out',
+      '<script src="/..%2f..%2fsecret.js"></script>',
+      'Referenced file escapes the built website',
+    ],
   ]) {
     it(`Scenario: Given ${name} when targets are collected then it refuses`, t => {
       const fixture = built(t, docsIndex);
@@ -369,25 +420,28 @@ describe('Feature: publication verifier refuses unsafe bases and unexpected buil
     });
   }
 
-  it('Scenario: Given a root file reached through a linked directory'
-    + ' when collected then it refuses', t => {
-    const fixture = built(t);
-    const linked = path.join(fixture.marketing, 'assets');
-    const outside = path.join(fixture.base, 'outside-assets');
-    fs.cpSync(linked, outside, { recursive: true });
-    fs.rmSync(linked, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
-    try {
-      // A junction needs no privilege on Windows; the type is ignored elsewhere.
-      fs.symlinkSync(outside, linked, 'junction');
-    } catch (error) {
-      t.skip(`directory links are unavailable on this system (${error.code})`);
-      return;
-    }
-    const { collectTargets } = fixture.load('verify-published.cjs');
+  it(
+    'Scenario: Given a root file reached through a linked directory' +
+      ' when collected then it refuses',
+    t => {
+      const fixture = built(t);
+      const linked = path.join(fixture.marketing, 'assets');
+      const outside = path.join(fixture.base, 'outside-assets');
+      fs.cpSync(linked, outside, { recursive: true });
+      fs.rmSync(linked, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+      try {
+        // A junction needs no privilege on Windows; the type is ignored elsewhere.
+        fs.symlinkSync(outside, linked, 'junction');
+      } catch (error) {
+        t.skip(`directory links are unavailable on this system (${error.code})`);
+        return;
+      }
+      const { collectTargets } = fixture.load('verify-published.cjs');
 
-    const message = 'Expected a regular built website file';
-    assert.throws(() => collectTargets(base), { message });
-  });
+      const message = 'Expected a regular built website file';
+      assert.throws(() => collectTargets(base), { message });
+    },
+  );
 });
 
 describe('Feature: publication verifier compares exact bytes and headers', () => {
@@ -398,7 +452,9 @@ describe('Feature: publication verifier compares exact bytes and headers', () =>
       seen.push({ url: String(url), options });
       return respond();
     };
-    t.after(() => { globalThis.fetch = original; });
+    t.after(() => {
+      globalThis.fetch = original;
+    });
     return seen;
   }
   function verifier(t) {
@@ -410,27 +466,38 @@ describe('Feature: publication verifier compares exact bytes and headers', () =>
   const headers = { 'content-security-policy': CSP };
   const differ = 'Published bytes differ from the built source';
 
-  it('Scenario: Given a matching page when verified'
-    + ' then the request is uncached and manual', async t => {
-    const verifyTarget = verifier(t);
-    const seen = withFetch(t, () => new Response('built', { status: 200, headers }));
+  it(
+    'Scenario: Given a matching page when verified' + ' then the request is uncached and manual',
+    async t => {
+      const verifyTarget = verifier(t);
+      const seen = withFetch(t, () => new Response('built', { status: 200, headers }));
 
-    await verifyTarget(page, base, deployment);
+      await verifyTarget(page, base, deployment);
 
-    assert.equal(seen[0].url, `https://threatlint.dev/docs/?deployment=${deployment}`);
-    assert.equal(seen[0].options.redirect, 'manual');
-    assert.deepEqual(seen[0].options.headers, { 'Cache-Control': 'no-cache', Pragma: 'no-cache' });
-    assert.ok(seen[0].options.signal instanceof AbortSignal);
-  });
+      assert.equal(seen[0].url, `https://threatlint.dev/docs/?deployment=${deployment}`);
+      assert.equal(seen[0].options.redirect, 'manual');
+      assert.deepEqual(seen[0].options.headers, {
+        'Cache-Control': 'no-cache',
+        Pragma: 'no-cache',
+      });
+      assert.ok(seen[0].options.signal instanceof AbortSignal);
+    },
+  );
 
   const otherPolicy = { 'content-security-policy': 'default-src *' };
   for (const [name, respond, message] of [
     ['different bytes', () => new Response('BUILT', { headers }), differ],
     ['extra bytes', () => new Response('built!', { headers }), differ],
-    ['another CSP', () => new Response('built', { headers: otherPolicy }),
-      'Published documentation CSP differs from the built policy'],
-    ['another status', () => new Response('built', { status: 404, headers }),
-      'Expected HTTP 200, received 404'],
+    [
+      'another CSP',
+      () => new Response('built', { headers: otherPolicy }),
+      'Published documentation CSP differs from the built policy',
+    ],
+    [
+      'another status',
+      () => new Response('built', { status: 404, headers }),
+      'Expected HTTP 200, received 404',
+    ],
   ]) {
     it(`Scenario: Given ${name} when a page is verified then it fails`, async t => {
       const verifyTarget = verifier(t);
@@ -440,15 +507,21 @@ describe('Feature: publication verifier compares exact bytes and headers', () =>
     });
   }
 
-  it('Scenario: Given a retired redirect to another origin'
-    + ' when verified then it fails', async t => {
-    const verifyTarget = verifier(t);
-    const target = { resource: '/docs/security-platform', kind: 'retired', status: 301,
-      destination: new URL('/docs/security-scanner/', base) };
-    const location = 'https://evil.example/docs/security-scanner/';
-    withFetch(t, () => new Response(null, { status: 301, headers: { location } }));
+  it(
+    'Scenario: Given a retired redirect to another origin' + ' when verified then it fails',
+    async t => {
+      const verifyTarget = verifier(t);
+      const target = {
+        resource: '/docs/security-platform',
+        kind: 'retired',
+        status: 301,
+        destination: new URL('/docs/security-scanner/', base),
+      };
+      const location = 'https://evil.example/docs/security-scanner/';
+      withFetch(t, () => new Response(null, { status: 301, headers: { location } }));
 
-    const message = 'Retired-page redirect has an unexpected destination';
-    await assert.rejects(verifyTarget(target, base, deployment), { message });
-  });
+      const message = 'Retired-page redirect has an unexpected destination';
+      await assert.rejects(verifyTarget(target, base, deployment), { message });
+    },
+  );
 });

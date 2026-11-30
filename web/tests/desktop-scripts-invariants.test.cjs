@@ -18,8 +18,12 @@ function temporary(t) {
 
 function globToRegExp(pattern) {
   const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  const source = escaped.replaceAll('**/', '\u0000').replaceAll('**', '\u0001')
-    .replaceAll('*', '[^/]*').replaceAll('\u0000', '(?:.*/)?').replaceAll('\u0001', '.*');
+  const source = escaped
+    .replaceAll('**/', '\u0000')
+    .replaceAll('**', '\u0001')
+    .replaceAll('*', '[^/]*')
+    .replaceAll('\u0000', '(?:.*/)?')
+    .replaceAll('\u0001', '.*');
   return new RegExp(`^${source}$`);
 }
 
@@ -59,20 +63,27 @@ describe('Feature: packaged desktop require closure', () => {
   const entries = ['desktop/main.cjs', 'desktop/preload.cjs', 'desktop/splash-preload.cjs'];
   const closure = requireClosure(entries);
 
-  it('Scenario: Given the desktop entry points when packaged'
-    + ' then every required file ships', () => {
-    const shipped = packagedBy(manifest.build.files);
-    assert.equal(manifest.main, 'desktop/main.cjs');
-    assert.ok(closure.files.includes('server.js'));
-    assert.ok(closure.files.length > 20, 'the closure must reach into lib/');
-    assert.deepEqual(closure.files.filter(file => !shipped(file)), []);
-  });
+  it(
+    'Scenario: Given the desktop entry points when packaged' + ' then every required file ships',
+    () => {
+      const shipped = packagedBy(manifest.build.files);
+      assert.equal(manifest.main, 'desktop/main.cjs');
+      assert.ok(closure.files.includes('server.js'));
+      assert.ok(closure.files.length > 20, 'the closure must reach into lib/');
+      assert.deepEqual(
+        closure.files.filter(file => !shipped(file)),
+        [],
+      );
+    },
+  );
 
-  it('Scenario: Given runtime desktop code when it requires files'
-    + ' then scripts/ is never used', () => {
-    const outside = closure.files.filter(file => /^(scripts|tests|examples|\.\.)\//.test(file));
-    assert.deepEqual(outside, []);
-  });
+  it(
+    'Scenario: Given runtime desktop code when it requires files' + ' then scripts/ is never used',
+    () => {
+      const outside = closure.files.filter(file => /^(scripts|tests|examples|\.\.)\//.test(file));
+      assert.deepEqual(outside, []);
+    },
+  );
 
   it('Scenario: Given runtime desktop code when it requires packages then they ship too', () => {
     const shipped = new Set(Object.keys(manifest.dependencies));
@@ -93,15 +104,19 @@ describe('Feature: desktop build fingerprint', () => {
       fs.writeFileSync(target, value);
     };
     const script = path.join(web, 'scripts', 'desktop-sync.cjs');
-    write(path.join('web', 'scripts', 'desktop-sync.cjs'),
-      fs.readFileSync(path.join(WEB, 'scripts', 'desktop-sync.cjs')));
+    write(
+      path.join('web', 'scripts', 'desktop-sync.cjs'),
+      fs.readFileSync(path.join(WEB, 'scripts', 'desktop-sync.cjs')),
+    );
     write(path.join('web', 'package.json'), '{"version":"1.0.0"}');
     write(path.join('web', 'server.js'), 'server');
     write(path.join('web', 'lib', 'a.cjs'), 'lib a');
     write(path.join('web', 'public', 'app.js'), 'app');
     write(path.join('web', 'desktop', 'main.cjs'), 'main');
     write(path.join('src', 'threatlint', 'cli.py'), 'print(1)');
-    t.after(() => { delete require.cache[script]; });
+    t.after(() => {
+      delete require.cache[script];
+    });
     const { fingerprint } = require(script);
     return { fingerprint, write, base };
   }
@@ -113,52 +128,62 @@ describe('Feature: desktop build fingerprint', () => {
     assert.equal(fingerprint(), first);
   });
 
-  it('Scenario: Given one changed byte in any input when hashed'
-    + ' then the fingerprint changes', t => {
-    const { fingerprint, write } = fixture(t);
-    const before = fingerprint();
-    for (const [file, original] of [
-      [path.join('web', 'lib', 'a.cjs'), 'lib a'],
-      [path.join('web', 'public', 'app.js'), 'app'],
-      [path.join('web', 'desktop', 'main.cjs'), 'main'],
-      [path.join('web', 'server.js'), 'server'],
-      [path.join('src', 'threatlint', 'cli.py'), 'print(1)'],
-    ]) {
-      write(file, `${original}!`);
-      assert.notEqual(fingerprint(), before, file);
-      write(file, original);
-      assert.equal(fingerprint(), before, file);
-    }
-  });
+  it(
+    'Scenario: Given one changed byte in any input when hashed' + ' then the fingerprint changes',
+    t => {
+      const { fingerprint, write } = fixture(t);
+      const before = fingerprint();
+      for (const [file, original] of [
+        [path.join('web', 'lib', 'a.cjs'), 'lib a'],
+        [path.join('web', 'public', 'app.js'), 'app'],
+        [path.join('web', 'desktop', 'main.cjs'), 'main'],
+        [path.join('web', 'server.js'), 'server'],
+        [path.join('src', 'threatlint', 'cli.py'), 'print(1)'],
+      ]) {
+        write(file, `${original}!`);
+        assert.notEqual(fingerprint(), before, file);
+        write(file, original);
+        assert.equal(fingerprint(), before, file);
+      }
+    },
+  );
 
-  it('Scenario: Given a renamed file with the same bytes when hashed'
-    + ' then the fingerprint changes', t => {
-    const { fingerprint, write, base } = fixture(t);
-    const before = fingerprint();
-    fs.rmSync(path.join(base, 'web', 'lib', 'a.cjs'));
-    write(path.join('web', 'lib', 'b.cjs'), 'lib a');
-    assert.notEqual(fingerprint(), before);
-  });
+  it(
+    'Scenario: Given a renamed file with the same bytes when hashed' +
+      ' then the fingerprint changes',
+    t => {
+      const { fingerprint, write, base } = fixture(t);
+      const before = fingerprint();
+      fs.rmSync(path.join(base, 'web', 'lib', 'a.cjs'));
+      write(path.join('web', 'lib', 'b.cjs'), 'lib a');
+      assert.notEqual(fingerprint(), before);
+    },
+  );
 
-  it('Scenario: Given caches and non-packaged files when hashed'
-    + ' then the fingerprint ignores them', t => {
-    const { fingerprint, write } = fixture(t);
-    const before = fingerprint();
-    write(path.join('web', 'lib', '.DS_Store'), 'finder');
-    write(path.join('src', 'threatlint', '__pycache__', 'cli.cpython-312.pyc'), 'bytecode');
-    write(path.join('web', 'tests', 'new.test.cjs'), 'test');
-    write(path.join('web', 'scripts', 'other.cjs'), 'script');
-    write(path.join('web', 'node_modules', 'x', 'index.js'), 'dependency');
-    write(path.join('web', 'release', 'win-unpacked', 'Threatlint.exe'), 'binary');
-    assert.equal(fingerprint(), before);
-  });
+  it(
+    'Scenario: Given caches and non-packaged files when hashed' +
+      ' then the fingerprint ignores them',
+    t => {
+      const { fingerprint, write } = fixture(t);
+      const before = fingerprint();
+      write(path.join('web', 'lib', '.DS_Store'), 'finder');
+      write(path.join('src', 'threatlint', '__pycache__', 'cli.cpython-312.pyc'), 'bytecode');
+      write(path.join('web', 'tests', 'new.test.cjs'), 'test');
+      write(path.join('web', 'scripts', 'other.cjs'), 'script');
+      write(path.join('web', 'node_modules', 'x', 'index.js'), 'dependency');
+      write(path.join('web', 'release', 'win-unpacked', 'Threatlint.exe'), 'binary');
+      assert.equal(fingerprint(), before);
+    },
+  );
 });
 
 describe('Feature: headless MCP client example state directory', () => {
   function runClient(argv) {
     const recorded = { transports: [], errors: [], connects: 0 };
     let finish;
-    const done = new Promise(resolve => { finish = resolve; });
+    const done = new Promise(resolve => {
+      finish = resolve;
+    });
     const examples = path.join(WEB, 'examples');
     const stubs = {
       'node:fs': fs,
@@ -175,13 +200,19 @@ describe('Feature: headless MCP client example state directory', () => {
       },
       '@modelcontextprotocol/sdk/client/stdio.js': {
         StdioClientTransport: class {
-          constructor(options) { recorded.transports.push(options); }
+          constructor(options) {
+            recorded.transports.push(options);
+          }
           async close() {}
         },
       },
     };
-    const fakeProcess = { argv: ['node', 'mcp-client.cjs', ...argv], env: { PATH: 'p' },
-      execPath: 'fake-node', exitCode: undefined };
+    const fakeProcess = {
+      argv: ['node', 'mcp-client.cjs', ...argv],
+      env: { PATH: 'p' },
+      execPath: 'fake-node',
+      exitCode: undefined,
+    };
     const report = message => {
       recorded.errors.push(message);
       finish();
@@ -190,7 +221,10 @@ describe('Feature: headless MCP client example state directory', () => {
     const module = { exports: {} };
     const source = fs.readFileSync(path.join(examples, 'mcp-client.cjs'), 'utf8');
     vm.runInNewContext(source, {
-      module, process: fakeProcess, console, __dirname: examples,
+      module,
+      process: fakeProcess,
+      console,
+      __dirname: examples,
       require: name => {
         if (!Object.hasOwn(stubs, name)) throw new Error(`unexpected require ${name}`);
         return stubs[name];
@@ -199,8 +233,9 @@ describe('Feature: headless MCP client example state directory', () => {
     return done.then(() => ({ ...recorded, exitCode: fakeProcess.exitCode }));
   }
 
-  const INSIDE = 'Use a state directory outside the scanned repository so profile files do not '
-    + 'affect the scan';
+  const INSIDE =
+    'Use a state directory outside the scanned repository so profile files do not ' +
+    'affect the scan';
 
   function layout(t) {
     const root = fs.realpathSync(temporary(t));
@@ -209,32 +244,40 @@ describe('Feature: headless MCP client example state directory', () => {
     return { root, repo };
   }
 
-  it('Scenario: Given a state dir inside the repository when started'
-    + ' then it is refused', async t => {
-    const { repo } = layout(t);
-    for (const state of [repo, path.join(repo, 'state'), path.join(repo, 'a', 'b'),
-      path.join(repo, '..hidden')]) {
-      const result = await runClient([repo, state]);
-      assert.deepEqual(result.errors, [INSIDE], state);
-      assert.equal(result.exitCode, 1);
-      assert.deepEqual(result.transports, [], 'no MCP server is started');
-    }
-  });
+  it(
+    'Scenario: Given a state dir inside the repository when started' + ' then it is refused',
+    async t => {
+      const { repo } = layout(t);
+      for (const state of [
+        repo,
+        path.join(repo, 'state'),
+        path.join(repo, 'a', 'b'),
+        path.join(repo, '..hidden'),
+      ]) {
+        const result = await runClient([repo, state]);
+        assert.deepEqual(result.errors, [INSIDE], state);
+        assert.equal(result.exitCode, 1);
+        assert.deepEqual(result.transports, [], 'no MCP server is started');
+      }
+    },
+  );
 
-  it('Scenario: Given links into the repository when started'
-    + ' then realpaths are compared', async t => {
-    const { root, repo } = layout(t);
-    const link = path.join(root, 'link-to-repo');
-    fs.symlinkSync(repo, link, 'junction');
-    for (const [repoArgument, state] of [
-      [repo, path.join(link, 'state')],
-      [link, path.join(repo, 'state')],
-    ]) {
-      const result = await runClient([repoArgument, state]);
-      assert.deepEqual(result.errors, [INSIDE], state);
-      assert.deepEqual(result.transports, []);
-    }
-  });
+  it(
+    'Scenario: Given links into the repository when started' + ' then realpaths are compared',
+    async t => {
+      const { root, repo } = layout(t);
+      const link = path.join(root, 'link-to-repo');
+      fs.symlinkSync(repo, link, 'junction');
+      for (const [repoArgument, state] of [
+        [repo, path.join(link, 'state')],
+        [link, path.join(repo, 'state')],
+      ]) {
+        const result = await runClient([repoArgument, state]);
+        assert.deepEqual(result.errors, [INSIDE], state);
+        assert.deepEqual(result.transports, []);
+      }
+    },
+  );
 
   it('Scenario: Given relative paths when started then the usage line is printed', async () => {
     const usage = 'Usage: node web/examples/mcp-client.cjs ABSOLUTE_REPO_PATH ABSOLUTE_STATE_DIR';
@@ -246,18 +289,20 @@ describe('Feature: headless MCP client example state directory', () => {
     }
   });
 
-  it('Scenario: Given a sibling state dir when started'
-    + ' then the server gets that resolved dir', async t => {
-    const { root, repo } = layout(t);
-    const state = path.join(root, 'repo-state');
-    const result = await runClient([repo, state]);
-    assert.equal(result.transports.length, 1);
-    const [transport] = result.transports;
-    assert.equal(transport.command, 'fake-node');
-    assert.deepEqual([...transport.args], [path.join(WEB, 'scripts', 'mcp.cjs')]);
-    assert.equal(transport.env.THREATLINT_STATE_DIR, state);
-    assert.equal(result.connects, 1);
-  });
+  it(
+    'Scenario: Given a sibling state dir when started' + ' then the server gets that resolved dir',
+    async t => {
+      const { root, repo } = layout(t);
+      const state = path.join(root, 'repo-state');
+      const result = await runClient([repo, state]);
+      assert.equal(result.transports.length, 1);
+      const [transport] = result.transports;
+      assert.equal(transport.command, 'fake-node');
+      assert.deepEqual([...transport.args], [path.join(WEB, 'scripts', 'mcp.cjs')]);
+      assert.equal(transport.env.THREATLINT_STATE_DIR, state);
+      assert.equal(result.connects, 1);
+    },
+  );
 });
 
 describe('Feature: MCP reference generation uses inert services', () => {
@@ -266,17 +311,22 @@ describe('Feature: MCP reference generation uses inert services', () => {
   const reference = path.resolve(scripts, '..', '..', 'docs', 'mcp-tools.md');
   // One tool per grouped name, so render() succeeds and the --check branch is reached.
   // A group row may sit on one line or be wrapped over several; the names read the same.
-  const grouped = [...source.matchAll(/^ {2}\[\s*'[^']+',\s*'[^']+',\s*\[([^\]]+)\],?\s*\],$/gm)]
-    .flatMap(([, names]) => names.match(/'[^']+'/g).map(name => name.slice(1, -1)));
+  const grouped = [
+    ...source.matchAll(/^ {2}\[\s*'[^']+',\s*'[^']+',\s*\[([^\]]+)\],?\s*\],$/gm),
+  ].flatMap(([, names]) => names.match(/'[^']+'/g).map(name => name.slice(1, -1)));
   const tools = grouped.map(name => ({
-    name, description: `Does ${name}.`, annotations: { readOnlyHint: true },
+    name,
+    description: `Does ${name}.`,
+    annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: {} },
   }));
 
   function runReference(argv, existing) {
     const recorded = { servers: [], writes: [], reads: [], logs: [], errors: [] };
     let finish;
-    const done = new Promise(resolve => { finish = resolve; });
+    const done = new Promise(resolve => {
+      finish = resolve;
+    });
     const stubs = {
       'node:path': path,
       'node:fs': {
@@ -290,7 +340,9 @@ describe('Feature: MCP reference generation uses inert services', () => {
       '@modelcontextprotocol/sdk/client/index.js': {
         Client: class {
           async connect() {}
-          async listTools() { return { tools }; }
+          async listTools() {
+            return { tools };
+          }
           async close() {}
         },
       },
@@ -316,7 +368,10 @@ describe('Feature: MCP reference generation uses inert services', () => {
       },
     };
     vm.runInNewContext(source, {
-      module: { exports: {} }, __dirname: scripts, process: fakeProcess, console,
+      module: { exports: {} },
+      __dirname: scripts,
+      process: fakeProcess,
+      console,
       require: name => {
         if (!Object.hasOwn(stubs, name)) throw new Error(`unexpected require ${name}`);
         return stubs[name];
@@ -325,56 +380,79 @@ describe('Feature: MCP reference generation uses inert services', () => {
     return done.then(() => ({ ...recorded, exitCode: fakeProcess.exitCode }));
   }
 
-  const STALE = 'MCP reference is stale. Run npm --prefix web run docs:mcp and commit '
-    + 'docs/mcp-tools.md.';
+  const STALE =
+    'MCP reference is stale. Run npm --prefix web run docs:mcp and commit ' + 'docs/mcp-tools.md.';
 
-  it('Scenario: Given --check when the reference is generated'
-    + ' then only frozen stubs back it', async () => {
-    assert.ok(grouped.length > 50, 'the grouped tool names were read from the script');
-    const { servers, writes, errors } = await runReference(['--check'], undefined);
-    assert.deepEqual(errors, [STALE]);
-    assert.deepEqual(writes, []);
-    assert.equal(servers.length, 1);
-    const { store, ...services } = servers[0];
-    assert.deepEqual(Object.keys(services).sort(), [
-      'avitRuns', 'conversations', 'designInputs', 'history', 'intelligence', 'reports', 'reviews',
-      'runtime', 'scanImports', 'scannerBatch', 'securityScanner', 'sources', 'twoShellFleet',
-      'workspaces',
-    ]);
-    for (const [name, service] of Object.entries(services)) {
-      assert.equal(Object.isFrozen(service), true, name);
-      assert.deepEqual(Reflect.ownKeys(service), [], name);
-    }
-    assert.deepEqual(Object.keys(store), ['sessions']);
-    assert.equal(store.sessions.size, 0);
-  });
+  it(
+    'Scenario: Given --check when the reference is generated' + ' then only frozen stubs back it',
+    async () => {
+      assert.ok(grouped.length > 50, 'the grouped tool names were read from the script');
+      const { servers, writes, errors } = await runReference(['--check'], undefined);
+      assert.deepEqual(errors, [STALE]);
+      assert.deepEqual(writes, []);
+      assert.equal(servers.length, 1);
+      const { store, ...services } = servers[0];
+      assert.deepEqual(Object.keys(services).sort(), [
+        'avitRuns',
+        'conversations',
+        'designInputs',
+        'history',
+        'intelligence',
+        'reports',
+        'reviews',
+        'runtime',
+        'scanImports',
+        'scannerBatch',
+        'securityScanner',
+        'sources',
+        'twoShellFleet',
+        'workspaces',
+      ]);
+      for (const [name, service] of Object.entries(services)) {
+        assert.equal(Object.isFrozen(service), true, name);
+        assert.deepEqual(Reflect.ownKeys(service), [], name);
+      }
+      assert.deepEqual(Object.keys(store), ['sessions']);
+      assert.equal(store.sessions.size, 0);
+    },
+  );
 
-  it('Scenario: Given no flag when the reference is generated'
-    + ' then docs/mcp-tools.md is written once', async () => {
-    const result = await runReference([], undefined);
-    assert.deepEqual(result.errors, []);
-    assert.equal(result.writes.length, 1);
-    assert.equal(result.writes[0].file, reference);
-    assert.match(result.writes[0].content, /^---\ntitle: "MCP tool reference"/);
-    assert.ok(result.writes[0].content.includes(`exposes **${tools.length} tools**`));
-    assert.deepEqual(result.reads, [], 'generation does not read the old reference');
-  });
+  it(
+    'Scenario: Given no flag when the reference is generated' +
+      ' then docs/mcp-tools.md is written once',
+    async () => {
+      const result = await runReference([], undefined);
+      assert.deepEqual(result.errors, []);
+      assert.equal(result.writes.length, 1);
+      assert.equal(result.writes[0].file, reference);
+      assert.match(result.writes[0].content, /^---\ntitle: "MCP tool reference"/);
+      assert.ok(result.writes[0].content.includes(`exposes **${tools.length} tools**`));
+      assert.deepEqual(result.reads, [], 'generation does not read the old reference');
+    },
+  );
 
-  it('Scenario: Given --check with a stale or current reference when checked'
-    + ' then it compares and never writes', async () => {
-    const { writes: [generated] } = await runReference([], undefined);
-    const stale = await runReference(['--check'], `${generated.content}\nedited by hand\n`);
-    assert.deepEqual(stale.errors, [STALE]);
-    assert.equal(stale.exitCode, 1);
-    assert.deepEqual(stale.reads, [reference]);
-    assert.deepEqual(stale.writes, []);
-    const crlf = generated.content.replaceAll('\n', '\r\n');
-    const current = await runReference(['--check'], crlf);
-    assert.deepEqual(current.errors, []);
-    assert.deepEqual(current.logs, [`MCP reference matches all ${tools.length} registered tools.`]);
-    assert.equal(current.exitCode, undefined);
-    assert.deepEqual(current.writes, []);
-  });
+  it(
+    'Scenario: Given --check with a stale or current reference when checked' +
+      ' then it compares and never writes',
+    async () => {
+      const {
+        writes: [generated],
+      } = await runReference([], undefined);
+      const stale = await runReference(['--check'], `${generated.content}\nedited by hand\n`);
+      assert.deepEqual(stale.errors, [STALE]);
+      assert.equal(stale.exitCode, 1);
+      assert.deepEqual(stale.reads, [reference]);
+      assert.deepEqual(stale.writes, []);
+      const crlf = generated.content.replaceAll('\n', '\r\n');
+      const current = await runReference(['--check'], crlf);
+      assert.deepEqual(current.errors, []);
+      assert.deepEqual(current.logs, [
+        `MCP reference matches all ${tools.length} registered tools.`,
+      ]);
+      assert.equal(current.exitCode, undefined);
+      assert.deepEqual(current.writes, []);
+    },
+  );
 
   it('Scenario: Given an unknown argument when started then nothing is discovered', async () => {
     for (const argv of [['--write'], ['--check', '--check']]) {
@@ -396,7 +474,9 @@ describe('Feature: profile image smoke cleans up only its own Docker volumes', (
       '22222222-2222-4222-8222-222222222222',
     ];
     let finish;
-    const done = new Promise(resolve => { finish = resolve; });
+    const done = new Promise(resolve => {
+      finish = resolve;
+    });
     const scripts = path.join(WEB, 'scripts');
     const stubs = {
       'node:assert/strict': assert,
@@ -416,14 +496,19 @@ describe('Feature: profile image smoke cleans up only its own Docker volumes', (
         createProfileWorkers: options => {
           recorded.managers.push({ ...options });
           return {
-            acquire: async () => { throw new Error('Docker is not used in tests'); },
-            close: async () => { recorded.closes += 1; },
+            acquire: async () => {
+              throw new Error('Docker is not used in tests');
+            },
+            close: async () => {
+              recorded.closes += 1;
+            },
           };
         },
       },
     };
     const fakeProcess = {
-      env: {}, exitCode: undefined,
+      env: {},
+      exitCode: undefined,
       stdout: { write: () => {} },
       stderr: {
         write: text => {
@@ -433,7 +518,9 @@ describe('Feature: profile image smoke cleans up only its own Docker volumes', (
       },
     };
     vm.runInNewContext(fs.readFileSync(path.join(scripts, 'profile-image-smoke.cjs'), 'utf8'), {
-      module: { exports: {} }, __dirname: scripts, process: fakeProcess,
+      module: { exports: {} },
+      __dirname: scripts,
+      process: fakeProcess,
       require: name => {
         if (!Object.hasOwn(stubs, name)) throw new Error(`unexpected require ${name}`);
         return stubs[name];
@@ -442,53 +529,67 @@ describe('Feature: profile image smoke cleans up only its own Docker volumes', (
     return done.then(() => ({ ...recorded, root, exitCode: fakeProcess.exitCode }));
   }
 
-  it('Scenario: Given a failing smoke run when it cleans up'
-    + ' then only the two exact named volumes are removed', async t => {
-    const result = await runSmoke(t);
-    assert.deepEqual(result.stderr, ['Docker is not used in tests\n']);
-    assert.equal(result.exitCode, 1);
-    assert.deepEqual(result.execs, [
-      ['docker', ['volume', 'rm', 'threatlint-ci-abcdef12-11111111-1111-4111-8111-111111111111']],
-      ['docker', ['volume', 'rm', 'threatlint-ci-abcdef12-22222222-2222-4222-8222-222222222222']],
-    ]);
-    assert.equal(result.closes, 1);
-    assert.equal(result.managers.length, 1);
-    const [manager] = result.managers;
-    assert.equal(manager.namespace, 'ci-abcdef12');
-    assert.equal(manager.mode, 'docker');
-    assert.equal(manager.image, 'threatlint-profile:local');
-    assert.equal(path.dirname(manager.directory), result.root);
-    assert.equal(fs.existsSync(manager.directory), false, 'the profile directory is removed');
-  });
+  it(
+    'Scenario: Given a failing smoke run when it cleans up' +
+      ' then only the two exact named volumes are removed',
+    async t => {
+      const result = await runSmoke(t);
+      assert.deepEqual(result.stderr, ['Docker is not used in tests\n']);
+      assert.equal(result.exitCode, 1);
+      assert.deepEqual(result.execs, [
+        ['docker', ['volume', 'rm', 'threatlint-ci-abcdef12-11111111-1111-4111-8111-111111111111']],
+        ['docker', ['volume', 'rm', 'threatlint-ci-abcdef12-22222222-2222-4222-8222-222222222222']],
+      ]);
+      assert.equal(result.closes, 1);
+      assert.equal(result.managers.length, 1);
+      const [manager] = result.managers;
+      assert.equal(manager.namespace, 'ci-abcdef12');
+      assert.equal(manager.mode, 'docker');
+      assert.equal(manager.image, 'threatlint-profile:local');
+      assert.equal(path.dirname(manager.directory), result.root);
+      assert.equal(fs.existsSync(manager.directory), false, 'the profile directory is removed');
+    },
+  );
 });
 
 describe('Feature: video builder drives only local fixtures', () => {
   const source = fs.readFileSync(path.join(WEB, 'scripts', 'build-videos.cjs'), 'utf8');
 
-  it('Scenario: Given the video scenes when pages and APIs are opened'
-    + ' then every target is the loopback Workbench', () => {
-    const gotos = [...source.matchAll(/page\.goto\(([^)]*)\)/g)].map(match => match[1]);
-    const fetches = [...source.matchAll(/\bfetch\(([^,)]*)/g)].map(match => match[1]);
-    assert.ok(gotos.length >= 7);
-    assert.equal(fetches.length, 2);
-    for (const target of [...gotos, ...fetches]) {
-      assert.match(target, /^(ctx\.base|`\$\{ctx\.base\}\/[^`$]*`)$/, target);
-    }
-    assert.ok(source.includes("base: `http://127.0.0.1:${workbench.server.address().port}`"));
-    assert.ok(source.includes("demoUrl: `http://127.0.0.1:${demo.address().port}`"));
-    const listens = [...source.matchAll(/\.listen\(([^,]*), '([^']*)'/g)];
-    assert.deepEqual(listens.map(match => [match[1], match[2]]),
-      [['0', '127.0.0.1'], ['0', '127.0.0.1']]);
-    assert.ok(source.includes('target: ctx.demoUrl'), 'runtime scans hit the local demo app');
-  });
+  it(
+    'Scenario: Given the video scenes when pages and APIs are opened' +
+      ' then every target is the loopback Workbench',
+    () => {
+      const gotos = [...source.matchAll(/page\.goto\(([^)]*)\)/g)].map(match => match[1]);
+      const fetches = [...source.matchAll(/\bfetch\(([^,)]*)/g)].map(match => match[1]);
+      assert.ok(gotos.length >= 7);
+      assert.equal(fetches.length, 2);
+      for (const target of [...gotos, ...fetches]) {
+        assert.match(target, /^(ctx\.base|`\$\{ctx\.base\}\/[^`$]*`)$/, target);
+      }
+      assert.ok(source.includes('base: `http://127.0.0.1:${workbench.server.address().port}`'));
+      assert.ok(source.includes('demoUrl: `http://127.0.0.1:${demo.address().port}`'));
+      const listens = [...source.matchAll(/\.listen\(([^,]*), '([^']*)'/g)];
+      assert.deepEqual(
+        listens.map(match => [match[1], match[2]]),
+        [
+          ['0', '127.0.0.1'],
+          ['0', '127.0.0.1'],
+        ],
+      );
+      assert.ok(source.includes('target: ctx.demoUrl'), 'runtime scans hit the local demo app');
+    },
+  );
 
-  it('Scenario: Given the video Workbench when it is created'
-    + ' then the model and source accounts are fakes', () => {
-    const call = source.match(/createWorkbench\(\{([\s\S]*?)\}\)/);
-    assert.ok(call, 'the Workbench is created in build-videos.cjs');
-    assert.match(call[1], /sourceManagers: fakeSourceManagers\(repo\)/);
-    assert.match(call[1], /runProvider: async args =>/);
-    assert.match(source, /if \(args\.purpose === 'chat'\) return chatAnswer\(args\);/);
-    assert.match(source, /storageDir: path\.join\(WORK, 'state'\)/);
-  });
+  it(
+    'Scenario: Given the video Workbench when it is created' +
+      ' then the model and source accounts are fakes',
+    () => {
+      const call = source.match(/createWorkbench\(\{([\s\S]*?)\}\)/);
+      assert.ok(call, 'the Workbench is created in build-videos.cjs');
+      assert.match(call[1], /sourceManagers: fakeSourceManagers\(repo\)/);
+      assert.match(call[1], /runProvider: async args =>/);
+      assert.match(source, /if \(args\.purpose === 'chat'\) return chatAnswer\(args\);/);
+      assert.match(source, /storageDir: path\.join\(WORK, 'state'\)/);
+    },
+  );
 });

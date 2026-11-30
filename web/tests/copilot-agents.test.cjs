@@ -51,14 +51,20 @@ describe('Copilot Chat agent frontmatter', () => {
     it(`${id}: has description field`, () => {
       const a = agents[id];
       assert.ok(a, `Not loaded: ${id}`);
-      assert.ok(a.meta.description && a.meta.description.length > 20, `${id}: missing or short description`);
+      assert.ok(
+        a.meta.description && a.meta.description.length > 20,
+        `${id}: missing or short description`,
+      );
     });
 
     it(`${id}: exposes only inspection tool groups`, () => {
       const a = agents[id];
       assert.ok(a, `Not loaded: ${id}`);
       assert.ok(Array.isArray(a.meta.tools) && a.meta.tools.length > 0, `${id}: missing tools`);
-      assert.ok(a.meta.tools.every(tool => ['read', 'search', 'execute'].includes(tool)), `${id}: unexpected tool group`);
+      assert.ok(
+        a.meta.tools.every(tool => ['read', 'search', 'execute'].includes(tool)),
+        `${id}: unexpected tool group`,
+      );
     });
 
     it(`${id}: references all assigned workflows in order`, () => {

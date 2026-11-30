@@ -41,7 +41,10 @@ function outsideStrings(text, edit) {
 
 // Whitespace a formatter may add or remove without changing meaning. A space before ':' is kept
 // in selectors, where ".a :hover" and ".a:hover" differ; '+' and '~' only combine selectors.
-const INSIDE_PARENS = [[/\(\s+/g, '('], [/\s+\)/g, ')']];
+const INSIDE_PARENS = [
+  [/\(\s+/g, '('],
+  [/\s+\)/g, ')'],
+];
 const LOOSE = {
   selector: [[/\s*([,>+~])\s*/g, '$1'], ...INSIDE_PARENS],
   prelude: [[/\s*([,:])\s*/g, '$1'], [/^(@[\w-]+)\s+\(/, '$1('], ...INSIDE_PARENS],
@@ -50,9 +53,12 @@ const LOOSE = {
 
 /** Collapses whitespace and drops the spaces a formatter such as Prettier changes. */
 function normalise(text, kind) {
-  return outsideStrings(text.trim(), part => LOOSE[kind]
-    .reduce((edited, [pattern, replacement]) => edited.replace(pattern, replacement),
-      part.replace(/\s+/g, ' ')));
+  return outsideStrings(text.trim(), part =>
+    LOOSE[kind].reduce(
+      (edited, [pattern, replacement]) => edited.replace(pattern, replacement),
+      part.replace(/\s+/g, ' '),
+    ),
+  );
 }
 
 function readDeclarations(body) {
@@ -255,7 +261,10 @@ describe('Feature: one cascade layer, with utilities and late rules left unlayer
     // The late, unlayered tail is large: these blocks beat any layered rule.
     const tail = rules.slice(first).map(rule => rule.selector.split(/[ ,:>.[]/)[1] ?? '');
     for (const prefix of ['servicenow-settings', 'fp-run', 'review-source', 'sk-card']) {
-      assert.ok(tail.some(selector => selector.startsWith(prefix)), `${prefix} is unlayered`);
+      assert.ok(
+        tail.some(selector => selector.startsWith(prefix)),
+        `${prefix} is unlayered`,
+      );
     }
   });
 
@@ -265,13 +274,20 @@ describe('Feature: one cascade layer, with utilities and late rules left unlayer
 
   it('Scenario: Given every !important when listed then all are unlayered and known', () => {
     // Inside a layer !important would invert precedence, so the set is pinned exactly.
-    const important = allRules().flatMap(rule => rule.declarations
-      .filter(declaration => declaration.important)
-      .map(declaration => [rule.file, layered(rule), rule.selector, declaration.property]));
+    const important = allRules().flatMap(rule =>
+      rule.declarations
+        .filter(declaration => declaration.important)
+        .map(declaration => [rule.file, layered(rule), rule.selector, declaration.property]),
+    );
     assert.deepEqual(important, [
       ['styles.css', false, '.fp-task-avits', 'padding'],
-      ['styles.css', false, 'body.sk-printing .sidebar,body.sk-printing .topbar,'
-        + 'body.sk-printing .sk-card,body.sk-printing button', 'display'],
+      [
+        'styles.css',
+        false,
+        'body.sk-printing .sidebar,body.sk-printing .topbar,' +
+          'body.sk-printing .sk-card,body.sk-printing button',
+        'display',
+      ],
       ['styles.css', false, '.review-source [hidden]', 'display'],
       ['styles.css', false, '.review-source-status', 'margin'],
       ['styles.css', false, '.design-input-limited', 'border-color'],
@@ -289,9 +305,7 @@ describe('Feature: hidden elements stay hidden whatever their component display 
     const rule = SHEETS.get('controls.css').rules[0];
     assert.equal(rule.selector, '[hidden]');
     assert.equal(layered(rule), false);
-    assert.deepEqual(rule.declarations, [
-      { property: 'display', value: 'none', important: true },
-    ]);
+    assert.deepEqual(rule.declarations, [{ property: 'display', value: 'none', important: true }]);
   });
 
   it('Scenario: Given the login page when read then it forces [hidden] on its own', () => {
@@ -323,16 +337,21 @@ describe('Feature: hidden elements stay hidden whatever their component display 
     const advanced = ruleWith('platform.css', 'body[data-experience="advanced"] .guided-only');
     assert.equal(value(advanced, 'display'), 'none');
     // Any forced display on these classes would reveal auto-fix in guided mode.
-    const forced = allRules().filter(rule => /advanced-only|platform-advanced(?![\w-])/
-      .test(rule.selector) && rule.declarations.some(declaration => declaration.important));
+    const forced = allRules().filter(
+      rule =>
+        /advanced-only|platform-advanced(?![\w-])/.test(rule.selector) &&
+        rule.declarations.some(declaration => declaration.important),
+    );
     assert.deepEqual(forced, []);
   });
 });
 
 /** Any animation or transition property, shorthand or longhand, that does not switch it off. */
 function moves(declaration) {
-  return /^(animation|transition)(-|$)/.test(declaration.property)
-    && !/^(none|0m?s|0)$/.test(declaration.value);
+  return (
+    /^(animation|transition)(-|$)/.test(declaration.property) &&
+    !/^(none|0m?s|0)$/.test(declaration.value)
+  );
 }
 
 describe('Feature: reduced motion switches animation off', () => {
@@ -351,26 +370,38 @@ describe('Feature: reduced motion switches animation off', () => {
   // reduced motion. login.css has no reduced-motion rule, and on the Workbench the unlayered
   // class selector outranks the "*" reset.
   it('Scenario: Given unlayered motion when listed then each has its own reset but one', () => {
-    const moving = allRules().filter(rule => !layered(rule) && !inKeyframes(rule)
-      && !reducedMotion(rule) && rule.declarations.some(moves));
+    const moving = allRules().filter(
+      rule =>
+        !layered(rule) &&
+        !inKeyframes(rule) &&
+        !reducedMotion(rule) &&
+        rule.declarations.some(moves),
+    );
     const resets = allRules().filter(reducedMotion);
-    const unreset = moving.filter(rule => !resets.some(reset => reset.file === rule.file
-      && reset.selector === rule.selector));
-    assert.deepEqual(moving.map(rule => [rule.file, rule.selector]), [
-      ['styles.css', '.fp-spinner'],
-      ['styles.css', '.fp-progress-seg'],
-      ['styles.css', '.fp-progress.indeterminate::after'],
-      ['login.css', '.identity-button'],
-    ]);
-    assert.deepEqual(unreset.map(rule => [rule.file, rule.selector]), [
-      ['login.css', '.identity-button'],
-    ]);
+    const unreset = moving.filter(
+      rule => !resets.some(reset => reset.file === rule.file && reset.selector === rule.selector),
+    );
+    assert.deepEqual(
+      moving.map(rule => [rule.file, rule.selector]),
+      [
+        ['styles.css', '.fp-spinner'],
+        ['styles.css', '.fp-progress-seg'],
+        ['styles.css', '.fp-progress.indeterminate::after'],
+        ['login.css', '.identity-button'],
+      ],
+    );
+    assert.deepEqual(
+      unreset.map(rule => [rule.file, rule.selector]),
+      [['login.css', '.identity-button']],
+    );
     assert.equal(SHEETS.get('login.css').rules.some(reducedMotion), false);
   });
 
   it('Scenario: Given the status pulses when motion is reduced then they stop too', () => {
-    const pulses = SHEETS.get('styles.css').rules.find(rule => reducedMotion(rule)
-      && layered(rule) && rule.selector.includes('.operations-status.busy'));
+    const pulses = SHEETS.get('styles.css').rules.find(
+      rule =>
+        reducedMotion(rule) && layered(rule) && rule.selector.includes('.operations-status.busy'),
+    );
     assert.ok(pulses);
     assert.equal(value(pulses, 'animation'), 'none');
   });
@@ -378,9 +409,11 @@ describe('Feature: reduced motion switches animation off', () => {
 
 describe('Feature: stylesheets load nothing the Content-Security-Policy would block', () => {
   it('Scenario: Given every url() when listed then the only one is an inline SVG image', () => {
-    const urls = allRules().flatMap(rule => rule.declarations
-      .flatMap(declaration => [...declaration.value.matchAll(/url\(\s*(["']?)([^"')]*)/g)])
-      .map(match => [rule.file, match[2].slice(0, 26)]));
+    const urls = allRules().flatMap(rule =>
+      rule.declarations
+        .flatMap(declaration => [...declaration.value.matchAll(/url\(\s*(["']?)([^"')]*)/g)])
+        .map(match => [rule.file, match[2].slice(0, 26)]),
+    );
     // img-src 'self' data: on both servers is what lets this chevron render.
     assert.deepEqual(urls, [['controls.css', 'data:image/svg+xml,%3Csvg ']]);
   });
@@ -431,7 +464,10 @@ describe('Feature: selectors only scripts can match are still styled', () => {
         assert.doesNotMatch(readPublic('index.html'), inMarkup, 'only a script adds the class');
       }
       const pattern = new RegExp(`${selector.replace(/[.]/g, '\\.')}(?![\\w-])`);
-      assert.ok(allRules().some(rule => pattern.test(rule.selector)), selector);
+      assert.ok(
+        allRules().some(rule => pattern.test(rule.selector)),
+        selector,
+      );
     });
   }
 });

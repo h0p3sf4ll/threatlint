@@ -98,7 +98,9 @@ class FakeClassList {
   }
 
   remove(...names) {
-    this.#element.className = this.#names().filter(name => !names.includes(name)).join(' ');
+    this.#element.className = this.#names()
+      .filter(name => !names.includes(name))
+      .join(' ');
   }
 
   toggle(name, force) {
@@ -117,13 +119,15 @@ class FakeClassList {
 // descendant or child combinators and comma lists. Anything else throws, so a test can never
 // pass because an unsupported selector quietly matched nothing.
 
-const SIMPLE_SELECTOR = new RegExp([
-  '^(?:(\\*|[a-zA-Z][\\w-]*)', // tag
-  '#([\\w-]+)', // id
-  '\\.([\\w-]+)', // class
-  '\\[\\s*([\\w-]+)\\s*(?:=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\]\\s]+))\\s*)?\\]', // attribute
-  ':([a-z-]+))', // pseudo-class
-].join('|'));
+const SIMPLE_SELECTOR = new RegExp(
+  [
+    '^(?:(\\*|[a-zA-Z][\\w-]*)', // tag
+    '#([\\w-]+)', // id
+    '\\.([\\w-]+)', // class
+    '\\[\\s*([\\w-]+)\\s*(?:=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\]\\s]+))\\s*)?\\]', // attribute
+    ':([a-z-]+))', // pseudo-class
+  ].join('|'),
+);
 // One compound selector or one `>`; [brackets] may hold spaces and `>` inside a quoted value.
 const SELECTOR_TOKEN = /\s*(?:((?:\[[^\]]*\]|[^\s>[\]])+)|(>))\s*/y;
 const PSEUDO_CLASSES = {
@@ -183,7 +187,10 @@ function parseSelector(selector) {
   if (!selectorCache.has(text)) {
     // A comma inside [brackets] belongs to an attribute value, not to the selector list.
     const alternatives = text.split(/,(?![^[]*\])/);
-    selectorCache.set(text, alternatives.map(part => parseComplex(part.trim(), text)));
+    selectorCache.set(
+      text,
+      alternatives.map(part => parseComplex(part.trim(), text)),
+    );
   }
   return selectorCache.get(text);
 }
@@ -212,9 +219,8 @@ function matchesSteps(element, steps, index) {
   return false;
 }
 
-const matchesSelector = (element, alternatives) => (
-  alternatives.some(steps => matchesSteps(element, steps, steps.length - 1))
-);
+const matchesSelector = (element, alternatives) =>
+  alternatives.some(steps => matchesSteps(element, steps, steps.length - 1));
 
 /** Every element below `root` in document order, optionally filtered. */
 function descendants(root, predicate = () => true) {
@@ -300,8 +306,10 @@ class FakeElement extends EventTarget {
   #guardHtml(sink) {
     if (this.allowInnerHTML) return;
     const label = this.id ? `<${this.localName} id="${this.id}">` : `<${this.localName}>`;
-    throw new Error(`${HTML_GUARD}: ${sink} was written on ${label}. Render text with textContent, `
-      + 'or pass { allowInnerHTML: true } when the markup is sanitised on purpose.');
+    throw new Error(
+      `${HTML_GUARD}: ${sink} was written on ${label}. Render text with textContent, ` +
+        'or pass { allowInnerHTML: true } when the markup is sanitised on purpose.',
+    );
   }
 
   get innerHTML() {
@@ -356,7 +364,7 @@ class FakeElement extends EventTarget {
   #sibling(offset) {
     const siblings = this.parentNode ? this.parentNode.children : [];
     const index = siblings.indexOf(this);
-    return index < 0 ? null : siblings[index + offset] ?? null;
+    return index < 0 ? null : (siblings[index + offset] ?? null);
   }
 
   get nextElementSibling() {
@@ -479,9 +487,8 @@ class FakeElement extends EventTarget {
     }
     if (this.#value !== undefined) copy.value = this.#value;
     if (!deep) return copy;
-    const cloneChild = node => (
-      node instanceof FakeText ? new FakeText(node.data) : node.cloneNode(true)
-    );
+    const cloneChild = node =>
+      node instanceof FakeText ? new FakeText(node.data) : node.cloneNode(true);
     copy.append(...this.childNodes.map(cloneChild));
     return copy;
   }

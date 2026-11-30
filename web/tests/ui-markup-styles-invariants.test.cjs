@@ -17,7 +17,18 @@ const { idsFromIndexHtml } = require('./helpers/dom.cjs');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const VOID = new Set([
-  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track',
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'source',
+  'track',
   'wbr',
 ]);
 const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title']);
@@ -165,9 +176,9 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
 
 describe('Feature: the login page only references assets it can load before sign-in', () => {
   it('Scenario: Given login.html when its URLs are read then all are root-relative', () => {
-    const urls = LOGIN.elements.flatMap(element => ['src', 'href']
-      .filter(name => has(element, name))
-      .map(name => attr(element, name)));
+    const urls = LOGIN.elements.flatMap(element =>
+      ['src', 'href'].filter(name => has(element, name)).map(name => attr(element, name)),
+    );
     // The same bytes are served at /, /login and /c/<slug>/login, so a relative URL would break.
     assert.deepEqual(urls, [
       '/mark.svg',
@@ -198,8 +209,11 @@ const CREDENTIAL_FIELDS = [
 
 function credentialElement([name, participant]) {
   if (!participant) return INDEX.byId(name);
-  return INDEX.elements.find(element => attr(element, 'data-field') === 'key'
-    && ancestors(element).some(node => attr(node, 'data-participant') === participant));
+  return INDEX.elements.find(
+    element =>
+      attr(element, 'data-field') === 'key' &&
+      ancestors(element).some(node => attr(node, 'data-participant') === participant),
+  );
 }
 
 /** The words a user reads about the field: its label, or the note that follows it. */
@@ -208,8 +222,9 @@ function credentialWording(input) {
   const wording = [];
   const enclosing = ancestors(input).find(node => node.name === 'label');
   if (enclosing) wording.push(text(enclosing));
-  const label = INDEX.elements
-    .find(element => element.name === 'label' && attr(element, 'for') === id);
+  const label = INDEX.elements.find(
+    element => element.name === 'label' && attr(element, 'for') === id,
+  );
   if (id && label) wording.push(text(label));
   const after = INDEX.elements.slice(INDEX.elements.indexOf(input) + 1);
   const note = after.find(element => classes(element).includes('field-note'));
@@ -238,7 +253,10 @@ describe('Feature: credential fields are masked and say how long they are kept',
   }
 
   it('Scenario: Given the sign-in page when read then it has no password field at all', () => {
-    assert.equal(LOGIN.elements.some(element => attr(element, 'type') === 'password'), false);
+    assert.equal(
+      LOGIN.elements.some(element => attr(element, 'type') === 'password'),
+      false,
+    );
   });
 });
 
@@ -262,7 +280,10 @@ describe('Feature: risky options ship off and consent ships unchecked', () => {
   it('Scenario: Given each ensemble participant when read then its consent is unchecked', () => {
     const boxes = INDEX.elements.filter(element => attr(element, 'data-field') === 'consent');
     const owners = boxes.map(box => ancestors(box).find(node => has(node, 'data-participant')));
-    assert.deepEqual(owners.map(owner => attr(owner, 'data-participant')), ['second', 'third']);
+    assert.deepEqual(
+      owners.map(owner => attr(owner, 'data-participant')),
+      ['second', 'third'],
+    );
     for (const box of boxes) assert.equal(has(box, 'checked'), false);
   });
 
@@ -273,8 +294,8 @@ describe('Feature: risky options ship off and consent ships unchecked', () => {
 
   it('Scenario: Given auto-fix and orchestration when read then both are advanced-only', () => {
     const autoFix = ancestors(INDEX.byId('security-auto-fix'));
-    const advancedDetails = node => node.name === 'details'
-      && classes(node).includes('advanced-only');
+    const advancedDetails = node =>
+      node.name === 'details' && classes(node).includes('advanced-only');
     assert.ok(autoFix.some(advancedDetails));
     for (const id of ['orchestration-options', 'chain-builder']) {
       assert.ok(classes(INDEX.byId(id)).includes('advanced-only'), id);
@@ -312,7 +333,8 @@ describe('Feature: links that open a new tab cannot reach back into the Workbenc
 
   it('Scenario: Given every new-tab link when read then each one is same-origin media', () => {
     const blank = INDEX.elements.filter(element => attr(element, 'target') === '_blank');
-    const hrefs = blank.filter(link => link !== INDEX.byId('aws-verification-url'))
+    const hrefs = blank
+      .filter(link => link !== INDEX.byId('aws-verification-url'))
       .map(link => attr(link, 'href'));
     assert.deepEqual(hrefs, [
       '/media/platform/security-scanner.png',
@@ -338,7 +360,10 @@ function appTitles() {
 describe('Feature: only the default view is visible when the page loads', () => {
   it('Scenario: Given every view section when read then only view-workbench is shown', () => {
     const shown = viewSections().filter(view => !has(view, 'hidden'));
-    assert.deepEqual(shown.map(view => attr(view, 'id')), ['view-workbench']);
+    assert.deepEqual(
+      shown.map(view => attr(view, 'id')),
+      ['view-workbench'],
+    );
     assert.ok(classes(shown[0]).includes('active'));
     assert.equal(viewSections().length, 31);
   });
@@ -357,11 +382,14 @@ describe('Feature: only the default view is visible when the page loads', () => 
     const button = INDEX.byId('runtime-demo');
     // Each phrase on its own, so reflowing the markup between the two elements changes nothing.
     assert.match(text(button), /^Load demonstration\b/);
-    const notes = INDEX.elements.filter(element => element.parent === button.parent
-      && element !== button);
+    const notes = INDEX.elements.filter(
+      element => element.parent === button.parent && element !== button,
+    );
     assert.deepEqual(notes.map(text), ['Clearly labelled synthetic data · no target contacted']);
-    assert.equal(text(INDEX.byId('runtime-target-summary')), 'No target contacted. No execution '
-      + 'evidence yet.');
+    assert.equal(
+      text(INDEX.byId('runtime-target-summary')),
+      'No target contacted. No execution ' + 'evidence yet.',
+    );
   });
 
   const EXPORTS = [
@@ -390,9 +418,11 @@ describe('Feature: every navigation target names a registered view', () => {
 
   it('Scenario: Given data-view and data-go-view when read then each target has a view', () => {
     const titles = new Set(appTitles());
-    const targets = INDEX.elements.flatMap(element => ['data-view', 'data-go-view']
-      .filter(name => has(element, name))
-      .map(name => attr(element, name)));
+    const targets = INDEX.elements.flatMap(element =>
+      ['data-view', 'data-go-view']
+        .filter(name => has(element, name))
+        .map(name => attr(element, name)),
+    );
     assert.ok(targets.length >= 40);
     for (const target of targets) {
       assert.ok(titles.has(target), `${target} is in app.js titles`);

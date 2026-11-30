@@ -78,374 +78,461 @@ function unreachable(message) {
 }
 
 describe('Feature: scanner base URLs and saved connections', () => {
-  it('Scenario: Given a URL with a fragment, a bare username or a non-plain path, '
-    + 'when it is validated, then it is refused', () => {
-    const refused = [
-      [`${DOJO}/#token`, /Use the HTTPS DefectDojo URL/],
-      ['https://user@dojo.example.test', /Use the HTTPS DefectDojo URL/],
-      [`${DOJO}/a/b/c/d/e`, /not a plain context path/],
-      [`${DOJO}/ctx%20name`, /not a plain context path/],
-    ];
-    for (const [value, message] of refused) {
-      assert.throws(() => scanners.validateBaseUrl(value, 'dojo'), message, value);
-    }
-    assert.equal(scanners.validateBaseUrl(`${DOJO}/a/b/c/d`, 'dojo'), `${DOJO}/a/b/c/d`);
-    const pasted = scanners.validateBaseUrl(`${SONAR}/ctx/api/issues/search`, 'sonar');
-    assert.equal(pasted, `${SONAR}/ctx`);
-  });
+  it(
+    'Scenario: Given a URL with a fragment, a bare username or a non-plain path, ' +
+      'when it is validated, then it is refused',
+    () => {
+      const refused = [
+        [`${DOJO}/#token`, /Use the HTTPS DefectDojo URL/],
+        ['https://user@dojo.example.test', /Use the HTTPS DefectDojo URL/],
+        [`${DOJO}/a/b/c/d/e`, /not a plain context path/],
+        [`${DOJO}/ctx%20name`, /not a plain context path/],
+      ];
+      for (const [value, message] of refused) {
+        assert.throws(() => scanners.validateBaseUrl(value, 'dojo'), message, value);
+      }
+      assert.equal(scanners.validateBaseUrl(`${DOJO}/a/b/c/d`, 'dojo'), `${DOJO}/a/b/c/d`);
+      const pasted = scanners.validateBaseUrl(`${SONAR}/ctx/api/issues/search`, 'sonar');
+      assert.equal(pasted, `${SONAR}/ctx`);
+    },
+  );
 
-  it('Scenario: Given a saved plain-HTTP URL, when a connection is opened, '
-    + 'then the saved value is validated again and refused', t => {
-    freshHome(t);
-    scanners.writeConfig('dojo', { url: 'http://dojo.example.test', token: 'dojo-token-0123' });
-    assert.throws(() => scanners.connection('dojo'), /Use the HTTPS DefectDojo URL/);
-  });
+  it(
+    'Scenario: Given a saved plain-HTTP URL, when a connection is opened, ' +
+      'then the saved value is validated again and refused',
+    t => {
+      freshHome(t);
+      scanners.writeConfig('dojo', { url: 'http://dojo.example.test', token: 'dojo-token-0123' });
+      assert.throws(() => scanners.connection('dojo'), /Use the HTTPS DefectDojo URL/);
+    },
+  );
 
-  it('Scenario: Given no saved settings, when a connection is opened, '
-    + 'then the environment is used and saved settings take precedence over it', t => {
-    freshHome(t);
-    assert.throws(() => scanners.connection('sonar'), error => error.status === 412);
-    withEnvironment(t, {
-      THREATLINT_SONAR_URL: `${SONAR}/`,
-      THREATLINT_SONAR_TOKEN: 'env-token-01',
-    });
-    assert.deepEqual(scanners.connection('sonar'), {
-      tool: 'sonar',
-      url: SONAR,
-      token: 'env-token-01',
-    });
-    scanners.writeConfig('sonar', { url: 'https://saved.example.test', token: 'saved-token-01' });
-    assert.deepEqual(scanners.connection('sonar'), {
-      tool: 'sonar',
-      url: 'https://saved.example.test',
-      token: 'saved-token-01',
-    });
-  });
+  it(
+    'Scenario: Given no saved settings, when a connection is opened, ' +
+      'then the environment is used and saved settings take precedence over it',
+    t => {
+      freshHome(t);
+      assert.throws(
+        () => scanners.connection('sonar'),
+        error => error.status === 412,
+      );
+      withEnvironment(t, {
+        THREATLINT_SONAR_URL: `${SONAR}/`,
+        THREATLINT_SONAR_TOKEN: 'env-token-01',
+      });
+      assert.deepEqual(scanners.connection('sonar'), {
+        tool: 'sonar',
+        url: SONAR,
+        token: 'env-token-01',
+      });
+      scanners.writeConfig('sonar', { url: 'https://saved.example.test', token: 'saved-token-01' });
+      assert.deepEqual(scanners.connection('sonar'), {
+        tool: 'sonar',
+        url: 'https://saved.example.test',
+        token: 'saved-token-01',
+      });
+    },
+  );
 
-  it('Scenario: Given a saved connection, when it is written, then the file is the '
-    + 'two-space JSON the Python CLI reads, with no temporary file left behind', t => {
-    const home = freshHome(t);
-    const writes = t.mock.method(fs, 'writeFileSync');
-    const renames = t.mock.method(fs, 'renameSync');
-    scanners.writeConfig('dojo', { url: DOJO, token: 'dojo-token-0123' });
-    const file = path.join(home, 'defectdojo.json');
-    const written = writes.mock.calls.map(call => path.resolve(String(call.arguments[0])));
-    assert.ok(!written.includes(path.resolve(file)), 'the saved file is never written in place');
-    const renamed = renames.mock.calls.map(call => call.arguments.map(item => String(item)));
-    assert.equal(renamed.length, 1);
-    const [[from, to]] = renamed;
-    assert.equal(path.resolve(to), path.resolve(file));
-    assert.equal(path.dirname(path.resolve(from)), path.resolve(home));
-    assert.ok(written.includes(path.resolve(from)), 'the temporary file is written, then renamed');
-    assert.equal(scanners.configPath('dojo'), file);
-    const expected = `${JSON.stringify({ url: DOJO, token: 'dojo-token-0123' }, null, 2)}\n`;
-    assert.equal(fs.readFileSync(file, 'utf8'), expected);
-    assert.deepEqual(fs.readdirSync(home), ['defectdojo.json']);
-    assert.deepEqual(scanners.readConfig('dojo'), { url: DOJO, token: 'dojo-token-0123' });
-    assert.equal(scanners.clearConfig('dojo'), true);
-    assert.deepEqual(scanners.readConfig('dojo'), { url: '', token: '' });
-  });
+  it(
+    'Scenario: Given a saved connection, when it is written, then the file is the ' +
+      'two-space JSON the Python CLI reads, with no temporary file left behind',
+    t => {
+      const home = freshHome(t);
+      const writes = t.mock.method(fs, 'writeFileSync');
+      const renames = t.mock.method(fs, 'renameSync');
+      scanners.writeConfig('dojo', { url: DOJO, token: 'dojo-token-0123' });
+      const file = path.join(home, 'defectdojo.json');
+      const written = writes.mock.calls.map(call => path.resolve(String(call.arguments[0])));
+      assert.ok(!written.includes(path.resolve(file)), 'the saved file is never written in place');
+      const renamed = renames.mock.calls.map(call => call.arguments.map(item => String(item)));
+      assert.equal(renamed.length, 1);
+      const [[from, to]] = renamed;
+      assert.equal(path.resolve(to), path.resolve(file));
+      assert.equal(path.dirname(path.resolve(from)), path.resolve(home));
+      assert.ok(
+        written.includes(path.resolve(from)),
+        'the temporary file is written, then renamed',
+      );
+      assert.equal(scanners.configPath('dojo'), file);
+      const expected = `${JSON.stringify({ url: DOJO, token: 'dojo-token-0123' }, null, 2)}\n`;
+      assert.equal(fs.readFileSync(file, 'utf8'), expected);
+      assert.deepEqual(fs.readdirSync(home), ['defectdojo.json']);
+      assert.deepEqual(scanners.readConfig('dojo'), { url: DOJO, token: 'dojo-token-0123' });
+      assert.equal(scanners.clearConfig('dojo'), true);
+      assert.deepEqual(scanners.readConfig('dojo'), { url: '', token: '' });
+    },
+  );
 
-  it('Scenario: Given a saved connection on POSIX, when it is written, then it is owner-only',
-    { skip: process.platform === 'win32' && 'file modes are not enforced on Windows' }, t => {
+  it(
+    'Scenario: Given a saved connection on POSIX, when it is written, then it is owner-only',
+    { skip: process.platform === 'win32' && 'file modes are not enforced on Windows' },
+    t => {
       const home = freshHome(t);
       scanners.writeConfig('sonar', { url: SONAR, token: 'sonar-token-01' });
       // Exact: writeConfig chmods the saved file to 0o600 on POSIX, so the umask cannot change it.
       assert.equal(fs.statSync(path.join(home, 'sonarqube.json')).mode & 0o777, 0o600);
-    });
+    },
+  );
 
-  it('Scenario: Given a saved or environment token, when the public settings are read, '
-    + 'then the token itself is absent and only its source is named', t => {
-    freshHome(t);
-    withEnvironment(t, { THREATLINT_DOJO_TOKEN: 'env-dojo-token-secret' });
-    const fromEnvironment = scanners.publicConfig('dojo');
-    assert.equal(fromEnvironment.tokenSource, 'environment');
-    assert.doesNotMatch(JSON.stringify(fromEnvironment), /env-dojo-token-secret/);
-    scanners.writeConfig('dojo', { url: DOJO, token: 'saved-dojo-token-secret' });
-    const saved = scanners.publicConfig('dojo');
-    assert.deepEqual([saved.hasToken, saved.tokenSource], [true, 'saved']);
-    assert.doesNotMatch(JSON.stringify(saved), /dojo-token-secret/);
-  });
+  it(
+    'Scenario: Given a saved or environment token, when the public settings are read, ' +
+      'then the token itself is absent and only its source is named',
+    t => {
+      freshHome(t);
+      withEnvironment(t, { THREATLINT_DOJO_TOKEN: 'env-dojo-token-secret' });
+      const fromEnvironment = scanners.publicConfig('dojo');
+      assert.equal(fromEnvironment.tokenSource, 'environment');
+      assert.doesNotMatch(JSON.stringify(fromEnvironment), /env-dojo-token-secret/);
+      scanners.writeConfig('dojo', { url: DOJO, token: 'saved-dojo-token-secret' });
+      const saved = scanners.publicConfig('dojo');
+      assert.deepEqual([saved.hasToken, saved.tokenSource], [true, 'saved']);
+      assert.doesNotMatch(JSON.stringify(saved), /dojo-token-secret/);
+    },
+  );
 });
 
 describe('Feature: scanner requests keep the token on the validated host', () => {
-  it('Scenario: Given a malformed token, when it is validated, then no request is sent',
+  it('Scenario: Given a malformed token, when it is validated, then no request is sent', async () => {
+    const calls = [];
+    for (const token of ['short', 'has space inside', 'x'.repeat(401)]) {
+      await assert.rejects(
+        scanners.validateToken('dojo', DOJO, token, { fetchImpl: recordingFetch(calls) }),
+        /does not look like a DefectDojo API token/,
+      );
+    }
+    assert.equal(calls.length, 0);
+  });
+
+  it(
+    'Scenario: Given a token check, when it is sent, then it goes to the validated base ' +
+      'with the tool-specific header and redirects refused',
     async () => {
       const calls = [];
-      for (const token of ['short', 'has space inside', 'x'.repeat(401)]) {
-        await assert.rejects(
-          scanners.validateToken('dojo', DOJO, token, { fetchImpl: recordingFetch(calls) }),
-          /does not look like a DefectDojo API token/,
-        );
-      }
-      assert.equal(calls.length, 0);
-    });
+      const answer = url => reply(url.includes('validate') ? { valid: true } : {});
+      const fetchImpl = recordingFetch(calls, answer);
+      await scanners.validateToken('dojo', DOJO, 'dojo-token-0123', { fetchImpl });
+      await scanners.validateToken('sonar', SONAR, 'squ_token_0123', { fetchImpl });
+      assert.deepEqual(
+        calls.map(call => call.url),
+        [`${DOJO}/api/v2/findings/?limit=1`, `${SONAR}/api/authentication/validate`],
+      );
+      assert.ok(calls.every(call => call.options.redirect === 'error'));
+      assert.equal(calls[0].options.headers.Authorization, 'Token dojo-token-0123');
+      const basic = `Basic ${Buffer.from('squ_token_0123:').toString('base64')}`;
+      assert.equal(calls[1].options.headers.Authorization, basic);
+      const refused = recordingFetch([], () => reply({ valid: false }));
+      await assert.rejects(
+        scanners.validateToken('sonar', SONAR, 'squ_token_0123', { fetchImpl: refused }),
+        error => error.status === 400 && error.message === 'SonarQube did not accept the token',
+      );
+    },
+  );
 
-  it('Scenario: Given a token check, when it is sent, then it goes to the validated base '
-    + 'with the tool-specific header and redirects refused', async () => {
-    const calls = [];
-    const answer = url => reply(url.includes('validate') ? { valid: true } : {});
-    const fetchImpl = recordingFetch(calls, answer);
-    await scanners.validateToken('dojo', DOJO, 'dojo-token-0123', { fetchImpl });
-    await scanners.validateToken('sonar', SONAR, 'squ_token_0123', { fetchImpl });
-    assert.deepEqual(calls.map(call => call.url), [
-      `${DOJO}/api/v2/findings/?limit=1`,
-      `${SONAR}/api/authentication/validate`,
-    ]);
-    assert.ok(calls.every(call => call.options.redirect === 'error'));
-    assert.equal(calls[0].options.headers.Authorization, 'Token dojo-token-0123');
-    const basic = `Basic ${Buffer.from('squ_token_0123:').toString('base64')}`;
-    assert.equal(calls[1].options.headers.Authorization, basic);
-    const refused = recordingFetch([], () => reply({ valid: false }));
-    await assert.rejects(
-      scanners.validateToken('sonar', SONAR, 'squ_token_0123', { fetchImpl: refused }),
-      error => error.status === 400 && error.message === 'SonarQube did not accept the token',
-    );
-  });
+  it(
+    'Scenario: Given a SonarQube write-back, when every request is sent, ' +
+      'then each one refuses redirects and carries the Basic token header',
+    async () => {
+      const calls = [];
+      const fetchImpl = recordingFetch(calls, url =>
+        url.endsWith('/do_transition')
+          ? reply({ issue: { resolution: 'FALSE-POSITIVE' } })
+          : reply(undefined),
+      );
+      const connection = { url: SONAR, token: 'squ_token_0123' };
+      const options = { disposition: 'FALSE POSITIVE', summary: 'FP-001' };
+      await scanners.resolveSonar(connection, 'SONAR-AYxExampleKey01', options, { fetchImpl });
+      const hotspot = 'SONAR-HOTSPOT-AYxExampleKey02';
+      await scanners.resolveSonar(connection, hotspot, options, { fetchImpl });
+      assert.equal(calls.length, 3);
+      assert.ok(calls.every(call => new URL(call.url).origin === SONAR));
+      assert.ok(calls.every(call => call.options.redirect === 'error'));
+      const basic = `Basic ${Buffer.from('squ_token_0123:').toString('base64')}`;
+      assert.ok(calls.every(call => call.options.headers.Authorization === basic));
+    },
+  );
 
-  it('Scenario: Given a SonarQube write-back, when every request is sent, '
-    + 'then each one refuses redirects and carries the Basic token header', async () => {
-    const calls = [];
-    const fetchImpl = recordingFetch(calls, url => (url.endsWith('/do_transition')
-      ? reply({ issue: { resolution: 'FALSE-POSITIVE' } })
-      : reply(undefined)));
-    const connection = { url: SONAR, token: 'squ_token_0123' };
-    const options = { disposition: 'FALSE POSITIVE', summary: 'FP-001' };
-    await scanners.resolveSonar(connection, 'SONAR-AYxExampleKey01', options, { fetchImpl });
-    const hotspot = 'SONAR-HOTSPOT-AYxExampleKey02';
-    await scanners.resolveSonar(connection, hotspot, options, { fetchImpl });
-    assert.equal(calls.length, 3);
-    assert.ok(calls.every(call => new URL(call.url).origin === SONAR));
-    assert.ok(calls.every(call => call.options.redirect === 'error'));
-    const basic = `Basic ${Buffer.from('squ_token_0123:').toString('base64')}`;
-    assert.ok(calls.every(call => call.options.headers.Authorization === basic));
-  });
+  it(
+    'Scenario: Given an unreachable scanner, when a request fails, then the error names ' +
+      'the transport cause with status 502',
+    async () => {
+      const cause = 'getaddrinfo ENOTFOUND dojo.internal.example';
+      await assert.rejects(
+        scanners.validateToken('dojo', DOJO, 'dojo-token-0123', { fetchImpl: unreachable(cause) }),
+        error => error.status === 502 && error.message === `DefectDojo request failed: ${cause}`,
+      );
+      const denied = recordingFetch([], () => reply({}, 401));
+      await assert.rejects(
+        scanners.validateToken('dojo', DOJO, 'dojo-token-0123', { fetchImpl: denied }),
+        error =>
+          error.status === 502 &&
+          error.upstreamStatus === 401 &&
+          error.message === 'DefectDojo returned HTTP 401. Check the API token.',
+      );
+    },
+  );
 
-  it('Scenario: Given an unreachable scanner, when a request fails, then the error names '
-    + 'the transport cause with status 502', async () => {
-    const cause = 'getaddrinfo ENOTFOUND dojo.internal.example';
-    await assert.rejects(
-      scanners.validateToken('dojo', DOJO, 'dojo-token-0123', { fetchImpl: unreachable(cause) }),
-      error => error.status === 502 && error.message === `DefectDojo request failed: ${cause}`,
-    );
-    const denied = recordingFetch([], () => reply({}, 401));
-    await assert.rejects(
-      scanners.validateToken('dojo', DOJO, 'dojo-token-0123', { fetchImpl: denied }),
-      error => error.status === 502 && error.upstreamStatus === 401
-        && error.message === 'DefectDojo returned HTTP 401. Check the API token.',
-    );
-  });
+  it(
+    'Scenario: Given an unreachable Semgrep platform, when a request fails, ' +
+      'then the error also names the transport cause',
+    async () => {
+      const target = { rule: 'python.lang.rule', repo: 'org/repo', path: 'app.py', deployment: '' };
+      const failing = unreachable('connect ECONNREFUSED 10.0.0.5:443');
+      await assert.rejects(
+        semgrepCloud.matchFindings('semgrep-token', target, { fetchImpl: failing }),
+        error =>
+          error.status === 502 &&
+          error.message === 'Semgrep request failed: connect ECONNREFUSED 10.0.0.5:443',
+      );
+    },
+  );
 
-  it('Scenario: Given an unreachable Semgrep platform, when a request fails, '
-    + 'then the error also names the transport cause', async () => {
-    const target = { rule: 'python.lang.rule', repo: 'org/repo', path: 'app.py', deployment: '' };
-    const failing = unreachable('connect ECONNREFUSED 10.0.0.5:443');
-    await assert.rejects(
-      semgrepCloud.matchFindings('semgrep-token', target, { fetchImpl: failing }),
-      error => error.status === 502
-        && error.message === 'Semgrep request failed: connect ECONNREFUSED 10.0.0.5:443',
-    );
-  });
-
-  it('Scenario: Given a Semgrep finding lookup, when every request is sent, then each one '
-    + 'refuses redirects and carries the bearer token to the Semgrep API only', async () => {
-    const calls = [];
-    const fetchImpl = recordingFetch(calls, url => (url.endsWith('/deployments')
-      ? reply({ deployments: [{ slug: 'acme', name: 'Acme' }] })
-      : reply({ findings: [] })));
-    const target = { rule: 'python.lang.rule', repo: 'org/repo', path: 'app.py', deployment: '' };
-    const found = await semgrepCloud.matchFindings('semgrep-token-01', target, { fetchImpl });
-    assert.deepEqual(found.deployment, { slug: 'acme', name: 'Acme' });
-    assert.equal(calls.length, 2);
-    assert.ok(calls.every(call => new URL(call.url).origin === 'https://semgrep.dev'));
-    assert.ok(calls.every(call => call.options.redirect === 'error'));
-    assert.ok(calls.every(call => call.options.headers.Authorization === 'Bearer semgrep-token-01'));
-  });
+  it(
+    'Scenario: Given a Semgrep finding lookup, when every request is sent, then each one ' +
+      'refuses redirects and carries the bearer token to the Semgrep API only',
+    async () => {
+      const calls = [];
+      const fetchImpl = recordingFetch(calls, url =>
+        url.endsWith('/deployments')
+          ? reply({ deployments: [{ slug: 'acme', name: 'Acme' }] })
+          : reply({ findings: [] }),
+      );
+      const target = { rule: 'python.lang.rule', repo: 'org/repo', path: 'app.py', deployment: '' };
+      const found = await semgrepCloud.matchFindings('semgrep-token-01', target, { fetchImpl });
+      assert.deepEqual(found.deployment, { slug: 'acme', name: 'Acme' });
+      assert.equal(calls.length, 2);
+      assert.ok(calls.every(call => new URL(call.url).origin === 'https://semgrep.dev'));
+      assert.ok(calls.every(call => call.options.redirect === 'error'));
+      assert.ok(
+        calls.every(call => call.options.headers.Authorization === 'Bearer semgrep-token-01'),
+      );
+    },
+  );
 });
 
 describe('Feature: tracker connection settings', () => {
-  it('Scenario: Given a Jira URL that is not an atlassian.net HTTPS origin, '
-    + 'when it is validated, then it is refused', () => {
-    const base = {
-      token: 'jira-token-0123',
-      email: 'analyst@example.test',
-      query: 'project = SEC',
-    };
-    const refused = [
-      'http://team.atlassian.net/',
-      'https://team.atlassian.net.evil.example/',
-      'https://jira.example.test/',
-      'https://team.atlassian.net/jira',
-      'https://user:pass@team.atlassian.net/',
-      'https://team.atlassian.net/?a=1',
-      'https://team.atlassian.net/#x',
-    ];
-    for (const url of refused) {
-      assert.throws(() => tickets.validate('jira', { ...base, url }), /Jira Cloud/, url);
-    }
-    const accepted = tickets.validate('jira', { ...base, url: 'https://Team.atlassian.net' });
-    assert.equal(accepted.url, 'https://team.atlassian.net');
-    // An explicit port passes: only the hostname is checked (issue-trackers.cjs refuses a port).
-    const ported = tickets.validate('jira', { ...base, url: 'https://team.atlassian.net:8443/' });
-    assert.equal(ported.url, 'https://team.atlassian.net:8443');
-  });
+  it(
+    'Scenario: Given a Jira URL that is not an atlassian.net HTTPS origin, ' +
+      'when it is validated, then it is refused',
+    () => {
+      const base = {
+        token: 'jira-token-0123',
+        email: 'analyst@example.test',
+        query: 'project = SEC',
+      };
+      const refused = [
+        'http://team.atlassian.net/',
+        'https://team.atlassian.net.evil.example/',
+        'https://jira.example.test/',
+        'https://team.atlassian.net/jira',
+        'https://user:pass@team.atlassian.net/',
+        'https://team.atlassian.net/?a=1',
+        'https://team.atlassian.net/#x',
+      ];
+      for (const url of refused) {
+        assert.throws(() => tickets.validate('jira', { ...base, url }), /Jira Cloud/, url);
+      }
+      const accepted = tickets.validate('jira', { ...base, url: 'https://Team.atlassian.net' });
+      assert.equal(accepted.url, 'https://team.atlassian.net');
+      // An explicit port passes: only the hostname is checked (issue-trackers.cjs refuses a port).
+      const ported = tickets.validate('jira', { ...base, url: 'https://team.atlassian.net:8443/' });
+      assert.equal(ported.url, 'https://team.atlassian.net:8443');
+    },
+  );
 
-  it('Scenario: Given a GitHub repository or ADO project with a dot segment, '
-    + 'when it is validated, then it is refused', () => {
-    const token = 'tracker-token-0123';
-    for (const repository of ['../repo', 'owner/..', 'owner', 'owner/repo/extra']) {
-      assert.throws(() => tickets.validate('github', { token, repository }), /owner\/repository/);
-    }
-    const projects = [['org', '..'], ['-org', 'Project'], ['org/x', 'Project']];
-    for (const [organization, project] of projects) {
+  it(
+    'Scenario: Given a GitHub repository or ADO project with a dot segment, ' +
+      'when it is validated, then it is refused',
+    () => {
+      const token = 'tracker-token-0123';
+      for (const repository of ['../repo', 'owner/..', 'owner', 'owner/repo/extra']) {
+        assert.throws(() => tickets.validate('github', { token, repository }), /owner\/repository/);
+      }
+      const projects = [
+        ['org', '..'],
+        ['-org', 'Project'],
+        ['org/x', 'Project'],
+      ];
+      for (const [organization, project] of projects) {
+        assert.throws(
+          () => tickets.validate('azure-devops', { token, organization, project }),
+          /ADO organization slug and project/,
+        );
+      }
       assert.throws(
-        () => tickets.validate('azure-devops', { token, organization, project }),
-        /ADO organization slug and project/,
+        () => tickets.validate('github', { token: 'has space', repository: 'o/r' }),
+        /without whitespace/,
       );
-    }
-    assert.throws(() => tickets.validate('github', { token: 'has space', repository: 'o/r' }),
-      /without whitespace/);
-  });
+    },
+  );
 
-  it('Scenario: Given a saved tracker token, when the public settings are read, '
-    + 'then the token is absent', t => {
-    const home = freshHome(t);
-    const saved = { token: 'saved-tracker-secret', repository: 'owner/repo' };
-    fs.writeFileSync(path.join(home, 'tracker-github.json'), JSON.stringify(saved));
-    const visible = tickets.publicConfig('github');
-    assert.deepEqual(visible, {
-      id: 'github',
-      label: 'GitHub Issues',
-      repository: 'owner/repo',
-      hasToken: true,
-    });
-  });
+  it(
+    'Scenario: Given a saved tracker token, when the public settings are read, ' +
+      'then the token is absent',
+    t => {
+      const home = freshHome(t);
+      const saved = { token: 'saved-tracker-secret', repository: 'owner/repo' };
+      fs.writeFileSync(path.join(home, 'tracker-github.json'), JSON.stringify(saved));
+      const visible = tickets.publicConfig('github');
+      assert.deepEqual(visible, {
+        id: 'github',
+        label: 'GitHub Issues',
+        repository: 'owner/repo',
+        hasToken: true,
+      });
+    },
+  );
 
-  it('Scenario: Given the settings route, when a GitHub connection is saved, then it is checked '
-    + 'on api.github.com first and the response never carries the token', async t => {
-    const calls = [];
-    const harness = await startWorkbench(t, {
-      integrations: { fetchImpl: recordingFetch(calls, () => reply({ id: 1 })) },
-    });
-    const saved = await harness.api('/api/issue-trackers/github/settings', {
-      token: 'ghp_settingsRouteSecret0001',
-      repository: 'owner/repo',
-    });
-    assert.equal(saved.status, 200, JSON.stringify(saved.body));
-    assert.doesNotMatch(JSON.stringify(saved.body), /settingsRouteSecret/);
-    assert.equal(saved.body.hasToken, true);
-    assert.deepEqual(calls.map(call => call.url), ['https://api.github.com/repos/owner/repo']);
-    assert.equal(calls[0].options.redirect, 'error');
-    const stored = fs.readFileSync(path.join(harness.home, 'tracker-github.json'), 'utf8');
-    const file = JSON.parse(stored);
-    assert.equal(file.token, 'ghp_settingsRouteSecret0001');
-    const read = await harness.api('/api/issue-trackers/github/settings');
-    assert.doesNotMatch(JSON.stringify(read.body), /settingsRouteSecret/);
-    const jira = await harness.api('/api/issue-trackers/jira/settings', {
-      token: 'jira-token-0123',
-      url: 'https://jira.example.test/',
-      email: 'analyst@example.test',
-      query: 'project = SEC',
-    });
-    assert.equal(jira.status, 400);
-    assert.equal(calls.length, 1, 'a refused URL is never contacted');
-  });
+  it(
+    'Scenario: Given the settings route, when a GitHub connection is saved, then it is checked ' +
+      'on api.github.com first and the response never carries the token',
+    async t => {
+      const calls = [];
+      const harness = await startWorkbench(t, {
+        integrations: { fetchImpl: recordingFetch(calls, () => reply({ id: 1 })) },
+      });
+      const saved = await harness.api('/api/issue-trackers/github/settings', {
+        token: 'ghp_settingsRouteSecret0001',
+        repository: 'owner/repo',
+      });
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+      assert.doesNotMatch(JSON.stringify(saved.body), /settingsRouteSecret/);
+      assert.equal(saved.body.hasToken, true);
+      assert.deepEqual(
+        calls.map(call => call.url),
+        ['https://api.github.com/repos/owner/repo'],
+      );
+      assert.equal(calls[0].options.redirect, 'error');
+      const stored = fs.readFileSync(path.join(harness.home, 'tracker-github.json'), 'utf8');
+      const file = JSON.parse(stored);
+      assert.equal(file.token, 'ghp_settingsRouteSecret0001');
+      const read = await harness.api('/api/issue-trackers/github/settings');
+      assert.doesNotMatch(JSON.stringify(read.body), /settingsRouteSecret/);
+      const jira = await harness.api('/api/issue-trackers/jira/settings', {
+        token: 'jira-token-0123',
+        url: 'https://jira.example.test/',
+        email: 'analyst@example.test',
+        query: 'project = SEC',
+      });
+      assert.equal(jira.status, 400);
+      assert.equal(calls.length, 1, 'a refused URL is never contacted');
+    },
+  );
 });
 
 describe('Feature: tracker requests', () => {
-  it('Scenario: Given each tracker, when tickets are fetched, then requests go to its fixed '
-    + 'host with redirects refused and the tracker-specific credential header', async () => {
-    const calls = [];
-    const answer = url => {
-      if (url.includes('workitemsbatch')) return reply({ value: [{ id: 7, fields: {} }] });
-      return reply({ number: 7, key: 'SEC-7', fields: {} });
-    };
-    const fetchImpl = recordingFetch(calls, answer);
-    const connections = {
-      github: { token: 'gh-token-0123', repository: 'owner/repo' },
-      jira: {
-        token: 'jira-token-0123',
-        url: 'https://team.atlassian.net',
-        email: 'a@example.test',
-      },
-      'azure-devops': { token: 'ado-token-0123', organization: 'contoso', project: 'Web App' },
-    };
-    await tickets.fetchItems('github', { refs: '#7', connection: connections.github, fetchImpl });
-    await tickets.fetchItems('jira', { refs: 'SEC-7', connection: connections.jira, fetchImpl });
-    const ado = connections['azure-devops'];
-    await tickets.fetchItems('azure-devops', { refs: 'ADO-7', connection: ado, fetchImpl });
-    assert.deepEqual(calls.map(call => call.url), [
-      'https://api.github.com/repos/owner/repo/issues/7',
-      'https://team.atlassian.net/rest/api/3/issue/SEC-7',
-      'https://dev.azure.com/contoso/Web%20App/_apis/wit/workitemsbatch?api-version=7.1',
-    ]);
-    assert.ok(calls.every(call => call.options.redirect === 'error'));
-    const headers = calls.map(call => call.options.headers.Authorization);
-    assert.deepEqual(headers, [
-      'Bearer gh-token-0123',
-      `Basic ${Buffer.from('a@example.test:jira-token-0123').toString('base64')}`,
-      `Basic ${Buffer.from(':ado-token-0123').toString('base64')}`,
-    ]);
-    assert.equal(calls[0].options.headers['X-GitHub-Api-Version'], '2022-11-28');
-  });
+  it(
+    'Scenario: Given each tracker, when tickets are fetched, then requests go to its fixed ' +
+      'host with redirects refused and the tracker-specific credential header',
+    async () => {
+      const calls = [];
+      const answer = url => {
+        if (url.includes('workitemsbatch')) return reply({ value: [{ id: 7, fields: {} }] });
+        return reply({ number: 7, key: 'SEC-7', fields: {} });
+      };
+      const fetchImpl = recordingFetch(calls, answer);
+      const connections = {
+        github: { token: 'gh-token-0123', repository: 'owner/repo' },
+        jira: {
+          token: 'jira-token-0123',
+          url: 'https://team.atlassian.net',
+          email: 'a@example.test',
+        },
+        'azure-devops': { token: 'ado-token-0123', organization: 'contoso', project: 'Web App' },
+      };
+      await tickets.fetchItems('github', { refs: '#7', connection: connections.github, fetchImpl });
+      await tickets.fetchItems('jira', { refs: 'SEC-7', connection: connections.jira, fetchImpl });
+      const ado = connections['azure-devops'];
+      await tickets.fetchItems('azure-devops', { refs: 'ADO-7', connection: ado, fetchImpl });
+      assert.deepEqual(
+        calls.map(call => call.url),
+        [
+          'https://api.github.com/repos/owner/repo/issues/7',
+          'https://team.atlassian.net/rest/api/3/issue/SEC-7',
+          'https://dev.azure.com/contoso/Web%20App/_apis/wit/workitemsbatch?api-version=7.1',
+        ],
+      );
+      assert.ok(calls.every(call => call.options.redirect === 'error'));
+      const headers = calls.map(call => call.options.headers.Authorization);
+      assert.deepEqual(headers, [
+        'Bearer gh-token-0123',
+        `Basic ${Buffer.from('a@example.test:jira-token-0123').toString('base64')}`,
+        `Basic ${Buffer.from(':ado-token-0123').toString('base64')}`,
+      ]);
+      assert.equal(calls[0].options.headers['X-GitHub-Api-Version'], '2022-11-28');
+    },
+  );
 
-  it('Scenario: Given a failing tracker, when a request fails, then the error omits '
-    + 'the transport cause and the URL', async () => {
-    const connection = { token: 'gh-token-0123', repository: 'owner/repo' };
-    const failing = unreachable('getaddrinfo ENOTFOUND internal-proxy.example');
-    await assert.rejects(
-      tickets.fetchItems('github', { refs: '#7', connection, fetchImpl: failing }),
-      error => error.status === 502
-        && error.message === 'GitHub Issues request failed; check the connection and retry',
-    );
-    const missing = recordingFetch([], () => reply({}, 404));
-    await assert.rejects(
-      tickets.fetchItems('github', { refs: '#7', connection, fetchImpl: missing }),
-      error => error.status === 502
-        && error.message === 'GitHub Issues returned HTTP 404; check access and token permissions',
-    );
-  });
+  it(
+    'Scenario: Given a failing tracker, when a request fails, then the error omits ' +
+      'the transport cause and the URL',
+    async () => {
+      const connection = { token: 'gh-token-0123', repository: 'owner/repo' };
+      const failing = unreachable('getaddrinfo ENOTFOUND internal-proxy.example');
+      await assert.rejects(
+        tickets.fetchItems('github', { refs: '#7', connection, fetchImpl: failing }),
+        error =>
+          error.status === 502 &&
+          error.message === 'GitHub Issues request failed; check the connection and retry',
+      );
+      const missing = recordingFetch([], () => reply({}, 404));
+      await assert.rejects(
+        tickets.fetchItems('github', { refs: '#7', connection, fetchImpl: missing }),
+        error =>
+          error.status === 502 &&
+          error.message === 'GitHub Issues returned HTTP 404; check access and token permissions',
+      );
+    },
+  );
 
   // A saved tracker file is validated again before any request carries its token, with the
   // same rules the settings route applies (scanners.connection does the same for scanners).
-  it('Scenario: Given a saved tracker connection that validation would refuse, when tickets '
-    + 'are fetched, then it is refused before any request carries the token', async t => {
-    const jira = { token: 'jira-token-0123', email: 'a@example.test', query: 'project = SEC' };
-    const refused = [
-      ['jira', { ...jira, url: 'http://127.0.0.1:9' }, /Jira Cloud/],
-      ['jira', { ...jira, url: 'http://team.atlassian.net' }, /Jira Cloud/],
-      ['jira', { ...jira, url: 'https://10.0.0.5' }, /Jira Cloud/],
-      ['jira', { ...jira, url: 'https://team.atlassian.net.evil.example' }, /Jira Cloud/],
-      ['jira', { ...jira, url: 'https://user:pass@team.atlassian.net' }, /Jira Cloud/],
-      ['jira', { ...jira, url: 'https://team.atlassian.net/jira' }, /Jira Cloud/],
-      ['jira', { token: jira.token, email: jira.email, query: jira.query }, /Jira Cloud/],
-      ['jira', { ...jira, url: 'https://team.atlassian.net', token: 'has space' }, /whitespace/],
-      ['github', { token: 'gh-token-0123', repository: 'owner/..' }, /owner\/repository/],
-      ['azure-devops', { token: 'ado-token-0123', organization: '../x', project: 'Web' }, /ADO/],
-    ];
-    for (const [id, saved, message] of refused) {
+  it(
+    'Scenario: Given a saved tracker connection that validation would refuse, when tickets ' +
+      'are fetched, then it is refused before any request carries the token',
+    async t => {
+      const jira = { token: 'jira-token-0123', email: 'a@example.test', query: 'project = SEC' };
+      const refused = [
+        ['jira', { ...jira, url: 'http://127.0.0.1:9' }, /Jira Cloud/],
+        ['jira', { ...jira, url: 'http://team.atlassian.net' }, /Jira Cloud/],
+        ['jira', { ...jira, url: 'https://10.0.0.5' }, /Jira Cloud/],
+        ['jira', { ...jira, url: 'https://team.atlassian.net.evil.example' }, /Jira Cloud/],
+        ['jira', { ...jira, url: 'https://user:pass@team.atlassian.net' }, /Jira Cloud/],
+        ['jira', { ...jira, url: 'https://team.atlassian.net/jira' }, /Jira Cloud/],
+        ['jira', { token: jira.token, email: jira.email, query: jira.query }, /Jira Cloud/],
+        ['jira', { ...jira, url: 'https://team.atlassian.net', token: 'has space' }, /whitespace/],
+        ['github', { token: 'gh-token-0123', repository: 'owner/..' }, /owner\/repository/],
+        ['azure-devops', { token: 'ado-token-0123', organization: '../x', project: 'Web' }, /ADO/],
+      ];
+      for (const [id, saved, message] of refused) {
+        const home = freshHome(t);
+        fs.writeFileSync(path.join(home, `tracker-${id}.json`), JSON.stringify(saved));
+        const calls = [];
+        const refs = id === 'jira' ? 'SEC-1' : id === 'github' ? '#1' : 'ADO-1';
+        await assert.rejects(
+          tickets.fetchItems(id, { refs, fetchImpl: recordingFetch(calls) }),
+          error =>
+            error.status === 400 &&
+            message.test(error.message) &&
+            !error.message.includes(saved.token),
+          JSON.stringify(saved.url || saved.repository || saved.organization || saved.token),
+        );
+        assert.deepEqual(calls, [], JSON.stringify(saved));
+      }
       const home = freshHome(t);
-      fs.writeFileSync(path.join(home, `tracker-${id}.json`), JSON.stringify(saved));
+      const valid = { ...jira, url: 'https://team.atlassian.net' };
+      fs.writeFileSync(path.join(home, 'tracker-jira.json'), JSON.stringify(valid));
       const calls = [];
-      const refs = id === 'jira' ? 'SEC-1' : id === 'github' ? '#1' : 'ADO-1';
-      await assert.rejects(
-        tickets.fetchItems(id, { refs, fetchImpl: recordingFetch(calls) }),
-        error => error.status === 400 && message.test(error.message)
-          && !error.message.includes(saved.token),
-        JSON.stringify(saved.url || saved.repository || saved.organization || saved.token),
+      await tickets.fetchItems('jira', {
+        refs: 'SEC-1',
+        fetchImpl: recordingFetch(calls, () => reply({ key: 'SEC-1', fields: {} })),
+      });
+      assert.deepEqual(
+        calls.map(call => call.url),
+        ['https://team.atlassian.net/rest/api/3/issue/SEC-1'],
       );
-      assert.deepEqual(calls, [], JSON.stringify(saved));
-    }
-    const home = freshHome(t);
-    const valid = { ...jira, url: 'https://team.atlassian.net' };
-    fs.writeFileSync(path.join(home, 'tracker-jira.json'), JSON.stringify(valid));
-    const calls = [];
-    await tickets.fetchItems('jira', {
-      refs: 'SEC-1',
-      fetchImpl: recordingFetch(calls, () => reply({ key: 'SEC-1', fields: {} })),
-    });
-    assert.deepEqual(calls.map(call => call.url), ['https://team.atlassian.net/rest/api/3/issue/SEC-1']);
-    const basic = `Basic ${Buffer.from('a@example.test:jira-token-0123').toString('base64')}`;
-    assert.equal(calls[0].options.headers.Authorization, basic);
-  });
+      const basic = `Basic ${Buffer.from('a@example.test:jira-token-0123').toString('base64')}`;
+      assert.equal(calls[0].options.headers.Authorization, basic);
+    },
+  );
 });

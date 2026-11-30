@@ -13,7 +13,11 @@ function fixture(t, converter) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-writer-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const store = createStore(directory);
-  return { writer: createReportWriter(store, { convertToPdf: converter }), sessionId: store.create(directory), store };
+  return {
+    writer: createReportWriter(store, { convertToPdf: converter }),
+    sessionId: store.create(directory),
+    store,
+  };
 }
 
 describe('Report conversion boundary', () => {
@@ -21,23 +25,35 @@ describe('Report conversion boundary', () => {
 
   it('reserves unique paths before concurrent same-agent conversions yield', async t => {
     const gates = [];
-    const { writer, sessionId } = fixture(t, (mdPath, pdfPath) => new Promise(resolve => {
-      gates.push(() => { fs.writeFileSync(pdfPath, fs.readFileSync(mdPath)); resolve(); });
-    }));
+    const { writer, sessionId } = fixture(
+      t,
+      (mdPath, pdfPath) =>
+        new Promise(resolve => {
+          gates.push(() => {
+            fs.writeFileSync(pdfPath, fs.readFileSync(mdPath));
+            resolve();
+          });
+        }),
+    );
     t.mock.method(Date, 'now', () => 123456789);
     const first = writer.save('appsec-fp-reviewer', '# First\nNo material findings.', sessionId);
     const second = writer.save('appsec-fp-reviewer', '# Second\nNo material findings.', sessionId);
     assert.equal(gates.length, 2);
-    gates[1](); gates[0]();
+    gates[1]();
+    gates[0]();
     const [a, b] = await Promise.all([first, second]);
-    assert.notEqual(a.mdPath, b.mdPath); assert.notEqual(a.pdfPath, b.pdfPath);
+    assert.notEqual(a.mdPath, b.mdPath);
+    assert.notEqual(a.pdfPath, b.pdfPath);
     assert.match(fs.readFileSync(a.mdPath, 'utf8'), /First/);
     assert.match(fs.readFileSync(b.mdPath, 'utf8'), /Second/);
   });
 
   it('uses the injected converter without a shell or Python dependency', async t => {
     const calls = [];
-    const { writer, sessionId } = fixture(t, async (...args) => { calls.push(args); await convertToPdf(...args); });
+    const { writer, sessionId } = fixture(t, async (...args) => {
+      calls.push(args);
+      await convertToPdf(...args);
+    });
     const report = await writer.save('appsec-code-reviewer', markdown, sessionId);
     assert.deepEqual(calls, [[report.mdPath, report.pdfPath]]);
     assert.equal(fs.readFileSync(report.mdPath, 'utf8'), markdown);
@@ -47,7 +63,9 @@ describe('Report conversion boundary', () => {
   });
 
   it('preserves Markdown and reports unavailable PDF conversion', async t => {
-    const { writer, sessionId } = fixture(t, async () => { throw new Error('Synthetic conversion failure'); });
+    const { writer, sessionId } = fixture(t, async () => {
+      throw new Error('Synthetic conversion failure');
+    });
     const report = await writer.save('appsec-code-reviewer', markdown, sessionId);
     assert.equal(fs.readFileSync(report.mdPath, 'utf8'), markdown);
     assert.equal(report.pdfPath, null);
@@ -83,7 +101,9 @@ describe('Saved report deletion', () => {
   it('restores the report and both files if saving the history fails', async t => {
     const { writer, sessionId, store } = fixture(t, convertToPdf);
     const report = await writer.save('appsec-code-reviewer', markdown, sessionId);
-    t.mock.method(store, 'save', () => { throw new Error('Synthetic history write failure'); });
+    t.mock.method(store, 'save', () => {
+      throw new Error('Synthetic history write failure');
+    });
 
     assert.throws(() => writer.remove(report), /Synthetic history write failure/);
     assert.equal(writer.find(report.id).report, report);

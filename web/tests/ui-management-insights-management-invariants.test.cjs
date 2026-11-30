@@ -48,8 +48,11 @@ function aggregateForm(document) {
   child(document, scm, 'option', { value: 'github' }, 'GitHub');
   child(document, scm, 'option', { value: 'ado' }, 'Azure DevOps');
   for (const field of ['organization', 'project', 'repository', 'branch']) {
-    const input = child(document, child(document, form, 'label'), 'input',
-      { name: field, id: `avit-${field}`, list: `avit-sg-${field}` });
+    const input = child(document, child(document, form, 'label'), 'input', {
+      name: field,
+      id: `avit-${field}`,
+      list: `avit-sg-${field}`,
+    });
     input.value = `typed-${field}`;
     const list = child(document, form, 'datalist', { id: `avit-sg-${field}` });
     child(document, list, 'option', { value: `stale-${field}` });
@@ -61,8 +64,14 @@ function aggregateForm(document) {
   return form;
 }
 
-function management({ access = { role: 'administrator', permissions: ADMIN }, web = false,
-  company = null, visible = false, routes = {}, confirmAnswer = true } = {}) {
+function management({
+  access = { role: 'administrator', permissions: ADMIN },
+  web = false,
+  company = null,
+  visible = false,
+  routes = {},
+  confirmAnswer = true,
+} = {}) {
   const requests = [];
   const replaced = [];
   const confirms = [];
@@ -114,8 +123,9 @@ function management({ access = { role: 'administrator', permissions: ADMIN }, we
     location: { replace: target => replaced.push(target) },
     FormData: class {
       constructor(form) {
-        this.entries = form.querySelectorAll('input, select').map(input => [input.name,
-          input.value]);
+        this.entries = form
+          .querySelectorAll('input, select')
+          .map(input => [input.name, input.value]);
       }
 
       [Symbol.iterator]() {
@@ -133,110 +143,147 @@ function management({ access = { role: 'administrator', permissions: ADMIN }, we
   });
   const $ = id => document.getElementById(id);
   const booted = () => requests.some(request => request.url === '/api/access');
-  return { document, $, requests, replaced, confirms, original, profile, booted,
+  return {
+    document,
+    $,
+    requests,
+    replaced,
+    confirms,
+    original,
+    profile,
+    booted,
     ready: async () => {
       ready();
       await until(booted);
       await settle(5);
-    } };
+    },
+  };
 }
 
-const tracker = id => ({ id, name: `${id} source`, kind: 'tracker', provider: 'github-issues',
-  available: true, enabled: true });
+const tracker = id => ({
+  id,
+  name: `${id} source`,
+  kind: 'tracker',
+  provider: 'github-issues',
+  available: true,
+  enabled: true,
+});
 
 describe('Feature: management boots after the profile and loads access first', () => {
-  it('Scenario: Given the profile is not ready when the page boots then no request is made',
-    async () => {
-      const page = management({ visible: true });
-      await settle(5);
-      assert.equal(page.requests.length, 0);
-      await page.ready();
-      await until(() => page.requests.length >= 4);
-      assert.equal(page.requests[0].url, '/api/access');
-      assert.deepEqual(page.requests.slice(1, 4).map(request => request.url).sort(), [
-        '/api/management/connections',
-        '/api/management/findings',
-        '/api/management/issue-sources',
-      ]);
-    });
-
-  it('Scenario: Given the profile fetch is replaced after boot when a request is made then '
-    + 'the new transport is used', async () => {
-    const page = management();
+  it('Scenario: Given the profile is not ready when the page boots then no request is made', async () => {
+    const page = management({ visible: true });
+    await settle(5);
+    assert.equal(page.requests.length, 0);
     await page.ready();
-    const later = [];
-    const previous = page.profile.fetch;
-    page.profile.fetch = async (url, init) => {
-      later.push(url);
-      return previous(url, init);
-    };
-    page.$('management-refresh').click();
-    await until(() => later.length > 0);
-    assert.deepEqual(later, ['/api/management/findings']);
+    await until(() => page.requests.length >= 4);
+    assert.equal(page.requests[0].url, '/api/access');
+    assert.deepEqual(
+      page.requests
+        .slice(1, 4)
+        .map(request => request.url)
+        .sort(),
+      ['/api/management/connections', '/api/management/findings', '/api/management/issue-sources'],
+    );
   });
+
+  it(
+    'Scenario: Given the profile fetch is replaced after boot when a request is made then ' +
+      'the new transport is used',
+    async () => {
+      const page = management();
+      await page.ready();
+      const later = [];
+      const previous = page.profile.fetch;
+      page.profile.fetch = async (url, init) => {
+        later.push(url);
+        return previous(url, init);
+      };
+      page.$('management-refresh').click();
+      await until(() => later.length > 0);
+      assert.deepEqual(later, ['/api/management/findings']);
+    },
+  );
 });
 
 describe('Feature: permission gating fails closed', () => {
-  it('Scenario: Given the access request fails when the page boots then every gated control '
-    + 'is locked', async () => {
-    const page = management({ access: { status: 500, error: 'Access unavailable' } });
-    await page.ready();
-    assert.equal(page.$('fixture-admin').disabled, true);
-    assert.equal(page.$('fixture-write').disabled, true);
-    assert.equal(page.$('settings-form').inert, true);
-    assert.equal(page.$('settings-servicenow-form').inert, true);
-    for (const id of ['runtime-scan-form', 'chat-form', 'fpreview-form', 'scanimport-form']) {
-      assert.equal(page.$(id).inert, true, id);
-    }
-    assert.equal(page.$('management-current-role').textContent, 'Unavailable');
-    assert.equal(page.document.body.classList.contains('management-viewer'), true);
-    assert.equal(page.$('management-access-error').textContent, 'Access unavailable');
-  });
+  it(
+    'Scenario: Given the access request fails when the page boots then every gated control ' +
+      'is locked',
+    async () => {
+      const page = management({ access: { status: 500, error: 'Access unavailable' } });
+      await page.ready();
+      assert.equal(page.$('fixture-admin').disabled, true);
+      assert.equal(page.$('fixture-write').disabled, true);
+      assert.equal(page.$('settings-form').inert, true);
+      assert.equal(page.$('settings-servicenow-form').inert, true);
+      for (const id of ['runtime-scan-form', 'chat-form', 'fpreview-form', 'scanimport-form']) {
+        assert.equal(page.$(id).inert, true, id);
+      }
+      assert.equal(page.$('management-current-role').textContent, 'Unavailable');
+      assert.equal(page.document.body.classList.contains('management-viewer'), true);
+      assert.equal(page.$('management-access-error').textContent, 'Access unavailable');
+    },
+  );
 
-  it('Scenario: Given an analyst when access loads then only review and finding controls '
-    + 'unlock', async () => {
-    const permissions = { review: true, manageFindings: true, manageSettings: false };
-    const page = management({ access: { role: 'analyst', permissions } });
-    await page.ready();
-    assert.equal(page.$('fixture-admin').disabled, true);
-    assert.equal(page.$('fixture-write').disabled, false);
-    assert.equal(page.$('settings-form').inert, false);
-    assert.equal(page.$('settings-servicenow-form').inert, true);
-    assert.equal(page.$('runtime-scan-form').inert, false);
-  });
+  it(
+    'Scenario: Given an analyst when access loads then only review and finding controls ' +
+      'unlock',
+    async () => {
+      const permissions = { review: true, manageFindings: true, manageSettings: false };
+      const page = management({ access: { role: 'analyst', permissions } });
+      await page.ready();
+      assert.equal(page.$('fixture-admin').disabled, true);
+      assert.equal(page.$('fixture-write').disabled, false);
+      assert.equal(page.$('settings-form').inert, false);
+      assert.equal(page.$('settings-servicenow-form').inert, true);
+      assert.equal(page.$('runtime-scan-form').inert, false);
+    },
+  );
 });
 
 describe('Feature: the shared AVIT filter form is cloned clean', () => {
-  it('Scenario: Given typed Metrics filters when management boots then the clone is reset '
-    + 'and its suggestions emptied', async () => {
-    const page = management();
-    await page.ready();
-    const clone = page.$('management-avit-form');
-    assert.notEqual(clone, page.original);
-    assert.equal(clone.resets, 1);
-    assert.equal(page.original.resets, undefined);
-    for (const list of clone.querySelectorAll('datalist')) {
-      assert.equal(list.children.length, 0);
-      assert.match(list.id, /^management-avit-sg-/);
-    }
-    for (const input of clone.querySelectorAll('[list]')) {
-      assert.match(input.getAttribute('list'), /^management-avit-sg-/);
-    }
-    const originalLists = page.original.querySelectorAll('datalist');
-    assert.equal(originalLists.every(list => list.children.length === 1), true);
-  });
+  it(
+    'Scenario: Given typed Metrics filters when management boots then the clone is reset ' +
+      'and its suggestions emptied',
+    async () => {
+      const page = management();
+      await page.ready();
+      const clone = page.$('management-avit-form');
+      assert.notEqual(clone, page.original);
+      assert.equal(clone.resets, 1);
+      assert.equal(page.original.resets, undefined);
+      for (const list of clone.querySelectorAll('datalist')) {
+        assert.equal(list.children.length, 0);
+        assert.match(list.id, /^management-avit-sg-/);
+      }
+      for (const input of clone.querySelectorAll('[list]')) {
+        assert.match(input.getAttribute('list'), /^management-avit-sg-/);
+      }
+      const originalLists = page.original.querySelectorAll('datalist');
+      assert.equal(
+        originalLists.every(list => list.children.length === 1),
+        true,
+      );
+    },
+  );
 });
 
 async function pullWith(status, options = {}) {
   const sources = Array.from({ length: 11 }, (_, index) => tracker(`source-${index}`));
-  const page = management({ ...options, routes: {
-    '/api/management/issue-sources': () => response({ sources, providers: [] }),
-    '/api/management/findings/pull': () => response({ error: 'Sign in again.' }, { status }),
-  } });
+  const page = management({
+    ...options,
+    routes: {
+      '/api/management/issue-sources': () => response({ sources, providers: [] }),
+      '/api/management/findings/pull': () => response({ error: 'Sign in again.' }, { status }),
+    },
+  });
   await page.ready();
   page.$('management-pull-refresh').click();
-  await until(() => page.$('management-pull-start').disabled === false
-    || page.$('management-pull-all').disabled === false);
+  await until(
+    () =>
+      page.$('management-pull-start').disabled === false ||
+      page.$('management-pull-all').disabled === false,
+  );
   page.$('management-pull-all').click();
   const before = page.requests.length;
   page.$('management-pull-start').click();
@@ -245,99 +292,145 @@ async function pullWith(status, options = {}) {
 }
 
 describe('Feature: an expired session stops an issue pull', () => {
-  it('Scenario: Given a 401 on the first batch when pulling 11 sources then later batches and '
-    + 'the inbox refresh are skipped', async () => {
-    const { page, after } = await pullWith(401);
-    assert.deepEqual(after.map(request => request.url), ['/api/management/findings/pull']);
-    assert.equal(after[0].body.sources.length, 10);
-    assert.deepEqual(page.replaced, []);
-  });
-
-  it('Scenario: Given a web profile when a pull gets 401 then the page goes to /login',
+  it(
+    'Scenario: Given a 401 on the first batch when pulling 11 sources then later batches and ' +
+      'the inbox refresh are skipped',
     async () => {
-      const { page, after } = await pullWith(401, { web: true });
-      assert.equal(after.length, 1);
-      assert.deepEqual(page.replaced, ['/login']);
-    });
+      const { page, after } = await pullWith(401);
+      assert.deepEqual(
+        after.map(request => request.url),
+        ['/api/management/findings/pull'],
+      );
+      assert.equal(after[0].body.sources.length, 10);
+      assert.deepEqual(page.replaced, []);
+    },
+  );
+
+  it('Scenario: Given a web profile when a pull gets 401 then the page goes to /login', async () => {
+    const { page, after } = await pullWith(401, { web: true });
+    assert.equal(after.length, 1);
+    assert.deepEqual(page.replaced, ['/login']);
+  });
 
   // Defect, pinned as it is today: app.js redirects only when X-Threatlint-Auth is "required"
   // and uses profile.loginPath(); management.js redirects every 401 to the personal /login.
-  it('Scenario: Given a company web profile and no auth header when a pull gets 401 then the '
-    + 'page still goes to /login', async () => {
-    const company = { name: 'Acme', slug: 'acme' };
-    // The company login page would be /c/acme/login; management.js never asks for it.
-    const { page } = await pullWith(401, { web: true, company });
-    assert.deepEqual(page.replaced, ['/login']);
-  });
+  it(
+    'Scenario: Given a company web profile and no auth header when a pull gets 401 then the ' +
+      'page still goes to /login',
+    async () => {
+      const company = { name: 'Acme', slug: 'acme' };
+      // The company login page would be /c/acme/login; management.js never asks for it.
+      const { page } = await pullWith(401, { web: true, company });
+      assert.deepEqual(page.replaced, ['/login']);
+    },
+  );
 });
 
 function connectionRoutes() {
-  const connection = { id: 'jira-1', name: 'Team Jira', kind: 'tracker', provider: 'jira',
-    enabled: true, hasToken: true, token: 'leaked-secret', baseUrl: 'https://acme.example' };
-  const providers = [{ id: 'jira', label: 'Jira', kind: 'tracker', fields: [
-    { name: 'baseUrl', label: 'Site', type: 'url' },
-    { name: 'token', label: 'Token', type: 'password' },
-  ] }];
-  return { '/api/management/connections': () => response({ connections: [connection],
-    providers }) };
+  const connection = {
+    id: 'jira-1',
+    name: 'Team Jira',
+    kind: 'tracker',
+    provider: 'jira',
+    enabled: true,
+    hasToken: true,
+    token: 'leaked-secret',
+    baseUrl: 'https://acme.example',
+  };
+  const providers = [
+    {
+      id: 'jira',
+      label: 'Jira',
+      kind: 'tracker',
+      fields: [
+        { name: 'baseUrl', label: 'Site', type: 'url' },
+        { name: 'token', label: 'Token', type: 'password' },
+      ],
+    },
+  ];
+  return {
+    '/api/management/connections': () => response({ connections: [connection], providers }),
+  };
 }
 
 async function integrations(options = {}) {
   const page = management({ ...options, routes: connectionRoutes() });
   await page.ready();
-  page.document.dispatchEvent(new DetailEvent('threatlint:settings-section',
-    { detail: { section: 'integrations' } }));
+  page.document.dispatchEvent(
+    new DetailEvent('threatlint:settings-section', { detail: { section: 'integrations' } }),
+  );
   await until(() => page.$('management-connections').querySelectorAll('button').length > 0);
-  const find = label => page.$('management-connections').querySelectorAll('button')
-    .find(item => item.textContent === label);
+  const find = label =>
+    page
+      .$('management-connections')
+      .querySelectorAll('button')
+      .find(item => item.textContent === label);
   return { page, find };
 }
 
 describe('Feature: saved connection tokens are never echoed', () => {
-  it('Scenario: Given a connection with a saved token when edited then no field holds it',
-    async () => {
-      const { page, find } = await integrations();
-      find('Edit').click();
-      assert.equal(page.$('management-connection-dialog').open, true);
-      assert.equal(page.$('management-connection-token').value, '');
-      assert.equal(page.$('management-connection-token').required, false);
-      const inputs = descendants(page.$('management-connection-fields'),
-        element => element.tagName === 'INPUT');
-      assert.deepEqual(inputs.map(input => input.name), ['baseUrl']);
-      assert.equal(inputs.some(input => input.value === 'leaked-secret'), false);
-      assert.match(page.$('management-token-note').textContent, /token is saved/);
-    });
+  it('Scenario: Given a connection with a saved token when edited then no field holds it', async () => {
+    const { page, find } = await integrations();
+    find('Edit').click();
+    assert.equal(page.$('management-connection-dialog').open, true);
+    assert.equal(page.$('management-connection-token').value, '');
+    assert.equal(page.$('management-connection-token').required, false);
+    const inputs = descendants(
+      page.$('management-connection-fields'),
+      element => element.tagName === 'INPUT',
+    );
+    assert.deepEqual(
+      inputs.map(input => input.name),
+      ['baseUrl'],
+    );
+    assert.equal(
+      inputs.some(input => input.value === 'leaked-secret'),
+      false,
+    );
+    assert.match(page.$('management-token-note').textContent, /token is saved/);
+  });
 
-  it('Scenario: Given a typed token when the dialog closes then the field is cleared',
-    async () => {
-      const { page, find } = await integrations();
-      find('Edit').click();
-      page.$('management-connection-token').value = 'typed-replacement';
-      page.$('management-connection-dialog').dispatchEvent(new Event('close'));
-      assert.equal(page.$('management-connection-token').value, '');
-    });
+  it('Scenario: Given a typed token when the dialog closes then the field is cleared', async () => {
+    const { page, find } = await integrations();
+    find('Edit').click();
+    page.$('management-connection-token').value = 'typed-replacement';
+    page.$('management-connection-dialog').dispatchEvent(new Event('close'));
+    assert.equal(page.$('management-connection-token').value, '');
+  });
 
-  it('Scenario: Given an empty token field when an edit is saved then no token is sent',
-    async () => {
-      const { page, find } = await integrations();
-      find('Edit').click();
-      page.$('management-connection-form').dispatchEvent(new Event('submit',
-        { cancelable: true }));
-      await until(() => page.requests.some(request => request.method === 'POST'));
-      const save = page.requests.find(request => request.method === 'POST');
-      assert.equal(save.url, '/api/management/connections');
-      assert.equal(save.body.id, 'jira-1');
-      assert.equal(Object.hasOwn(save.body, 'token'), false);
-    });
+  it('Scenario: Given an empty token field when an edit is saved then no token is sent', async () => {
+    const { page, find } = await integrations();
+    find('Edit').click();
+    page.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await until(() => page.requests.some(request => request.method === 'POST'));
+    const save = page.requests.find(request => request.method === 'POST');
+    assert.equal(save.url, '/api/management/connections');
+    assert.equal(save.body.id, 'jira-1');
+    assert.equal(Object.hasOwn(save.body, 'token'), false);
+  });
 });
 
 const HOSTILE = '<img src=x onerror=alert(1)>';
 
 describe('Feature: issue inbox and connection text stays text', () => {
-  const connection = { id: 'jira-1', name: HOSTILE, kind: 'tracker', provider: 'jira',
-    enabled: true, baseUrl: `https://acme.example/${HOSTILE}` };
-  const finding = (externalId, url) => ({ id: externalId, externalId, title: HOSTILE, url,
-    connectionId: 'jira-1', provider: 'jira', state: 'Open', issueType: HOSTILE });
+  const connection = {
+    id: 'jira-1',
+    name: HOSTILE,
+    kind: 'tracker',
+    provider: 'jira',
+    enabled: true,
+    baseUrl: `https://acme.example/${HOSTILE}`,
+  };
+  const finding = (externalId, url) => ({
+    id: externalId,
+    externalId,
+    title: HOSTILE,
+    url,
+    connectionId: 'jira-1',
+    provider: 'jira',
+    state: 'Open',
+    issueType: HOSTILE,
+  });
   const findings = [
     finding('ISSUE-1', 'https://acme.example/browse/ISSUE-1'),
     finding('ISSUE-2', 'javascript:alert(1)'),
@@ -345,98 +438,138 @@ describe('Feature: issue inbox and connection text stays text', () => {
     finding('ISSUE-4', 'https://user:secret@acme.example/browse/ISSUE-4'),
   ];
   const routes = {
-    '/api/management/connections': () => response({ connections: [connection],
-      providers: [{ id: 'jira', label: 'Jira', kind: 'tracker', fields: [] }] }),
+    '/api/management/connections': () =>
+      response({
+        connections: [connection],
+        providers: [{ id: 'jira', label: 'Jira', kind: 'tracker', fields: [] }],
+      }),
     '/api/management/findings': () => response({ findings }),
   };
 
-  it('Scenario: Given hostile issue titles when the inbox renders then they are text and only '
-    + 'the https link is offered', async () => {
-    const page = management({ routes, visible: true });
-    await page.ready();
-    await until(() => page.$('management-findings').querySelectorAll('h3').length === 4);
-    const inbox = page.$('management-findings');
-    const titles = inbox.querySelectorAll('h3').map(title => title.children[0]);
-    assert.deepEqual(titles.map(title => title.tagName), ['A', 'SPAN', 'SPAN', 'SPAN']);
-    assert.deepEqual(titles.map(title => title.textContent),
-      ['ISSUE-1', 'ISSUE-2', 'ISSUE-3', 'ISSUE-4'].map(id => `${id} · ${HOSTILE}`));
-    assert.equal(titles[0].href, 'https://acme.example/browse/ISSUE-1');
-    assert.equal(titles[0].rel, 'noopener noreferrer');
-    assert.equal(inbox.textContent.includes(`${HOSTILE} · Jira`), true);
-    assert.equal(descendants(inbox, element => element.tagName === 'IMG').length, 0);
-  });
-
-  it('Scenario: Given a hostile connection name when integrations render then it is text',
+  it(
+    'Scenario: Given hostile issue titles when the inbox renders then they are text and only ' +
+      'the https link is offered',
     async () => {
-      const page = management({ routes });
+      const page = management({ routes, visible: true });
       await page.ready();
-      page.document.dispatchEvent(new DetailEvent('threatlint:settings-section',
-        { detail: { section: 'integrations' } }));
-      await until(() => page.$('management-connections').querySelectorAll('strong').length > 0);
-      const list = page.$('management-connections');
-      assert.equal(list.querySelectorAll('strong')[0].textContent, HOSTILE);
-      assert.equal(list.querySelector('.management-connection-scope').textContent,
-        `https://acme.example/${HOSTILE}`);
-      assert.equal(descendants(list, element => element.tagName === 'IMG').length, 0);
-    });
+      await until(() => page.$('management-findings').querySelectorAll('h3').length === 4);
+      const inbox = page.$('management-findings');
+      const titles = inbox.querySelectorAll('h3').map(title => title.children[0]);
+      assert.deepEqual(
+        titles.map(title => title.tagName),
+        ['A', 'SPAN', 'SPAN', 'SPAN'],
+      );
+      assert.deepEqual(
+        titles.map(title => title.textContent),
+        ['ISSUE-1', 'ISSUE-2', 'ISSUE-3', 'ISSUE-4'].map(id => `${id} · ${HOSTILE}`),
+      );
+      assert.equal(titles[0].href, 'https://acme.example/browse/ISSUE-1');
+      assert.equal(titles[0].rel, 'noopener noreferrer');
+      assert.equal(inbox.textContent.includes(`${HOSTILE} · Jira`), true);
+      assert.equal(descendants(inbox, element => element.tagName === 'IMG').length, 0);
+    },
+  );
+
+  it('Scenario: Given a hostile connection name when integrations render then it is text', async () => {
+    const page = management({ routes });
+    await page.ready();
+    page.document.dispatchEvent(
+      new DetailEvent('threatlint:settings-section', { detail: { section: 'integrations' } }),
+    );
+    await until(() => page.$('management-connections').querySelectorAll('strong').length > 0);
+    const list = page.$('management-connections');
+    assert.equal(list.querySelectorAll('strong')[0].textContent, HOSTILE);
+    assert.equal(
+      list.querySelector('.management-connection-scope').textContent,
+      `https://acme.example/${HOSTILE}`,
+    );
+    assert.equal(descendants(list, element => element.tagName === 'IMG').length, 0);
+  });
 });
 
 describe('Feature: destructive management actions ask first', () => {
-  it('Scenario: Given the confirmation is declined when a connection is removed then nothing '
-    + 'is deleted', async () => {
-    const { page, find } = await integrations({ confirmAnswer: false });
-    find('Remove').click();
-    await settle(3);
-    assert.match(page.confirms[0], /^Remove Team Jira\?/);
-    assert.equal(page.requests.some(request => request.method === 'DELETE'), false);
-  });
+  it(
+    'Scenario: Given the confirmation is declined when a connection is removed then nothing ' +
+      'is deleted',
+    async () => {
+      const { page, find } = await integrations({ confirmAnswer: false });
+      find('Remove').click();
+      await settle(3);
+      assert.match(page.confirms[0], /^Remove Team Jira\?/);
+      assert.equal(
+        page.requests.some(request => request.method === 'DELETE'),
+        false,
+      );
+    },
+  );
 
-  it('Scenario: Given the confirmation is accepted when a connection is removed then it is '
-    + 'deleted', async () => {
-    const { page, find } = await integrations();
-    find('Remove').click();
-    await until(() => page.requests.some(request => request.method === 'DELETE'));
-    const removal = page.requests.find(request => request.method === 'DELETE');
-    assert.equal(removal.url, '/api/management/connections/jira-1');
-  });
+  it(
+    'Scenario: Given the confirmation is accepted when a connection is removed then it is ' +
+      'deleted',
+    async () => {
+      const { page, find } = await integrations();
+      find('Remove').click();
+      await until(() => page.requests.some(request => request.method === 'DELETE'));
+      const removal = page.requests.find(request => request.method === 'DELETE');
+      assert.equal(removal.url, '/api/management/connections/jira-1');
+    },
+  );
 
   for (const accepted of [false, true]) {
-    it(`Scenario: Given the confirmation is ${accepted ? 'accepted' : 'declined'} when a `
-      + `member is removed then the deletion is ${accepted ? 'sent' : 'not sent'}`, async () => {
-      const member = { subject: 'auth0|bob', displayName: 'Bob', role: 'analyst' };
-      const access = { role: 'administrator', permissions: ADMIN, members: [member],
-        roles: ['administrator', 'analyst', 'viewer'] };
-      const company = { name: 'Acme', slug: 'acme' };
-      const page = management({ access, company, confirmAnswer: accepted });
-      await page.ready();
-      const remove = page.$('management-members').querySelectorAll('button')
-        .find(item => item.textContent === 'Remove access');
-      remove.click();
-      await settle(5);
-      assert.match(page.confirms[0], /^Remove Bob from Acme\?/);
-      const deletions = page.requests.filter(request => request.method === 'DELETE');
-      assert.deepEqual(deletions.map(request => request.url),
-        accepted ? ['/api/access/members/auth0%7Cbob'] : []);
-    });
+    it(
+      `Scenario: Given the confirmation is ${accepted ? 'accepted' : 'declined'} when a ` +
+        `member is removed then the deletion is ${accepted ? 'sent' : 'not sent'}`,
+      async () => {
+        const member = { subject: 'auth0|bob', displayName: 'Bob', role: 'analyst' };
+        const access = {
+          role: 'administrator',
+          permissions: ADMIN,
+          members: [member],
+          roles: ['administrator', 'analyst', 'viewer'],
+        };
+        const company = { name: 'Acme', slug: 'acme' };
+        const page = management({ access, company, confirmAnswer: accepted });
+        await page.ready();
+        const remove = page
+          .$('management-members')
+          .querySelectorAll('button')
+          .find(item => item.textContent === 'Remove access');
+        remove.click();
+        await settle(5);
+        assert.match(page.confirms[0], /^Remove Bob from Acme\?/);
+        const deletions = page.requests.filter(request => request.method === 'DELETE');
+        assert.deepEqual(
+          deletions.map(request => request.url),
+          accepted ? ['/api/access/members/auth0%7Cbob'] : [],
+        );
+      },
+    );
   }
 });
 
 describe('Feature: workspace labels read Windows and POSIX paths', () => {
-  it('Scenario: Given saved sessions on both path styles when a ticket is created then each '
-    + 'shows its last two segments', async () => {
-    const sessions = [
-      { id: 's1', repoPath: 'C:\\Users\\dev\\repos\\shop', reportCount: 1 },
-      { id: 's2', repoPath: '/home/dev/work/api/', reportCount: 2 },
-      { id: 's3', repoPath: '/home/dev/empty', reportCount: 0 },
-    ];
-    const page = management({ routes: {
-      '/api/sessions': () => response(sessions),
-      '/api/session/s1/reports': () => response([]),
-    } });
-    await page.ready();
-    page.$('management-create').click();
-    await until(() => page.$('management-ticket-workspace').children.length > 1);
-    const labels = page.$('management-ticket-workspace').children.map(option => option.textContent);
-    assert.deepEqual(labels, ['Choose a report workspace', 'repos/shop', 'work/api']);
-  });
+  it(
+    'Scenario: Given saved sessions on both path styles when a ticket is created then each ' +
+      'shows its last two segments',
+    async () => {
+      const sessions = [
+        { id: 's1', repoPath: 'C:\\Users\\dev\\repos\\shop', reportCount: 1 },
+        { id: 's2', repoPath: '/home/dev/work/api/', reportCount: 2 },
+        { id: 's3', repoPath: '/home/dev/empty', reportCount: 0 },
+      ];
+      const page = management({
+        routes: {
+          '/api/sessions': () => response(sessions),
+          '/api/session/s1/reports': () => response([]),
+        },
+      });
+      await page.ready();
+      page.$('management-create').click();
+      await until(() => page.$('management-ticket-workspace').children.length > 1);
+      const labels = page
+        .$('management-ticket-workspace')
+        .children.map(option => option.textContent);
+      assert.deepEqual(labels, ['Choose a report workspace', 'repos/shop', 'work/api']);
+    },
+  );
 });

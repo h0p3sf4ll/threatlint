@@ -13,17 +13,41 @@ test('public Auth0 configuration defaults to advertising Google only', () => {
 });
 
 test('operators explicitly advertise configured social and enterprise providers without management credentials', () => {
-  const config = auth0Configuration(origin, {}, { AUTH0_ENABLED_PROVIDERS: 'google, apple,github,sso', AUTH0_GITHUB_CONNECTION: 'github-production' });
+  const config = auth0Configuration(
+    origin,
+    {},
+    {
+      AUTH0_ENABLED_PROVIDERS: 'google, apple,github,sso',
+      AUTH0_GITHUB_CONNECTION: 'github-production',
+    },
+  );
   assert.deepEqual(config.enabledProviders, ['google', 'apple', 'github', 'sso']);
   assert.equal(config.connections.github, 'github-production');
-  assert.deepEqual(auth0Configuration(origin, { enabledProviders: ['sso'] }, {}).enabledProviders, ['sso']);
+  assert.deepEqual(auth0Configuration(origin, { enabledProviders: ['sso'] }, {}).enabledProviders, [
+    'sso',
+  ]);
 });
 
 test('unknown, empty and duplicate provider lists fail startup instead of advertising broken choices', () => {
-  for (const value of ['', ' ', 'google,', ',google', 'google,google', 'google,password', 'Google', 'x'.repeat(129)]) {
-    assert.throws(() => auth0Configuration(origin, {}, { AUTH0_ENABLED_PROVIDERS: value }), /AUTH0_ENABLED_PROVIDERS/);
+  for (const value of [
+    '',
+    ' ',
+    'google,',
+    ',google',
+    'google,google',
+    'google,password',
+    'Google',
+    'x'.repeat(129),
+  ]) {
+    assert.throws(
+      () => auth0Configuration(origin, {}, { AUTH0_ENABLED_PROVIDERS: value }),
+      /AUTH0_ENABLED_PROVIDERS/,
+    );
   }
   for (const enabledProviders of [[], ['google', 'google'], ['invalid'], 7, false]) {
-    assert.throws(() => auth0Configuration(origin, { enabledProviders }, {}), /AUTH0_ENABLED_PROVIDERS/);
+    assert.throws(
+      () => auth0Configuration(origin, { enabledProviders }, {}),
+      /AUTH0_ENABLED_PROVIDERS/,
+    );
   }
 });

@@ -16,70 +16,153 @@ function directory(t) {
   return root;
 }
 function identity(fields = {}) {
-  return { issuer: ISSUER, subject: 'google-oauth2|user-123', email: 'Alice@Example.test', displayName: ' Alice ',
-    expiresAt: Date.now() + 3600000, ...fields };
+  return {
+    issuer: ISSUER,
+    subject: 'google-oauth2|user-123',
+    email: 'Alice@Example.test',
+    displayName: ' Alice ',
+    expiresAt: Date.now() + 3600000,
+    ...fields,
+  };
 }
 
 it('revokes all sessions of one exact organization identity while preserving personal and other profiles', t => {
-  const root = directory(t); let auth = createAuth({ directory: root });
+  const root = directory(t);
+  let auth = createAuth({ directory: root });
   const company = { slug: 'acme', name: 'Acme', organizationId: 'org_Acme' };
-  const first = auth.establish(identity({ company })), second = auth.establish(identity({ company }));
-  const personal = auth.establish(identity()), other = auth.establish(identity({ subject: 'github|other', company }));
+  const first = auth.establish(identity({ company })),
+    second = auth.establish(identity({ company }));
+  const personal = auth.establish(identity()),
+    other = auth.establish(identity({ subject: 'github|other', company }));
   assert.deepEqual(auth.identity(first.user.id), { issuer: ISSUER, subject: identity().subject });
-  assert.equal(auth.profile({ issuer: ISSUER, subject: identity().subject, organizationId: 'org_Acme' }).id, first.user.id);
+  assert.equal(
+    auth.profile({ issuer: ISSUER, subject: identity().subject, organizationId: 'org_Acme' }).id,
+    first.user.id,
+  );
   assert.equal(auth.identity('missing'), null);
   auth.revoke({ issuer: ISSUER, subject: identity().subject, organizationId: 'org_Acme' });
   auth = createAuth({ directory: root });
-  assert.equal(auth.authenticate(request(first.token)), null); assert.equal(auth.authenticate(request(second.token)), null);
+  assert.equal(auth.authenticate(request(first.token)), null);
+  assert.equal(auth.authenticate(request(second.token)), null);
   assert.equal(auth.authenticate(request(personal.token)).user.id, personal.user.id);
   assert.equal(auth.authenticate(request(other.token)).user.id, other.user.id);
-  assert.equal(auth.profile({ issuer: ISSUER, subject: identity().subject, organizationId: 'org_Acme' }).id, first.user.id, 'revocation preserves profile data and UUID');
+  assert.equal(
+    auth.profile({ issuer: ISSUER, subject: identity().subject, organizationId: 'org_Acme' }).id,
+    first.user.id,
+    'revocation preserves profile data and UUID',
+  );
 });
 
 it('restores a stable issuer/subject profile without persisting provider or session tokens', t => {
-  const root = directory(t), auth = createAuth({ directory: root });
-  assert.deepEqual(Object.keys(auth).sort(), ['authenticate', 'establish', 'identity', 'logout', 'profile', 'revoke']);
-  const first = auth.establish(identity({ accessToken: 'unpersisted-oidc-access-token', idToken: 'unpersisted-oidc-id-token' }));
+  const root = directory(t),
+    auth = createAuth({ directory: root });
+  assert.deepEqual(Object.keys(auth).sort(), [
+    'authenticate',
+    'establish',
+    'identity',
+    'logout',
+    'profile',
+    'revoke',
+  ]);
+  const first = auth.establish(
+    identity({
+      accessToken: 'unpersisted-oidc-access-token',
+      idToken: 'unpersisted-oidc-id-token',
+    }),
+  );
   assert.deepEqual(Object.keys(first.user).sort(), ['displayName', 'email', 'id']);
-  assert.equal(first.user.email, 'alice@example.test'); assert.equal(first.user.displayName, 'Alice');
+  assert.equal(first.user.email, 'alice@example.test');
+  assert.equal(first.user.displayName, 'Alice');
   const profile = path.join(root, 'profiles', first.user.id);
-  fs.mkdirSync(profile, { recursive: true }); fs.writeFileSync(path.join(profile, 'settings.json'), '{"provider":"fixture"}');
-  const filename = path.join(root, 'identities.json'), contents = fs.readFileSync(filename, 'utf8'), saved = JSON.parse(contents);
+  fs.mkdirSync(profile, { recursive: true });
+  fs.writeFileSync(path.join(profile, 'settings.json'), '{"provider":"fixture"}');
+  const filename = path.join(root, 'identities.json'),
+    contents = fs.readFileSync(filename, 'utf8'),
+    saved = JSON.parse(contents);
   assert.equal(saved.version, 3);
-  assert.equal(saved.users[0].issuer, ISSUER); assert.equal(saved.users[0].subject, 'google-oauth2|user-123');
+  assert.equal(saved.users[0].issuer, ISSUER);
+  assert.equal(saved.users[0].subject, 'google-oauth2|user-123');
   assert.equal(contents.includes(first.token), false);
   assert.doesNotMatch(contents, /unpersisted-oidc|password|salt|accessToken|idToken|refreshToken/);
-  assert.deepEqual(Object.keys(saved.users[0]).sort(), ['displayName', 'email', 'id', 'issuer', 'subject']);
+  assert.deepEqual(Object.keys(saved.users[0]).sort(), [
+    'displayName',
+    'email',
+    'id',
+    'issuer',
+    'subject',
+  ]);
   if (process.platform !== 'win32') assert.equal(fs.statSync(filename).mode & 0o777, 0o600);
   const restored = createAuth({ directory: root });
   assert.deepEqual(restored.authenticate(request(first.token)).user, first.user);
-  const next = restored.establish(identity({ email: 'renamed@example.test', displayName: 'New Name' }));
-  assert.equal(next.user.id, first.user.id); assert.notEqual(next.token, first.token);
-  assert.equal(fs.readFileSync(path.join(root, 'profiles', next.user.id, 'settings.json'), 'utf8'), '{"provider":"fixture"}');
+  const next = restored.establish(
+    identity({ email: 'renamed@example.test', displayName: 'New Name' }),
+  );
+  assert.equal(next.user.id, first.user.id);
+  assert.notEqual(next.token, first.token);
+  assert.equal(
+    fs.readFileSync(path.join(root, 'profiles', next.user.id, 'settings.json'), 'utf8'),
+    '{"provider":"fixture"}',
+  );
   assert.equal(JSON.parse(fs.readFileSync(filename, 'utf8')).users.length, 1);
 });
 
 it('never links profiles by matching email and keeps subjects case-sensitive and issuers exact', t => {
   const auth = createAuth({ directory: directory(t) });
-  const profiles = [auth.establish(identity()), auth.establish(identity({ subject: 'github|user-123' })),
-    auth.establish(identity({ subject: 'apple|user-123' })), auth.establish(identity({ subject: 'google-oauth2|User-123' })),
-    auth.establish(identity({ issuer: 'https://other.example.auth0.com/' }))];
+  const profiles = [
+    auth.establish(identity()),
+    auth.establish(identity({ subject: 'github|user-123' })),
+    auth.establish(identity({ subject: 'apple|user-123' })),
+    auth.establish(identity({ subject: 'google-oauth2|User-123' })),
+    auth.establish(identity({ issuer: 'https://other.example.auth0.com/' })),
+  ];
   assert.equal(new Set(profiles.map(item => item.user.id)).size, profiles.length);
   assert.equal(new Set(profiles.map(item => item.user.email)).size, 1);
   assert.equal(auth.establish(identity()).user.id, profiles[0].user.id);
-  assert.equal(auth.establish(identity({ subject: 'github|user-123', email: 'changed@example.test' })).user.id, profiles[1].user.id);
+  assert.equal(
+    auth.establish(identity({ subject: 'github|user-123', email: 'changed@example.test' })).user.id,
+    profiles[1].user.id,
+  );
 });
 
 it('accepts supported human identities and rejects database, passwordless and machine subjects', t => {
-  const root = directory(t), auth = createAuth({ directory: root });
-  for (const strategy of ['google-oauth2', 'apple', 'github', 'waad', 'ad', 'adfs', 'samlp', 'oidc', 'oauth2']) {
-    const profile = auth.establish(identity({ subject: `${strategy}|fixture`, email: undefined, displayName: undefined }));
-    assert.equal(profile.user.email, ''); assert.equal(profile.user.displayName, 'Threatlint user');
+  const root = directory(t),
+    auth = createAuth({ directory: root });
+  for (const strategy of [
+    'google-oauth2',
+    'apple',
+    'github',
+    'waad',
+    'ad',
+    'adfs',
+    'samlp',
+    'oidc',
+    'oauth2',
+  ]) {
+    const profile = auth.establish(
+      identity({ subject: `${strategy}|fixture`, email: undefined, displayName: undefined }),
+    );
+    assert.equal(profile.user.email, '');
+    assert.equal(profile.user.displayName, 'Threatlint user');
   }
   const before = fs.readFileSync(path.join(root, 'identities.json'), 'utf8');
-  for (const subject of ['auth0|local', 'email|passwordless', 'sms|123', 'anonymous|123', 'M2M|123', 'client-credentials|123',
-    'machine@clients', 'oauth2|machine@clients', 'github|', 'github|user\nforged', 'github|' + 'a'.repeat(1024)]) {
-    assert.throws(() => auth.establish(identity({ subject })), error => error.status === 401, subject);
+  for (const subject of [
+    'auth0|local',
+    'email|passwordless',
+    'sms|123',
+    'anonymous|123',
+    'M2M|123',
+    'client-credentials|123',
+    'machine@clients',
+    'oauth2|machine@clients',
+    'github|',
+    'github|user\nforged',
+    'github|' + 'a'.repeat(1024),
+  ]) {
+    assert.throws(
+      () => auth.establish(identity({ subject })),
+      error => error.status === 401,
+      subject,
+    );
   }
   assert.equal(fs.readFileSync(path.join(root, 'identities.json'), 'utf8'), before);
 });
@@ -87,24 +170,46 @@ it('accepts supported human identities and rejects database, passwordless and ma
 it('bounds display metadata and rejects malformed or expired verified identity metadata', t => {
   const auth = createAuth({ directory: directory(t) });
   const profile = auth.establish(identity({ displayName: `  Alice\n\t${'x'.repeat(90)} ` }));
-  assert.equal(profile.user.displayName.length, 80); assert.doesNotMatch(profile.user.displayName, /[\x00-\x1f\x7f]/);
-  assert.equal(auth.establish(identity({ displayName: undefined, email: undefined })).user.displayName, profile.user.displayName);
-  for (const fields of [{ issuer: 'http://tenant.example/' }, { issuer: 'https://name:secret@tenant.example/' },
-    { issuer: 'https://tenant.example/?secret=1' }, { issuer: ' https://tenant.example/' }, { email: 'invalid' },
-    { email: 'a'.repeat(255) + '@example.test' }, { email: {} }, { displayName: {} }, { expiresAt: 0 },
-    { expiresAt: Date.now() - 1 }, { expiresAt: Infinity }, { expiresAt: '1234567890' }]) {
-    assert.throws(() => auth.establish(identity(fields)), error => error.status === 401);
+  assert.equal(profile.user.displayName.length, 80);
+  assert.doesNotMatch(profile.user.displayName, /[\x00-\x1f\x7f]/);
+  assert.equal(
+    auth.establish(identity({ displayName: undefined, email: undefined })).user.displayName,
+    profile.user.displayName,
+  );
+  for (const fields of [
+    { issuer: 'http://tenant.example/' },
+    { issuer: 'https://name:secret@tenant.example/' },
+    { issuer: 'https://tenant.example/?secret=1' },
+    { issuer: ' https://tenant.example/' },
+    { email: 'invalid' },
+    { email: 'a'.repeat(255) + '@example.test' },
+    { email: {} },
+    { displayName: {} },
+    { expiresAt: 0 },
+    { expiresAt: Date.now() - 1 },
+    { expiresAt: Infinity },
+    { expiresAt: '1234567890' },
+  ]) {
+    assert.throws(
+      () => auth.establish(identity(fields)),
+      error => error.status === 401,
+    );
   }
 });
 
 it('bounds session expiry by verified identity expiry and local TTL and persists expiry/logout', t => {
-  const root = directory(t); let current = 1700000000000;
-  const options = { directory: root, sessionTtlMs: 2000, now: () => current }, auth = createAuth(options);
-  const first = auth.establish(identity({ expiresAt: current + 5000 })), second = auth.establish(identity({ expiresAt: current + 1000 }));
-  assert.equal(first.expiresAt, current + 2000); assert.equal(second.expiresAt, current + 1000);
+  const root = directory(t);
+  let current = 1700000000000;
+  const options = { directory: root, sessionTtlMs: 2000, now: () => current },
+    auth = createAuth(options);
+  const first = auth.establish(identity({ expiresAt: current + 5000 })),
+    second = auth.establish(identity({ expiresAt: current + 1000 }));
+  assert.equal(first.expiresAt, current + 2000);
+  assert.equal(second.expiresAt, current + 1000);
   auth.logout(request(first.token));
   const restored = createAuth(options);
-  assert.equal(restored.authenticate(request(first.token)), null); assert.ok(restored.authenticate(request(second.token)));
+  assert.equal(restored.authenticate(request(first.token)), null);
+  assert.ok(restored.authenticate(request(second.token)));
   current += 1000;
   assert.equal(restored.authenticate(request(second.token)), null);
   assert.equal(createAuth(options).authenticate(request(second.token)), null);
@@ -115,26 +220,48 @@ it('limits active sessions per profile and rejects forged or ambiguous cookies',
   const sessions = Array.from({ length: 21 }, () => auth.establish(identity()));
   assert.equal(auth.authenticate(request(sessions[0].token)), null);
   assert.ok(auth.authenticate(request(sessions[1].token)));
-  for (const req of [{}, request('a'.repeat(43)), request('../identities.json'), { headers: { cookie: `threatlint_session=${sessions[20].token}; threatlint_session=${sessions[20].token}` } }]) assert.equal(auth.authenticate(req), null);
+  for (const req of [
+    {},
+    request('a'.repeat(43)),
+    request('../identities.json'),
+    {
+      headers: {
+        cookie: `threatlint_session=${sessions[20].token}; threatlint_session=${sessions[20].token}`,
+      },
+    },
+  ])
+    assert.equal(auth.authenticate(req), null);
 });
 
 it('ignores legacy local accounts/cookies without touching their profiles or linking a matching email', t => {
-  const root = directory(t), legacyId = '00000000-0000-4000-8000-000000000001', oldToken = 'a'.repeat(43);
-  const legacy = JSON.stringify({ version: 1, users: [{ id: legacyId, email: 'alice@example.test', passwordHash: 'legacy-value' }], sessions: [{ token: oldToken, userId: legacyId }] });
+  const root = directory(t),
+    legacyId = '00000000-0000-4000-8000-000000000001',
+    oldToken = 'a'.repeat(43);
+  const legacy = JSON.stringify({
+    version: 1,
+    users: [{ id: legacyId, email: 'alice@example.test', passwordHash: 'legacy-value' }],
+    sessions: [{ token: oldToken, userId: legacyId }],
+  });
   fs.writeFileSync(path.join(root, 'accounts.json'), legacy);
-  const oldProfile = path.join(root, 'profiles', legacyId); fs.mkdirSync(oldProfile, { recursive: true });
+  const oldProfile = path.join(root, 'profiles', legacyId);
+  fs.mkdirSync(oldProfile, { recursive: true });
   fs.writeFileSync(path.join(oldProfile, 'settings.json'), 'untouched local settings');
   const auth = createAuth({ directory: root });
   assert.equal(auth.authenticate(request(oldToken)), null);
-  assert.equal(Object.hasOwn(auth, 'register'), false); assert.equal(Object.hasOwn(auth, 'login'), false);
+  assert.equal(Object.hasOwn(auth, 'register'), false);
+  assert.equal(Object.hasOwn(auth, 'login'), false);
   const federated = auth.establish(identity());
   assert.notEqual(federated.user.id, legacyId);
   assert.equal(fs.readFileSync(path.join(root, 'accounts.json'), 'utf8'), legacy);
-  assert.equal(fs.readFileSync(path.join(oldProfile, 'settings.json'), 'utf8'), 'untouched local settings');
+  assert.equal(
+    fs.readFileSync(path.join(oldProfile, 'settings.json'), 'utf8'),
+    'untouched local settings',
+  );
 });
 
 it('fails closed on corrupt federated state and sets secure HTTP-only cookies', t => {
-  const root = directory(t), file = path.join(root, 'identities.json');
+  const root = directory(t),
+    file = path.join(root, 'identities.json');
   fs.writeFileSync(file, '{ broken private contents');
   assert.throws(() => createAuth({ directory: root }), /original data was preserved/);
   assert.equal(fs.readFileSync(file, 'utf8'), '{ broken private contents');
@@ -146,9 +273,14 @@ it('fails closed on corrupt federated state and sets secure HTTP-only cookies', 
 });
 
 it('gives the same verified person separate personal and company profiles, scoped by immutable organization IDs', t => {
-  const root = directory(t), auth = createAuth({ directory: root });
-  const registry = createCompanies({ companies: [{ slug: 'acme', name: 'Acme', auth0OrganizationId: 'org_Acme' },
-    { slug: 'example', name: 'Example', auth0OrganizationId: 'org_Example' }] });
+  const root = directory(t),
+    auth = createAuth({ directory: root });
+  const registry = createCompanies({
+    companies: [
+      { slug: 'acme', name: 'Acme', auth0OrganizationId: 'org_Acme' },
+      { slug: 'example', name: 'Example', auth0OrganizationId: 'org_Example' },
+    ],
+  });
   const personal = auth.establish(identity());
   const acme = auth.establish(identity({ company: registry.get('acme') }));
   const example = auth.establish(identity({ company: registry.get('example') }));
@@ -156,45 +288,81 @@ it('gives the same verified person separate personal and company profiles, scope
   assert.equal(Object.hasOwn(personal.user, 'company'), false);
   assert.deepEqual(acme.user.company, { slug: 'acme', name: 'Acme', organizationId: 'org_Acme' });
   assert.equal(auth.authenticate(request(acme.token)).user.company.organizationId, 'org_Acme');
-  assert.equal(auth.authenticate(request(example.token)).user.company.organizationId, 'org_Example');
+  assert.equal(
+    auth.authenticate(request(example.token)).user.company.organizationId,
+    'org_Example',
+  );
   auth.logout(request(acme.token));
   assert.equal(auth.authenticate(request(acme.token)), null);
-  assert.ok(auth.authenticate(request(example.token))); assert.ok(auth.authenticate(request(personal.token)));
-  const changed = auth.establish(identity({ company: { slug: 'acme-renamed', name: 'Acme Renamed', organizationId: 'org_Acme' } }));
-  assert.equal(changed.user.id, acme.user.id); assert.equal(changed.user.company.slug, 'acme-renamed');
+  assert.ok(auth.authenticate(request(example.token)));
+  assert.ok(auth.authenticate(request(personal.token)));
+  const changed = auth.establish(
+    identity({
+      company: { slug: 'acme-renamed', name: 'Acme Renamed', organizationId: 'org_Acme' },
+    }),
+  );
+  assert.equal(changed.user.id, acme.user.id);
+  assert.equal(changed.user.company.slug, 'acme-renamed');
   const restored = createAuth({ directory: root });
-  assert.equal(restored.establish(identity({ company: changed.user.company })).user.id, acme.user.id);
+  assert.equal(
+    restored.establish(identity({ company: changed.user.company })).user.id,
+    acme.user.id,
+  );
   assert.equal(restored.establish(identity()).user.id, personal.user.id);
 });
 
 it('preserves version 2 personal UUIDs, sessions and settings when upgrading the identity store', t => {
-  const root = directory(t), first = createAuth({ directory: root }).establish(identity());
-  const filename = path.join(root, 'identities.json'), version2 = JSON.parse(fs.readFileSync(filename, 'utf8'));
-  version2.version = 2; fs.writeFileSync(filename, JSON.stringify(version2));
-  const profile = path.join(root, 'profiles', first.user.id); fs.mkdirSync(profile, { recursive: true });
+  const root = directory(t),
+    first = createAuth({ directory: root }).establish(identity());
+  const filename = path.join(root, 'identities.json'),
+    version2 = JSON.parse(fs.readFileSync(filename, 'utf8'));
+  version2.version = 2;
+  fs.writeFileSync(filename, JSON.stringify(version2));
+  const profile = path.join(root, 'profiles', first.user.id);
+  fs.mkdirSync(profile, { recursive: true });
   fs.writeFileSync(path.join(profile, 'settings.json'), 'existing personal settings');
   const restored = createAuth({ directory: root });
   assert.equal(restored.authenticate(request(first.token)).user.id, first.user.id);
   assert.equal(Object.hasOwn(restored.authenticate(request(first.token)).user, 'company'), false);
-  const company = restored.establish(identity({ company: { slug: 'acme', name: 'Acme', organizationId: 'org_Acme' } }));
+  const company = restored.establish(
+    identity({ company: { slug: 'acme', name: 'Acme', organizationId: 'org_Acme' } }),
+  );
   assert.notEqual(company.user.id, first.user.id);
   assert.equal(restored.establish(identity()).user.id, first.user.id);
   assert.equal(JSON.parse(fs.readFileSync(filename, 'utf8')).version, 3);
-  assert.equal(fs.readFileSync(path.join(profile, 'settings.json'), 'utf8'), 'existing personal settings');
+  assert.equal(
+    fs.readFileSync(path.join(profile, 'settings.json'), 'utf8'),
+    'existing personal settings',
+  );
 });
 
 it('does not infer company membership from client-shaped org fields and rejects corrupt company metadata', t => {
-  const root = directory(t), auth = createAuth({ directory: root }), personal = auth.establish(identity());
-  const untrusted = auth.establish(identity({ org_id: 'org_Attacker', organizationId: 'org_Attacker', slug: 'attacker' }));
-  assert.equal(untrusted.user.id, personal.user.id); assert.equal(Object.hasOwn(untrusted.user, 'company'), false);
-  for (const company of [null, 'acme', { slug: 'acme', name: 'Acme' }, { slug: '../acme', name: 'Acme', organizationId: 'org_Acme' },
-    { slug: 'acme', name: 'Acme', organizationId: 'org_Acme', accessToken: 'forged' }]) {
-    assert.throws(() => auth.establish(identity({ company })), error => error.status === 401);
+  const root = directory(t),
+    auth = createAuth({ directory: root }),
+    personal = auth.establish(identity());
+  const untrusted = auth.establish(
+    identity({ org_id: 'org_Attacker', organizationId: 'org_Attacker', slug: 'attacker' }),
+  );
+  assert.equal(untrusted.user.id, personal.user.id);
+  assert.equal(Object.hasOwn(untrusted.user, 'company'), false);
+  for (const company of [
+    null,
+    'acme',
+    { slug: 'acme', name: 'Acme' },
+    { slug: '../acme', name: 'Acme', organizationId: 'org_Acme' },
+    { slug: 'acme', name: 'Acme', organizationId: 'org_Acme', accessToken: 'forged' },
+  ]) {
+    assert.throws(
+      () => auth.establish(identity({ company })),
+      error => error.status === 401,
+    );
   }
   auth.establish(identity({ company: { slug: 'acme', name: 'Acme', organizationId: 'org_Acme' } }));
-  const filename = path.join(root, 'identities.json'), stored = JSON.parse(fs.readFileSync(filename, 'utf8'));
+  const filename = path.join(root, 'identities.json'),
+    stored = JSON.parse(fs.readFileSync(filename, 'utf8'));
   stored.users.find(user => user.company).company.organizationId = '../invalid';
-  const corrupt = JSON.stringify(stored); fs.writeFileSync(filename, corrupt);
+  const corrupt = JSON.stringify(stored);
+  fs.writeFileSync(filename, corrupt);
   assert.throws(() => createAuth({ directory: root }), /original data was preserved/);
   assert.equal(fs.readFileSync(filename, 'utf8'), corrupt);
 });

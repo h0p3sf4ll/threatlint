@@ -42,8 +42,9 @@ function dataDir(options = {}) {
   fs.writeFileSync(path.join(dir, 'agent-contracts.json'), JSON.stringify(registry));
   const agent = options.agentRaw ?? `---${nl}name: ${AGENT}${nl}---${nl}AGENT BODY${nl}`;
   fs.writeFileSync(path.join(dir, 'agents', `${AGENT}.md`), agent);
-  const skill = options.skillRaw
-    ?? `---${nl}name: ${skillName}${nl}description: "Use it"${nl}---${nl}ALPHA BODY${nl}`;
+  const skill =
+    options.skillRaw ??
+    `---${nl}name: ${skillName}${nl}description: "Use it"${nl}---${nl}ALPHA BODY${nl}`;
   fs.writeFileSync(path.join(dir, 'skills', 'threatlint-alpha', 'SKILL.md'), skill);
   return dir;
 }
@@ -82,46 +83,75 @@ function teamsLoader(files) {
 }
 
 function finding(prefix, label, word) {
-  return `# Report\n\n#### [${prefix}-001] — Synthetic finding\n\n**Severity**: HIGH\n`
-    + `**Confidence**: CONFIRMED\n**${label}**: ${word}\n**Evidence**: \`src/app.js:10\`\n`
-    + 'Proposed fix: validate input.\n';
+  return (
+    `# Report\n\n#### [${prefix}-001] — Synthetic finding\n\n**Severity**: HIGH\n` +
+    `**Confidence**: CONFIRMED\n**${label}**: ${word}\n**Evidence**: \`src/app.js:10\`\n` +
+    'Proposed fix: validate input.\n'
+  );
 }
 
 describe('Feature: the Workbench agent registry fails closed on a bad contract or skill', () => {
-  it('Scenario: Given a valid synthetic registry, when it is loaded, then the prompt is '
-    + 'composed and the contracts are frozen', () => {
-    const { AGENTS, CONTRACTS } = loadAgents(dataDir());
-    assert.ok(AGENTS[AGENT].systemPrompt.startsWith(
-      'AGENT BODY\n\n## Required Skill Workflows\n\n### Required skill: threatlint-alpha\n\n'
-      + 'ALPHA BODY\n\n## Report Writing\n\nPlain.\n\n## Execution and Handoff Contract'));
-    assert.ok(Object.isFrozen(CONTRACTS));
-    assert.ok(Object.isFrozen(CONTRACTS[AGENT]));
-  });
+  it(
+    'Scenario: Given a valid synthetic registry, when it is loaded, then the prompt is ' +
+      'composed and the contracts are frozen',
+    () => {
+      const { AGENTS, CONTRACTS } = loadAgents(dataDir());
+      assert.ok(
+        AGENTS[AGENT].systemPrompt.startsWith(
+          'AGENT BODY\n\n## Required Skill Workflows\n\n### Required skill: threatlint-alpha\n\n' +
+            'ALPHA BODY\n\n## Report Writing\n\nPlain.\n\n## Execution and Handoff Contract',
+        ),
+      );
+      assert.ok(Object.isFrozen(CONTRACTS));
+      assert.ok(Object.isFrozen(CONTRACTS[AGENT]));
+    },
+  );
 
   const refusals = [
     ['schema version 2', { schema: 2 }, /cover exactly the canonical agent registry/],
     ['no contract for the agent', { contracts: {} }, /cover exactly/],
-    ['an extra contract', { contracts: { [AGENT]: CONTRACT, 'appsec-extra': CONTRACT } },
-      /cover exactly/],
-    ['an unknown evidence mode', { contracts: { [AGENT]: { ...CONTRACT, evidenceMode: 'model' } } },
-      new RegExp(`Invalid agent contract: ${AGENT}`)],
-    ['blank inputs', { contracts: { [AGENT]: { ...CONTRACT, inputs: '  ' } } },
-      /Invalid agent contract/],
-    ['non-text outputs', { contracts: { [AGENT]: { ...CONTRACT, outputs: 3 } } },
-      /Invalid agent contract/],
+    [
+      'an extra contract',
+      { contracts: { [AGENT]: CONTRACT, 'appsec-extra': CONTRACT } },
+      /cover exactly/,
+    ],
+    [
+      'an unknown evidence mode',
+      { contracts: { [AGENT]: { ...CONTRACT, evidenceMode: 'model' } } },
+      new RegExp(`Invalid agent contract: ${AGENT}`),
+    ],
+    [
+      'blank inputs',
+      { contracts: { [AGENT]: { ...CONTRACT, inputs: '  ' } } },
+      /Invalid agent contract/,
+    ],
+    [
+      'non-text outputs',
+      { contracts: { [AGENT]: { ...CONTRACT, outputs: 3 } } },
+      /Invalid agent contract/,
+    ],
     ['a traversal skill ID', { skillId: '../threatlint-alpha' }, /Invalid skill: \.\.\/threatlint/],
-    ['a skill whose name differs from its folder', { skillName: 'threatlint-beta' },
-      /Invalid skill definition: threatlint-alpha/],
-    ['an agent file without frontmatter', { agentRaw: 'AGENT BODY\n' },
-      /Missing Markdown frontmatter/],
-    ['a skill without a description',
+    [
+      'a skill whose name differs from its folder',
+      { skillName: 'threatlint-beta' },
+      /Invalid skill definition: threatlint-alpha/,
+    ],
+    [
+      'an agent file without frontmatter',
+      { agentRaw: 'AGENT BODY\n' },
+      /Missing Markdown frontmatter/,
+    ],
+    [
+      'a skill without a description',
       { skillRaw: '---\nname: threatlint-alpha\n---\nALPHA BODY\n' },
-      /Invalid skill definition: threatlint-alpha/],
-    ['a skill with an empty body',
+      /Invalid skill definition: threatlint-alpha/,
+    ],
+    [
+      'a skill with an empty body',
       { skillRaw: '---\nname: threatlint-alpha\ndescription: "Use it"\n---\n\n' },
-      /Invalid skill definition: threatlint-alpha/],
-    ['a declared skill whose SKILL.md is missing', { skillId: 'threatlint-missing' },
-      /ENOENT/],
+      /Invalid skill definition: threatlint-alpha/,
+    ],
+    ['a declared skill whose SKILL.md is missing', { skillId: 'threatlint-missing' }, /ENOENT/],
   ];
   for (const [name, options, message] of refusals) {
     it(`Scenario: Given ${name}, when the registry is loaded, then loading throws`, () => {
@@ -129,13 +159,16 @@ describe('Feature: the Workbench agent registry fails closed on a bad contract o
     });
   }
 
-  it('Scenario: Given agent and skill files with CRLF line endings, when loaded, then no '
-    + 'frontmatter reaches the prompt', () => {
-    const { AGENTS } = loadAgents(dataDir({ newline: '\r\n' }));
-    const prompt = AGENTS[AGENT].systemPrompt;
-    assert.ok(prompt.startsWith('AGENT BODY\n\n## Required Skill Workflows'));
-    assert.doesNotMatch(prompt, /name:|^---/m);
-  });
+  it(
+    'Scenario: Given agent and skill files with CRLF line endings, when loaded, then no ' +
+      'frontmatter reaches the prompt',
+    () => {
+      const { AGENTS } = loadAgents(dataDir({ newline: '\r\n' }));
+      const prompt = AGENTS[AGENT].systemPrompt;
+      assert.ok(prompt.startsWith('AGENT BODY\n\n## Required Skill Workflows'));
+      assert.doesNotMatch(prompt, /name:|^---/m);
+    },
+  );
 });
 
 describe('Feature: the Teams prompt loader reads the shared registry', () => {
@@ -150,86 +183,115 @@ describe('Feature: the Teams prompt loader reads the shared registry', () => {
     ['a non-string ID', ['threatlint-alpha']],
   ];
   for (const [name, badId] of badIds) {
-    it(`Scenario: Given a registry skill ID with ${name}, when the Teams prompt is loaded, then `
-      + 'loading throws and no file outside the skills folder is read', () => {
-      const root = path.join(path.sep, 'data');
-      const outside = path.normalize(path.join(root, '..', 'escape', 'SKILL.md'));
-      const alpha = path.join(root, 'skills', 'threatlint-alpha', 'SKILL.md');
-      const agentFile = path.join(root, 'agents', `${AGENT}.md`);
-      const registryFile = path.join(root, 'agent-skills.json');
-      const files = {
-        [agentFile]: `---\nname: ${AGENT}\n---\nAGENT BODY\n`,
-        [registryFile]: JSON.stringify({ [AGENT]: ['threatlint-alpha', badId] }),
-        [alpha]: '---\nname: threatlint-alpha\n---\nALPHA BODY\n',
-        [outside]: 'SMUGGLED OUTSIDE TEXT',
-      };
-      const { load, reads } = teamsLoader(files);
-      assert.throws(() => load(AGENT), /Invalid skill ID in registry for appsec-threat-modeler/);
-      assert.deepEqual(reads.filter(file => ![agentFile, registryFile, alpha].includes(file)), []);
-    });
+    it(
+      `Scenario: Given a registry skill ID with ${name}, when the Teams prompt is loaded, then ` +
+        'loading throws and no file outside the skills folder is read',
+      () => {
+        const root = path.join(path.sep, 'data');
+        const outside = path.normalize(path.join(root, '..', 'escape', 'SKILL.md'));
+        const alpha = path.join(root, 'skills', 'threatlint-alpha', 'SKILL.md');
+        const agentFile = path.join(root, 'agents', `${AGENT}.md`);
+        const registryFile = path.join(root, 'agent-skills.json');
+        const files = {
+          [agentFile]: `---\nname: ${AGENT}\n---\nAGENT BODY\n`,
+          [registryFile]: JSON.stringify({ [AGENT]: ['threatlint-alpha', badId] }),
+          [alpha]: '---\nname: threatlint-alpha\n---\nALPHA BODY\n',
+          [outside]: 'SMUGGLED OUTSIDE TEXT',
+        };
+        const { load, reads } = teamsLoader(files);
+        assert.throws(() => load(AGENT), /Invalid skill ID in registry for appsec-threat-modeler/);
+        assert.deepEqual(
+          reads.filter(file => ![agentFile, registryFile, alpha].includes(file)),
+          [],
+        );
+      },
+    );
   }
 
   // Defect, pinned as it is today: the Teams loader strips only LF frontmatter, so a CRLF
   // agent or skill file leaks its frontmatter (agents.cjs and skills.py accept CRLF).
-  it('Scenario: Given CRLF agent and skill files, when the Teams prompt is loaded, then the '
-    + 'frontmatter stays in the prompt', () => {
-    const root = path.join(path.sep, 'data');
-    const files = {
-      [path.join(root, 'agents', `${AGENT}.md`)]: `---\r\nname: ${AGENT}\r\n---\r\nAGENT BODY\r\n`,
-      [path.join(root, 'agent-skills.json')]: JSON.stringify({ [AGENT]: ['threatlint-alpha'] }),
-      [path.join(root, 'skills', 'threatlint-alpha', 'SKILL.md')]:
-        '---\r\nname: threatlint-alpha\r\n---\r\nALPHA BODY\r\n',
-    };
-    const prompt = teamsLoader(files).load(AGENT);
-    assert.ok(prompt.startsWith(`---\r\nname: ${AGENT}`));
-    assert.match(prompt, /name: threatlint-alpha/);
-  });
+  it(
+    'Scenario: Given CRLF agent and skill files, when the Teams prompt is loaded, then the ' +
+      'frontmatter stays in the prompt',
+    () => {
+      const root = path.join(path.sep, 'data');
+      const files = {
+        [path.join(root, 'agents', `${AGENT}.md`)]:
+          `---\r\nname: ${AGENT}\r\n---\r\nAGENT BODY\r\n`,
+        [path.join(root, 'agent-skills.json')]: JSON.stringify({ [AGENT]: ['threatlint-alpha'] }),
+        [path.join(root, 'skills', 'threatlint-alpha', 'SKILL.md')]:
+          '---\r\nname: threatlint-alpha\r\n---\r\nALPHA BODY\r\n',
+      };
+      const prompt = teamsLoader(files).load(AGENT);
+      assert.ok(prompt.startsWith(`---\r\nname: ${AGENT}`));
+      assert.match(prompt, /name: threatlint-alpha/);
+    },
+  );
 });
 
 describe('Feature: the verdict words agents are told to use are the words the parser reads', () => {
   const { AGENTS } = loadAgents();
   const vocabularies = [
     ['appsec-verify-fix', 'VF', ['REMEDIATED', 'PARTIALLY FIXED', 'STILL PRESENT', 'REGRESSED']],
-    ['appsec-threat-delta', 'TD',
-      ['RESOLVED', 'PARTIALLY FIXED', 'STILL PRESENT', 'REGRESSED', 'NEW', 'CANT ASSESS']],
+    [
+      'appsec-threat-delta',
+      'TD',
+      ['RESOLVED', 'PARTIALLY FIXED', 'STILL PRESENT', 'REGRESSED', 'NEW', 'CANT ASSESS'],
+    ],
   ];
   for (const [agentId, prefix, words] of vocabularies) {
     for (const word of words) {
-      it(`Scenario: Given ${agentId}, when a finding reports Verdict ${word}, then the prompt `
-        + 'defines the word and the parser reads it as the disposition', () => {
-        // The verdict-definition table row, not any mention of the word anywhere in the prompt.
-        assert.ok(AGENTS[agentId].systemPrompt.includes(`\n| **${word}** | `));
-        const [parsed] = parseReport(finding(prefix, 'Verdict', word), agentId).findings;
-        assert.equal(parsed.disposition, word);
-      });
+      it(
+        `Scenario: Given ${agentId}, when a finding reports Verdict ${word}, then the prompt ` +
+          'defines the word and the parser reads it as the disposition',
+        () => {
+          // The verdict-definition table row, not any mention of the word anywhere in the prompt.
+          assert.ok(AGENTS[agentId].systemPrompt.includes(`\n| **${word}** | `));
+          const [parsed] = parseReport(finding(prefix, 'Verdict', word), agentId).findings;
+          assert.equal(parsed.disposition, word);
+        },
+      );
     }
   }
 
-  it('Scenario: Given appsec-verify-fix, when its report template is read, then the Verdict '
-    + 'field offers exactly the four parsed verdict words', () => {
-    assert.ok(AGENTS['appsec-verify-fix'].systemPrompt.includes(
-      '\n**Verdict**: REMEDIATED / PARTIALLY FIXED / STILL PRESENT / REGRESSED\n'));
-  });
+  it(
+    'Scenario: Given appsec-verify-fix, when its report template is read, then the Verdict ' +
+      'field offers exactly the four parsed verdict words',
+    () => {
+      assert.ok(
+        AGENTS['appsec-verify-fix'].systemPrompt.includes(
+          '\n**Verdict**: REMEDIATED / PARTIALLY FIXED / STILL PRESENT / REGRESSED\n',
+        ),
+      );
+    },
+  );
 
   // Defect, pinned as it is today: the threat-delta report template labels the field
   // "Current Verdict", which the parser does not read, so its verdict is lost.
-  it('Scenario: Given a threat-delta finding written to its template label, when parsed, then '
-    + 'no disposition is read', () => {
-    assert.match(AGENTS['appsec-threat-delta'].systemPrompt, /\*\*Current Verdict\*\*:/);
-    const report = finding('TD', 'Current Verdict', 'RESOLVED');
-    const [parsed] = parseReport(report, 'appsec-threat-delta').findings;
-    assert.equal(parsed.disposition, '');
-  });
+  it(
+    'Scenario: Given a threat-delta finding written to its template label, when parsed, then ' +
+      'no disposition is read',
+    () => {
+      assert.match(AGENTS['appsec-threat-delta'].systemPrompt, /\*\*Current Verdict\*\*:/);
+      const report = finding('TD', 'Current Verdict', 'RESOLVED');
+      const [parsed] = parseReport(report, 'appsec-threat-delta').findings;
+      assert.equal(parsed.disposition, '');
+    },
+  );
 
-  it('Scenario: Given the FP reviewer, when a FALSE POSITIVE rests on a conservative default, '
-    + 'then the parser keeps it an unverified TRUE POSITIVE', () => {
-    const prompt = AGENTS['appsec-fp-reviewer'].systemPrompt;
-    assert.ok(prompt.includes('**Disposition**: TRUE POSITIVE | FALSE POSITIVE'));
-    assert.ok(prompt.includes('CONSERVATIVE DEFAULT'));
-    const report = `${finding('FP', 'Disposition', 'FALSE POSITIVE')}`
-      + '**Decision basis**: CONSERVATIVE DEFAULT\n';
-    const [parsed] = parseReport(report, 'appsec-fp-reviewer').findings;
-    assert.equal(parsed.disposition, 'TRUE POSITIVE');
-    assert.equal(parsed.unverified, true);
-  });
+  it(
+    'Scenario: Given the FP reviewer, when a FALSE POSITIVE rests on a conservative default, ' +
+      'then the parser keeps it an unverified TRUE POSITIVE',
+    () => {
+      const prompt = AGENTS['appsec-fp-reviewer'].systemPrompt;
+      assert.ok(prompt.includes('**Disposition**: TRUE POSITIVE | FALSE POSITIVE'));
+      assert.ok(prompt.includes('CONSERVATIVE DEFAULT'));
+      const report =
+        `${finding('FP', 'Disposition', 'FALSE POSITIVE')}` +
+        '**Decision basis**: CONSERVATIVE DEFAULT\n';
+      const [parsed] = parseReport(report, 'appsec-fp-reviewer').findings;
+      assert.equal(parsed.disposition, 'TRUE POSITIVE');
+      assert.equal(parsed.unverified, true);
+    },
+  );
 });

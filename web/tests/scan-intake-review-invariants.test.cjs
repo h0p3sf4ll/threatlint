@@ -75,55 +75,61 @@ function trySymlink(t, target, link, type) {
 }
 
 describe('Feature: reviewed scanner policies', () => {
-  it('Scenario: Given a reviewed file, when its policy is saved, then the record is bound to the '
-    + 'real repository and the sha256 of the file bytes', t => {
-    const { repo, state, session, target, file } = policyFixture(t);
-    const policies = createScannerPolicies(state);
-    const saved = policies.save(session, target('package-lock.json'), FOREVER, 'r1', 'FP-001');
-    assert.equal(saved, true);
-    const [record] = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const bytes = fs.readFileSync(path.join(repo, 'package-lock.json'));
-    assert.deepEqual(record, {
-      repository: fs.realpathSync(repo),
-      path: 'package-lock.json',
-      kind: 'vulnerabilities',
-      id: 'CVE-2026-1111',
-      purl: null,
-      fileHash: crypto.createHash('sha256').update(bytes).digest('hex'),
-      expires: FOREVER,
-      reportId: 'r1',
-      findingId: 'FP-001',
-    });
-    assert.deepEqual(fs.readdirSync(state), ['reviewed-scanner-policies.json']);
-  });
+  it(
+    'Scenario: Given a reviewed file, when its policy is saved, then the record is bound to the ' +
+      'real repository and the sha256 of the file bytes',
+    t => {
+      const { repo, state, session, target, file } = policyFixture(t);
+      const policies = createScannerPolicies(state);
+      const saved = policies.save(session, target('package-lock.json'), FOREVER, 'r1', 'FP-001');
+      assert.equal(saved, true);
+      const [record] = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const bytes = fs.readFileSync(path.join(repo, 'package-lock.json'));
+      assert.deepEqual(record, {
+        repository: fs.realpathSync(repo),
+        path: 'package-lock.json',
+        kind: 'vulnerabilities',
+        id: 'CVE-2026-1111',
+        purl: null,
+        fileHash: crypto.createHash('sha256').update(bytes).digest('hex'),
+        expires: FOREVER,
+        reportId: 'r1',
+        findingId: 'FP-001',
+      });
+      assert.deepEqual(fs.readdirSync(state), ['reviewed-scanner-policies.json']);
+    },
+  );
 
-  it('Scenario: Given an unsafe target, when a policy is saved, then it is refused and '
-    + 'nothing is written', t => {
-    const { root, repo, state, session, target, file } = policyFixture(t);
-    fs.writeFileSync(path.join(repo, 'large.bin'), Buffer.alloc(1024 * 1024 + 1));
-    const policies = createScannerPolicies(state);
-    const refused = [
-      path.join(repo, 'package-lock.json'),
-      '../outside.txt',
-      './package-lock.json',
-      'sub/../package-lock.json',
-      'sub',
-      'missing.json',
-      'large.bin',
-    ];
-    for (const relative of refused) {
-      const saved = policies.save(session, target(relative), FOREVER, 'r', 'FP-1');
-      assert.equal(saved, false, relative);
-    }
-    const imported = { repoPath: repo, provenance: { kind: 'scan-import' } };
-    const lock = target('package-lock.json');
-    assert.equal(policies.save(imported, lock, FOREVER, 'r', 'FP-1'), false);
-    assert.equal(policies.save(null, lock, FOREVER, 'r', 'FP-1'), false);
-    const stateless = createScannerPolicies(null);
-    assert.equal(stateless.save(session, lock, FOREVER, 'r', 'FP-1'), false);
-    assert.equal(fs.existsSync(file), false);
-    assert.ok(fs.existsSync(path.join(root, 'outside.txt')));
-  });
+  it(
+    'Scenario: Given an unsafe target, when a policy is saved, then it is refused and ' +
+      'nothing is written',
+    t => {
+      const { root, repo, state, session, target, file } = policyFixture(t);
+      fs.writeFileSync(path.join(repo, 'large.bin'), Buffer.alloc(1024 * 1024 + 1));
+      const policies = createScannerPolicies(state);
+      const refused = [
+        path.join(repo, 'package-lock.json'),
+        '../outside.txt',
+        './package-lock.json',
+        'sub/../package-lock.json',
+        'sub',
+        'missing.json',
+        'large.bin',
+      ];
+      for (const relative of refused) {
+        const saved = policies.save(session, target(relative), FOREVER, 'r', 'FP-1');
+        assert.equal(saved, false, relative);
+      }
+      const imported = { repoPath: repo, provenance: { kind: 'scan-import' } };
+      const lock = target('package-lock.json');
+      assert.equal(policies.save(imported, lock, FOREVER, 'r', 'FP-1'), false);
+      assert.equal(policies.save(null, lock, FOREVER, 'r', 'FP-1'), false);
+      const stateless = createScannerPolicies(null);
+      assert.equal(stateless.save(session, lock, FOREVER, 'r', 'FP-1'), false);
+      assert.equal(fs.existsSync(file), false);
+      assert.ok(fs.existsSync(path.join(root, 'outside.txt')));
+    },
+  );
 
   it('Scenario: Given a symlinked file, when a policy is saved, then it is refused', t => {
     const { repo, state, session, target, file } = policyFixture(t);
@@ -134,70 +140,92 @@ describe('Feature: reviewed scanner policies', () => {
     assert.equal(fs.existsSync(file), false);
   });
 
-  it('Scenario: Given a directory link that leaves the repository, when a policy for a file '
-    + 'under it is saved, then its real path is outside and it is refused', t => {
-    const { root, repo, state, session, target, file } = policyFixture(t);
-    const outside = path.join(root, 'elsewhere');
-    fs.mkdirSync(outside);
-    fs.writeFileSync(path.join(outside, 'package-lock.json'), '{}');
-    // A junction needs no privilege on Windows; other platforms ignore the type.
-    if (!trySymlink(t, outside, path.join(repo, 'escape'), 'junction')) return;
-    const policies = createScannerPolicies(state);
-    const saved = policies.save(session, target('escape/package-lock.json'), FOREVER, 'r', 'FP-1');
-    assert.equal(saved, false);
-    assert.equal(fs.existsSync(file), false);
-  });
-
-  it('Scenario: Given a Windows-style relative path, when a policy is saved, then it is stored '
-    + 'with forward slashes', t => {
-    const { state, session, target } = policyFixture(t);
-    const policies = createScannerPolicies(state);
-    assert.equal(policies.save(session, target('sub\\file.txt'), FOREVER, 'r', 'FP-1'), true);
-    assert.deepEqual(policies.forSession(session).map(entry => entry.path), ['sub/file.txt']);
-  });
-
-  it('Scenario: Given saved policies, when a session asks for them, then only unexpired ones for '
-    + 'its own repository come back, without the repository path, and survive a restart', t => {
-    const { root, state, session, target } = policyFixture(t);
-    const other = path.join(root, 'other');
-    fs.mkdirSync(other);
-    fs.writeFileSync(path.join(other, 'package-lock.json'), '{}');
-    const policies = createScannerPolicies(state);
-    policies.save(session, target('package-lock.json'), FOREVER, 'r1', 'FP-001');
-    const expired = { ...target('sub/file.txt'), rule: 'OLD' };
-    policies.save(session, expired, '2000-01-01', 'r1', 'FP-002');
-    policies.save({ repoPath: other }, target('package-lock.json'), FOREVER, 'r2', 'FP-003');
-    policies.save(session, target('package-lock.json'), FOREVER, 'r3', 'FP-004');
-    const reloaded = createScannerPolicies(state);
-    const visible = reloaded.forSession(session);
-    const listed = visible.map(entry => [entry.path, entry.reportId]);
-    assert.deepEqual(listed, [['package-lock.json', 'r3']]);
-    assert.ok(visible.every(entry => !Object.hasOwn(entry, 'repository')));
-    assert.deepEqual(reloaded.forSession(null), []);
-  });
-
-  it('Scenario: Given 2000 saved policies, when another is saved, then the limit refuses it',
+  it(
+    'Scenario: Given a directory link that leaves the repository, when a policy for a file ' +
+      'under it is saved, then its real path is outside and it is refused',
     t => {
-      const { state, session, target, file } = policyFixture(t);
-      fs.mkdirSync(state, { recursive: true });
-      const entry = index => ({ repository: 'x', path: `f${index}` });
-      const filler = Array.from({ length: 2000 }, (_, index) => entry(index));
-      fs.writeFileSync(file, JSON.stringify(filler));
+      const { root, repo, state, session, target, file } = policyFixture(t);
+      const outside = path.join(root, 'elsewhere');
+      fs.mkdirSync(outside);
+      fs.writeFileSync(path.join(outside, 'package-lock.json'), '{}');
+      // A junction needs no privilege on Windows; other platforms ignore the type.
+      if (!trySymlink(t, outside, path.join(repo, 'escape'), 'junction')) return;
       const policies = createScannerPolicies(state);
-      const lock = target('package-lock.json');
-      assert.throws(() => policies.save(session, lock, FOREVER, 'r', 'FP-1'),
-        /Reviewed scanner policy limit reached/);
-      assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).length, 2000);
-    });
+      const saved = policies.save(
+        session,
+        target('escape/package-lock.json'),
+        FOREVER,
+        'r',
+        'FP-1',
+      );
+      assert.equal(saved, false);
+      assert.equal(fs.existsSync(file), false);
+    },
+  );
 
-  it('Scenario: Given a saved policy on POSIX, when it is written, then the file is owner-only',
-    { skip: WINDOWS_MODES }, t => {
+  it(
+    'Scenario: Given a Windows-style relative path, when a policy is saved, then it is stored ' +
+      'with forward slashes',
+    t => {
+      const { state, session, target } = policyFixture(t);
+      const policies = createScannerPolicies(state);
+      assert.equal(policies.save(session, target('sub\\file.txt'), FOREVER, 'r', 'FP-1'), true);
+      assert.deepEqual(
+        policies.forSession(session).map(entry => entry.path),
+        ['sub/file.txt'],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given saved policies, when a session asks for them, then only unexpired ones for ' +
+      'its own repository come back, without the repository path, and survive a restart',
+    t => {
+      const { root, state, session, target } = policyFixture(t);
+      const other = path.join(root, 'other');
+      fs.mkdirSync(other);
+      fs.writeFileSync(path.join(other, 'package-lock.json'), '{}');
+      const policies = createScannerPolicies(state);
+      policies.save(session, target('package-lock.json'), FOREVER, 'r1', 'FP-001');
+      const expired = { ...target('sub/file.txt'), rule: 'OLD' };
+      policies.save(session, expired, '2000-01-01', 'r1', 'FP-002');
+      policies.save({ repoPath: other }, target('package-lock.json'), FOREVER, 'r2', 'FP-003');
+      policies.save(session, target('package-lock.json'), FOREVER, 'r3', 'FP-004');
+      const reloaded = createScannerPolicies(state);
+      const visible = reloaded.forSession(session);
+      const listed = visible.map(entry => [entry.path, entry.reportId]);
+      assert.deepEqual(listed, [['package-lock.json', 'r3']]);
+      assert.ok(visible.every(entry => !Object.hasOwn(entry, 'repository')));
+      assert.deepEqual(reloaded.forSession(null), []);
+    },
+  );
+
+  it('Scenario: Given 2000 saved policies, when another is saved, then the limit refuses it', t => {
+    const { state, session, target, file } = policyFixture(t);
+    fs.mkdirSync(state, { recursive: true });
+    const entry = index => ({ repository: 'x', path: `f${index}` });
+    const filler = Array.from({ length: 2000 }, (_, index) => entry(index));
+    fs.writeFileSync(file, JSON.stringify(filler));
+    const policies = createScannerPolicies(state);
+    const lock = target('package-lock.json');
+    assert.throws(
+      () => policies.save(session, lock, FOREVER, 'r', 'FP-1'),
+      /Reviewed scanner policy limit reached/,
+    );
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).length, 2000);
+  });
+
+  it(
+    'Scenario: Given a saved policy on POSIX, when it is written, then the file is owner-only',
+    { skip: WINDOWS_MODES },
+    t => {
       const { state, session, target, file } = policyFixture(t);
       const lock = target('package-lock.json');
       createScannerPolicies(state).save(session, lock, FOREVER, 'r', 'FP-1');
       // Exact: the new temporary file is created with the open mode 0o600, then renamed.
       assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-    });
+    },
+  );
 });
 
 describe('Feature: scanner review batches', () => {
@@ -222,17 +250,18 @@ describe('Feature: scanner review batches', () => {
     };
   }
 
-  const report = reference => [
-    '# FP Review',
-    '',
-    '#### [FP-001] — finding',
-    `**Original finding**: ${reference}; rule.x; Semgrep; config/app.yaml:1`,
-    '**Disposition**: TRUE POSITIVE',
-    '**Severity**: HIGH',
-    '**Confidence**: CONFIRMED',
-    `**Evidence**: config/app.yaml:1 holds the live token ${SECRET}.`,
-    '',
-  ].join('\n');
+  const report = reference =>
+    [
+      '# FP Review',
+      '',
+      '#### [FP-001] — finding',
+      `**Original finding**: ${reference}; rule.x; Semgrep; config/app.yaml:1`,
+      '**Disposition**: TRUE POSITIVE',
+      '**Severity**: HIGH',
+      '**Confidence**: CONFIRMED',
+      `**Evidence**: config/app.yaml:1 holds the live token ${SECRET}.`,
+      '',
+    ].join('\n');
 
   async function runBatch(t, message, runProvider) {
     const calls = [];
@@ -263,89 +292,117 @@ describe('Feature: scanner review batches', () => {
     });
   }
 
-  it('Scenario: Given a reviewed and a failed finding, when the batch ends, then both checkouts '
-    + 'and review sessions are deleted and the credential value is redacted from the report',
-  async t => {
-    const provider = async args => {
-      if (args.userMessage.includes('DOJO-1202')) throw new Error('synthetic model failure');
-      return report('DOJO-1201');
-    };
-    // Records each deletion and passes it through to the real fs.rmSync.
-    const removals = t.mock.method(fs, 'rmSync');
-    const { harness, calls, events } = await runBatch(t, { references: '1201,1202' }, provider);
-    const items = events.filter(event => event.type === 'scanner_item' && event.done);
-    const final = Object.fromEntries(items.map(event => [event.reference, event]));
-    assert.equal(final['DOJO-1201'].stage, 'reported');
-    assert.match(final['DOJO-1201'].detail, /\(1 credential value redacted\)/);
-    assert.equal(final['DOJO-1202'].stage, 'error');
-    const checkouts = calls.filter(args => args[1] === 'checkout')
-      .map(args => args[args.indexOf('--dir') + 1]);
-    assert.equal(checkouts.length, 2);
-    for (const repo of checkouts) assert.equal(fs.existsSync(path.dirname(repo)), false, repo);
-    // A Windows checkout can be briefly locked by a scanner or antivirus; deletion retries.
-    for (const repo of checkouts) {
-      const work = path.resolve(path.dirname(repo));
-      const deletions = removals.mock.calls
-        .filter(call => path.resolve(String(call.arguments[0])) === work)
-        .map(call => call.arguments[1] || {});
-      assert.ok(deletions.length >= 1, `${work} was never passed to fs.rmSync`);
-      for (const options of deletions) {
-        assert.equal(options.recursive, true);
-        assert.equal(options.force, true);
-        assert.ok(options.maxRetries >= 1, `deleting ${work} does not retry`);
+  it(
+    'Scenario: Given a reviewed and a failed finding, when the batch ends, then both checkouts ' +
+      'and review sessions are deleted and the credential value is redacted from the report',
+    async t => {
+      const provider = async args => {
+        if (args.userMessage.includes('DOJO-1202')) throw new Error('synthetic model failure');
+        return report('DOJO-1201');
+      };
+      // Records each deletion and passes it through to the real fs.rmSync.
+      const removals = t.mock.method(fs, 'rmSync');
+      const { harness, calls, events } = await runBatch(t, { references: '1201,1202' }, provider);
+      const items = events.filter(event => event.type === 'scanner_item' && event.done);
+      const final = Object.fromEntries(items.map(event => [event.reference, event]));
+      assert.equal(final['DOJO-1201'].stage, 'reported');
+      assert.match(final['DOJO-1201'].detail, /\(1 credential value redacted\)/);
+      assert.equal(final['DOJO-1202'].stage, 'error');
+      const checkouts = calls
+        .filter(args => args[1] === 'checkout')
+        .map(args => args[args.indexOf('--dir') + 1]);
+      assert.equal(checkouts.length, 2);
+      for (const repo of checkouts) assert.equal(fs.existsSync(path.dirname(repo)), false, repo);
+      // A Windows checkout can be briefly locked by a scanner or antivirus; deletion retries.
+      for (const repo of checkouts) {
+        const work = path.resolve(path.dirname(repo));
+        const deletions = removals.mock.calls
+          .filter(call => path.resolve(String(call.arguments[0])) === work)
+          .map(call => call.arguments[1] || {});
+        assert.ok(deletions.length >= 1, `${work} was never passed to fs.rmSync`);
+        for (const options of deletions) {
+          assert.equal(options.recursive, true);
+          assert.equal(options.force, true);
+          assert.ok(options.maxRetries >= 1, `deleting ${work} does not retry`);
+        }
       }
-    }
-    const sessions = [...harness.workbench.store.sessions.values()];
-    const repositories = sessions.map(session => session.repoPath);
-    assert.ok(checkouts.every(repo => !repositories.includes(repo)), 'a session kept a checkout');
-    const saved = filesUnder(harness.storage).filter(file => file.endsWith('.md'));
-    assert.ok(saved.length >= 1);
-    for (const file of filesUnder(harness.root)) {
-      assert.ok(!fs.readFileSync(file).includes(SECRET), `${file} keeps the credential value`);
-    }
-    assert.ok(saved.some(file => fs.readFileSync(file, 'utf8').includes('[REDACTED]')));
-  });
+      const sessions = [...harness.workbench.store.sessions.values()];
+      const repositories = sessions.map(session => session.repoPath);
+      assert.ok(
+        checkouts.every(repo => !repositories.includes(repo)),
+        'a session kept a checkout',
+      );
+      const saved = filesUnder(harness.storage).filter(file => file.endsWith('.md'));
+      assert.ok(saved.length >= 1);
+      for (const file of filesUnder(harness.root)) {
+        assert.ok(!fs.readFileSync(file).includes(SECRET), `${file} keeps the credential value`);
+      }
+      assert.ok(saved.some(file => fs.readFileSync(file, 'utf8').includes('[REDACTED]')));
+    },
+  );
 
   // A profile that starts with "-" would reach argv as an option-like value; it is refused before
   // the CLI runs, as reviewSemgrepAvit refuses it.
-  it('Scenario: Given an AWS profile that starts with "-", when a scanner batch runs, '
-    + 'then it is refused before the CLI runs', async t => {
-    for (const awsProfile of ['--yes', '-p', '-', '--aws-profile=prod']) {
-      const { calls, events } = await runBatch(t, { references: '1201', awsProfile },
-        async () => report('DOJO-1201'));
-      const last = events.at(-1);
-      assert.equal(last.type, 'scanner_batch_error', awsProfile);
-      assert.equal(last.message, 'Invalid AWS profile name', awsProfile);
-      assert.deepEqual(calls, [], awsProfile);
-    }
-  });
+  it(
+    'Scenario: Given an AWS profile that starts with "-", when a scanner batch runs, ' +
+      'then it is refused before the CLI runs',
+    async t => {
+      for (const awsProfile of ['--yes', '-p', '-', '--aws-profile=prod']) {
+        const { calls, events } = await runBatch(t, { references: '1201', awsProfile }, async () =>
+          report('DOJO-1201'),
+        );
+        const last = events.at(-1);
+        assert.equal(last.type, 'scanner_batch_error', awsProfile);
+        assert.equal(last.message, 'Invalid AWS profile name', awsProfile);
+        assert.deepEqual(calls, [], awsProfile);
+      }
+    },
+  );
 
-  it('Scenario: Given an AWS profile outside the allowed characters, when a scanner batch runs, '
-    + 'then it is silently left out of argv', async t => {
-    const { calls } = await runBatch(t, { references: '1201', awsProfile: 'bad profile;rm' },
-      async () => report('DOJO-1201'));
-    assert.ok(calls.length >= 2);
-    assert.ok(calls.every(args => !args.includes('--aws-profile')));
-  });
+  it(
+    'Scenario: Given an AWS profile outside the allowed characters, when a scanner batch runs, ' +
+      'then it is silently left out of argv',
+    async t => {
+      const { calls } = await runBatch(
+        t,
+        { references: '1201', awsProfile: 'bad profile;rm' },
+        async () => report('DOJO-1201'),
+      );
+      assert.ok(calls.length >= 2);
+      assert.ok(calls.every(args => !args.includes('--aws-profile')));
+    },
+  );
 
   // No filter value may start with "-": it would reach argv as an option-like value.
-  it('Scenario: Given a filter value that starts with "-", when fetch arguments are built, '
-    + 'then it is refused, whether it is a tag, a project key or a branch-like value', () => {
-    for (const tags of ['--yes', '-p', '-', 'web, --yes', ['web', ' -x ']]) {
-      assert.throws(() => filterArgs('dojo', { tags }), /Tags may contain/, String(tags));
-    }
-    for (const project of ['-x', '--yes', ' --yes ', '-']) {
-      assert.throws(() => filterArgs('sonar', { project }), /Not a SonarQube project key/, project);
-    }
-    for (const key of ['branch', 'pullRequest', 'organization']) {
-      assert.throws(() => filterArgs('sonar', { project: 'web', [key]: '-x' }), /Not a valid/);
-    }
-    assert.deepEqual(filterArgs('dojo', { tags: 'web-app' }), ['--tag', 'web-app']);
-    assert.deepEqual(filterArgs('sonar', { project: 'org:web-app' }), ['--project', 'org:web-app']);
-    assert.throws(() => filterArgs('dojo', { tags: 'a;b' }), /Tags may contain/);
-    assert.throws(() => filterArgs('dojo', { product: 3, severity: 'Urgent' }),
-      /severity must be/);
-  });
+  it(
+    'Scenario: Given a filter value that starts with "-", when fetch arguments are built, ' +
+      'then it is refused, whether it is a tag, a project key or a branch-like value',
+    () => {
+      for (const tags of ['--yes', '-p', '-', 'web, --yes', ['web', ' -x ']]) {
+        assert.throws(() => filterArgs('dojo', { tags }), /Tags may contain/, String(tags));
+      }
+      for (const project of ['-x', '--yes', ' --yes ', '-']) {
+        assert.throws(
+          () => filterArgs('sonar', { project }),
+          /Not a SonarQube project key/,
+          project,
+        );
+      }
+      for (const key of ['branch', 'pullRequest', 'organization']) {
+        assert.throws(() => filterArgs('sonar', { project: 'web', [key]: '-x' }), /Not a valid/);
+      }
+      assert.deepEqual(filterArgs('dojo', { tags: 'web-app' }), ['--tag', 'web-app']);
+      assert.deepEqual(filterArgs('sonar', { project: 'org:web-app' }), [
+        '--project',
+        'org:web-app',
+      ]);
+      assert.throws(() => filterArgs('dojo', { tags: 'a;b' }), /Tags may contain/);
+      assert.throws(
+        () => filterArgs('dojo', { product: 3, severity: 'Urgent' }),
+        /severity must be/,
+      );
+    },
+  );
 });
 
 describe('Feature: the Python CLI launcher', () => {
@@ -359,7 +416,9 @@ describe('Feature: the Python CLI launcher', () => {
       child.stdin = {
         written: [],
         on: () => {},
-        end(data) { this.written.push(data); },
+        end(data) {
+          this.written.push(data);
+        },
       };
       calls.push({ file, args, options, stdin: child.stdin.written });
       setImmediate(() => {
@@ -370,53 +429,57 @@ describe('Feature: the Python CLI launcher', () => {
     };
   }
 
-  it('Scenario: Given a secret input and extra environment, when the CLI is launched, then the '
-    + 'secret goes to stdin only and PYTHONPATH joins src with the platform delimiter',
-  async t => {
-    withEnvironment(t, {
-      THREATLINT_PYTHON: 'fixture-python',
-      PYTHONPATH: 'existing-python-path',
-    });
-    const calls = [];
-    const outcome = await avitBatch.runCli(['avit', 'fetch', 'AVIT0000001'], {
-      input: 'pat-secret-value-0001',
-      env: { THREATLINT_SNOW_CLIENT_SECRET: 'snow-secret-0001' },
-      spawnImpl: fakeSpawn(calls),
-    });
-    assert.deepEqual(outcome, { code: 0, stdout: 'ok\n', stderr: '' });
-    const [{ file, args, options, stdin }] = calls;
-    assert.equal(file, 'fixture-python');
-    const launcher = ['-c', 'from threatlint.cli import main; main()'];
-    assert.deepEqual(args, [...launcher, 'avit', 'fetch', 'AVIT0000001']);
-    assert.deepEqual(stdin, ['pat-secret-value-0001\n']);
-    const argv = args.join(' ');
-    assert.ok(!argv.includes('pat-secret-value-0001') && !argv.includes('snow-secret-0001'));
-    assert.ok(!Object.values(options.env).includes('pat-secret-value-0001'));
-    const source = path.resolve(__dirname, '..', '..', 'src');
-    assert.equal(options.env.PYTHONPATH, [source, 'existing-python-path'].join(path.delimiter));
-    assert.equal(options.env.PYTHONIOENCODING, 'utf-8');
-    assert.equal(options.env.THREATLINT_SNOW_CLIENT_SECRET, 'snow-secret-0001');
-  });
+  it(
+    'Scenario: Given a secret input and extra environment, when the CLI is launched, then the ' +
+      'secret goes to stdin only and PYTHONPATH joins src with the platform delimiter',
+    async t => {
+      withEnvironment(t, {
+        THREATLINT_PYTHON: 'fixture-python',
+        PYTHONPATH: 'existing-python-path',
+      });
+      const calls = [];
+      const outcome = await avitBatch.runCli(['avit', 'fetch', 'AVIT0000001'], {
+        input: 'pat-secret-value-0001',
+        env: { THREATLINT_SNOW_CLIENT_SECRET: 'snow-secret-0001' },
+        spawnImpl: fakeSpawn(calls),
+      });
+      assert.deepEqual(outcome, { code: 0, stdout: 'ok\n', stderr: '' });
+      const [{ file, args, options, stdin }] = calls;
+      assert.equal(file, 'fixture-python');
+      const launcher = ['-c', 'from threatlint.cli import main; main()'];
+      assert.deepEqual(args, [...launcher, 'avit', 'fetch', 'AVIT0000001']);
+      assert.deepEqual(stdin, ['pat-secret-value-0001\n']);
+      const argv = args.join(' ');
+      assert.ok(!argv.includes('pat-secret-value-0001') && !argv.includes('snow-secret-0001'));
+      assert.ok(!Object.values(options.env).includes('pat-secret-value-0001'));
+      const source = path.resolve(__dirname, '..', '..', 'src');
+      assert.equal(options.env.PYTHONPATH, [source, 'existing-python-path'].join(path.delimiter));
+      assert.equal(options.env.PYTHONIOENCODING, 'utf-8');
+      assert.equal(options.env.THREATLINT_SNOW_CLIENT_SECRET, 'snow-secret-0001');
+    },
+  );
 
-  it('Scenario: Given no configured interpreter, when one is chosen from PATH, then the '
-    + 'platform names are tried in order: python, py on Windows; python3, python elsewhere',
-  t => {
-    const bin = temporaryDirectory(t, 'python-bin-');
-    const windows = process.platform === 'win32';
-    const [first, second] = windows ? ['python.exe', 'py.exe'] : ['python3', 'python'];
-    // Empty stand-ins: probing them fails, so each scores 0 and name order decides.
-    fs.writeFileSync(path.join(bin, second), '');
-    withEnvironment(t, { THREATLINT_PYTHON: undefined, PATH: bin });
-    const original = require.cache[AVIT_BATCH];
-    const load = () => {
-      delete require.cache[AVIT_BATCH];
-      return require(AVIT_BATCH);
-    };
-    t.after(() => {
-      require.cache[AVIT_BATCH] = original;
-    });
-    assert.equal(load().python(), path.join(bin, second));
-    fs.writeFileSync(path.join(bin, first), '');
-    assert.equal(load().python(), path.join(bin, first));
-  });
+  it(
+    'Scenario: Given no configured interpreter, when one is chosen from PATH, then the ' +
+      'platform names are tried in order: python, py on Windows; python3, python elsewhere',
+    t => {
+      const bin = temporaryDirectory(t, 'python-bin-');
+      const windows = process.platform === 'win32';
+      const [first, second] = windows ? ['python.exe', 'py.exe'] : ['python3', 'python'];
+      // Empty stand-ins: probing them fails, so each scores 0 and name order decides.
+      fs.writeFileSync(path.join(bin, second), '');
+      withEnvironment(t, { THREATLINT_PYTHON: undefined, PATH: bin });
+      const original = require.cache[AVIT_BATCH];
+      const load = () => {
+        delete require.cache[AVIT_BATCH];
+        return require(AVIT_BATCH);
+      };
+      t.after(() => {
+        require.cache[AVIT_BATCH] = original;
+      });
+      assert.equal(load().python(), path.join(bin, second));
+      fs.writeFileSync(path.join(bin, first), '');
+      assert.equal(load().python(), path.join(bin, first));
+    },
+  );
 });

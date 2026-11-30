@@ -410,7 +410,10 @@ describe('Feature: a tag scanner the markup policy can rely on', () => {
       { name: 'href', value: '/a>b' },
       { name: 'data-x', value: '1' },
     ]);
-    assert.deepEqual(rest.map(({ name, closing }) => [name, closing]), [['a', true]]);
+    assert.deepEqual(
+      rest.map(({ name, closing }) => [name, closing]),
+      [['a', true]],
+    );
   });
 
   it('Scenario: Given mixed case and bare attributes when scanned then they are normalised', () => {
@@ -450,7 +453,11 @@ describe('Feature: a tag scanner the markup policy can rely on', () => {
     for (const newline of ['\n', '\r\n']) {
       const tags = scanTags(['<div', '  class="a">', '<p>', '', '<span>'].join(newline));
       const lines = tags.map(({ name, line }) => [name, line]);
-      assert.deepEqual(lines, [['div', 1], ['p', 3], ['span', 5]]);
+      assert.deepEqual(lines, [
+        ['div', 1],
+        ['p', 3],
+        ['span', 5],
+      ]);
     }
   });
 
@@ -549,8 +556,11 @@ const VIOLATING_FIXTURES = {
   ],
   'cross-origin-stylesheet': [
     ['a stylesheet from another host', 1, '<link rel="stylesheet" href="https://fonts.example/c">'],
-    ['a protocol-relative stylesheet', 1,
-      '<link href="//fonts.example/c" rel="alternate StyleSheet">'],
+    [
+      'a protocol-relative stylesheet',
+      1,
+      '<link href="//fonts.example/c" rel="alternate StyleSheet">',
+    ],
     ['a stylesheet link without href', 1, '<link rel="stylesheet">'],
   ],
   'event-handler-attribute': [
@@ -560,8 +570,11 @@ const VIOLATING_FIXTURES = {
   'javascript-url': [
     ['a javascript: link', 1, '<a href="javascript:go()">Go</a>'],
     ['a mixed-case javascript: form action', 1, '<form action=" JavaScript:go()"></form>'],
-    ['a javascript: link behind character references', 1,
-      '<a href="java&#115;cr&#x09;ipt&colon;go()">Go</a>'],
+    [
+      'a javascript: link behind character references',
+      1,
+      '<a href="java&#115;cr&#x09;ipt&colon;go()">Go</a>',
+    ],
   ],
   'blank-target-without-noopener': [
     ['a new-tab link without rel', 1, '<a href="/report" target="_blank">Report</a>'],
@@ -574,20 +587,33 @@ const VIOLATING_FIXTURES = {
     ['a current-password field', 1, '<input type="password" autocomplete="current-password">'],
   ],
   'consent-checked-by-default': [
-    ['a pre-checked box whose id says consent', 1,
-      '<input id="ensemble-consent" type="checkbox" checked>'],
-    ['a pre-checked box whose name says consent', 1,
-      '<input name="marketingConsent" type="checkbox" checked="checked">'],
-    ['a pre-checked box with data-field consent', 1,
-      '<input data-field="consent" type="checkbox" checked>'],
-    ['a pre-checked box inside a consent label', 2,
-      '<label class="checkbox-label operations-consent">\n<input type="checkbox" checked></label>'],
-    ['a pre-checked required box', 1,
-      '<input id="runtime-authorized" type="checkbox" required checked>'],
+    [
+      'a pre-checked box whose id says consent',
+      1,
+      '<input id="ensemble-consent" type="checkbox" checked>',
+    ],
+    [
+      'a pre-checked box whose name says consent',
+      1,
+      '<input name="marketingConsent" type="checkbox" checked="checked">',
+    ],
+    [
+      'a pre-checked box with data-field consent',
+      1,
+      '<input data-field="consent" type="checkbox" checked>',
+    ],
+    [
+      'a pre-checked box inside a consent label',
+      2,
+      '<label class="checkbox-label operations-consent">\n<input type="checkbox" checked></label>',
+    ],
+    [
+      'a pre-checked required box',
+      1,
+      '<input id="runtime-authorized" type="checkbox" required checked>',
+    ],
   ],
-  'duplicate-id': [
-    ['two elements sharing an id', 2, '<p id="status">a</p>\n<p id="status">b</p>'],
-  ],
+  'duplicate-id': [['two elements sharing an id', 2, '<p id="status">a</p>\n<p id="status">b</p>']],
 };
 
 describe('Feature: the markup policy reports each kind of violation', () => {
@@ -667,24 +693,47 @@ describe('Feature: the servers send the Content-Security-Policy the markup relie
 
   // [given, header value, what the check must report]
   const WEAKENED = [
-    ["script-src with 'unsafe-inline'", "script-src 'self' 'unsafe-inline'; style-src 'self'",
-      ["script-src is 'self' 'unsafe-inline'"]],
-    ["script-src with 'unsafe-eval'", "script-src 'self' 'unsafe-eval'; style-src 'self'",
-      ["script-src is 'self' 'unsafe-eval'"]],
-    ['script-src with a foreign host', "script-src 'self' https://cdn.example; style-src 'self'",
-      ["script-src is 'self' https://cdn.example"]],
-    ["style-src with 'unsafe-inline'", "script-src 'self'; style-src 'self' 'unsafe-inline'",
-      ["style-src is 'self' 'unsafe-inline'"]],
-    ['neither script-src nor style-src', "default-src 'self'",
-      ['script-src is missing', 'style-src is missing']],
-    ['no header at all', undefined,
-      ['script-src is missing', 'style-src is missing']],
-    ['script-src-elem widening script-src', `${STRICT}; script-src-elem 'self' 'unsafe-inline'`,
-      ["script-src-elem is 'self' 'unsafe-inline'"]],
-    ['style-src-attr widening style-src', `${STRICT}; Style-Src-Attr 'unsafe-inline'`,
-      ["style-src-attr is 'unsafe-inline'"]],
-    ['a weak script-src placed before the strict one', `script-src *; ${STRICT}`,
-      ['script-src is *']],
+    [
+      "script-src with 'unsafe-inline'",
+      "script-src 'self' 'unsafe-inline'; style-src 'self'",
+      ["script-src is 'self' 'unsafe-inline'"],
+    ],
+    [
+      "script-src with 'unsafe-eval'",
+      "script-src 'self' 'unsafe-eval'; style-src 'self'",
+      ["script-src is 'self' 'unsafe-eval'"],
+    ],
+    [
+      'script-src with a foreign host',
+      "script-src 'self' https://cdn.example; style-src 'self'",
+      ["script-src is 'self' https://cdn.example"],
+    ],
+    [
+      "style-src with 'unsafe-inline'",
+      "script-src 'self'; style-src 'self' 'unsafe-inline'",
+      ["style-src is 'self' 'unsafe-inline'"],
+    ],
+    [
+      'neither script-src nor style-src',
+      "default-src 'self'",
+      ['script-src is missing', 'style-src is missing'],
+    ],
+    ['no header at all', undefined, ['script-src is missing', 'style-src is missing']],
+    [
+      'script-src-elem widening script-src',
+      `${STRICT}; script-src-elem 'self' 'unsafe-inline'`,
+      ["script-src-elem is 'self' 'unsafe-inline'"],
+    ],
+    [
+      'style-src-attr widening style-src',
+      `${STRICT}; Style-Src-Attr 'unsafe-inline'`,
+      ["style-src-attr is 'unsafe-inline'"],
+    ],
+    [
+      'a weak script-src placed before the strict one',
+      `script-src *; ${STRICT}`,
+      ['script-src is *'],
+    ],
   ];
   for (const [given, policy, expected] of WEAKENED) {
     it(`Scenario: Given ${given} when the policy is checked then it reports exactly that`, () => {

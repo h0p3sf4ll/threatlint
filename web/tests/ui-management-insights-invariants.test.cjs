@@ -63,8 +63,11 @@ describe('Feature: AVIT record links in the false-positive run view', () => {
     view.run.start({ avits: ['AVIT0000001'], sctasks: [] });
     const link = view.idOf('AVIT0000001');
     assert.equal(link.tagName, 'A');
-    assert.equal(link.href, `${INSTANCE}/nav_to.do?uri=sn_vul_app_vulnerable_item.do`
-      + '%3Fsysparm_query%3Dnumber%3DAVIT0000001');
+    assert.equal(
+      link.href,
+      `${INSTANCE}/nav_to.do?uri=sn_vul_app_vulnerable_item.do` +
+        '%3Fsysparm_query%3Dnumber%3DAVIT0000001',
+    );
     assert.equal(link.target, '_blank');
     assert.equal(link.rel, 'noopener noreferrer');
     assert.equal(link.textContent, 'AVIT0000001');
@@ -77,8 +80,10 @@ describe('Feature: AVIT record links in the false-positive run view', () => {
     const url = new URL(view.idOf(avit).href);
     assert.deepEqual([...url.searchParams.keys()], ['uri']);
     assert.equal(url.hash, '');
-    assert.equal(url.searchParams.get('uri'),
-      'sn_vul_app_vulnerable_item.do?sysparm_query=number=AVIT1&sysparm_x=1#y');
+    assert.equal(
+      url.searchParams.get('uri'),
+      'sn_vul_app_vulnerable_item.do?sysparm_query=number=AVIT1&sysparm_x=1#y',
+    );
   });
 
   const refusedInstances = [
@@ -90,13 +95,16 @@ describe('Feature: AVIT record links in the false-positive run view', () => {
     'not a url',
   ];
   for (const instance of refusedInstances) {
-    it(`Scenario: Given the instance ${JSON.stringify(instance)} when an AVIT is queued `
-      + 'then no link is offered', () => {
-      const view = runView(instance);
-      view.run.start({ avits: ['AVIT0000001'], sctasks: [] });
-      assert.equal(view.idOf('AVIT0000001').tagName, 'SPAN');
-      assert.equal(view.cardOf('AVIT0000001').querySelectorAll('a').length, 0);
-    });
+    it(
+      `Scenario: Given the instance ${JSON.stringify(instance)} when an AVIT is queued ` +
+        'then no link is offered',
+      () => {
+        const view = runView(instance);
+        view.run.start({ avits: ['AVIT0000001'], sctasks: [] });
+        assert.equal(view.idOf('AVIT0000001').tagName, 'SPAN');
+        assert.equal(view.cardOf('AVIT0000001').querySelectorAll('a').length, 0);
+      },
+    );
   }
 
   const refusedRecords = [
@@ -109,35 +117,54 @@ describe('Feature: AVIT record links in the false-positive run view', () => {
     '/nav_to.do?uri=x',
   ];
   for (const url of refusedRecords) {
-    it(`Scenario: Given the record URL ${JSON.stringify(url)} and no instance when an item `
-      + 'event arrives then no link is offered', () => {
-      const view = runView('');
-      view.run.start({ avits: ['AVIT0000001'], sctasks: [] });
-      view.run.handle({ type: 'avit_item', avit: 'AVIT0000001', stage: 'triage', url });
-      assert.equal(view.idOf('AVIT0000001').tagName, 'SPAN');
-    });
+    it(
+      `Scenario: Given the record URL ${JSON.stringify(url)} and no instance when an item ` +
+        'event arrives then no link is offered',
+      () => {
+        const view = runView('');
+        view.run.start({ avits: ['AVIT0000001'], sctasks: [] });
+        view.run.handle({ type: 'avit_item', avit: 'AVIT0000001', stage: 'triage', url });
+        assert.equal(view.idOf('AVIT0000001').tagName, 'SPAN');
+      },
+    );
   }
 
-  it('Scenario: Given a relative record URL and an instance when linked then it resolves '
-    + 'against the instance', () => {
-    const view = runView(INSTANCE);
-    view.run.start({ avits: ['AVIT0000001'], sctasks: [] });
-    view.run.handle({ type: 'avit_item', avit: 'AVIT0000001', stage: 'triage',
-      url: '/nav_to.do?uri=sn_vul_app_vulnerable_item.do%3Fsys_id%3Dabc' });
-    assert.equal(view.idOf('AVIT0000001').href,
-      `${INSTANCE}/nav_to.do?uri=sn_vul_app_vulnerable_item.do%3Fsys_id%3Dabc`);
-  });
+  it(
+    'Scenario: Given a relative record URL and an instance when linked then it resolves ' +
+      'against the instance',
+    () => {
+      const view = runView(INSTANCE);
+      view.run.start({ avits: ['AVIT0000001'], sctasks: [] });
+      view.run.handle({
+        type: 'avit_item',
+        avit: 'AVIT0000001',
+        stage: 'triage',
+        url: '/nav_to.do?uri=sn_vul_app_vulnerable_item.do%3Fsys_id%3Dabc',
+      });
+      assert.equal(
+        view.idOf('AVIT0000001').href,
+        `${INSTANCE}/nav_to.do?uri=sn_vul_app_vulnerable_item.do%3Fsys_id%3Dabc`,
+      );
+    },
+  );
 
   // The host of an absolute record URL is not compared with the configured instance today.
-  it('Scenario: Given an absolute https record URL on another host when linked then it is '
-    + 'accepted', () => {
-    const view = runView(INSTANCE);
-    view.run.start({ avits: ['AVIT0000001'], sctasks: [] });
-    view.run.handle({ type: 'avit_item', avit: 'AVIT0000001', stage: 'triage',
-      url: 'https://other-host.example/nav_to.do?uri=x' });
-    assert.equal(view.idOf('AVIT0000001').href, 'https://other-host.example/nav_to.do?uri=x');
-    assert.equal(view.idOf('AVIT0000001').rel, 'noopener noreferrer');
-  });
+  it(
+    'Scenario: Given an absolute https record URL on another host when linked then it is ' +
+      'accepted',
+    () => {
+      const view = runView(INSTANCE);
+      view.run.start({ avits: ['AVIT0000001'], sctasks: [] });
+      view.run.handle({
+        type: 'avit_item',
+        avit: 'AVIT0000001',
+        stage: 'triage',
+        url: 'https://other-host.example/nav_to.do?uri=x',
+      });
+      assert.equal(view.idOf('AVIT0000001').href, 'https://other-host.example/nav_to.do?uri=x');
+      assert.equal(view.idOf('AVIT0000001').rel, 'noopener noreferrer');
+    },
+  );
 });
 
 function intelligence(fetch) {
@@ -147,19 +174,46 @@ function intelligence(fetch) {
   const globals = { document, fetch, window, CustomEvent: DetailEvent, setTimeout, URL, Blob };
   loadPublicScript('finding-intelligence.js', globals);
   document.dispatchEvent(new Event('DOMContentLoaded'));
-  const session = id => document.dispatchEvent(new DetailEvent('threatlint:context',
-    { detail: { session: id ? { id, repoPath: `/repos/${id}` } : null } }));
+  const session = id =>
+    document.dispatchEvent(
+      new DetailEvent('threatlint:context', {
+        detail: { session: id ? { id, repoPath: `/repos/${id}` } : null },
+      }),
+    );
   return { nodes: document.nodes, session };
 }
 
 function overview() {
-  const finding = { id: 'fi_fixture', title: 'Fixture finding', severity: 'MEDIUM',
-    disposition: 'TRUE POSITIVE', reportedDisposition: 'OPEN', evidence: [], reviewHistory: [],
-    provenance: { repo: { id: '/repos/fixture', name: 'fixture' }, branch: 'main',
-      commit: 'abc123', contentDigest: 'digest' } };
-  return { summary: { findings: 1, open: 1, high: 0, critical: 0, verifiedRemediated: 0,
-    openRiskPoints: 3 }, findings: [finding], revisionFindings: [finding], repositories: [],
-  composites: [], trends: [] };
+  const finding = {
+    id: 'fi_fixture',
+    title: 'Fixture finding',
+    severity: 'MEDIUM',
+    disposition: 'TRUE POSITIVE',
+    reportedDisposition: 'OPEN',
+    evidence: [],
+    reviewHistory: [],
+    provenance: {
+      repo: { id: '/repos/fixture', name: 'fixture' },
+      branch: 'main',
+      commit: 'abc123',
+      contentDigest: 'digest',
+    },
+  };
+  return {
+    summary: {
+      findings: 1,
+      open: 1,
+      high: 0,
+      critical: 0,
+      verifiedRemediated: 0,
+      openRiskPoints: 3,
+    },
+    findings: [finding],
+    revisionFindings: [finding],
+    repositories: [],
+    composites: [],
+    trends: [],
+  };
 }
 
 async function openBulkResolution() {
@@ -172,8 +226,10 @@ async function openBulkResolution() {
   await until(() => app.nodes.get('intelligence-findings').children.length > 0);
   const resolveButton = app.nodes.get('intelligence-resolve-selected');
   const disabledBefore = resolveButton.disabled;
-  const checkbox = descendants(app.nodes.get('intelligence-findings'), element => (
-    element.getAttribute('aria-label') === 'Select Fixture finding for resolution'))[0];
+  const checkbox = descendants(
+    app.nodes.get('intelligence-findings'),
+    element => element.getAttribute('aria-label') === 'Select Fixture finding for resolution',
+  )[0];
   checkbox.checked = true;
   checkbox.dispatchEvent(new Event('change'));
   resolveButton.click();
@@ -186,42 +242,46 @@ async function openBulkResolution() {
 }
 
 describe('Feature: bulk resolution needs an attestation and the active workspace', () => {
-  it('Scenario: Given nothing selected when the view loads then bulk resolution is disabled',
-    async () => {
-      const bulk = await openBulkResolution();
-      assert.equal(bulk.disabledBefore, true);
-    });
-
-  it('Scenario: Given the attestation unchecked when submitted then nothing is sent',
-    async () => {
-      const bulk = await openBulkResolution();
-      bulk.form.dispatchEvent(new Event('submit', { cancelable: true }));
-      await settle(3);
-      assert.equal(bulk.resolves().length, 0);
-    });
-
-  it('Scenario: Given the attestation checked when submitted then the active session and '
-    + 'explicit confirmation are sent', async () => {
+  it('Scenario: Given nothing selected when the view loads then bulk resolution is disabled', async () => {
     const bulk = await openBulkResolution();
-    bulk.attest.checked = true;
-    bulk.form.dispatchEvent(new Event('submit', { cancelable: true }));
-    await until(() => bulk.resolves().length === 1);
-    const [resolve] = bulk.resolves();
-    assert.equal(resolve.url, '/api/intelligence/findings/resolve');
-    assert.deepEqual(resolve.body.findingIds, ['fi_fixture']);
-    assert.equal(resolve.body.confirm, true);
-    assert.equal(resolve.body.sessionId, 'fixture');
+    assert.equal(bulk.disabledBefore, true);
   });
 
-  it('Scenario: Given the workspace changed after the form opened when submitted then '
-    + 'nothing is sent', async () => {
+  it('Scenario: Given the attestation unchecked when submitted then nothing is sent', async () => {
     const bulk = await openBulkResolution();
-    bulk.attest.checked = true;
-    bulk.app.session('another-workspace');
     bulk.form.dispatchEvent(new Event('submit', { cancelable: true }));
-    await settle(5);
+    await settle(3);
     assert.equal(bulk.resolves().length, 0);
   });
+
+  it(
+    'Scenario: Given the attestation checked when submitted then the active session and ' +
+      'explicit confirmation are sent',
+    async () => {
+      const bulk = await openBulkResolution();
+      bulk.attest.checked = true;
+      bulk.form.dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => bulk.resolves().length === 1);
+      const [resolve] = bulk.resolves();
+      assert.equal(resolve.url, '/api/intelligence/findings/resolve');
+      assert.deepEqual(resolve.body.findingIds, ['fi_fixture']);
+      assert.equal(resolve.body.confirm, true);
+      assert.equal(resolve.body.sessionId, 'fixture');
+    },
+  );
+
+  it(
+    'Scenario: Given the workspace changed after the form opened when submitted then ' +
+      'nothing is sent',
+    async () => {
+      const bulk = await openBulkResolution();
+      bulk.attest.checked = true;
+      bulk.app.session('another-workspace');
+      bulk.form.dispatchEvent(new Event('submit', { cancelable: true }));
+      await settle(5);
+      assert.equal(bulk.resolves().length, 0);
+    },
+  );
 });
 
 class FormAwareElement extends FakeElement {
@@ -249,8 +309,14 @@ function metrics({ routes = {}, Element = FormAwareElement } = {}) {
   source.append(option);
   let ready;
   const stored = new Map();
-  const unscoped = { getItem() { throw new Error('Unscoped read'); },
-    setItem() { throw new Error('Unscoped write'); } };
+  const unscoped = {
+    getItem() {
+      throw new Error('Unscoped read');
+    },
+    setItem() {
+      throw new Error('Unscoped write');
+    },
+  };
   const profile = {
     ready: new Promise(resolve => {
       ready = resolve;
@@ -284,30 +350,34 @@ function metrics({ routes = {}, Element = FormAwareElement } = {}) {
 }
 
 describe('Feature: Metrics requests and downloads stay on the signed-in profile', () => {
-  it('Scenario: Given the profile is not ready when Metrics boots then no request is made',
-    async () => {
-      const page = metrics();
-      await settle(3);
-      assert.equal(page.calls.length, 0);
-      page.ready();
-      await until(() => page.calls.length > 0);
-      assert.equal(page.calls[0].url, '/api/help');
-    });
-
-  it('Scenario: Given a source is chosen when it changes then storage, preference and export '
-    + 'link are profile-scoped', async () => {
+  it('Scenario: Given the profile is not ready when Metrics boots then no request is made', async () => {
     const page = metrics();
+    await settle(3);
+    assert.equal(page.calls.length, 0);
     page.ready();
     await until(() => page.calls.length > 0);
-    page.source.dispatchEvent(new Event('change'));
-    await until(() => page.calls.some(call => call.url === '/api/metrics/preferences'));
-    assert.equal(page.stored.get('threatlint.metrics.sources.v1'), 'servicenow-avit');
-    const preference = page.calls.find(call => call.url === '/api/metrics/preferences');
-    assert.equal(preference.options.method, 'POST');
-    assert.deepEqual(JSON.parse(preference.options.body), { sources: ['servicenow-avit'] });
-    assert.equal(page.document.getElementById('metrics-export').href,
-      '/api/metrics/export?source=servicenow-avit&_profile=user-1');
+    assert.equal(page.calls[0].url, '/api/help');
   });
+
+  it(
+    'Scenario: Given a source is chosen when it changes then storage, preference and export ' +
+      'link are profile-scoped',
+    async () => {
+      const page = metrics();
+      page.ready();
+      await until(() => page.calls.length > 0);
+      page.source.dispatchEvent(new Event('change'));
+      await until(() => page.calls.some(call => call.url === '/api/metrics/preferences'));
+      assert.equal(page.stored.get('threatlint.metrics.sources.v1'), 'servicenow-avit');
+      const preference = page.calls.find(call => call.url === '/api/metrics/preferences');
+      assert.equal(preference.options.method, 'POST');
+      assert.deepEqual(JSON.parse(preference.options.body), { sources: ['servicenow-avit'] });
+      assert.equal(
+        page.document.getElementById('metrics-export').href,
+        '/api/metrics/export?source=servicenow-avit&_profile=user-1',
+      );
+    },
+  );
 });
 
 class HelpAwareElement extends FormAwareElement {
@@ -320,15 +390,29 @@ const HOSTILE_METRICS = {
   '/api/help': {
     tooltips: { severity: HOSTILE },
     videos: [{ id: 'v1', title: HOSTILE, available: false }],
-    topics: [{ id: 't1', title: HOSTILE, minutes: 1, video: 'v1',
-      steps: [`Run \`${HOSTILE}\` then ${HOSTILE}`] }],
+    topics: [
+      {
+        id: 't1',
+        title: HOSTILE,
+        minutes: 1,
+        video: 'v1',
+        steps: [`Run \`${HOSTILE}\` then ${HOSTILE}`],
+      },
+    ],
   },
-  '/api/dashboards': [{ id: 'default', name: HOSTILE,
-    widgets: [{ id: 'w1', title: HOSTILE, chart: 'kpi', metric: 'findings', size: 1 }] }],
-  '/api/trackers': { trackers: [
-    { id: 'jira', label: HOSTILE, available: true, connected: true, count: 1 },
-    { id: 'other', label: HOSTILE, description: HOSTILE, available: false },
-  ] },
+  '/api/dashboards': [
+    {
+      id: 'default',
+      name: HOSTILE,
+      widgets: [{ id: 'w1', title: HOSTILE, chart: 'kpi', metric: 'findings', size: 1 }],
+    },
+  ],
+  '/api/trackers': {
+    trackers: [
+      { id: 'jira', label: HOSTILE, available: true, connected: true, count: 1 },
+      { id: 'other', label: HOSTILE, description: HOSTILE, available: false },
+    ],
+  },
 };
 
 async function hostileMetrics() {
@@ -340,28 +424,34 @@ async function hostileMetrics() {
   page.ready();
   await until(() => page.document.getElementById('help-topics').children.length > 0);
   page.document.dispatchEvent(new DetailEvent('threatlint:view', { detail: { view: 'metrics' } }));
-  await until(() => page.document.getElementById('dashboard-grid').children.length > 0
-    && page.document.getElementById('metrics-tracker-cards').children.length > 0);
+  await until(
+    () =>
+      page.document.getElementById('dashboard-grid').children.length > 0 &&
+      page.document.getElementById('metrics-tracker-cards').children.length > 0,
+  );
   return { page, anchor, $: id => page.document.getElementById(id) };
 }
 
 const noMarkup = root => descendants(root, element => element.tagName === 'IMG').length === 0;
 
 describe('Feature: Metrics, Learn and help render server text as text', () => {
-  it('Scenario: Given hostile help content when Learn renders then titles, steps and '
-    + 'glossary are text', async () => {
-    const { $ } = await hostileMetrics();
-    const topic = $('help-topics').querySelector('h3');
-    assert.equal(topic.textContent, HOSTILE);
-    const step = $('help-topics').querySelector('li');
-    assert.equal(step.querySelector('code').textContent, HOSTILE);
-    assert.equal(step.textContent, `Run ${HOSTILE} then ${HOSTILE}`);
-    assert.equal($('video-grid').querySelector('strong').textContent, HOSTILE);
-    assert.equal($('help-glossary').querySelectorAll('dd')[0].textContent, HOSTILE);
-    for (const id of ['help-topics', 'video-grid', 'help-glossary']) {
-      assert.equal(noMarkup($(id)), true, id);
-    }
-  });
+  it(
+    'Scenario: Given hostile help content when Learn renders then titles, steps and ' +
+      'glossary are text',
+    async () => {
+      const { $ } = await hostileMetrics();
+      const topic = $('help-topics').querySelector('h3');
+      assert.equal(topic.textContent, HOSTILE);
+      const step = $('help-topics').querySelector('li');
+      assert.equal(step.querySelector('code').textContent, HOSTILE);
+      assert.equal(step.textContent, `Run ${HOSTILE} then ${HOSTILE}`);
+      assert.equal($('video-grid').querySelector('strong').textContent, HOSTILE);
+      assert.equal($('help-glossary').querySelectorAll('dd')[0].textContent, HOSTILE);
+      for (const id of ['help-topics', 'video-grid', 'help-glossary']) {
+        assert.equal(noMarkup($(id)), true, id);
+      }
+    },
+  );
 
   it('Scenario: Given a hostile tooltip when its help popover opens then it is text', async () => {
     const { $, anchor } = await hostileMetrics();
@@ -373,19 +463,22 @@ describe('Feature: Metrics, Learn and help render server text as text', () => {
     assert.equal($('tip-popover').children.length, 0);
   });
 
-  it('Scenario: Given hostile dashboard and tracker names when Metrics renders then they are '
-    + 'text', async () => {
-    const { $ } = await hostileMetrics();
-    assert.equal($('dashboard-select').children[0].textContent, HOSTILE);
-    assert.equal($('dashboard-grid').querySelector('h3').textContent, HOSTILE);
-    assert.equal($('metrics-tracker-cards').querySelector('h3').textContent, HOSTILE);
-    const other = $('metrics-other-tracker-list');
-    assert.equal(other.querySelector('strong').textContent, HOSTILE);
-    assert.equal(other.querySelector('span').textContent, HOSTILE);
-    for (const id of ['dashboard-select', 'dashboard-grid', 'metrics-tracker-cards']) {
-      assert.equal(noMarkup($(id)), true, id);
-    }
-  });
+  it(
+    'Scenario: Given hostile dashboard and tracker names when Metrics renders then they are ' +
+      'text',
+    async () => {
+      const { $ } = await hostileMetrics();
+      assert.equal($('dashboard-select').children[0].textContent, HOSTILE);
+      assert.equal($('dashboard-grid').querySelector('h3').textContent, HOSTILE);
+      assert.equal($('metrics-tracker-cards').querySelector('h3').textContent, HOSTILE);
+      const other = $('metrics-other-tracker-list');
+      assert.equal(other.querySelector('strong').textContent, HOSTILE);
+      assert.equal(other.querySelector('span').textContent, HOSTILE);
+      for (const id of ['dashboard-select', 'dashboard-grid', 'metrics-tracker-cards']) {
+        assert.equal(noMarkup($(id)), true, id);
+      }
+    },
+  );
 });
 
 class ChartElement extends FakeElement {
@@ -408,10 +501,27 @@ function charts() {
 }
 
 const CHART_DATA = {
-  bar: { groupBy: 'rule', rows: [{ key: HOSTILE, value: 3 }, { key: 'b', value: 1 }] },
+  bar: {
+    groupBy: 'rule',
+    rows: [
+      { key: HOSTILE, value: 3 },
+      { key: 'b', value: 1 },
+    ],
+  },
   hbar: { groupBy: 'rule', rows: [{ key: HOSTILE, value: 3 }] },
-  line: { rows: [{ key: HOSTILE, value: 3 }, { key: '2026-02-01', value: 1 }] },
-  donut: { groupBy: 'rule', rows: [{ key: HOSTILE, value: 3 }, { key: 'b', value: 1 }] },
+  line: {
+    rows: [
+      { key: HOSTILE, value: 3 },
+      { key: '2026-02-01', value: 1 },
+    ],
+  },
+  donut: {
+    groupBy: 'rule',
+    rows: [
+      { key: HOSTILE, value: 3 },
+      { key: 'b', value: 1 },
+    ],
+  },
   table: { groupBy: HOSTILE, rows: [{ key: HOSTILE, value: 3 }] },
   heatmap: { rows: [HOSTILE], columns: ['HIGH'], cells: { [`${HOSTILE}\u0000HIGH`]: 7 } },
   kpi: { total: 4 },
@@ -419,26 +529,37 @@ const CHART_DATA = {
 
 describe('Feature: charts render untrusted labels as text without style attributes', () => {
   for (const [chart, data] of Object.entries(CHART_DATA)) {
-    it(`Scenario: Given a hostile label when a ${chart} chart renders then no markup or style `
-      + 'attribute appears', () => {
-      const page = charts();
-      const container = page.document.createElement('div');
-      page.Charts.render(container, chart, data, { metric: 'findings', tooltip: page.tooltip });
-      const rendered = descendants(container);
-      assert.ok(rendered.length > 0);
-      assert.equal(rendered.some(element => element.tagName === 'IMG'), false);
-      assert.equal(rendered.some(element => element.hasAttribute('style')), false);
-      if (['donut', 'table', 'heatmap'].includes(chart)) {
-        assert.ok(container.textContent.includes(HOSTILE));
-      }
-    });
+    it(
+      `Scenario: Given a hostile label when a ${chart} chart renders then no markup or style ` +
+        'attribute appears',
+      () => {
+        const page = charts();
+        const container = page.document.createElement('div');
+        page.Charts.render(container, chart, data, { metric: 'findings', tooltip: page.tooltip });
+        const rendered = descendants(container);
+        assert.ok(rendered.length > 0);
+        assert.equal(
+          rendered.some(element => element.tagName === 'IMG'),
+          false,
+        );
+        assert.equal(
+          rendered.some(element => element.hasAttribute('style')),
+          false,
+        );
+        if (['donut', 'table', 'heatmap'].includes(chart)) {
+          assert.ok(container.textContent.includes(HOSTILE));
+        }
+      },
+    );
   }
 
   it('Scenario: Given a focused bar when its tooltip shows then the label is text', () => {
     const page = charts();
     const container = page.document.createElement('div');
-    page.Charts.render(container, 'bar', CHART_DATA.bar,
-      { metric: 'findings', tooltip: page.tooltip });
+    page.Charts.render(container, 'bar', CHART_DATA.bar, {
+      metric: 'findings',
+      tooltip: page.tooltip,
+    });
     const bar = container.querySelector('.chart-mark');
     bar.dispatchEvent(new Event('focus'));
     assert.equal(page.tooltip.hidden, false);
@@ -456,31 +577,39 @@ describe('Feature: the unit scripts load deferred, same-origin and in dependency
     deferred: /\sdefer\b/.test(match[1]),
   }));
   const position = name => scripts.findIndex(script => script.src === `/${name}`);
-  const unit = ['fpreview-run.js', 'management.js', 'charts.js', 'insights.js', 'sidekick.js',
-    'finding-intelligence.js'];
+  const unit = [
+    'fpreview-run.js',
+    'management.js',
+    'charts.js',
+    'insights.js',
+    'sidekick.js',
+    'finding-intelligence.js',
+  ];
 
-  it('Scenario: Given index.html when read then each unit script is a deferred local file',
-    () => {
-      for (const name of unit) {
-        const script = scripts[position(name)];
-        assert.ok(script, name);
-        assert.equal(script.deferred, true, name);
-      }
-    });
+  it('Scenario: Given index.html when read then each unit script is a deferred local file', () => {
+    for (const name of unit) {
+      const script = scripts[position(name)];
+      assert.ok(script, name);
+      assert.equal(script.deferred, true, name);
+    }
+  });
 
-  it('Scenario: Given index.html when read then profile and charts load before their users',
-    () => {
-      for (const name of unit) assert.ok(position('web-profile.js') < position(name), name);
-      assert.ok(position('fpreview-run.js') < position('app.js'));
-      assert.ok(position('charts.js') < position('insights.js'));
-      assert.ok(position('charts.js') < position('sidekick.js'));
-    });
+  it('Scenario: Given index.html when read then profile and charts load before their users', () => {
+    for (const name of unit) assert.ok(position('web-profile.js') < position(name), name);
+    assert.ok(position('fpreview-run.js') < position('app.js'));
+    assert.ok(position('charts.js') < position('insights.js'));
+    assert.ok(position('charts.js') < position('sidekick.js'));
+  });
 
   it('Scenario: Given the desktop build when packaged then every public script ships', () => {
-    const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'),
-      'utf8'));
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'),
+    );
     const files = manifest.build.files;
     assert.ok(files.includes('public/**/*'));
-    assert.equal(files.some(entry => entry.startsWith('!public')), false);
+    assert.equal(
+      files.some(entry => entry.startsWith('!public')),
+      false,
+    );
   });
 });

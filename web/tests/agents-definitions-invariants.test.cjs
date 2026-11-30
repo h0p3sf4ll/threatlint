@@ -51,13 +51,14 @@ function withPlaceholdersFilled(line) {
   return line.replace(/<[^<>]*>/g, 'x');
 }
 
-const REPO_NAME = "git remote get-url origin 2>/dev/null | sed 's/.*[:/]\\([^/]*\\)"
-  + "\\(\\.git\\)\\{0,1\\}$/\\1/' || basename $(pwd)";
+const REPO_NAME =
+  "git remote get-url origin 2>/dev/null | sed 's/.*[:/]\\([^/]*\\)" +
+  "\\(\\.git\\)\\{0,1\\}$/\\1/' || basename $(pwd)";
 const HISTORY = [
   'git log --all --full-history --oneline | head -100',
   'git log --all -p --follow -- "*.env" "*.key" "*.pem" "*secret*" "*credential*" | head -500',
-  'git grep -i "api_key\\|secret\\|password\\|token\\|private_key" $(git rev-list --all) '
-    + '| head -200',
+  'git grep -i "api_key\\|secret\\|password\\|token\\|private_key" $(git rev-list --all) ' +
+    '| head -200',
 ];
 const VERIFY_HISTORY = 'git log -p path/to/file | grep -A5 -B5 "<pattern>"';
 
@@ -98,12 +99,13 @@ function permittedCommands(id) {
     '**Bash is read-only.** Permitted',
     'Shell/execute access is only for local read-only inspection:',
   ];
-  const lines = roleText(id).split('\n')
-    .filter((line) => markers.some((marker) => line.includes(marker)));
+  const lines = roleText(id)
+    .split('\n')
+    .filter(line => markers.some(marker => line.includes(marker)));
   if (!lines.length) return [];
   assert.equal(lines.length, 1, id);
   const listed = lines[0].split(/\.\s+(?=No |Do not |Never )/)[0];
-  return [...listed.matchAll(/`([^`]+)`/g)].map((match) => match[1]);
+  return [...listed.matchAll(/`([^`]+)`/g)].map(match => match[1]);
 }
 
 const HOST_ONLY = [
@@ -113,35 +115,44 @@ const HOST_ONLY = [
 ];
 
 describe('Feature: the commands agents are told to run meet the Workbench Bash policy', () => {
-  it('Scenario: Given every fenced command in the role texts, when the Workbench policy parses it, '
-    + 'then exactly the known shell pipelines are refused and the rest are accepted', () => {
-    const rejected = {};
-    const accepted = {};
-    for (const id of IDS) {
-      for (const line of snippets(id)) {
-        const target = parseReadCommand(withPlaceholdersFilled(line)) ? accepted : rejected;
-        (target[id] ||= []).push(line);
+  it(
+    'Scenario: Given every fenced command in the role texts, when the Workbench policy parses it, ' +
+      'then exactly the known shell pipelines are refused and the rest are accepted',
+    () => {
+      const rejected = {};
+      const accepted = {};
+      for (const id of IDS) {
+        for (const line of snippets(id)) {
+          const target = parseReadCommand(withPlaceholdersFilled(line)) ? accepted : rejected;
+          (target[id] ||= []).push(line);
+        }
       }
-    }
-    assert.deepEqual(rejected, REJECTED);
-    assert.deepEqual(accepted, ACCEPTED);
-  });
+      assert.deepEqual(rejected, REJECTED);
+      assert.deepEqual(accepted, ACCEPTED);
+    },
+  );
 
-  it('Scenario: Given the read-only replacement an editor might reach for, when it is parsed, '
-    + 'then `git remote` is refused too', () => {
-    assert.equal(parseReadCommand('git remote get-url origin'), null);
-    assert.equal(parseReadCommand('git remote -v'), null);
-  });
+  it(
+    'Scenario: Given the read-only replacement an editor might reach for, when it is parsed, ' +
+      'then `git remote` is refused too',
+    () => {
+      assert.equal(parseReadCommand('git remote get-url origin'), null);
+      assert.equal(parseReadCommand('git remote -v'), null);
+    },
+  );
 
-  it('Scenario: Given every command a role lists as Permitted, when the Workbench policy parses '
-    + 'it, then only the host-installed detector is refused', () => {
-    const listed = new Set(IDS.flatMap(permittedCommands));
-    assert.ok(listed.size >= 15, 'too few permitted commands found to prove the check');
-    const refused = [...listed].filter((command) => !parseReadCommand(command)).sort();
-    assert.deepEqual(refused, HOST_ONLY);
-    const holders = IDS.filter((id) => permittedCommands(id).some((c) => HOST_ONLY.includes(c)));
-    assert.deepEqual(holders, ['appsec-chain-analyst', 'appsec-xshell-detector']);
-  });
+  it(
+    'Scenario: Given every command a role lists as Permitted, when the Workbench policy parses ' +
+      'it, then only the host-installed detector is refused',
+    () => {
+      const listed = new Set(IDS.flatMap(permittedCommands));
+      assert.ok(listed.size >= 15, 'too few permitted commands found to prove the check');
+      const refused = [...listed].filter(command => !parseReadCommand(command)).sort();
+      assert.deepEqual(refused, HOST_ONLY);
+      const holders = IDS.filter(id => permittedCommands(id).some(c => HOST_ONLY.includes(c)));
+      assert.deepEqual(holders, ['appsec-chain-analyst', 'appsec-xshell-detector']);
+    },
+  );
 });
 
 /** The `#### [XX-NNN] — Title` template a role prescribes, with the agent's own initials. */
@@ -153,8 +164,9 @@ function findingTemplate(id) {
 }
 
 function findingReport(heading, lines) {
-  return ['# Review: demo', '', '## TIER 2 — TECHNICAL REVIEW', '', heading, '', ...lines, '']
-    .join('\n');
+  return ['# Review: demo', '', '## TIER 2 — TECHNICAL REVIEW', '', heading, '', ...lines, ''].join(
+    '\n',
+  );
 }
 
 const NO_OWN_TEMPLATE = [
@@ -208,60 +220,77 @@ const INLINE_FIELDS = {
 };
 
 describe('Feature: the report shapes agents prescribe are the shapes the Workbench parses', () => {
-  it('Scenario: Given the agents, when their finding-ID templates are read, then all but the four '
-    + 'known exceptions prescribe one with their own initials', () => {
-    const missing = IDS.filter((id) => !findingTemplate(id));
-    assert.deepEqual(missing, NO_OWN_TEMPLATE);
-  });
+  it(
+    'Scenario: Given the agents, when their finding-ID templates are read, then all but the four ' +
+      'known exceptions prescribe one with their own initials',
+    () => {
+      const missing = IDS.filter(id => !findingTemplate(id));
+      assert.deepEqual(missing, NO_OWN_TEMPLATE);
+    },
+  );
 
-  for (const id of IDS.filter((agent) => INLINE_FIELDS[agent])) {
-    it(`Scenario: Given ${id}, when its one-line ID template is read and a finding is written to `
-      + 'it, then the template asks for severity and confidence and the parser reads both', () => {
-      const role = roleText(id);
-      const template = findingTemplate(id);
-      const rest = role.slice(role.indexOf(template) + template.length).split('\n')[0];
-      assert.ok(rest.includes(INLINE_FIELDS[id]), `${id}: ${rest.slice(0, 80)}`);
-      const initials = AGENTS[id].initials;
-      const heading = template.replace(/\[[^\]]*NNN\]/, `[${initials}-007]`);
-      // The one-line template names the fields in prose; the shared skills supply these labels.
-      const report = findingReport(heading, [
-        '**Severity**: HIGH',
-        '**Confidence**: PLAUSIBLE',
-        '**Disposition**: TRUE POSITIVE',
-        '**Evidence**: `src/app.js:12`',
-        '**Proposed fix**: parameterize the query. Regression test and acceptance: NOT RUN.',
-      ]);
-      const { findings, quality } = parseReport(report, id);
-      assert.equal(findings.length, 1);
-      assert.equal(findings[0].id, `${initials}-007`);
-      assert.equal(findings[0].severity, 'HIGH');
-      assert.equal(findings[0].confidence, 'PLAUSIBLE');
-      assert.deepEqual(quality.issues, []);
-    });
+  for (const id of IDS.filter(agent => INLINE_FIELDS[agent])) {
+    it(
+      `Scenario: Given ${id}, when its one-line ID template is read and a finding is written to ` +
+        'it, then the template asks for severity and confidence and the parser reads both',
+      () => {
+        const role = roleText(id);
+        const template = findingTemplate(id);
+        const rest = role.slice(role.indexOf(template) + template.length).split('\n')[0];
+        assert.ok(rest.includes(INLINE_FIELDS[id]), `${id}: ${rest.slice(0, 80)}`);
+        const initials = AGENTS[id].initials;
+        const heading = template.replace(/\[[^\]]*NNN\]/, `[${initials}-007]`);
+        // The one-line template names the fields in prose; the shared skills supply these labels.
+        const report = findingReport(heading, [
+          '**Severity**: HIGH',
+          '**Confidence**: PLAUSIBLE',
+          '**Disposition**: TRUE POSITIVE',
+          '**Evidence**: `src/app.js:12`',
+          '**Proposed fix**: parameterize the query. Regression test and acceptance: NOT RUN.',
+        ]);
+        const { findings, quality } = parseReport(report, id);
+        assert.equal(findings.length, 1);
+        assert.equal(findings[0].id, `${initials}-007`);
+        assert.equal(findings[0].severity, 'HIGH');
+        assert.equal(findings[0].confidence, 'PLAUSIBLE');
+        assert.deepEqual(quality.issues, []);
+      },
+    );
   }
 
-  it('Scenario: Given the agents with a finding template, when it is classified, then each has '
-    + 'either a label block or a one-line template', () => {
-    const own = IDS.filter((id) => !NO_OWN_TEMPLATE.includes(id));
-    const block = own.filter((id) => templateBlock(id));
-    assert.deepEqual(block, Object.keys(BLOCK_VALUES).sort());
-    assert.deepEqual(own.filter((id) => !templateBlock(id)), Object.keys(INLINE_FIELDS).sort());
-  });
+  it(
+    'Scenario: Given the agents with a finding template, when it is classified, then each has ' +
+      'either a label block or a one-line template',
+    () => {
+      const own = IDS.filter(id => !NO_OWN_TEMPLATE.includes(id));
+      const block = own.filter(id => templateBlock(id));
+      assert.deepEqual(block, Object.keys(BLOCK_VALUES).sort());
+      assert.deepEqual(
+        own.filter(id => !templateBlock(id)),
+        Object.keys(INLINE_FIELDS).sort(),
+      );
+    },
+  );
 
   for (const id of Object.keys(BLOCK_VALUES).sort()) {
-    it(`Scenario: Given ${id}, when its own template block is filled in and parsed, then the `
-      + 'labels it prescribes are the ones the parser reads', () => {
-      const initials = AGENTS[id].initials;
-      const lines = templateBlock(id).map((line) => line
-        .replace(/\[[^\]]*NNN\]/, `[${initials}-007]`)
-        .replace(/CRITICAL [/|] HIGH [/|] MEDIUM [/|] LOW(?: [/|] INFO)?/, 'HIGH')
-        .replace(/CONFIRMED [/|] PLAUSIBLE [/|] THEORETICAL/, 'PLAUSIBLE'));
-      const report = findingReport(lines[0], lines.slice(1));
-      const { findings } = parseReport(report, id);
-      assert.equal(findings.length, 1);
-      assert.equal(findings[0].id, `${initials}-007`);
-      assert.deepEqual([findings[0].severity, findings[0].confidence], BLOCK_VALUES[id]);
-    });
+    it(
+      `Scenario: Given ${id}, when its own template block is filled in and parsed, then the ` +
+        'labels it prescribes are the ones the parser reads',
+      () => {
+        const initials = AGENTS[id].initials;
+        const lines = templateBlock(id).map(line =>
+          line
+            .replace(/\[[^\]]*NNN\]/, `[${initials}-007]`)
+            .replace(/CRITICAL [/|] HIGH [/|] MEDIUM [/|] LOW(?: [/|] INFO)?/, 'HIGH')
+            .replace(/CONFIRMED [/|] PLAUSIBLE [/|] THEORETICAL/, 'PLAUSIBLE'),
+        );
+        const report = findingReport(lines[0], lines.slice(1));
+        const { findings } = parseReport(report, id);
+        assert.equal(findings.length, 1);
+        assert.equal(findings[0].id, `${initials}-007`);
+        assert.deepEqual([findings[0].severity, findings[0].confidence], BLOCK_VALUES[id]);
+      },
+    );
   }
 
   // Defect, pinned as it is today: only these roles (with their shared skills) name the exact
@@ -283,48 +312,64 @@ describe('Feature: the report shapes agents prescribe are the shapes the Workben
     'appsec-red-team': [false, true],
     'appsec-verify-fix': [false, true],
   };
-  it('Scenario: Given each composed prompt, when the parsed labels are looked up, then exactly the '
-    + 'known agents name **Severity**: and **Confidence**:', () => {
-    for (const id of IDS) {
-      const prompt = AGENTS[id].systemPrompt;
-      const named = [prompt.includes('**Severity**:'), prompt.includes('**Confidence**:')];
-      assert.deepEqual(named, LABELS[id] || [false, false], id);
-    }
-  });
+  it(
+    'Scenario: Given each composed prompt, when the parsed labels are looked up, then exactly the ' +
+      'known agents name **Severity**: and **Confidence**:',
+    () => {
+      for (const id of IDS) {
+        const prompt = AGENTS[id].systemPrompt;
+        const named = [prompt.includes('**Severity**:'), prompt.includes('**Confidence**:')];
+        assert.deepEqual(named, LABELS[id] || [false, false], id);
+      }
+    },
+  );
 
-  for (const id of IDS.filter((agent) => agent !== 'appsec-verify-fix')) {
-    it(`Scenario: Given ${id}, when a report opens with its Tier 1 heading, then the parser takes `
-      + 'that section as the executive summary', () => {
-      const heading = /^#{2,3} T(?:IER|ier) 1 — .+$/m.exec(roleText(id));
-      assert.ok(heading, `${id}: no Tier 1 heading`);
-      const level = heading[0].indexOf(' ');
-      const report = [
-        '# Review: demo', '', heading[0], '', 'Decision: no material findings in the inspected '
-          + 'scope.', '', `${'#'.repeat(level)} Next part`, '', 'Detail.',
-      ].join('\n');
-      const parsed = parseReport(report, id);
-      assert.ok(parsed.summary.startsWith(heading[0]), id);
-      assert.ok(!parsed.summary.includes('Next part'), id);
-    });
+  for (const id of IDS.filter(agent => agent !== 'appsec-verify-fix')) {
+    it(
+      `Scenario: Given ${id}, when a report opens with its Tier 1 heading, then the parser takes ` +
+        'that section as the executive summary',
+      () => {
+        const heading = /^#{2,3} T(?:IER|ier) 1 — .+$/m.exec(roleText(id));
+        assert.ok(heading, `${id}: no Tier 1 heading`);
+        const level = heading[0].indexOf(' ');
+        const report = [
+          '# Review: demo',
+          '',
+          heading[0],
+          '',
+          'Decision: no material findings in the inspected ' + 'scope.',
+          '',
+          `${'#'.repeat(level)} Next part`,
+          '',
+          'Detail.',
+        ].join('\n');
+        const parsed = parseReport(report, id);
+        assert.ok(parsed.summary.startsWith(heading[0]), id);
+        assert.ok(!parsed.summary.includes('Next part'), id);
+      },
+    );
   }
 
-  it('Scenario: Given a code-reviewer finding followed by its required Security-Positive Changes '
-    + 'section, when parsed, then the finding body stops at that section', () => {
-    assert.match(roleText('appsec-code-reviewer'), /^### Security-Positive Changes$/m);
-    const report = findingReport('#### [CR-001] — Raw SQL in search', [
-      '**Severity**: HIGH',
-      '**Confidence**: CONFIRMED',
-      '**Evidence**: `src/search.js:7`',
-      '**Mitigation**: parameterize the query.',
-      '',
-      '### Security-Positive Changes',
-      '',
-      'Added CSRF middleware at `src/app.js:3`.',
-    ]);
-    const [finding] = parseReport(report, 'appsec-code-reviewer').findings;
-    assert.ok(!finding.body.includes('CSRF'));
-    assert.deepEqual(finding.evidence, ['src/search.js:7']);
-  });
+  it(
+    'Scenario: Given a code-reviewer finding followed by its required Security-Positive Changes ' +
+      'section, when parsed, then the finding body stops at that section',
+    () => {
+      assert.match(roleText('appsec-code-reviewer'), /^### Security-Positive Changes$/m);
+      const report = findingReport('#### [CR-001] — Raw SQL in search', [
+        '**Severity**: HIGH',
+        '**Confidence**: CONFIRMED',
+        '**Evidence**: `src/search.js:7`',
+        '**Mitigation**: parameterize the query.',
+        '',
+        '### Security-Positive Changes',
+        '',
+        'Added CSRF middleware at `src/app.js:3`.',
+      ]);
+      const [finding] = parseReport(report, 'appsec-code-reviewer').findings;
+      assert.ok(!finding.body.includes('CSRF'));
+      assert.deepEqual(finding.evidence, ['src/search.js:7']);
+    },
+  );
 
   // Defect, pinned as it is today: the parser ends a finding only at a level-3 heading it knows
   // (Residual Risk, Remediation Roadmap, Security-Positive Changes, Tier N, ...). Every other
@@ -392,65 +437,74 @@ describe('Feature: the report shapes agents prescribe are the shapes the Workben
       ],
     },
   };
-  it('Scenario: Given the level-3 sections each role prescribes after its finding template, when '
-    + 'one follows a finding, then exactly the known ones end the finding body', () => {
-    const seen = {};
-    for (const id of IDS) {
-      const role = roleText(id);
-      const start = role.search(/^#### \[/m);
-      if (start < 0) continue;
-      const titles = [...role.slice(start).matchAll(/^### (.+)$/gm)].map((match) => match[1]);
-      seen[id] = { ends: [], swallowed: [] };
-      for (const title of titles) {
-        const report = findingReport('#### [XX-001] — Raw SQL in search', [
-          '**Severity**: HIGH',
-          '',
-          `### ${title}`,
-          '',
-          'See `src/later.js:3`.',
-        ]);
-        const [finding] = parseReport(report, id).findings;
-        const swallowed = finding.evidence.includes('src/later.js:3');
-        seen[id][swallowed ? 'swallowed' : 'ends'].push(title);
+  it(
+    'Scenario: Given the level-3 sections each role prescribes after its finding template, when ' +
+      'one follows a finding, then exactly the known ones end the finding body',
+    () => {
+      const seen = {};
+      for (const id of IDS) {
+        const role = roleText(id);
+        const start = role.search(/^#### \[/m);
+        if (start < 0) continue;
+        const titles = [...role.slice(start).matchAll(/^### (.+)$/gm)].map(match => match[1]);
+        seen[id] = { ends: [], swallowed: [] };
+        for (const title of titles) {
+          const report = findingReport('#### [XX-001] — Raw SQL in search', [
+            '**Severity**: HIGH',
+            '',
+            `### ${title}`,
+            '',
+            'See `src/later.js:3`.',
+          ]);
+          const [finding] = parseReport(report, id).findings;
+          const swallowed = finding.evidence.includes('src/later.js:3');
+          seen[id][swallowed ? 'swallowed' : 'ends'].push(title);
+        }
       }
-    }
-    assert.deepEqual(seen, TRAILING);
-  });
+      assert.deepEqual(seen, TRAILING);
+    },
+  );
 
   // Defect, pinned as it is today: verify-fix rates confidence HIGH / MEDIUM / LOW, which is not
   // the CONFIRMED / PLAUSIBLE / THEORETICAL scale the parser reads.
-  it('Scenario: Given a verify-fix verdict with its own confidence scale, when parsed, then the '
-    + 'verdict is read but the confidence is UNSPECIFIED', () => {
-    const role = roleText('appsec-verify-fix');
-    assert.match(role, /^\*\*Confidence\*\*: HIGH \/ MEDIUM \/ LOW$/m);
-    const report = findingReport('#### [VF-001] — SQL injection in search', [
-      '**Verdict**: REMEDIATED',
-      '**Severity**: HIGH',
-      '**Confidence**: HIGH',
-      '**Fix confirmed at**: `db/queries.js:47`',
-    ]);
-    const [finding] = parseReport(report, 'appsec-verify-fix').findings;
-    assert.equal(finding.disposition, 'REMEDIATED');
-    assert.equal(finding.confidence, 'UNSPECIFIED');
-  });
+  it(
+    'Scenario: Given a verify-fix verdict with its own confidence scale, when parsed, then the ' +
+      'verdict is read but the confidence is UNSPECIFIED',
+    () => {
+      const role = roleText('appsec-verify-fix');
+      assert.match(role, /^\*\*Confidence\*\*: HIGH \/ MEDIUM \/ LOW$/m);
+      const report = findingReport('#### [VF-001] — SQL injection in search', [
+        '**Verdict**: REMEDIATED',
+        '**Severity**: HIGH',
+        '**Confidence**: HIGH',
+        '**Fix confirmed at**: `db/queries.js:47`',
+      ]);
+      const [finding] = parseReport(report, 'appsec-verify-fix').findings;
+      assert.equal(finding.disposition, 'REMEDIATED');
+      assert.equal(finding.confidence, 'UNSPECIFIED');
+    },
+  );
 
   // Defect, pinned as it is today: threat-delta writes "Prior Severity" and "Current Severity",
   // which the parser does not read, and its WONT FIX / ACCEPTED verdict is not a known disposition.
-  it('Scenario: Given a threat-delta finding written to its template, when parsed, then severity '
-    + 'is UNSPECIFIED and WONT FIX is not read as a disposition', () => {
-    const role = roleText('appsec-threat-delta');
-    assert.match(role, /^\*\*Prior Severity\*\*: /m);
-    assert.match(role, /^\*\*Current Severity\*\*: /m);
-    assert.match(role, /^\| \*\*WONT FIX \/ ACCEPTED\*\* \|/m);
-    const report = findingReport('#### [DELTA-001] — Open redirect', [
-      '**Prior Severity**: HIGH',
-      '**Verdict**: WONT FIX / ACCEPTED',
-      '**Current Severity**: Same',
-      '**Evidence**: `src/redirect.js:9`',
-    ]);
-    const [finding] = parseReport(report, 'appsec-threat-delta').findings;
-    assert.equal(finding.id, 'DELTA-001');
-    assert.equal(finding.severity, 'UNSPECIFIED');
-    assert.equal(finding.disposition, '');
-  });
+  it(
+    'Scenario: Given a threat-delta finding written to its template, when parsed, then severity ' +
+      'is UNSPECIFIED and WONT FIX is not read as a disposition',
+    () => {
+      const role = roleText('appsec-threat-delta');
+      assert.match(role, /^\*\*Prior Severity\*\*: /m);
+      assert.match(role, /^\*\*Current Severity\*\*: /m);
+      assert.match(role, /^\| \*\*WONT FIX \/ ACCEPTED\*\* \|/m);
+      const report = findingReport('#### [DELTA-001] — Open redirect', [
+        '**Prior Severity**: HIGH',
+        '**Verdict**: WONT FIX / ACCEPTED',
+        '**Current Severity**: Same',
+        '**Evidence**: `src/redirect.js:9`',
+      ]);
+      const [finding] = parseReport(report, 'appsec-threat-delta').findings;
+      assert.equal(finding.id, 'DELTA-001');
+      assert.equal(finding.severity, 'UNSPECIFIED');
+      assert.equal(finding.disposition, '');
+    },
+  );
 });

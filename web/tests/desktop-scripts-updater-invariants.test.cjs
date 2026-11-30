@@ -58,19 +58,29 @@ function loadUpdater(t, options = {}) {
     }),
   };
   Object.defineProperty(session, 'defaultSession', {
-    get: () => { calls.push(['defaultSession']); return {}; },
+    get: () => {
+      calls.push(['defaultSession']);
+      return {};
+    },
   });
   const electron = {
     app: {
       getPath: () => root,
       relaunch: value => calls.push(['relaunch', plain(value)]),
-      exit: () => { calls.push(['exit']); throw new Error('exited to relaunch'); },
+      exit: () => {
+        calls.push(['exit']);
+        throw new Error('exited to relaunch');
+      },
     },
-    BrowserWindow: function BrowserWindow() { throw new Error('no windows in updater tests'); },
+    BrowserWindow: function BrowserWindow() {
+      throw new Error('no windows in updater tests');
+    },
     session,
   };
   const fakeProcess = {
-    platform, pid: 4242, env,
+    platform,
+    pid: 4242,
+    env,
     execPath: path.join(installed, platform === 'win32' ? 'Threatlint.exe' : 'threatlint'),
     resourcesPath: path.join(installed, 'resources'),
     argv: [path.join(installed, 'threatlint'), ...argv],
@@ -103,50 +113,65 @@ function loadUpdater(t, options = {}) {
     process: fakeProcess,
     require: name => (Object.hasOwn(stubs, name) ? stubs[name] : require(name)),
   });
-  const update = info => exports.updateOnLaunch(
-    { fingerprint: 'installed', commit: 'abc1234', ...info },
-    { status: () => {} },
-    line => logs.push(line),
-  );
+  const update = info =>
+    exports.updateOnLaunch(
+      { fingerprint: 'installed', commit: 'abc1234', ...info },
+      { status: () => {} },
+      line => logs.push(line),
+    );
   return { exports, update, calls, logs, root, installed, staged, fakeProcess };
 }
 
 describe('Feature: desktop splash window isolation', () => {
-  it('Scenario: Given the splash when it is created'
-    + ' then it is sandboxed and loads a local file', () => {
-    const created = [];
-    const sent = [];
-    let destroyed = false;
-    function BrowserWindow(options) {
-      const window = {
-        options,
-        once: () => {},
-        loadFile: async file => { window.loaded = file; },
-        isDestroyed: () => destroyed,
-        close: () => {},
-        webContents: { send: (channel, payload) => sent.push([channel, plain(payload)]) },
-      };
-      created.push(window);
-      return window;
-    }
-    const exports = runInVm('updater.cjs', {
-      process,
-      require: name => (name === 'electron' ? { app: {}, BrowserWindow } : require(
-        name.startsWith('./') ? path.join(DESKTOP, name) : name)),
-    });
-    const splash = exports.createSplash();
-    const preferences = plain(created[0].options.webPreferences);
-    assert.deepEqual(preferences, {
-      preload: path.join(DESKTOP, 'splash-preload.cjs'), nodeIntegration: false,
-      contextIsolation: true, sandbox: true,
-    });
-    assert.equal(created[0].loaded, path.join(DESKTOP, 'splash.html'));
-    return splash.status('Fetching', '<b>detail</b>').then(() => {
-      assert.deepEqual(sent, [['splash:status', { title: 'Fetching', detail: '<b>detail</b>' }]]);
-      destroyed = true;
-      return splash.status('Later');
-    }).then(() => assert.equal(sent.length, 1));
-  });
+  it(
+    'Scenario: Given the splash when it is created' +
+      ' then it is sandboxed and loads a local file',
+    () => {
+      const created = [];
+      const sent = [];
+      let destroyed = false;
+      function BrowserWindow(options) {
+        const window = {
+          options,
+          once: () => {},
+          loadFile: async file => {
+            window.loaded = file;
+          },
+          isDestroyed: () => destroyed,
+          close: () => {},
+          webContents: { send: (channel, payload) => sent.push([channel, plain(payload)]) },
+        };
+        created.push(window);
+        return window;
+      }
+      const exports = runInVm('updater.cjs', {
+        process,
+        require: name =>
+          name === 'electron'
+            ? { app: {}, BrowserWindow }
+            : require(name.startsWith('./') ? path.join(DESKTOP, name) : name),
+      });
+      const splash = exports.createSplash();
+      const preferences = plain(created[0].options.webPreferences);
+      assert.deepEqual(preferences, {
+        preload: path.join(DESKTOP, 'splash-preload.cjs'),
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+      });
+      assert.equal(created[0].loaded, path.join(DESKTOP, 'splash.html'));
+      return splash
+        .status('Fetching', '<b>detail</b>')
+        .then(() => {
+          assert.deepEqual(sent, [
+            ['splash:status', { title: 'Fetching', detail: '<b>detail</b>' }],
+          ]);
+          destroyed = true;
+          return splash.status('Later');
+        })
+        .then(() => assert.equal(sent.length, 1));
+    },
+  );
 
   it('Scenario: Given status text with markup when the splash shows it then it stays text', () => {
     const listeners = {};
@@ -154,10 +179,18 @@ describe('Feature: desktop splash window isolation', () => {
     const element = id => {
       elements[id] ??= {
         writes: [],
-        set textContent(value) { this.writes.push(value); },
-        set innerHTML(_value) { throw new Error(`innerHTML written on #${id}`); },
-        set outerHTML(_value) { throw new Error(`outerHTML written on #${id}`); },
-        insertAdjacentHTML() { throw new Error(`insertAdjacentHTML on #${id}`); },
+        set textContent(value) {
+          this.writes.push(value);
+        },
+        set innerHTML(_value) {
+          throw new Error(`innerHTML written on #${id}`);
+        },
+        set outerHTML(_value) {
+          throw new Error(`outerHTML written on #${id}`);
+        },
+        insertAdjacentHTML() {
+          throw new Error(`insertAdjacentHTML on #${id}`);
+        },
       };
       return elements[id];
     };
@@ -165,7 +198,13 @@ describe('Feature: desktop splash window isolation', () => {
       document: { getElementById: element },
       require: name => {
         assert.equal(name, 'electron');
-        return { ipcRenderer: { on: (channel, handler) => { listeners[channel] = handler; } } };
+        return {
+          ipcRenderer: {
+            on: (channel, handler) => {
+              listeners[channel] = handler;
+            },
+          },
+        };
       },
     });
     assert.deepEqual(Object.keys(listeners), ['splash:status']);
@@ -175,87 +214,114 @@ describe('Feature: desktop splash window isolation', () => {
     assert.deepEqual(elements.detail.writes, [`git: ${payload}`]);
   });
 
-  it('Scenario: Given splash.html when it is loaded'
-    + ' then its CSP forbids every script source', () => {
-    const html = fs.readFileSync(path.join(DESKTOP, 'splash.html'), 'utf8');
-    const policies = [...html.matchAll(
-      /<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"/gi)].map(match => match[1]);
-    assert.deepEqual(policies, ["default-src 'none'; style-src 'unsafe-inline'"]);
-    assert.doesNotMatch(html, /<script\b/i);
-    assert.doesNotMatch(html, /\son[a-z]+\s*=/i);
-  });
+  it(
+    'Scenario: Given splash.html when it is loaded' + ' then its CSP forbids every script source',
+    () => {
+      const html = fs.readFileSync(path.join(DESKTOP, 'splash.html'), 'utf8');
+      const policies = [
+        ...html.matchAll(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"/gi),
+      ].map(match => match[1]);
+      assert.deepEqual(policies, ["default-src 'none'; style-src 'unsafe-inline'"]);
+      assert.doesNotMatch(html, /<script\b/i);
+      assert.doesNotMatch(html, /\son[a-z]+\s*=/i);
+    },
+  );
 });
 
 describe('Feature: desktop preload bridge', () => {
-  it('Scenario: Given the preload when it runs'
-    + ' then it exposes only the frozen two-call bridge', () => {
-    const exposed = {};
-    const invoked = [];
-    const subscribed = [];
-    const removed = [];
-    const ipcRenderer = {
-      invoke: (...args) => { invoked.push(args); return 'pending'; },
-      on: (channel, listener) => subscribed.push([channel, listener]),
-      removeListener: (channel, listener) => removed.push([channel, listener]),
-    };
-    runInVm('preload.cjs', {
-      require: () => ({
-        contextBridge: { exposeInMainWorld: (name, api) => { exposed[name] = api; } },
-        ipcRenderer,
-      }),
-    });
-    assert.deepEqual(Object.keys(exposed), ['threatlintDesktop']);
-    const api = exposed.threatlintDesktop;
-    assert.equal(Object.isFrozen(api), true);
-    const keys = [
-      'isDesktop', 'version', 'selectRepository', 'selectFindings', 'onChooseRepository',
-    ];
-    assert.deepEqual(Object.keys(api), keys);
-    assert.equal(api.isDesktop, true);
-    api.selectRepository('ignored');
-    api.selectFindings('ignored');
-    const channels = [['threatlint:select-repository'], ['threatlint:select-findings']];
-    assert.deepEqual(invoked.map(plain), channels);
-    const received = [];
-    const unsubscribe = api.onChooseRepository((...args) => received.push(args.length));
-    assert.equal(subscribed[0][0], 'threatlint:choose-repository');
-    subscribed[0][1]({ sender: 'ipc event' }, 'extra');
-    assert.deepEqual(received, [0], 'the renderer callback never receives the IPC event');
-    unsubscribe();
-    assert.deepEqual(removed, [['threatlint:choose-repository', subscribed[0][1]]]);
-  });
+  it(
+    'Scenario: Given the preload when it runs' + ' then it exposes only the frozen two-call bridge',
+    () => {
+      const exposed = {};
+      const invoked = [];
+      const subscribed = [];
+      const removed = [];
+      const ipcRenderer = {
+        invoke: (...args) => {
+          invoked.push(args);
+          return 'pending';
+        },
+        on: (channel, listener) => subscribed.push([channel, listener]),
+        removeListener: (channel, listener) => removed.push([channel, listener]),
+      };
+      runInVm('preload.cjs', {
+        require: () => ({
+          contextBridge: {
+            exposeInMainWorld: (name, api) => {
+              exposed[name] = api;
+            },
+          },
+          ipcRenderer,
+        }),
+      });
+      assert.deepEqual(Object.keys(exposed), ['threatlintDesktop']);
+      const api = exposed.threatlintDesktop;
+      assert.equal(Object.isFrozen(api), true);
+      const keys = [
+        'isDesktop',
+        'version',
+        'selectRepository',
+        'selectFindings',
+        'onChooseRepository',
+      ];
+      assert.deepEqual(Object.keys(api), keys);
+      assert.equal(api.isDesktop, true);
+      api.selectRepository('ignored');
+      api.selectFindings('ignored');
+      const channels = [['threatlint:select-repository'], ['threatlint:select-findings']];
+      assert.deepEqual(invoked.map(plain), channels);
+      const received = [];
+      const unsubscribe = api.onChooseRepository((...args) => received.push(args.length));
+      assert.equal(subscribed[0][0], 'threatlint:choose-repository');
+      subscribed[0][1]({ sender: 'ipc event' }, 'extra');
+      assert.deepEqual(received, [0], 'the renderer callback never receives the IPC event');
+      unsubscribe();
+      assert.deepEqual(removed, [['threatlint:choose-repository', subscribed[0][1]]]);
+    },
+  );
 });
 
 describe('Feature: launch updater network and swap semantics', () => {
-  it('Scenario: Given a release check when it fetches'
-    + ' then it uses the updater partition only', async t => {
-    const fixture = loadUpdater(t, {
-      release: async ({ input }) => {
-        await input.fetchImpl('https://mirror.example/desktop-latest.json');
-        return { action: 'none' };
-      },
-    });
-    assert.equal(await fixture.update(), true);
-    const fetches = fixture.calls.filter(call => call[0] === 'partition-fetch');
-    assert.deepEqual(fetches, [[
-      'partition-fetch', 'threatlint-updater', 'https://mirror.example/desktop-latest.json',
-      { redirect: 'follow', cache: 'no-store' },
-    ]]);
-    assert.equal(fixture.calls.some(call => call[0] === 'defaultSession'), false);
-  });
+  it(
+    'Scenario: Given a release check when it fetches' + ' then it uses the updater partition only',
+    async t => {
+      const fixture = loadUpdater(t, {
+        release: async ({ input }) => {
+          await input.fetchImpl('https://mirror.example/desktop-latest.json');
+          return { action: 'none' };
+        },
+      });
+      assert.equal(await fixture.update(), true);
+      const fetches = fixture.calls.filter(call => call[0] === 'partition-fetch');
+      assert.deepEqual(fetches, [
+        [
+          'partition-fetch',
+          'threatlint-updater',
+          'https://mirror.example/desktop-latest.json',
+          { redirect: 'follow', cache: 'no-store' },
+        ],
+      ]);
+      assert.equal(
+        fixture.calls.some(call => call[0] === 'defaultSession'),
+        false,
+      );
+    },
+  );
 
-  it('Scenario: Given a POSIX swap when it relaunches'
-    + ' then the old build stays as .previous', async t => {
-    const fixture = loadUpdater(t, {
-      release: ({ staged }) => ({ action: 'swap', staged, commit: 'b'.repeat(40) }),
-    });
-    await assert.rejects(fixture.update(), /exited to relaunch/);
-    const previous = `${fixture.installed}.previous`;
-    assert.equal(fs.readFileSync(path.join(previous, 'marker'), 'utf8'), 'old');
-    assert.equal(fs.readFileSync(path.join(fixture.installed, 'marker'), 'utf8'), 'new');
-    const relaunch = fixture.calls.find(call => call[0] === 'relaunch')[1];
-    assert.equal(relaunch.args.at(-1), RELAUNCHED);
-  });
+  it(
+    'Scenario: Given a POSIX swap when it relaunches' + ' then the old build stays as .previous',
+    async t => {
+      const fixture = loadUpdater(t, {
+        release: ({ staged }) => ({ action: 'swap', staged, commit: 'b'.repeat(40) }),
+      });
+      await assert.rejects(fixture.update(), /exited to relaunch/);
+      const previous = `${fixture.installed}.previous`;
+      assert.equal(fs.readFileSync(path.join(previous, 'marker'), 'utf8'), 'old');
+      assert.equal(fs.readFileSync(path.join(fixture.installed, 'marker'), 'utf8'), 'new');
+      const relaunch = fixture.calls.find(call => call[0] === 'relaunch')[1];
+      assert.equal(relaunch.args.at(-1), RELAUNCHED);
+    },
+  );
 
   function leftovers(fixture) {
     const appImage = path.join(fixture.root, 'Threatlint.AppImage');
@@ -275,24 +341,37 @@ describe('Feature: launch updater network and swap semantics', () => {
     ['THREATLINT_SKIP_UPDATE=1', { env: { THREATLINT_SKIP_UPDATE: '1' } }],
     ['the relaunch marker', { argv: [RELAUNCHED] }],
   ]) {
-    it(`Scenario: Given ${label} when the app launches`
-      + ` then leftovers are removed first`, async t => {
-      const fixture = loadUpdater(t, options);
-      const paths = leftovers(fixture);
-      assert.equal(await fixture.update(), true);
-      assert.deepEqual(paths.filter(item => fs.existsSync(item)), []);
-      assert.equal(fixture.calls.some(call => call[0] === 'release'), false);
-    });
+    it(
+      `Scenario: Given ${label} when the app launches` + ` then leftovers are removed first`,
+      async t => {
+        const fixture = loadUpdater(t, options);
+        const paths = leftovers(fixture);
+        assert.equal(await fixture.update(), true);
+        assert.deepEqual(
+          paths.filter(item => fs.existsSync(item)),
+          [],
+        );
+        assert.equal(
+          fixture.calls.some(call => call[0] === 'release'),
+          false,
+        );
+      },
+    );
   }
 
-  it('Scenario: Given an explicitly local build when it launches'
-    + ' then nothing is cleaned up', async t => {
-    const fixture = loadUpdater(t);
-    const paths = leftovers(fixture);
-    assert.equal(await fixture.update({ localBuild: true }), true);
-    assert.deepEqual(paths.filter(item => fs.existsSync(item)), paths);
-    assert.deepEqual(fixture.calls, []);
-  });
+  it(
+    'Scenario: Given an explicitly local build when it launches' + ' then nothing is cleaned up',
+    async t => {
+      const fixture = loadUpdater(t);
+      const paths = leftovers(fixture);
+      assert.equal(await fixture.update({ localBuild: true }), true);
+      assert.deepEqual(
+        paths.filter(item => fs.existsSync(item)),
+        paths,
+      );
+      assert.deepEqual(fixture.calls, []);
+    },
+  );
 });
 
 describe('Feature: source-update child environment', () => {
@@ -301,8 +380,11 @@ describe('Feature: source-update child environment', () => {
     let userBin = bin;
     const fixture = loadUpdater(t, {
       env: {
-        THREATLINT_UPDATE_FROM_SOURCE: '1', THREATLINT_LOCAL_DESKTOP_BUILD: '1',
-        ELECTRON_RUN_AS_NODE: '1', PATH: 'inherited', ...env,
+        THREATLINT_UPDATE_FROM_SOURCE: '1',
+        THREATLINT_LOCAL_DESKTOP_BUILD: '1',
+        ELECTRON_RUN_AS_NODE: '1',
+        PATH: 'inherited',
+        ...env,
       },
       userPath: () => [userBin, 'other-bin'].join(path.delimiter),
       spawn: () => {
@@ -322,40 +404,45 @@ describe('Feature: source-update child environment', () => {
     return { fixture, userBin: () => userBin };
   }
 
-  it('Scenario: Given a system Node when the build script runs'
-    + ' then Electron-as-Node is off', async t => {
-    const { fixture, userBin } = sourceRun(t, { withNode: true });
-    assert.equal(await fixture.update(), true);
-    const spawns = fixture.calls.filter(call => call[0] === 'spawn');
-    assert.equal(spawns.length, 1);
-    const [, command, args, options] = spawns[0];
-    assert.equal(command, path.join(userBin(), 'node'));
-    const source = path.join(fixture.root, 'managed', 'web');
-    assert.deepEqual(plain(args), [path.join(source, 'scripts/desktop-sync.cjs'), 'current']);
-    assert.equal(options.cwd, source);
-    assert.equal(Object.hasOwn(options.env, 'ELECTRON_RUN_AS_NODE'), false);
-    assert.equal(Object.hasOwn(options.env, 'THREATLINT_LOCAL_DESKTOP_BUILD'), false);
-    assert.equal(options.env.CSC_IDENTITY_AUTO_DISCOVERY, 'false');
-    assert.equal(options.env.PATH, [userBin(), 'other-bin'].join(path.delimiter));
-  });
+  it(
+    'Scenario: Given a system Node when the build script runs' + ' then Electron-as-Node is off',
+    async t => {
+      const { fixture, userBin } = sourceRun(t, { withNode: true });
+      assert.equal(await fixture.update(), true);
+      const spawns = fixture.calls.filter(call => call[0] === 'spawn');
+      assert.equal(spawns.length, 1);
+      const [, command, args, options] = spawns[0];
+      assert.equal(command, path.join(userBin(), 'node'));
+      const source = path.join(fixture.root, 'managed', 'web');
+      assert.deepEqual(plain(args), [path.join(source, 'scripts/desktop-sync.cjs'), 'current']);
+      assert.equal(options.cwd, source);
+      assert.equal(Object.hasOwn(options.env, 'ELECTRON_RUN_AS_NODE'), false);
+      assert.equal(Object.hasOwn(options.env, 'THREATLINT_LOCAL_DESKTOP_BUILD'), false);
+      assert.equal(options.env.CSC_IDENTITY_AUTO_DISCOVERY, 'false');
+      assert.equal(options.env.PATH, [userBin(), 'other-bin'].join(path.delimiter));
+    },
+  );
 
-  it('Scenario: Given no system Node when the build script runs'
-    + ' then Electron runs it as Node', async t => {
-    const env = { CSC_IDENTITY_AUTO_DISCOVERY: 'true' };
-    const { fixture } = sourceRun(t, { withNode: false, env });
-    assert.equal(await fixture.update(), true);
-    const [, command, , options] = fixture.calls.find(call => call[0] === 'spawn');
-    assert.equal(command, fixture.fakeProcess.execPath);
-    assert.equal(options.env.ELECTRON_RUN_AS_NODE, '1');
-    assert.equal(Object.hasOwn(options.env, 'THREATLINT_LOCAL_DESKTOP_BUILD'), false);
-    assert.equal(options.env.CSC_IDENTITY_AUTO_DISCOVERY, 'true');
-  });
+  it(
+    'Scenario: Given no system Node when the build script runs' + ' then Electron runs it as Node',
+    async t => {
+      const env = { CSC_IDENTITY_AUTO_DISCOVERY: 'true' };
+      const { fixture } = sourceRun(t, { withNode: false, env });
+      assert.equal(await fixture.update(), true);
+      const [, command, , options] = fixture.calls.find(call => call[0] === 'spawn');
+      assert.equal(command, fixture.fakeProcess.execPath);
+      assert.equal(options.env.ELECTRON_RUN_AS_NODE, '1');
+      assert.equal(Object.hasOwn(options.env, 'THREATLINT_LOCAL_DESKTOP_BUILD'), false);
+      assert.equal(options.env.CSC_IDENTITY_AUTO_DISCOVERY, 'true');
+    },
+  );
 });
 
 describe('Feature: Windows update helper launch', () => {
   const powershellUnder = root => `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
-  const PREFIX = `"${powershellUnder('C:\\Windows')}" -NoProfile -NonInteractive`
-    + ' -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand ';
+  const PREFIX =
+    `"${powershellUnder('C:\\Windows')}" -NoProfile -NonInteractive` +
+    ' -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand ';
 
   function helper(t, env = {}) {
     return loadUpdater(t, { platform: 'win32', env }).exports.launchWindowsHelper;
@@ -374,69 +461,86 @@ describe('Feature: Windows update helper launch', () => {
     return PREFIX.length + Buffer.from(script, 'utf16le').toString('base64').length;
   }
 
-  it('Scenario: Given a helper command over 32,000 characters when launched'
-    + ' then it is refused', async t => {
-    const launch = helper(t);
-    let small = 'a';
-    while (encodedLength(`${small}aaa`) <= 32_000) small += 'aaa';
-    const large = `${small}aaa`;
-    assert.ok(encodedLength(small) <= 32_000 && encodedLength(large) > 32_000);
-    const spawned = [];
-    const spawnImpl = (command, args) => {
-      spawned.push([command, args.at(-1)]);
-      const child = new EventEmitter();
-      queueMicrotask(() => child.emit('exit', 0));
-      return child;
-    };
-    await launch(small, spawnImpl);
-    assert.equal(spawned.length, 1);
-    const refusal = { message: 'The update helper command is too long' };
-    await assert.rejects(launch(large, spawnImpl), refusal);
-    assert.equal(spawned.length, 1, 'an over-long helper is never spawned');
-  });
-
-  it('Scenario: Given a drive-letter SystemRoot when the helper launches'
-    + ' then powershell.exe runs from its absolute System32 path in both places', async t => {
-    const rows = [
-      [{}, powershellUnder('C:\\Windows')],
-      [{ SystemRoot: 'D:\\Win' }, powershellUnder('D:\\Win')],
-      [{ SYSTEMROOT: 'E:/Win' }, powershellUnder('E:\\Win')],
-      [{ SystemRoot: "F:\\O'Brien Win" }, powershellUnder("F:\\O'Brien Win")],
-    ];
-    for (const [env, executable] of rows) {
+  it(
+    'Scenario: Given a helper command over 32,000 characters when launched' + ' then it is refused',
+    async t => {
+      const launch = helper(t);
+      let small = 'a';
+      while (encodedLength(`${small}aaa`) <= 32_000) small += 'aaa';
+      const large = `${small}aaa`;
+      assert.ok(encodedLength(small) <= 32_000 && encodedLength(large) > 32_000);
       const spawned = [];
-      await helper(t, env)('Write-Output 1', recordingSpawn(spawned));
+      const spawnImpl = (command, args) => {
+        spawned.push([command, args.at(-1)]);
+        const child = new EventEmitter();
+        queueMicrotask(() => child.emit('exit', 0));
+        return child;
+      };
+      await launch(small, spawnImpl);
       assert.equal(spawned.length, 1);
-      assert.equal(spawned[0].command, executable);
-      assert.deepEqual(spawned[0].options, { stdio: 'ignore', windowsHide: true });
-      const launcher = spawned[0].args.at(-1);
-      // The WMI CommandLine sits in a PowerShell single-quoted string: quotes are doubled there.
-      const commandLine = `"${executable}" -NoProfile -NonInteractive -ExecutionPolicy Bypass`;
-      const quoted = `CommandLine = '${commandLine.replaceAll("'", "''")} -WindowStyle Hidden`;
-      assert.ok(launcher.includes(quoted), launcher);
-    }
-  });
+      const refusal = { message: 'The update helper command is too long' };
+      await assert.rejects(launch(large, spawnImpl), refusal);
+      assert.equal(spawned.length, 1, 'an over-long helper is never spawned');
+    },
+  );
 
-  it('Scenario: Given a SystemRoot that is not a plain drive-letter path when the helper'
-    + ' launches then the update is refused before anything is spawned', async t => {
-    const roots = [
-      '\\\\attacker.test\\share', '//attacker.test/share', '\\\\?\\C:\\Windows',
-      '\\\\?\\UNC\\attacker.test\\share', '\\\\.\\C:\\Windows', 'relative-root', 'C:Windows',
-      '\\Windows', 'C:\\Win"dows', 'C:\\Win\ndows',
-    ];
-    for (const root of roots) {
-      for (const env of [{ SystemRoot: root }, { SYSTEMROOT: root }]) {
+  it(
+    'Scenario: Given a drive-letter SystemRoot when the helper launches' +
+      ' then powershell.exe runs from its absolute System32 path in both places',
+    async t => {
+      const rows = [
+        [{}, powershellUnder('C:\\Windows')],
+        [{ SystemRoot: 'D:\\Win' }, powershellUnder('D:\\Win')],
+        [{ SYSTEMROOT: 'E:/Win' }, powershellUnder('E:\\Win')],
+        [{ SystemRoot: "F:\\O'Brien Win" }, powershellUnder("F:\\O'Brien Win")],
+      ];
+      for (const [env, executable] of rows) {
         const spawned = [];
-        await assert.rejects(helper(t, env)('Write-Output 1', recordingSpawn(spawned)), error => {
-          assert.match(error.message,
-            /^The Windows update helper could not start \(SystemRoot is not a local drive path\)/);
-          assert.equal(error.message.includes(root), false);
-          return true;
-        });
-        assert.deepEqual(spawned, [], JSON.stringify(env));
+        await helper(t, env)('Write-Output 1', recordingSpawn(spawned));
+        assert.equal(spawned.length, 1);
+        assert.equal(spawned[0].command, executable);
+        assert.deepEqual(spawned[0].options, { stdio: 'ignore', windowsHide: true });
+        const launcher = spawned[0].args.at(-1);
+        // The WMI CommandLine sits in a PowerShell single-quoted string: quotes are doubled there.
+        const commandLine = `"${executable}" -NoProfile -NonInteractive -ExecutionPolicy Bypass`;
+        const quoted = `CommandLine = '${commandLine.replaceAll("'", "''")} -WindowStyle Hidden`;
+        assert.ok(launcher.includes(quoted), launcher);
       }
-    }
-  });
+    },
+  );
+
+  it(
+    'Scenario: Given a SystemRoot that is not a plain drive-letter path when the helper' +
+      ' launches then the update is refused before anything is spawned',
+    async t => {
+      const roots = [
+        '\\\\attacker.test\\share',
+        '//attacker.test/share',
+        '\\\\?\\C:\\Windows',
+        '\\\\?\\UNC\\attacker.test\\share',
+        '\\\\.\\C:\\Windows',
+        'relative-root',
+        'C:Windows',
+        '\\Windows',
+        'C:\\Win"dows',
+        'C:\\Win\ndows',
+      ];
+      for (const root of roots) {
+        for (const env of [{ SystemRoot: root }, { SYSTEMROOT: root }]) {
+          const spawned = [];
+          await assert.rejects(helper(t, env)('Write-Output 1', recordingSpawn(spawned)), error => {
+            assert.match(
+              error.message,
+              /^The Windows update helper could not start \(SystemRoot is not a local drive path\)/,
+            );
+            assert.equal(error.message.includes(root), false);
+            return true;
+          });
+          assert.deepEqual(spawned, [], JSON.stringify(env));
+        }
+      }
+    },
+  );
 });
 
 describe('Feature: release download and unpack hardening', () => {
@@ -447,9 +551,12 @@ describe('Feature: release download and unpack hardening', () => {
     const fetchImpl = async url => {
       seen.push(url);
       if (url.endsWith('/desktop-latest.json')) {
-        const files = { 'Threatlint-windows-x64.zip': {
-          sha256: crypto.createHash('sha256').update(bytes).digest('hex'), size: bytes.length,
-        } };
+        const files = {
+          'Threatlint-windows-x64.zip': {
+            sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
+            size: bytes.length,
+          },
+        };
         return new Response(JSON.stringify({ schema: release.SCHEMA, commit: COMMIT, files }));
       }
       return new Response(bytes);
@@ -457,69 +564,85 @@ describe('Feature: release download and unpack hardening', () => {
     return { fetchImpl, seen };
   }
 
-  it('Scenario: Given a mirror URL when an update downloads'
-    + ' then both files come from it', async t => {
-    const root = temporary(t);
-    const { fetchImpl, seen } = mirror(Buffer.from('zip bytes'));
-    const result = await release.prepareReleaseUpdate({
-      info: { commit: 'bbbbbbb' }, stageDir: path.join(root, 'stage'), fetchImpl,
-      platform: 'win32', arch: 'x64', env: { THREATLINT_UPDATE_URL: 'https://mirror.example/tl' },
-      extract: async (_archive, destination) => {
-        fs.mkdirSync(destination, { recursive: true });
-        fs.writeFileSync(path.join(destination, 'Threatlint.exe'), '');
-      },
-    });
-    assert.equal(result.action, 'swap');
-    assert.deepEqual(seen, [
-      'https://mirror.example/tl/desktop-latest.json',
-      'https://mirror.example/tl/Threatlint-windows-x64.zip',
-    ]);
-  });
+  it(
+    'Scenario: Given a mirror URL when an update downloads' + ' then both files come from it',
+    async t => {
+      const root = temporary(t);
+      const { fetchImpl, seen } = mirror(Buffer.from('zip bytes'));
+      const result = await release.prepareReleaseUpdate({
+        info: { commit: 'bbbbbbb' },
+        stageDir: path.join(root, 'stage'),
+        fetchImpl,
+        platform: 'win32',
+        arch: 'x64',
+        env: { THREATLINT_UPDATE_URL: 'https://mirror.example/tl' },
+        extract: async (_archive, destination) => {
+          fs.mkdirSync(destination, { recursive: true });
+          fs.writeFileSync(path.join(destination, 'Threatlint.exe'), '');
+        },
+      });
+      assert.equal(result.action, 'swap');
+      assert.deepEqual(seen, [
+        'https://mirror.example/tl/desktop-latest.json',
+        'https://mirror.example/tl/Threatlint-windows-x64.zip',
+      ]);
+    },
+  );
 
-  it('Scenario: Given a verified download when it is written then only the owner can read it', {
-    skip: process.platform === 'win32' ? 'POSIX file modes are not enforced on Windows' : false,
-  }, async t => {
-    const root = temporary(t);
-    const bytes = Buffer.from('release bytes');
-    const file = path.join(root, 'download.zip');
-    const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
-    const previous = process.umask(0o022);
-    t.after(() => process.umask(previous));
-    await release.download(async () => new Response(bytes), 'https://e.test/a', file, {
-      sha256, size: bytes.length,
-    });
-    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-  });
+  it(
+    'Scenario: Given a verified download when it is written then only the owner can read it',
+    {
+      skip: process.platform === 'win32' ? 'POSIX file modes are not enforced on Windows' : false,
+    },
+    async t => {
+      const root = temporary(t);
+      const bytes = Buffer.from('release bytes');
+      const file = path.join(root, 'download.zip');
+      const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+      const previous = process.umask(0o022);
+      t.after(() => process.umask(previous));
+      await release.download(async () => new Response(bytes), 'https://e.test/a', file, {
+        sha256,
+        size: bytes.length,
+      });
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    },
+  );
 
-  it('Scenario: Given any OS when a download is written'
-    + ' then the stream is opened owner-only', async t => {
-    const root = temporary(t);
-    const bytes = Buffer.from('release bytes');
-    const file = path.join(root, 'download.zip');
-    const opened = [];
-    const fsStub = {
-      ...fs,
-      createWriteStream: (target, options) => {
-        opened.push({ target, options: { ...options } });
-        return fs.createWriteStream(target, options);
-      },
-    };
-    const isolated = runInVm('release-update.cjs', {
-      require: name => (name === 'node:fs' ? fsStub : require(name)),
-    });
-    const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
-    await isolated.download(async () => new Response(bytes), 'https://e.test/a', file, {
-      sha256, size: bytes.length,
-    });
-    assert.deepEqual(opened, [{ target: file, options: { mode: 0o600 } }]);
-    assert.equal(fs.readFileSync(file, 'utf8'), 'release bytes');
-  });
+  it(
+    'Scenario: Given any OS when a download is written' + ' then the stream is opened owner-only',
+    async t => {
+      const root = temporary(t);
+      const bytes = Buffer.from('release bytes');
+      const file = path.join(root, 'download.zip');
+      const opened = [];
+      const fsStub = {
+        ...fs,
+        createWriteStream: (target, options) => {
+          opened.push({ target, options: { ...options } });
+          return fs.createWriteStream(target, options);
+        },
+      };
+      const isolated = runInVm('release-update.cjs', {
+        require: name => (name === 'node:fs' ? fsStub : require(name)),
+      });
+      const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+      await isolated.download(async () => new Response(bytes), 'https://e.test/a', file, {
+        sha256,
+        size: bytes.length,
+      });
+      assert.deepEqual(opened, [{ target: file, options: { mode: 0o600 } }]);
+      assert.equal(fs.readFileSync(file, 'utf8'), 'release bytes');
+    },
+  );
 
   async function tarCommand(env, calls = []) {
     const destination = path.join(os.tmpdir(), `threatlint-unzip-${crypto.randomUUID()}`);
     try {
       await release.unzip('archive.zip', destination, {
-        platform: 'win32', env, run: (command, _args, _options, done) => {
+        platform: 'win32',
+        env,
+        run: (command, _args, _options, done) => {
           calls.push(command);
           done(null);
         },
@@ -530,32 +653,48 @@ describe('Feature: release download and unpack hardening', () => {
     return calls[0];
   }
 
-  it('Scenario: Given SystemRoot is missing when unpacking on Windows'
-    + ' then C:\\Windows is used', async () => {
-    const fallback = path.join('C:\\Windows', 'System32', 'tar.exe');
-    assert.equal(await tarCommand({}), fallback);
-    const upper = path.join('D:\\Win', 'System32', 'tar.exe');
-    assert.equal(await tarCommand({ SYSTEMROOT: 'D:\\Win' }), upper);
-  });
+  it(
+    'Scenario: Given SystemRoot is missing when unpacking on Windows' + ' then C:\\Windows is used',
+    async () => {
+      const fallback = path.join('C:\\Windows', 'System32', 'tar.exe');
+      assert.equal(await tarCommand({}), fallback);
+      const upper = path.join('D:\\Win', 'System32', 'tar.exe');
+      assert.equal(await tarCommand({ SYSTEMROOT: 'D:\\Win' }), upper);
+    },
+  );
 
-  it('Scenario: Given a SystemRoot that is not a drive-letter path when unpacking on Windows'
-    + ' then the update is refused before any tar.exe runs', async () => {
-    const roots = [
-      '\\\\attacker.test\\share', '//attacker.test/share', '\\\\?\\C:\\Windows',
-      '\\\\?\\UNC\\attacker.test\\share', '\\\\.\\C:\\Windows', 'relative-root', 'C:Windows',
-      '\\Windows', '/Windows',
-    ];
-    for (const root of roots) {
-      for (const env of [{ SystemRoot: root }, { SYSTEMROOT: root }]) {
-        const calls = [];
-        await assert.rejects(tarCommand(env, calls), error => {
-          assert.equal(error.message,
-            'The update archive could not be unpacked (SystemRoot is not a local drive path)');
-          return true;
-        });
-        assert.deepEqual(calls, [], JSON.stringify(env));
+  it(
+    'Scenario: Given a SystemRoot that is not a drive-letter path when unpacking on Windows' +
+      ' then the update is refused before any tar.exe runs',
+    async () => {
+      const roots = [
+        '\\\\attacker.test\\share',
+        '//attacker.test/share',
+        '\\\\?\\C:\\Windows',
+        '\\\\?\\UNC\\attacker.test\\share',
+        '\\\\.\\C:\\Windows',
+        'relative-root',
+        'C:Windows',
+        '\\Windows',
+        '/Windows',
+      ];
+      for (const root of roots) {
+        for (const env of [{ SystemRoot: root }, { SYSTEMROOT: root }]) {
+          const calls = [];
+          await assert.rejects(tarCommand(env, calls), error => {
+            assert.equal(
+              error.message,
+              'The update archive could not be unpacked (SystemRoot is not a local drive path)',
+            );
+            return true;
+          });
+          assert.deepEqual(calls, [], JSON.stringify(env));
+        }
       }
-    }
-    assert.equal(await tarCommand({ SystemRoot: 'E:/Win' }), path.join('E:/Win', 'System32', 'tar.exe'));
-  });
+      assert.equal(
+        await tarCommand({ SystemRoot: 'E:/Win' }),
+        path.join('E:/Win', 'System32', 'tar.exe'),
+      );
+    },
+  );
 });

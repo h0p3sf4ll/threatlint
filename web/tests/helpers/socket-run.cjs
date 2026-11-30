@@ -29,9 +29,10 @@ const TERMINAL_EVENTS = Object.freeze({
 
 function terminalTypes(action, override) {
   if (override !== undefined) {
-    const valid = Array.isArray(override)
-      && override.length > 0
-      && override.every(type => typeof type === 'string' && type);
+    const valid =
+      Array.isArray(override) &&
+      override.length > 0 &&
+      override.every(type => typeof type === 'string' && type);
     if (!valid) throw new TypeError('terminal must be a non-empty list of event types');
     return override;
   }
@@ -39,8 +40,10 @@ function terminalTypes(action, override) {
     return TERMINAL_EVENTS[action];
   }
   const known = Object.keys(TERMINAL_EVENTS).join(', ');
-  throw new Error(`No terminal events are known for action ${JSON.stringify(action)} `
-    + `(known: ${known}); pass { terminal: [...] } to name them`);
+  throw new Error(
+    `No terminal events are known for action ${JSON.stringify(action)} ` +
+      `(known: ${known}); pass { terminal: [...] } to name them`,
+  );
 }
 
 function describeLast(events) {

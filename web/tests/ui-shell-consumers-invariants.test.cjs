@@ -40,8 +40,8 @@ function profileFetch(route) {
   return { requests, profile: { ready: Promise.resolve(), fetch } };
 }
 
-const carrying = requests => requests.filter(item => JSON.stringify(item.body ?? '')
-  .includes(SESSION_KEY));
+const carrying = requests =>
+  requests.filter(item => JSON.stringify(item.body ?? '').includes(SESSION_KEY));
 
 describe('Feature: ticket triage sends the session key only through the profile fetch', () => {
   async function triagePage() {
@@ -56,13 +56,16 @@ describe('Feature: ticket triage sends the session key only through the profile 
     nav.className = 'settings-nav';
     // Tracker settings cards are inserted next to the Sonar form, so it needs a parent.
     document.body.append(nav, document.getElementById('sonar-form'));
-    const route = request => request.url === '/api/issue-trackers/jira/triage'
-      ? response({ id: 'job-1' })
-      : undefined;
+    const route = request =>
+      request.url === '/api/issue-trackers/jira/triage' ? response({ id: 'job-1' }) : undefined;
     const { requests, profile } = profileFetch(route);
     const window = Object.assign(new EventTarget(), { ThreatlintProfile: profile });
     loadPublicScript('unified-workflows.js', {
-      document, window, fetch: unbound, CustomEvent: DetailEvent, ...fakeTimers(),
+      document,
+      window,
+      fetch: unbound,
+      CustomEvent: DetailEvent,
+      ...fakeTimers(),
     });
     await settle(6);
     const node = id => document.getElementById(id);
@@ -79,25 +82,38 @@ describe('Feature: ticket triage sends the session key only through the profile 
     return { requests, triage };
   }
 
-  it('Scenario: Given a ready model with a session key, when tickets are triaged, then one '
-    + 'relative POST through the profile fetch carries the key with the references', async () => {
-    const page = await triagePage();
-    await page.triage({ ready: true, settings: SETTINGS, session: { id: 's1' } });
-    const sent = carrying(page.requests);
-    assert.deepEqual(sent.map(item => [item.method, item.url]),
-      [['POST', '/api/issue-trackers/jira/triage']]);
-    assert.deepEqual(plain(sent[0].body), { ...SETTINGS, references: 'SEC-1, SEC-2' });
-  });
+  it(
+    'Scenario: Given a ready model with a session key, when tickets are triaged, then one ' +
+      'relative POST through the profile fetch carries the key with the references',
+    async () => {
+      const page = await triagePage();
+      await page.triage({ ready: true, settings: SETTINGS, session: { id: 's1' } });
+      const sent = carrying(page.requests);
+      assert.deepEqual(
+        sent.map(item => [item.method, item.url]),
+        [['POST', '/api/issue-trackers/jira/triage']],
+      );
+      assert.deepEqual(plain(sent[0].body), { ...SETTINGS, references: 'SEC-1, SEC-2' });
+    },
+  );
 
-  it('Scenario: Given no ready model, when tickets are triaged, then the form refuses '
-    + 'and nothing is posted', async () => {
-    const page = await triagePage();
-    const form = await page.triage({ ready: false, settings: SETTINGS });
-    assert.deepEqual(page.requests.filter(item => item.method === 'POST'), []);
-    const alert = form.querySelector('[role=alert]');
-    assert.equal(alert.textContent,
-      'Choose a model in Settings and authorize sharing before triaging tickets.');
-  });
+  it(
+    'Scenario: Given no ready model, when tickets are triaged, then the form refuses ' +
+      'and nothing is posted',
+    async () => {
+      const page = await triagePage();
+      const form = await page.triage({ ready: false, settings: SETTINGS });
+      assert.deepEqual(
+        page.requests.filter(item => item.method === 'POST'),
+        [],
+      );
+      const alert = form.querySelector('[role=alert]');
+      assert.equal(
+        alert.textContent,
+        'Choose a model in Settings and authorize sharing before triaging tickets.',
+      );
+    },
+  );
 });
 
 describe('Feature: scan report upload sends the session key only through the profile fetch', () => {
@@ -147,24 +163,38 @@ describe('Feature: scan report upload sends the session key only through the pro
     return { requests, upload };
   }
 
-  it('Scenario: Given a ready model with a session key, when a report is uploaded, then one '
-    + 'relative POST through the profile fetch carries the key', async () => {
-    const page = importPage();
-    await page.upload({ ready: true, settings: SETTINGS });
-    const sent = carrying(page.requests);
-    assert.deepEqual(sent.map(item => [item.method, item.url]), [['POST', '/api/scan-import']]);
-    const { provider, model, openaiApiKey, filename } = sent[0].body;
-    assert.deepEqual({ provider, model, openaiApiKey, filename },
-      { ...SETTINGS, filename: 'scan.sarif' });
-  });
+  it(
+    'Scenario: Given a ready model with a session key, when a report is uploaded, then one ' +
+      'relative POST through the profile fetch carries the key',
+    async () => {
+      const page = importPage();
+      await page.upload({ ready: true, settings: SETTINGS });
+      const sent = carrying(page.requests);
+      assert.deepEqual(
+        sent.map(item => [item.method, item.url]),
+        [['POST', '/api/scan-import']],
+      );
+      const { provider, model, openaiApiKey, filename } = sent[0].body;
+      assert.deepEqual(
+        { provider, model, openaiApiKey, filename },
+        { ...SETTINGS, filename: 'scan.sarif' },
+      );
+    },
+  );
 
-  it('Scenario: Given a model that is not ready, when a report is uploaded, then it is '
-    + 'imported without review and no key is sent', async () => {
-    const page = importPage();
-    await page.upload({ ready: false, settings: SETTINGS });
-    const posted = page.requests.filter(item => item.method === 'POST');
-    assert.deepEqual(posted.map(item => item.url), ['/api/scan-import']);
-    assert.deepEqual(carrying(page.requests), []);
-    assert.equal(posted[0].body.provider, undefined);
-  });
+  it(
+    'Scenario: Given a model that is not ready, when a report is uploaded, then it is ' +
+      'imported without review and no key is sent',
+    async () => {
+      const page = importPage();
+      await page.upload({ ready: false, settings: SETTINGS });
+      const posted = page.requests.filter(item => item.method === 'POST');
+      assert.deepEqual(
+        posted.map(item => item.url),
+        ['/api/scan-import'],
+      );
+      assert.deepEqual(carrying(page.requests), []);
+      assert.equal(posted[0].body.provider, undefined);
+    },
+  );
 });

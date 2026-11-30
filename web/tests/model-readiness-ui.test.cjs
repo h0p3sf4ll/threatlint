@@ -32,7 +32,9 @@ async function fixture(preferences) {
   const node = id => document.getElementById(id);
   // A selector is answered like an id: one remembered stand-in per distinct selector.
   Object.assign(document, { querySelector: node, querySelectorAll: () => [] });
-  const window = new EventTarget(), sent = [], requests = [];
+  const window = new EventTarget(),
+    sent = [],
+    requests = [];
   window.ThreatlintActivityLog = { createActivityLog: () => ({ clear() {} }) };
   const control = () => document.createElement('div');
   window.ThreatlintPlatformControls = {
@@ -43,7 +45,10 @@ async function fixture(preferences) {
   };
   const fetch = async (url, options = {}) => {
     requests.push({ url, ...options });
-    return { ok: true, json: async () => options.method === 'PUT' ? { preferences: JSON.parse(options.body) } : [] };
+    return {
+      ok: true,
+      json: async () => (options.method === 'PUT' ? { preferences: JSON.parse(options.body) } : []),
+    };
   };
   const globals = {
     document,
@@ -58,7 +63,8 @@ async function fixture(preferences) {
     console,
   };
   // Expose the actual state transitions while skipping unrelated boot-time integrations and sockets.
-  const bootstrap = '  initialize().catch(error => toast(`Workbench initialization failed: ${error.message}`, true));';
+  const bootstrap =
+    '  initialize().catch(error => toast(`Workbench initialization failed: ${error.message}`, true));';
   assert.ok(publicSource('app.js').includes(bootstrap));
   const seam = '  window.modelFixture = { state, publishContext, saveSettings, startRun };';
   const transform = source => replaceOnce(source, bootstrap, seam);
@@ -70,8 +76,13 @@ async function fixture(preferences) {
   loadPublicScript('scan-import.js', context);
   node('view-scanimport').hidden = true;
   document.dispatchEvent(new Event('DOMContentLoaded'));
-  Object.assign(app.state, { connected: true, session: { id: 'fixture-session', repoPath: '/fixture/repository' }, ws: { send: value => sent.push(JSON.parse(value)) } });
-  node('pipeline-concurrency').value = '1'; node('pipeline-execution-mode').value = 'sequential';
+  Object.assign(app.state, {
+    connected: true,
+    session: { id: 'fixture-session', repoPath: '/fixture/repository' },
+    ws: { send: value => sent.push(JSON.parse(value)) },
+  });
+  node('pipeline-concurrency').value = '1';
+  node('pipeline-execution-mode').value = 'sequential';
   return { app, node, entries, sent, requests, document };
 }
 
@@ -93,16 +104,24 @@ it('makes default remote CLI models ready for review, chat and triage without an
 
 it('ignores revoked legacy flags and saves only non-secret model settings while session keys still reach the runner', async () => {
   for (const remoteAuthorizations of [false, []]) {
-    const f = await fixture({ provider: 'openai', models: { openai: 'fixture-model' }, remoteAuthorizations });
+    const f = await fixture({
+      provider: 'openai',
+      models: { openai: 'fixture-model' },
+      remoteAuthorizations,
+    });
     f.node('input[name=provider]:checked').value = 'openai';
-    f.node('model-id').value = 'fixture-model'; f.node('model-url').value = 'http://localhost:1234/v1';
+    f.node('model-id').value = 'fixture-model';
+    f.node('model-url').value = 'http://localhost:1234/v1';
     f.node('api-key').value = 'synthetic-session-key';
     await f.app.saveSettings({ preventDefault() {} });
     const saved = f.requests.find(request => request.method === 'PUT');
     assert.ok(saved);
     assert.equal(Object.hasOwn(JSON.parse(saved.body), 'remoteAuthorizations'), false);
     assert.doesNotMatch(saved.body, /synthetic-session-key/);
-    assert.doesNotMatch(f.entries.get('threatlint.preferences.v2'), /synthetic-session-key|remoteAuthorizations/);
+    assert.doesNotMatch(
+      f.entries.get('threatlint.preferences.v2'),
+      /synthetic-session-key|remoteAuthorizations/,
+    );
     assert.equal(f.node('chat-input').disabled, false);
     assert.equal(f.node('scanimport-start').textContent, 'Triage findings');
     await f.app.startRun();
@@ -111,13 +130,21 @@ it('ignores revoked legacy flags and saves only non-secret model settings while 
 });
 
 it('keeps an unconfigured model unavailable and rejects invalid remote endpoints before saving', async () => {
-  const f = await fixture({ provider: 'openai', models: { openai: '' }, remoteAuthorizations: ['openai'] });
+  const f = await fixture({
+    provider: 'openai',
+    models: { openai: '' },
+    remoteAuthorizations: ['openai'],
+  });
   f.app.publishContext();
   assert.equal(f.node('chat-input').disabled, true);
   assert.equal(f.node('scanimport-start').textContent, 'Import without review');
-  f.node('input[name=provider]:checked').value = 'openai'; f.node('model-id').value = 'fixture-model';
+  f.node('input[name=provider]:checked').value = 'openai';
+  f.node('model-id').value = 'fixture-model';
   f.node('model-url').value = 'http://remote.example.test/v1';
   await f.app.saveSettings({ preventDefault() {} });
   assert.match(f.node('settings-error').textContent, /Remote servers require HTTPS/);
-  assert.equal(f.requests.some(request => request.method === 'PUT'), false);
+  assert.equal(
+    f.requests.some(request => request.method === 'PUT'),
+    false,
+  );
 });

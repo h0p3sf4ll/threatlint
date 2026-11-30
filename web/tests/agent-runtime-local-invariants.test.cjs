@@ -51,107 +51,132 @@ function fixture(t) {
 }
 
 describe('Feature: the Bash inspection tool path boundary', () => {
-  it('Scenario: Given a bare operand outside the repository when Bash runs then it is refused '
-    + 'before any process starts', async t => {
-    const { repo, secret } = fixture(t);
-    const { tools, calls } = loadToolsWithFakeExecFile();
-    assert.equal(await tools.executeTool('Bash', { command: `cat "${secret}"` }, repo),
-      OUTSIDE_REPOSITORY);
-    assert.equal(calls.length, 0);
-  });
-
-  it('Scenario: Given an outside path attached to a flag when Bash runs then it is refused '
-    + 'before any process starts', async t => {
-    const { repo, secret } = fixture(t);
-    const commands = [
-      `wc --files0-from="${secret}"`,
-      'wc --files0-from=../outside/secret.txt',
-      `grep --file="${secret}" src/a.js`,
-      'grep -f../outside/secret.txt src/a.js',
-      'grep -nf../outside/secret.txt src/a.js',
-      `git diff -O"${secret}"`,
-    ];
-    for (const command of commands) {
+  it(
+    'Scenario: Given a bare operand outside the repository when Bash runs then it is refused ' +
+      'before any process starts',
+    async t => {
+      const { repo, secret } = fixture(t);
       const { tools, calls } = loadToolsWithFakeExecFile();
-      assert.equal(await tools.executeTool('Bash', { command }, repo), OUTSIDE_REPOSITORY,
-        command);
-      assert.equal(calls.length, 0, command);
-    }
-    // An absolute path attached to a short grep flag is read as part of the flag cluster, and
-    // grep's own rule refuses a cluster holding an R. The temp folder's name decides whether it
-    // does (a CI runner's is RUNNER~1), so either refusal may come first: nothing runs.
-    for (const command of [`grep -f"${secret}" src/a.js`, `grep -nf"${secret}" src/a.js`]) {
-      const { tools, calls } = loadToolsWithFakeExecFile();
-      const refusal = await tools.executeTool('Bash', { command }, repo);
-      assert.ok([OUTSIDE_REPOSITORY, NOT_PERMITTED].includes(refusal), `${command}: ${refusal}`);
-      assert.equal(calls.length, 0, command);
-    }
-  });
+      assert.equal(
+        await tools.executeTool('Bash', { command: `cat "${secret}"` }, repo),
+        OUTSIDE_REPOSITORY,
+      );
+      assert.equal(calls.length, 0);
+    },
+  );
 
-  it('Scenario: Given an outside path spelled as a dash operand after an end-of-options marker '
-    + 'when Bash runs then it is refused before any process starts', async t => {
-    const { repo } = fixture(t);
-    // An analysed repository can ship a directory named '--x', so this path really resolves.
-    fs.mkdirSync(path.join(repo, '--x'));
-    const commands = [
-      'cat -- --x/../../outside/secret.txt',
-      'cat -- --x/../../../outside/secret.txt',
-      'head -- --x/../../outside/secret.txt',
-      'wc -- --files0-from=../outside/secret.txt',
-    ];
-    for (const command of commands) {
-      const { tools, calls } = loadToolsWithFakeExecFile();
-      assert.equal(await tools.executeTool('Bash', { command }, repo), OUTSIDE_REPOSITORY,
-        command);
-      assert.equal(calls.length, 0, command);
-    }
-  });
+  it(
+    'Scenario: Given an outside path attached to a flag when Bash runs then it is refused ' +
+      'before any process starts',
+    async t => {
+      const { repo, secret } = fixture(t);
+      const commands = [
+        `wc --files0-from="${secret}"`,
+        'wc --files0-from=../outside/secret.txt',
+        `grep --file="${secret}" src/a.js`,
+        'grep -f../outside/secret.txt src/a.js',
+        'grep -nf../outside/secret.txt src/a.js',
+        `git diff -O"${secret}"`,
+      ];
+      for (const command of commands) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(
+          await tools.executeTool('Bash', { command }, repo),
+          OUTSIDE_REPOSITORY,
+          command,
+        );
+        assert.equal(calls.length, 0, command);
+      }
+      // An absolute path attached to a short grep flag is read as part of the flag cluster, and
+      // grep's own rule refuses a cluster holding an R. The temp folder's name decides whether it
+      // does (a CI runner's is RUNNER~1), so either refusal may come first: nothing runs.
+      for (const command of [`grep -f"${secret}" src/a.js`, `grep -nf"${secret}" src/a.js`]) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        const refusal = await tools.executeTool('Bash', { command }, repo);
+        assert.ok([OUTSIDE_REPOSITORY, NOT_PERMITTED].includes(refusal), `${command}: ${refusal}`);
+        assert.equal(calls.length, 0, command);
+      }
+    },
+  );
 
-  it('Scenario: Given a flag value that is an in-repository symlink to an outside file when Bash '
-    + 'runs then it is refused before any process starts', async t => {
-    const { repo, secret } = fixture(t);
-    try {
-      fs.symlinkSync(secret, path.join(repo, 'link'));
-    } catch {
-      t.skip('symlinks cannot be created on this host');
-      return;
-    }
-    for (const command of ['wc --files0-from=link', 'grep -flink src/a.js']) {
-      const { tools, calls } = loadToolsWithFakeExecFile();
-      assert.equal(await tools.executeTool('Bash', { command }, repo),
-        'Tool error: Command path escapes through a symlink', command);
-      assert.equal(calls.length, 0, command);
-    }
-  });
-
-  it('Scenario: Given an inside path attached to a flag when Bash runs then the command starts',
+  it(
+    'Scenario: Given an outside path spelled as a dash operand after an end-of-options marker ' +
+      'when Bash runs then it is refused before any process starts',
     async t => {
       const { repo } = fixture(t);
-      const { tools, calls } = loadToolsWithFakeExecFile();
-      const result = await tools.executeTool('Bash', { command: 'wc --files0-from=src/a.js' }, repo);
-      assert.equal(result, 'fake-output\n');
-      assert.equal(calls.length, 1);
-      assert.deepEqual(calls[0].args, ['--files0-from=src/a.js']);
-    });
+      // An analysed repository can ship a directory named '--x', so this path really resolves.
+      fs.mkdirSync(path.join(repo, '--x'));
+      const commands = [
+        'cat -- --x/../../outside/secret.txt',
+        'cat -- --x/../../../outside/secret.txt',
+        'head -- --x/../../outside/secret.txt',
+        'wc -- --files0-from=../outside/secret.txt',
+      ];
+      for (const command of commands) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(
+          await tools.executeTool('Bash', { command }, repo),
+          OUTSIDE_REPOSITORY,
+          command,
+        );
+        assert.equal(calls.length, 0, command);
+      }
+    },
+  );
 
-  it('Scenario: Given git grep with any spelling of the open-in-pager flag when Bash runs then '
-    + 'it is refused before any process starts', async t => {
+  it(
+    'Scenario: Given a flag value that is an in-repository symlink to an outside file when Bash ' +
+      'runs then it is refused before any process starts',
+    async t => {
+      const { repo, secret } = fixture(t);
+      try {
+        fs.symlinkSync(secret, path.join(repo, 'link'));
+      } catch {
+        t.skip('symlinks cannot be created on this host');
+        return;
+      }
+      for (const command of ['wc --files0-from=link', 'grep -flink src/a.js']) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(
+          await tools.executeTool('Bash', { command }, repo),
+          'Tool error: Command path escapes through a symlink',
+          command,
+        );
+        assert.equal(calls.length, 0, command);
+      }
+    },
+  );
+
+  it('Scenario: Given an inside path attached to a flag when Bash runs then the command starts', async t => {
     const { repo } = fixture(t);
-    const commands = [
-      'git grep -O needle',
-      'git grep -Oless needle',
-      'git grep -nOless needle',
-      'git grep --open-files-in-pager needle',
-      'git grep --open-files-in-pager=less needle',
-      'git grep --op=less needle',
-    ];
-    for (const command of commands) {
-      const { tools, calls } = loadToolsWithFakeExecFile();
-      assert.equal(tools.isCommandSafe(command), false, command);
-      assert.match(await tools.executeTool('Bash', { command }, repo), /not permitted/, command);
-      assert.equal(calls.length, 0, command);
-    }
+    const { tools, calls } = loadToolsWithFakeExecFile();
+    const result = await tools.executeTool('Bash', { command: 'wc --files0-from=src/a.js' }, repo);
+    assert.equal(result, 'fake-output\n');
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].args, ['--files0-from=src/a.js']);
   });
+
+  it(
+    'Scenario: Given git grep with any spelling of the open-in-pager flag when Bash runs then ' +
+      'it is refused before any process starts',
+    async t => {
+      const { repo } = fixture(t);
+      const commands = [
+        'git grep -O needle',
+        'git grep -Oless needle',
+        'git grep -nOless needle',
+        'git grep --open-files-in-pager needle',
+        'git grep --open-files-in-pager=less needle',
+        'git grep --op=less needle',
+      ];
+      for (const command of commands) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(tools.isCommandSafe(command), false, command);
+        assert.match(await tools.executeTool('Bash', { command }, repo), /not permitted/, command);
+        assert.equal(calls.length, 0, command);
+      }
+    },
+  );
 
   it('Scenario: Given git grep without a pager flag when Bash runs then git starts', async t => {
     const { repo } = fixture(t);
@@ -161,15 +186,18 @@ describe('Feature: the Bash inspection tool path boundary', () => {
     assert.deepEqual(calls[0].args.slice(-3), ['grep', '-n', 'needle']);
   });
 
-  it('Scenario: Given a slash-prefixed operand such as sort /O when Bash runs then it is treated '
-    + 'as an absolute path and refused', async t => {
-    const { repo } = fixture(t);
-    const { tools, calls } = loadToolsWithFakeExecFile();
-    const command = 'sort /O written.txt src/a.js';
-    const result = await tools.executeTool('Bash', { command }, repo);
-    assert.equal(result, OUTSIDE_REPOSITORY);
-    assert.equal(calls.length, 0);
-  });
+  it(
+    'Scenario: Given a slash-prefixed operand such as sort /O when Bash runs then it is treated ' +
+      'as an absolute path and refused',
+    async t => {
+      const { repo } = fixture(t);
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      const command = 'sort /O written.txt src/a.js';
+      const result = await tools.executeTool('Bash', { command }, repo);
+      assert.equal(result, OUTSIDE_REPOSITORY);
+      assert.equal(calls.length, 0);
+    },
+  );
 });
 
 describe('Feature: tool child processes get a minimal environment', () => {
@@ -190,71 +218,105 @@ describe('Feature: tool child processes get a minimal environment', () => {
     setParentVariable(t, 'HOME', PARENT_HOME);
   }
 
-  it('Scenario: Given a parent secret when the Bash tool starts git then only PATH, HOME, LANG, '
-    + 'Git and ripgrep settings are passed', async t => {
-    withParentSecret(t);
-    const { repo } = fixture(t);
-    const { tools, calls } = loadToolsWithFakeExecFile();
-    await tools.executeTool('Bash', { command: 'git status' }, repo);
-    const { env } = calls[0].options;
-    assert.deepEqual(Object.keys(env).sort(), ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM',
-      'GIT_TERMINAL_PROMPT', 'HOME', 'LANG', 'PATH', 'RG_CONFIG_PATH']);
-    assert.equal(env.GIT_CONFIG_GLOBAL, OS_NULL);
-    assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
-    assert.equal(env.GIT_TERMINAL_PROMPT, '0');
-    assert.equal(env.LANG, 'en_US.UTF-8');
-    assert.equal(env.RG_CONFIG_PATH, '');
-    assert.equal(env.PATH, process.env.PATH);
-    assert.equal(env.HOME, PARENT_HOME);
-    assert.doesNotMatch(JSON.stringify(env), /parent-secret-value/);
-    assert.equal(calls[0].options.cwd, fs.realpathSync(repo));
-  });
+  it(
+    'Scenario: Given a parent secret when the Bash tool starts git then only PATH, HOME, LANG, ' +
+      'Git and ripgrep settings are passed',
+    async t => {
+      withParentSecret(t);
+      const { repo } = fixture(t);
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      await tools.executeTool('Bash', { command: 'git status' }, repo);
+      const { env } = calls[0].options;
+      assert.deepEqual(Object.keys(env).sort(), [
+        'GIT_CONFIG_GLOBAL',
+        'GIT_CONFIG_NOSYSTEM',
+        'GIT_TERMINAL_PROMPT',
+        'HOME',
+        'LANG',
+        'PATH',
+        'RG_CONFIG_PATH',
+      ]);
+      assert.equal(env.GIT_CONFIG_GLOBAL, OS_NULL);
+      assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
+      assert.equal(env.GIT_TERMINAL_PROMPT, '0');
+      assert.equal(env.LANG, 'en_US.UTF-8');
+      assert.equal(env.RG_CONFIG_PATH, '');
+      assert.equal(env.PATH, process.env.PATH);
+      assert.equal(env.HOME, PARENT_HOME);
+      assert.doesNotMatch(JSON.stringify(env), /parent-secret-value/);
+      assert.equal(calls[0].options.cwd, fs.realpathSync(repo));
+    },
+  );
 
-  it('Scenario: Given a parent secret when the Grep tool starts git then only PATH, HOME, LANG '
-    + 'and Git settings are passed', async t => {
-    withParentSecret(t);
-    const { repo } = fixture(t);
-    const { tools, calls } = loadToolsWithFakeExecFile();
-    await tools.executeTool('Grep', { pattern: 'visible' }, repo);
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].file, 'git');
-    const { env } = calls[0].options;
-    assert.deepEqual(Object.keys(env).sort(), ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM',
-      'GIT_TERMINAL_PROMPT', 'HOME', 'LANG', 'PATH']);
-    assert.equal(env.GIT_CONFIG_GLOBAL, OS_NULL);
-    assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
-    assert.equal(env.GIT_TERMINAL_PROMPT, '0');
-    assert.equal(env.LANG, 'en_US.UTF-8');
-    assert.equal(env.PATH, process.env.PATH);
-    assert.equal(env.HOME, PARENT_HOME);
-    assert.doesNotMatch(JSON.stringify(env), /parent-secret-value/);
-  });
+  it(
+    'Scenario: Given a parent secret when the Grep tool starts git then only PATH, HOME, LANG ' +
+      'and Git settings are passed',
+    async t => {
+      withParentSecret(t);
+      const { repo } = fixture(t);
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      await tools.executeTool('Grep', { pattern: 'visible' }, repo);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].file, 'git');
+      const { env } = calls[0].options;
+      assert.deepEqual(Object.keys(env).sort(), [
+        'GIT_CONFIG_GLOBAL',
+        'GIT_CONFIG_NOSYSTEM',
+        'GIT_TERMINAL_PROMPT',
+        'HOME',
+        'LANG',
+        'PATH',
+      ]);
+      assert.equal(env.GIT_CONFIG_GLOBAL, OS_NULL);
+      assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
+      assert.equal(env.GIT_TERMINAL_PROMPT, '0');
+      assert.equal(env.LANG, 'en_US.UTF-8');
+      assert.equal(env.PATH, process.env.PATH);
+      assert.equal(env.HOME, PARENT_HOME);
+      assert.doesNotMatch(JSON.stringify(env), /parent-secret-value/);
+    },
+  );
 });
 
 describe('Feature: the two CLI children use different environment policies', () => {
   const parent = {
-    PATH: '/usr/bin', HOME: '/home/reviewer', CODEX_HOME: '/home/reviewer/.codex',
-    HTTPS_PROXY: 'http://proxy.test:8080', SSL_CERT_FILE: '/etc/ca.pem',
-    NODE_EXTRA_CA_CERTS: '/company/ca.pem', CLAUDE_CODE_OAUTH_TOKEN: 'oauth-fixture',
-    ANTHROPIC_API_KEY: 'sk-ant-fixture', AWS_BEARER_TOKEN_BEDROCK: 'bedrock-fixture',
-    OPENAI_API_KEY: 'sk-openai-fixture', CUSTOM_PARENT_SETTING: 'custom',
+    PATH: '/usr/bin',
+    HOME: '/home/reviewer',
+    CODEX_HOME: '/home/reviewer/.codex',
+    HTTPS_PROXY: 'http://proxy.test:8080',
+    SSL_CERT_FILE: '/etc/ca.pem',
+    NODE_EXTRA_CA_CERTS: '/company/ca.pem',
+    CLAUDE_CODE_OAUTH_TOKEN: 'oauth-fixture',
+    ANTHROPIC_API_KEY: 'sk-ant-fixture',
+    AWS_BEARER_TOKEN_BEDROCK: 'bedrock-fixture',
+    OPENAI_API_KEY: 'sk-openai-fixture',
+    CUSTOM_PARENT_SETTING: 'custom',
   };
 
-  it('Scenario: Given one parent environment when Claude Code builds its child environment then '
-    + 'only the provider denylist is removed', () => {
-    const expected = { ...parent };
-    delete expected.ANTHROPIC_API_KEY;
-    delete expected.AWS_BEARER_TOKEN_BEDROCK;
-    assert.deepEqual(claudeCode.childEnv(parent), expected);
-  });
+  it(
+    'Scenario: Given one parent environment when Claude Code builds its child environment then ' +
+      'only the provider denylist is removed',
+    () => {
+      const expected = { ...parent };
+      delete expected.ANTHROPIC_API_KEY;
+      delete expected.AWS_BEARER_TOKEN_BEDROCK;
+      assert.deepEqual(claudeCode.childEnv(parent), expected);
+    },
+  );
 
-  it('Scenario: Given the same parent environment when Codex builds its child environment then '
-    + 'only allowlisted string values remain', () => {
-    assert.deepEqual(codex.childEnv({ ...parent, TMPDIR: undefined }), {
-      PATH: '/usr/bin', HOME: '/home/reviewer', CODEX_HOME: '/home/reviewer/.codex',
-      HTTPS_PROXY: 'http://proxy.test:8080', SSL_CERT_FILE: '/etc/ca.pem',
-    });
-  });
+  it(
+    'Scenario: Given the same parent environment when Codex builds its child environment then ' +
+      'only allowlisted string values remain',
+    () => {
+      assert.deepEqual(codex.childEnv({ ...parent, TMPDIR: undefined }), {
+        PATH: '/usr/bin',
+        HOME: '/home/reviewer',
+        CODEX_HOME: '/home/reviewer/.codex',
+        HTTPS_PROXY: 'http://proxy.test:8080',
+        SSL_CERT_FILE: '/etc/ca.pem',
+      });
+    },
+  );
 });
 
 /** spawn() stand-in for Claude Code that writes the given stdout chunks, then closes. */
@@ -263,11 +325,16 @@ function claudeSpawn(chunks, code = 0) {
     const child = new EventEmitter();
     child.stdout = new EventEmitter();
     child.stderr = new EventEmitter();
-    child.kill = signal => { child.killed = signal; };
-    child.stdin = { end: () => setImmediate(() => {
-      for (const chunk of chunks) child.stdout.emit('data', chunk);
-      child.emit('close', code);
-    }) };
+    child.kill = signal => {
+      child.killed = signal;
+    };
+    child.stdin = {
+      end: () =>
+        setImmediate(() => {
+          for (const chunk of chunks) child.stdout.emit('data', chunk);
+          child.emit('close', code);
+        }),
+    };
     return child;
   };
 }
@@ -291,44 +358,74 @@ function codexSpawn(text, code = 0) {
   };
 }
 
-const claudeRun = spawnImpl => claudeCode.runClaudeCode({ systemPrompt: 's', userMessage: 'u',
-  repoPath: os.tmpdir(), claudePath: path.join(os.tmpdir(), 'claude-fake'), env: {}, spawnImpl });
-const result = text => JSON.stringify({ type: 'result', subtype: 'success', is_error: false,
-  result: text });
+const claudeRun = spawnImpl =>
+  claudeCode.runClaudeCode({
+    systemPrompt: 's',
+    userMessage: 'u',
+    repoPath: os.tmpdir(),
+    claudePath: path.join(os.tmpdir(), 'claude-fake'),
+    env: {},
+    spawnImpl,
+  });
+const result = text =>
+  JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text });
 
 describe('Feature: CLI event stream readers', () => {
-  it('Scenario: Given Claude Code output with unparsable lines when the result follows then the '
-    + 'bad lines are skipped and the report is returned', async () => {
-    const report = await claudeRun(claudeSpawn([`not json\n{"broken":\n${result('# Report')}\n`]));
-    assert.equal(report, '# Report');
-  });
+  it(
+    'Scenario: Given Claude Code output with unparsable lines when the result follows then the ' +
+      'bad lines are skipped and the report is returned',
+    async () => {
+      const report = await claudeRun(
+        claudeSpawn([`not json\n{"broken":\n${result('# Report')}\n`]),
+      );
+      assert.equal(report, '# Report');
+    },
+  );
 
-  it('Scenario: Given a Claude Code result line without a final newline when the child closes '
-    + 'then the line is not read and the run fails', async () => {
-    await assert.rejects(claudeRun(claudeSpawn([result('# Report')])),
-      { message: 'Claude Code run failed: exit code 0.' });
-  });
+  it(
+    'Scenario: Given a Claude Code result line without a final newline when the child closes ' +
+      'then the line is not read and the run fails',
+    async () => {
+      await assert.rejects(claudeRun(claudeSpawn([result('# Report')])), {
+        message: 'Claude Code run failed: exit code 0.',
+      });
+    },
+  );
 
   // Defect, pinned as it is today: Claude Code stdout chunks are joined as strings, so a
   // multi-byte character split across two chunks becomes two replacement characters.
-  it('Scenario: Given a Claude Code result whose character is split across chunks when it is '
-    + 'read then the character is replaced', async () => {
-    const bytes = Buffer.from(`${result('Report π')}\n`);
-    const split = bytes.indexOf(Buffer.from('π')) + 1;
-    const report = await claudeRun(claudeSpawn([bytes.subarray(0, split), bytes.subarray(split)]));
-    assert.equal(report, 'Report ��');
-  });
+  it(
+    'Scenario: Given a Claude Code result whose character is split across chunks when it is ' +
+      'read then the character is replaced',
+    async () => {
+      const bytes = Buffer.from(`${result('Report π')}\n`);
+      const split = bytes.indexOf(Buffer.from('π')) + 1;
+      const report = await claudeRun(
+        claudeSpawn([bytes.subarray(0, split), bytes.subarray(split)]),
+      );
+      assert.equal(report, 'Report ��');
+    },
+  );
 
-  it('Scenario: Given Codex output with one invalid line when a valid completion follows then '
-    + 'the run still stops as invalid', async () => {
-    const valid = [
-      { type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: '# Report' } },
-      { type: 'turn.completed', turn: { status: 'completed' } },
-    ].map(event => JSON.stringify(event));
-    await assert.rejects(codex.runCodex({ systemPrompt: 's', userMessage: 'u',
-      repoPath: os.tmpdir(),
-      codexPath: path.join(os.tmpdir(), 'codex-fake'), env: {},
-      spawnImpl: codexSpawn(['not json', ...valid].join('\n') + '\n') }),
-    { message: 'Codex returned an invalid event stream' });
-  });
+  it(
+    'Scenario: Given Codex output with one invalid line when a valid completion follows then ' +
+      'the run still stops as invalid',
+    async () => {
+      const valid = [
+        { type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: '# Report' } },
+        { type: 'turn.completed', turn: { status: 'completed' } },
+      ].map(event => JSON.stringify(event));
+      await assert.rejects(
+        codex.runCodex({
+          systemPrompt: 's',
+          userMessage: 'u',
+          repoPath: os.tmpdir(),
+          codexPath: path.join(os.tmpdir(), 'codex-fake'),
+          env: {},
+          spawnImpl: codexSpawn(['not json', ...valid].join('\n') + '\n'),
+        }),
+        { message: 'Codex returned an invalid event stream' },
+      );
+    },
+  );
 });

@@ -29,8 +29,15 @@ const {
 } = require('./helpers/dom.cjs');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
-const SDK = path.join(__dirname, '..', 'node_modules', '@auth0', 'auth0-spa-js', 'dist',
-  'auth0-spa-js.production.js');
+const SDK = path.join(
+  __dirname,
+  '..',
+  'node_modules',
+  '@auth0',
+  'auth0-spa-js',
+  'dist',
+  'auth0-spa-js.production.js',
+);
 const ACME = { slug: 'acme', name: 'Acme', auth0OrganizationId: 'org_Acme123' };
 const ORIGIN = 'http://127.0.0.1:3000';
 
@@ -76,7 +83,9 @@ async function signedOutGateway(t) {
 }
 
 function sources(policy, directive) {
-  const part = String(policy).split(';').map(entry => entry.trim().split(/\s+/))
+  const part = String(policy)
+    .split(';')
+    .map(entry => entry.trim().split(/\s+/))
     .find(([name]) => name === directive);
   return part ? part.slice(1) : undefined;
 }
@@ -155,8 +164,9 @@ describe('Feature: before sign-in the gateway serves only the login page and its
 
   it('Scenario: Given login.html when its own assets are listed then each is pre-auth', () => {
     const html = fs.readFileSync(path.join(PUBLIC, 'login.html'), 'utf8');
-    const assets = [...html.matchAll(/<(?:script|link|img)\b[^>]*\s(?:src|href)="([^"]+)"/g)]
-      .map(match => match[1]);
+    const assets = [...html.matchAll(/<(?:script|link|img)\b[^>]*\s(?:src|href)="([^"]+)"/g)].map(
+      match => match[1],
+    );
     const allowed = new Set([...PRE_AUTH.map(file => `/${file}`), '/vendor/auth0-spa-js.js']);
     assert.ok(assets.length >= 5);
     for (const asset of assets) assert.ok(allowed.has(asset), `${asset} loads before sign-in`);
@@ -236,8 +246,9 @@ async function appWithViews({ boot = false, hash = '', goView = 'sonarreview' } 
     history,
     console,
   };
-  const bootstrap = '  initialize().catch(error => toast(`Workbench initialization failed: '
-    + '${error.message}`, true));';
+  const bootstrap =
+    '  initialize().catch(error => toast(`Workbench initialization failed: ' +
+    '${error.message}`, true));';
   const seam = '  window.viewFixture = { showView };';
   assert.ok(publicSource('app.js').includes(bootstrap), 'app.js still boots this way');
   const transform = source => (boot ? source : replaceOnce(source, bootstrap, seam));

@@ -25,17 +25,33 @@ function fakeWindow(state, options) {
   const handlers = {};
   const webContents = {
     mainFrame: { url: `${ORIGIN}/` },
-    setWindowOpenHandler: handler => { handlers.windowOpen = handler; },
-    on: (name, handler) => { handlers[name] = handler; },
+    setWindowOpenHandler: handler => {
+      handlers.windowOpen = handler;
+    },
+    on: (name, handler) => {
+      handlers[name] = handler;
+    },
     downloadURL: url => state.downloads.push(url),
     send: channel => state.sent.push(channel),
   };
   const window = {
-    options, handlers, webContents,
-    once: (name, handler) => { handlers[name] = handler; },
-    on: (name, handler) => { handlers[name] = handler; },
-    loadURL: async url => { state.events.push('loadURL'); state.loaded.push(url); },
-    show: () => {}, isMinimized: () => false, restore: () => {}, focus: () => {},
+    options,
+    handlers,
+    webContents,
+    once: (name, handler) => {
+      handlers[name] = handler;
+    },
+    on: (name, handler) => {
+      handlers[name] = handler;
+    },
+    loadURL: async url => {
+      state.events.push('loadURL');
+      state.loaded.push(url);
+    },
+    show: () => {},
+    isMinimized: () => false,
+    restore: () => {},
+    focus: () => {},
   };
   state.windows.push(window);
   state.events.push('window');
@@ -52,11 +68,27 @@ async function startMain(t, { packaged = false, env = {}, updateError = null } =
   const stamp = { fingerprint: 'f1f1f1f1f1f1f1f1', commit: 'abc1234', version: '9.9.9' };
   fs.writeFileSync(path.join(resources, 'build-info.json'), JSON.stringify(stamp));
   const state = {
-    events: [], windows: [], loaded: [], downloads: [], external: [], sent: [], errors: [],
-    ipc: {}, ipcCount: 0, permissionRequest: [], permissionCheck: [], beforeRequest: [],
+    events: [],
+    windows: [],
+    loaded: [],
+    downloads: [],
+    external: [],
+    sent: [],
+    errors: [],
+    ipc: {},
+    ipcCount: 0,
+    permissionRequest: [],
+    permissionCheck: [],
+    beforeRequest: [],
     fileReads: [],
-    dialogCalls: [], dialogResult: { canceled: true, filePaths: [] }, appHandlers: {},
-    listen: [], serverEnv: null, workbenchOptions: null, cachesCleared: null, startup: null,
+    dialogCalls: [],
+    dialogResult: { canceled: true, filePaths: [] },
+    appHandlers: {},
+    listen: [],
+    serverEnv: null,
+    workbenchOptions: null,
+    cachesCleared: null,
+    startup: null,
     updateError,
   };
   const defaultSession = {
@@ -84,7 +116,9 @@ async function startMain(t, { packaged = false, env = {}, updateError = null } =
       quit: () => state.events.push('quit'),
       exit: () => state.events.push('exit'),
       relaunch: () => state.events.push('relaunch'),
-      on: (name, handler) => { state.appHandlers[name] = handler; },
+      on: (name, handler) => {
+        state.appHandlers[name] = handler;
+      },
       whenReady: () => ({
         then: onReady => {
           state.startup = Promise.resolve().then(onReady);
@@ -92,7 +126,9 @@ async function startMain(t, { packaged = false, env = {}, updateError = null } =
         },
       }),
     },
-    BrowserWindow: function BrowserWindow(options) { return fakeWindow(state, options); },
+    BrowserWindow: function BrowserWindow(options) {
+      return fakeWindow(state, options);
+    },
     dialog: {
       showOpenDialog: async (parent, options) => {
         state.dialogCalls.push({ parent, options });
@@ -143,7 +179,12 @@ async function startMain(t, { packaged = false, env = {}, updateError = null } =
         return fs.promises.readFile(file, options);
       },
     },
-    'node:fs': { ...fs, watch: () => { throw new Error('the test must not watch sources'); } },
+    'node:fs': {
+      ...fs,
+      watch: () => {
+        throw new Error('the test must not watch sources');
+      },
+    },
     './updater.cjs': {
       createSplash: () => {
         state.events.push('splash');
@@ -180,8 +221,14 @@ async function startMain(t, { packaged = false, env = {}, updateError = null } =
   };
   const module = { exports: {} };
   const context = {
-    module, exports: module.exports, require: requireStub, process: fakeProcess, console,
-    __dirname: DESKTOP, __filename: path.join(DESKTOP, 'main.cjs'), queueMicrotask,
+    module,
+    exports: module.exports,
+    require: requireStub,
+    process: fakeProcess,
+    console,
+    __dirname: DESKTOP,
+    __filename: path.join(DESKTOP, 'main.cjs'),
+    queueMicrotask,
   };
   vm.runInNewContext(MAIN_SOURCE, context, { filename: path.join(DESKTOP, 'main.cjs') });
   state.requiredServerAtLoad = state.events.includes('require:server');
@@ -205,90 +252,126 @@ function trustedEvent(window, url = `${ORIGIN}/index.html`) {
 }
 
 describe('Feature: desktop renderer navigation and window policy', () => {
-  it('Scenario: Given the Workbench window when it is created'
-    + ' then it is sandboxed and isolated', async t => {
-    const unpackaged = await started(t);
-    const packaged = await started(t, { packaged: true });
-    const expected = {
-      preload: path.join(DESKTOP, 'preload.cjs'), nodeIntegration: false, contextIsolation: true,
-      sandbox: true, webSecurity: true, allowRunningInsecureContent: false,
-    };
-    const devWindow = plain(unpackaged.state.windows[0].options.webPreferences);
-    const packagedWindow = plain(packaged.state.windows[0].options.webPreferences);
-    assert.deepEqual(devWindow, { ...expected, devTools: true });
-    assert.deepEqual(packagedWindow, { ...expected, devTools: false });
-  });
+  it(
+    'Scenario: Given the Workbench window when it is created' +
+      ' then it is sandboxed and isolated',
+    async t => {
+      const unpackaged = await started(t);
+      const packaged = await started(t, { packaged: true });
+      const expected = {
+        preload: path.join(DESKTOP, 'preload.cjs'),
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+      };
+      const devWindow = plain(unpackaged.state.windows[0].options.webPreferences);
+      const packagedWindow = plain(packaged.state.windows[0].options.webPreferences);
+      assert.deepEqual(devWindow, { ...expected, devTools: true });
+      assert.deepEqual(packagedWindow, { ...expected, devTools: false });
+    },
+  );
 
-  it('Scenario: Given window.open when any URL is requested'
-    + ' then the new window is always denied', async t => {
-    const { state } = await started(t);
-    const open = state.windows[0].handlers.windowOpen;
-    for (const url of [
-      `${ORIGIN}/api/report/abc/download`,
-      'https://example.test/docs',
-      'http://example.test/',
-      `${ORIGIN}/`,
-      'file:///etc/passwd',
-    ]) {
-      assert.deepEqual(plain(open({ url })), { action: 'deny' }, url);
-    }
-  });
+  it(
+    'Scenario: Given window.open when any URL is requested' +
+      ' then the new window is always denied',
+    async t => {
+      const { state } = await started(t);
+      const open = state.windows[0].handlers.windowOpen;
+      for (const url of [
+        `${ORIGIN}/api/report/abc/download`,
+        'https://example.test/docs',
+        'http://example.test/',
+        `${ORIGIN}/`,
+        'file:///etc/passwd',
+      ]) {
+        assert.deepEqual(plain(open({ url })), { action: 'deny' }, url);
+      }
+    },
+  );
 
-  it('Scenario: Given window.open when the URL is a report download'
-    + ' then only it is downloaded', async t => {
-    const { state } = await started(t);
-    const open = state.windows[0].handlers.windowOpen;
-    open({ url: `${ORIGIN}/api/report/abc/download` });
-    open({ url: `${ORIGIN}/api/reports` });
-    open({ url: `${ORIGIN}/index.html` });
-    open({ url: `http://127.0.0.1:${PORT}0/api/report/abc` });
-    open({ url: `http://127.0.0.1:${PORT}@evil.test/api/report/abc` });
-    assert.deepEqual(state.downloads, [`${ORIGIN}/api/report/abc/download`]);
-    assert.deepEqual(state.external, []);
-  });
+  it(
+    'Scenario: Given window.open when the URL is a report download' + ' then only it is downloaded',
+    async t => {
+      const { state } = await started(t);
+      const open = state.windows[0].handlers.windowOpen;
+      open({ url: `${ORIGIN}/api/report/abc/download` });
+      open({ url: `${ORIGIN}/api/reports` });
+      open({ url: `${ORIGIN}/index.html` });
+      open({ url: `http://127.0.0.1:${PORT}0/api/report/abc` });
+      open({ url: `http://127.0.0.1:${PORT}@evil.test/api/report/abc` });
+      assert.deepEqual(state.downloads, [`${ORIGIN}/api/report/abc/download`]);
+      assert.deepEqual(state.external, []);
+    },
+  );
 
-  it('Scenario: Given window.open when the URL is https'
-    + ' then only https leaves via the OS browser', async t => {
-    const { state } = await started(t);
-    const open = state.windows[0].handlers.windowOpen;
-    for (const url of [
-      'https://example.test/advisory', 'http://example.test/', 'file:///tmp/x',
-      'javascript:alert(1)', 'mailto:a@example.test',
-    ]) {
-      open({ url });
-    }
-    assert.deepEqual(state.external, ['https://example.test/advisory']);
-    assert.deepEqual(state.downloads, []);
-  });
+  it(
+    'Scenario: Given window.open when the URL is https' +
+      ' then only https leaves via the OS browser',
+    async t => {
+      const { state } = await started(t);
+      const open = state.windows[0].handlers.windowOpen;
+      for (const url of [
+        'https://example.test/advisory',
+        'http://example.test/',
+        'file:///tmp/x',
+        'javascript:alert(1)',
+        'mailto:a@example.test',
+      ]) {
+        open({ url });
+      }
+      assert.deepEqual(state.external, ['https://example.test/advisory']);
+      assert.deepEqual(state.downloads, []);
+    },
+  );
 
-  it('Scenario: Given a navigation when it targets another origin'
-    + ' then it is prevented', async t => {
-    const { state } = await started(t);
-    const navigate = state.windows[0].handlers['will-navigate'];
-    const prevented = url => {
+  it(
+    'Scenario: Given a navigation when it targets another origin' + ' then it is prevented',
+    async t => {
+      const { state } = await started(t);
+      const navigate = state.windows[0].handlers['will-navigate'];
+      const prevented = url => {
+        let blocked = false;
+        navigate(
+          {
+            preventDefault: () => {
+              blocked = true;
+            },
+          },
+          url,
+        );
+        return blocked;
+      };
+      assert.equal(prevented(`${ORIGIN}/`), false);
+      assert.equal(prevented(`${ORIGIN}/#/reports`), false);
+      // The trailing slash in `${origin}/` stops port-prefix and userinfo look-alikes.
+      for (const url of [
+        `http://127.0.0.1:${PORT}0/`,
+        `http://127.0.0.1:${PORT}@evil.test/`,
+        `http://localhost:${PORT}/`,
+        'https://example.test/',
+        'file:///etc/passwd',
+        ORIGIN,
+      ]) {
+        assert.equal(prevented(url), true, url);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a page when it tries to attach a webview' + ' then the webview is blocked',
+    async t => {
+      const { state } = await started(t);
       let blocked = false;
-      navigate({ preventDefault: () => { blocked = true; } }, url);
-      return blocked;
-    };
-    assert.equal(prevented(`${ORIGIN}/`), false);
-    assert.equal(prevented(`${ORIGIN}/#/reports`), false);
-    // The trailing slash in `${origin}/` stops port-prefix and userinfo look-alikes.
-    for (const url of [
-      `http://127.0.0.1:${PORT}0/`, `http://127.0.0.1:${PORT}@evil.test/`,
-      `http://localhost:${PORT}/`,
-      'https://example.test/', 'file:///etc/passwd', ORIGIN,
-    ]) {
-      assert.equal(prevented(url), true, url);
-    }
-  });
-
-  it('Scenario: Given a page when it tries to attach a webview'
-    + ' then the webview is blocked', async t => {
-    const { state } = await started(t);
-    let blocked = false;
-    state.windows[0].handlers['will-attach-webview']({ preventDefault: () => { blocked = true; } });
-    assert.equal(blocked, true);
-  });
+      state.windows[0].handlers['will-attach-webview']({
+        preventDefault: () => {
+          blocked = true;
+        },
+      });
+      assert.equal(blocked, true);
+    },
+  );
 });
 
 describe('Feature: desktop default-session lockdown', () => {
@@ -305,156 +388,194 @@ describe('Feature: desktop default-session lockdown', () => {
     }
   });
 
-  it('Scenario: Given an outbound request when it is not the loopback origin'
-    + ' then it is cancelled', async t => {
-    const { state } = await started(t);
-    assert.equal(state.beforeRequest.length, 1);
-    const cancelled = url => {
-      const answers = [];
-      state.beforeRequest[0]({ url }, answer => answers.push(answer));
-      assert.equal(answers.length, 1, url);
-      return answers[0].cancel;
-    };
-    assert.equal(cancelled(`${ORIGIN}/api/config`), false);
-    assert.equal(cancelled(`ws://127.0.0.1:${PORT}/socket`), false);
-    for (const url of [
-      'https://example.test/', 'https://api.openai.com/v1/models', `http://127.0.0.1:${PORT}0/`,
-      `ws://127.0.0.1:${PORT}0/socket`, `http://127.0.0.1:${PORT}@evil.test/`,
-      `wss://127.0.0.1:${PORT}/socket`, `http://localhost:${PORT}/`, 'file:///etc/passwd',
-    ]) {
-      assert.equal(cancelled(url), true, url);
-    }
-  });
+  it(
+    'Scenario: Given an outbound request when it is not the loopback origin' +
+      ' then it is cancelled',
+    async t => {
+      const { state } = await started(t);
+      assert.equal(state.beforeRequest.length, 1);
+      const cancelled = url => {
+        const answers = [];
+        state.beforeRequest[0]({ url }, answer => answers.push(answer));
+        assert.equal(answers.length, 1, url);
+        return answers[0].cancel;
+      };
+      assert.equal(cancelled(`${ORIGIN}/api/config`), false);
+      assert.equal(cancelled(`ws://127.0.0.1:${PORT}/socket`), false);
+      for (const url of [
+        'https://example.test/',
+        'https://api.openai.com/v1/models',
+        `http://127.0.0.1:${PORT}0/`,
+        `ws://127.0.0.1:${PORT}0/socket`,
+        `http://127.0.0.1:${PORT}@evil.test/`,
+        `wss://127.0.0.1:${PORT}/socket`,
+        `http://localhost:${PORT}/`,
+        'file:///etc/passwd',
+      ]) {
+        assert.equal(cancelled(url), true, url);
+      }
+    },
+  );
 
-  it('Scenario: Given startup when the window loads'
-    + ' then lockdown and IPC are registered first', async t => {
-    const { state } = await started(t);
-    const loadAt = state.events.indexOf('loadURL');
-    assert.ok(loadAt > 0);
-    for (const step of [
-      'permissionRequest', 'permissionCheck', 'beforeRequest',
-      'ipc:threatlint:select-repository', 'ipc:threatlint:select-findings',
-    ]) {
-      const at = state.events.indexOf(step);
-      assert.ok(at >= 0 && at < loadAt, `${step} must precede loadURL: ${state.events.join(', ')}`);
-    }
-    assert.deepEqual(state.loaded, [ORIGIN]);
-  });
+  it(
+    'Scenario: Given startup when the window loads' + ' then lockdown and IPC are registered first',
+    async t => {
+      const { state } = await started(t);
+      const loadAt = state.events.indexOf('loadURL');
+      assert.ok(loadAt > 0);
+      for (const step of [
+        'permissionRequest',
+        'permissionCheck',
+        'beforeRequest',
+        'ipc:threatlint:select-repository',
+        'ipc:threatlint:select-findings',
+      ]) {
+        const at = state.events.indexOf(step);
+        assert.ok(
+          at >= 0 && at < loadAt,
+          `${step} must precede loadURL: ${state.events.join(', ')}`,
+        );
+      }
+      assert.deepEqual(state.loaded, [ORIGIN]);
+    },
+  );
 
-  it('Scenario: Given macOS activate when the window is reopened'
-    + ' then policies register once', async t => {
-    const { state } = await started(t);
-    state.windows[0].handlers.closed();
-    state.appHandlers.activate();
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(state.windows.length, 2);
-    assert.equal(state.ipcCount, 2);
-    assert.equal(state.beforeRequest.length, 1);
-    assert.equal(state.permissionRequest.length, 1);
-    assert.equal(state.errors.length, 0);
-    const reopened = state.windows[1];
-    assert.equal(reopened.options.webPreferences.sandbox, true);
-    let blocked = false;
-    const navigation = { preventDefault: () => { blocked = true; } };
-    reopened.handlers['will-navigate'](navigation, 'https://e.test/');
-    assert.equal(blocked, true);
-    const action = plain(reopened.handlers.windowOpen({ url: 'https://e.test/' }));
-    assert.deepEqual(action, { action: 'deny' });
-  });
+  it(
+    'Scenario: Given macOS activate when the window is reopened' + ' then policies register once',
+    async t => {
+      const { state } = await started(t);
+      state.windows[0].handlers.closed();
+      state.appHandlers.activate();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(state.windows.length, 2);
+      assert.equal(state.ipcCount, 2);
+      assert.equal(state.beforeRequest.length, 1);
+      assert.equal(state.permissionRequest.length, 1);
+      assert.equal(state.errors.length, 0);
+      const reopened = state.windows[1];
+      assert.equal(reopened.options.webPreferences.sandbox, true);
+      let blocked = false;
+      const navigation = {
+        preventDefault: () => {
+          blocked = true;
+        },
+      };
+      reopened.handlers['will-navigate'](navigation, 'https://e.test/');
+      assert.equal(blocked, true);
+      const action = plain(reopened.handlers.windowOpen({ url: 'https://e.test/' }));
+      assert.deepEqual(action, { action: 'deny' });
+    },
+  );
 });
 
 describe('Feature: desktop Workbench boot order', () => {
-  it('Scenario: Given startup when the server starts'
-    + ' then it binds 127.0.0.1 on an ephemeral port', async t => {
-    const { state } = await started(t);
-    assert.deepEqual(state.listen, [[0, '127.0.0.1']]);
-    assert.equal(state.loaded[0], `http://127.0.0.1:${PORT}`);
-  });
+  it(
+    'Scenario: Given startup when the server starts' +
+      ' then it binds 127.0.0.1 on an ephemeral port',
+    async t => {
+      const { state } = await started(t);
+      assert.deepEqual(state.listen, [[0, '127.0.0.1']]);
+      assert.equal(state.loaded[0], `http://127.0.0.1:${PORT}`);
+    },
+  );
 
-  it('Scenario: Given main.cjs when it loads'
-    + ' then server.js is required only after env is set', async t => {
-    const { state, userData, resources, stamp } = await started(t, { packaged: true });
-    assert.equal(state.requiredServerAtLoad, false);
-    assert.ok(state.events.indexOf('clearCaches') < state.events.indexOf('require:server'));
-    assert.equal(state.serverEnv.THREATLINT_STATE_DIR, path.join(userData, 'workbench'));
-    assert.equal(state.serverEnv.THREATLINT_DATA_DIR, path.join(resources, 'data'));
-    assert.equal(state.serverEnv.PYTHONDONTWRITEBYTECODE, '1');
-    assert.deepEqual(JSON.parse(state.serverEnv.THREATLINT_BUILD_INFO), stamp);
-    const expected = { storageDir: path.join(userData, 'workbench') };
-    assert.deepEqual(plain(state.workbenchOptions), expected);
-  });
+  it(
+    'Scenario: Given main.cjs when it loads' + ' then server.js is required only after env is set',
+    async t => {
+      const { state, userData, resources, stamp } = await started(t, { packaged: true });
+      assert.equal(state.requiredServerAtLoad, false);
+      assert.ok(state.events.indexOf('clearCaches') < state.events.indexOf('require:server'));
+      assert.equal(state.serverEnv.THREATLINT_STATE_DIR, path.join(userData, 'workbench'));
+      assert.equal(state.serverEnv.THREATLINT_DATA_DIR, path.join(resources, 'data'));
+      assert.equal(state.serverEnv.PYTHONDONTWRITEBYTECODE, '1');
+      assert.deepEqual(JSON.parse(state.serverEnv.THREATLINT_BUILD_INFO), stamp);
+      const expected = { storageDir: path.join(userData, 'workbench') };
+      assert.deepEqual(plain(state.workbenchOptions), expected);
+    },
+  );
 
-  it('Scenario: Given a dev run when the server is required'
-    + ' then bundle-only env is not set', async t => {
-    const { state, userData } = await started(t);
-    assert.equal(state.serverEnv.THREATLINT_STATE_DIR, path.join(userData, 'workbench'));
-    assert.equal(Object.hasOwn(state.serverEnv, 'THREATLINT_DATA_DIR'), false);
-    assert.equal(Object.hasOwn(state.serverEnv, 'PYTHONDONTWRITEBYTECODE'), false);
-    const info = JSON.parse(state.serverEnv.THREATLINT_BUILD_INFO);
-    assert.deepEqual(info, { fingerprint: 'source', commit: 'live', version: '0.0.0-test' });
-    assert.equal(state.events.includes('update'), false);
-  });
+  it(
+    'Scenario: Given a dev run when the server is required' + ' then bundle-only env is not set',
+    async t => {
+      const { state, userData } = await started(t);
+      assert.equal(state.serverEnv.THREATLINT_STATE_DIR, path.join(userData, 'workbench'));
+      assert.equal(Object.hasOwn(state.serverEnv, 'THREATLINT_DATA_DIR'), false);
+      assert.equal(Object.hasOwn(state.serverEnv, 'PYTHONDONTWRITEBYTECODE'), false);
+      const info = JSON.parse(state.serverEnv.THREATLINT_BUILD_INFO);
+      assert.deepEqual(info, { fingerprint: 'source', commit: 'live', version: '0.0.0-test' });
+      assert.equal(state.events.includes('update'), false);
+    },
+  );
 
-  it('Scenario: Given a packaged build when the update fails'
-    + ' then the installed build starts', async t => {
-    const updateError = new Error('The update download does not match');
-    const fixture = await startMain(t, { packaged: true, updateError });
-    await fixture.state.run();
-    const shown = fixture.state.errors.map(error => error.title);
-    assert.deepEqual(shown, ['Threatlint could not update']);
-    assert.match(fixture.state.errors[0].message, /^The update download does not match/);
-    assert.deepEqual(fixture.state.loaded, [ORIGIN]);
-  });
+  it(
+    'Scenario: Given a packaged build when the update fails' + ' then the installed build starts',
+    async t => {
+      const updateError = new Error('The update download does not match');
+      const fixture = await startMain(t, { packaged: true, updateError });
+      await fixture.state.run();
+      const shown = fixture.state.errors.map(error => error.title);
+      assert.deepEqual(shown, ['Threatlint could not update']);
+      assert.match(fixture.state.errors[0].message, /^The update download does not match/);
+      assert.deepEqual(fixture.state.loaded, [ORIGIN]);
+    },
+  );
 });
 
 describe('Feature: desktop IPC trust', () => {
   const channels = ['threatlint:select-repository', 'threatlint:select-findings'];
 
-  it('Scenario: Given the trusted main frame when it picks a repository'
-    + ' then the path returns', async t => {
-    const { state } = await started(t);
-    state.dialogResult = { canceled: false, filePaths: [path.join('repos', 'app')] };
-    const event = trustedEvent(state.windows[0]);
-    const chosen = await state.ipc['threatlint:select-repository'](event);
-    assert.equal(chosen, path.join('repos', 'app'));
-    assert.equal(state.dialogCalls[0].parent, state.windows[0]);
-    assert.deepEqual(plain(state.dialogCalls[0].options.properties), ['openDirectory']);
-    state.dialogResult = { canceled: true, filePaths: [] };
-    assert.equal(await state.ipc['threatlint:select-repository'](event), null);
-  });
+  it(
+    'Scenario: Given the trusted main frame when it picks a repository' + ' then the path returns',
+    async t => {
+      const { state } = await started(t);
+      state.dialogResult = { canceled: false, filePaths: [path.join('repos', 'app')] };
+      const event = trustedEvent(state.windows[0]);
+      const chosen = await state.ipc['threatlint:select-repository'](event);
+      assert.equal(chosen, path.join('repos', 'app'));
+      assert.equal(state.dialogCalls[0].parent, state.windows[0]);
+      assert.deepEqual(plain(state.dialogCalls[0].options.properties), ['openDirectory']);
+      state.dialogResult = { canceled: true, filePaths: [] };
+      assert.equal(await state.ipc['threatlint:select-repository'](event), null);
+    },
+  );
 
-  it('Scenario: Given an untrusted sender when it invokes IPC'
-    + ' then it is refused before any dialog', async t => {
-    const { state } = await started(t);
-    const window = state.windows[0];
-    const otherContents = { mainFrame: { url: `${ORIGIN}/` } };
-    const subframe = { url: `${ORIGIN}/frame.html` };
-    const untrusted = [
-      { sender: otherContents, senderFrame: otherContents.mainFrame },
-      { sender: window.webContents, senderFrame: subframe },
-      trustedEvent(window, 'https://example.test/'),
-      trustedEvent(window, `http://127.0.0.1:${PORT}0/`),
-      trustedEvent(window, `http://127.0.0.1:${PORT}@evil.test/`),
-      trustedEvent(window, ORIGIN),
-    ];
-    for (const channel of channels) {
-      for (const event of untrusted) {
+  it(
+    'Scenario: Given an untrusted sender when it invokes IPC' +
+      ' then it is refused before any dialog',
+    async t => {
+      const { state } = await started(t);
+      const window = state.windows[0];
+      const otherContents = { mainFrame: { url: `${ORIGIN}/` } };
+      const subframe = { url: `${ORIGIN}/frame.html` };
+      const untrusted = [
+        { sender: otherContents, senderFrame: otherContents.mainFrame },
+        { sender: window.webContents, senderFrame: subframe },
+        trustedEvent(window, 'https://example.test/'),
+        trustedEvent(window, `http://127.0.0.1:${PORT}0/`),
+        trustedEvent(window, `http://127.0.0.1:${PORT}@evil.test/`),
+        trustedEvent(window, ORIGIN),
+      ];
+      for (const channel of channels) {
+        for (const event of untrusted) {
+          await assert.rejects(state.ipc[channel](event), { message: 'Untrusted desktop request' });
+        }
+      }
+      assert.deepEqual(state.dialogCalls, []);
+    },
+  );
+
+  it(
+    'Scenario: Given the window was closed when IPC arrives' + ' then the request is refused',
+    async t => {
+      const { state } = await started(t);
+      const event = trustedEvent(state.windows[0]);
+      state.windows[0].handlers.closed();
+      for (const channel of channels) {
         await assert.rejects(state.ipc[channel](event), { message: 'Untrusted desktop request' });
       }
-    }
-    assert.deepEqual(state.dialogCalls, []);
-  });
-
-  it('Scenario: Given the window was closed when IPC arrives'
-    + ' then the request is refused', async t => {
-    const { state } = await started(t);
-    const event = trustedEvent(state.windows[0]);
-    state.windows[0].handlers.closed();
-    for (const channel of channels) {
-      await assert.rejects(state.ipc[channel](event), { message: 'Untrusted desktop request' });
-    }
-    assert.deepEqual(state.dialogCalls, []);
-  });
+      assert.deepEqual(state.dialogCalls, []);
+    },
+  );
 });
 
 describe('Feature: desktop findings picker', () => {
@@ -468,29 +589,36 @@ describe('Feature: desktop findings picker', () => {
     }
   }
 
-  it('Scenario: Given the picker when it opens'
-    + ' then it offers one file of the allowed types', async t => {
-    const { state } = await started(t);
-    const picked = await state.ipc['threatlint:select-findings'](trustedEvent(state.windows[0]));
-    assert.equal(picked, null);
-    const { options } = state.dialogCalls[0];
-    assert.deepEqual(plain(options.properties), ['openFile']);
-    const filters = [{ name: 'Security findings', extensions: ['sarif', 'json', 'md', 'txt'] }];
-    assert.deepEqual(plain(options.filters), filters);
-  });
+  it(
+    'Scenario: Given the picker when it opens' + ' then it offers one file of the allowed types',
+    async t => {
+      const { state } = await started(t);
+      const picked = await state.ipc['threatlint:select-findings'](trustedEvent(state.windows[0]));
+      assert.equal(picked, null);
+      const { options } = state.dialogCalls[0];
+      assert.deepEqual(plain(options.properties), ['openFile']);
+      const filters = [{ name: 'Security findings', extensions: ['sarif', 'json', 'md', 'txt'] }];
+      assert.deepEqual(plain(options.filters), filters);
+    },
+  );
 
-  it('Scenario: Given an allowed findings file when chosen'
-    + ' then its name and text return', async t => {
-    const root = temporary(t);
-    for (const name of ['scan.sarif', 'scan.json', 'notes.md', 'notes.txt', 'UPPER.SARIF']) {
-      const file = path.join(root, name);
-      fs.writeFileSync(file, `content of ${name}`);
-      const reads = [];
-      const picked = await pick(t, file, reads);
-      assert.deepEqual(plain(picked), { name, content: `content of ${name}` });
-      assert.deepEqual(reads, [['stat', file], ['readFile', file]]);
-    }
-  });
+  it(
+    'Scenario: Given an allowed findings file when chosen' + ' then its name and text return',
+    async t => {
+      const root = temporary(t);
+      for (const name of ['scan.sarif', 'scan.json', 'notes.md', 'notes.txt', 'UPPER.SARIF']) {
+        const file = path.join(root, name);
+        fs.writeFileSync(file, `content of ${name}`);
+        const reads = [];
+        const picked = await pick(t, file, reads);
+        assert.deepEqual(plain(picked), { name, content: `content of ${name}` });
+        assert.deepEqual(reads, [
+          ['stat', file],
+          ['readFile', file],
+        ]);
+      }
+    },
+  );
 
   it('Scenario: Given another extension when chosen then the file is refused unread', async t => {
     const root = temporary(t);
@@ -515,7 +643,14 @@ describe('Feature: desktop findings picker', () => {
     const reads = [];
     await assert.rejects(pick(t, folder, reads), refusal);
     await assert.rejects(pick(t, tooBig, reads), refusal);
-    assert.deepEqual(reads, [['stat', folder], ['stat', tooBig]], 'refused files are never read');
+    assert.deepEqual(
+      reads,
+      [
+        ['stat', folder],
+        ['stat', tooBig],
+      ],
+      'refused files are never read',
+    );
     const accepted = await pick(t, limit);
     assert.equal(accepted.content.length, 5 * 1024 * 1024);
   });

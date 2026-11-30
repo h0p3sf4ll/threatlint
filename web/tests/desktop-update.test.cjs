@@ -17,7 +17,9 @@ function temporary(t) {
 }
 
 it('fetches upstream every launch, advances an existing checkout, and refreshes dependencies only when changed', async t => {
-  const root = temporary(t), upstream = path.join(root, 'upstream'), checkout = path.join(root, 'managed');
+  const root = temporary(t),
+    upstream = path.join(root, 'upstream'),
+    checkout = path.join(root, 'managed');
   fs.mkdirSync(path.join(upstream, 'web'), { recursive: true });
   const git = (cwd, args, env = process.env) => {
     const result = spawnSync('git', args, { cwd, env, encoding: 'utf8' });
@@ -27,9 +29,17 @@ it('fetches upstream every launch, advances an existing checkout, and refreshes 
   git(upstream, ['config', 'user.email', 'fixture@example.invalid']);
   git(upstream, ['config', 'user.name', 'Fixture']);
   const write = (file, value) => fs.writeFileSync(path.join(upstream, 'web', file), value);
-  const commit = () => { git(upstream, ['add', '.']); git(upstream, ['-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'fixture']); };
-  write('package.json', '{"version":"1.0.0"}'); write('package-lock.json', '{}'); write('server.js', 'old'); commit();
-  let installs = 0, fetches = 0, failInstall = false;
+  const commit = () => {
+    git(upstream, ['add', '.']);
+    git(upstream, ['-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'fixture']);
+  };
+  write('package.json', '{"version":"1.0.0"}');
+  write('package-lock.json', '{}');
+  write('server.js', 'old');
+  commit();
+  let installs = 0,
+    fetches = 0,
+    failInstall = false;
   const runCommand = async (command, args, options) => {
     if (command === 'git') {
       assert.equal(options.env.GIT_TERMINAL_PROMPT, '0');
@@ -38,7 +48,7 @@ it('fetches upstream every launch, advances an existing checkout, and refreshes 
         fetches++;
         assert.ok(args.includes(REPOSITORY));
         assert.equal(args.at(-1), 'HEAD');
-        args = args.map(arg => arg === REPOSITORY ? upstream : arg);
+        args = args.map(arg => (arg === REPOSITORY ? upstream : arg));
       }
       git(options.cwd, args, options.env);
     } else {
@@ -47,17 +57,20 @@ it('fetches upstream every launch, advances an existing checkout, and refreshes 
       if (failInstall) throw new Error('install failed');
       for (const file of ['electron-builder/cli.js', 'electron/install.js']) {
         const target = path.join(options.cwd, 'node_modules', file);
-        fs.mkdirSync(path.dirname(target), { recursive: true }); fs.writeFileSync(target, '');
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, '');
       }
     }
   };
   const source = await prepareSource(checkout, { runCommand });
   assert.equal(installs, 1);
-  write('server.js', 'new'); commit();
+  write('server.js', 'new');
+  commit();
   await prepareSource(checkout, { runCommand });
   assert.equal(fs.readFileSync(path.join(source, 'server.js'), 'utf8'), 'new');
   assert.equal(installs, 1);
-  write('package-lock.json', '{"changed":true}'); commit();
+  write('package-lock.json', '{"changed":true}');
+  commit();
   failInstall = true;
   await assert.rejects(prepareSource(checkout, { runCommand }), /install failed/);
   assert.equal(fs.existsSync(path.join(checkout, '.desktop-dependencies')), false);
@@ -71,9 +84,15 @@ it('fetches upstream every launch, advances an existing checkout, and refreshes 
 
 it('propagates fetch failures before resetting source or installing dependencies', async t => {
   const calls = [];
-  await assert.rejects(prepareSource(temporary(t), { runCommand: async (_command, args) => {
-    calls.push(args[0]); if (args[0] === 'fetch') throw new Error('offline');
-  } }), /offline/);
+  await assert.rejects(
+    prepareSource(temporary(t), {
+      runCommand: async (_command, args) => {
+        calls.push(args[0]);
+        if (args[0] === 'fetch') throw new Error('offline');
+      },
+    }),
+    /offline/,
+  );
   assert.deepEqual(calls, ['init', 'fetch']);
 });
 
@@ -84,58 +103,128 @@ it('clears asset caches without deleting preferences, cookies, or saved work', a
     clearCodeCaches: async options => calls.push(options),
     clearStorageData: async options => calls.push(options),
   });
-  assert.deepEqual(calls, ['http', {}, { storages: ['serviceworkers', 'cachestorage', 'shadercache'] }]);
+  assert.deepEqual(calls, [
+    'http',
+    {},
+    { storages: ['serviceworkers', 'cachestorage', 'shadercache'] },
+  ]);
 });
 
-function updater(t, { argv = [], env = {}, failFetch = false, fingerprint = 'fresh', failBuild = false, localBuild, platform = 'linux', helperExit = 0, release } = {}) {
+function updater(
+  t,
+  {
+    argv = [],
+    env = {},
+    failFetch = false,
+    fingerprint = 'fresh',
+    failBuild = false,
+    localBuild,
+    platform = 'linux',
+    helperExit = 0,
+    release,
+  } = {},
+) {
   // Without a release stub these tests exercise the source-rebuild path (THREATLINT_UPDATE_FROM_SOURCE=1).
   env = release ? env : { THREATLINT_UPDATE_FROM_SOURCE: '1', ...env };
-  const root = temporary(t), calls = [], logs = [];
+  const root = temporary(t),
+    calls = [],
+    logs = [];
   const installed = path.join(root, 'installed');
   const staged = path.join(root, 'staged');
   for (const directory of [installed, staged]) fs.mkdirSync(directory);
   fs.writeFileSync(path.join(installed, 'marker'), 'old');
   fs.writeFileSync(path.join(staged, 'marker'), 'new');
-  const electron = { app: { getPath: () => root,
-    relaunch: options => calls.push(['relaunch', options]),
-    exit: () => { calls.push(['exit']); throw new Error('exited to relaunch'); },
-  }, BrowserWindow: {}, session: { fromPartition: name => ({ fetch: async url => { calls.push(['network', name, url]); throw new Error('no network in tests'); } }) } };
+  const electron = {
+    app: {
+      getPath: () => root,
+      relaunch: options => calls.push(['relaunch', options]),
+      exit: () => {
+        calls.push(['exit']);
+        throw new Error('exited to relaunch');
+      },
+    },
+    BrowserWindow: {},
+    session: {
+      fromPartition: name => ({
+        fetch: async url => {
+          calls.push(['network', name, url]);
+          throw new Error('no network in tests');
+        },
+      }),
+    },
+  };
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../desktop/updater.cjs'), 'utf8'), {
-    module, __dirname: path.join(__dirname, '../desktop'),
-    process: { platform, pid: 4242, execPath: path.join(installed, platform === 'win32' ? 'Threatlint.exe' : 'threatlint'), resourcesPath: path.join(installed, 'resources'), env, argv: [path.join(installed, 'Threatlint.exe'), ...argv] },
+    module,
+    __dirname: path.join(__dirname, '../desktop'),
+    process: {
+      platform,
+      pid: 4242,
+      execPath: path.join(installed, platform === 'win32' ? 'Threatlint.exe' : 'threatlint'),
+      resourcesPath: path.join(installed, 'resources'),
+      env,
+      argv: [path.join(installed, 'Threatlint.exe'), ...argv],
+    },
     require: name => {
       if (name === 'electron') return electron;
       if (name === './user-path.cjs') return { userPath: () => process.env.PATH };
-      if (name === './release-update.cjs') return { NEW_APPIMAGE: '.threatlint-new', prepareReleaseUpdate: async options => {
-        calls.push(['release', options.stageDir, typeof options.fetchImpl]);
-        return release({ staged, root, options });
-      } };
-      if (name === './update-source.cjs') return { prepareSource: async (directory, runtime) => {
-        assert.equal(Object.hasOwn(runtime.env, 'THREATLINT_LOCAL_DESKTOP_BUILD'), false);
-        calls.push(['fetch', directory]); if (failFetch) throw new Error('offline'); return path.join(root, 'managed/web');
-      } };
-      if (name === 'node:child_process') return { spawn: (_node, args, options) => {
-        if (_node === 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe') {
-          calls.push(['helper', args.at(-1)]);
-          const child = new EventEmitter();
-          queueMicrotask(() => child.emit('exit', helperExit));
-          return child;
-        }
-        assert.equal(Object.hasOwn(options.env, 'THREATLINT_LOCAL_DESKTOP_BUILD'), false);
-        calls.push(['script', ...args]);
-        const child = new EventEmitter(); child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
-        queueMicrotask(() => {
-          child.stdout.emit('data', args[1] === 'current' ? '{"fingerprint":"fresh","commit":"latest"}\n' : `STAGED ${staged}\n`);
-          child.emit('close', args[1] === 'stage' && failBuild ? 1 : 0);
-        });
-        return child;
-      } };
+      if (name === './release-update.cjs')
+        return {
+          NEW_APPIMAGE: '.threatlint-new',
+          prepareReleaseUpdate: async options => {
+            calls.push(['release', options.stageDir, typeof options.fetchImpl]);
+            return release({ staged, root, options });
+          },
+        };
+      if (name === './update-source.cjs')
+        return {
+          prepareSource: async (directory, runtime) => {
+            assert.equal(Object.hasOwn(runtime.env, 'THREATLINT_LOCAL_DESKTOP_BUILD'), false);
+            calls.push(['fetch', directory]);
+            if (failFetch) throw new Error('offline');
+            return path.join(root, 'managed/web');
+          },
+        };
+      if (name === 'node:child_process')
+        return {
+          spawn: (_node, args, options) => {
+            if (_node === 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe') {
+              calls.push(['helper', args.at(-1)]);
+              const child = new EventEmitter();
+              queueMicrotask(() => child.emit('exit', helperExit));
+              return child;
+            }
+            assert.equal(Object.hasOwn(options.env, 'THREATLINT_LOCAL_DESKTOP_BUILD'), false);
+            calls.push(['script', ...args]);
+            const child = new EventEmitter();
+            child.stdout = new EventEmitter();
+            child.stderr = new EventEmitter();
+            queueMicrotask(() => {
+              child.stdout.emit(
+                'data',
+                args[1] === 'current'
+                  ? '{"fingerprint":"fresh","commit":"latest"}\n'
+                  : `STAGED ${staged}\n`,
+              );
+              child.emit('close', args[1] === 'stage' && failBuild ? 1 : 0);
+            });
+            return child;
+          },
+        };
       return require(name);
     },
   });
-  return { update: () => module.exports.updateOnLaunch({ source: '/missing/build/machine', fingerprint, commit: 'latest', localBuild },
-    { status: () => {} }, line => logs.push(line)), calls, installed, logs };
+  return {
+    update: () =>
+      module.exports.updateOnLaunch(
+        { source: '/missing/build/machine', fingerprint, commit: 'latest', localBuild },
+        { status: () => {} },
+        line => logs.push(line),
+      ),
+    calls,
+    installed,
+    logs,
+  };
 }
 
 it('fetches before comparing fingerprints even without the original build checkout', async t => {
@@ -177,11 +266,18 @@ it('keeps the installed bundle when a new build fails', async t => {
   const fixture = updater(t, { fingerprint: 'old', failBuild: true });
   await assert.rejects(fixture.update(), /desktop-sync stage exited with 1/);
   assert.equal(fs.readFileSync(path.join(fixture.installed, 'marker'), 'utf8'), 'old');
-  assert.equal(fixture.calls.some(call => call[0] === 'relaunch'), false);
+  assert.equal(
+    fixture.calls.some(call => call[0] === 'relaunch'),
+    false,
+  );
 });
 
 it('on Windows, starts the swap helper through WMI and exits only once it is running', async t => {
-  const fixture = updater(t, { fingerprint: 'old', platform: 'win32', argv: [String.raw`--user-data-dir=D:\Apps\ThreatlintData`] });
+  const fixture = updater(t, {
+    fingerprint: 'old',
+    platform: 'win32',
+    argv: [String.raw`--user-data-dir=D:\Apps\ThreatlintData`],
+  });
   await assert.rejects(fixture.update(), /exited to relaunch/);
   const helper = fixture.calls.find(call => call[0] === 'helper');
   assert.match(helper[1], /Invoke-CimMethod -ClassName Win32_Process -MethodName Create/);
@@ -190,55 +286,107 @@ it('on Windows, starts the swap helper through WMI and exits only once it is run
   assert.match(script, /Rename-Item -LiteralPath \$bundle/);
   assert.doesNotMatch(script, /robocopy/);
   assert.match(script, /\$_\.Id -eq 4242/);
-  assert.ok(script.includes(String.raw`'--user-data-dir=D:\Apps\ThreatlintData', '--threatlint-updated'`), script.split('\n').pop());
+  assert.ok(
+    script.includes(String.raw`'--user-data-dir=D:\Apps\ThreatlintData', '--threatlint-updated'`),
+    script.split('\n').pop(),
+  );
   assert.equal(fixture.calls.at(-1)[0], 'exit');
-  assert.equal(fs.readFileSync(path.join(fixture.installed, 'marker'), 'utf8'), 'old', 'the helper swaps after exit, not this process');
+  assert.equal(
+    fs.readFileSync(path.join(fixture.installed, 'marker'), 'utf8'),
+    'old',
+    'the helper swaps after exit, not this process',
+  );
   assert.ok(fixture.logs.some(line => /Update helper started/.test(line)));
 });
 
 it('on Windows, keeps running the installed build when the helper cannot start', async t => {
   const fixture = updater(t, { fingerprint: 'old', platform: 'win32', helperExit: 9 });
   await assert.rejects(fixture.update(), /update helper could not start \(WMI returned 9\)/);
-  assert.equal(fixture.calls.some(call => call[0] === 'exit'), false);
+  assert.equal(
+    fixture.calls.some(call => call[0] === 'exit'),
+    false,
+  );
 });
 
 it('the Windows swap script quotes paths and arguments and restores the old build if the move fails', () => {
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../desktop/updater.cjs'), 'utf8'), {
-    module, __dirname: path.join(__dirname, '../desktop'), process,
-    require: name => (name === 'electron' ? { app: {}, BrowserWindow: {} } : require(name.startsWith('./') ? path.join(__dirname, '../desktop', name) : name)),
+    module,
+    __dirname: path.join(__dirname, '../desktop'),
+    process,
+    require: name =>
+      name === 'electron'
+        ? { app: {}, BrowserWindow: {} }
+        : require(name.startsWith('./') ? path.join(__dirname, '../desktop', name) : name),
   });
-  const script = module.exports.windowsSwapScript({ pid: 7, staged: String.raw`D:\Apps\.threatlint-update\win-unpacked`, bundle: String.raw`D:\O'Brien\Threatlint`,
-    exe: String.raw`D:\O'Brien\Threatlint\Threatlint.exe`, args: [String.raw`--user-data-dir=D:\My Apps\Data`, '--threatlint-updated'], log: String.raw`D:\Data\updater.log` });
+  const script = module.exports.windowsSwapScript({
+    pid: 7,
+    staged: String.raw`D:\Apps\.threatlint-update\win-unpacked`,
+    bundle: String.raw`D:\O'Brien\Threatlint`,
+    exe: String.raw`D:\O'Brien\Threatlint\Threatlint.exe`,
+    args: [String.raw`--user-data-dir=D:\My Apps\Data`, '--threatlint-updated'],
+    log: String.raw`D:\Data\updater.log`,
+  });
   assert.ok(script.includes(String.raw`$bundle = 'D:\O''Brien\Threatlint'`));
-  assert.ok(script.includes(String.raw`-ArgumentList @('"--user-data-dir=D:\My Apps\Data"', '--threatlint-updated')`));
-  assert.match(script, /catch \{ Rename-Item -LiteralPath \$previous -NewName \(Split-Path -Leaf \$bundle\)/);
+  assert.ok(
+    script.includes(
+      String.raw`-ArgumentList @('"--user-data-dir=D:\My Apps\Data"', '--threatlint-updated')`,
+    ),
+  );
+  assert.match(
+    script,
+    /catch \{ Rename-Item -LiteralPath \$previous -NewName \(Split-Path -Leaf \$bundle\)/,
+  );
   assert.match(script, /kept the installed build/);
 });
 
 it('updates from the release by default: swaps in the verified build and relaunches', async t => {
-  const fixture = updater(t, { fingerprint: 'old', release: ({ staged }) => ({ action: 'swap', staged, commit: 'b'.repeat(40) }) });
+  const fixture = updater(t, {
+    fingerprint: 'old',
+    release: ({ staged }) => ({ action: 'swap', staged, commit: 'b'.repeat(40) }),
+  });
   await assert.rejects(fixture.update(), /exited to relaunch/);
-  assert.deepEqual(fixture.calls[0], ['release', path.join(path.dirname(fixture.installed), '.threatlint-update'), 'function']);
-  assert.equal(fixture.calls.some(call => call[0] === 'fetch' || call[0] === 'script'), false, 'no Git checkout or local build');
+  assert.deepEqual(fixture.calls[0], [
+    'release',
+    path.join(path.dirname(fixture.installed), '.threatlint-update'),
+    'function',
+  ]);
+  assert.equal(
+    fixture.calls.some(call => call[0] === 'fetch' || call[0] === 'script'),
+    false,
+    'no Git checkout or local build',
+  );
   assert.equal(fs.readFileSync(path.join(fixture.installed, 'marker'), 'utf8'), 'new');
-  assert.ok(fixture.calls.find(call => call[0] === 'relaunch')[1].args.includes('--threatlint-updated'));
+  assert.ok(
+    fixture.calls.find(call => call[0] === 'relaunch')[1].args.includes('--threatlint-updated'),
+  );
 });
 
 it('keeps running the installed build when the release has nothing newer', async t => {
   const fixture = updater(t, { release: () => ({ action: 'none' }) });
   assert.equal(await fixture.update(), true);
-  assert.equal(fixture.calls.some(call => ['relaunch', 'exit', 'fetch', 'script'].includes(call[0])), false);
+  assert.equal(
+    fixture.calls.some(call => ['relaunch', 'exit', 'fetch', 'script'].includes(call[0])),
+    false,
+  );
 });
 
 it('replaces a running AppImage with the verified download and relaunches it', async t => {
   const root = temporary(t);
   const appImage = path.join(root, 'Threatlint.AppImage');
   fs.writeFileSync(appImage, 'old');
-  const fixture = updater(t, { env: { APPIMAGE: appImage }, release: () => {
-    fs.writeFileSync(`${appImage}.threatlint-new`, 'new');
-    return { action: 'replace-file', file: `${appImage}.threatlint-new`, target: appImage, commit: 'c'.repeat(40) };
-  } });
+  const fixture = updater(t, {
+    env: { APPIMAGE: appImage },
+    release: () => {
+      fs.writeFileSync(`${appImage}.threatlint-new`, 'new');
+      return {
+        action: 'replace-file',
+        file: `${appImage}.threatlint-new`,
+        target: appImage,
+        commit: 'c'.repeat(40),
+      };
+    },
+  });
   await assert.rejects(fixture.update(), /exited to relaunch/);
   assert.equal(fs.readFileSync(appImage, 'utf8'), 'new');
   assert.equal(fs.existsSync(`${appImage}.threatlint-new`), false);

@@ -15,24 +15,37 @@ const BOT_FILE = path.join(TEAMS_APP_DIR, 'bot.js');
 const MANIFEST_FILE = path.join(TEAMS_APP_DIR, 'manifest.json');
 
 const EXPECTED_ROUTES = {
-  'threat-model': 'appsec-threat-modeler', 'security-review': 'appsec-code-reviewer',
-  'dependency-audit': 'appsec-dependency-auditor', 'secrets-scan': 'appsec-secrets-scanner',
-  'iac-review': 'appsec-iac-reviewer', 'cicd-audit': 'appsec-cicd-auditor',
-  'api-security-review': 'appsec-api-security-reviewer', 'auth-review': 'appsec-auth-reviewer',
-  'fp-review': 'appsec-fp-reviewer', 'compliance-check': 'appsec-compliance-checker',
-  'attack-tree': 'appsec-attack-tree', 'red-team': 'appsec-red-team',
-  'threat-delta': 'appsec-threat-delta', 'verify-fix': 'appsec-verify-fix',
-  'runtime-review': 'appsec-runtime-reviewer', 'business-logic-review': 'appsec-business-logic-reviewer',
-  'client-security-review': 'appsec-client-security-reviewer', 'crypto-review': 'appsec-crypto-reviewer',
-  'ai-security-review': 'appsec-ai-security-reviewer', 'security-test-plan': 'appsec-security-test-planner',
-  'secure-codegen-review': 'appsec-secure-codegen-reviewer', 'privacy-review': 'appsec-privacy-reviewer',
+  'threat-model': 'appsec-threat-modeler',
+  'security-review': 'appsec-code-reviewer',
+  'dependency-audit': 'appsec-dependency-auditor',
+  'secrets-scan': 'appsec-secrets-scanner',
+  'iac-review': 'appsec-iac-reviewer',
+  'cicd-audit': 'appsec-cicd-auditor',
+  'api-security-review': 'appsec-api-security-reviewer',
+  'auth-review': 'appsec-auth-reviewer',
+  'fp-review': 'appsec-fp-reviewer',
+  'compliance-check': 'appsec-compliance-checker',
+  'attack-tree': 'appsec-attack-tree',
+  'red-team': 'appsec-red-team',
+  'threat-delta': 'appsec-threat-delta',
+  'verify-fix': 'appsec-verify-fix',
+  'runtime-review': 'appsec-runtime-reviewer',
+  'business-logic-review': 'appsec-business-logic-reviewer',
+  'client-security-review': 'appsec-client-security-reviewer',
+  'crypto-review': 'appsec-crypto-reviewer',
+  'ai-security-review': 'appsec-ai-security-reviewer',
+  'security-test-plan': 'appsec-security-test-planner',
+  'secure-codegen-review': 'appsec-secure-codegen-reviewer',
+  'privacy-review': 'appsec-privacy-reviewer',
   'detect-xshell': 'appsec-xshell-detector',
   'chain-findings': 'appsec-chain-analyst',
 };
 const EXPECTED_COMMANDS = Object.keys(EXPECTED_ROUTES);
 const botSrc = fs.readFileSync(BOT_FILE, 'utf8');
 const routeBody = botSrc.match(/const COMMAND_TO_AGENT = \{([\s\S]*?)\n\};/)[1];
-const routes = Object.fromEntries([...routeBody.matchAll(/'([^']+)':\s*'([^']+)'/g)].map(match => [match[1], match[2]]));
+const routes = Object.fromEntries(
+  [...routeBody.matchAll(/'([^']+)':\s*'([^']+)'/g)].map(match => [match[1], match[2]]),
+);
 
 describe('Teams bot file structure', () => {
   it('teams-app/ directory exists', () => {
@@ -65,12 +78,20 @@ describe('Teams bot command routing', () => {
     // Evaluate only the prompt loader; do not import the bot, create a listener, or call a provider.
     const loader = botSrc.match(/function loadAgentPrompt\(agentId\) \{[\s\S]*?\n\}/)[0];
     const DATA_DIR = path.resolve(TEAMS_APP_DIR, '../src/threatlint/data');
-    const loadPrompt = vm.runInNewContext(`(${loader})`, { fs, path, DATA_DIR, AGENTS_DIR: path.join(DATA_DIR, 'agents') });
+    const loadPrompt = vm.runInNewContext(`(${loader})`, {
+      fs,
+      path,
+      DATA_DIR,
+      AGENTS_DIR: path.join(DATA_DIR, 'agents'),
+    });
     for (const id of Object.keys(SKILL_MAP)) {
       const prompt = loadPrompt(id);
       let previous = -1;
       for (const skill of SKILL_MAP[id]) {
-        const body = fs.readFileSync(path.join(DATA_DIR, 'skills', skill, 'SKILL.md'), 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '').trim();
+        const body = fs
+          .readFileSync(path.join(DATA_DIR, 'skills', skill, 'SKILL.md'), 'utf8')
+          .replace(/^---\n[\s\S]*?\n---\n/, '')
+          .trim();
         const position = prompt.indexOf(body);
         assert.ok(position > previous, `${id}: missing or out-of-order ${skill}`);
         previous = position;
@@ -110,7 +131,11 @@ describe('Teams app manifest', () => {
     const titles = commands.map(c => c.title);
     assert.deepEqual([...titles].sort(), [...EXPECTED_COMMANDS, 'help'].sort());
     assert.equal(new Set(titles).size, titles.length);
-    assert.ok(commands.every(command => command.description.length > 10 && command.description.length <= 80));
+    assert.ok(
+      commands.every(
+        command => command.description.length > 10 && command.description.length <= 80,
+      ),
+    );
     assert.match(manifest.description.full, /supplied redacted evidence only/);
     assert.match(manifest.description.full, /cannot inspect repositories/);
   });

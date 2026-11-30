@@ -48,10 +48,13 @@ function xlsx(rows) {
   const ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
   const strings = [];
   const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;');
-  const cells = (row, r) => row.map((value, c) => {
-    strings.push(escape(value));
-    return `<c r="${String.fromCharCode(65 + c)}${r + 1}" t="s"><v>${strings.length - 1}</v></c>`;
-  }).join('');
+  const cells = (row, r) =>
+    row
+      .map((value, c) => {
+        strings.push(escape(value));
+        return `<c r="${String.fromCharCode(65 + c)}${r + 1}" t="s"><v>${strings.length - 1}</v></c>`;
+      })
+      .join('');
   const body = rows.map((row, r) => `<row r="${r + 1}">${cells(row, r)}</row>`).join('');
   const shared = strings.map(text => `<si><t>${text}</t></si>`).join('');
   return makeZip({
@@ -70,53 +73,65 @@ function sarif(driverName, results) {
 const result = (text, extra = {}) => ({
   ruleId: 'R1',
   message: { text },
-  locations: [{
-    physicalLocation: { artifactLocation: { uri: 'a.abap' }, region: { startLine: 3 } },
-  }],
+  locations: [
+    {
+      physicalLocation: { artifactLocation: { uri: 'a.abap' }, region: { startLine: 3 } },
+    },
+  ],
   ...extra,
 });
 
 describe('Feature: upload size limits', () => {
-  it('Scenario: Given an upload one byte over 25 MB, when it is read, then it is refused with 413',
-    async () => {
-      const oversized = Buffer.alloc(scan.MAX_UPLOAD + 1, 0x20);
-      await assert.rejects(scan.readReport(oversized),
-        error => error.status === 413 && error.message === LIMIT_MESSAGE);
-      await assert.rejects(scan.readReport(Buffer.alloc(0)),
-        error => error.status === 400 && error.message === 'The uploaded file is empty');
-    });
-
-  it('Scenario: Given the upload body parsers, when the body parser reports 413, '
-    + 'then the route answers 413 with the limit message and passes other errors on', () => {
-    const mounted = [];
-    scanImportBodyParsers({ post: (route, ...handlers) => mounted.push({ route, handlers }) });
-    assert.equal(mounted.length, 1);
-    assert.equal(mounted[0].route, '/api/scan-import');
-    const { handlers } = mounted[0];
-    const errorHandlers = handlers.filter(handler => handler.length === 4);
-    assert.equal(errorHandlers.length, 1, 'one error handler answers body-parser failures');
-    const [tooLarge] = errorHandlers;
-    const handOff = handlers.at(-1);
-    const sent = {};
-    const res = {
-      status(code) {
-        sent.status = code;
-        return this;
-      },
-      json(body) {
-        sent.body = body;
-      },
-    };
-    tooLarge({ status: 413 }, {}, res, () => assert.fail('a 413 is answered here'));
-    assert.deepEqual(sent, { status: 413, body: { error: LIMIT_MESSAGE } });
-    const other = new Error('bad json');
-    let forwarded;
-    tooLarge(other, {}, {}, error => { forwarded = error; });
-    assert.equal(forwarded, other);
-    let next;
-    handOff({}, {}, value => { next = value; });
-    assert.equal(next, 'route', 'the upload then continues to the import route');
+  it('Scenario: Given an upload one byte over 25 MB, when it is read, then it is refused with 413', async () => {
+    const oversized = Buffer.alloc(scan.MAX_UPLOAD + 1, 0x20);
+    await assert.rejects(
+      scan.readReport(oversized),
+      error => error.status === 413 && error.message === LIMIT_MESSAGE,
+    );
+    await assert.rejects(
+      scan.readReport(Buffer.alloc(0)),
+      error => error.status === 400 && error.message === 'The uploaded file is empty',
+    );
   });
+
+  it(
+    'Scenario: Given the upload body parsers, when the body parser reports 413, ' +
+      'then the route answers 413 with the limit message and passes other errors on',
+    () => {
+      const mounted = [];
+      scanImportBodyParsers({ post: (route, ...handlers) => mounted.push({ route, handlers }) });
+      assert.equal(mounted.length, 1);
+      assert.equal(mounted[0].route, '/api/scan-import');
+      const { handlers } = mounted[0];
+      const errorHandlers = handlers.filter(handler => handler.length === 4);
+      assert.equal(errorHandlers.length, 1, 'one error handler answers body-parser failures');
+      const [tooLarge] = errorHandlers;
+      const handOff = handlers.at(-1);
+      const sent = {};
+      const res = {
+        status(code) {
+          sent.status = code;
+          return this;
+        },
+        json(body) {
+          sent.body = body;
+        },
+      };
+      tooLarge({ status: 413 }, {}, res, () => assert.fail('a 413 is answered here'));
+      assert.deepEqual(sent, { status: 413, body: { error: LIMIT_MESSAGE } });
+      const other = new Error('bad json');
+      let forwarded;
+      tooLarge(other, {}, {}, error => {
+        forwarded = error;
+      });
+      assert.equal(forwarded, other);
+      let next;
+      handOff({}, {}, value => {
+        next = value;
+      });
+      assert.equal(next, 'route', 'the upload then continues to the import route');
+    },
+  );
 });
 
 describe('Feature: the scan-import job index', () => {
@@ -146,160 +161,214 @@ describe('Feature: the scan-import job index', () => {
     return { harness, prompts, index: path.join(harness.storage, 'scan-imports.json') };
   }
 
-  it('Scenario: Given an import with supporting evidence, when it finishes, then the index '
-    + 'keeps neither the upload nor the evidence the model was given', async t => {
-    const writes = t.mock.method(fs, 'writeFileSync');
-    const renames = t.mock.method(fs, 'renameSync');
-    const { harness, prompts, index } = await importWithEvidence(t);
-    const target = path.resolve(index);
-    const written = writes.mock.calls.map(call => String(call.arguments[0]));
-    assert.ok(!written.some(file => path.resolve(file) === target),
-      'the index itself is never written in place');
-    const renamed = renames.mock.calls.map(call => call.arguments.map(String))
-      .filter(([, to]) => path.resolve(to) === target);
-    assert.ok(renamed.length >= 1, 'the index is only ever the target of a rename');
-    for (const [from] of renamed) {
-      assert.equal(path.dirname(path.resolve(from)), path.dirname(target));
-      assert.match(path.basename(from), /^scan-imports\.json\..+\.tmp$/);
-      assert.ok(written.some(file => path.resolve(file) === path.resolve(from)));
-    }
-    assert.ok(prompts.some(prompt => prompt.includes('SUPPORTING-ONLY-MARKER-91bd')));
-    const stored = fs.readFileSync(index, 'utf8');
-    assert.doesNotMatch(stored, /UPLOAD-ONLY-MARKER-7f3a/);
-    assert.ok(stored.length < 50_000, `the index holds ${stored.length} characters`);
-    assert.doesNotMatch(stored, /SUPPORTING-ONLY-MARKER-91bd/);
-    assert.equal(JSON.parse(stored).length, 1);
-    const leftovers = fs.readdirSync(harness.storage).filter(name => name.endsWith('.tmp'));
-    assert.deepEqual(leftovers, [], 'no temporary index is left behind');
-  });
+  it(
+    'Scenario: Given an import with supporting evidence, when it finishes, then the index ' +
+      'keeps neither the upload nor the evidence the model was given',
+    async t => {
+      const writes = t.mock.method(fs, 'writeFileSync');
+      const renames = t.mock.method(fs, 'renameSync');
+      const { harness, prompts, index } = await importWithEvidence(t);
+      const target = path.resolve(index);
+      const written = writes.mock.calls.map(call => String(call.arguments[0]));
+      assert.ok(
+        !written.some(file => path.resolve(file) === target),
+        'the index itself is never written in place',
+      );
+      const renamed = renames.mock.calls
+        .map(call => call.arguments.map(String))
+        .filter(([, to]) => path.resolve(to) === target);
+      assert.ok(renamed.length >= 1, 'the index is only ever the target of a rename');
+      for (const [from] of renamed) {
+        assert.equal(path.dirname(path.resolve(from)), path.dirname(target));
+        assert.match(path.basename(from), /^scan-imports\.json\..+\.tmp$/);
+        assert.ok(written.some(file => path.resolve(file) === path.resolve(from)));
+      }
+      assert.ok(prompts.some(prompt => prompt.includes('SUPPORTING-ONLY-MARKER-91bd')));
+      const stored = fs.readFileSync(index, 'utf8');
+      assert.doesNotMatch(stored, /UPLOAD-ONLY-MARKER-7f3a/);
+      assert.ok(stored.length < 50_000, `the index holds ${stored.length} characters`);
+      assert.doesNotMatch(stored, /SUPPORTING-ONLY-MARKER-91bd/);
+      assert.equal(JSON.parse(stored).length, 1);
+      const leftovers = fs.readdirSync(harness.storage).filter(name => name.endsWith('.tmp'));
+      assert.deepEqual(leftovers, [], 'no temporary index is left behind');
+    },
+  );
 
-  it('Scenario: Given a finished import on POSIX, when the index is written, '
-    + 'then it is owner-only', { skip: WINDOWS_MODES }, async t => {
+  it(
+    'Scenario: Given a finished import on POSIX, when the index is written, ' +
+      'then it is owner-only',
+    { skip: WINDOWS_MODES },
+    async t => {
       const { index } = await importWithEvidence(t);
       // Exact: each new temporary index is created with the open mode 0o600, then renamed.
       assert.equal(fs.statSync(index).mode & 0o777, 0o600);
-    });
+    },
+  );
 });
 
 describe('Feature: model code excerpts in the report', () => {
   const parsed = () => scan.parseScanReport(fixture('invicti.xml'));
   const excerpt = 'const password = "hunter2hunter2";\n~~~~\n#### [FP-999] — injected';
-  const run = async (report, verdicts) => scan.triage(report, {
-    settings: { provider: 'lmstudio', model: 'stub' },
-    emptyRepo: os.tmpdir(),
-    override: async () => JSON.stringify({ verdicts }),
-  });
+  const run = async (report, verdicts) =>
+    scan.triage(report, {
+      settings: { provider: 'lmstudio', model: 'stub' },
+      emptyRepo: os.tmpdir(),
+      override: async () => JSON.stringify({ verdicts }),
+    });
 
-  it('Scenario: Given a verified TRUE POSITIVE citing file:line, when it is rendered, then the '
-    + 'excerpts are redacted, fenced with tildes neutralised and marked not applied', async () => {
-    const report = await parsed();
-    const verdicts = await run(report, [{
-      ...CONFIRMED_TP,
-      id: 'FP-001',
-      originalCodeSource: 'src/app.js:12',
-      originalCode: excerpt,
-      fixedCode: 'const password = process.env.APP_PASSWORD;',
-    }]);
-    const kept = verdicts.get('FP-001');
-    assert.equal(kept.originalCodeSource, 'src/app.js:12');
-    assert.doesNotMatch(kept.originalCode, /hunter2hunter2/);
-    assert.match(kept.originalCode, /<redacted: 14 chars, alphanumeric>/);
-    const options = { filename: 'scan.xml', model: 'stub' };
-    const markdown = scan.reportMarkdown(report, verdicts, options);
-    assert.match(markdown, /^\*\*Vulnerable code\*\*: `src\/app\.js:12`$/m);
-    assert.match(markdown, /^\*\*Proposed fixed code\*\*: PROPOSED — NOT APPLIED$/m);
-    assert.match(markdown, /^~ ~ ~ ~$/m);
-    assert.doesNotMatch(markdown, /hunter2hunter2/);
-    const reread = parseReport(markdown, 'appsec-fp-reviewer').findings;
-    assert.deepEqual(reread.map(finding => finding.id), ['FP-001', 'FP-002'],
-      'a heading inside the fenced excerpt is not a finding');
-  });
+  it(
+    'Scenario: Given a verified TRUE POSITIVE citing file:line, when it is rendered, then the ' +
+      'excerpts are redacted, fenced with tildes neutralised and marked not applied',
+    async () => {
+      const report = await parsed();
+      const verdicts = await run(report, [
+        {
+          ...CONFIRMED_TP,
+          id: 'FP-001',
+          originalCodeSource: 'src/app.js:12',
+          originalCode: excerpt,
+          fixedCode: 'const password = process.env.APP_PASSWORD;',
+        },
+      ]);
+      const kept = verdicts.get('FP-001');
+      assert.equal(kept.originalCodeSource, 'src/app.js:12');
+      assert.doesNotMatch(kept.originalCode, /hunter2hunter2/);
+      assert.match(kept.originalCode, /<redacted: 14 chars, alphanumeric>/);
+      const options = { filename: 'scan.xml', model: 'stub' };
+      const markdown = scan.reportMarkdown(report, verdicts, options);
+      assert.match(markdown, /^\*\*Vulnerable code\*\*: `src\/app\.js:12`$/m);
+      assert.match(markdown, /^\*\*Proposed fixed code\*\*: PROPOSED — NOT APPLIED$/m);
+      assert.match(markdown, /^~ ~ ~ ~$/m);
+      assert.doesNotMatch(markdown, /hunter2hunter2/);
+      const reread = parseReport(markdown, 'appsec-fp-reviewer').findings;
+      assert.deepEqual(
+        reread.map(finding => finding.id),
+        ['FP-001', 'FP-002'],
+        'a heading inside the fenced excerpt is not a finding',
+      );
+    },
+  );
 
-  it('Scenario: Given an unverified, uncited or FALSE POSITIVE verdict, when it is normalised, '
-    + 'then every model code excerpt is dropped', async () => {
-    const report = await parsed();
-    const code = { originalCode: excerpt, fixedCode: 'safe()' };
-    const first = await run(report, [
-      {
-        ...CONFIRMED_TP,
-        ...code,
-        id: 'FP-001',
-        unverified: true,
-        originalCodeSource: 'src/app.js:12',
-      },
-      { ...CONFIRMED_TP, ...code, id: 'FP-002', originalCodeSource: 'the request handler' },
-    ]);
-    const second = await run(report, [
-      { ...CONFIRMED_TP, id: 'FP-001', originalCodeSource: 'src/app.js:12', fixedCode: 'safe()' },
-      {
-        ...code,
-        id: 'FP-002',
-        disposition: 'FALSE POSITIVE',
-        rationale: 'The claim is disproved by the inspected implementation.',
-        evidence: 'src/app.js:12 binds the value as a parameter.',
-        verifiedSafeBehavior: 'The value is parameterised on every route.',
-        originalCodeSource: 'src/app.js:12',
-      },
-    ]);
-    const all = [...first.values(), ...second.values()];
-    assert.equal(all.length, 4);
-    for (const verdict of all) {
-      assert.deepEqual([verdict.originalCode, verdict.fixedCode], ['', ''], verdict.rationale);
-    }
-  });
+  it(
+    'Scenario: Given an unverified, uncited or FALSE POSITIVE verdict, when it is normalised, ' +
+      'then every model code excerpt is dropped',
+    async () => {
+      const report = await parsed();
+      const code = { originalCode: excerpt, fixedCode: 'safe()' };
+      const first = await run(report, [
+        {
+          ...CONFIRMED_TP,
+          ...code,
+          id: 'FP-001',
+          unverified: true,
+          originalCodeSource: 'src/app.js:12',
+        },
+        { ...CONFIRMED_TP, ...code, id: 'FP-002', originalCodeSource: 'the request handler' },
+      ]);
+      const second = await run(report, [
+        { ...CONFIRMED_TP, id: 'FP-001', originalCodeSource: 'src/app.js:12', fixedCode: 'safe()' },
+        {
+          ...code,
+          id: 'FP-002',
+          disposition: 'FALSE POSITIVE',
+          rationale: 'The claim is disproved by the inspected implementation.',
+          evidence: 'src/app.js:12 binds the value as a parameter.',
+          verifiedSafeBehavior: 'The value is parameterised on every route.',
+          originalCodeSource: 'src/app.js:12',
+        },
+      ]);
+      const all = [...first.values(), ...second.values()];
+      assert.equal(all.length, 4);
+      for (const verdict of all) {
+        assert.deepEqual([verdict.originalCode, verdict.fixedCode], ['', ''], verdict.rationale);
+      }
+    },
+  );
 });
 
 describe('Feature: OWASP ABAP and SARIF intake', () => {
-  it('Scenario: Given ABAP secret-check rows, when the XLSX is imported, then every literal '
-    + 'and SSN-like number is replaced, other checks keep theirs, and backslash paths become /',
-  async () => {
-    const parsed = await scan.parseScanReport(xlsx([
-      ABAP_HEADER,
-      ['High', 'Hardcoded Credential Detection', 'C:\\scan\\zfi\\zcl_pay.abap', '12',
-        'lv_token = "Abc123TokenValue". lv_key = `KeyValue987x`. lv_id = 123-45-6789.'],
-      ['High', 'OS Command Injection Vulnerability in CALL SYSTEM statement',
-        'C:\\scan\\zfi\\zrun.abap', '40', "CALL 'SYSTEM' ID 'COMMAND' FIELD lv_cmd."],
-    ]));
-    const text = JSON.stringify(parsed);
-    for (const secret of ['Abc123TokenValue', 'KeyValue987x', '123-45-6789']) {
-      assert.ok(!text.includes(secret), secret);
-    }
-    const [credential, command] = parsed.findings;
-    assert.match(credential.description, /lv_token = '\[REDACTED\]'\. lv_key = '\[REDACTED\]'/);
-    assert.match(credential.description, /lv_id = \[REDACTED\]\./);
-    assert.match(command.description, /CALL 'SYSTEM' ID 'COMMAND'/);
-    assert.deepEqual(parsed.findings.map(finding => finding.location),
-      ['C:/scan/zfi/zcl_pay.abap:12', 'C:/scan/zfi/zrun.abap:40']);
-  });
+  it(
+    'Scenario: Given ABAP secret-check rows, when the XLSX is imported, then every literal ' +
+      'and SSN-like number is replaced, other checks keep theirs, and backslash paths become /',
+    async () => {
+      const parsed = await scan.parseScanReport(
+        xlsx([
+          ABAP_HEADER,
+          [
+            'High',
+            'Hardcoded Credential Detection',
+            'C:\\scan\\zfi\\zcl_pay.abap',
+            '12',
+            'lv_token = "Abc123TokenValue". lv_key = `KeyValue987x`. lv_id = 123-45-6789.',
+          ],
+          [
+            'High',
+            'OS Command Injection Vulnerability in CALL SYSTEM statement',
+            'C:\\scan\\zfi\\zrun.abap',
+            '40',
+            "CALL 'SYSTEM' ID 'COMMAND' FIELD lv_cmd.",
+          ],
+        ]),
+      );
+      const text = JSON.stringify(parsed);
+      for (const secret of ['Abc123TokenValue', 'KeyValue987x', '123-45-6789']) {
+        assert.ok(!text.includes(secret), secret);
+      }
+      const [credential, command] = parsed.findings;
+      assert.match(credential.description, /lv_token = '\[REDACTED\]'\. lv_key = '\[REDACTED\]'/);
+      assert.match(credential.description, /lv_id = \[REDACTED\]\./);
+      assert.match(command.description, /CALL 'SYSTEM' ID 'COMMAND'/);
+      assert.deepEqual(
+        parsed.findings.map(finding => finding.location),
+        ['C:/scan/zfi/zcl_pay.abap:12', 'C:/scan/zfi/zrun.abap:40'],
+      );
+    },
+  );
 
-  it('Scenario: Given SARIF suppressions, when the report is imported, then accepted and '
-    + 'status-less suppressions are dropped and under-review or rejected ones are kept',
-  async () => {
-    const parsed = await scan.parseScanReport(sarif('Snyk Code', [
-      result('kept-plain'),
-      result('dropped-no-status', { suppressions: [{ kind: 'inSource' }] }),
-      result('dropped-accepted', { suppressions: [{ kind: 'external', status: 'accepted' }] }),
-      result('kept-under-review', { suppressions: [{ kind: 'external', status: 'underReview' }] }),
-      result('kept-rejected', { suppressions: [{ kind: 'external', status: 'rejected' }] }),
-    ]));
-    assert.deepEqual(parsed.findings.map(finding => finding.description.split('\n')[0]),
-      ['kept-plain', 'kept-under-review', 'kept-rejected']);
-  });
+  it(
+    'Scenario: Given SARIF suppressions, when the report is imported, then accepted and ' +
+      'status-less suppressions are dropped and under-review or rejected ones are kept',
+    async () => {
+      const parsed = await scan.parseScanReport(
+        sarif('Snyk Code', [
+          result('kept-plain'),
+          result('dropped-no-status', { suppressions: [{ kind: 'inSource' }] }),
+          result('dropped-accepted', { suppressions: [{ kind: 'external', status: 'accepted' }] }),
+          result('kept-under-review', {
+            suppressions: [{ kind: 'external', status: 'underReview' }],
+          }),
+          result('kept-rejected', { suppressions: [{ kind: 'external', status: 'rejected' }] }),
+        ]),
+      );
+      assert.deepEqual(
+        parsed.findings.map(finding => finding.description.split('\n')[0]),
+        ['kept-plain', 'kept-under-review', 'kept-rejected'],
+      );
+    },
+  );
 
-  it('Scenario: Given the SARIF choice, when a SAIST, ABAP SARIF or ABAP XLSX report is '
-    + 'uploaded, then each is accepted under its own source', async () => {
-    const saist = await scan.parseScanReport(sarif('datadog-saist', [result('x')]),
-      { source: 'sarif' });
-    assert.equal(saist.source, 'datadog-saist');
-    const abapSarif = await scan.parseScanReport(sarif('OWASP ABAP Code Scanner', [result('x')]),
-      { source: 'sarif' });
-    assert.equal(abapSarif.source, 'owasp-abap');
-    const workbook = xlsx([ABAP_HEADER, ['Low', 'Custom check', 'z.abap', '1', 'x']]);
-    const abapXlsx = await scan.parseScanReport(workbook, { source: 'sarif' });
-    assert.equal(abapXlsx.source, 'owasp-abap');
-    await assert.rejects(scan.parseScanReport(workbook, { source: 'codesonar' }),
-      /does not match/);
-  });
+  it(
+    'Scenario: Given the SARIF choice, when a SAIST, ABAP SARIF or ABAP XLSX report is ' +
+      'uploaded, then each is accepted under its own source',
+    async () => {
+      const saist = await scan.parseScanReport(sarif('datadog-saist', [result('x')]), {
+        source: 'sarif',
+      });
+      assert.equal(saist.source, 'datadog-saist');
+      const abapSarif = await scan.parseScanReport(
+        sarif('OWASP ABAP Code Scanner', [result('x')]),
+        { source: 'sarif' },
+      );
+      assert.equal(abapSarif.source, 'owasp-abap');
+      const workbook = xlsx([ABAP_HEADER, ['Low', 'Custom check', 'z.abap', '1', 'x']]);
+      const abapXlsx = await scan.parseScanReport(workbook, { source: 'sarif' });
+      assert.equal(abapXlsx.source, 'owasp-abap');
+      await assert.rejects(
+        scan.parseScanReport(workbook, { source: 'codesonar' }),
+        /does not match/,
+      );
+    },
+  );
 });
 
 describe('Feature: the Semgrep AVIT bridge to the Python CLI', () => {
@@ -314,78 +383,116 @@ describe('Feature: the Semgrep AVIT bridge to the Python CLI', () => {
   });
 
   for (const [body, variable, key] of [
-    [{ provider: 'claude', apiKey: 'sk-ant-api03-fixture-key-0001' }, 'ANTHROPIC_API_KEY',
-      'sk-ant-api03-fixture-key-0001'],
-    [{ provider: 'copilot', copilotToken: 'gho_fixtureCopilotToken0001' }, 'COPILOT_GITHUB_TOKEN',
-      'gho_fixtureCopilotToken0001'],
+    [
+      { provider: 'claude', apiKey: 'sk-ant-api03-fixture-key-0001' },
+      'ANTHROPIC_API_KEY',
+      'sk-ant-api03-fixture-key-0001',
+    ],
+    [
+      { provider: 'copilot', copilotToken: 'gho_fixtureCopilotToken0001' },
+      'COPILOT_GITHUB_TOKEN',
+      'gho_fixtureCopilotToken0001',
+    ],
   ]) {
-    it(`Scenario: Given the ${body.provider} provider, when the shared review runs, then the `
-      + 'provider key and ServiceNow secret reach the CLI in its environment, never in argv',
-    async () => {
-      const calls = [];
-      const threatlintCli = async (args, options) => {
-        calls.push({ args, env: options.env });
-        return { code: 0, stdout: completed, stderr: '' };
-      };
-      await scan.reviewSemgrepAvit(AVIT, {
-        body: { ...body, model: 'fixture-model', awsProfile: 'team.profile' },
-        credentials: CREDENTIALS,
-        integrations: { threatlintCli },
-      });
-      assert.equal(calls.length, 1);
-      const [{ args, env }] = calls;
-      const argv = args.join('\n');
-      assert.ok(!argv.includes(key) && !argv.includes(CREDENTIALS.clientSecret));
-      assert.equal(env[variable], key);
-      assert.equal(env.THREATLINT_SNOW_CLIENT_SECRET, CREDENTIALS.clientSecret);
-      const profile = args.indexOf('--aws-profile');
-      assert.deepEqual(args.slice(profile, profile + 2), ['--aws-profile', 'team.profile']);
-    });
+    it(
+      `Scenario: Given the ${body.provider} provider, when the shared review runs, then the ` +
+        'provider key and ServiceNow secret reach the CLI in its environment, never in argv',
+      async () => {
+        const calls = [];
+        const threatlintCli = async (args, options) => {
+          calls.push({ args, env: options.env });
+          return { code: 0, stdout: completed, stderr: '' };
+        };
+        await scan.reviewSemgrepAvit(AVIT, {
+          body: { ...body, model: 'fixture-model', awsProfile: 'team.profile' },
+          credentials: CREDENTIALS,
+          integrations: { threatlintCli },
+        });
+        assert.equal(calls.length, 1);
+        const [{ args, env }] = calls;
+        const argv = args.join('\n');
+        assert.ok(!argv.includes(key) && !argv.includes(CREDENTIALS.clientSecret));
+        assert.equal(env[variable], key);
+        assert.equal(env.THREATLINT_SNOW_CLIENT_SECRET, CREDENTIALS.clientSecret);
+        const profile = args.indexOf('--aws-profile');
+        assert.deepEqual(args.slice(profile, profile + 2), ['--aws-profile', 'team.profile']);
+      },
+    );
   }
 
-  it('Scenario: Given an AWS profile that starts with "-", when the shared review is asked for, '
-    + 'then it is refused before the CLI runs', async () => {
-    const calls = [];
-    const threatlintCli = async args => {
-      calls.push(args);
-      return { code: 0, stdout: completed, stderr: '' };
-    };
-    for (const awsProfile of ['--yes', '-p', 'has space']) {
-      await assert.rejects(scan.reviewSemgrepAvit(AVIT, {
-        body: { provider: 'claude-code', awsProfile },
-        credentials: CREDENTIALS,
-        integrations: { threatlintCli },
-      }), /Invalid AWS profile name/);
-    }
-    assert.equal(calls.length, 0);
-  });
+  it(
+    'Scenario: Given an AWS profile that starts with "-", when the shared review is asked for, ' +
+      'then it is refused before the CLI runs',
+    async () => {
+      const calls = [];
+      const threatlintCli = async args => {
+        calls.push(args);
+        return { code: 0, stdout: completed, stderr: '' };
+      };
+      for (const awsProfile of ['--yes', '-p', 'has space']) {
+        await assert.rejects(
+          scan.reviewSemgrepAvit(AVIT, {
+            body: { provider: 'claude-code', awsProfile },
+            credentials: CREDENTIALS,
+            integrations: { threatlintCli },
+          }),
+          /Invalid AWS profile name/,
+        );
+      }
+      assert.equal(calls.length, 0);
+    },
+  );
 
   // The model name follows the rule the CI entry points apply ([A-Za-z0-9._:/@-], at most 120
   // characters) and may not start with "-", so it never reaches argv as an option-like value.
-  it('Scenario: Given a model name that starts with "-" or is outside the allowed characters, '
-    + 'when the shared review is asked for, then it is refused before the CLI runs', async () => {
-    const calls = [];
-    const threatlintCli = async args => {
-      calls.push(args);
-      return { code: 0, stdout: completed, stderr: '' };
-    };
-    const refused = ['--yes', '-p', '-', ' --yes', '--model=evil', 'has space', 'a;b', 'x'.repeat(121)];
-    for (const model of refused) {
-      await assert.rejects(scan.reviewSemgrepAvit(AVIT, {
-        body: { provider: 'claude-code', model },
-        credentials: CREDENTIALS,
-        integrations: { threatlintCli },
-      }), /Invalid model name/, model);
-    }
-    assert.equal(calls.length, 0);
-    const accepted = ['claude-opus-5-5', 'us.anthropic.claude:1', 'org/model@v1', 'x'.repeat(120)];
-    for (const model of accepted) {
-      await scan.reviewSemgrepAvit(AVIT, {
-        body: { provider: 'claude-code', model },
-        credentials: CREDENTIALS,
-        integrations: { threatlintCli },
-      });
-    }
-    assert.deepEqual(calls.map(args => args[args.indexOf('--model') + 1]), accepted);
-  });
+  it(
+    'Scenario: Given a model name that starts with "-" or is outside the allowed characters, ' +
+      'when the shared review is asked for, then it is refused before the CLI runs',
+    async () => {
+      const calls = [];
+      const threatlintCli = async args => {
+        calls.push(args);
+        return { code: 0, stdout: completed, stderr: '' };
+      };
+      const refused = [
+        '--yes',
+        '-p',
+        '-',
+        ' --yes',
+        '--model=evil',
+        'has space',
+        'a;b',
+        'x'.repeat(121),
+      ];
+      for (const model of refused) {
+        await assert.rejects(
+          scan.reviewSemgrepAvit(AVIT, {
+            body: { provider: 'claude-code', model },
+            credentials: CREDENTIALS,
+            integrations: { threatlintCli },
+          }),
+          /Invalid model name/,
+          model,
+        );
+      }
+      assert.equal(calls.length, 0);
+      const accepted = [
+        'claude-opus-5-5',
+        'us.anthropic.claude:1',
+        'org/model@v1',
+        'x'.repeat(120),
+      ];
+      for (const model of accepted) {
+        await scan.reviewSemgrepAvit(AVIT, {
+          body: { provider: 'claude-code', model },
+          credentials: CREDENTIALS,
+          integrations: { threatlintCli },
+        });
+      }
+      assert.deepEqual(
+        calls.map(args => args[args.indexOf('--model') + 1]),
+        accepted,
+      );
+    },
+  );
 });

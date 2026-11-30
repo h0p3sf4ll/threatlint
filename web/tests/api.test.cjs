@@ -15,43 +15,58 @@ let baseUrl;
 
 function get(urlPath) {
   return new Promise((resolve, reject) => {
-    http.get(`${baseUrl}${urlPath}`, res => {
-      let body = '';
-      res.on('data', d => (body += d));
-      res.on('end', () => {
-        try { resolve({ status: res.statusCode, body: JSON.parse(body) }); }
-        catch { resolve({ status: res.statusCode, body }); }
-      });
-    }).on('error', reject);
+    http
+      .get(`${baseUrl}${urlPath}`, res => {
+        let body = '';
+        res.on('data', d => (body += d));
+        res.on('end', () => {
+          try {
+            resolve({ status: res.statusCode, body: JSON.parse(body) });
+          } catch {
+            resolve({ status: res.statusCode, body });
+          }
+        });
+      })
+      .on('error', reject);
   });
 }
 
 function post(urlPath, payload) {
   const data = JSON.stringify(payload);
   return new Promise((resolve, reject) => {
-    const req = http.request(`${baseUrl}${urlPath}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) },
-    }, res => {
-      let body = '';
-      res.on('data', d => (body += d));
-      res.on('end', () => {
-        try { resolve({ status: res.statusCode, body: JSON.parse(body) }); }
-        catch { resolve({ status: res.statusCode, body }); }
-      });
-    });
+    const req = http.request(
+      `${baseUrl}${urlPath}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) },
+      },
+      res => {
+        let body = '';
+        res.on('data', d => (body += d));
+        res.on('end', () => {
+          try {
+            resolve({ status: res.statusCode, body: JSON.parse(body) });
+          } catch {
+            resolve({ status: res.statusCode, body });
+          }
+        });
+      },
+    );
     req.on('error', reject);
     req.write(data);
     req.end();
   });
 }
 
-before(() => new Promise(resolve => {
-  server.listen(0, () => {
-    baseUrl = `http://localhost:${server.address().port}`;
-    resolve();
-  });
-}));
+before(
+  () =>
+    new Promise(resolve => {
+      server.listen(0, () => {
+        baseUrl = `http://localhost:${server.address().port}`;
+        resolve();
+      });
+    }),
+);
 
 after(() => new Promise(resolve => server.close(resolve)));
 
@@ -66,7 +81,10 @@ describe('GET /api/agents', () => {
     const { body } = await get('/api/agents');
     assert.deepEqual(body.map(agent => agent.id).sort(), Object.keys(SKILL_MAP).sort());
     for (const agent of body) {
-      assert.deepEqual(agent.skills.map(skill => skill.id), SKILL_MAP[agent.id]);
+      assert.deepEqual(
+        agent.skills.map(skill => skill.id),
+        SKILL_MAP[agent.id],
+      );
     }
   });
 
@@ -89,10 +107,16 @@ describe('GET /api/agents', () => {
     assert.equal(byId['appsec-red-team']?.category, 'Adversarial');
     assert.equal(byId['appsec-threat-delta']?.category, 'Analysis');
     assert.equal(byId['appsec-verify-fix']?.category, 'Analysis');
-    for (const id of ['appsec-runtime-reviewer', 'appsec-business-logic-reviewer',
-      'appsec-client-security-reviewer', 'appsec-crypto-reviewer',
-      'appsec-ai-security-reviewer', 'appsec-security-test-planner',
-      'appsec-secure-codegen-reviewer', 'appsec-privacy-reviewer']) {
+    for (const id of [
+      'appsec-runtime-reviewer',
+      'appsec-business-logic-reviewer',
+      'appsec-client-security-reviewer',
+      'appsec-crypto-reviewer',
+      'appsec-ai-security-reviewer',
+      'appsec-security-test-planner',
+      'appsec-secure-codegen-reviewer',
+      'appsec-privacy-reviewer',
+    ]) {
       assert.equal(byId[id]?.category, 'Analysis', id);
     }
     assert.equal(byId['appsec-xshell-detector']?.category, 'Supply Chain');
