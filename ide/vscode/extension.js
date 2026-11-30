@@ -25,6 +25,16 @@ const GUARD_TIMEOUT_MS = 120_000;
 
 function config() { return vscode.workspace.getConfiguration('threatlint'); }
 
+// Restricted Mode activates the extension, and Windows finds a bare program name such as `threatlint` in the
+// workspace folder before PATH, so no program starts until the workspace is trusted.
+const RESTRICTED = 'Threatlint runs no programs in Restricted Mode. Trust this workspace to scan or explain findings.';
+
+function trusted(warn) {
+  if (vscode.workspace.isTrusted) return true;
+  if (warn) vscode.window.showWarningMessage(RESTRICTED); else statusItem.tooltip = RESTRICTED;
+  return false;
+}
+
 function guard(targets, cwd) {
   // execFile with an argument array: file names never pass through a shell.
   return new Promise((resolve, reject) => {
@@ -70,7 +80,7 @@ function updateStatus() {
 }
 
 async function scanDocument(document) {
-  if (document.uri.scheme !== 'file' || document.isUntitled) return;
+  if (document.uri.scheme !== 'file' || document.isUntitled || !trusted(false)) return;
   const folder = vscode.workspace.getWorkspaceFolder(document.uri);
   const cwd = folder ? folder.uri.fsPath : path.dirname(document.uri.fsPath);
   try { publish(await guard([document.uri.fsPath], cwd), [document.uri], cwd); }
@@ -78,6 +88,7 @@ async function scanDocument(document) {
 }
 
 async function scanWorkspace() {
+  if (!trusted(true)) return;
   const folders = vscode.workspace.workspaceFolders || [];
   if (!folders.length) return vscode.window.showWarningMessage('Open a folder to scan with Threatlint.');
   await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'Threatlint: scanning workspace' }, async () => {
@@ -114,6 +125,7 @@ async function copilotModels() {
 }
 
 async function selectModel() {
+  if (!trusted(true)) return;
   const [copilot, claude] = await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'Threatlint: loading models' },
     () => Promise.all([copilotModels(), discoverClaudeModels({ executable: config().get('claudeExecutable') })]));
   const current = selectedModel();
@@ -148,6 +160,7 @@ async function ask(model, prompt, cwd, token) {
 // Explains the Threatlint findings on the cursor line with the selected model. The prompt carries the finding and
 // nearby source only; the model has no tools and nothing is written to the workspace.
 async function explainFinding() {
+  if (!trusted(true)) return;
   const editor = vscode.window.activeTextEditor;
   if (!editor) return;
   const line = editor.selection.active.line;
@@ -221,13 +234,14 @@ function activate(context) {
     vscode.commands.registerCommand('threatlint.selectModel', selectModel),
     vscode.commands.registerCommand('threatlint.explainFinding', explainFinding),
     vscode.commands.registerCommand('threatlint.scanWorkspace', scanWorkspace),
-    vscode.commands.registerCommand('threatlint.scanFile', () => vscode.window.activeTextEditor && scanDocument(vscode.window.activeTextEditor.document)),
+    vscode.commands.registerCommand('threatlint.scanFile', () => vscode.window.activeTextEditor && trusted(true) && scanDocument(vscode.window.activeTextEditor.document)),
     vscode.commands.registerCommand('threatlint.openWorkbench', () => {
       const url = String(config().get('workbenchUrl') ?? '');
       if (!/^https?:\/\//i.test(url)) return vscode.window.showErrorMessage('Threatlint: threatlint.workbenchUrl must be an http:// or https:// URL.');
       return vscode.env.openExternal(vscode.Uri.parse(url));
     }),
     vscode.commands.registerCommand('threatlint.installInstructions', () => {
+      if (!trusted(true)) return;
       const folder = vscode.workspace.workspaceFolders?.[0];
       if (!folder) return vscode.window.showWarningMessage('Open a folder first.');
       execFile(config().get('executable'), ['ide', 'install', '--target', folder.uri.fsPath], { windowsHide: true }, (error, stdout) => {
@@ -241,7 +255,12 @@ function activate(context) {
     vscode.workspace.onDidSaveTextDocument(document => { if (config().get('scanOnSave')) scanDocument(document); }),
     vscode.workspace.onDidOpenTextDocument(document => { if (config().get('scanOnOpen')) scanDocument(document); }),
     vscode.workspace.onDidCloseTextDocument(document => { diagnostics.delete(document.uri); updateStatus(); }),
+    vscode.workspace.onDidGrantWorkspaceTrust(scanVisible),
   );
+  scanVisible();
+}
+
+function scanVisible() {
   for (const editor of vscode.window.visibleTextEditors) if (config().get('scanOnOpen')) scanDocument(editor.document);
 }
 

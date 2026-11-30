@@ -57,7 +57,9 @@ See the [suppression policy](../../docs/ide.md#suppression-policy).
 `threatlint.executable`, `threatlint.claudeExecutable` and `threatlint.workbenchUrl` are
 machine settings: set them in your user settings, because a workspace's
 `.vscode/settings.json` cannot change them. The Workbench command opens only `http://` or
-`https://` URLs.
+`https://` URLs. In Restricted Mode (an untrusted workspace) the extension runs no programs:
+scans, model selection, explanations and instruction installs wait until you trust the
+workspace, and visible files are scanned when you do.
 
 ## Troubleshooting
 

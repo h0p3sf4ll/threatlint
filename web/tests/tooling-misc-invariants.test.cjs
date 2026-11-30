@@ -304,20 +304,22 @@ function fakeVscode(state) {
       registerCodeActionsProvider: () => disposable,
     },
     workspace: {
+      get isTrusted() { return state.trusted !== false; },
       getConfiguration: () => ({ get: key => state.settings[key] }),
       getWorkspaceFolder: () => ({ uri: { fsPath: state.folder } }),
       get workspaceFolders() { return [{ uri: { fsPath: state.folder } }]; },
       asRelativePath: () => 'app.js',
-      onDidSaveTextDocument: () => disposable,
-      onDidOpenTextDocument: () => disposable,
+      onDidSaveTextDocument: handler => { state.on.save = handler; return disposable; },
+      onDidOpenTextDocument: handler => { state.on.open = handler; return disposable; },
       onDidCloseTextDocument: () => disposable,
+      onDidGrantWorkspaceTrust: handler => { state.on.trust = handler; return disposable; },
       openTextDocument: async options => {
         log('document', options.content);
         return options;
       },
     },
     window: {
-      visibleTextEditors: [],
+      get visibleTextEditors() { return state.visible || []; },
       get activeTextEditor() { return state.editor; },
       createStatusBarItem: () => ({ show() {}, dispose() {} }),
       withProgress: async (_options, task) => task({}, {}),
@@ -379,6 +381,7 @@ function extensionState(overrides = {}) {
   return {
     folder,
     log: [],
+    on: {},
     settings: {
       executable: 'custom-threatlint',
       claudeExecutable: 'custom-claude',
@@ -558,6 +561,96 @@ describe('Feature: VS Code settings that choose binaries and URLs', () => {
       assert.deepEqual(state.log.filter(entry => entry[0] === 'open'), [['open', url]]);
     });
   }
+});
+
+describe('Feature: VS Code runs no program in an untrusted workspace', () => {
+  // Restricted Mode activates the extension, and Windows looks for a bare program name such as
+  // "threatlint" in the workspace folder before PATH, so nothing may be started until trusted.
+  const RESTRICTED = 'Threatlint runs no programs in Restricted Mode.'
+    + ' Trust this workspace to scan or explain findings.';
+  const model = { vendor: 'claude-cli', id: 'opus', name: 'Opus (latest)' };
+  const documentFor = file => ({ uri: { scheme: 'file', fsPath: file, toString: () => `file://${file}` },
+    isUntitled: false, lineCount: 60, getText: () => 'const SOURCE = 1;' });
+  const automatic = {
+    'a file is opened': state => state.on.open(documentFor(path.join(state.folder, 'app.js'))),
+    'a file is saved': state => state.on.save(documentFor(path.join(state.folder, 'app.js'))),
+    'a file is visible at start': () => {},
+  };
+  const commanded = {
+    'Scan current file': 'threatlint.scanFile',
+    'Scan workspace': 'threatlint.scanWorkspace',
+    'Explain finding': 'threatlint.explainFinding',
+    'Install instructions': 'threatlint.installInstructions',
+    'Select model': 'threatlint.selectModel',
+  };
+
+  function untrusted(t) {
+    const state = extensionState({ trusted: false,
+      globalState: { 'threatlint.model': model, 'threatlint.modelConsent': ['claude-cli'] } });
+    const file = path.join(state.folder, 'app.js');
+    Object.assign(state.settings, { scanOnOpen: true, scanOnSave: true });
+    state.visible = [{ document: documentFor(file) }];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async url => { state.log.push(['fetch', url]); throw new Error('offline'); };
+    t.after(() => { globalThis.fetch = realFetch; });
+    return { state, file, ...loadExtension(t, state) };
+  }
+
+  for (const [event, act] of Object.entries(automatic)) {
+    it(`Scenario: Given an untrusted workspace when ${event} then no program runs`, async t => {
+      const { state } = untrusted(t);
+
+      await act(state);
+      await new Promise(resolve => setImmediate(resolve));
+
+      assert.deepEqual(execs(state), []);
+    });
+  }
+
+  for (const [name, command] of Object.entries(commanded)) {
+    it(`Scenario: Given an untrusted workspace when ${name} runs then no program runs`
+      + ' and trust is asked for', async t => {
+      const { state, file, commands } = untrusted(t);
+      state.trusted = true;
+      state.reply = (_file, args) => ({ stdout: args[0] === 'guard' ? finding(file) : 'ok' });
+      state.editor = { ...state.visible[0], selection: { active: { line: 4 } } };
+      await commands.get('threatlint.scanFile')();
+      state.log.length = 0;
+      state.trusted = false;
+
+      await commands.get(command)();
+      await new Promise(resolve => setImmediate(resolve));
+
+      assert.deepEqual(execs(state), []);
+      assert.deepEqual(state.log.filter(entry => entry[0] === 'fetch'), []);
+      assert.deepEqual(state.log.filter(entry => entry[0] === 'ask'), [['ask', RESTRICTED]]);
+    });
+  }
+
+  it('Scenario: Given an untrusted workspace when trust is granted'
+    + ' then the visible files are scanned', async t => {
+    const { state, file } = untrusted(t);
+    assert.deepEqual(execs(state), []);
+
+    state.trusted = true;
+    await state.on.trust();
+    await new Promise(resolve => setImmediate(resolve));
+
+    const calls = execs(state);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].file, 'custom-threatlint');
+    assert.deepEqual(calls[0].args.slice(-1), [file]);
+  });
+
+  it('Scenario: Given a trusted workspace when a file is opened then it is scanned', async t => {
+    const state = extensionState();
+    state.settings.scanOnOpen = true;
+    loadExtension(t, state);
+
+    await state.on.open(documentFor(path.join(state.folder, 'app.js')));
+
+    assert.deepEqual(execs(state).map(call => call.args[0]), ['guard']);
+  });
 });
 
 describe('Feature: VS Code Claude configuration and requests', () => {
