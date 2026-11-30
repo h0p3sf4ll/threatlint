@@ -6,6 +6,7 @@ nothing reaches a network or a model.
 
 from __future__ import annotations
 
+import copy
 import io
 import json
 import urllib.error
@@ -209,3 +210,197 @@ def test_given_an_empty_file_and_a_read_past_the_end_when_read_then_the_tool_res
             {"type": "tool_result", "tool_use_id": "read_2", "content": ""},
         ],
     }
+
+
+def _markers(value):
+    """Every cache_control value in a request part, at any depth."""
+    if isinstance(value, dict):
+        found = [value["cache_control"]] if "cache_control" in value else []
+        return found + [
+            m for key, item in value.items() if key != "cache_control" for m in _markers(item)
+        ]
+    if isinstance(value, list):
+        return [m for item in value for m in _markers(item)]
+    return []
+
+
+EPHEMERAL = {"type": "ephemeral"}
+IMAGE = {
+    "type": "image",
+    "source": {"type": "base64", "media_type": "image/png", "data": "c3ludA=="},
+}
+
+
+def test_given_system_text_with_crlf_unicode_and_trailing_spaces_when_cached_then_one_marked_block_keeps_it():
+    text = "Line one\r\nRéport ✅ ­ \nend  "
+    blocks = claude_api._cached_system(text)
+    assert blocks == [{"type": "text", "text": text, "cache_control": EPHEMERAL}]
+    assert blocks[0]["text"].encode("utf-8") == text.encode("utf-8")
+
+
+def test_given_an_empty_system_prompt_when_cached_then_it_stays_exactly_as_it_is():
+    assert claude_api._cached_system("") == ""
+
+
+def test_given_history_ending_in_tool_results_when_marked_then_only_a_copy_of_the_last_block_changes():
+    first = {"role": "user", "content": [{"type": "text", "text": "request"}]}
+    reply = {
+        "role": "assistant",
+        "content": [{"type": "thinking", "thinking": "t", "signature": "s"}],
+    }
+    r1 = {"type": "tool_result", "tool_use_id": "a", "content": "one"}
+    r2 = {"type": "tool_result", "tool_use_id": "b", "content": "two"}
+    history = [first, reply, {"role": "user", "content": [r1, r2]}]
+    snapshot = copy.deepcopy(history)
+    marked = claude_api._with_conversation_breakpoint(history)
+    assert history == snapshot and marked is not history
+    assert marked[0] is first and marked[1] is reply and marked[2]["content"][0] is r1
+    assert marked[2]["content"][1] == {**r2, "cache_control": EPHEMERAL}
+    assert _markers(marked) == [EPHEMERAL]
+
+
+def test_given_string_user_messages_when_marked_then_each_is_one_text_block_and_only_the_newest_is_marked():
+    history = [
+        {"role": "user", "content": "first request"},
+        {"role": "assistant", "content": "an answer"},
+        {"role": "user", "content": ""},
+        {"role": "assistant", "content": [{"type": "text", "text": "more"}]},
+        {"role": "user", "content": "Continue..."},
+    ]
+    snapshot = copy.deepcopy(history)
+    marked = claude_api._with_conversation_breakpoint(history)
+    assert history == snapshot
+    assert marked == [
+        {"role": "user", "content": [{"type": "text", "text": "first request"}]},
+        {"role": "assistant", "content": "an answer"},
+        {"role": "user", "content": ""},
+        history[3],
+        {
+            "role": "user",
+            "content": [{"type": "text", "text": "Continue...", "cache_control": EPHEMERAL}],
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    ("content", "index"),
+    [
+        ([{"type": "text", "text": "a"}, IMAGE], 1),
+        ([{"type": "text", "text": "a"}, {"type": "text", "text": ""}], 0),
+        ([{"type": "text", "text": "   "}, {"type": "text", "text": ""}], 0),
+        (
+            [
+                {"type": "tool_result", "tool_use_id": "a", "content": "evidence"},
+                {"type": "tool_result", "tool_use_id": "b", "content": ""},
+                {"type": "tool_result", "tool_use_id": "c"},
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "d",
+                    "content": [{"type": "text", "text": ""}],
+                },
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "e",
+                    "content": [{"type": "tool_result", "content": [{"type": "text", "text": ""}]}],
+                },
+            ],
+            0,
+        ),
+        (
+            [
+                {"type": "tool_result", "tool_use_id": "a", "content": ""},
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "b",
+                    "content": [{"type": "text", "text": ""}, IMAGE],
+                },
+            ],
+            1,
+        ),
+    ],
+)
+def test_given_trailing_empty_blocks_when_marked_then_the_marker_sits_on_the_last_non_empty_block(
+    content, index
+):
+    history = [{"role": "user", "content": content}]
+    snapshot = copy.deepcopy(history)
+    marked = claude_api._with_conversation_breakpoint(history)
+    assert history == snapshot
+    assert marked[0]["content"][index] == {**content[index], "cache_control": EPHEMERAL}
+    assert _markers(marked) == [EPHEMERAL]
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        {"role": "user", "content": ""},
+        {"role": "user", "content": []},
+        {
+            "role": "user",
+            "content": [{"type": "text", "text": ""}, {"type": "tool_result", "content": ""}],
+        },
+        {"role": "assistant", "content": [{"type": "text", "text": "answer"}]},
+    ],
+)
+def test_given_a_newest_message_without_a_markable_block_when_marked_then_no_marker_is_added(last):
+    history = [{"role": "user", "content": [{"type": "text", "text": "request"}]}, last]
+    marked = claude_api._with_conversation_breakpoint(history)
+    assert marked == history and _markers(marked) == []
+
+
+def test_given_a_history_marked_on_turn_n_when_it_grows_and_is_marked_again_then_markers_never_accumulate():
+    history = [{"role": "user", "content": [{"type": "text", "text": "request"}]}]
+    first = claude_api._with_conversation_breakpoint(history)
+    history.append(
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "a", "name": "Read", "input": {}}],
+        }
+    )
+    history.append(
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": "x"}]}
+    )
+    second = claude_api._with_conversation_breakpoint(history)
+    assert (
+        _markers(history) == []
+        and _markers(first) == [EPHEMERAL]
+        and _markers(second) == [EPHEMERAL]
+    )
+    assert second[2]["content"][0]["cache_control"] is not first[0]["content"][0]["cache_control"]
+    assert _strip(second[: len(first)]) == _strip(first)
+
+
+def test_given_the_uncached_form_when_a_body_is_built_then_it_serializes_like_the_inline_body_did():
+    messages = [{"role": "user", "content": [{"type": "text", "text": "synthetic request"}]}]
+    body = claude_api._request_body(
+        "synthetic-model", "synthetic system prompt", messages, _native_tools(), cache=False
+    )
+    expected = {
+        "model": "synthetic-model",
+        "system": "synthetic system prompt",
+        "messages": messages,
+        "tools": _native_tools(),
+        "max_tokens": 16000,
+        "stream": True,
+    }
+    assert json.dumps(body).encode("utf-8") == json.dumps(expected).encode("utf-8")
+
+
+def test_given_the_cached_form_when_a_body_is_built_then_system_and_newest_block_carry_the_two_markers():
+    messages = [
+        {"role": "user", "content": [{"type": "text", "text": "request"}, IMAGE]},
+    ]
+    snapshot = copy.deepcopy(messages)
+    tools = _native_tools()
+    body = claude_api._request_body("synthetic-model", "system text", messages, tools, cache=True)
+    assert list(body) == ["model", "system", "messages", "tools", "max_tokens", "stream"]
+    assert body["system"] == [{"type": "text", "text": "system text", "cache_control": EPHEMERAL}]
+    assert body["messages"][0]["content"][1] == {**IMAGE, "cache_control": EPHEMERAL}
+    assert body["tools"] == tools and _markers(body["tools"]) == []
+    assert _markers(body) == [EPHEMERAL, EPHEMERAL] and messages == snapshot
+
+
+def test_given_an_endpoint_when_the_cache_fallback_is_asked_then_only_bedrock_may_retry_uncached():
+    assert claude_api._cache_fallback_allowed(BEDROCK_URL) is True
+    assert claude_api._cache_fallback_allowed(bedrock.endpoint("eu-west-1")) is True
+    assert claude_api._cache_fallback_allowed(claude_api.ANTHROPIC_MESSAGES_URL) is False

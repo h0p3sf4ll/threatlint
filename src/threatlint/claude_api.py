@@ -237,6 +237,93 @@ class _Turn:
             raise MessagesError("Model returned an invalid tool-use response.")
 
 
+# Prompt-cache breakpoints, the twins of web/lib/prompt-cache.cjs. The cache prefix renders tools,
+# then system, then messages: one marker on the system block caches the tools with it, and one on
+# the last non-empty block of the newest user message caches the conversation so far. That is two
+# of the four markers a request may carry, block-level only (Bedrock's legacy Messages endpoint
+# rejects top-level automatic caching), with the default 5-minute TTL. The helpers never mutate
+# their input: the loop's history stays exactly what the model returned and never gathers markers.
+# Never use them on the OpenAI-compatible (agent_runner) or Responses (responses_api) requests.
+
+
+def _ephemeral() -> dict:
+    return {"type": "ephemeral"}
+
+
+def _cached_system(text):
+    """The system prompt as one cached text block, its text unchanged. Empty text is returned as is."""
+    if not isinstance(text, str) or not text:
+        return text
+    return [{"type": "text", "text": text, "cache_control": _ephemeral()}]
+
+
+def _has_content(block) -> bool:
+    """Whether a marker may sit on a block. The API rejects cache_control on an empty text block, and
+    an empty file or a read past its end returns '', so an empty tool result counts as empty too:
+    a text block with empty text, and a tool result whose content is missing, '', or a list of only
+    empty blocks. Every other block type counts as non-empty."""
+    if not isinstance(block, dict):
+        return False
+    if block.get("type") == "text":
+        return isinstance(block.get("text"), str) and block["text"] != ""
+    if block.get("type") != "tool_result":
+        return True
+    content = block.get("content")
+    if isinstance(content, str):
+        return content != ""
+    return isinstance(content, list) and any(_has_content(item) for item in content)
+
+
+def _with_conversation_breakpoint(messages: list[dict]) -> list[dict]:
+    """A new message list for one request. Every user message whose content is a non-empty string
+    goes out as one text block, so each request's messages (cache_control aside) begin with the
+    previous request's; the newest user message is copied with cache_control on its last non-empty
+    block. Every other message and block is the same object. Without a non-empty block, or when the
+    newest message is not a user message, the list carries no marker."""
+    result = [
+        {**message, "content": [{"type": "text", "text": message["content"]}]}
+        if message.get("role") == "user"
+        and isinstance(message.get("content"), str)
+        and message["content"]
+        else message
+        for message in messages
+    ]
+    if not result or result[-1].get("role") != "user":
+        return result
+    content = result[-1].get("content")
+    if not isinstance(content, list):
+        return result
+    for index in range(len(content) - 1, -1, -1):
+        if _has_content(content[index]):
+            marked = list(content)
+            marked[index] = {**content[index], "cache_control": _ephemeral()}
+            result[-1] = {**result[-1], "content": marked}
+            break
+    return result
+
+
+def _request_body(
+    model: str, system_prompt: str, messages: list[dict], tools: list[dict], *, cache: bool
+) -> dict:
+    """One Messages request body. With `cache`, the system block and the newest user message carry
+    cache_control; without it the body is the uncached form, key for key. `messages` is never
+    modified."""
+    return {
+        "model": model,
+        "system": _cached_system(system_prompt) if cache else system_prompt,
+        "messages": _with_conversation_breakpoint(messages) if cache else messages,
+        "tools": tools,
+        "max_tokens": _MAX_OUTPUT_TOKENS,
+        "stream": True,
+    }
+
+
+def _cache_fallback_allowed(endpoint: str) -> bool:
+    """Whether a first-turn HTTP 400 may be retried once without cache_control: on every route but
+    the direct Anthropic API (in Python, that is the Bedrock runtime endpoint)."""
+    return endpoint != ANTHROPIC_MESSAGES_URL
+
+
 def _stream_turn(
     endpoint: str, body: dict, api_key: str, progress: Callable[[str], None], opener=None
 ) -> _Turn:
