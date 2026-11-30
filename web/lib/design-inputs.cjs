@@ -320,7 +320,7 @@ async function extract(name, buffer) {
     fail(
       `${name}: binary files of this type are not supported (use text, PDF, Office, diagram, or image files)`,
     );
-  const text = buffer.toString('utf8').replace(/^﻿/, '');
+  const text = buffer.toString('utf8').replace(/^\uFEFF/, '');
   const trimmed = text.trimStart();
   if (ext === '.drawio' || trimmed.startsWith('<mxfile') || trimmed.startsWith('<mxGraphModel')) {
     const pages = drawioPages(parseXml(text));

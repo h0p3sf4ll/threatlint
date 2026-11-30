@@ -53,7 +53,7 @@ describe('Feature: The integration catalog is one reference file in the Python p
     const catalog = loadCatalog();
     assert.deepEqual(sourceProviderIds(catalog, 'xshellFleet'), SOURCE_IDS);
     assert.deepEqual(sourceProviderIds(catalog, 'fixPullRequests'), SOURCE_IDS);
-    assert.throws(() => sourceProviderIds(catalog, 'savedTokens'), /Unknown source provider flag/);
+    assert.throws(() => sourceProviderIds(catalog, 'unknownFlag'), /Unknown source provider flag/);
   });
 
   it('Scenario: Given the shipped catalog, when each source provider is read, then it has exactly the documented fields', () => {
@@ -131,7 +131,7 @@ describe('Feature: A malformed catalog is refused with a named reason', () => {
     ],
     [
       'a label with a format character',
-      value => (value.sourceProviders[0].label = 'Git​Hub'),
+      value => (value.sourceProviders[0].label = 'Git\u200BHub'),
       /github\.label must be 1-64 characters/,
     ],
     [
@@ -141,8 +141,8 @@ describe('Feature: A malformed catalog is refused with a named reason', () => {
     ],
     [
       'an unexpected field',
-      value => (value.sourceProviders[0].savedTokens = true),
-      /github has unexpected fields: savedTokens/,
+      value => (value.sourceProviders[0].extra = true),
+      /github has unexpected fields: extra/,
     ],
     [
       'a missing token permission',

@@ -418,7 +418,7 @@ function decodeUpload(buffer) {
     fail(
       'This file format could not be read. Upload a PDF scan report or a supported XML or JSON findings export.',
     );
-  return buffer.toString('utf8').replace(/^﻿/, '');
+  return buffer.toString('utf8').replace(/^\uFEFF/, '');
 }
 
 const UNSUPPORTED =
