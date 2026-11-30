@@ -823,3 +823,44 @@ def test_given_an_unexpected_error_in_one_target_when_run_then_only_its_type_is_
     assert by_repo["acme/r1"]["error"] == "unexpected RuntimeError"
     assert by_repo["acme/r0"]["status"] == "not-applicable"
     assert "ghs_synthetic_detail" not in json.dumps(doc)
+
+
+def _tree_then(provider, failure):
+    """The first tree page names a further page; every later request meets the failure."""
+    pages = endless_pages(provider)
+    calls = []
+
+    def route(url):
+        calls.append(url)
+        if len(calls) == 1:
+            return pages(url)
+        if isinstance(failure, int):
+            return failure
+        raise failure
+
+    return route
+
+
+@pytest.mark.parametrize("provider", ["bitbucket", "bitbucket-server", "gitlab"])
+def test_given_an_http_error_mid_tree_when_scanned_then_it_is_an_error_not_truncation(provider):
+    api = fleet.client(connection_for(provider), Opener(_tree_then(provider, 404)), sleep=no_sleep)
+    with pytest.raises(fleet.HttpError) as error:
+        api.source(target_for(provider))
+    assert error.value.status == 404
+    api = fleet.client(connection_for(provider), Opener(_tree_then(provider, 404)), sleep=no_sleep)
+    result = fleet.scan_target(target_for(provider), api)
+    assert result["status"] == "error"
+    assert result["error"] == "not found or no access (HTTP 404)"
+    assert TRUNCATED_NOTE not in json.dumps(result)
+
+
+@pytest.mark.parametrize("provider", ["bitbucket", "bitbucket-server", "gitlab"])
+def test_defect_pinned_as_it_is_today_given_an_unreachable_host_whose_reason_says_page_limit_when_scanned_then_it_is_taken_as_truncation(
+    provider,
+):
+    """Defect, pinned as it is today: truncation is recognised by "page limit" in any FleetError."""
+    failure = urllib.error.URLError("proxy page limit reached")
+    api = fleet.client(
+        connection_for(provider), Opener(_tree_then(provider, failure)), sleep=no_sleep
+    )
+    assert api.source(target_for(provider)).truncated is True
