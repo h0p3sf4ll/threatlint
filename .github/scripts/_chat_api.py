@@ -12,8 +12,19 @@ import urllib.request
 from _chat_policy import ChatError
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuses every redirect: urllib would resend Authorization and x-api-key to the new location."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _open(request, timeout):
+    return urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout)
+
+
 def http(method, url, headers, payload, raw, timeout, opener, *, max_bytes, error):
-    opener = opener or urllib.request.urlopen
+    opener = opener or _open
     data = json.dumps(payload).encode() if payload is not None else None
     request = urllib.request.Request(
         url,

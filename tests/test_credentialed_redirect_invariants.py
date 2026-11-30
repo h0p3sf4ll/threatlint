@@ -296,24 +296,49 @@ def chat_api(monkeypatch):
         sys.modules.update(saved)
 
 
-def test_defect_pinned_as_it_is_today_given_a_redirect_when_the_chat_script_calls_then_authorization_follows(
-    servers, chat_api
-):
-    """Defect, pinned as it is today: the PR chat script's HTTP helper follows a redirect with
-    Authorization when no opener is given."""
-    start, seen, _route = servers
-    elsewhere = start("elsewhere", lambda _path: (200, None, b'{"values": []}'))
-    origin = start("origin", lambda _path: (302, elsewhere + "/landed", b""))
-    result = chat_api.http(
+def _chat_call(chat_api, url, opener=None):
+    return chat_api.http(
         "GET",
-        origin + "/repos/acme/app/pulls/7",
+        url,
         {"Authorization": "Bearer " + KEY},
         None,
         False,
         30,
-        None,
+        opener,
         max_bytes=1 << 20,
         error=RuntimeError,
     )
-    assert result == {"values": []}
-    assert seen["elsewhere"] == [("GET", "/landed", "Bearer " + KEY)]
+
+
+def test_given_a_redirect_when_the_chat_script_calls_then_authorization_stays_put(
+    servers, chat_api
+):
+    start, seen, _route = servers
+    elsewhere = start("elsewhere", lambda _path: (200, None, b'{"values": []}'))
+    origin = start("origin", lambda _path: (302, elsewhere + "/landed", b"redirect-body-marker"))
+    with pytest.raises(RuntimeError) as caught:
+        _chat_call(chat_api, origin + "/repos/acme/app/pulls/7")
+    assert str(caught.value) == "GET /repos/acme/app/pulls/7 returned HTTP 302"
+    assert seen["origin"] == [("GET", "/repos/acme/app/pulls/7", "Bearer " + KEY)]
+    assert seen["elsewhere"] == []
+
+
+def test_given_an_injected_opener_when_the_chat_script_calls_then_it_is_used_unchanged(chat_api):
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, _limit):
+            return b'{"ok": true}'
+
+    seen = []
+    result = _chat_call(
+        chat_api,
+        "https://api.github.example.test/x",
+        opener=lambda request, timeout: seen.append((request.full_url, timeout)) or Response(),
+    )
+    assert result == {"ok": True}
+    assert seen == [("https://api.github.example.test/x", 30)]
