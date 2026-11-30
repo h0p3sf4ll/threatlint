@@ -12,6 +12,7 @@ const {
   cacheFallbackAllowed,
 } = require('../lib/prompt-cache.cjs');
 const { anthropicBaseUrl } = require('../lib/model-catalog.cjs');
+const { withoutMarkers } = require('./helpers/prompt-cache.cjs');
 
 const EPHEMERAL = { type: 'ephemeral' };
 
@@ -239,18 +240,12 @@ describe('Feature: a user message is spelled the same way on every turn of a cac
 
   it('Scenario: Given a string turn prepared as the newest message and again once history grows when the two results are compared without markers then the earlier one is the start of the later one', () => {
     const history = [{ role: 'user', content: 'inspect' }];
-    const unmark = list =>
-      list.map(message =>
-        Array.isArray(message.content)
-          ? { ...message, content: message.content.map(({ cache_control: _c, ...block }) => block) }
-          : message,
-      );
-    const turnN = unmark(cachedMessages(history));
+    const turnN = withoutMarkers(cachedMessages(history));
     history.push(
       { role: 'assistant', content: [{ type: 'text', text: 'cut' }] },
       { role: 'user', content: 'Continue.' },
     );
-    const turnNext = unmark(cachedMessages(history));
+    const turnNext = withoutMarkers(cachedMessages(history));
     assert.deepEqual(turnNext.slice(0, turnN.length), turnN);
   });
 });

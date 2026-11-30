@@ -5,8 +5,8 @@
  * so the history a tool loop keeps stays exactly what the model returned (thinking blocks included).
  *
  * The cache prefix renders tools, then system, then messages. One breakpoint on the system block caches the
- * tools and the system prompt together; a second on the last block of the newest user message caches the
- * conversation so far. That is two of the four breakpoints a request may carry, with the default 5-minute TTL.
+ * tools and the system prompt together; a second on the last non-empty block of the newest user message caches
+ * the conversation so far. That is two of the four breakpoints a request may carry, with the default 5-minute TTL.
  * A user message is spelled the same way on every turn (a non-empty string as one text block), so with
  * cache_control removed each request's messages start with the previous request's messages, unchanged.
  * Only block-level markers are used: Bedrock's legacy Messages endpoint rejects top-level automatic caching.
@@ -39,7 +39,7 @@ function hasContent(block) {
 }
 
 /** A user message whose content is a non-empty string, as a copy holding one text block; any other message as is. */
-function asTextBlock(message) {
+function asTextBlockMessage(message) {
   const { role, content } = message ?? {};
   if (role !== 'user' || typeof content !== 'string' || !content) return message;
   return { ...message, content: [{ type: 'text', text: content }] };
@@ -52,7 +52,7 @@ function asTextBlock(message) {
  * When the last message is not a user message or has no non-empty block, nothing carries a marker.
  */
 function cachedMessages(messages) {
-  const result = messages.map(asTextBlock);
+  const result = messages.map(asTextBlockMessage);
   const last = result.at(-1);
   if (!last || last.role !== 'user' || !Array.isArray(last.content)) return result;
   const index = last.content.findLastIndex(hasContent);

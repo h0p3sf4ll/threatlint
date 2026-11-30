@@ -10,6 +10,7 @@ const {
   TOOL_SCHEMAS,
 } = require('../lib/providers.cjs');
 const { anthropicBaseUrl } = require('../lib/model-catalog.cjs');
+const { withoutMarkers } = require('./helpers/prompt-cache.cjs');
 const { BadRequestError } = require('@anthropic-ai/sdk');
 const { Messages } = require('@anthropic-ai/sdk/resources/messages');
 const fs = require('node:fs');
@@ -763,16 +764,6 @@ describe('Feature: a failed first Claude request is reported once', () => {
 
 const EPHEMERAL = { type: 'ephemeral' };
 const countMarkers = value => JSON.stringify(value).split('"cache_control"').length - 1;
-/** Messages with every cache_control removed, as the documented cache-prefix check compares them. */
-const withoutMarkers = messages =>
-  messages.map(message =>
-    Array.isArray(message.content)
-      ? {
-          ...message,
-          content: message.content.map(({ cache_control: _marker, ...block }) => block),
-        }
-      : message,
-  );
 
 describe('Feature: Claude requests carry prompt-cache breakpoints', () => {
   it(
