@@ -92,4 +92,27 @@ describe('Feature: the overview indexes each finding once', () => {
       [['c1', 3000]],
     );
   });
+
+  it('Scenario: Given two findings of one lineage and branch, one with a single observation later than its firstObservedAt, when trends are built, then a point between the two times uses the finding observed by then', t => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-intelligence-index-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const store = createFindingIntelligenceStore();
+    store.ingest(scan('s1', 1000, [raw('a', 'LOW')]));
+    store.ingest({ ...scan('s2', 2000, [raw('z', 'INFO')]), commit: 'c3' });
+    store.ingest({ ...scan('s3', 3000, [raw('a', 'CRITICAL')]), commit: 'c2' });
+    const state = store.snapshot();
+    // A hand-edited ledger: the c2 revision claims a first observation before its only scan.
+    const later = state.findings.find(item => item.provenance.commit === 'c2');
+    later.firstObservedAt = 1000;
+    fs.writeFileSync(path.join(directory, 'finding-intelligence.json'), JSON.stringify(state));
+    const overview = createFindingIntelligenceStore({ directory }).overview();
+    assert.deepEqual(
+      overview.trends.map(item => [item.at, item.findings, item.critical, item.openRiskPoints]),
+      [
+        [1000, 1, 0, 1],
+        [2000, 2, 0, 1],
+        [3000, 2, 1, 10],
+      ],
+    );
+  });
 });

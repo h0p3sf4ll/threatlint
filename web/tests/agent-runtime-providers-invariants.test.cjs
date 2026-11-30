@@ -10,6 +10,8 @@ const {
   TOOL_SCHEMAS,
 } = require('../lib/providers.cjs');
 const { anthropicBaseUrl } = require('../lib/model-catalog.cjs');
+const { BadRequestError } = require('@anthropic-ai/sdk');
+const { Messages } = require('@anthropic-ai/sdk/resources/messages');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -1181,6 +1183,86 @@ describe('Feature: a gateway or Bedrock that rejects cache_control gets one unca
         message: MODEL_422,
       });
       assert.equal(requests.length, 1);
+    },
+  );
+
+  it(
+    'Scenario: Given a gateway stream that yields one text delta and then fails with status ' +
+      '400 when the run starts then exactly one request is made and the generic error is thrown',
+    async t => {
+      const encoder = new TextEncoder();
+      const frames = [
+        {
+          type: 'message_start',
+          message: {
+            id: 'msg_pin',
+            type: 'message',
+            role: 'assistant',
+            model: 'fixture',
+            content: [],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: { input_tokens: 1, output_tokens: 0 },
+          },
+        },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'partial' } },
+      ];
+      // The SDK passes its own errors through the stream unchanged, so the 400 keeps its status.
+      const requests = stubFetch(
+        t,
+        () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                for (const frame of frames)
+                  controller.enqueue(
+                    encoder.encode(`event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`),
+                  );
+              },
+              pull(controller) {
+                controller.error(
+                  new BadRequestError(400, { type: 'error' }, 'late', new Headers()),
+                );
+              },
+            }),
+            { status: 200, headers: SSE_HEADERS },
+          ),
+      );
+      const events = [];
+      await assert.rejects(
+        runClaude({
+          ...claudeArgs,
+          onEvent: event => events.push(event),
+          execute: async () => '',
+        }),
+        { message: MODEL_400 },
+      );
+      assert.equal(requests.length, 1);
+      assert.deepEqual(events, [
+        { type: 'iteration', n: 1 },
+        { type: 'text_chunk', text: 'partial' },
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given a gateway whose first request answers 400 together with an abort when the ' +
+      'run starts then one request is made, no uncached retry is started and Cancelled is thrown',
+    async t => {
+      const controller = new AbortController();
+      const requests = stubFetch(t, () => {
+        controller.abort();
+        return errorResponse(400);
+      });
+      // The SDK refuses to fetch on an aborted signal, so only its call count shows a retry.
+      const streams = t.mock.method(Messages.prototype, 'stream');
+      await assert.rejects(
+        runClaude({ ...claudeArgs, signal: controller.signal, execute: async () => '' }),
+        { message: 'Cancelled' },
+      );
+      assert.equal(requests.length, 1);
+      assert.equal(streams.mock.callCount(), 1);
     },
   );
 });
