@@ -314,6 +314,63 @@ def test_defect_pinned_as_it_is_today_given_a_redirect_when_a_folder_is_download
     assert [auth for _m, _p, auth in seen["elsewhere"]] == [BASIC, BASIC]
 
 
+ADO_TARGET = {
+    "clone_url": "https://dev.azure.com/o/p/_git/r",
+    "web_url": "https://dev.azure.com/o/p/_git/r",
+    "branch": "",
+    "organization": "o",
+}
+
+
+def _download(tmp_path):
+    servicenow_checkout.ado_folder_download(
+        dict(ADO_TARGET),
+        str(tmp_path / "co"),
+        "src/A.cls",
+        git_credential=lambda *a: (BASIC, "store"),
+        error_type=RuntimeError,
+    )
+
+
+def test_given_an_http_error_on_the_folder_listing_when_downloading_then_the_message_names_it(
+    servers, tmp_path
+):
+    start, seen, route_https = servers
+    start("origin", lambda _path: (500, None, b"server-body-marker"))
+    route_https("origin")
+    with pytest.raises(RuntimeError) as caught:
+        _download(tmp_path)
+    assert str(caught.value) == (
+        "Folder download from https://dev.azure.com/o/p/_git/r failed: "
+        "HTTP Error 500: Internal Server Error"
+    )
+    assert not (tmp_path / "co").exists()
+    assert len(seen["origin"]) == 1
+
+
+def test_given_a_same_host_redirect_on_a_file_download_when_downloading_then_it_follows_with_the_credential(
+    servers, tmp_path
+):
+    start, seen, route_https = servers
+
+    def items(path):
+        if "scopePath" in path:
+            return 200, None, b'{"value": [{"path": "/src/A.cls"}]}'
+        if path.startswith("/landed"):
+            return 200, None, b"public class A {}"
+        return 302, "https://dev.azure.com/landed/blob", b""
+
+    start("origin", items)
+    route_https("origin")
+    _download(tmp_path)
+    assert (tmp_path / "co" / "src" / "A.cls").read_bytes() == b"public class A {}"
+    assert [(path.split("?")[0], auth) for _m, path, auth in seen["origin"]] == [
+        ("/o/p/_apis/git/repositories/r/items", BASIC),
+        ("/o/p/_apis/git/repositories/r/items", BASIC),
+        ("/landed/blob", BASIC),
+    ]
+
+
 # ── PR chat script HTTP helper ────────────────────────────────────────────────
 
 
