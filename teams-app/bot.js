@@ -107,6 +107,9 @@ function loadAgentPrompt(agentId) {
   const body = match ? match[1].trim() : raw.trim();
   const registry = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'agent-skills.json'), 'utf8'));
   const skills = registry[agentId].map(id => {
+    if (typeof id !== 'string' || !/^threatlint-[a-z0-9-]+$/.test(id)) {
+      throw new Error(`Invalid skill ID in registry for ${agentId}`);
+    }
     const source = fs.readFileSync(path.join(DATA_DIR, 'skills', id, 'SKILL.md'), 'utf8');
     return source.replace(/^---\n[\s\S]*?\n---\n/, '').trim();
   });

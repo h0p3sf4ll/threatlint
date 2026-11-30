@@ -139,22 +139,35 @@ describe('Feature: the Workbench agent registry fails closed on a bad contract o
 });
 
 describe('Feature: the Teams prompt loader reads the shared registry', () => {
-  // Defect, pinned as it is today: unlike skills.py and agents.cjs, the Teams loader joins
-  // registry skill IDs into file paths without the ^threatlint-[a-z0-9-]+$ check.
-  it('Scenario: Given a traversal skill ID in the registry, when the Teams prompt is loaded, '
-    + 'then the file outside the skills folder is read into the prompt', () => {
-    const root = path.join(path.sep, 'data');
-    const outside = path.join(root, '..', 'escape', 'SKILL.md');
-    const files = {
-      [path.join(root, 'agents', `${AGENT}.md`)]: `---\nname: ${AGENT}\n---\nAGENT BODY\n`,
-      [path.join(root, 'agent-skills.json')]: JSON.stringify({ [AGENT]: ['../../escape'] }),
-      [path.normalize(outside)]: 'SMUGGLED OUTSIDE TEXT',
-    };
-    const { load, reads } = teamsLoader(files);
-    const prompt = load(AGENT);
-    assert.ok(reads.includes(path.normalize(outside)));
-    assert.match(prompt, /SMUGGLED OUTSIDE TEXT/);
-  });
+  const badIds = [
+    ['a parent-directory traversal', '../../escape'],
+    ['a traversal that ends in a valid-looking name', '../threatlint-alpha'],
+    ['a valid prefix followed by traversal', 'threatlint-alpha/../../escape'],
+    ['an absolute path', path.join(path.sep, 'escape')],
+    ['Windows separators', '..\\..\\escape'],
+    ['uppercase letters', 'threatlint-ALPHA'],
+    ['a trailing newline', 'threatlint-alpha\n'],
+    ['a non-string ID', ['threatlint-alpha']],
+  ];
+  for (const [name, badId] of badIds) {
+    it(`Scenario: Given a registry skill ID with ${name}, when the Teams prompt is loaded, then `
+      + 'loading throws and no file outside the skills folder is read', () => {
+      const root = path.join(path.sep, 'data');
+      const outside = path.normalize(path.join(root, '..', 'escape', 'SKILL.md'));
+      const alpha = path.join(root, 'skills', 'threatlint-alpha', 'SKILL.md');
+      const agentFile = path.join(root, 'agents', `${AGENT}.md`);
+      const registryFile = path.join(root, 'agent-skills.json');
+      const files = {
+        [agentFile]: `---\nname: ${AGENT}\n---\nAGENT BODY\n`,
+        [registryFile]: JSON.stringify({ [AGENT]: ['threatlint-alpha', badId] }),
+        [alpha]: '---\nname: threatlint-alpha\n---\nALPHA BODY\n',
+        [outside]: 'SMUGGLED OUTSIDE TEXT',
+      };
+      const { load, reads } = teamsLoader(files);
+      assert.throws(() => load(AGENT), /Invalid skill ID in registry for appsec-threat-modeler/);
+      assert.deepEqual(reads.filter(file => ![agentFile, registryFile, alpha].includes(file)), []);
+    });
+  }
 
   // Defect, pinned as it is today: the Teams loader strips only LF frontmatter, so a CRLF
   // agent or skill file leaks its frontmatter (agents.cjs and skills.py accept CRLF).
