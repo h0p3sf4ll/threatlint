@@ -2,6 +2,7 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -314,4 +315,55 @@ describe("Feature: writeFileAtomic with ifModeRefused 'continue' saves on a volu
       assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     },
   );
+});
+
+describe('Feature: writeFileAtomic removes only a temporary file it created', () => {
+  const UUID = '00000000-0000-4000-8000-000000000000';
+
+  it('Scenario: Given a file already at the temporary name when it writes then EEXIST is rethrown, that file keeps its bytes and the target is untouched', t => {
+    const root = directory(t);
+    const file = path.join(root, 'store.json');
+    fs.writeFileSync(file, 'old');
+    const squatter = `${file}.${UUID}.tmp`;
+    fs.writeFileSync(squatter, 'not ours');
+    t.mock.method(crypto, 'randomUUID', () => UUID);
+    const unlink = t.mock.method(fs, 'unlinkSync');
+    assert.throws(() => writeFileAtomic(file, 'new'), { code: 'EEXIST' });
+    assert.equal(unlink.mock.callCount(), 0);
+    assert.equal(fs.readFileSync(squatter, 'utf8'), 'not ours');
+    assert.equal(fs.readFileSync(file, 'utf8'), 'old');
+  });
+
+  it(
+    'Scenario: Given a symlink already at the temporary name when it writes then EEXIST is rethrown and the link and its target survive',
+    { skip: process.platform === 'win32' && 'Creating symlinks needs extra rights on Windows' },
+    t => {
+      const root = directory(t);
+      const file = path.join(root, 'store.json');
+      const outside = path.join(directory(t), 'outside.json');
+      fs.writeFileSync(outside, 'outside');
+      const link = `${file}.${UUID}.tmp`;
+      fs.symlinkSync(outside, link);
+      t.mock.method(crypto, 'randomUUID', () => UUID);
+      assert.throws(() => writeFileAtomic(file, 'new'), { code: 'EEXIST' });
+      assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
+      assert.equal(fs.readFileSync(outside, 'utf8'), 'outside');
+    },
+  );
+
+  it('Scenario: Given a write that fails after the temporary file was created when it writes then the error is rethrown and the partial temporary file is removed', t => {
+    const root = directory(t);
+    const file = path.join(root, 'store.json');
+    const failure = Object.assign(new Error('injected disk full'), { code: 'ENOSPC' });
+    const { writeFileSync } = fs;
+    t.mock.method(fs, 'writeFileSync', (target, data, options) => {
+      writeFileSync.call(fs, target, 'partial', options);
+      throw failure;
+    });
+    assert.throws(
+      () => writeFileAtomic(file, 'new'),
+      error => error === failure,
+    );
+    assert.deepEqual(fs.readdirSync(root), []);
+  });
 });

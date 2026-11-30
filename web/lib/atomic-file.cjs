@@ -8,7 +8,8 @@
  * cannot leave it narrower than owner read-write. The target itself is never chmodded: the rename
  * replaces it with the temporary file, whose mode can never be wider than 0600, and a chmod that
  * fails therefore does so before the commit, leaving the old file intact. On any failure the
- * temporary file is removed and the original error is rethrown.
+ * temporary file is removed, but only when this call created it (a file or link already at that
+ * name, refused with EEXIST, is left alone), and the original error is rethrown.
  *
  * One option, ifModeRefused, says what happens when the volume refuses that chmod (EPERM, ENOTSUP,
  * EOPNOTSUPP or ENOSYS, as a CIFS mount owned by another uid, a FAT volume or some FUSE mounts do):
@@ -29,8 +30,17 @@ function writeFileAtomic(file, data, { ifModeRefused = 'fail' } = {}) {
   if (ifModeRefused !== 'fail' && ifModeRefused !== 'continue')
     throw new TypeError("writeFileAtomic: ifModeRefused must be 'fail' or 'continue'");
   const temporary = `${file}.${crypto.randomUUID()}.tmp`;
+  let created = false;
   try {
-    fs.writeFileSync(temporary, data, { mode: 0o600, flag: 'wx' });
+    try {
+      fs.writeFileSync(temporary, data, { mode: 0o600, flag: 'wx' });
+    } catch (error) {
+      // EEXIST is the exclusive create refusing a path that is not ours. Any other failure may come
+      // after the create (ENOSPC while writing), so the partial file is ours to remove.
+      created = error?.code !== 'EEXIST';
+      throw error;
+    }
+    created = true;
     if (process.platform !== 'win32') {
       try {
         fs.chmodSync(temporary, 0o600);
@@ -40,10 +50,12 @@ function writeFileAtomic(file, data, { ifModeRefused = 'fail' } = {}) {
     }
     fs.renameSync(temporary, file);
   } catch (error) {
-    try {
-      fs.unlinkSync(temporary);
-    } catch {
-      /* Keep the original error; the temporary file may already be gone. */
+    if (created) {
+      try {
+        fs.unlinkSync(temporary);
+      } catch {
+        /* Keep the original error; the temporary file may already be gone. */
+      }
     }
     throw error;
   }
