@@ -78,6 +78,42 @@ describe('Feature: the Bash inspection tool path boundary', () => {
     }
   });
 
+  it('Scenario: Given an outside path spelled as a dash operand after an end-of-options marker '
+    + 'when Bash runs then it is refused before any process starts', async t => {
+    const { repo } = fixture(t);
+    // An analysed repository can ship a directory named '--x', so this path really resolves.
+    fs.mkdirSync(path.join(repo, '--x'));
+    const commands = [
+      'cat -- --x/../../outside/secret.txt',
+      'cat -- --x/../../../outside/secret.txt',
+      'head -- --x/../../outside/secret.txt',
+      'wc -- --files0-from=../outside/secret.txt',
+    ];
+    for (const command of commands) {
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      assert.equal(await tools.executeTool('Bash', { command }, repo), OUTSIDE_REPOSITORY,
+        command);
+      assert.equal(calls.length, 0, command);
+    }
+  });
+
+  it('Scenario: Given a flag value that is an in-repository symlink to an outside file when Bash '
+    + 'runs then it is refused before any process starts', async t => {
+    const { repo, secret } = fixture(t);
+    try {
+      fs.symlinkSync(secret, path.join(repo, 'link'));
+    } catch {
+      t.skip('symlinks cannot be created on this host');
+      return;
+    }
+    for (const command of ['wc --files0-from=link', 'grep -flink src/a.js']) {
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      assert.equal(await tools.executeTool('Bash', { command }, repo),
+        'Tool error: Command path escapes through a symlink', command);
+      assert.equal(calls.length, 0, command);
+    }
+  });
+
   it('Scenario: Given an inside path attached to a flag when Bash runs then the command starts',
     async t => {
       const { repo } = fixture(t);

@@ -69,10 +69,11 @@ function looksLikePath(repoPath, arg) {
 }
 
 // A value attached to a flag is a possible path: --flag=value, or any tail of a short cluster (-fFILE, -nfFILE).
+// The whole argument is one too: after a '--' marker, '--x/../file' is a bare operand.
 function pathOperands(arg) {
   if (!arg.startsWith('-')) return [arg];
-  if (arg.startsWith('--')) return arg.includes('=') ? [arg.slice(arg.indexOf('=') + 1)] : [];
-  return Array.from({ length: Math.max(0, arg.length - 2) }, (_, i) => arg.slice(i + 2));
+  if (arg.startsWith('--')) return arg.includes('=') ? [arg, arg.slice(arg.indexOf('=') + 1)] : [arg];
+  return [arg, ...Array.from({ length: Math.max(0, arg.length - 2) }, (_, i) => arg.slice(i + 2))];
 }
 
 function verifyCommandPaths(repoPath, program, args) {
