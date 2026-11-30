@@ -64,8 +64,8 @@ function cachedMessages(messages) {
 }
 
 /**
- * Whether a first-turn HTTP 400 may be retried once without cache_control: on Bedrock, and on any base URL that
- * is not the direct Anthropic API (a gateway, or no baseUrl, where the SDK may still pick ANTHROPIC_BASE_URL).
+ * Whether a first-turn HTTP 400 or 422 may be retried once without cache_control: on Bedrock, and on any base URL
+ * that is not the direct Anthropic API (a gateway, or no baseUrl, where the SDK may still pick ANTHROPIC_BASE_URL).
  * The same comparison model-catalog uses to name a gateway.
  */
 function cacheFallbackAllowed({ baseUrl, bedrock = false } = {}) {

@@ -564,6 +564,7 @@ const DIRECT = 'https://api.anthropic.com';
 const MODEL_400 =
   'Model request failed (HTTP 400). Check the model, credentials, region, and provider ' +
   'availability.';
+const MODEL_422 = MODEL_400.replace('HTTP 400', 'HTTP 422');
 
 function deepFreeze(value) {
   if (value && typeof value === 'object') {
@@ -1129,6 +1130,57 @@ describe('Feature: a gateway or Bedrock that rejects cache_control gets one unca
       assert.equal(countMarkers(requests[0].body), 2);
       assert.ok(!requests[1].init.body.includes('cache_control'));
       assert.deepEqual(events, [{ type: 'iteration', n: 1 }]);
+    },
+  );
+
+  // A gateway built on a strict request model (a FastAPI-style proxy) rejects an unknown field with 422.
+  it(
+    'Scenario: Given a gateway that answers the first request with 422 and then streams ' +
+      'normally when the run proceeds then two requests are made and the second carries no ' +
+      'cache_control anywhere',
+    async t => {
+      const requests = stubFetch(t, (_request, index) =>
+        index === 0 ? errorResponse(422) : claudeStream([{ type: 'text', text: '# Report' }]),
+      );
+      const report = await runClaude({ ...claudeArgs, execute: async () => '' });
+      assert.equal(report, '# Report');
+      assert.equal(requests.length, 2);
+      assert.equal(countMarkers(requests[0].body), 2);
+      assert.ok(!requests[1].init.body.includes('cache_control'));
+      assert.equal(requests[1].body.system, 'skills');
+      assert.deepEqual(requests[1].body.messages, [{ role: 'user', content: 'inspect' }]);
+    },
+  );
+
+  it(
+    'Scenario: Given a gateway that answers 422 twice when the run starts then two requests ' +
+      'are made and the generic error is thrown',
+    async t => {
+      const requests = stubFetch(t, () => errorResponse(422));
+      const events = [];
+      await assert.rejects(
+        runClaude({
+          ...claudeArgs,
+          onEvent: event => events.push(event),
+          execute: async () => '',
+        }),
+        { message: MODEL_422 },
+      );
+      assert.equal(requests.length, 2);
+      assert.ok(!requests[1].init.body.includes('cache_control'));
+      assert.deepEqual(events, [{ type: 'iteration', n: 1 }]);
+    },
+  );
+
+  it(
+    'Scenario: Given the direct Anthropic API when the first request answers 422 then one ' +
+      'request is made and the generic error is thrown',
+    async t => {
+      const requests = stubFetch(t, () => errorResponse(422));
+      await assert.rejects(runClaude({ ...claudeArgs, baseUrl: DIRECT, execute: async () => '' }), {
+        message: MODEL_422,
+      });
+      assert.equal(requests.length, 1);
     },
   );
 });

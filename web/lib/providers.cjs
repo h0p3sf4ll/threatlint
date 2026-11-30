@@ -508,6 +508,9 @@ function loadForClaude(load) {
 
 const loadAnthropic = () => loadForClaude(() => require('@anthropic-ai/sdk'));
 
+/** The statuses with which a gateway or Bedrock may reject cache_control on a run's first request. */
+const CACHE_REJECTED = new Set([400, 422]);
+
 let promptCacheModule;
 const promptCache = () =>
   (promptCacheModule ??= loadForClaude(() => require('./prompt-cache.cjs')));
@@ -576,8 +579,9 @@ async function runClaude({
   const partial = []; // report text from turns cut off at the output limit, joined with the final turn
   let continuations = 0;
   // Every request carries cache breakpoints. A gateway or Bedrock may reject cache_control, so on those routes
-  // a 400 to the first request of the run, before any stream event or tool, is retried once without markers
-  // (same client, URL and headers) and the run stays uncached. Only the status decides; the body is never read.
+  // a 400 (or a 422 from a gateway built on a strict request model) to the first request of the run, before
+  // any stream event or tool and unless the run is cancelled, is retried once without markers (same client,
+  // URL and headers) and the run stays uncached. Only the status decides; the body is never read.
   let cache = true;
   let fallback = promptCache().cacheFallbackAllowed({ baseUrl, bedrock });
   let streamed = false;
@@ -603,7 +607,8 @@ async function runClaude({
       try {
         final = await streamTurn();
       } catch (error) {
-        if (!(fallback && error?.status === 400 && !streamed && !signal?.aborted)) throw error;
+        if (!(fallback && CACHE_REJECTED.has(error?.status) && !streamed && !signal?.aborted))
+          throw error;
         fallback = false;
         cache = false;
         final = await streamTurn();
