@@ -3,6 +3,7 @@
 // Local-only Parameter Store bindings. Persist references; hold decrypted values in this process only.
 const fs = require('node:fs');
 const path = require('node:path');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { HttpError, handle } = require('./http.cjs');
@@ -153,9 +154,7 @@ function createAwsParameters({
     const saved = validate(input);
     const previous = read();
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    const temporary = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(temporary, JSON.stringify(saved, null, 2), { mode: 0o600 });
-    fs.renameSync(temporary, file);
+    writeFileAtomic(file, JSON.stringify(saved, null, 2));
     if (
       saved.profile !== previous.profile ||
       saved.region !== previous.region ||

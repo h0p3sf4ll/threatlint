@@ -17,6 +17,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 
 const DEFAULT_API_URL = 'https://api.github.com';
 const REFRESH_MARGIN_MS = 5 * 60_000;
@@ -237,10 +238,7 @@ function createGitHubApp({ fetch: fetchImpl = globalThis.fetch, now = Date.now }
     const result = await check(config);
     const file = configPath();
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    const temp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-    fs.renameSync(temp, file);
-    if (process.platform !== 'win32') fs.chmodSync(file, 0o600);
+    writeFileAtomic(file, `${JSON.stringify(config, null, 2)}\n`);
     return { ...publicStatus(), ...result };
   }
 

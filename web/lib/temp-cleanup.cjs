@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 
 /** Only app-created AVIT temp roots can enter this durable retry queue. Never follow arbitrary stored paths. */
 function createTempCleanup({ directory, remove = fs.promises.rm, tempRoot = os.tmpdir() } = {}) {
@@ -24,9 +25,7 @@ function createTempCleanup({ directory, remove = fs.promises.rm, tempRoot = os.t
     if (!file) return false;
     try {
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-      const temporary = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(temporary, JSON.stringify([...pending]), { mode: 0o600 });
-      fs.renameSync(temporary, file);
+      writeFileAtomic(file, JSON.stringify([...pending]));
       return true;
     } catch {
       return false;

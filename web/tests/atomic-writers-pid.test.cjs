@@ -44,6 +44,45 @@ function directory(t) {
 }
 
 const pidTemporary = file => `${file}.${process.pid}.tmp`;
+// The writers' temporary file is now "<file>.<random UUID>.tmp".
+const TEMPORARY_SUFFIX = /^\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
+
+/** Runs action with process.platform reading as `platform` until it settles, then restores it. */
+async function onPlatform(platform, action) {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...descriptor, value: platform });
+  try {
+    return await action();
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor);
+  }
+}
+
+/** Replaces chmodSync with `fake` while action runs and returns the calls aimed at target. */
+async function withChmod(t, target, fake, action) {
+  const chmod = t.mock.method(fs, 'chmodSync', fake);
+  try {
+    await action();
+  } finally {
+    chmod.mock.restore();
+  }
+  return chmod.mock.calls.map(call => call.arguments).filter(([file]) => String(file) === target);
+}
+
+const chmodFailure = () => {
+  throw Object.assign(new Error('injected chmod failure'), { code: 'EPERM' });
+};
+
+/** One exclusive 0600 write to a UUID sibling of target, then one rename onto target. */
+function assertUuidWrite(calls, target, label) {
+  assert.equal(calls.length, 2, label);
+  const [write, rename] = calls;
+  assert.equal(write.op, 'write', label);
+  assert.match(write.file.slice(target.length), TEMPORARY_SUFFIX, label);
+  assert.notEqual(write.file, pidTemporary(target), label);
+  assert.deepEqual(write.options, { mode: 0o600, flag: 'wx' }, label);
+  assert.deepEqual(rename, { op: 'rename', from: write.file, to: target }, label);
+}
 const temporaries = file =>
   fs
     .readdirSync(path.dirname(file))
@@ -182,7 +221,7 @@ describe('Feature: credential writers that name temporary files after the proces
     }
   });
 
-  it('Scenario: Given each writer when it saves then one write goes to <file>.<pid>.tmp with mode 0600 and no exclusive flag, then one rename onto the file', async t => {
+  it('Scenario: Given each writer when it saves then one exclusive write goes to a UUID sibling with mode 0600, not <file>.<pid>.tmp, then one rename onto the file', async t => {
     for (const writer of pidWriters(t)) {
       const calls = [];
       const { writeFileSync, renameSync } = fs;
@@ -202,20 +241,11 @@ describe('Feature: credential writers that name temporary files after the proces
         write.mock.restore();
         rename.mock.restore();
       }
-      assert.deepEqual(
-        calls,
-        [
-          { op: 'write', file: pidTemporary(writer.file), options: { mode: 0o600 } },
-          { op: 'rename', from: pidTemporary(writer.file), to: writer.file },
-        ],
-        writer.name,
-      );
+      assertUuidWrite(calls, writer.file, writer.name);
     }
   });
 
-  // Defect, pinned as it is today: these writers have no cleanup, so a failed rename leaves
-  // <file>.<pid>.tmp, holding the new credential, beside the file.
-  it('Scenario: Given each writer already saved when a later rename fails then the same error surfaces, the file is unchanged and <file>.<pid>.tmp remains', async t => {
+  it('Scenario: Given each writer already saved when a later rename fails then the same error surfaces, the file is unchanged and no temporary file remains', async t => {
     for (const writer of pidWriters(t)) {
       await writer.write(1);
       const before = fs.readFileSync(writer.file);
@@ -235,26 +265,54 @@ describe('Feature: credential writers that name temporary files after the proces
         rename.mock.restore();
       }
       assert.deepEqual(fs.readFileSync(writer.file), before, writer.name);
-      assert.deepEqual(
-        temporaries(writer.file),
-        [path.basename(pidTemporary(writer.file))],
-        writer.name,
-      );
+      assert.deepEqual(temporaries(writer.file), [], writer.name);
     }
   });
 
-  // Defect, pinned as it is today: the temporary name is predictable and opened without the
-  // exclusive flag, so a symlink already at <file>.<pid>.tmp is followed and the credential is
-  // written into the file it points to.
-  it('Scenario: Given a symlink already at <file>.<pid>.tmp pointing outside when each writer saves then the credential is written through it into the outside file', async t => {
+  it('Scenario: Given a symlink already at <file>.<pid>.tmp pointing outside when each writer saves then it is not followed, the outside file is unchanged and the file is a regular file holding the credential', async t => {
     for (const writer of pidWriters(t)) {
       await writer.write(1);
       const outside = path.join(directory(t), 'outside.txt');
       fs.writeFileSync(outside, 'outside');
       if (!trySymlink(t, outside, pidTemporary(writer.file))) return;
       await writer.write(2);
-      assert.ok(fs.readFileSync(outside, 'utf8').includes(writer.marker(2)), writer.name);
-      assert.equal(fs.lstatSync(writer.file).isSymbolicLink(), true, writer.name);
+      assert.equal(fs.readFileSync(outside, 'utf8'), 'outside', writer.name);
+      assert.equal(fs.lstatSync(writer.file).isSymbolicLink(), false, writer.name);
+      assert.ok(fs.readFileSync(writer.file, 'utf8').includes(writer.marker(2)), writer.name);
+    }
+  });
+
+  it('Scenario: Given each writer on a POSIX platform when it saves then the file is set to 0600 after the rename, and never when the platform reads win32', async t => {
+    for (const writer of pidWriters(t)) {
+      const posix = await withChmod(
+        t,
+        writer.file,
+        () => {},
+        () => onPlatform('linux', () => writer.write(1)),
+      );
+      assert.deepEqual(posix, [[writer.file, 0o600]], writer.name);
+      const windows = await withChmod(
+        t,
+        writer.file,
+        () => {},
+        () => onPlatform('win32', () => writer.write(2)),
+      );
+      assert.deepEqual(windows, [], writer.name);
+    }
+  });
+
+  it('Scenario: Given each writer already saved when chmod fails after the rename then the error surfaces although the new credential is already on disk and no temporary file remains', async t => {
+    for (const writer of pidWriters(t)) {
+      await writer.write(1);
+      await withChmod(t, writer.file, chmodFailure, () =>
+        assert.rejects(
+          onPlatform('linux', () => writer.write(2)),
+          /injected chmod failure/,
+          writer.name,
+        ),
+      );
+      assert.ok(fs.readFileSync(writer.file, 'utf8').includes(writer.marker(2)), writer.name);
+      assert.deepEqual(temporaries(writer.file), [], writer.name);
     }
   });
 
@@ -278,7 +336,7 @@ describe('Feature: the AVIT cleanup retry queue is replaced through a temporary 
     assert.deepEqual(temporaries(file), []);
   });
 
-  it('Scenario: Given a cleanup that fails when it is queued then one write goes to <file>.<pid>.tmp with mode 0600 and no exclusive flag, then one rename onto the queue file', async t => {
+  it('Scenario: Given a cleanup that fails when it is queued then one exclusive write goes to a UUID sibling with mode 0600, then one rename onto the queue file', async t => {
     const { file, entry, queue } = cleanupQueue(t);
     const calls = [];
     const { writeFileSync, renameSync } = fs;
@@ -297,15 +355,10 @@ describe('Feature: the AVIT cleanup retry queue is replaced through a temporary 
       write.mock.restore();
       rename.mock.restore();
     }
-    assert.deepEqual(calls, [
-      { op: 'write', file: pidTemporary(file), options: { mode: 0o600 } },
-      { op: 'rename', from: pidTemporary(file), to: file },
-    ]);
+    assertUuidWrite(calls, file, 'cleanup queue');
   });
 
-  // Defect, pinned as it is today: persist() swallows the failure but does not clean up, so a
-  // failed rename leaves <file>.<pid>.tmp in the profile.
-  it('Scenario: Given a queued cleanup when the next rename fails then the cleanup reports it was not scheduled, the queue file is unchanged and <file>.<pid>.tmp remains', async t => {
+  it('Scenario: Given a queued cleanup when the next rename fails then the cleanup reports it was not scheduled, the queue file is unchanged and no temporary file remains', async t => {
     const { file, entry, queue } = cleanupQueue(t);
     await queue.cleanup(entry(1));
     const before = fs.readFileSync(file, 'utf8');
@@ -322,6 +375,29 @@ describe('Feature: the AVIT cleanup retry queue is replaced through a temporary 
     }
     assert.deepEqual(result, { removed: false, scheduled: false });
     assert.equal(fs.readFileSync(file, 'utf8'), before);
-    assert.deepEqual(temporaries(file), [path.basename(pidTemporary(file))]);
+    assert.deepEqual(temporaries(file), []);
+  });
+
+  it('Scenario: Given a cleanup that fails on a POSIX platform when it is queued then the queue file is set to 0600 after the rename', async t => {
+    const { file, entry, queue } = cleanupQueue(t);
+    const calls = await withChmod(
+      t,
+      file,
+      () => {},
+      () => onPlatform('linux', () => queue.cleanup(entry(1))),
+    );
+    assert.deepEqual(calls, [[file, 0o600]]);
+  });
+
+  it('Scenario: Given a queued cleanup when chmod fails after the next rename then the cleanup reports it was not scheduled although the queue file already holds it', async t => {
+    const { file, entry, queue } = cleanupQueue(t);
+    await queue.cleanup(entry(1));
+    let result;
+    await withChmod(t, file, chmodFailure, async () => {
+      result = await onPlatform('linux', () => queue.cleanup(entry(2)));
+    });
+    assert.deepEqual(result, { removed: false, scheduled: false });
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), [entry(1), entry(2)]);
+    assert.deepEqual(temporaries(file), []);
   });
 });

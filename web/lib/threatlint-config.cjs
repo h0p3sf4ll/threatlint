@@ -11,6 +11,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 
 function configPath() {
   return path.join(
@@ -39,10 +40,7 @@ function readServiceNow() {
 function writeServiceNow(values) {
   const file = configPath();
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, `${JSON.stringify(values, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(temp, file);
-  if (process.platform !== 'win32') fs.chmodSync(file, 0o600);
+  writeFileAtomic(file, `${JSON.stringify(values, null, 2)}\n`);
 }
 
 /** What the settings page may see: never the secret itself. */
@@ -86,12 +84,7 @@ function readSemgrep() {
 function writeSemgrep(values) {
   const file = semgrepPath();
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, `${JSON.stringify({ ...values, storage: 'file' }, null, 2)}\n`, {
-    mode: 0o600,
-  });
-  fs.renameSync(temp, file);
-  if (process.platform !== 'win32') fs.chmodSync(file, 0o600);
+  writeFileAtomic(file, `${JSON.stringify({ ...values, storage: 'file' }, null, 2)}\n`);
 }
 function publicSemgrep() {
   const saved = readSemgrep();

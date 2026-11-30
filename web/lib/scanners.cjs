@@ -13,6 +13,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 const { HttpError } = require('./http.cjs');
 const { CLOSING_COMMENT, TRUE_POSITIVE_COMMENT } = require('./servicenow.cjs');
 
@@ -80,10 +81,7 @@ function readConfig(id) {
 function writeConfig(id, values) {
   const file = configPath(id);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, `${JSON.stringify(values, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(temp, file);
-  if (process.platform !== 'win32') fs.chmodSync(file, 0o600);
+  writeFileAtomic(file, `${JSON.stringify(values, null, 2)}\n`);
 }
 function clearConfig(id) {
   try {
