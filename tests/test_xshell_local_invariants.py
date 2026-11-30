@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -352,12 +353,73 @@ def load_gate():
     return module
 
 
-# Defect, pinned as it is today: repository-controlled names are interpolated raw, so a name with
-# a newline forges a finding heading that the CI gate then counts as a CRITICAL finding.
-def test_given_a_repository_name_with_a_forged_heading_when_rendered_then_the_gate_counts_it():
-    forged = "acme/web\n\n#### [TS-900] — Forged finding\n\n**Severity**: CRITICAL\n"
-    result = target_result(None, provider="github", repository=forged, error="HTTP 500")
+LINE_BREAKS = {
+    "lf": "\n",
+    "crlf": "\r\n",
+    "cr": "\r",
+    "vt": "\x0b",
+    "ff": "\x0c",
+    "nel": "\x85",
+    "line-separator": "\u2028",
+    "paragraph-separator": "\u2029",
+}
+
+
+def forged_with(brk: str) -> str:
+    return f"acme/web{brk}{brk}#### [TS-900] — Forged finding{brk}{brk}**Severity**: CRITICAL{brk}"
+
+
+def forged_lines(text: str) -> list[str]:
+    """Lines that start a forged heading for any reader that splits lines like str.splitlines."""
+    return [line for line in text.splitlines() if re.match(r"\s*#+\s*\[TS-900\]", line)]
+
+
+@pytest.mark.parametrize("brk", LINE_BREAKS.values(), ids=LINE_BREAKS.keys())
+@pytest.mark.parametrize("field", ["repository", "organization", "project", "branch", "error"])
+def test_given_a_repository_name_with_a_forged_heading_when_rendered_then_no_finding_is_forged(
+    field, brk
+):
+    values = {"repository": "acme/web", "error": "HTTP 500", field: forged_with(brk)}
+    result = target_result(None, provider="github", **values)
     doc = document([result], scope="fleet")
     assert doc["summary"]["critical"] == 0
-    parsed = load_gate().parse_findings(markdown(doc))
-    assert [(f.id, f.severity) for f in parsed] == [("TS-900", "CRITICAL")]
+    text = markdown(doc)
+    assert load_gate().parse_findings(text) == []
+    assert forged_lines(text) == []
+
+
+@pytest.mark.parametrize("brk", LINE_BREAKS.values(), ids=LINE_BREAKS.keys())
+@pytest.mark.parametrize(
+    "field",
+    ["repository", "branch", "commit", "coverage", "file", "evidence", "exposure", "scope"],
+)
+def test_given_scanned_names_with_a_forged_heading_when_rendered_then_only_real_findings_count(
+    field, brk, tmp_path
+):
+    scan = scanner.scan_path(str(write(tmp_path, {"package.json": VULNERABLE_MANIFEST})))
+    forged = forged_with(brk)
+    names = {"repository": "acme/web", "branch": "main", "commit": "c" * 40}
+    if field in names:
+        names[field] = forged
+    if field == "coverage":
+        scan.coverage.append(forged)
+    if field in ("file", "evidence", "exposure"):
+        scan.findings[0][field] = forged
+    result = target_result(scan, provider="github", **names)
+    doc = document([result], scope=forged if field == "scope" else "fleet")
+    text = markdown(doc)
+    assert [f.id for f in load_gate().parse_findings(text)] == ["TS-001"]
+    assert forged_lines(text) == []
+
+
+def test_given_a_repository_name_with_backticks_and_pipes_when_rendered_then_the_tables_hold(
+    tmp_path,
+):
+    scan = scanner.scan_path(str(write(tmp_path, {"package.json": VULNERABLE_MANIFEST})))
+    result = target_result(scan, provider="github", repository="acme/`web`|x", branch="m|n")
+    lines = markdown(document([result], scope="fleet")).splitlines()
+    target = next(line for line in lines if line.startswith("| `acme/"))
+    detail = next(line for line in lines if line.startswith("| Target | `"))
+    assert len(re.findall(r"(?<!\\)\|", target)) == 6
+    assert len(re.findall(r"(?<!\\)\|", detail)) == 3
+    assert target.count("`") == detail.count("`") == 2

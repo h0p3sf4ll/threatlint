@@ -7,11 +7,26 @@ create_issues.py treat it like any specialist report.
 from __future__ import annotations
 
 import datetime as _dt
+import re
 
 from .advisories import ADVISORIES, FAMILIES
 
 SCHEMA = "threatlint.detect-xshell/v1"
 TOOL = "threatlint detect-xshell"
+# Line breaks (CR, LF, VT, FF, NEL, U+2028/9) and other controls; "|" ends a table cell.
+_UNSAFE_TEXT = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029|]")
+# Inside a code span a backtick would close it early.
+_UNSAFE_CODE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029|`]")
+
+
+def _text(value) -> str:
+    """Repository- or SCM-controlled text on one Markdown line: it can never start a heading or a table cell."""
+    return _UNSAFE_TEXT.sub(lambda m: "\\|" if m.group() == "|" else f"\\u{ord(m.group()):04x}", str(value))
+
+
+def _code(value) -> str:
+    """The same, for text shown inside a `code span`."""
+    return _UNSAFE_CODE.sub(lambda m: f"\\u{ord(m.group()):04x}", str(value))
 
 
 def now() -> str:
@@ -59,7 +74,7 @@ def _label(result: dict) -> str:
     repo = result["repository"] or "."
     where = "/".join(part for part in (result["organization"], result["project"]) if part)
     name = f"{where}/{repo}" if where and not repo.startswith(where) else repo
-    return f"{name}@{result['branch']}" if result["branch"] else name
+    return _code(f"{name}@{result['branch']}" if result["branch"] else name)
 
 
 def _risk_level(summary: dict, results: list[dict]) -> str:
@@ -78,7 +93,7 @@ def markdown(doc: dict) -> str:
     findings = [(r, f) for r in results for f in r["findings"]]
     level = _risk_level(summary, results)
     out = [
-        f"# *-Shell Exposure Scan (*-2Shell / *-4Shell): {doc['scope']}",
+        f"# *-Shell Exposure Scan (*-2Shell / *-4Shell): {_text(doc['scope'])}",
         f"**Date**: {doc['generatedAt'][:10]}",
         f"**Scope**: {summary['targets']} repository/branch target(s)",
         "**Reviewed by**: appsec-xshell-detector (deterministic detector `threatlint detect-xshell`)",
@@ -148,15 +163,15 @@ def markdown(doc: dict) -> str:
             "testing (never performed)."]
     errors = [r for r in results if r["status"] == "error"]
     for result in errors:
-        out.append(f"- Error: `{_label(result)}` — {result['error']}")
+        out.append(f"- Error: `{_label(result)}` — {_text(result['error'])}")
     for result in results:
         for note in result.get("coverage", []):
-            out.append(f"- `{_label(result)}`: {note}")
+            out.append(f"- `{_label(result)}`: {_text(note)}")
     out += ["", "### Findings", ""]
     if not findings:
         out.append("No findings.")
     for result, f in findings:
-        location = f"`{f['file']}:{f['line']}`"
+        location = f"`{_code(f['file'])}:{f['line']}`"
         out += [
             "---",
             "",
@@ -167,7 +182,7 @@ def markdown(doc: dict) -> str:
             "",
             "| Field | Detail |",
             "|-------|--------|",
-            f"| Target | `{_label(result)}`{' @ ' + result['commit'][:12] if result['commit'] else ''} |",
+            f"| Target | `{_label(result)}`{' @ ' + _code(result['commit'][:12]) if result['commit'] else ''} |",
             f"| Location | {location} |",
             f"| Package | {f['package']} {f['version']} |",
             f"| Fixed in | {f['fixedIn']} |",
@@ -175,8 +190,8 @@ def markdown(doc: dict) -> str:
             f"| CVE | {', '.join(f['cves'])} |",
             f"| CVSS | {f['cvss']} |",
             f"| CWE | {f['cwe'] or '—'} |",
-            f"| Exposure | {f['exposure']} |",
-            f"| Evidence | {f['evidence']} |",
+            f"| Exposure | {_text(f['exposure'])} |",
+            f"| Evidence | {_text(f['evidence'])} |",
             "| Effort | Small: dependency upgrade, rebuild, redeploy |",
             "",
             f"**Impact**: {f['impact']}",
