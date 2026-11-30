@@ -513,48 +513,35 @@ def test_given_a_junction_named_like_a_skipped_folder_when_walked_then_nothing_b
     assert _relative(root, _walked(root)) == ["keep.py"]
 
 
-def _repeats(found):
-    """How many times each relative path's last two parts come out: a loop yields the same file under longer paths."""
-    tails = [Path(path).parts[-2:] for path in found]
-    return {"/".join(tail): tails.count(tail) for tail in tails}
-
-
 @_WINDOWS_ONLY
-def test_given_a_junction_to_the_folder_that_holds_it_when_walked_then_it_loops_until_the_path_is_too_long(
-    tmp_path,
-):
+def test_given_a_junction_to_the_folder_that_holds_it_when_walked_then_it_is_not_entered(tmp_path):
     root = tmp_path / "root"
     _write(root / "a" / "x.py")
     _junction(root / "a" / "self", root / "a")
 
-    assert _repeats(_walked(root))["a/x.py"] == 1
-    assert _repeats(_walked(root))["self/x.py"] > 1
+    assert _relative(root, _walked(root)) == ["a/x.py"]
 
 
 @_WINDOWS_ONLY
-def test_given_a_junction_to_an_ancestor_of_its_folder_when_walked_then_it_loops_until_the_path_is_too_long(
-    tmp_path,
-):
+def test_given_a_junction_to_an_ancestor_of_its_folder_when_walked_then_it_is_not_entered(tmp_path):
     root = tmp_path / "root"
     _write(root / "a" / "b" / "x.py")
     _junction(root / "a" / "b" / "up", root)
 
-    assert _repeats(_walked(root))["b/x.py"] > 1
+    assert _relative(root, _walked(root)) == ["a/b/x.py"]
 
 
 @_WINDOWS_ONLY
-def test_given_a_junction_to_the_root_itself_when_walked_then_it_loops_until_the_path_is_too_long(
-    tmp_path,
-):
+def test_given_a_junction_to_the_root_itself_when_walked_then_it_is_not_entered(tmp_path):
     root = tmp_path / "root"
     _write(root / "keep.py")
     _junction(root / "again", root)
 
-    assert _repeats(_walked(root))["again/keep.py"] > 1
+    assert _relative(root, _walked(root)) == ["keep.py"]
 
 
 @_WINDOWS_ONLY
-def test_given_two_junctions_to_one_folder_inside_the_root_when_walked_then_both_are_entered(
+def test_given_two_junctions_to_one_folder_inside_the_root_when_walked_then_only_the_first_is_entered(
     tmp_path,
 ):
     root = tmp_path / "root"
@@ -562,7 +549,23 @@ def test_given_two_junctions_to_one_folder_inside_the_root_when_walked_then_both
     _junction(root / "j1", root / "real")
     _junction(root / "j2", root / "real")
 
-    assert _relative(root, _walked(root)) == ["j1/x.py", "j2/x.py", "real/x.py"]
+    assert _relative(root, _walked(root)) == ["j1/x.py", "real/x.py"]
+
+
+@_WINDOWS_ONLY
+def test_given_junctions_that_lead_into_each_others_folders_when_walked_then_each_location_is_entered_once(
+    tmp_path, scandirs
+):
+    root = tmp_path / "root"
+    _write(root / "a" / "x.py")
+    _write(root / "b" / "y.py")
+    _junction(root / "a" / "to-b", root / "b")
+    _junction(root / "b" / "to-a", root / "a")
+
+    found = _relative(root, _walked(root))
+
+    assert sorted(Path(path).name for path in found) == ["x.py", "x.py", "y.py", "y.py"]
+    assert len(scandirs) == 5
 
 
 class _NotAJunction:

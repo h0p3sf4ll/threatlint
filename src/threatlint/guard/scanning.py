@@ -170,13 +170,34 @@ class _RootBounds:
         self._prefix = ""
         self._real = ""
         self._stat: os.stat_result | None = None
+        self._entered: set[str] = set()
 
     def contains(self, path: str) -> bool:
+        real = os.path.realpath(path)
+        return self._inside(real, os.path.normcase(real))
+
+    def enters(self, holder: str, path: str) -> bool:
+        """Whether the folder link at ``path``, listed in folder ``holder``, may be walked.
+
+        Its real location must lie inside the root's, must be neither holder's nor one of holder's ancestors (which
+        would walk the same folders again until the path grew too long), and must not have been entered before.
+        """
+        real = os.path.realpath(path)
+        normal = os.path.normcase(real)
+        if normal in self._entered or not self._inside(real, normal):
+            return False
+        around = os.path.normcase(os.path.realpath(holder))
+        if around == normal or around.startswith(
+            normal if normal.endswith(os.sep) else normal + os.sep
+        ):
+            return False
+        self._entered.add(normal)
+        return True
+
+    def _inside(self, real: str, normal: str) -> bool:
         if not self._real:
             self._real = os.path.normcase(os.path.realpath(self._root))
             self._prefix = self._real if self._real.endswith(os.sep) else self._real + os.sep
-        real = os.path.realpath(path)
-        normal = os.path.normcase(real)
         if normal == self._real or normal.startswith(self._prefix):
             return True
         # A case-blind POSIX disk (macOS) can spell the root's folder in another case, which normcase does not
@@ -214,8 +235,9 @@ def _is_link(entry: os.DirEntry) -> bool:
 
 def _walk(root: Path) -> Iterable[Path]:
     # Skipped folders are pruned before they are opened. Directory symlinks are never entered; a Windows junction
-    # (or other mount point) is entered only when its real location lies inside the root's, and a link to a file
-    # is read only when its target does, so the walk never reads outside the folder it was given. Both are
+    # (or other mount point) is entered only when its real location lies inside the root's, is not the folder that
+    # holds it or one of that folder's ancestors, and was not entered already, and a link to a file is read only
+    # when its target lies inside, so the walk never reads outside the folder it was given or loops. Both are
     # decided from the directory entries scandir returns, so ordinary files and folders cost no extra system
     # call. Sorting the whole list keeps rglob's part-by-part Path order, and is_file() is still asked first.
     bounds = _RootBounds(root)
@@ -241,7 +263,7 @@ def _walk(root: Path) -> Iterable[Path]:
                     links.add(path)
             elif entry.name in SKIP_DIRS or _is_link(entry):
                 continue
-            elif not entry.is_junction() or bounds.contains(entry.path):
+            elif not entry.is_junction() or bounds.enters(directory, entry.path):
                 pending.append(entry.path)
     for path in sorted(found):
         if (
