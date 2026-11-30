@@ -19,6 +19,7 @@ from posixpath import basename
 
 from .advisories import JAVA_RUNTIME, NODE_RUNTIME, PHP_RUNTIME, PYPI_BROTLI, PYPI_BROTLICFFI, WORDPRESS_CORE
 from .lockfiles import Declared, Resolved
+from .report import _code
 
 _DOCKER_IMAGES = {
     "php": PHP_RUNTIME, "node": NODE_RUNTIME, "wordpress": WORDPRESS_CORE,
@@ -205,12 +206,12 @@ def php_session_note(facts: list[dict]) -> str:
     serializers = sorted({f["value"] for f in facts if f["kind"] == "serializer"})
     parts = []
     if enabled:
-        parts.append(f"session.upload_progress.enabled is explicitly On (`{enabled[0]['file']}:{enabled[0]['line']}`)")
+        parts.append(f"session.upload_progress.enabled is explicitly On (`{_code(enabled[0]['file'])}:{enabled[0]['line']}`)")
     if disabled:
-        parts.append(f"upload progress is disabled administratively (`{disabled[0]['file']}:{disabled[0]['line']}`), "
+        parts.append(f"upload progress is disabled administratively (`{_code(disabled[0]['file'])}:{disabled[0]['line']}`), "
                      "which mitigates CVE-2026-115560 where it applies to every writer of the session store")
     if user_off and not disabled:
-        parts.append(f"upload progress is only disabled in .user.ini (`{user_off[0]['file']}`), which is too late to mitigate")
+        parts.append(f"upload progress is only disabled in .user.ini (`{_code(user_off[0]['file'])}`), which is too late to mitigate")
     if not enabled and not disabled:
         parts.append("no administrative session.upload_progress.enabled setting was found, so affected versions "
                      "run with the default On")

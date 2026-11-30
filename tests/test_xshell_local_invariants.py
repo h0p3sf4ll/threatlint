@@ -469,3 +469,88 @@ def test_given_a_repository_name_with_backticks_and_pipes_when_rendered_then_the
     assert len(re.findall(r"(?<!\\)\|", target)) == 6
     assert len(re.findall(r"(?<!\\)\|", detail)) == 3
     assert target.count("`") == detail.count("`") == 2
+
+
+class MemorySource:
+    """A FileSource over in-memory files, for names a Windows checkout cannot hold."""
+
+    def __init__(self, files: dict):
+        self.files = files
+
+    def paths(self):
+        return sorted(self.files)
+
+    def size(self, path):
+        return len(self.files[path].encode("utf-8"))
+
+    def read(self, path):
+        return self.files[path]
+
+
+HOSTILE_NAMES = {
+    "backtick": "we`b",
+    "link": "[Upgrade here](https:evil.example)",
+    "image": "![i](https:evil.example)",
+    "html": "<img src=x>",
+    "backslash-link": "a\\[Upgrade](https:evil.example)",
+    "backtick-link": "w`[Upgrade](https:evil.example)`",
+}
+GRADLE_WAR = "plugins {\n  id 'war'\n  id 'org.springframework.boot' version '2.5.10'\n}\n"
+HOSTILE_PLACES = {
+    "app-router-exposure": lambda n: {"package.json": VULNERABLE_MANIFEST, f"app/{n}/page.tsx": ""},
+    "lockfile-evidence": lambda n: {
+        f"{n}/package.json": VULNERABLE_MANIFEST,
+        f"{n}/package-lock.json": VULNERABLE_LOCK,
+    },
+    "war-exposure": lambda n: {f"{n}/build.gradle": GRADLE_WAR},
+    "php-exposure": lambda n: {
+        "Dockerfile": "FROM php:8.4.20-apache\n",
+        f"{n}/php.ini": "session.upload_progress.enabled = On\n",
+    },
+    "coverage-note": lambda n: {"package.json": VULNERABLE_MANIFEST, f"{n}/package-lock.json": "{"},
+    "manifest-spec": lambda n: {
+        "package.json": json.dumps({"dependencies": {"next": f"16.0.3 {n}"}})
+    },
+}
+
+
+def plain_markdown(line: str) -> str:
+    """The unescaped characters of a line outside its code spans, as CommonMark reads them."""
+    out, i = [], 0
+    while i < len(line):
+        if line[i] == "\\" and i + 1 < len(line) and not line[i + 1].isalnum():
+            out.append("  ")
+            i += 2
+            continue
+        if line[i] == "`":
+            run = len(line[i:]) - len(line[i:].lstrip("`"))
+            close = re.search(rf"(?<!`)`{{{run}}}(?!`)", line[i + run :])
+            if close:
+                i += run + close.end()
+                continue
+            out.append(" " * run)
+            i += run
+            continue
+        out.append(line[i])
+        i += 1
+    return "".join(out)
+
+
+@pytest.mark.parametrize("name", HOSTILE_NAMES.values(), ids=HOSTILE_NAMES.keys())
+@pytest.mark.parametrize("place", HOSTILE_PLACES.values(), ids=HOSTILE_PLACES.keys())
+def test_given_a_repository_path_with_markdown_when_rendered_then_it_stays_literal_text(
+    place, name
+):
+    scan = scanner.scan_source(MemorySource(place(name)))
+    assert scan.findings
+    reached = " ".join(
+        [*scan.coverage, *(f[key] for f in scan.findings for key in ("exposure", "evidence"))]
+    )
+    assert name in reached or name.replace("`", chr(92) + "u0060") in reached
+    result = target_result(scan, provider="github", repository=f"acme/{name}", branch=name)
+    text = markdown(document([result], scope=name))
+    for line in text.splitlines():
+        plain = plain_markdown(line)
+        assert "](" not in plain, line
+        assert not re.search(r"<[A-Za-z/!?]", plain), line
+    assert [piece for piece in re.findall(r".`.", name) if piece in text] == []

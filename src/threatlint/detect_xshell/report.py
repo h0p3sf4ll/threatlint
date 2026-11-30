@@ -15,18 +15,30 @@ SCHEMA = "threatlint.detect-xshell/v1"
 TOOL = "threatlint detect-xshell"
 # Line breaks (CR, LF, VT, FF, NEL, U+2028/9) and other controls; "|" ends a table cell.
 _UNSAFE_TEXT = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029|]")
+# Inline Markdown: code spans, emphasis, links and images, raw HTML and autolinks.
+_MARKDOWN_INLINE = re.compile(r"[\\`*_\[\]<>!]")
 # Inside a code span a backtick would close it early.
 _UNSAFE_CODE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029|`]")
+# A code span ThreatLint wrote itself, around a path it escaped with _code (exposure lines).
+_CODE_SPAN = re.compile(r"(`[^`]+`)")
 
 
 def _text(value) -> str:
-    """Repository- or SCM-controlled text on one Markdown line: it can never start a heading or a table cell."""
-    return _UNSAFE_TEXT.sub(lambda m: "\\|" if m.group() == "|" else f"\\u{ord(m.group()):04x}", str(value))
+    """Repository- or SCM-controlled text on one Markdown line: it can never start a heading, a table cell, a code
+    span, a link or HTML."""
+    text = _MARKDOWN_INLINE.sub(lambda m: "\\" + m.group(), str(value))
+    return _UNSAFE_TEXT.sub(lambda m: "\\|" if m.group() == "|" else f"\\u{ord(m.group()):04x}", text)
 
 
 def _code(value) -> str:
     """The same, for text shown inside a `code span`."""
     return _UNSAFE_CODE.sub(lambda m: f"\\u{ord(m.group()):04x}", str(value))
+
+
+def _spans(value) -> str:
+    """Text with `code spans` ThreatLint wrote: the spans stay code and everything around them is escaped by _text."""
+    parts = _CODE_SPAN.split(str(value))
+    return "".join(f"`{_code(part[1:-1])}`" if i % 2 else _text(part) for i, part in enumerate(parts))
 
 
 def now() -> str:
@@ -190,7 +202,7 @@ def markdown(doc: dict) -> str:
             f"| CVE | {', '.join(f['cves'])} |",
             f"| CVSS | {f['cvss']} |",
             f"| CWE | {f['cwe'] or '—'} |",
-            f"| Exposure | {_text(f['exposure'])} |",
+            f"| Exposure | {_spans(f['exposure'])} |",
             f"| Evidence | {_text(f['evidence'])} |",
             "| Effort | Small: dependency upgrade, rebuild, redeploy |",
             "",

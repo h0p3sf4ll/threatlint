@@ -14,6 +14,7 @@ from .lockfiles import (
 from .runtimes import (
     is_php_config_file, is_runtime_file, package_json_runtime, parse_runtime_file, php_session_facts, php_session_note,
 )
+from .report import _code
 from .semver import Version, parse, range_floor
 
 SEVERITY_RANK = {"CRITICAL": 3, "HIGH": 2, "MEDIUM": 1}
@@ -342,7 +343,7 @@ def _exposure(finding: dict, package: str, file: str, paths: list[str], markers:
         war = _war_evidence(war_dirs, file)
         boot = " The Boot version only implies the managed Spring Framework; it can be overridden." if package == catalog.SPRING_BOOT else ""
         if war:
-            return (f"WAR packaging found (`{war}`). Exploitable on JDK 9+ in Tomcat or another servlet container "
+            return (f"WAR packaging found (`{_code(war)}`). Exploitable on JDK 9+ in Tomcat or another servlet container "
                     f"when spring-webmvc or spring-webflux is used.{boot}",
                     "PLAUSIBLE" if package == catalog.SPRING_BOOT else confidence)
         return ("No WAR packaging found. The known exploit needs JDK 9+ and a WAR in a servlet container; Spring Boot "
@@ -353,7 +354,7 @@ def _exposure(finding: dict, package: str, file: str, paths: list[str], markers:
     if package == "next":
         evidence = _app_router_evidence(paths, directory)
         if evidence:
-            return f"App Router in use (for example `{evidence}`); the vulnerable code path is reachable.", confidence
+            return f"App Router in use (for example `{_code(evidence)}`); the vulnerable code path is reachable.", confidence
         return ("No App Router files were found under this project. Pages Router and Edge Runtime apps are not "
                 "affected by the RCE; upgrade anyway and verify.", "THEORETICAL")
     if package in catalog.REACT_RSC_PACKAGES:
