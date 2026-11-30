@@ -172,9 +172,11 @@ def close_avits(*, reason: str, conditions: list[dict] | None = None, records: l
     reason = (reason or "").strip()
     if not reason:
         raise SidekickError("A closure reason is required")
+    query = build_query(conditions) if conditions else ""
+    if records is None and not query:
+        raise SidekickError("Closure conditions or records are required")
     cancel = cancel or threading.Event()
     snow = ServiceNow.from_config(profile)
-    query = build_query(conditions) if conditions else ""
     priors = records if records is not None else collect(snow, query, progress)
     if not priors:
         raise SidekickError("No AVITs match these conditions")

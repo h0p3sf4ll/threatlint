@@ -90,19 +90,42 @@ def sidekick(argv):
     return cli.build_parser().parse_args(["sidekick", *argv])
 
 
-# Defect, pinned as it is today: no conditions and no records enumerates the whole AVIT
-# table with an empty query and closes every record in it.
-@pytest.mark.parametrize("conditions", [None, []], ids=["missing", "empty"])
-def test_given_no_conditions_and_no_records_when_closing_then_every_avit_is_closed(
-    monkeypatch, conditions
+NO_SCOPE = [
+    {"conditions": None},
+    {"conditions": []},
+    {"conditions": {}},
+    {"conditions": None, "records": None},
+    {},
+]
+
+
+@pytest.mark.parametrize(
+    "scope", NO_SCOPE, ids=["missing", "empty", "empty-object", "no-records", "nothing"]
+)
+def test_given_no_conditions_and_no_records_when_closing_then_nothing_is_queried_or_closed(
+    monkeypatch, scope
 ):
-    rows = [{"sys_id": f"s{i}", "state": "1", "active": "true"} for i in range(3)]
-    snow = TableSnow(rows)
-    use_snow(monkeypatch, snow)
-    result = ops.close_avits(reason="cleanup", conditions=conditions)
-    assert set(snow.queries) == {""}
-    assert sorted(sys_id for sys_id, _body in snow.patched()) == ["s0", "s1", "s2"]
-    assert result["closed"] == 3
+    monkeypatch.setattr(clients.ServiceNow, "from_config", lambda *a: pytest.fail("no call"))
+    with pytest.raises(ops.SidekickError, match="^Closure conditions or records are required$"):
+        ops.close_avits(reason="cleanup", **scope)
+    with contextlib.closing(store.connect()) as db:
+        assert db.execute("SELECT COUNT(*) FROM action_runs").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(
+    "stdin", ["", "{}", '{"conditions": []}', '{"conditions": null, "records": null}']
+)
+def test_given_an_avit_close_with_no_scope_on_stdin_when_run_then_it_fails_before_any_call(
+    monkeypatch, capsys, no_sigint, stdin
+):
+    monkeypatch.setattr(clients.ServiceNow, "from_config", lambda *a: pytest.fail("no call"))
+    monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
+    assert sk_cli.cmd_sidekick(sidekick(["avit-close", "--reason", "r", "--yes"])) == 1
+    output = capsys.readouterr()
+    assert output.err.strip().splitlines()[-1] == (
+        "ERROR: Closure conditions or records are required"
+    )
+    assert output.out == ""
 
 
 # Defect, pinned as it is today: reversal reopens every closed target to state 1 and active,
