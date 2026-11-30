@@ -1,0 +1,835 @@
+'use strict';
+
+// Characterization tests for the scripts around the Sources and Runtime pages: review-source.js,
+// two-shell.js, aws-parameters.js, security-platform.js, scanners.js and scan-import.js, plus
+// the order index.html loads them in. Each runs the real web/public file against the fake DOM.
+
+const assert = require('node:assert/strict');
+const { describe, it } = require('node:test');
+const {
+  DetailEvent,
+  FakeElement,
+  createDocument,
+  idsFromIndexHtml,
+  loadPublicScript,
+  plain,
+  publicSource,
+  response,
+  settle,
+} = require('./helpers/dom.cjs');
+
+const IDS = idsFromIndexHtml();
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+function router(table) {
+  return request => {
+    for (const [pattern, reply] of table) {
+      const hit = typeof pattern === 'string' ? request.url === pattern : pattern.test(request.url);
+      if (hit) return typeof reply === 'function' ? reply(request) : reply;
+    }
+    return response({ error: `unexpected ${request.url}` }, { status: 404 });
+  };
+}
+
+function recorder(route) {
+  const requests = [];
+  const fetch = async (url, init = {}) => {
+    const body = init.body === undefined ? undefined : JSON.parse(init.body);
+    const request = { url, method: init.method, init, body };
+    requests.push(request);
+    return route(request);
+  };
+  return { requests, fetch };
+}
+
+const fakeTimers = () => ({
+  setTimeout: () => 0,
+  clearTimeout() {},
+  setInterval: () => 0,
+  clearInterval() {},
+});
+const posts = (requests, url) => requests.filter(
+  item => item.url === url && item.method === 'POST');
+const unbound = () => assert.fail('the unbound global fetch was used');
+
+describe('Feature: index.html loads the unit\'s scripts as deferred same-origin files', () => {
+  it('Scenario: Given index.html, when its scripts are read, then the profile script comes first '
+    + 'and the seven page scripts keep their relative order', () => {
+    const sources = [...publicSource('index.html').matchAll(/<script\b([^>]*)><\/script>/g)]
+      .map(match => match[1]);
+    const order = sources.map(attributes => /src="([^"]+)"/.exec(attributes)?.[1]);
+    const UNIT = ['/operations.js', '/review-source.js', '/aws-parameters.js', '/scan-import.js',
+      '/scanners.js', '/security-platform.js', '/two-shell.js'];
+    assert.deepEqual(order.filter(src => UNIT.includes(src)), UNIT);
+    const profile = order.indexOf('/web-profile.js');
+    assert.ok(profile >= 0 && UNIT.every(src => order.indexOf(src) > profile));
+    for (const src of UNIT) {
+      const attributes = sources[order.indexOf(src)];
+      assert.match(attributes, /\sdefer\b/, src);
+      assert.equal(order.filter(item => item === src).length, 1, src);
+    }
+  });
+});
+
+describe('Feature: the in-page repository picker uses the hardened transport', () => {
+  it('Scenario: Given a profile-bound fetch, when the picker lists connections, then the request '
+    + 'is no-store, same-origin, refuses redirects and sends no referrer', async () => {
+    const { requests, fetch } = recorder(router([['/api/scm/connections', response([])]]));
+    const document = createDocument();
+    const root = document.createElement('section');
+    root.id = 'review-source';
+    root.dataset.reviewSource = 'multiple';
+    document.body.append(root);
+    loadPublicScript('review-source.js', {
+      document,
+      window: { ThreatlintProfile: { fetch }, localStorage: null },
+      fetch: unbound,
+      CustomEvent: DetailEvent,
+      URLSearchParams,
+      ...fakeTimers(),
+    });
+    const detail = { initialized: true, targets: [], workspaces: [] };
+    document.dispatchEvent(new DetailEvent('threatlint:context', { detail }));
+    await settle(4);
+    assert.deepEqual(requests.map(request => request.url), ['/api/scm/connections']);
+    assert.deepEqual(plain({ ...requests[0].init, signal: undefined }), {
+      method: 'GET',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+      headers: { Accept: 'application/json' },
+    });
+  });
+});
+
+/** Mounts the real picker over two accounts; `route` answers repository and branch requests. */
+async function openPicker(route) {
+  const accounts = [
+    { id: 'c1', provider: 'github', account: 'acme' },
+    { id: 'c2', provider: 'gitlab', account: 'other' },
+  ];
+  const { requests, fetch } = recorder(router([
+    ['/api/scm/connections', response(accounts)],
+    ...route,
+  ]));
+  const document = createDocument();
+  const root = document.createElement('section');
+  root.id = 'review-source';
+  root.dataset.reviewSource = 'multiple';
+  document.body.append(root);
+  loadPublicScript('review-source.js', {
+    document,
+    window: { localStorage: null },
+    fetch,
+    CustomEvent: DetailEvent,
+    URLSearchParams,
+    ...fakeTimers(),
+  });
+  const detail = { initialized: true, targets: [], workspaces: [] };
+  document.dispatchEvent(new DetailEvent('threatlint:context', { detail }));
+  root.querySelector('.review-source-toggle').click();
+  await settle(4);
+  const [repositoryList, branchList] = root.querySelectorAll('.review-source-list');
+  const labels = list => list.querySelectorAll('strong').map(label => label.textContent);
+  const choose = label => {
+    const row = repositoryList.children
+      .find(item => item.querySelector('strong').textContent === label);
+    const input = row.querySelector('input');
+    input.checked = true;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const source = value => {
+    const select = root.querySelector('.review-source-connection');
+    select.value = value;
+    select.dispatchEvent(new Event('change'));
+  };
+  return { requests, repositories: () => labels(repositoryList),
+    branches: () => labels(branchList), choose, source };
+}
+
+describe('Feature: the in-page repository picker keeps only the latest answer', () => {
+  it('Scenario: Given a slow repository list for the first account, when another account is '
+    + 'chosen and the first answer arrives late, then only the second account\'s list is shown',
+  async () => {
+    const slow = deferred();
+    const picker = await openPicker([
+      [/\/c1\/repositories\?/, () => slow.promise],
+      [/\/c2\/repositories\?/, response({ repositories: [{ id: 'r2', name: 'fresh' }] })],
+    ]);
+    assert.ok(picker.requests.some(request => request.url.includes('/c1/repositories?')));
+    picker.source('connection:c2');
+    await settle(4);
+    assert.deepEqual(picker.repositories(), ['fresh']);
+    slow.resolve(response({ repositories: [{ id: 'r1', name: 'stale' }] }));
+    await settle(4);
+    assert.deepEqual(picker.repositories(), ['fresh']);
+  });
+
+  it('Scenario: Given a slow branch list for one repository, when another repository is chosen '
+    + 'and the first answer arrives late, then only the second repository\'s branches are shown',
+  async () => {
+    const slow = deferred();
+    const repositories = [
+      { id: 'r1', name: 'api', defaultBranch: 'main' },
+      { id: 'r2', name: 'web', defaultBranch: 'main' },
+    ];
+    const picker = await openPicker([
+      [/\/c1\/repositories\?/, response({ repositories })],
+      [/repositoryId=r1/, () => slow.promise],
+      [/repositoryId=r2/, response({ branches: [{ name: 'web-main' }] })],
+    ]);
+    picker.choose('api');
+    await settle(2);
+    assert.ok(picker.requests.some(request => request.url.includes('repositoryId=r1')));
+    picker.choose('web');
+    await settle(4);
+    assert.deepEqual(picker.branches(), ['web-main']);
+    slow.resolve(response({ branches: [{ name: 'api-stale' }] }));
+    await settle(4);
+    assert.deepEqual(picker.branches(), ['web-main']);
+  });
+});
+
+// --- *-Shell fleet scan
+
+function twoShellPage({ route, profile, sources } = {}) {
+  const document = createDocument({ ids: IDS });
+  const node = id => document.getElementById(id);
+  // The fake DOM has no :not(); filter the one selector two-shell uses the way a browser would.
+  const query = document.querySelectorAll.bind(document);
+  document.querySelectorAll = selector => {
+    const suffix = ':not(:disabled)';
+    if (!selector.endsWith(suffix)) return query(selector);
+    return query(selector.slice(0, -suffix.length)).filter(element => !element.disabled);
+  };
+  const radios = {};
+  for (const [name, values] of [['twoshell-repo-scope', ['all', 'selected']],
+    ['twoshell-branch-scope', ['default', 'all', 'named']]]) {
+    for (const [index, value] of values.entries()) {
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = name;
+      input.value = value;
+      input.checked = index === 0;
+      node('twoshell-form').append(input);
+      radios[`${name}:${value}`] = input;
+    }
+  }
+  const { requests, fetch } = recorder(route);
+  const window = {};
+  if (profile) window.ThreatlintProfile = { ...profile, fetch };
+  if (sources) window.ThreatlintSources = { activateSaved: sources };
+  loadPublicScript('two-shell.js', {
+    document,
+    window,
+    fetch: profile ? unbound : fetch,
+    CustomEvent: DetailEvent,
+    URLSearchParams,
+    location: { hash: '' },
+    ...fakeTimers(),
+  });
+  const pick = (name, value) => {
+    for (const [key, input] of Object.entries(radios)) {
+      if (key.startsWith(`${name}:`)) input.checked = key === `${name}:${value}`;
+    }
+    radios[`${name}:${value}`].dispatchEvent(new Event('change'));
+  };
+  const open = () => document.dispatchEvent(new DetailEvent('threatlint:view',
+    { detail: { view: 'twoshell' } }));
+  return { document, node, requests, pick, open };
+}
+
+describe('Feature: the *-Shell fleet scan', () => {
+  it('Scenario: Given a profile that is not ready, when the page opens, then nothing is '
+    + 'requested until it is ready and then only the profile-bound fetch is used', async () => {
+    const ready = deferred();
+    const page = twoShellPage({
+      profile: { ready: ready.promise },
+      route: router([
+        ['/api/scm/connections', response([])],
+        ['/api/detect-xshell/scans', response([])],
+      ]),
+    });
+    page.open();
+    await settle(4);
+    assert.deepEqual(page.requests, []);
+    ready.resolve();
+    await settle(4);
+    assert.deepEqual(page.requests.map(request => request.url).sort(), [
+      '/api/detect-xshell/scans',
+      '/api/scm/connections',
+    ]);
+  });
+
+  const SAVED = [
+    { id: 'c-gh', provider: 'github', label: 'Work GitHub', connected: true },
+    { id: 'settings:s-gl', provider: 'gitlab', label: 'Old GitLab', connected: false,
+      reason: 'token expired' },
+    { id: 'settings:s-j', provider: 'jira', label: 'Tracker', connected: false },
+  ];
+  const LIVE = [
+    { id: 'c-gh', provider: 'github', account: 'acme' },
+    { id: 'c-bb', provider: 'bitbucket-server', account: 'dc' },
+    { id: 'c-p4', provider: 'perforce', account: 'p4' },
+    { id: 'c-off', provider: 'gitlab', account: 'g', connected: false },
+  ];
+  const REPOSITORY = 'Acme Org/Api Service';
+  function fleetPage(start = response({ id: 'x-1' })) {
+    return twoShellPage({
+      sources: async () => SAVED,
+      route: router([
+        ['/api/scm/connections', response(LIVE)],
+        ['/api/detect-xshell/scans', request => (request.method === 'POST' ? start
+          : response([]))],
+        [/c-gh\/repositories\?page=1$/, response({ repositories: [
+          { fullName: REPOSITORY, defaultBranch: 'main' },
+        ] })],
+        ['/api/detect-xshell/scans/x-1', response({ status: 'completed', progress: {} })],
+      ]),
+    });
+  }
+  async function chooseAndStart(page) {
+    page.open();
+    await settle(6);
+    const settings = { provider: 'openai', model: 'gpt-x', apiKey: 'synthetic-session-key' };
+    page.document.dispatchEvent(new DetailEvent('threatlint:context',
+      { detail: { ready: true, settings } }));
+    page.pick('twoshell-repo-scope', 'selected');
+    await settle(4);
+    const box = page.node('twoshell-repositories').querySelector('input');
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+    page.pick('twoshell-branch-scope', 'named');
+    page.node('twoshell-branch-list').value = 'main, release/1.0,';
+    page.node('twoshell-branch-list').dispatchEvent(new Event('input'));
+    page.node('twoshell-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle(6);
+  }
+
+  it('Scenario: Given live and saved connections of many providers, when sources load, '
+    + 'then only the five SCM providers are offered and unconnected saved ones stay disabled',
+  async () => {
+    const page = fleetPage();
+    page.open();
+    await settle(6);
+    const inputs = page.node('twoshell-sources').querySelectorAll('input');
+    assert.deepEqual(inputs.map(input => [input.value, input.disabled]),
+      [['c-gh', false], ['c-bb', false], ['', true]]);
+    const labels = page.node('twoshell-sources').querySelectorAll('strong')
+      .map(item => item.textContent);
+    assert.deepEqual(labels, ['Work GitHub', 'dc', 'Old GitLab']);
+  });
+
+  it('Scenario: Given chosen repositories and branches, when the scan starts, then the body names '
+    + 'the raw repository fullName and carries the Settings model fields', async () => {
+    const page = fleetPage();
+    await chooseAndStart(page);
+    const [start] = posts(page.requests, '/api/detect-xshell/scans');
+    // The whole context.settings object, session key included, is spread into the start request.
+    const others = page.requests.filter(request => request !== start);
+    assert.equal(JSON.stringify(others.map(request => [request.url, request.body]))
+      .includes('synthetic-session-key'), false, 'no other request carries the key');
+    assert.deepEqual(start.body, {
+      connections: [{ connectionId: 'c-gh', repositories: [REPOSITORY],
+        branches: ['main', 'release/1.0'] }],
+      provider: 'openai',
+      model: 'gpt-x',
+      apiKey: 'synthetic-session-key',
+    });
+  });
+
+  it('Scenario: Given the runner refuses the scan, when it starts, then the runner\'s error '
+    + 'text is shown as an error', async () => {
+    const refusal = response({ error: 'Choose at most 100 repository branches.' }, { status: 400 });
+    const page = fleetPage(refusal);
+    await chooseAndStart(page);
+    assert.equal(page.node('twoshell-status').textContent,
+      'Choose at most 100 repository branches.');
+    assert.equal(page.node('twoshell-status').classList.contains('error'), true);
+  });
+});
+
+// --- AWS parameters
+
+function awsPage(ready, hash) {
+  const document = createDocument({ ids: IDS });
+  const { requests, fetch } = recorder(router([
+    ['/api/aws/settings', response({ available: false, state: 'idle' })],
+  ]));
+  const script = loadPublicScript('aws-parameters.js', {
+    document,
+    window: { ThreatlintProfile: { ready, fetch } },
+    fetch: unbound,
+    CustomEvent: DetailEvent,
+    location: { hash },
+    ...fakeTimers(),
+  });
+  const view = () => document.dispatchEvent(new DetailEvent('threatlint:view',
+    { detail: { view: 'settings' } }));
+  return { document, requests, script, view, node: id => document.getElementById(id) };
+}
+
+describe('Feature: AWS parameter loading waits for the profile', () => {
+  it('Scenario: Given a pending profile and the Settings view, when the profile becomes ready, '
+    + 'then the settings are read once through the profile-bound fetch', async () => {
+    const ready = deferred();
+    const page = awsPage(ready.promise, '#settings');
+    page.view();
+    await settle(4);
+    assert.deepEqual(page.requests, [], 'nothing is requested before the profile is ready');
+    ready.resolve();
+    await settle(4);
+    assert.deepEqual(page.requests.map(request => [request.method, request.url]),
+      [['GET', '/api/aws/settings']]);
+    assert.equal(page.node('aws-error').textContent,
+      'Use Threatlint Desktop for local AWS browser sign-in.');
+  });
+
+  it('Scenario: Given a profile whose readiness fails, when Settings is opened, '
+    + 'then the AWS section never requests anything', async () => {
+    const ready = deferred();
+    const page = awsPage(ready.promise, '#settings');
+    ready.reject(new Error('identity unavailable'));
+    await settle(4);
+    page.view();
+    await settle(4);
+    assert.deepEqual(page.requests, []);
+  });
+});
+
+// --- Security scanner automatic fixes
+
+const SCAN = { id: 'scan-1', status: 'complete', engines: [], coverage: { status: 'complete' } };
+const finding = ruleId => ({
+  id: 'f1', title: 'Debug on', severity: 'MEDIUM', path: 'settings.py', line: 1,
+  fixAvailable: true, ruleId,
+});
+
+function securityPage(ruleId = 'TL-DEBUG-ENABLED') {
+  const document = createDocument({ ids: IDS });
+  const node = id => document.getElementById(id);
+  const scan = { ...SCAN, findings: [finding(ruleId)] };
+  const { requests, fetch } = recorder(router([
+    [/\?sessionId=/, response([])],
+    ['/api/security-scanner/scans', response({ id: 'scan-1' })],
+    ['/api/security-scanner/scans/scan-1', response(scan)],
+    [/\/fixes$/, response({ id: 'plan-1' })],
+    [/\/apply$/, response({ scan })],
+  ]));
+  loadPublicScript('security-platform.js', {
+    document, window: {}, fetch, CustomEvent: DetailEvent, ...fakeTimers(),
+  });
+  const session = id => document.dispatchEvent(new DetailEvent('threatlint:context',
+    { detail: { session: { id, repoPath: `/repos/${id}` } } }));
+  const submit = async () => {
+    node('security-scan-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle(80);
+  };
+  return { node, requests, session, submit };
+}
+
+describe('Feature: automatic fix authorization is single use and bounded', () => {
+  it('Scenario: Given the automatic fix box is ticked, when the same workspace is republished '
+    + 'it stays ticked, and when the workspace changes it is cleared', async () => {
+    const page = securityPage();
+    page.session('one');
+    await settle(2);
+    page.node('security-auto-fix').checked = true;
+    page.session('one');
+    assert.equal(page.node('security-auto-fix').checked, true);
+    page.session('two');
+    assert.equal(page.node('security-auto-fix').checked, false);
+  });
+
+  it('Scenario: Given a finding that stays fixable after every rescan, when automatic fixes run, '
+    + 'then exactly twelve changes are applied and the limit is reported', async () => {
+    const page = securityPage();
+    page.session('one');
+    await settle(2);
+    page.node('experience-mode').value = 'advanced';
+    page.node('security-auto-fix').checked = true;
+    await page.submit();
+    const applies = page.requests.filter(request => request.url.endsWith('/apply'));
+    assert.equal(applies.length, 12);
+    for (const { body } of applies) {
+      assert.deepEqual(body, { policy: { autoApply: true,
+        rules: ['TL-DEBUG-ENABLED', 'TL-PY-YAML', 'TL-TLS-VERIFY-OFF'] } });
+    }
+    assert.equal(page.node('security-status').textContent, '12 supported source change(s) '
+      + 'applied and rescanned. Application tests have not run; review before committing. '
+      + 'The 12-change limit was reached.');
+  });
+
+  it('Scenario: Given a fixable finding outside the three automatic rules, when automatic fixes '
+    + 'run, then no fix is requested', async () => {
+    const page = securityPage('TL-SQL-INJECTION');
+    page.session('one');
+    await settle(2);
+    page.node('experience-mode').value = 'advanced';
+    page.node('security-auto-fix').checked = true;
+    await page.submit();
+    assert.deepEqual(page.requests.filter(request => /\/(fixes|apply)$/.test(request.url)), []);
+    assert.equal(page.node('security-status').textContent,
+      'Scan finished. No changes qualified for the automatic fix policy.');
+  });
+
+  it('Scenario: Given the box ticked outside advanced mode, when a scan runs, '
+    + 'then no fix is requested and the box is cleared', async () => {
+    const page = securityPage();
+    page.session('one');
+    await settle(2);
+    page.node('experience-mode').value = 'simple';
+    page.node('security-auto-fix').checked = true;
+    await page.submit();
+    assert.equal(page.node('security-auto-fix').checked, false);
+    assert.deepEqual(page.requests.filter(request => /\/(fixes|apply)$/.test(request.url)), []);
+  });
+});
+
+// --- DefectDojo and SonarQube confirmed posting
+
+function scannersPage(table = [], settings = { model: 'm' }) {
+  const document = createDocument({ ids: IDS });
+  const node = id => document.getElementById(id);
+  for (const tool of ['dojo', 'sonar']) {
+    const container = document.createElement('div');
+    container.className = 'scanner-review';
+    container.dataset.scannerTool = tool;
+    document.body.append(container);
+    node(`scanimport-post-${tool}`).dataset.scannerPost = tool;
+  }
+  const saved = { url: 'https://tool.example.test', hasToken: true, path: 'settings.json' };
+  const { requests, fetch } = recorder(router([...table, [/\/settings$/, response(saved)]]));
+  const window = { ThreatlintPlatformControls: {
+    batchControls: () => document.createElement('div'),
+    batchOptions: () => ({ concurrency: 1 }),
+  } };
+  loadPublicScript('scanners.js', {
+    document, window, fetch, CustomEvent: DetailEvent, ...fakeTimers(),
+  });
+  const socket = new EventTarget();
+  socket.readyState = 1;
+  socket.sent = [];
+  socket.send = value => socket.sent.push(JSON.parse(value));
+  const context = { socket, ready: true, connected: true, settings };
+  document.dispatchEvent(new DetailEvent('threatlint:context', { detail: context }));
+  const item = detail => {
+    const message = new Event('message');
+    message.data = JSON.stringify({ type: 'scanner_item', stage: 'reported', ...detail });
+    socket.dispatchEvent(message);
+  };
+  const confirm = async () => {
+    node('scanner-post-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle(4);
+  };
+  const steps = () => node('scanner-post-steps').children.map(step => step.textContent);
+  return { document, node, requests, item, confirm, steps, socket };
+}
+
+const report = { id: 'rep-1', sessionId: 's1', previewUrl: '/preview/rep-1' };
+const writes = requests => requests.filter(request => request.method === 'POST');
+
+describe('Feature: DefectDojo and SonarQube writes are confirmed, one request each', () => {
+  it('Scenario: Given a DefectDojo false positive, when Post is opened and confirmed, then the '
+    + 'dialog lists the three changes verbatim and one confirmed request is sent', async () => {
+    const page = scannersPage([['/api/scanners/dojo/resolve', response({
+      lines: ['✓ Attached report', '! Note added'],
+    })]]);
+    await settle(2);
+    page.item({ tool: 'dojo', reference: '123', disposition: 'FALSE POSITIVE', report });
+    page.document.getElementById('scanner-dojo-123').querySelector('[data-post]').click();
+    assert.equal(page.node('scanner-post-dialog').open, true);
+    assert.deepEqual(page.steps(), [
+      'Attach the PDF report to the finding.',
+      'Add the note “Closed by Threatlint as a false positive, see attached report.”',
+      'Set false_p = true and active = false.',
+    ]);
+    assert.equal(page.node('scanner-post-footer').textContent,
+      'Nothing changes in DefectDojo until you confirm.');
+    assert.deepEqual(writes(page.requests), [], 'opening the dialog writes nothing');
+    await page.confirm();
+    assert.deepEqual(writes(page.requests).map(request => [request.url, request.body]), [
+      ['/api/scanners/dojo/resolve', { reportId: 'rep-1', reference: '123', confirm: true }],
+    ]);
+    const card = page.document.getElementById('scanner-dojo-123');
+    assert.equal(card.querySelector('[data-post]'), null);
+    assert.deepEqual(card.querySelector('.avit-outcome').children.map(li => li.textContent),
+      ['Attached report', 'Note added']);
+  });
+
+  it('Scenario: Given a SonarQube true positive, when an http report location is given, then it '
+    + 'is refused and an https one is sent with the confirmed request', async () => {
+    const page = scannersPage([['/api/scanners/sonar/resolve', response({ lines: [] })]]);
+    await settle(2);
+    page.item({ tool: 'sonar', reference: 'AYx1', disposition: 'TRUE POSITIVE', report });
+    page.document.getElementById('scanner-sonar-AYx1').querySelector('[data-post]').click();
+    assert.deepEqual(page.steps(), [
+      'Add a comment with a short summary and where the full report lives.',
+      'Confirm only an evidence-backed finding when the server offers Confirm. Conservative '
+        + 'true positives receive a comment only.',
+    ]);
+    page.node('scanner-post-url').value = 'http://reports.example.test/r';
+    await page.confirm();
+    assert.equal(page.node('scanner-post-error').textContent,
+      'The report location must be an https:// URL.');
+    assert.deepEqual(writes(page.requests), []);
+    page.node('scanner-post-url').value = 'https://reports.example.test/r';
+    await page.confirm();
+    assert.deepEqual(writes(page.requests).map(request => request.body), [{
+      reportId: 'rep-1', reference: 'AYx1', confirm: true,
+      reportUrl: 'https://reports.example.test/r',
+    }]);
+  });
+
+  it('Scenario: Given a configured tool and a ready model, when a review is started, then one '
+    + 'run_scanner_batch message carries the references, the model settings and the batch options',
+  async () => {
+    const page = scannersPage();
+    await settle(2);
+    page.node('dojoreview-references').value = ' 123, DOJO-124 ';
+    page.node('dojoreview-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    assert.deepEqual(page.socket.sent, [{
+      action: 'run_scanner_batch',
+      tool: 'dojo',
+      references: '123, DOJO-124',
+      model: 'm',
+      execution: { concurrency: 1 },
+    }]);
+    assert.deepEqual(writes(page.requests), [], 'a review posts nothing to the tool');
+  });
+
+  it('Scenario: Given an ambiguous result, when it is reported, then it offers no Post button',
+    async () => {
+      const page = scannersPage();
+      await settle(2);
+      page.item({ tool: 'dojo', reference: '9', disposition: 'AMBIGUOUS', report });
+      const card = page.document.getElementById('scanner-dojo-9');
+      assert.equal(card.querySelector('[data-post]'), null);
+    });
+
+  it('Scenario: Given a finished import from another tool, when it is posted to DefectDojo, '
+    + 'then the dialog explains the combined reference and one confirmed request is sent',
+  async () => {
+    const page = scannersPage([['/api/scan-import/job-1/scanner', response({ actions: [] })]]);
+    await settle(2);
+    const job = { id: 'job-1', status: 'done', reportId: 'r', title: 'scan.pdf', source: 'invicti',
+      counts: { total: 3, tp: 1, fp: 2, unverified: 1 } };
+    page.document.dispatchEvent(new DetailEvent('threatlint:scanimport-job', { detail: job }));
+    page.node('scanimport-post-dojo').click();
+    assert.equal(page.node('scanner-post-summary').textContent,
+      'scan.pdf · 3 findings (1 TP / 2 FP; 1 unverified TP)');
+    assert.deepEqual(page.steps(), [
+      'The verdicts are posted to the DefectDojo reference you enter (several findings on one '
+        + 'reference combine conservatively: any true positive wins).',
+      'False positives: attach the PDF report to the finding.',
+      'False positives: add the note “Closed by Threatlint as a false positive, see attached '
+        + 'report.”',
+      'False positives: set false_p = true and active = false.',
+      'True positives receive the matching note. Conservative true positives remain unverified.',
+    ]);
+    page.node('scanner-post-reference').value = 'DOJO-12';
+    await page.confirm();
+    assert.deepEqual(writes(page.requests).map(request => [request.url, request.body]), [
+      ['/api/scan-import/job-1/scanner', { tool: 'dojo', confirm: true, references: 'DOJO-12' }],
+    ]);
+  });
+
+  it('Scenario: Given the tool refuses the write, when it is confirmed, then the tool\'s error '
+    + 'text is shown and the confirm button is usable again', async () => {
+    const refusal = response({ error: 'DefectDojo refused: token lacks write scope' },
+      { status: 403 });
+    const page = scannersPage([['/api/scanners/dojo/resolve', refusal]]);
+    await settle(2);
+    page.item({ tool: 'dojo', reference: '123', disposition: 'TRUE POSITIVE', report });
+    page.document.getElementById('scanner-dojo-123').querySelector('[data-post]').click();
+    await page.confirm();
+    assert.equal(page.node('scanner-post-error').textContent,
+      'DefectDojo refused: token lacks write scope');
+    assert.equal(page.node('scanner-post-confirm').disabled, false);
+  });
+
+  it('Scenario: Given model settings with a key, when a review runs and a result is posted, then '
+    + 'the key travels only in the WebSocket message and in no HTTP request', async () => {
+    const key = 'synthetic-model-key';
+    const page = scannersPage(
+      [['/api/scanners/dojo/resolve', response({ lines: [] })]],
+      { provider: 'openai', model: 'm', apiKey: key },
+    );
+    await settle(2);
+    page.node('dojoreview-references').value = '123';
+    page.node('dojoreview-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    page.item({ tool: 'dojo', reference: '123', disposition: 'FALSE POSITIVE', report });
+    page.document.getElementById('scanner-dojo-123').querySelector('[data-post]').click();
+    await page.confirm();
+    assert.equal(page.socket.sent.length, 1);
+    assert.equal(page.socket.sent[0].apiKey, key);
+    assert.equal(writes(page.requests).length, 1, 'the confirmed write was sent');
+    for (const request of page.requests) {
+      const leaving = JSON.stringify([request.url, { ...request.init, signal: undefined }]);
+      assert.equal(leaving.includes(key), false, request.url);
+    }
+  });
+});
+
+// --- ServiceNow posting from scan import
+
+function scanImportPage(table = [], globals = {}) {
+  const document = createDocument({ ids: IDS });
+  const node = id => document.getElementById(id);
+  const { requests, fetch } = recorder(router([
+    ...table,
+    ['/api/sessions', response([])],
+    ['/api/scan-import', response([])],
+  ]));
+  const window = Object.assign(new EventTarget(), { ThreatlintPlatformControls: {
+    batchControls: () => document.createElement('div'),
+    batchOptions: () => ({}),
+  } });
+  loadPublicScript('scan-import.js', {
+    document, window, fetch, CustomEvent: DetailEvent, Node: FakeElement, ...fakeTimers(),
+    ...globals,
+  });
+  const post = async ticket => {
+    node('scanimport-snow-avit').value = ticket;
+    node('scanimport-snow-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle(4);
+  };
+  const steps = () => [node('scanimport-snow-attachment').textContent,
+    node('scanimport-snow-verdict').textContent];
+  return { document, node, requests, post, steps };
+}
+
+const review = { id: 'rep-1', agentId: 'appsec-fp-reviewer', title: 'Finding Review · api' };
+const attachReview = (page, detail) => page.document.dispatchEvent(
+  new DetailEvent('threatlint:attach-review-servicenow', { detail }));
+
+describe('Feature: ServiceNow posting from a scan import is confirmed', () => {
+  it('Scenario: Given a saved Finding Review, when it is attached to an ISST, then the dialog '
+    + 'says attachment only and one confirmed request is sent', async () => {
+    const reply = response({ actions: ['attached'] });
+    const page = scanImportPage([['/api/servicenow/attach-review', reply]]);
+    attachReview(page, review);
+    assert.equal(page.node('scanimport-snow-dialog').open, true);
+    assert.equal(page.node('scanimport-snow-summary').textContent, 'Finding Review · api');
+    assert.deepEqual(page.steps(), [
+      'Attach the saved review. Uses the PDF when available and Markdown otherwise.',
+      'Attachment only.',
+    ]);
+    await page.post(' isst1234567 ');
+    assert.deepEqual(posts(page.requests, '/api/servicenow/attach-review').map(item => item.body),
+      [{ number: 'ISST1234567', reportId: 'rep-1', confirm: true }]);
+    assert.equal(page.node('scanimport-snow-result').children[0].textContent,
+      'Posted to ISST1234567.');
+  });
+
+  it('Scenario: Given Windows and POSIX workspace paths, when the workspace picker is filled, '
+    + 'then each option shows the last folder name', async () => {
+    const sessions = [
+      { id: 'w1', repoPath: 'C:\\work\\payments\\' },
+      { id: 'w2', repoPath: '/srv/repos/api' },
+    ];
+    const page = scanImportPage([['/api/sessions', response(sessions)]]);
+    await settle(4);
+    const options = page.node('scanimport-workspace').children;
+    assert.deepEqual(options.map(option => [option.value, option.textContent]), [
+      ['', 'No source context'],
+      ['w1', 'payments'],
+      ['w2', 'api'],
+    ]);
+  });
+
+  it('Scenario: Given a report from another specialist, when attachment is requested, '
+    + 'then no dialog opens', () => {
+    const page = scanImportPage();
+    attachReview(page, { ...review, agentId: 'appsec-code-reviewer' });
+    assert.notEqual(page.node('scanimport-snow-dialog').open, true);
+  });
+
+  it('Scenario: Given an invalid ticket number, when it is posted, then it is refused '
+    + 'without a request', async () => {
+    const page = scanImportPage();
+    attachReview(page, review);
+    await page.post('INC0012345');
+    assert.equal(page.node('scanimport-snow-error').textContent, 'Invalid ServiceNow ticket '
+      + 'number: INC0012345. Use an AVIT or ISST with 7 to 15 digits, or an SCTASK with 7 to 10 '
+      + 'digits.');
+    assert.deepEqual(page.requests.filter(request => request.method === 'POST'), []);
+  });
+
+  it('Scenario: Given ServiceNow refuses access, when posting, then the server text is shown '
+    + 'with the access hint and the confirm button is usable again', async () => {
+    const refusal = response({ error: 'Ticket not found.' }, { status: 404 });
+    const page = scanImportPage([['/api/servicenow/attach-review', refusal]]);
+    attachReview(page, review);
+    await page.post('ISST1234567');
+    assert.equal(page.node('scanimport-snow-error').textContent,
+      'Ticket not found. Check the ticket number and the integration account’s access.');
+    assert.equal(page.node('scanimport-snow-confirm').disabled, false);
+  });
+
+  it('Scenario: Given an all-false-positive import with an AVIT, when it is posted, then the '
+    + 'dialog says the AVIT closes and one confirmed AVIT request is sent', async () => {
+    const job = { id: 'job-1', status: 'done', reportId: 'rep-9', title: 'scan.pdf',
+      avit: 'AVIT1234567', counts: { total: 2, tp: 0, fp: 2 } };
+    const page = scanImportPage([
+      ['/api/scan-import/job-1', response(job)],
+      ['/api/scan-import/job-1/servicenow', response({ actions: [] })],
+    ]);
+    page.document.dispatchEvent(new DetailEvent('threatlint:triage-accepted', { detail: job }));
+    await settle(6);
+    page.node('scanimport-post').dispatchEvent(new Event('click'));
+    assert.equal(page.node('scanimport-snow-avit').value, 'AVIT1234567');
+    assert.deepEqual(page.steps(), [
+      'Attach the PDF report to the AVIT.',
+      'Close this AVIT as Closed / False Positive after its evidence is attached.',
+    ]);
+    await page.post('AVIT1234567');
+    assert.deepEqual(posts(page.requests, '/api/scan-import/job-1/servicenow').map(i => i.body),
+      [{ avit: 'AVIT1234567', confirm: true }]);
+  });
+
+  it('Scenario: Given ready model settings with a key, when a report is uploaded and a review is '
+    + 'attached to ServiceNow, then the key is sent only in the upload body', async () => {
+    const key = 'synthetic-import-key';
+    class FileReader {
+      readAsDataURL() {
+        this.result = 'data:application/pdf;base64,QUJD';
+        queueMicrotask(() => this.onload());
+      }
+    }
+    const job = { id: 'job-1', status: 'failed', title: 'scan.pdf', counts: {} };
+    const page = scanImportPage([
+      ['/api/scan-import', request => (request.method === 'POST'
+        ? response({ id: 'job-1', status: 'queued' }) : response([]))],
+      ['/api/scan-import/job-1', response(job)],
+      ['/api/servicenow/attach-review', response({ actions: [] })],
+    ], { FileReader });
+    const settings = { provider: 'openai', model: 'm', apiKey: key };
+    page.document.dispatchEvent(new DetailEvent('threatlint:context',
+      { detail: { ready: true, settings } }));
+    page.node('scanimport-file').files = [{ name: 'scan.pdf', size: 3 }];
+    page.node('scanimport-file').dispatchEvent(new Event('change'));
+    page.node('scanimport-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle(8);
+    attachReview(page, review);
+    await page.post('ISST1234567');
+    const [upload] = posts(page.requests, '/api/scan-import');
+    assert.equal(upload.body.apiKey, key);
+    assert.equal(upload.body.content, 'QUJD');
+    assert.equal(posts(page.requests, '/api/servicenow/attach-review').length, 1);
+    for (const request of page.requests.filter(item => item !== upload)) {
+      const leaving = JSON.stringify([request.url, { ...request.init, signal: undefined }]);
+      assert.equal(leaving.includes(key), false, request.url);
+    }
+  });
+});

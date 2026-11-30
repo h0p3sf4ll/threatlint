@@ -1,0 +1,460 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  DetailEvent,
+  FakeElement,
+  createDocument,
+  descendants,
+  loadPublicScript,
+  response,
+  settle,
+} = require('./helpers/dom.cjs');
+
+const VIEWS = ['sk-vreports', 'sk-find', 'sk-loadouts', 'sk-reports', 'sk-trends', 'sk-avit',
+  'sk-triage', 'sk-actions'];
+const HOSTILE = '<img src=x onerror=alert(1)>';
+
+// A copy of the helper in the sibling invariants files; shared helpers are not edited here.
+async function until(predicate, turns = 60) {
+  for (let turn = 0; turn < turns; turn++) {
+    if (predicate()) return;
+    await settle();
+  }
+  assert.fail('the expected state was never reached');
+}
+
+/** Records listeners so a test can call one directly and see what it throws. */
+class ListeningElement extends FakeElement {
+  addEventListener(type, listener, options) {
+    this.listeners = this.listeners || {};
+    this.listeners[type] = listener;
+    super.addEventListener(type, listener, options);
+  }
+
+  getBoundingClientRect() {
+    return { left: 0, top: 0, width: 520, height: 220 };
+  }
+}
+
+/**
+ * Sidekick with a fake server. `routes` maps "METHOD url" (or a url prefix ending in "*") to a
+ * handler returning the JSON payload. Poll delays are queued and released by tick().
+ */
+function sidekick({ routes = {}, confirmAnswer = true, promptAnswer = '', withCharts = false }
+  = {}) {
+  const requests = [];
+  const confirms = [];
+  const prompts = [];
+  const toasts = [];
+  const downloads = [];
+  const timers = [];
+  const document = createDocument({ Element: ListeningElement });
+  document.createElementNS = (namespace, tag) => document.createElement(tag);
+  for (const view of VIEWS) document.register(`${view}-body`);
+  document.addEventListener('threatlint:toast', event => toasts.push(event.detail));
+  const location = { href: '' };
+  const route = (method, url) => {
+    const exact = routes[`${method} ${url}`];
+    if (exact) return exact;
+    const prefix = Object.keys(routes).find(key => key.endsWith('*')
+      && `${method} ${url}`.startsWith(key.slice(0, -1)));
+    return prefix ? routes[prefix] : null;
+  };
+  const transport = async (url, init = {}) => {
+    const method = init.method || 'GET';
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    requests.push({ method, url, body });
+    const handler = route(method, url);
+    if (handler) return response(handler(body));
+    if (url === '/api/sidekick/loadouts') return response({ loadouts: {}, powered: {} });
+    if (url === '/api/sidekick/orgs') return response({ organizations: ['org-a'] });
+    return response({});
+  };
+  const profile = {
+    fetch: transport,
+    url: url => `${url}?_profile=user-1`,
+  };
+  const window = new EventTarget();
+  Object.assign(window, { ThreatlintProfile: profile, innerWidth: 1000, print() {} });
+  const globals = {
+    document,
+    window,
+    fetch: () => {
+      throw new Error('Unscoped transport must not be used');
+    },
+    confirm: message => {
+      confirms.push(message);
+      return confirmAnswer;
+    },
+    prompt: message => {
+      prompts.push(message);
+      return promptAnswer;
+    },
+    URL: { createObjectURL: blob => {
+      downloads.push(blob);
+      return 'blob:fixture';
+    } },
+    Blob,
+    Node: FakeElement,
+    CustomEvent: DetailEvent,
+    Event,
+    setTimeout: action => {
+      timers.push(action);
+      return timers.length;
+    },
+    clearTimeout() {},
+    console: { warn() {}, log() {}, error: console.error },
+  };
+  if (withCharts) loadPublicScript('charts.js', globals);
+  loadPublicScript('sidekick.js', globals);
+  Object.assign(window, { location });
+  const body = view => document.getElementById(`${view}-body`);
+  return {
+    document,
+    window,
+    profile,
+    requests,
+    confirms,
+    prompts,
+    toasts,
+    downloads,
+    location,
+    body,
+    show: async (view, ready) => {
+      document.dispatchEvent(new DetailEvent('threatlint:view', { detail: { view } }));
+      await until(() => ready(body(view)));
+    },
+    tick: async () => {
+      for (const action of timers.splice(0)) action();
+      await settle(3);
+    },
+    buttonIn: (view, label) => body(view).querySelectorAll('button')
+      .find(item => item.textContent === label),
+    jobs: () => requests.filter(request => request.method === 'POST'
+      && request.url === '/api/sidekick/jobs'),
+  };
+}
+
+const hasButton = label => root => root.querySelectorAll('button')
+  .some(item => item.textContent === label);
+
+async function exportMissing(names) {
+  const page = sidekick({ routes: {
+    'POST /api/sidekick/jobs': () => ({ jobId: 'job-1' }),
+    'GET /api/sidekick/jobs/job-1': () => ({ state: 'done', result: {
+      results: names.map(repo => ({ repo, status: 'missing' })) } }),
+  } });
+  await page.show('sk-find', hasButton('Find'));
+  page.buttonIn('sk-find', 'Find').click();
+  await settle(3);
+  await page.tick();
+  await until(() => Boolean(page.buttonIn('sk-find', 'Export missing (.csv)')));
+  page.buttonIn('sk-find', 'Export missing (.csv)').click();
+  assert.equal(page.downloads.length, 1);
+  return page.downloads[0].text();
+}
+
+describe('Feature: the missing-repositories CSV neutralises spreadsheet formulas', () => {
+  const cases = [
+    ['=HYPERLINK("http://x")', '"\'=HYPERLINK(""http://x"")"'],
+    ['+1', '\'+1'],
+    ['-2', '\'-2'],
+    ['@SUM(A1)', '\'@SUM(A1)'],
+    ['\tlead', '\'\tlead'],
+    ['shop,api', '"shop,api"'],
+    ['say "hi"', '"say ""hi"""'],
+    ['two\nlines', '"two\nlines"'],
+    ['shop', 'shop'],
+  ];
+  for (const [name, cell] of cases) {
+    it(`Scenario: Given the repository ${JSON.stringify(name)} when exported then the cell is `
+      + `${JSON.stringify(cell)}`, async () => {
+      assert.equal(await exportMissing([name]), `repository\n${cell}\n`);
+    });
+  }
+
+  // Defect, pinned as it is today: unlike the server's csvCell, a leading carriage return is
+  // neither prefixed nor quoted, so "\r=1" reaches the spreadsheet unchanged.
+  it('Scenario: Given a repository starting with a carriage return when exported then it is '
+    + 'written unchanged', async () => {
+    assert.equal(await exportMissing(['\r=1']), 'repository\n\r=1\n');
+  });
+});
+
+describe('Feature: Sidekick requests and downloads use the signed-in profile', () => {
+  it('Scenario: Given the profile fetch is replaced after load when a view loads then the '
+    + 'new transport is used', async () => {
+    const page = sidekick();
+    const later = [];
+    const previous = page.profile.fetch;
+    page.profile.fetch = async (url, init) => {
+      later.push(url);
+      return previous(url, init);
+    };
+    await page.show('sk-find', hasButton('Find'));
+    assert.deepEqual(later, ['/api/sidekick/loadouts', '/api/sidekick/orgs']);
+  });
+
+  it('Scenario: Given a saved run when its workbook is downloaded then the URL is '
+    + 'profile-scoped', async () => {
+    const run = { id: 'run-1', created_at: '2026-01-02T03:04:05Z', loadout: 'team', rows: 1 };
+    const page = sidekick({ routes: { 'GET /api/sidekick/runs*': () => ({ runs: [run] }) } });
+    await page.show('sk-reports', hasButton('Workbook'));
+    page.buttonIn('sk-reports', 'Workbook').click();
+    assert.equal(page.window.location.href, '/api/sidekick/runs/run-1/workbook?_profile=user-1');
+  });
+
+  it('Scenario: Given a finished vReport job when its workbook is downloaded then the URL is '
+    + 'profile-scoped', async () => {
+    const page = sidekick({ routes: {
+      'POST /api/sidekick/jobs': () => ({ jobId: 'job-1' }),
+      'GET /api/sidekick/jobs/job-1': () => ({ state: 'done',
+        result: { rows: 1, failed: 0, runId: 'run-7' } }),
+    } });
+    await page.show('sk-vreports', hasButton('Generate vReport'));
+    page.buttonIn('sk-vreports', 'Generate vReport').click();
+    await settle(3);
+    await page.tick();
+    await until(() => Boolean(page.buttonIn('sk-vreports', 'Download workbook')));
+    page.buttonIn('sk-vreports', 'Download workbook').click();
+    assert.equal(page.window.location.href, '/api/sidekick/runs/run-7/workbook?_profile=user-1');
+  });
+
+  it('Scenario: Given hostile repository text when rows render then it stays text', async () => {
+    const run = { id: 'run-1', created_at: '2026-01-02T03:04:05Z', loadout: HOSTILE, rows: 1 };
+    const page = sidekick({ routes: { 'GET /api/sidekick/runs*': () => ({ runs: [run] }) } });
+    await page.show('sk-reports', hasButton('Workbook'));
+    const cells = page.body('sk-reports').querySelectorAll('td');
+    assert.equal(cells.some(cell => cell.textContent === HOSTILE), true);
+    assert.equal(descendants(page.body('sk-reports'), item => item.tagName === 'IMG').length, 0);
+  });
+});
+
+describe('Feature: destructive Sidekick actions ask first', () => {
+  it('Scenario: Given the confirmation is declined when a loadout is deleted then nothing is '
+    + 'sent', async () => {
+    const page = sidekick({ confirmAnswer: false, routes: {
+      'GET /api/sidekick/loadouts': () => ({ loadouts: { team: [] }, powered: {} }),
+    } });
+    await page.show('sk-loadouts', hasButton('Delete'));
+    page.buttonIn('sk-loadouts', 'Delete').click();
+    await settle(3);
+    assert.deepEqual(page.confirms, ['Delete loadout team?']);
+    assert.equal(page.requests.some(request => request.method === 'DELETE'), false);
+  });
+
+  it('Scenario: Given the confirmation is declined when a run is deleted then nothing is sent',
+    async () => {
+      const run = { id: 'run-1', created_at: '2026-01-02T03:04:05Z', rows: 1 };
+      const page = sidekick({ confirmAnswer: false,
+        routes: { 'GET /api/sidekick/runs*': () => ({ runs: [run] }) } });
+      await page.show('sk-reports', hasButton('Delete'));
+      page.buttonIn('sk-reports', 'Delete').click();
+      await settle(3);
+      assert.deepEqual(page.confirms, ['Delete this run and its workbook?']);
+      assert.equal(page.requests.some(request => request.method === 'DELETE'), false);
+    });
+
+  for (const reason of ['', '   ']) {
+    it(`Scenario: Given the reason ${JSON.stringify(reason)} when closing all matching AVITs `
+      + 'then no confirmation or job follows', async () => {
+      const page = sidekick();
+      await page.show('sk-avit', hasButton('Close all matching'));
+      page.body('sk-avit').querySelector('textarea').value = reason;
+      page.buttonIn('sk-avit', 'Close all matching').click();
+      await settle(3);
+      assert.deepEqual(page.confirms, []);
+      assert.equal(page.jobs().length, 0);
+      assert.deepEqual(page.toasts.map(toast => toast.message), ['A reason is required']);
+    });
+  }
+
+  for (const accepted of [false, true]) {
+    it(`Scenario: Given a reason and ${accepted ? 'an accepted' : 'a declined'} confirmation when `
+      + `closing all matching AVITs then ${accepted ? 'one job' : 'no job'} starts`, async () => {
+      const page = sidekick({ confirmAnswer: accepted,
+        routes: { 'POST /api/sidekick/jobs': () => ({ jobId: 'job-1' }) } });
+      await page.show('sk-avit', hasButton('Close all matching'));
+      page.body('sk-avit').querySelector('textarea').value = 'Repository retired';
+      page.buttonIn('sk-avit', 'Close all matching').click();
+      await settle(3);
+      assert.equal(page.confirms.length, 1);
+      assert.equal(page.jobs().length, accepted ? 1 : 0);
+      if (accepted) {
+        assert.equal(page.jobs()[0].body.kind, 'avit-close');
+        assert.equal(page.jobs()[0].body.reason, 'Repository retired');
+      }
+    });
+  }
+
+  async function closeSelected(reason, confirmAnswer) {
+    const row = { sys_id: 'a'.repeat(32), number: 'AVIT0000001', state: '1', active: 'true' };
+    const page = sidekick({ confirmAnswer, routes: {
+      'POST /api/sidekick/avit/search': () => ({ rows: [row], total: 1 }),
+      'POST /api/sidekick/jobs': () => ({ jobId: 'job-1' }),
+    } });
+    await page.show('sk-avit', hasButton('Search'));
+    page.buttonIn('sk-avit', 'Search').click();
+    await until(() => Boolean(page.body('sk-avit').querySelector('input[type=checkbox]')));
+    page.body('sk-avit').querySelector('input[type=checkbox]').checked = true;
+    page.body('sk-avit').querySelector('textarea').value = reason;
+    page.buttonIn('sk-avit', 'Close selected').click();
+    await settle(3);
+    return page;
+  }
+
+  it('Scenario: Given a selected AVIT and no reason when closing selected then nothing is '
+    + 'asked or sent', async () => {
+    const page = await closeSelected('', true);
+    assert.deepEqual(page.confirms, []);
+    assert.equal(page.jobs().length, 0);
+    // No "Select AVITs first" toast: the selection was read, the empty reason stopped it.
+    assert.deepEqual(page.toasts, []);
+  });
+
+  it('Scenario: Given a selected AVIT and a reason when the confirmation is declined then no '
+    + 'job starts', async () => {
+    const page = await closeSelected('Repository retired', false);
+    assert.deepEqual(page.confirms, ['Close 1 AVITs?']);
+    assert.equal(page.jobs().length, 0);
+  });
+
+  it('Scenario: Given a selected AVIT and a reason when the confirmation is accepted then one '
+    + 'close job carries the records and the reason', async () => {
+    const page = await closeSelected('Repository retired', true);
+    assert.deepEqual(page.confirms, ['Close 1 AVITs?']);
+    assert.deepEqual(page.jobs().map(job => job.body), [{ kind: 'avit-close',
+      reason: 'Repository retired',
+      records: [{ sysId: 'a'.repeat(32), state: '1', active: 'true' }] }]);
+  });
+
+  it('Scenario: Given the confirmation is declined when bulk triage starts then no job runs',
+    async () => {
+      const page = sidekick({ confirmAnswer: false });
+      await page.show('sk-triage', hasButton('Triage all matching findings'));
+      page.buttonIn('sk-triage', 'Triage all matching findings').click();
+      await settle(3);
+      assert.equal(page.confirms.length, 1);
+      assert.equal(page.jobs().length, 0);
+    });
+
+  const action = { id: 'action-1', kind: 'avit_close', reversible: true, succeeded: 2,
+    failed: 0, created_at: '2026-01-02T03:04:05Z' };
+  const history = { 'GET /api/sidekick/actions?limit=300': () => ({ actions: [action],
+    stats: { runs: 1 } }), 'POST /api/sidekick/jobs': () => ({ jobId: 'job-1' }) };
+  for (const answer of [null, '']) {
+    it(`Scenario: Given the prompt answer ${JSON.stringify(answer)} when a closure is reversed `
+      + 'then no job starts', async () => {
+      const page = sidekick({ promptAnswer: answer, routes: history });
+      await page.show('sk-actions', hasButton('Reverse'));
+      page.buttonIn('sk-actions', 'Reverse').click();
+      await settle(3);
+      assert.equal(page.prompts.length, 1);
+      assert.equal(page.jobs().length, 0);
+    });
+  }
+
+  // Defect, pinned as it is today: unlike the AVIT close actions, the Reverse prompt does not
+  // trim its answer, so a whitespace-only reason still starts the reversal job.
+  it('Scenario: Given a whitespace-only prompt answer when a closure is reversed then the job '
+    + 'still starts with it', async () => {
+    const page = sidekick({ promptAnswer: '   ', routes: history });
+    await page.show('sk-actions', hasButton('Reverse'));
+    page.buttonIn('sk-actions', 'Reverse').click();
+    await settle(3);
+    assert.deepEqual(page.jobs().map(job => job.body),
+      [{ kind: 'avit-reverse', actionId: 'action-1', reason: '   ' }]);
+  });
+
+  it('Scenario: Given a reason when a closure is reversed then the reversal job carries it',
+    async () => {
+      const page = sidekick({ promptAnswer: 'Closed by mistake', routes: history });
+      await page.show('sk-actions', hasButton('Reverse'));
+      page.buttonIn('sk-actions', 'Reverse').click();
+      await settle(3);
+      assert.deepEqual(page.jobs().map(job => job.body),
+        [{ kind: 'avit-reverse', actionId: 'action-1', reason: 'Closed by mistake' }]);
+    });
+
+  it('Scenario: Given the confirmation is declined when history is purged then nothing is sent',
+    async () => {
+      const page = sidekick({ confirmAnswer: false, routes: history });
+      await page.show('sk-actions', hasButton('Reverse'));
+      page.buttonIn('sk-actions', 'Delete older entries').click();
+      await settle(3);
+      assert.match(page.confirms[0], /^Delete history older than 90 days\?/);
+      const purges = page.requests.filter(request => request.url.endsWith('/purge'));
+      assert.equal(purges.length, 0);
+    });
+});
+
+async function runningTriage() {
+  let state = 'running';
+  const page = sidekick({ routes: {
+    'POST /api/sidekick/jobs': () => ({ jobId: 'job-1' }),
+    'GET /api/sidekick/jobs/job-1': () => ({ state, progress: { triaged: 3 }, log: [],
+      result: { triaged: 3, seeds: 1 } }),
+  } });
+  await page.show('sk-triage', hasButton('Triage all matching findings'));
+  page.buttonIn('sk-triage', 'Triage all matching findings').click();
+  await settle(3);
+  await page.tick();
+  await until(() => Boolean(page.buttonIn('sk-triage', 'Stop')));
+  return { page, finish: () => { state = 'done'; } };
+}
+
+const cancels = page => page.requests.filter(request => request.url.endsWith('/cancel'));
+const polls = page => page.requests.filter(request => request.url === '/api/sidekick/jobs/job-1');
+
+describe('Feature: only the Stop button cancels a server job', () => {
+  it('Scenario: Given a running job when Stop is clicked then the cancel request is sent',
+    async () => {
+      const { page } = await runningTriage();
+      page.buttonIn('sk-triage', 'Stop').click();
+      await settle(3);
+      assert.deepEqual(cancels(page).map(request => request.url),
+        ['/api/sidekick/jobs/job-1/cancel']);
+    });
+
+  // Defect, pinned as it is today: showing the view again rebuilds its body, so the running
+  // job's progress panel and Stop button disappear while the job and its polling continue.
+  it('Scenario: Given a running job when the view is shown again then nothing is cancelled '
+    + 'and its Stop button is gone', async () => {
+    const { page, finish } = await runningTriage();
+    const before = polls(page).length;
+    await page.show('sk-triage', hasButton('Triage all matching findings'));
+    assert.equal(page.buttonIn('sk-triage', 'Stop'), undefined);
+    await page.tick();
+    finish();
+    await page.tick();
+    assert.ok(polls(page).length > before);
+    assert.equal(cancels(page).length, 0);
+  });
+});
+
+describe('Feature: the Sidekick trend chart', () => {
+  const trends = { headline: { posture: 'Improving', delta: -2, percent: -10 },
+    baseline: { created_at: '2026-01-01T00:00:00Z' }, current: { created_at: '2026-02-01T00Z' },
+    likeForLike: false, movers: [],
+    series: [{ date: '2026-01-01', totalVulns: 5 }, { date: '2026-02-01', totalVulns: 3 }] };
+
+  // Defect, pinned as it is today: sidekick.js passes no tooltip, and line() dereferences
+  // options.tooltip on every pointer move, so hovering the chart throws.
+  it('Scenario: Given the trend chart when the pointer moves over it then it throws a '
+    + 'TypeError', async () => {
+    const page = sidekick({ withCharts: true,
+      routes: { 'GET /api/sidekick/trends*': () => trends } });
+    await page.show('sk-trends', root => Boolean(root.querySelector('.chart-hit')));
+    const hit = page.body('sk-trends').querySelector('.chart-hit');
+    // The error comes from the script's own realm, so it is matched by name, not prototype;
+    // the message is matched loosely because its wording belongs to the JavaScript engine.
+    const missingTooltip = { name: 'TypeError', message: /replaceChildren|hidden/ };
+    assert.throws(() => hit.listeners.pointermove({ clientX: 100, clientY: 50 }),
+      missingTooltip);
+    assert.throws(() => hit.listeners.pointerleave({}), missingTooltip);
+    const svg = page.body('sk-trends').querySelector('.chart-svg');
+    assert.equal(svg.getAttribute('aria-label'), 'totalVulns over time');
+  });
+});
