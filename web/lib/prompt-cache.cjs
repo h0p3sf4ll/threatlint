@@ -23,9 +23,23 @@ function cachedSystem(text) {
 }
 
 /**
- * A new message array whose newest user message is a copy with cache_control on its last block (a string
- * content becomes one text block). Every other message, and every other block, is the same reference.
- * When the last message is not a user message or has no content, the copy carries no marker.
+ * Whether a block has content a marker may sit on. The API rejects cache_control on an empty text block, and a
+ * silent Bash command or a Read past the end of a file returns '', so an empty tool result is treated the same:
+ * a text block with empty text, and a tool result whose content is missing, '', or a list of only empty blocks.
+ */
+function hasContent(block) {
+  if (!block || typeof block !== 'object') return false;
+  if (block.type === 'text') return typeof block.text === 'string' && block.text !== '';
+  if (block.type !== 'tool_result') return true;
+  const { content } = block;
+  if (typeof content === 'string') return content !== '';
+  return Array.isArray(content) && content.some(hasContent);
+}
+
+/**
+ * A new message array whose newest user message is a copy with cache_control on its last non-empty block (a
+ * string content becomes one text block). Every other message, and every other block, is the same reference.
+ * When the last message is not a user message or has no non-empty block, the copy carries no marker.
  */
 function withConversationBreakpoint(messages) {
   const result = [...messages];
@@ -38,11 +52,12 @@ function withConversationBreakpoint(messages) {
       ...last,
       content: [{ type: 'text', text: content, cache_control: ephemeral() }],
     };
-  } else if (Array.isArray(content) && content.length) {
-    result[result.length - 1] = {
-      ...last,
-      content: [...content.slice(0, -1), { ...content.at(-1), cache_control: ephemeral() }],
-    };
+  } else if (Array.isArray(content)) {
+    const index = content.findLastIndex(hasContent);
+    if (index < 0) return result;
+    const marked = [...content];
+    marked[index] = { ...content[index], cache_control: ephemeral() };
+    result[result.length - 1] = { ...last, content: marked };
   }
   return result;
 }

@@ -118,6 +118,44 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
     assert.equal(markers(message), 1);
   });
 
+  for (const [label, empty] of [
+    [
+      'a tool result with empty string content',
+      { type: 'tool_result', tool_use_id: 't2', content: '' },
+    ],
+    [
+      'a tool result with an empty content list',
+      { type: 'tool_result', tool_use_id: 't2', content: [] },
+    ],
+    ['a tool result with no content', { type: 'tool_result', tool_use_id: 't2' }],
+    [
+      'a tool result holding only an empty text block',
+      { type: 'tool_result', tool_use_id: 't2', content: [{ type: 'text', text: '' }] },
+    ],
+    ['a text block with empty text', { type: 'text', text: '' }],
+  ]) {
+    it(`Scenario: Given a last user message ending in ${label} after a non-empty tool result when the breakpoint is added then the non-empty result copy is marked and the empty block is the same reference`, () => {
+      const r1 = { type: 'tool_result', tool_use_id: 't1', content: 'one' };
+      const messages = deepFreeze([{ role: 'user', content: [r1, empty] }]);
+      const snapshot = structuredClone(messages);
+      const [message] = withConversationBreakpoint(messages);
+      assert.deepEqual(message.content[0], { ...r1, cache_control: EPHEMERAL });
+      assert.equal(message.content[1], empty);
+      assert.equal(markers(message), 1);
+      assert.deepEqual(messages, snapshot);
+    });
+
+    it(`Scenario: Given a last user message whose only block is ${label} when the breakpoint is added then the result deep-equals the input and has no marker`, () => {
+      const messages = deepFreeze([
+        { role: 'user', content: 'q' },
+        { role: 'user', content: [empty] },
+      ]);
+      const result = withConversationBreakpoint(messages);
+      assert.deepEqual(result, messages);
+      assert.equal(markers(result), 0);
+    });
+  }
+
   for (const [label, last] of [
     ['an assistant message', { role: 'assistant', content: [{ type: 'text', text: 'a' }] }],
     ['a user message with empty string content', { role: 'user', content: '' }],

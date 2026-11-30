@@ -815,6 +815,64 @@ describe('Feature: Claude requests carry prompt-cache breakpoints', () => {
       });
     },
   );
+
+  for (const baseUrl of [DIRECT, GATEWAY]) {
+    it(
+      `Scenario: Given two tool calls on ${baseUrl} where the second tool returns an empty ` +
+        'string when the next request is sent then the non-empty tool result carries the ' +
+        'marker and the empty one carries none',
+      async t => {
+        const requests = stubFetch(t, (_request, index) =>
+          index === 0
+            ? claudeStream([readTool('t0'), readTool('t1')], 'tool_use')
+            : claudeStream([{ type: 'text', text: '# Report' }]),
+        );
+        const report = await runClaude({
+          ...claudeArgs,
+          baseUrl,
+          execute: async (name, input) => (input.file_path === 't1.js' ? '' : `${name}:t0`),
+        });
+        assert.equal(report, '# Report');
+        assert.equal(requests.length, 2);
+        const { body } = requests[1];
+        assert.equal(countMarkers(body), 2);
+        assert.deepEqual(body.messages.at(-1), {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 't0',
+              content: 'Read:t0',
+              cache_control: EPHEMERAL,
+            },
+            { type: 'tool_result', tool_use_id: 't1', content: '' },
+          ],
+        });
+      },
+    );
+  }
+
+  it(
+    'Scenario: Given one tool call on the direct Anthropic API whose tool returns an empty ' +
+      'string when the next request is sent then only the system block carries a marker',
+    async t => {
+      const requests = stubFetch(t, (_request, index) =>
+        index === 0
+          ? claudeStream([readTool('t0')], 'tool_use')
+          : claudeStream([{ type: 'text', text: '# Report' }]),
+      );
+      const report = await runClaude({ ...claudeArgs, baseUrl: DIRECT, execute: async () => '' });
+      assert.equal(report, '# Report');
+      assert.equal(requests.length, 2);
+      const { body } = requests[1];
+      assert.equal(countMarkers(body), 1);
+      assert.deepEqual(body.system[0].cache_control, EPHEMERAL);
+      assert.deepEqual(body.messages.at(-1), {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 't0', content: '' }],
+      });
+    },
+  );
 });
 
 describe('Feature: a gateway or Bedrock that rejects cache_control gets one uncached retry', () => {

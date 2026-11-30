@@ -511,7 +511,8 @@ const promptCache = () => (promptCacheModule ??= require('./prompt-cache.cjs'));
 
 /**
  * One Claude Messages request body. With `cache`, the system block (which caches the tools with it) and the last
- * block of the newest user message carry cache_control; `messages`, the loop's history, is never modified.
+ * non-empty block of the newest user message carry cache_control (an empty tool result is never marked);
+ * `messages`, the loop's history, is never modified.
  * The system prompt and tools are the same bytes on every turn, so later turns read the cached prefix.
  */
 function claudeParams({ model, systemPrompt, messages, effort, cache }) {
