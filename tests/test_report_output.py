@@ -9,7 +9,9 @@ from threatlint import report_output
 def test_missing_converter_falls_back_to_markdown(tmp_path, monkeypatch):
     monkeypatch.setattr(report_output, "_SCRIPTS_SRC", tmp_path / "no-scripts")
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    saved = report_output._save_report("# Synthetic report", tmp_path / "reports", "example", "test")
+    saved = report_output._save_report(
+        "# Synthetic report", tmp_path / "reports", "example", "test"
+    )
     assert saved == tmp_path / "reports" / "example.md"
     assert saved.read_text() == "# Synthetic report"
 
@@ -28,7 +30,9 @@ def test_successful_converter_removes_temporary_markdown(tmp_path, monkeypatch):
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(report_output.subprocess, "run", convert)
-    saved = report_output._save_report("# Synthetic report", tmp_path / "reports", "example", "test")
+    saved = report_output._save_report(
+        "# Synthetic report", tmp_path / "reports", "example", "test"
+    )
     assert saved.suffix == ".pdf" and saved.read_bytes() == b"%PDF-synthetic"
     assert not sources[0].exists()
 

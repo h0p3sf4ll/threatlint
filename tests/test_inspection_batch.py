@@ -1,4 +1,5 @@
 """Read-only tool fan-out uses synthetic work and no provider/network credentials."""
+
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -40,10 +41,15 @@ def test_concurrency_configuration_is_bounded(monkeypatch, invalid):
         run_inspections([], ".", lambda *args: None, lambda _: None)
 
 
-@pytest.mark.parametrize("bad", [
-    [("same", "Read", {}), ("same", "Read", {})],
-    [("one", "Write", {})], [("one", "Read", [])], calls(65),
-])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [("same", "Read", {}), ("same", "Read", {})],
+        [("one", "Write", {})],
+        [("one", "Read", [])],
+        calls(65),
+    ],
+)
 def test_entire_batch_validated_before_dispatch(bad):
     with pytest.raises(RuntimeError):
         run_inspections(bad, ".", lambda *args: pytest.fail("must not execute"), lambda _: None)

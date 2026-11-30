@@ -7,13 +7,26 @@ from threatlint import servicenow_markdown as markdown
 
 
 def test_fields_are_ordered_escaped_and_fenced_without_reinterpreting_evidence():
-    lines = markdown.field_lines({
-        "z": "last", "number": "AVIT0042599", "a": "x|y", "long": "first\n~~~\nlast",
-    })
+    lines = markdown.field_lines(
+        {
+            "z": "last",
+            "number": "AVIT0042599",
+            "a": "x|y",
+            "long": "first\n~~~\nlast",
+        }
+    )
     assert lines == [
-        "| Field | Value |", "|---|---|", "| number | AVIT0042599 |",
-        "| a | x\\|y |", "| z | last |", "", "**long**", "", "~~~text",
-        "first\n~ ~ ~\nlast", "~~~",
+        "| Field | Value |",
+        "|---|---|",
+        "| number | AVIT0042599 |",
+        "| a | x\\|y |",
+        "| z | last |",
+        "",
+        "**long**",
+        "",
+        "~~~text",
+        "first\n~ ~ ~\nlast",
+        "~~~",
     ]
 
 
@@ -25,16 +38,27 @@ def test_inline_length_boundary():
 def test_artifact_has_an_explicit_timestamp_and_preserves_reference_sections():
     result = markdown.avits_markdown(
         "https://example.service-now.com",
-        [{"fields": {"number": "AVIT0042599", "short_description": "Synthetic"},
-          "references": {"vulnerability": {"rule": "synthetic"}}}],
-        ["AVIT0042599"], [], None, retrieved="2026-01-02 03:04 UTC", table="test_table",
+        [
+            {
+                "fields": {"number": "AVIT0042599", "short_description": "Synthetic"},
+                "references": {"vulnerability": {"rule": "synthetic"}},
+            }
+        ],
+        ["AVIT0042599"],
+        [],
+        None,
+        retrieved="2026-01-02 03:04 UTC",
+        table="test_table",
         render_context=lambda item: ["review target"],
     )
     assert "- Source: https://example.service-now.com table `test_table`" in result
     assert "- Retrieved: 2026-01-02 03:04 UTC" in result
     assert "- Not found or not readable: none" in result
     assert "## AVIT0042599 — Synthetic\n\nreview target" in result
-    assert "### Referenced vulnerability\n\n| Field | Value |\n|---|---|\n| rule | synthetic |\n" in result
+    assert (
+        "### Referenced vulnerability\n\n| Field | Value |\n|---|---|\n| rule | synthetic |\n"
+        in result
+    )
 
 
 @pytest.mark.parametrize(
@@ -46,14 +70,18 @@ def test_repository_errors_are_rendered_according_to_the_view(view, expected):
         raise sn.ServiceNowError("missing")
 
     lines = markdown.context_lines(
-        {"fields": {}, "view": view}, finding_kind=lambda item: "sast",
-        repository_target=missing, error_type=sn.ServiceNowError,
+        {"fields": {}, "view": view},
+        finding_kind=lambda item: "sast",
+        repository_target=missing,
+        error_type=sn.ServiceNowError,
     )
     assert f"| Repository | {expected} |" in lines
 
 
 def test_original_formatter_resolves_dependencies_at_call_time(monkeypatch):
-    monkeypatch.setattr(sn, "repository_target", lambda context: {"web_url": "synthetic", "branch": "test"})
+    monkeypatch.setattr(
+        sn, "repository_target", lambda context: {"web_url": "synthetic", "branch": "test"}
+    )
     monkeypatch.setattr(sn, "finding_kind", lambda item: "sca")
     lines = sn._context_lines({"fields": {}})
     assert "| Repository | synthetic |" in lines

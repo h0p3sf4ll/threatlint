@@ -17,15 +17,23 @@ def isolated_org(monkeypatch, tmp_path):
 
 
 def _parameter(monkeypatch, payload):
-    monkeypatch.setattr(parameter_store, "read_parameter", lambda *_args, **_kwargs:
-                        payload if isinstance(payload, str) else json.dumps(payload))
+    monkeypatch.setattr(
+        parameter_store,
+        "read_parameter",
+        lambda *_args, **_kwargs: payload if isinstance(payload, str) else json.dumps(payload),
+    )
 
 
 def test_fresh_bootstrap_persists_only_metadata_and_selected_reference(monkeypatch):
     calls = []
-    payload = {"snowInstance": "https://example.service-now.com", "snowClientIdParameter": "/example/snow/id",
-               "snowClientSecretParameter": "/example/snow/secret", "adoOrganizations": ["example"],
-               "adoPatParameter": "/example/ado/pat", "semgrepTokenParameter": "/example/semgrep/token"}
+    payload = {
+        "snowInstance": "https://example.service-now.com",
+        "snowClientIdParameter": "/example/snow/id",
+        "snowClientSecretParameter": "/example/snow/secret",
+        "adoOrganizations": ["example"],
+        "adoPatParameter": "/example/ado/pat",
+        "semgrepTokenParameter": "/example/semgrep/token",
+    }
 
     def read(name, profile=None, region=None):
         calls.append((name, profile, region))
@@ -34,17 +42,36 @@ def test_fresh_bootstrap_persists_only_metadata_and_selected_reference(monkeypat
     monkeypatch.setattr(parameter_store, "read_parameter", read)
     destination = org_config.bootstrap("/example/org", "appsec", "eu-central-1")
     assert calls == [("/example/org", "appsec", "eu-central-1")]
-    assert json.loads(destination.read_text()) == {**payload, "orgParameter": "/example/org", "awsRegion": "eu-central-1", "awsProfile": "appsec"}
+    assert json.loads(destination.read_text()) == {
+        **payload,
+        "orgParameter": "/example/org",
+        "awsRegion": "eu-central-1",
+        "awsProfile": "appsec",
+    }
     if os.name != "nt":
         assert stat.S_IMODE(destination.stat().st_mode) == 0o600
 
 
 def test_saved_settings_and_environment_keep_precedence(monkeypatch):
-    org_config.path().write_text(json.dumps({"snowInstance": "https://local.service-now.com", "semgrepDeployment": "",
-                                             "repoStore": "local-repositories", "orgParameter": "/previous/org"}))
+    org_config.path().write_text(
+        json.dumps(
+            {
+                "snowInstance": "https://local.service-now.com",
+                "semgrepDeployment": "",
+                "repoStore": "local-repositories",
+                "orgParameter": "/previous/org",
+            }
+        )
+    )
     monkeypatch.setenv("THREATLINT_SNOW_INSTANCE", "https://environment.service-now.com")
-    _parameter(monkeypatch, {"snowInstance": "https://imported.service-now.com", "semgrepDeployment": "imported-deployment",
-                             "repoStore": "imported-repositories"})
+    _parameter(
+        monkeypatch,
+        {
+            "snowInstance": "https://imported.service-now.com",
+            "semgrepDeployment": "imported-deployment",
+            "repoStore": "imported-repositories",
+        },
+    )
     org_config.bootstrap("/example/org")
     saved = json.loads(org_config.path().read_text())
     assert saved["snowInstance"] == "https://local.service-now.com"
@@ -62,18 +89,27 @@ def test_region_uses_app_environment_then_saved_then_legacy_default(monkeypatch)
     assert org_config.aws_region() == "ap-south-1"
 
 
-@pytest.mark.parametrize("payload", [
-    {"clientSecret": "synthetic-secret"}, {"unsupported": "synthetic-secret"}, [],
-    {"snowInstance": ["https://example.service-now.com"]}, {"adoOrganizations": [7]},
-    {"adoOrganizations": "example"}, {"semgrepTokenParameter": False},
-    {"snowInstance": "http://example.service-now.com"},
-    {"snowInstance": "https://user:synthetic-secret@example.service-now.com"},
-    {"snowInstance": "https://example.service-now.com/#fragment"}, {"awsRegion": "--debug"},
-    {"snowInstance": "https://example.service-now.com:invalid"}, {"ssoUrl": "https://exa mple.com"},
-    {"snowClientSecretParameter": "--debug"},
-    {"awsProfile": "--debug"},
-    "malformed-synthetic-secret",
-])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"clientSecret": "synthetic-secret"},
+        {"unsupported": "synthetic-secret"},
+        [],
+        {"snowInstance": ["https://example.service-now.com"]},
+        {"adoOrganizations": [7]},
+        {"adoOrganizations": "example"},
+        {"semgrepTokenParameter": False},
+        {"snowInstance": "http://example.service-now.com"},
+        {"snowInstance": "https://user:synthetic-secret@example.service-now.com"},
+        {"snowInstance": "https://example.service-now.com/#fragment"},
+        {"awsRegion": "--debug"},
+        {"snowInstance": "https://example.service-now.com:invalid"},
+        {"ssoUrl": "https://exa mple.com"},
+        {"snowClientSecretParameter": "--debug"},
+        {"awsProfile": "--debug"},
+        "malformed-synthetic-secret",
+    ],
+)
 def test_invalid_metadata_is_never_saved_or_echoed(monkeypatch, payload):
     _parameter(monkeypatch, payload)
     with pytest.raises(parameter_store.ParameterStoreError) as caught:
@@ -137,6 +173,8 @@ def test_metadata_update_preserves_unrelated_settings_on_atomic_failure(monkeypa
 
     monkeypatch.setattr(org_config.os, "replace", fail_replace)
     with pytest.raises(parameter_store.ParameterStoreError, match="could not be saved"):
-        org_config.update_metadata({"adoPatParameter": "/example/pat", "adoOrganizations": ["contoso"]})
+        org_config.update_metadata(
+            {"adoPatParameter": "/example/pat", "adoOrganizations": ["contoso"]}
+        )
     assert org_config.path().read_text() == original
     assert list(org_config.path().parent.glob(".org-*.tmp")) == []

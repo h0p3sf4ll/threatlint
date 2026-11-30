@@ -459,7 +459,11 @@ def test_given_a_validator_that_declares_a_port_when_requested_then_only_that_po
     client.request("GET", f"https://{ALLOWED_HOST}:8443/v1/whoami")
 
     assert [request.host for request in opener.requests] == [f"{ALLOWED_HOST}:8443"]
-    for elsewhere in (ALLOWED_URL, f"https://{ALLOWED_HOST}:443/v1", f"https://{ALLOWED_HOST}:9443/v1"):
+    for elsewhere in (
+        ALLOWED_URL,
+        f"https://{ALLOWED_HOST}:443/v1",
+        f"https://{ALLOWED_HOST}:9443/v1",
+    ):
         with pytest.raises(HostNotAllowed):
             client.request("GET", elsewhere)
     assert len(opener.requests) == 1
@@ -934,7 +938,10 @@ def test_given_a_secret_in_the_url_of_a_refused_host_when_blocked_then_only_the_
 @pytest.mark.parametrize(
     ("url", "detail"),
     [
-        (f"{ALLOWED_HOST}/v1/check?token={SECRET}", "blocked: only https URLs are allowed for validation"),
+        (
+            f"{ALLOWED_HOST}/v1/check?token={SECRET}",
+            "blocked: only https URLs are allowed for validation",
+        ),
         (f"https:{ALLOWED_HOST}/v1/check?token={SECRET}", "blocked: the URL has no host"),
         (f"https:///v1/check?token={SECRET}", "blocked: the URL has no host"),
     ],

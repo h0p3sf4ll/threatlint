@@ -35,21 +35,62 @@ def parser(monkeypatch, tmp_path):
     [
         (["avit", "fetch", AVIT, "-o", "r.md"], "avit_command", "fetch"),
         (["avit", "checkout", AVIT, "--dir", "checkout"], "avit_command", "checkout"),
-        (["avit", "resolve", AVIT, "--report", "r.md", "--docx", "r.docx"], "avit_command", "resolve"),
+        (
+            ["avit", "resolve", AVIT, "--report", "r.md", "--docx", "r.docx"],
+            "avit_command",
+            "resolve",
+        ),
         (["avit", "semgrep", AVIT, "--line", "42"], "line", 42),
         (["avit", "note", AVIT, "--message", "synthetic"], "avit_command", "note"),
         (["avit", "close-removed", AVIT, "--yes"], "yes", True),
-        (["avit", "fix-pr", AVIT, "--report", "r.md", "--checkout", "repo", "--target", "target.json", "--yes"], "avit_command", "fix-pr"),
-        (["avit", "prepare-fix", AVIT, "--report", "r.md", "--checkout", "repo", "--target", "target.json", "--aws-profile", "fixture"], "avit_command", "prepare-fix"),
+        (
+            [
+                "avit",
+                "fix-pr",
+                AVIT,
+                "--report",
+                "r.md",
+                "--checkout",
+                "repo",
+                "--target",
+                "target.json",
+                "--yes",
+            ],
+            "avit_command",
+            "fix-pr",
+        ),
+        (
+            [
+                "avit",
+                "prepare-fix",
+                AVIT,
+                "--report",
+                "r.md",
+                "--checkout",
+                "repo",
+                "--target",
+                "target.json",
+                "--aws-profile",
+                "fixture",
+            ],
+            "avit_command",
+            "prepare-fix",
+        ),
         (["semgrep", "login", "--token-stdin"], "token_stdin", True),
         (["semgrep", "status"], "semgrep_command", "status"),
         (["semgrep", "logout"], "semgrep_command", "logout"),
-        (["semgrep", "rule-base", "synthetic.rule", "--kind", "sast", "-o", "r.yaml"], "kind", "sast"),
+        (
+            ["semgrep", "rule-base", "synthetic.rule", "--kind", "sast", "-o", "r.yaml"],
+            "kind",
+            "sast",
+        ),
         (["sctask", "avits", TASK], "sctask_command", "avits"),
         (["sctask", "close", TASK, "--leave-open"], "leave_open", True),
     ],
 )
-def test_original_parser_surfaces_keep_subcommands_flags_and_defaults(parser, arguments, field, expected):
+def test_original_parser_surfaces_keep_subcommands_flags_and_defaults(
+    parser, arguments, field, expected
+):
     args = parser.parse_args(arguments)
     assert getattr(args, field) == expected
 
@@ -58,7 +99,9 @@ def test_fetch_dispatch_uses_original_collaborators(monkeypatch, tmp_path, capsy
     output = tmp_path / "findings.md"
     args = SimpleNamespace(avit_command="fetch", numbers=[AVIT], avit=[], output=str(output))
     monkeypatch.setattr(sn, "requested_avits", lambda args: args.avit)
-    monkeypatch.setattr(sn, "collect_avits", lambda args, numbers: ("synthetic", "\n".join(numbers)))
+    monkeypatch.setattr(
+        sn, "collect_avits", lambda args, numbers: ("synthetic", "\n".join(numbers))
+    )
     assert sn.cmd_avit(args) == 0
     assert output.read_text() == AVIT
     assert "AVIT findings written" in capsys.readouterr().out
@@ -66,8 +109,13 @@ def test_fetch_dispatch_uses_original_collaborators(monkeypatch, tmp_path, capsy
 
 @pytest.mark.parametrize(
     ("command", "handler"),
-    [("checkout", "cmd_checkout"), ("resolve", "cmd_resolve"), ("semgrep", "cmd_semgrep"),
-     ("note", "cmd_note"), ("close-removed", "cmd_close_removed")],
+    [
+        ("checkout", "cmd_checkout"),
+        ("resolve", "cmd_resolve"),
+        ("semgrep", "cmd_semgrep"),
+        ("note", "cmd_note"),
+        ("close-removed", "cmd_close_removed"),
+    ],
 )
 def test_dispatch_resolves_patched_original_handlers(monkeypatch, command, handler):
     sentinel = lambda args: 17
@@ -82,7 +130,9 @@ def test_collection_uses_the_original_interactive_fallback(monkeypatch):
 
     seen = []
     monkeypatch.setattr(sn, "resolve_credentials", missing)
-    monkeypatch.setattr(sn, "_prompt_credentials", lambda reason: ("synthetic-id", "synthetic-secret"))
+    monkeypatch.setattr(
+        sn, "_prompt_credentials", lambda reason: ("synthetic-id", "synthetic-secret")
+    )
     monkeypatch.setattr(sn, "load_avits", lambda *args: seen.append(args) or ("report", 1, [], []))
     args = SimpleNamespace(snow_instance=INSTANCE, aws_profile=None)
     assert sn.collect_avits(args, [AVIT]) == (f"ServiceNow AVITs ({AVIT})", "report")
@@ -95,7 +145,10 @@ def test_semgrep_login_keeps_stdin_and_deployment_storage_seams(monkeypatch):
     monkeypatch.setattr(sp, "deployment", lambda value, wanted: {"id": 7, "name": wanted})
     seen = []
     monkeypatch.setattr(sp, "save_token", lambda *args: seen.append(args) or "synthetic store")
-    assert sp.login(deployment_slug="synthetic", from_stdin=True) == "synthetic store (deployment synthetic)"
+    assert (
+        sp.login(deployment_slug="synthetic", from_stdin=True)
+        == "synthetic store (deployment synthetic)"
+    )
     assert seen == [(token, "7")]
 
 
@@ -113,7 +166,9 @@ def test_semgrep_rule_base_keeps_original_api_seams(monkeypatch, tmp_path):
     monkeypatch.setattr(sp, "resolve_token", lambda profile: ("synthetic", "fixture"))
     monkeypatch.setattr(sp, "deployment", lambda token: {"id": 7})
     monkeypatch.setattr(sp, "rule_base", lambda *args: ("rules: []\n", "synthetic base"))
-    args = SimpleNamespace(semgrep_command="rule-base", aws_profile=None, rule="r", kind="sast", output=str(output))
+    args = SimpleNamespace(
+        semgrep_command="rule-base", aws_profile=None, rule="r", kind="sast", output=str(output)
+    )
     assert sp.cmd_semgrep(args) == 0
     assert output.read_text() == "# Tuning base: synthetic base\nrules: []\n"
 
@@ -160,6 +215,8 @@ def test_avit_dispatch_cleanup_uses_the_original_cleanup_seam(monkeypatch, fails
             raise ar.ResolveError("synthetic failure")
         return 9
 
-    args = SimpleNamespace(avit_command="resolve", checkout="synthetic checkout", keep_checkout=keep)
+    args = SimpleNamespace(
+        avit_command="resolve", checkout="synthetic checkout", keep_checkout=keep
+    )
     assert ar.run(handler, args) == (1 if fails else 9)
     assert seen == ([] if keep else ["synthetic checkout"])

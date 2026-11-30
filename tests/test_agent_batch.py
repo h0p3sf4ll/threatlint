@@ -19,9 +19,20 @@ from threatlint.cli import build_parser, cmd_run
 
 def arguments(tmp_path, targets=None, *extra):
     source = tmp_path / "targets.json"
-    source.write_text(json.dumps(targets if targets is not None else ["src/auth", "src/api"]), encoding="utf-8")
-    return build_parser().parse_args(["run", "auth-review", "--targets-file", str(source),
-                                     "--output-dir", str(tmp_path / "reports"), *extra])
+    source.write_text(
+        json.dumps(targets if targets is not None else ["src/auth", "src/api"]), encoding="utf-8"
+    )
+    return build_parser().parse_args(
+        [
+            "run",
+            "auth-review",
+            "--targets-file",
+            str(source),
+            "--output-dir",
+            str(tmp_path / "reports"),
+            *extra,
+        ]
+    )
 
 
 def _synthetic_child_diagnostics(reports):
@@ -33,7 +44,9 @@ def _synthetic_child_diagnostics(reports):
                 manifest = json.loads(handle.read(65536))
             statuses = {"queued", "running", "complete", "error", "cancelled"}
             batch_status = manifest.get("status")
-            lines.append(f"batch status: {batch_status if batch_status in {'complete', 'error'} else 'unrecorded'}")
+            lines.append(
+                f"batch status: {batch_status if batch_status in {'complete', 'error'} else 'unrecorded'}"
+            )
             for scope in manifest.get("scopes", [])[:2]:
                 number, status = scope.get("scope"), scope.get("status")
                 if type(number) is int and status in statuses:
@@ -47,8 +60,11 @@ def _synthetic_child_diagnostics(reports):
                     handle.seek(max(0, handle.tell() - 8192))
                     detail = handle.read(8192).decode("utf-8", errors="replace")
                 detail = detail.replace("fixture-private", "[redacted]")
-                detail = re.sub(r"(?im)^.*(?:authorization|api[_-]?key|client[_-]?secret|(?:access|refresh)[_-]?token|password).*$",
-                                "[redacted credential-related line]", detail)
+                detail = re.sub(
+                    r"(?im)^.*(?:authorization|api[_-]?key|client[_-]?secret|(?:access|refresh)[_-]?token|password).*$",
+                    "[redacted credential-related line]",
+                    detail,
+                )
                 detail = re.sub(r"(?i)\bBearer\s+[^\s'\",}]+", "Bearer [redacted]", detail)
                 lines.append(f"scope-{number:03d}/execution.log (last 8192 bytes):\n{detail}")
             except OSError:
@@ -60,22 +76,48 @@ def test_synthetic_child_diagnostics_are_bounded_and_redacted(tmp_path):
     batch = tmp_path / "threatlint-auth-review-batch-fixture"
     scope = batch / "scope-001"
     scope.mkdir(parents=True)
-    (batch / "batch.json").write_text(json.dumps({"status": "error", "scopes": [
-        {"scope": 1, "status": "error", "target": "not included"}]}), encoding="utf-8")
-    (scope / "execution.log").write_text("omitted prefix\n" + "x" * 9000 +
-        "\nAuthorization: Bearer header-private\napi_key=key-private\nfixture-private\nBearer bare-private\nModuleNotFoundError: synthetic-module\n",
-        encoding="utf-8")
+    (batch / "batch.json").write_text(
+        json.dumps(
+            {
+                "status": "error",
+                "scopes": [{"scope": 1, "status": "error", "target": "not included"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (scope / "execution.log").write_text(
+        "omitted prefix\n"
+        + "x" * 9000
+        + "\nAuthorization: Bearer header-private\napi_key=key-private\nfixture-private\nBearer bare-private\nModuleNotFoundError: synthetic-module\n",
+        encoding="utf-8",
+    )
     detail = _synthetic_child_diagnostics(tmp_path)
     assert "batch status: error" in detail and "scope 1: error" in detail
     assert "ModuleNotFoundError: synthetic-module" in detail
     assert len(detail) < 9000
-    for omitted in ("omitted prefix", "not included", "header-private", "key-private", "fixture-private", "bare-private"):
+    for omitted in (
+        "omitted prefix",
+        "not included",
+        "header-private",
+        "key-private",
+        "fixture-private",
+        "bare-private",
+    ):
         assert omitted not in detail
 
 
-@pytest.mark.parametrize("extra", [["--workers", "0"], ["--workers", "9"], ["--workers", "-1"],
-                                   ["--max-model-runs", "1"], ["--max-model-runs", "65"],
-                                   ["--target", "duplicate"], ["--resolve-avits", "--yes"]])
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--workers", "0"],
+        ["--workers", "9"],
+        ["--workers", "-1"],
+        ["--max-model-runs", "1"],
+        ["--max-model-runs", "65"],
+        ["--target", "duplicate"],
+        ["--resolve-avits", "--yes"],
+    ],
+)
 def test_invalid_plans_fail_before_dispatch_or_output(tmp_path, extra):
     args = arguments(tmp_path, None, *extra)
     with pytest.raises(ValueError):
@@ -83,7 +125,9 @@ def test_invalid_plans_fail_before_dispatch_or_output(tmp_path, extra):
     assert not (tmp_path / "reports").exists()
 
 
-@pytest.mark.parametrize("targets", [[], [""], ["a", "a"], ["a", 2], ["a\0b"], ["x" * 12001], "src"])
+@pytest.mark.parametrize(
+    "targets", [[], [""], ["a", "a"], ["a", 2], ["a\0b"], ["x" * 12001], "src"]
+)
 def test_scope_manifest_is_bounded_and_unambiguous(tmp_path, targets):
     with pytest.raises(ValueError):
         agent_batch.load_targets(arguments(tmp_path, targets))
@@ -98,7 +142,14 @@ def test_upstream_and_runtime_scopes_cannot_be_partitioned(tmp_path):
 
 
 def test_parallel_scope_reports_have_distinct_destinations_and_stable_manifest(tmp_path):
-    args = arguments(tmp_path, ["src/a", "src/b", "src/c", "src/d"], "--workers", "2", "--api-key", "fixture-private")
+    args = arguments(
+        tmp_path,
+        ["src/a", "src/b", "src/c", "src/d"],
+        "--workers",
+        "2",
+        "--api-key",
+        "fixture-private",
+    )
     barrier = threading.Barrier(2)
     seen = []
 
@@ -148,7 +199,12 @@ def test_failed_scope_cancels_and_drains_peers_without_dispatching_queued_scopes
 
 def test_local_child_is_reaped_on_cancellation(tmp_path):
     marker = tmp_path / "started"
-    command = [sys.executable, "-c", "import pathlib,sys,time; pathlib.Path(sys.argv[1]).write_text('started'); time.sleep(60)", str(marker)]
+    command = [
+        sys.executable,
+        "-c",
+        "import pathlib,sys,time; pathlib.Path(sys.argv[1]).write_text('started'); time.sleep(60)",
+        str(marker),
+    ]
     stop = threading.Event()
     with ThreadPoolExecutor(max_workers=1) as pool:
         running = pool.submit(agent_batch.run_child, command, dict(os.environ), tmp_path, stop)
@@ -179,7 +235,18 @@ def test_packaged_cli_children_use_scoped_targets_and_produce_reports(tmp_path, 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append((body, self.headers.get("Authorization")))
-            payload = json.dumps({"choices": [{"delta": {"content": "# Security Review\n\nNo candidate findings in the synthetic scope."}, "finish_reason": "stop"}]})
+            payload = json.dumps(
+                {
+                    "choices": [
+                        {
+                            "delta": {
+                                "content": "# Security Review\n\nNo candidate findings in the synthetic scope."
+                            },
+                            "finish_reason": "stop",
+                        }
+                    ]
+                }
+            )
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
@@ -190,8 +257,18 @@ def test_packaged_cli_children_use_scoped_targets_and_produce_reports(tmp_path, 
     thread.start()
     monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[1] / "src"))
     monkeypatch.chdir(tmp_path)
-    args = arguments(tmp_path, ["src/auth", "src/api"], "--workers", "2", "--model", "fixture",
-                     "--base-url", f"http://127.0.0.1:{server.server_port}/v1", "--api-key", "fixture-private")
+    args = arguments(
+        tmp_path,
+        ["src/auth", "src/api"],
+        "--workers",
+        "2",
+        "--model",
+        "fixture",
+        "--base-url",
+        f"http://127.0.0.1:{server.server_port}/v1",
+        "--api-key",
+        "fixture-private",
+    )
     try:
         assert agent_batch.run_batch(args) == 0, _synthetic_child_diagnostics(tmp_path / "reports")
     finally:
@@ -203,7 +280,11 @@ def test_packaged_cli_children_use_scoped_targets_and_produce_reports(tmp_path, 
     prompts = [body["messages"][-1]["content"] for body, _ in requests]
     assert sum("Focus area / target: src/auth" in prompt for prompt in prompts) == 1
     assert sum("Focus area / target: src/api" in prompt for prompt in prompts) == 1
-    reports = [item for item in (tmp_path / "reports").glob("*/scope-*/*") if item.suffix in (".md", ".pdf")]
+    reports = [
+        item
+        for item in (tmp_path / "reports").glob("*/scope-*/*")
+        if item.suffix in (".md", ".pdf")
+    ]
     assert len(reports) == 2
 
 
@@ -211,9 +292,11 @@ def test_packaged_cli_children_use_scoped_targets_and_produce_reports(tmp_path, 
 @pytest.mark.parametrize("exit_code", [0, 1])
 def test_exited_leader_cannot_leave_a_running_descendant(tmp_path, exit_code):
     child_pid = tmp_path / "descendant.pid"
-    leader = ("import pathlib,subprocess,sys; "
-              "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
-              "pathlib.Path(sys.argv[1]).write_text(str(child.pid)); sys.exit(int(sys.argv[2]))")
+    leader = (
+        "import pathlib,subprocess,sys; "
+        "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
+        "pathlib.Path(sys.argv[1]).write_text(str(child.pid)); sys.exit(int(sys.argv[2]))"
+    )
     command = [sys.executable, "-c", leader, str(child_pid), str(exit_code)]
     if exit_code:
         with pytest.raises(RuntimeError, match="Scope review failed"):
@@ -223,7 +306,9 @@ def test_exited_leader_cannot_leave_a_running_descendant(tmp_path, exit_code):
     pid = int(child_pid.read_text())
     try:
         for _ in range(100):
-            state = subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True, check=False).stdout.strip()
+            state = subprocess.run(
+                ["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True, check=False
+            ).stdout.strip()
             if not state or state.startswith("Z"):
                 break  # A terminated orphan may await its platform's reaper.
             threading.Event().wait(0.02)

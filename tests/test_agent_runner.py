@@ -7,9 +7,16 @@ from threatlint import agent_runner, agent_tools, cli
 
 
 def event(delta=None, finish=None):
-    return "data: " + json.dumps({"choices": [{
-        "delta": delta or {}, "finish_reason": finish,
-    }]})
+    return "data: " + json.dumps(
+        {
+            "choices": [
+                {
+                    "delta": delta or {},
+                    "finish_reason": finish,
+                }
+            ]
+        }
+    )
 
 
 def test_stream_turn_merges_fragmented_tool_calls_and_text(capsys):
@@ -17,21 +24,45 @@ def test_stream_turn_merges_fragmented_tool_calls_and_text(capsys):
     turn.feed_line(": keep-alive")
     turn.feed_line("data: malformed")
     turn.feed_line(event({"content": "Hello"}))
-    turn.feed_line(event({"tool_calls": [{
-        "index": 0, "id": "call_1", "function": {"name": "Read", "arguments": '{"file_'},
-    }]}))
-    turn.feed_line(event({"tool_calls": [{
-        "index": 0, "function": {"arguments": 'path":"app.py"}'},
-    }]}, finish="tool_calls"))
+    turn.feed_line(
+        event(
+            {
+                "tool_calls": [
+                    {
+                        "index": 0,
+                        "id": "call_1",
+                        "function": {"name": "Read", "arguments": '{"file_'},
+                    }
+                ]
+            }
+        )
+    )
+    turn.feed_line(
+        event(
+            {
+                "tool_calls": [
+                    {
+                        "index": 0,
+                        "function": {"arguments": 'path":"app.py"}'},
+                    }
+                ]
+            },
+            finish="tool_calls",
+        )
+    )
     turn.feed_line("data: [DONE]")
     turn.feed_line(event({"content": "ignored"}))
     assert turn.done and turn.finish_reason == "tool_calls"
     assert turn.assistant_message() == {
-        "role": "assistant", "content": "Hello",
-        "tool_calls": [{
-            "id": "call_1", "type": "function",
-            "function": {"name": "Read", "arguments": '{"file_path":"app.py"}'},
-        }],
+        "role": "assistant",
+        "content": "Hello",
+        "tool_calls": [
+            {
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": "Read", "arguments": '{"file_path":"app.py"}'},
+            }
+        ],
     }
     assert capsys.readouterr().out == "Hello"
 
@@ -53,10 +84,14 @@ def test_agent_loop_records_tool_response_then_finishes(monkeypatch, tmp_path):
 
     monkeypatch.setattr(agent_runner, "_stream_turn", stream)
     monkeypatch.setattr(agent_runner, "_execute_tool", lambda root, name, args: "source text")
-    result = agent_runner._run_agent("http://unused", "synthetic-model", "system", "user", str(tmp_path))
+    result = agent_runner._run_agent(
+        "http://unused", "synthetic-model", "system", "user", str(tmp_path)
+    )
     assert result == "Report."
     assert requests[1][-1] == {
-        "role": "tool", "tool_call_id": "read_1", "content": "source text",
+        "role": "tool",
+        "tool_call_id": "read_1",
+        "content": "source text",
     }
 
 
@@ -75,7 +110,9 @@ def test_agent_iteration_budget_is_preserved(monkeypatch, tmp_path):
 def test_invalid_tool_arguments_do_not_execute(monkeypatch, tmp_path, arguments):
     turn = agent_runner._StreamTurn()
     turn.calls[0] = {"id": "read", "name": "Read", "args": arguments}
-    monkeypatch.setattr(agent_runner, "_execute_tool", lambda *args: pytest.fail("invalid input executed"))
+    monkeypatch.setattr(
+        agent_runner, "_execute_tool", lambda *args: pytest.fail("invalid input executed")
+    )
     with pytest.raises(RuntimeError, match="invalid inspection tool"):
         agent_runner._run_tool_calls(turn, str(tmp_path))
 

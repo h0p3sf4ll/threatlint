@@ -28,8 +28,12 @@ def test_aliases_and_metric_conversion_preserve_imported_row_shape():
     rows = report_import.import_rows(table[1:], columns, "default", store.METRICS)
     assert len(rows) == 2
     assert rows[0] == {
-        "repository": "api", "project": "P", "organization": "other", "status": "complete",
-        "repo_manager": "Owner", "director": "",
+        "repository": "api",
+        "project": "P",
+        "organization": "other",
+        "status": "complete",
+        "repo_manager": "Owner",
+        "director": "",
         **{metric: None for metric in store.METRICS},
         "open_secrets": 2,
     }
@@ -47,8 +51,11 @@ def test_extra_cells_and_duplicate_columns_keep_existing_last_column_wins():
 
 @pytest.mark.parametrize(
     ("table", "message"),
-    [([], "header but no rows"), ([["repo", "project"]], "header but no rows"),
-     ([["repo"], ["r"]], "repository and project columns")],
+    [
+        ([], "header but no rows"),
+        ([["repo", "project"]], "header but no rows"),
+        ([["repo"], ["r"]], "repository and project columns"),
+    ],
 )
 def test_bad_workbook_shape(table, message):
     with pytest.raises(SidekickError, match=message):
@@ -64,7 +71,9 @@ def test_import_preserves_reader_and_normalizer_monkeypatch_seams(monkeypatch, t
     monkeypatch.setenv("THREATLINT_HOME", str(tmp_path))
     monkeypatch.setattr(reports, "read_xlsx", lambda path: [["custom", "Project"], ["r", "p"]])
     normalize = reports._norm
-    monkeypatch.setattr(reports, "_norm", lambda header: "repository" if header == "custom" else normalize(header))
+    monkeypatch.setattr(
+        reports, "_norm", lambda header: "repository" if header == "custom" else normalize(header)
+    )
     monkeypatch.setattr(store, "default_organization", lambda: "synthetic")
     source = tmp_path / "synthetic.xlsx"
     source.write_bytes(b"synthetic workbook; reader is mocked")

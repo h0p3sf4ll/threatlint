@@ -15,15 +15,29 @@ def native_file(monkeypatch, tmp_path):
     return path
 
 
-@pytest.mark.parametrize("value", ["synthetic-native-token-123456", "'synthetic-native-token-123456'", '"synthetic-native-token-123456" # login'])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "synthetic-native-token-123456",
+        "'synthetic-native-token-123456'",
+        '"synthetic-native-token-123456" # login',
+    ],
+)
 def test_native_login_scalar(native_file, value):
     native_file.write_text(f"api_token: {value}\nanonymous_user_id: example\n")
     assert credentials.native_token() == ("synthetic-native-token-123456", str(native_file))
 
 
-@pytest.mark.parametrize("contents", ["api_token: null\n", "api_token: *anchor\n", "api_token: !!str secret\n",
-                                        "other:\n  api_token: synthetic-native-token-123456\n",
-                                        "api_token: synthetic-native-token-123456\napi_token: synthetic-other-token-123456\n"])
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "api_token: null\n",
+        "api_token: *anchor\n",
+        "api_token: !!str secret\n",
+        "other:\n  api_token: synthetic-native-token-123456\n",
+        "api_token: synthetic-native-token-123456\napi_token: synthetic-other-token-123456\n",
+    ],
+)
 def test_native_login_rejects_non_scalar_or_duplicate_keys(native_file, contents):
     native_file.write_text(contents)
     assert credentials.native_token() == ("", "")
@@ -31,7 +45,9 @@ def test_native_login_rejects_non_scalar_or_duplicate_keys(native_file, contents
 
 def test_token_precedence_and_no_copy(native_file, monkeypatch):
     native_file.write_text("api_token: synthetic-native-token-123456\n")
-    monkeypatch.setattr(sp, "parameter_store_token", lambda *_: pytest.fail("native login precedes SSM"))
+    monkeypatch.setattr(
+        sp, "parameter_store_token", lambda *_: pytest.fail("native login precedes SSM")
+    )
     assert sp.resolve_token() == ("synthetic-native-token-123456", str(native_file))
     assert not sp.store_path().exists()
     sp.save_token("synthetic-saved-token-123456")

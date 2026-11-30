@@ -35,9 +35,13 @@ def test_fixture_names_never_overwrite_the_rule(target, expected):
 
 @pytest.mark.parametrize(
     ("rule", "target", "expected"),
-    [("", "Dockerfile", True), ("", "src/a.py", False), ("", "", False),
-     ("paths:\n  include:\n    - Info.plist\n", "Info.plist", True),
-     ("paths:\n  include:\n    - '*.py'\n", "a.py", False)],
+    [
+        ("", "Dockerfile", True),
+        ("", "src/a.py", False),
+        ("", "", False),
+        ("paths:\n  include:\n    - Info.plist\n", "Info.plist", True),
+        ("paths:\n  include:\n    - '*.py'\n", "a.py", False),
+    ],
 )
 def test_only_name_sensitive_fixtures_need_a_target_named_copy(rule, target, expected):
     assert text.needs_named_fixture(rule, target) is expected
@@ -78,10 +82,14 @@ def test_exclusions_preserve_exact_payloads_but_ignore_indentation():
 
 
 def test_multiline_constraints_and_each_prior_sanitizer_survive_an_extension():
-    live = ("    pattern-sanitizers:\n      - pattern: safe_a(...)\n      - pattern: safe_b(...)\n"
-            "    patterns:\n      - pattern-not-inside: |\n          with validated():\n              ...\n")
+    live = (
+        "    pattern-sanitizers:\n      - pattern: safe_a(...)\n      - pattern: safe_b(...)\n"
+        "    patterns:\n      - pattern-not-inside: |\n          with validated():\n              ...\n"
+    )
     proposed = live.replace("    patterns:", "      - pattern: safe_c(...)\n    patterns:")
     assert set(text.exclusions(live)).issubset(text.exclusions(proposed))
     changed = proposed.replace("with validated()", "with differently_validated()")
     assert not set(text.exclusions(live)).issubset(text.exclusions(changed))
-    assert not set(text.exclusions(live)).issubset(text.exclusions(proposed.replace("safe_b(...)", "safe_c(...)")))
+    assert not set(text.exclusions(live)).issubset(
+        text.exclusions(proposed.replace("safe_b(...)", "safe_c(...)"))
+    )

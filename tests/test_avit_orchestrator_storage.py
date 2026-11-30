@@ -67,9 +67,15 @@ def test_serialization_failure_preserves_old_state(tmp_path):
     assert list(tmp_path.iterdir()) == [path]
 
 
-@pytest.mark.parametrize("contents", [
-    "{broken", "[]", '{"queue": null}', '{"queue": [{"status": "invalid"}]}',
-])
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "{broken",
+        "[]",
+        '{"queue": null}',
+        '{"queue": [{"status": "invalid"}]}',
+    ],
+)
 def test_bad_existing_state_is_not_silently_discarded(tmp_path, caplog, contents):
     path = tmp_path / "state.json"
     path.write_text(contents)

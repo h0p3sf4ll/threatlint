@@ -29,12 +29,16 @@ def test_tls_bundle_combines_only_synthetic_roots_and_is_cached(monkeypatch, tmp
     monkeypatch.setattr(tls, "_built", False)
     monkeypatch.setattr(tls, "_bundle", None)
     monkeypatch.setattr(tls, "_os_roots", lambda: ["invalid", root])
-    monkeypatch.setattr(tls.ssl, "get_default_verify_paths", lambda: types.SimpleNamespace(cafile=str(default)))
+    monkeypatch.setattr(
+        tls.ssl, "get_default_verify_paths", lambda: types.SimpleNamespace(cafile=str(default))
+    )
     shared = tmp_path / "home" / "ca-bundle.pem"
     shared.parent.mkdir()
     shared.write_text("existing shared bundle", encoding="utf-8")
     cleanup = []
-    monkeypatch.setattr(tls.atexit, "register", lambda callback, path: cleanup.append((callback, path)))
+    monkeypatch.setattr(
+        tls.atexit, "register", lambda callback, path: cleanup.append((callback, path))
+    )
     path = tls.ca_bundle()
     assert Path(path).parent == shared.parent
     assert Path(path).name.startswith(f"ca-bundle-{os.getpid()}-")
@@ -43,7 +47,9 @@ def test_tls_bundle_combines_only_synthetic_roots_and_is_cached(monkeypatch, tmp
     assert Path(path).read_text() == root + "\nsynthetic-default"
     if os.name == "posix":
         assert Path(path).stat().st_mode & 0o777 == 0o600
-    monkeypatch.setattr(tls, "_os_roots", lambda: pytest.fail("A cached bundle must not reread OS roots"))
+    monkeypatch.setattr(
+        tls, "_os_roots", lambda: pytest.fail("A cached bundle must not reread OS roots")
+    )
     assert tls.ca_bundle() == path
     assert len(cleanup) == 1
     cleanup[0][0](cleanup[0][1])
@@ -51,7 +57,9 @@ def test_tls_bundle_combines_only_synthetic_roots_and_is_cached(monkeypatch, tmp
     assert shared.read_text() == "existing shared bundle"
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows concurrent certificate bundle reader regression")
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="Windows concurrent certificate bundle reader regression"
+)
 def test_tls_concurrent_windows_child_imports_load_private_bundles(tmp_path):
     """Real SSL readers must not share a path another process can replace."""
     shared_home = tmp_path / "shared-home"
@@ -84,8 +92,15 @@ wait_for('finish')
     bundles = []
     try:
         for number in range(3):
-            children.append(subprocess.Popen([sys.executable, "-c", program, str(tmp_path), str(number)],
-                                             env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+            children.append(
+                subprocess.Popen(
+                    [sys.executable, "-c", program, str(tmp_path), str(number)],
+                    env=environment,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+            )
         for phase in ("ready", "loaded"):
             deadline = time.monotonic() + 30
             while not all((tmp_path / f"{number}.{phase}").exists() for number in range(3)):
@@ -97,7 +112,9 @@ wait_for('finish')
                 time.sleep(0.01)
             if phase == "ready":
                 (tmp_path / "release").touch()
-        bundles = [Path((tmp_path / f"{number}.loaded").read_text(encoding="utf-8")) for number in range(3)]
+        bundles = [
+            Path((tmp_path / f"{number}.loaded").read_text(encoding="utf-8")) for number in range(3)
+        ]
         assert len(set(bundles)) == 3
         assert all(bundle.parent == shared_home and bundle.is_file() for bundle in bundles)
     finally:
@@ -126,10 +143,16 @@ wait_for('finish')
 
 def test_tls_explicit_ssl_cert_file_avoids_generated_bundle(monkeypatch):
     calls = []
-    context = types.SimpleNamespace(load_verify_locations=lambda **kwargs: pytest.fail("Explicit trust must not be extended"))
+    context = types.SimpleNamespace(
+        load_verify_locations=lambda **kwargs: pytest.fail("Explicit trust must not be extended")
+    )
     monkeypatch.setenv("SSL_CERT_FILE", "/synthetic/user.pem")
-    monkeypatch.setattr(tls.ssl, "create_default_context", lambda **kwargs: calls.append(kwargs) or context)
-    monkeypatch.setattr(tls, "ca_bundle", lambda: pytest.fail("Explicit trust must not export OS roots"))
+    monkeypatch.setattr(
+        tls.ssl, "create_default_context", lambda **kwargs: calls.append(kwargs) or context
+    )
+    monkeypatch.setattr(
+        tls, "ca_bundle", lambda: pytest.fail("Explicit trust must not export OS roots")
+    )
     assert tls.ssl_context() is context
     assert calls == [{"cafile": "/synthetic/user.pem"}]
 
@@ -146,7 +169,9 @@ def test_org_settings_invalid_payloads_are_empty(monkeypatch, tmp_path, payload)
 
 def test_org_settings_env_precedence_and_list_normalization(monkeypatch, tmp_path):
     monkeypatch.setenv("THREATLINT_HOME", str(tmp_path))
-    org_config.path().write_text(json.dumps({"ssoUrl": " saved-url ", "adoOrganizations": [" first ", "", 2]}))
+    org_config.path().write_text(
+        json.dumps({"ssoUrl": " saved-url ", "adoOrganizations": [" first ", "", 2]})
+    )
     monkeypatch.delenv(org_config.ENV["ssoUrl"], raising=False)
     monkeypatch.delenv(org_config.ENV["adoOrganizations"], raising=False)
     assert org_config.value("ssoUrl") == "saved-url"

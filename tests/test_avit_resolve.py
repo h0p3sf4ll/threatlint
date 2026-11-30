@@ -16,17 +16,34 @@ AVIT = "AVIT000000095938462"
 INSTANCE = "https://example.service-now.com"
 SYS_ID = "a" * 32
 # Shaped like the AVIT form: custom u_ columns, labels from sys_documentation.
-ROW = {"sys_id": {"value": SYS_ID}, "number": {"value": AVIT}, "state": {"value": "1"},
-       "u_scm_tool": {"display_value": "ADO"}, "u_organization_name": {"display_value": "contoso"},
-       "u_project_name": {"display_value": "Platform"}, "u_repository": {"display_value": "infra-terraform"},
-       "u_project_branch": {"display_value": "feature-branch"},
-       "u_file_path": {"display_value": "src/aisp/nonprod/resources/ap-south-1/s3/kubecost-aps1-metricsbucket/terraform.tfvars"},
-       "u_security_finding_source": {"display_value": "Secret"}, "u_line_number": {"display_value": "12"},
-       "vulnerability": {"display_value": "generic.secrets.aws-access-key"}}
-LABELS = [{"name": sn.AVIT_TABLE, "element": element, "label": label} for element, label in [
-    ("u_scm_tool", "SCM Tool"), ("u_organization_name", "Organization Name"), ("u_project_name", "Project Name"),
-    ("u_repository", "Repository"), ("u_project_branch", "Project Branch"), ("u_file_path", "File Path"),
-    ("u_security_finding_source", "Security Finding Source")]]
+ROW = {
+    "sys_id": {"value": SYS_ID},
+    "number": {"value": AVIT},
+    "state": {"value": "1"},
+    "u_scm_tool": {"display_value": "ADO"},
+    "u_organization_name": {"display_value": "contoso"},
+    "u_project_name": {"display_value": "Platform"},
+    "u_repository": {"display_value": "infra-terraform"},
+    "u_project_branch": {"display_value": "feature-branch"},
+    "u_file_path": {
+        "display_value": "src/aisp/nonprod/resources/ap-south-1/s3/kubecost-aps1-metricsbucket/terraform.tfvars"
+    },
+    "u_security_finding_source": {"display_value": "Secret"},
+    "u_line_number": {"display_value": "12"},
+    "vulnerability": {"display_value": "generic.secrets.aws-access-key"},
+}
+LABELS = [
+    {"name": sn.AVIT_TABLE, "element": element, "label": label}
+    for element, label in [
+        ("u_scm_tool", "SCM Tool"),
+        ("u_organization_name", "Organization Name"),
+        ("u_project_name", "Project Name"),
+        ("u_repository", "Repository"),
+        ("u_project_branch", "Project Branch"),
+        ("u_file_path", "File Path"),
+        ("u_security_finding_source", "Security Finding Source"),
+    ]
+]
 REPORT = f"""# FP Review
 
 #### [FP-001] — AWS key placeholder in terraform.tfvars
@@ -58,11 +75,14 @@ def test_avit_numbers_are_avit_plus_7_to_15_digits():
         with pytest.raises(sn.ServiceNowError, match="7 to 15 digits"):
             sn.parse_avit_numbers(bad)
 
+
 def test_context_comes_from_form_labels_and_targets_the_ado_repo_branch_and_file():
     fields = sn._flatten(ROW)
     labels = {row["label"].lower(): row["element"] for row in LABELS}
     context = sn.avit_context(fields, labels)
-    assert context["branch"] == "feature-branch" and context["file_path"].endswith("terraform.tfvars")
+    assert context["branch"] == "feature-branch" and context["file_path"].endswith(
+        "terraform.tfvars"
+    )
     target = sn.repository_target(context)
     assert target["clone_url"] == "https://dev.azure.com/contoso/Platform/_git/infra-terraform"
     assert target["branch"] == "feature-branch"
@@ -73,33 +93,85 @@ def test_context_comes_from_form_labels_and_targets_the_ado_repo_branch_and_file
 
 def test_finding_source_only_selects_the_semgrep_product():
     kind = lambda source: sn.finding_kind({"fields": {}, "context": {"finding_source": source}})
-    assert (kind("SAST"), kind("SCA"), kind("Secrets"), kind("Secret"), kind("")) == ("sast", "sca", "secrets", "secrets", "sast")
-    assert sn.in_code_security_view({"in_view": False, "context": {"scm_tool": "ADO", "repository": "r"}}) is False
-    assert sn.in_code_security_view({"in_view": None, "context": {"scm_tool": "ADO", "repository": "r"}}) is True
+    assert (kind("SAST"), kind("SCA"), kind("Secrets"), kind("Secret"), kind("")) == (
+        "sast",
+        "sca",
+        "secrets",
+        "secrets",
+        "sast",
+    )
+    assert (
+        sn.in_code_security_view(
+            {"in_view": False, "context": {"scm_tool": "ADO", "repository": "r"}}
+        )
+        is False
+    )
+    assert (
+        sn.in_code_security_view(
+            {"in_view": None, "context": {"scm_tool": "ADO", "repository": "r"}}
+        )
+        is True
+    )
 
 
 def test_unsafe_repository_values_are_refused():
     base = {"scm_tool": "ADO", "organization": "contoso", "project": "EIP", "repository": "repo"}
-    for change in ({"branch": "-c core.sshCommand=x"}, {"branch": "a..b"}, {"organization": "evil.com/x"}, {"scm_tool": "Mercurial"},
-                   {"scm_tool": "Bitbucket", "organization": "evil.com/x"}, {"scm_tool": "Bitbucket", "repository": "../escape"},
-                   {"scm_tool": "GitLab.com", "repository": "../escape"}, {"scm_tool": "GitLab.com", "organization": "http://gitlab.evil.example"},
-                   {"scm_tool": "GitLab.com", "organization": "https://gitlab.evil.example"}, {"scm_tool": "GitLab.com", "repository": "a b"},
-                   {"scm_tool": "GitLab.com", "organization": "https://user:pw@gitlab.com"}):
+    for change in (
+        {"branch": "-c core.sshCommand=x"},
+        {"branch": "a..b"},
+        {"organization": "evil.com/x"},
+        {"scm_tool": "Mercurial"},
+        {"scm_tool": "Bitbucket", "organization": "evil.com/x"},
+        {"scm_tool": "Bitbucket", "repository": "../escape"},
+        {"scm_tool": "GitLab.com", "repository": "../escape"},
+        {"scm_tool": "GitLab.com", "organization": "http://gitlab.evil.example"},
+        {"scm_tool": "GitLab.com", "organization": "https://gitlab.evil.example"},
+        {"scm_tool": "GitLab.com", "repository": "a b"},
+        {"scm_tool": "GitLab.com", "organization": "https://user:pw@gitlab.com"},
+    ):
         with pytest.raises(sn.ServiceNowError):
             sn.repository_target({**base, **change})
-    assert sn.repository_target({"scm_tool": "GitHub", "organization": "acme", "repository": "web"})["clone_url"] == "https://github.com/acme/web.git"
-    assert sn.repository_target({"scm_tool": "GitLab.com", "organization": "acme/platform", "repository": "web"})["clone_url"] == "https://gitlab.com/acme/platform/web.git"
+    assert (
+        sn.repository_target({"scm_tool": "GitHub", "organization": "acme", "repository": "web"})[
+            "clone_url"
+        ]
+        == "https://github.com/acme/web.git"
+    )
+    assert (
+        sn.repository_target(
+            {"scm_tool": "GitLab.com", "organization": "acme/platform", "repository": "web"}
+        )["clone_url"]
+        == "https://gitlab.com/acme/platform/web.git"
+    )
 
 
 def test_checkout_clones_only_the_avit_branch_with_credentials_out_of_argv(monkeypatch, tmp_path):
     seen = {}
     monkeypatch.setenv("THREATLINT_ADO_PAT", "pat-value")
     monkeypatch.setattr(sn.shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(sn.subprocess, "run", lambda command, **kw: seen.update(command=command, env=kw["env"]) or types.SimpleNamespace(returncode=0, stderr=""))
-    target = sn.repository_target({"scm_tool": "ADO", "organization": "contoso", "project": "Platform", "repository": "r", "branch": "feature-branch"})
+    monkeypatch.setattr(
+        sn.subprocess,
+        "run",
+        lambda command, **kw: seen.update(command=command, env=kw["env"])
+        or types.SimpleNamespace(returncode=0, stderr=""),
+    )
+    target = sn.repository_target(
+        {
+            "scm_tool": "ADO",
+            "organization": "contoso",
+            "project": "Platform",
+            "repository": "r",
+            "branch": "feature-branch",
+        }
+    )
     sn.checkout_repository(target, str(tmp_path / "co"))
-    assert seen["command"][0] == "/usr/bin/git" and seen["command"][-2:] == [target["clone_url"], str(tmp_path / "co")]
-    assert ["--branch", "feature-branch"] == seen["command"][seen["command"].index("--branch"):seen["command"].index("--branch") + 2]
+    assert seen["command"][0] == "/usr/bin/git" and seen["command"][-2:] == [
+        target["clone_url"],
+        str(tmp_path / "co"),
+    ]
+    assert ["--branch", "feature-branch"] == seen["command"][
+        seen["command"].index("--branch") : seen["command"].index("--branch") + 2
+    ]
     assert "pat-value" not in " ".join(seen["command"])
     assert seen["env"]["GIT_CONFIG_KEY_0"] == "http.https://dev.azure.com/.extraHeader"
 
@@ -107,25 +179,53 @@ def test_checkout_clones_only_the_avit_branch_with_credentials_out_of_argv(monke
 def test_gitlab_checkout_scopes_the_token_to_its_instance(monkeypatch, tmp_path):
     import base64
     from threatlint import gitlab_login
+
     monkeypatch.setattr(gitlab_login, "store_path", lambda: tmp_path / "gitlab.json")
     monkeypatch.setenv("THREATLINT_NO_KEYRING", "1")
     monkeypatch.setenv(gitlab_login.ENV_TOKEN, "gltest-env-token-12")
     monkeypatch.setenv(gitlab_login.ENV_URL, "https://gitlab.corp.example/gitlab")
     seen = {}
     monkeypatch.setattr(sn.shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(sn.subprocess, "run", lambda command, **kw: seen.update(command=command, env=kw["env"]) or types.SimpleNamespace(returncode=0, stderr=""))
-    target = sn.repository_target({"scm_tool": "GitLab", "organization": "pay/team", "project": "", "repository": "billing", "branch": "feature-branch"})
+    monkeypatch.setattr(
+        sn.subprocess,
+        "run",
+        lambda command, **kw: seen.update(command=command, env=kw["env"])
+        or types.SimpleNamespace(returncode=0, stderr=""),
+    )
+    target = sn.repository_target(
+        {
+            "scm_tool": "GitLab",
+            "organization": "pay/team",
+            "project": "",
+            "repository": "billing",
+            "branch": "feature-branch",
+        }
+    )
     assert target["clone_url"] == "https://gitlab.corp.example/gitlab/pay/team/billing.git"
     sn.checkout_repository(target, str(tmp_path / "co"))
-    assert seen["command"][-2:] == [target["clone_url"], str(tmp_path / "co")] and "gltest-env-token-12" not in " ".join(seen["command"])
+    assert seen["command"][-2:] == [
+        target["clone_url"],
+        str(tmp_path / "co"),
+    ] and "gltest-env-token-12" not in " ".join(seen["command"])
     assert seen["env"]["GIT_CONFIG_KEY_0"] == "http.https://gitlab.corp.example/gitlab/.extraHeader"
-    assert seen["env"]["GIT_CONFIG_VALUE_0"] == "Authorization: Basic " + base64.b64encode(b"oauth2:gltest-env-token-12").decode()
+    assert (
+        seen["env"]["GIT_CONFIG_VALUE_0"]
+        == "Authorization: Basic " + base64.b64encode(b"oauth2:gltest-env-token-12").decode()
+    )
     # The environment token belongs to one instance; a GitLab.com repository gets no header from it.
     seen.clear()
-    sn.checkout_repository(sn.repository_target({"scm_tool": "GitLab.com", "organization": "acme", "repository": "web"}), str(tmp_path / "co2"))
+    sn.checkout_repository(
+        sn.repository_target(
+            {"scm_tool": "GitLab.com", "organization": "acme", "repository": "web"}
+        ),
+        str(tmp_path / "co2"),
+    )
     assert "GIT_CONFIG_KEY_0" not in seen["env"]
     from threatlint.servicenow_checkout import checkout_failure
-    assert "threatlint gitlab status" in checkout_failure("fatal: Authentication failed for the repository", target)
+
+    assert "threatlint gitlab status" in checkout_failure(
+        "fatal: Authentication failed for the repository", target
+    )
 
 
 def test_verdict_is_read_from_the_original_finding_line():
@@ -140,7 +240,9 @@ class FakeServiceNow:
         self.attachments = []
 
     def __call__(self, url, *, data=None, headers, method=None):
-        self.calls.append((method or ("POST" if data is not None else "GET"), url.split("?")[0], data))
+        self.calls.append(
+            (method or ("POST" if data is not None else "GET"), url.split("?")[0], data)
+        )
         if url.endswith("/oauth_token.do"):
             return {"access_token": "t"}
         if "/sys_documentation" in url:
@@ -150,13 +252,24 @@ class FakeServiceNow:
         if "u_scm_toolISNOTEMPTY" in url:
             return {"result": [{"number": AVIT}]}
         if "/sys_choice" in url:
-            return {"result": [{"name": sn.AVIT_TABLE, "element": "state", "value": "3", "label": "Closed"},
-                               {"name": sn.AVIT_TABLE, "element": "substate", "value": "6", "label": "False Positive"}]}
+            return {
+                "result": [
+                    {"name": sn.AVIT_TABLE, "element": "state", "value": "3", "label": "Closed"},
+                    {
+                        "name": sn.AVIT_TABLE,
+                        "element": "substate",
+                        "value": "6",
+                        "label": "False Positive",
+                    },
+                ]
+            }
         if url.split("?")[0].endswith("/api/now/attachment"):
             return {"result": self.attachments}
         if method == "DELETE":
             attachment_id = url.rsplit("/", 1)[1]
-            self.attachments = [row for row in self.attachments if row.get("sys_id") != attachment_id]
+            self.attachments = [
+                row for row in self.attachments if row.get("sys_id") != attachment_id
+            ]
             return {}
         if "/attachment/file" in url:
             fields = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
@@ -166,7 +279,9 @@ class FakeServiceNow:
             return {"result": result}
         if method == "PATCH":
             body = json.loads(data)
-            return {"result": {"state": body.get("state", "1"), "substate": body.get("substate", "")}}
+            return {
+                "result": {"state": body.get("state", "1"), "substate": body.get("substate", "")}
+            }
         return {"result": [ROW]}
 
 
@@ -174,35 +289,84 @@ def _args(tmp_path, report, **extra):
     path, docx = tmp_path / "report.md", tmp_path / "report.docx"
     path.write_text(report, encoding="utf-8")
     docx.write_bytes(b"PK-docx")
-    return types.SimpleNamespace(number=AVIT, report=str(path), document=str(docx), snow_instance=INSTANCE, aws_profile=None,
-                                 semgrep_deployment=None, semgrep_rule_hash_id="synthetic-hash", skip_semgrep=False,
-                                 skip_rule_tuning=True, checkout=None, yes=True, **extra)
+    return types.SimpleNamespace(
+        number=AVIT,
+        report=str(path),
+        document=str(docx),
+        snow_instance=INSTANCE,
+        aws_profile=None,
+        semgrep_deployment=None,
+        semgrep_rule_hash_id="synthetic-hash",
+        skip_semgrep=False,
+        skip_rule_tuning=True,
+        checkout=None,
+        yes=True,
+        **extra,
+    )
 
 
 @pytest.mark.parametrize("command", ["resolve", "semgrep"])
 @pytest.mark.parametrize(
     ("scm_context", "canonical"),
     [
-        ({"scm_tool": "GitHub", "organization": "synthetic-owner", "repository": "repo"}, "synthetic-owner/repo"),
-        ({"scm_tool": "ADO", "organization": "synthetic-org", "project": "Project Name", "repository": "repo"}, "synthetic-org/Project Name/repo"),
+        (
+            {"scm_tool": "GitHub", "organization": "synthetic-owner", "repository": "repo"},
+            "synthetic-owner/repo",
+        ),
+        (
+            {
+                "scm_tool": "ADO",
+                "organization": "synthetic-org",
+                "project": "Project Name",
+                "repository": "repo",
+            },
+            "synthetic-org/Project Name/repo",
+        ),
     ],
 )
 @pytest.mark.parametrize("matched", [False, True])
-def test_tuning_commands_pass_the_exact_project_name(monkeypatch, tmp_path, command, scm_context, canonical, matched):
+def test_tuning_commands_pass_the_exact_project_name(
+    monkeypatch, tmp_path, command, scm_context, canonical, matched
+):
     from threatlint import semgrep_platform as sp
 
-    context = {**scm_context, "file_path": "file.py", "line": "12", "rule": "synthetic.rule", "finding_source": "SAST"}
-    record = {"sys_id": "a" * 32, "fields": {"state": "Closed", "work_notes": ar.CLOSING_COMMENT},
-              "context": context, "in_view": True}
-    matches = [{"id": 1, "rule": "synthetic.rule", "path": "file.py", "line": 12, "ref": "feature",
-                "project": canonical, "product": "sast"}] if matched else []
+    context = {
+        **scm_context,
+        "file_path": "file.py",
+        "line": "12",
+        "rule": "synthetic.rule",
+        "finding_source": "SAST",
+    }
+    record = {
+        "sys_id": "a" * 32,
+        "fields": {"state": "Closed", "work_notes": ar.CLOSING_COMMENT},
+        "context": context,
+        "in_view": True,
+    }
+    matches = (
+        [
+            {
+                "id": 1,
+                "rule": "synthetic.rule",
+                "path": "file.py",
+                "line": 12,
+                "ref": "feature",
+                "project": canonical,
+                "product": "sast",
+            }
+        ]
+        if matched
+        else []
+    )
     monkeypatch.setattr(ar, "_session", lambda args: (INSTANCE, "synthetic"))
     monkeypatch.setattr(ar, "_record", lambda *args: record)
     monkeypatch.setattr(ar, "_report_attachments", lambda *args: set())
     monkeypatch.setattr(ar, "attach", lambda *args: None)
     monkeypatch.setattr(ar, "update", lambda *args: {"state": "3", "substate": "3"})
     monkeypatch.setattr(ar, "semgrep_token", lambda *args: "synthetic")
-    monkeypatch.setattr(ar, "semgrep_matches", lambda *args: ({"id": 7, "slug": "synthetic"}, matches))
+    monkeypatch.setattr(
+        ar, "semgrep_matches", lambda *args: ({"id": 7, "slug": "synthetic"}, matches)
+    )
     monkeypatch.setattr(ar, "semgrep_ignore", lambda *args, **kwargs: len(matches))
     calls = []
     monkeypatch.setattr(sp, "tune_rule", lambda *args, **kwargs: calls.append(kwargs) or [])
@@ -217,34 +381,77 @@ def test_tuning_commands_pass_the_exact_project_name(monkeypatch, tmp_path, comm
 @pytest.mark.parametrize("finding_source", ["SAST", "Secrets"])
 @pytest.mark.parametrize("live", ["absent", "still-matches", "covers-line"])
 def test_incomplete_proposal_can_close_an_avit_but_cannot_publish_a_rule(
-    monkeypatch, tmp_path, capsys, command, finding_source, live,
+    monkeypatch,
+    tmp_path,
+    capsys,
+    command,
+    finding_source,
+    live,
 ):
     from threatlint import semgrep_platform as sp
 
     rule = "synthetic.rule"
-    context = {"scm_tool": "GitHub", "organization": "fixture", "repository": "repo", "branch": "main",
-               "file_path": "file.py", "line": "2", "rule": rule, "finding_source": finding_source}
-    record = {"sys_id": "a" * 32, "fields": {"state": "Closed", "work_notes": ar.CLOSING_COMMENT},
-              "context": context, "in_view": True}
+    context = {
+        "scm_tool": "GitHub",
+        "organization": "fixture",
+        "repository": "repo",
+        "branch": "main",
+        "file_path": "file.py",
+        "line": "2",
+        "rule": rule,
+        "finding_source": finding_source,
+    }
+    record = {
+        "sys_id": "a" * 32,
+        "fields": {"state": "Closed", "work_notes": ar.CLOSING_COMMENT},
+        "context": context,
+        "in_view": True,
+    }
     flagged = tmp_path / "file.py"
     flagged.write_text("first()\nsecond()\n", encoding="utf-8")
     steps = []
     kind = finding_source.lower()
-    matches = [{"id": 1, "rule": rule, "path": "file.py", "line": 2, "ref": "main", "project": "fixture/repo", "product": kind}]
+    matches = [
+        {
+            "id": 1,
+            "rule": rule,
+            "path": "file.py",
+            "line": 2,
+            "ref": "main",
+            "project": "fixture/repo",
+            "product": kind,
+        }
+    ]
     active = [{"policy": "fixture", "tuned": f"fixture.{rule}.tuned", "mode": "MODE_MONITOR"}]
     monkeypatch.setattr(ar, "_session", lambda *_args: (INSTANCE, "synthetic"))
     monkeypatch.setattr(ar, "_record", lambda *_args: record)
     monkeypatch.setattr(ar, "_replace_report", lambda *_args: steps.append("attach"))
-    monkeypatch.setattr(ar, "update", lambda *_args: steps.append("close") or {"state": "3", "substate": "3"})
+    monkeypatch.setattr(
+        ar, "update", lambda *_args: steps.append("close") or {"state": "3", "substate": "3"}
+    )
     monkeypatch.setattr(ar, "semgrep_token", lambda *_args: "synthetic")
-    monkeypatch.setattr(ar, "semgrep_matches", lambda *_args: ({"id": 7, "slug": "fixture"}, matches))
+    monkeypatch.setattr(
+        ar, "semgrep_matches", lambda *_args: ({"id": 7, "slug": "fixture"}, matches)
+    )
     monkeypatch.setattr(ar, "ignore_matches", lambda *_args: steps.append("triage") or 1)
-    monkeypatch.setattr(sp, "existing_tuning", lambda *_args, **_kwargs: [] if live == "absent" else active)
+    monkeypatch.setattr(
+        sp, "existing_tuning", lambda *_args, **_kwargs: [] if live == "absent" else active
+    )
     monkeypatch.setattr(sp, "policy_reads", lambda *_args: [])
-    monkeypatch.setattr(sp, "original_rule_yaml", lambda *_args: f"rules:\n- id: fixture.{rule}.tuned\n")
-    monkeypatch.setattr(sp, "disable_originals", lambda *_args, **_kwargs: steps.append("policy check") or [])
-    monkeypatch.setattr(sp, "validate_tuned_rule", lambda *_args: pytest.fail("An incomplete proposal cannot be validated"))
-    monkeypatch.setattr(sp, "publish", lambda *_args: pytest.fail("An incomplete proposal cannot be published"))
+    monkeypatch.setattr(
+        sp, "original_rule_yaml", lambda *_args: f"rules:\n- id: fixture.{rule}.tuned\n"
+    )
+    monkeypatch.setattr(
+        sp, "disable_originals", lambda *_args, **_kwargs: steps.append("policy check") or []
+    )
+    monkeypatch.setattr(
+        sp,
+        "validate_tuned_rule",
+        lambda *_args: pytest.fail("An incomplete proposal cannot be validated"),
+    )
+    monkeypatch.setattr(
+        sp, "publish", lambda *_args: pytest.fail("An incomplete proposal cannot be published")
+    )
 
     def scan(_config, target, line, *, exact):
         steps.append("live scan")
@@ -282,41 +489,84 @@ def test_rule_tuning_fetches_the_exact_avit_branch_when_checkout_is_missing(monk
         flagged.write_text("first\nflagged()\n", encoding="utf-8")
 
     monkeypatch.setattr(sn, "checkout_repository", checkout)
-    monkeypatch.setattr(sp, "tune_rule", lambda _report, _kind, _rule, file, line, *_rest, **_kw:
-                        tuned.append((file, line, Path(file).read_text(encoding="utf-8"))))
-    ar._tune_verified_rule(types.SimpleNamespace(checkout=None), REPORT, AVIT, "sast", context,
-                           "synthetic-token", {"id": 7, "slug": "synthetic"}, target,
-                           [{"project": "synthetic-org/P/repo"}])
+    monkeypatch.setattr(
+        sp,
+        "tune_rule",
+        lambda _report, _kind, _rule, file, line, *_rest, **_kw: tuned.append(
+            (file, line, Path(file).read_text(encoding="utf-8"))
+        ),
+    )
+    ar._tune_verified_rule(
+        types.SimpleNamespace(checkout=None),
+        REPORT,
+        AVIT,
+        "sast",
+        context,
+        "synthetic-token",
+        {"id": 7, "slug": "synthetic"},
+        target,
+        [{"project": "synthetic-org/P/repo"}],
+    )
     assert checked_out == [(target, "src/flagged.py")]
     assert tuned[0][1:] == (2, "first\nflagged()\n")
     assert not Path(tuned[0][0]).exists(), "temporary repository must be removed"
 
 
-def test_matching_and_tuning_use_the_same_punctuated_report_line_when_avit_line_is_missing(monkeypatch, tmp_path):
+def test_matching_and_tuning_use_the_same_punctuated_report_line_when_avit_line_is_missing(
+    monkeypatch, tmp_path
+):
     from threatlint import semgrep_platform as sp
 
     target = {"organization": "synthetic-org", "project": "P", "name": "repo", "branch": "develop"}
     context = {"avit": AVIT, "rule": "synthetic.rule", "file_path": "app/utils/auth.py", "line": ""}
-    markdown = f"**Original finding**: {AVIT}; synthetic.rule; Semgrep Code; app/utils/auth.py:97.  \n"
+    markdown = (
+        f"**Original finding**: {AVIT}; synthetic.rule; Semgrep Code; app/utils/auth.py:97.  \n"
+    )
     monkeypatch.setattr(sp, "deployment", lambda *_args: {"id": 7, "slug": "synthetic"})
 
     def query(path, token, **kwargs):
         page = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)["page"][0]
-        return {"findings": [{"id": 1, "rule_name": "synthetic.rule", "repository": {"name": "synthetic-org/P/repo"},
-                              "ref": "develop", "status": "open", "location": {"file_path": "app/utils/auth.py", "line": 97}}]
-                if page == "0" else []}
+        return {
+            "findings": [
+                {
+                    "id": 1,
+                    "rule_name": "synthetic.rule",
+                    "repository": {"name": "synthetic-org/P/repo"},
+                    "ref": "develop",
+                    "status": "open",
+                    "location": {"file_path": "app/utils/auth.py", "line": 97},
+                }
+            ]
+            if page == "0"
+            else []
+        }
 
     monkeypatch.setattr(ar, "_semgrep", query)
-    dep, matches = ar.semgrep_matches("synthetic-token", "sast", target, context, report_text=markdown)
+    dep, matches = ar.semgrep_matches(
+        "synthetic-token", "sast", target, context, report_text=markdown
+    )
     assert [match["line"] for match in matches] == [97]
     flagged = tmp_path / "app/utils/auth.py"
     flagged.parent.mkdir(parents=True)
     flagged.write_text("# synthetic fixture\n" * 97, encoding="utf-8")
-    monkeypatch.setattr(sn, "checkout_repository", lambda *_args: pytest.fail("the supplied checkout must be reused"))
+    monkeypatch.setattr(
+        sn,
+        "checkout_repository",
+        lambda *_args: pytest.fail("the supplied checkout must be reused"),
+    )
     tuned = []
     monkeypatch.setattr(sp, "tune_rule", lambda *args, **kwargs: tuned.append((args, kwargs)))
-    ar._tune_verified_rule(types.SimpleNamespace(checkout=str(tmp_path)), markdown, AVIT, "sast", context,
-                           "synthetic-token", dep, target, matches)
+    ar._tune_verified_rule(
+        types.SimpleNamespace(checkout=str(tmp_path)),
+        markdown,
+        AVIT,
+        "sast",
+        context,
+        "synthetic-token",
+        dep,
+        target,
+        matches,
+    )
     assert len(tuned) == 1
     args, kwargs = tuned[0]
     assert args[:5] == (markdown, "sast", "synthetic.rule", str(flagged), 97)
@@ -324,26 +574,50 @@ def test_matching_and_tuning_use_the_same_punctuated_report_line_when_avit_line_
 
 
 def test_rule_tuning_rejects_flagged_path_escape_before_checkout(monkeypatch):
-    monkeypatch.setattr(sn, "checkout_repository", lambda *_args: pytest.fail("unsafe path must not be checked out"))
+    monkeypatch.setattr(
+        sn, "checkout_repository", lambda *_args: pytest.fail("unsafe path must not be checked out")
+    )
     with pytest.raises(ar.ResolveError, match="escapes"):
-        ar._tune_verified_rule(types.SimpleNamespace(checkout=None), REPORT, AVIT, "sast",
-                               {"rule": "synthetic.rule", "file_path": "../outside.py", "line": "2"},
-                               "synthetic-token", {"id": 7, "slug": "synthetic"},
-                               {"branch": "develop"}, [])
+        ar._tune_verified_rule(
+            types.SimpleNamespace(checkout=None),
+            REPORT,
+            AVIT,
+            "sast",
+            {"rule": "synthetic.rule", "file_path": "../outside.py", "line": "2"},
+            "synthetic-token",
+            {"id": 7, "slug": "synthetic"},
+            {"branch": "develop"},
+            [],
+        )
 
 
 def test_ruleset_tuning_requires_an_exact_open_semgrep_finding():
     target = {"organization": "synthetic-org", "project": "P", "name": "repo", "branch": "develop"}
     context = {"rule": "synthetic.rule", "file_path": "src/flagged.py"}
-    found = {"status": "open", "product": "sast", "project": "synthetic-org/P/repo",
-             "ref": "develop", "rule": "synthetic.rule", "path": "src/flagged.py", "line": 2}
+    found = {
+        "status": "open",
+        "product": "sast",
+        "project": "synthetic-org/P/repo",
+        "ref": "develop",
+        "rule": "synthetic.rule",
+        "path": "src/flagged.py",
+        "line": 2,
+    }
     assert ar._verified_tuning_match(target, context, "sast", 2, [found])
-    for change in ({"ref": "main"}, {"line": 3}, {"path": "src/other.py"},
-                   {"status": "ignored"}, {"project": "another/P/repo"}, {"rule": "other.rule"}):
+    for change in (
+        {"ref": "main"},
+        {"line": 3},
+        {"path": "src/other.py"},
+        {"status": "ignored"},
+        {"project": "another/P/repo"},
+        {"rule": "other.rule"},
+    ):
         assert not ar._verified_tuning_match(target, context, "sast", 2, [{**found, **change}])
 
 
-def test_false_positive_attaches_then_closes_with_the_threatlint_comment_and_ignores_semgrep(monkeypatch, tmp_path):
+def test_false_positive_attaches_then_closes_with_the_threatlint_comment_and_ignores_semgrep(
+    monkeypatch, tmp_path
+):
     fake, semgrep_calls = FakeServiceNow(), []
     ignored = set()
     monkeypatch.setattr(sn, "_request_json", fake)
@@ -359,17 +633,43 @@ def test_false_positive_attaches_then_closes_with_the_threatlint_comment_and_ign
         if "/findings?" in path:
             return {"findings": []}
         if "/secrets" in path:
-            assert path.startswith("/deployments/12345/secrets") and "repo=contoso%2FPlatform%2Finfra-terraform" in path
-            common = {"type": "AWS", "ruleHashId": "synthetic-hash", "repository": {"name": "contoso/Platform/infra-terraform"},
-                      "ref": "feature-branch"}
-            return {"findings": [{"id": str(identifier), **common, "findingPath": path,
-                                 "status": "FINDING_STATUS_IGNORED" if identifier in ignored else "FINDING_STATUS_OPEN"}
-                                for identifier, path in [(55, "src/aisp/nonprod/resources/ap-south-1/s3/kubecost-aps1-metricsbucket/terraform.tfvars:12"),
-                                                         (56, "src/other.tfvars:12")]]}
+            assert (
+                path.startswith("/deployments/12345/secrets")
+                and "repo=contoso%2FPlatform%2Finfra-terraform" in path
+            )
+            common = {
+                "type": "AWS",
+                "ruleHashId": "synthetic-hash",
+                "repository": {"name": "contoso/Platform/infra-terraform"},
+                "ref": "feature-branch",
+            }
+            return {
+                "findings": [
+                    {
+                        "id": str(identifier),
+                        **common,
+                        "findingPath": path,
+                        "status": "FINDING_STATUS_IGNORED"
+                        if identifier in ignored
+                        else "FINDING_STATUS_OPEN",
+                    }
+                    for identifier, path in [
+                        (
+                            55,
+                            "src/aisp/nonprod/resources/ap-south-1/s3/kubecost-aps1-metricsbucket/terraform.tfvars:12",
+                        ),
+                        (56, "src/other.tfvars:12"),
+                    ]
+                ]
+            }
         ignored.update(body["issue_ids"])
         return {"num_triaged": len(body["issue_ids"]), "triaged_issues": body["issue_ids"]}
+
     monkeypatch.setattr(ar, "_semgrep", semgrep)
-    monkeypatch.setattr("threatlint.semgrep_platform.deployment", lambda token, wanted="": {"id": 12345, "slug": "example_org"})
+    monkeypatch.setattr(
+        "threatlint.semgrep_platform.deployment",
+        lambda token, wanted="": {"id": 12345, "slug": "example_org"},
+    )
     out = io.StringIO()
     monkeypatch.setattr("sys.stdout", out)
     assert ar.cmd_resolve(_args(tmp_path, REPORT)) == 0
@@ -383,46 +683,71 @@ def test_false_positive_attaches_then_closes_with_the_threatlint_comment_and_ign
     uploads = [u for m, u, _d in fake.calls if u.endswith("/attachment/file")]
     assert len(uploads) == 2, "the Word report and its one-page summary are attached"
     names = [row["file_name"] for row in fake.attachments]
-    assert names == [f"{AVIT}-threatlint-fp-review.docx", f"[ONE PAGER SUMMARY] {AVIT}-threatlint-fp-review.pdf"]
+    assert names == [
+        f"{AVIT}-threatlint-fp-review.docx",
+        f"[ONE PAGER SUMMARY] {AVIT}-threatlint-fp-review.pdf",
+    ]
     pdf = [d for m, u, d in fake.calls if u.endswith("/attachment/file")][1]
     assert pdf.startswith(b"%PDF-") and pdf.count(b"/Type /Page ") == 1
     triage = next(body for _path, body in semgrep_calls if body is not None)
-    assert triage["issue_type"] == "secrets" and triage["issue_ids"] == [55] and triage["new_triage_reason"] == "false_positive"
+    assert (
+        triage["issue_type"] == "secrets"
+        and triage["issue_ids"] == [55]
+        and triage["new_triage_reason"] == "false_positive"
+    )
     assert "Closed as false positive" in out.getvalue()
 
 
 @pytest.mark.parametrize("failure", ["scope", "write", "scope-and-tuning", "uncertain-rule-write"])
-def test_scope_block_allows_proven_tuning_only_after_a_verified_no_write(monkeypatch, tmp_path, capsys, failure):
+def test_scope_block_allows_proven_tuning_only_after_a_verified_no_write(
+    monkeypatch, tmp_path, capsys, failure
+):
     fake = FakeServiceNow()
     monkeypatch.setattr(sn, "_request_json", fake)
     monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
     monkeypatch.setattr(ar, "semgrep_token", lambda _p: "sg")
     match = {"id": 7, "path": "file.py", "line": 2, "ref": "main", "rule": "fixture"}
     monkeypatch.setattr(ar, "semgrep_matches", lambda *_a: ({"id": 1, "slug": "fixture"}, [match]))
+
     def ignore(*_args):
         if failure == "write":
             raise ar.ResolveError("Unverified Semgrep write")
-        raise ar.avit_semgrep_triage.TriageScopeBlocked("Semgrep triage blocked: shared fingerprint")
+        raise ar.avit_semgrep_triage.TriageScopeBlocked(
+            "Semgrep triage blocked: shared fingerprint"
+        )
+
     tuned = []
+
     def tune(*_args):
         tuned.append(True)
         if failure == "scope-and-tuning":
             raise ar.ResolveError("fixture check failed")
         if failure == "uncertain-rule-write":
             from threatlint.semgrep_platform import SemgrepError
+
             error = SemgrepError("Policy readback failed after submission")
             error.tuning_write_uncertain = True
             raise error
+
     monkeypatch.setattr(ar, "ignore_matches", ignore)
     monkeypatch.setattr(ar, "_tune_verified_rule", tune)
     args = _args(tmp_path, _with_tuning(REPORT, "generic.secrets.aws-access-key"))
     args.skip_rule_tuning = False
     code = ar.run(ar.cmd_resolve, args)
     # An uncertain Semgrep step after closure is logged for repair later (exit 5), not a failed resolve.
-    assert code == {"scope": 3, "write": 5, "scope-and-tuning": 4, "uncertain-rule-write": 5}[failure]
+    assert (
+        code == {"scope": 3, "write": 5, "scope-and-tuning": 4, "uncertain-rule-write": 5}[failure]
+    )
     from threatlint import tuning_backlog
+
     assert [item["stage"] for item in tuning_backlog.entries()] == [
-        {"scope": "triage", "write": "semgrep", "scope-and-tuning": "tuning", "uncertain-rule-write": "semgrep"}[failure]]
+        {
+            "scope": "triage",
+            "write": "semgrep",
+            "scope-and-tuning": "tuning",
+            "uncertain-rule-write": "semgrep",
+        }[failure]
+    ]
     assert len(tuned) == int(failure != "write")
     output = capsys.readouterr()
     assert "✓ Closed as false positive" in output.out
@@ -437,7 +762,9 @@ def test_scope_block_allows_proven_tuning_only_after_a_verified_no_write(monkeyp
 
 
 @pytest.mark.parametrize("tuning", ["verified", "failed"])
-def test_peer_fingerprint_block_needs_no_triage_once_tuning_is_verified(monkeypatch, tmp_path, capsys, tuning):
+def test_peer_fingerprint_block_needs_no_triage_once_tuning_is_verified(
+    monkeypatch, tmp_path, capsys, tuning
+):
     """A fingerprint shared with other branches blocks triage. A verified tuned rule makes that write unnecessary."""
     from threatlint import tuning_backlog
 
@@ -446,10 +773,15 @@ def test_peer_fingerprint_block_needs_no_triage_once_tuning_is_verified(monkeypa
     monkeypatch.setattr(ar, "semgrep_token", lambda _p: "sg")
     match = {"id": 7, "path": "file.py", "line": 2, "ref": "test/feature", "rule": "fixture"}
     monkeypatch.setattr(ar, "semgrep_matches", lambda *_a: ({"id": 1, "slug": "fixture"}, [match]))
-    peers = [{"id": 8, "ref": "release", "status": "open"}, {"id": 9, "ref": "prod", "status": "open"}]
+    peers = [
+        {"id": 8, "ref": "release", "status": "open"},
+        {"id": 9, "ref": "prod", "status": "open"},
+    ]
 
     def ignore(*_args):
-        raise ar.avit_semgrep_triage.TriageScopeBlocked("Semgrep triage blocked: shared fingerprint (2 outside)", peers=peers)
+        raise ar.avit_semgrep_triage.TriageScopeBlocked(
+            "Semgrep triage blocked: shared fingerprint (2 outside)", peers=peers
+        )
 
     def tune(*_args):
         if tuning == "failed":
@@ -464,53 +796,83 @@ def test_peer_fingerprint_block_needs_no_triage_once_tuning_is_verified(monkeypa
     output = capsys.readouterr()
     if tuning == "verified":
         assert code == 0
-        assert "✓ Semgrep triage not needed: the verified tuned rule no longer reports this code" in output.out
+        assert (
+            "✓ Semgrep triage not needed: the verified tuned rule no longer reports this code"
+            in output.out
+        )
         assert "2 finding(s) on other branches (prod, release)" in output.out
-        assert "BLOCKED" not in output.err and tuning_backlog.entries() == [], "nothing to repair later"
+        assert "BLOCKED" not in output.err and tuning_backlog.entries() == [], (
+            "nothing to repair later"
+        )
     else:
         assert code == 4
         assert [item["stage"] for item in tuning_backlog.entries()] == ["tuning"]
         assert "Semgrep triage not needed" not in output.out
 
 
-@pytest.mark.parametrize("phase,expected", [
-    ("attachment", ["attach"]),
-    ("closure", ["attach", "close"]),
-    ("ambiguous-location", ["attach", "close", "locate"]),
-])
-def test_semgrep_location_work_requires_acknowledged_fp_attachment_and_closure(monkeypatch, tmp_path, phase, expected):
+@pytest.mark.parametrize(
+    "phase,expected",
+    [
+        ("attachment", ["attach"]),
+        ("closure", ["attach", "close"]),
+        ("ambiguous-location", ["attach", "close", "locate"]),
+    ],
+)
+def test_semgrep_location_work_requires_acknowledged_fp_attachment_and_closure(
+    monkeypatch, tmp_path, phase, expected
+):
     steps = []
+
     def attach(*_args):
         steps.append("attach")
         if phase == "attachment":
             raise ar.ResolveError("ServiceNow did not confirm the attachment")
+
     def close(*_args):
         steps.append("close")
         return {"state": "1" if phase == "closure" else "3", "substate": "3"}
+
     def locate(*_args):
         steps.append("locate")
-        raise ar.avit_semgrep.TriageScopeBlocked("Semgrep triage blocked: Multiple snippet locations")
+        raise ar.avit_semgrep.TriageScopeBlocked(
+            "Semgrep triage blocked: Multiple snippet locations"
+        )
+
     monkeypatch.setattr(ar, "_session", lambda *_: (INSTANCE, "test"))
-    monkeypatch.setattr(ar, "_record", lambda *_: {"sys_id": SYS_ID, "in_view": True, "fields": {},
-                                                   "context": {"finding_source": "SAST"}})
+    monkeypatch.setattr(
+        ar,
+        "_record",
+        lambda *_: {
+            "sys_id": SYS_ID,
+            "in_view": True,
+            "fields": {},
+            "context": {"finding_source": "SAST"},
+        },
+    )
     monkeypatch.setattr(ar, "_replace_report", attach)
     monkeypatch.setattr(ar, "update", close)
     monkeypatch.setattr(ar, "_locate_scanner_snippet", locate)
-    monkeypatch.setattr(ar, "_semgrep_resolution", lambda *_: pytest.fail("Ambiguous finding must remain untouched"))
+    monkeypatch.setattr(
+        ar, "_semgrep_resolution", lambda *_: pytest.fail("Ambiguous finding must remain untouched")
+    )
     args = _args(tmp_path, REPORT)
     args.skip_rule_tuning = False
     assert ar.run(ar.cmd_resolve, args) == (4 if phase == "ambiguous-location" else 1)
     assert steps == expected
 
 
-def test_headless_false_positive_still_tunes_rule_without_semgrep_match_and_reports_partial_completion(monkeypatch, tmp_path):
+def test_headless_false_positive_still_tunes_rule_without_semgrep_match_and_reports_partial_completion(
+    monkeypatch, tmp_path
+):
     fake = FakeServiceNow()
     monkeypatch.setattr(sn, "_request_json", fake)
     monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
     monkeypatch.setattr(ar, "semgrep_token", lambda _p: "sg")
     monkeypatch.setattr(ar, "semgrep_matches", lambda *_args: ({"id": 7, "slug": "synthetic"}, []))
     tuned = []
-    monkeypatch.setattr("threatlint.semgrep_platform.tune_rule", lambda *_args, **_kwargs: tuned.append(True))
+    monkeypatch.setattr(
+        "threatlint.semgrep_platform.tune_rule", lambda *_args, **_kwargs: tuned.append(True)
+    )
     args = _args(tmp_path, _with_tuning(REPORT, "generic.secrets.aws-access-key"))
     args.require_complete_semgrep = True
     args.skip_rule_tuning = False
@@ -529,7 +891,9 @@ def test_true_positive_attaches_the_report_and_leaves_the_avit_open(monkeypatch,
     fake = FakeServiceNow()
     monkeypatch.setattr(sn, "_request_json", fake)
     monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
-    monkeypatch.setattr(ar, "_semgrep", lambda *a, **k: pytest.fail("Semgrep must not change for a true positive"))
+    monkeypatch.setattr(
+        ar, "_semgrep", lambda *a, **k: pytest.fail("Semgrep must not change for a true positive")
+    )
     monkeypatch.setattr("sys.stdout", io.StringIO())
     assert ar.cmd_resolve(_args(tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE"))) == 0
     body = json.loads(next(d for m, _u, d in fake.calls if m == "PATCH"))
@@ -541,7 +905,11 @@ def test_ambiguous_attaches_the_report_with_a_note_and_leaves_the_avit_open(monk
     fake = FakeServiceNow()
     monkeypatch.setattr(sn, "_request_json", fake)
     monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
-    monkeypatch.setattr(ar, "_semgrep", lambda *a, **k: pytest.fail("Semgrep must not change for an ambiguous finding"))
+    monkeypatch.setattr(
+        ar,
+        "_semgrep",
+        lambda *a, **k: pytest.fail("Semgrep must not change for an ambiguous finding"),
+    )
     monkeypatch.setattr("sys.stdout", io.StringIO())
     assert ar.cmd_resolve(_args(tmp_path, REPORT.replace("FALSE POSITIVE", "AMBIGUOUS"))) == 0
     body = json.loads(next(d for m, _u, d in fake.calls if m == "PATCH"))
@@ -555,7 +923,13 @@ def test_note_adds_a_work_note_without_changing_state(monkeypatch):
     monkeypatch.setattr(sn, "_request_json", fake)
     monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
     monkeypatch.setattr("sys.stdout", io.StringIO())
-    args = types.SimpleNamespace(number=AVIT, message="Not reviewed: repository not found.", snow_instance=INSTANCE, aws_profile=None, yes=True)
+    args = types.SimpleNamespace(
+        number=AVIT,
+        message="Not reviewed: repository not found.",
+        snow_instance=INSTANCE,
+        aws_profile=None,
+        yes=True,
+    )
     assert ar.cmd_note(args) == 0
     patches = [json.loads(d) for m, _u, d in fake.calls if m == "PATCH"]
     assert patches == [{"work_notes": "Not reviewed: repository not found."}]
@@ -564,32 +938,58 @@ def test_note_adds_a_work_note_without_changing_state(monkeypatch):
 
 def test_a_clone_that_times_out_retries_as_a_sparse_checkout(monkeypatch, tmp_path):
     import subprocess
+
     calls = []
+
     def run(command, **kwargs):
         calls.append(command)
         if "--depth" in command and "50" in command:
             raise subprocess.TimeoutExpired(command, 600)
         return subprocess.CompletedProcess(command, 0, "", "")
+
     monkeypatch.setattr(sn.subprocess, "run", run)
     monkeypatch.setattr(sn.shutil, "which", lambda name: "/usr/bin/git")
     monkeypatch.setattr(sn, "_git_auth_env", lambda *a: {})
     monkeypatch.setattr("sys.stdout", io.StringIO())
-    target = {"scm": "github", "clone_url": "https://github.com/o/r.git", "web_url": "u", "branch": "b", "organization": "o"}
+    target = {
+        "scm": "github",
+        "clone_url": "https://github.com/o/r.git",
+        "web_url": "u",
+        "branch": "b",
+        "organization": "o",
+    }
     sn.checkout_repository(target, str(tmp_path / "co"), "force-app/classes/A.cls")
-    assert "--filter=blob:none" in calls[1] and calls[2][-2:] == ["--no-cone", "/force-app/classes/"]
-    assert calls[3][-3:] == ["read-tree", "-mu", "HEAD"], "a --no-checkout clone needs read-tree to populate the sparse tree"
+    assert "--filter=blob:none" in calls[1] and calls[2][-2:] == [
+        "--no-cone",
+        "/force-app/classes/",
+    ]
+    assert calls[3][-3:] == ["read-tree", "-mu", "HEAD"], (
+        "a --no-checkout clone needs read-tree to populate the sparse tree"
+    )
 
 
 def test_sca_false_positive_ignores_the_supply_chain_finding(monkeypatch, tmp_path):
     row = {key: value for key, value in ROW.items() if key != "u_line_number"}
-    row.update({"u_security_finding_source": {"display_value": "SCA"}, "u_file_path": {"display_value": "package-lock.json"},
-                "vulnerability": {"display_value": "ssc-dc3aa06a"}})
+    row.update(
+        {
+            "u_security_finding_source": {"display_value": "SCA"},
+            "u_file_path": {"display_value": "package-lock.json"},
+            "vulnerability": {"display_value": "ssc-dc3aa06a"},
+        }
+    )
     fake = FakeServiceNow()
     original = fake.__call__
-    monkeypatch.setattr(sn, "_request_json", lambda url, **kw: {"result": [row]} if "sysparm_query=number%3D" in url else original(url, **kw))
+    monkeypatch.setattr(
+        sn,
+        "_request_json",
+        lambda url, **kw: {"result": [row]}
+        if "sysparm_query=number%3D" in url
+        else original(url, **kw),
+    )
     monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
     monkeypatch.setattr(ar, "semgrep_token", lambda _p: "sg")
     calls, ignored = [], set()
+
     def semgrep(path, token, *, body=None):
         calls.append((path, body))
         if path == "/deployments":
@@ -597,25 +997,52 @@ def test_sca_false_positive_ignores_the_supply_chain_finding(monkeypatch, tmp_pa
         if "/projects" in path:
             return {"projects": []}
         if "/findings?" in path:
-            assert "issue_type=sca" in path and path.startswith("/deployments/example_org/findings") and "Platform%2Finfra-terraform" in path
+            assert (
+                "issue_type=sca" in path
+                and path.startswith("/deployments/example_org/findings")
+                and "Platform%2Finfra-terraform" in path
+            )
             page = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)["page"][0]
-            return {"findings": [{"id": 91, "rule": {"name": "ssc-dc3aa06a"}, "repository": {"name": "contoso/Platform/infra-terraform"},
-                                  "ref": "feature-branch", "status": "ignored" if 91 in ignored else "open",
-                                  "match_based_id": "synthetic-fingerprint",
-                                  "location": {"file_path": "package-lock.json", "line": 40}}] if page == "0" else []}
+            return {
+                "findings": [
+                    {
+                        "id": 91,
+                        "rule": {"name": "ssc-dc3aa06a"},
+                        "repository": {"name": "contoso/Platform/infra-terraform"},
+                        "ref": "feature-branch",
+                        "status": "ignored" if 91 in ignored else "open",
+                        "match_based_id": "synthetic-fingerprint",
+                        "location": {"file_path": "package-lock.json", "line": 40},
+                    }
+                ]
+                if page == "0"
+                else []
+            }
         ignored.update(body["issue_ids"])
         return {"num_triaged": len(body["issue_ids"]), "triaged_issues": body["issue_ids"]}
+
     monkeypatch.setattr(ar, "_semgrep", semgrep)
-    monkeypatch.setattr("threatlint.semgrep_platform.deployment", lambda token, wanted="": {"id": 12345, "slug": "example_org"})
+    monkeypatch.setattr(
+        "threatlint.semgrep_platform.deployment",
+        lambda token, wanted="": {"id": 12345, "slug": "example_org"},
+    )
     monkeypatch.setattr("sys.stdout", io.StringIO())
-    report = REPORT.replace("src/aisp/nonprod/resources/ap-south-1/s3/kubecost-aps1-metricsbucket/terraform.tfvars:12", "package-lock.json:40")
+    report = REPORT.replace(
+        "src/aisp/nonprod/resources/ap-south-1/s3/kubecost-aps1-metricsbucket/terraform.tfvars:12",
+        "package-lock.json:40",
+    )
     assert ar.cmd_resolve(_args(tmp_path, report)) == 0
     triage = next(body for _path, body in calls if body is not None)
     assert triage["issue_type"] == "sca" and triage["issue_ids"] == [91]
 
 
 def _old_report(name, attachment_id, record_id=SYS_ID):
-    return {"file_name": name, "sys_id": attachment_id, "table_name": sn.AVIT_TABLE, "table_sys_id": record_id}
+    return {
+        "file_name": name,
+        "sys_id": attachment_id,
+        "table_name": sn.AVIT_TABLE,
+        "table_sys_id": record_id,
+    }
 
 
 @pytest.mark.parametrize("suffix", [".docx", "-20261104T180000123456Z.docx"])
@@ -625,7 +1052,9 @@ def test_replaces_previous_reports_before_attaching_a_new_review(monkeypatch, tm
     fake.attachments = [
         _old_report(f"{AVIT}-threatlint-fp-review.docx", "d" * 32),
         _old_report(f"{AVIT}-threatlint-fp-review-20261103T180000123456Z.docx", "e" * 32),
-        _old_report(f"[ONE PAGER SUMMARY] {AVIT}-threatlint-fp-review-20261103T180000123456Z.pdf", "f" * 32),
+        _old_report(
+            f"[ONE PAGER SUMMARY] {AVIT}-threatlint-fp-review-20261103T180000123456Z.pdf", "f" * 32
+        ),
         unrelated,
     ]
     monkeypatch.setattr(sn, "_request_json", fake)
@@ -633,12 +1062,25 @@ def test_replaces_previous_reports_before_attaching_a_new_review(monkeypatch, tm
     args = _args(tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE"))
     args.attachment_name = f"{AVIT}-threatlint-fp-review{suffix}"
     assert ar.cmd_resolve(args) == 0
-    writes = [(method, url.split("/api/now/")[-1]) for method, url, _data in fake.calls
-              if "/api/now/" in url and method in ("POST", "DELETE", "PATCH")]
-    assert writes == [("DELETE", f"attachment/{'d' * 32}"), ("DELETE", f"attachment/{'e' * 32}"), ("DELETE", f"attachment/{'f' * 32}"),
-                      ("POST", "attachment/file"), ("POST", "attachment/file"), ("PATCH", f"table/{sn.AVIT_TABLE}/{SYS_ID}")]
+    writes = [
+        (method, url.split("/api/now/")[-1])
+        for method, url, _data in fake.calls
+        if "/api/now/" in url and method in ("POST", "DELETE", "PATCH")
+    ]
+    assert writes == [
+        ("DELETE", f"attachment/{'d' * 32}"),
+        ("DELETE", f"attachment/{'e' * 32}"),
+        ("DELETE", f"attachment/{'f' * 32}"),
+        ("POST", "attachment/file"),
+        ("POST", "attachment/file"),
+        ("PATCH", f"table/{sn.AVIT_TABLE}/{SYS_ID}"),
+    ]
     summary = f"[ONE PAGER SUMMARY] {args.attachment_name[:-5]}.pdf"
-    assert fake.attachments == [unrelated, _old_report(args.attachment_name, "b" * 32), _old_report(summary, "b" * 32)]
+    assert fake.attachments == [
+        unrelated,
+        _old_report(args.attachment_name, "b" * 32),
+        _old_report(summary, "b" * 32),
+    ]
 
 
 def test_replacement_covers_every_threatlint_report_name_for_the_avit_only(monkeypatch, tmp_path):
@@ -652,7 +1094,9 @@ def test_replacement_covers_every_threatlint_report_name_for_the_avit_only(monke
     fake.attachments = [
         _old_report(f"{AVIT}-threatlint-review-{'0123456789abcdef0123'}.docx", "d" * 32),
         _old_report(f"{AVIT}-threatlint-review-{'fedcba9876543210fedc'}.md", "e" * 32),
-        _old_report(f"[ONE PAGER SUMMARY] {AVIT}-threatlint-review-{'0123456789abcdef0123'}.pdf", "f" * 32),
+        _old_report(
+            f"[ONE PAGER SUMMARY] {AVIT}-threatlint-review-{'0123456789abcdef0123'}.pdf", "f" * 32
+        ),
         *kept,
     ]
     monkeypatch.setattr(sn, "_request_json", fake)
@@ -660,17 +1104,24 @@ def test_replacement_covers_every_threatlint_report_name_for_the_avit_only(monke
     assert ar.cmd_resolve(_args(tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE"))) == 0
     deleted = [url.rsplit("/", 1)[1] for method, url, _data in fake.calls if method == "DELETE"]
     assert deleted == ["d" * 32, "e" * 32, "f" * 32]
-    assert fake.attachments[:len(kept)] == kept and len(fake.attachments) == len(kept) + 2
+    assert fake.attachments[: len(kept)] == kept and len(fake.attachments) == len(kept) + 2
 
 
 def test_one_pager_failure_leaves_the_avit_unchanged(monkeypatch, tmp_path):
     fake = FakeServiceNow()
     monkeypatch.setattr(sn, "_request_json", fake)
     monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
-    monkeypatch.setattr(ar.one_pager, "build", lambda *_a, **_k: (_ for _ in ()).throw(ValueError("no finding")))
-    with pytest.raises(ar.ResolveError, match="one-page summary could not be generated; the AVIT was not changed"):
+    monkeypatch.setattr(
+        ar.one_pager, "build", lambda *_a, **_k: (_ for _ in ()).throw(ValueError("no finding"))
+    )
+    with pytest.raises(
+        ar.ResolveError, match="one-page summary could not be generated; the AVIT was not changed"
+    ):
         ar.cmd_resolve(_args(tmp_path, REPORT))
-    assert not any(method in ("POST", "PATCH", "DELETE") and "/oauth_token.do" not in url for method, url, _data in fake.calls)
+    assert not any(
+        method in ("POST", "PATCH", "DELETE") and "/oauth_token.do" not in url
+        for method, url, _data in fake.calls
+    )
 
 
 def test_unconfirmed_summary_attachment_stops_before_the_state_change(monkeypatch, tmp_path):
@@ -683,7 +1134,10 @@ def test_unconfirmed_summary_attachment_stops_before_the_state_change(monkeypatc
 
     monkeypatch.setattr(sn, "_request_json", request)
     monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
-    with pytest.raises(ar.ResolveError, match="one-page summary could not be confirmed; the AVIT state was not changed"):
+    with pytest.raises(
+        ar.ResolveError,
+        match="one-page summary could not be confirmed; the AVIT state was not changed",
+    ):
         ar.cmd_resolve(_args(tmp_path, REPORT))
     assert not any(method == "PATCH" for method, _url, _data in fake.calls)
 
@@ -710,7 +1164,9 @@ def test_replacement_failure_prevents_attachment_and_avit_update(monkeypatch, tm
     with pytest.raises(ar.ResolveError, match="no new report was uploaded"):
         ar.cmd_resolve(args)
     assert fake.attachments
-    assert not any(method == "PATCH" or "/attachment/file" in url for method, url, _data in fake.calls)
+    assert not any(
+        method == "PATCH" or "/attachment/file" in url for method, url, _data in fake.calls
+    )
 
 
 def test_timed_out_delete_that_succeeded_still_uploads_the_replacement(monkeypatch, tmp_path):
@@ -721,15 +1177,22 @@ def test_timed_out_delete_that_succeeded_still_uploads_the_replacement(monkeypat
     def request(url, **kwargs):
         if kwargs.get("method") == "DELETE":
             fake(url, **kwargs)  # The server removes it...
-            raise sn.ServiceNowError("ServiceNow request failed: The read operation timed out")  # ...but the reply is lost.
+            raise sn.ServiceNowError(
+                "ServiceNow request failed: The read operation timed out"
+            )  # ...but the reply is lost.
         return fake(url, **kwargs)
 
     monkeypatch.setattr(sn, "_request_json", request)
     monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
     assert ar.cmd_resolve(_args(tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE"))) == 0
     names = [row["file_name"] for row in fake.attachments]
-    assert names == [f"{AVIT}-threatlint-fp-review.docx", f"[ONE PAGER SUMMARY] {AVIT}-threatlint-fp-review.pdf"]
-    assert all(row["sys_id"] == "b" * 32 for row in fake.attachments), "the new report replaced the old one"
+    assert names == [
+        f"{AVIT}-threatlint-fp-review.docx",
+        f"[ONE PAGER SUMMARY] {AVIT}-threatlint-fp-review.pdf",
+    ]
+    assert all(row["sys_id"] == "b" * 32 for row in fake.attachments), (
+        "the new report replaced the old one"
+    )
 
 
 def test_unconfirmable_removal_uploads_nothing(monkeypatch, tmp_path):
@@ -747,9 +1210,13 @@ def test_unconfirmable_removal_uploads_nothing(monkeypatch, tmp_path):
 
     monkeypatch.setattr(sn, "_request_json", request)
     monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
-    with pytest.raises(ar.ResolveError, match="Could not confirm removal.*no new report was uploaded"):
+    with pytest.raises(
+        ar.ResolveError, match="Could not confirm removal.*no new report was uploaded"
+    ):
         ar.cmd_resolve(_args(tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE")))
-    assert not any("/attachment/file" in url or method == "PATCH" for method, url, _data in fake.calls)
+    assert not any(
+        "/attachment/file" in url or method == "PATCH" for method, url, _data in fake.calls
+    )
 
 
 def test_rejects_unrelated_attachment_name(monkeypatch, tmp_path):
@@ -785,7 +1252,9 @@ def test_replacement_upload_failure_does_not_update_the_avit(monkeypatch, tmp_pa
 
     monkeypatch.setattr(sn, "_request_json", request)
     monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
-    with pytest.raises(ar.ResolveError, match="removed.*replacement attachment could not be confirmed"):
+    with pytest.raises(
+        ar.ResolveError, match="removed.*replacement attachment could not be confirmed"
+    ):
         ar.cmd_resolve(_args(tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE")))
     assert not fake.attachments and not any(method == "PATCH" for method, _, _ in fake.calls)
 
@@ -799,7 +1268,10 @@ def test_attachment_delete_accepts_a_no_content_response(monkeypatch):
         return NoContent()
 
     monkeypatch.setattr(sn, "_OPENER", types.SimpleNamespace(open=open_request))
-    assert sn._request_json(f"{INSTANCE}/api/now/attachment/{'d' * 32}", headers={}, method="DELETE") == {}
+    assert (
+        sn._request_json(f"{INSTANCE}/api/now/attachment/{'d' * 32}", headers={}, method="DELETE")
+        == {}
+    )
 
 
 def test_attachment_listing_failure_prevents_avit_update(monkeypatch, tmp_path):
@@ -816,7 +1288,9 @@ def test_attachment_listing_failure_prevents_avit_update(monkeypatch, tmp_path):
     args = _args(tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE"))
     with pytest.raises(sn.ServiceNowError, match="Attachment list unavailable"):
         ar.cmd_resolve(args)
-    assert not any(method == "PATCH" or "/attachment/file" in url for method, url, _data in fake.calls)
+    assert not any(
+        method == "PATCH" or "/attachment/file" in url for method, url, _data in fake.calls
+    )
 
 
 def test_malformed_attachment_listing_prevents_avit_update(monkeypatch, tmp_path):
@@ -832,11 +1306,15 @@ def test_malformed_attachment_listing_prevents_avit_update(monkeypatch, tmp_path
     monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
     with pytest.raises(ar.ResolveError, match="readable attachment list"):
         ar.cmd_resolve(_args(tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE")))
-    assert not any(method == "PATCH" or "/attachment/file" in url for method, url, _data in fake.calls)
+    assert not any(
+        method == "PATCH" or "/attachment/file" in url for method, url, _data in fake.calls
+    )
 
 
 @pytest.mark.parametrize("stored_state", ["3", "Closed", {"display_value": "Closed", "value": "3"}])
-def test_true_positive_on_previously_closed_avit_is_informational(monkeypatch, tmp_path, stored_state):
+def test_true_positive_on_previously_closed_avit_is_informational(
+    monkeypatch, tmp_path, stored_state
+):
     fake = FakeServiceNow()
     old_row = {**ROW, "state": {"display_value": "Closed", "value": "3"}}
     original = fake.__call__
@@ -857,7 +1335,10 @@ def test_true_positive_on_previously_closed_avit_is_informational(monkeypatch, t
     assert any("/attachment/file" in url for _m, url, _d in fake.calls)
     patch = next(json.loads(data) for method, _url, data in fake.calls if method == "PATCH")
     assert patch == {"work_notes": ar.TRUE_POSITIVE_COMMENT}
-    assert "INFO: AVIT is already closed in ServiceNow; work note added and report attached." in output.getvalue()
+    assert (
+        "INFO: AVIT is already closed in ServiceNow; work note added and report attached."
+        in output.getvalue()
+    )
     assert "AVIT left open" not in output.getvalue()
 
 
@@ -881,7 +1362,9 @@ def test_true_positive_with_unreadable_stored_state_remains_an_error(monkeypatch
     assert "AVIT left open" not in output.getvalue()
 
 
-def test_true_positive_uses_stored_open_state_when_business_rule_reopens_avit(monkeypatch, tmp_path):
+def test_true_positive_uses_stored_open_state_when_business_rule_reopens_avit(
+    monkeypatch, tmp_path
+):
     fake = FakeServiceNow()
     old_row = {**ROW, "state": {"display_value": "Closed", "value": "3"}}
     original = fake.__call__
@@ -905,11 +1388,16 @@ def test_the_checkout_is_deleted_after_resolve_even_on_error(tmp_path, monkeypat
     (checkout / ".git" / "objects" / "pack").write_text("x", encoding="utf-8")
     os.chmod(checkout / ".git" / "objects" / "pack", 0o444)
     from threatlint.servicenow_checkout import mark_checkout
+
     mark_checkout(str(checkout))
-    args = types.SimpleNamespace(avit_command="resolve", checkout=str(checkout), keep_checkout=False)
+    args = types.SimpleNamespace(
+        avit_command="resolve", checkout=str(checkout), keep_checkout=False
+    )
     monkeypatch.setattr("sys.stdout", io.StringIO())
+
     def fails(_args):
         raise ar.ResolveError("boom")
+
     assert ar.run(fails, args) == 1
     assert not checkout.exists()
     assert ar.remove_checkout(str(tmp_path)) is False, "only git checkouts are deleted"
@@ -918,7 +1406,9 @@ def test_the_checkout_is_deleted_after_resolve_even_on_error(tmp_path, monkeypat
 def test_existing_unmarked_user_repository_is_not_deleted_after_triage(tmp_path):
     (tmp_path / ".git").mkdir()
     (tmp_path / "user-source.py").write_text("preserve", encoding="utf-8")
-    args = types.SimpleNamespace(avit_command="resolve", checkout=str(tmp_path), keep_checkout=False)
+    args = types.SimpleNamespace(
+        avit_command="resolve", checkout=str(tmp_path), keep_checkout=False
+    )
     assert ar.run(lambda _args: 0, args) == 0
     assert (tmp_path / "user-source.py").read_text(encoding="utf-8") == "preserve"
 
@@ -926,12 +1416,17 @@ def test_existing_unmarked_user_repository_is_not_deleted_after_triage(tmp_path)
 @pytest.mark.parametrize("failure", [FileNotFoundError, PermissionError])
 def test_checkout_cleanup_failure_does_not_override_success(tmp_path, monkeypatch, failure):
     from threatlint import servicenow_checkout
+
     (tmp_path / ".git").mkdir()
     servicenow_checkout.mark_checkout(str(tmp_path))
+
     def unavailable(_path):
         raise failure("synthetic unavailable storage")
+
     monkeypatch.setattr(servicenow_checkout, "remove_checkout", unavailable)
-    args = types.SimpleNamespace(avit_command="resolve", checkout=str(tmp_path), keep_checkout=False)
+    args = types.SimpleNamespace(
+        avit_command="resolve", checkout=str(tmp_path), keep_checkout=False
+    )
     assert ar.run(lambda _args: 0, args) == 0
 
 
@@ -939,28 +1434,66 @@ def test_semgrep_rerun_requires_a_threatlint_false_positive_closure(monkeypatch)
     fake = FakeServiceNow()
     monkeypatch.setattr(sn, "_request_json", fake)
     monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
-    monkeypatch.setattr(ar, "semgrep_token", lambda _p: pytest.fail("Semgrep must not be touched for an open AVIT"))
-    args = types.SimpleNamespace(number=AVIT, snow_instance=INSTANCE, aws_profile=None, line=None, semgrep_deployment=None)
+    monkeypatch.setattr(
+        ar, "semgrep_token", lambda _p: pytest.fail("Semgrep must not be touched for an open AVIT")
+    )
+    args = types.SimpleNamespace(
+        number=AVIT, snow_instance=INSTANCE, aws_profile=None, line=None, semgrep_deployment=None
+    )
     with pytest.raises(ar.ResolveError, match="not closed as a false positive"):
         ar.cmd_semgrep(args)
 
 
 def test_a_renamed_ado_repository_is_followed_through_its_guid(monkeypatch):
-    target = sn.repository_target({"scm_tool": "ADO", "organization": "contoso", "project": "AI_Projects", "repository": "workflow-api", "branch": "b"})
+    target = sn.repository_target(
+        {
+            "scm_tool": "ADO",
+            "organization": "contoso",
+            "project": "AI_Projects",
+            "repository": "workflow-api",
+            "branch": "b",
+        }
+    )
     import threatlint.semgrep_platform as sp
+
     monkeypatch.setattr(sp, "resolve_token", lambda *_a: ("t", "x"))
     monkeypatch.setattr(sp, "deployment", lambda *_a: {"id": 12345, "slug": "example_org"})
     seen = {}
+
     def call(path, token, **_k):
         seen["path"] = path
-        return {"project": {"url": "https://dev.azure.com/contoso/698f/_apis/git/repositories/b13a53cc-86f7-4d90-a055-b754186e580f"}}
+        return {
+            "project": {
+                "url": "https://dev.azure.com/contoso/698f/_apis/git/repositories/b13a53cc-86f7-4d90-a055-b754186e580f"
+            }
+        }
+
     monkeypatch.setattr(sp, "call", call)
-    monkeypatch.setattr("threatlint.ado_login.load", lambda organization="", profile=None: seen.update(profile=profile) or ("pat", "x"))
+    monkeypatch.setattr(
+        "threatlint.ado_login.load",
+        lambda organization="", profile=None: seen.update(profile=profile) or ("pat", "x"),
+    )
+
     class Response(io.BytesIO):
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-    monkeypatch.setattr(ar.urllib.request, "urlopen", lambda request, **_k: Response(b'{"name": "workflow-pro-api"}') if "b13a53cc" in request.full_url else pytest.fail(request.full_url))
-    assert ar.renamed_ado_repository(target, types.SimpleNamespace(aws_profile="service-account-reader")) == "workflow-pro-api"
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(
+        ar.urllib.request,
+        "urlopen",
+        lambda request, **_k: Response(b'{"name": "workflow-pro-api"}')
+        if "b13a53cc" in request.full_url
+        else pytest.fail(request.full_url),
+    )
+    assert (
+        ar.renamed_ado_repository(
+            target, types.SimpleNamespace(aws_profile="service-account-reader")
+        )
+        == "workflow-pro-api"
+    )
     assert seen["path"].endswith("/projects/AI_Projects/workflow-api")
     assert seen["profile"] == "service-account-reader"
 
@@ -970,7 +1503,15 @@ def test_rename_lookup_credential_failure_uses_the_cli_error_boundary(monkeypatc
 
     monkeypatch.setattr(sp, "resolve_token", lambda *_a: ("t", "x"))
     monkeypatch.setattr(sp, "deployment", lambda *_a: {"slug": "example"})
-    monkeypatch.setattr(sp, "call", lambda *a, **k: {"project": {"url": "https://dev.azure.com/contoso/p/_apis/git/repositories/b13a53cc-86f7-4d90-a055-b754186e580f"}})
+    monkeypatch.setattr(
+        sp,
+        "call",
+        lambda *a, **k: {
+            "project": {
+                "url": "https://dev.azure.com/contoso/p/_apis/git/repositories/b13a53cc-86f7-4d90-a055-b754186e580f"
+            }
+        },
+    )
 
     def denied(*args, **kwargs):
         raise ado_login.AdoLoginError("AWS SSO session has expired")
@@ -984,32 +1525,59 @@ def test_rename_lookup_credential_failure_uses_the_cli_error_boundary(monkeypatc
 
 def test_semgrep_is_never_matched_without_a_line(monkeypatch):
     import threatlint.semgrep_platform as sp
+
     monkeypatch.setattr(sp, "deployment", lambda *_a: {"id": 12345, "slug": "example_org"})
-    monkeypatch.setattr(ar, "_semgrep", lambda *a, **k: pytest.fail("no Semgrep query without a line"))
+    monkeypatch.setattr(
+        ar, "_semgrep", lambda *a, **k: pytest.fail("no Semgrep query without a line")
+    )
     target = {"name": "r", "project": "P", "organization": "O", "branch": "feature"}
     with pytest.raises(ar.ResolveError, match="flagged line"):
         ar.semgrep_matches("t", "sast", target, {"file_path": "a.js", "rule": "x.y"})
     report = "**Original finding**: AVIT000000000000001; x.y; Semgrep Code; a.js:268\n"
+
     def findings(path, token, **kwargs):
         page = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)["page"][0]
-        return {"findings": [{"id": identifier, "rule_name": "x.y", "repository": {"name": "O/P/r"}, "ref": "feature",
-                              "status": "open", "location": {"file_path": "a.js", "line": line}}
-                             for identifier, line in [(1, 268), (2, 109)]] if page == "0" else []}
+        return {
+            "findings": [
+                {
+                    "id": identifier,
+                    "rule_name": "x.y",
+                    "repository": {"name": "O/P/r"},
+                    "ref": "feature",
+                    "status": "open",
+                    "location": {"file_path": "a.js", "line": line},
+                }
+                for identifier, line in [(1, 268), (2, 109)]
+            ]
+            if page == "0"
+            else []
+        }
+
     monkeypatch.setattr(ar, "_semgrep", findings)
-    _dep, matches = ar.semgrep_matches("t", "sast", target, {"file_path": "a.js", "rule": "x.y", "avit": "AVIT000000000000001"}, report_text=report)
+    _dep, matches = ar.semgrep_matches(
+        "t",
+        "sast",
+        target,
+        {"file_path": "a.js", "rule": "x.y", "avit": "AVIT000000000000001"},
+        report_text=report,
+    )
     assert [m["id"] for m in matches] == [1]
 
 
 def test_a_non_codesecurity_false_positive_closes_without_semgrep(monkeypatch, tmp_path):
     fake = FakeServiceNow()
     original = fake.__call__
+
     def outside_view(url, **kw):
         if "u_scm_toolISNOTEMPTY" in url:
             return {"result": []}
         return original(url, **kw)
+
     monkeypatch.setattr(sn, "_request_json", outside_view)
     monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
-    monkeypatch.setattr(ar, "semgrep_token", lambda _p: pytest.fail("Semgrep must not be used outside CodeSecurity"))
+    monkeypatch.setattr(
+        ar, "semgrep_token", lambda _p: pytest.fail("Semgrep must not be used outside CodeSecurity")
+    )
     out = io.StringIO()
     monkeypatch.setattr("sys.stdout", out)
     assert ar.cmd_resolve(_args(tmp_path, REPORT)) == 0
@@ -1020,25 +1588,56 @@ def test_a_non_codesecurity_false_positive_closes_without_semgrep(monkeypatch, t
 
 def test_a_huge_ado_repository_falls_back_to_downloading_the_flagged_folder(monkeypatch, tmp_path):
     import subprocess
-    monkeypatch.setattr(sn.subprocess, "run", lambda command, **k: (_ for _ in ()).throw(subprocess.TimeoutExpired(command, 600)))
+
+    monkeypatch.setattr(
+        sn.subprocess,
+        "run",
+        lambda command, **k: (_ for _ in ()).throw(subprocess.TimeoutExpired(command, 600)),
+    )
     monkeypatch.setattr(sn.shutil, "which", lambda name: "/usr/bin/git")
     monkeypatch.setattr(sn, "_git_auth_env", lambda *a: {})
     monkeypatch.setattr(sn, "git_credential", lambda *a: ("Basic x", "store"))
     monkeypatch.setattr("sys.stdout", io.StringIO())
     seen = []
+
     class Response(io.BytesIO):
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
     def urlopen(request, timeout, context):
         seen.append(request.full_url)
         if "scopePath" in request.full_url:
-            return Response(json.dumps({"value": [{"path": "/force-app/classes", "isFolder": True}, {"path": "/force-app/classes/A.cls"}, {"path": "/force-app/classes/B.cls"}]}).encode())
+            return Response(
+                json.dumps(
+                    {
+                        "value": [
+                            {"path": "/force-app/classes", "isFolder": True},
+                            {"path": "/force-app/classes/A.cls"},
+                            {"path": "/force-app/classes/B.cls"},
+                        ]
+                    }
+                ).encode()
+            )
         return Response(b"public class A {}")
+
     monkeypatch.setattr(sn.urllib.request, "urlopen", urlopen)
-    target = {"scm": "azure-devops", "clone_url": "https://dev.azure.com/o/p/_git/r", "web_url": "u", "branch": "feat/x", "organization": "o"}
+    target = {
+        "scm": "azure-devops",
+        "clone_url": "https://dev.azure.com/o/p/_git/r",
+        "web_url": "u",
+        "branch": "feat/x",
+        "organization": "o",
+    }
     out = sn.checkout_repository(target, str(tmp_path / "co"), "force-app/classes/A.cls")
-    assert (tmp_path / "co/force-app/classes/A.cls").read_text(encoding="utf-8") == "public class A {}" and (tmp_path / "co/force-app/classes/B.cls").exists()
-    assert out == str(tmp_path / "co") and all("versionDescriptor.version=feat%2Fx" in url for url in seen)
+    assert (tmp_path / "co/force-app/classes/A.cls").read_text(
+        encoding="utf-8"
+    ) == "public class A {}" and (tmp_path / "co/force-app/classes/B.cls").exists()
+    assert out == str(tmp_path / "co") and all(
+        "versionDescriptor.version=feat%2Fx" in url for url in seen
+    )
 
 
 def test_close_removed_closes_only_after_azure_devops_confirms_the_repository_is_gone(monkeypatch):
@@ -1049,10 +1648,17 @@ def test_close_removed_closes_only_after_azure_devops_confirms_the_repository_is
     monkeypatch.setattr(ar, "renamed_ado_repository", lambda *a: None)
     monkeypatch.setattr("sys.stdout", io.StringIO())
     listing = {"value": [{"name": "other-repo"}]}
+
     class Response(io.BytesIO):
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-    monkeypatch.setattr(ar.urllib.request, "urlopen", lambda *a, **k: Response(json.dumps(listing).encode()))
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(
+        ar.urllib.request, "urlopen", lambda *a, **k: Response(json.dumps(listing).encode())
+    )
     args = types.SimpleNamespace(number=AVIT, snow_instance=INSTANCE, aws_profile=None, yes=True)
     assert ar.cmd_close_removed(args) == 0
     body = json.loads(next(d for m, _u, d in fake.calls if m == "PATCH"))
@@ -1063,8 +1669,11 @@ def test_close_removed_closes_only_after_azure_devops_confirms_the_repository_is
         ar.cmd_close_removed(args)
 
 
-def test_a_renamed_repository_whose_branch_was_deleted_falls_back_to_the_default_branch(tmp_path, monkeypatch):
+def test_a_renamed_repository_whose_branch_was_deleted_falls_back_to_the_default_branch(
+    tmp_path, monkeypatch
+):
     clones = []
+
     def checkout(target, directory, path):
         clones.append((target["clone_url"].rsplit("/", 1)[-1], target["branch"]))
         if not target["clone_url"].endswith("new-name"):
@@ -1073,9 +1682,18 @@ def test_a_renamed_repository_whose_branch_was_deleted_falls_back_to_the_default
             raise sn.ServiceNowError("fatal: Remote branch feat/x not found in upstream origin")
         os.makedirs(os.path.join(directory, "src"), exist_ok=True)
         open(os.path.join(directory, path), "w", encoding="utf-8").close()
+
     monkeypatch.setattr(sn, "checkout_repository", checkout)
     monkeypatch.setattr(ar, "renamed_ado_repository", lambda *a: "new-name")
-    target = {"scm": "azure-devops", "clone_url": "https://dev.azure.com/o/p/_git/old", "web_url": "u", "branch": "feat/x", "organization": "o", "project": "p", "name": "old"}
+    target = {
+        "scm": "azure-devops",
+        "clone_url": "https://dev.azure.com/o/p/_git/old",
+        "web_url": "u",
+        "branch": "feat/x",
+        "organization": "o",
+        "project": "p",
+        "name": "old",
+    }
     monkeypatch.setattr(ar, "_session", lambda args: (INSTANCE, "t"))
     monkeypatch.setattr(ar, "_record", lambda *a: {"context": {"file_path": "src/a.js"}})
     monkeypatch.setattr(sn, "finding_kind", lambda record: "sca")
@@ -1083,7 +1701,12 @@ def test_a_renamed_repository_whose_branch_was_deleted_falls_back_to_the_default
     monkeypatch.setattr(sn, "git_credential", lambda *a: ("Basic x", "store"))
     out = io.StringIO()
     monkeypatch.setattr("sys.stdout", out)
-    assert ar.cmd_checkout(types.SimpleNamespace(number=AVIT, dir=str(tmp_path / "co"), aws_profile=None)) == 0
+    assert (
+        ar.cmd_checkout(
+            types.SimpleNamespace(number=AVIT, dir=str(tmp_path / "co"), aws_profile=None)
+        )
+        == 0
+    )
     assert clones == [("old", "feat/x"), ("new-name", "feat/x"), ("new-name", "")]
     result = json.loads(out.getvalue().strip().splitlines()[-1])
     assert result["renamed_to"] == "new-name" and result["branch_deleted"] == "feat/x"
@@ -1092,12 +1715,19 @@ def test_a_renamed_repository_whose_branch_was_deleted_falls_back_to_the_default
 def test_verdict_is_found_under_an_unbracketed_finding_heading():
     report = REPORT.replace("#### [FP-001] —", "## FP-001 —")
     verdict = ar.verdict_for(report, AVIT)
-    assert (verdict["id"], verdict["disposition"], verdict["title"]) == ("FP-001", "FALSE POSITIVE", "AWS key placeholder in terraform.tfvars")
+    assert (verdict["id"], verdict["disposition"], verdict["title"]) == (
+        "FP-001",
+        "FALSE POSITIVE",
+        "AWS key placeholder in terraform.tfvars",
+    )
 
 
 def test_a_single_finding_report_without_a_finding_id_heading_uses_its_original_finding_line():
     report = REPORT.replace("#### [FP-001] — AWS key placeholder in terraform.tfvars", "## Finding")
     assert ar.verdict_for(report, AVIT)["disposition"] == "FALSE POSITIVE"
-    two = report + "\n**Original finding**: AVIT0042599; r; Semgrep Secrets; a:1\n**Disposition**: TRUE POSITIVE\n"
+    two = (
+        report
+        + "\n**Original finding**: AVIT0042599; r; Semgrep Secrets; a:1\n**Disposition**: TRUE POSITIVE\n"
+    )
     with pytest.raises(ar.ResolveError):
         ar.verdict_for(two, AVIT)  # several findings without headings are not guessed apart

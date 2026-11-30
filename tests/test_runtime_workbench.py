@@ -1,4 +1,5 @@
 """Exercise lifecycle and credential handling without building or scanning real apps."""
+
 from pathlib import Path
 
 import pytest
@@ -27,7 +28,10 @@ class Environment:
         return state
 
     def probe(self, state, requests):
-        return [{"id": request["id"], "status": 200, "headers": [], "body": "synthetic-secret"} for request in requests]
+        return [
+            {"id": request["id"], "status": 200, "headers": [], "body": "synthetic-secret"}
+            for request in requests
+        ]
 
     def teardown(self, state):
         self.cleaned = True
@@ -39,8 +43,12 @@ def config(tmp_path):
     repo.mkdir()
     (repo / "package.json").write_text('{"scripts":{"start":"node app.js"}}')
     (repo / ".env").write_text("PASSWORD=must-not-build")
-    return {"repoPath": str(repo), "paths": ["/"], "auth": {"type": "bearer", "token": "synthetic-secret"},
-            "limits": {"maxRequests": 20, "timeoutMs": 1000}}
+    return {
+        "repoPath": str(repo),
+        "paths": ["/"],
+        "auth": {"type": "bearer", "token": "synthetic-secret"},
+        "limits": {"maxRequests": 20, "timeoutMs": 1000},
+    }
 
 
 def test_ephemeral_scan_cleans_up_and_redacts_echoed_credentials(tmp_path):

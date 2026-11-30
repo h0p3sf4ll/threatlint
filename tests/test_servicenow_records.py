@@ -9,7 +9,9 @@ from threatlint import servicenow_records as records
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        (None, ""), (0, "0"), (" x ", "x"),
+        (None, ""),
+        (0, "0"),
+        (" x ", "x"),
         ({"display_value": "Shown", "value": "stored"}, "Shown"),
         ({"display_value": "", "value": "stored"}, "stored"),
         ({}, ""),
@@ -21,28 +23,49 @@ def test_display_values_are_preferred_and_trimmed(raw, expected):
 
 def test_values_are_bounded_and_system_metadata_is_not_exposed():
     assert records.field_value("x" * 5000) == "x" * 4000
-    assert records.flatten({
-        "sys_id": "id", "sys_created_on": "created", "sys_updated_on": "updated",
-        "sys_secret": "hidden", "sys_tags": "ignored", "number": "AVIT0042599",
-        "empty": None,
-    }) == {
-        "sys_id": "id", "sys_created_on": "created", "sys_updated_on": "updated",
+    assert records.flatten(
+        {
+            "sys_id": "id",
+            "sys_created_on": "created",
+            "sys_updated_on": "updated",
+            "sys_secret": "hidden",
+            "sys_tags": "ignored",
+            "number": "AVIT0042599",
+            "empty": None,
+        }
+    ) == {
+        "sys_id": "id",
+        "sys_created_on": "created",
+        "sys_updated_on": "updated",
         "number": "AVIT0042599",
     }
 
 
 def test_form_labels_override_aliases_and_empty_labels_fall_back():
-    fields = {"u_repo": "alias", "u_custom": " label ", "u_SCM_Tool": "GitHub", "u_Start_Line": "42"}
+    fields = {
+        "u_repo": "alias",
+        "u_custom": " label ",
+        "u_SCM_Tool": "GitHub",
+        "u_Start_Line": "42",
+    }
     assert records.avit_context(fields, {"repository": "u_custom"}) == {
-        "repository": "label", "scm_tool": "GitHub", "line": "42",
+        "repository": "label",
+        "scm_tool": "GitHub",
+        "line": "42",
     }
     assert records.avit_context(fields, {"repository": "empty"})["repository"] == "alias"
 
 
 @pytest.mark.parametrize(
     ("source", "kind"),
-    [("SCA", "sca"), ("Open Source", "sca"), ("Supply Chain", "sca"),
-     ("Secret", "secrets"), ("SAST", "sast"), ("", "sast")],
+    [
+        ("SCA", "sca"),
+        ("Open Source", "sca"),
+        ("Supply Chain", "sca"),
+        ("Secret", "secrets"),
+        ("SAST", "sast"),
+        ("", "sast"),
+    ],
 )
 def test_finding_source_selects_the_product(source, kind):
     assert records.finding_kind({"context": {"finding_source": source}}) == kind

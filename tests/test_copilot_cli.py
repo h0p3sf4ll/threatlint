@@ -12,12 +12,24 @@ from threatlint import cli, copilot_cli, run_context
 
 def test_copilot_provider_checks_installed_cli_without_api_key(monkeypatch, capsys):
     monkeypatch.setattr(copilot_cli, "executable", lambda: "/bin/copilot")
-    assert run_context._resolve_provider(argparse.Namespace(provider="copilot", api_key="", daybreak_blue=False)) == ("copilot", "", "")
+    assert run_context._resolve_provider(
+        argparse.Namespace(provider="copilot", api_key="", daybreak_blue=False)
+    ) == ("copilot", "", "")
     assert run_context._default_run_model("copilot") == ""
     monkeypatch.setattr(copilot_cli, "executable", lambda: None)
-    assert run_context._resolve_provider(argparse.Namespace(provider="copilot", api_key="", daybreak_blue=False)) is None
+    assert (
+        run_context._resolve_provider(
+            argparse.Namespace(provider="copilot", api_key="", daybreak_blue=False)
+        )
+        is None
+    )
     assert "not installed" in capsys.readouterr().out
-    assert run_context._resolve_provider(argparse.Namespace(provider="copilot", api_key="synthetic", daybreak_blue=False)) is None
+    assert (
+        run_context._resolve_provider(
+            argparse.Namespace(provider="copilot", api_key="synthetic", daybreak_blue=False)
+        )
+        is None
+    )
     assert "does not accept --api-key" in capsys.readouterr().out
 
 
@@ -33,7 +45,9 @@ def test_copilot_command_allows_only_read_tools_and_no_ui(tmp_path):
     assert "-p" not in argv and "--allow-all-tools" not in argv
 
 
-def test_copilot_report_prompt_uses_stdin_and_strips_other_provider_credentials(monkeypatch, tmp_path):
+def test_copilot_report_prompt_uses_stdin_and_strips_other_provider_credentials(
+    monkeypatch, tmp_path
+):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-anthropic-secret")
     monkeypatch.setenv("COPILOT_ALLOW_ALL", "true")
     seen = {}
@@ -51,7 +65,9 @@ def test_copilot_report_prompt_uses_stdin_and_strips_other_provider_credentials(
         seen["options"] = options
         return Process()
 
-    report = copilot_cli.run_agent("Reviewer role", "Inspect this repo", str(tmp_path), copilot="/bin/copilot", popen=popen)
+    report = copilot_cli.run_agent(
+        "Reviewer role", "Inspect this repo", str(tmp_path), copilot="/bin/copilot", popen=popen
+    )
     assert report == "# FP Review\n"
     assert "Reviewer role" in seen["prompt"] and "Inspect this repo" in seen["prompt"]
     assert "Reviewer role" not in " ".join(seen["argv"])
@@ -71,7 +87,13 @@ def test_copilot_rejects_failed_or_empty_output(tmp_path, returncode, output):
             return output, "possible sensitive diagnostics"
 
     with pytest.raises(copilot_cli.CopilotError) as error:
-        copilot_cli.run_agent("role", "request", str(tmp_path), copilot="/bin/copilot", popen=lambda *_a, **_kw: Process())
+        copilot_cli.run_agent(
+            "role",
+            "request",
+            str(tmp_path),
+            copilot="/bin/copilot",
+            popen=lambda *_a, **_kw: Process(),
+        )
     assert "sensitive diagnostics" not in str(error.value)
 
 
@@ -79,22 +101,53 @@ def test_copilot_rejects_failed_or_empty_output(tmp_path, returncode, output):
 def test_all_three_provider_families_route_to_the_same_headless_runner(monkeypatch, provider):
     from threatlint import avit_headless
 
-    args = cli.build_parser().parse_args(["run", "fp-review", "--provider", provider,
-                                          "--avit", "AVIT000000095938462", "--resolve-avits", "--yes"])
-    monkeypatch.setattr(cli, "_resolve_provider", lambda _args: (provider, "https://api.example.test", "synthetic-key"))
+    args = cli.build_parser().parse_args(
+        [
+            "run",
+            "fp-review",
+            "--provider",
+            provider,
+            "--avit",
+            "AVIT000000095938462",
+            "--resolve-avits",
+            "--yes",
+        ]
+    )
+    monkeypatch.setattr(
+        cli,
+        "_resolve_provider",
+        lambda _args: (provider, "https://api.example.test", "synthetic-key"),
+    )
     monkeypatch.setattr(cli, "_semgrep_version", lambda: "1.99")
     seen = {}
-    monkeypatch.setattr(avit_headless, "run", lambda *values, **kwargs: seen.update(values=values, kwargs=kwargs) or 0)
+    monkeypatch.setattr(
+        avit_headless,
+        "run",
+        lambda *values, **kwargs: seen.update(values=values, kwargs=kwargs) or 0,
+    )
     assert cli.cmd_run(args) == 0
     assert seen["values"][0] is args
-    assert seen["kwargs"] == {"provider": provider, "base_url": "https://api.example.test", "api_key": "synthetic-key"}
+    assert seen["kwargs"] == {
+        "provider": provider,
+        "base_url": "https://api.example.test",
+        "api_key": "synthetic-key",
+    }
 
 
 def test_isst_requires_headless_mode_and_excludes_explicit_avit(monkeypatch, capsys):
     def parse(*options):
-        return cli.build_parser().parse_args(["run", "fp-review", "--provider", "copilot", *options])
+        return cli.build_parser().parse_args(
+            ["run", "fp-review", "--provider", "copilot", *options]
+        )
 
     assert cli.cmd_run(parse("--isst", "ISST0035374")) == 1
     assert "requires --resolve-avits --yes" in capsys.readouterr().out
-    assert cli.cmd_run(parse("--isst", "ISST0035374", "--avit", "AVIT000000095938462", "--resolve-avits", "--yes")) == 1
+    assert (
+        cli.cmd_run(
+            parse(
+                "--isst", "ISST0035374", "--avit", "AVIT000000095938462", "--resolve-avits", "--yes"
+            )
+        )
+        == 1
+    )
     assert "discovers associated AVITs" in capsys.readouterr().out

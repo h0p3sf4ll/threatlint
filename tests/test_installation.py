@@ -11,12 +11,25 @@ from threatlint.cli import build_parser
 from threatlint.skills import SKILLS, agent_prompt, agent_contracts, markdown_body, skill_map
 
 
-@pytest.mark.parametrize("provider,directory,suffix", [
-    ("claude", ".claude/agents", ".md"), ("copilot", ".github/agents", ".agent.md"),
-])
-def test_native_agent_install_includes_canonical_handoff_contracts(tmp_path, provider, directory, suffix):
-    args = argparse.Namespace(local=True, directory=str(tmp_path), yes=True, quiet=True,
-                              lmstudio=False, codex=False, copilot=provider == "copilot")
+@pytest.mark.parametrize(
+    "provider,directory,suffix",
+    [
+        ("claude", ".claude/agents", ".md"),
+        ("copilot", ".github/agents", ".agent.md"),
+    ],
+)
+def test_native_agent_install_includes_canonical_handoff_contracts(
+    tmp_path, provider, directory, suffix
+):
+    args = argparse.Namespace(
+        local=True,
+        directory=str(tmp_path),
+        yes=True,
+        quiet=True,
+        lmstudio=False,
+        codex=False,
+        copilot=provider == "copilot",
+    )
     assert installation.cmd_install(args) == 0
     if provider == "claude":
         assert (tmp_path / ".claude/agent-contracts.json").is_file()
@@ -28,8 +41,12 @@ def test_native_agent_install_includes_canonical_handoff_contracts(tmp_path, pro
 
 def test_uninstall_removes_bundled_scripts_and_preserves_custom_content(tmp_path):
     args = argparse.Namespace(
-        local=True, directory=str(tmp_path), yes=True, quiet=True,
-        lmstudio=False, copilot=False,
+        local=True,
+        directory=str(tmp_path),
+        yes=True,
+        quiet=True,
+        lmstudio=False,
+        copilot=False,
     )
     assert installation.cmd_install(args) == 0
     scripts = tmp_path / ".claude" / "scripts"
@@ -51,8 +68,13 @@ def test_uninstall_removes_bundled_scripts_and_preserves_custom_content(tmp_path
 
 def _codex_args(tmp_path, *, local=True):
     return argparse.Namespace(
-        local=local, directory=str(tmp_path), yes=True, quiet=True,
-        codex=True, lmstudio=False, copilot=False,
+        local=local,
+        directory=str(tmp_path),
+        yes=True,
+        quiet=True,
+        codex=True,
+        lmstudio=False,
+        copilot=False,
     )
 
 
@@ -70,7 +92,10 @@ def test_codex_install_writes_complete_native_agent_skills(tmp_path):
         header = re.match(r"^---\nname: ([^\n]+)\ndescription: (\"[^\n]+\")\n---\n", text)
         assert header, source.stem
         assert header.group(1) == source.stem
-        assert header.group(2) == installation._frontmatter(source.read_text(encoding="utf-8"))["description"]
+        assert (
+            header.group(2)
+            == installation._frontmatter(source.read_text(encoding="utf-8"))["description"]
+        )
         assert "tools:" not in header.group(0)
         assert agent_prompt(source.stem, source) in text
         for skill in skill_map()[source.stem]:
@@ -80,8 +105,12 @@ def test_codex_install_writes_complete_native_agent_skills(tmp_path):
     assert {folder.name for folder in base.iterdir()} == {source.stem for source in agents}
     fp_skill = (base / "appsec-fp-reviewer" / "SKILL.md").read_text(encoding="utf-8")
     assert "ServiceNow AVITs" in fp_skill.split("---", 2)[1]
-    assert "threatlint run fp-review --provider codex --avit AVIT... --resolve-avits --yes" in fp_skill
-    assert "threatlint run fp-review --provider codex --isst ISST... --resolve-avits --yes" in fp_skill
+    assert (
+        "threatlint run fp-review --provider codex --avit AVIT... --resolve-avits --yes" in fp_skill
+    )
+    assert (
+        "threatlint run fp-review --provider codex --isst ISST... --resolve-avits --yes" in fp_skill
+    )
     assert "For a report-only AVIT review, omit `--resolve-avits --yes`" in fp_skill
 
 
@@ -90,7 +119,9 @@ def test_codex_reinstall_and_uninstall_preserve_unrelated_skills(tmp_path):
     assert installation.cmd_install(args) == 0
     base = tmp_path / ".codex" / "skills"
     agent = base / "appsec-threat-modeler" / "SKILL.md"
-    agent.write_text(agent.read_text(encoding="utf-8") + "\noutdated installation", encoding="utf-8")
+    agent.write_text(
+        agent.read_text(encoding="utf-8") + "\noutdated installation", encoding="utf-8"
+    )
     custom_skill = base / "company-workflow" / "SKILL.md"
     custom_skill.parent.mkdir()
     custom_skill.write_text("company workflow", encoding="utf-8")
@@ -169,11 +200,18 @@ def test_codex_cli_exposes_install_and_uninstall_options():
 
 def test_copilot_install_routes_avit_and_isst_through_shared_headless_cli(tmp_path):
     args = argparse.Namespace(
-        local=True, directory=str(tmp_path), yes=True, quiet=True,
-        copilot=True, codex=False, lmstudio=False,
+        local=True,
+        directory=str(tmp_path),
+        yes=True,
+        quiet=True,
+        copilot=True,
+        codex=False,
+        lmstudio=False,
     )
     assert installation.cmd_install(args) == 0
-    fp = (tmp_path / ".github" / "agents" / "appsec-fp-reviewer.agent.md").read_text(encoding="utf-8")
+    fp = (tmp_path / ".github" / "agents" / "appsec-fp-reviewer.agent.md").read_text(
+        encoding="utf-8"
+    )
     assert "threatlint run fp-review --provider copilot --avit AVIT... --resolve-avits --yes" in fp
     assert "threatlint run fp-review --provider copilot --isst ISST... --resolve-avits --yes" in fp
     assert "For a report-only AVIT review, omit `--resolve-avits --yes`" in fp
@@ -184,7 +222,10 @@ def test_claude_fp_command_uses_shared_headless_workflow():
     canonical = installation._COMMANDS_SRC / "fp-review.md"
     local = Path(__file__).resolve().parents[1] / ".claude" / "commands" / "fp-review.md"
     assert canonical.read_text(encoding="utf-8") == local.read_text(encoding="utf-8")
-    assert "threatlint run fp-review --provider claude-code --isst <ISST> --resolve-avits --yes" in canonical.read_text(encoding="utf-8")
+    assert (
+        "threatlint run fp-review --provider claude-code --isst <ISST> --resolve-avits --yes"
+        in canonical.read_text(encoding="utf-8")
+    )
 
 
 def test_repo_local_codex_entry_points_resolve_to_canonical_protocols():
@@ -194,12 +235,19 @@ def test_repo_local_codex_entry_points_resolve_to_canonical_protocols():
         text = entry.read_text(encoding="utf-8")
         header = re.match(r"^---\nname: ([^\n]+)\ndescription: (\"[^\n]+\")\n---\n", text)
         assert header and header.group(1) == source.stem
-        assert header.group(2) == installation._frontmatter(source.read_text(encoding="utf-8"))["description"]
+        assert (
+            header.group(2)
+            == installation._frontmatter(source.read_text(encoding="utf-8"))["description"]
+        )
         links = re.findall(r"\]\(([^)]+)\)", text)
         assert len(links) == 1 + len(skill_map()[source.stem])
         assert (entry.parent / links[0]).resolve() == source.resolve()
         for link, skill in zip(links[1:], skill_map()[source.stem]):
             assert (entry.parent / link).resolve() == (SKILLS / skill / "SKILL.md").resolve()
             assert (entry.parent / link).is_file()
-    fp_skill = (root / ".codex" / "skills" / "appsec-fp-reviewer" / "SKILL.md").read_text(encoding="utf-8")
-    assert "threatlint run fp-review --provider codex --avit AVIT... --resolve-avits --yes" in fp_skill
+    fp_skill = (root / ".codex" / "skills" / "appsec-fp-reviewer" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    assert (
+        "threatlint run fp-review --provider codex --avit AVIT... --resolve-avits --yes" in fp_skill
+    )

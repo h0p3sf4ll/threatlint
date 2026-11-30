@@ -13,7 +13,13 @@ from test_avit_pr import AVIT, PATCH, SOURCE, confirmed_report, git
 
 
 TOKEN = "synthetic-github-installation-token"
-TARGET = {"scm": "github", "organization": "contoso", "project": "", "name": "api", "branch": "main"}
+TARGET = {
+    "scm": "github",
+    "organization": "contoso",
+    "project": "",
+    "name": "api",
+    "branch": "main",
+}
 REPO_ID = 1234
 
 
@@ -44,16 +50,27 @@ class FakeGitHub:
         self.source = ""
         self.pulls = []
         self.calls = []
-        self.graphql = api_url.removesuffix("/v3") + "/graphql" if api_url.endswith("/api/v3") else api_url + "/graphql"
-        self.history = [{"author": {"login": "dev-two", "type": "User"}}, {"author": {"login": "renovate[bot]", "type": "Bot"}},
-                        {"author": {"login": "threatlint-app", "type": "User"}}, {"author": None},
-                        {"author": {"login": "Dev-Two", "type": "User"}}, {"author": {"login": "dev-one", "type": "User"}}]
+        self.graphql = (
+            api_url.removesuffix("/v3") + "/graphql"
+            if api_url.endswith("/api/v3")
+            else api_url + "/graphql"
+        )
+        self.history = [
+            {"author": {"login": "dev-two", "type": "User"}},
+            {"author": {"login": "renovate[bot]", "type": "Bot"}},
+            {"author": {"login": "threatlint-app", "type": "User"}},
+            {"author": None},
+            {"author": {"login": "Dev-Two", "type": "User"}},
+            {"author": {"login": "dev-one", "type": "User"}},
+        ]
         self.requested = []
 
     def __call__(self, base, token, path="", *, params=None, body=None, missing_ok=False):
         assert token == TOKEN
         if base == self.graphql:
-            assert "markPullRequestReadyForReview" in body["query"] and body["variables"] == {"id": "PR_node42"}
+            assert "markPullRequestReadyForReview" in body["query"] and body["variables"] == {
+                "id": "PR_node42"
+            }
             self.pulls[0] = {**self.pulls[0], "draft": False}
             return {"data": {"markPullRequestReadyForReview": {"pullRequest": {"isDraft": False}}}}
         assert base == self.base
@@ -101,9 +118,15 @@ class FakeGitHub:
             assert body["base"] == "main"
             assert "NOT RUN" in body["body"]
             assert TOKEN not in body["body"]
-            pull = {"number": 42, "draft": False, "state": "open", "node_id": "PR_node42", "user": {"login": "threatlint-app"},
-                    "head": {"ref": body["head"], "sha": self.commit, "repo": {"id": REPO_ID}},
-                    "base": {"ref": "main", "sha": self.head, "repo": {"id": REPO_ID}}}
+            pull = {
+                "number": 42,
+                "draft": False,
+                "state": "open",
+                "node_id": "PR_node42",
+                "user": {"login": "threatlint-app"},
+                "head": {"ref": body["head"], "sha": self.commit, "repo": {"id": REPO_ID}},
+                "base": {"ref": "main", "sha": self.head, "repo": {"id": REPO_ID}},
+            }
             self.pulls = [pull]
             return pull
         pytest.fail(f"Unexpected GitHub request: {path}")
@@ -117,23 +140,35 @@ def api(checkout, monkeypatch):
     return fake
 
 
-@pytest.mark.parametrize("api_url,web_url", [
-    ("https://api.github.com", "https://github.com"),
-    ("https://git.example.test/api/v3", "https://git.example.test"),
-    ("https://api.acme.ghe.com", "https://acme.ghe.com"),
-])
-def test_cloud_and_enterprise_create_published_pr_without_touching_checkout(checkout, api, monkeypatch, api_url, web_url):
+@pytest.mark.parametrize(
+    "api_url,web_url",
+    [
+        ("https://api.github.com", "https://github.com"),
+        ("https://git.example.test/api/v3", "https://git.example.test"),
+        ("https://api.acme.ghe.com", "https://acme.ghe.com"),
+    ],
+)
+def test_cloud_and_enterprise_create_published_pr_without_touching_checkout(
+    checkout, api, monkeypatch, api_url, web_url
+):
     monkeypatch.setenv("THREATLINT_GITHUB_API_URL", api_url)
     api.base = api_url + "/repos/contoso/api"
     git(checkout, "remote", "set-url", "origin", web_url + "/contoso/api.git")
     index = (checkout / ".git" / "index").read_bytes()
-    objects = sorted(str(p.relative_to(checkout)) for p in (checkout / ".git" / "objects").rglob("*"))
-    result = pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET, instance="https://test.service-now.com")
+    objects = sorted(
+        str(p.relative_to(checkout)) for p in (checkout / ".git" / "objects").rglob("*")
+    )
+    result = pr.create_fix_pr(
+        AVIT, confirmed_report(), str(checkout), TARGET, instance="https://test.service-now.com"
+    )
     assert result["status"] == "created" and result["draft"] is False
     assert result["url"] == web_url + "/contoso/api/pull/42"
     assert (checkout / "app.py").read_text() == SOURCE
     assert (checkout / ".git" / "index").read_bytes() == index
-    assert sorted(str(p.relative_to(checkout)) for p in (checkout / ".git" / "objects").rglob("*")) == objects
+    assert (
+        sorted(str(p.relative_to(checkout)) for p in (checkout / ".git" / "objects").rglob("*"))
+        == objects
+    )
     pull = next(body for path, _, body in api.calls if path == "/pulls" and body)
     assert f"[{AVIT}](https://test.service-now.com/nav_to.do?uri=" in pull["body"]
 
@@ -164,11 +199,16 @@ def test_existing_branch_with_different_tree_is_not_overwritten(checkout, api):
     assert all(body is None for _, _, body in api.calls)
 
 
-@pytest.mark.parametrize("side,field,value", [
-    ("head", "ref", "other"), ("base", "ref", "other"),
-    ("head", "repo", {"id": 9876}), ("base", "repo", {"id": 9876}),
-    ("head", "sha", "b" * 40),
-])
+@pytest.mark.parametrize(
+    "side,field,value",
+    [
+        ("head", "ref", "other"),
+        ("base", "ref", "other"),
+        ("head", "repo", {"id": 9876}),
+        ("base", "repo", {"id": 9876}),
+        ("head", "sha", "b" * 40),
+    ],
+)
 def test_existing_pr_identity_must_match(checkout, api, side, field, value):
     pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
     api.pulls[0][side][field] = value
@@ -187,14 +227,26 @@ def test_moved_target_prevents_remote_writes(checkout, api):
 
 def test_origin_host_mismatch_precedes_credential_lookup(checkout, monkeypatch):
     git(checkout, "remote", "set-url", "origin", "https://other.example.test/contoso/api.git")
-    monkeypatch.setattr(github_repository, "token", lambda: pytest.fail("No credential lookup for a mismatched origin"))
+    monkeypatch.setattr(
+        github_repository,
+        "token",
+        lambda: pytest.fail("No credential lookup for a mismatched origin"),
+    )
     with pytest.raises(ResolveError, match="origin"):
         pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
 
 
 def test_unverified_review_skips_before_github_authentication(checkout, monkeypatch):
-    monkeypatch.setattr(github_repository, "token", lambda: pytest.fail("No credential lookup for unverified evidence"))
-    monkeypatch.setattr(github_pr, "_request", lambda *_args, **_kwargs: pytest.fail("No network for unverified evidence"))
+    monkeypatch.setattr(
+        github_repository,
+        "token",
+        lambda: pytest.fail("No credential lookup for unverified evidence"),
+    )
+    monkeypatch.setattr(
+        github_pr,
+        "_request",
+        lambda *_args, **_kwargs: pytest.fail("No network for unverified evidence"),
+    )
     content = confirmed_report() + "\n**Validation status**: UNVERIFIED\n"
     result = pr.create_fix_pr(AVIT, content, str(checkout), TARGET)
     assert result["status"] == "skipped" and "still unverified" in result["reason"]
@@ -207,6 +259,7 @@ def test_new_pr_requires_published_acknowledgement(checkout, api, monkeypatch, d
         if args[2:] == ("/pulls",) and kwargs.get("body"):
             result["draft"] = draft
         return result
+
     monkeypatch.setattr(github_pr, "_request", request)
     with pytest.raises(ResolveError, match="confirm a published PR"):
         pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
@@ -219,13 +272,17 @@ def test_existing_pr_can_be_promoted_to_ready(checkout, api):
     assert result["status"] == "existing" and result["draft"] is False
 
 
-def test_tree_preserves_executable_mode_and_handles_additions_and_deletions(checkout, api, monkeypatch):
+def test_tree_preserves_executable_mode_and_handles_additions_and_deletions(
+    checkout, api, monkeypatch
+):
     git(checkout, "update-index", "--chmod=+x", "app.py")
     (checkout / "app.py").chmod(0o755)
     (checkout / "old.txt").write_bytes(b"old\n")
     git(checkout, "add", "old.txt")
     git(checkout, "commit", "-m", "fixture files")
-    patch = PATCH.replace("100644", "100755") + """diff --git a/new.txt b/new.txt
+    patch = (
+        PATCH.replace("100644", "100755")
+        + """diff --git a/new.txt b/new.txt
 new file mode 100644
 --- /dev/null
 +++ b/new.txt
@@ -238,6 +295,7 @@ deleted file mode 100644
 @@ -1 +0,0 @@
 -old
 """
+    )
     fake = FakeGitHub(checkout, patch)
     monkeypatch.setattr(github_pr, "_request", fake)
     result = pr.create_fix_pr(AVIT, confirmed_report(patch), str(checkout), TARGET)
@@ -250,17 +308,23 @@ deleted file mode 100644
     assert not (checkout / "new.txt").exists() and (checkout / "old.txt").read_text() == "old\n"
 
 
-@pytest.mark.parametrize("endpoint,field,bad_value", [
-    ("/git/trees", "sha", "b" * 40),
-    ("/git/commits", "parents", [{"sha": "b" * 40}]),
-    ("/git/commits", "tree", {"sha": "b" * 40}),
-])
-def test_wrong_created_objects_never_get_a_branch(checkout, api, monkeypatch, endpoint, field, bad_value):
+@pytest.mark.parametrize(
+    "endpoint,field,bad_value",
+    [
+        ("/git/trees", "sha", "b" * 40),
+        ("/git/commits", "parents", [{"sha": "b" * 40}]),
+        ("/git/commits", "tree", {"sha": "b" * 40}),
+    ],
+)
+def test_wrong_created_objects_never_get_a_branch(
+    checkout, api, monkeypatch, endpoint, field, bad_value
+):
     def request(*args, **kwargs):
         result = api(*args, **kwargs)
         if args[2:] == (endpoint,) and kwargs.get("body"):
             result[field] = bad_value
         return result
+
     monkeypatch.setattr(github_pr, "_request", request)
     with pytest.raises(ResolveError, match="confirm"):
         pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
@@ -268,12 +332,15 @@ def test_wrong_created_objects_never_get_a_branch(checkout, api, monkeypatch, en
     assert all(path != "/git/refs" for path, _, _ in api.calls)
 
 
-def test_target_moving_during_object_upload_does_not_get_a_proposal_branch(checkout, api, monkeypatch):
+def test_target_moving_during_object_upload_does_not_get_a_proposal_branch(
+    checkout, api, monkeypatch
+):
     def request(*args, **kwargs):
         result = api(*args, **kwargs)
         if args[2:] == ("/git/commits",) and kwargs.get("body"):
             api.remote_head = "b" * 40
         return result
+
     monkeypatch.setattr(github_pr, "_request", request)
     with pytest.raises(ResolveError, match="changed since review"):
         pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
@@ -290,18 +357,25 @@ def test_transport_sends_bearer_to_configured_enterprise_api(monkeypatch):
             assert json.loads(request.data) == {"draft": True}
             assert request.get_method() == "POST"
             return io.BytesIO(b'{"number":42}')
+
     def build(*handlers):
         assert any(isinstance(handler, github_pr._NoRedirect) for handler in handlers)
         return Opener()
+
     monkeypatch.setattr(github_pr.urllib.request, "build_opener", build)
-    assert github_pr._request("https://git.example.test/api/v3/repos/contoso/api", TOKEN, "/pulls", body={"draft": True}) == {"number": 42}
+    assert github_pr._request(
+        "https://git.example.test/api/v3/repos/contoso/api", TOKEN, "/pulls", body={"draft": True}
+    ) == {"number": 42}
 
 
 @pytest.mark.parametrize("status", [302, 401, 403, 404, 422])
 def test_transport_failures_do_not_expose_response_or_token(monkeypatch, status):
     class Opener:
         def open(self, request, timeout):
-            raise urllib.error.HTTPError(request.full_url, status, TOKEN, {}, io.BytesIO(TOKEN.encode()))
+            raise urllib.error.HTTPError(
+                request.full_url, status, TOKEN, {}, io.BytesIO(TOKEN.encode())
+            )
+
     monkeypatch.setattr(github_pr.urllib.request, "build_opener", lambda *_: Opener())
     with pytest.raises(ResolveError, match=f"HTTP {status}") as error:
         github_pr._request("https://api.github.com/repos/contoso/api", TOKEN)
@@ -312,18 +386,28 @@ def test_only_optional_get_404_is_treated_as_missing(monkeypatch):
     class Opener:
         def open(self, request, timeout):
             raise urllib.error.HTTPError(request.full_url, 404, "missing", {}, None)
+
     monkeypatch.setattr(github_pr.urllib.request, "build_opener", lambda *_: Opener())
-    assert github_pr._request("https://api.github.com/repos/contoso/api", TOKEN, missing_ok=True) is None
+    assert (
+        github_pr._request("https://api.github.com/repos/contoso/api", TOKEN, missing_ok=True)
+        is None
+    )
     with pytest.raises(ResolveError, match="HTTP 404"):
-        github_pr._request("https://api.github.com/repos/contoso/api", TOKEN, body={"draft": True}, missing_ok=True)
+        github_pr._request(
+            "https://api.github.com/repos/contoso/api", TOKEN, body={"draft": True}, missing_ok=True
+        )
 
 
-@pytest.mark.parametrize("payload", [b"not-json", b"null", b"x" * (2 * 1024 * 1024 + 1)],
-                         ids=["invalid-json", "null-json", "oversized"])
+@pytest.mark.parametrize(
+    "payload",
+    [b"not-json", b"null", b"x" * (2 * 1024 * 1024 + 1)],
+    ids=["invalid-json", "null-json", "oversized"],
+)
 def test_transport_rejects_malformed_or_oversized_responses(monkeypatch, payload):
     class Opener:
         def open(self, request, timeout):
             return io.BytesIO(payload)
+
     monkeypatch.setattr(github_pr.urllib.request, "build_opener", lambda *_: Opener())
     with pytest.raises(ResolveError):
         github_pr._request("https://api.github.com/repos/contoso/api", TOKEN)
@@ -351,15 +435,22 @@ def test_reviewer_request_failure_never_fails_the_pr(checkout, api, monkeypatch)
         if args[2:] == ("/pulls/42/requested_reviewers",):
             raise ResolveError("GitHub PR operation failed (HTTP 422)")
         return api(*args, **kwargs)
+
     monkeypatch.setattr(github_pr, "_request", request)
     result = pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
-    assert result["status"] == "created" and result["unresolved_reviewers"] == ["dev-two", "dev-one"]
+    assert result["status"] == "created" and result["unresolved_reviewers"] == [
+        "dev-two",
+        "dev-one",
+    ]
 
 
-@pytest.mark.parametrize("api_url,expected", [
-    ("https://api.github.com", "https://api.github.com/graphql"),
-    ("https://git.example.test/api/v3", "https://git.example.test/api/graphql"),
-    ("https://api.acme.ghe.com", "https://api.acme.ghe.com/graphql"),
-])
+@pytest.mark.parametrize(
+    "api_url,expected",
+    [
+        ("https://api.github.com", "https://api.github.com/graphql"),
+        ("https://git.example.test/api/v3", "https://git.example.test/api/graphql"),
+        ("https://api.acme.ghe.com", "https://api.acme.ghe.com/graphql"),
+    ],
+)
 def test_graphql_endpoint_for_each_host(api_url, expected):
     assert github_pr._graphql_url(api_url) == expected

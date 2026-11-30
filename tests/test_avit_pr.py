@@ -11,7 +11,13 @@ from threatlint import ado_login, avit_cli, avit_pr as pr
 from threatlint.avit_report import ResolveError
 
 AVIT = "AVIT000000000000001"
-TARGET = {"scm": "azure-devops", "organization": "contoso", "project": "Platform", "name": "api", "branch": "main"}
+TARGET = {
+    "scm": "azure-devops",
+    "organization": "contoso",
+    "project": "Platform",
+    "name": "api",
+    "branch": "main",
+}
 ORIGIN = "https://dev.azure.com/contoso/Platform/_git/api"
 REVIEWER_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 PUSHER_ID = "12121212-3434-5656-7878-909090909090"
@@ -33,11 +39,13 @@ index 1111111..2222222 100644
 
 
 def report(patch=PATCH, disposition="TRUE POSITIVE", basis=""):
-    return (f"#### [FP-001] — Unsafe expression evaluation\n**Original finding**: {AVIT}; rule; scanner; app.py:2\n"
-            f"**Disposition**: {disposition}\n**Confidence**: CONFIRMED\n{basis}"
-            "**Evidence**: app.py:2 evaluates caller-controlled text.\n"
-            "**Verified Safe Behavior**: Synthetic proof for the false-positive test only.\n"
-            + (f"**Proposed fix patch**:\n```diff\n{patch}```\n" if patch else ""))
+    return (
+        f"#### [FP-001] — Unsafe expression evaluation\n**Original finding**: {AVIT}; rule; scanner; app.py:2\n"
+        f"**Disposition**: {disposition}\n**Confidence**: CONFIRMED\n{basis}"
+        "**Evidence**: app.py:2 evaluates caller-controlled text.\n"
+        "**Verified Safe Behavior**: Synthetic proof for the false-positive test only.\n"
+        + (f"**Proposed fix patch**:\n```diff\n{patch}```\n" if patch else "")
+    )
 
 
 def confirmed_report(patch=PATCH, disposition="TRUE POSITIVE", basis=""):
@@ -52,7 +60,11 @@ def confirmed_report(patch=PATCH, disposition="TRUE POSITIVE", basis=""):
 
 def git(repo, *args):
     env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=env).stdout.decode().strip()
+    return (
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=env)
+        .stdout.decode()
+        .strip()
+    )
 
 
 @pytest.fixture
@@ -112,10 +124,15 @@ class FakeAdo:
             name = "refs/" + params["filter"]
             if name == "refs/heads/main":
                 return {"value": [{"name": name, "objectId": self.remote_head}]}
-            return {"value": [{"name": name, "objectId": self.commit}] if name == self.source else []}
+            return {
+                "value": [{"name": name, "objectId": self.commit}] if name == self.source else []
+            }
         if path.startswith("/commits/"):
             if path != f"/commits/{self.commit}" and self.pushers is not None:
-                return {"parents": [], "push": {"pushedBy": self.pushers.get(path.removeprefix("/commits/"), {})}}
+                return {
+                    "parents": [],
+                    "push": {"pushedBy": self.pushers.get(path.removeprefix("/commits/"), {})},
+                }
             return {"parents": [self.head], "treeId": self.tree}
         if path == "/pullrequests" and body is None:
             return {"value": self.pulls}
@@ -123,16 +140,26 @@ class FakeAdo:
             self.source = body["refUpdates"][0]["name"]
             assert body["refUpdates"][0]["oldObjectId"] == "0" * 40
             assert body["commits"][0]["parents"] == [self.head]
-            assert body["commits"][0]["changes"][0]["newContent"]["content"] == "import ast\n\ndef parse(value):\n    return ast.literal_eval(value)\n"
-            return {"commits": [{"commitId": self.commit, "treeId": self.tree, "parents": [self.head]}],
-                    "refUpdates": [{"name": self.source, "newObjectId": self.commit}]}
+            assert (
+                body["commits"][0]["changes"][0]["newContent"]["content"]
+                == "import ast\n\ndef parse(value):\n    return ast.literal_eval(value)\n"
+            )
+            return {
+                "commits": [{"commitId": self.commit, "treeId": self.tree, "parents": [self.head]}],
+                "refUpdates": [{"name": self.source, "newObjectId": self.commit}],
+            }
         if path == "/pullrequests" and body:
             assert body["isDraft"] is False
             assert "autoCompleteSetBy" not in body and "completionOptions" not in body
             assert "NOT RUN" in body["description"]
             assert PAT not in body["description"]
-            pull = {**body, "pullRequestId": 42, "repository": {"id": REPO_ID}, "status": "active",
-                    "createdBy": {"id": CREATOR_ID}}
+            pull = {
+                **body,
+                "pullRequestId": 42,
+                "repository": {"id": REPO_ID},
+                "status": "active",
+                "createdBy": {"id": CREATOR_ID},
+            }
             self.pulls = [pull]
             return pull
         pytest.fail(f"Unexpected API path: {path}")
@@ -142,16 +169,34 @@ class FakeAdo:
 def api(monkeypatch, checkout):
     fake = FakeAdo(checkout)
     monkeypatch.setattr(pr, "_request", fake)
-    monkeypatch.setattr(ado_login, "service_account_pat", lambda organization, profile=None: (PAT, "AWS Parameter Store (service account)"))
+    monkeypatch.setattr(
+        ado_login,
+        "service_account_pat",
+        lambda organization, profile=None: (PAT, "AWS Parameter Store (service account)"),
+    )
     return fake
 
 
 def test_creates_published_pr_without_modifying_checkout(checkout, api, monkeypatch):
     original_index = (checkout / ".git" / "index").read_bytes()
-    original_objects = sorted(str(path.relative_to(checkout)) for path in (checkout / ".git" / "objects").rglob("*"))
+    original_objects = sorted(
+        str(path.relative_to(checkout)) for path in (checkout / ".git" / "objects").rglob("*")
+    )
     credentials = []
-    monkeypatch.setattr(ado_login, "service_account_pat", lambda organization, profile=None: credentials.append((organization, profile)) or (PAT, "service account"))
-    result = pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET, profile="appsec", instance="https://test.service-now.com")
+    monkeypatch.setattr(
+        ado_login,
+        "service_account_pat",
+        lambda organization, profile=None: credentials.append((organization, profile))
+        or (PAT, "service account"),
+    )
+    result = pr.create_fix_pr(
+        AVIT,
+        confirmed_report(),
+        str(checkout),
+        TARGET,
+        profile="appsec",
+        instance="https://test.service-now.com",
+    )
     assert result["status"] == "created" and result["draft"] is False
     assert result["url"] == ORIGIN + "/pullrequest/42"
     assert result["reviewers"] == ["Fixture"] and api.reviewers == [REVIEWER_ID]
@@ -159,7 +204,12 @@ def test_creates_published_pr_without_modifying_checkout(checkout, api, monkeypa
     assert credentials == [("contoso", "appsec")]
     assert (checkout / "app.py").read_text() == SOURCE
     assert (checkout / ".git" / "index").read_bytes() == original_index
-    assert sorted(str(path.relative_to(checkout)) for path in (checkout / ".git" / "objects").rglob("*")) == original_objects
+    assert (
+        sorted(
+            str(path.relative_to(checkout)) for path in (checkout / ".git" / "objects").rglob("*")
+        )
+        == original_objects
+    )
     body = next(body for path, _, body in api.calls if path == "/pullrequests" and body)
     assert f"[{AVIT}](https://test.service-now.com/nav_to.do?uri=" in body["description"]
     assert body["targetRefName"] == "refs/heads/main"
@@ -201,32 +251,62 @@ def test_existing_pr_must_match_identity(checkout, api, change):
         pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
 
 
-@pytest.mark.parametrize("content,target", [
-    (confirmed_report(disposition="FALSE POSITIVE"), TARGET),
-    (confirmed_report(basis="**Decision basis**: CONSERVATIVE DEFAULT\n"), TARGET),
-    (confirmed_report(patch=""), TARGET),
-    (confirmed_report(), {**TARGET, "scm": "unsupported"}),
-    (confirmed_report(), {**TARGET, "branch": ""}),
-    (confirmed_report(), {**TARGET, "branch_deleted": "release"}),
-])
-def test_ineligible_reviews_skip_without_credentials_or_network(checkout, monkeypatch, content, target):
-    monkeypatch.setattr(ado_login, "service_account_pat", lambda *_: pytest.fail("No credential lookup for a skipped proposal"))
-    monkeypatch.setattr(pr, "_request", lambda *_args, **_kwargs: pytest.fail("No network for a skipped proposal"))
+@pytest.mark.parametrize(
+    "content,target",
+    [
+        (confirmed_report(disposition="FALSE POSITIVE"), TARGET),
+        (confirmed_report(basis="**Decision basis**: CONSERVATIVE DEFAULT\n"), TARGET),
+        (confirmed_report(patch=""), TARGET),
+        (confirmed_report(), {**TARGET, "scm": "unsupported"}),
+        (confirmed_report(), {**TARGET, "branch": ""}),
+        (confirmed_report(), {**TARGET, "branch_deleted": "release"}),
+    ],
+)
+def test_ineligible_reviews_skip_without_credentials_or_network(
+    checkout, monkeypatch, content, target
+):
+    monkeypatch.setattr(
+        ado_login,
+        "service_account_pat",
+        lambda *_: pytest.fail("No credential lookup for a skipped proposal"),
+    )
+    monkeypatch.setattr(
+        pr, "_request", lambda *_args, **_kwargs: pytest.fail("No network for a skipped proposal")
+    )
     assert pr.create_fix_pr(AVIT, content, str(checkout), target)["status"] == "skipped"
 
 
-@pytest.mark.parametrize("content,reason", [
-    (report(), "Exploit path"),
-    (confirmed_report().replace("Confidence**: CONFIRMED", "Confidence**: PLAUSIBLE"), "Confirm the actual rule claim"),
-    (confirmed_report() + "\n- **Validation status:** UNVERIFIED\n", "still unverified"),
-    (confirmed_report().replace("app.py:1-2", "app.py:999"), "invalid source citation"),
-    (confirmed_report().replace("**Fix rationale**", "**Other details**"), "Fix rationale"),
-    (confirmed_report().replace("**Regression assertions**", "**Test notes**"), "Regression assertions"),
-])
-def test_publisher_requires_confirmation_and_local_evidence_before_preparing_patch(checkout, monkeypatch, content, reason):
-    monkeypatch.setattr(pr, "_prepare", lambda *_: pytest.fail("No patch preparation before evidence is ready"))
-    monkeypatch.setattr(ado_login, "service_account_pat", lambda *_: pytest.fail("No credential lookup before evidence is ready"))
-    monkeypatch.setattr(pr, "_request", lambda *_args, **_kwargs: pytest.fail("No network before evidence is ready"))
+@pytest.mark.parametrize(
+    "content,reason",
+    [
+        (report(), "Exploit path"),
+        (
+            confirmed_report().replace("Confidence**: CONFIRMED", "Confidence**: PLAUSIBLE"),
+            "Confirm the actual rule claim",
+        ),
+        (confirmed_report() + "\n- **Validation status:** UNVERIFIED\n", "still unverified"),
+        (confirmed_report().replace("app.py:1-2", "app.py:999"), "invalid source citation"),
+        (confirmed_report().replace("**Fix rationale**", "**Other details**"), "Fix rationale"),
+        (
+            confirmed_report().replace("**Regression assertions**", "**Test notes**"),
+            "Regression assertions",
+        ),
+    ],
+)
+def test_publisher_requires_confirmation_and_local_evidence_before_preparing_patch(
+    checkout, monkeypatch, content, reason
+):
+    monkeypatch.setattr(
+        pr, "_prepare", lambda *_: pytest.fail("No patch preparation before evidence is ready")
+    )
+    monkeypatch.setattr(
+        ado_login,
+        "service_account_pat",
+        lambda *_: pytest.fail("No credential lookup before evidence is ready"),
+    )
+    monkeypatch.setattr(
+        pr, "_request", lambda *_args, **_kwargs: pytest.fail("No network before evidence is ready")
+    )
     result = pr.create_fix_pr(AVIT, content, str(checkout), TARGET)
     assert result["status"] == "skipped" and reason in result["reason"]
 
@@ -236,9 +316,20 @@ def test_direct_fix_pr_command_checks_source_evidence(checkout, tmp_path, monkey
     markdown.write_text(confirmed_report().replace("app.py:1-2", "missing.py:1"), encoding="utf-8")
     target = tmp_path / "target.json"
     target.write_text(json.dumps({**TARGET, "avit": AVIT, "file_path": "app.py"}), encoding="utf-8")
-    monkeypatch.setattr(ado_login, "service_account_pat", lambda *_: pytest.fail("No credential lookup for invalid evidence"))
-    args = SimpleNamespace(number=AVIT, report=str(markdown), checkout=str(checkout), target=str(target),
-                           yes=True, aws_profile=None, snow_instance="")
+    monkeypatch.setattr(
+        ado_login,
+        "service_account_pat",
+        lambda *_: pytest.fail("No credential lookup for invalid evidence"),
+    )
+    args = SimpleNamespace(
+        number=AVIT,
+        report=str(markdown),
+        checkout=str(checkout),
+        target=str(target),
+        yes=True,
+        aws_profile=None,
+        snow_instance="",
+    )
     assert avit_cli.cmd_fix_pr(args) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "skipped" and "invalid source citation" in result["reason"]
@@ -249,21 +340,37 @@ def test_folder_download_cannot_publish_a_pr(tmp_path):
 
 
 def test_conservative_true_positive_explains_why_no_pr_was_opened(checkout, api):
-    result = pr.create_fix_pr(AVIT, confirmed_report(basis="**Decision basis**: CONSERVATIVE DEFAULT\n"), str(checkout), TARGET)
-    assert result == {"status": "skipped", "reason": "The report marks this TRUE POSITIVE as unverified (conservative default); no automatic fix PR was opened"}
+    result = pr.create_fix_pr(
+        AVIT,
+        confirmed_report(basis="**Decision basis**: CONSERVATIVE DEFAULT\n"),
+        str(checkout),
+        TARGET,
+    )
+    assert result == {
+        "status": "skipped",
+        "reason": "The report marks this TRUE POSITIVE as unverified (conservative default); no automatic fix PR was opened",
+    }
     assert api.calls == []
 
 
 def test_patch_from_a_different_finding_is_not_published(checkout, api):
-    content = confirmed_report(patch="") + confirmed_report().replace(AVIT, "AVIT000000000000002").replace("FP-001", "FP-002")
+    content = confirmed_report(patch="") + confirmed_report().replace(
+        AVIT, "AVIT000000000000002"
+    ).replace("FP-001", "FP-002")
     result = pr.create_fix_pr(AVIT, content, str(checkout), TARGET)
     assert result["status"] == "skipped" and "alone" in result["reason"]
     assert api.calls == []
 
 
-@pytest.mark.parametrize("marker", ["**Proposed fix patch:**", "- **Proposed fix patch**:", "### Proposed fix patch"])
+@pytest.mark.parametrize(
+    "marker", ["**Proposed fix patch:**", "- **Proposed fix patch**:", "### Proposed fix patch"]
+)
 def test_formatted_patch_label_creates_the_same_validated_pr(checkout, api, marker):
-    content = confirmed_report().replace("**Proposed fix patch**:", marker).replace("**Original finding**:", "- **Original finding:**")
+    content = (
+        confirmed_report()
+        .replace("**Proposed fix patch**:", marker)
+        .replace("**Original finding**:", "- **Original finding:**")
+    )
     assert pr.create_fix_pr(AVIT, content, str(checkout), TARGET)["status"] == "created"
     assert any(body and body.get("isDraft") is False for _, _, body in api.calls)
 
@@ -281,10 +388,15 @@ def test_duplicate_or_incomplete_formatted_patch_is_rejected():
             pr._patch(content)
 
 
-@pytest.mark.parametrize("path", ["../outside.py", ".git/config", "folder/.git/config", ".gitattributes", "folder/../../out.py"])
+@pytest.mark.parametrize(
+    "path",
+    ["../outside.py", ".git/config", "folder/.git/config", ".gitattributes", "folder/../../out.py"],
+)
 def test_patch_paths_cannot_escape_or_change_git_controls(checkout, api, path):
     with pytest.raises(ResolveError, match="path"):
-        pr.create_fix_pr(AVIT, confirmed_report(PATCH.replace("app.py", path)), str(checkout), TARGET)
+        pr.create_fix_pr(
+            AVIT, confirmed_report(PATCH.replace("app.py", path)), str(checkout), TARGET
+        )
     assert api.calls == []
 
 
@@ -293,16 +405,21 @@ def test_symlink_patch_is_rejected(checkout, api, symlink):
     git(checkout, "add", "linked.py")
     git(checkout, "commit", "-m", "link fixture")
     with pytest.raises(ResolveError, match="symlink"):
-        pr.create_fix_pr(AVIT, confirmed_report(PATCH.replace("app.py", "linked.py")), str(checkout), TARGET)
+        pr.create_fix_pr(
+            AVIT, confirmed_report(PATCH.replace("app.py", "linked.py")), str(checkout), TARGET
+        )
     assert api.calls == []
 
 
-@pytest.mark.parametrize("patch", [
-    PATCH.replace("return eval(value)", "return missing(value)"),
-    PATCH.replace("index 1111111..2222222 100644", "old mode 100644\nnew mode 100755"),
-    PATCH.replace("import ast", 'token = "ghp_' + "x" * 30 + '"'),
-    PATCH.replace("import ast", "[REDACTED]"),
-])
+@pytest.mark.parametrize(
+    "patch",
+    [
+        PATCH.replace("return eval(value)", "return missing(value)"),
+        PATCH.replace("index 1111111..2222222 100644", "old mode 100644\nnew mode 100755"),
+        PATCH.replace("import ast", 'token = "ghp_' + "x" * 30 + '"'),
+        PATCH.replace("import ast", "[REDACTED]"),
+    ],
+)
 def test_unsafe_or_inapplicable_proposal_never_publishes(checkout, api, patch):
     with pytest.raises(ResolveError):
         pr.create_fix_pr(AVIT, confirmed_report(patch), str(checkout), TARGET)
@@ -332,7 +449,11 @@ def test_moved_target_is_not_published(checkout, api):
 
 
 def test_service_account_failure_never_uses_personal_credentials(checkout, api, monkeypatch):
-    monkeypatch.setattr(ado_login, "service_account_pat", lambda *_: (_ for _ in ()).throw(ado_login.AdoLoginError("AWS access failed")))
+    monkeypatch.setattr(
+        ado_login,
+        "service_account_pat",
+        lambda *_: (_ for _ in ()).throw(ado_login.AdoLoginError("AWS access failed")),
+    )
     monkeypatch.setattr(ado_login, "load", lambda *_: pytest.fail("No local PAT fallback"))
     with pytest.raises(ResolveError, match="AWS access failed"):
         pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
@@ -346,6 +467,7 @@ def test_creation_requires_an_explicit_published_acknowledgement(checkout, api, 
         if args[2:] == ("/pullrequests",) and kwargs.get("body"):
             result["isDraft"] = draft
         return result
+
     monkeypatch.setattr(pr, "_request", request)
     with pytest.raises(ResolveError, match="confirm a published PR"):
         pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
@@ -369,6 +491,7 @@ def test_http_errors_do_not_reveal_response_bodies_or_credentials(monkeypatch):
         def open(self, request, timeout):
             assert timeout == 45
             raise pr.urllib.error.HTTPError(request.full_url, 403, PAT, {}, None)
+
     monkeypatch.setattr(pr.urllib.request, "build_opener", lambda *_: Opener())
     with pytest.raises(ResolveError, match="HTTP 403") as error:
         pr._request("https://dev.azure.com/contoso/Platform/_apis/git/repositories/api", PAT)
@@ -387,13 +510,21 @@ new file mode 100644
 +    assert parse('[1]') == [1]
 """
     changes, tree = pr._prepare(checkout, PATCH + test_patch, git(checkout, "rev-parse", "HEAD"))
-    assert changes[-1] == {"changeType": "add", "item": {"path": "/test_app.py"}, "newContent": {
-        "content": "from app import parse\ndef test_parse():\n    assert parse('[1]') == [1]\n", "contentType": "rawtext"}}
+    assert changes[-1] == {
+        "changeType": "add",
+        "item": {"path": "/test_app.py"},
+        "newContent": {
+            "content": "from app import parse\ndef test_parse():\n    assert parse('[1]') == [1]\n",
+            "contentType": "rawtext",
+        },
+    }
     assert len(tree) == 40 and not (checkout / "test_app.py").exists()
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf-blob", "crlf-blob"])
-def test_cached_proposal_preserves_committed_line_endings_without_weakening_matching(checkout, newline):
+def test_cached_proposal_preserves_committed_line_endings_without_weakening_matching(
+    checkout, newline
+):
     git(checkout, "config", "core.autocrlf", "false")
     source = SOURCE.replace("\n", newline).encode("utf-8")
     (checkout / "app.py").write_bytes(source)
@@ -402,13 +533,19 @@ def test_cached_proposal_preserves_committed_line_endings_without_weakening_matc
     head = git(checkout, "rev-parse", "HEAD")
     index = (checkout / ".git" / "index").read_bytes()
     # Git diff headers stay LF; hunk content carries each source line's actual ending.
-    patch = "".join(line if line.startswith(("diff ", "index ", "--- ", "+++ ", "@@ "))
-                    else line.rstrip("\n") + newline for line in PATCH.splitlines(keepends=True))
+    patch = "".join(
+        line
+        if line.startswith(("diff ", "index ", "--- ", "+++ ", "@@ "))
+        else line.rstrip("\n") + newline
+        for line in PATCH.splitlines(keepends=True)
+    )
     if newline == "\r\n":
         with pytest.raises(ResolveError, match="could not be validated"):
             pr._prepare(checkout, PATCH, head)
     changes, tree = pr._prepare(checkout, patch, head)
-    expected = "import ast\n\ndef parse(value):\n    return ast.literal_eval(value)\n".replace("\n", newline)
+    expected = "import ast\n\ndef parse(value):\n    return ast.literal_eval(value)\n".replace(
+        "\n", newline
+    )
     assert changes[0]["newContent"]["content"] == expected
     assert len(tree) == 40
     assert (checkout / "app.py").read_bytes() == source
@@ -424,7 +561,10 @@ def test_lf_proposal_uses_index_content_for_an_autocrlf_checkout(checkout):
     assert (checkout / "app.py").read_bytes() == working_bytes
     assert git(checkout, "status", "--porcelain") == ""
     changes, _tree = pr._prepare(checkout, PATCH, git(checkout, "rev-parse", "HEAD"))
-    assert changes[0]["newContent"]["content"] == "import ast\n\ndef parse(value):\n    return ast.literal_eval(value)\n"
+    assert (
+        changes[0]["newContent"]["content"]
+        == "import ast\n\ndef parse(value):\n    return ast.literal_eval(value)\n"
+    )
     assert (checkout / "app.py").read_bytes() == working_bytes
 
 
@@ -434,7 +574,9 @@ def test_earlier_draft_is_published_and_reviewers_requested(checkout, api):
     api.reviewers.clear()
     result = pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
     assert result["status"] == "existing" and result["draft"] is False
-    assert result["reason"].startswith("Existing draft fix PR published; review requested from Fixture")
+    assert result["reason"].startswith(
+        "Existing draft fix PR published; review requested from Fixture"
+    )
     assert api.reviewers == [REVIEWER_ID]
 
 
@@ -449,46 +591,91 @@ def test_abandoned_draft_is_left_alone(checkout, api):
     pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
     api.pulls[0].update(isDraft=True, status="abandoned")
     result = pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
-    assert result["draft"] is True and not any(path == "/pullrequests/42" for path, _, _ in api.calls)
+    assert result["draft"] is True and not any(
+        path == "/pullrequests/42" for path, _, _ in api.calls
+    )
 
 
 def test_unmatched_author_is_reported_without_failing_the_pr(checkout, api):
     api.identities = {}
     result = pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
-    assert result["status"] == "created" and result["reviewers"] == [] and result["unresolved_reviewers"] == ["Fixture"]
+    assert (
+        result["status"] == "created"
+        and result["reviewers"] == []
+        and result["unresolved_reviewers"] == ["Fixture"]
+    )
     assert "could not request review from Fixture" in result["reason"]
 
 
 def test_recent_authors_are_newest_first_without_bots_or_duplicates(checkout):
-    for name, email in (("Build Service", "build@example.test"), ("Dev Two", "two@example.test"),
-                        ("dependabot[bot]", "bot@example.test"), ("Dev One", "one@example.test"), ("Dev Two", "TWO@example.test")):
+    for name, email in (
+        ("Build Service", "build@example.test"),
+        ("Dev Two", "two@example.test"),
+        ("dependabot[bot]", "bot@example.test"),
+        ("Dev One", "one@example.test"),
+        ("Dev Two", "TWO@example.test"),
+    ):
         (checkout / "app.py").write_text((checkout / "app.py").read_text() + "#\n")
-        git(checkout, "-c", f"user.name={name}", "-c", f"user.email={email}", "commit", "-am", "change")
+        git(
+            checkout,
+            "-c",
+            f"user.name={name}",
+            "-c",
+            f"user.email={email}",
+            "commit",
+            "-am",
+            "change",
+        )
     head = git(checkout, "rev-parse", "HEAD")
     changes = [{"item": {"path": "/app.py"}}]
     assert [author[:2] for author in pr.recent_authors(checkout, head, changes)] == [
-        ("Dev Two", "TWO@example.test"), ("Dev One", "one@example.test"), ("Fixture", "fixture@example.test")]
+        ("Dev Two", "TWO@example.test"),
+        ("Dev One", "one@example.test"),
+        ("Fixture", "fixture@example.test"),
+    ]
 
 
 def test_commit_pusher_identifies_authors_with_unlinked_emails(checkout, api):
     fixture_commit = git(checkout, "rev-parse", "HEAD")
     api.identities = {}
-    api.pushers = {fixture_commit: {"id": PUSHER_ID, "displayName": "Fixture Dev", "uniqueName": "fixture.dev@example.test"}}
+    api.pushers = {
+        fixture_commit: {
+            "id": PUSHER_ID,
+            "displayName": "Fixture Dev",
+            "uniqueName": "fixture.dev@example.test",
+        }
+    }
     result = pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
-    assert result["reviewers"] == ["Fixture Dev"] and api.reviewers == [PUSHER_ID] and result["unresolved_reviewers"] == []
+    assert (
+        result["reviewers"] == ["Fixture Dev"]
+        and api.reviewers == [PUSHER_ID]
+        and result["unresolved_reviewers"] == []
+    )
 
 
 def test_build_service_pusher_falls_back_to_email_search(checkout, api):
-    api.pushers = {git(checkout, "rev-parse", "HEAD"): {"id": PUSHER_ID, "displayName": "Project Build Service"}}
+    api.pushers = {
+        git(checkout, "rev-parse", "HEAD"): {
+            "id": PUSHER_ID,
+            "displayName": "Project Build Service",
+        }
+    }
     result = pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
     assert api.reviewers == [REVIEWER_ID] and result["reviewers"] == ["Fixture"]
 
 
 def test_author_without_access_falls_back_to_branch_pushers(checkout, api):
     api.no_access = {REVIEWER_ID}
-    api.pushes = [{"pushedBy": {"id": "00000000-0000-0000-0000-00000000000b", "displayName": "Project Build Service"}},
-                  {"pushedBy": {"id": PUSHER_ID, "displayName": "Branch Owner"}},
-                  {"pushedBy": {"id": PUSHER_ID, "displayName": "Branch Owner"}}]
+    api.pushes = [
+        {
+            "pushedBy": {
+                "id": "00000000-0000-0000-0000-00000000000b",
+                "displayName": "Project Build Service",
+            }
+        },
+        {"pushedBy": {"id": PUSHER_ID, "displayName": "Branch Owner"}},
+        {"pushedBy": {"id": PUSHER_ID, "displayName": "Branch Owner"}},
+    ]
     result = pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
     assert result["reviewers"] == ["Branch Owner"] and result["unresolved_reviewers"] == ["Fixture"]
     assert api.reviewers == [PUSHER_ID]

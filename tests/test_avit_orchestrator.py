@@ -85,7 +85,8 @@ def test_clear_preserves_completed_and_failed_items(tmp_path):
         orch.update_avit(item.number, status=status)
     assert orch.clear_queue() == 3
     assert [item.status for item in orch.list_queue()] == [
-        AVITStatus.COMPLETED, AVITStatus.FAILED,
+        AVITStatus.COMPLETED,
+        AVITStatus.FAILED,
     ]
     assert orch.clear_queue() == 0
     assert orch.remove_avit(items[2].number)

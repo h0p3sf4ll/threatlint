@@ -2,6 +2,7 @@
 Tests for threatlint CLI: agent routing, frontmatter parsing, argument
 handling, and tool safety. Does not invoke LM Studio or OpenAI.
 """
+
 import os
 import re
 import subprocess
@@ -27,25 +28,25 @@ AGENTS_SRC = Path(__file__).parent.parent / ".claude" / "agents"
 PACKAGE_ROOT = Path(__file__).parent.parent
 
 EXPECTED_MODES = {
-    "threat-model":      "appsec-threat-modeler",
+    "threat-model": "appsec-threat-modeler",
     "threat-model-deep": "appsec-threat-modeler",
-    "security-review":   "appsec-code-reviewer",
-    "secrets-scan":      "appsec-secrets-scanner",
-    "iac-review":        "appsec-iac-reviewer",
-    "cicd-audit":        "appsec-cicd-auditor",
-    "dependency-audit":  "appsec-dependency-auditor",
-    "api-security":      "appsec-api-security-reviewer",
-    "auth-review":       "appsec-auth-reviewer",
-    "fp-review":         "appsec-fp-reviewer",
-    "compliance-check":  "appsec-compliance-checker",
-    "attack-tree":       "appsec-attack-tree",
-    "red-team":          "appsec-red-team",
-    "threat-delta":      "appsec-threat-delta",
-    "verify-fix":        "appsec-verify-fix",
-    "runtime-review":    "appsec-runtime-reviewer",
+    "security-review": "appsec-code-reviewer",
+    "secrets-scan": "appsec-secrets-scanner",
+    "iac-review": "appsec-iac-reviewer",
+    "cicd-audit": "appsec-cicd-auditor",
+    "dependency-audit": "appsec-dependency-auditor",
+    "api-security": "appsec-api-security-reviewer",
+    "auth-review": "appsec-auth-reviewer",
+    "fp-review": "appsec-fp-reviewer",
+    "compliance-check": "appsec-compliance-checker",
+    "attack-tree": "appsec-attack-tree",
+    "red-team": "appsec-red-team",
+    "threat-delta": "appsec-threat-delta",
+    "verify-fix": "appsec-verify-fix",
+    "runtime-review": "appsec-runtime-reviewer",
     "business-logic-review": "appsec-business-logic-reviewer",
     "client-security-review": "appsec-client-security-reviewer",
-    "crypto-review":     "appsec-crypto-reviewer",
+    "crypto-review": "appsec-crypto-reviewer",
     "ai-security-review": "appsec-ai-security-reviewer",
     "security-test-plan": "appsec-security-test-planner",
     "secure-codegen-review": "appsec-secure-codegen-reviewer",
@@ -56,6 +57,7 @@ EXPECTED_MODES = {
 
 
 # ── Agent routing ─────────────────────────────────────────────────────────────
+
 
 class TestModeToAgent:
     def test_all_modes_present(self):
@@ -83,6 +85,7 @@ class TestModeToAgent:
 
 
 # ── Agent frontmatter ─────────────────────────────────────────────────────────
+
 
 @pytest.fixture(params=list(AGENTS_SRC.glob("*.md")), ids=lambda p: p.stem)
 def agent_file(request):
@@ -129,6 +132,7 @@ class TestAgentFrontmatter:
 
 # ── New agent content ─────────────────────────────────────────────────────────
 
+
 def _load_prompt(stem):
     raw = (AGENTS_SRC / f"{stem}.md").read_text(encoding="utf-8")
     m = re.match(r"^---\n[\s\S]*?\n---\n([\s\S]*)", raw)
@@ -170,6 +174,7 @@ class TestNewAgentContent:
 
 
 # ── Bash safety ───────────────────────────────────────────────────────────────
+
 
 class TestBashAllowed:
     """Exercise the policy the Bash tool actually enforces, not a parallel allowlist."""
@@ -228,11 +233,18 @@ class TestBashAllowed:
 
     def test_git_is_hardened(self, tmp_path):
         argv = _validate_bash(str(tmp_path), "git log --oneline")
-        assert argv[:5] == ["git", "--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false"]
+        assert argv[:5] == [
+            "git",
+            "--no-pager",
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+        ]
         assert "--no-ext-diff" in argv
 
 
 # ── Tool functions ────────────────────────────────────────────────────────────
+
 
 class TestToolRead:
     def test_reads_file(self, tmp_path):
@@ -277,7 +289,9 @@ class TestToolBash:
 
 class TestToolGrep:
     def test_finds_pattern(self, tmp_path):
-        (tmp_path / "foo.py").write_text("def secret_key():\n    return 'abc123'\n", encoding="utf-8")
+        (tmp_path / "foo.py").write_text(
+            "def secret_key():\n    return 'abc123'\n", encoding="utf-8"
+        )
         result = _tool_grep(str(tmp_path), "secret_key", str(tmp_path))
         assert "secret_key" in result
 
@@ -304,13 +318,18 @@ class TestToolGlob:
 
 # ── CLI argument help output ──────────────────────────────────────────────────
 
+
 class TestCLIHelp:
     def _run(self, *args):
         env = os.environ.copy()
         env["PYTHONPATH"] = str(SRC)
         return subprocess.run(
             [sys.executable, "-m", "threatlint", *args],
-            capture_output=True, text=True, cwd=str(PACKAGE_ROOT), env=env, check=False,
+            capture_output=True,
+            text=True,
+            cwd=str(PACKAGE_ROOT),
+            env=env,
+            check=False,
         )
 
     def test_run_help_lists_all_modes(self):
@@ -324,6 +343,7 @@ class TestCLIHelp:
     @pytest.mark.parametrize("mode", list(EXPECTED_MODES))
     def test_run_parser_accepts_every_mode_without_calling_a_provider(self, mode, monkeypatch):
         from threatlint import cli
+
         parsed = []
         monkeypatch.setattr(cli, "cmd_run", lambda args: parsed.append(args.mode) or 0)
         monkeypatch.setattr(sys, "argv", ["threatlint", "run", mode])

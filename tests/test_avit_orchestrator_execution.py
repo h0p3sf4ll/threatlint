@@ -13,8 +13,12 @@ def test_ten_item_canary_preserves_remaining_queue(tmp_path):
     seen = []
     result = orch.run_canary(lambda item: seen.append(item.number) or True)
     assert result == {
-        "status": "success", "total": 10, "success": 10, "failed": 0,
-        "success_rate": 100.0, "ready_for_full_run": True,
+        "status": "success",
+        "total": 10,
+        "success": 10,
+        "failed": 0,
+        "success_rate": 100.0,
+        "ready_for_full_run": True,
     }
     assert len(seen) == len(set(seen)) == 10
     recovered = AVITOrchestrator(tmp_path)
@@ -45,11 +49,14 @@ def test_canary_records_handler_exception(tmp_path):
 def test_empty_execution(tmp_path):
     orch = AVITOrchestrator(tmp_path)
     assert orch.run_canary(lambda item: True)["status"] == "no_items"
+
     async def handler(item):
         return True
 
     assert asyncio.run(orch.process_batch(handler)) == {
-        "success": 0, "failed": 0, "skipped": 0,
+        "success": 0,
+        "failed": 0,
+        "skipped": 0,
     }
 
 
@@ -71,10 +78,13 @@ def test_async_batch_concurrency_results_and_progress(tmp_path):
         finally:
             active -= 1
 
-    result = asyncio.run(orch.process_batch(
-        handler, max_concurrent=2,
-        on_progress=lambda current, total: progress.append((current, total)),
-    ))
+    result = asyncio.run(
+        orch.process_batch(
+            handler,
+            max_concurrent=2,
+            on_progress=lambda current, total: progress.append((current, total)),
+        )
+    )
     assert result == {"success": 4, "failed": 2, "skipped": 0}
     assert peak == 2
     assert progress == [(i, 6) for i in range(1, 7)]
@@ -95,7 +105,9 @@ def test_paused_queue_never_calls_handler(tmp_path, mode):
     if mode == "batch":
         assert asyncio.run(orch.process_batch(handler))["skipped"] == 1
     else:
-        assert not orch.run_canary(lambda item: seen.append(item.number) or True)["ready_for_full_run"]
+        assert not orch.run_canary(lambda item: seen.append(item.number) or True)[
+            "ready_for_full_run"
+        ]
     assert not seen
     assert len(orch.list_queue(AVITStatus.PENDING)) == 1
 
@@ -114,7 +126,9 @@ def test_exhausted_pending_item_never_calls_handler(tmp_path, mode):
     if mode == "batch":
         assert asyncio.run(orch.process_batch(handler))["skipped"] == 1
     else:
-        assert not orch.run_canary(lambda item: seen.append(item.number) or True)["ready_for_full_run"]
+        assert not orch.run_canary(lambda item: seen.append(item.number) or True)[
+            "ready_for_full_run"
+        ]
     assert not seen and item.status == AVITStatus.PENDING
 
 
@@ -145,9 +159,12 @@ def test_pause_while_waiting_for_semaphore_skips_unstarted_items(tmp_path):
         await asyncio.sleep(0)
         return True
 
-    result = asyncio.run(orch.process_batch(
-        handler, on_progress=lambda current, total: progress.append((current, total)),
-    ))
+    result = asyncio.run(
+        orch.process_batch(
+            handler,
+            on_progress=lambda current, total: progress.append((current, total)),
+        )
+    )
     assert result == {"success": 1, "failed": 0, "skipped": 2}
     assert progress == [(1, 3), (2, 3), (3, 3)]
 

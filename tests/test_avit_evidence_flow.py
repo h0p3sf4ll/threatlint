@@ -23,6 +23,7 @@ def confirmed_report(*, patch=True):
 @pytest.fixture
 def workflow(monkeypatch):
     state = {"reviews": [], "resolved": [], "api": None}
+
     def checkout(_item, _args, repo):
         repo.mkdir()
         git(repo, "init", "-b", "main")
@@ -35,17 +36,24 @@ def workflow(monkeypatch):
         state["api"] = FakeAdo(repo.resolve())
         state["repo"] = repo
         return {**TARGET, "file_path": "app.py", "line": "2"}
+
     monkeypatch.setattr(avit_headless, "_checkout", checkout)
-    monkeypatch.setattr(avit_headless, "_rule_base", lambda *_: "Original scanner rule: dangerous eval use")
+    monkeypatch.setattr(
+        avit_headless, "_rule_base", lambda *_: "Original scanner rule: dangerous eval use"
+    )
     monkeypatch.setattr(sn, "avits_markdown", lambda *_: f"AVIT evidence for {AVIT}, app.py:2")
     monkeypatch.setattr(sn, "finding_kind", lambda *_: "sast")
     monkeypatch.setattr(dast, "to_pdf", lambda _md, docx: Path(docx).write_bytes(b"%PDF-word"))
     monkeypatch.setattr(ado_login, "service_account_pat", lambda *_: (PAT, "service account"))
     monkeypatch.setattr(avit_pr, "_request", lambda *args, **kwargs: state["api"](*args, **kwargs))
+
     def resolve(args):
-        assert not any(body for _, _, body in state["api"].calls), "no provider mutation before final write-back"
+        assert not any(body for _, _, body in state["api"].calls), (
+            "no provider mutation before final write-back"
+        )
         state["resolved"].append(Path(args.report).read_text(encoding="utf-8"))
         return 0
+
     monkeypatch.setattr(avit_resolve, "cmd_resolve", resolve)
     return state
 
@@ -57,13 +65,30 @@ def run_workflow(monkeypatch, state, drafts, *, provider="codex"):
         assert "Original scanner rule" in prompt
         state["reviews"].append(prompt)
         return drafts[min(len(state["reviews"]) - 1, len(drafts) - 1)]
+
     monkeypatch.setattr(avit_headless, "_run_review_model", review)
-    item = {"fields": {"number": AVIT}, "context": {"file_path": "app.py", "line": "2", "rule": "unsafe-eval"}}
-    return avit_headless._review_one(_args(AVIT), item, "https://test.service-now.com", "reviewer", "fixture", "1.99", provider=provider)
+    item = {
+        "fields": {"number": AVIT},
+        "context": {"file_path": "app.py", "line": "2", "rule": "unsafe-eval"},
+    }
+    return avit_headless._review_one(
+        _args(AVIT),
+        item,
+        "https://test.service-now.com",
+        "reviewer",
+        "fixture",
+        "1.99",
+        provider=provider,
+    )
 
 
-def test_investigates_conservative_tp_then_repairs_missing_patch_and_publishes(monkeypatch, workflow):
-    initial = report(patch="", basis="**Decision basis**: CONSERVATIVE DEFAULT\n**Blocking Evidence**: Inspect the callers and guards.\n")
+def test_investigates_conservative_tp_then_repairs_missing_patch_and_publishes(
+    monkeypatch, workflow
+):
+    initial = report(
+        patch="",
+        basis="**Decision basis**: CONSERVATIVE DEFAULT\n**Blocking Evidence**: Inspect the callers and guards.\n",
+    )
     final = confirmed_report()
     outcome = run_workflow(monkeypatch, workflow, [initial, confirmed_report(patch=False), final])
     assert outcome["completed"] is True and outcome["pull_request"]["status"] == "created"
@@ -72,7 +97,9 @@ def test_investigates_conservative_tp_then_repairs_missing_patch_and_publishes(m
     assert "app.py" in workflow["reviews"][1] and "caller" in workflow["reviews"][1].lower()
     assert all("**Proposed fix patch**" not in prompt for prompt in workflow["reviews"][:2])
     assert "**Proposed fix patch**" in workflow["reviews"][2]
-    assert workflow["resolved"] == [normalize_report(final)], "only the confirmed final review is attached"
+    assert workflow["resolved"] == [normalize_report(final)], (
+        "only the confirmed final review is attached"
+    )
     assert sum(path == "/pushes" for path, _, _ in workflow["api"].calls) == 1
     assert not workflow["repo"].exists()
 
@@ -83,17 +110,29 @@ def test_confirmed_complete_review_publishes_without_followup(monkeypatch, workf
     assert len(workflow["reviews"]) == 1
 
 
-def test_a_confirmation_on_the_last_evidence_followup_still_gets_a_patch_request(monkeypatch, workflow):
+def test_a_confirmation_on_the_last_evidence_followup_still_gets_a_patch_request(
+    monkeypatch, workflow
+):
     uncertain = report(patch="", basis="**Decision basis**: CONSERVATIVE DEFAULT\n")
-    outcome = run_workflow(monkeypatch, workflow, [uncertain, uncertain, confirmed_report(patch=False), confirmed_report()], provider="claude")
+    outcome = run_workflow(
+        monkeypatch,
+        workflow,
+        [uncertain, uncertain, confirmed_report(patch=False), confirmed_report()],
+        provider="claude",
+    )
     assert outcome["completed"] and outcome["pull_request"]["status"] == "created"
     assert len(workflow["reviews"]) == 4
     assert all("**Proposed fix patch**" not in prompt for prompt in workflow["reviews"][:3])
     assert "**Proposed fix patch**" in workflow["reviews"][3]
 
 
-@pytest.mark.parametrize("declaration", ["", "**Disposition**: TRUE POSITIVE and FALSE POSITIVE\n", "**Disposition**: NEEDS REVIEW\n"])
-def test_investigation_repairs_invalid_disposition_before_writeback(monkeypatch, workflow, declaration):
+@pytest.mark.parametrize(
+    "declaration",
+    ["", "**Disposition**: TRUE POSITIVE and FALSE POSITIVE\n", "**Disposition**: NEEDS REVIEW\n"],
+)
+def test_investigation_repairs_invalid_disposition_before_writeback(
+    monkeypatch, workflow, declaration
+):
     incomplete = confirmed_report().replace("**Disposition**: TRUE POSITIVE\n", declaration)
     outcome = run_workflow(monkeypatch, workflow, [incomplete, confirmed_report()])
     assert outcome["completed"] and outcome["pull_request"]["status"] == "created"
@@ -102,8 +141,13 @@ def test_investigation_repairs_invalid_disposition_before_writeback(monkeypatch,
     assert workflow["resolved"] == [normalize_report(confirmed_report())]
 
 
-def test_unresolved_evidence_exhausts_investigation_without_claiming_confirmation(monkeypatch, workflow):
-    uncertain = report(patch="", basis="**Decision basis**: CONSERVATIVE DEFAULT\n**Blocking Evidence**: Runtime caller identity is unavailable.\n")
+def test_unresolved_evidence_exhausts_investigation_without_claiming_confirmation(
+    monkeypatch, workflow
+):
+    uncertain = report(
+        patch="",
+        basis="**Decision basis**: CONSERVATIVE DEFAULT\n**Blocking Evidence**: Runtime caller identity is unavailable.\n",
+    )
     outcome = run_workflow(monkeypatch, workflow, [uncertain])
     assert len(workflow["reviews"]) == 3
     assert workflow["resolved"] == [normalize_report(uncertain)]
@@ -136,8 +180,12 @@ def test_investigation_can_disprove_finding_and_use_fp_path(monkeypatch, workflo
 
 
 @pytest.mark.parametrize("followup", [False, True], ids=["initial-review", "evidence-followup"])
-@pytest.mark.parametrize("safe_label", ["- **Verified Safe Behavior**:", "- **Verified Safe Behavior:**"])
-def test_canonical_fp_proof_keeps_tuning_path_without_demanding_source_fix(monkeypatch, workflow, followup, safe_label):
+@pytest.mark.parametrize(
+    "safe_label", ["- **Verified Safe Behavior**:", "- **Verified Safe Behavior:**"]
+)
+def test_canonical_fp_proof_keeps_tuning_path_without_demanding_source_fix(
+    monkeypatch, workflow, followup, safe_label
+):
     disproved = (
         "# Finding Review: synthetic fixture\n\n"
         "The reported expression is a FALSE POSITIVE; no source-fix patch is warranted.\n\n"
@@ -152,7 +200,9 @@ def test_canonical_fp_proof_keeps_tuning_path_without_demanding_source_fix(monke
     )
     validated = []
     monkeypatch.setattr(avit_headless, "_guard_fp_rule", lambda *_: validated.append("rule guard"))
-    monkeypatch.setattr(avit_headless, "_prove_tuned_rule", lambda *_: validated.append("tuning proof"))
+    monkeypatch.setattr(
+        avit_headless, "_prove_tuned_rule", lambda *_: validated.append("tuning proof")
+    )
     initial = report(patch="", basis="**Decision basis**: CONSERVATIVE DEFAULT\n")
     outcome = run_workflow(monkeypatch, workflow, [initial, disproved] if followup else [disproved])
 

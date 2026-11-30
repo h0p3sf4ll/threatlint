@@ -43,12 +43,18 @@ def _argument(action, replacements):
         "flags": list(action.option_strings),
         "dest": action.dest,
         "kind": type(action).__name__.lstrip("_"),
-        "nargs": action.nargs if action.nargs is None or isinstance(action.nargs, int) else str(action.nargs),
+        "nargs": action.nargs
+        if action.nargs is None or isinstance(action.nargs, int)
+        else str(action.nargs),
         "required": bool(action.required),
         "default": _plain(action.default, replacements),
-        "choices": None if action.choices is None else sorted(str(choice) for choice in action.choices),
+        "choices": None
+        if action.choices is None
+        else sorted(str(choice) for choice in action.choices),
         "type": getattr(action.type, "__name__", None) if action.type else None,
-        "metavar": action.metavar if action.metavar is None or isinstance(action.metavar, str) else list(action.metavar),
+        "metavar": action.metavar
+        if action.metavar is None or isinstance(action.metavar, str)
+        else list(action.metavar),
         "help": _text(action.help),
         "hidden": action.help is argparse.SUPPRESS,
     }
@@ -61,7 +67,9 @@ def describe(parser, replacements=()):
         if isinstance(action, argparse._HelpAction):
             continue
         if isinstance(action, argparse._SubParsersAction):
-            summaries.update({choice.dest: _text(choice.help) for choice in action._choices_actions})
+            summaries.update(
+                {choice.dest: _text(choice.help) for choice in action._choices_actions}
+            )
             seen = {}
             for name, child in action.choices.items():
                 # An alias points at the same parser; record it as an alias instead of describing it twice.
@@ -76,9 +84,14 @@ def describe(parser, replacements=()):
         "description": _text(parser.description),
         "epilog": _text(parser.epilog),
         "arguments": arguments,
-        "exclusive": [{"required": group.required, "dests": [action.dest for action in group._group_actions]}
-                      for group in parser._mutually_exclusive_groups],
-        "defaults": {key: ("<callable>" if callable(value) else _plain(value, replacements)) for key, value in sorted(parser._defaults.items())},
+        "exclusive": [
+            {"required": group.required, "dests": [action.dest for action in group._group_actions]}
+            for group in parser._mutually_exclusive_groups
+        ],
+        "defaults": {
+            key: ("<callable>" if callable(value) else _plain(value, replacements))
+            for key, value in sorted(parser._defaults.items())
+        },
         "commands": commands,
     }
 
@@ -94,26 +107,44 @@ def _paths(tree, prefix="threatlint"):
 
 def _current(monkeypatch):
     from threatlint import cli
+
     # Defaults must not depend on the developer's shell: drop Threatlint settings other than the isolated home.
-    for name in [name for name in os.environ if name.startswith("THREATLINT_") and name != "THREATLINT_HOME"]:
+    for name in [
+        name for name in os.environ if name.startswith("THREATLINT_") and name != "THREATLINT_HOME"
+    ]:
         monkeypatch.delenv(name, raising=False)
-    replacements = [(os.environ["THREATLINT_HOME"], "<threatlint-home>"), (str(Path.home()), "<home>"), (os.getcwd(), "<cwd>")]
+    replacements = [
+        (os.environ["THREATLINT_HOME"], "<threatlint-home>"),
+        (str(Path.home()), "<home>"),
+        (os.getcwd(), "<cwd>"),
+    ]
     return describe(cli.build_parser(), replacements)
 
 
-def test_given_the_cli_when_it_is_restructured_then_every_command_flag_default_and_help_string_is_unchanged(monkeypatch):
-    update = os.environ.get("THREATLINT_UPDATE_GOLDEN") == "1"  # read before the environment is cleaned
+def test_given_the_cli_when_it_is_restructured_then_every_command_flag_default_and_help_string_is_unchanged(
+    monkeypatch,
+):
+    update = (
+        os.environ.get("THREATLINT_UPDATE_GOLDEN") == "1"
+    )  # read before the environment is cleaned
     current = _current(monkeypatch)
     if update:
         GOLDEN.parent.mkdir(exist_ok=True)
-        GOLDEN.write_text(json.dumps(current, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+        GOLDEN.write_text(
+            json.dumps(current, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+        )
         pytest.skip(f"Golden rewritten: {GOLDEN.name}")
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
     before, after = _paths(golden), _paths(current)
     changed = sorted(path for path in before.keys() & after.keys() if before[path] != after[path])
-    assert (sorted(before.keys() - after.keys()), sorted(after.keys() - before.keys()), changed) == ([], [], []), (
+    assert (
+        sorted(before.keys() - after.keys()),
+        sorted(after.keys() - before.keys()),
+        changed,
+    ) == ([], [], []), (
         "The command-line contract changed (removed, added, changed). If that is intended, regenerate the golden with "
-        "THREATLINT_UPDATE_GOLDEN=1 and review its diff.")
+        "THREATLINT_UPDATE_GOLDEN=1 and review its diff."
+    )
     assert current == golden
 
 
@@ -122,5 +153,10 @@ def test_given_the_golden_then_it_covers_the_whole_command_tree():
     paths = _paths(golden)
     assert len(golden["commands"]) >= 20, "every top-level command is recorded"
     assert len(paths) >= 60, "sub-commands are recorded recursively"
-    for expected in ("threatlint run", "threatlint install", "threatlint gitlab login", "threatlint detect-xshell fleet"):
+    for expected in (
+        "threatlint run",
+        "threatlint install",
+        "threatlint gitlab login",
+        "threatlint detect-xshell fleet",
+    ):
         assert expected in paths

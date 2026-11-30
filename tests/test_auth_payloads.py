@@ -8,25 +8,40 @@ import types
 import pytest
 
 from threatlint import (
-    ado_login, ado_payloads, aws_login, aws_profiles,
-    github_app, github_app_cli, github_app_config, github_app_payloads,
+    ado_login,
+    ado_payloads,
+    aws_login,
+    aws_profiles,
+    github_app,
+    github_app_cli,
+    github_app_config,
+    github_app_payloads,
 )
 
 
 def test_ado_request_validates_before_any_http_call():
     request = ado_payloads.validation_request("Synthetic-Org", "p" * 52)
-    assert request.full_url == "https://dev.azure.com/Synthetic-Org/_apis/projects?$top=1&api-version=7.1"
+    assert (
+        request.full_url
+        == "https://dev.azure.com/Synthetic-Org/_apis/projects?$top=1&api-version=7.1"
+    )
     assert request.get_method() == "GET"
-    assert request.get_header("Authorization") == "Basic " + base64.b64encode((":" + "p" * 52).encode()).decode()
+    assert (
+        request.get_header("Authorization")
+        == "Basic " + base64.b64encode((":" + "p" * 52).encode()).decode()
+    )
     assert request.get_header("Accept") == "application/json"
 
 
-@pytest.mark.parametrize("organization,pat", [
-    ("https://attacker.invalid", "p" * 52),
-    ("org/another", "p" * 52),
-    ("", "p" * 52),
-    ("synthetic", "bad\npat"),
-])
+@pytest.mark.parametrize(
+    "organization,pat",
+    [
+        ("https://attacker.invalid", "p" * 52),
+        ("org/another", "p" * 52),
+        ("", "p" * 52),
+        ("synthetic", "bad\npat"),
+    ],
+)
 def test_ado_rejects_bad_inputs_without_calling_opener(organization, pat):
     def forbidden(*args, **kwargs):
         pytest.fail("Invalid local input must not reach an opener")
@@ -60,9 +75,19 @@ def test_ado_empty_store_payload_retains_new_schema():
 
 def test_aws_profiles_preserve_unrelated_sections_and_raw_percent_values(tmp_path):
     path = tmp_path / "aws-config"
-    path.write_text("[default]\nregion = synthetic-region\n[profile unrelated]\nrole_arn = value%raw\n")
-    args = (path, "synthetic", "https://synthetic.awsapps.com/start", "us-east-1", "000000000000",
-            "Role%Name", "synthetic-session", "us-west-2")
+    path.write_text(
+        "[default]\nregion = synthetic-region\n[profile unrelated]\nrole_arn = value%raw\n"
+    )
+    args = (
+        path,
+        "synthetic",
+        "https://synthetic.awsapps.com/start",
+        "us-east-1",
+        "000000000000",
+        "Role%Name",
+        "synthetic-session",
+        "us-west-2",
+    )
     assert aws_profiles.write_profile(*args) is True
     saved = path.read_bytes()
     assert aws_profiles.write_profile(*args) is False
@@ -75,8 +100,9 @@ def test_aws_profiles_preserve_unrelated_sections_and_raw_percent_values(tmp_pat
 def test_aws_frontend_resolves_profile_path_at_call_time(monkeypatch, tmp_path):
     path = tmp_path / "isolated" / "config"
     monkeypatch.setattr(aws_login, "aws_config_path", lambda: path)
-    assert aws_login.ensure_profile("synthetic", "https://synthetic.awsapps.com/start", "us-east-1",
-                                    "000000000000", "ReadOnly")
+    assert aws_login.ensure_profile(
+        "synthetic", "https://synthetic.awsapps.com/start", "us-east-1", "000000000000", "ReadOnly"
+    )
     assert aws_login.existing_profile("synthetic")["sso_session"] == aws_login.DEFAULT_SESSION
     assert aws_login.existing_session(aws_login.DEFAULT_SESSION)["sso_region"] == "us-east-1"
     assert aws_login.existing_session("") == {}
@@ -100,7 +126,11 @@ def test_github_jwt_payload_is_deterministic_without_signing():
 
 def test_github_frontend_keeps_signing_and_clock_policy_seams(monkeypatch):
     calls = []
-    monkeypatch.setattr(github_app, "_sign", lambda data, config: calls.append((data, config)) or b"synthetic-signature")
+    monkeypatch.setattr(
+        github_app,
+        "_sign",
+        lambda data, config: calls.append((data, config)) or b"synthetic-signature",
+    )
     monkeypatch.setattr(github_app, "JWT_BACKDATE_S", 12)
     monkeypatch.setattr(github_app, "JWT_LIFETIME_S", 34)
     config = {"appId": "123", "installationId": "456"}
@@ -113,19 +143,34 @@ def test_github_frontend_keeps_signing_and_clock_policy_seams(monkeypatch):
 
 @pytest.mark.parametrize("app_id,installation", [("bad/id", "1"), ("1", "-1"), ("", "1")])
 def test_github_invalid_ids_fail_before_signing(monkeypatch, app_id, installation):
-    monkeypatch.setattr(github_app, "_sign", lambda *args: pytest.fail("Invalid IDs must not be signed"))
+    monkeypatch.setattr(
+        github_app, "_sign", lambda *args: pytest.fail("Invalid IDs must not be signed")
+    )
     with pytest.raises(github_app.GitHubAppError):
         github_app.app_jwt({"appId": app_id, "installationId": installation}, now=1000)
 
 
 def test_enterprise_api_path_is_preserved_and_normalized():
-    assert github_app_payloads.validate_api_url(" https://github.synthetic/api/v3/// ") == "https://github.synthetic/api/v3"
+    assert (
+        github_app_payloads.validate_api_url(" https://github.synthetic/api/v3/// ")
+        == "https://github.synthetic/api/v3"
+    )
 
 
 def test_github_cli_resolves_public_client_dependencies_at_call_time(monkeypatch, tmp_path, capsys):
     calls = []
-    monkeypatch.setattr(github_app, "login", lambda *args: calls.append(args) or (tmp_path / "settings.json", 2, "synthetic"))
-    args = types.SimpleNamespace(github_command="login", app_id="1", installation_id="2", private_key_file="synthetic.pem", api_url="https://synthetic.invalid")
+    monkeypatch.setattr(
+        github_app,
+        "login",
+        lambda *args: calls.append(args) or (tmp_path / "settings.json", 2, "synthetic"),
+    )
+    args = types.SimpleNamespace(
+        github_command="login",
+        app_id="1",
+        installation_id="2",
+        private_key_file="synthetic.pem",
+        api_url="https://synthetic.invalid",
+    )
     assert github_app_cli.cmd_github(args) == 0
     assert calls == [("1", "2", "synthetic.pem", "https://synthetic.invalid")]
     assert "2 repositories visible" in capsys.readouterr().out

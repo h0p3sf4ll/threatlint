@@ -19,9 +19,16 @@ def finding(reference="DOJO-123", disposition="FALSE POSITIVE", identifier="FP-0
 
 
 def test_candidates_retain_original_finding_and_normalize_fields():
-    [(original, verdict)] = verdicts.candidates("# Report\n\n" + finding(disposition="false positive"))
+    [(original, verdict)] = verdicts.candidates(
+        "# Report\n\n" + finding(disposition="false positive")
+    )
     assert original == "DOJO-123; rule; tool; src/file.py:42"
-    assert verdict == {"id": "FP-001", "title": "Example", "disposition": "FALSE POSITIVE", "confidence": "CONFIRMED"}
+    assert verdict == {
+        "id": "FP-001",
+        "title": "Example",
+        "disposition": "FALSE POSITIVE",
+        "confidence": "CONFIRMED",
+    }
 
 
 @pytest.mark.parametrize("heading", ["##", "###", "####", "#####", "######"])
@@ -29,7 +36,10 @@ def test_heading_fallback_and_verdict_alias(heading):
     report = f"{heading} [FP-009] SONAR-abcdef\nVerdict: ambiguous\n"
     verdict = base.verdict_for(report, "SONAR-abcdef")
     assert {key: verdict[key] for key in ("id", "title", "disposition", "confidence")} == {
-        "id": "FP-009", "title": "SONAR-abcdef", "disposition": "TRUE POSITIVE", "confidence": "",
+        "id": "FP-009",
+        "title": "SONAR-abcdef",
+        "disposition": "TRUE POSITIVE",
+        "confidence": "",
     }
     assert verdict["unverified"] is True
 
@@ -58,7 +68,13 @@ def test_missing_disposition_is_not_inferred():
 
 @pytest.mark.parametrize(
     ("text", "expected"),
-    [("DOJO-123", True), ("(dojo-123)", True), ("DOJO-1234", False), ("X-DOJO-123", False), ("DOJO-123-X", False)],
+    [
+        ("DOJO-123", True),
+        ("(dojo-123)", True),
+        ("DOJO-1234", False),
+        ("X-DOJO-123", False),
+        ("DOJO-123-X", False),
+    ],
 )
 def test_reference_token_boundaries(text, expected):
     assert verdicts.mentions(text, "DOJO-123") is expected
@@ -78,6 +94,9 @@ def test_base_reference_matcher_remains_patchable(monkeypatch):
 
 def test_base_disposition_pattern_remains_patchable(monkeypatch):
     monkeypatch.setattr(base, "_DISPOSITION", re.compile("AMBIGUOUS"))
-    assert base.verdict_for(finding(disposition="AMBIGUOUS"), "DOJO-123")["disposition"] == "TRUE POSITIVE"
+    assert (
+        base.verdict_for(finding(disposition="AMBIGUOUS"), "DOJO-123")["disposition"]
+        == "TRUE POSITIVE"
+    )
     with pytest.raises(base.IntegrationError, match="has no TRUE POSITIVE"):
         base.verdict_for(finding(disposition="FALSE POSITIVE"), "DOJO-123")

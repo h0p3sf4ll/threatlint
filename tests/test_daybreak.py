@@ -21,16 +21,26 @@ class Response(io.BytesIO):
 def test_daybreak_provider_defaults_and_fixed_bedrock_endpoint(monkeypatch):
     assert run_context._default_run_model("daybreak") == "gpt-6-sol"
     assert run_context._default_run_model("daybreak-bedrock") == bedrock.DAYBREAK_BLUE_MODEL
-    assert bedrock.daybreak_blue_endpoint("us-east-2") == "https://bedrock-mantle.us-east-2.api.aws/openai/v1"
+    assert (
+        bedrock.daybreak_blue_endpoint("us-east-2")
+        == "https://bedrock-mantle.us-east-2.api.aws/openai/v1"
+    )
     with pytest.raises(ValueError, match="us-east-2 only"):
         bedrock.daybreak_blue_endpoint("us-east-1")
     monkeypatch.setenv("OPENAI_API_KEY", "openai-synthetic")
     monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "bedrock-synthetic")
     direct = argparse.Namespace(provider="daybreak", api_key="", model="")
-    assert run_context._resolve_provider(direct) == ("daybreak", "https://api.openai.com/v1", "openai-synthetic")
+    assert run_context._resolve_provider(direct) == (
+        "daybreak",
+        "https://api.openai.com/v1",
+        "openai-synthetic",
+    )
     cloud = argparse.Namespace(provider="daybreak-bedrock", api_key="", model="", bedrock_region="")
     assert run_context._resolve_provider(cloud) == (
-        "daybreak-bedrock", "https://bedrock-mantle.us-east-2.api.aws/openai/v1", "bedrock-synthetic")
+        "daybreak-bedrock",
+        "https://bedrock-mantle.us-east-2.api.aws/openai/v1",
+        "bedrock-synthetic",
+    )
 
 
 def test_daybreak_rejects_unsupported_model_or_region_before_request(monkeypatch, capsys):
@@ -38,7 +48,9 @@ def test_daybreak_rejects_unsupported_model_or_region_before_request(monkeypatch
     monkeypatch.setenv("BEDROCK_API_KEY", "bedrock-synthetic")
     direct = argparse.Namespace(provider="daybreak", api_key="", model="gpt-6-astra")
     assert run_context._resolve_provider(direct) is None
-    cloud = argparse.Namespace(provider="daybreak-bedrock", api_key="", model="", bedrock_region="us-east-1")
+    cloud = argparse.Namespace(
+        provider="daybreak-bedrock", api_key="", model="", bedrock_region="us-east-1"
+    )
     assert run_context._resolve_provider(cloud) is None
     cloud.bedrock_region = "us-east-2"
     cloud.model = "openai.unrelated-model"
@@ -49,7 +61,12 @@ def test_daybreak_rejects_unsupported_model_or_region_before_request(monkeypatch
 
 def test_claude_bedrock_cannot_send_openai_model_to_messages(monkeypatch, capsys):
     monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "bedrock-synthetic")
-    args = argparse.Namespace(provider="bedrock", api_key="", model=bedrock.DAYBREAK_BLUE_MODEL, bedrock_region="us-east-2")
+    args = argparse.Namespace(
+        provider="bedrock",
+        api_key="",
+        model=bedrock.DAYBREAK_BLUE_MODEL,
+        bedrock_region="us-east-2",
+    )
     assert run_context._resolve_provider(args) is None
     assert "--provider daybreak-bedrock" in capsys.readouterr().out
 
@@ -57,16 +74,29 @@ def test_claude_bedrock_cannot_send_openai_model_to_messages(monkeypatch, capsys
 def test_responses_tool_loop_replays_output_and_access_program(monkeypatch, tmp_path):
     requests = []
     payloads = [
-        {"status": "completed", "output": [
-            {"type": "reasoning", "id": "rs_1", "encrypted_content": "opaque"},
-            {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "Read",
-             "arguments": '{"file_path":"README.md"}'},
-        ]},
-        {"status": "completed", "output": [
-            {"type": "message", "role": "assistant", "content": [
-                {"type": "output_text", "text": "# Report\nEvidence found."}
-            ]}
-        ]},
+        {
+            "status": "completed",
+            "output": [
+                {"type": "reasoning", "id": "rs_1", "encrypted_content": "opaque"},
+                {
+                    "type": "function_call",
+                    "id": "fc_1",
+                    "call_id": "call_1",
+                    "name": "Read",
+                    "arguments": '{"file_path":"README.md"}',
+                },
+            ],
+        },
+        {
+            "status": "completed",
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "# Report\nEvidence found."}],
+                }
+            ],
+        },
     ]
 
     def opener(request, timeout):
@@ -75,11 +105,22 @@ def test_responses_tool_loop_replays_output_and_access_program(monkeypatch, tmp_
         return Response(json.dumps(payloads.pop(0)).encode())
 
     seen = []
-    monkeypatch.setattr(responses_api, "_execute_tool", lambda root, name, arguments:
-                        seen.append((root, name, arguments)) or "1\t# Evidence")
-    output = responses_api.run_agent("https://api.openai.com/v1/responses", "gpt-6-sol", "system", "user",
-                                     str(tmp_path), api_key="synthetic", access_program="daybreak_blue",
-                                     opener=opener, progress=lambda text: None)
+    monkeypatch.setattr(
+        responses_api,
+        "_execute_tool",
+        lambda root, name, arguments: seen.append((root, name, arguments)) or "1\t# Evidence",
+    )
+    output = responses_api.run_agent(
+        "https://api.openai.com/v1/responses",
+        "gpt-6-sol",
+        "system",
+        "user",
+        str(tmp_path),
+        api_key="synthetic",
+        access_program="daybreak_blue",
+        opener=opener,
+        progress=lambda text: None,
+    )
     assert output == "# Report\nEvidence found."
     assert seen == [(str(tmp_path), "Read", {"file_path": "README.md"})]
     assert len(requests) == 2
@@ -93,32 +134,63 @@ def test_responses_tool_loop_replays_output_and_access_program(monkeypatch, tmp_
     assert continuation[1]["type"] == "reasoning"
     assert continuation[1]["encrypted_content"] == "opaque"
     assert continuation[2]["call_id"] == "call_1"
-    assert continuation[3] == {"type": "function_call_output", "call_id": "call_1", "output": "1\t# Evidence"}
+    assert continuation[3] == {
+        "type": "function_call_output",
+        "call_id": "call_1",
+        "output": "1\t# Evidence",
+    }
 
 
 def test_responses_fail_closed_without_echoing_upstream_body():
     def opener(_request, _timeout):
-        raise urllib.error.HTTPError("https://api.openai.com/v1/responses", 403, "denied", {},
-                                     io.BytesIO(b"synthetic-secret-in-upstream-body"))
+        raise urllib.error.HTTPError(
+            "https://api.openai.com/v1/responses",
+            403,
+            "denied",
+            {},
+            io.BytesIO(b"synthetic-secret-in-upstream-body"),
+        )
+
     with pytest.raises(responses_api.ResponsesError, match="HTTP 403") as failure:
-        responses_api.run_agent("https://api.openai.com/v1/responses", "gpt-6-sol", "s", "u", ".",
-                                api_key="synthetic-secret", access_program="daybreak_blue", opener=opener)
+        responses_api.run_agent(
+            "https://api.openai.com/v1/responses",
+            "gpt-6-sol",
+            "s",
+            "u",
+            ".",
+            api_key="synthetic-secret",
+            access_program="daybreak_blue",
+            opener=opener,
+        )
     assert "synthetic-secret" not in str(failure.value)
 
 
-@pytest.mark.parametrize("provider,model,runner", [
-    ("daybreak", "gpt-6-sol", "_run_responses_agent"),
-    ("daybreak-bedrock", bedrock.DAYBREAK_BLUE_MODEL, "_run_responses_agent"),
-])
+@pytest.mark.parametrize(
+    "provider,model,runner",
+    [
+        ("daybreak", "gpt-6-sol", "_run_responses_agent"),
+        ("daybreak-bedrock", bedrock.DAYBREAK_BLUE_MODEL, "_run_responses_agent"),
+    ],
+)
 def test_cli_routes_daybreak_to_correct_tool_loop(monkeypatch, tmp_path, provider, model, runner):
     monkeypatch.setenv("OPENAI_API_KEY", "openai-synthetic")
     monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "bedrock-synthetic")
     seen = []
-    monkeypatch.setattr(cli, "_run_responses_agent", lambda *a, **k: seen.append(("responses", a, k)) or "# Report\n")
-    monkeypatch.setattr(cli, "_run_agent", lambda *a, **k: seen.append(("chat", a, k)) or "# Report\n")
-    monkeypatch.setattr(cli, "_run_claude_api", lambda *a, **k: pytest.fail("Claude transport must not run"))
+    monkeypatch.setattr(
+        cli,
+        "_run_responses_agent",
+        lambda *a, **k: seen.append(("responses", a, k)) or "# Report\n",
+    )
+    monkeypatch.setattr(
+        cli, "_run_agent", lambda *a, **k: seen.append(("chat", a, k)) or "# Report\n"
+    )
+    monkeypatch.setattr(
+        cli, "_run_claude_api", lambda *a, **k: pytest.fail("Claude transport must not run")
+    )
     monkeypatch.setattr(cli, "_save_report", lambda *a: tmp_path / "report.md")
-    args = cli.build_parser().parse_args(["run", "secrets-scan", "--provider", provider, "--output-dir", str(tmp_path)])
+    args = cli.build_parser().parse_args(
+        ["run", "secrets-scan", "--provider", provider, "--output-dir", str(tmp_path)]
+    )
     assert cli.cmd_run(args) == 0
     kind, positional, kwargs = seen[0]
     assert positional[1] == model
