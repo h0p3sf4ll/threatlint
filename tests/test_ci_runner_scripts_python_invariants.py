@@ -631,8 +631,8 @@ def test_given_a_prior_severity_field_when_the_gate_runs_then_only_the_current_s
     assert out.startswith("gate: PASS — 1 finding(s) total")
 
 
-# Defect, pinned as it is today: a report with no finding headings passes, even in fail mode.
-# Whether an empty or heading-less report should fail the gate is an open product decision.
+# Decided by the owner (2026-11-30), and documented in docs/ci-templates.md: a report with no
+# finding headings passes, even in fail mode. A missing report is different: fail mode fails it.
 @pytest.mark.parametrize(
     "text",
     ["", "## Findings\n\n1. Unsigned webhook — HIGH, CONFIRMED\n"],
