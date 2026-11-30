@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Threatlint Instagram Post</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg0: #0c1113; --bg1: #15241f; --grid: #1f2c29;
+    --mint: #78dcc0; --mint2: #8ce5c7; --mint3: #91ebd0;
+    --ink: #e9f0ed; --muted: #95a6a2; --dim: #4a5a56;
+    --high: #ff8a6b; --amber: #f2c46d;
+    --sans: Inter, "Segoe UI", Helvetica, Arial, sans-serif;
+    --mono: "JetBrains Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1350px; background: var(--bg0); overflow: hidden; }
+  .post {
+    position: relative; width: 1080px; height: 1350px; padding: 84px 80px 72px;
+    background:
+      radial-gradient(900px 600px at 85% 62%, rgba(120,220,192,.13), transparent 70%),
+      linear-gradient(135deg, var(--bg0), var(--bg1));
+    color: var(--ink); font-family: var(--sans);
+    display: flex; flex-direction: column;
+  }
+  .post::before {
+    content: ""; position: absolute; inset: 0; opacity: .5; pointer-events: none;
+    background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 40px 40px;
+    mask-image: linear-gradient(180deg, #000 0%, rgba(0,0,0,.25) 100%);
+  }
+  .post > * { position: relative; }
+
+  .eyebrow { font-family: var(--mono); font-size: 22px; letter-spacing: 4px; color: var(--mint2); text-transform: uppercase; }
+  h1 { margin-top: 26px; font-size: 92px; line-height: 1.0; font-weight: 800; letter-spacing: -3.5px; }
+  h1 .noise { color: var(--dim); text-decoration: line-through; text-decoration-thickness: 6px; text-decoration-color: rgba(149,166,162,.45); }
+  h1 .hl { color: var(--mint3); }
+
+  /* funnel: noisy scanner output -> one finding */
+  .stage { margin-top: 56px; flex: 1; display: grid; grid-template-columns: 330px 1fr; gap: 0; align-items: center; }
+  .noise-list { font-family: var(--mono); font-size: 17px; line-height: 1.75; color: var(--muted); white-space: nowrap; overflow: hidden;
+    mask-image: linear-gradient(90deg, #000 55%, transparent 100%), linear-gradient(180deg, transparent, #000 12%, #000 88%, transparent); mask-composite: intersect; -webkit-mask-composite: source-in; }
+  .noise-list div { opacity: .55; }
+  .noise-list div:nth-child(3n) { opacity: .3; }
+  .noise-list .sev { display: inline-block; width: 64px; }
+  .noise-list .match { color: var(--mint2); opacity: 1; font-weight: 700; }
+
+  .card {
+    background: rgba(12,17,19,.82); border: 2px solid rgba(120,220,192,.55); border-radius: 26px;
+    padding: 38px 40px 34px; box-shadow: 0 30px 80px rgba(0,0,0,.45), 0 0 0 10px rgba(120,220,192,.06);
+    position: relative;
+  }
+  .card::before { /* connector from list into card */
+    content: ""; position: absolute; left: -58px; top: 50%; width: 58px; height: 2px;
+    background: linear-gradient(90deg, transparent, var(--mint));
+  }
+  .card-head { display: flex; align-items: center; gap: 14px; font-family: var(--mono); font-size: 21px; }
+  .id { color: var(--ink); font-weight: 700; }
+  .pill { padding: 5px 12px; border-radius: 8px; font-weight: 700; font-size: 17px; letter-spacing: 1px; }
+  .pill.high { background: rgba(255,138,107,.16); color: var(--high); border: 1px solid rgba(255,138,107,.45); }
+  .loc { color: var(--muted); }
+  .row { margin-top: 26px; }
+  .label { font-family: var(--mono); font-size: 16px; letter-spacing: 2.5px; text-transform: uppercase; color: var(--mint2); }
+  .text { margin-top: 8px; font-size: 27px; line-height: 1.32; color: var(--ink); }
+  .text code { font-family: var(--mono); font-size: 23px; color: var(--mint3); background: rgba(120,220,192,.1); padding: 2px 8px; border-radius: 6px; }
+  .status { display: inline-block; margin-left: 10px; font-family: var(--mono); font-size: 17px; font-weight: 700; color: var(--amber); border: 1px solid rgba(242,196,109,.5); padding: 3px 10px; border-radius: 7px; vertical-align: 4px; }
+
+  .tagline { margin-top: 54px; display: flex; gap: 22px; font-size: 52px; font-weight: 800; letter-spacing: -1.5px; }
+  .tagline span:nth-child(1) { color: var(--ink); }
+  .tagline span:nth-child(2) { color: var(--mint2); }
+  .tagline span:nth-child(3) { color: var(--mint3); }
+
+  .foot { margin-top: 40px; padding-top: 30px; border-top: 1px solid rgba(149,166,162,.2); display: flex; align-items: center; justify-content: space-between; }
+  .brand { display: flex; align-items: center; gap: 18px; font-size: 42px; font-weight: 700; letter-spacing: -1.2px; }
+  .brand svg { width: 52px; height: 58px; }
+  .where { font-family: var(--mono); font-size: 19px; letter-spacing: 2px; color: var(--muted); text-align: right; line-height: 1.6; }
+  .where b { color: var(--mint2); font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="post">
+  <div class="eyebrow">// security review, minus the noise</div>
+  <h1><span class="noise">437 findings.</span><br>One <span class="hl">next action.</span></h1>
+
+  <div class="stage">
+    <div class="noise-list" aria-hidden="true">
+      <div><span class="sev">LOW</span>utils/fmt.py:12</div>
+      <div><span class="sev">MED</span>cfg/app.yaml:88</div>
+      <div><span class="sev">INFO</span>lib/log.js:301</div>
+      <div><span class="sev">LOW</span>web/view.tsx:19</div>
+      <div><span class="sev">MED</span>pkg/deps.lock:4</div>
+      <div><span class="sev">INFO</span>tests/fx.py:7</div>
+      <div><span class="sev">LOW</span>core/hash.go:56</div>
+      <div><span class="sev">MED</span>infra/main.tf:23</div>
+      <div class="match"><span class="sev">HIGH</span>api/customers.py:42</div>
+      <div><span class="sev">LOW</span>auth/token.py:90</div>
+      <div><span class="sev">INFO</span>ui/theme.css:5</div>
+      <div><span class="sev">MED</span>jobs/sync.py:140</div>
+      <div><span class="sev">LOW</span>cli/args.rs:33</div>
+      <div><span class="sev">INFO</span>docs/conf.py:2</div>
+      <div><span class="sev">MED</span>db/seed.sql:61</div>
+      <div><span class="sev">LOW</span>web/api.ts:208</div>
+      <div><span class="sev">INFO</span>bin/run.sh:11</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="id">CR-001</span>
+        <span class="pill high">HIGH</span>
+        <span class="loc">api/customers.py:42</span>
+      </div>
+      <div class="row">
+        <div class="label">Why it matters</div>
+        <div class="text">A request-controlled ID is concatenated into a SQL query.</div>
+      </div>
+      <div class="row">
+        <div class="label">Next action</div>
+        <div class="text">Bind <code>customer_id</code> as a query parameter.</div>
+      </div>
+      <div class="row">
+        <div class="label">Acceptance check <span class="status">NOT RUN</span></div>
+        <div class="text">An injection-shaped ID can't change the query or return another customer's data.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="tagline"><span>Find.</span><span>Explain.</span><span>Act.</span></div>
+
+  <div class="foot">
+    <div class="brand">
+      <svg viewBox="0 0 40 44" aria-hidden="true">
+        <path d="M20 2 36 8v13c0 9-7.4 16.4-16 21C11.4 37.4 4 30 4 21V8L20 2Z" fill="#78dcc0" fill-opacity=".1" stroke="#78dcc0" stroke-width="1.7"/>
+        <path d="M11 14h18M20 14v16M15 23l5 7 8-12" stroke="#91ebd0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      </svg>
+      threatlint
+    </div>
+    <div class="where"><b>IDE · PR · CLI · WORKBENCH</b><br>threatlint.dev</div>
+  </div>
+</div>
+</body>
+</html>
