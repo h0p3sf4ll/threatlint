@@ -306,16 +306,18 @@ describe('Feature: scanner review batches', () => {
     assert.ok(saved.some(file => fs.readFileSync(file, 'utf8').includes('[REDACTED]')));
   });
 
-  // Defect, pinned as it is today: scanner-batch accepts an AWS profile that starts with "-"
-  // (its pattern allows a leading "-"), so it reaches argv as an option-like value;
-  // reviewSemgrepAvit refuses the same profile.
+  // A profile that starts with "-" would reach argv as an option-like value; it is refused before
+  // the CLI runs, as reviewSemgrepAvit refuses it.
   it('Scenario: Given an AWS profile that starts with "-", when a scanner batch runs, '
-    + 'then it is passed to the CLI after --aws-profile', async t => {
-    const { calls } = await runBatch(t, { references: '1201', awsProfile: '--yes' },
-      async () => report('DOJO-1201'));
-    const fetch = calls.find(args => args[1] === 'fetch');
-    const profile = fetch.indexOf('--aws-profile');
-    assert.deepEqual(fetch.slice(profile, profile + 2), ['--aws-profile', '--yes']);
+    + 'then it is refused before the CLI runs', async t => {
+    for (const awsProfile of ['--yes', '-p', '-', '--aws-profile=prod']) {
+      const { calls, events } = await runBatch(t, { references: '1201', awsProfile },
+        async () => report('DOJO-1201'));
+      const last = events.at(-1);
+      assert.equal(last.type, 'scanner_batch_error', awsProfile);
+      assert.equal(last.message, 'Invalid AWS profile name', awsProfile);
+      assert.deepEqual(calls, [], awsProfile);
+    }
   });
 
   it('Scenario: Given an AWS profile outside the allowed characters, when a scanner batch runs, '

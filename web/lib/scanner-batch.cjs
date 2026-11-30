@@ -153,7 +153,8 @@ function createScannerBatch({ store, reports, override, integrations = {} }) {
     const spec = scanners.tool(toolId);
     const settings = providerRequest(message);
     scanners.connection(toolId);
-    const profile = typeof message.awsProfile === 'string' && /^[\w.@+-]{1,128}$/.test(message.awsProfile) ? ['--aws-profile', message.awsProfile] : [];
+    if (typeof message.awsProfile === 'string' && message.awsProfile.startsWith('-')) throw new HttpError('Invalid AWS profile name');
+    const profile =typeof message.awsProfile === 'string' && /^[\w.@+-]{1,128}$/.test(message.awsProfile) ? ['--aws-profile', message.awsProfile] : [];
     const explicit = String(message.references || '').trim() ? scanners.parseReferences(toolId, message.references) : [];
     const filter = filterArgs(toolId, message.filter);
     let found = [];
