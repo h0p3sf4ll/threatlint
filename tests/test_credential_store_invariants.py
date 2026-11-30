@@ -25,7 +25,7 @@ from threatlint import ado_login, org_config, setup_wizard
 from threatlint import bitbucket_login as bl
 from threatlint import gitlab_login as gl
 from threatlint import semgrep_platform as sp
-from threatlint.kernel import secret_store
+from threatlint.kernel import secret_store, transport
 from threatlint.sidekick import clients
 
 PAT = "synthetic-ado-pat-0123456789"
@@ -732,7 +732,8 @@ def test_given_the_tls_context_when_ado_opens_a_request_then_it_refuses_redirect
     )
     assert ado_login._urlopen("request", 30) == ("opened", "request", 30)
     [handlers] = built
-    assert any(isinstance(handler, urllib.request.HTTPRedirectHandler) for handler in handlers)
+    [redirects] = [h for h in handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
+    assert isinstance(redirects, transport.NoRedirect)
     assert [h._context for h in handlers if isinstance(h, urllib.request.HTTPSHandler)] == [context]
 
 
@@ -826,5 +827,6 @@ def test_given_the_tls_context_when_sidekick_opens_a_request_then_it_refuses_red
         b"{}",
     )
     [handlers] = built
-    assert any(isinstance(handler, urllib.request.HTTPRedirectHandler) for handler in handlers)
+    [redirects] = [h for h in handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
+    assert isinstance(redirects, transport.NoRedirect)
     assert [h._context for h in handlers if isinstance(h, urllib.request.HTTPSHandler)] == [context]

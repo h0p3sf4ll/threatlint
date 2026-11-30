@@ -25,6 +25,7 @@ from pathlib import Path
 import pytest
 
 from threatlint import agent_runner, avit_repositories, servicenow_checkout
+from threatlint.kernel import transport
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGED_SCRIPTS = ROOT / "src" / "threatlint" / "data" / "scripts"
@@ -171,7 +172,8 @@ def test_given_the_chat_transport_when_it_opens_a_request_then_it_refuses_redire
         600,
     )
     [handlers] = built
-    assert any(isinstance(handler, urllib.request.HTTPRedirectHandler) for handler in handlers)
+    [redirects] = [h for h in handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
+    assert isinstance(redirects, transport.NoRedirect)
 
 
 # ── Azure DevOps lookups for AVIT rename and removal ──────────────────────────
@@ -275,7 +277,8 @@ def test_given_the_ado_lookups_when_they_open_a_request_then_they_refuse_redirec
     monkeypatch.setattr(urllib.request, "build_opener", build_opener)
     assert avit_repositories._open("request", 30) == ("opened", "request", 30)
     [handlers] = built
-    assert any(isinstance(handler, urllib.request.HTTPRedirectHandler) for handler in handlers)
+    [redirects] = [h for h in handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
+    assert isinstance(redirects, transport.NoRedirect)
     assert [h._context for h in handlers if isinstance(h, urllib.request.HTTPSHandler)] == [context]
 
 
