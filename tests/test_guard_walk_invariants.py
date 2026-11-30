@@ -568,6 +568,42 @@ def test_given_junctions_that_lead_into_each_others_folders_when_walked_then_eac
     assert len(scandirs) == 5
 
 
+@_WINDOWS_ONLY
+def test_given_a_junction_to_a_folder_nested_in_a_later_ordinary_folder_when_walked_then_both_copies_are_yielded(
+    tmp_path,
+):
+    root = tmp_path / "root"
+    _write(root / "z" / "deep" / "x.py")
+    (root / "a").mkdir()
+    _junction(root / "a" / "link", root / "z" / "deep")
+
+    assert _relative(root, _walked(root)) == ["a/link/x.py", "z/deep/x.py"]
+
+
+@_WINDOWS_ONLY
+def test_given_a_junction_to_a_folder_inside_a_skipped_folder_when_walked_then_it_is_entered(
+    tmp_path,
+):
+    root = tmp_path / "root"
+    _write(root / "node_modules" / "lib" / "x.py")
+    _junction(root / "joined", root / "node_modules" / "lib")
+
+    assert _relative(root, _walked(root)) == ["joined/x.py"]
+
+
+@_WINDOWS_ONLY
+def test_given_junctions_to_a_skipped_folder_and_to_a_folder_inside_it_when_walked_then_both_are_entered(
+    tmp_path,
+):
+    root = tmp_path / "root"
+    _write(root / "node_modules" / "lib" / "x.py")
+    _write(root / "node_modules" / "lib" / "sub" / "y.py")
+    _junction(root / "j1", root / "node_modules" / "lib")
+    _junction(root / "j2", root / "node_modules" / "lib" / "sub")
+
+    assert _relative(root, _walked(root)) == ["j1/sub/y.py", "j1/x.py", "j2/y.py"]
+
+
 class _NotAJunction:
     """A directory entry that answers is_junction() False, as a directory reparse point of another kind does."""
 
