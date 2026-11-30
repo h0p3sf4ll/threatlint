@@ -278,7 +278,7 @@ def _is_reparse_point(entry: os.DirEntry) -> bool:
 
 
 def _walk(root: Path) -> Iterable[Path]:
-    """The scannable files under ``root``, in rglob's order, never read from outside it and none of them twice.
+    """The scannable files under ``root``, in rglob's order: nothing outside it is read and no folder is walked twice.
 
     - Skipped folders are pruned before they are opened.
     - A directory symlink is never entered. A Windows junction (or any other directory reparse point, such as a
