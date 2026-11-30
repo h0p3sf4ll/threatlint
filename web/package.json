@@ -37,7 +37,11 @@
     "desktop:dev": "THREATLINT_DESKTOP_WATCH=1 electron .",
     "desktop:verify": "node scripts/desktop-sync.cjs verify",
     "desktop:sync": "node scripts/desktop-sync.cjs ensure",
-    "hooks:install": "git config core.hooksPath .githooks && echo \"Threatlint git hooks enabled (.githooks).\""
+    "hooks:install": "git config core.hooksPath .githooks && echo \"Threatlint git hooks enabled (.githooks).\"",
+    "format": "prettier --write --ignore-path ../.gitignore --ignore-path ../.prettierignore ../web ../teams-app ../ide/vscode ../docs-site/scripts ../.github/scripts",
+    "format:check": "prettier --check --ignore-path ../.gitignore --ignore-path ../.prettierignore ../web ../teams-app ../ide/vscode ../docs-site/scripts ../.github/scripts",
+    "format:proof": "node scripts/format-proof.cjs --base HEAD",
+    "lint": "eslint ../web ../teams-app ../ide/vscode ../docs-site/scripts ../.github/scripts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
@@ -56,9 +60,13 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "acorn": "8.19.0",
     "electron": "45.5.0",
     "electron-builder": "26.18.0",
-    "playwright": "1.65.1"
+    "eslint": "10.15.0",
+    "globals": "17.14.0",
+    "playwright": "1.65.1",
+    "prettier": "3.10.1"
   },
   "overrides": {
     "extract-zip": {

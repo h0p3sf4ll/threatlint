@@ -1,0 +1,66 @@
+# Phase 2a: Prettier formats JavaScript only (.js, .cjs, .mjs) in web/, teams-app/, ide/vscode/,
+# docs-site/scripts/ and .github/scripts/. Every other file is ignored. HTML and CSS are formatted
+# in a later phase that has its own rendering proof. Patterns are relative to this file.
+
+# 1. Ignore everything, then allow JavaScript back in. Directories are re-included so that
+#    the JavaScript inside them can be matched.
+*
+!*/
+!*.js
+!*.cjs
+!*.mjs
+
+# 2. Only the five folders above are in scope.
+/*.js
+/*.cjs
+/*.mjs
+/.agents/
+/.claude/
+/.codex/
+/.github/*
+!/.github/scripts/
+/.githooks/
+/.vscode/
+/azure-pipelines/
+/benchmarks/
+/bitbucket-pipelines/
+/ci/
+/deploy/
+/docs/
+/docs-site/*
+!/docs-site/scripts/
+/gitlab-ci/
+/ide/*
+!/ide/vscode/
+/jenkins/
+/marketing/
+/scripts/
+/src/
+/tests/
+/vars/
+
+# 3. Dependencies, generated output and build products.
+node_modules/
+coverage/
+/web/release/
+/web/build-assets/
+/web/.web-state/
+/docs-site/.docusaurus/
+/docs-site/build/
+*.min.js
+*.min.cjs
+*.min.mjs
+
+# 4. Test fixtures and golden files keep their exact bytes.
+fixtures/
+golden/
+goldens/
+__snapshots__/
+
+# 5. Held back until a preparation commit lands; each can then leave this list.
+# tests/test_abap_scanner.py reads the CHECKS table as text: one double-quoted row per line.
+# Preparation: a "// prettier-ignore" line directly above "const CHECKS = Object.freeze({".
+/web/lib/abap-checks.cjs
+# Prettier rewrites "a || (b || c)" as "a || b || c", a different syntax tree (same result).
+# Preparation: drop the redundant parentheses in the .drawio test of extract() (line 176).
+/web/lib/design-inputs.cjs
