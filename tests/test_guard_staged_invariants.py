@@ -1,9 +1,10 @@
 """Feature: guard --staged scans the files that are being committed.
 
 `threatlint guard --staged` takes the names `git diff --cached --name-only` prints and scans them. Git stores a
-symbolic link as the link itself, not as the file it points to, so these scenarios pin which staged names are read
-when one of them is a link or sits behind a linked folder. Each runs in a throwaway repository with no global or
-system git configuration.
+symbolic link as the link itself, not as the file it points to, and an embedded repository as one commit id, so these
+scenarios pin which staged names are read when one of them is a link, a folder or sits behind a linked folder. Git
+also prints every name in UTF-8 and from the repository root, whatever the locale and wherever the command runs.
+Each scenario runs in a throwaway repository with no global or system git configuration.
 """
 
 import json
@@ -120,6 +121,16 @@ def test_given_a_staged_file_in_a_subfolder_when_guarded_from_the_repository_roo
     _git("add", "pkg/deep/mod.py")
 
     assert _guard(capsys) == (0, [(os.path.join("pkg", "deep", "mod.py"), "TL-PY-EVAL")])
+
+
+def test_given_staged_names_outside_ascii_when_guarded_then_each_is_read(repo, capsys):
+    accented = "cl\N{LATIN SMALL LETTER E WITH ACUTE}.env"
+    capital = "\N{LATIN CAPITAL LETTER A WITH ACUTE}pp.py"
+    _write(repo / accented, AWS_LINE)
+    _write(repo / capital)
+    _git("add", accented, capital)
+
+    assert _guard(capsys) == (0, [(accented, "TL-SECRET-AWS"), (capital, "TL-PY-EVAL")])
 
 
 def test_given_names_bounded_by_a_root_when_listed_then_only_names_whose_real_location_is_inside_come_out(

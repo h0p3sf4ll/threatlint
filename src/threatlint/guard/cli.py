@@ -16,28 +16,28 @@ from .output import failing, to_json, to_sarif, to_text
 HOOK_BLOCKING_SEVERITY = "medium"
 
 
-def staged_files(cwd: str | None = None) -> list[str]:
+def _git(arguments: list[str], cwd: str | None) -> str:
+    # Git prints names in UTF-8 on every platform, so the locale's encoding (cp1252 on Windows) would garble or
+    # reject them; surrogateescape keeps other POSIX bytes as os.fsdecode does.
     result = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return [name for name in result.stdout.split("\0") if name]
-
-
-def _repository_root(cwd: str | None = None) -> str:
-    # Git prints the folder in UTF-8 on every platform; surrogateescape keeps other POSIX bytes as os.fsdecode does.
-    result = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
+        ["git", *arguments],
         cwd=cwd,
         capture_output=True,
         encoding="utf-8",
         errors="surrogateescape",
         check=True,
     )
-    return result.stdout.rstrip("\r\n")
+    return result.stdout
+
+
+def staged_files(cwd: str | None = None) -> list[str]:
+    """The names git has staged (added, copied, modified or renamed), each from the repository root."""
+    listing = _git(["diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"], cwd)
+    return [name for name in listing.split("\0") if name]
+
+
+def _repository_root(cwd: str | None = None) -> str:
+    return _git(["rev-parse", "--show-toplevel"], cwd).rstrip("\r\n")
 
 
 def run_hook(stdin_text: str) -> int:
