@@ -157,10 +157,6 @@ jobs:
       - name: Gate on severity threshold
         if: always() && env.GATE_SEVERITY != ''
         run: |
-          if [ ! -f "$REPORT_FILE" ]; then
-            echo "::warning::No Threatlint report was produced; the severity gate was not evaluated."
-            exit 0
-          fi
           python3 .github/scripts/gate_report.py \
             --report "$REPORT_FILE" \
             --severity "$GATE_SEVERITY" \

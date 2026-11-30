@@ -775,8 +775,6 @@ def test_given_the_appsec_workflows_when_gates_are_listed_then_every_review_has_
     assert set(GATED) == set(APPSEC) - {"appsec-auto-fix.yml"}
 
 
-# Defect, pinned as it is today: comments say an empty APPSEC_GATE_SEVERITY disables gating, but
-# the `|| 'CRITICAL'` fallback turns an empty variable into CRITICAL, so the gate always runs.
 @pytest.mark.parametrize("name", GATED)
 def test_given_an_empty_gate_variable_when_resolved_then_the_gate_still_uses_critical(name):
     job, step = _gate_step(name)
@@ -787,45 +785,53 @@ def test_given_an_empty_gate_variable_when_resolved_then_the_gate_still_uses_cri
     assert value(step, "if", 8) == "always() && env.GATE_SEVERITY != ''"
 
 
-def test_given_the_gate_comments_when_read_then_these_files_promise_an_empty_value_disables_it():
-    promising = [
-        name for name in GATED if "APPSEC_GATE_SEVERITY='' to disable gating" in read(name)
-    ]
-
-    assert promising == [
-        "appsec-dependency-audit.yml",
-        "appsec-iac-review.yml",
-        "appsec-pr-review.yml",
-        "appsec-scheduled.yml",
-        "appsec-threat-model.yml",
-    ]
+DISABLING_CLAIM = re.compile(r"(?i)\b(disabl\w*|turns? off|switch\w* off)\b[^.]*\bgat")
 
 
-# Defect, pinned as it is today: with GATE_MODE=fail a review that saved no report stays green,
-# because the step exits 0 before gate_report.py (which exits 2 for a missing report) runs.
+@pytest.mark.parametrize("name", GATED)
+def test_given_the_gate_comments_when_read_then_none_promises_an_empty_value_disables_it(name):
+    comments = [line for line in read(name).splitlines() if line.lstrip().startswith("#")]
+
+    assert [line for line in comments if DISABLING_CLAIM.search(line)] == []
+    assert not [line for line in comments if "APPSEC_GATE_SEVERITY=''" in line]
+
+
 @POSIX_SHELL
 @pytest.mark.parametrize("name", GATED)
-def test_given_fail_mode_and_no_report_when_the_gate_step_runs_then_it_passes(tmp_path, name):
+@pytest.mark.parametrize(
+    "mode, report, code, level",
+    [
+        ("fail", "missing", 2, "error"),
+        ("fail", "directory", 2, "error"),
+        ("warn", "missing", 0, "warning"),
+        ("warn", "directory", 0, "warning"),
+    ],
+)
+def test_given_no_readable_report_when_the_gate_step_runs_then_gate_report_decides(
+    tmp_path, name, mode, report, code, level
+):
     _, step = _gate_step(name)
-    marker = tmp_path / "gate-called"
-    script = value(step, "run", 8).replace("python3 ", 'touch "$GATE_MARKER"; exit 7; ')
+    script = value(step, "run", 8).replace(
+        "python3 .github/scripts/gate_report.py", '"$FIXTURE_PYTHON" "$GATE_SCRIPT"'
+    )
+    assert '"$GATE_SCRIPT"' in script
+    if report == "directory":
+        (tmp_path / "report.md").mkdir()
     env = shell_env(
         tmp_path,
-        REPORT_FILE=(tmp_path / "missing.md").as_posix(),
+        REPORT_FILE=(tmp_path / "report.md").as_posix(),
         GATE_SEVERITY="CRITICAL",
-        GATE_MODE="fail",
-        GATE_MARKER=marker.as_posix(),
+        GATE_MODE=mode,
+        GITHUB_ACTIONS="true",
+        FIXTURE_PYTHON=Path(sys.executable).as_posix(),
+        GATE_SCRIPT=(SCRIPTS / "gate_report.py").as_posix(),
     )
 
     result = run_shell(script, tmp_path, env)
 
-    assert result.returncode == 0
-    assert re.search(r"::warning::No Threatlint (chain )?report was produced", result.stdout)
-    assert not marker.exists()
-    (tmp_path / "missing.md").write_text("# report\n", encoding="utf-8")
-    present = run_shell(script, tmp_path, env)
-    assert present.returncode == 7
-    assert marker.exists()
+    assert result.returncode == code, result.stdout
+    assert f"::{level}::Threatlint gate: no readable report" in result.stdout
+    assert "the severity gate was not evaluated" not in result.stdout
 
 
 def test_given_a_missing_report_when_gate_report_runs_in_fail_mode_then_it_exits_two(tmp_path):

@@ -198,9 +198,9 @@ For example, `HIGH` + `warn` annotates a HIGH/PLAUSIBLE finding without failing 
 gate. Change mode to `fail` and make the job required in branch protection to block.
 Other setup or provider failures can fail a warn-mode run.
 
-The two workflows above explicitly warn and skip the gate when the report is
-missing—even in `fail` mode. This differs from the generic templates, which pass
-missing reports to `gate_report.py` and fail in fail mode. An empty
+When the report is missing, the per-agent workflows still run `gate_report.py`,
+like the generic templates: it warns in `warn` mode and fails the check in `fail`
+mode. An empty
 `APPSEC_GATE_SEVERITY` does **not** disable gating because the workflow expression
 uses `|| 'CRITICAL'`; remove/condition the gate step if maintaining a report-only
 copy, or use the generic template's `fail-on-severity: none`.
