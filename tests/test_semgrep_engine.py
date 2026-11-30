@@ -164,8 +164,9 @@ def test_tuned_match_blocks_even_when_the_original_misses_the_flagged_line(tmp_p
 def test_invalid_scan_json_uses_the_original_public_error_class(monkeypatch):
     monkeypatch.setattr(sp, "_pro_flags", lambda: [])
     monkeypatch.setattr(sp, "_semgrep", lambda args: SimpleNamespace(returncode=0, stdout="invalid", stderr="synthetic failure"))
-    with pytest.raises(sp.SemgrepError, match="synthetic failure"):
+    with pytest.raises(sp.SemgrepError, match="unreadable scan output") as failure:
         sp._matches("synthetic.yaml", "synthetic.py", None)
+    assert "synthetic failure" not in str(failure.value) and "synthetic.yaml" not in str(failure.value)
 
 
 @pytest.mark.parametrize("ready", [False, True])

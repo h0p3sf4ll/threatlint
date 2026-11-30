@@ -162,8 +162,10 @@ def matches(config, target, line, exact=False, *, run, pro_flags, error_type):
         if payload.get("errors"):
             raise error_type("Semgrep reported scan errors; tuning coverage is not established")
         found = [item["start"]["line"] for item in payload.get("results", [])]
-    except (ValueError, KeyError):
-        raise error_type(f"Semgrep could not scan with {config}: {(result.stderr or result.stdout).strip()[-300:]}") from None
+    except (AttributeError, KeyError, TypeError, ValueError):
+        # Diagnostics never echo the temporary config path or raw scanner output, which can quote scanned source.
+        raise error_type(f"Semgrep returned unreadable scan output (exit status {result.returncode}); "
+                         "tuning coverage is not established") from None
     return [value for value in found if line is None or (value == line if exact else abs(value - line) <= 3)]
 
 

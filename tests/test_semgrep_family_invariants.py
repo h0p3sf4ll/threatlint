@@ -284,26 +284,38 @@ def _raw_output(literal):
     return f"HEAD-MARKER {'x' * 400} {literal}\n"
 
 
-# Defect, pinned as it is today: scan diagnostics carry the temp config path and the last 300
-# characters of raw Semgrep output, although diagnostics are meant never to echo either.
-@pytest.mark.parametrize("stream", ["stderr", "stdout"])
-def test_given_unreadable_scan_output_when_matched_then_the_error_echoes_the_raw_tail(
-    monkeypatch, tmp_path, stream
+SECRET_TAIL = "query = 'SELECT synthetic_secret_literal'"
+
+
+@pytest.mark.parametrize(
+    ("stdout", "stderr"),
+    [
+        ("not json", _raw_output(SECRET_TAIL)),
+        (_raw_output(SECRET_TAIL), ""),
+        ("[]", _raw_output(SECRET_TAIL)),
+        ('{"results": [{"line": 1}]}', _raw_output(SECRET_TAIL)),
+        ('{"results": ["SELECT synthetic_secret_literal"]}', ""),
+    ],
+)
+def test_given_unreadable_scan_output_when_matched_then_the_error_names_no_path_or_raw_output(
+    monkeypatch, tmp_path, stdout, stderr
 ):
-    raw = _raw_output("query = 'SELECT synthetic_secret_literal'")
-    streams = {"stdout": raw if stream == "stdout" else "not json", "stderr": ""}
-    if stream == "stderr":
-        streams["stderr"] = raw
     monkeypatch.setattr(sp, "_pro_flags", lambda: ["--pro"])
-    monkeypatch.setattr(sp, "_semgrep", lambda _args: SimpleNamespace(returncode=0, **streams))
+    monkeypatch.setattr(
+        sp, "_semgrep", lambda _args: SimpleNamespace(returncode=0, stdout=stdout, stderr=stderr)
+    )
     config = str(tmp_path / "threatlint-live-x" / "live.yaml")
 
     with pytest.raises(sp.SemgrepError) as error:
         sp._matches(config, "source.py", 1)
 
-    assert str(error.value) == f"Semgrep could not scan with {config}: {raw.strip()[-300:]}"
-    assert "synthetic_secret_literal" in str(error.value)
-    assert "HEAD-MARKER" not in str(error.value)
+    message = str(error.value)
+    assert message == (
+        "Semgrep returned unreadable scan output (exit status 0); "
+        "tuning coverage is not established"
+    )
+    for leaked in (config, "threatlint-live-x", "synthetic_secret_literal", "HEAD-MARKER", "xxx"):
+        assert leaked not in message
 
 
 # Defect, pinned as it is today: an unrecognised validation failure echoes raw Semgrep output,
