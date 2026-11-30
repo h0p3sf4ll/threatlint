@@ -170,6 +170,26 @@ describe('Feature: writeFileAtomic replaces a file through a private temporary f
     assert.deepEqual(leftovers(root), []);
   });
 
+  for (const code of ['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EIO']) {
+    it(`Scenario: Given no options and a chmodSync that throws ${code} when it writes then the error surfaces before any rename, the old bytes stay and no temporary file remains`, t => {
+      const root = directory(t);
+      const file = path.join(root, 'store.json');
+      fs.writeFileSync(file, 'old');
+      const failure = Object.assign(new Error(`injected ${code}`), { code });
+      t.mock.method(fs, 'chmodSync', () => {
+        throw failure;
+      });
+      const rename = t.mock.method(fs, 'renameSync');
+      assert.throws(
+        () => onPlatform('linux', () => writeFileAtomic(file, 'new')),
+        error => error === failure,
+      );
+      assert.equal(rename.mock.callCount(), 0);
+      assert.equal(fs.readFileSync(file, 'utf8'), 'old');
+      assert.deepEqual(leftovers(root), []);
+    });
+  }
+
   it('Scenario: Given a failed rename and an unlink that also throws when it writes then the rename error is the one thrown', t => {
     const root = directory(t);
     const file = path.join(root, 'store.json');

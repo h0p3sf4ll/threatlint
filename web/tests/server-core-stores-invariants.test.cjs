@@ -219,6 +219,42 @@ describe('Feature: gateway stores are written atomically and privately', () => {
     },
   );
 
+  // The four gateway stores set a mode before Phase 3, so a volume that refuses chmod (EPERM on a
+  // CIFS mount owned by another uid) still fails their writes, and now nothing is written.
+  it(
+    'Scenario: Given each gateway store already written on a POSIX platform, when the volume ' +
+      'refuses chmod on a later write, then the error surfaces, the store file is unchanged and ' +
+      'no temporary file remains',
+    async t => {
+      const root = temporaryDirectory(t, 'threatlint-core-chmod-');
+      for (const store of gatewayStores(root)) {
+        await store.write();
+        const before = fs.readFileSync(store.file);
+        const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+        Object.defineProperty(process, 'platform', { ...descriptor, value: 'linux' });
+        try {
+          await withFs(
+            {
+              chmodSync() {
+                throw Object.assign(new Error('injected chmod failure'), { code: 'EPERM' });
+              },
+            },
+            () => assert.rejects(store.write(), /injected chmod failure/, store.name),
+          );
+        } finally {
+          Object.defineProperty(process, 'platform', descriptor);
+        }
+        assert.deepEqual(fs.readFileSync(store.file), before, store.name);
+        const siblings = fs.readdirSync(path.dirname(store.file));
+        assert.deepEqual(
+          siblings.filter(name => name.endsWith('.tmp')),
+          [],
+          store.name,
+        );
+      }
+    },
+  );
+
   it(
     'Scenario: Given every gateway store written once on POSIX, when file modes are read, then ' +
       'each is owner read-write only',
