@@ -7,6 +7,7 @@ import re
 import stat
 from collections import deque
 from collections.abc import Iterable, Sequence
+from operator import itemgetter
 from pathlib import Path
 
 from .models import Finding, Rule, _rank
@@ -161,15 +162,20 @@ def scan_text(text: str, path: str = "<memory>", language: str | None = None) ->
 _NORMCASE_FOLDS_CASE = os.path.normcase("A") == os.path.normcase("a")
 
 
+def _within(path: str, folder: str) -> bool:
+    """Whether a normalised path is the folder itself or lies beneath it."""
+    return path == folder or path.startswith(folder if folder.endswith(os.sep) else folder + os.sep)
+
+
 class _RootBounds:
     """Whether a path's real location (symlinks and junctions resolved) lies inside a root's.
 
+    During a walk it also remembers the real location of every folder walked, so no link leads into one twice.
     The root's real location is worked out on first use, so a walk that meets no link pays nothing for it.
     """
 
     def __init__(self, root: Path) -> None:
         self._root = root
-        self._prefix = ""
         self._real = ""
         self._stat: os.stat_result | None = None
         self._entered: set[str] = set()
@@ -181,18 +187,15 @@ class _RootBounds:
     def enters(self, holder: str, path: str) -> str | None:
         """The real location of the folder link at ``path``, listed in folder ``holder``, if it may be walked.
 
-        Its real location must lie inside the root's, must be neither holder's nor one of holder's ancestors (which
-        would walk the same folders again until the path grew too long), and must not have been walked before,
-        through a link or as an ordinary folder. None means the link is not entered.
+        Its real location must lie inside the root's, must not have been walked before (through a link or as an
+        ordinary folder), and must not be holder's own location or one above it: a link never leads the walk back
+        up the tree. None means the link is not entered.
         """
         real = os.path.realpath(path)
         normal = os.path.normcase(real)
         if normal in self._entered or not self._inside(real, normal):
             return None
-        around = os.path.normcase(os.path.realpath(holder))
-        if around == normal or around.startswith(
-            normal if normal.endswith(os.sep) else normal + os.sep
-        ):
+        if _within(os.path.normcase(os.path.realpath(holder)), normal):
             return None
         self._entered.add(normal)
         return normal
@@ -221,11 +224,10 @@ class _RootBounds:
     def _resolve_root(self) -> None:
         if not self._real:
             self._real = os.path.normcase(os.path.realpath(self._root))
-            self._prefix = self._real if self._real.endswith(os.sep) else self._real + os.sep
 
     def _inside(self, real: str, normal: str) -> bool:
         self._resolve_root()
-        if normal == self._real or normal.startswith(self._prefix):
+        if _within(normal, self._real):
             return True
         # A case-blind POSIX disk (macOS) can spell the root's folder in another case, which normcase does not
         # fold there, so compare folder identities before calling the path outside. It fails closed: a volume
@@ -275,21 +277,18 @@ def _is_reparse_point(entry: os.DirEntry) -> bool:
     return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def _first(item: tuple[Path, bool]) -> Path:
-    return item[0]
-
-
 def _walk(root: Path) -> Iterable[Path]:
-    # Skipped folders are pruned before they are opened. Directory symlinks are never entered; a Windows junction
-    # (or any other directory reparse point, such as a mount point) is entered only when its real location lies
-    # inside the root's, is not the folder that holds it or one of that folder's ancestors, and has not been
-    # walked already, and a link to a file is read only when its target lies inside, so the walk never reads
-    # outside the folder it was given, loops or walks one folder twice. Folder links wait until every ordinary
-    # folder has been walked, so a folder is reported under its own path rather than a link's, and they are
-    # entered in the order they were met. Links are told apart from the directory entries scandir returns, and the
-    # real location of an ordinary folder is its holder's followed by its name, so ordinary files and folders cost
-    # no extra system call. Sorting the whole list keeps rglob's part-by-part Path order, and is_file() is still
-    # asked first.
+    """The scannable files under ``root``, in rglob's order, never read from outside it and none of them twice.
+
+    - Skipped folders are pruned before they are opened.
+    - A directory symlink is never entered. A Windows junction (or any other directory reparse point, such as a
+      mount point) is entered only when its real location lies inside the root's, is not above the folder that
+      holds it and has not been walked already. A link to a file is read only when its target lies inside.
+    - Folder links wait until every ordinary folder has been walked and are then entered in the order they were
+      met, so a folder is reported under its own path rather than a link's.
+    - Links are told apart from the entries scandir returns, and an ordinary folder's real location is its
+      holder's followed by its name, so ordinary files and folders cost no extra system call.
+    """
     bounds = _RootBounds(root)
     found: list[tuple[Path, bool]] = []  # Each file, and whether its entry is a symlink.
     top = os.fspath(root)
@@ -332,7 +331,8 @@ def _walk(root: Path) -> Iterable[Path]:
                 inner = os.path.join(real, os.path.normcase(entry.name))
                 if bounds.claims(inner):
                     pending.append((entry.path, inner))
-    for path, linked in sorted(found, key=_first):
+    # Sorting the whole list keeps rglob's part-by-part Path order, and is_file() is still asked first.
+    for path, linked in sorted(found, key=itemgetter(0)):
         if not path.is_file() or not _scannable(path):
             continue
         if linked and not bounds.contains(os.fspath(path)):
