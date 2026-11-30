@@ -255,6 +255,54 @@ def test_given_a_responses_model_that_never_answers_when_run_then_80_requests_en
     assert len(count) == 80
 
 
+def test_given_openai_compatible_and_responses_tool_loops_when_run_then_no_body_has_cache_control(
+    monkeypatch, tmp_path
+):
+    (tmp_path / "app.py").write_text("evidence\n", encoding="utf-8")
+    call = {"index": 0, "id": "call_1", "function": {"name": "Read", "arguments": "{}"}}
+    chat_streams = [
+        [b'data: {"choices":[{"delta":{"tool_calls":[%s]}}]}\n' % json.dumps(call).encode()]
+        + [b'data: {"choices":[{"finish_reason":"tool_calls","delta":{}}]}\n', b"data: [DONE]\n"],
+        [b'data: {"choices":[{"delta":{"content":"R"},"finish_reason":"stop"}]}\n'],
+    ]
+    chat_bodies = []
+
+    def urlopen(request, timeout):
+        chat_bodies.append(request.data)
+        return _Body(b"".join(chat_streams.pop(0)))
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("builtins.print", lambda *args, **kwargs: None)
+    assert agent_runner._run_agent("http://127.0.0.1:9/v1", "model", "s", "u", str(tmp_path)) == "R"
+    function_call = {"type": "function_call", "call_id": "c1", "name": "Read", "arguments": "{}"}
+    payloads = [
+        {"status": "completed", "output": [function_call]},
+        {
+            "status": "completed",
+            "output": [{"type": "message", "content": [{"type": "output_text", "text": "Report"}]}],
+        },
+    ]
+    responses_bodies = []
+
+    def opener(request, timeout):
+        responses_bodies.append(request.data)
+        return _Body(json.dumps(payloads.pop(0)).encode())
+
+    result = responses_api.run_agent(
+        RESPONSES_URL,
+        "model",
+        "s",
+        "u",
+        str(tmp_path),
+        api_key="key",
+        opener=opener,
+        progress=lambda text: None,
+    )
+    assert result == "Report"
+    assert len(chat_bodies) == 2 and len(responses_bodies) == 2
+    assert all(b"cache_control" not in body for body in chat_bodies + responses_bodies)
+
+
 class _CodexProcess:
     def __init__(self):
         self.returncode = 0
