@@ -1606,7 +1606,7 @@ def test_a_huge_ado_repository_falls_back_to_downloading_the_flagged_folder(monk
         def __exit__(self, *a):
             return False
 
-    def urlopen(request, timeout, context):
+    def urlopen(request, timeout):
         seen.append(request.full_url)
         if "scopePath" in request.full_url:
             return Response(
@@ -1622,7 +1622,10 @@ def test_a_huge_ado_repository_falls_back_to_downloading_the_flagged_folder(monk
             )
         return Response(b"public class A {}")
 
-    monkeypatch.setattr(sn.urllib.request, "urlopen", urlopen)
+    # The folder download opens every request through an opener from threatlint.kernel.transport.
+    monkeypatch.setattr(
+        sn.urllib.request, "build_opener", lambda *handlers: types.SimpleNamespace(open=urlopen)
+    )
     target = {
         "scm": "azure-devops",
         "clone_url": "https://dev.azure.com/o/p/_git/r",

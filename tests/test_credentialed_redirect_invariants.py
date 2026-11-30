@@ -280,38 +280,80 @@ def test_given_the_ado_lookups_when_they_open_a_request_then_they_refuse_redirec
 # ── Azure DevOps Items API folder download ────────────────────────────────────
 
 
-def test_defect_pinned_as_it_is_today_given_a_redirect_when_a_folder_is_downloaded_then_the_credential_follows(
+def test_given_a_redirect_on_the_folder_listing_when_downloading_then_it_fails_and_the_credential_stays_put(
     servers, tmp_path
 ):
-    """Defect, pinned as it is today: the folder download follows a redirect with the credential.
-
-    Whether Azure DevOps ever answers an Items API download with a redirect to another host is not
-    known here, so this path is a recorded exception until that is decided."""
     start, seen, route_https = servers
+    elsewhere = start(
+        "elsewhere", lambda _path: (200, None, b'{"value": [{"path": "/src/A.cls"}]}')
+    )
+    start("origin", _redirect_to(elsewhere))
+    route_https("origin")
+    with pytest.raises(RuntimeError) as caught:
+        _download(tmp_path)
+    assert str(caught.value) == (
+        "Folder download from https://dev.azure.com/o/p/_git/r failed: Azure DevOps redirected "
+        "the folder listing (HTTP 302) and the credential was not sent on"
+    )
+    assert [auth for _m, _p, auth in seen["origin"]] == [BASIC]
+    assert seen["elsewhere"] == []
+    assert not (tmp_path / "co").exists()
+
+
+def test_given_a_file_download_redirected_to_another_host_when_downloading_then_it_follows_without_the_credential(
+    servers, tmp_path
+):
+    start, seen, route_https = servers
+    elsewhere = start("elsewhere", lambda _path: (200, None, b"public class A {}"))
 
     def items(path):
         if "scopePath" in path:
             return 200, None, b'{"value": [{"path": "/src/A.cls"}]}'
-        return 200, None, b"public class A {}"
+        return 302, elsewhere + "/blob/A.cls?sig=synthetic", b""
 
-    elsewhere = start("elsewhere", items)
-    start("origin", _redirect_to(elsewhere))
+    start("origin", items)
     route_https("origin")
-    target = {
-        "clone_url": "https://dev.azure.com/o/p/_git/r",
-        "web_url": "https://dev.azure.com/o/p/_git/r",
-        "branch": "",
-        "organization": "o",
-    }
-    servicenow_checkout.ado_folder_download(
-        target,
-        str(tmp_path / "co"),
-        "src/A.cls",
-        git_credential=lambda *a: (BASIC, "store"),
-        error_type=RuntimeError,
-    )
+    _download(tmp_path)
     assert (tmp_path / "co" / "src" / "A.cls").read_bytes() == b"public class A {}"
-    assert [auth for _m, _p, auth in seen["elsewhere"]] == [BASIC, BASIC]
+    assert [auth for _m, _p, auth in seen["origin"]] == [BASIC, BASIC]
+    assert seen["elsewhere"] == [("GET", "/blob/A.cls?sig=synthetic", None)]
+
+
+def test_given_the_tls_context_when_a_folder_is_downloaded_then_every_opener_uses_it_and_guards_redirects(
+    monkeypatch, tmp_path
+):
+    import io
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    built = []
+
+    class Opener:
+        def __init__(self, handlers):
+            self.handlers = handlers
+
+        def open(self, request, timeout):
+            built.append((self.handlers, request.full_url, timeout))
+            if "scopePath" in request.full_url:
+                return io.BytesIO(b'{"value": [{"path": "/src/A.cls"}]}')
+            return io.BytesIO(b"public class A {}")
+
+    monkeypatch.setattr("threatlint.tls.ssl_context", lambda: context)
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: Opener(handlers))
+    _download(tmp_path)
+    [(listing, listing_url, t1), (download, download_url, t2)] = built
+    assert "scopePath" in listing_url and "download=true" in download_url
+    assert (t1, t2) == (120, 120)
+    from threatlint.kernel import transport
+
+    assert [type(h) for h in listing] == [transport.NoRedirect, urllib.request.HTTPSHandler]
+    assert [type(h) for h in download] == [
+        transport.SameOriginAuthorization,
+        urllib.request.HTTPSHandler,
+    ]
+    assert [h._context for h in (*listing, *download) if hasattr(h, "_context")] == [
+        context,
+        context,
+    ]
 
 
 ADO_TARGET = {

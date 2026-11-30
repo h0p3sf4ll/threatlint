@@ -8,10 +8,6 @@ same_origin_authorization_opener, which follows the redirect without Authorizati
 
 Not every credential-carrying request does. Known exceptions:
 
-- servicenow_checkout.ado_folder_download still uses urllib's default redirect handling and resends
-  Authorization to the redirect target. It is a defect, pinned as it is today in
-  tests/test_credentialed_redirect_invariants.py, left until it is known whether Azure DevOps answers
-  an Items API download with a redirect to another host.
 - The packaged CI scripts cannot import this module; _chat_api keeps its own _NoRedirect handler.
 - github_app keeps its own handler, which raises GitHubAppError on a redirect, deliberately.
 - detect_xshell.fleet follows a redirect only to the same https host, for custom GitLab instances.

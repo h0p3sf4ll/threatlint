@@ -15,6 +15,7 @@ import urllib.parse
 import urllib.request
 
 from threatlint import tls
+from threatlint.kernel import transport
 
 _ADO_ORG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,49}")
 _ADO_NAME = re.compile(r"[^/\\:*?\"<>|#%&\x00-\x1f]{1,64}")
@@ -440,8 +441,22 @@ def sparse_clone(git, target, directory, file_path, env, *, error_type):
     return result
 
 
+_REDIRECT_STATUS = (301, 302, 303, 307, 308)
+
+
+class _ListingRedirected(Exception):
+    def __init__(self, status: int) -> None:
+        super().__init__(status)
+        self.status = status
+
+
 def ado_folder_download(target, directory, file_path, *, git_credential, error_type):
-    """Download one folder through the Items API when a full clone is impractical."""
+    """Download one folder through the Items API when a full clone is impractical.
+
+    The listing is an API call that never needs a redirect, so it refuses one. A file download may be
+    redirected to storage on another host, so it follows redirects, carrying Authorization only within
+    the same scheme and host.
+    """
     header, _source = git_credential("azure-devops", target.get("organization", ""))
     if not header:
         raise error_type("No Azure DevOps credential for the folder download")
@@ -457,18 +472,31 @@ def ado_folder_download(target, directory, file_path, *, git_credential, error_t
         else {}
     )
 
-    def get(params: dict, accept: str) -> bytes:
+    context = tls.ssl_context()
+    refusing = transport.no_redirect_opener(context)
+    following = transport.same_origin_authorization_opener(context)
+
+    def get(params: dict, accept: str, opener) -> bytes:
         query = urllib.parse.urlencode({**params, **version, "api-version": "7.1"})
         request = urllib.request.Request(
             f"{base}?{query}", headers={"Authorization": header, "Accept": accept}
         )
-        with urllib.request.urlopen(request, timeout=120, context=tls.ssl_context()) as response:
+        with opener.open(request, timeout=120) as response:
             return response.read()
 
+    def list_folder() -> bytes:
+        try:
+            return get(
+                {"scopePath": folder, "recursionLevel": "OneLevel"}, "application/json", refusing
+            )
+        except urllib.error.HTTPError as exc:
+            if exc.code not in _REDIRECT_STATUS:
+                raise
+            exc.close()
+            raise _ListingRedirected(exc.code) from None
+
     try:
-        listing = json.loads(
-            get({"scopePath": folder, "recursionLevel": "OneLevel"}, "application/json")
-        ).get("value", [])
+        listing = json.loads(list_folder()).get("value", [])
         files = [item["path"] for item in listing if not item.get("isFolder") and item.get("path")]
         if len(files) > 400:
             files = [path for path in files if path.lstrip("/") == file_path.lstrip("/")] + files[
@@ -478,7 +506,15 @@ def ado_folder_download(target, directory, file_path, *, git_credential, error_t
             destination = source_destination(directory, path)
             os.makedirs(os.path.dirname(destination), exist_ok=True)
             with open(destination, "wb") as handle:
-                handle.write(get({"path": path, "download": "true"}, "application/octet-stream"))
+                handle.write(
+                    get({"path": path, "download": "true"}, "application/octet-stream", following)
+                )
+    except _ListingRedirected as exc:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise error_type(
+            f"Folder download from {target['web_url']} failed: Azure DevOps redirected the folder "
+            f"listing (HTTP {exc.status}) and the credential was not sent on"
+        ) from None
     except (urllib.error.URLError, ValueError, OSError) as exc:
         shutil.rmtree(directory, ignore_errors=True)
         raise error_type(f"Folder download from {target['web_url']} failed: {exc}") from exc
