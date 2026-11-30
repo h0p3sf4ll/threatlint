@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from threatlint import __version__
@@ -12,7 +13,7 @@ from threatlint import models as _models
 from threatlint.servicenow import (
     ServiceNowError,
     add_avit_arguments,
-    add_avit_parser,
+    add_avit_parser as add_avit_parser,
     cmd_avit,
 )
 from threatlint.skills import agent_prompt
@@ -490,6 +491,172 @@ def _add_uninstall_parser(sub) -> None:
     p_un.add_argument("-q", "--quiet", action="store_true", help="Suppress file-by-file output")
 
 
+def _add_guard_parser(sub) -> None:
+    from threatlint.guard import add_guard_parser  # noqa: PLC0415
+
+    add_guard_parser(sub)
+
+
+def _add_ide_parser(sub) -> None:
+    from threatlint.ide import add_ide_parser  # noqa: PLC0415
+
+    add_ide_parser(sub)
+
+
+def _add_orchestrator_parser(sub) -> None:
+    from threatlint.avit_orchestrator import add_orchestrator_parser  # noqa: PLC0415
+
+    add_orchestrator_parser(sub)
+
+
+def _add_aws_parser(sub) -> None:
+    from threatlint.aws_login import add_aws_parser  # noqa: PLC0415
+
+    add_aws_parser(sub)
+
+
+def _add_ado_parser(sub) -> None:
+    from threatlint.ado_login import add_ado_parser  # noqa: PLC0415
+
+    add_ado_parser(sub)
+
+
+def _add_bitbucket_parser(sub) -> None:
+    from threatlint.bitbucket_login import add_bitbucket_parser  # noqa: PLC0415
+
+    add_bitbucket_parser(sub)
+
+
+def _add_gitlab_parser(sub) -> None:
+    from threatlint.gitlab_login import add_gitlab_parser  # noqa: PLC0415
+
+    add_gitlab_parser(sub)
+
+
+def _add_github_parser(sub) -> None:
+    from threatlint.github_app import add_github_parser  # noqa: PLC0415
+
+    add_github_parser(sub)
+
+
+def _add_semgrep_parser(sub) -> None:
+    from threatlint.semgrep_platform import add_semgrep_parser  # noqa: PLC0415
+
+    add_semgrep_parser(sub)
+
+
+def _add_abap_parser(sub) -> None:
+    from threatlint.abap_scanner import add_abap_parser  # noqa: PLC0415
+
+    add_abap_parser(sub)
+
+
+def _add_mobsf_parser(sub) -> None:
+    from threatlint.mobsf_ruleset import add_mobsf_parser  # noqa: PLC0415
+
+    add_mobsf_parser(sub)
+
+
+def _add_setup_parser(sub) -> None:
+    from threatlint.setup_wizard import add_setup_parser  # noqa: PLC0415
+
+    add_setup_parser(sub)
+
+
+def _add_sctask_parser(sub) -> None:
+    from threatlint.sctask import add_sctask_parser  # noqa: PLC0415
+
+    add_sctask_parser(sub)
+
+
+def _add_isst_parser(sub) -> None:
+    from threatlint.isst_cli import add_isst_parser  # noqa: PLC0415
+
+    add_isst_parser(sub)
+
+
+def _add_sidekick_parser(sub) -> None:
+    from threatlint.sidekick.cli import add_sidekick_parser  # noqa: PLC0415
+
+    add_sidekick_parser(sub)
+
+
+def _add_integration_parsers(sub) -> None:
+    from threatlint.integrations.cli import add_parsers  # noqa: PLC0415
+
+    add_parsers(sub)
+
+
+def _add_redteam_parser(sub) -> None:
+    from threatlint.redteam.cli import add_redteam_parser  # noqa: PLC0415
+
+    add_redteam_parser(sub)
+
+
+def _add_assure_parser(sub) -> None:
+    from threatlint.assurance.cli import add_assure_parser  # noqa: PLC0415
+
+    add_assure_parser(sub)
+
+
+def _add_security_scanner_parser(sub) -> None:
+    from threatlint.security_scanner.cli import add_security_scanner_parser  # noqa: PLC0415
+
+    add_security_scanner_parser(sub)
+
+
+def _add_detect_xshell_parser(sub) -> None:
+    from threatlint.detect_xshell.cli import add_detect_xshell_parser  # noqa: PLC0415
+
+    add_detect_xshell_parser(sub)
+
+
+@dataclass(frozen=True)
+class _Command:
+    """One row of the command table.
+
+    names: the top-level commands the row adds, each as (name, *aliases).
+    register / handler: names of functions in this module, looked up when called, so patches on cli apply and
+    no string is ever imported. handler is None where the parser's own integration_handler default dispatches.
+    """
+
+    names: tuple[tuple[str, ...], ...]
+    register: str
+    handler: str | None = None
+
+
+# In registration order, which is the order of the top-level usage line and help.
+_COMMANDS: tuple[_Command, ...] = (
+    _Command((("install",),), "_add_install_parser", "cmd_install"),
+    _Command((("run",),), "_add_run_parser", "cmd_run"),
+    _Command((("one-pager",),), "_add_one_pager_parser", "_cmd_one_pager"),
+    _Command((("list",),), "_add_list_parser", "cmd_list"),
+    _Command((("uninstall",),), "_add_uninstall_parser", "cmd_uninstall"),
+    _Command((("guard",),), "_add_guard_parser", "_cmd_guard"),
+    _Command((("ide",),), "_add_ide_parser", "_cmd_ide"),
+    _Command((("avit",),), "add_avit_parser", "cmd_avit"),
+    _Command((("orchestrator",),), "_add_orchestrator_parser", "_cmd_orchestrator"),
+    _Command((("aws",),), "_add_aws_parser", "_cmd_aws"),
+    _Command((("ado",),), "_add_ado_parser", "_cmd_ado"),
+    _Command((("bitbucket",),), "_add_bitbucket_parser", "_cmd_bitbucket"),
+    _Command((("gitlab",),), "_add_gitlab_parser", "_cmd_gitlab"),
+    _Command((("github",),), "_add_github_parser", "_cmd_github"),
+    _Command((("semgrep",),), "_add_semgrep_parser", "_cmd_semgrep"),
+    _Command((("abap",),), "_add_abap_parser"),
+    _Command((("mobsf",),), "_add_mobsf_parser"),
+    _Command((("setup",),), "_add_setup_parser", "_cmd_setup"),
+    _Command((("sctask",),), "_add_sctask_parser", "_cmd_sctask"),
+    _Command((("isst",),), "_add_isst_parser", "_cmd_isst"),
+    _Command((("sidekick",),), "_add_sidekick_parser", "_cmd_sidekick"),
+    # The integration registry: built-in dojo and sonar, installed plugins, and `integrations`.
+    _Command((("dojo",), ("sonar",), ("integrations",)), "_add_integration_parsers"),
+    _Command((("redteam",),), "_add_redteam_parser", "_cmd_redteam"),
+    _Command((("assure",),), "_add_assure_parser", "_cmd_assure"),
+    _Command((("security-scanner",),), "_add_security_scanner_parser"),
+    _Command((("detect-xshell", "detect-2shell", "detect-4shell"),), "_add_detect_xshell_parser"),
+)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="threatlint",
@@ -498,76 +665,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"threatlint {__version__}")
 
     sub = parser.add_subparsers(dest="command")
-
-    _add_install_parser(sub)
-    _add_run_parser(sub)
-    _add_one_pager_parser(sub)
-    _add_list_parser(sub)
-    _add_uninstall_parser(sub)
-
-    # guard / ide
-    from threatlint.guard import add_guard_parser
-    from threatlint.ide import add_ide_parser
-
-    add_guard_parser(sub)
-    add_ide_parser(sub)
-    add_avit_parser(sub)
-    from threatlint.avit_orchestrator import add_orchestrator_parser
-
-    add_orchestrator_parser(sub)
-    from threatlint.aws_login import add_aws_parser
-
-    add_aws_parser(sub)
-    from threatlint.ado_login import add_ado_parser
-
-    add_ado_parser(sub)
-    from threatlint.bitbucket_login import add_bitbucket_parser
-
-    add_bitbucket_parser(sub)
-    from threatlint.gitlab_login import add_gitlab_parser
-
-    add_gitlab_parser(sub)
-    from threatlint.github_app import add_github_parser
-
-    add_github_parser(sub)
-    from threatlint.semgrep_platform import add_semgrep_parser
-
-    add_semgrep_parser(sub)
-    from threatlint.abap_scanner import add_abap_parser
-
-    add_abap_parser(sub)
-    from threatlint.mobsf_ruleset import add_mobsf_parser
-
-    add_mobsf_parser(sub)
-    from threatlint.setup_wizard import add_setup_parser
-
-    add_setup_parser(sub)
-    from threatlint.sctask import add_sctask_parser
-
-    add_sctask_parser(sub)
-    from threatlint.isst_cli import add_isst_parser
-
-    add_isst_parser(sub)
-    from threatlint.sidekick.cli import add_sidekick_parser
-
-    add_sidekick_parser(sub)
-    from threatlint.integrations.cli import add_parsers as add_integration_parsers
-
-    add_integration_parsers(sub)
-    from threatlint.redteam.cli import add_redteam_parser
-
-    add_redteam_parser(sub)
-    from threatlint.assurance.cli import add_assure_parser
-
-    add_assure_parser(sub)
-    from threatlint.security_scanner.cli import add_security_scanner_parser
-
-    add_security_scanner_parser(sub)
-    from threatlint.detect_xshell.cli import add_detect_xshell_parser
-
-    add_detect_xshell_parser(sub)
-
+    for command in _COMMANDS:
+        globals()[command.register](sub)
     return parser
+
+
+def _cmd_guard(args: argparse.Namespace) -> int:
+    from threatlint.guard import cmd_guard  # noqa: PLC0415
+
+    return cmd_guard(args)
+
+
+def _cmd_ide(args: argparse.Namespace) -> int:
+    from threatlint.ide import cmd_ide  # noqa: PLC0415
+
+    return cmd_ide(args)
 
 
 def _cmd_semgrep(args: argparse.Namespace) -> int:
