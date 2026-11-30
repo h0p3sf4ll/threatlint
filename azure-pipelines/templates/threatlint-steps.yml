@@ -236,7 +236,12 @@ steps:
         payload = json.dumps({'comments': [{'parentCommentId': 0, 'content': body, 'commentType': 1}], 'status': 'active'}).encode()
         request = urllib.request.Request(url, data=payload, method='POST', headers={
             'Authorization': f"Bearer {os.environ['SYSTEM_ACCESSTOKEN']}", 'Content-Type': 'application/json'})
-        with urllib.request.urlopen(request, timeout=30) as response:
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            # Refuses every redirect: urllib would resend the job token to wherever it points. A 3xx is raised
+            # as an HTTPError, as any other refusal is, and its body is not read.
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as response:
             print(f'PR thread created (HTTP {response.status}).')
         PY
       displayName: 'Threatlint: comment on pull request'

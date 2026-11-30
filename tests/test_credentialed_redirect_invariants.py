@@ -593,18 +593,22 @@ def _post_azure_comment(monkeypatch, tmp_path, collection):
 AZURE_THREADS = "/acme/shop/_apis/git/repositories/repo-1/pullRequests/7/threads?api-version=7.1"
 
 
-def test_given_a_redirect_when_the_azure_template_posts_its_comment_then_the_job_token_follows_it(
-    servers, monkeypatch, tmp_path, capsys
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_given_a_redirect_when_the_azure_template_posts_its_comment_then_the_job_token_stays_put(
+    servers, monkeypatch, tmp_path, capsys, status
 ):
     start, seen, _route = servers
     elsewhere = start("elsewhere", lambda _path: (200, None, b"{}"))
-    origin = start("origin", lambda _path: (302, elsewhere + "/landed", b"redirect-body-marker"))
+    origin = start("origin", lambda _path: (status, elsewhere + "/landed", b"redirect-body-marker"))
 
-    _post_azure_comment(monkeypatch, tmp_path, origin)
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        _post_azure_comment(monkeypatch, tmp_path, origin)
 
+    assert caught.value.code == status
+    assert "redirect-body-marker" not in str(caught.value)
     assert seen["origin"] == [("POST", AZURE_THREADS, "Bearer " + ADO_JOB_TOKEN)]
-    assert seen["elsewhere"] == [("GET", "/landed", "Bearer " + ADO_JOB_TOKEN)]
-    assert capsys.readouterr().out == "PR thread created (HTTP 200).\n"
+    assert seen["elsewhere"] == []
+    assert capsys.readouterr().out == ""
 
 
 def test_given_an_http_error_when_the_azure_template_posts_its_comment_then_it_is_raised(

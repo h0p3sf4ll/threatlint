@@ -707,15 +707,16 @@ def _post_comment(tmp_path, monkeypatch, report_text):
         monkeypatch.setenv(name, value)
     sent = []
 
-    def fake_urlopen(request, timeout=None):
-        sent.append((request, timeout))
-        return _Response()
+    class Opener:
+        def open(self, request, timeout=None):
+            sent.append((request, timeout))
+            return _Response()
 
     def no_network(*args, **kwargs):
         raise AssertionError("the comment step tried a real network connection")
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
-    # Should the step stop calling urllib.request.urlopen by attribute, fail here, not online.
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: Opener())
+    # Should the step stop opening through urllib.request.build_opener by attribute, fail here, not online.
     monkeypatch.setattr(socket, "create_connection", no_network)
     monkeypatch.setattr(socket.socket, "connect", no_network)
     code = compile(_comment_python(), "threatlint-steps.yml:comment", "exec")
