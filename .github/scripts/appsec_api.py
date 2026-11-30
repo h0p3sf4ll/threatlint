@@ -154,11 +154,20 @@ CONTEXT_IAC_DIRS = ('infra', 'terraform', 'k8s', 'helm', 'deploy', '.github/work
 IAC_FILES_PER_DIR = 3
 
 
+def _inside_checkout(path):
+    """True when the path, after following links, stays under the checkout (the working directory)."""
+    root = os.path.realpath(os.getcwd())
+    try:
+        return os.path.commonpath([root, os.path.realpath(path)]) == root
+    except ValueError:  # another drive on Windows
+        return False
+
+
 def _append_file(parts, path, max_file_bytes):
     """Add one file section if there is room and the file is readable. Returns False when full."""
     if len(parts) >= MAX_TOTAL_PARTS:
         return False
-    if path and os.path.isfile(path):
+    if path and os.path.isfile(path) and _inside_checkout(path):
         content = read_file_safe(path, max_bytes=max_file_bytes)
         if content:
             parts.append(f'## {path}\n```\n{content}\n```')

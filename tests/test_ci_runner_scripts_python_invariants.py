@@ -369,22 +369,48 @@ def test_given_an_iac_directory_when_files_are_listed_then_find_selects_regular_
     assert len(commands) == 1
 
 
-# Defect, pinned as it is today: a context manifest that is a symbolic link to a file outside
-# the checkout is read and pasted into the model prompt.
-def test_given_a_manifest_symlinked_outside_the_checkout_when_context_is_added_then_it_is_read(
-    api, tmp_path, symlink
+@pytest.mark.parametrize(
+    "layout", ["file-link", "absolute-file-link", "directory-link", "parent-path"]
+)
+def test_given_a_context_file_resolving_outside_the_checkout_when_added_then_it_is_not_read(
+    api, tmp_path, monkeypatch, symlink, layout
 ):
-    outside = tmp_path / "outside-secret.txt"
-    outside.write_text("OUTSIDE-SECRET-VALUE", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.yml").write_text("OUTSIDE-SECRET-VALUE", encoding="utf-8")
     checkout = tmp_path / "checkout"
     checkout.mkdir()
-    link = checkout / ".env.example"
-    symlink(link, outside)
+    monkeypatch.chdir(checkout)
+    path = {
+        "file-link": ".env.example",
+        "absolute-file-link": str(checkout / ".env.example"),
+        "directory-link": "infra/secret.yml",
+        "parent-path": "../outside/secret.yml",
+    }[layout]
+    if layout in ("file-link", "absolute-file-link"):
+        symlink(checkout / ".env.example", outside / "secret.yml")
+    elif layout == "directory-link":
+        symlink(checkout / "infra", outside, target_is_directory=True)
     parts = []
 
-    assert api._append_file(parts, str(link), 6000) is True
+    assert api._append_file(parts, path, 6000) is True
 
-    assert parts == [f"## {link}\n```\nOUTSIDE-SECRET-VALUE\n```"]
+    assert parts == []
+
+
+def test_given_a_context_file_linked_inside_the_checkout_when_added_then_it_is_read(
+    api, tmp_path, monkeypatch, symlink
+):
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    (checkout / "env.template").write_text("INSIDE-VALUE", encoding="utf-8")
+    symlink(checkout / ".env.example", checkout / "env.template")
+    monkeypatch.chdir(checkout)
+    parts = []
+
+    assert api._append_file(parts, ".env.example", 6000) is True
+
+    assert parts == ["## .env.example\n```\nINSIDE-VALUE\n```"]
 
 
 # Defect, pinned as it is today: the PR diff sits in a plain ``` fence with no nonce, so a diff
