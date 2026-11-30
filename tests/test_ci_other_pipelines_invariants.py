@@ -202,7 +202,7 @@ def test_given_the_gitlab_job_script_when_read_then_the_guard_runs_before_the_fe
     text = GITLAB.read_text(encoding="utf-8")
     markers = [
         "- unset THREATLINT_GITLAB_TOKEN",
-        "grep -Eqx '[0-9a-f]{40}'",
+        'case "$THREATLINT_REF" in',
         'case "$THREATLINT_REPOSITORY" in',
         '--depth 1 "$THREATLINT_REPOSITORY" "$THREATLINT_REF"',
         "checkout -q FETCH_HEAD",
@@ -239,7 +239,7 @@ def test_given_a_gitlab_ref_or_repository_when_the_job_guard_runs_then_only_a_pi
 ):
     env = {"THREATLINT_REF": SHA, "THREATLINT_REPOSITORY": UPSTREAM, **variables}
 
-    result = _run_bash(tmp_path, _gitlab_item("grep -Eqx"), env)
+    result = _run_bash(tmp_path, _gitlab_item(REF_MESSAGE), env)
 
     assert result.returncode == code
     assert result.stderr.strip() == message
@@ -276,32 +276,42 @@ def test_given_a_repository_url_the_input_regex_refuses_when_the_job_guard_runs_
 ):
     env = {"THREATLINT_REF": SHA, "THREATLINT_REPOSITORY": repository}
 
-    result = _run_bash(tmp_path, _gitlab_item("grep -Eqx"), env)
+    result = _run_bash(tmp_path, _gitlab_item(REF_MESSAGE), env)
 
     assert result.returncode == 2
     assert result.stderr.strip() == REPOSITORY_MESSAGE
 
 
-# Defect, pinned as it is today: grep matches line by line, so a multi-line ref whose first line
-# is a SHA passes the 40-hex check (the input regex refuses it, but a project variable bypasses
-# the input).
+# A project variable can carry several lines, so the guard checks the whole value, not each line.
 @NEEDS_BASH
 @pytest.mark.parametrize(
-    "variables",
+    "ref",
     [
-        {"THREATLINT_REF": f"{SHA}\nmain"},
+        f"{SHA}\nmain",
+        f"main\n{SHA}",
+        f"{SHA}\n{OTHER_SHA}",
+        f"{SHA}\n",
+        f"\n{SHA}",
+        f"{SHA}\r",
+        f"{SHA} ",
     ],
-    ids=["multi-line-ref"],
+    ids=[
+        "sha-then-branch",
+        "branch-then-sha",
+        "two-shas",
+        "trailing-newline",
+        "leading-newline",
+        "trailing-carriage-return",
+        "trailing-space",
+    ],
 )
-def test_given_a_value_the_input_regex_refuses_when_the_job_guard_runs_then_it_still_passes(
-    tmp_path, variables
-):
-    env = {"THREATLINT_REF": SHA, "THREATLINT_REPOSITORY": UPSTREAM, **variables}
+def test_given_a_ref_with_more_than_a_sha_when_the_job_guard_runs_then_it_exits_2(tmp_path, ref):
+    env = {"THREATLINT_REF": ref, "THREATLINT_REPOSITORY": UPSTREAM}
 
-    result = _run_bash(tmp_path, _gitlab_item("grep -Eqx"), env)
+    result = _run_bash(tmp_path, _gitlab_item(REF_MESSAGE), env)
 
-    assert result.returncode == 0
-    assert result.stderr == ""
+    assert result.returncode == 2
+    assert result.stderr.strip() == REF_MESSAGE
 
 
 FAKE_GIT_AND_PYTHON = """\
