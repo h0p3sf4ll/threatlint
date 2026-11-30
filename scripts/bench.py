@@ -183,6 +183,64 @@ module.render("# " + title + "\\n\\nToken `" + token + "` here.\\n\\n```\\n" + c
 """
 
 
+_GUARD_FINDING = "result = eval(user_input)\n"
+# Times the guard's directory walk alone, in the same process: the command-line benchmark also pays start-up.
+_GUARD_WALK = """
+import sys, time
+from threatlint.guard import iter_files
+started = time.perf_counter()
+count = len(list(iter_files([sys.argv[1]])))
+print(count, round((time.perf_counter() - started) * 1000, 1))
+"""
+
+
+def _guard_tree(home: str) -> tuple[Path, int, int]:
+    """A reproducible tree in the private home: 300 Python files with one finding each and 100 images, beside a
+    node_modules and a .git that hold most of the entries, as a dependency install and a clone do."""
+    tree = Path(home) / "guard-tree"
+    files = 0
+
+    def write(path: Path, text: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    for package in range(30):
+        for module in range(10):
+            write(tree / "src" / f"pkg{package:02}" / f"mod{module:02}.py", _GUARD_FINDING)
+            files += 1
+        for image in range(3 if package % 3 else 4):
+            write(tree / "src" / f"pkg{package:02}" / f"image{image}.png", "not text\n")
+    for package in range(60):
+        for folder in ("lib", "dist", "src", "test"):
+            for module in range(12):
+                write(tree / "node_modules" / f"dep{package:02}" / folder / f"m{module}.js", "x\n")
+    for prefix in range(256):
+        for blob in range(6):
+            write(tree / ".git" / "objects" / f"{prefix:02x}" / f"{blob:038x}", "blob\n")
+    return tree, sum(1 for _ in tree.rglob("*")), files
+
+
+def _guard_scan(runs: int, home: str) -> dict:
+    """threatlint guard over a generated tree, with the in-process walk time and the counts that prove parity."""
+    tree, entries, files = _guard_tree(home)
+    command = ["-m", "threatlint", "guard", str(tree), "--format", "json", "--fail-on", "none"]
+    samples, findings = [], 0
+    for _ in range(runs):
+        elapsed, done = _run([sys.executable, *command], home)
+        samples.append(round(elapsed))
+        findings = len(json.loads(done.stdout)["findings"])
+    _elapsed, done = _run([sys.executable, "-c", _GUARD_WALK, str(tree)], home)
+    walked, walk_ms = done.stdout.split()
+    extra = {
+        "entries": entries,
+        "files": files,
+        "walked": int(walked),
+        "findings": findings,
+        "walkMs": float(walk_ms),
+    }
+    return summarize("guard-tree", "ms", samples, extra)
+
+
 @dataclass(frozen=True, slots=True)
 class Bench:
     name: str
@@ -227,6 +285,12 @@ BENCHES: tuple[Bench, ...] = (
         "ms",
         "md_to_pdf: the same report without long tokens, as a control",
         _wall("pdf-typical", ["-c", _PDF_BENCH, str(_PDF_SCRIPT), "typical"]),
+    ),
+    Bench(
+        "guard-tree",
+        "ms",
+        "threatlint guard over a generated tree: 300 Python files, 100 images, a big node_modules and .git",
+        _guard_scan,
     ),
 )
 
