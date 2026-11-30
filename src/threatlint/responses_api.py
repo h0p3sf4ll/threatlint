@@ -15,6 +15,7 @@ from collections.abc import Callable
 
 from .agent_tools import _TOOLS, _execute_tool
 from .inspection_batch import run_inspections
+from .kernel import transport
 
 _MAX_AGENT_ITERATIONS = 80
 _MAX_OUTPUT_TOKENS = 16000
@@ -28,13 +29,8 @@ class ResponsesError(RuntimeError):
     """A safe-to-display provider or response validation failure."""
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def _open(request, timeout):
-    return urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout)
+    return transport.no_redirect_opener().open(request, timeout=timeout)
 
 
 def _tools() -> list[dict]:

@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterable
 
 from .agent_tools import _TOOLS, _execute_tool
 from .inspection_batch import run_inspections
+from .kernel import transport
 
 ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
 _MAX_AGENT_ITERATIONS = 80
@@ -31,13 +32,11 @@ class MessagesError(RuntimeError):
     """A failed request or incomplete report; safe to display to the user."""
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+_NoRedirect = transport.NoRedirect
 
 
 def _open(request, timeout):
-    return urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout)
+    return transport.no_redirect_opener().open(request, timeout=timeout)
 
 
 def _events(chunks: Iterable[bytes]):

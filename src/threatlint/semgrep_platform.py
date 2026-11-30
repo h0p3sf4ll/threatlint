@@ -60,6 +60,7 @@ from threatlint.semgrep_rule_text import (
     tuned_rule_from_report,
 )
 from threatlint import tls
+from threatlint.kernel import transport
 from threatlint.tls import ssl_context as ssl_context, tool_env
 
 API = os.environ.get("THREATLINT_SEMGREP_API", "https://semgrep.dev").rstrip("/")
@@ -168,16 +169,12 @@ def resolve_token(profile: str | None = None) -> tuple[str, str]:
 # ── API ───────────────────────────────────────────────────────────────────────
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *_args, **_kwargs):
-        return None
+_NoRedirect = transport.NoRedirect
 
 
 def _build_opener():
     # Resolved through the tls module on first use, exactly as servicenow's opener resolves it.
-    return urllib.request.build_opener(
-        _NoRedirect, urllib.request.HTTPSHandler(context=tls.ssl_context())
-    )
+    return transport.no_redirect_opener(tls.ssl_context())
 
 
 _OPENER = tls.LazyOpener(_build_opener)

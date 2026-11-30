@@ -32,6 +32,7 @@ import urllib.request
 from pathlib import Path
 
 from threatlint import tls
+from threatlint.kernel import transport
 
 KEYRING_SERVICE = "threatlint-bitbucket"
 CLOUD_API = "https://api.bitbucket.org"
@@ -103,21 +104,12 @@ def authorization(provider: str, token: str, email: str = "", *, git: bool = Fal
     )
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """urllib forwards Authorization on redirect; the token must reach only the validated server."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 _REDIRECTS = (301, 302, 303, 307, 308)
 
 
 def _urlopen(request, timeout):
-    opener = urllib.request.build_opener(
-        _NoRedirect(), urllib.request.HTTPSHandler(context=tls.ssl_context())
-    )
-    return opener.open(request, timeout=timeout)
+    # urllib forwards Authorization on redirect; the token must reach only the validated server.
+    return transport.no_redirect_opener(tls.ssl_context()).open(request, timeout=timeout)
 
 
 def validate(

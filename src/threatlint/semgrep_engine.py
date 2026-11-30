@@ -12,6 +12,7 @@ import urllib.request
 from pathlib import Path
 
 from threatlint import semgrep_rule_text
+from threatlint.kernel import transport
 
 
 def _login_verified(executable, env) -> bool:
@@ -19,13 +20,7 @@ def _login_verified(executable, env) -> bool:
     if token:
         from threatlint.tls import ssl_context  # noqa: PLC0415
 
-        class NoRedirect(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, *_args, **_kwargs):
-                return None
-
-        opener = urllib.request.build_opener(
-            NoRedirect, urllib.request.HTTPSHandler(context=ssl_context())
-        )
+        opener = transport.no_redirect_opener(ssl_context())
         request = urllib.request.Request(
             "https://semgrep.dev/api/agent/deployments/current",
             headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},

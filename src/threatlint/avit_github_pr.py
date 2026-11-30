@@ -9,9 +9,12 @@ import urllib.parse
 import urllib.request
 
 from . import github_repository, tls
-from .avit_pr import _AUTOMATION, _MAX_REVIEWERS, _NoRedirect, _SHA, _git, _summary, notice
+from .kernel import transport
+from .avit_pr import _AUTOMATION, _MAX_REVIEWERS, _SHA, _git, _summary, notice
 from .avit_report import ResolveError
 from .github_app import GitHubAppError
+
+_NoRedirect = transport.NoRedirect  # the handler every opener here is built with
 
 
 def _request(base: str, token: str, path: str = "", *, params=None, body=None, missing_ok=False):
@@ -27,9 +30,7 @@ def _request(base: str, token: str, path: str = "", *, params=None, body=None, m
             "User-Agent": "threatlint",
         },
     )
-    opener = urllib.request.build_opener(
-        _NoRedirect(), urllib.request.HTTPSHandler(context=tls.ssl_context())
-    )
+    opener = transport.no_redirect_opener(tls.ssl_context())
     try:
         with opener.open(request, timeout=45) as response:
             data = response.read(2 * 1024 * 1024 + 1)

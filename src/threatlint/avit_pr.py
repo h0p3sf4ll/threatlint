@@ -22,6 +22,7 @@ import urllib.request
 from pathlib import Path, PurePosixPath
 
 from . import servicenow as sn, tls
+from .kernel import transport
 from .avit_report import ResolveError, verdict_for
 from .finding_review import _structure, is_conservative, report_fields
 
@@ -251,9 +252,7 @@ def _prepare(repo: Path, patch: str, head: str) -> tuple[list[dict], str]:
         return changes, tree
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+_NoRedirect = transport.NoRedirect
 
 
 def _request(
@@ -277,9 +276,7 @@ def _request(
             "Content-Type": "application/json",
         },
     )
-    opener = urllib.request.build_opener(
-        _NoRedirect(), urllib.request.HTTPSHandler(context=tls.ssl_context())
-    )
+    opener = transport.no_redirect_opener(tls.ssl_context())
     try:
         try:
             with opener.open(request, timeout=45) as response:

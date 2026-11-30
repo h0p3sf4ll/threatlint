@@ -31,6 +31,7 @@ import urllib.request
 from pathlib import Path
 
 from threatlint import tls
+from threatlint.kernel import transport
 
 KEYRING_SERVICE = "threatlint-gitlab"
 DEFAULT_BASE = "https://gitlab.com"
@@ -133,18 +134,12 @@ def authorization(token: str, *, git: bool = False) -> str:
     return f"Bearer {token}"
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """urllib forwards Authorization on redirect; the token must reach only the validated instance."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+# urllib forwards Authorization on redirect; the token must reach only the validated instance.
+_NoRedirect = transport.NoRedirect
 
 
 def _urlopen(request, timeout):
-    opener = urllib.request.build_opener(
-        _NoRedirect(), urllib.request.HTTPSHandler(context=tls.ssl_context())
-    )
-    return opener.open(request, timeout=timeout)
+    return transport.no_redirect_opener(tls.ssl_context()).open(request, timeout=timeout)
 
 
 def validate(token: str, *, base_url: str = "", opener=None) -> str:

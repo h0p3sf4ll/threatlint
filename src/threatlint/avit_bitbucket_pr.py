@@ -21,10 +21,10 @@ import urllib.request
 from pathlib import Path
 
 from . import bitbucket_login, tls
+from .kernel import transport
 from .avit_pr import (
     _AUTOMATION,
     _MAX_REVIEWERS,
-    _NoRedirect,
     _SHA,
     _git,
     _summary,
@@ -32,6 +32,8 @@ from .avit_pr import (
     recent_authors,
 )
 from .avit_report import ResolveError
+
+_NoRedirect = transport.NoRedirect  # the handler every opener here is built with
 
 _BOT_NAME, _BOT_EMAIL = "Threatlint", "threatlint@users.noreply.threatlint.dev"
 _NETWORK_ENV = (
@@ -68,9 +70,7 @@ def _request(
             "User-Agent": "threatlint",
         },
     )
-    opener = urllib.request.build_opener(
-        _NoRedirect(), urllib.request.HTTPSHandler(context=tls.ssl_context())
-    )
+    opener = transport.no_redirect_opener(tls.ssl_context())
     try:
         with opener.open(request, timeout=45) as response:
             data = response.read(2 * 1024 * 1024 + 1)

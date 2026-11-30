@@ -32,6 +32,7 @@ import urllib.request
 from collections.abc import Mapping
 
 from threatlint.integrations.common import Integration
+from threatlint.kernel import transport
 
 KIND = "secret-validation"
 VALID, INVALID, UNVERIFIED = "VALID", "INVALID", "UNVERIFIED"
@@ -139,11 +140,6 @@ def _declared(host: str) -> str:
     return _authority(name, int(port)) if colon and port.isdigit() else host.lower()
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):  # noqa: D102 - refuse every redirect
-        return None
-
-
 class LockedHTTP:
     """HTTPS client that can reach only the validator's declared hosts and never follows redirects."""
 
@@ -151,9 +147,7 @@ class LockedHTTP:
         self.hosts = frozenset(_declared(host) for host in hosts)
         from threatlint.tls import ssl_context  # noqa: PLC0415
 
-        self._opener = urllib.request.build_opener(
-            _NoRedirect, urllib.request.HTTPSHandler(context=ssl_context())
-        )
+        self._opener = transport.no_redirect_opener(ssl_context())
 
     def request(
         self,

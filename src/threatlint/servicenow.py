@@ -20,6 +20,7 @@ import urllib.request
 
 from threatlint import servicenow_checkout, servicenow_cli, servicenow_markdown, servicenow_records
 from threatlint import org_config, servicenow_credentials, tls
+from threatlint.kernel import transport
 from threatlint.servicenow_credentials import client_parameters, saved_config
 from threatlint.servicenow_checkout import _ADO_NAME, _ADO_ORG, _BRANCH, _GH_NAME
 from threatlint.servicenow_checkout import run_tool as _run_tool
@@ -138,18 +139,13 @@ def read_parameter_store(profile: str | None = None) -> tuple[str, str]:
     )
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """urllib forwards Authorization on redirect; credentials must reach only the validated instance."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+# urllib forwards Authorization on redirect; credentials must reach only the validated instance.
+_NoRedirect = transport.NoRedirect
 
 
 def _opener():
     # Trust is resolved through the tls module when the opener is first used, not at import.
-    return urllib.request.build_opener(
-        _NoRedirect, urllib.request.HTTPSHandler(context=tls.ssl_context())
-    )
+    return transport.no_redirect_opener(tls.ssl_context())
 
 
 _OPENER = tls.LazyOpener(_opener)
