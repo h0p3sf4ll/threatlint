@@ -13,6 +13,8 @@ const codex = require('../lib/codex.cjs');
 
 const OS_NULL = process.platform === 'win32' ? 'NUL' : '/dev/null';
 const OUTSIDE_REPOSITORY = 'Tool error: Command path is outside the repository';
+const NOT_PERMITTED =
+  'Error: command not permitted; use one read-only command without shell operators';
 
 /**
  * A private copy of tools.cjs whose execFile is a recorder, so no command really runs.
@@ -65,15 +67,23 @@ describe('Feature: the Bash inspection tool path boundary', () => {
       `wc --files0-from="${secret}"`,
       'wc --files0-from=../outside/secret.txt',
       `grep --file="${secret}" src/a.js`,
-      `grep -f"${secret}" src/a.js`,
-      `grep -nf"${secret}" src/a.js`,
       'grep -f../outside/secret.txt src/a.js',
+      'grep -nf../outside/secret.txt src/a.js',
       `git diff -O"${secret}"`,
     ];
     for (const command of commands) {
       const { tools, calls } = loadToolsWithFakeExecFile();
       assert.equal(await tools.executeTool('Bash', { command }, repo), OUTSIDE_REPOSITORY,
         command);
+      assert.equal(calls.length, 0, command);
+    }
+    // An absolute path attached to a short grep flag is read as part of the flag cluster, and
+    // grep's own rule refuses a cluster holding an R. The temp folder's name decides whether it
+    // does (a CI runner's is RUNNER~1), so either refusal may come first: nothing runs.
+    for (const command of [`grep -f"${secret}" src/a.js`, `grep -nf"${secret}" src/a.js`]) {
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      const refusal = await tools.executeTool('Bash', { command }, repo);
+      assert.ok([OUTSIDE_REPOSITORY, NOT_PERMITTED].includes(refusal), `${command}: ${refusal}`);
       assert.equal(calls.length, 0, command);
     }
   });
