@@ -1040,7 +1040,7 @@ def test_given_a_report_echoing_a_credential_when_bitbucket_posts_then_it_is_red
     assert f"Leaked [REDACTED {variable}]" in raw
     assert re.search(r"@(?=[A-Za-z0-9_{])", raw.split("```")[0]) is None
     assert "cc @\u200ball @\u200b{557058:abc} @\u200b_team" in raw
-    assert "\nuser@​host\n" in raw
+    assert "\nuser@\u200bhost\n" in raw
 
 
 @pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
@@ -1103,7 +1103,7 @@ def test_given_text_that_confuses_fence_tracking_when_the_body_is_built_then_men
     body = module.body_for(report, "appsec-code-reviewer", "", {})
 
     assert "@victim" not in body
-    assert "@​victim" in body
+    assert "@\u200bvictim" in body
 
 
 @pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
