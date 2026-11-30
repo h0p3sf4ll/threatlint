@@ -130,8 +130,10 @@ def compose_services(checkout: str, compose: str, cache: dict) -> list[Service]:
         raise EnvError("Docker is required")
     env = {key: os.environ[key] for key in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT") if key in os.environ}
     # Repository paths are separate arguments, never interpreted by a shell.
-    result = subprocess.run([docker, "compose", "-f", compose, "--project-directory", checkout, "config", "--format", "json", "--no-interpolate"],  # nosec B603
-                            capture_output=True, text=True, timeout=60, check=False, env=env, shell=False)
+    result = subprocess.run(  # nosec B603
+        [docker, "compose", "-f", compose, "--project-directory", checkout, "config", "--format", "json", "--no-interpolate"],
+        capture_output=True, text=True, timeout=60, check=False, env=env, shell=False,
+    )
     if result.returncode != 0:
         raise EnvError(f"docker compose could not read {os.path.basename(compose)}: {(result.stderr.strip().splitlines() or ['invalid file'])[-1][:200]}")
     return parse_services(json.loads(result.stdout), checkout, compose, cache)

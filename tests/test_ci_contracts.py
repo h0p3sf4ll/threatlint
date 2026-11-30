@@ -335,7 +335,8 @@ def registry():
 def mode_agents():
     """appsec_api.py's mode table, which is what the runner resolves an agent ID against."""
     text = (ROOT / ".github" / "scripts" / "appsec_api.py").read_text(encoding="utf-8")
-    return dict(re.findall(r"'([a-z][a-z-]+)':\s*'(appsec-[a-z0-9-]+)'", text))
+    # Either quote style: the table reads the same whichever one the formatter settles on.
+    return dict(re.findall(r"""['"]([a-z][a-z-]+)['"]:\s*['"](appsec-[a-z0-9-]+)['"]""", text))
 
 
 @cache

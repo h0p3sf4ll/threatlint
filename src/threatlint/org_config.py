@@ -91,7 +91,12 @@ def aws_profile() -> str | None:
 
 
 def _metadata(payload: object, region: str) -> dict:
-    from threatlint.parameter_store import ParameterStoreError, validate_profile, validate_reference, validate_region  # noqa: PLC0415
+    from threatlint.parameter_store import (  # noqa: PLC0415
+        ParameterStoreError,
+        validate_profile,
+        validate_reference,
+        validate_region,
+    )
 
     if not isinstance(payload, dict) or any(key not in ENV for key in payload):
         raise ParameterStoreError("The organization parameter must be a JSON object containing supported configuration metadata and parameter names only.")

@@ -40,7 +40,9 @@ def _http(url: str, *, headers: dict, data: bytes | None = None, method: str | N
     for attempt in range(1, attempts + 1):
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=timeout, context=ssl_context()) as response:  # noqa: S310 - fixed HTTPS hosts
+            with urllib.request.urlopen(  # noqa: S310 - fixed HTTPS hosts
+                request, timeout=timeout, context=ssl_context()
+            ) as response:
                 return response.status, dict(response.headers), response.read()
         except urllib.error.HTTPError as exc:
             if exc.code in RETRY_STATUS and attempt < attempts:
