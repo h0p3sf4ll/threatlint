@@ -401,3 +401,92 @@ def test_given_an_untraversable_folder_inside_a_skipped_folder_when_walked_then_
         assert _relative(tmp_path, _walked(tmp_path)) == ["ok.py"]
     finally:
         (tmp_path / "node_modules" / "locked").chmod(0o755)
+
+
+# Specification: the walk prunes skipped folders instead of listing them and filtering afterwards. An audit hook
+# records every folder os.scandir opens. A hook cannot be removed, so it is installed once and stays inert
+# unless a test owns the recording list.
+_SCANDIR_LOG = {"opened": None}
+_HOOK_INSTALLED = []
+
+
+def _record_scandir(event, args):
+    opened = _SCANDIR_LOG["opened"]
+    if opened is None or event != "os.scandir" or not args:
+        return
+    target = args[0]
+    if isinstance(target, (str, os.PathLike)) and isinstance(os.fspath(target), str):
+        opened.append(os.path.normcase(os.path.abspath(os.fspath(target))))
+
+
+@pytest.fixture
+def scandirs():
+    if not _HOOK_INSTALLED:
+        sys.addaudithook(_record_scandir)
+        _HOOK_INSTALLED.append(True)
+    opened = []
+    _SCANDIR_LOG["opened"] = opened
+    try:
+        yield opened
+    finally:
+        _SCANDIR_LOG["opened"] = None
+
+
+def _opened_under(opened, folder):
+    folder = os.path.normcase(os.path.abspath(os.fspath(folder)))
+    return [path for path in opened if path == folder or path.startswith(folder + os.sep)]
+
+
+def _pruning_tree(root):
+    _write(root / "node_modules" / "deep" / "x.js")
+    _write(root / "a" / ".git" / "objects" / "y.py")
+    _write(root / "src" / "app.py")
+
+
+@pytest.mark.xfail(strict=True, reason="rglob walks skipped folders today")
+def test_given_skipped_folders_when_walked_then_they_are_never_opened(tmp_path, scandirs):
+    _pruning_tree(tmp_path)
+
+    found = _walked(tmp_path)
+
+    assert _opened_under(scandirs, tmp_path / "src")
+    assert _opened_under(scandirs, tmp_path / "node_modules") == []
+    assert _opened_under(scandirs, tmp_path / "a" / ".git") == []
+    assert _relative(tmp_path, found) == ["src/app.py"]
+
+
+def test_given_the_pruning_tree_when_walked_then_the_result_equals_the_original_walk(tmp_path):
+    _pruning_tree(tmp_path)
+
+    assert _walked(tmp_path) == _rglob_oracle(tmp_path)
+
+
+@pytest.mark.xfail(strict=True, reason="rglob walks skipped folders today")
+def test_given_a_skipped_folder_nested_in_a_scanned_one_when_walked_then_only_it_is_not_opened(
+    tmp_path, scandirs
+):
+    _write(tmp_path / "a" / "keep.py")
+    _write(tmp_path / "a" / "vendor" / "v.py")
+
+    found = _walked(tmp_path)
+
+    assert _opened_under(scandirs, tmp_path / "a")
+    assert _opened_under(scandirs, tmp_path / "a" / "vendor") == []
+    assert _relative(tmp_path, found) == ["a/keep.py"]
+
+
+def test_given_a_directory_symlink_with_an_ordinary_name_when_walked_then_it_is_never_opened(
+    tmp_path, symlink, scandirs
+):
+    outside = tmp_path / "outside"
+    _write(outside / "secret.py")
+    root = tmp_path / "root"
+    _write(root / "keep.py")
+    symlink(root / "linked", outside, target_is_directory=True)
+
+    found = _walked(root)
+
+    assert _opened_under(scandirs, root)
+    assert _opened_under(scandirs, root / "linked") == []
+    assert _opened_under(scandirs, outside) == []
+    assert _relative(root, found) == ["keep.py"]
