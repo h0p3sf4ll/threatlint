@@ -291,9 +291,32 @@ def test_given_a_very_long_error_when_it_is_shown_then_it_is_cut_to_500_characte
         ("Authorization: TOKEN synthetic-bearer-token", "Authorization=[REDACTED]"),
         (
             "{'Authorization': 'Bearer synthetic-bearer-token'}",
-            "{'Authorization': 'Bearer [REDACTED]'}",
+            "{'Authorization=[REDACTED]}",
         ),
+        ('Authorization: "Bearer synthetic-bearer-token"', "Authorization=[REDACTED]"),
+        ("authorization='Bearer synthetic-bearer-token'", "authorization=[REDACTED]"),
+        (
+            "{'Authorization': 'Basic c3ludGhldGljLWJlYXJlci10b2tlbg=='}",
+            "{'Authorization=[REDACTED]}",
+        ),
+        ('{"Authorization": "token synthetic-bearer-token"}', '{"Authorization=[REDACTED]}'),
+        (
+            '{"password": "synthetic-bearer-token", "user": "u"}',
+            '{"password=[REDACTED], "user": "u"}',
+        ),
+        ('password="synthetic-bearer-token', "password=[REDACTED]"),
+        ("Authorization: Negotiate synthetic-bearer-token", "Authorization=[REDACTED]"),
+        ("Authorization: NTLM synthetic-bearer-token", "Authorization=[REDACTED]"),
+        (
+            'Authorization: Digest username="u", response="synthetic-bearer-token" next',
+            "Authorization=[REDACTED] next",
+        ),
+        ("PRIVATE-TOKEN: synthetic-bearer-token", "PRIVATE-TOKEN=[REDACTED]"),
+        ("refresh_token=synthetic-bearer-token&x=1", "refresh_token=[REDACTED]"),
         ("sent Bearer synthetic-bearer-token upstream", "sent Bearer [REDACTED] upstream"),
+        ("sent basic c3ludGhldGljLWJlYXJlci10b2tlbg== on", "sent basic [REDACTED] on"),
+        ("the bearer of bad news", "the bearer of bad news"),
+        ("basic authentication failed", "basic authentication failed"),
     ],
 )
 def test_given_an_authorization_credential_when_an_error_is_shown_then_the_credential_is_redacted(

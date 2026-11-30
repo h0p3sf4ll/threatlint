@@ -148,8 +148,16 @@ def safe_error(exc: Exception) -> str:
 
 def redact_credentials(message: str) -> str:
     """Replace likely credential values in free text with [REDACTED]; everything else is kept."""
+    # A Digest value is a list of key=value pairs, one of which is the response hash: redact them all.
+    message = re.sub(r'(?i)\b(digest)\s+[\w-]+=(?:"[^"]*"|[^\s,]+)(?:\s*,\s*[\w-]+=(?:"[^"]*"|[^\s,]+))*',
+                     r"\1 [REDACTED]", message)
     # An Authorization value is "<scheme> <credential>": redact the credential, not just the scheme word.
-    message = re.sub(r"(?i)\b(password|passwd|client[_-]?secret|api[_-]?key|access[_-]?token|authorization)\b\s*[:=]\s*"
-                     r"(?:(?:bearer|basic|token)\s+)?\S+", r"\1=[REDACTED]", message)
-    message = re.sub(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]+", r"\1 [REDACTED]", message)
+    # The key and the value may be quoted, as in a printed header dict, JSON or keyword arguments.
+    message = re.sub(r"(?i)\b(password|passwd|client[_-]?secret|api[_-]?key|access[_-]?token|refresh[_-]?token|"
+                     r"private[_-]?token|authorization)\b[\"']?\s*[:=]\s*"
+                     r"(?:\"[^\"]*\"|'[^']*'|[\"']?(?:(?:bearer|basic|token|negotiate|ntlm|digest)\s+)?[^\s\"']+)",
+                     r"\1=[REDACTED]", message)
+    # A bare "<scheme> <credential>": at least 8 token characters, not all lower-case letters, so prose survives.
+    message = re.sub(r"\b((?i:bearer|basic|negotiate|ntlm))\s+(?=[A-Za-z0-9._~+/=-]*[A-Z0-9._~+/=-])"
+                     r"[A-Za-z0-9._~+/=-]{8,}", r"\1 [REDACTED]", message)
     return re.sub(r"\b(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]+", "[REDACTED]", message)
