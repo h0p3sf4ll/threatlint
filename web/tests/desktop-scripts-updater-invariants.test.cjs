@@ -353,11 +353,21 @@ describe('Feature: source-update child environment', () => {
 });
 
 describe('Feature: Windows update helper launch', () => {
-  const PREFIX = 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass'
-    + ' -WindowStyle Hidden -EncodedCommand ';
+  const powershellUnder = root => `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+  const PREFIX = `"${powershellUnder('C:\\Windows')}" -NoProfile -NonInteractive`
+    + ' -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand ';
 
-  function helper(t) {
-    return loadUpdater(t, { platform: 'win32' }).exports.launchWindowsHelper;
+  function helper(t, env = {}) {
+    return loadUpdater(t, { platform: 'win32', env }).exports.launchWindowsHelper;
+  }
+
+  function recordingSpawn(spawned) {
+    return (command, args, options) => {
+      spawned.push({ command, args, options: plain(options) });
+      const child = new EventEmitter();
+      queueMicrotask(() => child.emit('exit', 0));
+      return child;
+    };
   }
 
   function encodedLength(script) {
@@ -385,22 +395,47 @@ describe('Feature: Windows update helper launch', () => {
     assert.equal(spawned.length, 1, 'an over-long helper is never spawned');
   });
 
-  // Defect, pinned as it is today: the helper runs a bare powershell.exe (resolved by search
-  // order) with -ExecutionPolicy Bypass, while user-path.cjs pins %SystemRoot%\System32.
-  it('Scenario: Given the helper when it launches'
-    + ' then powershell.exe is not fully qualified', async t => {
-    const launch = helper(t);
-    const spawned = [];
-    await launch('Write-Output 1', (command, args, options) => {
-      spawned.push({ command, args, options: plain(options) });
-      const child = new EventEmitter();
-      queueMicrotask(() => child.emit('exit', 0));
-      return child;
-    });
-    assert.equal(spawned[0].command, 'powershell.exe');
-    assert.deepEqual(spawned[0].options, { stdio: 'ignore', windowsHide: true });
-    const launcher = spawned[0].args.at(-1);
-    assert.match(launcher, /CommandLine = 'powershell\.exe -NoProfile -NonInteractive -Execution/);
+  it('Scenario: Given a drive-letter SystemRoot when the helper launches'
+    + ' then powershell.exe runs from its absolute System32 path in both places', async t => {
+    const rows = [
+      [{}, powershellUnder('C:\\Windows')],
+      [{ SystemRoot: 'D:\\Win' }, powershellUnder('D:\\Win')],
+      [{ SYSTEMROOT: 'E:/Win' }, powershellUnder('E:\\Win')],
+      [{ SystemRoot: "F:\\O'Brien Win" }, powershellUnder("F:\\O'Brien Win")],
+    ];
+    for (const [env, executable] of rows) {
+      const spawned = [];
+      await helper(t, env)('Write-Output 1', recordingSpawn(spawned));
+      assert.equal(spawned.length, 1);
+      assert.equal(spawned[0].command, executable);
+      assert.deepEqual(spawned[0].options, { stdio: 'ignore', windowsHide: true });
+      const launcher = spawned[0].args.at(-1);
+      // The WMI CommandLine sits in a PowerShell single-quoted string: quotes are doubled there.
+      const commandLine = `"${executable}" -NoProfile -NonInteractive -ExecutionPolicy Bypass`;
+      const quoted = `CommandLine = '${commandLine.replaceAll("'", "''")} -WindowStyle Hidden`;
+      assert.ok(launcher.includes(quoted), launcher);
+    }
+  });
+
+  it('Scenario: Given a SystemRoot that is not a plain drive-letter path when the helper'
+    + ' launches then the update is refused before anything is spawned', async t => {
+    const roots = [
+      '\\\\attacker.test\\share', '//attacker.test/share', '\\\\?\\C:\\Windows',
+      '\\\\?\\UNC\\attacker.test\\share', '\\\\.\\C:\\Windows', 'relative-root', 'C:Windows',
+      '\\Windows', 'C:\\Win"dows', 'C:\\Win\ndows',
+    ];
+    for (const root of roots) {
+      for (const env of [{ SystemRoot: root }, { SYSTEMROOT: root }]) {
+        const spawned = [];
+        await assert.rejects(helper(t, env)('Write-Output 1', recordingSpawn(spawned)), error => {
+          assert.match(error.message,
+            /^The Windows update helper could not start \(SystemRoot is not a local drive path\)/);
+          assert.equal(error.message.includes(root), false);
+          return true;
+        });
+        assert.deepEqual(spawned, [], JSON.stringify(env));
+      }
+    }
   });
 });
 

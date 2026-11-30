@@ -116,7 +116,7 @@ function updater(t, { argv = [], env = {}, failFetch = false, fingerprint = 'fre
         calls.push(['fetch', directory]); if (failFetch) throw new Error('offline'); return path.join(root, 'managed/web');
       } };
       if (name === 'node:child_process') return { spawn: (_node, args, options) => {
-        if (_node === 'powershell.exe') {
+        if (_node === 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe') {
           calls.push(['helper', args.at(-1)]);
           const child = new EventEmitter();
           queueMicrotask(() => child.emit('exit', helperExit));

@@ -96,12 +96,16 @@ function windowsSwapScript({ pid, staged, bundle, exe, args, log }) {
  * run in the user's session and outlive this app. Resolves once the helper exists.
  */
 function launchWindowsHelper(script, spawnImpl = spawn) {
+  // The system's own PowerShell by absolute path (as user-path.cjs pins it), never one found by search order.
+  const systemRoot = process.env.SystemRoot || process.env.SYSTEMROOT || 'C:\\Windows';
+  if (!/^[a-z]:[\\/][^"\0-\x1f]*$/i.test(systemRoot)) return Promise.reject(new Error('The Windows update helper could not start (SystemRoot is not a local drive path); the installed build keeps running.'));
+  const powershell = path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
-  const command = `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand ${encoded}`;
+  const command = `"${powershell}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand ${encoded}`;
   if (command.length > 32_000) return Promise.reject(new Error('The update helper command is too long'));
-  const launcher = `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${command}' }; exit [int]$r.ReturnValue`;
+  const launcher = `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ${psQuote(command)} }; exit [int]$r.ReturnValue`;
   return new Promise((resolve, reject) => {
-    const child = spawnImpl('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', launcher], { stdio: 'ignore', windowsHide: true });
+    const child = spawnImpl(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', launcher], { stdio: 'ignore', windowsHide: true });
     child.on('error', reject);
     child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`The Windows update helper could not start (WMI returned ${code}); the installed build keeps running.`))));
   });
