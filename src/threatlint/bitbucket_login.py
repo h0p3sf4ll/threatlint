@@ -103,10 +103,21 @@ def authorization(provider: str, token: str, email: str = "", *, git: bool = Fal
     )
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib forwards Authorization on redirect; the token must reach only the validated server."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_REDIRECTS = (301, 302, 303, 307, 308)
+
+
 def _urlopen(request, timeout):
-    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls.ssl_context())).open(
-        request, timeout=timeout
+    opener = urllib.request.build_opener(
+        _NoRedirect(), urllib.request.HTTPSHandler(context=tls.ssl_context())
     )
+    return opener.open(request, timeout=timeout)
 
 
 def validate(
@@ -146,6 +157,11 @@ def validate(
             if response.status != 200 or not response.read(1 << 20).lstrip().startswith(b"{"):
                 raise BitbucketLoginError(f"Bitbucket did not accept the token. {TOKEN_HELP}")
     except urllib.error.HTTPError as exc:
+        if exc.code in _REDIRECTS:
+            raise BitbucketLoginError(
+                f"Bitbucket redirected the token check (HTTP {exc.code}) and the token was not "
+                "sent on; use the server's direct base URL"
+            ) from exc
         reason = {
             401: "the token is invalid, expired, or needs an email (API token)",
             403: "the token lacks repository read access",

@@ -555,24 +555,29 @@ def _via(origin: str, real_open):
     return opener
 
 
-def test_defect_pinned_as_it_is_today_given_a_redirecting_server_when_bitbucket_validates_then_the_token_follows(
-    loopback,
-):
-    """Defect, pinned as it is today: Bitbucket's validator follows a redirect with the token."""
+REDIRECTED = (
+    "Bitbucket redirected the token check (HTTP {status}) and the token was not sent on; "
+    "use the server's direct base URL"
+)
+
+
+def test_given_a_redirecting_server_when_bitbucket_validates_then_the_token_stays_put(loopback):
     start, seen = loopback
     start("elsewhere", _elsewhere_answer)
     origin = start("origin", _redirect_elsewhere)
-    bl.validate(
-        "bitbucket-server",
-        TOKEN,
-        base_url=BITBUCKET_DC,
-        opener=_via(origin, lambda request, timeout: bl._urlopen(request, timeout)),
-    )
+    with pytest.raises(bl.BitbucketLoginError) as caught:
+        bl.validate(
+            "bitbucket-server",
+            TOKEN,
+            base_url=BITBUCKET_DC,
+            opener=_via(origin, lambda request, timeout: bl._urlopen(request, timeout)),
+        )
+    assert str(caught.value) == REDIRECTED.format(status=302)
     assert seen["origin"] == [("/ctx/rest/api/1.0/repos?limit=1", "Bearer " + TOKEN)]
-    assert seen["elsewhere"] == [("/landed", "Bearer " + TOKEN)]
+    assert seen["elsewhere"] == []
 
 
-def test_given_a_server_that_adds_a_trailing_slash_when_bitbucket_validates_then_today_it_passes(
+def test_given_a_server_that_adds_a_trailing_slash_when_bitbucket_validates_then_it_names_the_redirect(
     loopback,
 ):
     start, seen = loopback
@@ -583,16 +588,28 @@ def test_given_a_server_that_adds_a_trailing_slash_when_bitbucket_validates_then
         return 200, None, b'{"values": []}'
 
     origin = start("origin", slash)
-    bl.validate(
-        "bitbucket-server",
-        TOKEN,
-        base_url=BITBUCKET_DC,
-        opener=_via(origin, lambda request, timeout: bl._urlopen(request, timeout)),
-    )
-    assert [path for path, _ in seen["origin"]] == [
-        "/ctx/rest/api/1.0/repos?limit=1",
-        "/ctx/rest/api/1.0/repos/?limit=1",
-    ]
+    with pytest.raises(bl.BitbucketLoginError) as caught:
+        bl.validate(
+            "bitbucket-server",
+            TOKEN,
+            base_url=BITBUCKET_DC,
+            opener=_via(origin, lambda request, timeout: bl._urlopen(request, timeout)),
+        )
+    assert str(caught.value) == REDIRECTED.format(status=301)
+    assert TOKEN not in str(caught.value)
+    assert [path for path, _ in seen["origin"]] == ["/ctx/rest/api/1.0/repos?limit=1"]
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_given_a_redirect_status_when_bitbucket_validates_then_it_names_the_redirect_not_the_token(
+    status,
+):
+    def opener(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, status, "no", {}, None)
+
+    with pytest.raises(bl.BitbucketLoginError) as caught:
+        bl.validate("bitbucket", TOKEN, workspace="acme", opener=opener)
+    assert str(caught.value) == REDIRECTED.format(status=status)
 
 
 @pytest.mark.parametrize(
@@ -601,7 +618,7 @@ def test_given_a_server_that_adds_a_trailing_slash_when_bitbucket_validates_then
         (401, "the token is invalid, expired, or needs an email (API token)"),
         (403, "the token lacks repository read access"),
         (404, "the workspace or server path was not found"),
-        (302, "HTTP 302"),
+        (304, "HTTP 304"),
         (500, "HTTP 500"),
     ],
 )
