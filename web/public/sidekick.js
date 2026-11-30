@@ -150,7 +150,7 @@
     }
     body.replaceChildren(card(...[setupNote()].filter(Boolean), field('Repositories', names), button('Find', 'button primary', () => runJob(out, { kind: 'find', names: names.value }, show)), out, results));
   }
-  function csv(value) { let v = String(value); if (/^[=+\-@\t]/.test(v)) v = `'${v}`; return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }
+  function csv(value) { let v = String(value); if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`; return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }
 
   // ── View vReports ───────────────────────────────────────────────────────
   async function renderReports(body) {
