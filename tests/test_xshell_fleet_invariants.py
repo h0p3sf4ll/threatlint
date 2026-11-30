@@ -855,12 +855,28 @@ def test_given_an_http_error_mid_tree_when_scanned_then_it_is_an_error_not_trunc
 
 
 @pytest.mark.parametrize("provider", ["bitbucket", "bitbucket-server", "gitlab"])
-def test_defect_pinned_as_it_is_today_given_an_unreachable_host_whose_reason_says_page_limit_when_scanned_then_it_is_taken_as_truncation(
+def test_given_an_unreachable_host_whose_reason_says_page_limit_when_scanned_then_it_is_an_error(
     provider,
 ):
-    """Defect, pinned as it is today: truncation is recognised by "page limit" in any FleetError."""
     failure = urllib.error.URLError("proxy page limit reached")
     api = fleet.client(
         connection_for(provider), Opener(_tree_then(provider, failure)), sleep=no_sleep
     )
-    assert api.source(target_for(provider)).truncated is True
+    with pytest.raises(fleet.FleetError) as error:
+        api.source(target_for(provider))
+    assert not isinstance(error.value, fleet.PageLimitExceeded)
+    assert str(error.value).endswith(": proxy page limit reached")
+
+
+@pytest.mark.parametrize("provider", ["bitbucket", "bitbucket-server", "gitlab"])
+def test_given_an_endless_listing_when_it_stops_then_the_error_is_a_page_limit_fleet_error(
+    provider,
+):
+    api = fleet.client(connection_for(provider), Opener(endless_pages(provider)), sleep=no_sleep)
+    with pytest.raises(fleet.PageLimitExceeded) as error:
+        list(
+            api._pages("/x?pagelen=1", limit=3)
+            if provider == "bitbucket"
+            else api._paged("/x", limit=3)
+        )
+    assert isinstance(error.value, fleet.FleetError)

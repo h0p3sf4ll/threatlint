@@ -63,6 +63,10 @@ class ResponseTooLarge(FleetError):
     pass
 
 
+class PageLimitExceeded(FleetError):
+    """A listing named more pages than its cap; tree listings report the source as truncated."""
+
+
 class HttpError(FleetError):
     def __init__(self, status: int, message: str):
         super().__init__(message)
@@ -652,7 +656,7 @@ class BitbucketCloud:
             yield from data.get("values", [])
             url, pages = data.get("next") or "", pages + 1
         if url:
-            raise FleetError("The Bitbucket listing exceeded the page limit")
+            raise PageLimitExceeded("The Bitbucket listing exceeded the page limit")
 
     def _repo(self, repo: Repo) -> str:
         return f"/2.0/repositories/{_q(self.workspace)}/{_q(repo.name.split('/', 1)[1])}"
@@ -689,9 +693,7 @@ class BitbucketCloud:
             for item in self._pages(f"{base}/?max_depth=50&pagelen=100", limit=MAX_TREE_PAGES):
                 if item.get("type") == "commit_file":
                     entries[item["path"]] = item.get("size")
-        except FleetError as exc:
-            if "page limit" not in str(exc):
-                raise
+        except PageLimitExceeded:
             truncated = True
 
         def read(path: str) -> str:
@@ -733,7 +735,7 @@ class BitbucketServer:
             if data.get("isLastPage", True) or not isinstance(following, int) or following <= start:
                 return
             start = following
-        raise FleetError("The Bitbucket listing exceeded the page limit")
+        raise PageLimitExceeded("The Bitbucket listing exceeded the page limit")
 
     @staticmethod
     def _repo(repo: Repo) -> str:
@@ -794,9 +796,7 @@ class BitbucketServer:
                     entries[path] = (
                         None  # The files listing carries no sizes; downloads stay bounded by MAX_FILE_BYTES.
                     )
-        except FleetError as exc:
-            if "page limit" not in str(exc):
-                raise
+        except PageLimitExceeded:
             truncated = True
 
         def read(path: str) -> str:
@@ -841,7 +841,7 @@ class GitLab:
             if not following.isdigit() or int(following) <= page:
                 return
             page = int(following)
-        raise FleetError("The GitLab listing exceeded the page limit")
+        raise PageLimitExceeded("The GitLab listing exceeded the page limit")
 
     def repositories(self) -> Iterator[Repo]:
         from threatlint.gitlab_login import valid_project_path  # noqa: PLC0415
@@ -891,9 +891,7 @@ class GitLab:
                     entries[item["path"]] = (
                         None  # The tree carries no sizes; downloads stay bounded by MAX_FILE_BYTES.
                     )
-        except FleetError as exc:
-            if "page limit" not in str(exc):
-                raise
+        except PageLimitExceeded:
             truncated = True
 
         def read(path: str) -> str:
