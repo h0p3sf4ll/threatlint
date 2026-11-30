@@ -1,6 +1,7 @@
 """Feature: Python benchmark baselines that prove an optimization."""
 
 import importlib.util
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -117,3 +118,55 @@ def test_given_results_when_a_report_is_built_then_it_names_the_format_and_the_m
     assert report["recordedAt"] == "2026-11-29T00:00:00+00:00"
     assert sorted(report["machine"]) == ["arch", "cpus", "platform", "python"]
     assert report["results"][0]["name"] == "a"
+
+
+def test_given_a_caller_that_writes_no_bytecode_when_the_child_environment_is_built_then_it_has_a_private_cache(
+    bench, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    monkeypatch.setenv("PYTHONPYCACHEPREFIX", str(tmp_path / "shared-cache"))
+
+    env = bench._environment(str(tmp_path / "home"))
+
+    assert "PYTHONDONTWRITEBYTECODE" not in env
+    assert Path(env["PYTHONPYCACHEPREFIX"]) == tmp_path / "home" / "pycache"
+    assert env["THREATLINT_HOME"] == str(tmp_path / "home")
+
+
+def _timings(bench, monkeypatch, stderr=lambda call: ""):
+    """Replace _run with a fake whose first call takes 900 ms and later calls 10, 11, 12... ms."""
+    calls = []
+
+    def fake(command, home):
+        calls.append(command)
+        elapsed = 900.0 if len(calls) == 1 else 8.0 + len(calls)
+        return elapsed, subprocess.CompletedProcess(command, 0, "", stderr(len(calls)))
+
+    monkeypatch.setattr(bench, "_run", fake)
+    return calls
+
+
+def test_given_a_wall_clock_benchmark_when_it_runs_then_the_untimed_warm_up_is_not_a_sample(
+    bench, monkeypatch, tmp_path
+):
+    calls = _timings(bench, monkeypatch)
+
+    result = bench._wall("interpreter-start", ["-c", "pass"])(3, str(tmp_path))
+
+    assert result["samples"] == [10, 11, 12]
+    assert calls == [[sys.executable, "-c", "pass"]] * 4
+
+
+def test_given_the_import_time_benchmark_when_it_runs_then_the_untimed_warm_up_is_not_a_sample(
+    bench, monkeypatch, tmp_path
+):
+    def stderr(call):
+        total = 900000 if call == 1 else 1000 * call
+        return f"import time: {total} | {total} | threatlint.cli\n"
+
+    calls = _timings(bench, monkeypatch, stderr)
+
+    result = bench._import_time(2, str(tmp_path))
+
+    assert result["samples"] == [2.0, 3.0]
+    assert len(calls) == 3 and len({tuple(command) for command in calls}) == 1

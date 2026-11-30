@@ -109,14 +109,23 @@ def compare(baseline: dict, current: dict, *, tolerance: float = DEFAULT_TOLERAN
 
 
 def _environment(home: str) -> dict[str, str]:
-    """This checkout's package first on the path, and a private home so no real settings are read."""
+    """This checkout's package first on the path, a private home so no real settings are read, and a
+    private bytecode cache inside it.
+
+    A caller that sets PYTHONDONTWRITEBYTECODE would make every timed run recompile each module edited
+    since its .pyc was written, and a fresh checkout compile everything, so two trees could not be
+    compared. Every child writes and reads its bytecode under the home instead.
+    """
     source = str(ROOT / "src")
     existing = os.environ.get("PYTHONPATH")
-    return {
+    environment = {
         **os.environ,
         "PYTHONPATH": source + (os.pathsep + existing if existing else ""),
         "THREATLINT_HOME": home,
+        "PYTHONPYCACHEPREFIX": str(Path(home) / "pycache"),
     }
+    environment.pop("PYTHONDONTWRITEBYTECODE", None)
+    return environment
 
 
 def _run(command: list[str], home: str) -> tuple[float, subprocess.CompletedProcess]:
@@ -130,13 +139,21 @@ def _run(command: list[str], home: str) -> tuple[float, subprocess.CompletedProc
     return elapsed, done
 
 
+def _sampled(
+    command: list[str], runs: int, home: str
+) -> list[tuple[float, subprocess.CompletedProcess]]:
+    """`runs` timed runs of a command, after one untimed run that fills the bytecode cache, so a timing
+    never includes compiling."""
+    _run(command, home)
+    return [_run(command, home) for _ in range(runs)]
+
+
 def _wall(name: str, arguments: list[str]) -> Callable[[int, str], dict]:
     """Wall-clock time of one Python command, in milliseconds."""
 
     def run(runs: int, home: str) -> dict:
-        return summarize(
-            name, "ms", [round(_run([sys.executable, *arguments], home)[0]) for _ in range(runs)]
-        )
+        timed = _sampled([sys.executable, *arguments], runs, home)
+        return summarize(name, "ms", [round(elapsed) for elapsed, _done in timed])
 
     return run
 
@@ -144,10 +161,8 @@ def _wall(name: str, arguments: list[str]) -> Callable[[int, str], dict]:
 def _import_time(runs: int, home: str) -> dict:
     """Cumulative import time of threatlint.cli, with the package modules that cost the most on their own."""
     samples, slowest = [], {}
-    for _ in range(runs):
-        _elapsed, done = _run(
-            [sys.executable, "-X", "importtime", "-c", "import threatlint.cli"], home
-        )
+    command = [sys.executable, "-X", "importtime", "-c", "import threatlint.cli"]
+    for _elapsed, done in _sampled(command, runs, home):
         own: dict[str, float] = {}
         total = 0.0
         for line in done.stderr.splitlines():
@@ -225,8 +240,7 @@ def _guard_scan(runs: int, home: str) -> dict:
     tree, entries, files = _guard_tree(home)
     command = ["-m", "threatlint", "guard", str(tree), "--format", "json", "--fail-on", "none"]
     samples, findings = [], 0
-    for _ in range(runs):
-        elapsed, done = _run([sys.executable, *command], home)
+    for elapsed, done in _sampled([sys.executable, *command], runs, home):
         samples.append(round(elapsed))
         findings = len(json.loads(done.stdout)["findings"])
     _elapsed, done = _run([sys.executable, "-c", _GUARD_WALK, str(tree)], home)
