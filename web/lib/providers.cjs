@@ -491,13 +491,14 @@ const BEDROCK_LEGACY_HEADERS = key => ({
 });
 
 /**
- * The Anthropic SDK is loaded on the first Claude run, not with the adapters: most processes that load them never
- * call Claude. The specifier stays a string literal so it resolves from web/, never from a workspace directory.
- * A failed load carries absolute paths and a require stack, so it maps to the generic model message.
+ * The Anthropic SDK and the prompt-cache helpers are loaded on the first Claude run, not with the adapters: most
+ * processes that load them never call Claude. Each specifier stays a string literal so it resolves from web/,
+ * never from a workspace directory. A failed load carries absolute paths and a require stack, so it maps to the
+ * generic model message.
  */
-function loadAnthropic() {
+function loadForClaude(load) {
   try {
-    return require('@anthropic-ai/sdk');
+    return load();
   } catch {
     throw new Error(
       'Model request failed. Check the model, credentials, region, and provider availability.',
@@ -505,9 +506,11 @@ function loadAnthropic() {
   }
 }
 
+const loadAnthropic = () => loadForClaude(() => require('@anthropic-ai/sdk'));
+
 let promptCacheModule;
-/** The prompt-cache helpers load with the first Claude run, like the SDK: most processes that load the adapters never call Claude. */
-const promptCache = () => (promptCacheModule ??= require('./prompt-cache.cjs'));
+const promptCache = () =>
+  (promptCacheModule ??= loadForClaude(() => require('./prompt-cache.cjs')));
 
 /**
  * One Claude Messages request body. With `cache`, every user message whose content is a non-empty string goes out

@@ -485,6 +485,44 @@ describe('Feature: the Anthropic SDK loads on the first Claude run', () => {
   });
 });
 
+/** Child code: makes require('./prompt-cache.cjs') fail the way a broken install does, with a path. */
+const BREAK_PROMPT_CACHE = `
+  const Module = require('node:module');
+  const resolveFilename = Module._resolveFilename;
+  Module._resolveFilename = function (request, ...rest) {
+    if (request === './prompt-cache.cjs') {
+      const error = new Error("Cannot find module './prompt-cache.cjs'" + String.fromCharCode(10) + 'Require stack:' + String.fromCharCode(10) + '- ' + __filename);
+      error.code = 'MODULE_NOT_FOUND';
+      throw error;
+    }
+    return resolveFilename.call(this, request, ...rest);
+  };
+`;
+
+describe('Feature: the prompt-cache helpers load on the first Claude run', () => {
+  it('Scenario: Given the prompt-cache helpers cannot be loaded, when runClaude is called twice, then each call rejects with the generic model message and no path or require stack, and no request is sent', t => {
+    const { seen } = runChild(
+      t,
+      `${BREAK_PROMPT_CACHE}${CLAUDE_FETCH}
+        const { runClaude } = require('./lib/providers.cjs');
+        const events = [];
+        const attempt = () =>
+          runClaude({ ...claudeArgs, onEvent: event => events.push(event) }).then(
+            () => null,
+            error => error.message,
+          );
+        (async () => {
+          const messages = [await attempt(), await attempt()];
+          console.log(JSON.stringify({ messages, events, requests: requests.length }));
+        })();
+      `,
+    );
+    assert.deepEqual(seen.messages, [MODEL_FAILED, MODEL_FAILED]);
+    assert.deepEqual(seen.events, []);
+    assert.equal(seen.requests, 0);
+  });
+});
+
 /**
  * Child code: an Express app with the MCP routes on loopback, plus `post(body)` and `initialize()`.
  * `globalThis.brokenModule` names one SDK specifier whose load fails, with a path, while it is set.
