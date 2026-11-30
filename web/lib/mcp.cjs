@@ -41,14 +41,23 @@ function createMcpServer(dependencies) {
       return { content: [{ type: 'text', text: output }], structuredContent: { result } };
     } catch (error) {
       let message = String(error.message || 'Threatlint could not complete this tool');
-      const scrub = value => {
+      const secrets = [];
+      const uri = item => { try { return encodeURIComponent(item); } catch { return ''; } };
+      // Secret names contain token, secret, password, passphrase, cookie, credential, apiKey, privateKey or
+      // authorization; "key" counts only as the whole name or after "-" or "_" (key, api_key, x-api-key),
+      // so keyword, keyId and sortKey are kept. Every string beneath a secret name is secret except a cookie's
+      // name, domain and path, and so are an auth object's value and headers (api-key and custom headers).
+      const scrub = (value, secret = false, auth = false) => {
         if (!value || typeof value !== 'object') return;
         for (const [key, item] of Object.entries(value)) {
-          if (/token|secret|password|passphrase|cookie|credential|apiKey|privateKey|authorization|(?:^|[-_])key$/i.test(key) && typeof item === 'string' && item) message = message.split(item).join('[REDACTED]');
-          else if (item && typeof item === 'object') scrub(item);
+          const hit = secret ? !/^(?:name|domain|path)$/.test(key)
+            : /token|secret|password|passphrase|cookie|credential|apiKey|privateKey|authorization|(?:^|[-_])key$/i.test(key) || (auth && /^(?:value|headers)$/.test(key));
+          if (hit && typeof item === 'string' && item) secrets.push(item, JSON.stringify(item).slice(1, -1), uri(item));
+          else if (item && typeof item === 'object') scrub(item, secret || hit, key === 'auth');
         }
       };
       scrub(input);
+      for (const item of [...new Set(secrets)].filter(Boolean).sort((a, b) => b.length - a.length)) message = message.split(item).join('[REDACTED]');
       return { isError: true, content: [{ type: 'text', text: message.slice(0, 1000) }] };
     } finally { if (admitted) activity.active--; }
   });

@@ -113,9 +113,48 @@ describe('Feature: the MCP tool envelope bounds results and scrubs diagnostics',
           arguments: { config: { auth: { [key]: secret } }, confirm: true } });
         const text = errorText(response);
         assert.equal(text.includes(secret), false);
-        assert.match(text, /[REDACTED]/);
+        assert.match(text, /\[REDACTED\]/);
       });
   }
+
+  // The shapes validateAuth accepts, where the secret sits under a non-matching name.
+  const secretShapes = [
+    ['browser-state cookie value', S => ({ type: 'browser-state',
+      storageState: { cookies: [{ name: 'sid', value: S, domain: 'example.test' }] } }), 'sid'],
+    ['api-key value', S => ({ type: 'api-key', name: 'X-K', location: 'header', value: S }),
+      'X-K'],
+    ['custom header value', S => ({ type: 'headers',
+      headers: { 'X-Session': S, 'X-Auth': `${S}-2` } }), 'X-Session'],
+    ['string nested under a cookie object', S => ({ cookie: { jar: [{ opaque: S }] } }), 'jar'],
+  ];
+  for (const [label, shape, kept] of secretShapes) {
+    it(`Scenario: Given an echoed ${label} when returned then the value is redacted`,
+      async t => {
+        const deps = dependencies({ runtime: runtimeFailure(), history: { add() {} } });
+        const client = await connect(t, deps);
+        const secret = 'synthetic-auth-shape-secret';
+        const response = await client.callTool({ name: 'start_runtime_scan',
+          arguments: { config: { auth: shape(secret) }, confirm: true } });
+        const text = errorText(response);
+        assert.equal(text.includes(secret), false);
+        assert.match(text, /\[REDACTED\]/);
+        assert.equal(text.includes(kept), true);
+      });
+  }
+
+  it('Scenario: Given an echoed multi-line PEM key when returned then no PEM body line remains',
+    async t => {
+      const deps = dependencies({ runtime: runtimeFailure(), history: { add() {} } });
+      const client = await connect(t, deps);
+      const body = ['c3ludGhldGljLXBlbS1saW5lLW9uZQ', 'c3ludGhldGljLXBlbS1saW5lLXR3bw'];
+      const key = ['-----BEGIN PRIVATE KEY-----', ...body, '-----END PRIVATE KEY-----', '']
+        .join('\n');
+      const response = await client.callTool({ name: 'start_runtime_scan',
+        arguments: { config: { auth: { type: 'mtls', key } }, confirm: true } });
+      const text = errorText(response);
+      for (const line of body) assert.equal(text.includes(line), false);
+      assert.match(text, /\[REDACTED\]/);
+    });
 
   for (const key of ['keyword', 'monkey', 'keyId', 'sortKey', 'name']) {
     it(`Scenario: Given an unrelated ${key} echoed by an error when returned then it is kept`,
