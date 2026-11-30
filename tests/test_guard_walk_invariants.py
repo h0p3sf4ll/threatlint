@@ -513,6 +513,121 @@ def test_given_a_junction_named_like_a_skipped_folder_when_walked_then_nothing_b
     assert _relative(root, _walked(root)) == ["keep.py"]
 
 
+def _repeats(found):
+    """How many times each relative path's last two parts come out: a loop yields the same file under longer paths."""
+    tails = [Path(path).parts[-2:] for path in found]
+    return {"/".join(tail): tails.count(tail) for tail in tails}
+
+
+@_WINDOWS_ONLY
+def test_given_a_junction_to_the_folder_that_holds_it_when_walked_then_it_loops_until_the_path_is_too_long(
+    tmp_path,
+):
+    root = tmp_path / "root"
+    _write(root / "a" / "x.py")
+    _junction(root / "a" / "self", root / "a")
+
+    assert _repeats(_walked(root))["a/x.py"] == 1
+    assert _repeats(_walked(root))["self/x.py"] > 1
+
+
+@_WINDOWS_ONLY
+def test_given_a_junction_to_an_ancestor_of_its_folder_when_walked_then_it_loops_until_the_path_is_too_long(
+    tmp_path,
+):
+    root = tmp_path / "root"
+    _write(root / "a" / "b" / "x.py")
+    _junction(root / "a" / "b" / "up", root)
+
+    assert _repeats(_walked(root))["b/x.py"] > 1
+
+
+@_WINDOWS_ONLY
+def test_given_a_junction_to_the_root_itself_when_walked_then_it_loops_until_the_path_is_too_long(
+    tmp_path,
+):
+    root = tmp_path / "root"
+    _write(root / "keep.py")
+    _junction(root / "again", root)
+
+    assert _repeats(_walked(root))["again/keep.py"] > 1
+
+
+@_WINDOWS_ONLY
+def test_given_two_junctions_to_one_folder_inside_the_root_when_walked_then_both_are_entered(
+    tmp_path,
+):
+    root = tmp_path / "root"
+    _write(root / "real" / "x.py")
+    _junction(root / "j1", root / "real")
+    _junction(root / "j2", root / "real")
+
+    assert _relative(root, _walked(root)) == ["j1/x.py", "j2/x.py", "real/x.py"]
+
+
+class _NotAJunction:
+    """A directory entry that answers is_junction() False, as a directory reparse point of another kind does."""
+
+    def __init__(self, entry):
+        self._entry = entry
+
+    def __getattr__(self, name):
+        return getattr(self._entry, name)
+
+    def is_junction(self):
+        return False
+
+
+class _Listing:
+    def __init__(self, listing):
+        self._listing = listing
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self._listing.close()
+
+    def __iter__(self):
+        return (_NotAJunction(entry) for entry in self._listing)
+
+
+@_WINDOWS_ONLY
+def test_given_a_reparse_point_that_is_not_a_junction_to_an_outside_folder_when_walked_then_it_is_entered(
+    tmp_path, monkeypatch
+):
+    outside = tmp_path / "outside"
+    _write(outside / "x.py")
+    root = tmp_path / "root"
+    _write(root / "keep.py")
+    _junction(root / "joined", outside)
+    real_scandir = os.scandir
+
+    # Only the walk sees the disguised entries: the temporary folder's clean-up must still see the junction.
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", lambda path: _Listing(real_scandir(path)))
+        found = _walked(root)
+
+    assert _relative(root, found) == ["joined/x.py", "keep.py"]
+
+
+def test_given_ordinary_files_and_folders_when_walked_then_no_real_path_is_resolved(
+    tmp_path, monkeypatch
+):
+    _seed_tree(tmp_path, count=60)
+    resolved = []
+    real_realpath = os.path.realpath
+
+    def recording(path, *args, **kwargs):
+        resolved.append(path)
+        return real_realpath(path, *args, **kwargs)
+
+    monkeypatch.setattr(os.path, "realpath", recording)
+
+    assert _walked(tmp_path) == _rglob_oracle(tmp_path)
+    assert resolved == []
+
+
 def test_given_scannable_and_other_files_when_walked_then_every_file_is_checked_as_a_file_first(
     tmp_path, monkeypatch
 ):
