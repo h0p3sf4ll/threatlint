@@ -153,6 +153,27 @@ def test_given_an_http_error_when_the_chat_transport_streams_then_the_message_is
     assert str(caught.value) == "Model request failed: HTTP Error 500: Server Error"
 
 
+@pytest.mark.parametrize(
+    "failure, message",
+    [
+        (urllib.error.URLError("offline"), "Model request failed: <urlopen error offline>"),
+        (ConnectionResetError("connection reset"), "Model request failed: connection reset"),
+        (http.client.IncompleteRead(b"par"), "Model request failed: IncompleteRead(3 bytes read)"),
+    ],
+    ids=["url-error", "os-error", "http-exception"],
+)
+def test_given_a_network_failure_when_the_chat_transport_streams_then_the_message_names_it(
+    monkeypatch, failure, message
+):
+    def fail(request, timeout):
+        raise failure
+
+    monkeypatch.setattr(agent_runner, "_open", fail)
+    with pytest.raises(RuntimeError) as caught:
+        agent_runner._stream_turn("https://models.example.test/v1", "m", [], KEY)
+    assert str(caught.value) == message
+
+
 def test_given_the_chat_transport_when_it_opens_a_request_then_it_refuses_redirects(monkeypatch):
     built = []
 
@@ -257,6 +278,31 @@ def test_given_another_http_error_when_removal_is_checked_then_the_message_is_un
     with pytest.raises(avit_repositories.ResolveError) as caught:
         avit_repositories.repository_removed(target)
     assert str(caught.value) == "Could not list contoso repositories: HTTP Error 500: Server Error"
+
+
+def test_given_a_network_failure_when_removal_is_checked_then_the_message_names_it(monkeypatch):
+    def fail(request, timeout):
+        raise urllib.error.URLError("offline")
+
+    monkeypatch.setattr(avit_repositories, "_open", fail)
+    monkeypatch.setattr(avit_repositories.sn, "git_credential", lambda *a: (BASIC, "store"))
+    target = {"scm": "azure-devops", "organization": "contoso", "name": "workflow-api"}
+    with pytest.raises(avit_repositories.ResolveError) as caught:
+        avit_repositories.repository_removed(target)
+    assert str(caught.value) == "Could not list contoso repositories: <urlopen error offline>"
+
+
+def test_given_an_os_error_that_is_not_a_url_error_when_removal_is_checked_then_it_is_not_wrapped(
+    monkeypatch,
+):
+    def fail(request, timeout):
+        raise ConnectionResetError("connection reset")
+
+    monkeypatch.setattr(avit_repositories, "_open", fail)
+    monkeypatch.setattr(avit_repositories.sn, "git_credential", lambda *a: (BASIC, "store"))
+    target = {"scm": "azure-devops", "organization": "contoso", "name": "workflow-api"}
+    with pytest.raises(ConnectionResetError):
+        avit_repositories.repository_removed(target)
 
 
 def test_given_the_ado_lookups_when_they_open_a_request_then_they_refuse_redirects_with_the_tls_context(
