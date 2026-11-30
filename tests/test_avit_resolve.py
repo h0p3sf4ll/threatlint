@@ -1482,8 +1482,7 @@ def test_a_renamed_ado_repository_is_followed_through_its_guid(monkeypatch):
             return False
 
     monkeypatch.setattr(
-        ar.urllib.request,
-        "urlopen",
+        "threatlint.avit_repositories._open",
         lambda request, **_k: Response(b'{"name": "workflow-pro-api"}')
         if "b13a53cc" in request.full_url
         else pytest.fail(request.full_url),
@@ -1657,7 +1656,7 @@ def test_close_removed_closes_only_after_azure_devops_confirms_the_repository_is
             return False
 
     monkeypatch.setattr(
-        ar.urllib.request, "urlopen", lambda *a, **k: Response(json.dumps(listing).encode())
+        "threatlint.avit_repositories._open", lambda *a, **k: Response(json.dumps(listing).encode())
     )
     args = types.SimpleNamespace(number=AVIT, snow_instance=INSTANCE, aws_profile=None, yes=True)
     assert ar.cmd_close_removed(args) == 0

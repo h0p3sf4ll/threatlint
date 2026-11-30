@@ -194,33 +194,83 @@ def _rename_lookup(monkeypatch):
     return target, types.SimpleNamespace(aws_profile=None)
 
 
-def test_defect_pinned_as_it_is_today_given_a_redirect_when_a_rename_is_looked_up_then_the_pat_follows(
-    servers, monkeypatch
-):
-    """Defect, pinned as it is today: the rename lookup follows a redirect with the PAT."""
+def test_given_a_redirect_when_a_rename_is_looked_up_then_the_pat_stays_put(servers, monkeypatch):
     start, seen, route_https = servers
     elsewhere = start("elsewhere", lambda _path: (200, None, b'{"name": "workflow-pro-api"}'))
     start("origin", _redirect_to(elsewhere))
     route_https("origin")
     target, args = _rename_lookup(monkeypatch)
-    assert avit_repositories.renamed_ado_repository(target, args) == "workflow-pro-api"
+    assert avit_repositories.renamed_ado_repository(target, args) is None
     path = f"/contoso/_apis/git/repositories/{GUID}?api-version=7.1"
     assert seen["origin"] == [("GET", path, BASIC)]
-    assert seen["elsewhere"] == [("GET", path, BASIC)]
+    assert seen["elsewhere"] == []
 
 
-def test_defect_pinned_as_it_is_today_given_a_redirect_when_removal_is_checked_then_the_credential_follows(
+def test_given_a_redirect_when_removal_is_checked_then_the_credential_stays_put_and_nothing_is_confirmed(
     servers, monkeypatch
 ):
-    """Defect, pinned as it is today: the removal check follows a redirect with the credential,
-    and trusts the listing it finds there."""
     start, seen, route_https = servers
     elsewhere = start("elsewhere", lambda _path: (200, None, b'{"value": [{"name": "other"}]}'))
     start("origin", _redirect_to(elsewhere))
     route_https("origin")
     monkeypatch.setattr(avit_repositories.sn, "git_credential", lambda *a: (BASIC, "store"))
     target = {"scm": "azure-devops", "organization": "contoso", "name": "workflow-api"}
-    assert avit_repositories.repository_removed(target) is True
+    with pytest.raises(avit_repositories.ResolveError) as caught:
+        avit_repositories.repository_removed(target)
+    assert str(caught.value) == (
+        "Azure DevOps redirected the repository listing for contoso (HTTP 302) and the "
+        "credential was not sent on; cannot confirm removal"
+    )
     path = "/contoso/_apis/git/repositories?api-version=7.1"
     assert seen["origin"] == [("GET", path, BASIC)]
-    assert seen["elsewhere"] == [("GET", path, BASIC)]
+    assert seen["elsewhere"] == []
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_given_a_redirect_status_when_removal_is_checked_then_it_names_the_redirect(
+    monkeypatch, status
+):
+    def refuse(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, status, "moved", {}, None)
+
+    monkeypatch.setattr(avit_repositories, "_open", refuse)
+    monkeypatch.setattr(avit_repositories.sn, "git_credential", lambda *a: (BASIC, "store"))
+    target = {"scm": "azure-devops", "organization": "contoso", "name": "workflow-api"}
+    with pytest.raises(avit_repositories.ResolveError, match=rf"\(HTTP {status}\)"):
+        avit_repositories.repository_removed(target)
+
+
+def test_given_another_http_error_when_removal_is_checked_then_the_message_is_unchanged(
+    monkeypatch,
+):
+    def refuse(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 500, "Server Error", {}, None)
+
+    monkeypatch.setattr(avit_repositories, "_open", refuse)
+    monkeypatch.setattr(avit_repositories.sn, "git_credential", lambda *a: (BASIC, "store"))
+    target = {"scm": "azure-devops", "organization": "contoso", "name": "workflow-api"}
+    with pytest.raises(avit_repositories.ResolveError) as caught:
+        avit_repositories.repository_removed(target)
+    assert str(caught.value) == "Could not list contoso repositories: HTTP Error 500: Server Error"
+
+
+def test_given_the_ado_lookups_when_they_open_a_request_then_they_refuse_redirects_with_the_tls_context(
+    monkeypatch,
+):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    built = []
+
+    class Opener:
+        def open(self, request, timeout):
+            return ("opened", request, timeout)
+
+    def build_opener(*handlers):
+        built.append(handlers)
+        return Opener()
+
+    monkeypatch.setattr("threatlint.tls.ssl_context", lambda: context)
+    monkeypatch.setattr(urllib.request, "build_opener", build_opener)
+    assert avit_repositories._open("request", 30) == ("opened", "request", 30)
+    [handlers] = built
+    assert any(isinstance(handler, urllib.request.HTTPRedirectHandler) for handler in handlers)
+    assert [h._context for h in handlers if isinstance(h, urllib.request.HTTPSHandler)] == [context]

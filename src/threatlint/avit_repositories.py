@@ -16,7 +16,15 @@ from pathlib import Path
 from threatlint import servicenow as sn
 from threatlint.avit_report import ResolveError
 from threatlint import tls
+from threatlint.kernel import transport
 from threatlint.servicenow_records import MAX_FIELD_CHARS
+
+_REDIRECTS = (301, 302, 303, 307, 308)
+
+
+def _open(request, timeout):
+    """urllib resends Authorization on redirect; the ADO credential must reach only dev.azure.com."""
+    return transport.no_redirect_opener(tls.ssl_context()).open(request, timeout=timeout)
 
 
 def scanner_snippet_location(record: dict, checkout: Path, target: dict) -> dict[str, str]:
@@ -184,7 +192,7 @@ def renamed_ado_repository(target: dict[str, str], args) -> str | None:
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=30, context=tls.ssl_context()) as response:
+        with _open(request, timeout=30) as response:
             name = json.loads(response.read()).get("name")
     except (urllib.error.URLError, ValueError):
         return None
@@ -206,7 +214,7 @@ def repository_removed(target: dict[str, str]) -> bool:
         request = urllib.request.Request(
             url, headers={"Authorization": header, "Accept": "application/json"}
         )
-        with urllib.request.urlopen(request, timeout=120, context=tls.ssl_context()) as response:
+        with _open(request, timeout=120) as response:
             body = response.read()
         if not body.lstrip().startswith(b"{"):
             raise ResolveError(
@@ -218,6 +226,13 @@ def repository_removed(target: dict[str, str]) -> bool:
         repos = get(
             f"https://dev.azure.com/{quote(target['organization'])}/_apis/git/repositories?api-version=7.1"
         ).get("value", [])
+    except urllib.error.HTTPError as exc:
+        if exc.code in _REDIRECTS:
+            raise ResolveError(
+                f"Azure DevOps redirected the repository listing for {target['organization']} "
+                f"(HTTP {exc.code}) and the credential was not sent on; cannot confirm removal"
+            ) from exc
+        raise ResolveError(f"Could not list {target['organization']} repositories: {exc}") from exc
     except urllib.error.URLError as exc:
         raise ResolveError(f"Could not list {target['organization']} repositories: {exc}") from exc
     if len(repos) == 0:
