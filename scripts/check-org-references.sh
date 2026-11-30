@@ -10,9 +10,15 @@
 # The blocked terms live base64-encoded in .org-blocklist, so neither this script nor that file names an organization.
 root=$(git rev-parse --show-toplevel) || exit 2
 list="$root/.org-blocklist"
-[ -s "$list" ] || exit 0
-pattern=$(grep -v -e '^#' -e '^$' "$list" | while read -r line; do printf '%s\n' "$line" | base64 --decode 2>/dev/null || printf '%s\n' "$line" | base64 -D; echo; done | grep -v '^$' | paste -sd'|' -)
-[ -n "$pattern" ] || exit 0
+unusable() { echo "✗ Organization blocklist (.org-blocklist) is missing, unreadable or has an entry that does not decode. Restore it before committing." >&2; exit 2; }
+[ -r "$list" ] && [ -s "$list" ] || unusable
+terms=$(grep -v -e '^#' -e '^$' "$list" | while read -r line; do
+  term=$(printf '%s\n' "$line" | base64 --decode 2>/dev/null) || term=$(printf '%s\n' "$line" | base64 -D 2>/dev/null) || exit 1
+  [ -n "$term" ] || exit 1
+  printf '%s\n' "$term"
+done) || unusable
+pattern=$(printf '%s\n' "$terms" | grep -v '^$' | paste -sd'|' -)
+[ -n "$pattern" ] || unusable
 fail() { echo "✗ Organization reference found ($1). Move it into an environment variable or ~/.threatlint/org.json." >&2; exit 1; }
 case "$1" in
   tree)    git -C "$root" grep -n -I -i -E "$pattern" -- . ':!.org-blocklist' ':!web/node_modules' && fail "tracked files" ;;

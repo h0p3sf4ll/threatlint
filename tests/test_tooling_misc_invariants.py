@@ -249,18 +249,37 @@ def test_given_an_unknown_mode_when_the_check_runs_then_it_prints_usage_and_exit
     assert "usage:" in result.stderr
 
 
-# Defect, pinned as it is today: a blocklist whose entries all fail to decode (a broken base64
-# tool, a mangled file) disables the gate silently instead of failing.
+# A broken base64 tool, a mangled or emptied file, or one entry that no longer decodes must stop
+# the gate with an error rather than switch it off or drop that term.
 @NEEDS_SHELL
-def test_given_a_blocklist_that_decodes_to_nothing_when_tree_mode_runs_then_it_fails_open(repo):
+@pytest.mark.parametrize(
+    "blocklist",
+    [
+        "# broken\n!!!!\n",
+        f"# one bad entry\n{_encoded(OTHER)}\n!!!!\n",
+        f"# partly valid\n{_encoded(TERM)}!!\n",
+        "# only comments\n",
+        "",
+        None,
+    ],
+    ids=["all-bad", "one-bad", "trailing-garbage", "comments-only", "empty", "missing"],
+)
+def test_given_a_blocklist_that_does_not_decode_when_tree_mode_runs_then_it_fails_closed(
+    repo, blocklist
+):
     work, env = repo
-    _write(work / ".org-blocklist", "# broken\n!!!!\n")
+    if blocklist is None:
+        (work / ".org-blocklist").unlink()
+    else:
+        _write(work / ".org-blocklist", blocklist)
     _write(work / "leak.txt", f"{TERM}\n")
     _git(work, env, "add", "-A")
 
     result = _check(repo, "tree")
 
-    assert result.returncode == 0
+    assert result.returncode == 2
+    assert "blocklist" in result.stderr
+    assert TERM not in result.stderr
 
 
 @NEEDS_SHELL
