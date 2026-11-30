@@ -1,11 +1,12 @@
 'use strict';
 
-const { it } = require('node:test');
+const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createWorkbench } = require('../server.js');
+const { createModelPreferences } = require('../lib/model-preferences.cjs');
 
 const PREFERENCES = {
   provider: 'codex',
@@ -234,6 +235,72 @@ it('preserves the prior file and removes temporary files when atomic replacement
   } finally {
     await fixture.workbench.close();
   }
+});
+
+describe('Feature: Model preferences accept exactly the ten model providers', () => {
+  const MODEL_PROVIDERS = [
+    'claude',
+    'claude-code',
+    'bedrock',
+    'daybreak',
+    'daybreak-bedrock',
+    'openai',
+    'gemini',
+    'copilot',
+    'codex',
+    'lmstudio',
+  ];
+  const base = { codexDaybreak: false, bedrockRegion: '', lmstudioUrl: 'http://localhost:1234/v1' };
+
+  it('Scenario: Given each of the ten model providers when saved as the provider and as a models and efforts key then each round-trips', t => {
+    const root = directory(t);
+    const preferences = createModelPreferences(root);
+    for (const provider of MODEL_PROVIDERS) {
+      const value = {
+        provider,
+        models: { [provider]: `${provider}-fixture` },
+        efforts: { [provider]: 'low' },
+      };
+      const expected = { ...value, ...base };
+      assert.deepEqual(preferences.save(value), expected, provider);
+      assert.deepEqual(preferences.read(), expected, provider);
+    }
+  });
+
+  it("Scenario: Given 'gitlab' or 'unknown' as the provider or as a models or efforts key when saved then today's message is returned and the saved file is unchanged", t => {
+    const root = directory(t);
+    const preferences = createModelPreferences(root);
+    preferences.save(PREFERENCES);
+    const filename = path.join(root, 'model-preferences.json');
+    const before = fs.readFileSync(filename);
+    for (const name of ['gitlab', 'unknown']) {
+      const cases = [
+        [{ ...PREFERENCES, provider: name }, 'Choose a valid model provider'],
+        [{ ...PREFERENCES, models: { [name]: 'm' } }, 'Model preferences need a valid model map'],
+        [
+          { ...PREFERENCES, efforts: { [name]: 'low' } },
+          'Model preferences need a valid effort map',
+        ],
+      ];
+      for (const [value, message] of cases) {
+        assert.throws(
+          () => preferences.save(value),
+          error => error.message === message && error.status === 400,
+          `${name}: ${message}`,
+        );
+      }
+    }
+    assert.deepEqual(fs.readFileSync(filename), before);
+  });
+
+  it('Scenario: Given a valid saved preferences file when read then it is returned unchanged', t => {
+    const root = directory(t);
+    const filename = path.join(root, 'model-preferences.json');
+    fs.writeFileSync(filename, JSON.stringify(PREFERENCES, null, 2) + '\n');
+    const before = fs.readFileSync(filename);
+    assert.deepEqual(createModelPreferences(root).read(), PREFERENCES);
+    assert.deepEqual(fs.readFileSync(filename), before);
+  });
 });
 
 it('supports an isolated in-memory preference store when persistence is disabled', async () => {

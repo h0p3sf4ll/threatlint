@@ -420,6 +420,32 @@ describe('Feature: every mutating MCP tool requires confirm and declares its ann
   });
 });
 
+describe('Feature: MCP model provider enums keep the Workbench order', () => {
+  it('Scenario: Given start_review and start_xshell_scan when tools are listed then provider offers the ten model ids in Workbench order', async t => {
+    const services = Object.fromEntries(
+      ['workspaces', 'reviews', 'twoShellFleet'].map(name => [name, {}]),
+    );
+    const client = await connect(t, dependencies(services));
+    const tools = new Map((await client.listTools()).tools.map(tool => [tool.name, tool]));
+    const ids = [
+      'claude',
+      'claude-code',
+      'bedrock',
+      'daybreak',
+      'daybreak-bedrock',
+      'openai',
+      'gemini',
+      'copilot',
+      'codex',
+      'lmstudio',
+    ];
+    for (const name of ['start_review', 'start_xshell_scan']) {
+      assert.ok(tools.has(name), name);
+      assert.deepEqual(tools.get(name).inputSchema.properties.provider.enum, ids, name);
+    }
+  });
+});
+
 describe('Feature: CSV export neutralises spreadsheet formulas', () => {
   for (const value of ['=1+1', '+SUM(A1)', '-2', '@cmd', '\tx', '\rx']) {
     it(`Scenario: Given a cell starting ${JSON.stringify(value[0])} when written then prefixed`, () => {

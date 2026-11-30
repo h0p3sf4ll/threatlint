@@ -348,4 +348,18 @@ describe('Feature: credentials and transports stay on their own route', () => {
       );
     },
   );
+
+  it(
+    'Scenario: Given a provider outside the ten model providers when the provider is resolved ' +
+      'then it is refused before any run can fall back to the OpenAI client',
+    () => {
+      for (const provider of ['gitlab', 'unknown', 'constructor']) {
+        assert.throws(
+          () => providerRequest({ provider, apiKey: 'sk-ant-session', model: 'm' }),
+          error => error.message === 'Unknown model provider' && error.status === 400,
+          provider,
+        );
+      }
+    },
+  );
 });

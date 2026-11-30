@@ -172,6 +172,37 @@ describe('Feature: Collector hand-off of fleet credentials', () => {
   );
 });
 
+describe('Feature: Fleet reviews accept only the five source providers', () => {
+  it(
+    'Scenario: Given a connected source whose provider is outside the five, when a review ' +
+      'starts, then it is refused with the fixed message and no collector runs',
+    async t => {
+      const runs = [];
+      const fleet = createTwoShellFleet({
+        sources: {
+          list: async () => [
+            { id: 'p4-1', provider: 'perforce', label: 'P4', account: 'p4', connected: true },
+          ],
+        },
+        store: createStore(null),
+        pipeline: { run: async () => 'done' },
+        integrations: {
+          twoShellCli: async args => runs.push(args),
+          tmpdir: os.tmpdir(),
+        },
+      });
+      t.after(() => fleet.close());
+      await assert.rejects(start(fleet, [{ connectionId: 'p4-1' }]), {
+        message:
+          '*-Shell reviews support GitHub, Azure DevOps, Bitbucket Cloud, Bitbucket Data Center and GitLab sources',
+        status: 400,
+      });
+      assert.deepEqual(runs, []);
+      assert.deepEqual(fleet.list(), []);
+    },
+  );
+});
+
 describe('Feature: Fleet scratch files are private and short-lived', () => {
   it(
     'Scenario: Given a collection that succeeds or fails, when it ends, then its private ' +
