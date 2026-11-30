@@ -86,6 +86,22 @@ describe('Feature: writeFileAtomic replaces a file through a private temporary f
     },
   );
 
+  it(
+    'Scenario: Given POSIX and a process umask of 0022 when it writes over a file with mode 0644 then the file mode is exactly 0600',
+    { skip: process.platform === 'win32' && 'POSIX file modes are not enforced on Windows' },
+    t => {
+      const root = directory(t);
+      const file = path.join(root, 'store.json');
+      fs.writeFileSync(file, 'old', { mode: 0o644 });
+      fs.chmodSync(file, 0o644);
+      const previous = process.umask(0o022);
+      t.after(() => process.umask(previous));
+      writeFileAtomic(file, 'new');
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      assert.equal(fs.readFileSync(file, 'utf8'), 'new');
+    },
+  );
+
   it('Scenario: Given a POSIX platform when it writes then chmodSync sets 0600 on the target after the rename', t => {
     const root = directory(t);
     const file = path.join(root, 'store.json');
