@@ -59,7 +59,8 @@ from threatlint.semgrep_rule_text import (
     fixture_lines as _fixture_lines,
     tuned_rule_from_report,
 )
-from threatlint.tls import ssl_context, tool_env
+from threatlint import tls
+from threatlint.tls import ssl_context as ssl_context, tool_env
 
 API = os.environ.get("THREATLINT_SEMGREP_API", "https://semgrep.dev").rstrip("/")
 KEYRING_SERVICE = "threatlint-semgrep"
@@ -172,9 +173,14 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_OPENER = urllib.request.build_opener(
-    _NoRedirect, urllib.request.HTTPSHandler(context=ssl_context())
-)
+def _build_opener():
+    # Resolved through the tls module on first use, exactly as servicenow's opener resolves it.
+    return urllib.request.build_opener(
+        _NoRedirect, urllib.request.HTTPSHandler(context=tls.ssl_context())
+    )
+
+
+_OPENER = tls.LazyOpener(_build_opener)
 
 
 _HTTP_TIMEOUT_S = int(os.environ.get("THREATLINT_SEMGREP_TIMEOUT", "120"))

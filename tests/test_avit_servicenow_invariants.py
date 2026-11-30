@@ -4,7 +4,7 @@ Characterisation pins for the AVIT workflow: write confirmation, identifier and 
 any ServiceNow query, credential-free error text, the headless JSON allowlist, per-AVIT
 authentication, the CLI exit-code and status-line contract, and the CA bundle lifecycle.
 Every ServiceNow call goes through a fake `servicenow._request_json` or `servicenow._OPENER`.
-Importing servicenow builds its TLS opener and CA bundle, so every module that imports it is
+servicenow builds its TLS opener and CA bundle on first use; the modules that import it are still
 imported by an autouse fixture after THREATLINT_HOME points at the isolated home.
 """
 
@@ -140,7 +140,6 @@ def _servicenow_modules(_isolated_threatlint_home):
     global sn, ar, avit_cli, avit_headless, isst, sctask, TriageScopeBlocked
     if sn is None:
         _FIRST_IMPORT["fresh"] = "threatlint.servicenow" not in sys.modules and not tls._built
-        _FIRST_IMPORT["home"] = os.environ["THREATLINT_HOME"]
         sn = importlib.import_module("threatlint.servicenow")
         ar = importlib.import_module("threatlint.avit_resolve")
         avit_cli = importlib.import_module("threatlint.avit_cli")
@@ -148,15 +147,13 @@ def _servicenow_modules(_isolated_threatlint_home):
         isst = importlib.import_module("threatlint.isst")
         sctask = importlib.import_module("threatlint.sctask")
         TriageScopeBlocked = importlib.import_module("threatlint.avit_semgrep").TriageScopeBlocked
+        _FIRST_IMPORT["built_after_import"] = tls._built
 
 
-def test_given_this_module_imports_servicenow_when_a_bundle_is_built_then_it_is_in_the_test_home():
+def test_given_this_module_imports_servicenow_when_it_is_imported_then_no_bundle_is_built():
     if not _FIRST_IMPORT.get("fresh"):
-        pytest.skip("another test module imported servicenow first; its bundle is not ours")
-    if tls._bundle is None:
-        assert tls._built is True
-        return
-    assert Path(tls._bundle).parent == Path(str(_FIRST_IMPORT["home"]))
+        pytest.skip("another test module imported servicenow or built the bundle first")
+    assert _FIRST_IMPORT["built_after_import"] is False
 
 
 @pytest.fixture
@@ -862,17 +859,20 @@ _CHILD = (
     "from threatlint import tls\n"
     "tls._os_roots = lambda: [Path(sys.argv[2]).read_text(encoding='utf-8')]\n"
     "from threatlint import servicenow\n"
-    "print(repr((tls._built, tls._bundle)), flush=True)\n"
+    "home = Path(os.environ['THREATLINT_HOME'])\n"
+    "imported = (tls._built, sorted(p.name for p in home.glob('ca-bundle-*.pem')))\n"
+    "assert servicenow._OPENER.handlers\n"
+    "print(repr((imported, tls._built, tls._bundle)), flush=True)\n"
     "if sys.argv[1] == 'kill':\n"
     "    os._exit(0)\n"
 )
 
 
-# Defect, pinned as it is today (for "kill"): importing servicenow exports the CA bundle at import
-# time, and only atexit removes it, so a process that dies without atexit leaves its PEM behind.
+# Importing servicenow exports nothing; the first use of its opener exports the CA bundle, and only
+# atexit removes it, so a process that used TLS and then dies without atexit leaves its PEM behind.
 # The child reports a synthetic OS root, so Linux (no OS roots) takes the same path as Windows/macOS.
 @pytest.mark.parametrize("ending", ["exit", "kill"])
-def test_given_a_fresh_process_when_servicenow_is_imported_then_the_bundle_lives_until_atexit(
+def test_given_a_fresh_process_when_the_servicenow_opener_is_first_used_then_the_bundle_lives_until_atexit(
     tmp_path, ending
 ):
     home = tmp_path / "home"
@@ -897,8 +897,9 @@ def test_given_a_fresh_process_when_servicenow_is_imported_then_the_bundle_lives
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    built, bundle = ast.literal_eval(result.stdout.strip())
-    assert built is True, "the CA bundle is resolved when servicenow is imported"
+    imported, built, bundle = ast.literal_eval(result.stdout.strip())
+    assert imported == (False, []), "importing servicenow must not export the CA bundle"
+    assert built is True, "the CA bundle is resolved when the opener is first used"
     assert bundle is not None
     assert Path(bundle).parent == home
     assert Path(bundle).name.startswith("ca-bundle-")

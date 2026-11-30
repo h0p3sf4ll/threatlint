@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 
 from threatlint import servicenow_checkout, servicenow_cli, servicenow_markdown, servicenow_records
-from threatlint import org_config, servicenow_credentials
+from threatlint import org_config, servicenow_credentials, tls
 from threatlint.servicenow_credentials import client_parameters, saved_config
 from threatlint.servicenow_checkout import _ADO_NAME, _ADO_ORG, _BRANCH, _GH_NAME
 from threatlint.servicenow_checkout import run_tool as _run_tool
@@ -146,14 +146,13 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _opener():
-    from threatlint.tls import ssl_context  # noqa: PLC0415
-
+    # Trust is resolved through the tls module when the opener is first used, not at import.
     return urllib.request.build_opener(
-        _NoRedirect, urllib.request.HTTPSHandler(context=ssl_context())
+        _NoRedirect, urllib.request.HTTPSHandler(context=tls.ssl_context())
     )
 
 
-_OPENER = _opener()
+_OPENER = tls.LazyOpener(_opener)
 
 
 def _request_json(

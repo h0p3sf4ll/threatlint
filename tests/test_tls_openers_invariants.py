@@ -123,14 +123,85 @@ def test_given_os_roots_raise_when_the_bundle_is_first_requested_then_later_call
     assert not (tmp_path / "home").exists() or list((tmp_path / "home").iterdir()) == []
 
 
-# Defect, pinned as it is today: importing servicenow builds its opener, which reads SSL_CERT_FILE,
-# so a missing file crashes even `threatlint --version` before argparse runs.
-def test_given_a_missing_ssl_cert_file_when_the_version_is_requested_then_it_crashes(tmp_path):
+# The openers are built on first use, so a missing SSL_CERT_FILE no longer stops commands that make
+# no HTTPS request; the error waits for the first request (see the scenarios below).
+def test_given_a_missing_ssl_cert_file_when_the_version_is_requested_then_it_prints_the_version(
+    tmp_path,
+):
+    from threatlint import __version__
+
     missing = tmp_path / "missing.pem"
     result = _run_child(tmp_path, ["-m", "threatlint", "--version"], SSL_CERT_FILE=str(missing))
-    assert result.returncode != 0
-    assert "FileNotFoundError" in result.stderr
-    assert "threatlint " not in result.stdout
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"threatlint {__version__}"
+
+
+_IMPORT_CHILD = """
+import os, sys
+from pathlib import Path
+from threatlint import tls
+tls._os_roots = lambda: [Path(sys.argv[1]).read_text(encoding="utf-8")]
+from threatlint import cli
+cli.build_parser()
+home = Path(os.environ["THREATLINT_HOME"])
+print(repr((tls._built, sorted(p.name for p in home.glob("ca-bundle-*.pem")))), flush=True)
+"""
+
+_SYNTHETIC_ROOT = Path(__file__).resolve().parent / "fixtures" / "py-avit-servicenow" / "root.pem"
+
+
+def test_given_a_fresh_process_when_the_cli_parser_is_built_then_no_trust_store_is_read(tmp_path):
+    result = _run_child(tmp_path, ["-c", _IMPORT_CHILD, str(_SYNTHETIC_ROOT)])
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "(False, [])"
+
+
+_FIRST_REQUEST_CHILD = """
+import socket, sys
+def refuse(*args, **kwargs):
+    print("REQUEST-SENT", flush=True)
+    raise OSError("synthetic: no network in tests")
+socket.create_connection = refuse
+family = sys.argv[1]
+# Assembled at run time, so a traceback quoting this source can never contain the value.
+secret = "-".join(("SYNTHETIC", "SECRET", "0123456789abcdef"))
+if family == "servicenow":
+    from threatlint import servicenow
+    servicenow._request_json(
+        "https://example.service-now.com/oauth_token.do",
+        data=("client_secret=" + secret).encode(),
+        headers={"Authorization": "Bearer " + secret},
+        method="POST",
+    )
+elif family == "integration":
+    from threatlint.integrations import common
+    common.request(
+        "https://dojo.example.test/api/v2/findings/",
+        label="DefectDojo",
+        headers={"Authorization": "Token " + secret},
+    )
+else:
+    from threatlint import semgrep_platform
+    semgrep_platform.call("/api/v1/deployments", secret)
+print("RETURNED", flush=True)
+"""
+
+
+@pytest.mark.parametrize("family", ["servicenow", "integration", "semgrep"])
+def test_given_a_missing_ssl_cert_file_when_the_first_request_is_made_then_it_fails_unwrapped_and_unsent(
+    tmp_path, family
+):
+    missing = tmp_path / "missing.pem"
+    result = _run_child(
+        tmp_path,
+        ["-c", _FIRST_REQUEST_CHILD, family],
+        SSL_CERT_FILE=str(missing),
+        THREATLINT_SEMGREP_API="https://127.0.0.1:9",
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr.strip().splitlines()[-1].startswith("FileNotFoundError: ")
+    assert "SYNTHETIC-SECRET-0123456789abcdef" not in result.stderr
 
 
 def _race(callers: int, target) -> list:
