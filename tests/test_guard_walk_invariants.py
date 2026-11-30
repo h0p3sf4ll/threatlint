@@ -226,3 +226,178 @@ def test_given_two_hundred_nested_folders_when_walked_then_the_deepest_file_is_y
     found = _walked(tmp_path)
 
     assert found == _rglob_oracle(tmp_path) == [deepest]
+
+
+def _junction(link, target):
+    """A Windows directory junction, which the walk treats as a folder rather than a link."""
+    import _winapi
+
+    _winapi.CreateJunction(str(target), str(link))
+
+
+_WINDOWS_ONLY = pytest.mark.skipif(os.name != "nt", reason="junctions exist only on Windows")
+_POSIX_NOT_ROOT = pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0,
+    reason="needs POSIX permission bits and a user that they bind",
+)
+
+
+def test_given_a_directory_symlink_inside_the_root_when_walked_then_nothing_beneath_it_is_yielded(
+    tmp_path, symlink
+):
+    outside = tmp_path / "outside"
+    _write(outside / "secret.py")
+    root = tmp_path / "root"
+    _write(root / "keep.py")
+    symlink(root / "linked", outside, target_is_directory=True)
+
+    assert _relative(root, _walked(root)) == ["keep.py"]
+
+
+def test_given_a_directory_symlink_named_like_a_skipped_folder_when_walked_then_it_is_not_entered(
+    tmp_path, symlink
+):
+    outside = tmp_path / "outside"
+    _write(outside / "lib.py")
+    root = tmp_path / "root"
+    _write(root / "keep.py")
+    symlink(root / "vendor", outside, target_is_directory=True)
+
+    assert _relative(root, _walked(root)) == ["keep.py"]
+
+
+def test_given_links_to_a_folder_and_to_nothing_with_source_names_when_walked_then_neither_is_yielded(
+    tmp_path, symlink
+):
+    folder = tmp_path / "folder"
+    _write(folder / "inner.txt")
+    root = tmp_path / "root"
+    _write(root / "keep.py")
+    symlink(root / "lib.py", folder, target_is_directory=True)
+    symlink(root / "dangling.py", tmp_path / "missing.py")
+
+    assert _relative(root, _walked(root)) == ["keep.py"]
+
+
+# Defect, pinned as it is today: a file symlink is followed to its target, even one outside the scan root, and
+# that target's findings (with their non-secret snippets) are reported under the link's path.
+def test_given_a_file_symlink_to_a_file_outside_the_root_when_scanned_then_its_target_is_reported(
+    tmp_path, symlink
+):
+    outside = _write(tmp_path / "outside" / "target.py")
+    root = tmp_path / "root"
+    root.mkdir()
+    symlink(root / "mod.py", outside)
+
+    findings = guard.scan_paths([str(root)])
+
+    assert [(finding.rule_id, finding.path) for finding in findings] == [
+        ("TL-PY-EVAL", str(root / "mod.py"))
+    ]
+
+
+def test_given_a_root_that_is_a_directory_symlink_when_walked_then_files_keep_the_link_path(
+    tmp_path, symlink
+):
+    target = tmp_path / "target"
+    _write(target / "pkg" / "a.py")
+    link = tmp_path / "link"
+    symlink(link, target, target_is_directory=True)
+
+    assert [str(path) for path in _walked(link)] == [str(link / "pkg" / "a.py")]
+
+
+# Defect, pinned as it is today: a Windows junction is entered like a folder, so its target's files are scanned
+# even when the target lies outside the scan root. The target here is a sibling folder, never an ancestor.
+@_WINDOWS_ONLY
+def test_given_a_junction_to_a_sibling_folder_when_walked_then_its_files_are_yielded_under_it(
+    tmp_path,
+):
+    outside = tmp_path / "outside"
+    _write(outside / "x.py")
+    root = tmp_path / "root"
+    _write(root / "keep.py")
+    _junction(root / "joined", outside)
+
+    found = _walked(root)
+
+    assert found == _rglob_oracle(root)
+    assert _relative(root, found) == ["joined/x.py", "keep.py"]
+
+
+@_WINDOWS_ONLY
+def test_given_a_junction_named_like_a_skipped_folder_when_walked_then_nothing_beneath_it_is_yielded(
+    tmp_path,
+):
+    outside = tmp_path / "outside"
+    _write(outside / "lib.py")
+    root = tmp_path / "root"
+    _write(root / "keep.py")
+    _junction(root / "vendor", outside)
+
+    assert _relative(root, _walked(root)) == ["keep.py"]
+
+
+def test_given_scannable_and_other_files_when_walked_then_every_file_is_checked_as_a_file_first(
+    tmp_path, monkeypatch
+):
+    _write(tmp_path / "a.py")
+    _write(tmp_path / "image.bin")
+    _write(tmp_path / "node_modules" / "skipped.png")
+    checked = []
+    original = Path.is_file
+
+    def recording(self, *args, **kwargs):
+        checked.append(self.name)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_file", recording)
+
+    assert _relative(tmp_path, _walked(tmp_path)) == ["a.py"]
+    assert {"a.py", "image.bin"} <= set(checked)
+    assert "skipped.png" not in checked
+
+
+@_POSIX_NOT_ROOT
+def test_given_an_unreadable_folder_when_walked_then_the_walk_finishes_without_it(tmp_path):
+    _write(tmp_path / "locked" / "a.py")
+    _write(tmp_path / "ok.py")
+    (tmp_path / "locked").chmod(0o000)
+    try:
+        assert _relative(tmp_path, _walked(tmp_path)) == ["ok.py"]
+    finally:
+        (tmp_path / "locked").chmod(0o755)
+
+
+# A folder that can be listed but not entered (r--) gives names that cannot be stat-ed. On Python 3.12,
+# Path.is_file() re-raises that PermissionError, and it is asked before the name is checked, so even an
+# unscannable child stops the walk; from 3.13 it answers False and the child is left out.
+@_POSIX_NOT_ROOT
+@pytest.mark.parametrize("child", ["a.py", "image.png"])
+def test_given_a_listable_but_untraversable_folder_when_walked_then_the_outcome_follows_python(
+    tmp_path, child
+):
+    _write(tmp_path / "locked" / child)
+    _write(tmp_path / "ok.py")
+    (tmp_path / "locked").chmod(0o444)
+    try:
+        if sys.version_info < (3, 13):
+            with pytest.raises(PermissionError):
+                _walked(tmp_path)
+        else:
+            assert _relative(tmp_path, _walked(tmp_path)) == ["ok.py"]
+    finally:
+        (tmp_path / "locked").chmod(0o755)
+
+
+@_POSIX_NOT_ROOT
+def test_given_an_untraversable_folder_inside_a_skipped_folder_when_walked_then_it_is_ignored(
+    tmp_path,
+):
+    _write(tmp_path / "node_modules" / "locked" / "a.py")
+    _write(tmp_path / "ok.py")
+    (tmp_path / "node_modules" / "locked").chmod(0o444)
+    try:
+        assert _relative(tmp_path, _walked(tmp_path)) == ["ok.py"]
+    finally:
+        (tmp_path / "node_modules" / "locked").chmod(0o755)
