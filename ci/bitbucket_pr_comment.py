@@ -19,21 +19,17 @@ import urllib.request
 
 API = "https://api.bitbucket.org/2.0"
 _SLUG = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
-SECRET_VARIABLES = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "BITBUCKET_ACCESS_TOKEN", "THREATLINT_CLONE_TOKEN")
-_FENCE = re.compile(r"^ {0,3}(```|~~~)")
+SECRET_VARIABLES = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "BITBUCKET_ACCESS_TOKEN",
+                    "THREATLINT_CLONE_TOKEN")
 _MENTION = re.compile(r"@(?=[A-Za-z0-9_{])")
 
 
 def neutralize(markdown: str) -> str:
-    """Stop report text from notifying anyone: outside code fences "@" gets a zero-width space (@name, @{id})."""
-    lines, fenced = [], False
-    for line in markdown.split("\n"):
-        if _FENCE.match(line):
-            fenced = not fenced
-            lines.append(line)
-        else:
-            lines.append(line if fenced else _MENTION.sub("@\u200b", line))
-    return "\n".join(lines)
+    """Stop report text from notifying anyone: every "@" gets a zero-width space (@name, @{id}).
+
+    Code fences get it too, so a fence the report fakes or leaves open cannot shield a mention.
+    """
+    return _MENTION.sub("@\u200b", markdown)
 
 
 def redact(text: str, environ=os.environ, names=SECRET_VARIABLES) -> str:
@@ -47,8 +43,10 @@ def redact(text: str, environ=os.environ, names=SECRET_VARIABLES) -> str:
 
 def body_for(report: str, agent: str, run_url: str, environ=os.environ, names=SECRET_VARIABLES) -> str:
     # Executive tier only; the full report stays in the pipeline artifact.
+    # Redact before the cut, so a credential that crosses it cannot survive as a prefix.
+    report = redact(report, environ, names)
     summary = re.split(r"(?:^|\n) {0,3}#{1,6}[ \t]+.*(?i:TIER 2)|\n#{1,2} Technical", report, maxsplit=1)[0][:30000]
-    summary = neutralize(redact(summary, environ, names))
+    summary = neutralize(summary)
     return (f"<!-- threatlint:report agent={agent} -->\n## Threatlint · {agent}\n\n{summary}\n\n---\n"
             f"[Full report and SARIF]({run_url}) · Proposed fixes are advisory and NOT APPLIED.")
 

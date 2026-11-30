@@ -21,7 +21,8 @@ import urllib.request
 MAX_SUMMARY = 30000          # characters of the executive tier kept in the note; the full report is an artifact
 MAX_RESPONSE = 5 * 1024 * 1024
 PER_PAGE, MAX_PAGES = 100, 10
-SECRET_VARIABLES = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GH_TOKEN", "CI_JOB_TOKEN", "THREATLINT_GITLAB_TOKEN")
+SECRET_VARIABLES = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "CI_JOB_TOKEN",
+                    "THREATLINT_GITLAB_TOKEN")
 _AGENT = re.compile(r"^appsec-[a-z0-9-]{2,60}$")
 _FENCE = re.compile(r"^ {0,3}(```|~~~)")
 _SLASH_LINE = re.compile(r"^(\s*)/")
@@ -35,9 +36,9 @@ def marker_for(agent: str) -> str:
 def neutralize(markdown: str) -> str:
     """Stop report text from acting in GitLab: no quick actions (/merge, /approve, ...) and no @mentions.
 
-    Outside code fences a leading slash is backslash-escaped (renders as "/") and "@" gets a zero-width space. Inside
-    fences only the leading slash changes, with a zero-width space, so code stays readable. Either way no line starts
-    with "/", even if GitLab's own fence detection disagrees with ours.
+    Outside code fences a leading slash is backslash-escaped (renders as "/"). Inside fences it gets a zero-width space
+    instead, so code stays readable. Either way no line starts with "/", even if GitLab's own fence detection disagrees
+    with ours. For the same reason every "@" gets a zero-width space, in fences too.
     """
     lines, fenced = [], False
     for line in markdown.split("\n"):
@@ -47,9 +48,8 @@ def neutralize(markdown: str) -> str:
         elif fenced:
             lines.append(_SLASH_LINE.sub(lambda m: m.group(1) + "​/", line, count=1))
         else:
-            line = _SLASH_LINE.sub(lambda m: m.group(1) + "\\/", line, count=1)
-            lines.append(_MENTION.sub("@​", line))
-    return "\n".join(lines)
+            lines.append(_SLASH_LINE.sub(lambda m: m.group(1) + "\\/", line, count=1))
+    return _MENTION.sub("@​", "\n".join(lines))
 
 
 def redact(text: str, environ=os.environ) -> str:
@@ -63,8 +63,10 @@ def redact(text: str, environ=os.environ) -> str:
 
 def body_for(report: str, agent: str, run_url: str, environ=os.environ) -> str:
     # Executive tier only; the full report and SARIF stay in the job artifacts.
+    # Redact before the cut, so a credential that crosses it cannot survive as a prefix.
+    report = redact(report, environ)
     summary = re.split(r"(?:^|\n) {0,3}#{1,6}[ \t]+.*(?i:TIER 2)|\n#{1,2} Technical", report, maxsplit=1)[0][:MAX_SUMMARY]
-    summary = neutralize(redact(summary, environ))
+    summary = neutralize(summary)
     link = f"[Full report and SARIF]({run_url}) · " if run_url else ""
     return (f"{marker_for(agent)}\n## Threatlint · {agent}\n\n{summary}\n\n---\n"
             f"{link}Proposed fixes are advisory and NOT APPLIED.")

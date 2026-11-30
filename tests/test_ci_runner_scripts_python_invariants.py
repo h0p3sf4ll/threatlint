@@ -1008,9 +1008,19 @@ def test_given_bitbucket_refuses_when_the_comment_is_posted_then_the_build_is_no
         ("ANTHROPIC_API_KEY", "synthetic-anthropic-key-456", []),
         ("OPENAI_API_KEY", "synthetic-openai-key-789", []),
         ("THREATLINT_CLONE_TOKEN", "synthetic-clone-token-012", []),
+        ("GH_TOKEN", "synthetic-gh-token-678", []),
+        ("GITHUB_TOKEN", "synthetic-github-token-901", []),
         ("TEAM_BB_TOKEN", "synthetic-team-token-345", ["--token-variable", "TEAM_BB_TOKEN"]),
     ],
-    ids=["access-token", "anthropic-key", "openai-key", "clone-token", "custom-token-variable"],
+    ids=[
+        "access-token",
+        "anthropic-key",
+        "openai-key",
+        "clone-token",
+        "gh-token",
+        "github-token",
+        "custom-token-variable",
+    ],
 )
 def test_given_a_report_echoing_a_credential_when_bitbucket_posts_then_it_is_redacted_and_defused(
     bitbucket, monkeypatch, tmp_path, variable, value, extra
@@ -1030,7 +1040,70 @@ def test_given_a_report_echoing_a_credential_when_bitbucket_posts_then_it_is_red
     assert f"Leaked [REDACTED {variable}]" in raw
     assert re.search(r"@(?=[A-Za-z0-9_{])", raw.split("```")[0]) is None
     assert "cc @\u200ball @\u200b{557058:abc} @\u200b_team" in raw
-    assert "\nuser@host\n" in raw
+    assert "\nuser@​host\n" in raw
+
+
+@pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
+@pytest.mark.parametrize("variable", ["GH_TOKEN", "GITHUB_TOKEN"])
+def test_given_a_report_echoing_a_github_token_when_a_poster_builds_the_body_then_it_is_redacted(
+    monkeypatch, poster, variable
+):
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module(poster)
+    value = "synthetic-github-token-246"
+    report = f"# Review\n\nLeaked {value}\n"
+
+    body = module.body_for(report, "appsec-code-reviewer", "", {variable: value})
+
+    assert value not in body
+    assert f"Leaked [REDACTED {variable}]" in body
+
+
+@pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
+@pytest.mark.parametrize(
+    "report",
+    [
+        "x" * 29990 + "SECRETTOKEN123456",
+        "x" * 29985 + "SECRETTOKEN123456" * 3,
+    ],
+    ids=["across-the-cut", "repeated-across-the-cut"],
+)
+def test_given_a_token_across_the_summary_cut_when_the_body_is_built_then_no_prefix_remains(
+    monkeypatch, poster, report
+):
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module(poster)
+    value = "SECRETTOKEN123456"
+    variable = (
+        "BITBUCKET_ACCESS_TOKEN" if poster == "bitbucket_pr_comment" else "THREATLINT_GITLAB_TOKEN"
+    )
+
+    body = module.body_for(report, "appsec-code-reviewer", "", {variable: value})
+
+    for end in range(8, len(value) + 1):
+        assert value[:end] not in body
+
+
+@pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
+@pytest.mark.parametrize(
+    "report",
+    [
+        "```a```\n@victim",
+        "````\n```\n````\n@victim",
+        "```\nuser@victim\n```\n",
+    ],
+    ids=["inline-code-span", "four-backtick-fence", "inside-a-fence"],
+)
+def test_given_text_that_confuses_fence_tracking_when_the_body_is_built_then_mentions_are_defused(
+    monkeypatch, poster, report
+):
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module(poster)
+
+    body = module.body_for(report, "appsec-code-reviewer", "", {})
+
+    assert "@victim" not in body
+    assert "@​victim" in body
 
 
 @pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
