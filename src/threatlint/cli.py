@@ -293,16 +293,8 @@ def cmd_run(args: argparse.Namespace) -> int:
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="threatlint",
-        description="Manage threatlint AppSec agents and security workflows",
-    )
-    parser.add_argument("--version", action="version", version=f"threatlint {__version__}")
-
-    sub = parser.add_subparsers(dest="command")
-
-    # install
+def _add_install_parser(sub) -> None:
+    """`threatlint install`."""
     p_install = sub.add_parser(
         "install", help="Install agents and workflows for Claude Code, Codex, Copilot, or LM Studio"
     )
@@ -337,7 +329,9 @@ def build_parser() -> argparse.ArgumentParser:
         "-q", "--quiet", action="store_true", help="Suppress file-by-file output"
     )
 
-    # run
+
+def _add_run_parser(sub) -> None:
+    """`threatlint run MODE`."""
     _MODES = list(_MODE_TO_AGENT)
     p_run = sub.add_parser(
         "run", help="Run an AppSec analysis with a local model or selected cloud provider"
@@ -461,7 +455,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_avit_arguments(p_run)
 
-    # one-pager
+
+def _add_one_pager_parser(sub) -> None:
+    """`threatlint one-pager REPORT OUT`."""
     p_one = sub.add_parser(
         "one-pager", help="Write the one-page PDF summary of a Finding Review report"
     )
@@ -472,10 +468,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--finding", default="", help="Summarize this finding ID (for example FP-001)"
     )
 
-    # list
+
+def _add_list_parser(sub) -> None:
+    """`threatlint list`."""
     sub.add_parser("list", help="List bundled agents and commands")
 
-    # uninstall
+
+def _add_uninstall_parser(sub) -> None:
+    """`threatlint uninstall`."""
     p_un = sub.add_parser("uninstall", help="Remove installed agents and commands")
     p_un.add_argument("--local", action="store_true", help="Target the repository install")
     p_un.add_argument("--directory", metavar="DIR", help="Target repo directory when using --local")
@@ -488,6 +488,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_un.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt")
     p_un.add_argument("-q", "--quiet", action="store_true", help="Suppress file-by-file output")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="threatlint",
+        description="Manage threatlint AppSec agents and security workflows",
+    )
+    parser.add_argument("--version", action="version", version=f"threatlint {__version__}")
+
+    sub = parser.add_subparsers(dest="command")
+
+    _add_install_parser(sub)
+    _add_run_parser(sub)
+    _add_one_pager_parser(sub)
+    _add_list_parser(sub)
+    _add_uninstall_parser(sub)
 
     # guard / ide
     from threatlint.guard import add_guard_parser
