@@ -58,19 +58,35 @@ describe('Feature: the Bash inspection tool path boundary', () => {
     assert.equal(calls.length, 0);
   });
 
-  // Defect, pinned as it is today: a path attached to a flag (--flag=value) is never
-  // path-checked, so the same outside file reaches the command through wc --files0-from.
-  it('Scenario: Given an outside path attached to a flag when Bash runs then the command starts '
-    + 'with that path unchecked', async t => {
+  it('Scenario: Given an outside path attached to a flag when Bash runs then it is refused '
+    + 'before any process starts', async t => {
     const { repo, secret } = fixture(t);
-    const { tools, calls } = loadToolsWithFakeExecFile();
-    const command = `wc --files0-from="${secret}"`;
-    const result = await tools.executeTool('Bash', { command }, repo);
-    assert.equal(result, 'fake-output\n');
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].file, 'wc');
-    assert.deepEqual(calls[0].args, [`--files0-from=${secret}`]);
+    const commands = [
+      `wc --files0-from="${secret}"`,
+      'wc --files0-from=../outside/secret.txt',
+      `grep --file="${secret}" src/a.js`,
+      `grep -f"${secret}" src/a.js`,
+      `grep -nf"${secret}" src/a.js`,
+      'grep -f../outside/secret.txt src/a.js',
+      `git diff -O"${secret}"`,
+    ];
+    for (const command of commands) {
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      assert.equal(await tools.executeTool('Bash', { command }, repo), OUTSIDE_REPOSITORY,
+        command);
+      assert.equal(calls.length, 0, command);
+    }
   });
+
+  it('Scenario: Given an inside path attached to a flag when Bash runs then the command starts',
+    async t => {
+      const { repo } = fixture(t);
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      const result = await tools.executeTool('Bash', { command: 'wc --files0-from=src/a.js' }, repo);
+      assert.equal(result, 'fake-output\n');
+      assert.equal(calls.length, 1);
+      assert.deepEqual(calls[0].args, ['--files0-from=src/a.js']);
+    });
 
   // Defect, pinned as it is today: git grep's short -O<pager> flag (open matches in a
   // pager program) passes the parser, while the long --open-files-in-pager is refused.

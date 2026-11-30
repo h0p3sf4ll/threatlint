@@ -66,9 +66,16 @@ function looksLikePath(repoPath, arg) {
   return arg.includes('/') && !arg.includes('://') && !arg.includes('[');
 }
 
+// A value attached to a flag is a possible path: --flag=value, or any tail of a short cluster (-fFILE, -nfFILE).
+function pathOperands(arg) {
+  if (!arg.startsWith('-')) return [arg];
+  if (arg.startsWith('--')) return arg.includes('=') ? [arg.slice(arg.indexOf('=') + 1)] : [];
+  return Array.from({ length: Math.max(0, arg.length - 2) }, (_, i) => arg.slice(i + 2));
+}
+
 function verifyCommandPaths(repoPath, program, args) {
   // Check explicit path-shaped arguments, including non-existent destinations, against symlinks.
-  const candidates = args.filter(arg => arg && !arg.startsWith('-') && !arg.includes('*') && looksLikePath(repoPath, arg));
+  const candidates = args.flatMap(pathOperands).filter(arg => arg && !arg.includes('*') && looksLikePath(repoPath, arg));
   for (const arg of candidates) {
     const resolved = path.resolve(repoPath, arg);
     if (!inside(repoPath, resolved)) throw new Error('Command path is outside the repository');
