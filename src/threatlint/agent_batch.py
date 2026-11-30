@@ -33,11 +33,24 @@ def load_targets(args) -> list[str]:
         raise ValueError("--max-model-runs must be an integer from 1 to 64")
     agent = _MODE_TO_AGENT[args.mode]
     if agent_contracts()[agent]["evidenceMode"] != "source" or args.mode == "runtime-review":
-        raise ValueError("Parallel target lists require a source-review role; shared findings and runtime evidence stay together")
-    incompatible = ["target", "findings", "avit", "avit_file", "isst", "resolve_avits", "yes",
-                    "semgrep_deployment", "semgrep_rule_hash_id"]
+        raise ValueError(
+            "Parallel target lists require a source-review role; shared findings and runtime evidence stay together"
+        )
+    incompatible = [
+        "target",
+        "findings",
+        "avit",
+        "avit_file",
+        "isst",
+        "resolve_avits",
+        "yes",
+        "semgrep_deployment",
+        "semgrep_rule_hash_id",
+    ]
     if any(getattr(args, key, None) for key in incompatible):
-        raise ValueError("--targets-file cannot be combined with --target, supplied findings, AVITs, or write-back options")
+        raise ValueError(
+            "--targets-file cannot be combined with --target, supplied findings, AVITs, or write-back options"
+        )
     source = Path(args.targets_file).expanduser()
     with source.open("rb") as handle:
         raw = handle.read(MAX_TARGET_BYTES + 1)
@@ -46,21 +59,43 @@ def load_targets(args) -> list[str]:
     try:
         targets = json.loads(raw)
     except (ValueError, UnicodeError):
-        raise ValueError("--targets-file must contain a JSON array of source scope strings") from None
-    if (not isinstance(targets, list) or not targets or len(targets) > 64
-            or any(not isinstance(item, str) or not item.strip() or len(item) > 12_000 or "\0" in item for item in targets)):
+        raise ValueError(
+            "--targets-file must contain a JSON array of source scope strings"
+        ) from None
+    if (
+        not isinstance(targets, list)
+        or not targets
+        or len(targets) > 64
+        or any(
+            not isinstance(item, str) or not item.strip() or len(item) > 12_000 or "\0" in item
+            for item in targets
+        )
+    ):
         raise ValueError("Choose 1 to 64 nonempty source scopes, each at most 12,000 characters")
     targets = [item.strip() for item in targets]
     if len(set(targets)) != len(targets):
-        raise ValueError("Target scopes must be distinct; avoid overlapping primary source ownership")
+        raise ValueError(
+            "Target scopes must be distinct; avoid overlapping primary source ownership"
+        )
     if len(targets) > budget:
-        raise ValueError(f"This batch needs {len(targets)} model runs; --max-model-runs is {budget}")
+        raise ValueError(
+            f"This batch needs {len(targets)} model runs; --max-model-runs is {budget}"
+        )
     return targets
 
 
 def child_command(args, target: str, output: Path) -> tuple[list[str], dict[str, str]]:
-    command = [sys.executable, "-m", "threatlint", "run", args.mode,
-               "--target", target, "--output-dir", str(output)]
+    command = [
+        sys.executable,
+        "-m",
+        "threatlint",
+        "run",
+        args.mode,
+        "--target",
+        target,
+        "--output-dir",
+        str(output),
+    ]
     for name in ("provider", "model", "base_url", "bedrock_region", "base", "head"):
         value = getattr(args, name, None)
         if value:
@@ -69,7 +104,9 @@ def child_command(args, target: str, output: Path) -> tuple[list[str], dict[str,
         if getattr(args, name, False):
             command.append("--" + name.replace("_", "-"))
     if getattr(args, "design", None):
-        command.extend(["--design", *(str(Path(item).expanduser().resolve()) for item in args.design)])
+        command.extend(
+            ["--design", *(str(Path(item).expanduser().resolve()) for item in args.design)]
+        )
     environment = dict(os.environ)
     key = getattr(args, "api_key", None)
     if key:
@@ -105,8 +142,14 @@ def run_child(command, environment, output, cancel, *, popen=subprocess.Popen) -
     log_path = output / "execution.log"
     with log_path.open("x", encoding="utf-8") as log:
         os.chmod(log_path, 0o600)
-        child = popen(command, env=environment, stdout=log, stderr=subprocess.STDOUT,
-                      stdin=subprocess.DEVNULL, start_new_session=os.name == "posix")
+        child = popen(
+            command,
+            env=environment,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            start_new_session=os.name == "posix",
+        )
         started = time.monotonic()
         try:
             while child.poll() is None:
@@ -115,7 +158,9 @@ def run_child(command, environment, output, cancel, *, popen=subprocess.Popen) -
                 if time.monotonic() - started > CHILD_TIMEOUT_SECONDS:
                     raise RuntimeError("Review exceeded the two-hour process budget")
             if child.returncode:
-                raise RuntimeError(f"Scope review failed (exit {child.returncode}); inspect its local execution.log")
+                raise RuntimeError(
+                    f"Scope review failed (exit {child.returncode}); inspect its local execution.log"
+                )
         finally:
             # Terminate the process group even if its leader exited but left descendants.
             if os.name == "posix" or cancel.is_set() or child.poll() is None:
@@ -135,8 +180,15 @@ def run_batch(args, *, invoke=run_child) -> int:
     root = destination / f"threatlint-{args.mode}-batch-{uuid.uuid4().hex[:12]}"
     root.mkdir(parents=True, mode=0o700)
     cancel = threading.Event()
-    outcomes = [{"scope": index + 1, "target": target, "status": "queued", "directory": f"scope-{index + 1:03d}"}
-                for index, target in enumerate(targets)]
+    outcomes = [
+        {
+            "scope": index + 1,
+            "target": target,
+            "status": "queued",
+            "directory": f"scope-{index + 1:03d}",
+        }
+        for index, target in enumerate(targets)
+    ]
     previous_term = signal.getsignal(signal.SIGTERM)
     signal.signal(signal.SIGTERM, lambda *_: cancel.set())
     failed = False
@@ -155,7 +207,9 @@ def run_batch(args, *, invoke=run_child) -> int:
             item["status"] = "cancelled" if cancel.is_set() else "error"
             raise
 
-    print(f"Reviewing {len(targets)} explicit scopes with up to {args.workers} workers; model-run budget {args.max_model_runs}.")
+    print(
+        f"Reviewing {len(targets)} explicit scopes with up to {args.workers} workers; model-run budget {args.max_model_runs}."
+    )
     try:
         run_bounded(outcomes, review, args.workers, cancel)
     except (RuntimeError, OSError, KeyboardInterrupt) as error:
@@ -169,9 +223,19 @@ def run_batch(args, *, invoke=run_child) -> int:
         manifest = root / "batch.json"
         with manifest.open("x", encoding="utf-8") as handle:
             os.chmod(manifest, 0o600)
-            json.dump({"schemaVersion": 1, "mode": args.mode, "workers": args.workers,
-                       "plannedModelRuns": len(targets), "maxModelRuns": args.max_model_runs,
-                       "status": "error" if failed else "complete", "scopes": outcomes,
-                       "limitations": "User-defined scopes may overlap. Reports are independent; no deduplication or consensus is asserted. Supporting reads may cross scopes."}, handle, indent=2)
+            json.dump(
+                {
+                    "schemaVersion": 1,
+                    "mode": args.mode,
+                    "workers": args.workers,
+                    "plannedModelRuns": len(targets),
+                    "maxModelRuns": args.max_model_runs,
+                    "status": "error" if failed else "complete",
+                    "scopes": outcomes,
+                    "limitations": "User-defined scopes may overlap. Reports are independent; no deduplication or consensus is asserted. Supporting reads may cross scopes.",
+                },
+                handle,
+                indent=2,
+            )
     print(f"Scope reports and execution status: {manifest}")
     return 1 if failed else 0

@@ -36,15 +36,15 @@ class Rule:
 
     id: str
     title: str
-    category: str          # OWASP Top 10 category, e.g. "A03:2021-Injection"
+    category: str  # OWASP Top 10 category, e.g. "A03:2021-Injection"
     cwe: str
-    severity: str          # CRITICAL | HIGH | MEDIUM | LOW | INFO
+    severity: str  # CRITICAL | HIGH | MEDIUM | LOW | INFO
     kind: str
     applies: dict = field(default_factory=dict)
     source: str = "built-in"
     runs: int = 0
     hits: int = 0
-    affinity: dict = field(default_factory=dict)   # path-segment token -> confirmed count
+    affinity: dict = field(default_factory=dict)  # path-segment token -> confirmed count
     provenance: list = field(default_factory=list)  # bounded list of {path, signal, run}
 
     @property
@@ -53,7 +53,9 @@ class Rule:
 
     def priority(self) -> float:
         """Higher runs first. Confirmed yield dominates; unproven rules keep a prior so they still get tried."""
-        prior = {"CRITICAL": 0.5, "HIGH": 0.4, "MEDIUM": 0.3, "LOW": 0.2, "INFO": 0.1}.get(self.severity, 0.2)
+        prior = {"CRITICAL": 0.5, "HIGH": 0.4, "MEDIUM": 0.3, "LOW": 0.2, "INFO": 0.1}.get(
+            self.severity, 0.2
+        )
         return self.yield_rate + prior / (1 + self.runs)
 
     def to_dict(self) -> dict:
@@ -73,16 +75,90 @@ def _rule(identifier, title, category, cwe, severity, kind, **applies) -> Rule:
 # Each rule reuses a probe behaviour already vetted in dast_probe/dast_passive; no new request shapes.
 
 BUILT_IN: tuple[Rule, ...] = (
-    _rule("RT-RT-SQLI", "SQL injection via a request parameter", "A03:2021-Injection", "CWE-89", "CRITICAL", "sqli", needs_param=True),
-    _rule("RT-RT-XSS", "Reflected cross-site scripting", "A03:2021-Injection", "CWE-79", "HIGH", "xss", needs_param=True),
-    _rule("RT-RT-TRAVERSAL", "Path traversal via a request parameter", "A01:2021-Broken Access Control", "CWE-22", "HIGH", "traversal", needs_param=True),
-    _rule("RT-RT-REDIRECT", "Open redirect via a request parameter", "A01:2021-Broken Access Control", "CWE-601", "MEDIUM", "redirect", needs_param=True),
-    _rule("RT-RT-DIRLIST", "Directory listing exposed", "A05:2021-Security Misconfiguration", "CWE-548", "LOW", "dirlist"),
-    _rule("RT-RT-CORS", "CORS reflects an untrusted origin", "A05:2021-Security Misconfiguration", "CWE-942", "MEDIUM", "cors"),
-    _rule("RT-RT-COOKIE", "Session cookie missing security flags", "A05:2021-Security Misconfiguration", "CWE-1004", "MEDIUM", "cookie"),
-    _rule("RT-RT-HEADERS", "Missing security response headers", "A05:2021-Security Misconfiguration", "CWE-693", "LOW", "headers"),
-    _rule("RT-RT-DISCLOSE", "Software version disclosed in responses", "A05:2021-Security Misconfiguration", "CWE-200", "INFO", "disclosure"),
-    _rule("RT-RT-DEBUG", "Debug output or stack trace in responses", "A05:2021-Security Misconfiguration", "CWE-209", "MEDIUM", "debug"),
+    _rule(
+        "RT-RT-SQLI",
+        "SQL injection via a request parameter",
+        "A03:2021-Injection",
+        "CWE-89",
+        "CRITICAL",
+        "sqli",
+        needs_param=True,
+    ),
+    _rule(
+        "RT-RT-XSS",
+        "Reflected cross-site scripting",
+        "A03:2021-Injection",
+        "CWE-79",
+        "HIGH",
+        "xss",
+        needs_param=True,
+    ),
+    _rule(
+        "RT-RT-TRAVERSAL",
+        "Path traversal via a request parameter",
+        "A01:2021-Broken Access Control",
+        "CWE-22",
+        "HIGH",
+        "traversal",
+        needs_param=True,
+    ),
+    _rule(
+        "RT-RT-REDIRECT",
+        "Open redirect via a request parameter",
+        "A01:2021-Broken Access Control",
+        "CWE-601",
+        "MEDIUM",
+        "redirect",
+        needs_param=True,
+    ),
+    _rule(
+        "RT-RT-DIRLIST",
+        "Directory listing exposed",
+        "A05:2021-Security Misconfiguration",
+        "CWE-548",
+        "LOW",
+        "dirlist",
+    ),
+    _rule(
+        "RT-RT-CORS",
+        "CORS reflects an untrusted origin",
+        "A05:2021-Security Misconfiguration",
+        "CWE-942",
+        "MEDIUM",
+        "cors",
+    ),
+    _rule(
+        "RT-RT-COOKIE",
+        "Session cookie missing security flags",
+        "A05:2021-Security Misconfiguration",
+        "CWE-1004",
+        "MEDIUM",
+        "cookie",
+    ),
+    _rule(
+        "RT-RT-HEADERS",
+        "Missing security response headers",
+        "A05:2021-Security Misconfiguration",
+        "CWE-693",
+        "LOW",
+        "headers",
+    ),
+    _rule(
+        "RT-RT-DISCLOSE",
+        "Software version disclosed in responses",
+        "A05:2021-Security Misconfiguration",
+        "CWE-200",
+        "INFO",
+        "disclosure",
+    ),
+    _rule(
+        "RT-RT-DEBUG",
+        "Debug output or stack trace in responses",
+        "A05:2021-Security Misconfiguration",
+        "CWE-209",
+        "MEDIUM",
+        "debug",
+    ),
 )
 
 _PATH_TOKEN = re.compile(r"[a-zA-Z][a-zA-Z0-9_-]{2,}")
@@ -119,9 +195,15 @@ class Ruleset:
             if rule.applies.get("needs_param") and not has_param:
                 continue
             chosen.append(rule)
-        return sorted(chosen, key=lambda rule: (rule.priority() + 0.25 * bool(tokens & set(rule.affinity)), rule.id), reverse=True)
+        return sorted(
+            chosen,
+            key=lambda rule: (rule.priority() + 0.25 * bool(tokens & set(rule.affinity)), rule.id),
+            reverse=True,
+        )
 
-    def record(self, rule_id: str, endpoint: dict, confirmed: bool, signal: str, run_id: str) -> None:
+    def record(
+        self, rule_id: str, endpoint: dict, confirmed: bool, signal: str, run_id: str
+    ) -> None:
         """Update one rule's learned stats after a probe. Confirmed probes add bounded provenance and affinity."""
         rule = self.rules.get(rule_id)
         if not rule:
@@ -131,15 +213,30 @@ class Ruleset:
             rule.hits += 1
             for token in endpoint_tokens(endpoint.get("path", "")):
                 rule.affinity[token] = rule.affinity.get(token, 0) + 1
-            rule.provenance = ([{"path": endpoint.get("path", ""), "signal": signal[:200], "run": run_id}] + rule.provenance)[:20]
+            rule.provenance = (
+                [{"path": endpoint.get("path", ""), "signal": signal[:200], "run": run_id}]
+                + rule.provenance
+            )[:20]
 
     def summary(self) -> list[dict]:
-        return [{"id": rule.id, "kind": rule.kind, "severity": rule.severity, "runs": rule.runs, "hits": rule.hits,
-                 "yield": round(rule.yield_rate, 3), "source": rule.source} for rule in
-                sorted(self.rules.values(), key=lambda rule: (rule.hits, rule.runs), reverse=True)]
+        return [
+            {
+                "id": rule.id,
+                "kind": rule.kind,
+                "severity": rule.severity,
+                "runs": rule.runs,
+                "hits": rule.hits,
+                "yield": round(rule.yield_rate, 3),
+                "source": rule.source,
+            }
+            for rule in sorted(
+                self.rules.values(), key=lambda rule: (rule.hits, rule.runs), reverse=True
+            )
+        ]
 
 
 # ── Persistence (per-user learned store, atomic 0600 write) ─────────────────────
+
 
 def _home() -> str:
     return os.environ.get("THREATLINT_HOME") or os.path.join(os.path.expanduser("~"), ".threatlint")
@@ -168,7 +265,9 @@ def load_ruleset(path: str | None = None) -> Ruleset:
         if existing:
             existing.runs, existing.hits = int(entry.get("runs", 0)), int(entry.get("hits", 0))
             existing.affinity = {str(k): int(v) for k, v in (entry.get("affinity") or {}).items()}
-            existing.provenance = [item for item in (entry.get("provenance") or []) if isinstance(item, dict)][:20]
+            existing.provenance = [
+                item for item in (entry.get("provenance") or []) if isinstance(item, dict)
+            ][:20]
         elif entry.get("kind") in KINDS:
             ruleset.rules[entry["id"]] = Rule.from_dict({**entry, "source": "learned"})
     return ruleset
@@ -179,7 +278,9 @@ def save_ruleset(ruleset: Ruleset, path: str | None = None) -> str:
     target = path or store_path()
     os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
     payload = {"version": 1, "rules": [rule.to_dict() for rule in ruleset.rules.values()]}
-    descriptor, temporary = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".ruleset.", suffix=".tmp")
+    descriptor, temporary = tempfile.mkstemp(
+        dir=os.path.dirname(target), prefix=".ruleset.", suffix=".tmp"
+    )
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, indent=1)

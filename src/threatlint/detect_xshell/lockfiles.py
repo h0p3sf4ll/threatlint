@@ -3,6 +3,7 @@
 Parsers are deliberately tolerant line scanners: they never execute anything, never
 install, and only return packages in the ``watched`` set, each with a 1-based line.
 """
+
 from __future__ import annotations
 
 import json
@@ -10,7 +11,14 @@ import re
 from dataclasses import dataclass
 from posixpath import basename, dirname
 
-LOCKFILE_NAMES = ("package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "gradle.lockfile")
+LOCKFILE_NAMES = (
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "bun.lock",
+    "gradle.lockfile",
+)
 MANIFEST_NAME = "package.json"
 JAVA_MANIFEST_NAMES = ("pom.xml", "build.gradle", "build.gradle.kts", "libs.versions.toml")
 DEPENDENCY_FIELDS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
@@ -45,7 +53,10 @@ def is_manifest(path: str) -> bool:
 
 def excluded(path: str) -> bool:
     parts = path.split("/")
-    return any(part in ("node_modules", ".git", "bower_components", ".next", ".yarn", ".gradle", ".m2") for part in parts[:-1])
+    return any(
+        part in ("node_modules", ".git", "bower_components", ".next", ".yarn", ".gradle", ".m2")
+        for part in parts[:-1]
+    )
 
 
 def _line_of(text: str, needle: str, start: int = 0) -> tuple[int, int]:
@@ -98,7 +109,12 @@ def parse_yarn_lock(text: str, file: str, watched: frozenset[str]) -> list[Resol
     names: list[str] = []
     header_line = 0
     for number, line in enumerate(text.splitlines(), 1):
-        if line and not line[0].isspace() and line.rstrip().endswith(":") and not line.startswith("#"):
+        if (
+            line
+            and not line[0].isspace()
+            and line.rstrip().endswith(":")
+            and not line.startswith("#")
+        ):
             names = [_name_from_spec(spec) for spec in line.rstrip()[:-1].split(",")]
             names = [name for name in dict.fromkeys(names) if name in watched]
             header_line = number
@@ -112,7 +128,9 @@ def parse_yarn_lock(text: str, file: str, watched: frozenset[str]) -> list[Resol
 
 
 # pnpm v5 "/next/15.1.0:", v6-8 "/next@15.1.0(react@19.0.0):", v9 "next@15.1.0:" (quoted when scoped).
-_PNPM_KEY = re.compile(r"""^ {2}['"]?/?((?:@[^/@\s'"]+/)?[^/@\s'"(]+)[@/](\d+\.\d+\.\d+[^:('"\s_]*)""")
+_PNPM_KEY = re.compile(
+    r"""^ {2}['"]?/?((?:@[^/@\s'"]+/)?[^/@\s'"(]+)[@/](\d+\.\d+\.\d+[^:('"\s_]*)"""
+)
 
 
 def parse_pnpm_lock(text: str, file: str, watched: frozenset[str]) -> list[Resolved]:
@@ -196,7 +214,9 @@ def parse_pom(text: str, file: str, watched: frozenset[str]) -> tuple[list[Decla
         key = _java_key(group, artifact)
         if key in watched and version and "${" not in version:
             exact = not any(ch in version for ch in "[](),")
-            found.append(Declared(key, version, file, clean.count("\n", 0, start) + 1, field, pinned=exact))
+            found.append(
+                Declared(key, version, file, clean.count("\n", 0, start) + 1, field, pinned=exact)
+            )
 
     for match in re.finditer(r"<parent>(.*?)</parent>", clean, re.S):
         add(match.group(1), match.start(), "parent")
@@ -207,10 +227,19 @@ def parse_pom(text: str, file: str, watched: frozenset[str]) -> tuple[list[Decla
 
 
 _GRADLE_STRING = re.compile(r"""["']([\w.-]+):([\w.-]+):([^"'@:\s]+)(?:@\w+)?["']""")
-_GRADLE_MAP = re.compile(r"""group\s*[:=]\s*["']([\w.-]+)["']\s*,\s*name\s*[:=]\s*["']([\w.-]+)["']\s*,\s*version\s*[:=]\s*["']([^"']+)["']""")
-_GRADLE_BOOT_PLUGIN = re.compile(r"""id\s*\(?\s*["']org\.springframework\.boot["']\s*\)?\s*version\s*\(?\s*["']([^"']+)["']""")
-_GRADLE_VAR = re.compile(r"""(?:^|[\s{;])(?:def\s+|val\s+|var\s+|set\(\s*["'])?([A-Za-z_][\w.]*)["']?\s*[=,]\s*["']([\w.+-]+)["']""", re.M)
-_GRADLE_WAR = re.compile(r"""id\s*\(?\s*["']war["']|apply\s+plugin\s*:\s*["']war["']|^\s*war\s*\{""", re.M)
+_GRADLE_MAP = re.compile(
+    r"""group\s*[:=]\s*["']([\w.-]+)["']\s*,\s*name\s*[:=]\s*["']([\w.-]+)["']\s*,\s*version\s*[:=]\s*["']([^"']+)["']"""
+)
+_GRADLE_BOOT_PLUGIN = re.compile(
+    r"""id\s*\(?\s*["']org\.springframework\.boot["']\s*\)?\s*version\s*\(?\s*["']([^"']+)["']"""
+)
+_GRADLE_VAR = re.compile(
+    r"""(?:^|[\s{;])(?:def\s+|val\s+|var\s+|set\(\s*["'])?([A-Za-z_][\w.]*)["']?\s*[=,]\s*["']([\w.+-]+)["']""",
+    re.M,
+)
+_GRADLE_WAR = re.compile(
+    r"""id\s*\(?\s*["']war["']|apply\s+plugin\s*:\s*["']war["']|^\s*war\s*\{""", re.M
+)
 
 
 def parse_gradle(text: str, file: str, watched: frozenset[str]) -> tuple[list[Declared], dict]:
@@ -236,7 +265,9 @@ def parse_gradle(text: str, file: str, watched: frozenset[str]) -> tuple[list[De
     return found, {"war": bool(_GRADLE_WAR.search(text))}
 
 
-def parse_version_catalog(text: str, file: str, watched: frozenset[str]) -> tuple[list[Declared], dict]:
+def parse_version_catalog(
+    text: str, file: str, watched: frozenset[str]
+) -> tuple[list[Declared], dict]:
     versions, section = {}, ""
     for line in text.splitlines():
         header = re.match(r"^\s*\[([\w.-]+)\]", line)
@@ -253,7 +284,9 @@ def parse_version_catalog(text: str, file: str, watched: frozenset[str]) -> tupl
         if module:
             ref = re.search(r"""version\.ref\s*=\s*["']([\w.-]+)["']""", line)
             literal = re.search(r"""version\s*=\s*["']([^"']+)["']""", line)
-            version = versions.get(ref.group(1), "") if ref else (literal.group(1) if literal else "")
+            version = (
+                versions.get(ref.group(1), "") if ref else (literal.group(1) if literal else "")
+            )
             group, artifact = module.groups()
         elif short:
             group, artifact, version = short.groups()
@@ -265,10 +298,16 @@ def parse_version_catalog(text: str, file: str, watched: frozenset[str]) -> tupl
     return found, {"war": False}
 
 
-_JAR = re.compile(r"(?:^|/)(log4j-core|spring-beans|spring-webmvc|spring-webflux|commons-text)-(\d[\w.]*?(?:-[\w.]+)?)\.jar$")
-_JAR_GROUPS = {"log4j-core": "org.apache.logging.log4j", "spring-beans": "org.springframework",
-               "spring-webmvc": "org.springframework", "spring-webflux": "org.springframework",
-               "commons-text": "org.apache.commons"}
+_JAR = re.compile(
+    r"(?:^|/)(log4j-core|spring-beans|spring-webmvc|spring-webflux|commons-text)-(\d[\w.]*?(?:-[\w.]+)?)\.jar$"
+)
+_JAR_GROUPS = {
+    "log4j-core": "org.apache.logging.log4j",
+    "spring-beans": "org.springframework",
+    "spring-webmvc": "org.springframework",
+    "spring-webflux": "org.springframework",
+    "commons-text": "org.apache.commons",
+}
 
 
 def jar_artifacts(paths, watched: frozenset[str]) -> list[Resolved]:

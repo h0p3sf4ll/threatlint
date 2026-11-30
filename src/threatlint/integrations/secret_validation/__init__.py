@@ -5,7 +5,28 @@ and must stay inside the safety contract in `base`: fixed provider hosts, read-o
 and masked output. Without a validator, credential validity is reported UNVERIFIED.
 """
 
-from threatlint.integrations.secret_validation.base import (INVALID, KIND, STATUSES, UNVERIFIED, VALID, Candidate, Result,
-                                                             SecretValidator, fingerprint, mask)
+from threatlint.integrations.secret_validation.base import (
+    INVALID,
+    KIND,
+    STATUSES,
+    UNVERIFIED,
+    VALID,
+    Candidate,
+    Result,
+    SecretValidator,
+    fingerprint,
+    mask,
+)
 
-__all__ = ["INVALID", "KIND", "STATUSES", "UNVERIFIED", "VALID", "Candidate", "Result", "SecretValidator", "fingerprint", "mask"]
+__all__ = [
+    "INVALID",
+    "KIND",
+    "STATUSES",
+    "UNVERIFIED",
+    "VALID",
+    "Candidate",
+    "Result",
+    "SecretValidator",
+    "fingerprint",
+    "mask",
+]

@@ -19,25 +19,25 @@ from .terminal import _bold, _red
 
 
 _MODE_TO_AGENT: dict[str, str] = {
-    "threat-model":      "appsec-threat-modeler",
+    "threat-model": "appsec-threat-modeler",
     "threat-model-deep": "appsec-threat-modeler",
-    "security-review":   "appsec-code-reviewer",
-    "secrets-scan":      "appsec-secrets-scanner",
-    "iac-review":        "appsec-iac-reviewer",
-    "cicd-audit":        "appsec-cicd-auditor",
-    "dependency-audit":  "appsec-dependency-auditor",
-    "api-security":      "appsec-api-security-reviewer",
-    "auth-review":       "appsec-auth-reviewer",
-    "fp-review":         "appsec-fp-reviewer",
-    "compliance-check":  "appsec-compliance-checker",
-    "attack-tree":       "appsec-attack-tree",
-    "red-team":          "appsec-red-team",
-    "threat-delta":      "appsec-threat-delta",
-    "verify-fix":        "appsec-verify-fix",
-    "runtime-review":    "appsec-runtime-reviewer",
+    "security-review": "appsec-code-reviewer",
+    "secrets-scan": "appsec-secrets-scanner",
+    "iac-review": "appsec-iac-reviewer",
+    "cicd-audit": "appsec-cicd-auditor",
+    "dependency-audit": "appsec-dependency-auditor",
+    "api-security": "appsec-api-security-reviewer",
+    "auth-review": "appsec-auth-reviewer",
+    "fp-review": "appsec-fp-reviewer",
+    "compliance-check": "appsec-compliance-checker",
+    "attack-tree": "appsec-attack-tree",
+    "red-team": "appsec-red-team",
+    "threat-delta": "appsec-threat-delta",
+    "verify-fix": "appsec-verify-fix",
+    "runtime-review": "appsec-runtime-reviewer",
     "business-logic-review": "appsec-business-logic-reviewer",
     "client-security-review": "appsec-client-security-reviewer",
-    "crypto-review":     "appsec-crypto-reviewer",
+    "crypto-review": "appsec-crypto-reviewer",
     "ai-security-review": "appsec-ai-security-reviewer",
     "security-test-plan": "appsec-security-test-planner",
     "secure-codegen-review": "appsec-secure-codegen-reviewer",
@@ -63,16 +63,39 @@ _GEMINI_DEFAULT_MODEL = "gemini-3.8-flash"
 _ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
 
 
-_RUN_PROVIDERS = ("lmstudio", "openai", "gemini", "claude", "claude-code", "codex", "copilot", "bedrock", "daybreak", "daybreak-bedrock")
+_RUN_PROVIDERS = (
+    "lmstudio",
+    "openai",
+    "gemini",
+    "claude",
+    "claude-code",
+    "codex",
+    "copilot",
+    "bedrock",
+    "daybreak",
+    "daybreak-bedrock",
+)
 
 
-_API_KEY_ENV = {"openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY", "claude": "ANTHROPIC_API_KEY", "daybreak": "OPENAI_API_KEY"}
+_API_KEY_ENV = {
+    "openai": "OPENAI_API_KEY",
+    "gemini": "GEMINI_API_KEY",
+    "claude": "ANTHROPIC_API_KEY",
+    "daybreak": "OPENAI_API_KEY",
+}
 
 
-_PROVIDER_LABEL = {"openai": "OpenAI", "gemini": "Google Gemini", "claude": "Anthropic (Claude)", "claude-code": "Claude Code (your login)",
-                   "codex": "Codex (your login)", "copilot": "GitHub Copilot CLI (your login)",
-                   "bedrock": "Amazon Bedrock (Claude API key)", "daybreak": "Daybreak Blue (OpenAI API)",
-                   "daybreak-bedrock": "Daybreak Blue (Amazon Bedrock API key)"}
+_PROVIDER_LABEL = {
+    "openai": "OpenAI",
+    "gemini": "Google Gemini",
+    "claude": "Anthropic (Claude)",
+    "claude-code": "Claude Code (your login)",
+    "codex": "Codex (your login)",
+    "copilot": "GitHub Copilot CLI (your login)",
+    "bedrock": "Amazon Bedrock (Claude API key)",
+    "daybreak": "Daybreak Blue (OpenAI API)",
+    "daybreak-bedrock": "Daybreak Blue (Amazon Bedrock API key)",
+}
 
 
 def _default_run_model(provider: str, explicit: str | None = "") -> str:
@@ -85,6 +108,7 @@ def _default_run_model(provider: str, explicit: str | None = "") -> str:
         return "gpt-6-sol"
     if provider == "daybreak-bedrock":
         from .bedrock import DAYBREAK_BLUE_MODEL  # noqa: PLC0415
+
         return DAYBREAK_BLUE_MODEL
     if provider == "gemini":
         return _GEMINI_DEFAULT_MODEL
@@ -96,7 +120,10 @@ def _resolve_agent_file(mode: str) -> tuple[str, Path] | None:
     agent_name = _MODE_TO_AGENT.get(mode)
     if not agent_name:
         return None
-    for candidate in (_AGENTS_SRC / f"{agent_name}.md", Path.home() / _CLAUDE_DIR / "agents" / f"{agent_name}.md"):
+    for candidate in (
+        _AGENTS_SRC / f"{agent_name}.md",
+        Path.home() / _CLAUDE_DIR / "agents" / f"{agent_name}.md",
+    ):
         if candidate.exists():
             return agent_name, candidate
     return None
@@ -105,9 +132,11 @@ def _resolve_agent_file(mode: str) -> tuple[str, Path] | None:
 _SEMGREP_AGENTS = frozenset({"appsec-fp-reviewer"})
 
 
-_SEMGREP_INSTALL = ("Install Semgrep CLI before running this review, then retry:\n"
-                    "  python3 -m pip install semgrep     (or: brew install semgrep)\n"
-                    "  semgrep --version")
+_SEMGREP_INSTALL = (
+    "Install Semgrep CLI before running this review, then retry:\n"
+    "  python3 -m pip install semgrep     (or: brew install semgrep)\n"
+    "  semgrep --version"
+)
 
 
 def _semgrep_version() -> str | None:
@@ -127,10 +156,16 @@ def _semgrep_version() -> str | None:
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return result.stdout.strip().splitlines()[0] if result.returncode == 0 and result.stdout.strip() else None
+    return (
+        result.stdout.strip().splitlines()[0]
+        if result.returncode == 0 and result.stdout.strip()
+        else None
+    )
 
 
-def _build_run_message(args: argparse.Namespace, repo_root: str, avits: tuple[str, str] | None = None) -> str:
+def _build_run_message(
+    args: argparse.Namespace, repo_root: str, avits: tuple[str, str] | None = None
+) -> str:
     """Assemble the user message; raises OSError/ValueError when a findings file is unusable."""
     mode = args.mode
     message = f"The repository to analyze is located at: {repo_root}\n"
@@ -138,22 +173,29 @@ def _build_run_message(args: argparse.Namespace, repo_root: str, avits: tuple[st
         message += findings_context(args.findings)
     if avits:
         message += findings_text(*avits)
-        message += ("\nTriage every AVIT above as one finding in a single cohesive report, keeping each AVIT number"
-                    " as the original finding ID. Locate the flagged code in this repository from the AVIT fields.\n")
+        message += (
+            "\nTriage every AVIT above as one finding in a single cohesive report, keeping each AVIT number"
+            " as the original finding ID. Locate the flagged code in this repository from the AVIT fields.\n"
+        )
     if getattr(args, "semgrep_version", None):
-        message += (f"\nInstalled Semgrep CLI version: {args.semgrep_version}. "
-                    "Use Semgrep Pro (--pro) for new scans and rule validation; never silently fall back to OSS. "
-                    "CLI installation does not establish the engine used by an imported scan. "
-                    "Report the original scan engine only from its execution evidence or artifact metadata; "
-                    "when unavailable, say engine not recorded. For local scans use `semgrep scan`, "
-                    "--metrics=off --disable-version-check --no-secrets-validation; do not upload findings.\n")
+        message += (
+            f"\nInstalled Semgrep CLI version: {args.semgrep_version}. "
+            "Use Semgrep Pro (--pro) for new scans and rule validation; never silently fall back to OSS. "
+            "CLI installation does not establish the engine used by an imported scan. "
+            "Report the original scan engine only from its execution evidence or artifact metadata; "
+            "when unavailable, say engine not recorded. For local scans use `semgrep scan`, "
+            "--metrics=off --disable-version-check --no-secrets-validation; do not upload findings.\n"
+        )
     if getattr(args, "target", ""):
         message += f"\nFocus area / target: {args.target}\n"
     if getattr(args, "deep", False) or mode == "threat-model-deep":
         message += "\nPerform a thorough, deep-dive analysis.\n"
     if mode == "security-review" and getattr(args, "base", None):
         message += f"\nReview commit range: {args.base}..{getattr(args, 'head', None) or 'HEAD'}\n"
-    return message + "\nBegin your full analysis now and produce the complete report as specified in your instructions."
+    return (
+        message
+        + "\nBegin your full analysis now and produce the complete report as specified in your instructions."
+    )
 
 
 def _resolve_provider(
@@ -169,9 +211,14 @@ def _resolve_provider(
         return None
     if provider == "daybreak-bedrock":
         from . import bedrock  # noqa: PLC0415
+
         model = _default_run_model(provider, getattr(args, "model", ""))
         if model != bedrock.DAYBREAK_BLUE_MODEL:
-            print(_red(f"ERROR: Daybreak Blue on Bedrock requires model {bedrock.DAYBREAK_BLUE_MODEL}."))
+            print(
+                _red(
+                    f"ERROR: Daybreak Blue on Bedrock requires model {bedrock.DAYBREAK_BLUE_MODEL}."
+                )
+            )
             return None
         region = (getattr(args, "bedrock_region", "") or bedrock.DAYBREAK_BLUE_REGION).strip()
         try:
@@ -181,19 +228,35 @@ def _resolve_provider(
             print(_red(f"ERROR: {exc}"))
             return None
         return provider, base_url, selected.api_key
-    if provider == "daybreak" and _default_run_model(provider, getattr(args, "model", "")) != "gpt-6-sol":
-        print(_red("ERROR: Daybreak Blue via OpenAI currently uses gpt-6-sol. "
-                   "Choose --model gpt-6-sol or omit --model."))
+    if (
+        provider == "daybreak"
+        and _default_run_model(provider, getattr(args, "model", "")) != "gpt-6-sol"
+    ):
+        print(
+            _red(
+                "ERROR: Daybreak Blue via OpenAI currently uses gpt-6-sol. "
+                "Choose --model gpt-6-sol or omit --model."
+            )
+        )
         return None
     if provider == "bedrock":
         from . import bedrock  # noqa: PLC0415
+
         if not (getattr(args, "model", "") or "").strip():
-            print(_red("ERROR: Bedrock requires --model with the exact Bedrock model or inference profile ID. "
-                       "Choose one available to your AWS account and region."))
+            print(
+                _red(
+                    "ERROR: Bedrock requires --model with the exact Bedrock model or inference profile ID. "
+                    "Choose one available to your AWS account and region."
+                )
+            )
             return None
         if (getattr(args, "model", "") or "").strip().startswith("openai."):
-            print(_red("ERROR: Use --provider daybreak-bedrock for the Daybreak Blue OpenAI model; "
-                       "--provider bedrock uses the Claude Messages API."))
+            print(
+                _red(
+                    "ERROR: Use --provider daybreak-bedrock for the Daybreak Blue OpenAI model; "
+                    "--provider bedrock uses the Claude Messages API."
+                )
+            )
             return None
         try:
             selected = bedrock.configuration(api_key, getattr(args, "bedrock_region", "") or "")
@@ -203,44 +266,81 @@ def _resolve_provider(
         return provider, selected.messages_url, selected.api_key
     if provider == "claude-code":
         from . import claude_code  # noqa: PLC0415
+
         status = claude_code.login_status()
         if not status.installed:
-            print(_red("ERROR: Claude Code is not installed. Install it, run `claude` once to sign in, then retry."))
+            print(
+                _red(
+                    "ERROR: Claude Code is not installed. Install it, run `claude` once to sign in, then retry."
+                )
+            )
             return None
         if not status.logged_in:
-            print(_red("ERROR: Claude Code is not signed in. Run `claude` in a terminal and sign in, then retry."))
+            print(
+                _red(
+                    "ERROR: Claude Code is not signed in. Run `claude` in a terminal and sign in, then retry."
+                )
+            )
             return None
         return provider, "", ""
     if provider == "codex":
         from . import codex_cli  # noqa: PLC0415
+
         if api_key:
-            print(_red("ERROR: --provider codex uses your Codex login and does not accept --api-key."))
+            print(
+                _red("ERROR: --provider codex uses your Codex login and does not accept --api-key.")
+            )
             return None
         status = codex_cli.login_status()
         if not status.installed:
             print(_red("ERROR: Codex CLI is not installed. Install Codex and sign in, then retry."))
             return None
         if not status.logged_in:
-            print(_red("ERROR: Codex is not signed in. Run `codex login` or open Codex and sign in, then retry."))
+            print(
+                _red(
+                    "ERROR: Codex is not signed in. Run `codex login` or open Codex and sign in, then retry."
+                )
+            )
             return None
         return provider, "", ""
     if provider == "copilot":
         from . import copilot_cli  # noqa: PLC0415
+
         if api_key:
-            print(_red("ERROR: --provider copilot uses the Copilot CLI login and does not accept --api-key."))
+            print(
+                _red(
+                    "ERROR: --provider copilot uses the Copilot CLI login and does not accept --api-key."
+                )
+            )
             return None
         if not copilot_cli.login_status().installed:
-            print(_red("ERROR: Copilot CLI is not installed. Install it and run `copilot login`, then retry."))
+            print(
+                _red(
+                    "ERROR: Copilot CLI is not installed. Install it and run `copilot login`, then retry."
+                )
+            )
             return None
         return provider, "", ""
     if provider in _API_KEY_ENV:
-        api_key = api_key or os.environ.get(_API_KEY_ENV[provider], "") or (os.environ.get("GOOGLE_API_KEY", "") if provider == "gemini" else "")
+        api_key = (
+            api_key
+            or os.environ.get(_API_KEY_ENV[provider], "")
+            or (os.environ.get("GOOGLE_API_KEY", "") if provider == "gemini" else "")
+        )
         if not api_key:
-            print(_red(f"ERROR: {_PROVIDER_LABEL[provider]} API key required. Pass --api-key or set {_API_KEY_ENV[provider]}."))
+            print(
+                _red(
+                    f"ERROR: {_PROVIDER_LABEL[provider]} API key required. Pass --api-key or set {_API_KEY_ENV[provider]}."
+                )
+            )
             return None
         if provider == "gemini":
             return provider, _GEMINI_BASE_URL, api_key
-        return provider, _OPENAI_BASE_URL if provider in ("openai", "daybreak") else _ANTHROPIC_BASE_URL, api_key
+        return (
+            provider,
+            _OPENAI_BASE_URL if provider in ("openai", "daybreak") else _ANTHROPIC_BASE_URL,
+            api_key,
+        )
     base_url = args.base_url.rstrip("/")
     if not (list_models or _lmstudio_models)(base_url):
         print(_red("ERROR: LM Studio (Bionic) is not running or no model is loaded."))
@@ -266,5 +366,7 @@ def _load_requested_avits(args: argparse.Namespace, mode: str) -> tuple[str, str
     if not numbers:
         return None
     if mode != "fp-review":
-        raise ServiceNowError("--avit and --avit-file are only supported with `threatlint run fp-review`")
+        raise ServiceNowError(
+            "--avit and --avit-file are only supported with `threatlint run fp-review`"
+        )
     return collect_avits(args, numbers)

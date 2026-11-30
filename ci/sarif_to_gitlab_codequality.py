@@ -8,6 +8,7 @@ Severity: Threatlint's own label (CRITICAL/HIGH/MEDIUM/LOW/INFO) maps to blocker
 tools fall back to security-severity scores, then the SARIF level. A missing, oversized or invalid SARIF file still
 produces an empty report ([]), so the artifact always exists; the exit code is 1 only for unusable input.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -22,8 +23,14 @@ import urllib.parse
 MAX_INPUT = 20 * 1024 * 1024
 MAX_ISSUES = 5000
 MAX_DESCRIPTION = 1000
-THREATLINT_SEVERITY = {"CRITICAL": "blocker", "HIGH": "critical", "MEDIUM": "major", "LOW": "minor",
-                       "INFO": "info", "INFORMATIONAL": "info"}
+THREATLINT_SEVERITY = {
+    "CRITICAL": "blocker",
+    "HIGH": "critical",
+    "MEDIUM": "major",
+    "LOW": "minor",
+    "INFO": "info",
+    "INFORMATIONAL": "info",
+}
 SARIF_LEVEL = {"error": "critical", "warning": "major", "note": "minor", "none": "info"}
 _DRIVE = re.compile(r"^/?([A-Za-z]:/)")
 
@@ -71,7 +78,9 @@ def _is_absolute(path: str) -> bool:
 
 def _uri_to_path(uri: str) -> str:
     parsed = urllib.parse.urlsplit(uri)
-    if len(parsed.scheme) > 1:          # file:///builds/x, https://host/x; a one-letter "scheme" is a Windows drive
+    if (
+        len(parsed.scheme) > 1
+    ):  # file:///builds/x, https://host/x; a one-letter "scheme" is a Windows drive
         path = urllib.parse.unquote(parsed.path)
     else:
         path = urllib.parse.unquote(uri)
@@ -90,9 +99,11 @@ def relative_path(uri: str, root: str, base: str = "") -> str:
         fold = bool(_DRIVE.match(root))  # Windows paths compare case-insensitively
         candidate, prefix = (path.lower(), root.lower()) if fold else (path, root)
         if root and (candidate == prefix or candidate.startswith(prefix + "/")):
-            path = path[len(root):]
+            path = path[len(root) :]
         else:
-            path = _DRIVE.sub("", path)  # outside the repository: keep the tail, not the runner's absolute path
+            path = _DRIVE.sub(
+                "", path
+            )  # outside the repository: keep the tail, not the runner's absolute path
     path = posixpath.normpath(path.lstrip("/")) if path.strip("/") else "."
     while path.startswith("../"):
         path = path[3:]
@@ -107,7 +118,10 @@ def _line(region: dict) -> int:
 def _suppressed(result: dict) -> bool:
     if result.get("kind") in ("pass", "notApplicable"):
         return True
-    return any(isinstance(s, dict) and s.get("status", "accepted") == "accepted" for s in _list(result.get("suppressions")))
+    return any(
+        isinstance(s, dict) and s.get("status", "accepted") == "accepted"
+        for s in _list(result.get("suppressions"))
+    )
 
 
 def _rule_for(result: dict, rules: list, by_id: dict) -> dict:
@@ -131,7 +145,9 @@ def _location(result: dict, run: dict, root: str, default_path: str):
             uri = artifact.get("uri")
         if isinstance(uri, str) and uri.strip():
             base = _dict(bases.get(artifact.get("uriBaseId"))).get("uri")
-            return relative_path(uri, root, base if isinstance(base, str) else ""), _line(_dict(physical.get("region")))
+            return relative_path(uri, root, base if isinstance(base, str) else ""), _line(
+                _dict(physical.get("region"))
+            )
     return default_path, 1
 
 
@@ -139,11 +155,19 @@ def _description(result: dict, rule: dict, check: str) -> str:
     message = _text(result.get("message"))
     if not message:
         message_id = _dict(result.get("message")).get("id")
-        message = _text(_dict(rule.get("messageStrings")).get(message_id)) if isinstance(message_id, str) else ""
+        message = (
+            _text(_dict(rule.get("messageStrings")).get(message_id))
+            if isinstance(message_id, str)
+            else ""
+        )
     title = _text(rule.get("shortDescription")) or _text(rule.get("name"))
-    text = f"{title}: {message}" if title and message and title.lower() not in message.lower() else (message or title)
+    text = (
+        f"{title}: {message}"
+        if title and message and title.lower() not in message.lower()
+        else (message or title)
+    )
     text = f"[{check}] {text}" if text else check
-    return text if len(text) <= MAX_DESCRIPTION else text[:MAX_DESCRIPTION - 3] + "..."
+    return text if len(text) <= MAX_DESCRIPTION else text[: MAX_DESCRIPTION - 3] + "..."
 
 
 def convert(sarif, root: str, default_path: str = ".") -> list:
@@ -154,7 +178,11 @@ def convert(sarif, root: str, default_path: str = ".") -> list:
         driver = _dict(_dict(run.get("tool")).get("driver"))
         tool = str(driver.get("name") or "threatlint")[:100]
         rules = _list(driver.get("rules"))
-        by_id = {rule.get("id"): rule for rule in rules if isinstance(rule, dict) and isinstance(rule.get("id"), str)}
+        by_id = {
+            rule.get("id"): rule
+            for rule in rules
+            if isinstance(rule, dict) and isinstance(rule.get("id"), str)
+        }
         for result in _list(run.get("results")):
             if len(issues) >= MAX_ISSUES:
                 print(f"Code Quality: kept the first {MAX_ISSUES} results.", file=sys.stderr)
@@ -167,25 +195,36 @@ def convert(sarif, root: str, default_path: str = ".") -> list:
             description = _description(result, rule, check)
             stable = result.get("fingerprints") or result.get("partialFingerprints")
             if isinstance(stable, dict) and stable:
-                material = [tool, check, path, json.dumps(sorted((str(k), str(v)) for k, v in stable.items()))]
+                material = [
+                    tool,
+                    check,
+                    path,
+                    json.dumps(sorted((str(k), str(v)) for k, v in stable.items())),
+                ]
             else:
                 material = [tool, check, path, str(line), description]
             fingerprint = hashlib.sha256("\x1f".join(material).encode("utf-8")).hexdigest()
             occurrence = 1
-            while fingerprint in seen:  # GitLab collapses equal fingerprints; keep repeated findings distinct
+            while (
+                fingerprint in seen
+            ):  # GitLab collapses equal fingerprints; keep repeated findings distinct
                 occurrence += 1
-                fingerprint = hashlib.sha256(f"{fingerprint}\x1f{occurrence}".encode("utf-8")).hexdigest()
+                fingerprint = hashlib.sha256(
+                    f"{fingerprint}\x1f{occurrence}".encode("utf-8")
+                ).hexdigest()
             seen.add(fingerprint)
-            issues.append({
-                "type": "issue",
-                "check_name": check,
-                "description": description,
-                "categories": ["Security"],
-                "severity": severity_for(result, rule),
-                "fingerprint": fingerprint,
-                "engine_name": tool,
-                "location": {"path": path, "lines": {"begin": line}},
-            })
+            issues.append(
+                {
+                    "type": "issue",
+                    "check_name": check,
+                    "description": description,
+                    "categories": ["Security"],
+                    "severity": severity_for(result, rule),
+                    "fingerprint": fingerprint,
+                    "engine_name": tool,
+                    "location": {"path": path, "lines": {"begin": line}},
+                }
+            )
     return issues
 
 
@@ -209,12 +248,19 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sarif", required=True)
     parser.add_argument("--output", required=True)
-    parser.add_argument("--root", default=os.environ.get("CI_PROJECT_DIR") or os.getcwd(),
-                        help="repository root that location paths are made relative to (default: CI_PROJECT_DIR or cwd)")
+    parser.add_argument(
+        "--root",
+        default=os.environ.get("CI_PROJECT_DIR") or os.getcwd(),
+        help="repository root that location paths are made relative to (default: CI_PROJECT_DIR or cwd)",
+    )
     args = parser.parse_args(argv)
     sarif, problem = load(args.sarif)
     root = os.path.abspath(args.root)
-    issues = convert(sarif, root, relative_path(os.path.abspath(args.sarif), root)) if sarif is not None else []
+    issues = (
+        convert(sarif, root, relative_path(os.path.abspath(args.sarif), root))
+        if sarif is not None
+        else []
+    )
     if problem:
         print(f"Code Quality: {problem}; writing an empty report.", file=sys.stderr)
     elif sarif is None:

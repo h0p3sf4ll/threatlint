@@ -28,7 +28,12 @@ def evaluate(findings: list[dict]) -> dict:
     """The gate result for one stage's findings: whether a CRITICAL or HIGH tripped it, with the counts."""
     counts = severity_counts(findings)
     blocking = sum(counts[severity] for severity in BLOCKING)
-    return {"threshold": "CRITICAL or HIGH", "tripped": blocking > 0, "blocking": blocking, "counts": counts}
+    return {
+        "threshold": "CRITICAL or HIGH",
+        "tripped": blocking > 0,
+        "blocking": blocking,
+        "counts": counts,
+    }
 
 
 def verdict(stages: list[dict]) -> tuple[str, str | None]:

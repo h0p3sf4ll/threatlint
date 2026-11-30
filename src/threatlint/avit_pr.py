@@ -47,52 +47,103 @@ def _summary(value: str) -> str:
     return text
 
 
-def _git(repo: Path, args: list[str], *, data: bytes | None = None, extra: dict | None = None,
-         allow_failure: bool = False) -> bytes:
+def _git(
+    repo: Path,
+    args: list[str],
+    *,
+    data: bytes | None = None,
+    extra: dict | None = None,
+    allow_failure: bool = False,
+) -> bytes:
     # Do not pass AWS, PAT, provider, or user Git configuration to child processes.
-    env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "TMP", "TEMP") if key in os.environ}
-    env.update({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_NO_REPLACE_OBJECTS": "1", "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0",
-                "GIT_ATTR_NOSYSTEM": "1", "GIT_NO_LAZY_FETCH": "1"})
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "SYSTEMROOT", "WINDIR", "TMP", "TEMP")
+        if key in os.environ
+    }
+    env.update(
+        {
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_NO_REPLACE_OBJECTS": "1",
+            "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_ATTR_NOSYSTEM": "1",
+            "GIT_NO_LAZY_FETCH": "1",
+        }
+    )
     env.update(extra or {})
-    command = ["git", "--no-pager", "-C", str(repo), "-c", "core.fsmonitor=false",
-               "-c", f"core.hooksPath={os.devnull}", "-c", f"core.attributesFile={os.devnull}", *args]
+    command = [
+        "git",
+        "--no-pager",
+        "-C",
+        str(repo),
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        f"core.hooksPath={os.devnull}",
+        "-c",
+        f"core.attributesFile={os.devnull}",
+        *args,
+    ]
     try:
-        result = subprocess.run(command, input=data, capture_output=True, timeout=30, check=False, env=env)
+        result = subprocess.run(
+            command, input=data, capture_output=True, timeout=30, check=False, env=env
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ResolveError("Could not validate the proposed fix with Git") from exc
     if result.returncode and not allow_failure:
         # Git diagnostics can echo source lines or repository credentials.
-        raise ResolveError("The proposed fix could not be validated against the clean reviewed checkout")
+        raise ResolveError(
+            "The proposed fix could not be validated against the clean reviewed checkout"
+        )
     return result.stdout
 
 
 def _patch(report: str) -> str:
-    markers = list(re.finditer(
-        r"(?im)^ {0,3}(?:[-*+][ \t]+)?(?:\*\*Proposed fix patch(?:\*\*[ \t]*:|[ \t]*:\*\*)"
-        r"|#{2,6}[ \t]+Proposed fix patch[ \t]*:?)[ \t]*$", _structure(report),
-    ))
+    markers = list(
+        re.finditer(
+            r"(?im)^ {0,3}(?:[-*+][ \t]+)?(?:\*\*Proposed fix patch(?:\*\*[ \t]*:|[ \t]*:\*\*)"
+            r"|#{2,6}[ \t]+Proposed fix patch[ \t]*:?)[ \t]*$",
+            _structure(report),
+        )
+    )
     if not markers:
         return ""
     if len(markers) != 1:
         raise ResolveError("The report needs exactly one complete Proposed fix patch diff block")
-    match = re.match(r"\n[ \t]*(?P<fence>`{3,}|~{3,})diff[ \t]*\n(?P<patch>.*?)^(?P=fence)[ \t]*$",
-                     report[markers[0].end():], re.M | re.S)
+    match = re.match(
+        r"\n[ \t]*(?P<fence>`{3,}|~{3,})diff[ \t]*\n(?P<patch>.*?)^(?P=fence)[ \t]*$",
+        report[markers[0].end() :],
+        re.M | re.S,
+    )
     if not match:
         raise ResolveError("The report needs exactly one complete Proposed fix patch diff block")
     patch = match["patch"]
     if not patch.strip() or len(patch.encode()) > _MAX_PATCH or "\x00" in patch:
         raise ResolveError("The proposed fix patch is empty, binary, or too large")
     if _SECRET.search(patch) or "[REDACTED]" in patch:
-        raise ResolveError("The proposed fix contains credential-like or redacted content; prepare a safe patch manually")
+        raise ResolveError(
+            "The proposed fix contains credential-like or redacted content; prepare a safe patch manually"
+        )
     return patch
 
 
 def _path(value: str, repo: Path) -> str:
     path = PurePosixPath(value)
-    if (not value or path.is_absolute() or str(path) != value or "\\" in value
-            or any(ord(char) < 32 or ord(char) == 127 for char in value)
-            or any(part in (".", "..") or part.casefold() in (".git", ".gitmodules", ".gitattributes", ".gitconfig", ".lfsconfig") for part in path.parts)):
+    if (
+        not value
+        or path.is_absolute()
+        or str(path) != value
+        or "\\" in value
+        or any(ord(char) < 32 or ord(char) == 127 for char in value)
+        or any(
+            part in (".", "..")
+            or part.casefold()
+            in (".git", ".gitmodules", ".gitattributes", ".gitconfig", ".lfsconfig")
+            for part in path.parts
+        )
+    ):
         raise ResolveError("The proposed fix contains an unsupported file path")
     current = repo
     for part in path.parts:
@@ -115,20 +166,55 @@ def _prepare(repo: Path, patch: str, head: str) -> tuple[list[dict], str]:
         raise ResolveError("Binary, rename, copy, and file-mode changes are not supported")
     for mode in re.findall(r"(?m)^(?:new file mode|deleted file mode) (\d+)$", patch):
         if mode != "100644":
-            raise ResolveError("The proposed fix can only add or delete regular non-executable files")
+            raise ResolveError(
+                "The proposed fix can only add or delete regular non-executable files"
+            )
     for value in re.findall(r"(?m)^(?:---|\+\+\+) (.+)$", patch):
-        if value != "/dev/null" and (value[:2] not in ("a/", "b/") or _path(value[2:], repo) not in paths):
+        if value != "/dev/null" and (
+            value[:2] not in ("a/", "b/") or _path(value[2:], repo) not in paths
+        ):
             raise ResolveError("The proposed fix has inconsistent file headers")
     with tempfile.TemporaryDirectory(prefix="threatlint-fix-") as temporary:
         objects = Path(temporary) / "objects"
         objects.mkdir()
         source_objects = _git(repo, ["rev-parse", "--git-path", "objects"]).decode().strip()
-        extra = {"GIT_INDEX_FILE": str(Path(temporary) / "index"), "GIT_OBJECT_DIRECTORY": str(objects),
-                 "GIT_ALTERNATE_OBJECT_DIRECTORIES": str((repo / source_objects).resolve())}
+        extra = {
+            "GIT_INDEX_FILE": str(Path(temporary) / "index"),
+            "GIT_OBJECT_DIRECTORY": str(objects),
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": str((repo / source_objects).resolve()),
+        }
         _git(repo, ["read-tree", head], extra=extra)
-        _git(repo, ["apply", "--cached", "--check", "--whitespace=nowarn", "-"], data=patch.encode(), extra=extra)
-        _git(repo, ["apply", "--cached", "--whitespace=nowarn", "-"], data=patch.encode(), extra=extra)
-        changed = _git(repo, ["diff", "--cached", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", head, "--"], extra=extra).decode().split("\x00")[:-1]
+        _git(
+            repo,
+            ["apply", "--cached", "--check", "--whitespace=nowarn", "-"],
+            data=patch.encode(),
+            extra=extra,
+        )
+        _git(
+            repo,
+            ["apply", "--cached", "--whitespace=nowarn", "-"],
+            data=patch.encode(),
+            extra=extra,
+        )
+        changed = (
+            _git(
+                repo,
+                [
+                    "diff",
+                    "--cached",
+                    "--name-status",
+                    "--no-renames",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "-z",
+                    head,
+                    "--",
+                ],
+                extra=extra,
+            )
+            .decode()
+            .split("\x00")[:-1]
+        )
         if len(changed) % 2 or not changed or len(changed) // 2 > _MAX_FILES:
             raise ResolveError("The proposed fix produced no valid file changes")
         changes = []
@@ -137,9 +223,16 @@ def _prepare(repo: Path, patch: str, head: str) -> tuple[list[dict], str]:
                 raise ResolveError("The proposed fix produced unsupported file changes")
             old = _git(repo, ["ls-tree", head, "--", value]).decode().split()
             new = _git(repo, ["ls-files", "--stage", "--", value], extra=extra).decode().split()
-            if (old and old[0] not in ("100644", "100755")) or (new and new[0] not in ("100644", "100755")) or (old and new and old[0] != new[0]):
+            if (
+                (old and old[0] not in ("100644", "100755"))
+                or (new and new[0] not in ("100644", "100755"))
+                or (old and new and old[0] != new[0])
+            ):
                 raise ResolveError("The proposed fix cannot change file modes or non-regular files")
-            change = {"changeType": {"A": "add", "M": "edit", "D": "delete"}[action], "item": {"path": "/" + value}}
+            change = {
+                "changeType": {"A": "add", "M": "edit", "D": "delete"}[action],
+                "item": {"path": "/" + value},
+            }
             if action != "D":
                 if int(_git(repo, ["cat-file", "-s", new[1]], extra=extra)) > _MAX_FILE:
                     raise ResolveError("A proposed fix file exceeds the 1 MiB limit")
@@ -149,7 +242,9 @@ def _prepare(repo: Path, patch: str, head: str) -> tuple[list[dict], str]:
                 except UnicodeDecodeError as exc:
                     raise ResolveError("The proposed fix requires UTF-8 text files") from exc
                 if "\x00" in content or _SECRET.search(content):
-                    raise ResolveError("The proposed fix contains binary or credential-like content")
+                    raise ResolveError(
+                        "The proposed fix contains binary or credential-like content"
+                    )
                 change["newContent"] = {"content": content, "contentType": "rawtext"}
             changes.append(change)
         tree = _git(repo, ["write-tree"], extra=extra).decode().strip()
@@ -161,14 +256,30 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _request(base: str, pat: str, path: str = "", *, params: dict | None = None, body: dict | None = None,
-             method: str | None = None) -> dict:
+def _request(
+    base: str,
+    pat: str,
+    path: str = "",
+    *,
+    params: dict | None = None,
+    body: dict | None = None,
+    method: str | None = None,
+) -> dict:
     query = urllib.parse.urlencode({"api-version": "7.1", **(params or {})})
     encoded = json.dumps(body).encode() if body is not None else None
-    request = urllib.request.Request(f"{base}{path}?{query}", data=encoded, method=method,
-                                    headers={"Authorization": "Basic " + base64.b64encode(f":{pat}".encode()).decode(),
-                                             "Accept": "application/json", "Content-Type": "application/json"})
-    opener = urllib.request.build_opener(_NoRedirect(), urllib.request.HTTPSHandler(context=tls.ssl_context()))
+    request = urllib.request.Request(
+        f"{base}{path}?{query}",
+        data=encoded,
+        method=method,
+        headers={
+            "Authorization": "Basic " + base64.b64encode(f":{pat}".encode()).decode(),
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        },
+    )
+    opener = urllib.request.build_opener(
+        _NoRedirect(), urllib.request.HTTPSHandler(context=tls.ssl_context())
+    )
     try:
         try:
             with opener.open(request, timeout=45) as response:
@@ -182,31 +293,49 @@ def _request(base: str, pat: str, path: str = "", *, params: dict | None = None,
             raise ResolveError("Azure DevOps returned an oversized response")
         result = json.loads(data)
     except urllib.error.HTTPError as exc:
-        raise ResolveError(f"Azure DevOps PR operation failed (HTTP {exc.code}); check service-account Code write and PR permissions") from None
+        raise ResolveError(
+            f"Azure DevOps PR operation failed (HTTP {exc.code}); check service-account Code write and PR permissions"
+        ) from None
     except (urllib.error.URLError, TimeoutError, ValueError):
-        raise ResolveError("Azure DevOps PR operation failed; check connectivity and service-account access") from None
+        raise ResolveError(
+            "Azure DevOps PR operation failed; check connectivity and service-account access"
+        ) from None
     if not isinstance(result, dict):
         raise ResolveError("Azure DevOps returned an unreadable PR response")
     return result
 
 
-_AUTOMATION = re.compile(r"(?i)\[bot\]|\bbot\b|no-?reply|automation|pipeline|build[-_. ]?service|svc[-_.]|threatlint")
+_AUTOMATION = re.compile(
+    r"(?i)\[bot\]|\bbot\b|no-?reply|automation|pipeline|build[-_. ]?service|svc[-_.]|threatlint"
+)
 _MAX_REVIEWERS = 3
 
 
-def recent_authors(repo: Path, head: str, changes: list[dict], limit: int = _MAX_REVIEWERS * 2) -> list[tuple[str, str, str]]:
+def recent_authors(
+    repo: Path, head: str, changes: list[dict], limit: int = _MAX_REVIEWERS * 2
+) -> list[tuple[str, str, str]]:
     """(name, email, latest commit) of the people who most recently changed the files a fix touches; no bots.
 
     Files the fix adds have no history and contribute nothing.
     """
     paths = [change["item"]["path"].removeprefix("/") for change in changes]
-    raw = _git(repo, ["log", "-n", "200", "--no-merges", "--format=%H%x00%an%x00%ae", head, "--", *paths], allow_failure=True)
+    raw = _git(
+        repo,
+        ["log", "-n", "200", "--no-merges", "--format=%H%x00%an%x00%ae", head, "--", *paths],
+        allow_failure=True,
+    )
     authors, seen = [], set()
     for line in raw.decode("utf-8", "replace").splitlines():
         sha, _, rest = line.partition("\x00")
         name, _, email = rest.partition("\x00")
         key = email.strip().casefold()
-        if not _SHA.fullmatch(sha) or "@" not in key or key in seen or _AUTOMATION.search(name) or _AUTOMATION.search(email):
+        if (
+            not _SHA.fullmatch(sha)
+            or "@" not in key
+            or key in seen
+            or _AUTOMATION.search(name)
+            or _AUTOMATION.search(email)
+        ):
             continue
         seen.add(key)
         authors.append((name.strip() or email.strip(), email.strip(), sha))
@@ -215,7 +344,9 @@ def recent_authors(repo: Path, head: str, changes: list[dict], limit: int = _MAX
     return authors
 
 
-_IDENTITY = re.compile(r"[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}")
+_IDENTITY = re.compile(
+    r"[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}"
+)
 
 
 def _ado_identity(base: str, identities: str, pat: str, email: str, sha: str) -> tuple[str, str]:
@@ -225,17 +356,29 @@ def _ado_identity(base: str, identities: str, pat: str, email: str, sha: str) ->
     personal address, and needs no extra PAT scope. Identity search by email is the fallback.
     """
     try:
-        pusher = ((_request(base, pat, f"/commits/{sha}").get("push") or {}).get("pushedBy") or {})
-        if (isinstance(pusher.get("id"), str) and _IDENTITY.fullmatch(pusher["id"])
-                and not _AUTOMATION.search(str(pusher.get("displayName", ""))) and not _AUTOMATION.search(str(pusher.get("uniqueName", "")))):
+        pusher = (_request(base, pat, f"/commits/{sha}").get("push") or {}).get("pushedBy") or {}
+        if (
+            isinstance(pusher.get("id"), str)
+            and _IDENTITY.fullmatch(pusher["id"])
+            and not _AUTOMATION.search(str(pusher.get("displayName", "")))
+            and not _AUTOMATION.search(str(pusher.get("uniqueName", "")))
+        ):
             return pusher["id"], str(pusher.get("displayName") or "")
     except ResolveError:
         pass
     try:
-        rows = _request(identities, pat, params={"searchFilter": "General", "filterValue": email, "queryMembership": "None"}).get("value")
+        rows = _request(
+            identities,
+            pat,
+            params={"searchFilter": "General", "filterValue": email, "queryMembership": "None"},
+        ).get("value")
     except ResolveError:
         return "", ""
-    rows = [row for row in rows or [] if isinstance(row, dict) and row.get("isActive", True) is not False]
+    rows = [
+        row
+        for row in rows or []
+        if isinstance(row, dict) and row.get("isActive", True) is not False
+    ]
     if len(rows) == 1 and isinstance(rows[0].get("id"), str) and _IDENTITY.fullmatch(rows[0]["id"]):
         return rows[0]["id"], str(rows[0].get("providerDisplayName") or "")
     return "", ""
@@ -244,34 +387,56 @@ def _ado_identity(base: str, identities: str, pat: str, email: str, sha: str) ->
 def _branch_pushers(base: str, pat: str, branch_ref: str) -> list[tuple[str, str]]:
     """(id, display name) of the people who most recently pushed to the target branch; no automation."""
     try:
-        rows = _request(base, pat, "/pushes", params={"searchCriteria.refName": branch_ref, "$top": 50}).get("value")
+        rows = _request(
+            base, pat, "/pushes", params={"searchCriteria.refName": branch_ref, "$top": 50}
+        ).get("value")
     except ResolveError:
         return []
     pushers = []
     for row in rows if isinstance(rows, list) else []:
         user = (row.get("pushedBy") or {}) if isinstance(row, dict) else {}
-        if (isinstance(user.get("id"), str) and _IDENTITY.fullmatch(user["id"]) and user["id"] not in (item[0] for item in pushers)
-                and not _AUTOMATION.search(str(user.get("displayName", ""))) and not _AUTOMATION.search(str(user.get("uniqueName", "")))):
+        if (
+            isinstance(user.get("id"), str)
+            and _IDENTITY.fullmatch(user["id"])
+            and user["id"] not in (item[0] for item in pushers)
+            and not _AUTOMATION.search(str(user.get("displayName", "")))
+            and not _AUTOMATION.search(str(user.get("uniqueName", "")))
+        ):
             pushers.append((user["id"], str(user.get("displayName") or "")))
     return pushers
 
 
-def _ado_reviewers(base: str, pat: str, organization: str, number: int, authors: list[tuple[str, str, str]], creator: str,
-                   branch_ref: str = "") -> dict:
+def _ado_reviewers(
+    base: str,
+    pat: str,
+    organization: str,
+    number: int,
+    authors: list[tuple[str, str, str]],
+    creator: str,
+    branch_ref: str = "",
+) -> dict:
     """Add up to three recent authors as optional reviewers, which notifies them. Never fails the PR.
 
     An author who cannot be matched, or who can no longer see the repository, is listed. When no author could be
     added, the people who most recently pushed to the target branch are asked instead.
     """
     added, unresolved, ids = [], [], {creator.casefold()}
-    identities = f"https://vssps.dev.azure.com/{urllib.parse.quote(organization, safe='')}/_apis/identities"
+    identities = (
+        f"https://vssps.dev.azure.com/{urllib.parse.quote(organization, safe='')}/_apis/identities"
+    )
 
     def add(identity: str, label: str) -> bool:
         if identity.casefold() in ids:
             return False
         ids.add(identity.casefold())
         try:
-            _request(base, pat, f"/pullrequests/{number}/reviewers/{identity}", body={"vote": 0}, method="PUT")
+            _request(
+                base,
+                pat,
+                f"/pullrequests/{number}/reviewers/{identity}",
+                body={"vote": 0},
+                method="PUT",
+            )
         except ResolveError:
             return False
         added.append(label)
@@ -294,23 +459,35 @@ def _ado_reviewers(base: str, pat: str, organization: str, number: int, authors:
 def notice(result: dict) -> str:
     """One line on who was asked to review a published fix PR."""
     reviewers = result.get("reviewers") or []
-    text = ("review requested from " + ", ".join(reviewers)) if reviewers else "no recent author could be added as a reviewer"
+    text = (
+        ("review requested from " + ", ".join(reviewers))
+        if reviewers
+        else "no recent author could be added as a reviewer"
+    )
     if result.get("unresolved_reviewers"):
         text += "; could not request review from " + ", ".join(result["unresolved_reviewers"])
     return text + "; branch-policy reviewers and code owners are notified where configured"
 
 
 def _ref(base: str, pat: str, name: str) -> str:
-    rows = _request(base, pat, "/refs", params={"filter": name.removeprefix("refs/"), "$top": 100}).get("value")
+    rows = _request(
+        base, pat, "/refs", params={"filter": name.removeprefix("refs/"), "$top": 100}
+    ).get("value")
     if not isinstance(rows, list):
         raise ResolveError("Azure DevOps did not return readable branch references")
-    found = [row.get("objectId", "") for row in rows if isinstance(row, dict) and row.get("name") == name]
-    if len(found) > 1 or (found and (not isinstance(found[0], str) or not _SHA.fullmatch(found[0]))):
+    found = [
+        row.get("objectId", "") for row in rows if isinstance(row, dict) and row.get("name") == name
+    ]
+    if len(found) > 1 or (
+        found and (not isinstance(found[0], str) or not _SHA.fullmatch(found[0]))
+    ):
         raise ResolveError("Azure DevOps returned an invalid branch revision")
     return found[0] if found else ""
 
 
-def create_fix_pr(avit: str, report: str, checkout: str, target: dict, *, profile=None, instance="") -> dict:
+def create_fix_pr(
+    avit: str, report: str, checkout: str, target: dict, *, profile=None, instance=""
+) -> dict:
     """Create/reuse one published PR, or explain why this review has no publishable fix."""
     if not re.fullmatch(r"AVIT\d{7,15}", avit):
         raise ResolveError("A fix PR requires a valid AVIT number")
@@ -318,23 +495,47 @@ def create_fix_pr(avit: str, report: str, checkout: str, target: dict, *, profil
     if verdict["disposition"] != "TRUE POSITIVE":
         return _skip("False positives do not require a source-fix PR")
     if is_conservative(verdict):
-        return _skip("The report marks this TRUE POSITIVE as unverified (conservative default); no automatic fix PR was opened")
+        return _skip(
+            "The report marks this TRUE POSITIVE as unverified (conservative default); no automatic fix PR was opened"
+        )
     originals = report_fields(report, "Original finding")
-    if len(originals) != 1 or re.findall(r"(?i)(?<![A-Z0-9])AVIT\d{7,15}(?![A-Z0-9])", originals[0]) != [avit]:
+    if len(originals) != 1 or re.findall(
+        r"(?i)(?<![A-Z0-9])AVIT\d{7,15}(?![A-Z0-9])", originals[0]
+    ) != [avit]:
         return _skip("Automatic fix PRs require a report for this AVIT alone")
-    if target.get("scm") not in ("azure-devops", "github", "bitbucket", "bitbucket-server", "gitlab"):
-        return _skip("Automatic fix PRs support Azure DevOps, GitHub, Bitbucket and GitLab repositories")
+    if target.get("scm") not in (
+        "azure-devops",
+        "github",
+        "bitbucket",
+        "bitbucket-server",
+        "gitlab",
+    ):
+        return _skip(
+            "Automatic fix PRs support Azure DevOps, GitHub, Bitbucket and GitLab repositories"
+        )
     if not target.get("branch") or target.get("branch_deleted"):
         return _skip("A fix PR requires the exact reviewed AVIT branch")
     repo = Path(checkout).resolve()
     if not (repo / ".git").is_dir() or (repo / ".git").is_symlink():
         return _skip("A fix PR requires a complete Git checkout")
-    tool = {"azure-devops": "ado", "bitbucket": "bitbucket", "bitbucket-server": "bitbucket data center",
-            "gitlab": "gitlab"}.get(target["scm"], "github")
-    canonical = sn.repository_target({"scm_tool": tool, "organization": target.get("organization", ""),
-                                      "project": target.get("project", ""), "repository": target.get("renamed_to") or target.get("name", ""),
-                                      "branch": target["branch"]})
-    if _git(repo, ["remote", "get-url", "origin"]).decode().strip().removesuffix(".git") != canonical["clone_url"].removesuffix(".git"):
+    tool = {
+        "azure-devops": "ado",
+        "bitbucket": "bitbucket",
+        "bitbucket-server": "bitbucket data center",
+        "gitlab": "gitlab",
+    }.get(target["scm"], "github")
+    canonical = sn.repository_target(
+        {
+            "scm_tool": tool,
+            "organization": target.get("organization", ""),
+            "project": target.get("project", ""),
+            "repository": target.get("renamed_to") or target.get("name", ""),
+            "branch": target["branch"],
+        }
+    )
+    if _git(repo, ["remote", "get-url", "origin"]).decode().strip().removesuffix(
+        ".git"
+    ) != canonical["clone_url"].removesuffix(".git"):
         raise ResolveError("The checkout origin does not match the AVIT repository")
     target_ref = "refs/heads/" + canonical["branch"]
     if _git(repo, ["symbolic-ref", "HEAD"]).decode().strip() != target_ref:
@@ -364,14 +565,22 @@ def create_fix_pr(avit: str, report: str, checkout: str, target: dict, *, profil
         avit_label = f"[{avit}]({origin}/nav_to.do?uri={urllib.parse.quote(uri, safe='')})"
     if canonical["scm"] == "github":
         from .avit_github_pr import publish
+
         return publish(avit, verdict, repo, canonical, patch, head, changes, tree, avit_label)
     if canonical["scm"] in ("bitbucket", "bitbucket-server"):
         from .avit_bitbucket_pr import publish as publish_bitbucket
-        return publish_bitbucket(avit, verdict, repo, canonical, patch, head, changes, tree, avit_label)
+
+        return publish_bitbucket(
+            avit, verdict, repo, canonical, patch, head, changes, tree, avit_label
+        )
     if canonical["scm"] == "gitlab":
         from .avit_gitlab_mr import publish as publish_gitlab
-        return publish_gitlab(avit, verdict, repo, canonical, patch, head, changes, tree, avit_label)
+
+        return publish_gitlab(
+            avit, verdict, repo, canonical, patch, head, changes, tree, avit_label
+        )
     from .ado_login import AdoLoginError, service_account_pat
+
     try:
         pat, _source = service_account_pat(canonical["organization"], profile)
     except AdoLoginError as exc:
@@ -385,61 +594,156 @@ def create_fix_pr(avit: str, report: str, checkout: str, target: dict, *, profil
     if not isinstance(repo_id, str) or not re.fullmatch(r"[a-fA-F0-9-]{36}", repo_id):
         raise ResolveError("Azure DevOps did not identify the target repository")
     if _ref(base, pat, target_ref) != head:
-        raise ResolveError("The target branch changed since review; review its current revision before opening a fix PR")
+        raise ResolveError(
+            "The target branch changed since review; review its current revision before opening a fix PR"
+        )
     fingerprint = hashlib.sha256(f"{target_ref}\n{head}\n{patch}".encode()).hexdigest()[:16]
     source_ref = f"refs/heads/threatlint/{avit.lower()}-{fingerprint}"
-    pulls = _request(base, pat, "/pullrequests", params={"searchCriteria.sourceRefName": source_ref,
-                     "searchCriteria.targetRefName": target_ref, "searchCriteria.status": "all", "$top": 100}).get("value")
-    if not isinstance(pulls, list) or len(pulls) > 1 or any(not isinstance(pull, dict) for pull in pulls):
+    pulls = _request(
+        base,
+        pat,
+        "/pullrequests",
+        params={
+            "searchCriteria.sourceRefName": source_ref,
+            "searchCriteria.targetRefName": target_ref,
+            "searchCriteria.status": "all",
+            "$top": 100,
+        },
+    ).get("value")
+    if (
+        not isinstance(pulls, list)
+        or len(pulls) > 1
+        or any(not isinstance(pull, dict) for pull in pulls)
+    ):
         raise ResolveError("Azure DevOps did not return an unambiguous fix PR lookup")
     branch_commit = _ref(base, pat, source_ref)
     if branch_commit:
         commit = _request(base, pat, f"/commits/{branch_commit}")
         if commit.get("parents") != [head] or commit.get("treeId") != tree:
-            raise ResolveError("The existing fix branch differs from the reviewed proposal; it was not overwritten")
+            raise ResolveError(
+                "The existing fix branch differs from the reviewed proposal; it was not overwritten"
+            )
     if pulls:
         pull = pulls[0]
-        if not branch_commit or pull.get("sourceRefName") != source_ref or pull.get("targetRefName") != target_ref or (pull.get("repository") or {}).get("id") != repo_id:
-            raise ResolveError("The existing fix PR does not match the reviewed repository and branches")
+        if (
+            not branch_commit
+            or pull.get("sourceRefName") != source_ref
+            or pull.get("targetRefName") != target_ref
+            or (pull.get("repository") or {}).get("id") != repo_id
+        ):
+            raise ResolveError(
+                "The existing fix PR does not match the reviewed repository and branches"
+            )
     else:
         if not branch_commit:
-            pushed = _request(base, pat, "/pushes", body={"refUpdates": [{"name": source_ref, "oldObjectId": "0" * 40}],
-                              "commits": [{"parents": [head], "comment": f"Propose remediation for {avit}", "changes": changes}]})
+            pushed = _request(
+                base,
+                pat,
+                "/pushes",
+                body={
+                    "refUpdates": [{"name": source_ref, "oldObjectId": "0" * 40}],
+                    "commits": [
+                        {
+                            "parents": [head],
+                            "comment": f"Propose remediation for {avit}",
+                            "changes": changes,
+                        }
+                    ],
+                },
+            )
             commits = pushed.get("commits") or []
             refs = pushed.get("refUpdates") or []
-            if (not isinstance(commits, list) or len(commits) != 1 or not isinstance(commits[0], dict)
-                    or commits[0].get("treeId") != tree or commits[0].get("parents") != [head]
-                    or not isinstance(refs, list) or not any(isinstance(ref, dict) and ref.get("name") == source_ref
-                    and ref.get("newObjectId") == commits[0].get("commitId") for ref in refs)):
-                raise ResolveError("Azure DevOps did not confirm the proposed fix commit; inspect the fix branch before retrying")
+            if (
+                not isinstance(commits, list)
+                or len(commits) != 1
+                or not isinstance(commits[0], dict)
+                or commits[0].get("treeId") != tree
+                or commits[0].get("parents") != [head]
+                or not isinstance(refs, list)
+                or not any(
+                    isinstance(ref, dict)
+                    and ref.get("name") == source_ref
+                    and ref.get("newObjectId") == commits[0].get("commitId")
+                    for ref in refs
+                )
+            ):
+                raise ResolveError(
+                    "Azure DevOps did not confirm the proposed fix commit; inspect the fix branch before retrying"
+                )
         summary = _summary(verdict.get("title", ""))
-        description = (f"{summary}. This PR proposes the source fix from the Threatlint review of {avit_label}.\n\n"
-                       f"Reviewed target: `{canonical['branch']}` at `{head}`.\n"
-                       f"Changed files: {', '.join('`' + change['item']['path'] + '`' for change in changes)}.\n\n"
-                       "Validation: the proposed diff applies cleanly to the reviewed revision. "
-                       "Application and regression tests: NOT RUN. Human review and CI validation are required before merge.")
-        pull = _request(base, pat, "/pullrequests", body={"sourceRefName": source_ref, "targetRefName": target_ref,
-                        "title": f"Fix {avit}: {summary}", "description": description, "isDraft": False})
+        description = (
+            f"{summary}. This PR proposes the source fix from the Threatlint review of {avit_label}.\n\n"
+            f"Reviewed target: `{canonical['branch']}` at `{head}`.\n"
+            f"Changed files: {', '.join('`' + change['item']['path'] + '`' for change in changes)}.\n\n"
+            "Validation: the proposed diff applies cleanly to the reviewed revision. "
+            "Application and regression tests: NOT RUN. Human review and CI validation are required before merge."
+        )
+        pull = _request(
+            base,
+            pat,
+            "/pullrequests",
+            body={
+                "sourceRefName": source_ref,
+                "targetRefName": target_ref,
+                "title": f"Fix {avit}: {summary}",
+                "description": description,
+                "isDraft": False,
+            },
+        )
         if pull.get("isDraft") is not False:
-            raise ResolveError("Azure DevOps did not confirm a published PR; inspect the PR before retrying")
-    if pull.get("sourceRefName") != source_ref or pull.get("targetRefName") != target_ref or (pull.get("repository") or {}).get("id") != repo_id:
+            raise ResolveError(
+                "Azure DevOps did not confirm a published PR; inspect the PR before retrying"
+            )
+    if (
+        pull.get("sourceRefName") != source_ref
+        or pull.get("targetRefName") != target_ref
+        or (pull.get("repository") or {}).get("id") != repo_id
+    ):
         raise ResolveError("Azure DevOps returned a PR for unexpected repository or branches")
     number = pull.get("pullRequestId")
     if type(number) is not int or number < 1:
-        raise ResolveError("Azure DevOps did not return a valid PR number; inspect the fix branch before retrying")
+        raise ResolveError(
+            "Azure DevOps did not return a valid PR number; inspect the fix branch before retrying"
+        )
     published = False
     if pulls and pull.get("isDraft") is True and pull.get("status") == "active":
         # Earlier Threatlint versions opened drafts, which notify no one; publish them now.
-        pull = _request(base, pat, f"/pullrequests/{number}", body={"isDraft": False}, method="PATCH")
+        pull = _request(
+            base, pat, f"/pullrequests/{number}", body={"isDraft": False}, method="PATCH"
+        )
         if pull.get("isDraft") is not False:
-            raise ResolveError("Azure DevOps did not publish the existing draft fix PR; publish it manually")
+            raise ResolveError(
+                "Azure DevOps did not publish the existing draft fix PR; publish it manually"
+            )
         published = True
-    result = {"status": "existing" if pulls else "created", "url": f"{canonical['web_url']}/pullrequest/{number}",
-              "number": number, "branch": source_ref.removeprefix("refs/heads/"), "draft": pull.get("isDraft") is True,
-              "reviewers": [], "unresolved_reviewers": []}
+    result = {
+        "status": "existing" if pulls else "created",
+        "url": f"{canonical['web_url']}/pullrequest/{number}",
+        "number": number,
+        "branch": source_ref.removeprefix("refs/heads/"),
+        "draft": pull.get("isDraft") is True,
+        "reviewers": [],
+        "unresolved_reviewers": [],
+    }
     if not pulls or published:
         creator = (pull.get("createdBy") or {}).get("id") or ""
-        result.update(_ado_reviewers(base, pat, canonical["organization"], number, recent_authors(repo, head, changes), creator, target_ref))
-    lead = "PR opened with the proposed fix" if not pulls else "Existing draft fix PR published" if published else "Existing fix PR reused"
+        result.update(
+            _ado_reviewers(
+                base,
+                pat,
+                canonical["organization"],
+                number,
+                recent_authors(repo, head, changes),
+                creator,
+                target_ref,
+            )
+        )
+    lead = (
+        "PR opened with the proposed fix"
+        if not pulls
+        else "Existing draft fix PR published"
+        if published
+        else "Existing fix PR reused"
+    )
     result["reason"] = lead if pulls and not published else f"{lead}; {notice(result)}"
     return result

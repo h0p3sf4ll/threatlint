@@ -23,7 +23,12 @@ STATE_FILE = "assurance-state.json"
 
 def _save(state: dict) -> None:
     with open(os.path.join(state["work"], STATE_FILE), "w", encoding="utf-8") as handle:
-        json.dump({key: value for key, value in state.items() if not key.startswith("_")}, handle, indent=1, default=str)
+        json.dump(
+            {key: value for key, value in state.items() if not key.startswith("_")},
+            handle,
+            indent=1,
+            default=str,
+        )
 
 
 def _stage(name: str, kind: str) -> dict:
@@ -41,10 +46,15 @@ def sast_stage(args, state: dict) -> dict:
     stage = _stage("static analysis (SAST)", "sast")
     stage["provider"] = "semgrep"
     try:
-        findings = sast.scan(state["checkout"], config=getattr(args, "semgrep_config", None) or "auto",
-                             runner=state.get("_sast_runner") or sast._semgrep_runner)
+        findings = sast.scan(
+            state["checkout"],
+            config=getattr(args, "semgrep_config", None) or "auto",
+            runner=state.get("_sast_runner") or sast._semgrep_runner,
+        )
         _record(stage, findings, engine=getattr(findings, "engine", "Engine not recorded"))
-        print(f"  {'!' if stage['gate']['tripped'] else '✓'} Semgrep: {stage['gate']['blocking']} CRITICAL/HIGH of {len(findings)} finding(s)")
+        print(
+            f"  {'!' if stage['gate']['tripped'] else '✓'} Semgrep: {stage['gate']['blocking']} CRITICAL/HIGH of {len(findings)} finding(s)"
+        )
     except Exception as exc:  # noqa: BLE001 - a scan that cannot run is an ERROR stage, not a crash of the pipeline
         stage.update(status="error", note=str(exc))
         print(f"  ! Semgrep could not run: {exc}")
@@ -64,10 +74,20 @@ def dynamic_stage(args, state: dict, env) -> dict:
         return stage
     stage = _stage("dynamic analysis (Invicti)", "dast")
     try:
-        result = dynamic.web_dynamic(state["checkout"], state["work"], state["target"], state["run_id"], env=env)
-        _record(stage, result["findings"], provider=result["provider"], note=result["invicti"]["note"],
-                endpoints=result["endpoints"], probe_count=result["probe_count"])
-        print(f"  {'!' if stage['gate']['tripped'] else '✓'} Dynamic: {len(result['findings'])} finding(s) over {result['endpoints']} endpoint(s); teardown complete")
+        result = dynamic.web_dynamic(
+            state["checkout"], state["work"], state["target"], state["run_id"], env=env
+        )
+        _record(
+            stage,
+            result["findings"],
+            provider=result["provider"],
+            note=result["invicti"]["note"],
+            endpoints=result["endpoints"],
+            probe_count=result["probe_count"],
+        )
+        print(
+            f"  {'!' if stage['gate']['tripped'] else '✓'} Dynamic: {len(result['findings'])} finding(s) over {result['endpoints']} endpoint(s); teardown complete"
+        )
     except Exception as exc:  # noqa: BLE001
         stage.update(status="error", note=str(exc))
         print(f"  ! Dynamic stage could not run: {exc}")
@@ -78,9 +98,14 @@ def run(args, *, env=None) -> int:
     work = os.path.realpath(args.work) if getattr(args, "work", None) else _scratch()
     os.makedirs(work, exist_ok=True)
     from threatlint import runtime_env as rt  # noqa: PLC0415
+
     run_id = rt.DockerProvider.new_run_id()
-    state = {"work": work, "run_id": run_id, "stages": [],
-             "started": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+    state = {
+        "work": work,
+        "run_id": run_id,
+        "stages": [],
+        "started": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+    }
     if getattr(args, "_sast_runner", None):
         state["_sast_runner"] = args._sast_runner
     print(f"threatlint assure · run {run_id} · {work}")
@@ -100,12 +125,19 @@ def run(args, *, env=None) -> int:
     _save(state)
 
     print("[dynamic analysis]")
-    provider = env or rt.provider(getattr(args, "env_provider", "docker")) if state["app_class"]["type"] == "web" else None
+    provider = (
+        env or rt.provider(getattr(args, "env_provider", "docker"))
+        if state["app_class"]["type"] == "web"
+        else None
+    )
     state["stages"].append(dynamic_stage(args, state, provider))
 
     state["verdict"], state["disqualified_at"] = gate.verdict(state["stages"])
     _finalize(args, state)
-    print(f"[verdict] {state['verdict']}" + (f" · disqualified at {state['disqualified_at']}" if state["disqualified_at"] else ""))
+    print(
+        f"[verdict] {state['verdict']}"
+        + (f" · disqualified at {state['disqualified_at']}" if state["disqualified_at"] else "")
+    )
     return 0 if state["verdict"] == "QUALIFIED" else 1
 
 
@@ -122,4 +154,5 @@ def _finalize(args, state: dict) -> None:
 
 def _scratch() -> str:
     from threatlint import runtime_env as rt  # noqa: PLC0415
+
     return rt.scratch_dir(prefix="threatlint-assure-")

@@ -17,8 +17,12 @@ MAX_TOOL_CALLS = 64
 TOOL_NAMES = frozenset(tool["function"]["name"] for tool in _TOOLS)
 
 
-def run_inspections(calls: list[tuple[str, str, dict]], repo_root: str,
-                    execute: Callable, progress: Callable[[str], None]) -> list[str]:
+def run_inspections(
+    calls: list[tuple[str, str, dict]],
+    repo_root: str,
+    execute: Callable,
+    progress: Callable[[str], None],
+) -> list[str]:
     """Return results in request order, bounded by THREATLINT_TOOL_CONCURRENCY (1–16, default 4)."""
     try:
         concurrency = int(os.environ.get("THREATLINT_TOOL_CONCURRENCY", "4"))
@@ -30,10 +34,16 @@ def run_inspections(calls: list[tuple[str, str, dict]], repo_root: str,
         raise RuntimeError("Model requested too many inspection tools in one turn")
     ids = set()
     for call_id, name, arguments in calls:
-        if (not isinstance(call_id, str) or not call_id or call_id in ids
-                or name not in TOOL_NAMES or not isinstance(arguments, dict)):
+        if (
+            not isinstance(call_id, str)
+            or not call_id
+            or call_id in ids
+            or name not in TOOL_NAMES
+            or not isinstance(arguments, dict)
+        ):
             raise RuntimeError("Model returned an invalid inspection tool call")
         ids.add(call_id)
+
     def inspect(call):
         _, name, arguments = call
         progress(f"\n  → {name}\n")

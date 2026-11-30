@@ -1,4 +1,5 @@
 """Minimal version parsing and ordering for npm (SemVer, canaries), Maven/Gradle releases and runtime versions."""
+
 from __future__ import annotations
 
 import re
@@ -15,7 +16,14 @@ class Version:
     __slots__ = ("major", "minor", "patch", "fourth", "pre", "text")
 
     def __init__(self, major: int, minor: int, patch: int, pre: tuple, text: str, fourth: int = 0):
-        self.major, self.minor, self.patch, self.fourth, self.pre, self.text = major, minor, patch, fourth, pre, text
+        self.major, self.minor, self.patch, self.fourth, self.pre, self.text = (
+            major,
+            minor,
+            patch,
+            fourth,
+            pre,
+            text,
+        )
 
     @property
     def core(self) -> tuple[int, int, int, int]:
@@ -57,9 +65,18 @@ def parse(text: str) -> Version | None:
     match = _VERSION.match(raw) or _MAVEN.match(raw)
     if not match:
         return None
-    pre = tuple(int(part) if part.isdigit() else part for part in (match["pre"] or "").split(".") if part)
+    pre = tuple(
+        int(part) if part.isdigit() else part for part in (match["pre"] or "").split(".") if part
+    )
     fourth = int(match.groupdict().get("fourth") or 0)
-    return Version(int(match["major"]), int(match["minor"] or 0), int(match["patch"] or 0), pre, raw.lstrip("v"), fourth)
+    return Version(
+        int(match["major"]),
+        int(match["minor"] or 0),
+        int(match["patch"] or 0),
+        pre,
+        raw.lstrip("v"),
+        fourth,
+    )
 
 
 _RANGE_FLOOR = re.compile(r"(?:^|[\s|])(?:\^|~|>=|=)?\s*v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)")
@@ -72,7 +89,10 @@ def range_floor(spec: str) -> Version | None:
     for tags, URLs, workspace/file protocols, and ``*``.
     """
     spec = (spec or "").strip()
-    if not spec or any(spec.startswith(p) for p in ("workspace:", "file:", "link:", "git", "http", "github:", "npm:")):
+    if not spec or any(
+        spec.startswith(p)
+        for p in ("workspace:", "file:", "link:", "git", "http", "github:", "npm:")
+    ):
         if spec.startswith("npm:") and "@" in spec[4:]:
             return range_floor(spec.rsplit("@", 1)[1])
         return None

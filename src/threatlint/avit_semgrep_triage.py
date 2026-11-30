@@ -63,7 +63,9 @@ def _prior_write(slug: str, kind: str, requested: list[int]) -> tuple[Path, list
         if not submitted:
             continue
         response = evidence.get("response")
-        affected = _positive_ids(response.get("triaged_issues")) if isinstance(response, dict) else []
+        affected = (
+            _positive_ids(response.get("triaged_issues")) if isinstance(response, dict) else []
+        )
         if not requested_ids.isdisjoint(submitted) or not requested_ids.isdisjoint(affected):
             return path, affected
     return None
@@ -71,7 +73,9 @@ def _prior_write(slug: str, kind: str, requested: list[int]) -> tuple[Path, list
 
 def _write_json(path: Path, payload: dict) -> None:
     """Atomically replace `path` with `payload`, fsynced so the evidence survives a crash."""
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=path.parent, delete=False
+    ) as stream:
         temporary = Path(stream.name)
         try:
             json.dump(payload, stream, indent=2)
@@ -101,7 +105,9 @@ class TriageAudit:
         return str(self.path)
 
 
-def _check_request(kind: str, ids: Iterable, *, repository: str, ref: str, rule: str, deployment_id) -> list[int]:
+def _check_request(
+    kind: str, ids: Iterable, *, repository: str, ref: str, rule: str, deployment_id
+) -> list[int]:
     """The sorted, de-duplicated IDs, or ResolveError when the request is not narrowly scoped."""
     if not (repository and ref and rule):
         raise ResolveError("Semgrep triage requires an exact repository, branch, and rule")
@@ -116,13 +122,22 @@ def _check_request(kind: str, ids: Iterable, *, repository: str, ref: str, rule:
 def _check_affected(response: object, submitted: list[int]) -> None:
     """Semgrep must report exactly the submitted IDs as triaged, no more and no fewer."""
     if not isinstance(response, dict):
-        raise ResolveError("Semgrep returned an invalid triage response. Do not retry automatically")
+        raise ResolveError(
+            "Semgrep returned an invalid triage response. Do not retry automatically"
+        )
     affected, count = response.get("triaged_issues"), response.get("num_triaged")
-    if not (isinstance(affected, list) and all(_is_id(value) for value in affected)
-            and isinstance(count, int) and not isinstance(count, bool)
-            and count == len(submitted) == len(affected) and set(affected) == set(submitted)):
-        raise ResolveError(f"Semgrep affected IDs/count differ from the requested branch scope. "
-                           f"Semgrep reported finding IDs {_positive_ids(affected)}. Do not retry automatically")
+    if not (
+        isinstance(affected, list)
+        and all(_is_id(value) for value in affected)
+        and isinstance(count, int)
+        and not isinstance(count, bool)
+        and count == len(submitted) == len(affected)
+        and set(affected) == set(submitted)
+    ):
+        raise ResolveError(
+            f"Semgrep affected IDs/count differ from the requested branch scope. "
+            f"Semgrep reported finding IDs {_positive_ids(affected)}. Do not retry automatically"
+        )
 
 
 def _match_fingerprint(row: dict) -> str:
@@ -136,7 +151,9 @@ def _peer(row: dict) -> dict:
     return {key: row[key] for key in ("id", "ref", "status")}
 
 
-def _fingerprint_peers(before: dict[int, dict], pending: list[int], rows: Iterable[dict], ref: str) -> list[dict]:
+def _fingerprint_peers(
+    before: dict[int, dict], pending: list[int], rows: Iterable[dict], ref: str
+) -> list[dict]:
     """Find other records that Semgrep could triage with the requested fingerprints."""
     expected = {identifier: _match_fingerprint(before[identifier]) for identifier in pending}
     fingerprints = set(expected.values())
@@ -147,27 +164,55 @@ def _fingerprint_peers(before: dict[int, dict], pending: list[int], rows: Iterab
         identifier = row["id"]
         if identifier in expected:
             if row["ref"] != ref or row["status"] != "open" or fingerprint != expected[identifier]:
-                raise ResolveError("Semgrep finding identity or state changed during triage preflight")
+                raise ResolveError(
+                    "Semgrep finding identity or state changed during triage preflight"
+                )
             confirmed.add(identifier)
         elif fingerprint in fingerprints:
             peers.append(_peer(row))
     if confirmed != set(expected):
-        raise ResolveError("Semgrep did not return every requested finding in the all-ref triage preflight")
+        raise ResolveError(
+            "Semgrep did not return every requested finding in the all-ref triage preflight"
+        )
     return peers
 
 
-def ignore(token: str, slug: str, kind: str, ids: list[int], note: str, *, repository: str, ref: str, rule: str,
-           query: Callable, deployment_id=None) -> int:
+def ignore(
+    token: str,
+    slug: str,
+    kind: str,
+    ids: list[int],
+    note: str,
+    *,
+    repository: str,
+    ref: str,
+    rule: str,
+    query: Callable,
+    deployment_id=None,
+) -> int:
     """Ignore `ids` as false positives within one repository/branch/rule; returns how many were newly ignored."""
-    requested = _check_request(kind, ids, repository=repository, ref=ref, rule=rule, deployment_id=deployment_id)
+    requested = _check_request(
+        kind, ids, repository=repository, ref=ref, rule=rule, deployment_id=deployment_id
+    )
     prior = _prior_write(slug, kind, requested)
     if prior:
         audit_path, affected = prior
         reported = f" Semgrep reported finding IDs {affected}." if affected else ""
-        raise ResolveError(f"An earlier Semgrep triage write for these findings is still unverified.{reported} "
-                           f"Inspect triage audit {audit_path}. No Semgrep triage write was sent")
-    audit = TriageAudit({"status": "attempt", "deployment": slug, "product": kind, "repository": repository,
-                         "ref": ref, "rule": rule, "requested_ids": requested})
+        raise ResolveError(
+            f"An earlier Semgrep triage write for these findings is still unverified.{reported} "
+            f"Inspect triage audit {audit_path}. No Semgrep triage write was sent"
+        )
+    audit = TriageAudit(
+        {
+            "status": "attempt",
+            "deployment": slug,
+            "product": kind,
+            "repository": repository,
+            "ref": ref,
+            "rule": rule,
+            "requested_ids": requested,
+        }
+    )
     dep = {"slug": slug, "id": deployment_id}
 
     def findings(branch: str | None) -> Iterable[dict]:
@@ -181,8 +226,12 @@ def ignore(token: str, slug: str, kind: str, ids: list[int], note: str, *, repos
                 peers.append(_peer(row))
             elif row["id"] in requested:
                 before[row["id"]] = row
-        if set(before) != set(requested) or any(row["status"] not in TRIAGE_STATES for row in before.values()):
-            raise ResolveError("Requested findings are not open/ignored in the exact repository, branch, and rule")
+        if set(before) != set(requested) or any(
+            row["status"] not in TRIAGE_STATES for row in before.values()
+        ):
+            raise ResolveError(
+                "Requested findings are not open/ignored in the exact repository, branch, and rule"
+            )
         pending = [identifier for identifier in requested if before[identifier]["status"] == "open"]
         if not pending:
             audit.record("already_ignored", verified_ids=requested)
@@ -192,15 +241,28 @@ def ignore(token: str, slug: str, kind: str, ids: list[int], note: str, *, repos
             scope_reason = "Semgrep found Secrets findings under the same rule on another ref and does not expose their match fingerprints"
         else:
             peers = _fingerprint_peers(before, pending, findings(None), ref)
-            scope_reason = "Semgrep triage could include additional findings with the same fingerprint"
+            scope_reason = (
+                "Semgrep triage could include additional findings with the same fingerprint"
+            )
         if peers:
             audit.record("scope_blocked", error=scope_reason, peers=peers)
-            raise TriageScopeBlocked(f"Semgrep triage blocked: {scope_reason} "
-                                     f"({len(peers)} outside the requested write). No Semgrep triage write was sent. "
-                                     f"Review the peer finding IDs and refs in triage audit {audit}", peers=peers)
-        body = {"issue_type": kind, "issue_ids": pending, "repos": [repository], "ref": ref, "status": "open",
-                "new_triage_state": "ignored", "new_triage_reason": "false_positive", "new_note": note[:_NOTE_LIMIT],
-                **({"include_historical": False} if kind == "secrets" else {})}
+            raise TriageScopeBlocked(
+                f"Semgrep triage blocked: {scope_reason} "
+                f"({len(peers)} outside the requested write). No Semgrep triage write was sent. "
+                f"Review the peer finding IDs and refs in triage audit {audit}",
+                peers=peers,
+            )
+        body = {
+            "issue_type": kind,
+            "issue_ids": pending,
+            "repos": [repository],
+            "ref": ref,
+            "status": "open",
+            "new_triage_state": "ignored",
+            "new_triage_reason": "false_positive",
+            "new_note": note[:_NOTE_LIMIT],
+            **({"include_historical": False} if kind == "secrets" else {}),
+        }
         audit.record("write_attempt", submitted_ids=pending)
         response = query(f"/deployments/{urllib.parse.quote(slug)}/triage", token, body=body)
         audit.record("response_received", response=response)
@@ -215,7 +277,11 @@ def ignore(token: str, slug: str, kind: str, ids: list[int], note: str, *, repos
         raise
     except ResolveError as exc:
         audit.record("unverified", error=str(exc))
-        write_status = " No Semgrep triage write was sent." if "submitted_ids" not in audit.evidence else ""
-        raise ResolveError(f"{exc}.{write_status} Inspect triage audit {audit} before retrying") from exc
+        write_status = (
+            " No Semgrep triage write was sent." if "submitted_ids" not in audit.evidence else ""
+        )
+        raise ResolveError(
+            f"{exc}.{write_status} Inspect triage audit {audit} before retrying"
+        ) from exc
     print(f"  Triage audit: {audit}")
     return len(pending)

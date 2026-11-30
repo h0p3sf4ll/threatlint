@@ -18,7 +18,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-_MAC_KEYCHAINS = ("/System/Library/Keychains/SystemRootCertificates.keychain", "/Library/Keychains/System.keychain")
+_MAC_KEYCHAINS = (
+    "/System/Library/Keychains/SystemRootCertificates.keychain",
+    "/Library/Keychains/System.keychain",
+)
 _bundle: str | None = None
 _built = False
 
@@ -36,8 +39,13 @@ def _os_roots() -> list[str]:
         pems = []
         for keychain in _MAC_KEYCHAINS:
             try:
-                result = subprocess.run(["/usr/bin/security", "find-certificate", "-a", "-p", keychain],
-                                        capture_output=True, text=True, timeout=30, check=False)
+                result = subprocess.run(
+                    ["/usr/bin/security", "find-certificate", "-a", "-p", keychain],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
             except (OSError, subprocess.SubprocessError):
                 continue
             pems.append(result.stdout)
@@ -76,8 +84,14 @@ def ca_bundle() -> str | None:
         directory.mkdir(parents=True, exist_ok=True)
         # Each process owns an immutable bundle. Replacing one shared file races Windows
         # OpenSSL readers, even when publication uses an atomic rename.
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix=f"ca-bundle-{os.getpid()}-",
-                                         suffix=".pem", dir=directory, delete=False) as temporary:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            prefix=f"ca-bundle-{os.getpid()}-",
+            suffix=".pem",
+            dir=directory,
+            delete=False,
+        ) as temporary:
             path = Path(temporary.name)
             temporary.write("\n".join(roots))
     except OSError:

@@ -18,6 +18,7 @@ Sources (read 2026-11-28):
 
 Maven packages are keyed "groupId:artifactId"; npm packages by name.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -198,7 +199,9 @@ ADVISORIES: tuple[Advisory, ...] = (
             "Upgrade next to 14.2.35, 15.0.8, 15.1.12, 15.2.9, 15.3.9, 15.4.11, 15.5.10, "
             "16.0.11 or 16.1.5 (or later on the same line)."
         ),
-        sources=("https://react.dev/blog/2025/12/03/critical-security-vulnerability-in-react-server-components",),
+        sources=(
+            "https://react.dev/blog/2025/12/03/critical-security-vulnerability-in-react-server-components",
+        ),
         tags=("dos", "rsc", "next"),
     ),
     Advisory(
@@ -213,7 +216,9 @@ ADVISORIES: tuple[Advisory, ...] = (
         impact="RedwoodSDK serves React Server Components; old releases ship the vulnerable runtime.",
         exposure="RedwoodSDK applications.",
         remediation="Upgrade rwsdk to 1.0.0-alpha.0 or later (rwsdk@latest), and react-server-dom-* as above.",
-        sources=("https://react.dev/blog/2025/12/03/critical-security-vulnerability-in-react-server-components",),
+        sources=(
+            "https://react.dev/blog/2025/12/03/critical-security-vulnerability-in-react-server-components",
+        ),
         tags=("rce", "rsc"),
     ),
 )
@@ -244,11 +249,17 @@ ADVISORIES += (
         cvss="10.0 (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H)",
         cwe="CWE-917",
         packages=(LOG4J_CORE,),
-        lines=(FixLine("2.0-beta9", "2.3.1"), FixLine("2.4", "2.12.2"), FixLine("2.13.0", "2.15.0")),
+        lines=(
+            FixLine("2.0-beta9", "2.3.1"),
+            FixLine("2.4", "2.12.2"),
+            FixLine("2.13.0", "2.15.0"),
+        ),
         impact="An attacker who controls a logged message or parameter can make the server load and run code from an LDAP server.",
         exposure="Any application that logs attacker-influenced data with log4j-core. log4j-api alone is not affected.",
-        remediation=("Upgrade log4j-core to 2.17.0 or later (Java 8+), 2.12.3 (Java 7) or 2.3.1 (Java 6); these also "
-                     "close CVE-2021-45046, CVE-2021-45105 and CVE-2021-44832. Hunt for JNDI lookup strings in logs."),
+        remediation=(
+            "Upgrade log4j-core to 2.17.0 or later (Java 8+), 2.12.3 (Java 7) or 2.3.1 (Java 6); these also "
+            "close CVE-2021-45046, CVE-2021-45105 and CVE-2021-44832. Hunt for JNDI lookup strings in logs."
+        ),
         sources=_LOG4J_SOURCES,
         tags=("rce", "java"),
         family="4Shell",
@@ -261,7 +272,11 @@ ADVISORIES += (
         cvss="9.0 (CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:H/I:H/A:H)",
         cwe="CWE-917",
         packages=(LOG4J_CORE,),
-        lines=(FixLine("2.0-beta9", "2.3.1"), FixLine("2.4", "2.12.3"), FixLine("2.13.0", "2.16.0")),
+        lines=(
+            FixLine("2.0-beta9", "2.3.1"),
+            FixLine("2.4", "2.12.3"),
+            FixLine("2.13.0", "2.16.0"),
+        ),
         impact="With a non-default Pattern Layout using a Thread Context lookup, attacker-controlled MDC input can lead to code execution.",
         exposure="log4j-core with Pattern Layouts that use Context lookups (for example $${ctx:loginId}).",
         remediation="Upgrade log4j-core to 2.17.0 or later (Java 8+), 2.12.3 (Java 7) or 2.3.1 (Java 6).",
@@ -277,7 +292,11 @@ ADVISORIES += (
         cvss="5.9 (DoS); 6.6 (JDBC Appender, needs write access to logging configuration)",
         cwe="CWE-674",
         packages=(LOG4J_CORE,),
-        lines=(FixLine("2.0-alpha1", "2.3.1"), FixLine("2.4", "2.12.3"), FixLine("2.13.0", "2.17.0")),
+        lines=(
+            FixLine("2.0-alpha1", "2.3.1"),
+            FixLine("2.4", "2.12.3"),
+            FixLine("2.13.0", "2.17.0"),
+        ),
         impact="Recursive Context lookups can crash the application; an attacker who can edit logging configuration can run code.",
         exposure="log4j-core with Context lookups in non-default layouts, or attacker write access to logging configuration.",
         remediation="Upgrade log4j-core to 2.17.0 or later (Java 8+), 2.12.3 (Java 7) or 2.3.1 (Java 6).",
@@ -294,10 +313,16 @@ ADVISORIES += (
         cwe="CWE-94",
         packages=SPRING_WEB_PACKAGES,
         # "5.2.19.RELEASE and earlier" (older, unsupported lines included) and 5.3.0-5.3.17.
-        lines=(FixLine("0.0.0-0", "5.2.0-0", eol=True), FixLine("5.2.0-0", "5.2.20"), FixLine("5.3.0-0", "5.3.18")),
+        lines=(
+            FixLine("0.0.0-0", "5.2.0-0", eol=True),
+            FixLine("5.2.0-0", "5.2.20"),
+            FixLine("5.3.0-0", "5.3.18"),
+        ),
         impact="A crafted request bound to a controller parameter can write a web shell and run code on the server.",
-        exposure=("The known exploit needs JDK 9+, a WAR deployed to Apache Tomcat (other servlet containers are also "
-                  "named), and spring-webmvc or spring-webflux. Spring Boot executable jars are not vulnerable to it."),
+        exposure=(
+            "The known exploit needs JDK 9+, a WAR deployed to Apache Tomcat (other servlet containers are also "
+            "named), and spring-webmvc or spring-webflux. Spring Boot executable jars are not vulnerable to it."
+        ),
         remediation="Upgrade Spring Framework to 5.3.18+ or 5.2.20.RELEASE+ (Spring Boot 2.6.6+ or 2.5.12+).",
         sources=_SPRING_SOURCES,
         tags=("rce", "java"),
@@ -311,7 +336,11 @@ ADVISORIES += (
         cvss="CRITICAL",
         cwe="CWE-94",
         packages=(SPRING_BOOT,),
-        lines=(FixLine("0.0.0-0", "2.5.0-0", eol=True), FixLine("2.5.0-0", "2.5.12"), FixLine("2.6.0-0", "2.6.6")),
+        lines=(
+            FixLine("0.0.0-0", "2.5.0-0", eol=True),
+            FixLine("2.5.0-0", "2.5.12"),
+            FixLine("2.6.0-0", "2.6.6"),
+        ),
         impact="Spring Boot releases before 2.5.12 / 2.6.6 manage a Spring Framework version affected by Spring4Shell.",
         exposure="Same conditions as Spring4Shell; the managed Spring version can be overridden, so confirm the resolved version.",
         remediation="Upgrade Spring Boot to 2.6.6+ or 2.5.12+ (both depend on Spring Framework 5.3.18).",
@@ -329,11 +358,15 @@ ADVISORIES += (
         packages=(COMMONS_TEXT,),
         lines=(FixLine("1.5", "1.10.0"),),
         impact="The default script, dns and url lookups let untrusted interpolation input run code or reach remote servers.",
-        exposure=("Exploitable only when untrusted input reaches StringSubstitutor interpolation (the defaults). Apache "
-                  "was not aware of applications that do this; verify usage in source."),
+        exposure=(
+            "Exploitable only when untrusted input reaches StringSubstitutor interpolation (the defaults). Apache "
+            "was not aware of applications that do this; verify usage in source."
+        ),
         remediation="Upgrade commons-text to 1.10.0 or later.",
-        sources=("https://commons.apache.org/proper/commons-text/security.html",
-                 "https://github.com/advisories/GHSA-599f-7c49-w659"),
+        sources=(
+            "https://commons.apache.org/proper/commons-text/security.html",
+            "https://github.com/advisories/GHSA-599f-7c49-w659",
+        ),
         tags=("rce", "java"),
         family="4Shell",
     ),
@@ -375,15 +408,23 @@ ADVISORIES += (
         lines=(
             # php.net publishes source-only backports for 7.4-8.1: impacted, no official release.
             FixLine("7.4.0-0", "8.2.0-0", eol=True),
-            FixLine("8.2.0-0", "8.2.35"), FixLine("8.3.0-0", "8.3.36"),
-            FixLine("8.4.0-0", "8.4.27"), FixLine("8.5.0-0", "8.5.12"),
+            FixLine("8.2.0-0", "8.2.35"),
+            FixLine("8.3.0-0", "8.3.36"),
+            FixLine("8.4.0-0", "8.4.27"),
+            FixLine("8.5.0-0", "8.5.12"),
         ),
-        impact=("An unauthenticated request that drives PHP out of memory mid-request, or leaves stale state on a "
-                "persistent worker, can lead to code execution."),
-        exposure=("Validated on Apache mod_php with default limits; PHP-FPM, FrankenPHP and LSAPI are likely "
-                  "susceptible. Partial mitigation: session.upload_progress.enabled=0 and fatal_error_backtraces=0."),
-        remediation=("Upgrade PHP to 8.2.35, 8.3.36, 8.4.27 or 8.5.12 and rebuild images. PHP 8.1 and older have no "
-                     "official fix: move to a supported version (or apply php.net source backports as a stopgap)."),
+        impact=(
+            "An unauthenticated request that drives PHP out of memory mid-request, or leaves stale state on a "
+            "persistent worker, can lead to code execution."
+        ),
+        exposure=(
+            "Validated on Apache mod_php with default limits; PHP-FPM, FrankenPHP and LSAPI are likely "
+            "susceptible. Partial mitigation: session.upload_progress.enabled=0 and fatal_error_backtraces=0."
+        ),
+        remediation=(
+            "Upgrade PHP to 8.2.35, 8.3.36, 8.4.27 or 8.5.12 and rebuild images. PHP 8.1 and older have no "
+            "official fix: move to a supported version (or apply php.net source backports as a stopgap)."
+        ),
         sources=_PHP_SOURCES,
         tags=("rce", "runtime", "php"),
     ),
@@ -398,23 +439,33 @@ ADVISORIES += (
         lines=(
             # "below 8.2.36" with no lower bound; upload progress exists since PHP 5.4.0.
             FixLine("5.4.0-0", "8.2.0-0", eol=True),
-            FixLine("8.2.0-0", "8.2.36"), FixLine("8.3.0-0", "8.3.37"),
-            FixLine("8.4.0-0", "8.4.28"), FixLine("8.5.0-0", "8.5.13"),
+            FixLine("8.2.0-0", "8.2.36"),
+            FixLine("8.3.0-0", "8.3.37"),
+            FixLine("8.4.0-0", "8.4.28"),
+            FixLine("8.5.0-0", "8.5.13"),
         ),
-        impact=("A multipart upload stores an upload-progress key with a php_binary/php_serialize writer; a later "
-                "read with the php serializer unserializes attacker bytes, enabling object injection and, with a "
-                "gadget chain (Guzzle, Monolog 2.x were demonstrated), code execution."),
-        exposure=("Needs session.upload_progress.enabled (On by default on affected versions), a serializer mismatch "
-                  "between writers and readers of one session store (ini_set before session_start, or separate "
-                  "apps/pools/CLI jobs sharing storage), and a gadget chain. Ubuntu 22.04 and older and RHEL PHP "
-                  "8.0 and older builds hard-disable upload progress and are not affected."),
-        remediation=("Upgrade PHP to 8.2.36, 8.3.37, 8.4.28, 8.5.13 or 8.6.0. Until then, set "
-                     "session.upload_progress.enabled=0 administratively (php.ini, FPM pool or server config, not "
-                     "ini_set or .user.ini) everywhere that writes the session store, use one serialize_handler per "
-                     "store, and isolate session storage per serializer. PHP 8.1 and older have no fix."),
-        sources=("https://github.com/php/php-src/security/advisories/GHSA-658j-r8rw-q6mx",
-                 "https://www.php.net/ChangeLog-8.php",
-                 "https://cveawg.mitre.org/api/cve/CVE-2026-115560"),
+        impact=(
+            "A multipart upload stores an upload-progress key with a php_binary/php_serialize writer; a later "
+            "read with the php serializer unserializes attacker bytes, enabling object injection and, with a "
+            "gadget chain (Guzzle, Monolog 2.x were demonstrated), code execution."
+        ),
+        exposure=(
+            "Needs session.upload_progress.enabled (On by default on affected versions), a serializer mismatch "
+            "between writers and readers of one session store (ini_set before session_start, or separate "
+            "apps/pools/CLI jobs sharing storage), and a gadget chain. Ubuntu 22.04 and older and RHEL PHP "
+            "8.0 and older builds hard-disable upload progress and are not affected."
+        ),
+        remediation=(
+            "Upgrade PHP to 8.2.36, 8.3.37, 8.4.28, 8.5.13 or 8.6.0. Until then, set "
+            "session.upload_progress.enabled=0 administratively (php.ini, FPM pool or server config, not "
+            "ini_set or .user.ini) everywhere that writes the session store, use one serialize_handler per "
+            "store, and isolate session storage per serializer. PHP 8.1 and older have no fix."
+        ),
+        sources=(
+            "https://github.com/php/php-src/security/advisories/GHSA-658j-r8rw-q6mx",
+            "https://www.php.net/ChangeLog-8.php",
+            "https://cveawg.mitre.org/api/cve/CVE-2026-115560",
+        ),
         tags=("rce", "runtime", "php"),
         soften=True,
     ),
@@ -426,9 +477,15 @@ ADVISORIES += (
         cvss="9.8 (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H); on the CISA KEV list",
         cwe="",  # not stated by the advisory
         packages=(WORDPRESS_CORE,),
-        lines=(FixLine("6.9.0-0", "6.9.5"), FixLine("7.0.0-0", "7.0.2"), FixLine("7.1.0-0", "7.1.0-beta2")),
-        impact=("REST API /batch/v1 route confusion chained with a WP_Query SQL injection gives unauthenticated "
-                "code execution with no plugin needed."),
+        lines=(
+            FixLine("6.9.0-0", "6.9.5"),
+            FixLine("7.0.0-0", "7.0.2"),
+            FixLine("7.1.0-0", "7.1.0-beta2"),
+        ),
+        impact=(
+            "REST API /batch/v1 route confusion chained with a WP_Query SQL injection gives unauthenticated "
+            "code execution with no plugin needed."
+        ),
         exposure="Any reachable WordPress site on an affected core. Forced auto-updates may have patched the live site already.",
         remediation="Upgrade WordPress core to 6.9.5, 7.0.2 or later and confirm the live site's version.",
         sources=_WP_SOURCES,
@@ -442,7 +499,11 @@ ADVISORIES += (
         cvss="5.9 (CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N)",
         cwe="CWE-89",
         packages=(WORDPRESS_CORE,),
-        lines=(FixLine("6.8.0-0", "6.8.6"), FixLine("6.9.0-0", "6.9.5"), FixLine("7.0.0-0", "7.0.2")),
+        lines=(
+            FixLine("6.8.0-0", "6.8.6"),
+            FixLine("6.9.0-0", "6.9.5"),
+            FixLine("7.0.0-0", "7.0.2"),
+        ),
         impact="SQL injection through WP_Query author__not_in; becomes code execution only on 6.9+ when chained.",
         exposure="On its own it needs a plugin or theme that passes untrusted input into author__not_in.",
         remediation="Upgrade WordPress core to 6.8.6, 6.9.5, 7.0.2 or later.",
@@ -468,8 +529,10 @@ ADVISORIES += (
         ),
         impact="Attacker-supplied Brotli data decompressed through node:zlib can crash the process, leak memory or run code.",
         exposure="Reachable when the app decompresses untrusted Brotli input (request bodies, proxied responses, uploads).",
-        remediation=("Upgrade Node.js to 22.23.4, 24.22.1 or 26.12.1 and rebuild images. End-of-life Node.js lines "
-                     "(20 and older, and odd-numbered releases) get no fix: move to a supported LTS line."),
+        remediation=(
+            "Upgrade Node.js to 22.23.4, 24.22.1 or 26.12.1 and rebuild images. End-of-life Node.js lines "
+            "(20 and older, and odd-numbered releases) get no fix: move to a supported LTS line."
+        ),
         sources=_BROTLI_SOURCES,
         tags=("rce", "runtime", "node"),
         soften=True,
@@ -482,7 +545,11 @@ ADVISORIES += (
         cvss="9.2 (CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H)",
         cwe="CWE-787",
         packages=(PYPI_BROTLI, PYPI_BROTLICFFI),
-        lines=(FixLine("1.0.3", "1.0.10"), FixLine("1.1.0-0", "1.1.1"), FixLine("1.2.0-0", "1.2.1")),
+        lines=(
+            FixLine("1.0.3", "1.0.10"),
+            FixLine("1.1.0-0", "1.1.1"),
+            FixLine("1.2.0-0", "1.2.1"),
+        ),
         impact="Decompressing attacker-supplied Brotli data can corrupt memory and lead to code execution.",
         exposure="Reachable when the application (or an HTTP client such as urllib3/httpx with br support) decodes untrusted Brotli data.",
         remediation="Upgrade brotli to 1.2.1 (or 1.1.1 / 1.0.10) and brotlicffi to 1.2.1.0.",
@@ -498,8 +565,12 @@ ADVISORIES += (
         cvss="9.5 (CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H)",
         cwe="CWE-502",
         packages=REACT_RSC_PACKAGES,
-        lines=(FixLine("19.0.0", "19.0.9"), FixLine("19.1.0", "19.1.10"), FixLine("19.2.0", "19.2.9"),
-               FixLine("19.3.0", "19.3.1")),
+        lines=(
+            FixLine("19.0.0", "19.0.9"),
+            FixLine("19.1.0", "19.1.10"),
+            FixLine("19.2.0", "19.2.9"),
+            FixLine("19.3.0", "19.3.1"),
+        ),
         impact="A Flight response carrying multiple typed arrays plus an attacker-controlled value can run code on the server.",
         exposure="React calls the preconditions extremely rare; confirm whether server responses mix typed arrays with request data.",
         remediation="Upgrade react-server-dom-* to 19.0.9, 19.1.10, 19.2.9 or 19.3.1.",
@@ -541,12 +612,18 @@ ADVISORIES += (
             FixLine("27.0.0-0", "27.0.1.1"),
         ),
         impact="Crafted Base64 input reaching the x86-64 HotSpot intrinsic decoder through a network API can corrupt memory.",
-        exposure=("Only x86-64 CPUs with AVX-512 VBMI are affected (ARM64 not known to be); JDK 8 and 11 are not "
-                  "affected. Fixed versions are partly verified (Oracle's advisory was unreachable): confirm with your vendor."),
-        remediation=("Upgrade the JDK to 17.0.21.1, 21.0.13.1, 25.0.5.1 or 27.0.1.1 (or your vendor's build with the fix). "
-                     "Non-LTS JDKs (18-20, 22-24, 26) get no fix: move to a supported LTS."),
-        sources=("https://www.cisa.gov/news-events/alerts/2026/11/17/critical-java-vulnerability-requires-immediate-patching",
-                 "https://access.redhat.com/security/cve/cve-2026-114938"),
+        exposure=(
+            "Only x86-64 CPUs with AVX-512 VBMI are affected (ARM64 not known to be); JDK 8 and 11 are not "
+            "affected. Fixed versions are partly verified (Oracle's advisory was unreachable): confirm with your vendor."
+        ),
+        remediation=(
+            "Upgrade the JDK to 17.0.21.1, 21.0.13.1, 25.0.5.1 or 27.0.1.1 (or your vendor's build with the fix). "
+            "Non-LTS JDKs (18-20, 22-24, 26) get no fix: move to a supported LTS."
+        ),
+        sources=(
+            "https://www.cisa.gov/news-events/alerts/2026/11/17/critical-java-vulnerability-requires-immediate-patching",
+            "https://access.redhat.com/security/cve/cve-2026-114938",
+        ),
         tags=("rce", "runtime", "java"),
         family="4Shell",
         soften=True,

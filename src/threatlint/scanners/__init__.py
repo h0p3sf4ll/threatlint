@@ -18,7 +18,10 @@ from threatlint.integrations import reviewable as registry
 from threatlint.integrations.common import IntegrationError as ScannerError
 from threatlint.integrations.common import ReviewableIntegration as Adapter
 
-warnings.warn("threatlint.scanners is deprecated; import from threatlint.integrations instead",
-              DeprecationWarning, stacklevel=2)
+warnings.warn(
+    "threatlint.scanners is deprecated; import from threatlint.integrations instead",
+    DeprecationWarning,
+    stacklevel=2,
+)
 
 __all__ = ["Adapter", "ScannerError", "registry"]

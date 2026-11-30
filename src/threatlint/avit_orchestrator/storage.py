@@ -45,8 +45,12 @@ class JsonStateStore:
         temporary: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(
-                mode="w", encoding="utf-8", dir=self.path.parent,
-                prefix=f".{self.path.name}.", suffix=".tmp", delete=False,
+                mode="w",
+                encoding="utf-8",
+                dir=self.path.parent,
+                prefix=f".{self.path.name}.",
+                suffix=".tmp",
+                delete=False,
             ) as stream:
                 stream.flush()
                 temporary = Path(stream.name)

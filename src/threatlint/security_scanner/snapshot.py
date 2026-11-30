@@ -11,7 +11,21 @@ from pathlib import Path
 from threatlint.guard.scanning import MAX_FILE_BYTES, SKIP_DIRS, _scannable
 
 # Mobile sources and project files mobsfscan reads; the shared text scanner does not.
-MOBILE_EXTENSIONS = frozenset({".swift", ".m", ".mm", ".h", ".plist", ".gradle", ".kts", ".entitlements", ".pbxproj", ".storyboard", ".xib"})
+MOBILE_EXTENSIONS = frozenset(
+    {
+        ".swift",
+        ".m",
+        ".mm",
+        ".h",
+        ".plist",
+        ".gradle",
+        ".kts",
+        ".entitlements",
+        ".pbxproj",
+        ".storyboard",
+        ".xib",
+    }
+)
 
 MAX_FILES = 10000
 MAX_BYTES = 30_000_000
@@ -27,8 +41,14 @@ class ScannerCancelled(Exception):
 
 def git(root: Path, *args: str) -> str:
     try:
-        result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
-                                timeout=15, check=False, shell=False)
+        result = subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+            shell=False,
+        )
         return result.stdout.strip() if result.returncode == 0 else ""
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -37,7 +57,9 @@ def git(root: Path, *args: str) -> str:
 def content_digest(files: dict[str, bytes]) -> str:
     digest = hashlib.sha256()
     for name, data in sorted(files.items()):
-        digest.update(name.encode("utf-8", errors="replace") + b"\0" + hashlib.sha256(data).digest())
+        digest.update(
+            name.encode("utf-8", errors="replace") + b"\0" + hashlib.sha256(data).digest()
+        )
     return digest.hexdigest()
 
 
@@ -63,7 +85,13 @@ def snapshot(repository: str) -> tuple[dict, dict[str, bytes], dict]:
             if file.is_symlink():
                 skipped["symlink"] += 1
                 continue
-            if not (_scannable(file) or file.suffix.lower() in MOBILE_EXTENSIONS or file.suffix == ".lock" or name.startswith("Dockerfile") or name in {"Gemfile", "go.mod", "go.sum", "Pipfile", "Podfile"}):
+            if not (
+                _scannable(file)
+                or file.suffix.lower() in MOBILE_EXTENSIONS
+                or file.suffix == ".lock"
+                or name.startswith("Dockerfile")
+                or name in {"Gemfile", "go.mod", "go.sum", "Pipfile", "Podfile"}
+            ):
                 skipped["unsupported"] += 1
                 continue
             try:
@@ -89,12 +117,22 @@ def snapshot(repository: str) -> tuple[dict, dict[str, bytes], dict]:
                 total += len(data)
             except OSError:
                 skipped["unreadable"] += 1
-    binding = {"repository": str(root), "branch": git(root, "branch", "--show-current") or "unknown",
-               "commit": git(root, "rev-parse", "HEAD") or "unknown", "contentDigest": content_digest(files)}
-    coverage = {"files": len(files), "bytes": total, "skipped": skipped,
-                "excludedDirectories": sorted(SKIP_DIRS), "maxFileBytes": MAX_FILE_BYTES,
-                "maxFiles": MAX_FILES, "maxBytes": MAX_BYTES,
-                "scope": "Current supported text files; no git history, runtime, or exploit verification"}
+    binding = {
+        "repository": str(root),
+        "branch": git(root, "branch", "--show-current") or "unknown",
+        "commit": git(root, "rev-parse", "HEAD") or "unknown",
+        "contentDigest": content_digest(files),
+    }
+    coverage = {
+        "files": len(files),
+        "bytes": total,
+        "skipped": skipped,
+        "excludedDirectories": sorted(SKIP_DIRS),
+        "maxFileBytes": MAX_FILE_BYTES,
+        "maxFiles": MAX_FILES,
+        "maxBytes": MAX_BYTES,
+        "scope": "Current supported text files; no git history, runtime, or exploit verification",
+    }
     return binding, files, coverage
 
 

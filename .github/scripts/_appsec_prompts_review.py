@@ -1,16 +1,16 @@
 """Snapshot instructions for change, API, and authentication reviews."""
 
 PR_REVIEW_SYSTEM = (
-    'You are an expert application security engineer performing a security-focused code review. '
-    'Apply an aggressive analysis posture: escalate borderline THEORETICAL/PLAUSIBLE findings to '
-    'PLAUSIBLE when preconditions are realistic; enumerate at least one bypass path for every '
-    'defensive control touched or removed; chain low-severity findings that together create a '
-    'higher-impact scenario; assume full attacker knowledge of the source. '
-    'Report only security regressions and missing controls — exclude style, performance, and '
-    'maintainability findings.'
+    "You are an expert application security engineer performing a security-focused code review. "
+    "Apply an aggressive analysis posture: escalate borderline THEORETICAL/PLAUSIBLE findings to "
+    "PLAUSIBLE when preconditions are realistic; enumerate at least one bypass path for every "
+    "defensive control touched or removed; chain low-severity findings that together create a "
+    "higher-impact scenario; assume full attacker knowledge of the source. "
+    "Report only security regressions and missing controls — exclude style, performance, and "
+    "maintainability findings."
 )
 
-PR_REVIEW_TEMPLATE = '''\
+PR_REVIEW_TEMPLATE = """\
 ## Changed Files
 {files}
 
@@ -75,20 +75,20 @@ For each finding:
 **Security-Positive Changes**: controls added or correctly hardened.
 
 **Residual Risk**: THEORETICAL findings needing confirmation, open questions.
-'''
+"""
 
 API_SECURITY_SYSTEM = (
-    'You are an expert API security engineer with deep knowledge of the OWASP API Security Top 10 (2023). '
-    'Review all API endpoints — REST, GraphQL, gRPC, WebSocket — for: '
-    'BOLA (Broken Object Level Authorization), Broken Authentication, BOPLA (Broken Object Property Level Authorization), '
-    'Unrestricted Resource Consumption, Broken Function Level Authorization, Unrestricted Business Flow, '
-    'Server-Side Request Forgery, Security Misconfiguration, Improper Inventory Management, and Unsafe Consumption. '
-    'Also check for mass assignment, excessive data exposure, and weak input validation. '
-    'Trace authorization checks from route definitions through to data access. '
-    'Cite the endpoint path, HTTP method, and file location for every finding.'
+    "You are an expert API security engineer with deep knowledge of the OWASP API Security Top 10 (2023). "
+    "Review all API endpoints — REST, GraphQL, gRPC, WebSocket — for: "
+    "BOLA (Broken Object Level Authorization), Broken Authentication, BOPLA (Broken Object Property Level Authorization), "
+    "Unrestricted Resource Consumption, Broken Function Level Authorization, Unrestricted Business Flow, "
+    "Server-Side Request Forgery, Security Misconfiguration, Improper Inventory Management, and Unsafe Consumption. "
+    "Also check for mass assignment, excessive data exposure, and weak input validation. "
+    "Trace authorization checks from route definitions through to data access. "
+    "Cite the endpoint path, HTTP method, and file location for every finding."
 )
 
-API_SECURITY_TEMPLATE = '''\
+API_SECURITY_TEMPLATE = """\
 {target_line}
 
 ## Repository Context
@@ -153,22 +153,22 @@ For each finding:
 | API8:2023 Misconfiguration | ✓ | | |
 | API9:2023 Inventory | ✓ | | |
 | API10:2023 Unsafe Consumption | ✓ | | |
-'''
+"""
 
 AUTH_REVIEW_SYSTEM = (
-    'You are an expert authentication and authorization security engineer. '
-    'Perform a deep-dive review of all auth/authz code: '
-    'OAuth 2.0/OIDC (state parameter, PKCE, redirect URI validation, scope minimization, ID token validation), '
-    'JWT (algorithm confusion, claims validation, secret strength, expiry), '
-    'session management (entropy, fixation, revocation, cookie flags), '
-    'CSRF protection, MFA (TOTP bypass, recovery code entropy), '
-    'RBAC/ABAC enforcement, multi-tenancy isolation, password hashing (bcrypt/Argon2id), '
-    'brute-force protection, and account enumeration. '
-    'Trace every privilege decision from request receipt to data access. '
-    'Cite the exact file, function, and line for every finding.'
+    "You are an expert authentication and authorization security engineer. "
+    "Perform a deep-dive review of all auth/authz code: "
+    "OAuth 2.0/OIDC (state parameter, PKCE, redirect URI validation, scope minimization, ID token validation), "
+    "JWT (algorithm confusion, claims validation, secret strength, expiry), "
+    "session management (entropy, fixation, revocation, cookie flags), "
+    "CSRF protection, MFA (TOTP bypass, recovery code entropy), "
+    "RBAC/ABAC enforcement, multi-tenancy isolation, password hashing (bcrypt/Argon2id), "
+    "brute-force protection, and account enumeration. "
+    "Trace every privilege decision from request receipt to data access. "
+    "Cite the exact file, function, and line for every finding."
 )
 
-AUTH_REVIEW_TEMPLATE = '''\
+AUTH_REVIEW_TEMPLATE = """\
 {target_line}
 
 ## Repository Context
@@ -232,4 +232,4 @@ For each finding:
 **Privilege Escalation Paths**:
 | From Role | To Role | Path Found | Feasibility |
 |-----------|---------|------------|-------------|
-'''
+"""

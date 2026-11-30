@@ -9,7 +9,10 @@ import subprocess
 
 from threatlint import tls
 
-_PARAMETER = re.compile(r"(?:[A-Za-z0-9_./][A-Za-z0-9_./-]*|arn:aws(?:-[a-z]+)*:ssm:[a-z0-9-]+:\d{12}:parameter/[A-Za-z0-9_./-]+)\Z", re.ASCII)
+_PARAMETER = re.compile(
+    r"(?:[A-Za-z0-9_./][A-Za-z0-9_./-]*|arn:aws(?:-[a-z]+)*:ssm:[a-z0-9-]+:\d{12}:parameter/[A-Za-z0-9_./-]+)\Z",
+    re.ASCII,
+)
 _REGION = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+-\d+\Z", re.ASCII)
 _PROFILE = re.compile(r"[\w.@+][\w.@+-]{0,127}\Z", re.ASCII)
 _TIMEOUT = 60
@@ -22,7 +25,16 @@ class ParameterStoreError(RuntimeError):
 def safe_error(stderr: str) -> str:
     """Classify known AWS failures, without returning AWS output or credential data."""
     text = stderr if isinstance(stderr, str) else ""
-    if any(phrase in text.lower() for phrase in ("token has expired", "sso session", "sso token", "expiredtoken", "unauthorizedssotoken")):
+    if any(
+        phrase in text.lower()
+        for phrase in (
+            "token has expired",
+            "sso session",
+            "sso token",
+            "expiredtoken",
+            "unauthorizedssotoken",
+        )
+    ):
         return "Token has expired or the AWS SSO session is unavailable. Run `threatlint aws login --profile <profile>` and retry."
     messages = {
         "AccessDeniedException": "AWS access was denied. Request permission to read the parameter and decrypt its KMS key, if applicable.",
@@ -49,7 +61,9 @@ def safe_error(stderr: str) -> str:
 def validate_region(region: str) -> str:
     """Validate a configured AWS region before any CLI calls or setup prompts."""
     if not isinstance(region, str) or not _REGION.fullmatch(region):
-        raise ParameterStoreError("Invalid AWS region. Set THREATLINT_AWS_REGION or pass a valid region.")
+        raise ParameterStoreError(
+            "Invalid AWS region. Set THREATLINT_AWS_REGION or pass a valid region."
+        )
     return region
 
 
@@ -65,7 +79,9 @@ def validate_reference(name: str, profile: str | None = None, region: str | None
     from threatlint.org_config import aws_region  # noqa: PLC0415 - avoids the bootstrap import cycle
 
     if not isinstance(name, str) or len(name) > 2048 or not _PARAMETER.fullmatch(name):
-        raise ParameterStoreError("Invalid Parameter Store name. Supply a parameter name, path, or SSM parameter ARN.")
+        raise ParameterStoreError(
+            "Invalid Parameter Store name. Supply a parameter name, path, or SSM parameter ARN."
+        )
     validate_region(aws_region() if region is None else region)
     validate_profile(profile)
 
@@ -78,17 +94,41 @@ def read_parameter(name: str, profile: str | None = None, region: str | None = N
     validate_reference(name, profile, selected_region)
     aws = shutil.which("aws")
     if not aws:
-        raise ParameterStoreError("AWS CLI v2 was not found on PATH. Install it, reopen your terminal, and verify `aws --version`.")
-    command = [aws, "ssm", "get-parameter", "--name", name, "--with-decryption", "--region", selected_region, "--output", "json"]
+        raise ParameterStoreError(
+            "AWS CLI v2 was not found on PATH. Install it, reopen your terminal, and verify `aws --version`."
+        )
+    command = [
+        aws,
+        "ssm",
+        "get-parameter",
+        "--name",
+        name,
+        "--with-decryption",
+        "--region",
+        selected_region,
+        "--output",
+        "json",
+    ]
     if profile:
         command += ["--profile", profile]
     try:
-        result = subprocess.run(command, shell=False, capture_output=True, text=True, timeout=_TIMEOUT,
-                                check=False, env=tls.tool_env())
+        result = subprocess.run(
+            command,
+            shell=False,
+            capture_output=True,
+            text=True,
+            timeout=_TIMEOUT,
+            check=False,
+            env=tls.tool_env(),
+        )
     except subprocess.TimeoutExpired:
-        raise ParameterStoreError("AWS Parameter Store request timed out. Check the network connection and retry.") from None
+        raise ParameterStoreError(
+            "AWS Parameter Store request timed out. Check the network connection and retry."
+        ) from None
     except (OSError, subprocess.SubprocessError):
-        raise ParameterStoreError("The AWS CLI could not run. Verify `aws --version` and retry.") from None
+        raise ParameterStoreError(
+            "The AWS CLI could not run. Verify `aws --version` and retry."
+        ) from None
     if result.returncode:
         raise ParameterStoreError(safe_error(result.stderr))
     try:

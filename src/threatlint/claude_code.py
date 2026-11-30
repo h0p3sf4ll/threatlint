@@ -35,14 +35,25 @@ from pathlib import Path
 
 READ_ONLY_TOOLS = ("Read", "Grep", "Glob")
 STRIPPED_ENV = (
-    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
-    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-    "AWS_BEARER_TOKEN_BEDROCK", "BEDROCK_API_KEY", "AWS_ENDPOINT_URL_BEDROCK_RUNTIME", "AWS_ENDPOINT_URL_BEDROCK_MANTLE",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_MANTLE",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "BEDROCK_API_KEY",
+    "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+    "AWS_ENDPOINT_URL_BEDROCK_MANTLE",
 )
 STATUS_TIMEOUT_S = 15
 # Credit/billing errors come from API (Console) billing: the CLI is not on the user's Claude subscription login.
-BILLING_ERROR = re.compile(r"credit balance|billing|purchase credits|insufficient credits", re.IGNORECASE)
-SUBSCRIPTION_HINT = ("Claude Code is signed in to an API-billed Anthropic Console account, not your Claude subscription. Run `claude` in a terminal, use /logout, then /login and choose your Claude account (Pro/Max/Team/Enterprise), then retry.")
+BILLING_ERROR = re.compile(
+    r"credit balance|billing|purchase credits|insufficient credits", re.IGNORECASE
+)
+SUBSCRIPTION_HINT = "Claude Code is signed in to an API-billed Anthropic Console account, not your Claude subscription. Run `claude` in a terminal, use /logout, then /login and choose your Claude account (Pro/Max/Team/Enterprise), then retry."
 RUN_TIMEOUT_S = int(os.environ.get("THREATLINT_CLAUDE_CODE_TIMEOUT_S", str(60 * 60)))
 # No output for this long means the run is stuck (typically API rate limiting or overload retries); stop it early.
 IDLE_TIMEOUT_S = int(os.environ.get("THREATLINT_CLAUDE_CODE_IDLE_S", str(15 * 60)))
@@ -68,15 +79,29 @@ def executable() -> str | None:
     """The ``claude`` CLI: PATH first, then the installer's usual locations."""
     home = Path.home()
     return shutil.which("claude") or next(
-        (str(path) for path in (home / ".local/bin/claude", home / ".claude/local/claude", Path("/opt/homebrew/bin/claude"),
-                                Path("/usr/local/bin/claude")) if path.is_file() and os.access(path, os.X_OK)), None)
+        (
+            str(path)
+            for path in (
+                home / ".local/bin/claude",
+                home / ".claude/local/claude",
+                Path("/opt/homebrew/bin/claude"),
+                Path("/usr/local/bin/claude"),
+            )
+            if path.is_file() and os.access(path, os.X_OK)
+        ),
+        None,
+    )
 
 
 def child_env(env: dict[str, str] | None = None) -> dict[str, str]:
     # Never pass CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: with it the CLI ignores the user's claude.ai login. Settings-file
     # overrides are already excluded from runs by --restricted.
     dropped = {*STRIPPED_ENV, "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"}
-    return {name: value for name, value in (env if env is not None else os.environ).items() if name not in dropped}
+    return {
+        name: value
+        for name, value in (env if env is not None else os.environ).items()
+        if name not in dropped
+    }
 
 
 def login_status(claude: str | None = None) -> LoginStatus:
@@ -85,24 +110,53 @@ def login_status(claude: str | None = None) -> LoginStatus:
     if not claude:
         return LoginStatus(installed=False)
     try:
-        result = subprocess.run([claude, "auth", "status"], capture_output=True, text=True, timeout=STATUS_TIMEOUT_S, check=False, env=child_env())
+        result = subprocess.run(
+            [claude, "auth", "status"],
+            capture_output=True,
+            text=True,
+            timeout=STATUS_TIMEOUT_S,
+            check=False,
+            env=child_env(),
+        )
         payload = json.loads(result.stdout or "{}")
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return LoginStatus(installed=True)
-    return LoginStatus(installed=True, logged_in=payload.get("loggedIn") is True, auth_method=str(payload.get("authMethod") or ""))
+    return LoginStatus(
+        installed=True,
+        logged_in=payload.get("loggedIn") is True,
+        auth_method=str(payload.get("authMethod") or ""),
+    )
 
 
-def command(claude: str, model: str, system_prompt_file: str, extra_dirs: Iterable[str] = ()) -> list[str]:
+def command(
+    claude: str, model: str, system_prompt_file: str, extra_dirs: Iterable[str] = ()
+) -> list[str]:
     """argv for one locked-down headless run; ``extra_dirs`` are added read-only for the file tools."""
-    return [claude, "-p", "--output-format", "stream-json", "--verbose", "--restricted", "--tools", ",".join(READ_ONLY_TOOLS),
-            "--strict-mcp-config", "--permission-mode", "dontAsk", "--no-session-persistence",
-            "--system-prompt-file", system_prompt_file, *(arg for directory in extra_dirs for arg in ("--add-dir", directory)),
-            *(["--model", model] if model else [])]
+    return [
+        claude,
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--restricted",
+        "--tools",
+        ",".join(READ_ONLY_TOOLS),
+        "--strict-mcp-config",
+        "--permission-mode",
+        "dontAsk",
+        "--no-session-persistence",
+        "--system-prompt-file",
+        system_prompt_file,
+        *(arg for directory in extra_dirs for arg in ("--add-dir", directory)),
+        *(["--model", model] if model else []),
+    ]
 
 
 def _describe(tool: dict) -> str:
     """'Grep(pattern='app.get')' for the progress line; values are clipped."""
-    arguments = ", ".join(f"{key}={str(value)[:40]!r}" for key, value in list((tool.get("input") or {}).items())[:2])
+    arguments = ", ".join(
+        f"{key}={str(value)[:40]!r}" for key, value in list((tool.get("input") or {}).items())[:2]
+    )
     return f"{tool.get('name', 'tool')}({arguments})"
 
 
@@ -119,18 +173,30 @@ def _expired_message(why: str, stderr: str) -> str:
     last = next((line.strip() for line in reversed(stderr.splitlines()) if line.strip()), "")
     detail = f" Last message from Claude Code: {last[:240]}" if last else ""
     if why == "stall":
-        return (f"Claude Code stalled: no output for {IDLE_TIMEOUT_S // 60} minutes, so the run was stopped "
-                f"(often API rate limiting or overload).{detail}")
+        return (
+            f"Claude Code stalled: no output for {IDLE_TIMEOUT_S // 60} minutes, so the run was stopped "
+            f"(often API rate limiting or overload).{detail}"
+        )
     return f"Claude Code did not finish within {RUN_TIMEOUT_S // 60} minutes.{detail}"
 
 
-def run_agent(system_prompt: str, user_message: str, repo_root: str, model: str = "", *, images=(),
-              claude: str | None = None, progress: Callable[[str], None] = lambda line: print(line, flush=True),
-              popen: Callable[..., subprocess.Popen] = subprocess.Popen) -> str:
+def run_agent(
+    system_prompt: str,
+    user_message: str,
+    repo_root: str,
+    model: str = "",
+    *,
+    images=(),
+    claude: str | None = None,
+    progress: Callable[[str], None] = lambda line: print(line, flush=True),
+    popen: Callable[..., subprocess.Popen] = subprocess.Popen,
+) -> str:
     """Run one agent in ``repo_root`` and return its final report text."""
     claude = claude or executable()
     if not claude:
-        raise ClaudeCodeError("Claude Code is not installed. Install it (https://claude.com/claude-code), run `claude` once to sign in, then retry.")
+        raise ClaudeCodeError(
+            "Claude Code is not installed. Install it (https://claude.com/claude-code), run `claude` once to sign in, then retry."
+        )
     with tempfile.TemporaryDirectory(prefix="threatlint-claude-code-") as temp:
         prompt_file = Path(temp, "system-prompt.md")
         prompt_file.touch(mode=0o600)
@@ -145,11 +211,20 @@ def run_agent(system_prompt: str, user_message: str, repo_root: str, model: str 
             target.chmod(0o600)
             image_paths.append(target)
         if image_paths:
-            user_message += "\n\nImage files (open each with the Read tool):\n" + "\n".join(f"{n}. {path}" for n, path in enumerate(image_paths, 1))
+            user_message += "\n\nImage files (open each with the Read tool):\n" + "\n".join(
+                f"{n}. {path}" for n, path in enumerate(image_paths, 1)
+            )
         # stderr goes to a file: a full stderr pipe would block the child while stdout is still being read.
         errors = Path(temp, "stderr.log").open("w+", encoding="utf-8")
-        process = popen(command(claude, model, str(prompt_file), [str(image_dir)] if image_paths else ()), cwd=repo_root, env=child_env(), text=True,
-                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors)
+        process = popen(
+            command(claude, model, str(prompt_file), [str(image_dir)] if image_paths else ()),
+            cwd=repo_root,
+            env=child_env(),
+            text=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=errors,
+        )
         process.stdin.write(user_message)
         process.stdin.close()
         result: dict = {}
@@ -163,12 +238,20 @@ def run_agent(system_prompt: str, user_message: str, repo_root: str, model: str 
             checked = time.monotonic()
             while not done.wait(_WATCHDOG_POLL_S):
                 now = time.monotonic()
-                if now - checked > _WATCHDOG_POLL_S * 6:  # The computer slept: time asleep counts toward neither limit.
+                if (
+                    now - checked > _WATCHDOG_POLL_S * 6
+                ):  # The computer slept: time asleep counts toward neither limit.
                     asleep = now - checked - _WATCHDOG_POLL_S
                     started += asleep
                     last += asleep
                 checked = now
-                why = "timeout" if now - started > RUN_TIMEOUT_S else "stall" if now - last > IDLE_TIMEOUT_S else ""
+                why = (
+                    "timeout"
+                    if now - started > RUN_TIMEOUT_S
+                    else "stall"
+                    if now - last > IDLE_TIMEOUT_S
+                    else ""
+                )
                 if why:
                     expired["why"] = why
                     process.kill()
@@ -197,8 +280,18 @@ def run_agent(system_prompt: str, user_message: str, repo_root: str, model: str 
             raise ClaudeCodeError(_expired_message(expired["why"], stderr))
     if result.get("subtype") == "success" and not result.get("is_error"):
         return str(result.get("result") or "")
-    reason = str(result.get("result") or (stderr.strip().splitlines() or [f"exit code {process.returncode}"])[-1])[:300]
-    hint = " Run `claude` in a terminal to sign in, then retry." if any(word in reason.lower() for word in ("login", "log in", "auth", "credential", "unauthorized")) else ""
+    reason = str(
+        result.get("result")
+        or (stderr.strip().splitlines() or [f"exit code {process.returncode}"])[-1]
+    )[:300]
+    hint = (
+        " Run `claude` in a terminal to sign in, then retry."
+        if any(
+            word in reason.lower()
+            for word in ("login", "log in", "auth", "credential", "unauthorized")
+        )
+        else ""
+    )
     if BILLING_ERROR.search(reason):
         hint = " " + SUBSCRIPTION_HINT
     raise ClaudeCodeError(f"Claude Code run failed: {reason}.{hint}")

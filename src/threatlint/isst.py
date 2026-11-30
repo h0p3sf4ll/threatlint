@@ -24,7 +24,13 @@ _REPORT = re.compile(r"(AVIT\d{7,15})-threatlint-fp-review(?:-\d{8}T\d{12}Z)?\.(
 _PAGE = 200
 _MAX_PAGES = 20
 _FIELD_NAMES = {
-    "organization": ("organizationname", "organisationname", "orgname", "organization", "scmorganization"),
+    "organization": (
+        "organizationname",
+        "organisationname",
+        "orgname",
+        "organization",
+        "scmorganization",
+    ),
     "project": ("projectado", "projectname", "scmproject", "project"),
     "repository": ("repositoryname", "reponame", "repository", "repo"),
     "repo_url": ("repositoryurl", "repourl", "giturl", "scmurl", "repositorylink"),
@@ -43,10 +49,20 @@ def _value(raw) -> str:
     return str(raw or "").strip()
 
 
-def _rows(instance: str, token: str, table: str, query: str, limit: int, offset: int = 0) -> list[dict]:
-    parameters = urllib.parse.urlencode({"sysparm_query": query, "sysparm_display_value": "all",
-                                         "sysparm_limit": str(limit), "sysparm_offset": str(offset)})
-    result = sn._request_json(f"{instance}/api/now/table/{table}?{parameters}", headers=_auth(token)).get("result")
+def _rows(
+    instance: str, token: str, table: str, query: str, limit: int, offset: int = 0
+) -> list[dict]:
+    parameters = urllib.parse.urlencode(
+        {
+            "sysparm_query": query,
+            "sysparm_display_value": "all",
+            "sysparm_limit": str(limit),
+            "sysparm_offset": str(offset),
+        }
+    )
+    result = sn._request_json(
+        f"{instance}/api/now/table/{table}?{parameters}", headers=_auth(token)
+    ).get("result")
     if not isinstance(result, list) or any(not isinstance(row, dict) for row in result):
         raise ResolveError(f"ServiceNow did not return readable {table} records")
     return result
@@ -65,12 +81,17 @@ def _metadata_table(instance: str, token: str) -> str:
         rows = _rows(instance, token, "sys_db_object", "labelLIKEInformation Security", 100)
     except sn.ServiceNowError:
         return ""
-    candidates = {name for row in rows
-                  if "security" in sn._field_value(row.get("label")).lower()
-                  and "task" in sn._field_value(row.get("label")).lower()
-                  if (name := _value(row.get("name"))) and _TABLE.fullmatch(name)}
+    candidates = {
+        name
+        for row in rows
+        if "security" in sn._field_value(row.get("label")).lower()
+        and "task" in sn._field_value(row.get("label")).lower()
+        if (name := _value(row.get("name"))) and _TABLE.fullmatch(name)
+    }
     if len(candidates) > 1:
-        raise ResolveError("Several Information Security task tables are available; set THREATLINT_SNOW_ISST_TABLE")
+        raise ResolveError(
+            "Several Information Security task tables are available; set THREATLINT_SNOW_ISST_TABLE"
+        )
     return next(iter(candidates), "")
 
 
@@ -80,27 +101,44 @@ def _record(instance: str, token: str, number: str) -> dict:
         task_rows = _rows(instance, token, "task", f"number={number}", 2)
     except sn.ServiceNowError as exc:
         if not configured:
-            raise ResolveError("The OAuth client cannot read the task table; set THREATLINT_SNOW_ISST_TABLE to the ISST table") from exc
+            raise ResolveError(
+                "The OAuth client cannot read the task table; set THREATLINT_SNOW_ISST_TABLE to the ISST table"
+            ) from exc
         task_rows = []
     if len(task_rows) > 1:
         raise ResolveError(f"ServiceNow returned more than one task for {number}")
     task = task_rows[0] if task_rows else None
     concrete = _value(task.get("sys_class_name")) if task else ""
-    table = concrete if concrete and concrete != "task" else configured or (_metadata_table(instance, token) if not task else "") or "task"
+    table = (
+        concrete
+        if concrete and concrete != "task"
+        else configured or (_metadata_table(instance, token) if not task else "") or "task"
+    )
     if not _TABLE.fullmatch(table):
         raise ResolveError(f"ServiceNow returned an invalid ISST table name for {number}")
-    rows = _rows(instance, token, table, f"number={number}", 2) if table != "task" or not task else [task]
+    rows = (
+        _rows(instance, token, table, f"number={number}", 2)
+        if table != "task" or not task
+        else [task]
+    )
     if len(rows) != 1:
-        raise ResolveError(f"{number} was not found in {table}, or the OAuth client cannot read its records; "
-                           "grant ISST table read access or set THREATLINT_SNOW_ISST_TABLE")
+        raise ResolveError(
+            f"{number} was not found in {table}, or the OAuth client cannot read its records; "
+            "grant ISST table read access or set THREATLINT_SNOW_ISST_TABLE"
+        )
     row = rows[0]
     sys_id = _value(row.get("sys_id"))
     if not _SYS_ID.fullmatch(sys_id) or sn._field_value(row.get("number")) != number:
         raise ResolveError(f"{number} returned an unexpected record identity")
     if task and _value(task.get("sys_id")) != sys_id:
         raise ResolveError(f"The ISST subclass and task identity disagree for {number}")
-    return {"number": number, "sys_id": sys_id, "table": table, "fields": sn._flatten(row),
-            "assessment_ref": row.get("scan_asmt_details")}
+    return {
+        "number": number,
+        "sys_id": sys_id,
+        "table": table,
+        "fields": sn._flatten(row),
+        "assessment_ref": row.get("scan_asmt_details"),
+    }
 
 
 def _assessment_fields(instance: str, token: str, reference) -> dict[str, str]:
@@ -117,10 +155,24 @@ def _assessment_fields(instance: str, token: str, reference) -> dict[str, str]:
     url = link or f"{instance}/api/now/table/{table}/{sys_id}?sysparm_display_value=all"
     result = sn._request_json(url, headers=_auth(token)).get("result")
     if not isinstance(result, dict) or _value(result.get("sys_id")) != sys_id:
-        raise ResolveError("The linked scan assessment is not readable or has an unexpected identity")
+        raise ResolveError(
+            "The linked scan assessment is not readable or has an unexpected identity"
+        )
     fields = sn._flatten(result)
-    allowed = {"reponame", "repositoryname", "repourl", "repositoryurl", "branchname", "projectbranch",
-               "projectado", "scmproject", "organizationname", "orgname", "scmtool", "description"}
+    allowed = {
+        "reponame",
+        "repositoryname",
+        "repourl",
+        "repositoryurl",
+        "branchname",
+        "projectbranch",
+        "projectado",
+        "scmproject",
+        "organizationname",
+        "orgname",
+        "scmtool",
+        "description",
+    }
     return {name: value for name, value in fields.items() if sn._normalized(name) in allowed}
 
 
@@ -131,9 +183,15 @@ def _label_values(fields: dict[str, str]) -> dict[str, list[str]]:
         key = aliases.get(sn._normalized(name))
         if key and value:
             values[key].append(value.strip())
-    for source in (fields.get("description", ""), fields.get("short_description", ""),
-                   fields.get("scan_asmt_details", ""), fields.get("scan_result", "")):
-        for label, value in re.findall(r"(?m)^\s*(?:[-*]\s*)?([\w /-]{2,45})\s*[:=]\s*(\S.*?)\s*$", source):
+    for source in (
+        fields.get("description", ""),
+        fields.get("short_description", ""),
+        fields.get("scan_asmt_details", ""),
+        fields.get("scan_result", ""),
+    ):
+        for label, value in re.findall(
+            r"(?m)^\s*(?:[-*]\s*)?([\w /-]{2,45})\s*[:=]\s*(\S.*?)\s*$", source
+        ):
             key = aliases.get(sn._normalized(label))
             if key and value:
                 values[key].append(value.strip())
@@ -141,7 +199,11 @@ def _label_values(fields: dict[str, str]) -> dict[str, list[str]]:
 
 
 def _single(values: list[str], label: str, *, branch: bool = False) -> str:
-    cleaned = [re.sub(r"^refs/heads/", "", value.strip()) if branch else value.strip() for value in values if value.strip()]
+    cleaned = [
+        re.sub(r"^refs/heads/", "", value.strip()) if branch else value.strip()
+        for value in values
+        if value.strip()
+    ]
     if len({value if branch else value.casefold() for value in cleaned}) > 1:
         raise ResolveError(f"The ISST has conflicting {label} values")
     return cleaned[0] if cleaned else ""
@@ -158,11 +220,26 @@ def _repo_url(value: str) -> dict[str, str] | None:
     host = url.hostname.lower()
     parts = [urllib.parse.unquote(part) for part in url.path.strip("/").split("/") if part]
     if host == "dev.azure.com" and len(parts) >= 4 and parts[2].lower() == "_git":
-        return {"scm_tool": "ADO", "organization": parts[0], "project": parts[1], "repository": parts[3]}
+        return {
+            "scm_tool": "ADO",
+            "organization": parts[0],
+            "project": parts[1],
+            "repository": parts[3],
+        }
     if host.endswith(".visualstudio.com") and len(parts) >= 3 and parts[1].lower() == "_git":
-        return {"scm_tool": "ADO", "organization": host.split(".")[0], "project": parts[0], "repository": parts[2]}
+        return {
+            "scm_tool": "ADO",
+            "organization": host.split(".")[0],
+            "project": parts[0],
+            "repository": parts[2],
+        }
     if host == "github.com" and len(parts) >= 2:
-        return {"scm_tool": "GitHub", "organization": parts[0], "project": "", "repository": re.sub(r"\.git$", "", parts[1])}
+        return {
+            "scm_tool": "GitHub",
+            "organization": parts[0],
+            "project": "",
+            "repository": re.sub(r"\.git$", "", parts[1]),
+        }
     return None
 
 
@@ -177,15 +254,25 @@ def _scm_kind(value: str) -> str:
 
 def _target(fields: dict[str, str]) -> dict[str, str]:
     values = _label_values(fields)
-    explicit = {key: _single(entries, key, branch=key == "branch") for key, entries in values.items()}
-    texts = [*values["repo_url"], fields.get("description", ""), fields.get("short_description", ""),
-             fields.get("scan_asmt_details", ""), fields.get("scan_result", "")]
+    explicit = {
+        key: _single(entries, key, branch=key == "branch") for key, entries in values.items()
+    }
+    texts = [
+        *values["repo_url"],
+        fields.get("description", ""),
+        fields.get("short_description", ""),
+        fields.get("scan_asmt_details", ""),
+        fields.get("scan_result", ""),
+    ]
     urls = [match.group() for text in texts for match in re.finditer(r"https://[^\s<>)]+", text)]
     parsed = [_repo_url(url) for url in urls]
     recognized = [item for item in parsed if item]
     if values["repo_url"] and not recognized:
         raise ResolveError("The ISST repository URL is not a supported Azure DevOps or GitHub URL")
-    unique = {tuple(item[key].casefold() for key in ("scm_tool", "organization", "project", "repository")) for item in recognized}
+    unique = {
+        tuple(item[key].casefold() for key in ("scm_tool", "organization", "project", "repository"))
+        for item in recognized
+    }
     if len(unique) > 1:
         raise ResolveError("The ISST names more than one repository URL")
     from_url = recognized[0] if recognized else {}
@@ -216,7 +303,9 @@ def _candidate_rows(instance: str, token: str, repository: str) -> list[dict]:
     for column in ("u_repository", "repository"):
         for page in range(_MAX_PAGES):
             try:
-                rows = _rows(instance, token, sn.AVIT_TABLE, f"{column}={repository}", _PAGE, page * _PAGE)
+                rows = _rows(
+                    instance, token, sn.AVIT_TABLE, f"{column}={repository}", _PAGE, page * _PAGE
+                )
             except sn.ServiceNowError:
                 break
             successful = True
@@ -229,7 +318,9 @@ def _candidate_rows(instance: str, token: str, repository: str) -> list[dict]:
             if len(rows) < _PAGE:
                 break
         else:
-            raise ResolveError(f"More than {_PAGE * _MAX_PAGES} AVIT candidates match repository {repository}; narrow the ServiceNow query")
+            raise ResolveError(
+                f"More than {_PAGE * _MAX_PAGES} AVIT candidates match repository {repository}; narrow the ServiceNow query"
+            )
     if not successful:
         raise ResolveError("The OAuth client could not query AVITs by repository")
     return list(candidates.values())
@@ -264,14 +355,24 @@ def discover(instance: str, token: str, number: str) -> tuple[dict, list[str]]:
             continue
         branch = re.sub(r"^refs/heads/", "", context.get("branch", ""))
         if not branch:
-            raise ResolveError(f"{avit} names this repository without a branch; ISST association is ambiguous")
+            raise ResolveError(
+                f"{avit} names this repository without a branch; ISST association is ambiguous"
+            )
         if branch != target["branch"]:
             continue
         try:
             avit_target = sn.repository_target(context)
         except sn.ServiceNowError as exc:
-            raise ResolveError(f"{avit} has incomplete repository identity on the ISST branch: {exc}") from exc
-        identity = lambda item: (item["scm"], item["organization"].casefold(), item["project"].casefold(), item["name"].casefold(), item["branch"])
+            raise ResolveError(
+                f"{avit} has incomplete repository identity on the ISST branch: {exc}"
+            ) from exc
+        identity = lambda item: (
+            item["scm"],
+            item["organization"].casefold(),
+            item["project"].casefold(),
+            item["name"].casefold(),
+            item["branch"],
+        )
         if identity(avit_target) == identity(target):
             numbers.append(avit)
     record["target"] = target
@@ -309,9 +410,17 @@ def summarize(instance: str, token: str, record: dict, outcomes: list[dict]) -> 
         name = str(item.get("attachment_name") or "")
         content = item.get("report_bytes")
         match = _REPORT.fullmatch(name)
-        if not match or match.group(1) != item["avit"] or not isinstance(content, bytes) or not report_document.matches(name, content):
-            raise ResolveError(f"{item['avit']} has no valid PDF report to attach to {record['number']}")
+        if (
+            not match
+            or match.group(1) != item["avit"]
+            or not isinstance(content, bytes)
+            or not report_document.matches(name, content)
+        ):
+            raise ResolveError(
+                f"{item['avit']} has no valid PDF report to attach to {record['number']}"
+            )
     from threatlint.avit_resolve import replace_reports  # noqa: PLC0415 - loaded on use, like the SCTASK lookup below
+
     links: dict[str, str] = {}
     for item in positives:
         # ServiceNow cannot overwrite an attachment: earlier reports for this AVIT on the ISST are deleted first.
@@ -320,14 +429,24 @@ def summarize(instance: str, token: str, record: dict, outcomes: list[dict]) -> 
         summary = item.get("summary_bytes")
         if isinstance(summary, bytes) and summary.startswith(b"%PDF-"):
             files.append((one_pager.attachment_name(name), summary, one_pager.CONTENT_TYPE))
-        attached = replace_reports(instance, token, record["sys_id"], item["avit"], files, table=record["table"],
-                                   label=record["number"], partial="the ISST comment was not added. Run the summary again to replace both.")
+        attached = replace_reports(
+            instance,
+            token,
+            record["sys_id"],
+            item["avit"],
+            files,
+            table=record["table"],
+            label=record["number"],
+            partial="the ISST comment was not added. Run the summary again to replace both.",
+        )
         links[item["avit"]] = f"{instance}/sys_attachment.do?sys_id={attached[name]}"
     complete = len(by_number) == len(expected) and all(item.get("completed") for item in outcomes)
     all_fp = complete and all(item.get("disposition") == "FALSE POSITIVE" for item in outcomes)
     if all_fp:
-        lines = ["All findings reviewed by Threatlint were false positives. This ISST and SCAN request can be closed.",
-                 "Reviewed AVITs: " + ", ".join(expected)]
+        lines = [
+            "All findings reviewed by Threatlint were false positives. This ISST and SCAN request can be closed.",
+            "Reviewed AVITs: " + ", ".join(expected),
+        ]
     else:
         if any(not item.get("unverified") for item in positives):
             lines = ["True positives detected by Threatlint."]
@@ -338,35 +457,63 @@ def summarize(instance: str, token: str, record: dict, outcomes: list[dict]) -> 
         for item in positives:
             label = "unverified true-positive" if item.get("unverified") else "true-positive"
             lines.append(f"{item['avit']} {label} report attached: {links[item['avit']]}")
-        pending = [avit for avit in expected if avit not in by_number or not by_number[avit].get("completed")
-                   or by_number[avit].get("unverified")
-                   or by_number[avit].get("disposition") not in ("TRUE POSITIVE", "FALSE POSITIVE")]
+        pending = [
+            avit
+            for avit in expected
+            if avit not in by_number
+            or not by_number[avit].get("completed")
+            or by_number[avit].get("unverified")
+            or by_number[avit].get("disposition") not in ("TRUE POSITIVE", "FALSE POSITIVE")
+        ]
         if pending:
-            lines.append("AVITs needing follow-up: " + ", ".join(pending) + ". Keep this ISST and SCAN request open.")
+            lines.append(
+                "AVITs needing follow-up: "
+                + ", ".join(pending)
+                + ". Keep this ISST and SCAN request open."
+            )
         else:
-            lines.append("Review the true positives in their AVITs; keep this ISST and SCAN request open for remediation.")
+            lines.append(
+                "Review the true positives in their AVITs; keep this ISST and SCAN request open for remediation."
+            )
     for comment in _comment_chunks(lines):
-        response = sn._request_json(f"{instance}/api/now/table/{record['table']}/{record['sys_id']}?sysparm_fields=number,sys_id,comments",
-                                    method="PATCH", data=json.dumps({"comments": comment}).encode(),
-                                    headers={**_auth(token), "Content-Type": "application/json"}).get("result")
-        if not isinstance(response, dict) or not (sn._field_value(response.get("number")) == record["number"]
-                                                  or _value(response.get("sys_id")) == record["sys_id"]):
+        response = sn._request_json(
+            f"{instance}/api/now/table/{record['table']}/{record['sys_id']}?sysparm_fields=number,sys_id,comments",
+            method="PATCH",
+            data=json.dumps({"comments": comment}).encode(),
+            headers={**_auth(token), "Content-Type": "application/json"},
+        ).get("result")
+        if not isinstance(response, dict) or not (
+            sn._field_value(response.get("number")) == record["number"]
+            or _value(response.get("sys_id")) == record["sys_id"]
+        ):
             raise ResolveError(f"ServiceNow did not confirm the comment on {record['number']}")
-    return {"isst": record["number"], "attachment_links": links, "closure_ready": all_fp, "comment": "\n".join(lines)}
+    return {
+        "isst": record["number"],
+        "attachment_links": links,
+        "closure_ready": all_fp,
+        "comment": "\n".join(lines),
+    }
 
 
 def _outcomes_with_reports(instance: str, token: str, avits: list[str]) -> list[dict]:
     """Read each associated AVIT's recorded disposition and, for true positives, its attached PDF report bytes."""
     from threatlint import sctask  # noqa: PLC0415
+
     outcomes: list[dict] = []
     for avit in avits:
         recorded = sctask.avit_outcome(instance, token, avit)
         disposition = recorded["disposition"]
-        item = {"avit": avit, "disposition": disposition,
-                "completed": disposition in ("TRUE POSITIVE", "FALSE POSITIVE"), "unverified": bool(recorded.get("unverified"))}
+        item = {
+            "avit": avit,
+            "disposition": disposition,
+            "completed": disposition in ("TRUE POSITIVE", "FALSE POSITIVE"),
+            "unverified": bool(recorded.get("unverified")),
+        }
         if disposition == "TRUE POSITIVE":
             if not recorded.get("report"):
-                raise ResolveError(f"{avit} is a true positive but has no readable Threatlint report to attach; review the AVIT first")
+                raise ResolveError(
+                    f"{avit} is a true positive but has no readable Threatlint report to attach; review the AVIT first"
+                )
             item["attachment_name"] = recorded["report_name"]
             item["report_bytes"] = sctask._download(instance, token, recorded["report"])
         outcomes.append(item)
@@ -379,17 +526,29 @@ def summarize_number(instance: str, token: str, number: str, yes: bool, out=None
     stay on their AVIT only (where the AVIT is closed and its rule tuned)."""
     out = sys.stdout if out is None else out
     from threatlint.avit_resolve import _confirm  # noqa: PLC0415
+
     record, avits = discover(instance, token, number)
     if not avits:
-        raise ResolveError(f"{record['number']} has no associated AVITs on its repository and branch")
+        raise ResolveError(
+            f"{record['number']} has no associated AVITs on its repository and branch"
+        )
     outcomes = _outcomes_with_reports(instance, token, avits)
     positives = sum(1 for item in outcomes if item["disposition"] == "TRUE POSITIVE")
     for item in outcomes:
         print(f"  {item['avit']} : {item['disposition']}", file=out)
-    _confirm(f"{record['number']}: attach {positives} true-positive report(s) and comment on the ISST "
-             "(Threatlint does not close the ISST)?", yes)
+    _confirm(
+        f"{record['number']}: attach {positives} true-positive report(s) and comment on the ISST "
+        "(Threatlint does not close the ISST)?",
+        yes,
+    )
     result = summarize(instance, token, record, outcomes)
-    status = "all findings were false positives — the ISST and SCAN request can be closed" if result["closure_ready"] \
+    status = (
+        "all findings were false positives — the ISST and SCAN request can be closed"
+        if result["closure_ready"]
         else "left open for remediation of the true positives"
-    print(f"  ✓ {record['number']}: {len(result['attachment_links'])} true-positive report(s) attached; {status}", file=out)
+    )
+    print(
+        f"  ✓ {record['number']}: {len(result['attachment_links'])} true-positive report(s) attached; {status}",
+        file=out,
+    )
     return result

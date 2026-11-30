@@ -7,6 +7,7 @@ Skips quietly outside a merge-request pipeline or without a token, and never fai
 
     python3 ci/gitlab_mr_comment.py --report threatlint-reports/threatlint-appsec-code-reviewer.md --agent appsec-code-reviewer
 """
+
 from __future__ import annotations
 
 import argparse
@@ -18,11 +19,19 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-MAX_SUMMARY = 30000          # characters of the executive tier kept in the note; the full report is an artifact
+MAX_SUMMARY = (
+    30000  # characters of the executive tier kept in the note; the full report is an artifact
+)
 MAX_RESPONSE = 5 * 1024 * 1024
 PER_PAGE, MAX_PAGES = 100, 10
-SECRET_VARIABLES = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "CI_JOB_TOKEN",
-                    "THREATLINT_GITLAB_TOKEN")
+SECRET_VARIABLES = (
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "CI_JOB_TOKEN",
+    "THREATLINT_GITLAB_TOKEN",
+)
 _AGENT = re.compile(r"^appsec-[a-z0-9-]{2,60}$")
 _FENCE = re.compile(r"^ {0,3}(```|~~~)")
 _SLASH_LINE = re.compile(r"^(\s*)/")
@@ -65,17 +74,27 @@ def body_for(report: str, agent: str, run_url: str, environ=os.environ) -> str:
     # Executive tier only; the full report and SARIF stay in the job artifacts.
     # Redact before the cut, so a credential that crosses it cannot survive as a prefix.
     report = redact(report, environ)
-    summary = re.split(r"(?:^|\n) {0,3}#{1,6}[ \t]+.*(?i:TIER 2)|\n#{1,2} Technical", report, maxsplit=1)[0][:MAX_SUMMARY]
+    summary = re.split(
+        r"(?:^|\n) {0,3}#{1,6}[ \t]+.*(?i:TIER 2)|\n#{1,2} Technical", report, maxsplit=1
+    )[0][:MAX_SUMMARY]
     summary = neutralize(summary)
     link = f"[Full report and SARIF]({run_url}) · " if run_url else ""
-    return (f"{marker_for(agent)}\n## Threatlint · {agent}\n\n{summary}\n\n---\n"
-            f"{link}Proposed fixes are advisory and NOT APPLIED.")
+    return (
+        f"{marker_for(agent)}\n## Threatlint · {agent}\n\n{summary}\n\n---\n"
+        f"{link}Proposed fixes are advisory and NOT APPLIED."
+    )
 
 
 def api_base(url: str) -> str | None:
     """Return the API URL when it is a plain https URL (no credentials, query or fragment), else None."""
     parsed = urllib.parse.urlsplit(url.strip())
-    if parsed.scheme != "https" or not parsed.hostname or "@" in parsed.netloc or parsed.query or parsed.fragment:
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or "@" in parsed.netloc
+        or parsed.query
+        or parsed.fragment
+    ):
         return None
     return url.strip().rstrip("/")
 
@@ -121,14 +140,23 @@ class GitLab:
 
     def find_note(self, marker: str, author_id):
         for page in range(1, MAX_PAGES + 1):
-            notes = self.call("GET", f"{self.notes}?sort=asc&order_by=created_at&per_page={PER_PAGE}&page={page}")
+            notes = self.call(
+                "GET", f"{self.notes}?sort=asc&order_by=created_at&per_page={PER_PAGE}&page={page}"
+            )
             if not isinstance(notes, list):
                 return None
             for note in notes:
-                if not isinstance(note, dict) or note.get("system") or marker not in str(note.get("body", "")):
+                if (
+                    not isinstance(note, dict)
+                    or note.get("system")
+                    or marker not in str(note.get("body", ""))
+                ):
                     continue
                 author = note.get("author")
-                if author_id is not None and (author.get("id") if isinstance(author, dict) else None) != author_id:
+                if (
+                    author_id is not None
+                    and (author.get("id") if isinstance(author, dict) else None) != author_id
+                ):
                     continue
                 if isinstance(note.get("id"), int):
                     return note["id"]
@@ -156,12 +184,18 @@ def main(argv=None) -> int:
         print("CI_PROJECT_ID is missing; skipping the MR comment.", file=sys.stderr)
         return 0
     if not token:
-        print(f"{args.token_variable} is not set; skipping the MR comment. Add a project access token with the api scope "
-              "and the Reporter role as a masked CI/CD variable.", file=sys.stderr)
+        print(
+            f"{args.token_variable} is not set; skipping the MR comment. Add a project access token with the api scope "
+            "and the Reporter role as a masked CI/CD variable.",
+            file=sys.stderr,
+        )
         return 0
     api = api_base(env.get("CI_API_V4_URL", ""))
     if not api:
-        print("CI_API_V4_URL is not an https URL; refusing to send the token. Skipping the MR comment.", file=sys.stderr)
+        print(
+            "CI_API_V4_URL is not an https URL; refusing to send the token. Skipping the MR comment.",
+            file=sys.stderr,
+        )
         return 0
     try:
         with open(args.report, encoding="utf-8", errors="replace") as handle:
@@ -170,7 +204,11 @@ def main(argv=None) -> int:
         print("No report; skipping the MR comment.")
         return 0
     run_url = env.get("CI_JOB_URL") or env.get("CI_PIPELINE_URL") or ""
-    run_url = run_url if run_url.startswith(("https://", "http://")) and not re.search(r"[\s()<>]", run_url) else ""
+    run_url = (
+        run_url
+        if run_url.startswith(("https://", "http://")) and not re.search(r"[\s()<>]", run_url)
+        else ""
+    )
     body = body_for(report, args.agent, run_url, env)
     gitlab = GitLab(api, project_id, mr_iid, token)
     try:
@@ -183,13 +221,18 @@ def main(argv=None) -> int:
             except urllib.error.HTTPError as exc:
                 if exc.code not in (403, 404):
                     raise
-                print(f"Could not update note {note_id} (HTTP {exc.code}); adding a new one.", file=sys.stderr)
+                print(
+                    f"Could not update note {note_id} (HTTP {exc.code}); adding a new one.",
+                    file=sys.stderr,
+                )
         created = gitlab.call("POST", gitlab.notes, {"body": body})
         note = created.get("id") if isinstance(created, dict) else None
         print(f"MR comment posted (note {note}).")
     except urllib.error.HTTPError as exc:
-        print(f"GitLab refused the MR comment (HTTP {exc.code}); check the token's api scope, Reporter role and expiry.",
-              file=sys.stderr)
+        print(
+            f"GitLab refused the MR comment (HTTP {exc.code}); check the token's api scope, Reporter role and expiry.",
+            file=sys.stderr,
+        )
     except urllib.error.URLError as exc:
         print(f"Could not reach GitLab to post the MR comment: {exc.reason}", file=sys.stderr)
     except (ValueError, OSError) as exc:

@@ -22,8 +22,10 @@ class AVITOrchestrator:
         *,
         store: StateStore | None = None,
     ):
-        self.state_dir = Path(state_dir) if state_dir is not None else (
-            Path.home() / ".threatlint" / "avit_orchestrator"
+        self.state_dir = (
+            Path(state_dir)
+            if state_dir is not None
+            else (Path.home() / ".threatlint" / "avit_orchestrator")
         )
         self.queue_file = self.state_dir / "queue.json"
         self.state_file = self.state_dir / "state.json"
@@ -47,7 +49,9 @@ class AVITOrchestrator:
         with self._lock:
             for item in self._state.queue:
                 if item.number == number and item.status != AVITStatus.COMPLETED:
-                    self.log.info("AVIT %s already in queue with status %s", number, item.status.value)
+                    self.log.info(
+                        "AVIT %s already in queue with status %s", number, item.status.value
+                    )
                     return item
             item = AVITQueueItem(number=number)
             self._state.queue.append(item)
@@ -64,10 +68,14 @@ class AVITOrchestrator:
         with self._lock:
             if self._state.paused:
                 return None
-            return next((
-                item for item in self._state.queue
-                if item.status == AVITStatus.PENDING and item.attempts < item.max_attempts
-            ), None)
+            return next(
+                (
+                    item
+                    for item in self._state.queue
+                    if item.status == AVITStatus.PENDING and item.attempts < item.max_attempts
+                ),
+                None,
+            )
 
     def update_avit(
         self,
@@ -105,10 +113,14 @@ class AVITOrchestrator:
                 elif status == AVITStatus.FAILED:
                     self._state.total_failed += 1
                     item.attempts += 1
-                self._state.active_avit = next((
-                    queued.number for queued in self._state.queue
-                    if queued.status == AVITStatus.IN_PROGRESS
-                ), None)
+                self._state.active_avit = next(
+                    (
+                        queued.number
+                        for queued in self._state.queue
+                        if queued.status == AVITStatus.IN_PROGRESS
+                    ),
+                    None,
+                )
             if error:
                 item.error = error
             if result:
@@ -137,10 +149,7 @@ class AVITOrchestrator:
     def list_queue(self, status: AVITStatus | None = None) -> list[AVITQueueItem]:
         """Return a queue snapshot, optionally filtered by status."""
         with self._lock:
-            return [
-                item for item in self._state.queue
-                if status is None or item.status == status
-            ]
+            return [item for item in self._state.queue if status is None or item.status == status]
 
     def remove_avit(self, number: str) -> bool:
         """Remove all entries for a number, returning whether any were removed."""
@@ -157,7 +166,8 @@ class AVITOrchestrator:
         with self._lock:
             original_len = len(self._state.queue)
             self._state.queue = [
-                item for item in self._state.queue
+                item
+                for item in self._state.queue
                 if item.status in (AVITStatus.COMPLETED, AVITStatus.FAILED)
             ]
             count = original_len - len(self._state.queue)

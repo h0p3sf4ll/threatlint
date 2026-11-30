@@ -40,12 +40,18 @@ _NAME = re.compile(r"[a-z][a-z0-9-]{1,39}")
 
 
 def plugins_disabled() -> bool:
-    return os.environ.get("THREATLINT_DISABLE_PLUGINS", "").strip().lower() in ("1", "true", "yes", "on")
+    return os.environ.get("THREATLINT_DISABLE_PLUGINS", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
 
 
 def _builtins() -> list[Integration]:
     from threatlint.integrations.findings_management import defectdojo  # noqa: PLC0415
     from threatlint.integrations.scanning import sonarqube  # noqa: PLC0415
+
     return [defectdojo.INTEGRATION, sonarqube.INTEGRATION]
 
 
@@ -83,13 +89,19 @@ def check(integration: Integration, taken_names: set[str], taken_commands: set[s
 
 def _plugins():
     from importlib.metadata import entry_points  # noqa: PLC0415
+
     # Python 3.9 returns a group-to-entry-points mapping; newer versions expose
     # selection on EntryPoints. Calling without keywords works with both APIs.
     discovered = entry_points()
-    entries = discovered.select(group=ENTRY_POINT_GROUP) if hasattr(discovered, "select") \
+    entries = (
+        discovered.select(group=ENTRY_POINT_GROUP)
+        if hasattr(discovered, "select")
         else discovered.get(ENTRY_POINT_GROUP, ())
+    )
     for entry in entries:
-        distribution = getattr(getattr(entry, "dist", None), "name", "") or entry.value.split(":")[0]
+        distribution = (
+            getattr(getattr(entry, "dist", None), "name", "") or entry.value.split(":")[0]
+        )
         try:
             integration = _instantiate(entry.load())
         except Exception as exc:  # noqa: BLE001 - a broken plugin must never break the CLI
@@ -135,8 +147,21 @@ def integrations(kind: str | None = None) -> list[Integration]:
 
 def reviewable() -> dict[str, Integration]:
     """CLI command -> integration for every type whose findings can be fetched and resolved."""
-    return {integration.command: integration for integration in _all()
-            if integration.kind in ("findings-management", "scanning") and getattr(integration, "command", "")}
+    return {
+        integration.command: integration
+        for integration in _all()
+        if integration.kind in ("findings-management", "scanning")
+        and getattr(integration, "command", "")
+    }
 
 
-__all__ = ["ENTRY_POINT_GROUP", "KINDS", "Integration", "IntegrationError", "integrations", "reviewable", "reload", "check"]
+__all__ = [
+    "ENTRY_POINT_GROUP",
+    "KINDS",
+    "Integration",
+    "IntegrationError",
+    "integrations",
+    "reviewable",
+    "reload",
+    "check",
+]

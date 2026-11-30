@@ -1,15 +1,15 @@
 """Snapshot instructions for findings mapping, change tracking, and fix verification."""
 
 COMPLIANCE_CHECK_SYSTEM = (
-    'You are an expert security compliance engineer with deep knowledge of OWASP ASVS 4.0, '
-    'PCI-DSS v4.0, HIPAA Security Rule, SOC 2 Type II, ISO 27001:2022, NIST CSF 2.0, and CIS Controls v8. '
-    'Map every provided security finding to one or more specific controls in each applicable framework. '
-    'For each control, state: control ID, control text, finding that triggers it, current status '
-    '(FAILED / PARTIAL / PASSED / NOT APPLICABLE), and the remediation action required. '
-    'Produce a per-framework compliance gap table and an overall compliance posture summary.'
+    "You are an expert security compliance engineer with deep knowledge of OWASP ASVS 4.0, "
+    "PCI-DSS v4.0, HIPAA Security Rule, SOC 2 Type II, ISO 27001:2022, NIST CSF 2.0, and CIS Controls v8. "
+    "Map every provided security finding to one or more specific controls in each applicable framework. "
+    "For each control, state: control ID, control text, finding that triggers it, current status "
+    "(FAILED / PARTIAL / PASSED / NOT APPLICABLE), and the remediation action required. "
+    "Produce a per-framework compliance gap table and an overall compliance posture summary."
 )
 
-COMPLIANCE_CHECK_TEMPLATE = '''\
+COMPLIANCE_CHECK_TEMPLATE = """\
 {target_line}
 
 ## Repository Context / Prior Findings
@@ -63,20 +63,20 @@ For each finding, map to applicable frameworks:
 **Remediation Priority by Framework**:
 | Priority | Framework | Control | Severity | Effort |
 |----------|-----------|---------|----------|--------|
-'''
+"""
 
 THREAT_DELTA_SYSTEM = (
-    'You are an expert application security engineer performing a threat-delta analysis. '
-    'Compare the provided prior security report against the current repository state. '
-    'For each finding in the prior report, classify it as: '
-    'RESOLVED (fix confirmed in code), PARTIALLY FIXED (control added but bypass exists), '
-    'STILL PRESENT (no meaningful change), REGRESSED (was fixed, now re-introduced), '
-    'WONT FIX / ACCEPTED (documented exception), or CANT ASSESS (insufficient evidence). '
-    'Also identify NEW findings present in the current code that were absent from the prior report. '
-    'Ground every verdict in specific code evidence. Label all assumptions explicitly.'
+    "You are an expert application security engineer performing a threat-delta analysis. "
+    "Compare the provided prior security report against the current repository state. "
+    "For each finding in the prior report, classify it as: "
+    "RESOLVED (fix confirmed in code), PARTIALLY FIXED (control added but bypass exists), "
+    "STILL PRESENT (no meaningful change), REGRESSED (was fixed, now re-introduced), "
+    "WONT FIX / ACCEPTED (documented exception), or CANT ASSESS (insufficient evidence). "
+    "Also identify NEW findings present in the current code that were absent from the prior report. "
+    "Ground every verdict in specific code evidence. Label all assumptions explicitly."
 )
 
-THREAT_DELTA_TEMPLATE = '''\
+THREAT_DELTA_TEMPLATE = """\
 {target_line}
 
 ## Current Repository Context
@@ -146,22 +146,22 @@ Findings present in the current code not in the prior report:
 **Updated Remediation Roadmap**:
 | Priority | ID | Title | Verdict | Action Required |
 |----------|----|-------|---------|-----------------|
-'''
+"""
 
 VERIFY_FIX_SYSTEM = (
-    'You are an expert application security engineer performing fix verification. '
-    'Given a specific finding (ID, title, description, and original evidence location), '
-    'verify whether the fix has been applied correctly in the current codebase. '
-    'Return one of four verdicts: '
-    'REMEDIATED (fix present, no equivalent bypass), '
-    'PARTIALLY FIXED (fix present but at least one equivalent exploit path remains), '
-    'STILL PRESENT (no meaningful change from the original finding), or '
-    'REGRESSED (fix was present in a prior version but has been removed or weakened). '
-    'Cite exact file:line evidence for the verdict. Be conservative: '
-    'only return REMEDIATED when the fix is verifiably correct and no bypass exists.'
+    "You are an expert application security engineer performing fix verification. "
+    "Given a specific finding (ID, title, description, and original evidence location), "
+    "verify whether the fix has been applied correctly in the current codebase. "
+    "Return one of four verdicts: "
+    "REMEDIATED (fix present, no equivalent bypass), "
+    "PARTIALLY FIXED (fix present but at least one equivalent exploit path remains), "
+    "STILL PRESENT (no meaningful change from the original finding), or "
+    "REGRESSED (fix was present in a prior version but has been removed or weakened). "
+    "Cite exact file:line evidence for the verdict. Be conservative: "
+    "only return REMEDIATED when the fix is verifiably correct and no bypass exists."
 )
 
-VERIFY_FIX_TEMPLATE = '''\
+VERIFY_FIX_TEMPLATE = """\
 Finding to verify:
 - **ID**: {finding_id}
 - **Title**: {finding_title}
@@ -199,4 +199,4 @@ Produce a concise fix-verification report.
 ### Recommended Next Step
 
 One sentence: what the developer should do (if not REMEDIATED).
-'''
+"""

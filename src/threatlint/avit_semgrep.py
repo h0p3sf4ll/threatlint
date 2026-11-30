@@ -23,13 +23,24 @@ class TriageScopeBlocked(ResolveError):
 
 
 def request(path, token, *, body=None, api):
-    request = urllib.request.Request(f"{api}{path}", data=json.dumps(body).encode() if body is not None else None,
-                                     headers={"Authorization": f"Bearer {token}", "Accept": "application/json", **({"Content-Type": "application/json"} if body is not None else {})})
+    request = urllib.request.Request(
+        f"{api}{path}",
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json",
+            **({"Content-Type": "application/json"} if body is not None else {}),
+        },
+    )
     try:
         with sn._OPENER.open(request, timeout=120) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        hint = {401: " Check the Semgrep token.", 403: " The token needs Web API scope.", 404: " Check the deployment and project."}.get(exc.code, "")
+        hint = {
+            401: " Check the Semgrep token.",
+            403: " The token needs Web API scope.",
+            404: " Check the deployment and project.",
+        }.get(exc.code, "")
         raise ResolveError(f"Semgrep returned HTTP {exc.code}.{hint}") from exc
     except (urllib.error.URLError, TimeoutError, ValueError) as exc:
         raise ResolveError(f"Semgrep request failed: {exc}") from exc
@@ -58,7 +69,9 @@ def tuning_project(target: dict[str, str], matches: list[dict]) -> str:
         return matches[0]["project"]
     names = project_names(target)
     if not names:
-        raise ResolveError("The AVIT has no Semgrep project name, so its rule cannot be tuned narrowly")
+        raise ResolveError(
+            "The AVIT has no Semgrep project name, so its rule cannot be tuned narrowly"
+        )
     return names[0]
 
 
@@ -74,8 +87,13 @@ def scoped_findings(token, dep, kind, repository, branch, rule, *, query, status
             params = {"limit": 1000, "repo": repository, **({"cursor": cursor} if cursor else {})}
             endpoint = f"/deployments/{dep['id']}/secrets?"
         else:
-            params = {"issue_type": kind, "repos": repository, "dedup": "false",
-                      "page": page, "page_size": 1000}
+            params = {
+                "issue_type": kind,
+                "repos": repository,
+                "dedup": "false",
+                "page": page,
+                "page_size": 1000,
+            }
             if branch is not None:
                 params["ref"] = branch
             if kind == "sast":
@@ -86,7 +104,9 @@ def scoped_findings(token, dep, kind, repository, branch, rule, *, query, status
         data = query(endpoint + urllib.parse.urlencode(params), token)
         rows = data.get("findings") if isinstance(data, dict) else None
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-            raise ResolveError("Semgrep returned an invalid findings page; partial results are not usable")
+            raise ResolveError(
+                "Semgrep returned an invalid findings page; partial results are not usable"
+            )
         for row in rows:
             if (row.get("repository") or {}).get("name") != repository:
                 raise ResolveError("Semgrep returned another repository or omitted its identity")
@@ -107,17 +127,35 @@ def scoped_findings(token, dep, kind, repository, branch, rule, *, query, status
             if branch is None and (not isinstance(ref, str) or not ref.strip() or not name):
                 raise ResolveError("Semgrep omitted a branch or rule needed to verify triage scope")
             identifier = row.get("id")
-            if isinstance(identifier, bool) or not str(identifier).isdigit() or int(identifier) <= 0:
+            if (
+                isinstance(identifier, bool)
+                or not str(identifier).isdigit()
+                or int(identifier) <= 0
+            ):
                 raise ResolveError("Semgrep returned an invalid finding ID")
             identity = (int(identifier), str(ref))
             if identity in seen:
-                raise ResolveError("Semgrep repeated a finding across pages; results are incomplete")
+                raise ResolveError(
+                    "Semgrep repeated a finding across pages; results are incomplete"
+                )
             seen.add(identity)
-            if (branch is not None and ref != branch) or (rule is not None and name != rule) or (status and stored_status != status):
+            if (
+                (branch is not None and ref != branch)
+                or (rule is not None and name != rule)
+                or (status and stored_status != status)
+            ):
                 continue
-            yield {"id": int(identifier), "rule": name, "path": path, "line": line, "ref": ref,
-                   "project": repository, "product": kind, "status": stored_status,
-                   "match_based_id": row.get("match_based_id")}
+            yield {
+                "id": int(identifier),
+                "rule": name,
+                "path": path,
+                "line": line,
+                "ref": ref,
+                "project": repository,
+                "product": kind,
+                "status": stored_status,
+                "match_based_id": row.get("match_based_id"),
+            }
         if kind != "secrets":
             if not rows:
                 return
@@ -134,50 +172,80 @@ def scoped_findings(token, dep, kind, repository, branch, rule, *, query, status
 
 def _location_match(rows, path, line, same_path, *, exact_only=False, secrets=False):
     """One AVIT can authorize a single identifiable finding, including a previously ignored one."""
-    candidates = [row for row in rows if row["status"] in ("open", "ignored") and same_path(row["path"], path)
-                  and str(row["line"]).isdigit() and int(row["line"]) > 0 and abs(int(row["line"]) - line) <= 3]
+    candidates = [
+        row
+        for row in rows
+        if row["status"] in ("open", "ignored")
+        and same_path(row["path"], path)
+        and str(row["line"]).isdigit()
+        and int(row["line"]) > 0
+        and abs(int(row["line"]) - line) <= 3
+    ]
     exact = [row for row in candidates if int(row["line"]) == line]
     considered = exact if exact_only else candidates
     if secrets and len({row["rule"] for row in considered}) > 1:
-        raise TriageScopeBlocked(f"Semgrep triage blocked: Secrets findings at {path}:{line} have different rules "
-                                 "(ruleHashIds). Supply --semgrep-rule-hash-id to identify the finding. No Semgrep triage write was sent.")
+        raise TriageScopeBlocked(
+            f"Semgrep triage blocked: Secrets findings at {path}:{line} have different rules "
+            "(ruleHashIds). Supply --semgrep-rule-hash-id to identify the finding. No Semgrep triage write was sent."
+        )
     selected = exact if exact or exact_only else candidates
     if len(selected) > 1:
         locations = ", ".join(f"#{row['id']} at line {row['line']}" for row in selected[:8])
-        raise TriageScopeBlocked(f"Semgrep triage blocked: {len(selected)} findings could identify the AVIT at {path}:{line} "
-                                 f"({locations}). No Semgrep triage write was sent.")
+        raise TriageScopeBlocked(
+            f"Semgrep triage blocked: {len(selected)} findings could identify the AVIT at {path}:{line} "
+            f"({locations}). No Semgrep triage write was sent."
+        )
     return selected
 
 
-def semgrep_matches(token, kind, target, context, deployment=None, report_text="", *,
-                    query, report_line, same_path):
+def semgrep_matches(
+    token, kind, target, context, deployment=None, report_text="", *, query, report_line, same_path
+):
     from threatlint.semgrep_platform import deployment as find_deployment, SemgrepError
+
     try:
         dep = find_deployment(token, deployment or "")
     except SemgrepError as exc:
         raise ResolveError(str(exc)) from exc
-    path, line, rule = context.get("file_path", ""), context.get("line", ""), context.get("rule", "")
+    path, line, rule = (
+        context.get("file_path", ""),
+        context.get("line", ""),
+        context.get("rule", ""),
+    )
     if not path:
-        raise TriageScopeBlocked("Semgrep triage blocked: The AVIT has no File Path to identify the finding")
+        raise TriageScopeBlocked(
+            "Semgrep triage blocked: The AVIT has no File Path to identify the finding"
+        )
     if not line.isdigit():
         line = report_line(report_text, context.get("avit", ""), path) if report_text else None
         line = str(line) if line else ""
     if not line.isdigit():
-        raise TriageScopeBlocked("Semgrep triage blocked: Neither the AVIT nor the report records the flagged line; pass --line")
+        raise TriageScopeBlocked(
+            "Semgrep triage blocked: Neither the AVIT nor the report records the flagged line; pass --line"
+        )
     if int(line) <= 0:
         raise TriageScopeBlocked("Semgrep triage blocked: The flagged line must be positive")
     branch = context.get("branch") or target.get("branch", "")
     if not branch or not rule:
-        raise TriageScopeBlocked("Semgrep triage blocked: Matching requires the exact branch and rule")
+        raise TriageScopeBlocked(
+            "Semgrep triage blocked: Matching requires the exact branch and rule"
+        )
     repository = project_names(target)[0]
     product = "sast" if kind == "secrets" else kind
     exact_only = context.get("line_source") == "scanner_snippet"
-    findings = (row for status in ("open", "ignored")
-                for row in scoped_findings(token, dep, product, repository, branch, rule, query=query, status=status))
+    findings = (
+        row
+        for status in ("open", "ignored")
+        for row in scoped_findings(
+            token, dep, product, repository, branch, rule, query=query, status=status
+        )
+    )
     matches = _location_match(findings, path, int(line), same_path, exact_only=exact_only)
     if kind == "secrets" and not matches:
         product = "secrets"
         rule_hash = context.get("rule_hash_id", "") or None
         findings = scoped_findings(token, dep, product, repository, branch, rule_hash, query=query)
-        matches = _location_match(findings, path, int(line), same_path, exact_only=exact_only, secrets=True)
+        matches = _location_match(
+            findings, path, int(line), same_path, exact_only=exact_only, secrets=True
+        )
     return {**dep, "project": repository, "product": product}, matches

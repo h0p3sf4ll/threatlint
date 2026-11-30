@@ -28,14 +28,28 @@ class ScanningTool(ReviewableIntegration):
     supports_attachments = False
 
     def add_resolve_arguments(self, parser) -> None:
-        parser.add_argument("--pdf", "--docx", dest="document", help="PDF report (named in the comment; not uploaded)")
-        parser.add_argument("--report-url", help="Where the full report lives (named in the comment)")
+        parser.add_argument(
+            "--pdf",
+            "--docx",
+            dest="document",
+            help="PDF report (named in the comment; not uploaded)",
+        )
+        parser.add_argument(
+            "--report-url", help="Where the full report lives (named in the comment)"
+        )
 
     def report_location(self, args) -> str:
         """Where the comment says the full report lives."""
         where = (getattr(args, "report_url", None) or "").strip()
         if where:
             return where
-        names = [os.path.basename(path) for path in (getattr(args, "document", None), getattr(args, "report", None)) if path]
-        return f"Threatlint report {names[0]} (kept by the reviewer; {self.label} does not store attachments)" if names \
+        names = [
+            os.path.basename(path)
+            for path in (getattr(args, "document", None), getattr(args, "report", None))
+            if path
+        ]
+        return (
+            f"Threatlint report {names[0]} (kept by the reviewer; {self.label} does not store attachments)"
+            if names
             else "the Threatlint report kept by the reviewer"
+        )

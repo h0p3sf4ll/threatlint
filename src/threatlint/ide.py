@@ -85,26 +85,60 @@ def merge_claude_settings(path: Path) -> str:
     before = _load_json(path)
     data = copy.deepcopy(before)
     post = data.setdefault("hooks", {}).setdefault("PostToolUse", [])
-    present = any(hook.get("command") == HOOK_COMMAND
-                  for entry in post if isinstance(entry, dict)
-                  for hook in entry.get("hooks", []) if isinstance(hook, dict))
+    present = any(
+        hook.get("command") == HOOK_COMMAND
+        for entry in post
+        if isinstance(entry, dict)
+        for hook in entry.get("hooks", [])
+        if isinstance(hook, dict)
+    )
     if not present:
-        post.append({"matcher": HOOK_MATCHER, "hooks": [{"type": "command", "command": HOOK_COMMAND, "timeout": HOOK_TIMEOUT_S}]})
+        post.append(
+            {
+                "matcher": HOOK_MATCHER,
+                "hooks": [{"type": "command", "command": HOOK_COMMAND, "timeout": HOOK_TIMEOUT_S}],
+            }
+        )
     return _write_json(path, before, data)
 
 
 # Matches guard's text output so findings appear in the VS Code Problems panel.
-GUARD_PROBLEM_MATCHER = {"owner": "threatlint", "fileLocation": "absolute",
-                         "pattern": {"regexp": r"^(.+):(\d+):(\d+): (CRITICAL|HIGH|MEDIUM|LOW|INFO) (\S+) (.*)$",
-                                     "file": 1, "line": 2, "column": 3, "severity": 4, "code": 5, "message": 6}}
+GUARD_PROBLEM_MATCHER = {
+    "owner": "threatlint",
+    "fileLocation": "absolute",
+    "pattern": {
+        "regexp": r"^(.+):(\d+):(\d+): (CRITICAL|HIGH|MEDIUM|LOW|INFO) (\S+) (.*)$",
+        "file": 1,
+        "line": 2,
+        "column": 3,
+        "severity": 4,
+        "code": 5,
+        "message": 6,
+    },
+}
 VSCODE_TASKS = [
-    {"label": "Threatlint: guard workspace", "type": "shell", "command": "threatlint",
-     "args": ["guard", "${workspaceFolder}", "--fail-on", "medium"], "group": "test",
-     "problemMatcher": GUARD_PROBLEM_MATCHER},
-    {"label": "Threatlint: guard current file", "type": "shell", "command": "threatlint",
-     "args": ["guard", "${file}", "--fail-on", "medium"], "problemMatcher": GUARD_PROBLEM_MATCHER},
-    {"label": "Threatlint: guard staged changes", "type": "shell", "command": "threatlint",
-     "args": ["guard", "--staged"], "problemMatcher": []},
+    {
+        "label": "Threatlint: guard workspace",
+        "type": "shell",
+        "command": "threatlint",
+        "args": ["guard", "${workspaceFolder}", "--fail-on", "medium"],
+        "group": "test",
+        "problemMatcher": GUARD_PROBLEM_MATCHER,
+    },
+    {
+        "label": "Threatlint: guard current file",
+        "type": "shell",
+        "command": "threatlint",
+        "args": ["guard", "${file}", "--fail-on", "medium"],
+        "problemMatcher": GUARD_PROBLEM_MATCHER,
+    },
+    {
+        "label": "Threatlint: guard staged changes",
+        "type": "shell",
+        "command": "threatlint",
+        "args": ["guard", "--staged"],
+        "problemMatcher": [],
+    },
 ]
 
 
@@ -119,13 +153,17 @@ def merge_vscode_tasks(path: Path) -> str:
 
 
 def _copilot_instructions_file() -> str:
-    return ('---\napplyTo: "**"\ndescription: Threatlint secure-by-default rules for generated code\n---\n\n'
-            + instructions())
+    return (
+        '---\napplyTo: "**"\ndescription: Threatlint secure-by-default rules for generated code\n---\n\n'
+        + instructions()
+    )
 
 
 def _cursor_rule() -> str:
-    return ("---\ndescription: Threatlint secure-by-default rules for generated code\nglobs:\nalwaysApply: true\n---\n\n"
-            + instructions())
+    return (
+        "---\ndescription: Threatlint secure-by-default rules for generated code\nglobs:\nalwaysApply: true\n---\n\n"
+        + instructions()
+    )
 
 
 def install(target: Path, editors: list[str]) -> dict[str, str]:
@@ -138,8 +176,10 @@ def install(target: Path, editors: list[str]) -> dict[str, str]:
 
     if "copilot" in editors:
         record(".github/copilot-instructions.md", upsert_section)
-        record(".github/instructions/threatlint-secure-code.instructions.md",
-               lambda p: write_file(p, _copilot_instructions_file()))
+        record(
+            ".github/instructions/threatlint-secure-code.instructions.md",
+            lambda p: write_file(p, _copilot_instructions_file()),
+        )
     if "cursor" in editors:
         record(".cursor/rules/threatlint-secure-code.mdc", lambda p: write_file(p, _cursor_rule()))
     if "windsurf" in editors:
@@ -151,8 +191,11 @@ def install(target: Path, editors: list[str]) -> dict[str, str]:
         record(".vscode/tasks.json", merge_vscode_tasks)
     pre_commit = target / ".pre-commit-config.yaml"
     if pre_commit.exists():
-        results[".pre-commit-config.yaml"] = ("unchanged" if "threatlint-guard" in pre_commit.read_text(encoding="utf-8")
-                                              else "skipped")
+        results[".pre-commit-config.yaml"] = (
+            "unchanged"
+            if "threatlint-guard" in pre_commit.read_text(encoding="utf-8")
+            else "skipped"
+        )
     else:
         results[".pre-commit-config.yaml"] = write_file(pre_commit, PRE_COMMIT_CONFIG)
     return results
@@ -165,7 +208,10 @@ def cmd_ide(args) -> int:
     editors = [item.strip() for item in args.editors.split(",") if item.strip()]
     unknown = sorted(set(editors) - set(EDITORS))
     if unknown:
-        print(f"Unknown editor(s): {', '.join(unknown)}. Choose from: {', '.join(EDITORS)}", file=sys.stderr)
+        print(
+            f"Unknown editor(s): {', '.join(unknown)}. Choose from: {', '.join(EDITORS)}",
+            file=sys.stderr,
+        )
         return 2
     target = Path(args.target or ".")
     if not target.is_dir():
@@ -179,17 +225,31 @@ def cmd_ide(args) -> int:
     for rel, status in results.items():
         print(f"  {status:9} {rel}")
     if results.get(".pre-commit-config.yaml") == "skipped":
-        print("\nAdd this to your existing .pre-commit-config.yaml:\n" + PRE_COMMIT_CONFIG.split("\n", 1)[1])
-    print("\nSecure-by-default instructions installed. Generated code is now checked by "
-          "`threatlint guard`; see docs/ide.md for the recommended workflow.")
+        print(
+            "\nAdd this to your existing .pre-commit-config.yaml:\n"
+            + PRE_COMMIT_CONFIG.split("\n", 1)[1]
+        )
+    print(
+        "\nSecure-by-default instructions installed. Generated code is now checked by "
+        "`threatlint guard`; see docs/ide.md for the recommended workflow."
+    )
     return 0
 
 
 def add_ide_parser(sub) -> None:
-    p = sub.add_parser("ide", help="Install secure-by-default AI coding instructions and guard hooks")
+    p = sub.add_parser(
+        "ide", help="Install secure-by-default AI coding instructions and guard hooks"
+    )
     ide_sub = p.add_subparsers(dest="ide_command", required=True)
-    p_install = ide_sub.add_parser("install", help="Write instructions, hooks, and tasks into a repository")
-    p_install.add_argument("--target", metavar="DIR", help="Repository directory (default: current directory)")
-    p_install.add_argument("--editors", default=",".join(EDITORS),
-                           help=f"Comma-separated subset of: {','.join(EDITORS)} (default: all)")
+    p_install = ide_sub.add_parser(
+        "install", help="Write instructions, hooks, and tasks into a repository"
+    )
+    p_install.add_argument(
+        "--target", metavar="DIR", help="Repository directory (default: current directory)"
+    )
+    p_install.add_argument(
+        "--editors",
+        default=",".join(EDITORS),
+        help=f"Comma-separated subset of: {','.join(EDITORS)} (default: all)",
+    )
     ide_sub.add_parser("instructions", help="Print the canonical secure-code instructions")

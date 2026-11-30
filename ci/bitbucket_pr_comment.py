@@ -6,6 +6,7 @@ Pull requests: Write in a secured variable, BITBUCKET_ACCESS_TOKEN by default. S
 
     python3 ci/bitbucket_pr_comment.py --report threatlint-reports/threatlint-appsec-code-reviewer.md --agent appsec-code-reviewer
 """
+
 from __future__ import annotations
 
 import argparse
@@ -19,8 +20,14 @@ import urllib.request
 
 API = "https://api.bitbucket.org/2.0"
 _SLUG = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
-SECRET_VARIABLES = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "BITBUCKET_ACCESS_TOKEN",
-                    "THREATLINT_CLONE_TOKEN")
+SECRET_VARIABLES = (
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "BITBUCKET_ACCESS_TOKEN",
+    "THREATLINT_CLONE_TOKEN",
+)
 _MENTION = re.compile(r"@(?=[A-Za-z0-9_{])")
 
 
@@ -41,14 +48,20 @@ def redact(text: str, environ=os.environ, names=SECRET_VARIABLES) -> str:
     return text
 
 
-def body_for(report: str, agent: str, run_url: str, environ=os.environ, names=SECRET_VARIABLES) -> str:
+def body_for(
+    report: str, agent: str, run_url: str, environ=os.environ, names=SECRET_VARIABLES
+) -> str:
     # Executive tier only; the full report stays in the pipeline artifact.
     # Redact before the cut, so a credential that crosses it cannot survive as a prefix.
     report = redact(report, environ, names)
-    summary = re.split(r"(?:^|\n) {0,3}#{1,6}[ \t]+.*(?i:TIER 2)|\n#{1,2} Technical", report, maxsplit=1)[0][:30000]
+    summary = re.split(
+        r"(?:^|\n) {0,3}#{1,6}[ \t]+.*(?i:TIER 2)|\n#{1,2} Technical", report, maxsplit=1
+    )[0][:30000]
     summary = neutralize(summary)
-    return (f"<!-- threatlint:report agent={agent} -->\n## Threatlint · {agent}\n\n{summary}\n\n---\n"
-            f"[Full report and SARIF]({run_url}) · Proposed fixes are advisory and NOT APPLIED.")
+    return (
+        f"<!-- threatlint:report agent={agent} -->\n## Threatlint · {agent}\n\n{summary}\n\n---\n"
+        f"[Full report and SARIF]({run_url}) · Proposed fixes are advisory and NOT APPLIED."
+    )
 
 
 def main(argv=None) -> int:
@@ -58,16 +71,25 @@ def main(argv=None) -> int:
     parser.add_argument("--token-variable", default="BITBUCKET_ACCESS_TOKEN")
     args = parser.parse_args(argv)
     pr_id = os.environ.get("BITBUCKET_PR_ID", "")
-    workspace, slug = os.environ.get("BITBUCKET_WORKSPACE", ""), os.environ.get("BITBUCKET_REPO_SLUG", "")
+    workspace, slug = (
+        os.environ.get("BITBUCKET_WORKSPACE", ""),
+        os.environ.get("BITBUCKET_REPO_SLUG", ""),
+    )
     token = os.environ.get(args.token_variable, "")
     if not pr_id.isdigit():
         print("Not a pull request build; skipping the PR comment.")
         return 0
     if not (_SLUG.fullmatch(workspace) and _SLUG.fullmatch(slug)):
-        print("Bitbucket workspace or repository variables are missing; skipping the PR comment.", file=sys.stderr)
+        print(
+            "Bitbucket workspace or repository variables are missing; skipping the PR comment.",
+            file=sys.stderr,
+        )
         return 0
     if not token:
-        print(f"{args.token_variable} is not set; skipping the PR comment. Add a repository access token with Pull requests: Write.", file=sys.stderr)
+        print(
+            f"{args.token_variable} is not set; skipping the PR comment. Add a repository access token with Pull requests: Write.",
+            file=sys.stderr,
+        )
         return 0
     try:
         with open(args.report, encoding="utf-8") as handle:
@@ -75,16 +97,42 @@ def main(argv=None) -> int:
     except OSError:
         print("No report; skipping the PR comment.")
         return 0
-    run_url = (f"https://bitbucket.org/{workspace}/{slug}/pipelines/results/{os.environ.get('BITBUCKET_BUILD_NUMBER', '')}"
-               if os.environ.get("BITBUCKET_BUILD_NUMBER", "").isdigit() else f"https://bitbucket.org/{workspace}/{slug}/pipelines")
+    run_url = (
+        f"https://bitbucket.org/{workspace}/{slug}/pipelines/results/{os.environ.get('BITBUCKET_BUILD_NUMBER', '')}"
+        if os.environ.get("BITBUCKET_BUILD_NUMBER", "").isdigit()
+        else f"https://bitbucket.org/{workspace}/{slug}/pipelines"
+    )
     url = f"{API}/repositories/{urllib.parse.quote(workspace)}/{urllib.parse.quote(slug)}/pullrequests/{pr_id}/comments"
-    request = urllib.request.Request(url, method="POST", data=json.dumps({"content": {"raw": body_for(report, args.agent, run_url, os.environ, SECRET_VARIABLES + (args.token_variable,))}}).encode(),
-                                     headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json"})
+    request = urllib.request.Request(
+        url,
+        method="POST",
+        data=json.dumps(
+            {
+                "content": {
+                    "raw": body_for(
+                        report,
+                        args.agent,
+                        run_url,
+                        os.environ,
+                        SECRET_VARIABLES + (args.token_variable,),
+                    )
+                }
+            }
+        ).encode(),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+    )
     try:
         with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - fixed Bitbucket API host
             print(f"PR comment posted (HTTP {response.status}).")
     except urllib.error.HTTPError as exc:
-        print(f"Bitbucket refused the PR comment (HTTP {exc.code}); check the token's Pull requests: Write permission.", file=sys.stderr)
+        print(
+            f"Bitbucket refused the PR comment (HTTP {exc.code}); check the token's Pull requests: Write permission.",
+            file=sys.stderr,
+        )
     except urllib.error.URLError as exc:
         print(f"Could not reach Bitbucket to post the PR comment: {exc.reason}", file=sys.stderr)
     return 0  # A comment is a convenience; it never fails the build.

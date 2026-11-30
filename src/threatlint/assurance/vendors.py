@@ -35,12 +35,22 @@ def nowsecure_stubbed() -> bool:
 
 def _submit(provider, vendor: str, context: dict) -> dict:
     if provider is None:
-        return {"vendor": vendor, "submitted": False, "reference": None, "findings": [],
-                "note": f"{vendor} submission is stubbed; no external call was made"}
+        return {
+            "vendor": vendor,
+            "submitted": False,
+            "reference": None,
+            "findings": [],
+            "note": f"{vendor} submission is stubbed; no external call was made",
+        }
     result = provider(context) or {}
     findings = result.get("findings") or []
-    return {"vendor": vendor, "submitted": True, "reference": result.get("reference"),
-            "findings": findings, "note": result.get("note") or f"Submitted to {vendor}"}
+    return {
+        "vendor": vendor,
+        "submitted": True,
+        "reference": result.get("reference"),
+        "findings": findings,
+        "note": result.get("note") or f"Submitted to {vendor}",
+    }
 
 
 def submit_invicti(context: dict) -> dict:

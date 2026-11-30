@@ -85,7 +85,11 @@ class Result:
         if self.status not in STATUSES:
             raise ValueError(f"status must be one of {STATUSES}")
         self.detail = re.sub(r"\s+", " ", str(self.detail or ""))[:300]
-        self.identity = {str(key)[:40]: str(value)[:_IDENTITY_MAX] for key, value in (self.identity or {}).items() if value not in (None, "")}
+        self.identity = {
+            str(key)[:40]: str(value)[:_IDENTITY_MAX]
+            for key, value in (self.identity or {}).items()
+            if value not in (None, "")
+        }
 
 
 @dataclasses.dataclass
@@ -115,7 +119,9 @@ def _without_secret(text: str, candidate: Candidate) -> str:
     paired = getattr(candidate, "extra", None) or {}
     for value in (candidate.secret, *(item for item in paired.values() if isinstance(item, str))):
         if value:
-            text = re.sub(re.escape(value), lambda _match, value=value: mask(value), text, flags=re.IGNORECASE)
+            text = re.sub(
+                re.escape(value), lambda _match, value=value: mask(value), text, flags=re.IGNORECASE
+            )
     return text
 
 
@@ -144,9 +150,19 @@ class LockedHTTP:
     def __init__(self, hosts: tuple[str, ...]):
         self.hosts = frozenset(_declared(host) for host in hosts)
         from threatlint.tls import ssl_context  # noqa: PLC0415
-        self._opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=ssl_context()))
 
-    def request(self, method: str, url: str, *, headers: dict[str, str] | None = None, data: bytes | None = None) -> Response:
+        self._opener = urllib.request.build_opener(
+            _NoRedirect, urllib.request.HTTPSHandler(context=ssl_context())
+        )
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        data: bytes | None = None,
+    ) -> Response:
         parts = urllib.parse.urlsplit(url)
         # A refusal names at most the host. It never quotes the URL, whose path or query may carry the secret.
         if parts.scheme != "https":
@@ -156,7 +172,9 @@ class LockedHTTP:
             raise HostNotAllowed("the URL has no host")
         try:
             port = parts.port
-        except ValueError:  # not a number, or out of range: urllib would re-parse this authority differently
+        except (
+            ValueError
+        ):  # not a number, or out of range: urllib would re-parse this authority differently
             raise HostNotAllowed("the URL has an invalid port") from None
         authority = _authority(host, port)
         if authority not in self.hosts:
@@ -165,12 +183,22 @@ class LockedHTTP:
             raise HostNotAllowed("a URL with user information is not allowed for validation")
         if method not in ("GET", "POST", "HEAD"):
             raise HostNotAllowed(f"method {method} is not allowed for validation")
-        request = urllib.request.Request(url, data=data, method=method, headers={"User-Agent": USER_AGENT, **(headers or {})})
+        request = urllib.request.Request(
+            url, data=data, method=method, headers={"User-Agent": USER_AGENT, **(headers or {})}
+        )
         try:
             with self._opener.open(request, timeout=TIMEOUT_S) as response:  # noqa: S310 - host allow-listed above
-                return Response(response.status, {k.lower(): v for k, v in response.headers.items()}, response.read(MAX_RESPONSE))
+                return Response(
+                    response.status,
+                    {k.lower(): v for k, v in response.headers.items()},
+                    response.read(MAX_RESPONSE),
+                )
         except urllib.error.HTTPError as exc:
-            return Response(exc.code, {k.lower(): v for k, v in (exc.headers or {}).items()}, exc.read(MAX_RESPONSE) if exc.fp else b"")
+            return Response(
+                exc.code,
+                {k.lower(): v for k, v in (exc.headers or {}).items()},
+                exc.read(MAX_RESPONSE) if exc.fp else b"",
+            )
 
 
 class SecretValidator(Integration):
@@ -189,7 +217,9 @@ class SecretValidator(Integration):
         found = []
         for pattern in self.patterns:
             for match in pattern.finditer(text):
-                found.append(Candidate(self.name, match.group(1) if match.groups() else match.group(0), line))
+                found.append(
+                    Candidate(self.name, match.group(1) if match.groups() else match.group(0), line)
+                )
         return found
 
     def check(self, candidate: Candidate, http: LockedHTTP) -> Result:
@@ -214,7 +244,14 @@ class SecretValidator(Integration):
 
     # Helpers for subclasses -----------------------------------------------------
     @staticmethod
-    def by_status(response: Response, *, valid=(200,), invalid=(401,), identity: dict | None = None, valid_note: str = "") -> Result:
+    def by_status(
+        response: Response,
+        *,
+        valid=(200,),
+        invalid=(401,),
+        identity: dict | None = None,
+        valid_note: str = "",
+    ) -> Result:
         if response.status in valid:
             return Result(VALID, valid_note or f"accepted (HTTP {response.status})", identity or {})
         if response.status in invalid:

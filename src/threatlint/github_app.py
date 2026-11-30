@@ -46,9 +46,19 @@ from threatlint.github_app_payloads import (
     validate_api_url,
 )
 from threatlint.github_app_config import (
-    API_URL_ENV, APP_ID_ENV, CONFIG_NAME, DEFAULT_API_URL, INSTALLATION_ID_ENV,
-    PRIVATE_KEY_FILE_ENV, PRIVATE_KEY_PARAMETER_ENV, _key_parameter,
-    config_path, home, load_config, saved_config, write_config,
+    API_URL_ENV,
+    APP_ID_ENV,
+    CONFIG_NAME,
+    DEFAULT_API_URL,
+    INSTALLATION_ID_ENV,
+    PRIVATE_KEY_FILE_ENV,
+    PRIVATE_KEY_PARAMETER_ENV,
+    _key_parameter,
+    config_path,
+    home,
+    load_config,
+    saved_config,
+    write_config,
 )
 from threatlint.github_app_cli import PERMISSIONS_HELP, _ask, add_github_parser, cmd_github, login
 
@@ -75,10 +85,13 @@ def _openssl() -> str:
 
 def _read_parameter(name: str) -> str:
     from threatlint.integrations.common import IntegrationError, read_parameter  # noqa: PLC0415
+
     try:
         return read_parameter(name)
     except IntegrationError as exc:
-        raise GitHubAppError(f"Could not read the GitHub App private key from Parameter Store: {exc}") from exc
+        raise GitHubAppError(
+            f"Could not read the GitHub App private key from Parameter Store: {exc}"
+        ) from exc
 
 
 def _sign(signing_input: bytes, config: dict[str, str]) -> bytes:
@@ -93,23 +106,43 @@ def _sign(signing_input: bytes, config: dict[str, str]) -> bytes:
             command, pass_fds = [openssl, "dgst", "-sha256", "-sign", key_file], ()
         else:
             if os.name == "nt":
-                raise GitHubAppError("A Parameter Store private key needs a POSIX system; set a private key file instead")
-            pem = (os.environ.get("THREATLINT_GITHUB_APP_PRIVATE_KEY", "") if config.get("privateKeyEnvironment") else _read_parameter(config["privateKeyParameter"])).encode()
+                raise GitHubAppError(
+                    "A Parameter Store private key needs a POSIX system; set a private key file instead"
+                )
+            pem = (
+                os.environ.get("THREATLINT_GITHUB_APP_PRIVATE_KEY", "")
+                if config.get("privateKeyEnvironment")
+                else _read_parameter(config["privateKeyParameter"])
+            ).encode()
             read_fd, write_fd = os.pipe()
             try:
                 os.write(write_fd, pem)  # a PEM is far below the pipe buffer, so this never blocks
             finally:
                 os.close(write_fd)
-            command, pass_fds = [openssl, "dgst", "-sha256", "-sign", f"/dev/fd/{read_fd}"], (read_fd,)
+            command, pass_fds = (
+                [openssl, "dgst", "-sha256", "-sign", f"/dev/fd/{read_fd}"],
+                (read_fd,),
+            )
         try:
-            result = subprocess.run(command, input=signing_input, capture_output=True, timeout=30, check=False, pass_fds=pass_fds)
+            result = subprocess.run(
+                command,
+                input=signing_input,
+                capture_output=True,
+                timeout=30,
+                check=False,
+                pass_fds=pass_fds,
+            )
         except (OSError, subprocess.SubprocessError) as exc:
-            raise GitHubAppError(f"openssl could not sign the GitHub App JWT: {type(exc).__name__}") from None
+            raise GitHubAppError(
+                f"openssl could not sign the GitHub App JWT: {type(exc).__name__}"
+            ) from None
     finally:
         if read_fd is not None:
             os.close(read_fd)
     if result.returncode != 0 or not result.stdout:
-        raise GitHubAppError("openssl could not sign the GitHub App JWT; check that the private key is the App's PEM key")
+        raise GitHubAppError(
+            "openssl could not sign the GitHub App JWT; check that the private key is the App's PEM key"
+        )
     return result.stdout
 
 
@@ -123,24 +156,43 @@ def app_jwt(config: dict[str, str], now: float | None = None) -> str:
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102, ANN001
-        raise GitHubAppError(f"The GitHub API answered with a redirect (HTTP {code}); redirects are refused")
+        raise GitHubAppError(
+            f"The GitHub API answered with a redirect (HTTP {code}); redirects are refused"
+        )
 
 
 def _opener():
     from threatlint.tls import ssl_context  # noqa: PLC0415
-    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl_context()), _NoRedirect())
+
+    return urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ssl_context()), _NoRedirect()
+    )
 
 
 def _request(method: str, url: str, authorization: str, opener=None) -> dict:
-    request = urllib.request.Request(url, method=method, data=b"" if method == "POST" else None, headers={
-        "Authorization": authorization, "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "threatlint"})
+    request = urllib.request.Request(
+        url,
+        method=method,
+        data=b"" if method == "POST" else None,
+        headers={
+            "Authorization": authorization,
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "threatlint",
+        },
+    )
     try:
         with (opener or _opener()).open(request, timeout=_HTTP_TIMEOUT_S) as response:
             body = response.read(2_000_000)
     except urllib.error.HTTPError as exc:
-        hint = {401: "the App ID or private key was rejected", 403: "the App lacks permission", 404: "the installation was not found"}.get(exc.code, "")
-        raise GitHubAppError(f"GitHub API request failed: HTTP {exc.code}{' (' + hint + ')' if hint else ''}") from None
+        hint = {
+            401: "the App ID or private key was rejected",
+            403: "the App lacks permission",
+            404: "the installation was not found",
+        }.get(exc.code, "")
+        raise GitHubAppError(
+            f"GitHub API request failed: HTTP {exc.code}{' (' + hint + ')' if hint else ''}"
+        ) from None
     except urllib.error.URLError as exc:
         raise GitHubAppError(f"GitHub API is unreachable: {exc.reason}") from None
     try:
@@ -166,13 +218,24 @@ def installation_token(config: dict[str, str] | None = None, *, opener=None, now
         raise GitHubAppError("No GitHub App is configured. Run `threatlint github login`.")
     api = validate_api_url(config.get("apiUrl") or DEFAULT_API_URL)
     _validate_ids(config["appId"], config["installationId"])
-    key = (api, config["appId"], config["installationId"], hashlib.sha256(os.environ.get("THREATLINT_GITHUB_APP_PRIVATE_KEY", "").encode()).hexdigest() if config.get("privateKeyEnvironment") else "")
+    key = (
+        api,
+        config["appId"],
+        config["installationId"],
+        hashlib.sha256(os.environ.get("THREATLINT_GITHUB_APP_PRIVATE_KEY", "").encode()).hexdigest()
+        if config.get("privateKeyEnvironment")
+        else "",
+    )
     with _lock:
         cached = _cache.get(key)
         if cached and cached[1] - REFRESH_MARGIN_S > now():
             return cached[0]
-        data = _request("POST", f"{api}/app/installations/{config['installationId']}/access_tokens",
-                        f"Bearer {app_jwt(config, now())}", opener)
+        data = _request(
+            "POST",
+            f"{api}/app/installations/{config['installationId']}/access_tokens",
+            f"Bearer {app_jwt(config, now())}",
+            opener,
+        )
         token = data.get("token")
         if not isinstance(token, str) or not token:
             raise GitHubAppError("GitHub did not return an installation token")
@@ -191,7 +254,15 @@ def _gh_cli_token() -> str:
         return ""
     try:
         from threatlint.tls import tool_env  # noqa: PLC0415
-        result = subprocess.run([executable, "auth", "token"], capture_output=True, text=True, timeout=30, check=False, env=tool_env())
+
+        result = subprocess.run(
+            [executable, "auth", "token"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+            env=tool_env(),
+        )
     except (OSError, subprocess.SubprocessError):
         return ""
     return result.stdout.strip() if result.returncode == 0 else ""
@@ -206,7 +277,10 @@ def github_token(*, gh_cli=_gh_cli_token, warn=True) -> tuple[str, str]:
             return installation_token(), "GitHub App"
         except GitHubAppError as exc:
             if warn:
-                print(f"  ! GitHub App token unavailable ({exc}); falling back to GH_TOKEN / gh", file=sys.stderr)
+                print(
+                    f"  ! GitHub App token unavailable ({exc}); falling back to GH_TOKEN / gh",
+                    file=sys.stderr,
+                )
     for name in TOKEN_ENV_NAMES:
         if os.environ.get(name):
             return os.environ[name], name
@@ -224,19 +298,32 @@ def source() -> str:
     return "gh auth token" if shutil.which("gh") else ""
 
 
-def installation_repositories(config: dict[str, str] | None = None, *, opener=None) -> tuple[int, str]:
+def installation_repositories(
+    config: dict[str, str] | None = None, *, opener=None
+) -> tuple[int, str]:
     """(total repositories visible to the installation, owner of the first one) via GET /installation/repositories."""
     config = config or load_config()
     if not config:
         raise GitHubAppError("No GitHub App is configured")
     api = validate_api_url(config.get("apiUrl") or DEFAULT_API_URL)
-    data = _request("GET", f"{api}/installation/repositories?per_page=1", f"Bearer {installation_token(config, opener=opener)}", opener)
+    data = _request(
+        "GET",
+        f"{api}/installation/repositories?per_page=1",
+        f"Bearer {installation_token(config, opener=opener)}",
+        opener,
+    )
     repos = data.get("repositories") if isinstance(data.get("repositories"), list) else []
-    owner = ((repos[0] or {}).get("owner") or {}).get("login", "") if repos and isinstance(repos[0], dict) else ""
+    owner = (
+        ((repos[0] or {}).get("owner") or {}).get("login", "")
+        if repos and isinstance(repos[0], dict)
+        else ""
+    )
     return int(data.get("total_count") or 0), str(owner)
 
 
-def save_config(app_id: str, installation_id: str, private_key_file: str, api_url: str = DEFAULT_API_URL) -> Path:
+def save_config(
+    app_id: str, installation_id: str, private_key_file: str, api_url: str = DEFAULT_API_URL
+) -> Path:
     """Write ~/.threatlint/github-app.json (0600). Only the key's path is stored, never the key."""
     path = write_config(config_path(), app_id, installation_id, private_key_file, api_url)
     clear_cache()

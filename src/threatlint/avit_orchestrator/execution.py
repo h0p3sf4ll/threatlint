@@ -67,9 +67,14 @@ def run_canary(
     canary_items = pending[:canary_size]
     if not canary_items:
         return {
-            "status": "no_items", "message": "No pending AVITs to canary",
-            "total": 0, "processed": 0, "success": 0, "failed": 0,
-            "success_rate": 0.0, "ready_for_full_run": False,
+            "status": "no_items",
+            "message": "No pending AVITs to canary",
+            "total": 0,
+            "processed": 0,
+            "success": 0,
+            "failed": 0,
+            "success_rate": 0.0,
+            "ready_for_full_run": False,
         }
 
     orchestrator.log.info("Starting canary with %s items", len(canary_items))
@@ -97,8 +102,11 @@ def run_canary(
     )
     return {
         "status": "success" if ready else "degraded",
-        "total": len(canary_items), "success": success, "failed": failed,
-        "success_rate": success_rate, "ready_for_full_run": ready,
+        "total": len(canary_items),
+        "success": success,
+        "failed": failed,
+        "success_rate": success_rate,
+        "ready_for_full_run": ready,
     }
 
 
@@ -112,7 +120,7 @@ def _record_outcome(
     orchestrator.update_item(
         item,
         status=AVITStatus.COMPLETED if succeeded else AVITStatus.FAILED,
-        error=None if succeeded else (
-            error_message if error_message is not None else "Handler returned False"
-        ),
+        error=None
+        if succeeded
+        else (error_message if error_message is not None else "Handler returned False"),
     )

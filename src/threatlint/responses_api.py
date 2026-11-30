@@ -46,35 +46,53 @@ def _tools() -> list[dict]:
 def _user_input(text: str, images=()) -> dict:
     if not images:
         return {"role": "user", "content": text}
-    return {"role": "user", "content": [
-        {"type": "input_text", "text": text},
-        *({"type": "input_image", "image_url": f"data:{image.media_type};base64,{image.data}"}
-          for image in images),
-    ]}
+    return {
+        "role": "user",
+        "content": [
+            {"type": "input_text", "text": text},
+            *(
+                {"type": "input_image", "image_url": f"data:{image.media_type};base64,{image.data}"}
+                for image in images
+            ),
+        ],
+    }
 
 
 def _request(endpoint: str, body: dict, api_key: str, opener=None) -> dict:
     encoded = json.dumps(body).encode("utf-8")
     if len(encoded) > _MAX_RESPONSE_BYTES:
         raise ResponsesError("Model request exceeded the context limit.")
-    request = urllib.request.Request(endpoint, data=encoded, method="POST", headers={
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {api_key}",
-    })
+    request = urllib.request.Request(
+        endpoint,
+        data=encoded,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+    )
     try:
         with (opener or _open)(request, _MODEL_REQUEST_TIMEOUT_S) as response:
             payload = response.read(_MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
-        raise ResponsesError(f"Model request failed (HTTP {exc.code}). Check model access and provider configuration.") from None
+        raise ResponsesError(
+            f"Model request failed (HTTP {exc.code}). Check model access and provider configuration."
+        ) from None
     except (OSError, http.client.HTTPException, ValueError):
-        raise ResponsesError("Model request failed. Check network connectivity and provider configuration.") from None
+        raise ResponsesError(
+            "Model request failed. Check network connectivity and provider configuration."
+        ) from None
     if len(payload) > _MAX_RESPONSE_BYTES:
         raise ResponsesError("Model response exceeded the size limit.")
     try:
         result = json.loads(payload)
     except (ValueError, UnicodeError):
         raise ResponsesError("Model returned an invalid response.") from None
-    if not isinstance(result, dict) or result.get("status") != "completed" or not isinstance(result.get("output"), list):
+    if (
+        not isinstance(result, dict)
+        or result.get("status") != "completed"
+        or not isinstance(result.get("output"), list)
+    ):
         raise ResponsesError("Model response did not complete successfully. No report was saved.")
     return result
 
@@ -100,8 +118,13 @@ def _inspect_output(output: list[dict]) -> tuple[str, list[tuple[str, str, dict]
                     text_parts.append(value)
         elif item.get("type") == "function_call":
             call_id, name, arguments = item.get("call_id"), item.get("name"), item.get("arguments")
-            if (not isinstance(call_id, str) or not call_id or call_id in call_ids
-                    or name not in _TOOL_NAMES or not isinstance(arguments, str)):
+            if (
+                not isinstance(call_id, str)
+                or not call_id
+                or call_id in call_ids
+                or name not in _TOOL_NAMES
+                or not isinstance(arguments, str)
+            ):
                 raise ResponsesError("Model returned an invalid inspection tool call.")
             try:
                 parsed = json.loads(arguments)
@@ -116,9 +139,19 @@ def _inspect_output(output: list[dict]) -> tuple[str, list[tuple[str, str, dict]
     return "".join(text_parts), calls
 
 
-def run_agent(endpoint: str, model: str, system_prompt: str, user_message: str, repo_root: str,
-              api_key: str = "", *, images=(), access_program: str = "", opener=None,
-              progress: Callable[[str], None] = lambda text: print(text, end="", flush=True)) -> str:
+def run_agent(
+    endpoint: str,
+    model: str,
+    system_prompt: str,
+    user_message: str,
+    repo_root: str,
+    api_key: str = "",
+    *,
+    images=(),
+    access_program: str = "",
+    opener=None,
+    progress: Callable[[str], None] = lambda text: print(text, end="", flush=True),
+) -> str:
     """Run a complete, read-only Responses analysis without provider-side response storage."""
     if not endpoint.startswith("https://") or not endpoint.endswith("/responses"):
         raise ResponsesError("A valid HTTPS Responses endpoint is required.")
@@ -131,8 +164,14 @@ def run_agent(endpoint: str, model: str, system_prompt: str, user_message: str, 
 
     input_items: list[dict] = [_user_input(user_message, images)]
     for _iteration in range(_MAX_AGENT_ITERATIONS):
-        body = {"model": model, "instructions": system_prompt, "input": input_items,
-                "tools": _tools(), "max_output_tokens": _MAX_OUTPUT_TOKENS, "store": False}
+        body = {
+            "model": model,
+            "instructions": system_prompt,
+            "input": input_items,
+            "tools": _tools(),
+            "max_output_tokens": _MAX_OUTPUT_TOKENS,
+            "store": False,
+        }
         if access_program:
             body["access_programs"] = {"cyber": access_program}
         response = _request(endpoint, body, api_key, opener)
@@ -148,6 +187,10 @@ def run_agent(endpoint: str, model: str, system_prompt: str, user_message: str, 
         # stateless continuation with store=false.
         input_items.extend(response["output"])
         results = run_inspections(calls, repo_root, _execute_tool, progress)
-        input_items.extend({"type": "function_call_output", "call_id": call[0], "output": result}
-                           for call, result in zip(calls, results))
-    raise ResponsesError("Model exceeded the inspection iteration limit. No complete report was saved.")
+        input_items.extend(
+            {"type": "function_call_output", "call_id": call[0], "output": result}
+            for call, result in zip(calls, results)
+        )
+    raise ResponsesError(
+        "Model exceeded the inspection iteration limit. No complete report was saved."
+    )

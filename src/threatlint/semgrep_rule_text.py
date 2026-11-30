@@ -6,7 +6,9 @@ import re
 from pathlib import Path
 from textwrap import dedent
 
-EXCLUSION = re.compile(r"^\s*-?\s*(pattern-not(?:-inside|-regex)?|metavariable-regex|pattern-sanitizers|regex):")
+EXCLUSION = re.compile(
+    r"^\s*-?\s*(pattern-not(?:-inside|-regex)?|metavariable-regex|pattern-sanitizers|regex):"
+)
 
 
 def tuned_rule_from_report(report: str) -> str:
@@ -24,18 +26,24 @@ def fixture_lines(fixtures: str, rule_id: str) -> tuple[list[int], list[int]]:
     """Expected matching and nonmatching lines using Semgrep's marker convention."""
     expect, avoid = [], []
     for number, line in enumerate(fixtures.splitlines(), start=1):
-        marker = re.search(r"\b(ruleid|ok):\s*([\w.,\s-]+?)\s*(?:-->|\*/)?\s*$", line) or re.search(r"\b(ruleid|ok):\s*([\w.,\s-]+)", line)
+        marker = re.search(r"\b(ruleid|ok):\s*([\w.,\s-]+?)\s*(?:-->|\*/)?\s*$", line) or re.search(
+            r"\b(ruleid|ok):\s*([\w.,\s-]+)", line
+        )
         if marker and rule_id in [part.strip() for part in marker.group(2).split(",")]:
             # A standalone marker annotates the next line; a trailing marker annotates its own line.
-            own_line = bool(line[:marker.start()].strip(" \t/#*-<!"))
-            (expect if marker.group(1) == "ruleid" else avoid).append(number if own_line else number + 1)
+            own_line = bool(line[: marker.start()].strip(" \t/#*-<!"))
+            (expect if marker.group(1) == "ruleid" else avoid).append(
+                number if own_line else number + 1
+            )
     return expect, avoid
 
 
 def fixture_name(rule_id: str, target_file: str) -> str:
     """Pair a fixture with its YAML rule without overwriting the rule itself."""
     target = Path(target_file)
-    suffix = target.suffix or (".dockerfile" if target.name.lower().startswith("dockerfile") else ".txt")
+    suffix = target.suffix or (
+        ".dockerfile" if target.name.lower().startswith("dockerfile") else ".txt"
+    )
     return f"{rule_id}{'.test' if suffix.lower() in ('.yaml', '.yml') else ''}{suffix}"
 
 
@@ -54,7 +62,7 @@ def exclusions(rule_yaml: str, pattern: re.Pattern = EXCLUSION) -> list[str]:
         if not match:
             continue
         header = line.strip()
-        value = line[match.end():].split("#", 1)[0].strip()
+        value = line[match.end() :].split("#", 1)[0].strip()
         if value and not re.fullmatch(r"[>|][+\d-]{0,2}", value):
             constraints.append(header)
             continue
@@ -63,10 +71,14 @@ def exclusions(rule_yaml: str, pattern: re.Pattern = EXCLUSION) -> list[str]:
         while end < len(lines):
             stripped = lines[end].lstrip()
             depth = len(lines[end]) - len(stripped)
-            if stripped and depth <= indent and not (depth == indent and not value and stripped.startswith("- ")):
+            if (
+                stripped
+                and depth <= indent
+                and not (depth == indent and not value and stripped.startswith("- "))
+            ):
                 break
             end += 1
-        body = dedent("\n".join(lines[index + 1:end])).rstrip()
+        body = dedent("\n".join(lines[index + 1 : end])).rstrip()
         # Extra sanitizer alternatives may extend the rule while keeping every prior alternative.
         items = re.split(r"(?m)^(?=- )", body) if match[1] == "pattern-sanitizers" else [body]
         constraints.extend(header + "\n" + item.rstrip() for item in items if item.strip())
@@ -77,10 +89,14 @@ def exclusions(rule_yaml: str, pattern: re.Pattern = EXCLUSION) -> list[str]:
 
 def normalize_for_merge(text: str) -> str:
     """Ignore registry metadata and IDs while preserving all rule-body edits."""
-    text = re.sub(r"(?m)^(\s*-\s*id:\s*)\S+", lambda match: match.group(1) + "RULE_ID", text, count=1)
+    text = re.sub(
+        r"(?m)^(\s*-\s*id:\s*)\S+", lambda match: match.group(1) + "RULE_ID", text, count=1
+    )
     out, skipping, indent = [], False, 0
     for line in text.splitlines():
-        if re.match(r"^\s+semgrep\.dev:\s*$", line) or re.match(r"^\s+(source|shortlink|rule-origin-note):", line):
+        if re.match(r"^\s+semgrep\.dev:\s*$", line) or re.match(
+            r"^\s+(source|shortlink|rule-origin-note):", line
+        ):
             skipping, indent = True, len(line) - len(line.lstrip())
             continue
         if skipping and (not line.strip() or len(line) - len(line.lstrip()) > indent):

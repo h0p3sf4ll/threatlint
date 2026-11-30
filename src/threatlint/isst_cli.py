@@ -19,10 +19,18 @@ _ISST_HELP = "ServiceNow ISST number (ISST followed by 7 to 15 digits, e.g. ISST
 
 
 def add_isst_parser(sub) -> None:
-    p = sub.add_parser("isst", help="Review the AVITs associated with a ServiceNow ISST and summarize the outcome on it")
+    p = sub.add_parser(
+        "isst",
+        help="Review the AVITs associated with a ServiceNow ISST and summarize the outcome on it",
+    )
     actions = p.add_subparsers(dest="isst_command", required=True)
-    for name, text in (("avits", "List the AVIT numbers associated with the ISST"),
-                       ("summarize", "Attach each true-positive AVIT report to the ISST and comment (does not close the ISST)")):
+    for name, text in (
+        ("avits", "List the AVIT numbers associated with the ISST"),
+        (
+            "summarize",
+            "Attach each true-positive AVIT report to the ISST and comment (does not close the ISST)",
+        ),
+    ):
         action = actions.add_parser(name, help=text)
         action.add_argument("number", metavar="ISST", help=_ISST_HELP)
         sn.add_avit_arguments(action)
@@ -33,6 +41,7 @@ def add_isst_parser(sub) -> None:
 def cmd_isst(args) -> int:
     from threatlint import isst  # noqa: PLC0415
     from threatlint.avit_resolve import _session  # noqa: PLC0415
+
     try:
         number = str(args.number or "").strip().upper()
         instance, token = _session(args)

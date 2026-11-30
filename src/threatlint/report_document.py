@@ -3,6 +3,7 @@
 Reports from runs before PDF export are Word files; they are still accepted wherever an existing report is read,
 attached, or replaced, so earlier attachments are recognised and cleaned up.
 """
+
 from __future__ import annotations
 
 import os
@@ -12,7 +13,7 @@ from pathlib import Path
 
 PDF_TYPE = "application/pdf"
 DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-EXTENSIONS = r"(?:pdf|docx)"            # Report document extensions accepted in attachment names.
+EXTENSIONS = r"(?:pdf|docx)"  # Report document extensions accepted in attachment names.
 SCRIPT = Path(__file__).resolve().parent / "data" / "scripts" / "md_to_pdf.py"
 
 
@@ -35,8 +36,13 @@ def matches(name: str, content: bytes) -> bool:
 
 def to_pdf(markdown_path: str, pdf_path: str, *, timeout: int = 180) -> str:
     """Render the Markdown report as a PDF with the bundled, dependency-free converter."""
-    result = subprocess.run([sys.executable, str(SCRIPT), str(markdown_path), str(pdf_path)],
-                            capture_output=True, text=True, timeout=timeout, check=False)
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), str(markdown_path), str(pdf_path)],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
     if result.returncode != 0 or not os.path.isfile(pdf_path) or not os.path.getsize(pdf_path):
         detail = (result.stderr.strip().splitlines() or ["failed"])[-1][:200]
         raise DocumentError(f"Could not render the PDF report: {detail}")

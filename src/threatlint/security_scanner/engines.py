@@ -43,17 +43,38 @@ def reviewed_trivy_policy(root: str) -> dict:
         kind, relative = entry.get("kind"), entry.get("path", "")
         if kind == "mobsf":
             continue  # MobSF exceptions are applied by security_scanner.mobile after its scan.
-        if kind not in {"vulnerabilities", "misconfigurations", "secrets", "licenses"} or not isinstance(relative, str):
+        if kind not in {
+            "vulnerabilities",
+            "misconfigurations",
+            "secrets",
+            "licenses",
+        } or not isinstance(relative, str):
             raise ScannerError("Reviewed Trivy policy has an invalid finding scope")
-        if not relative or Path(relative).is_absolute() or any(part in {"..", "."} for part in relative.split("/")) or re.search(r"[\r\n*?\[\]{}]", relative):
+        if (
+            not relative
+            or Path(relative).is_absolute()
+            or any(part in {"..", "."} for part in relative.split("/"))
+            or re.search(r"[\r\n*?\[\]{}]", relative)
+        ):
             raise ScannerError("Reviewed Trivy policy must name an exact relative file")
         path = Path(root) / relative
-        if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(Path(root).resolve()):
+        if (
+            not path.is_file()
+            or path.is_symlink()
+            or not path.resolve().is_relative_to(Path(root).resolve())
+        ):
             continue
-        if date.fromisoformat(entry["expires"]) < date.today() or hashlib.sha256(path.read_bytes()).hexdigest() != entry["fileHash"]:
+        if (
+            date.fromisoformat(entry["expires"]) < date.today()
+            or hashlib.sha256(path.read_bytes()).hexdigest() != entry["fileHash"]
+        ):
             continue
-        exception = {"id": entry["id"], "paths": [relative], "expired_at": entry["expires"],
-                     "statement": f"Threatlint reviewed false positive {entry['reportId']}/{entry['findingId']}"}
+        exception = {
+            "id": entry["id"],
+            "paths": [relative],
+            "expired_at": entry["expires"],
+            "statement": f"Threatlint reviewed false positive {entry['reportId']}/{entry['findingId']}",
+        }
         if kind == "vulnerabilities" and entry.get("purl"):
             exception["purls"] = [entry["purl"]]
         policy.setdefault(kind, []).append(exception)
@@ -64,7 +85,7 @@ def _path(raw: str, root: str, files: dict) -> str:
     value = str(raw or "").replace("\\", "/")
     prefix = str(root).replace("\\", "/") + "/"
     if value.startswith(prefix):
-        value = value[len(prefix):]
+        value = value[len(prefix) :]
     if value.startswith("./"):
         value = value[2:]
     # Never propagate an engine-supplied outside path into a fix plan.
@@ -80,12 +101,23 @@ def normalize_semgrep(payload: dict, root: str, files: dict) -> list[dict]:
         line = (item.get("start") or {}).get("line", 1)
         source = files.get(path, b"").decode("utf-8", errors="replace").splitlines()
         cwe = metadata.get("cwe") or []
-        result.append(finding(source="semgrep", category="sast", rule=item.get("check_id", "semgrep"),
-                              title=extra.get("message", "Semgrep finding"), severity=_severity(item), path=path,
-                              line=line, snippet=source[line - 1] if 0 < line <= len(source) else "",
-                              cwe=[cwe] if isinstance(cwe, str) else cwe,
-                              references=metadata.get("references") if isinstance(metadata.get("references"), list) else [],
-                              confidence="ENGINE_REPORTED"))
+        result.append(
+            finding(
+                source="semgrep",
+                category="sast",
+                rule=item.get("check_id", "semgrep"),
+                title=extra.get("message", "Semgrep finding"),
+                severity=_severity(item),
+                path=path,
+                line=line,
+                snippet=source[line - 1] if 0 < line <= len(source) else "",
+                cwe=[cwe] if isinstance(cwe, str) else cwe,
+                references=metadata.get("references")
+                if isinstance(metadata.get("references"), list)
+                else [],
+                confidence="ENGINE_REPORTED",
+            )
+        )
         if len(result) >= MAX_FINDINGS:
             return result
     return result
@@ -96,27 +128,62 @@ def normalize_trivy(payload: dict, root: str, files: dict) -> list[dict]:
     for target in payload.get("Results", []):
         path = _path(target.get("Target", ""), root, files)
         for item in target.get("Vulnerabilities") or []:
-            result.append(finding(source="trivy", category="sca", rule=item.get("VulnerabilityID", "trivy-vulnerability"),
-                                  title=item.get("Title") or item.get("VulnerabilityID"), severity=item.get("Severity"), path=path,
-                                  impact=item.get("Description", "Known dependency vulnerability reported by Trivy."),
-                                  recommendation=f"Upgrade {item.get('PkgName', 'dependency')} to a verified fixed version: {item.get('FixedVersion') or 'not supplied by engine'}.",
-                                  references=item.get("References", []), confidence="ENGINE_REPORTED",
-                                  package={"name": item.get("PkgName", ""), "version": item.get("InstalledVersion", ""), "fixedVersion": item.get("FixedVersion", "")}))
+            result.append(
+                finding(
+                    source="trivy",
+                    category="sca",
+                    rule=item.get("VulnerabilityID", "trivy-vulnerability"),
+                    title=item.get("Title") or item.get("VulnerabilityID"),
+                    severity=item.get("Severity"),
+                    path=path,
+                    impact=item.get(
+                        "Description", "Known dependency vulnerability reported by Trivy."
+                    ),
+                    recommendation=f"Upgrade {item.get('PkgName', 'dependency')} to a verified fixed version: {item.get('FixedVersion') or 'not supplied by engine'}.",
+                    references=item.get("References", []),
+                    confidence="ENGINE_REPORTED",
+                    package={
+                        "name": item.get("PkgName", ""),
+                        "version": item.get("InstalledVersion", ""),
+                        "fixedVersion": item.get("FixedVersion", ""),
+                    },
+                )
+            )
             if len(result) >= MAX_FINDINGS:
                 return result
         for item in target.get("Misconfigurations") or []:
             cause = item.get("CauseMetadata") or {}
-            result.append(finding(source="trivy", category="iac", rule=item.get("ID", "trivy-misconfiguration"),
-                                  title=item.get("Title", "Infrastructure misconfiguration"), severity=item.get("Severity"), path=path,
-                                  line=cause.get("StartLine", 1), impact=item.get("Description"),
-                                  recommendation=item.get("Resolution"), references=item.get("References", []), confidence="ENGINE_REPORTED"))
+            result.append(
+                finding(
+                    source="trivy",
+                    category="iac",
+                    rule=item.get("ID", "trivy-misconfiguration"),
+                    title=item.get("Title", "Infrastructure misconfiguration"),
+                    severity=item.get("Severity"),
+                    path=path,
+                    line=cause.get("StartLine", 1),
+                    impact=item.get("Description"),
+                    recommendation=item.get("Resolution"),
+                    references=item.get("References", []),
+                    confidence="ENGINE_REPORTED",
+                )
+            )
             if len(result) >= MAX_FINDINGS:
                 return result
         for item in target.get("Secrets") or []:
-            result.append(finding(source="trivy", category="secrets", rule=item.get("RuleID", "trivy-secret"),
-                                  title="Credential-like value reported by Trivy", severity=item.get("Severity"), path=path,
-                                  line=item.get("StartLine", 1), recommendation="Revoke and rotate the credential; remove it from source and use a secret store.",
-                                  confidence="ENGINE_REPORTED"))
+            result.append(
+                finding(
+                    source="trivy",
+                    category="secrets",
+                    rule=item.get("RuleID", "trivy-secret"),
+                    title="Credential-like value reported by Trivy",
+                    severity=item.get("Severity"),
+                    path=path,
+                    line=item.get("StartLine", 1),
+                    recommendation="Revoke and rotate the credential; remove it from source and use a secret store.",
+                    confidence="ENGINE_REPORTED",
+                )
+            )
             if len(result) >= MAX_FINDINGS:
                 return result
     return result
@@ -125,22 +192,41 @@ def normalize_trivy(payload: dict, root: str, files: dict) -> list[dict]:
 def _run(args: list[str], root: str, env: dict):
     """Bound output and drain an engine process group even when Python is cancelled."""
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-        process = subprocess.Popen(args, cwd=root, env=env, stdout=stdout, stderr=stderr,
-                                   shell=False, start_new_session=os.name != "nt")
+        process = subprocess.Popen(
+            args,
+            cwd=root,
+            env=env,
+            stdout=stdout,
+            stderr=stderr,
+            shell=False,
+            start_new_session=os.name != "nt",
+        )
         deadline = time.monotonic() + 300
         try:
             while True:
-                if time.monotonic() >= deadline or max(os.fstat(stdout.fileno()).st_size, os.fstat(stderr.fileno()).st_size) > 20_000_000:
+                if (
+                    time.monotonic() >= deadline
+                    or max(os.fstat(stdout.fileno()).st_size, os.fstat(stderr.fileno()).st_size)
+                    > 20_000_000
+                ):
                     raise ScannerError("Engine exceeded its runtime or output budget")
                 try:
                     process.wait(timeout=0.1)
                     break
                 except subprocess.TimeoutExpired:
                     continue
-            if max(os.fstat(stdout.fileno()).st_size, os.fstat(stderr.fileno()).st_size) > 20_000_000:
+            if (
+                max(os.fstat(stdout.fileno()).st_size, os.fstat(stderr.fileno()).st_size)
+                > 20_000_000
+            ):
                 raise ScannerError("Engine exceeded its output budget")
             stdout.seek(0)
-            return subprocess.CompletedProcess(args, process.returncode, stdout.read(20_000_001).decode("utf-8", errors="replace"), "")
+            return subprocess.CompletedProcess(
+                args,
+                process.returncode,
+                stdout.read(20_000_001).decode("utf-8", errors="replace"),
+                "",
+            )
         finally:
             if os.name != "nt":
                 try:
@@ -148,21 +234,29 @@ def _run(args: list[str], root: str, env: dict):
                 except ProcessLookupError:
                     pass
             elif process.poll() is None:
-                subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True, timeout=10, check=False)
+                subprocess.run(
+                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                    capture_output=True,
+                    timeout=10,
+                    check=False,
+                )
             process.wait(timeout=10)
 
 
 def run_engine(engine: str, root: str, profile: dict | None = None):
     from threatlint.tls import tool_env
+
     environment = tool_env()
     if engine == "mobsf":
         from . import mobile
+
         completed, provenance = mobile.run(root, profile or {"platforms": []}, _run)
         completed.provenance = provenance
         return completed
     if engine == "semgrep":
         from threatlint import semgrep_platform
         from threatlint import semgrep_engine
+
         token = None
         try:
             token = semgrep_platform.resolve_token()[0]
@@ -171,14 +265,36 @@ def run_engine(engine: str, root: str, profile: dict | None = None):
             pass
         selected = semgrep_engine.scanner_status(environment=tool_env, token=token)
         if not selected.get("cli_version"):
-            raise EngineUnavailable("Semgrep CLI is unavailable; detection coverage was not evaluated")
+            raise EngineUnavailable(
+                "Semgrep CLI is unavailable; detection coverage was not evaluated"
+            )
         flags = ["--pro"] if selected["engine"] == "pro" else ["--oss-only"]
         environment.update(SEMGREP_SEND_METRICS="off", SEMGREP_ENABLE_VERSION_CHECK="0")
-        completed = _run([shutil.which("semgrep") or "semgrep", "scan", *flags, "--config", "p/security-audit", "--json", "--quiet", "--metrics", "off",
-                          "--disable-version-check", "--no-secrets-validation", "."], root, environment)
+        completed = _run(
+            [
+                shutil.which("semgrep") or "semgrep",
+                "scan",
+                *flags,
+                "--config",
+                "p/security-audit",
+                "--json",
+                "--quiet",
+                "--metrics",
+                "off",
+                "--disable-version-check",
+                "--no-secrets-validation",
+                ".",
+            ],
+            root,
+            environment,
+        )
         # Semgrep includes its engine version in scan JSON. The mutable registry
         # rule pack has no proven immutable revision here; say so explicitly.
-        completed.provenance = {**engine_provenance(engine, completed.stdout), "engineMode": selected["engine"], "descriptor": selected["descriptor"]}
+        completed.provenance = {
+            **engine_provenance(engine, completed.stdout),
+            "engineMode": selected["engine"],
+            "descriptor": selected["descriptor"],
+        }
         return completed
     # Do not interpret a scanned repository's trivy.yaml or .trivyignore as trusted scanner policy.
     with tempfile.TemporaryDirectory(prefix="threatlint-trivy-policy-") as directory:
@@ -187,31 +303,58 @@ def run_engine(engine: str, root: str, profile: dict | None = None):
         config.write_text("{}\n", encoding="utf-8")
         policy = reviewed_trivy_policy(root)
         ignore.write_text(json.dumps(policy), encoding="utf-8")
-        completed = _run([shutil.which("trivy") or "trivy", "fs", "--config", str(config), "--ignorefile", str(ignore),
-                          "--scanners", "vuln,misconfig,secret", "--format", "json", "--quiet", "."], root, environment)
+        completed = _run(
+            [
+                shutil.which("trivy") or "trivy",
+                "fs",
+                "--config",
+                str(config),
+                "--ignorefile",
+                str(ignore),
+                "--scanners",
+                "vuln,misconfig,secret",
+                "--format",
+                "json",
+                "--quiet",
+                ".",
+            ],
+            root,
+            environment,
+        )
         version = "{}"
         try:
-            metadata = _run([shutil.which("trivy") or "trivy", "version", "--format", "json"], root, environment)
+            metadata = _run(
+                [shutil.which("trivy") or "trivy", "version", "--format", "json"], root, environment
+            )
             if metadata.returncode == 0:
                 version = metadata.stdout
         except (OSError, ValueError, subprocess.SubprocessError):
             pass  # Missing provenance is explicit, never fabricated from the current time.
         completed.provenance = engine_provenance(engine, version)
-        completed.provenance["reviewedExceptions"] = sum(len(entries) for entries in policy.values())
+        completed.provenance["reviewedExceptions"] = sum(
+            len(entries) for entries in policy.values()
+        )
         return completed
 
 
 def engine_provenance(engine: str, output: str) -> dict:
     """Retain only non-secret version/database fields from engine-owned output."""
-    provenance = {"engineVersion": "unrecorded", "rulePack": {
-        "source": "p/security-audit" if engine == "semgrep" else "Trivy built-in checks",
-        "revision": "unrecorded", "pinned": False}}
+    provenance = {
+        "engineVersion": "unrecorded",
+        "rulePack": {
+            "source": "p/security-audit" if engine == "semgrep" else "Trivy built-in checks",
+            "revision": "unrecorded",
+            "pinned": False,
+        },
+    }
     try:
         payload = json.loads(output)
         if not isinstance(payload, dict):
             return provenance
         version = payload.get("version" if engine == "semgrep" else "Version")
-        if isinstance(version, str) and re.fullmatch(r"[vV]?\d+(?:\.\d+){1,3}(?:[-+][A-Za-z0-9.-]+)?", version):
+        if isinstance(version, str) and re.fullmatch(
+            r"[vV]?\d+(?:\.\d+){1,3}(?:[-+][A-Za-z0-9.-]+)?", version
+        ):
             provenance["engineVersion"] = version
         if engine == "trivy":
             provenance["databases"] = {}
@@ -224,7 +367,9 @@ def engine_provenance(engine: str, output: str) -> dict:
                     values["schemaVersion"] = database["Version"]
                 for key in ("UpdatedAt", "NextUpdate", "DownloadedAt"):
                     value = database.get(key)
-                    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T[0-9:.+Z-]{8,40}", value):
+                    if isinstance(value, str) and re.fullmatch(
+                        r"\d{4}-\d{2}-\d{2}T[0-9:.+Z-]{8,40}", value
+                    ):
                         values[key[0].lower() + key[1:]] = value
                 if values:
                     provenance["databases"][name] = values
@@ -233,27 +378,41 @@ def engine_provenance(engine: str, output: str) -> dict:
     return provenance
 
 
-def external_scans(files: dict[str, bytes], requested: list[str], *, runner=run_engine, which=shutil.which) -> tuple[list, list]:
+def external_scans(
+    files: dict[str, bytes], requested: list[str], *, runner=run_engine, which=shutil.which
+) -> tuple[list, list]:
     findings, statuses = [], []
     for engine, categories in ENGINE_CATEGORIES.items():
-        status = {"id": engine, "categories": categories, "status": "not_requested", "findings": 0,
-                  "detail": "Available but not requested; opt-in may download rules or vulnerability databases."}
+        status = {
+            "id": engine,
+            "categories": categories,
+            "status": "not_requested",
+            "findings": 0,
+            "detail": "Available but not requested; opt-in may download rules or vulnerability databases.",
+        }
         if engine == "semgrep":
             status["mode"] = "auto"
         profile = None
         if engine == "mobsf":
             from . import mobile
+
             profile = mobile.mobile_profile(files)
             status["detail"] = "Runs for Android and iOS apps; opt-in."
             if profile is None or not profile["platforms"]:
-                why = "; ".join((profile or {}).get("missing") or []) or "No AndroidManifest.xml or Xcode project with mobile source was found"
+                why = (
+                    "; ".join((profile or {}).get("missing") or [])
+                    or "No AndroidManifest.xml or Xcode project with mobile source was found"
+                )
                 status.update(status="not_applicable", detail=f"Not a mobile app: {why}.")
                 statuses.append(status)
                 continue
             status["platforms"] = profile["platforms"]
         if not which(ENGINE_EXECUTABLE[engine]):
             hint = " Install it with `pip install mobsfscan`." if engine == "mobsf" else ""
-            status.update(status="unavailable", detail=f"{ENGINE_EXECUTABLE[engine]} is not installed; its detection coverage was not evaluated.{hint}")
+            status.update(
+                status="unavailable",
+                detail=f"{ENGINE_EXECUTABLE[engine]} is not installed; its detection coverage was not evaluated.{hint}",
+            )
         elif engine in requested:
             try:
                 # Engines see only the bounded captured text snapshot, never repository hooks/config outside it.
@@ -262,7 +421,11 @@ def external_scans(files: dict[str, bytes], requested: list[str], *, runner=run_
                         target = Path(directory) / name
                         target.parent.mkdir(parents=True, exist_ok=True)
                         target.write_bytes(data)
-                    completed = runner(engine, directory, profile) if engine == "mobsf" else runner(engine, directory)
+                    completed = (
+                        runner(engine, directory, profile)
+                        if engine == "mobsf"
+                        else runner(engine, directory)
+                    )
                     if completed.returncode != 0:
                         raise ScannerError("Engine exited unsuccessfully")
                     payload = json.loads(completed.stdout)
@@ -271,24 +434,49 @@ def external_scans(files: dict[str, bytes], requested: list[str], *, runner=run_
                     excepted = 0
                     if engine == "mobsf":
                         from . import mobile
-                        normalized, excepted = mobile.normalize(payload, directory, files, _path, mobile.reviewed_exceptions(directory))
+
+                        normalized, excepted = mobile.normalize(
+                            payload, directory, files, _path, mobile.reviewed_exceptions(directory)
+                        )
                     else:
-                        normalized = (normalize_semgrep if engine == "semgrep" else normalize_trivy)(payload, directory, files)
+                        normalized = (
+                            normalize_semgrep if engine == "semgrep" else normalize_trivy
+                        )(payload, directory, files)
                     findings.extend(normalized)
-                    partial = (bool(payload.get("errors")) if engine in ("semgrep", "mobsf") else False) or len(normalized) >= MAX_FINDINGS
-                    status.update(status="partial" if partial else "completed", findings=len(normalized),
-                                  detail="Engine reported incomplete coverage." if partial else "Scanned the bounded text snapshot; engine matches require review.")
-                    status["provenance"] = getattr(completed, "provenance", engine_provenance(engine, completed.stdout if engine == "semgrep" else "{}"))
+                    partial = (
+                        bool(payload.get("errors")) if engine in ("semgrep", "mobsf") else False
+                    ) or len(normalized) >= MAX_FINDINGS
+                    status.update(
+                        status="partial" if partial else "completed",
+                        findings=len(normalized),
+                        detail="Engine reported incomplete coverage."
+                        if partial
+                        else "Scanned the bounded text snapshot; engine matches require review.",
+                    )
+                    status["provenance"] = getattr(
+                        completed,
+                        "provenance",
+                        engine_provenance(
+                            engine, completed.stdout if engine == "semgrep" else "{}"
+                        ),
+                    )
                     if engine == "mobsf":
                         status["provenance"]["reviewedExceptions"] = excepted
-                        status["detail"] = f"Scanned {', '.join(profile['platforms'])} source with Threatlint's reviewed ruleset; matches require review."
+                        status["detail"] = (
+                            f"Scanned {', '.join(profile['platforms'])} source with Threatlint's reviewed ruleset; matches require review."
+                        )
                     if engine == "semgrep":
                         status["mode"] = status["provenance"].get("engineMode", "unrecorded")
-                        status["descriptor"] = status["provenance"].get("descriptor", "Semgrep engine mode not recorded")
+                        status["descriptor"] = status["provenance"].get(
+                            "descriptor", "Semgrep engine mode not recorded"
+                        )
             except EngineUnavailable as exc:
                 status.update(status="unavailable", detail=str(exc))
             except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
                 # stderr may contain credentials or source; report only the failure class.
-                status.update(status="failed", detail="Engine failed or returned invalid output; no clean result is claimed.")
+                status.update(
+                    status="failed",
+                    detail="Engine failed or returned invalid output; no clean result is claimed.",
+                )
         statuses.append(status)
     return findings, statuses

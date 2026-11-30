@@ -16,13 +16,24 @@ CAFFEINATE = "/usr/bin/caffeinate"
 
 
 @contextmanager
-def keep_awake(*, platform: str = sys.platform, env=None, popen=subprocess.Popen, exists=os.path.exists):
+def keep_awake(
+    *, platform: str = sys.platform, env=None, popen=subprocess.Popen, exists=os.path.exists
+):
     env = os.environ if env is None else env
     process = None
-    if platform == "darwin" and env.get("THREATLINT_KEEP_AWAKE") != "0" and not env.get("PYTEST_CURRENT_TEST") and exists(CAFFEINATE):
+    if (
+        platform == "darwin"
+        and env.get("THREATLINT_KEEP_AWAKE") != "0"
+        and not env.get("PYTEST_CURRENT_TEST")
+        and exists(CAFFEINATE)
+    ):
         try:
-            process = popen([CAFFEINATE, "-i", "-w", str(os.getpid())], stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            process = popen(
+                [CAFFEINATE, "-i", "-w", str(os.getpid())],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         except OSError:
             process = None
     try:

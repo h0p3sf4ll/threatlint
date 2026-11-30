@@ -99,12 +99,18 @@ def _metadata(payload: object, region: str) -> dict:
     )
 
     if not isinstance(payload, dict) or any(key not in ENV for key in payload):
-        raise ParameterStoreError("The organization parameter must be a JSON object containing supported configuration metadata and parameter names only.")
+        raise ParameterStoreError(
+            "The organization parameter must be a JSON object containing supported configuration metadata and parameter names only."
+        )
     normalized = {}
     for key, entry in payload.items():
         if key == "adoOrganizations":
-            if not isinstance(entry, list) or any(not isinstance(item, str) or not item.strip() for item in entry):
-                raise ParameterStoreError("Organization setting adoOrganizations must be a list of nonempty strings.")
+            if not isinstance(entry, list) or any(
+                not isinstance(item, str) or not item.strip() for item in entry
+            ):
+                raise ParameterStoreError(
+                    "Organization setting adoOrganizations must be a list of nonempty strings."
+                )
             normalized[key] = [item.strip() for item in entry]
             continue
         if not isinstance(entry, str):
@@ -113,13 +119,21 @@ def _metadata(payload: object, region: str) -> dict:
         if key in ("ssoUrl", "snowInstance") and normalized[key]:
             try:
                 parsed = urlsplit(normalized[key])
-                valid = (parsed.scheme == "https" and bool(parsed.hostname) and not parsed.username and not parsed.password
-                         and not parsed.fragment and not any(char.isspace() for char in normalized[key]))
+                valid = (
+                    parsed.scheme == "https"
+                    and bool(parsed.hostname)
+                    and not parsed.username
+                    and not parsed.password
+                    and not parsed.fragment
+                    and not any(char.isspace() for char in normalized[key])
+                )
                 _ = parsed.port  # Reject invalid port syntax before saving the metadata.
             except ValueError:
                 valid = False
             if not valid:
-                raise ParameterStoreError(f"Organization setting {key} must be an HTTPS URL without embedded credentials or a fragment.")
+                raise ParameterStoreError(
+                    f"Organization setting {key} must be an HTTPS URL without embedded credentials or a fragment."
+                )
         if key == "awsRegion" and normalized[key]:
             validate_region(normalized[key])
         if key == "awsProfile" and normalized[key]:
@@ -143,16 +157,22 @@ def bootstrap(parameter: str, profile: str | None = None, region: str | None = N
     try:
         imported = _metadata(json.loads(raw), selected_region)
     except (ValueError, TypeError):
-        raise ParameterStoreError("The organization parameter does not contain valid configuration JSON.") from None
+        raise ParameterStoreError(
+            "The organization parameter does not contain valid configuration JSON."
+        ) from None
     destination = path()
     try:
         existing = json.loads(destination.read_text(encoding="utf-8"))
     except FileNotFoundError:
         existing = {}
     except (OSError, ValueError):
-        raise ParameterStoreError("The existing org.json could not be read. Correct it before importing organization settings.") from None
+        raise ParameterStoreError(
+            "The existing org.json could not be read. Correct it before importing organization settings."
+        ) from None
     if not isinstance(existing, dict):
-        raise ParameterStoreError("The existing org.json must contain a JSON object. Correct it before importing organization settings.")
+        raise ParameterStoreError(
+            "The existing org.json must contain a JSON object. Correct it before importing organization settings."
+        )
     merged = dict(imported)
     for key, entry in existing.items():
         if key not in merged or (entry.strip() if isinstance(entry, str) else entry):
@@ -175,9 +195,13 @@ def update_metadata(updates: dict) -> Path:
     except FileNotFoundError:
         existing = {}
     except (OSError, ValueError):
-        raise ParameterStoreError("The existing org.json could not be read. Correct it before saving organization settings.") from None
+        raise ParameterStoreError(
+            "The existing org.json could not be read. Correct it before saving organization settings."
+        ) from None
     if not isinstance(existing, dict):
-        raise ParameterStoreError("The existing org.json must contain a JSON object. Correct it before saving organization settings.")
+        raise ParameterStoreError(
+            "The existing org.json must contain a JSON object. Correct it before saving organization settings."
+        )
     return _write_metadata(destination, {**existing, **normalized})
 
 
@@ -187,7 +211,9 @@ def _write_metadata(destination: Path, merged: dict) -> Path:
     temporary = None
     try:
         destination.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(prefix=".org-", suffix=".tmp", dir=destination.parent)
+        descriptor, temporary = tempfile.mkstemp(
+            prefix=".org-", suffix=".tmp", dir=destination.parent
+        )
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump(merged, handle, indent=2)
             handle.write("\n")
@@ -195,7 +221,9 @@ def _write_metadata(destination: Path, merged: dict) -> Path:
             os.fsync(handle.fileno())
         os.replace(temporary, destination)
     except OSError:
-        raise ParameterStoreError("Organization settings could not be saved to org.json. Check the directory permissions and retry.") from None
+        raise ParameterStoreError(
+            "Organization settings could not be saved to org.json. Check the directory permissions and retry."
+        ) from None
     finally:
         if temporary is not None:
             try:

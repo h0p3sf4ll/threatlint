@@ -5,7 +5,12 @@ from __future__ import annotations
 import re
 
 from threatlint.finding_review import (
-    FindingReviewError, _field_pattern, _structure, is_conservative, normalize_verdict, report_fields,
+    FindingReviewError,
+    _field_pattern,
+    _structure,
+    is_conservative,
+    normalize_verdict,
+    report_fields,
 )
 
 _DISPOSITION = re.compile(r"TRUE POSITIVE|FALSE POSITIVE|AMBIGUOUS", re.IGNORECASE)
@@ -41,7 +46,9 @@ def _verdict(body: str, identifier: str, title: str) -> dict[str, str]:
         raise ResolveError(str(exc)) from None
     dispositions = [item["disposition"] for item in normalized]
     if len(set(dispositions)) > 1:
-        raise ResolveError(f"{identifier or title} has conflicting dispositions; resolve it manually")
+        raise ResolveError(
+            f"{identifier or title} has conflicting dispositions; resolve it manually"
+        )
     # The first word alone, without trailing punctuation: "CONFIRMED." and "CONFIRMED (static path only)" are CONFIRMED.
     confidence = re.match(r"[^A-Za-z]*([A-Za-z]+)", _field(body, "Confidence"))
     verdict = {
@@ -68,7 +75,7 @@ def verdict_for(report: str, avit: str) -> dict[str, str]:
     matches = []
     for index, boundary in enumerate(boundaries):
         end = boundaries[index + 1].start() if index + 1 < len(boundaries) else len(report)
-        section = report[boundary.end():end]
+        section = report[boundary.end() : end]
         header, _, body = section.partition("\n")
         original = _field(body, "Original finding")
         if not _mentions_avit(original or header, avit):
@@ -79,28 +86,36 @@ def verdict_for(report: str, avit: str) -> dict[str, str]:
     if not matches:
         # A plain single-finding heading has no FP identifier; its original-finding line decides.
         all_originals = list(_field_pattern("Original finding").finditer(structural))
-        originals = [
-            match for match in all_originals if _mentions_avit(match.group(2), avit)
-        ]
+        originals = [match for match in all_originals if _mentions_avit(match.group(2), avit)]
         if len(originals) == 1 and len(all_originals) == 1:
             title = re.search(r"(?m)^#[ \t]+(.+)$", structural)
-            matches.append(_verdict(
-                report[originals[0].start():], "", title.group(1).strip() if title else avit,
-            ))
+            matches.append(
+                _verdict(
+                    report[originals[0].start() :],
+                    "",
+                    title.group(1).strip() if title else avit,
+                )
+            )
     if not matches:
         raise ResolveError(f"The report has no finding whose Original finding is {avit}")
     if len({match["disposition"] for match in matches}) > 1:
         raise ResolveError(f"The report gives {avit} conflicting dispositions; resolve it manually")
     if not matches[0]["disposition"]:
-        raise ResolveError(f"{matches[0]['id'] or avit} has no TRUE POSITIVE / FALSE POSITIVE disposition")
+        raise ResolveError(
+            f"{matches[0]['id'] or avit} has no TRUE POSITIVE / FALSE POSITIVE disposition"
+        )
     return matches[0]
 
 
 def needs_confirmation(verdict: dict, report: str) -> bool:
     """A true-positive disposition can remain unverified for automated remediation."""
     return verdict.get("disposition") == "TRUE POSITIVE" and (
-        is_conservative(verdict) or verdict.get("confidence", "").upper() != "CONFIRMED"
-        or any(re.match(r"UNVERIFIED\b", value, re.I) for value in report_fields(report, "Validation status"))
+        is_conservative(verdict)
+        or verdict.get("confidence", "").upper() != "CONFIRMED"
+        or any(
+            re.match(r"UNVERIFIED\b", value, re.I)
+            for value in report_fields(report, "Validation status")
+        )
     )
 
 
@@ -149,15 +164,25 @@ def safe_error(exc: Exception) -> str:
 def redact_credentials(message: str) -> str:
     """Replace likely credential values in free text with [REDACTED]; everything else is kept."""
     # A Digest value is a list of key=value pairs, one of which is the response hash: redact them all.
-    message = re.sub(r'(?i)\b(digest)\s+[\w-]+=(?:"[^"]*"|[^\s,]+)(?:\s*,\s*[\w-]+=(?:"[^"]*"|[^\s,]+))*',
-                     r"\1 [REDACTED]", message)
+    message = re.sub(
+        r'(?i)\b(digest)\s+[\w-]+=(?:"[^"]*"|[^\s,]+)(?:\s*,\s*[\w-]+=(?:"[^"]*"|[^\s,]+))*',
+        r"\1 [REDACTED]",
+        message,
+    )
     # An Authorization value is "<scheme> <credential>": redact the credential, not just the scheme word.
     # The key and the value may be quoted, as in a printed header dict, JSON or keyword arguments.
-    message = re.sub(r"(?i)\b(password|passwd|client[_-]?secret|api[_-]?key|access[_-]?token|refresh[_-]?token|"
-                     r"private[_-]?token|authorization)\b[\"']?\s*[:=]\s*"
-                     r"(?:\"[^\"]*\"|'[^']*'|[\"']?(?:(?:bearer|basic|token|negotiate|ntlm|digest)\s+)?[^\s\"']+)",
-                     r"\1=[REDACTED]", message)
+    message = re.sub(
+        r"(?i)\b(password|passwd|client[_-]?secret|api[_-]?key|access[_-]?token|refresh[_-]?token|"
+        r"private[_-]?token|authorization)\b[\"']?\s*[:=]\s*"
+        r"(?:\"[^\"]*\"|'[^']*'|[\"']?(?:(?:bearer|basic|token|negotiate|ntlm|digest)\s+)?[^\s\"']+)",
+        r"\1=[REDACTED]",
+        message,
+    )
     # A bare "<scheme> <credential>": at least 8 token characters, not all lower-case letters, so prose survives.
-    message = re.sub(r"\b((?i:bearer|basic|negotiate|ntlm))\s+(?=[A-Za-z0-9._~+/=-]*[A-Z0-9._~+/=-])"
-                     r"[A-Za-z0-9._~+/=-]{8,}", r"\1 [REDACTED]", message)
+    message = re.sub(
+        r"\b((?i:bearer|basic|negotiate|ntlm))\s+(?=[A-Za-z0-9._~+/=-]*[A-Z0-9._~+/=-])"
+        r"[A-Za-z0-9._~+/=-]{8,}",
+        r"\1 [REDACTED]",
+        message,
+    )
     return re.sub(r"\b(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]+", "[REDACTED]", message)

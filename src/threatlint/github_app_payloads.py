@@ -17,8 +17,17 @@ class GitHubAppError(RuntimeError):
 
 def validate_api_url(url: str) -> str:
     parts = urllib.parse.urlsplit((url or "").strip())
-    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
-        raise GitHubAppError("The GitHub API URL must be an https:// URL without credentials, query, or fragment")
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or parts.username
+        or parts.password
+        or parts.query
+        or parts.fragment
+    ):
+        raise GitHubAppError(
+            "The GitHub API URL must be an https:// URL without credentials, query, or fragment"
+        )
     return urllib.parse.urlunsplit(("https", parts.netloc, parts.path.rstrip("/"), "", ""))
 
 
@@ -36,7 +45,10 @@ def _b64url(data: bytes) -> str:
 def jwt_signing_input(app_id: str, issued: int, backdate: int, lifetime: int) -> bytes:
     """Encode the deterministic JWT portion; signing remains in the auth module."""
     header = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
-    payload = _b64url(json.dumps(
-        {"iat": issued - backdate, "exp": issued + lifetime, "iss": app_id}, separators=(",", ":"),
-    ).encode())
+    payload = _b64url(
+        json.dumps(
+            {"iat": issued - backdate, "exp": issued + lifetime, "iss": app_id},
+            separators=(",", ":"),
+        ).encode()
+    )
     return f"{header}.{payload}".encode("ascii")

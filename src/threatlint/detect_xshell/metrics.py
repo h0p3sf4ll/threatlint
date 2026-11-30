@@ -6,6 +6,7 @@ names, file paths, commits, or credentials are recorded. The file lives at
 ``$THREATLINT_HOME/detect-xshell/metrics.jsonl`` (default ``~/.threatlint``).
 Set ``THREATLINT_XSHELL_METRICS=off`` (or the older ``THREATLINT_2SHELL_METRICS``) to disable.
 """
+
 from __future__ import annotations
 
 import json
@@ -18,8 +19,10 @@ from pathlib import Path
 
 DISABLE_ENV = "THREATLINT_XSHELL_METRICS"
 LEGACY_DISABLE_ENV = "THREATLINT_2SHELL_METRICS"
-NOTICE = ("Aggregate counts only (no repository names, paths or credentials) are appended to "
-          "~/.threatlint/detect-xshell/metrics.jsonl; set THREATLINT_XSHELL_METRICS=off to disable.")
+NOTICE = (
+    "Aggregate counts only (no repository names, paths or credentials) are appended to "
+    "~/.threatlint/detect-xshell/metrics.jsonl; set THREATLINT_XSHELL_METRICS=off to disable."
+)
 
 
 def metrics_path(environ=os.environ) -> Path:
@@ -28,21 +31,30 @@ def metrics_path(environ=os.environ) -> Path:
 
 
 def record(doc: dict, *, mode: str, environ=os.environ) -> Path | None:
-    if any(environ.get(name, "").strip().lower() in ("off", "0", "false", "no") for name in (DISABLE_ENV, LEGACY_DISABLE_ENV)):
+    if any(
+        environ.get(name, "").strip().lower() in ("off", "0", "false", "no")
+        for name in (DISABLE_ENV, LEGACY_DISABLE_ENV)
+    ):
         return None
     findings = [f for r in doc["results"] for f in r["findings"]]
     entry = {
         "at": doc["generatedAt"],
         "mode": mode,
         "providers": sorted({r["provider"] for r in doc["results"]}),
-        "summary": {k: doc["summary"][k] for k in ("targets", "scanned", "vulnerable", "clean", "notApplicable", "errors")},
+        "summary": {
+            k: doc["summary"][k]
+            for k in ("targets", "scanned", "vulnerable", "clean", "notApplicable", "errors")
+        },
         "findings": {
             "total": len(findings),
             "bySeverity": dict(Counter(f["severity"] for f in findings)),
             "byConfidence": dict(Counter(f["confidence"] for f in findings)),
             "byAdvisory": dict(Counter(f["advisory"] for f in findings)),
-            "exposedTargets": sum(1 for r in doc["results"]
-                                  if any(f["confidence"] != "THEORETICAL" for f in r["findings"])),
+            "exposedTargets": sum(
+                1
+                for r in doc["results"]
+                if any(f["confidence"] != "THEORETICAL" for f in r["findings"])
+            ),
         },
     }
     path = metrics_path(environ)
@@ -54,4 +66,3 @@ def record(doc: dict, *, mode: str, environ=os.environ) -> Path | None:
     except OSError:
         return None  # metrics must never break a scan
     return path
-

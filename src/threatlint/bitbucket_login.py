@@ -40,9 +40,11 @@ ENV_URL = "THREATLINT_BITBUCKET_URL"  # Data Center base URL for AVITs that name
 _WORKSPACE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$")
 _EMAIL = re.compile(r"^[^\s@:]{1,64}@[A-Za-z0-9.-]{1,189}\.[A-Za-z]{2,24}$")
 _TOKEN = re.compile(r"^[\x21-\x7e]{8,4096}$")
-TOKEN_HELP = ("Bitbucket Cloud: create an API token with scopes (Atlassian account settings > Security) and enter your "
-              "Atlassian account email, or use a workspace/project/repository access token. Bitbucket Data Center: create "
-              "an HTTP access token (Manage account > HTTP access tokens) with Repository read, or write for fix PRs.")
+TOKEN_HELP = (
+    "Bitbucket Cloud: create an API token with scopes (Atlassian account settings > Security) and enter your "
+    "Atlassian account email, or use a workspace/project/repository access token. Bitbucket Data Center: create "
+    "an HTTP access token (Manage account > HTTP access tokens) with Repository read, or write for fix PRs."
+)
 
 
 class BitbucketLoginError(ValueError):
@@ -62,14 +64,29 @@ def normalize_base(value: str) -> str:
     except ValueError:
         literal = False
     path = url.path.rstrip("/")
-    if (url.scheme != "https" or not host or url.username or url.password or url.query or url.fragment or literal
-            or not re.fullmatch(r"[A-Za-z0-9.-]+", host) or (path and not re.fullmatch(r"(?:/[A-Za-z0-9._~-]+){1,4}", path))):
-        raise BitbucketLoginError("Use the https:// base URL of your Bitbucket Data Center server, without credentials, query or fragment")
+    if (
+        url.scheme != "https"
+        or not host
+        or url.username
+        or url.password
+        or url.query
+        or url.fragment
+        or literal
+        or not re.fullmatch(r"[A-Za-z0-9.-]+", host)
+        or (path and not re.fullmatch(r"(?:/[A-Za-z0-9._~-]+){1,4}", path))
+    ):
+        raise BitbucketLoginError(
+            "Use the https:// base URL of your Bitbucket Data Center server, without credentials, query or fragment"
+        )
     return f"https://{url.netloc.lower()}{path}"
 
 
 def _key(provider: str, workspace: str = "", base_url: str = "") -> str:
-    return f"bitbucket.org/{workspace.lower()}" if provider == "bitbucket" else normalize_base(base_url)
+    return (
+        f"bitbucket.org/{workspace.lower()}"
+        if provider == "bitbucket"
+        else normalize_base(base_url)
+    )
 
 
 def authorization(provider: str, token: str, email: str = "", *, git: bool = False) -> str:
@@ -79,34 +96,61 @@ def authorization(provider: str, token: str, email: str = "", *, git: bool = Fal
     if git:
         user = "x-bitbucket-api-token-auth" if email else "x-token-auth"
         return "Basic " + base64.b64encode(f"{user}:{token}".encode()).decode()
-    return ("Basic " + base64.b64encode(f"{email}:{token}".encode()).decode()) if email else f"Bearer {token}"
+    return (
+        ("Basic " + base64.b64encode(f"{email}:{token}".encode()).decode())
+        if email
+        else f"Bearer {token}"
+    )
 
 
 def _urlopen(request, timeout):
-    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls.ssl_context())).open(request, timeout=timeout)
+    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls.ssl_context())).open(
+        request, timeout=timeout
+    )
 
 
-def validate(provider: str, token: str, *, workspace: str = "", base_url: str = "", email: str = "", opener=_urlopen) -> None:
+def validate(
+    provider: str,
+    token: str,
+    *,
+    workspace: str = "",
+    base_url: str = "",
+    email: str = "",
+    opener=_urlopen,
+) -> None:
     """The token can list repositories in the workspace (Cloud) or on the server (Data Center)."""
     if not _TOKEN.fullmatch(token or ""):
         raise BitbucketLoginError("The token is empty or contains whitespace")
     if provider == "bitbucket":
         if not _WORKSPACE.fullmatch(workspace or ""):
-            raise BitbucketLoginError("Use the Bitbucket workspace ID (the part after bitbucket.org/), not a URL")
+            raise BitbucketLoginError(
+                "Use the Bitbucket workspace ID (the part after bitbucket.org/), not a URL"
+            )
         if email and not _EMAIL.fullmatch(email):
-            raise BitbucketLoginError("Enter a valid Atlassian account email, or none for an access token")
+            raise BitbucketLoginError(
+                "Enter a valid Atlassian account email, or none for an access token"
+            )
         url = f"{CLOUD_API}/2.0/repositories/{urllib.parse.quote(workspace, safe='')}?pagelen=1"
     else:
         url = f"{normalize_base(base_url)}/rest/api/1.0/repos?limit=1"
-    request = urllib.request.Request(url, headers={"Authorization": authorization(provider, token, email),
-                                                   "Accept": "application/json", "User-Agent": "threatlint"})
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": authorization(provider, token, email),
+            "Accept": "application/json",
+            "User-Agent": "threatlint",
+        },
+    )
     try:
         with opener(request, timeout=30) as response:  # noqa: S310 - validated https URL
             if response.status != 200 or not response.read(1 << 20).lstrip().startswith(b"{"):
                 raise BitbucketLoginError(f"Bitbucket did not accept the token. {TOKEN_HELP}")
     except urllib.error.HTTPError as exc:
-        reason = {401: "the token is invalid, expired, or needs an email (API token)", 403: "the token lacks repository read access",
-                  404: "the workspace or server path was not found"}.get(exc.code, f"HTTP {exc.code}")
+        reason = {
+            401: "the token is invalid, expired, or needs an email (API token)",
+            403: "the token lacks repository read access",
+            404: "the workspace or server path was not found",
+        }.get(exc.code, f"HTTP {exc.code}")
         raise BitbucketLoginError(f"Bitbucket rejected the token: {reason}. {TOKEN_HELP}") from exc
     except urllib.error.URLError as exc:
         raise BitbucketLoginError(f"Could not reach Bitbucket: {exc.reason}") from exc
@@ -117,6 +161,7 @@ def _keyring():
         return None
     try:
         import keyring  # noqa: PLC0415 - optional dependency
+
         keyring.get_keyring()
         return keyring
     except Exception:  # noqa: BLE001 - no usable backend
@@ -142,10 +187,15 @@ def _write_store(records: dict[str, dict]) -> None:
         os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
 
 
-def save(provider: str, token: str, *, workspace: str = "", base_url: str = "", email: str = "") -> str:
+def save(
+    provider: str, token: str, *, workspace: str = "", base_url: str = "", email: str = ""
+) -> str:
     key = _key(provider, workspace, base_url)
-    record = {"provider": provider, **({"workspace": workspace} if provider == "bitbucket" else {"baseUrl": key}),
-              **({"email": email} if email else {})}
+    record = {
+        "provider": provider,
+        **({"workspace": workspace} if provider == "bitbucket" else {"baseUrl": key}),
+        **({"email": email} if email else {}),
+    }
     records, keyring = _read_store(), _keyring()
     if keyring:
         keyring.set_password(KEYRING_SERVICE, f"token:{key}", token)
@@ -160,37 +210,67 @@ def save(provider: str, token: str, *, workspace: str = "", base_url: str = "", 
 def _secret(record: dict) -> str:
     if record.get("storage") == "keyring":
         keyring = _keyring()
-        return (keyring.get_password(KEYRING_SERVICE, record.get("keyring_user", "")) if keyring else "") or ""
+        return (
+            keyring.get_password(KEYRING_SERVICE, record.get("keyring_user", "")) if keyring else ""
+        ) or ""
     return str(record.get("token") or "")
 
 
 def targets() -> list[dict]:
     """Saved workspaces and servers, without secrets."""
-    return [{key: value for key, value in record.items() if key in ("provider", "workspace", "baseUrl", "email")}
-            | {"source": "OS credential store" if record.get("storage") == "keyring" else str(store_path())}
-            for record in _read_store().values()]
+    return [
+        {
+            key: value
+            for key, value in record.items()
+            if key in ("provider", "workspace", "baseUrl", "email")
+        }
+        | {
+            "source": "OS credential store"
+            if record.get("storage") == "keyring"
+            else str(store_path())
+        }
+        for record in _read_store().values()
+    ]
 
 
 def load(provider: str, *, workspace: str = "", base_url: str = "") -> tuple[str, str, str]:
     """(token, email, source) for a workspace or server; ('', '', '') when none is configured."""
     if os.environ.get(ENV_TOKEN):
-        return os.environ[ENV_TOKEN], os.environ.get(ENV_EMAIL, "") if provider == "bitbucket" else "", ENV_TOKEN
+        return (
+            os.environ[ENV_TOKEN],
+            os.environ.get(ENV_EMAIL, "") if provider == "bitbucket" else "",
+            ENV_TOKEN,
+        )
     try:
         record = _read_store().get(_key(provider, workspace, base_url))
     except BitbucketLoginError:
         return "", "", ""
     token = _secret(record) if record else ""
-    return (token, record.get("email", ""), "OS credential store" if record.get("storage") == "keyring" else str(store_path())) if token else ("", "", "")
+    return (
+        (
+            token,
+            record.get("email", ""),
+            "OS credential store" if record.get("storage") == "keyring" else str(store_path()),
+        )
+        if token
+        else ("", "", "")
+    )
 
 
 def server_base() -> str:
     """The Data Center server an AVIT means when it names only project and repository."""
     if os.environ.get(ENV_URL):
         return normalize_base(os.environ[ENV_URL])
-    servers = [record["baseUrl"] for record in _read_store().values() if record.get("provider") == "bitbucket-server" and record.get("baseUrl")]
+    servers = [
+        record["baseUrl"]
+        for record in _read_store().values()
+        if record.get("provider") == "bitbucket-server" and record.get("baseUrl")
+    ]
     if len(servers) != 1:
-        raise BitbucketLoginError("Set THREATLINT_BITBUCKET_URL, or save exactly one Bitbucket Data Center server with "
-                                  "`threatlint bitbucket login --base-url`, so AVITs can name its repositories")
+        raise BitbucketLoginError(
+            "Set THREATLINT_BITBUCKET_URL, or save exactly one Bitbucket Data Center server with "
+            "`threatlint bitbucket login --base-url`, so AVITs can name its repositories"
+        )
     return servers[0]
 
 
@@ -219,25 +299,48 @@ def logout(*, workspace: str = "", base_url: str = "") -> bool:
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
+
 def _target_arguments(parser, required: bool) -> None:
     group = parser.add_mutually_exclusive_group(required=required)
-    group.add_argument("--workspace", default="", help="Bitbucket Cloud workspace ID (the part after bitbucket.org/)")
-    group.add_argument("--base-url", default="", help="Bitbucket Data Center base URL, e.g. https://bitbucket.example.com")
+    group.add_argument(
+        "--workspace",
+        default="",
+        help="Bitbucket Cloud workspace ID (the part after bitbucket.org/)",
+    )
+    group.add_argument(
+        "--base-url",
+        default="",
+        help="Bitbucket Data Center base URL, e.g. https://bitbucket.example.com",
+    )
 
 
 def add_bitbucket_parser(sub) -> None:
     p = sub.add_parser("bitbucket", help="Set up Bitbucket Cloud or Data Center credentials")
     actions = p.add_subparsers(dest="bitbucket_command", required=True)
-    login = actions.add_parser("login", help="Validate and save a token for one workspace or server")
+    login = actions.add_parser(
+        "login", help="Validate and save a token for one workspace or server"
+    )
     _target_arguments(login, True)
-    login.add_argument("--email", default="", help="Atlassian account email (Bitbucket Cloud API tokens only)")
-    login.add_argument("--token-stdin", action="store_true", help="Read the token from standard input instead of prompting")
-    status = actions.add_parser("status", help="List saved workspaces and servers without printing tokens")
+    login.add_argument(
+        "--email", default="", help="Atlassian account email (Bitbucket Cloud API tokens only)"
+    )
+    login.add_argument(
+        "--token-stdin",
+        action="store_true",
+        help="Read the token from standard input instead of prompting",
+    )
+    status = actions.add_parser(
+        "status", help="List saved workspaces and servers without printing tokens"
+    )
     status.add_argument("--json", action="store_true")
     # The Workbench reads a saved token over a pipe to open its source connection; not for interactive use.
-    token = actions.add_parser("token", help="Print a saved token to a pipe (for the Workbench; refuses a terminal)")
+    token = actions.add_parser(
+        "token", help="Print a saved token to a pipe (for the Workbench; refuses a terminal)"
+    )
     _target_arguments(token, True)
-    logout_parser = actions.add_parser("logout", help="Remove a saved token (one workspace or server, or all)")
+    logout_parser = actions.add_parser(
+        "logout", help="Remove a saved token (one workspace or server, or all)"
+    )
     _target_arguments(logout_parser, False)
 
 
@@ -252,20 +355,45 @@ def cmd_bitbucket(args) -> int:
                 token = sys.stdin.readline().strip()
             else:
                 if not sys.stdin.isatty():
-                    raise BitbucketLoginError("No terminal to prompt for the token; pipe it with --token-stdin")
+                    raise BitbucketLoginError(
+                        "No terminal to prompt for the token; pipe it with --token-stdin"
+                    )
                 print(TOKEN_HELP)
                 token = getpass.getpass("Bitbucket token (input hidden): ").strip()
-            validate(provider, token, workspace=args.workspace.strip(), base_url=args.base_url, email=email)
-            where = save(provider, token, workspace=args.workspace.strip(), base_url=args.base_url, email=email)
-            print(f"✓ Token validated and saved to {where} for {args.workspace.strip() or normalize_base(args.base_url)}")
+            validate(
+                provider,
+                token,
+                workspace=args.workspace.strip(),
+                base_url=args.base_url,
+                email=email,
+            )
+            where = save(
+                provider,
+                token,
+                workspace=args.workspace.strip(),
+                base_url=args.base_url,
+                email=email,
+            )
+            print(
+                f"✓ Token validated and saved to {where} for {args.workspace.strip() or normalize_base(args.base_url)}"
+            )
         elif args.bitbucket_command == "status":
             saved = targets()
             if args.json:
-                print(json.dumps({"targets": saved, "environment": bool(os.environ.get(ENV_TOKEN))}))
+                print(
+                    json.dumps({"targets": saved, "environment": bool(os.environ.get(ENV_TOKEN))})
+                )
             else:
-                lines = [f"Bitbucket {'Cloud · ' + item['workspace'] if item['provider'] == 'bitbucket' else 'Data Center · ' + item['baseUrl']}"
-                         f"{' · API token (' + item['email'] + ')' if item.get('email') else ''} · {item['source']}" for item in saved]
-                print("\n".join(lines) if lines else "No Bitbucket token saved. Run `threatlint bitbucket login --workspace <id>` or `--base-url <url>`.")
+                lines = [
+                    f"Bitbucket {'Cloud · ' + item['workspace'] if item['provider'] == 'bitbucket' else 'Data Center · ' + item['baseUrl']}"
+                    f"{' · API token (' + item['email'] + ')' if item.get('email') else ''} · {item['source']}"
+                    for item in saved
+                ]
+                print(
+                    "\n".join(lines)
+                    if lines
+                    else "No Bitbucket token saved. Run `threatlint bitbucket login --workspace <id>` or `--base-url <url>`."
+                )
         elif args.bitbucket_command == "token":
             if sys.stdout.isatty():
                 raise BitbucketLoginError("Refusing to print a token to a terminal")

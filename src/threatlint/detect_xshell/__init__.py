@@ -5,6 +5,7 @@ CVE-2022-42889).
 `scan_path` checks one checkout; `fleet.run_fleet` checks many repositories and branches
 through the GitHub and Azure DevOps APIs. Both are read-only.
 """
+
 from .scanner import scan_path, scan_source
 
 __all__ = ["scan_path", "scan_source"]

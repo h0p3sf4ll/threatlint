@@ -10,8 +10,12 @@ T = TypeVar("T")
 R = TypeVar("R")
 
 
-def run_bounded(items: Iterable[T], execute: Callable[[T], R], workers: int,
-                cancel: threading.Event | None = None) -> list[R]:
+def run_bounded(
+    items: Iterable[T],
+    execute: Callable[[T], R],
+    workers: int,
+    cancel: threading.Event | None = None,
+) -> list[R]:
     """Stop admission on failure/cancellation; signal cooperative work and join all peers."""
     if isinstance(workers, bool) or not isinstance(workers, int) or not 1 <= workers <= 16:
         raise ValueError("workers must be an integer from 1 to 16")
@@ -23,7 +27,9 @@ def run_bounded(items: Iterable[T], execute: Callable[[T], R], workers: int,
         raise RuntimeError("Cancelled before starting")
     if not items:
         return []
-    with ThreadPoolExecutor(max_workers=min(workers, len(items)), thread_name_prefix="threatlint-work") as pool:
+    with ThreadPoolExecutor(
+        max_workers=min(workers, len(items)), thread_name_prefix="threatlint-work"
+    ) as pool:
         pending = {}
         try:
             while cursor < len(items) or pending:

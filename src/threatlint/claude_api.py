@@ -60,7 +60,9 @@ def _events(chunks: Iterable[bytes]):
                 line = line.removesuffix("\r")
                 if line == "":
                     if event_kind == "error":
-                        raise MessagesError("Model stream returned an error. Retry the request or check provider access.")
+                        raise MessagesError(
+                            "Model stream returned an error. Retry the request or check provider access."
+                        )
                     if data:
                         yield "\n".join(data)
                     data = []
@@ -96,7 +98,9 @@ class _Turn:
 
     @property
     def text(self) -> str:
-        return "".join(block["text"] for _, block in sorted(self.blocks.items()) if block["type"] == "text")
+        return "".join(
+            block["text"] for _, block in sorted(self.blocks.items()) if block["type"] == "text"
+        )
 
     @property
     def content(self) -> list[dict]:
@@ -109,7 +113,9 @@ class _Turn:
                 raise ValueError
             kind = event.get("type")
             if kind == "error":
-                raise MessagesError("Model stream returned an error. Retry the request or check provider access.")
+                raise MessagesError(
+                    "Model stream returned an error. Retry the request or check provider access."
+                )
             if self.done:
                 raise ValueError
             if kind == "ping":
@@ -158,13 +164,25 @@ class _Turn:
             if block["text"]:
                 self.progress(block["text"])
         elif kind == "tool_use":
-            if not isinstance(block.get("id"), str) or not block["id"] or not isinstance(block.get("name"), str):
+            if (
+                not isinstance(block.get("id"), str)
+                or not block["id"]
+                or not isinstance(block.get("name"), str)
+            ):
                 raise ValueError
-            if sum(value["type"] == "tool_use" for value in self.blocks.values()) >= _MAX_TOOL_CALLS:
+            if (
+                sum(value["type"] == "tool_use" for value in self.blocks.values())
+                >= _MAX_TOOL_CALLS
+            ):
                 raise MessagesError("Model requested too many inspection tools in one turn.")
             if not isinstance(block.get("input", {}), dict):
                 raise ValueError
-            self.blocks[index] = {"type": kind, "id": block["id"], "name": block["name"], "input": block.get("input", {})}
+            self.blocks[index] = {
+                "type": kind,
+                "id": block["id"],
+                "name": block["name"],
+                "input": block.get("input", {}),
+            }
         elif kind in ("thinking", "redacted_thinking"):
             self.blocks[index] = dict(block)
         else:
@@ -179,7 +197,11 @@ class _Turn:
         if kind == "text_delta" and block["type"] == "text" and isinstance(delta.get("text"), str):
             block["text"] += delta["text"]
             self.progress(delta["text"])
-        elif kind == "input_json_delta" and block["type"] == "tool_use" and isinstance(delta.get("partial_json"), str):
+        elif (
+            kind == "input_json_delta"
+            and block["type"] == "tool_use"
+            and isinstance(delta.get("partial_json"), str)
+        ):
             self.partial_inputs[index] = self.partial_inputs.get(index, "") + delta["partial_json"]
         elif kind in ("thinking_delta", "signature_delta") and block["type"] == "thinking":
             field = "thinking" if kind == "thinking_delta" else "signature"
@@ -202,19 +224,34 @@ class _Turn:
 
     def validate(self) -> None:
         if not self.done:
-            raise MessagesError("Model stream ended before the response was complete. No report was saved.")
+            raise MessagesError(
+                "Model stream ended before the response was complete. No report was saved."
+            )
         if self.stop_reason not in ("end_turn", "stop_sequence", "tool_use"):
-            raise MessagesError("Model response did not finish successfully (output limit, refusal, or interruption). No report was saved.")
+            raise MessagesError(
+                "Model response did not finish successfully (output limit, refusal, or interruption). No report was saved."
+            )
         calls = [block for block in self.content if block["type"] == "tool_use"]
-        if bool(calls) != (self.stop_reason == "tool_use") or len({call["id"] for call in calls}) != len(calls):
+        if bool(calls) != (self.stop_reason == "tool_use") or len(
+            {call["id"] for call in calls}
+        ) != len(calls):
             raise MessagesError("Model returned an invalid tool-use response.")
 
 
-def _stream_turn(endpoint: str, body: dict, api_key: str, progress: Callable[[str], None], opener=None) -> _Turn:
-    request = urllib.request.Request(endpoint, data=json.dumps(body).encode("utf-8"), method="POST", headers={
-        "Content-Type": "application/json", "Accept": "text/event-stream",
-        "x-api-key": api_key, "anthropic-version": "2023-06-01",
-    })
+def _stream_turn(
+    endpoint: str, body: dict, api_key: str, progress: Callable[[str], None], opener=None
+) -> _Turn:
+    request = urllib.request.Request(
+        endpoint,
+        data=json.dumps(body).encode("utf-8"),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+        },
+    )
     turn = _Turn(progress)
     try:
         with (opener or _open)(request, timeout=_MODEL_REQUEST_TIMEOUT_S) as response:
@@ -222,16 +259,29 @@ def _stream_turn(endpoint: str, body: dict, api_key: str, progress: Callable[[st
                 turn.feed(event)
     except urllib.error.HTTPError as exc:
         # Never read/print an upstream body: it may include request content or keys.
-        raise MessagesError(f"Model request failed (HTTP {exc.code}). Check the API key, model access, and provider region.") from None
+        raise MessagesError(
+            f"Model request failed (HTTP {exc.code}). Check the API key, model access, and provider region."
+        ) from None
     except (OSError, http.client.HTTPException, ValueError):
-        raise MessagesError("Model request failed. Check network connectivity and provider configuration.") from None
+        raise MessagesError(
+            "Model request failed. Check network connectivity and provider configuration."
+        ) from None
     turn.validate()
     return turn
 
 
-def run_agent(endpoint: str, model: str, system_prompt: str, user_message: str, repo_root: str,
-              api_key: str = "", *, images=(), opener=None,
-              progress: Callable[[str], None] = lambda text: print(text, end="", flush=True)) -> str:
+def run_agent(
+    endpoint: str,
+    model: str,
+    system_prompt: str,
+    user_message: str,
+    repo_root: str,
+    api_key: str = "",
+    *,
+    images=(),
+    opener=None,
+    progress: Callable[[str], None] = lambda text: print(text, end="", flush=True),
+) -> str:
     """Run the existing read-only tools using native Messages request/response blocks."""
     from .bedrock import endpoint as bedrock_endpoint  # noqa: PLC0415
     from urllib.parse import urlsplit  # noqa: PLC0415
@@ -240,7 +290,9 @@ def run_agent(endpoint: str, model: str, system_prompt: str, user_message: str, 
     if endpoint != ANTHROPIC_MESSAGES_URL:
         try:
             host = urlsplit(endpoint).hostname or ""
-            region = host.split(".")[1] if host.startswith("bedrock-runtime.") and "." in host else ""
+            region = (
+                host.split(".")[1] if host.startswith("bedrock-runtime.") and "." in host else ""
+            )
             valid = endpoint == bedrock_endpoint(region)
         except ValueError:
             valid = False
@@ -250,21 +302,53 @@ def run_agent(endpoint: str, model: str, system_prompt: str, user_message: str, 
         raise MessagesError("An exact model ID is required for this provider.")
     if not api_key or any(character in api_key for character in "\r\n\0"):
         raise MessagesError("A valid API key is required for this provider.")
-    content = [{"type": "text", "text": user_message}, *({"type": "image", "source": {
-        "type": "base64", "media_type": image.media_type, "data": image.data,
-    }} for image in images)]
+    content = [
+        {"type": "text", "text": user_message},
+        *(
+            {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": image.media_type,
+                    "data": image.data,
+                },
+            }
+            for image in images
+        ),
+    ]
     messages = [{"role": "user", "content": content}]
-    tools = [{"name": tool["function"]["name"], "description": tool["function"]["description"],
-              "input_schema": tool["function"]["parameters"]} for tool in _TOOLS]
+    tools = [
+        {
+            "name": tool["function"]["name"],
+            "description": tool["function"]["description"],
+            "input_schema": tool["function"]["parameters"],
+        }
+        for tool in _TOOLS
+    ]
     for _iteration in range(_MAX_AGENT_ITERATIONS):
-        body = {"model": model, "system": system_prompt, "messages": messages, "tools": tools,
-                "max_tokens": _MAX_OUTPUT_TOKENS, "stream": True}
+        body = {
+            "model": model,
+            "system": system_prompt,
+            "messages": messages,
+            "tools": tools,
+            "max_tokens": _MAX_OUTPUT_TOKENS,
+            "stream": True,
+        }
         turn = _stream_turn(endpoint, body, api_key, progress, opener)
         if turn.stop_reason != "tool_use":
             return turn.text
         messages.append({"role": "assistant", "content": turn.content})
-        calls = [(block["id"], block["name"], block["input"]) for block in turn.content if block["type"] == "tool_use"]
+        calls = [
+            (block["id"], block["name"], block["input"])
+            for block in turn.content
+            if block["type"] == "tool_use"
+        ]
         contents = run_inspections(calls, repo_root, _execute_tool, progress)
-        results = [{"type": "tool_result", "tool_use_id": call[0], "content": result} for call, result in zip(calls, contents)]
+        results = [
+            {"type": "tool_result", "tool_use_id": call[0], "content": result}
+            for call, result in zip(calls, contents)
+        ]
         messages.append({"role": "user", "content": results})
-    raise MessagesError("Model exceeded the inspection iteration limit. No complete report was saved.")
+    raise MessagesError(
+        "Model exceeded the inspection iteration limit. No complete report was saved."
+    )

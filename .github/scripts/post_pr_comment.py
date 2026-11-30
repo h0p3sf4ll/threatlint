@@ -10,6 +10,7 @@ Usage:
 
 Without GH_TOKEN / GITHUB_TOKEN, a configured Threatlint GitHub App (threatlint github login) or `gh auth token` is used.
 """
+
 import argparse
 import os
 import re
@@ -19,48 +20,48 @@ from dataclasses import dataclass, field
 
 
 # threatlint_chat.py locates the latest report comment on a PR by this hidden marker.
-REPORT_MARKER = '<!-- threatlint:report -->'
+REPORT_MARKER = "<!-- threatlint:report -->"
 
-SEVERITY_ORDER = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO', 'INFORMATIONAL']
+SEVERITY_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO", "INFORMATIONAL"]
 
 SEVERITY_EMOJI = {
-    'CRITICAL': '🔴',
-    'HIGH': '🟠',
-    'MEDIUM': '🟡',
-    'LOW': '🔵',
-    'INFO': '⚪',
-    'INFORMATIONAL': '⚪',
+    "CRITICAL": "🔴",
+    "HIGH": "🟠",
+    "MEDIUM": "🟡",
+    "LOW": "🔵",
+    "INFO": "⚪",
+    "INFORMATIONAL": "⚪",
 }
 
 MERGE_REC_STYLE = {
-    'BLOCK': '🚫 **BLOCK**',
-    'MERGE WITH ACTION': '⚠️ **MERGE WITH ACTION**',
-    'MERGE': '✅ **MERGE**',
+    "BLOCK": "🚫 **BLOCK**",
+    "MERGE WITH ACTION": "⚠️ **MERGE WITH ACTION**",
+    "MERGE": "✅ **MERGE**",
 }
 
 
-DEFAULT_REPORT_TYPE = 'code-review'
+DEFAULT_REPORT_TYPE = "code-review"
 
 
 @dataclass
 class Summary:
     report_type: str = DEFAULT_REPORT_TYPE
-    risk_level: str = 'UNKNOWN'
-    merge_recommendation: str = ''
+    risk_level: str = "UNKNOWN"
+    merge_recommendation: str = ""
     findings_by_severity: dict = field(default_factory=dict)
     top_issues: list = field(default_factory=list)
 
 
 def _detect_report_type(report_text):
     for prefix, report_type in [
-        ('[TM-', 'threat-model'),
-        ('[DA-', 'dependency-audit'),
-        ('[SS-', 'secrets-scan'),
-        ('[IC-', 'iac-review'),
-        ('[CI-', 'cicd-audit'),
-        ('[AR-', 'api-security'),
-        ('[AU-', 'auth-review'),
-        ('[CR-', DEFAULT_REPORT_TYPE),
+        ("[TM-", "threat-model"),
+        ("[DA-", "dependency-audit"),
+        ("[SS-", "secrets-scan"),
+        ("[IC-", "iac-review"),
+        ("[CI-", "cicd-audit"),
+        ("[AR-", "api-security"),
+        ("[AU-", "auth-review"),
+        ("[CR-", DEFAULT_REPORT_TYPE),
     ]:
         if prefix in report_text:
             return report_type
@@ -72,18 +73,21 @@ def extract_summary(report_text):
     summary = Summary(report_type=_detect_report_type(report_text))
 
     # Risk level / Change Risk Level
-    m = re.search(r'\*\*(CRITICAL|HIGH|MEDIUM|LOW|CLEAN)\*\*\s*(?:/\s*\*\*(CRITICAL|HIGH|MEDIUM|LOW|CLEAN)\*\*\s*)*\n', report_text)
+    m = re.search(
+        r"\*\*(CRITICAL|HIGH|MEDIUM|LOW|CLEAN)\*\*\s*(?:/\s*\*\*(CRITICAL|HIGH|MEDIUM|LOW|CLEAN)\*\*\s*)*\n",
+        report_text,
+    )
     if m:
         summary.risk_level = m.group(1)
 
     # Merge recommendation
-    m = re.search(r'\*\*(BLOCK|MERGE WITH ACTION|MERGE)\*\*', report_text)
+    m = re.search(r"\*\*(BLOCK|MERGE WITH ACTION|MERGE)\*\*", report_text)
     if m:
         summary.merge_recommendation = m.group(1)
 
     # Finding summary table
     table_pattern = re.compile(
-        r'\|\s*(Critical|High|Medium|Low|Informational)\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|',
+        r"\|\s*(Critical|High|Medium|Low|Informational)\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|",
         re.IGNORECASE,
     )
     for row in table_pattern.finditer(report_text):
@@ -91,19 +95,21 @@ def extract_summary(report_text):
         count = int(row.group(2))
         if count > 0:
             summary.findings_by_severity[sev] = {
-                'total': count,
-                'confirmed': int(row.group(3)),
-                'plausible': int(row.group(4)),
-                'theoretical': int(row.group(5)),
+                "total": count,
+                "confirmed": int(row.group(3)),
+                "plausible": int(row.group(4)),
+                "theoretical": int(row.group(5)),
             }
 
     # Top issues (bullet points under ### Top Issues or ### Top Immediate Actions)
-    top_section = re.search(r'### Top (?:Issues|Immediate Actions)\n+(.*?)(?=\n###|\Z)', report_text, re.DOTALL)
+    top_section = re.search(
+        r"### Top (?:Issues|Immediate Actions)\n+(.*?)(?=\n###|\Z)", report_text, re.DOTALL
+    )
     if top_section:
-        for line in top_section.group(1).strip().split('\n'):
-            m = re.match(r'\s*[-*]\s*\*\*(\[(?:TM|CR|DA|IC|CI|AR|AU|SS)-\d+\])\*\*\s*(.*)', line)
+        for line in top_section.group(1).strip().split("\n"):
+            m = re.match(r"\s*[-*]\s*\*\*(\[(?:TM|CR|DA|IC|CI|AR|AU|SS)-\d+\])\*\*\s*(.*)", line)
             if m:
-                summary.top_issues.append({'id': m.group(1), 'detail': m.group(2).strip()})
+                summary.top_issues.append({"id": m.group(1), "detail": m.group(2).strip()})
 
     return summary
 
@@ -111,58 +117,62 @@ def extract_summary(report_text):
 def build_comment(summary, run_url):
     lines = [REPORT_MARKER]
     risk = summary.risk_level
-    emoji = SEVERITY_EMOJI.get(risk, '⚪')
+    emoji = SEVERITY_EMOJI.get(risk, "⚪")
 
     report_type_label = {
-        'threat-model': 'Threat Model',
-        DEFAULT_REPORT_TYPE: 'Code Review',
-        'dependency-audit': 'Dependency Audit',
-        'secrets-scan': 'Secrets Scan',
-        'iac-review': 'IaC Review',
-        'cicd-audit': 'CI/CD Audit',
-        'api-security': 'API Security Review',
-        'auth-review': 'Auth Review',
-    }.get(summary.report_type, 'Security Review')
-    lines.append(f'## {emoji} AppSec {report_type_label}: **{risk}**')
-    lines.append('')
+        "threat-model": "Threat Model",
+        DEFAULT_REPORT_TYPE: "Code Review",
+        "dependency-audit": "Dependency Audit",
+        "secrets-scan": "Secrets Scan",
+        "iac-review": "IaC Review",
+        "cicd-audit": "CI/CD Audit",
+        "api-security": "API Security Review",
+        "auth-review": "Auth Review",
+    }.get(summary.report_type, "Security Review")
+    lines.append(f"## {emoji} AppSec {report_type_label}: **{risk}**")
+    lines.append("")
 
     if summary.merge_recommendation:
         rec = summary.merge_recommendation
-        lines.append(f'**Merge recommendation**: {MERGE_REC_STYLE.get(rec, rec)}')
-        lines.append('')
+        lines.append(f"**Merge recommendation**: {MERGE_REC_STYLE.get(rec, rec)}")
+        lines.append("")
 
     # Findings table
     findings = summary.findings_by_severity
     if findings:
-        lines.append('| Severity | Total | Confirmed | Plausible | Theoretical |')
-        lines.append('|----------|-------|-----------|-----------|-------------|')
+        lines.append("| Severity | Total | Confirmed | Plausible | Theoretical |")
+        lines.append("|----------|-------|-----------|-----------|-------------|")
         for sev in SEVERITY_ORDER:
             if sev in findings:
                 f = findings[sev]
-                em = SEVERITY_EMOJI.get(sev, '')
-                lines.append(f'| {em} {sev.title()} | {f["total"]} | {f["confirmed"]} | {f["plausible"]} | {f["theoretical"]} |')
-        lines.append('')
+                em = SEVERITY_EMOJI.get(sev, "")
+                lines.append(
+                    f"| {em} {sev.title()} | {f['total']} | {f['confirmed']} | {f['plausible']} | {f['theoretical']} |"
+                )
+        lines.append("")
 
     # Top issues
     if summary.top_issues:
-        lines.append('**Top issues:**')
+        lines.append("**Top issues:**")
         for issue in summary.top_issues[:5]:
-            lines.append(f'- **{issue["id"]}** {issue["detail"]}')
-        lines.append('')
+            lines.append(f"- **{issue['id']}** {issue['detail']}")
+        lines.append("")
 
-    lines.append(f'[View full report in workflow run]({run_url})')
-    lines.append('')
-    lines.append('💬 Ask about these findings: comment `/threatlint <question>` (for example `/threatlint suggest a fix for the top issue`).')
-    lines.append('')
-    lines.append('<sub>Generated by [threatlint](https://github.com/h0p3sf4ll/threatlint)</sub>')
+    lines.append(f"[View full report in workflow run]({run_url})")
+    lines.append("")
+    lines.append(
+        "💬 Ask about these findings: comment `/threatlint <question>` (for example `/threatlint suggest a fix for the top issue`)."
+    )
+    lines.append("")
+    lines.append("<sub>Generated by [threatlint](https://github.com/h0p3sf4ll/threatlint)</sub>")
 
-    return '\n'.join(lines)
+    return "\n".join(lines)
 
 
 def github_token():
     """GH_TOKEN / GITHUB_TOKEN; when neither is set, a Threatlint GitHub App installation token (when threatlint is
     installed and an App is configured in ~/.threatlint/github-app.json), then `gh auth token`. Never printed."""
-    for name in ('GH_TOKEN', 'GITHUB_TOKEN'):
+    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
         if os.environ.get(name):
             return os.environ[name]
     try:
@@ -173,42 +183,50 @@ def github_token():
         try:
             return github_app.installation_token()
         except github_app.GitHubAppError as exc:
-            print(f'WARNING: GitHub App token unavailable ({exc}); trying `gh auth token`', file=sys.stderr)
+            print(
+                f"WARNING: GitHub App token unavailable ({exc}); trying `gh auth token`",
+                file=sys.stderr,
+            )
     try:
-        result = subprocess.run(['gh', 'auth', 'token'], capture_output=True, text=True, timeout=30)
+        result = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
-        return ''
-    return result.stdout.strip() if result.returncode == 0 else ''
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def post_comment(pr_number, comment_body):
     token = github_token()
     if not token:
-        print('ERROR: set GH_TOKEN or GITHUB_TOKEN, run `threatlint github login` (GitHub App), or `gh auth login`.', file=sys.stderr)
+        print(
+            "ERROR: set GH_TOKEN or GITHUB_TOKEN, run `threatlint github login` (GitHub App), or `gh auth login`.",
+            file=sys.stderr,
+        )
         sys.exit(1)
 
     result = subprocess.run(
-        ['gh', 'pr', 'comment', str(pr_number), '--body', comment_body],
-        capture_output=True, text=True, env={**os.environ, 'GH_TOKEN': token},
+        ["gh", "pr", "comment", str(pr_number), "--body", comment_body],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "GH_TOKEN": token},
     )
     if result.returncode != 0:
-        print(f'ERROR posting PR comment: {result.stderr}', file=sys.stderr)
+        print(f"ERROR posting PR comment: {result.stderr}", file=sys.stderr)
         sys.exit(1)
-    print(f'PR comment posted to PR #{pr_number}.', flush=True)
+    print(f"PR comment posted to PR #{pr_number}.", flush=True)
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Post AppSec summary as PR comment')
-    parser.add_argument('--report', required=True, help='Path to Markdown report')
-    parser.add_argument('--pr', required=True, type=int, help='Pull request number')
-    parser.add_argument('--run-url', required=True, help='GitHub Actions run URL')
+    parser = argparse.ArgumentParser(description="Post AppSec summary as PR comment")
+    parser.add_argument("--report", required=True, help="Path to Markdown report")
+    parser.add_argument("--pr", required=True, type=int, help="Pull request number")
+    parser.add_argument("--run-url", required=True, help="GitHub Actions run URL")
     args = parser.parse_args()
 
     try:
-        with open(args.report, encoding='utf-8') as f:
+        with open(args.report, encoding="utf-8") as f:
             report_text = f.read()
     except OSError as e:
-        print(f'ERROR: Cannot read report: {e}', file=sys.stderr)
+        print(f"ERROR: Cannot read report: {e}", file=sys.stderr)
         sys.exit(1)
 
     summary = extract_summary(report_text)
@@ -216,5 +234,5 @@ def main():
     post_comment(args.pr, comment)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

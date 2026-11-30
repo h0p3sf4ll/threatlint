@@ -24,15 +24,42 @@ MAX_EVENT_LINE = 8 * 1024 * 1024
 
 # A model-directed command must not inherit provider credentials from Threatlint.
 # CODEX_HOME and HOME remain available so Codex can use its own signed-in session.
-CHILD_ENV_NAMES = frozenset({
-    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP",
-    "LANG", "LC_ALL", "LC_CTYPE", "CODEX_HOME", "XDG_CONFIG_HOME",
-    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
-    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
-    "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE",
-    "APPDATA", "LOCALAPPDATA",
-})
+CHILD_ENV_NAMES = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "TMPDIR",
+        "TMP",
+        "TEMP",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "CODEX_HOME",
+        "XDG_CONFIG_HOME",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "no_proxy",
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+    }
+)
 
 
 class CodexError(RuntimeError):
@@ -53,7 +80,9 @@ def executable() -> str | None:
         home / ".codex/bin/codex",
         Path("/opt/homebrew/bin/codex"),
         Path("/usr/local/bin/codex"),
-        Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"),
+        Path(
+            "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+        ),
     )
     return shutil.which("codex") or next(
         (str(path) for path in candidates if path.is_file() and os.access(path, os.X_OK)), None
@@ -72,22 +101,41 @@ def login_status(codex: str | None = None) -> LoginStatus:
         return LoginStatus(installed=False)
     try:
         result = subprocess.run(
-            [codex, "login", "status"], capture_output=True, text=True,
-            timeout=STATUS_TIMEOUT_S, check=False, env=child_env(),
+            [codex, "login", "status"],
+            capture_output=True,
+            text=True,
+            timeout=STATUS_TIMEOUT_S,
+            check=False,
+            env=child_env(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return LoginStatus(installed=True)
     output = f"{result.stdout or ''}\n{result.stderr or ''}"
-    return LoginStatus(installed=True, logged_in=result.returncode == 0
-                       and "logged in" in output.lower())
+    return LoginStatus(
+        installed=True, logged_in=result.returncode == 0 and "logged in" in output.lower()
+    )
 
 
-def command(codex: str, repo_root: str, model: str = "", *, daybreak_blue: bool = False,
-            images: Iterable[str] = ()) -> list[str]:
+def command(
+    codex: str,
+    repo_root: str,
+    model: str = "",
+    *,
+    daybreak_blue: bool = False,
+    images: Iterable[str] = (),
+) -> list[str]:
     """A fixed argv: stdin carries the prompt and no credential appears in arguments."""
     return [
-        codex, "exec", "--json", "--sandbox", "read-only", "--ephemeral",
-        "--ignore-user-config", "--skip-git-repo-check", "-C", repo_root,
+        codex,
+        "exec",
+        "--json",
+        "--sandbox",
+        "read-only",
+        "--ephemeral",
+        "--ignore-user-config",
+        "--skip-git-repo-check",
+        "-C",
+        repo_root,
         *(["-m", model] if model else []),
         *(["--strict-config", "-c", "daybreak=true"] if daybreak_blue else []),
         *(arg for image in images for arg in ("-i", image)),
@@ -128,10 +176,18 @@ def _events(lines: Iterable[str]):
         yield event
 
 
-def run_agent(system_prompt: str, user_message: str, repo_root: str, model: str = "", *,
-              images=(), daybreak_blue: bool = False, codex: str | None = None,
-              progress: Callable[[str], None] = lambda line: print(line, flush=True),
-              popen: Callable[..., subprocess.Popen] = subprocess.Popen) -> str:
+def run_agent(
+    system_prompt: str,
+    user_message: str,
+    repo_root: str,
+    model: str = "",
+    *,
+    images=(),
+    daybreak_blue: bool = False,
+    codex: str | None = None,
+    progress: Callable[[str], None] = lambda line: print(line, flush=True),
+    popen: Callable[..., subprocess.Popen] = subprocess.Popen,
+) -> str:
     """Return the last completed Codex agent message, with no credential extraction."""
     codex = codex or executable()
     if not codex:
@@ -153,9 +209,15 @@ def run_agent(system_prompt: str, user_message: str, repo_root: str, model: str 
         with (Path(temp) / "stderr.log").open("w+", encoding="utf-8") as errors:
             try:
                 process = popen(
-                    command(codex, repo_root, model, daybreak_blue=daybreak_blue, images=image_paths),
-                    cwd=repo_root, env=child_env(), text=True,
-                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
+                    command(
+                        codex, repo_root, model, daybreak_blue=daybreak_blue, images=image_paths
+                    ),
+                    cwd=repo_root,
+                    env=child_env(),
+                    text=True,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=errors,
                 )
             except OSError:
                 raise CodexError("Codex CLI could not be started.") from None
@@ -181,7 +243,10 @@ def run_agent(system_prompt: str, user_message: str, repo_root: str, model: str 
                         item = event.get("item") or {}
                         if isinstance(item, dict) and item.get("type") == "agent_message":
                             final_message = str(item.get("text") or "")
-                        elif isinstance(item, dict) and item.get("type") in ("command_execution", "mcp_tool_call"):
+                        elif isinstance(item, dict) and item.get("type") in (
+                            "command_execution",
+                            "mcp_tool_call",
+                        ):
                             progress("  → Codex inspected evidence")
                     elif kind == "turn.completed":
                         status = event.get("status")
@@ -217,7 +282,9 @@ def run_agent(system_prompt: str, user_message: str, repo_root: str, model: str 
     if timed_out.is_set():
         raise CodexError("Codex did not finish within 60 minutes.")
     if failed or not completed or exit_code != 0:
-        raise CodexError("Codex run failed. Check your sign-in, model access, and Codex configuration.")
+        raise CodexError(
+            "Codex run failed. Check your sign-in, model access, and Codex configuration."
+        )
     if not final_message.strip():
         raise CodexError("Codex completed without a final report.")
     return final_message

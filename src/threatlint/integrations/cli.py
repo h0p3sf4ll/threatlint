@@ -25,20 +25,32 @@ def add_parsers(sub) -> None:
     """Add every reviewable integration's command (skipping names already taken) and `threatlint integrations`."""
     for command, integration in registry.reviewable().items():
         if command in sub.choices:
-            print(f"  ! threatlint plugin skipped: command {command!r} is already a Threatlint command", file=sys.stderr)
+            print(
+                f"  ! threatlint plugin skipped: command {command!r} is already a Threatlint command",
+                file=sys.stderr,
+            )
             continue
-        verbs.add_parsers(sub, integration, help_text=_HELP[integration.kind].format(label=integration.label))
-    parser = sub.add_parser("integrations", help="List integrations by type (findings management, scanning, secret validation)")
+        verbs.add_parsers(
+            sub, integration, help_text=_HELP[integration.kind].format(label=integration.label)
+        )
+    parser = sub.add_parser(
+        "integrations",
+        help="List integrations by type (findings management, scanning, secret validation)",
+    )
     parser.set_defaults(integration_handler=cmd_integrations)
     actions = parser.add_subparsers(dest="integrations_command", required=True)
     listing = actions.add_parser("list", help="Show built-in and installed plugin integrations")
-    listing.add_argument("--kind", choices=sorted(registry.KINDS), help="Only this integration type")
+    listing.add_argument(
+        "--kind", choices=sorted(registry.KINDS), help="Only this integration type"
+    )
     listing.add_argument("--json", action="store_true", help="Machine-readable output")
 
 
 def cmd_integrations(args) -> int:
-    rows = [integration.describe_integration() | {"command": getattr(integration, "command", "")}
-            for integration in registry.integrations(args.kind)]
+    rows = [
+        integration.describe_integration() | {"command": getattr(integration, "command", "")}
+        for integration in registry.integrations(args.kind)
+    ]
     if args.json:
         print(json.dumps(rows, indent=2))
         return 0

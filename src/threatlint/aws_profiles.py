@@ -6,14 +6,32 @@ import configparser
 from pathlib import Path
 
 
-def write_profile(path: Path, profile: str, start_url: str, sso_region: str, account_id: str,
-                  role_name: str, session: str, region: str) -> bool:
+def write_profile(
+    path: Path,
+    profile: str,
+    start_url: str,
+    sso_region: str,
+    account_id: str,
+    role_name: str,
+    session: str,
+    region: str,
+) -> bool:
     """Update only the requested SSO session/profile, preserving other sections."""
     config = configparser.RawConfigParser()
     config.read(path, encoding="utf-8")
     wanted = {
-        f"sso-session {session}": {"sso_start_url": start_url, "sso_region": sso_region, "sso_registration_scopes": "sso:account:access"},
-        f"profile {profile}": {"sso_session": session, "sso_account_id": account_id, "sso_role_name": role_name, "region": region, "output": "json"},
+        f"sso-session {session}": {
+            "sso_start_url": start_url,
+            "sso_region": sso_region,
+            "sso_registration_scopes": "sso:account:access",
+        },
+        f"profile {profile}": {
+            "sso_session": session,
+            "sso_account_id": account_id,
+            "sso_role_name": role_name,
+            "region": region,
+            "output": "json",
+        },
     }
     changed = False
     for section, values in wanted.items():

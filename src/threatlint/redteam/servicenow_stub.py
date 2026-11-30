@@ -45,13 +45,29 @@ def publish_drafts(drafts: list[dict]) -> list[dict]:
     results = []
     for draft in drafts:
         if _PUBLISHER is None:
-            results.append({**draft, "posted": False, "reference": None, "note": "ServiceNow posting is stubbed; not posted"})
+            results.append(
+                {
+                    **draft,
+                    "posted": False,
+                    "reference": None,
+                    "note": "ServiceNow posting is stubbed; not posted",
+                }
+            )
             continue
         try:
             reference = _PUBLISHER(draft)
-            results.append({**draft, "posted": True, "reference": reference, "note": f"Posted as {reference}"})
+            results.append(
+                {**draft, "posted": True, "reference": reference, "note": f"Posted as {reference}"}
+            )
         except Exception as exc:  # noqa: BLE001 - a publisher failure must not lose the draft
-            results.append({**draft, "posted": False, "reference": None, "note": f"Publisher error: {type(exc).__name__}: {exc}"})
+            results.append(
+                {
+                    **draft,
+                    "posted": False,
+                    "reference": None,
+                    "note": f"Publisher error: {type(exc).__name__}: {exc}",
+                }
+            )
     return results
 
 

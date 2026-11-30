@@ -22,12 +22,17 @@ def _lmstudio_auto_model(base_url: str) -> str:
 def _lmstudio_models(base_url: str) -> list[str]:
     """Model IDs served by an OpenAI-compatible server; empty when unreachable or none loaded."""
     import urllib.request as _req
+
     try:
         with _req.urlopen(f"{base_url}/models", timeout=5) as resp:
             data = _json.loads(resp.read())
     except (OSError, ValueError):
         return []
-    return [m["id"] for m in data.get("data", []) if isinstance(m, dict) and isinstance(m.get("id"), str)]
+    return [
+        m["id"]
+        for m in data.get("data", [])
+        if isinstance(m, dict) and isinstance(m.get("id"), str)
+    ]
 
 
 class _StreamTurn:
@@ -61,31 +66,54 @@ class _StreamTurn:
 
     def _merge_call(self, call: dict) -> None:
         index = call.get("index", 0)
-        current = self.calls.setdefault(index, {"id": call.get("id", f"call_{index}"), "name": "", "args": ""})
+        current = self.calls.setdefault(
+            index, {"id": call.get("id", f"call_{index}"), "name": "", "args": ""}
+        )
         if call.get("id"):
             current["id"] = call["id"]
         function = call.get("function") or {}
         current["name"] += function.get("name") or ""
         current["args"] += function.get("arguments") or ""
-        if isinstance(call.get("extra_content"), dict):  # Gemini 3 thought signature; must be returned with the call.
+        if isinstance(
+            call.get("extra_content"), dict
+        ):  # Gemini 3 thought signature; must be returned with the call.
             current["extra_content"] = call["extra_content"]
 
     def assistant_message(self) -> dict:
         message: dict = {"role": "assistant", "content": self.text or None}
         if self.calls:
-            message["tool_calls"] = [{"id": call["id"], "type": "function",
-                                      "function": {"name": call["name"], "arguments": call["args"]},
-                                      **({"extra_content": call["extra_content"]} if call.get("extra_content") else {})}
-                                     for call in self.calls.values()]
+            message["tool_calls"] = [
+                {
+                    "id": call["id"],
+                    "type": "function",
+                    "function": {"name": call["name"], "arguments": call["args"]},
+                    **(
+                        {"extra_content": call["extra_content"]}
+                        if call.get("extra_content")
+                        else {}
+                    ),
+                }
+                for call in self.calls.values()
+            ]
         return message
 
 
 def _stream_turn(base_url: str, model: str, messages: list[dict], api_key: str) -> _StreamTurn:
     import urllib.request as _req
 
-    body = _json.dumps({"model": model, "messages": messages, "tools": _TOOLS,
-                        "stream": True, "max_tokens": _MAX_OUTPUT_TOKENS}).encode()
-    headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {api_key}"} if api_key else {})}
+    body = _json.dumps(
+        {
+            "model": model,
+            "messages": messages,
+            "tools": _TOOLS,
+            "stream": True,
+            "max_tokens": _MAX_OUTPUT_TOKENS,
+        }
+    ).encode()
+    headers = {
+        "Content-Type": "application/json",
+        **({"Authorization": f"Bearer {api_key}"} if api_key else {}),
+    }
     request = _req.Request(f"{base_url}/chat/completions", data=body, headers=headers)
     turn = _StreamTurn()
     try:
@@ -111,20 +139,40 @@ def _run_tool_calls(turn: _StreamTurn, repo_root: str) -> list[dict]:
         except _json.JSONDecodeError:
             raise RuntimeError("Model returned invalid inspection tool arguments") from None
         calls.append((call["id"], call["name"], args))
-    results = run_inspections(calls, repo_root, _execute_tool, lambda text: print(text, end="", flush=True))
-    return [{"role": "tool", "tool_call_id": call[0], "content": result} for call, result in zip(calls, results)]
+    results = run_inspections(
+        calls, repo_root, _execute_tool, lambda text: print(text, end="", flush=True)
+    )
+    return [
+        {"role": "tool", "tool_call_id": call[0], "content": result}
+        for call, result in zip(calls, results)
+    ]
 
 
 def _user_content(text: str, images=()) -> str | list[dict]:
     """OpenAI-compatible user content: text, or text plus data-URL image parts (design inputs)."""
     if not images:
         return text
-    return [{"type": "text", "text": text},
-            *({"type": "image_url", "image_url": {"url": f"data:{image.media_type};base64,{image.data}"}} for image in images)]
+    return [
+        {"type": "text", "text": text},
+        *(
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:{image.media_type};base64,{image.data}"},
+            }
+            for image in images
+        ),
+    ]
 
 
-def _run_agent(base_url: str, model: str, system_prompt: str,
-               user_message: str, repo_root: str, api_key: str = "", images=()) -> str:
+def _run_agent(
+    base_url: str,
+    model: str,
+    system_prompt: str,
+    user_message: str,
+    repo_root: str,
+    api_key: str = "",
+    images=(),
+) -> str:
     """Stream a full tool-use agentic loop against an OpenAI-compatible server. Returns output text."""
     if any(character in api_key for character in "\r\n\0"):
         raise RuntimeError("A valid API key is required for this provider.")
@@ -143,4 +191,6 @@ def _run_agent(base_url: str, model: str, system_prompt: str,
         if turn.text:
             print()
         messages.extend(_run_tool_calls(turn, repo_root))
-    raise RuntimeError("Inspection budget reached; analysis is incomplete and was not saved as a final report")
+    raise RuntimeError(
+        "Inspection budget reached; analysis is incomplete and was not saved as a final report"
+    )

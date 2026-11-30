@@ -14,6 +14,7 @@ Filters applied before creating an issue:
 Requires the GitHub CLI (gh) and a GH_TOKEN with issues:write permission; without GH_TOKEN / GITHUB_TOKEN, a
 configured Threatlint GitHub App (threatlint github login, Issues: read & write) or `gh auth token` is used.
 """
+
 import argparse
 import json
 import os
@@ -22,43 +23,43 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 
-SEVERITY_RANK = {'CRITICAL': 5, 'HIGH': 4, 'MEDIUM': 3, 'LOW': 2, 'INFO': 1}
+SEVERITY_RANK = {"CRITICAL": 5, "HIGH": 4, "MEDIUM": 3, "LOW": 2, "INFO": 1}
 
 SEVERITY_COLORS = {
-    'severity:critical': 'b91c1c',
-    'severity:high':     'ef4444',
-    'severity:medium':   'f97316',
-    'severity:low':      'eab308',
-    'severity:info':     '6b7280',
+    "severity:critical": "b91c1c",
+    "severity:high": "ef4444",
+    "severity:medium": "f97316",
+    "severity:low": "eab308",
+    "severity:info": "6b7280",
 }
 
 
 def extract_findings(report_path):
-    with open(report_path, encoding='utf-8') as f:
+    with open(report_path, encoding="utf-8") as f:
         content = f.read()
 
     findings = []
 
     # Split on finding headings; keep the heading in the block
-    heading_re = re.compile(
-        r'(?m)^#{4}\s+\[((?:TM|CR|DA|IC|CI|AR|AU|SS)-\d+)\]\s+[—\-–—]+\s+(.+)$'
-    )
+    heading_re = re.compile(r"(?m)^#{4}\s+\[((?:TM|CR|DA|IC|CI|AR|AU|SS)-\d+)\]\s+[—\-–—]+\s+(.+)$")
     positions = [(m.start(), m.group(1), m.group(2).strip()) for m in heading_re.finditer(content)]
 
     for i, (start, fid, title) in enumerate(positions):
         end = positions[i + 1][0] if i + 1 < len(positions) else len(content)
         block = content[start:end].strip()
 
-        sev_m = re.search(r'\*\*Severity\*\*[:\s]+([A-Z]+)', block)
-        conf_m = re.search(r'\*\*Confidence\*\*[:\s]+([A-Z]+)', block)
+        sev_m = re.search(r"\*\*Severity\*\*[:\s]+([A-Z]+)", block)
+        conf_m = re.search(r"\*\*Confidence\*\*[:\s]+([A-Z]+)", block)
 
-        findings.append({
-            'id':         fid,
-            'title':      title,
-            'severity':   sev_m.group(1) if sev_m else 'UNKNOWN',
-            'confidence': conf_m.group(1) if conf_m else 'UNKNOWN',
-            'body':       block,
-        })
+        findings.append(
+            {
+                "id": fid,
+                "title": title,
+                "severity": sev_m.group(1) if sev_m else "UNKNOWN",
+                "confidence": conf_m.group(1) if conf_m else "UNKNOWN",
+                "body": block,
+            }
+        )
 
     return findings
 
@@ -66,7 +67,7 @@ def extract_findings(report_path):
 def github_token():
     """GH_TOKEN / GITHUB_TOKEN; when neither is set, a Threatlint GitHub App installation token (when threatlint is
     installed and an App is configured in ~/.threatlint/github-app.json), then `gh auth token`. Never printed."""
-    for name in ('GH_TOKEN', 'GITHUB_TOKEN'):
+    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
         if os.environ.get(name):
             return os.environ[name]
     try:
@@ -77,12 +78,15 @@ def github_token():
         try:
             return github_app.installation_token()
         except github_app.GitHubAppError as exc:
-            print(f'WARNING: GitHub App token unavailable ({exc}); trying `gh auth token`', file=sys.stderr)
+            print(
+                f"WARNING: GitHub App token unavailable ({exc}); trying `gh auth token`",
+                file=sys.stderr,
+            )
     try:
-        result = subprocess.run(['gh', 'auth', 'token'], capture_output=True, text=True, timeout=30)
+        result = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
-        return ''
-    return result.stdout.strip() if result.returncode == 0 else ''
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
 
 
 _TOKEN = None
@@ -92,113 +96,126 @@ def gh(*args):
     global _TOKEN
     if _TOKEN is None:
         _TOKEN = github_token()
-    env = {**os.environ, 'GH_TOKEN': _TOKEN} if _TOKEN else None
-    result = subprocess.run(['gh', *args], capture_output=True, text=True, env=env)
+    env = {**os.environ, "GH_TOKEN": _TOKEN} if _TOKEN else None
+    result = subprocess.run(["gh", *args], capture_output=True, text=True, env=env)
     return result.returncode, result.stdout.strip(), result.stderr.strip()
 
 
-def ensure_label(name, color, description=''):
-    code, out, _ = gh('label', 'list', '--json', 'name')
+def ensure_label(name, color, description=""):
+    code, out, _ = gh("label", "list", "--json", "name")
     if code != 0:
         return
-    existing = {l['name'] for l in json.loads(out or '[]')}
+    existing = {l["name"] for l in json.loads(out or "[]")}
     if name not in existing:
-        gh('label', 'create', name,
-           '--color', color,
-           '--description', description)
+        gh("label", "create", name, "--color", color, "--description", description)
 
 
 def issue_already_open(finding_id):
     code, out, _ = gh(
-        'issue', 'list',
-        '--search', f'"{finding_id}" in:title',
-        '--label', 'security',
-        '--state', 'open',
-        '--json', 'number',
+        "issue",
+        "list",
+        "--search",
+        f'"{finding_id}" in:title',
+        "--label",
+        "security",
+        "--state",
+        "open",
+        "--json",
+        "number",
     )
     if code != 0:
         return False
-    return len(json.loads(out or '[]')) > 0
+    return len(json.loads(out or "[]")) > 0
 
 
-def create_issue(finding, pr_number='', run_url=''):
+def create_issue(finding, pr_number="", run_url=""):
     title = f"[{finding['severity']}] {finding['id']}: {finding['title']}"
 
-    date_str = datetime.now(timezone.utc).strftime('%Y-%m-%d')
+    date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     meta_rows = [
-        f'| **Severity** | {finding["severity"]} |',
-        f'| **Confidence** | {finding["confidence"]} |',
-        f'| **Date** | {date_str} |',
+        f"| **Severity** | {finding['severity']} |",
+        f"| **Confidence** | {finding['confidence']} |",
+        f"| **Date** | {date_str} |",
     ]
     if pr_number:
-        meta_rows.append(f'| **Detected in** | PR #{pr_number} |')
+        meta_rows.append(f"| **Detected in** | PR #{pr_number} |")
     if run_url:
-        meta_rows.append(f'| **Workflow run** | [Actions run]({run_url}) |')
+        meta_rows.append(f"| **Workflow run** | [Actions run]({run_url}) |")
 
-    meta_table = '| | |\n|---|---|\n' + '\n'.join(meta_rows)
+    meta_table = "| | |\n|---|---|\n" + "\n".join(meta_rows)
 
-    body = f'## {finding["id"]}: {finding["title"]}\n\n{meta_table}\n\n---\n\n{finding["body"]}'
+    body = f"## {finding['id']}: {finding['title']}\n\n{meta_table}\n\n---\n\n{finding['body']}"
 
-    sev_label = f'severity:{finding["severity"].lower()}'
-    ensure_label('security', 'e11d48', 'Security finding from threatlint')
-    ensure_label(sev_label, SEVERITY_COLORS.get(sev_label, '6b7280'))
+    sev_label = f"severity:{finding['severity'].lower()}"
+    ensure_label("security", "e11d48", "Security finding from threatlint")
+    ensure_label(sev_label, SEVERITY_COLORS.get(sev_label, "6b7280"))
 
     code, out, err = gh(
-        'issue', 'create',
-        '--title', title,
-        '--body', body,
-        '--label', f'security,{sev_label}',
+        "issue",
+        "create",
+        "--title",
+        title,
+        "--body",
+        body,
+        "--label",
+        f"security,{sev_label}",
     )
     if code == 0:
-        print(f'  Created: {out}')
+        print(f"  Created: {out}")
         return True
-    print(f'  Failed ({finding["id"]}): {err}', file=sys.stderr)
+    print(f"  Failed ({finding['id']}): {err}", file=sys.stderr)
     return False
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Create GitHub issues from AppSec report findings')
-    parser.add_argument('--report',        required=True, help='Path to the Markdown report')
-    parser.add_argument('--pr',            default='',    help='PR number (optional)')
-    parser.add_argument('--run-url',       default='',    help='Workflow run URL (optional)')
-    parser.add_argument('--min-severity',  default='HIGH',
-                        choices=['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'],
-                        help='Minimum severity to file as issue (default: HIGH)')
-    parser.add_argument('--include-theoretical', action='store_true',
-                        help='Also file issues for THEORETICAL confidence findings')
+    parser = argparse.ArgumentParser(description="Create GitHub issues from AppSec report findings")
+    parser.add_argument("--report", required=True, help="Path to the Markdown report")
+    parser.add_argument("--pr", default="", help="PR number (optional)")
+    parser.add_argument("--run-url", default="", help="Workflow run URL (optional)")
+    parser.add_argument(
+        "--min-severity",
+        default="HIGH",
+        choices=["CRITICAL", "HIGH", "MEDIUM", "LOW"],
+        help="Minimum severity to file as issue (default: HIGH)",
+    )
+    parser.add_argument(
+        "--include-theoretical",
+        action="store_true",
+        help="Also file issues for THEORETICAL confidence findings",
+    )
     args = parser.parse_args()
 
     min_rank = SEVERITY_RANK.get(args.min_severity, 4)
 
     findings = extract_findings(args.report)
-    print(f'Parsed {len(findings)} finding(s) from report.')
+    print(f"Parsed {len(findings)} finding(s) from report.")
 
     created = skipped = 0
     for f in findings:
-        rank = SEVERITY_RANK.get(f['severity'], 0)
+        rank = SEVERITY_RANK.get(f["severity"], 0)
         if rank < min_rank:
-            print(f'  Skip {f["id"]} — {f["severity"]} below {args.min_severity} threshold')
+            print(f"  Skip {f['id']} — {f['severity']} below {args.min_severity} threshold")
             skipped += 1
             continue
 
-        if not args.include_theoretical and f['confidence'] == 'THEORETICAL':
-            print(f'  Skip {f["id"]} — THEORETICAL confidence')
+        if not args.include_theoretical and f["confidence"] == "THEORETICAL":
+            print(f"  Skip {f['id']} — THEORETICAL confidence")
             skipped += 1
             continue
 
-        if issue_already_open(f['id']):
-            print(f'  Skip {f["id"]} — open issue already exists')
+        if issue_already_open(f["id"]):
+            print(f"  Skip {f['id']} — open issue already exists")
             skipped += 1
             continue
 
-        print(f'  Filing {f["id"]} ({f["severity"]} / {f["confidence"]}) ...')
+        print(f"  Filing {f['id']} ({f['severity']} / {f['confidence']}) ...")
         if create_issue(f, pr_number=args.pr, run_url=args.run_url):
             created += 1
 
-    print(f'\nResult: {created} issue(s) created, {skipped} skipped.')
+    print(f"\nResult: {created} issue(s) created, {skipped} skipped.")
     if created == 0 and skipped == 0:
-        print('No qualifying findings found in report.')
+        print("No qualifying findings found in report.")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

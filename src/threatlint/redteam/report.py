@@ -21,7 +21,9 @@ def _table(rows: list[list[str]], header: list[str]) -> list[str]:
 def render(state: dict, findings: list[dict], ruleset, drafts: list[dict], learned: dict) -> str:
     target, plan = state.get("target", {}), state.get("plan", {})
     findings = sorted(findings, key=lambda item: _SEVERITY_ORDER.get(item["severity"], 5))
-    counts = {level: sum(1 for item in findings if item["severity"] == level) for level in _SEVERITY_ORDER}
+    counts = {
+        level: sum(1 for item in findings if item["severity"] == level) for level in _SEVERITY_ORDER
+    }
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     tests = state.get("tests", {})
     lines = [
@@ -44,47 +46,98 @@ def render(state: dict, findings: list[dict], ruleset, drafts: list[dict], learn
         "",
     ]
     if findings:
-        lines += _table([[item["severity"], item["title"], f"{item['method']} {item['path']}", item["cwe"]] for item in findings],
-                        ["Severity", "Finding", "Endpoint", "CWE"])
+        lines += _table(
+            [
+                [item["severity"], item["title"], f"{item['method']} {item['path']}", item["cwe"]]
+                for item in findings
+            ],
+            ["Severity", "Finding", "Endpoint", "CWE"],
+        )
     else:
-        lines.append("No candidate findings. The deployed endpoints did not exhibit the behaviours the applied rules test for.")
-    lines += ["", f"ServiceNow AVIT drafts: **{len(drafts)}** "
-              + ("(posting is stubbed; drafts are below and in `avits.json`)." if drafts and not drafts[0].get("posted")
-                 else "(posted)." if drafts else "(none)."), ""]
+        lines.append(
+            "No candidate findings. The deployed endpoints did not exhibit the behaviours the applied rules test for."
+        )
+    lines += [
+        "",
+        f"ServiceNow AVIT drafts: **{len(drafts)}** "
+        + (
+            "(posting is stubbed; drafts are below and in `avits.json`)."
+            if drafts and not drafts[0].get("posted")
+            else "(posted)."
+            if drafts
+            else "(none)."
+        ),
+        "",
+    ]
 
     lines += ["## Tier 2 — Candidate findings", ""]
     if not findings:
         lines.append("None.")
     for index, item in enumerate(findings, start=1):
-        lines += [f"### {index}. {item['title']} — {item['severity']}", "",
-                  f"- **Endpoint**: `{item['method']} {item['path']}`" + (f" · parameter `{item['parameter']}`" if item.get("parameter") else ""),
-                  f"- **Category**: {item['category']} · **CWE**: {item['cwe']} · **Rule**: `{item['rule_id']}`",
-                  "- **Observed**:"]
+        lines += [
+            f"### {index}. {item['title']} — {item['severity']}",
+            "",
+            f"- **Endpoint**: `{item['method']} {item['path']}`"
+            + (f" · parameter `{item['parameter']}`" if item.get("parameter") else ""),
+            f"- **Category**: {item['category']} · **CWE**: {item['cwe']} · **Rule**: `{item['rule_id']}`",
+            "- **Observed**:",
+        ]
         lines += [f"  - {signal}" for signal in item["signals"][:6]]
-        lines += ["- **Confirm**: reproduce the request against an authorized deployment and confirm the behaviour before"
-                  " acting. This is a runtime observation; the fix belongs in the code path that serves this endpoint.", ""]
+        lines += [
+            "- **Confirm**: reproduce the request against an authorized deployment and confirm the behaviour before"
+            " acting. This is a runtime observation; the fix belongs in the code path that serves this endpoint.",
+            "",
+        ]
 
-    lines += ["## Deployment and isolation", "",
-              f"- Built and deployed with the `{state.get('provider', 'docker')}` provider on an internal network with no"
-              " default route; egress was possible only while building images.",
-              f"- Backing services: {', '.join(service.get('name', '') for service in plan.get('services', []) if service.get('role') != 'app') or 'none'}"
-              f" · credentials: {state.get('credential_mode', 'synthetic')}.",
-              f"- Teardown: {state.get('teardown', {}).get('containers', '?')} container(s), "
-              f"{state.get('teardown', {}).get('images', '?')} image(s) removed.", ""]
+    lines += [
+        "## Deployment and isolation",
+        "",
+        f"- Built and deployed with the `{state.get('provider', 'docker')}` provider on an internal network with no"
+        " default route; egress was possible only while building images.",
+        f"- Backing services: {', '.join(service.get('name', '') for service in plan.get('services', []) if service.get('role') != 'app') or 'none'}"
+        f" · credentials: {state.get('credential_mode', 'synthetic')}.",
+        f"- Teardown: {state.get('teardown', {}).get('containers', '?')} container(s), "
+        f"{state.get('teardown', {}).get('images', '?')} image(s) removed.",
+        "",
+    ]
 
-    lines += ["## Ruleset coverage and learning", "",
-              "Threatlint provided the ruleset. The table shows what ran this assessment and the cumulative learned yield.", ""]
-    lines += _table([[row["id"], row["kind"], row["severity"], str(row["runs"]), str(row["hits"]), f"{row['yield']:.0%}", row["source"]]
-                     for row in ruleset.summary()], ["Rule", "Kind", "Severity", "Runs", "Hits", "Yield", "Source"])
-    lines += ["", f"- Rules exercised this run: **{learned.get('rules_run', 0)}**; confirmed: **{learned.get('confirmed', 0)}**.",
-              f"- Endpoint shapes learned as high-yield: {', '.join(learned.get('affinities', [])) or 'none yet'}.",
-              "- The learned store ordered higher-yield rules and endpoint shapes first; it carries forward to the next"
-              " assessment so coverage improves with each run.", ""]
+    lines += [
+        "## Ruleset coverage and learning",
+        "",
+        "Threatlint provided the ruleset. The table shows what ran this assessment and the cumulative learned yield.",
+        "",
+    ]
+    lines += _table(
+        [
+            [
+                row["id"],
+                row["kind"],
+                row["severity"],
+                str(row["runs"]),
+                str(row["hits"]),
+                f"{row['yield']:.0%}",
+                row["source"],
+            ]
+            for row in ruleset.summary()
+        ],
+        ["Rule", "Kind", "Severity", "Runs", "Hits", "Yield", "Source"],
+    )
+    lines += [
+        "",
+        f"- Rules exercised this run: **{learned.get('rules_run', 0)}**; confirmed: **{learned.get('confirmed', 0)}**.",
+        f"- Endpoint shapes learned as high-yield: {', '.join(learned.get('affinities', [])) or 'none yet'}.",
+        "- The learned store ordered higher-yield rules and endpoint shapes first; it carries forward to the next"
+        " assessment so coverage improves with each run.",
+        "",
+    ]
 
     if drafts:
         lines += ["## ServiceNow AVIT drafts", ""]
         for draft in drafts:
-            lines += [f"- **{draft['short_description']}**",
-                      f"  - severity {draft['severity']} · {draft['category']} · {draft['cwe']} · rule `{draft['rule_id']}`",
-                      f"  - {draft['note']}", ""]
+            lines += [
+                f"- **{draft['short_description']}**",
+                f"  - severity {draft['severity']} · {draft['category']} · {draft['cwe']} · rule `{draft['rule_id']}`",
+                f"  - {draft['note']}",
+                "",
+            ]
     return "\n".join(lines) + "\n"

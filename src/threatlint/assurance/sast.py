@@ -14,12 +14,21 @@ from threatlint.avit_report import ResolveError
 
 # Semgrep's own level → our severity, used only when a rule carries no explicit metadata severity.
 _LEVEL = {"ERROR": "HIGH", "WARNING": "MEDIUM", "INFO": "LOW"}
-_METADATA_SEVERITY = {"CRITICAL": "CRITICAL", "HIGH": "HIGH", "ERROR": "HIGH", "MEDIUM": "MEDIUM",
-                      "WARNING": "MEDIUM", "LOW": "LOW", "INFO": "INFO", "WARN": "MEDIUM"}
+_METADATA_SEVERITY = {
+    "CRITICAL": "CRITICAL",
+    "HIGH": "HIGH",
+    "ERROR": "HIGH",
+    "MEDIUM": "MEDIUM",
+    "WARNING": "MEDIUM",
+    "LOW": "LOW",
+    "INFO": "INFO",
+    "WARN": "MEDIUM",
+}
 
 
 class ScanFindings(list):
     """Keep engine provenance even when the scan reports zero findings."""
+
     engine = "Engine not recorded in imported scan"
 
 
@@ -27,15 +36,29 @@ def _semgrep_runner(checkout: str, config: str):
     from threatlint import semgrep_engine  # noqa: PLC0415
     from threatlint.tls import tool_env  # noqa: PLC0415
     from threatlint.semgrep_platform import resolve_token, SemgrepError  # noqa: PLC0415
+
     token = None
     try:
         token = resolve_token()[0]
     except SemgrepError:
         pass
     status = semgrep_engine.scanner_status(environment=tool_env, token=token)
-    completed = semgrep_engine.run(["scan", "--pro" if status["engine"] == "pro" else "--oss-only",
-        "--config", config, "--json", "--quiet", "--metrics", "off", checkout],
-        token=token, environment=tool_env, error_type=ResolveError)
+    completed = semgrep_engine.run(
+        [
+            "scan",
+            "--pro" if status["engine"] == "pro" else "--oss-only",
+            "--config",
+            config,
+            "--json",
+            "--quiet",
+            "--metrics",
+            "off",
+            checkout,
+        ],
+        token=token,
+        environment=tool_env,
+        error_type=ResolveError,
+    )
     completed.threatlint_engine = status["descriptor"]
     if completed.returncode:
         raise ResolveError("Semgrep scan failed; no fallback engine was run")
@@ -56,12 +79,17 @@ def normalize(payload: dict) -> list[dict]:
     for result in payload.get("results", []) if isinstance(payload, dict) else []:
         extra = result.get("extra") or {}
         start = result.get("start") or {}
-        findings.append({
-            "source": "semgrep", "rule_id": str(result.get("check_id") or "semgrep-rule"),
-            "title": str(extra.get("message") or result.get("check_id") or "Semgrep finding").strip()[:300],
-            "severity": _severity(result),
-            "location": f"{result.get('path', '?')}:{start.get('line', '?')}",
-        })
+        findings.append(
+            {
+                "source": "semgrep",
+                "rule_id": str(result.get("check_id") or "semgrep-rule"),
+                "title": str(
+                    extra.get("message") or result.get("check_id") or "Semgrep finding"
+                ).strip()[:300],
+                "severity": _severity(result),
+                "location": f"{result.get('path', '?')}:{start.get('line', '?')}",
+            }
+        )
     return findings
 
 
@@ -76,7 +104,9 @@ def scan(checkout: str, *, config: str = "auto", runner=_semgrep_runner) -> list
     if payload.get("errors"):
         raise ResolveError("Semgrep returned scan errors; scan coverage is incomplete")
     findings = ScanFindings(normalize(payload))
-    findings.engine = getattr(completed, "threatlint_engine", "Engine not recorded in imported scan")
+    findings.engine = getattr(
+        completed, "threatlint_engine", "Engine not recorded in imported scan"
+    )
     for finding in findings:
         finding["engine"] = findings.engine
     return findings

@@ -12,21 +12,29 @@ from threatlint import parameter_store, tls
 
 def client_parameters() -> tuple[str, str]:
     from threatlint.org_config import value
+
     return value("snowClientIdParameter"), value("snowClientSecretParameter")
 
 
 def access_help(*, client_parameters, region, console_url) -> str:
     from threatlint.org_config import ENV, value
+
     client_id, client_secret = client_parameters()
     sso = value("ssoUrl")
-    return (f"The ServiceNow client ID and secret are in AWS Parameter Store ({region}):\n"
-            f"  client ID     : {client_id}\n  client secret : {client_secret}\n"
-            + (f"Sign in through single sign-on and request access if you do not have it:\n  {sso}\n" if sso else "")
-            + f"Then either view the values in the console:\n  {console_url}\n"
-            "or obtain AWS CLI credentials for that account and rerun (use --aws-profile if needed)."
-            if client_id and client_secret else
-            f"No ServiceNow Parameter Store names are configured. Set {ENV['snowClientIdParameter']} and "
-            f"{ENV['snowClientSecretParameter']} (or ~/.threatlint/org.json), or enter the client with `threatlint setup`.")
+    return (
+        f"The ServiceNow client ID and secret are in AWS Parameter Store ({region}):\n"
+        f"  client ID     : {client_id}\n  client secret : {client_secret}\n"
+        + (
+            f"Sign in through single sign-on and request access if you do not have it:\n  {sso}\n"
+            if sso
+            else ""
+        )
+        + f"Then either view the values in the console:\n  {console_url}\n"
+        "or obtain AWS CLI credentials for that account and rerun (use --aws-profile if needed)."
+        if client_id and client_secret
+        else f"No ServiceNow Parameter Store names are configured. Set {ENV['snowClientIdParameter']} and "
+        f"{ENV['snowClientSecretParameter']} (or ~/.threatlint/org.json), or enter the client with `threatlint setup`."
+    )
 
 
 def read_parameter_store(profile, *, client_parameters, access_help, region, timeout, error_type):
@@ -40,19 +48,44 @@ def read_parameter_store(profile, *, client_parameters, access_help, region, tim
         raise error_type(str(exc)) from None
     aws = shutil.which("aws")
     if not aws:
-        raise error_type("The AWS CLI v2 was not found on PATH, so Parameter Store cannot be read.\n" + access_help())
-    command = [aws, "ssm", "get-parameters", "--names", id_parameter, secret_parameter,
-               "--with-decryption", "--region", region, "--output", "json"]
+        raise error_type(
+            "The AWS CLI v2 was not found on PATH, so Parameter Store cannot be read.\n"
+            + access_help()
+        )
+    command = [
+        aws,
+        "ssm",
+        "get-parameters",
+        "--names",
+        id_parameter,
+        secret_parameter,
+        "--with-decryption",
+        "--region",
+        region,
+        "--output",
+        "json",
+    ]
     if profile:
         command += ["--profile", profile]
     try:
         # Pass arguments directly, without shell interpretation or shell quoting.
-        result = subprocess.run(command, shell=False, capture_output=True, text=True,
-                                timeout=timeout, check=False, env=tls.tool_env())
+        result = subprocess.run(
+            command,
+            shell=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            env=tls.tool_env(),
+        )
     except subprocess.TimeoutExpired:
-        raise error_type("AWS CLI timed out while reading Parameter Store.\n" + access_help()) from None
+        raise error_type(
+            "AWS CLI timed out while reading Parameter Store.\n" + access_help()
+        ) from None
     except (OSError, subprocess.SubprocessError):
-        raise error_type("AWS CLI could not run while reading Parameter Store.\n" + access_help()) from None
+        raise error_type(
+            "AWS CLI could not run while reading Parameter Store.\n" + access_help()
+        ) from None
     if result.returncode != 0:
         reason = parameter_store.safe_error(result.stderr)
         raise error_type(f"Parameter Store access failed: {reason}\n{access_help()}")
@@ -62,14 +95,20 @@ def read_parameter_store(profile, *, client_parameters, access_help, region, tim
             raise TypeError
         values = {}
         for item in payload["Parameters"]:
-            if not isinstance(item, dict) or not isinstance(item.get("Name"), str) or not isinstance(item.get("Value"), str):
+            if (
+                not isinstance(item, dict)
+                or not isinstance(item.get("Name"), str)
+                or not isinstance(item.get("Value"), str)
+            ):
                 raise TypeError
             values[item["Name"]] = item["Value"]
     except (ValueError, KeyError, TypeError):
         raise error_type("Unexpected AWS CLI response from Parameter Store") from None
     client_id, client_secret = values.get(id_parameter, ""), values.get(secret_parameter, "")
     if not client_id or not client_secret:
-        raise error_type("Your AWS identity cannot read both ServiceNow parameters.\n" + access_help())
+        raise error_type(
+            "Your AWS identity cannot read both ServiceNow parameters.\n" + access_help()
+        )
     return client_id, client_secret
 
 
@@ -81,4 +120,8 @@ def saved_config() -> dict[str, str]:
             value = json.load(handle)
     except (OSError, ValueError):
         return {}
-    return {key: str(value.get(key) or "") for key in ("instance", "clientId", "clientSecret")} if isinstance(value, dict) else {}
+    return (
+        {key: str(value.get(key) or "") for key in ("instance", "clientId", "clientSecret")}
+        if isinstance(value, dict)
+        else {}
+    )

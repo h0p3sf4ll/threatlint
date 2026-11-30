@@ -14,12 +14,16 @@ from .finding_review import normalize_report
 
 
 def _git_output(*args: str) -> str:
-    return subprocess.run(["git", *args], capture_output=True, text=True, check=False).stdout.strip()
+    return subprocess.run(
+        ["git", *args], capture_output=True, text=True, check=False
+    ).stdout.strip()
 
 
 def _report_basename(repo_root: str, mode: str) -> str:
     repo_name = Path(repo_root).name.lower().replace(" ", "-")
-    branch = (_git_output("rev-parse", "--abbrev-ref", "HEAD") or "no-branch").lower().replace("/", "-")
+    branch = (
+        (_git_output("rev-parse", "--abbrev-ref", "HEAD") or "no-branch").lower().replace("/", "-")
+    )
     return f"{repo_name}-{branch}-{mode}-local-{datetime.date.today():%Y-%m-%d}"
 
 
@@ -35,7 +39,13 @@ def _save_report(output: str, out_dir: Path, base_name: str, mode: str) -> Path:
     if not pdf_script.exists():
         pdf_script = Path.home() / _CLAUDE_DIR / "scripts" / _PDF_SCRIPT
     out_pdf = out_dir / f"{base_name}.pdf"
-    if pdf_script.exists() and subprocess.run([sys.executable, str(pdf_script), str(tmp_md), str(out_pdf)], check=False).returncode == 0:
+    if (
+        pdf_script.exists()
+        and subprocess.run(
+            [sys.executable, str(pdf_script), str(tmp_md), str(out_pdf)], check=False
+        ).returncode
+        == 0
+    ):
         tmp_md.unlink(missing_ok=True)
         return out_pdf
     out_md = out_dir / f"{base_name}.md"

@@ -32,13 +32,20 @@ def _claude_environment(settings_path: Path | None = None) -> dict[str, str]:
     values = payload.get("env", {}) if isinstance(payload, dict) else {}
     if not isinstance(values, dict):
         return {}
-    return {name: values[name] for name in (*KEY_ENV_NAMES, *REGION_ENV_NAMES)
-            if isinstance(values.get(name), str) and values[name].strip()}
+    return {
+        name: values[name]
+        for name in (*KEY_ENV_NAMES, *REGION_ENV_NAMES)
+        if isinstance(values.get(name), str) and values[name].strip()
+    }
 
 
 def endpoint(region: str) -> str:
     """A fixed AWS Messages endpoint; a region can never become a URL or path."""
-    if not isinstance(region, str) or len(region) > 40 or not re.fullmatch(r"[a-z]{2,5}(?:-[a-z0-9]+)+-\d{1,2}", region):
+    if (
+        not isinstance(region, str)
+        or len(region) > 40
+        or not re.fullmatch(r"[a-z]{2,5}(?:-[a-z0-9]+)+-\d{1,2}", region)
+    ):
         raise ValueError("Invalid Bedrock region. Use an AWS region such as us-east-1.")
     suffix = "amazonaws.com.cn" if region.startswith("cn-") else "amazonaws.com"
     return f"https://bedrock-runtime.{region}.{suffix}/anthropic/v1/messages"
@@ -48,7 +55,9 @@ def daybreak_blue_endpoint(region: str) -> str:
     """Mantle OpenAI base URL for the currently published Daybreak Blue region."""
     endpoint(region)  # Reuse the strict region validation before constructing a host.
     if region != DAYBREAK_BLUE_REGION:
-        raise ValueError(f"Daybreak Blue on Bedrock is currently available in {DAYBREAK_BLUE_REGION} only.")
+        raise ValueError(
+            f"Daybreak Blue on Bedrock is currently available in {DAYBREAK_BLUE_REGION} only."
+        )
     return f"https://bedrock-mantle.{region}.api.aws/openai/v1"
 
 
@@ -62,22 +71,42 @@ class Configuration:
         return endpoint(self.region)
 
 
-def configuration(api_key: str = "", region: str = "", *, env: Mapping[str, str] | None = None,
-                  settings_path: Path | None = None) -> Configuration:
+def configuration(
+    api_key: str = "",
+    region: str = "",
+    *,
+    env: Mapping[str, str] | None = None,
+    settings_path: Path | None = None,
+) -> Configuration:
     """Explicit option > process environment > global Claude settings > region default."""
     environment = env if env is not None else os.environ
     settings = _claude_environment(settings_path)
 
     def first(source: Mapping[str, str], names: tuple[str, ...]) -> str:
-        return next((source[name].strip() for name in names
-                     if isinstance(source.get(name), str) and source[name].strip()), "")
+        return next(
+            (
+                source[name].strip()
+                for name in names
+                if isinstance(source.get(name), str) and source[name].strip()
+            ),
+            "",
+        )
 
-    selected_key = api_key.strip() or first(environment, KEY_ENV_NAMES) or first(settings, KEY_ENV_NAMES)
-    selected_region = region.strip() or first(environment, REGION_ENV_NAMES) or first(settings, REGION_ENV_NAMES) or DEFAULT_REGION
+    selected_key = (
+        api_key.strip() or first(environment, KEY_ENV_NAMES) or first(settings, KEY_ENV_NAMES)
+    )
+    selected_region = (
+        region.strip()
+        or first(environment, REGION_ENV_NAMES)
+        or first(settings, REGION_ENV_NAMES)
+        or DEFAULT_REGION
+    )
     endpoint(selected_region)  # Validate before a credential can be used in any request.
     if not selected_key:
-        raise ValueError("Bedrock API key required. Pass --api-key, set AWS_BEARER_TOKEN_BEDROCK or BEDROCK_API_KEY, "
-                         "or set one of those names in ~/.claude/settings.json env.")
+        raise ValueError(
+            "Bedrock API key required. Pass --api-key, set AWS_BEARER_TOKEN_BEDROCK or BEDROCK_API_KEY, "
+            "or set one of those names in ~/.claude/settings.json env."
+        )
     if any(character in selected_key for character in "\r\n\0"):
         raise ValueError("Invalid Bedrock API key.")
     return Configuration(selected_region, selected_key)

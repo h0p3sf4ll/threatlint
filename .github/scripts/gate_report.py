@@ -18,21 +18,23 @@ Usage:
 Severity thresholds (high to low): CRITICAL > HIGH > MEDIUM > LOW > INFO
 Confidence filter: CONFIRMED, PLAUSIBLE, THEORETICAL (default: CONFIRMED+PLAUSIBLE)
 """
+
 import argparse
 import os
 import re
 import sys
 from typing import NamedTuple
 
-SEVERITY_RANK = {'CRITICAL': 5, 'HIGH': 4, 'MEDIUM': 3, 'LOW': 2, 'INFO': 1}
-CONFIDENCE_RANK = {'CONFIRMED': 3, 'PLAUSIBLE': 2, 'THEORETICAL': 1}
-DEFAULT_CONFIDENCE = 'PLAUSIBLE'
-THEORETICAL = 'THEORETICAL'
-UNKNOWN = 'UNKNOWN'
-WARN, FAIL = 'warn', 'fail'
+SEVERITY_RANK = {"CRITICAL": 5, "HIGH": 4, "MEDIUM": 3, "LOW": 2, "INFO": 1}
+CONFIDENCE_RANK = {"CONFIRMED": 3, "PLAUSIBLE": 2, "THEORETICAL": 1}
+DEFAULT_CONFIDENCE = "PLAUSIBLE"
+THEORETICAL = "THEORETICAL"
+UNKNOWN = "UNKNOWN"
+WARN, FAIL = "warn", "fail"
 MODES = (WARN, FAIL)
-LEVEL_WARNING, LEVEL_ERROR = 'warning', 'error'
-GITHUB, AZURE, PLAIN = 'github', 'azure', 'plain'
+LEVEL_WARNING, LEVEL_ERROR = "warning", "error"
+GITHUB, AZURE, PLAIN = "github", "azure", "plain"
+
 
 class Finding(NamedTuple):
     id: str
@@ -42,7 +44,7 @@ class Finding(NamedTuple):
 
 
 # Any agent prefix (TM, CR, SG, PD, DX, ...), so newly added specialists gate too.
-HEADING_RE = re.compile(r'(?m)^#{3,5}\s+\[([A-Z]{2,3}-\d+)\]\s+[—\-–]+\s+(.+)$')
+HEADING_RE = re.compile(r"(?m)^#{3,5}\s+\[([A-Z]{2,3}-\d+)\]\s+[—\-–]+\s+(.+)$")
 
 
 def field_value(block, name, ranks):
@@ -50,7 +52,13 @@ def field_value(block, name, ranks):
 
     The value is the first word on the same line, past any marks, emoji or brackets ("**Name**: [HIGH]").
     """
-    pattern = r'(?im)(?:(?:\*\*|__)' + name + r'[ \t]*:?[ \t]*(?:\*\*|__)|^[ \t>*+\-|]*' + name + r'\b)[^A-Za-z\n]*([A-Za-z]+)'
+    pattern = (
+        r"(?im)(?:(?:\*\*|__)"
+        + name
+        + r"[ \t]*:?[ \t]*(?:\*\*|__)|^[ \t>*+\-|]*"
+        + name
+        + r"\b)[^A-Za-z\n]*([A-Za-z]+)"
+    )
     for match in re.finditer(pattern, block):
         if match.group(1).upper() in ranks:
             return match.group(1).upper()
@@ -63,29 +71,35 @@ def parse_findings(text):
     for i, (start, fid, title) in enumerate(positions):
         end = positions[i + 1][0] if i + 1 < len(positions) else len(text)
         block = text[start:end]
-        findings.append(Finding(fid, title, field_value(block, 'Severity', SEVERITY_RANK),
-                                field_value(block, 'Confidence', CONFIDENCE_RANK)))
+        findings.append(
+            Finding(
+                fid,
+                title,
+                field_value(block, "Severity", SEVERITY_RANK),
+                field_value(block, "Confidence", CONFIDENCE_RANK),
+            )
+        )
     return findings
 
 
 def platform():
-    if os.environ.get('GITHUB_ACTIONS') == 'true':
+    if os.environ.get("GITHUB_ACTIONS") == "true":
         return GITHUB
-    if os.environ.get('TF_BUILD'):
+    if os.environ.get("TF_BUILD"):
         return AZURE
     return PLAIN
 
 
 def annotate(level, message):
     """Emit a warning/error the CI system shows on the run summary."""
-    message = message.replace('\r', ' ').replace('\n', ' ')
+    message = message.replace("\r", " ").replace("\n", " ")
     where = platform()
     if where == GITHUB:
-        print(f'::{level}::{message}')
+        print(f"::{level}::{message}")
     elif where == AZURE:
-        print(f'##vso[task.logissue type={level}]{message}')
+        print(f"##vso[task.logissue type={level}]{message}")
     else:
-        print(f'{level.upper()}: {message}')
+        print(f"{level.upper()}: {message}")
 
 
 def level_for(mode):
@@ -100,31 +114,51 @@ def finish(mode):
     if mode == FAIL:
         sys.exit(1)
     if platform() == AZURE:
-        print('##vso[task.complete result=SucceededWithIssues;]Threatlint gate in warn mode')
+        print("##vso[task.complete result=SucceededWithIssues;]Threatlint gate in warn mode")
     sys.exit(WARN_EXIT)
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description='Gate CI on AppSec report severity')
-    parser.add_argument('--report', required=True, help='Path to Markdown report')
-    parser.add_argument('--severity', default='HIGH', type=str.upper, choices=list(SEVERITY_RANK),
-                        help='Minimum severity to gate on (default: HIGH)')
-    parser.add_argument('--confidence', default=DEFAULT_CONFIDENCE, choices=list(CONFIDENCE_RANK),
-                        help=f'Minimum confidence to gate on (default: {DEFAULT_CONFIDENCE})')
-    parser.add_argument('--allow-theoretical', action='store_true',
-                        help=f'Include {THEORETICAL} findings (equivalent to --confidence {THEORETICAL})')
-    parser.add_argument('--mode', type=str.lower, choices=MODES,
-                        default=(os.environ.get('APPSEC_GATE_MODE') or WARN).lower(),
-                        help='warn (default) reports findings without failing; fail exits 1')
-    parser.add_argument('--warn-exit-code', type=int, default=int(os.environ.get('APPSEC_GATE_WARN_EXIT') or 0),
-                        help='exit code when warn mode finds qualifying findings (default 0; Jenkins can map 3 to UNSTABLE)')
+    parser = argparse.ArgumentParser(description="Gate CI on AppSec report severity")
+    parser.add_argument("--report", required=True, help="Path to Markdown report")
+    parser.add_argument(
+        "--severity",
+        default="HIGH",
+        type=str.upper,
+        choices=list(SEVERITY_RANK),
+        help="Minimum severity to gate on (default: HIGH)",
+    )
+    parser.add_argument(
+        "--confidence",
+        default=DEFAULT_CONFIDENCE,
+        choices=list(CONFIDENCE_RANK),
+        help=f"Minimum confidence to gate on (default: {DEFAULT_CONFIDENCE})",
+    )
+    parser.add_argument(
+        "--allow-theoretical",
+        action="store_true",
+        help=f"Include {THEORETICAL} findings (equivalent to --confidence {THEORETICAL})",
+    )
+    parser.add_argument(
+        "--mode",
+        type=str.lower,
+        choices=MODES,
+        default=(os.environ.get("APPSEC_GATE_MODE") or WARN).lower(),
+        help="warn (default) reports findings without failing; fail exits 1",
+    )
+    parser.add_argument(
+        "--warn-exit-code",
+        type=int,
+        default=int(os.environ.get("APPSEC_GATE_WARN_EXIT") or 0),
+        help="exit code when warn mode finds qualifying findings (default 0; Jenkins can map 3 to UNSTABLE)",
+    )
     args = parser.parse_args(argv)
     global WARN_EXIT
     if not 0 <= args.warn_exit_code <= 125:
-        parser.error('--warn-exit-code must be between 0 and 125')
+        parser.error("--warn-exit-code must be between 0 and 125")
     WARN_EXIT = args.warn_exit_code
     if args.mode not in MODES:
-        parser.error('APPSEC_GATE_MODE must be warn or fail')
+        parser.error("APPSEC_GATE_MODE must be warn or fail")
     if args.allow_theoretical:
         args.confidence = THEORETICAL
     return args
@@ -132,10 +166,13 @@ def parse_args(argv=None):
 
 def read_report(path, mode):
     try:
-        with open(path, encoding='utf-8') as f:
+        with open(path, encoding="utf-8") as f:
             return f.read()
     except OSError as exc:
-        annotate(level_for(mode), f'Threatlint gate: no readable report ({exc.strerror or exc}); severity was not evaluated.')
+        annotate(
+            level_for(mode),
+            f"Threatlint gate: no readable report ({exc.strerror or exc}); severity was not evaluated.",
+        )
         if mode == FAIL:
             sys.exit(2)
         finish(mode)
@@ -143,47 +180,66 @@ def read_report(path, mode):
 
 def gated(findings, severity, confidence):
     min_sev, min_conf = SEVERITY_RANK[severity], CONFIDENCE_RANK[confidence]
-    return [f for f in findings
-            if SEVERITY_RANK.get(f.severity, 0) >= min_sev and CONFIDENCE_RANK.get(f.confidence, 0) >= min_conf]
+    return [
+        f
+        for f in findings
+        if SEVERITY_RANK.get(f.severity, 0) >= min_sev
+        and CONFIDENCE_RANK.get(f.confidence, 0) >= min_conf
+    ]
 
 
 def unreadable(findings, severity, confidence):
     """Findings with an unreadable severity or confidence that could still be at or above the threshold."""
     min_sev, min_conf = SEVERITY_RANK[severity], CONFIDENCE_RANK[confidence]
-    return [f for f in findings if UNKNOWN in (f.severity, f.confidence)
-            and (f.severity == UNKNOWN or SEVERITY_RANK[f.severity] >= min_sev)
-            and (f.confidence == UNKNOWN or CONFIDENCE_RANK[f.confidence] >= min_conf)]
+    return [
+        f
+        for f in findings
+        if UNKNOWN in (f.severity, f.confidence)
+        and (f.severity == UNKNOWN or SEVERITY_RANK[f.severity] >= min_sev)
+        and (f.confidence == UNKNOWN or CONFIDENCE_RANK[f.confidence] >= min_conf)
+    ]
 
 
 def main(argv=None):
     args = parse_args(argv)
     findings = parse_findings(read_report(args.report, args.mode))
-    threshold = f'{args.severity}/{args.confidence}'
+    threshold = f"{args.severity}/{args.confidence}"
     blocking = gated(findings, args.severity, args.confidence)
     unclear = unreadable(findings, args.severity, args.confidence)
     if not blocking and not unclear:
-        print(f'gate: PASS — {len(findings)} finding(s) total, 0 at or above {threshold}.')
+        print(f"gate: PASS — {len(findings)} finding(s) total, 0 at or above {threshold}.")
         sys.exit(0)
-    verdict = 'BLOCK' if args.mode == FAIL else 'WARN'
+    verdict = "BLOCK" if args.mode == FAIL else "WARN"
     if blocking:
-        print(f'gate: {verdict} — {len(blocking)} finding(s) at or above {threshold}:')
+        print(f"gate: {verdict} — {len(blocking)} finding(s) at or above {threshold}:")
     for f in blocking:
-        annotate(level_for(args.mode), f'[{f.id}] {f.severity}/{f.confidence} — {f.title}')
+        annotate(level_for(args.mode), f"[{f.id}] {f.severity}/{f.confidence} — {f.title}")
     if unclear:
-        print(f'gate: {verdict} — {len(unclear)} finding(s) whose severity or confidence could not be read:')
+        print(
+            f"gate: {verdict} — {len(unclear)} finding(s) whose severity or confidence could not be read:"
+        )
     for f in unclear:
-        fields = ' and '.join(name for name, value in (('severity', f.severity), ('confidence', f.confidence))
-                              if value == UNKNOWN)
-        annotate(level_for(args.mode), f'[{f.id}] {fields} unreadable — {f.title}')
+        fields = " and ".join(
+            name
+            for name, value in (("severity", f.severity), ("confidence", f.confidence))
+            if value == UNKNOWN
+        )
+        annotate(level_for(args.mode), f"[{f.id}] {fields} unreadable — {f.title}")
     if unclear:
-        print('Write each finding as "**Severity**: HIGH" and "**Confidence**: CONFIRMED" so the gate can read it.')
+        print(
+            'Write each finding as "**Severity**: HIGH" and "**Confidence**: CONFIRMED" so the gate can read it.'
+        )
     print()
     if args.mode == FAIL:
-        print('Resolve these findings, raise the gate severity, or set the gate mode to warn to allow merge.')
+        print(
+            "Resolve these findings, raise the gate severity, or set the gate mode to warn to allow merge."
+        )
     else:
-        print('Warn mode: the pipeline stays green. Set the gate mode to fail to block merges on these findings.')
+        print(
+            "Warn mode: the pipeline stays green. Set the gate mode to fail to block merges on these findings."
+        )
     finish(args.mode)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

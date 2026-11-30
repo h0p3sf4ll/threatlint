@@ -66,6 +66,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         args.api_key = inherited_key
     if getattr(args, "targets_file", None):
         from .agent_batch import run_batch
+
         try:
             return run_batch(args)
         except (OSError, ValueError) as exc:
@@ -76,17 +77,40 @@ def cmd_run(args: argparse.Namespace) -> int:
         return 1
     mode = args.mode
     if getattr(args, "resolve_avits", False):
-        if mode != "fp-review" or args.provider not in ("claude", "claude-code", "codex", "copilot"):
-            print(_red("ERROR: --resolve-avits requires `run fp-review` with --provider claude, claude-code, codex, or copilot."))
+        if mode != "fp-review" or args.provider not in (
+            "claude",
+            "claude-code",
+            "codex",
+            "copilot",
+        ):
+            print(
+                _red(
+                    "ERROR: --resolve-avits requires `run fp-review` with --provider claude, claude-code, codex, or copilot."
+                )
+            )
             return 1
         if not getattr(args, "yes", False):
-            print(_red("ERROR: --resolve-avits requires --yes for headless ServiceNow and Semgrep updates."))
+            print(
+                _red(
+                    "ERROR: --resolve-avits requires --yes for headless ServiceNow and Semgrep updates."
+                )
+            )
             return 1
-        if getattr(args, "isst", None) and (getattr(args, "avit", None) or getattr(args, "avit_file", None)):
+        if getattr(args, "isst", None) and (
+            getattr(args, "avit", None) or getattr(args, "avit_file", None)
+        ):
             print(_red("ERROR: --isst discovers associated AVITs; omit --avit and --avit-file."))
             return 1
-        if getattr(args, "findings", None) or getattr(args, "design", None) or getattr(args, "output_dir", None):
-            print(_red("ERROR: --resolve-avits uses ServiceNow AVITs and temporary reports; omit --findings, --design, and --output-dir."))
+        if (
+            getattr(args, "findings", None)
+            or getattr(args, "design", None)
+            or getattr(args, "output_dir", None)
+        ):
+            print(
+                _red(
+                    "ERROR: --resolve-avits uses ServiceNow AVITs and temporary reports; omit --findings, --design, and --output-dir."
+                )
+            )
             return 1
     elif getattr(args, "isst", None):
         print(_red("ERROR: --isst requires --resolve-avits --yes."))
@@ -95,7 +119,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(_red("ERROR: --yes is only used with --resolve-avits on this command."))
         return 1
     elif getattr(args, "semgrep_deployment", None) or getattr(args, "semgrep_rule_hash_id", None):
-        print(_red("ERROR: --semgrep-deployment and --semgrep-rule-hash-id require --resolve-avits."))
+        print(
+            _red("ERROR: --semgrep-deployment and --semgrep-rule-hash-id require --resolve-avits.")
+        )
         return 1
     resolved_provider = _resolve_provider(args)
     if resolved_provider is None:
@@ -119,11 +145,19 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     if getattr(args, "resolve_avits", False):
         from .avit_headless import run as run_avit_headless  # noqa: PLC0415
+
         model = _default_run_model(provider, getattr(args, "model", ""))
         if getattr(args, "daybreak_blue", False) and not model:
             model = "gpt-6-sol"
-        return run_avit_headless(args, system_prompt, model, args.semgrep_version or "",
-                                 provider=provider, base_url=base_url, api_key=api_key)
+        return run_avit_headless(
+            args,
+            system_prompt,
+            model,
+            args.semgrep_version or "",
+            provider=provider,
+            base_url=base_url,
+            api_key=api_key,
+        )
 
     repo_root = _git_output("rev-parse", "--show-toplevel") or str(Path.cwd())
     try:
@@ -131,6 +165,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         user_msg = _build_run_message(args, repo_root, avits)
         if mode == "fp-review" and getattr(args, "findings", None):
             from .semgrep_review import rule_context
+
             user_msg += rule_context(Path(args.findings))
     except ServiceNowError as exc:
         print(_red(f"ERROR: {exc}"))
@@ -141,44 +176,94 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     try:
         from threatlint import design_inputs  # noqa: PLC0415
-        design = design_inputs.load(args.design) if getattr(args, "design", None) else design_inputs.Bundle()
+
+        design = (
+            design_inputs.load(args.design)
+            if getattr(args, "design", None)
+            else design_inputs.Bundle()
+        )
     except (design_inputs.DesignInputError, OSError) as exc:
         print(_red(f"ERROR: Cannot load design inputs: {exc}"))
         return 1
-    user_msg += design_inputs.context(design, images_as_files=provider in ("claude-code", "codex", "copilot"))
+    user_msg += design_inputs.context(
+        design, images_as_files=provider in ("claude-code", "codex", "copilot")
+    )
 
     model = _default_run_model(provider, getattr(args, "model", ""))
     if provider == "codex" and getattr(args, "daybreak_blue", False) and not model:
         model = "gpt-6-sol"
     _print_run_header(mode, provider, base_url, model, getattr(args, "target", "") or "")
     for document in design.documents:
-        print(f"  Design    : {document.name} ({document.kind}{f', {document.truncated:,} characters truncated' if document.truncated else ''})")
+        print(
+            f"  Design    : {document.name} ({document.kind}{f', {document.truncated:,} characters truncated' if document.truncated else ''})"
+        )
     for image in design.images:
         print(f"  Design    : {image.name} (image)")
 
     try:
         if provider == "claude-code":
             from threatlint.claude_code import run_agent as run_claude_code  # noqa: PLC0415
-            output = run_claude_code(system_prompt, user_msg, repo_root, model, images=design.images)
+
+            output = run_claude_code(
+                system_prompt, user_msg, repo_root, model, images=design.images
+            )
         elif provider == "codex":
             from threatlint.codex_cli import run_agent as run_codex  # noqa: PLC0415
-            output = run_codex(system_prompt, user_msg, repo_root, model, images=design.images,
-                               daybreak_blue=getattr(args, "daybreak_blue", False))
+
+            output = run_codex(
+                system_prompt,
+                user_msg,
+                repo_root,
+                model,
+                images=design.images,
+                daybreak_blue=getattr(args, "daybreak_blue", False),
+            )
         elif provider == "copilot":
             from threatlint.copilot_cli import run_agent as run_copilot  # noqa: PLC0415
+
             output = run_copilot(system_prompt, user_msg, repo_root, model, images=design.images)
         elif provider == "daybreak":
-            output = _run_responses_agent(f"{base_url}/responses", model, system_prompt, user_msg,
-                                          repo_root, api_key=api_key, images=design.images,
-                                          access_program="daybreak_blue")
+            output = _run_responses_agent(
+                f"{base_url}/responses",
+                model,
+                system_prompt,
+                user_msg,
+                repo_root,
+                api_key=api_key,
+                images=design.images,
+                access_program="daybreak_blue",
+            )
         elif provider == "daybreak-bedrock":
-            output = _run_responses_agent(f"{base_url}/responses", model, system_prompt, user_msg,
-                                          repo_root, api_key=api_key, images=design.images)
+            output = _run_responses_agent(
+                f"{base_url}/responses",
+                model,
+                system_prompt,
+                user_msg,
+                repo_root,
+                api_key=api_key,
+                images=design.images,
+            )
         elif provider in ("claude", "bedrock"):
             endpoint = f"{base_url}/messages" if provider == "claude" else base_url
-            output = _run_claude_api(endpoint, model, system_prompt, user_msg, repo_root, api_key=api_key, images=design.images)
+            output = _run_claude_api(
+                endpoint,
+                model,
+                system_prompt,
+                user_msg,
+                repo_root,
+                api_key=api_key,
+                images=design.images,
+            )
         else:
-            output = _run_agent(base_url, model, system_prompt, user_msg, repo_root, api_key=api_key, images=design.images)
+            output = _run_agent(
+                base_url,
+                model,
+                system_prompt,
+                user_msg,
+                repo_root,
+                api_key=api_key,
+                images=design.images,
+            )
     except RuntimeError as exc:
         print(_red(f"\nERROR: {exc}"))
         return 1
@@ -193,8 +278,11 @@ def cmd_run(args: argparse.Namespace) -> int:
     if mode == "fp-review" and getattr(args, "findings", None):
         from .finding_review import normalize_report
         from .semgrep_review import finish_review
+
         output = normalize_report(output)
-        output, tuning_complete = finish_review(output, Path(repo_root), destination / f"{basename}-semgrep-tuning")
+        output, tuning_complete = finish_review(
+            output, Path(repo_root), destination / f"{basename}-semgrep-tuning"
+        )
     saved = _save_report(output, destination, basename, mode)
     print(_green(f"✓ Report saved to {saved}"))
     if not tuning_complete:
@@ -203,6 +291,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -214,83 +303,174 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     # install
-    p_install = sub.add_parser("install", help="Install agents and workflows for Claude Code, Codex, Copilot, or LM Studio")
-    p_install.add_argument("--local", action="store_true",
-        help="Install into the target repository instead of the user directory")
-    p_install.add_argument("--directory", metavar="DIR",
-        help="Target repo directory when using --local (default: current directory)")
+    p_install = sub.add_parser(
+        "install", help="Install agents and workflows for Claude Code, Codex, Copilot, or LM Studio"
+    )
+    p_install.add_argument(
+        "--local",
+        action="store_true",
+        help="Install into the target repository instead of the user directory",
+    )
+    p_install.add_argument(
+        "--directory",
+        metavar="DIR",
+        help="Target repo directory when using --local (default: current directory)",
+    )
     p_install_client = p_install.add_mutually_exclusive_group()
-    p_install_client.add_argument("--lmstudio", action="store_true",
-        help="Install agents to ~/.lmstudio/agents/ for use in Bionic / LM Studio")
-    p_install_client.add_argument("--copilot", action="store_true",
-        help="Install Copilot agents and skills (.github/ with --local; ~/.copilot/ otherwise)")
-    p_install_client.add_argument("--codex", action="store_true",
-        help="Install Codex agent skills (.codex/skills/ with --local; ~/.codex/skills/ otherwise)")
+    p_install_client.add_argument(
+        "--lmstudio",
+        action="store_true",
+        help="Install agents to ~/.lmstudio/agents/ for use in Bionic / LM Studio",
+    )
+    p_install_client.add_argument(
+        "--copilot",
+        action="store_true",
+        help="Install Copilot agents and skills (.github/ with --local; ~/.copilot/ otherwise)",
+    )
+    p_install_client.add_argument(
+        "--codex",
+        action="store_true",
+        help="Install Codex agent skills (.codex/skills/ with --local; ~/.codex/skills/ otherwise)",
+    )
     p_install.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt")
-    p_install.add_argument("-q", "--quiet", action="store_true", help="Suppress file-by-file output")
+    p_install.add_argument(
+        "-q", "--quiet", action="store_true", help="Suppress file-by-file output"
+    )
 
     # run
     _MODES = list(_MODE_TO_AGENT)
-    p_run = sub.add_parser("run", help="Run an AppSec analysis with a local model or selected cloud provider")
-    p_run.add_argument("mode", choices=_MODES, metavar="MODE",
-        help=f"Analysis type: {{{', '.join(_MODES)}}}")
-    p_run.add_argument("--target", metavar="TARGET",
-        help="Component, path, or service name to analyze (default: auto-discover)")
-    p_run.add_argument("--targets-file", metavar="JSON",
-        help="JSON array of independent source scopes; each receives its own complete report")
-    p_run.add_argument("--workers", type=int, default=1,
-        help="Parallel same-role reviews with --targets-file (1–8, default 1)")
-    p_run.add_argument("--max-model-runs", type=int, default=24,
-        help="Maximum scope reviews admitted by --targets-file (1–64, default 24)")
-    p_run.add_argument("--design", metavar="PATH", nargs="+", action="extend",
+    p_run = sub.add_parser(
+        "run", help="Run an AppSec analysis with a local model or selected cloud provider"
+    )
+    p_run.add_argument(
+        "mode", choices=_MODES, metavar="MODE", help=f"Analysis type: {{{', '.join(_MODES)}}}"
+    )
+    p_run.add_argument(
+        "--target",
+        metavar="TARGET",
+        help="Component, path, or service name to analyze (default: auto-discover)",
+    )
+    p_run.add_argument(
+        "--targets-file",
+        metavar="JSON",
+        help="JSON array of independent source scopes; each receives its own complete report",
+    )
+    p_run.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="Parallel same-role reviews with --targets-file (1–8, default 1)",
+    )
+    p_run.add_argument(
+        "--max-model-runs",
+        type=int,
+        default=24,
+        help="Maximum scope reviews admitted by --targets-file (1–64, default 24)",
+    )
+    p_run.add_argument(
+        "--design",
+        metavar="PATH",
+        nargs="+",
+        action="extend",
         help="Design inputs for the threat model: diagrams (draw.io, Mermaid, PlantUML, Visio, SVG, Threat Dragon, "
-             "Threat Modeling Tool), design docs (PDF, Word, PowerPoint, Markdown), OpenAPI specs, images, or folders of them")
-    p_run.add_argument("--findings", metavar="PATH",
-        help="SARIF, Semgrep JSON, Markdown, or text findings artifact (maximum 5 MB)")
-    p_run.add_argument("--deep", action="store_true",
-        help="Aggressive deep-dive mode (threat-model only)")
-    p_run.add_argument("--base", metavar="SHA",
-        help="Base commit SHA (security-review only)")
-    p_run.add_argument("--head", metavar="SHA",
-        help="Head commit SHA (security-review only)")
-    p_run.add_argument("--model", metavar="MODEL",
+        "Threat Modeling Tool), design docs (PDF, Word, PowerPoint, Markdown), OpenAPI specs, images, or folders of them",
+    )
+    p_run.add_argument(
+        "--findings",
+        metavar="PATH",
+        help="SARIF, Semgrep JSON, Markdown, or text findings artifact (maximum 5 MB)",
+    )
+    p_run.add_argument(
+        "--deep", action="store_true", help="Aggressive deep-dive mode (threat-model only)"
+    )
+    p_run.add_argument("--base", metavar="SHA", help="Base commit SHA (security-review only)")
+    p_run.add_argument("--head", metavar="SHA", help="Head commit SHA (security-review only)")
+    p_run.add_argument(
+        "--model",
+        metavar="MODEL",
         help="Model ID (default: auto-detect for lmstudio; gpt-5.6 for openai; gemini-3.8-flash for gemini; "
-             f"{_models.SCAN_MODEL} for claude, or THREATLINT_SCAN_MODEL; exact Bedrock ID for bedrock; "
-             "gpt-6-sol for daybreak; fixed Bedrock Daybreak Blue ID for daybreak-bedrock)")
-    p_run.add_argument("--provider", metavar="PROVIDER", default="lmstudio",
+        f"{_models.SCAN_MODEL} for claude, or THREATLINT_SCAN_MODEL; exact Bedrock ID for bedrock; "
+        "gpt-6-sol for daybreak; fixed Bedrock Daybreak Blue ID for daybreak-bedrock)",
+    )
+    p_run.add_argument(
+        "--provider",
+        metavar="PROVIDER",
+        default="lmstudio",
         choices=list(_RUN_PROVIDERS),
         help="LLM provider: lmstudio (default), openai, gemini (Google AI Studio key), claude, claude-code, codex, copilot (signed-in CLI), bedrock (Claude), "
-             "daybreak (OpenAI API), or daybreak-bedrock (Amazon Bedrock)")
-    p_run.add_argument("--daybreak-blue", action="store_true",
-        help="Enable approved Daybreak Blue access for --provider codex (uses gpt-6-sol unless --model is set)")
-    p_run.add_argument("--api-key", metavar="KEY", dest="api_key",
-        help="API key for the provider (or set OPENAI_API_KEY / GEMINI_API_KEY / ANTHROPIC_API_KEY / AWS_BEARER_TOKEN_BEDROCK / BEDROCK_API_KEY)")
-    p_run.add_argument("--bedrock-region", metavar="REGION",
-        help="Bedrock AWS region (default: AWS_REGION / AWS_DEFAULT_REGION, then ~/.claude/settings.json env, then us-east-1)")
-    p_run.add_argument("--base-url", metavar="URL", default="http://localhost:1234/v1",
-        help="LM Studio API base URL (default: http://localhost:1234/v1)")
-    p_run.add_argument("--output-dir", metavar="DIR",
-        help="Directory for the output report (default: repository root)")
-    p_run.add_argument("--resolve-avits", action="store_true",
-        help="Review --avit/--isst findings, attach reports, apply verdicts, and open eligible fix PRs (requires --yes)")
-    p_run.add_argument("--no-fix-pr", action="store_true",
-        help="Skip pull requests for proposed fixes during --resolve-avits")
-    p_run.add_argument("--isst", metavar="ISST", action="append", default=[],
-        help="ServiceNow ISST record whose repository and branch identify associated AVITs (repeatable; with --resolve-avits)")
-    p_run.add_argument("--yes", action="store_true",
-        help="Apply --resolve-avits without prompting after each verified verdict")
-    p_run.add_argument("--semgrep-deployment", metavar="SLUG",
-        help="Semgrep deployment slug or ID when the token can access several (with --resolve-avits)")
-    p_run.add_argument("--semgrep-rule-hash-id", metavar="HASH",
-        help="Authoritative Secrets ruleHashId for Semgrep correlation (with --resolve-avits)")
+        "daybreak (OpenAI API), or daybreak-bedrock (Amazon Bedrock)",
+    )
+    p_run.add_argument(
+        "--daybreak-blue",
+        action="store_true",
+        help="Enable approved Daybreak Blue access for --provider codex (uses gpt-6-sol unless --model is set)",
+    )
+    p_run.add_argument(
+        "--api-key",
+        metavar="KEY",
+        dest="api_key",
+        help="API key for the provider (or set OPENAI_API_KEY / GEMINI_API_KEY / ANTHROPIC_API_KEY / AWS_BEARER_TOKEN_BEDROCK / BEDROCK_API_KEY)",
+    )
+    p_run.add_argument(
+        "--bedrock-region",
+        metavar="REGION",
+        help="Bedrock AWS region (default: AWS_REGION / AWS_DEFAULT_REGION, then ~/.claude/settings.json env, then us-east-1)",
+    )
+    p_run.add_argument(
+        "--base-url",
+        metavar="URL",
+        default="http://localhost:1234/v1",
+        help="LM Studio API base URL (default: http://localhost:1234/v1)",
+    )
+    p_run.add_argument(
+        "--output-dir",
+        metavar="DIR",
+        help="Directory for the output report (default: repository root)",
+    )
+    p_run.add_argument(
+        "--resolve-avits",
+        action="store_true",
+        help="Review --avit/--isst findings, attach reports, apply verdicts, and open eligible fix PRs (requires --yes)",
+    )
+    p_run.add_argument(
+        "--no-fix-pr",
+        action="store_true",
+        help="Skip pull requests for proposed fixes during --resolve-avits",
+    )
+    p_run.add_argument(
+        "--isst",
+        metavar="ISST",
+        action="append",
+        default=[],
+        help="ServiceNow ISST record whose repository and branch identify associated AVITs (repeatable; with --resolve-avits)",
+    )
+    p_run.add_argument(
+        "--yes",
+        action="store_true",
+        help="Apply --resolve-avits without prompting after each verified verdict",
+    )
+    p_run.add_argument(
+        "--semgrep-deployment",
+        metavar="SLUG",
+        help="Semgrep deployment slug or ID when the token can access several (with --resolve-avits)",
+    )
+    p_run.add_argument(
+        "--semgrep-rule-hash-id",
+        metavar="HASH",
+        help="Authoritative Secrets ruleHashId for Semgrep correlation (with --resolve-avits)",
+    )
     add_avit_arguments(p_run)
 
     # one-pager
-    p_one = sub.add_parser("one-pager", help="Write the one-page PDF summary of a Finding Review report")
+    p_one = sub.add_parser(
+        "one-pager", help="Write the one-page PDF summary of a Finding Review report"
+    )
     p_one.add_argument("report", help="Finding Review Markdown report")
     p_one.add_argument("out", help="PDF to write")
     p_one.add_argument("--avit", default="", help="Summarize the finding that names this AVIT")
-    p_one.add_argument("--finding", default="", help="Summarize this finding ID (for example FP-001)")
+    p_one.add_argument(
+        "--finding", default="", help="Summarize this finding ID (for example FP-001)"
+    )
 
     # list
     sub.add_parser("list", help="List bundled agents and commands")
@@ -300,52 +480,75 @@ def build_parser() -> argparse.ArgumentParser:
     p_un.add_argument("--local", action="store_true", help="Target the repository install")
     p_un.add_argument("--directory", metavar="DIR", help="Target repo directory when using --local")
     p_un_client = p_un.add_mutually_exclusive_group()
-    p_un_client.add_argument("--copilot", action="store_true", help="Remove owned Copilot agents and skills")
-    p_un_client.add_argument("--codex", action="store_true", help="Remove owned Codex agent skills and workflows")
+    p_un_client.add_argument(
+        "--copilot", action="store_true", help="Remove owned Copilot agents and skills"
+    )
+    p_un_client.add_argument(
+        "--codex", action="store_true", help="Remove owned Codex agent skills and workflows"
+    )
     p_un.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt")
     p_un.add_argument("-q", "--quiet", action="store_true", help="Suppress file-by-file output")
 
     # guard / ide
     from threatlint.guard import add_guard_parser
     from threatlint.ide import add_ide_parser
+
     add_guard_parser(sub)
     add_ide_parser(sub)
     add_avit_parser(sub)
     from threatlint.avit_orchestrator import add_orchestrator_parser
+
     add_orchestrator_parser(sub)
     from threatlint.aws_login import add_aws_parser
+
     add_aws_parser(sub)
     from threatlint.ado_login import add_ado_parser
+
     add_ado_parser(sub)
     from threatlint.bitbucket_login import add_bitbucket_parser
+
     add_bitbucket_parser(sub)
     from threatlint.gitlab_login import add_gitlab_parser
+
     add_gitlab_parser(sub)
     from threatlint.github_app import add_github_parser
+
     add_github_parser(sub)
     from threatlint.semgrep_platform import add_semgrep_parser
+
     add_semgrep_parser(sub)
     from threatlint.abap_scanner import add_abap_parser
+
     add_abap_parser(sub)
     from threatlint.mobsf_ruleset import add_mobsf_parser
+
     add_mobsf_parser(sub)
     from threatlint.setup_wizard import add_setup_parser
+
     add_setup_parser(sub)
     from threatlint.sctask import add_sctask_parser
+
     add_sctask_parser(sub)
     from threatlint.isst_cli import add_isst_parser
+
     add_isst_parser(sub)
     from threatlint.sidekick.cli import add_sidekick_parser
+
     add_sidekick_parser(sub)
     from threatlint.integrations.cli import add_parsers as add_integration_parsers
+
     add_integration_parsers(sub)
     from threatlint.redteam.cli import add_redteam_parser
+
     add_redteam_parser(sub)
     from threatlint.assurance.cli import add_assure_parser
+
     add_assure_parser(sub)
     from threatlint.security_scanner.cli import add_security_scanner_parser
+
     add_security_scanner_parser(sub)
     from threatlint.detect_xshell.cli import add_detect_xshell_parser
+
     add_detect_xshell_parser(sub)
 
     return parser
@@ -353,71 +556,85 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _cmd_semgrep(args: argparse.Namespace) -> int:
     from threatlint.semgrep_platform import cmd_semgrep
+
     return cmd_semgrep(args)
 
 
 def _cmd_setup(args: argparse.Namespace) -> int:
     from threatlint.setup_wizard import cmd_setup
+
     return cmd_setup(args)
 
 
 def _cmd_sidekick(args: argparse.Namespace) -> int:
     from threatlint.sidekick.cli import cmd_sidekick
+
     return cmd_sidekick(args)
 
 
 def _cmd_one_pager(args: argparse.Namespace) -> int:
     from threatlint.one_pager import main as one_pager  # noqa: PLC0415
+
     return one_pager([args.report, args.out, "--avit", args.avit, "--finding", args.finding])
 
 
 def _cmd_sctask(args: argparse.Namespace) -> int:
     from threatlint.sctask import cmd_sctask
+
     return cmd_sctask(args)
 
 
 def _cmd_isst(args: argparse.Namespace) -> int:
     from threatlint.isst_cli import cmd_isst
+
     return cmd_isst(args)
 
 
 def _cmd_assure(args: argparse.Namespace) -> int:
     from threatlint.assurance.cli import cmd_assure
+
     return cmd_assure(args)
 
 
 def _cmd_ado(args: argparse.Namespace) -> int:
     from threatlint.ado_login import cmd_ado
+
     return cmd_ado(args)
 
 
 def _cmd_bitbucket(args: argparse.Namespace) -> int:
     from threatlint.bitbucket_login import cmd_bitbucket
+
     return cmd_bitbucket(args)
 
 
 def _cmd_gitlab(args: argparse.Namespace) -> int:
     from threatlint.gitlab_login import cmd_gitlab
+
     return cmd_gitlab(args)
 
 
 def _cmd_github(args: argparse.Namespace) -> int:
     from threatlint.github_app import cmd_github
+
     return cmd_github(args)
 
 
 def _cmd_aws(args: argparse.Namespace) -> int:
     from threatlint.aws_login import cmd_aws
+
     return cmd_aws(args)
 
 
 def _cmd_redteam(args: argparse.Namespace) -> int:
     from threatlint.redteam.cli import cmd_redteam
+
     return cmd_redteam(args)
 
 
 def _cmd_orchestrator(args: argparse.Namespace) -> int:
     from threatlint.avit_orchestrator import cmd_orchestrator
+
     return cmd_orchestrator(args)
 
 
@@ -441,8 +658,29 @@ def main() -> None:
         # Each CLI invocation is its own process; nested clone/Sidekick credential
         # lookups must use the same selected profile as ServiceNow and Semgrep.
         os.environ["THREATLINT_AWS_PROFILE"] = args.aws_profile
-    commands = {"guard": cmd_guard, "ide": cmd_ide, "run": cmd_run, "install": cmd_install,
-                "list": cmd_list, "uninstall": cmd_uninstall, "avit": cmd_avit, "aws": _cmd_aws, "ado": _cmd_ado, "bitbucket": _cmd_bitbucket, "gitlab": _cmd_gitlab, "github": _cmd_github, "semgrep": _cmd_semgrep, "setup": _cmd_setup, "sctask": _cmd_sctask, "isst": _cmd_isst, "one-pager": _cmd_one_pager, "sidekick": _cmd_sidekick, "orchestrator": _cmd_orchestrator, "redteam": _cmd_redteam, "assure": _cmd_assure}
+    commands = {
+        "guard": cmd_guard,
+        "ide": cmd_ide,
+        "run": cmd_run,
+        "install": cmd_install,
+        "list": cmd_list,
+        "uninstall": cmd_uninstall,
+        "avit": cmd_avit,
+        "aws": _cmd_aws,
+        "ado": _cmd_ado,
+        "bitbucket": _cmd_bitbucket,
+        "gitlab": _cmd_gitlab,
+        "github": _cmd_github,
+        "semgrep": _cmd_semgrep,
+        "setup": _cmd_setup,
+        "sctask": _cmd_sctask,
+        "isst": _cmd_isst,
+        "one-pager": _cmd_one_pager,
+        "sidekick": _cmd_sidekick,
+        "orchestrator": _cmd_orchestrator,
+        "redteam": _cmd_redteam,
+        "assure": _cmd_assure,
+    }
     # Integration commands (built-in and plugin) register their own handler.
     handler = commands.get(args.command) or getattr(args, "integration_handler", None)
     if handler is None:

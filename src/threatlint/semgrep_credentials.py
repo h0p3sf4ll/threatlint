@@ -13,7 +13,9 @@ def settings_path() -> Path:
         return Path(explicit).expanduser()
     xdg = os.environ.get("XDG_CONFIG_HOME")
     candidate = Path(xdg) / ".semgrep" / "settings.yml" if xdg else None
-    return candidate if candidate and candidate.exists() else Path.home() / ".semgrep" / "settings.yml"
+    return (
+        candidate if candidate and candidate.exists() else Path.home() / ".semgrep" / "settings.yml"
+    )
 
 
 def native_token() -> tuple[str, str]:
@@ -32,7 +34,10 @@ def native_token() -> tuple[str, str]:
     matches = re.findall(r"(?m)^api_token\s*:\s*([^\r\n]*)", text)
     if len(matches) != 1:
         return "", ""
-    match = re.fullmatch(r"\s*(?:'([A-Za-z0-9._~+/=-]{20,200})'|\"([A-Za-z0-9._~+/=-]{20,200})\"|([A-Za-z0-9._~+/=-]{20,200}))(?:\s+#.*)?\s*", matches[0])
+    match = re.fullmatch(
+        r"\s*(?:'([A-Za-z0-9._~+/=-]{20,200})'|\"([A-Za-z0-9._~+/=-]{20,200})\"|([A-Za-z0-9._~+/=-]{20,200}))(?:\s+#.*)?\s*",
+        matches[0],
+    )
     if not match:
         return "", ""
     return next(value for value in match.groups() if value), str(path)

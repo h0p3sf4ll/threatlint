@@ -22,13 +22,44 @@ LANGUAGE_EXTENSIONS = {
 
 
 TEXT_EXTENSIONS = set().union(*LANGUAGE_EXTENSIONS.values()) | {
-    ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env", ".properties",
-    ".sh", ".bash", ".zsh", ".ps1", ".tf", ".tfvars", ".xml", ".html", ".md", ".txt",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".ini",
+    ".cfg",
+    ".conf",
+    ".env",
+    ".properties",
+    ".sh",
+    ".bash",
+    ".zsh",
+    ".ps1",
+    ".tf",
+    ".tfvars",
+    ".xml",
+    ".html",
+    ".md",
+    ".txt",
 }
 
 
-SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build",
-             ".tox", ".mypy_cache", ".pytest_cache", "release", "vendor", "target", ".next"}
+SKIP_DIRS = {
+    ".git",
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "dist",
+    "build",
+    ".tox",
+    ".mypy_cache",
+    ".pytest_cache",
+    "release",
+    "vendor",
+    "target",
+    ".next",
+}
 
 
 MAX_FILE_BYTES = 1_000_000
@@ -75,7 +106,9 @@ def _file_suppressions(lines: Sequence[str]) -> set[str]:
     return ignored
 
 
-def _rule_findings(rule: Rule, regex: re.Pattern[str], lines: Sequence[str], path: str) -> Iterable[Finding]:
+def _rule_findings(
+    rule: Rule, regex: re.Pattern[str], lines: Sequence[str], path: str
+) -> Iterable[Finding]:
     for index, line in enumerate(lines):
         if len(line) > MAX_LINE_CHARS:
             continue
@@ -85,11 +118,25 @@ def _rule_findings(rule: Rule, regex: re.Pattern[str], lines: Sequence[str], pat
             continue
         # No snippet carries a secret value, whichever rule it belongs to: cut before the first one.
         secrets = [match.start()] if rule.id.startswith("TL-SECRET") else []
-        secrets += [found.start() for secret, pattern in _COMPILED_RULES if secret.id.startswith("TL-SECRET")
-                    for found in [pattern.search(line)] if found]
+        secrets += [
+            found.start()
+            for secret, pattern in _COMPILED_RULES
+            if secret.id.startswith("TL-SECRET")
+            for found in [pattern.search(line)]
+            if found
+        ]
         snippet = line[: min(secrets)].strip() + " [redacted]" if secrets else line.strip()
-        yield Finding(rule.id, rule.severity, path, index + 1, match.start() + 1,
-                      rule.message, rule.fix, rule.cwe, snippet[:SNIPPET_CHARS])
+        yield Finding(
+            rule.id,
+            rule.severity,
+            path,
+            index + 1,
+            match.start() + 1,
+            rule.message,
+            rule.fix,
+            rule.cwe,
+            snippet[:SNIPPET_CHARS],
+        )
 
 
 def scan_text(text: str, path: str = "<memory>", language: str | None = None) -> list[Finding]:
@@ -97,10 +144,12 @@ def scan_text(text: str, path: str = "<memory>", language: str | None = None) ->
     lang = language or _language(Path(path))
     lines = text.splitlines()
     file_ignored = _file_suppressions(lines)
-    findings = [finding
-                for rule, regex in _COMPILED_RULES
-                if (ANY in rule.languages or lang in rule.languages) and rule.id not in file_ignored
-                for finding in _rule_findings(rule, regex, lines, path)]
+    findings = [
+        finding
+        for rule, regex in _COMPILED_RULES
+        if (ANY in rule.languages or lang in rule.languages) and rule.id not in file_ignored
+        for finding in _rule_findings(rule, regex, lines, path)
+    ]
     findings.sort(key=lambda f: (f.path, f.line, -_rank(f.severity)))
     return findings
 

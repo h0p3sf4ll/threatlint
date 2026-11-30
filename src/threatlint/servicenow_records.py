@@ -6,15 +6,23 @@ import re
 from collections.abc import Callable
 
 MAX_FIELD_CHARS = 4000
-SKIPPED_FIELDS = frozenset({"sys_tags", "sys_mod_count", "sys_domain", "sys_domain_path", "sys_class_name"})
+SKIPPED_FIELDS = frozenset(
+    {"sys_tags", "sys_mod_count", "sys_domain", "sys_domain_path", "sys_class_name"}
+)
 CONTEXT_FIELDS = {
     "scm_tool": ("SCM Tool", ("scmtool", "scm", "sourcecontrol", "scmprovider")),
-    "organization": ("Organization Name", ("organizationname", "organisationname", "orgname", "organization", "scmorganization")),
+    "organization": (
+        "Organization Name",
+        ("organizationname", "organisationname", "orgname", "organization", "scmorganization"),
+    ),
     "project": ("Project Name", ("projectname", "scmproject", "project")),
     "repository": ("Repository", ("repository", "repositoryname", "reponame", "repo")),
     "branch": ("Project Branch", ("projectbranch", "branch", "branchname", "scmbranch")),
     "file_path": ("File Path", ("filepath", "sourcefile", "filename", "file", "location")),
-    "finding_source": ("Security Finding Source", ("securityfindingsource", "findingsource", "securitysource")),
+    "finding_source": (
+        "Security Finding Source",
+        ("securityfindingsource", "findingsource", "securitysource"),
+    ),
     "rule": ("Rule", ("rule", "ruleid", "rulename", "checkid", "policy", "vulnerability")),
     "line": ("Line Number", ("linenumber", "line", "startline")),
 }
@@ -28,10 +36,14 @@ def field_value(raw, limit: int = MAX_FIELD_CHARS) -> str:
     return str(value).strip()[:limit]
 
 
-def flatten(record: dict, value_of: Callable = field_value, skipped=SKIPPED_FIELDS) -> dict[str, str]:
+def flatten(
+    record: dict, value_of: Callable = field_value, skipped=SKIPPED_FIELDS
+) -> dict[str, str]:
     fields = {
-        name: value_of(raw) for name, raw in record.items()
-        if name not in skipped and not (
+        name: value_of(raw)
+        for name, raw in record.items()
+        if name not in skipped
+        and not (
             name.startswith("sys_") and name not in ("sys_id", "sys_created_on", "sys_updated_on")
         )
     }
@@ -67,8 +79,11 @@ def normalized(name: str) -> str:
 
 
 def avit_context(
-    fields: dict[str, str], labels: dict[str, str] | None = None, *,
-    context_fields: dict = CONTEXT_FIELDS, normalize: Callable = normalized,
+    fields: dict[str, str],
+    labels: dict[str, str] | None = None,
+    *,
+    context_fields: dict = CONTEXT_FIELDS,
+    normalize: Callable = normalized,
 ) -> dict[str, str]:
     """Resolve form labels first, then normalized custom and standard column names."""
     by_name = {normalize(name): value for name, value in fields.items()}

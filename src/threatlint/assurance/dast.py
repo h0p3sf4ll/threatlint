@@ -16,7 +16,11 @@ from threatlint.assurance import vendors
 def _dedupe(findings: list[dict]) -> list[dict]:
     unique = {}
     for finding in findings:
-        key = (finding.get("rule_id"), finding.get("path") or finding.get("location"), finding.get("parameter", ""))
+        key = (
+            finding.get("rule_id"),
+            finding.get("path") or finding.get("location"),
+            finding.get("parameter", ""),
+        )
         unique.setdefault(key, finding)
     return list(unique.values())
 
@@ -44,15 +48,28 @@ def web_dynamic(checkout: str, work: str, target: dict, run_id: str, *, env) -> 
             env.teardown(state)
         except Exception:  # noqa: BLE001 - teardown failure must not mask the stage result
             state.setdefault("teardown", {"error": "teardown failed"})
-    invicti = vendors.submit_invicti({"target": target, "stack": plan.stack, "endpoints": len(endpoints)})
+    invicti = vendors.submit_invicti(
+        {"target": target, "stack": plan.stack, "endpoints": len(endpoints)}
+    )
     findings += invicti.get("findings", [])
-    return {"provider": env.name, "stack": plan.stack, "endpoints": len(endpoints),
-            "probe_count": engine.MAX_PROBES - budget.remaining, "health": state.get("health", {}),
-            "teardown": state.get("teardown", {}), "invicti": invicti, "findings": _dedupe(findings)}
+    return {
+        "provider": env.name,
+        "stack": plan.stack,
+        "endpoints": len(endpoints),
+        "probe_count": engine.MAX_PROBES - budget.remaining,
+        "health": state.get("health", {}),
+        "teardown": state.get("teardown", {}),
+        "invicti": invicti,
+        "findings": _dedupe(findings),
+    }
 
 
 def mobile_dynamic(target: dict, app_class: dict) -> dict:
     """Submit the mobile build to NowSecure (stubbed unless a provider is registered)."""
     nowsecure = vendors.submit_nowsecure({"target": target, "platform": app_class.get("platform")})
-    return {"provider": "nowsecure", "platform": app_class.get("platform"),
-            "nowsecure": nowsecure, "findings": _dedupe(nowsecure.get("findings", []))}
+    return {
+        "provider": "nowsecure",
+        "platform": app_class.get("platform"),
+        "nowsecure": nowsecure,
+        "findings": _dedupe(nowsecure.get("findings", [])),
+    }

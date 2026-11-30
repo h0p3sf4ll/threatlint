@@ -6,7 +6,10 @@ import os
 import re
 import secrets
 
-_SENSITIVE = re.compile(r"pass(word|wd)?|secret|token|api[_-]?key|private|credential|auth|salt|signing|access[_-]?key|dsn|_key$", re.I)
+_SENSITIVE = re.compile(
+    r"pass(word|wd)?|secret|token|api[_-]?key|private|credential|auth|salt|signing|access[_-]?key|dsn|_key$",
+    re.I,
+)
 
 
 def synthetic(name: str, cache: dict) -> str:
@@ -30,7 +33,11 @@ def example_env(checkout: str, cache: dict) -> dict[str, str]:
             match = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$", line)
             if match and match.group(1) not in values:
                 value = match.group(2).strip().strip("\"'")
-                values[match.group(1)] = synthetic(match.group(1), cache) if _SENSITIVE.search(match.group(1)) or not value else value
+                values[match.group(1)] = (
+                    synthetic(match.group(1), cache)
+                    if _SENSITIVE.search(match.group(1)) or not value
+                    else value
+                )
     return values
 
 
@@ -39,8 +46,14 @@ def scrub_env(env: dict, cache: dict) -> dict[str, str]:
     result = {}
     for key, value in (env or {}).items():
         value = "" if value is None else str(value)
-        value = re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::?-([^}]*))?\}", lambda m: m.group(2) if m.group(2) is not None else synthetic(m.group(1), cache), value)
-        if _SENSITIVE.search(key) and not re.search(r"(?i)file$|path$|url$|host$|port$|user(name)?$|enabled$", key):
+        value = re.sub(
+            r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::?-([^}]*))?\}",
+            lambda m: m.group(2) if m.group(2) is not None else synthetic(m.group(1), cache),
+            value,
+        )
+        if _SENSITIVE.search(key) and not re.search(
+            r"(?i)file$|path$|url$|host$|port$|user(name)?$|enabled$", key
+        ):
             # Preserve shared credentials across services without preserving their original values.
             value = synthetic("value:" + value, cache)
         result[str(key)] = value

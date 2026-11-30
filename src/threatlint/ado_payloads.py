@@ -23,7 +23,10 @@ def validation_request(organization: str, pat: str) -> urllib.request.Request:
         raise AdoLoginError("That does not look like an Azure DevOps PAT")
     return urllib.request.Request(
         f"https://dev.azure.com/{urllib.parse.quote(organization)}/_apis/projects?$top=1&api-version=7.1",
-        headers={"Authorization": "Basic " + base64.b64encode(f":{pat}".encode()).decode(), "Accept": "application/json"},
+        headers={
+            "Authorization": "Basic " + base64.b64encode(f":{pat}".encode()).decode(),
+            "Accept": "application/json",
+        },
     )
 
 
@@ -32,7 +35,9 @@ def store_records(data: object) -> dict[str, dict]:
     if not isinstance(data, dict):
         return {}
     if isinstance(data.get("organizations"), dict):
-        return {key: value for key, value in data["organizations"].items() if isinstance(value, dict)}
+        return {
+            key: value for key, value in data["organizations"].items() if isinstance(value, dict)
+        }
     if data.get("storage"):
         return {str(data.get("organization") or "").lower(): {**data, "keyring_user": "pat"}}
     return {}
