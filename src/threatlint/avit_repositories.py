@@ -19,8 +19,6 @@ from threatlint import tls
 from threatlint.kernel import transport
 from threatlint.servicenow_records import MAX_FIELD_CHARS
 
-_REDIRECTS = (301, 302, 303, 307, 308)
-
 
 def _open(request, timeout):
     """urllib resends Authorization on redirect; the ADO credential must reach only dev.azure.com."""
@@ -227,7 +225,7 @@ def repository_removed(target: dict[str, str]) -> bool:
             f"https://dev.azure.com/{quote(target['organization'])}/_apis/git/repositories?api-version=7.1"
         ).get("value", [])
     except urllib.error.HTTPError as exc:
-        if exc.code in _REDIRECTS:
+        if exc.code in transport.REDIRECT_STATUSES:
             raise ResolveError(
                 f"Azure DevOps redirected the repository listing for {target['organization']} "
                 f"(HTTP {exc.code}) and the credential was not sent on; cannot confirm removal"

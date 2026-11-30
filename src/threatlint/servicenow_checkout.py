@@ -441,9 +441,6 @@ def sparse_clone(git, target, directory, file_path, env, *, error_type):
     return result
 
 
-_REDIRECT_STATUS = (301, 302, 303, 307, 308)
-
-
 class _ListingRedirected(Exception):
     def __init__(self, status: int) -> None:
         super().__init__(status)
@@ -490,7 +487,7 @@ def ado_folder_download(target, directory, file_path, *, git_credential, error_t
                 {"scopePath": folder, "recursionLevel": "OneLevel"}, "application/json", refusing
             )
         except urllib.error.HTTPError as exc:
-            if exc.code not in _REDIRECT_STATUS:
+            if exc.code not in transport.REDIRECT_STATUSES:
                 raise
             exc.close()
             raise _ListingRedirected(exc.code) from None

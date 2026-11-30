@@ -56,9 +56,6 @@ def _keyring():
     return secret_store.optional_keyring("THREATLINT_PROFILE_WORKER")
 
 
-_REDIRECTS = (301, 302, 303, 307, 308)
-
-
 def _urlopen(request, timeout):
     """urllib forwards Authorization on redirect; the PAT must reach only dev.azure.com."""
     from threatlint.tls import ssl_context  # noqa: PLC0415
@@ -77,7 +74,7 @@ def validate(organization: str, pat: str, opener=_urlopen) -> None:
                     f"Azure DevOps did not accept the PAT for {organization}. {PAT_HELP}"
                 )
     except urllib.error.HTTPError as exc:
-        if exc.code in _REDIRECTS:
+        if exc.code in transport.REDIRECT_STATUSES:
             raise AdoLoginError(
                 f"Azure DevOps redirected the PAT check (HTTP {exc.code}) and the PAT was not sent on"
             ) from exc

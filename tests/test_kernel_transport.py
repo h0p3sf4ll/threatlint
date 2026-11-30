@@ -227,3 +227,27 @@ def test_given_a_fresh_interpreter_when_the_kernel_is_imported_then_no_other_thr
     assert result.stdout.strip() == str(
         ["threatlint", "threatlint.kernel", "threatlint.kernel.transport"]
     )
+
+
+def test_given_the_redirect_statuses_when_compared_with_urllib_then_they_are_the_codes_its_handler_follows():
+    from threatlint.kernel import transport
+
+    followed = tuple(
+        code
+        for code in range(300, 400)
+        if hasattr(urllib.request.HTTPRedirectHandler, f"http_error_{code}")
+    )
+
+    assert transport.REDIRECT_STATUSES == followed == (301, 302, 303, 307, 308)
+
+
+def test_given_the_package_sources_when_read_then_only_the_transport_spells_out_the_redirect_statuses():
+    package = SRC / "threatlint"
+    spelled = sorted(
+        path.relative_to(package).as_posix()
+        for path in package.rglob("*.py")
+        if "data" not in path.relative_to(package).parts[:1]
+        and "301, 302, 303, 307, 308" in path.read_text(encoding="utf-8")
+    )
+
+    assert spelled == ["kernel/transport.py"]

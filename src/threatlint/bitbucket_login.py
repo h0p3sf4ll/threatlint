@@ -103,9 +103,6 @@ def authorization(provider: str, token: str, email: str = "", *, git: bool = Fal
     )
 
 
-_REDIRECTS = (301, 302, 303, 307, 308)
-
-
 def _urlopen(request, timeout):
     # urllib forwards Authorization on redirect; the token must reach only the validated server.
     return transport.no_redirect_opener(tls.ssl_context()).open(request, timeout=timeout)
@@ -148,7 +145,7 @@ def validate(
             if response.status != 200 or not response.read(1 << 20).lstrip().startswith(b"{"):
                 raise BitbucketLoginError(f"Bitbucket did not accept the token. {TOKEN_HELP}")
     except urllib.error.HTTPError as exc:
-        if exc.code in _REDIRECTS:
+        if exc.code in transport.REDIRECT_STATUSES:
             raise BitbucketLoginError(
                 f"Bitbucket redirected the token check (HTTP {exc.code}) and the token was not "
                 "sent on; use the server's direct base URL"

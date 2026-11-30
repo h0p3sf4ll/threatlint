@@ -23,6 +23,10 @@ if TYPE_CHECKING:
     import ssl
 
 
+# The 3xx statuses urllib's redirect handler acts on, so the ones a refused redirect raises as an HTTPError.
+REDIRECT_STATUSES = (301, 302, 303, 307, 308)
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     """Refuses every redirect; urllib then raises the 3xx as an HTTPError."""
 

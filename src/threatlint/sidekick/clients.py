@@ -22,7 +22,6 @@ from threatlint.tls import ssl_context
 
 ADO_API = "7.1"
 RETRY_STATUS = (429, 500, 502, 503, 504)
-REDIRECT_STATUS = (301, 302, 303, 307, 308)
 
 
 class SidekickError(RuntimeError):
@@ -65,7 +64,7 @@ def _http(
             with opener.open(request, timeout=timeout) as response:
                 return response.status, dict(response.headers), response.read()
         except urllib.error.HTTPError as exc:
-            if exc.code in REDIRECT_STATUS:
+            if exc.code in transport.REDIRECT_STATUSES:
                 exc.close()
                 raise _Redirected(
                     f"HTTP {exc.code} from {urllib.parse.urlsplit(url).netloc}: "

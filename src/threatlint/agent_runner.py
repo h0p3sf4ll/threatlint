@@ -98,9 +98,6 @@ class _StreamTurn:
         return message
 
 
-_REDIRECTS = (301, 302, 303, 307, 308)
-
-
 def _open(request, timeout):
     """urllib resends Authorization on redirect; the key must reach only the configured model server."""
     from threatlint.kernel import transport
@@ -111,6 +108,8 @@ def _open(request, timeout):
 def _stream_turn(base_url: str, model: str, messages: list[dict], api_key: str) -> _StreamTurn:
     import urllib.error
     import urllib.request as _req
+
+    from threatlint.kernel import transport
 
     body = _json.dumps(
         {
@@ -136,7 +135,7 @@ def _stream_turn(base_url: str, model: str, messages: list[dict], api_key: str) 
                 for line in lines:
                     turn.feed_line(line)
     except urllib.error.HTTPError as exc:
-        if exc.code in _REDIRECTS:
+        if exc.code in transport.REDIRECT_STATUSES:
             raise RuntimeError(
                 f"Model request failed: the model server answered with a redirect (HTTP {exc.code}), "
                 "which is not followed"
