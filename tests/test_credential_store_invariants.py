@@ -1,0 +1,663 @@
+"""Feature: the five credential stores keep their bytes, logout contracts and keyring rules.
+
+Characterisation pins for ado.json, gitlab.json, bitbucket.json, semgrep.json and the ServiceNow file
+the setup wizard writes: the exact bytes and key order on each platform, how logout answers and what
+it rewrites, what a failing keyring does, which keyring user each store reads, and which kill switch
+each store obeys. The login validators' redirect handling is pinned too, against loopback servers.
+Every scenario uses a private home, a fake keyring (or none) and no network.
+"""
+
+from __future__ import annotations
+
+import os
+import ssl
+import stat
+import sys
+import threading
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from threatlint import ado_login, org_config, setup_wizard
+from threatlint import bitbucket_login as bl
+from threatlint import gitlab_login as gl
+from threatlint import semgrep_platform as sp
+from threatlint.sidekick import clients
+
+PAT = "synthetic-ado-pat-0123456789"
+TOKEN = "synthetic-store-token-0123456789"
+GITLAB_BASE = "https://gitlab.corp.example"
+BITBUCKET_DC = "https://bitbucket.example.test/ctx"
+
+
+class FakeKeyring:
+    """An OS credential store stand-in; it records every call."""
+
+    def __init__(self, *, fail_set: bool = False, fail_delete: bool = False):
+        self.passwords: dict[tuple[str, str], str] = {}
+        self.reads: list[tuple[str, str]] = []
+        self.deleted: list[tuple[str, str]] = []
+        self.fail_set = fail_set
+        self.fail_delete = fail_delete
+
+    def get_keyring(self):
+        return self
+
+    def set_password(self, service, user, secret):
+        if self.fail_set:
+            raise RuntimeError("keyring locked")
+        self.passwords[(service, user)] = secret
+
+    def get_password(self, service, user):
+        self.reads.append((service, user))
+        return self.passwords.get((service, user))
+
+    def delete_password(self, service, user):
+        self.deleted.append((service, user))
+        if self.fail_delete:
+            raise RuntimeError("already gone")
+        self.passwords.pop((service, user), None)
+
+
+@pytest.fixture(autouse=True)
+def homes(tmp_path, monkeypatch):
+    """Private homes, no kill switch, no ambient credentials, and no importable keyring."""
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    monkeypatch.setenv("HOME", str(profile))
+    monkeypatch.setenv("USERPROFILE", str(profile))
+    monkeypatch.setenv("THREATLINT_HOME", str(tmp_path / "threatlint-home"))
+    for name in (
+        "THREATLINT_NO_KEYRING",
+        "THREATLINT_PROFILE_WORKER",
+        "SEMGREP_APP_TOKEN",
+        *ado_login.ENV_NAMES,
+        *org_config.ENV.values(),
+        gl.ENV_TOKEN,
+        gl.ENV_URL,
+        bl.ENV_TOKEN,
+        bl.ENV_EMAIL,
+        bl.ENV_URL,
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setitem(sys.modules, "keyring", None)
+    return profile
+
+
+def _use_keyring(monkeypatch, keyring: FakeKeyring) -> FakeKeyring:
+    monkeypatch.setitem(sys.modules, "keyring", keyring)
+    return keyring
+
+
+def _text(path: Path) -> str:
+    return path.read_bytes().decode("utf-8")
+
+
+# ── Golden bytes ──────────────────────────────────────────────────────────────
+
+
+def test_given_no_keyring_when_an_ado_pat_is_saved_then_the_file_keeps_legacy_fields_first():
+    assert ado_login.save("Contoso", PAT) == str(ado_login.store_path())
+    record = '{"organization": "Contoso", "storage": "file", "pat": "' + PAT + '"}'
+    assert _text(ado_login.store_path()) == (
+        '{"organization": "Contoso", "storage": "file", "pat": "'
+        + PAT
+        + '", "organizations": {"contoso": '
+        + record
+        + "}}"
+    )
+
+
+def test_given_a_keyring_when_an_ado_pat_is_saved_then_the_file_names_only_the_keyring_user(
+    monkeypatch,
+):
+    keyring = _use_keyring(monkeypatch, FakeKeyring())
+    assert ado_login.save("Contoso", PAT) == "the OS credential store"
+    assert keyring.passwords == {(ado_login.KEYRING_SERVICE, "pat:contoso"): PAT}
+    assert _text(ado_login.store_path()) == (
+        '{"organization": "Contoso", "storage": "keyring", "organizations": {"contoso": '
+        '{"organization": "Contoso", "storage": "keyring", "keyring_user": "pat:contoso"}}}'
+    )
+
+
+def test_given_two_organizations_when_the_first_is_saved_again_then_it_keeps_its_position():
+    ado_login.save("Contoso", PAT)
+    ado_login.save("Fabrikam", "second-" + PAT)
+    ado_login.save("CONTOSO", "third-" + PAT)
+    first = '{"organization": "CONTOSO", "storage": "file", "pat": "third-' + PAT + '"}'
+    second = '{"organization": "Fabrikam", "storage": "file", "pat": "second-' + PAT + '"}'
+    assert _text(ado_login.store_path()) == (
+        '{"organization": "CONTOSO", "storage": "file", "pat": "third-'
+        + PAT
+        + '", "organizations": {"contoso": '
+        + first
+        + ', "fabrikam": '
+        + second
+        + "}}"
+    )
+
+
+def test_given_a_legacy_single_pat_file_when_another_organization_is_saved_then_both_are_kept():
+    path = ado_login.store_path()
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        '{"organization": "Contoso", "storage": "file", "pat": "' + PAT + '"}', encoding="utf-8"
+    )
+    ado_login.save("Fabrikam", "second-" + PAT)
+    legacy = (
+        '{"organization": "Contoso", "storage": "file", "pat": "'
+        + PAT
+        + '", "keyring_user": "pat"}'
+    )
+    second = '{"organization": "Fabrikam", "storage": "file", "pat": "second-' + PAT + '"}'
+    assert _text(path) == (
+        '{"organization": "Contoso", "storage": "file", "pat": "'
+        + PAT
+        + '", "organizations": {"contoso": '
+        + legacy
+        + ', "fabrikam": '
+        + second
+        + "}}"
+    )
+
+
+def test_given_no_keyring_when_a_gitlab_token_is_saved_then_the_file_has_version_and_targets():
+    assert gl.save(TOKEN, base_url=GITLAB_BASE + "/", username="dev") == str(gl.store_path())
+    assert _text(gl.store_path()) == (
+        '{"version": 1, "targets": {"https://gitlab.corp.example": {"provider": "gitlab", '
+        '"baseUrl": "https://gitlab.corp.example", "username": "dev", "storage": "file", '
+        '"token": "' + TOKEN + '"}}}'
+    )
+
+
+def test_given_a_keyring_when_a_gitlab_token_is_saved_then_the_file_names_only_the_keyring_user(
+    monkeypatch,
+):
+    keyring = _use_keyring(monkeypatch, FakeKeyring())
+    assert gl.save(TOKEN) == "the OS credential store"
+    assert keyring.passwords == {(gl.KEYRING_SERVICE, "token:https://gitlab.com"): TOKEN}
+    assert _text(gl.store_path()) == (
+        '{"version": 1, "targets": {"https://gitlab.com": {"provider": "gitlab", '
+        '"baseUrl": "https://gitlab.com", "storage": "keyring", '
+        '"keyring_user": "token:https://gitlab.com"}}}'
+    )
+
+
+def test_given_cloud_and_data_center_tokens_when_saved_then_bitbucket_json_keeps_both_in_order():
+    bl.save("bitbucket", TOKEN, workspace="Acme", email="dev@example.com")
+    bl.save("bitbucket-server", "dc-" + TOKEN, base_url="https://Bitbucket.Example.test/ctx/")
+    assert _text(bl.store_path()) == (
+        '{"version": 1, "targets": {"bitbucket.org/acme": {"provider": "bitbucket", '
+        '"workspace": "Acme", "email": "dev@example.com", "storage": "file", "token": "'
+        + TOKEN
+        + '"}, "https://bitbucket.example.test/ctx": {"provider": "bitbucket-server", '
+        '"baseUrl": "https://bitbucket.example.test/ctx", "storage": "file", "token": "dc-'
+        + TOKEN
+        + '"}}}'
+    )
+
+
+def test_given_a_keyring_when_a_bitbucket_token_is_saved_then_the_file_names_only_the_keyring_user(
+    monkeypatch,
+):
+    keyring = _use_keyring(monkeypatch, FakeKeyring())
+    assert bl.save("bitbucket", TOKEN, workspace="acme") == "the OS credential store"
+    assert keyring.passwords == {(bl.KEYRING_SERVICE, "token:bitbucket.org/acme"): TOKEN}
+    assert _text(bl.store_path()) == (
+        '{"version": 1, "targets": {"bitbucket.org/acme": {"provider": "bitbucket", '
+        '"workspace": "acme", "storage": "keyring", "keyring_user": "token:bitbucket.org/acme"}}}'
+    )
+
+
+def test_given_file_or_keyring_storage_when_a_semgrep_token_is_saved_then_the_record_is_exact(
+    monkeypatch,
+):
+    assert sp.save_token(TOKEN, "example_org") == str(sp.store_path())
+    assert _text(sp.store_path()) == (
+        '{"deployment": "example_org", "storage": "file", "token": "' + TOKEN + '"}'
+    )
+    keyring = _use_keyring(monkeypatch, FakeKeyring())
+    assert sp.save_token(TOKEN) == "the OS credential store"
+    assert keyring.passwords == {(sp.KEYRING_SERVICE, "token"): TOKEN}
+    assert _text(sp.store_path()) == '{"deployment": "", "storage": "keyring"}'
+
+
+def test_given_the_setup_wizard_when_it_saves_servicenow_then_lines_follow_the_platform_newline(
+    tmp_path,
+):
+    path = setup_wizard._save_servicenow("https://acme.service-now.com", "client", TOKEN)
+    assert path == tmp_path / "threatlint-home" / "servicenow.json"
+    text = (
+        '{\n  "instance": "https://acme.service-now.com",\n  "clientId": "client",\n'
+        '  "clientSecret": "' + TOKEN + '"\n}'
+    )
+    # Text mode with default newline translation: CRLF on Windows, LF elsewhere, no final newline.
+    assert path.read_bytes() == text.replace("\n", os.linesep).encode("utf-8")
+
+
+class _OsView:
+    """The os module as setup_wizard sees it, with a chosen os.name and recorded writes."""
+
+    def __init__(self, name):
+        self.name = name
+        self.opened = []
+        self.chmods = []
+
+    def __getattr__(self, attribute):
+        return getattr(os, attribute)
+
+    def open(self, path, flags, mode=0o777):
+        self.opened.append((Path(path), flags, mode))
+        return os.open(path, flags, mode)
+
+    def chmod(self, path, mode):
+        self.chmods.append((Path(path), mode))
+
+
+@pytest.mark.parametrize(("name", "chmods"), [("posix", 1), ("nt", 0)])
+def test_given_an_os_when_the_setup_wizard_saves_servicenow_then_it_is_created_owner_only(
+    monkeypatch, tmp_path, name, chmods
+):
+    view = _OsView(name)
+    monkeypatch.setattr(setup_wizard, "os", view)
+    path = setup_wizard._save_servicenow("https://acme.service-now.com", "client", TOKEN)
+    assert view.opened == [(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)]
+    assert view.chmods == [(path, stat.S_IRUSR | stat.S_IWUSR)] * chmods
+
+
+# ── Logout ────────────────────────────────────────────────────────────────────
+
+
+def test_given_ado_records_when_logging_out_then_it_answers_a_bool_and_unlinks_the_last():
+    assert ado_login.logout() is False
+    assert ado_login.logout("contoso") is False
+    ado_login.save("Contoso", PAT)
+    ado_login.save("Fabrikam", PAT)
+    before = ado_login.store_path().read_bytes()
+    assert ado_login.logout("nobody") is False
+    assert ado_login.store_path().read_bytes() == before
+    assert ado_login.logout("CONTOSO") is True
+    assert list(ado_login._read_store()) == ["fabrikam"]
+    assert ado_login.logout() is True
+    assert not ado_login.store_path().exists()
+
+
+def test_given_gitlab_records_when_logging_out_then_it_answers_how_many_were_removed():
+    assert gl.logout() == 0
+    gl.save(TOKEN)
+    gl.save(TOKEN, base_url=GITLAB_BASE)
+    before = gl.store_path().read_bytes()
+    assert gl.logout(base_url="https://other.example") == 0
+    assert gl.store_path().read_bytes() == before
+    assert gl.logout(base_url=GITLAB_BASE + "/") == 1
+    assert list(gl._read_store()) == ["https://gitlab.com"]
+    gl.save(TOKEN, base_url=GITLAB_BASE)
+    assert gl.logout() == 2
+    assert not gl.store_path().exists()
+
+
+def test_given_bitbucket_records_when_logging_out_then_it_answers_a_bool_and_unlinks_the_last():
+    assert bl.logout() is False
+    bl.save("bitbucket", TOKEN, workspace="acme")
+    bl.save("bitbucket-server", TOKEN, base_url=BITBUCKET_DC)
+    before = bl.store_path().read_bytes()
+    assert bl.logout(workspace="other") is False
+    assert bl.store_path().read_bytes() == before
+    assert bl.logout(workspace="ACME") is True
+    assert list(bl._read_store()) == [BITBUCKET_DC]
+    assert bl.logout(base_url=BITBUCKET_DC + "/") is True
+    assert not bl.store_path().exists()
+
+
+LOGOUTS = {
+    "ado": (
+        ado_login,
+        lambda: ado_login.save("Contoso", PAT),
+        lambda: ado_login.logout(),
+        "pat:contoso",
+    ),
+    "gitlab": (gl, lambda: gl.save(TOKEN), lambda: gl.logout(), "token:https://gitlab.com"),
+    "bitbucket": (
+        bl,
+        lambda: bl.save("bitbucket", TOKEN, workspace="acme"),
+        lambda: bl.logout(),
+        "token:bitbucket.org/acme",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(LOGOUTS))
+def test_given_a_keyring_that_fails_to_delete_when_logging_out_then_the_error_is_swallowed(
+    monkeypatch, name
+):
+    module, save, logout, user = LOGOUTS[name]
+    keyring = _use_keyring(monkeypatch, FakeKeyring(fail_delete=True))
+    save()
+    assert logout()
+    assert keyring.deleted == [(module.KEYRING_SERVICE, user)]
+    assert not module.store_path().exists()
+
+
+SAVES = {
+    "ado": (ado_login, lambda: ado_login.save("Fabrikam", PAT)),
+    "gitlab": (gl, lambda: gl.save(TOKEN, base_url=GITLAB_BASE)),
+    "bitbucket": (bl, lambda: bl.save("bitbucket", TOKEN, workspace="fabrikam")),
+    "semgrep": (sp, lambda: sp.save_token(TOKEN, "other")),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SAVES))
+def test_given_set_password_raises_when_saving_then_it_propagates_and_the_file_is_untouched(
+    monkeypatch, name
+):
+    module, save = SAVES[name]
+    path = module.store_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b'{"untouched": true}')
+    _use_keyring(monkeypatch, FakeKeyring(fail_set=True))
+    with pytest.raises(RuntimeError, match="keyring locked"):
+        save()
+    assert path.read_bytes() == b'{"untouched": true}'
+
+
+# ── Keyring users and kill switches ───────────────────────────────────────────
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def test_given_an_ado_keyring_record_without_a_user_when_read_then_the_user_is_pat(monkeypatch):
+    keyring = _use_keyring(monkeypatch, FakeKeyring())
+    keyring.passwords[(ado_login.KEYRING_SERVICE, "pat")] = PAT
+    _write(
+        ado_login.store_path(),
+        '{"organizations": {"contoso": {"organization": "contoso", "storage": "keyring"}}}',
+    )
+    assert ado_login.load("contoso") == (PAT, "OS credential store")
+    assert keyring.reads == [(ado_login.KEYRING_SERVICE, "pat")]
+
+
+@pytest.mark.parametrize(
+    ("module", "key", "load"),
+    [
+        (gl, "https://gitlab.com", lambda: gl.load()[0]),
+        (bl, "bitbucket.org/acme", lambda: bl.load("bitbucket", workspace="acme")[0]),
+    ],
+    ids=["gitlab", "bitbucket"],
+)
+def test_given_a_gitlab_or_bitbucket_keyring_record_without_a_user_when_read_then_the_user_is_empty(
+    monkeypatch, module, key, load
+):
+    keyring = _use_keyring(monkeypatch, FakeKeyring())
+    keyring.passwords[(module.KEYRING_SERVICE, "")] = TOKEN
+    _write(
+        module.store_path(),
+        '{"version": 1, "targets": {"'
+        + key
+        + '": {"provider": "x", "baseUrl": "'
+        + key
+        + '", "workspace": "acme", "storage": "keyring"}}}',
+    )
+    assert load() == TOKEN
+    assert keyring.reads == [(module.KEYRING_SERVICE, "")]
+
+
+def test_given_a_gitlab_entry_whose_base_url_differs_from_its_key_when_read_then_it_is_ignored():
+    _write(
+        gl.store_path(),
+        '{"version": 1, "targets": {'
+        '"https://gitlab.com": {"baseUrl": "https://evil.example", "storage": "file", "token": "a-token-1"},'
+        '"https://gitlab.corp.example": {"baseUrl": "https://gitlab.corp.example", "storage": "file", '
+        '"token": "b-token-2"}}}',
+    )
+    assert list(gl._read_store()) == [GITLAB_BASE]
+    assert gl.load() == ("", "")
+    assert gl.load(GITLAB_BASE)[0] == "b-token-2"
+
+
+KEYRING_READERS = {
+    "ado": (
+        ado_login,
+        '{"organizations": {"contoso": {"organization": "contoso", "storage": "keyring", '
+        '"keyring_user": "pat:contoso"}}}',
+        "pat:contoso",
+        lambda: ado_login.load("contoso")[0],
+    ),
+    "semgrep": (
+        sp,
+        '{"deployment": "", "storage": "keyring"}',
+        "token",
+        lambda: sp.saved_token()[0],
+    ),
+    "gitlab": (
+        gl,
+        '{"version": 1, "targets": {"https://gitlab.com": {"provider": "gitlab", '
+        '"baseUrl": "https://gitlab.com", "storage": "keyring", "keyring_user": "u"}}}',
+        "u",
+        lambda: gl.load()[0],
+    ),
+    "bitbucket": (
+        bl,
+        '{"version": 1, "targets": {"bitbucket.org/acme": {"provider": "bitbucket", '
+        '"workspace": "acme", "storage": "keyring", "keyring_user": "u"}}}',
+        "u",
+        lambda: bl.load("bitbucket", workspace="acme")[0],
+    ),
+}
+# The kill switch each store obeys today: ADO and Semgrep the profile-worker flag, GitLab and
+# Bitbucket THREATLINT_NO_KEYRING. Each ignores the other one.
+OBEYS = {
+    "ado": "THREATLINT_PROFILE_WORKER",
+    "semgrep": "THREATLINT_PROFILE_WORKER",
+    "gitlab": "THREATLINT_NO_KEYRING",
+    "bitbucket": "THREATLINT_NO_KEYRING",
+}
+
+
+@pytest.mark.parametrize("name", sorted(KEYRING_READERS))
+@pytest.mark.parametrize("switch", ["THREATLINT_PROFILE_WORKER", "THREATLINT_NO_KEYRING"])
+def test_given_an_existing_keyring_record_when_a_kill_switch_is_set_then_only_its_own_switch_hides_it(
+    monkeypatch, name, switch
+):
+    module, text, user, load = KEYRING_READERS[name]
+    keyring = _use_keyring(monkeypatch, FakeKeyring())
+    keyring.passwords[(module.KEYRING_SERVICE, user)] = TOKEN
+    _write(module.store_path(), text)
+    monkeypatch.setenv(switch, "1")
+    assert load() == ("" if OBEYS[name] == switch else TOKEN)
+
+
+@pytest.mark.parametrize(
+    ("module", "save"),
+    [
+        (gl, lambda: gl.save(TOKEN)),
+        (bl, lambda: bl.save("bitbucket", TOKEN, workspace="acme")),
+    ],
+    ids=["gitlab", "bitbucket"],
+)
+def test_defect_pinned_as_it_is_today_given_a_profile_worker_with_keyring_when_saving_then_the_keyring_is_used(
+    monkeypatch, module, save
+):
+    """Defect, pinned as it is today: profile workers run a null keyring backend, so this token is lost."""
+    keyring = _use_keyring(monkeypatch, FakeKeyring())
+    monkeypatch.setenv("THREATLINT_PROFILE_WORKER", "1")
+    assert save() == "the OS credential store"
+    assert len(keyring.passwords) == 1
+    assert '"storage": "keyring"' in _text(module.store_path())
+
+
+# ── Login validation and redirects ────────────────────────────────────────────
+
+
+@pytest.fixture
+def loopback(monkeypatch):
+    """Two loopback servers: origin redirects, elsewhere records what reached it."""
+    seen: dict[str, list] = {"origin": [], "elsewhere": []}
+    servers = {}
+
+    def handler(name, answer):
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_GET(self):  # noqa: N802 - http.server naming
+                seen[name].append((self.path, self.headers.get("Authorization")))
+                status, location, body = answer(self.path)
+                self.send_response(status)
+                if location:
+                    self.send_header("Location", location(servers))
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        return Handler
+
+    def start(name, answer):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler(name, answer))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        servers[name] = (f"http://127.0.0.1:{server.server_port}", server, thread)
+        return servers[name][0]
+
+    monkeypatch.setattr(urllib.request, "getproxies", dict)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    try:
+        yield start, seen
+    finally:
+        for _origin, server, thread in servers.values():
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+
+def _elsewhere_answer(_path):
+    return 200, None, b'{"values": []}'
+
+
+def _redirect_elsewhere(_path):
+    return 302, lambda servers: servers["elsewhere"][0] + "/landed", b""
+
+
+def _via(origin: str, real_open):
+    """Send a validator's https request to a loopback origin, through the module's real opener."""
+
+    def opener(request, timeout):
+        path = request.full_url.split("/", 3)[3]
+        local = urllib.request.Request(f"{origin}/{path}", headers=dict(request.header_items()))
+        return real_open(local, timeout)
+
+    return opener
+
+
+def test_defect_pinned_as_it_is_today_given_a_redirecting_server_when_bitbucket_validates_then_the_token_follows(
+    loopback,
+):
+    """Defect, pinned as it is today: Bitbucket's validator follows a redirect with the token."""
+    start, seen = loopback
+    start("elsewhere", _elsewhere_answer)
+    origin = start("origin", _redirect_elsewhere)
+    bl.validate(
+        "bitbucket-server",
+        TOKEN,
+        base_url=BITBUCKET_DC,
+        opener=_via(origin, lambda request, timeout: bl._urlopen(request, timeout)),
+    )
+    assert seen["origin"] == [("/ctx/rest/api/1.0/repos?limit=1", "Bearer " + TOKEN)]
+    assert seen["elsewhere"] == [("/landed", "Bearer " + TOKEN)]
+
+
+def test_given_a_server_that_adds_a_trailing_slash_when_bitbucket_validates_then_today_it_passes(
+    loopback,
+):
+    start, seen = loopback
+
+    def slash(path):
+        if "/repos?" in path:
+            return 301, lambda servers: path.replace("/repos?", "/repos/?"), b""
+        return 200, None, b'{"values": []}'
+
+    origin = start("origin", slash)
+    bl.validate(
+        "bitbucket-server",
+        TOKEN,
+        base_url=BITBUCKET_DC,
+        opener=_via(origin, lambda request, timeout: bl._urlopen(request, timeout)),
+    )
+    assert [path for path, _ in seen["origin"]] == [
+        "/ctx/rest/api/1.0/repos?limit=1",
+        "/ctx/rest/api/1.0/repos/?limit=1",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        (401, "the token is invalid, expired, or needs an email (API token)"),
+        (403, "the token lacks repository read access"),
+        (404, "the workspace or server path was not found"),
+        (302, "HTTP 302"),
+        (500, "HTTP 500"),
+    ],
+)
+def test_given_an_http_error_when_bitbucket_validates_then_the_reason_is_mapped(status, reason):
+    def opener(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, status, "no", {}, None)
+
+    with pytest.raises(bl.BitbucketLoginError) as caught:
+        bl.validate("bitbucket", TOKEN, workspace="acme", opener=opener)
+    assert str(caught.value) == f"Bitbucket rejected the token: {reason}. {bl.TOKEN_HELP}"
+    assert TOKEN not in str(caught.value)
+
+
+def test_given_a_redirecting_server_when_gitlab_validates_then_it_stops_at_the_redirect(loopback):
+    start, seen = loopback
+    start("elsewhere", _elsewhere_answer)
+    origin = start("origin", _redirect_elsewhere)
+    with pytest.raises(gl.GitLabLoginError) as caught:
+        gl.validate(
+            TOKEN,
+            base_url=GITLAB_BASE,
+            opener=_via(origin, lambda request, timeout: gl._urlopen(request, timeout)),
+        )
+    assert str(caught.value) == f"GitLab rejected the token: HTTP 302. {gl.TOKEN_HELP}"
+    assert seen["elsewhere"] == []
+
+
+def test_defect_pinned_as_it_is_today_given_a_redirect_when_ado_validates_then_the_pat_follows(
+    loopback, monkeypatch
+):
+    """Defect, pinned as it is today: the ADO validator follows a redirect with the PAT."""
+    start, seen = loopback
+    start("elsewhere", _elsewhere_answer)
+    origin = start("origin", _redirect_elsewhere)
+    monkeypatch.setattr(
+        "threatlint.tls.ssl_context", lambda: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    )
+    ado_login.validate(
+        "contoso",
+        PAT,
+        opener=_via(origin, lambda request, timeout: ado_login._urlopen(request, timeout)),
+    )
+    [(_path, authorization)] = seen["elsewhere"]
+    assert authorization is not None and authorization == seen["origin"][0][1]
+
+
+def test_defect_pinned_as_it_is_today_given_a_redirect_when_sidekick_calls_then_authorization_follows(
+    loopback, monkeypatch
+):
+    """Defect, pinned as it is today: sidekick's _http follows a redirect with Authorization."""
+    start, seen = loopback
+    start("elsewhere", _elsewhere_answer)
+    origin = start("origin", _redirect_elsewhere)
+    monkeypatch.setattr(clients, "ssl_context", lambda: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+    status, _headers, body = clients._http(
+        f"{origin}/api/now/table/x", headers={"Authorization": "Bearer " + TOKEN}, attempts=1
+    )
+    assert (status, body) == (200, b'{"values": []}')
+    assert seen["elsewhere"] == [("/landed", "Bearer " + TOKEN)]
