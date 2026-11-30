@@ -169,6 +169,22 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
     });
   }
 
+  it('Scenario: Given deep-frozen history with an empty user string, assistant string and block turns and a user block turn when the breakpoint is added then those earlier messages are the same references and unmarked', () => {
+    const messages = deepFreeze([
+      { role: 'user', content: '' },
+      { role: 'assistant', content: 'answer' },
+      { role: 'user', content: [{ type: 'text', text: 'question' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'a' }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'x' }] },
+    ]);
+    const snapshot = structuredClone(messages);
+    const result = withConversationBreakpoint(messages);
+    for (const index of [0, 1, 2, 3]) assert.equal(result[index], messages[index]);
+    assert.equal(markers(result.slice(0, -1)), 0);
+    assert.equal(markers(result), 1);
+    assert.deepEqual(messages, snapshot);
+  });
+
   it('Scenario: Given an empty history when the breakpoint is added then an empty array is returned', () => {
     assert.deepEqual(withConversationBreakpoint([]), []);
   });

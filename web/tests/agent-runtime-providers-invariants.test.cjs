@@ -853,6 +853,33 @@ describe('Feature: Claude requests carry prompt-cache breakpoints', () => {
   }
 
   it(
+    'Scenario: Given a chat history with an assistant string turn and an empty user turn when ' +
+      'a cached tool loop runs then every request carries both exactly as history holds them, ' +
+      'unmarked',
+    async t => {
+      const requests = stubFetch(t, threeTurnLoop);
+      const history = deepFreeze([
+        { role: 'user', content: [{ type: 'text', text: 'Earlier question' }] },
+        { role: 'assistant', content: 'Earlier answer' },
+        { role: 'user', content: '' },
+        { role: 'assistant', content: [{ type: 'text', text: 'Noted.' }] },
+      ]);
+      const report = await runClaude({
+        ...claudeArgs,
+        baseUrl: DIRECT,
+        history,
+        execute: async () => 'x',
+      });
+      assert.equal(report, '# Report');
+      assert.equal(requests.length, 3);
+      for (const { body } of requests) {
+        assert.deepEqual(body.messages.slice(0, 4), history);
+        assert.equal(countMarkers(body), 2);
+      }
+    },
+  );
+
+  it(
     'Scenario: Given one tool call on the direct Anthropic API whose tool returns an empty ' +
       'string when the next request is sent then only the system block carries a marker',
     async t => {
@@ -934,6 +961,36 @@ describe('Feature: a gateway or Bedrock that rejects cache_control gets one unca
         events.filter(event => event.type === 'iteration'),
         [1, 2, 3].map(n => ({ type: 'iteration', n })),
       );
+    },
+  );
+
+  it(
+    'Scenario: Given a gateway that answers the first request with 400 and a chat history with ' +
+      'string turns when the uncached run loops then every uncached request carries the ' +
+      'messages exactly as the loop built them, string turns as strings',
+    async t => {
+      const requests = stubFetch(t, (_request, index) =>
+        index === 0 ? errorResponse(400) : threeTurnLoop(_request, index - 1),
+      );
+      const history = [
+        { role: 'user', content: 'Earlier question' },
+        { role: 'assistant', content: 'Earlier answer' },
+        { role: 'user', content: '' },
+        { role: 'assistant', content: [{ type: 'text', text: 'Noted.' }] },
+      ];
+      const report = await runClaude({ ...claudeArgs, history, execute: async () => 'x' });
+      assert.equal(report, '# Report');
+      assert.equal(requests.length, 4);
+      const turn = n => [
+        { role: 'assistant', content: [{ type: 'text', text: `Turn ${n}.` }, readTool(`t${n}`)] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${n}`, content: 'x' }] },
+      ];
+      const first = [...history, { role: 'user', content: 'inspect' }];
+      assert.deepEqual(requests[1].body.messages, first);
+      assert.deepEqual(requests[2].body.messages, [...first, ...turn(0)]);
+      assert.deepEqual(requests[3].body.messages, [...first, ...turn(0), ...turn(1)]);
+      for (const request of requests.slice(1))
+        assert.ok(!request.init.body.includes('cache_control'));
     },
   );
 
