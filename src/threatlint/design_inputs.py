@@ -397,7 +397,7 @@ def extract(path: Path) -> Document | Image:
         raise DesignInputError(
             f"{name}: binary files of this type are not supported (use text, PDF, Office, diagram, or image files)"
         )
-    text = data.decode("utf-8", "replace").lstrip("﻿")
+    text = data.decode("utf-8", "replace").lstrip("\ufeff")
     head = text.lstrip()
     if ext == ".drawio" or head.startswith(("<mxfile", "<mxGraphModel")):
         pages = _drawio_pages(_xml(text, name), name)

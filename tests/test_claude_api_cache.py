@@ -245,7 +245,7 @@ def test_given_an_empty_file_and_a_read_past_the_end_when_read_then_the_tool_res
 
 
 def test_given_system_text_with_crlf_unicode_and_trailing_spaces_when_cached_then_one_marked_block_keeps_it():
-    text = "Line one\r\nRéport ✅ ­ \nend  "
+    text = "Line one\r\nRéport ✅ \u00ad \nend  "
     blocks = claude_api._cached_system(text)
     assert blocks == [{"type": "text", "text": text, "cache_control": EPHEMERAL}]
     assert blocks[0]["text"].encode("utf-8") == text.encode("utf-8")

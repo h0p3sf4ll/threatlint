@@ -178,3 +178,26 @@ def test_images_reach_both_runners():
     assert agent_runner._user_content("Model this") == "Model this"
     argv = claude_code.command("/bin/claude", "", "/tmp/prompt.md", ["/tmp/images"])
     assert argv[argv.index("--add-dir") + 1] == "/tmp/images"
+
+
+# Feature: a byte order mark at the start of a design input is dropped. Written as bytes so the mark is visible here.
+BYTE_ORDER_MARK = bytes([0xEF, 0xBB, 0xBF])
+
+
+def test_given_a_markdown_file_saved_with_a_byte_order_mark_when_extracted_then_its_text_starts_with_the_document(
+    tmp_path,
+):
+    marked = di.extract(write(tmp_path, "notes.md", BYTE_ORDER_MARK + b"# Notes"))
+
+    assert marked == di.extract(write(tmp_path, "notes.md", b"# Notes"))
+    assert marked.text[0] == "#"
+
+
+def test_given_a_drawio_diagram_saved_with_a_byte_order_mark_when_extracted_then_it_is_read_like_the_unmarked_one(
+    tmp_path,
+):
+    diagram = f'<mxfile><diagram name="Flows">{MODEL}</diagram></mxfile>'.encode()
+    marked = di.extract(write(tmp_path, "flows.xml", BYTE_ORDER_MARK + diagram))
+
+    assert marked.kind == "draw.io diagram"
+    assert marked == di.extract(write(tmp_path, "flows.xml", diagram))

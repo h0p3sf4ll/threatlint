@@ -55,10 +55,10 @@ def neutralize(markdown: str) -> str:
             fenced = not fenced
             lines.append(line)
         elif fenced:
-            lines.append(_SLASH_LINE.sub(lambda m: m.group(1) + "​/", line, count=1))
+            lines.append(_SLASH_LINE.sub(lambda m: m.group(1) + "\u200b/", line, count=1))
         else:
             lines.append(_SLASH_LINE.sub(lambda m: m.group(1) + "\\/", line, count=1))
-    return _MENTION.sub("@​", "\n".join(lines))
+    return _MENTION.sub("@\u200b", "\n".join(lines))
 
 
 def redact(text: str, environ=os.environ) -> str:
