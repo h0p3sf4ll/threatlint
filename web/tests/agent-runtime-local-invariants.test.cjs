@@ -429,3 +429,201 @@ describe('Feature: CLI event stream readers', () => {
     },
   );
 });
+
+/**
+ * spawn() stand-in whose stdout and close the scenario drives by hand, so data can arrive at an
+ * exact point: before or after the run stops, in one chunk or several. kill() never closes it.
+ */
+function manualSpawn() {
+  const handle = { child: null, kills: [] };
+  handle.spawn = () => {
+    const child = new EventEmitter();
+    child.pid = 4242;
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.stdin = new PassThrough();
+    child.kill = signal => {
+      handle.kills.push(signal);
+      return true;
+    };
+    handle.child = child;
+    return child;
+  };
+  return handle;
+}
+
+const CODEX_MAX_EVENT_LINE = 8 * 1024 * 1024;
+const codexAgentMessage = text =>
+  JSON.stringify({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text } });
+const codexCompleted = JSON.stringify({ type: 'turn.completed', turn: { status: 'completed' } });
+const claudeAssistant = text =>
+  JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+
+function codexManualRun(handle, events = []) {
+  return codex.runCodex({
+    systemPrompt: 's',
+    userMessage: 'u',
+    repoPath: os.tmpdir(),
+    codexPath: path.join(os.tmpdir(), 'codex-fake'),
+    env: {},
+    onEvent: event => events.push(event),
+    spawnImpl: handle.spawn,
+  });
+}
+
+describe('Feature: Codex event stream edges', () => {
+  it(
+    'Scenario: Given Codex output of more than 8 MB with no newline when it arrives then the ' +
+      'run stops as an oversized event',
+    async () => {
+      const handle = manualSpawn();
+      const run = codexManualRun(handle);
+      handle.child.stdout.emit('data', Buffer.from('x'.repeat(CODEX_MAX_EVENT_LINE + 1)));
+      assert.deepEqual(handle.kills, ['SIGTERM']);
+      handle.child.emit('close', 0);
+      await assert.rejects(run, { message: 'Codex returned an oversized event' });
+    },
+  );
+
+  it(
+    'Scenario: Given one complete Codex line longer than 8 MB when it arrives then the run ' +
+      'stops as an oversized event',
+    async () => {
+      const handle = manualSpawn();
+      const run = codexManualRun(handle);
+      handle.child.stdout.emit('data', Buffer.from(`${'x'.repeat(CODEX_MAX_EVENT_LINE + 1)}\n`));
+      handle.child.emit('close', 0);
+      await assert.rejects(run, { message: 'Codex returned an oversized event' });
+    },
+  );
+
+  it(
+    'Scenario: Given a final turn.completed line with no newline when Codex closes then the ' +
+      'line is still read and the run resolves',
+    async () => {
+      const handle = manualSpawn();
+      const run = codexManualRun(handle);
+      handle.child.stdout.emit('data', Buffer.from(`${codexAgentMessage('# Report')}\n`));
+      handle.child.stdout.emit('data', Buffer.from(codexCompleted));
+      handle.child.emit('close', 0);
+      assert.equal(await run, '# Report');
+    },
+  );
+
+  it(
+    'Scenario: Given Codex stdout that arrives after the run began stopping when the child ' +
+      'closes then that output is neither buffered nor read',
+    async () => {
+      const handle = manualSpawn();
+      const events = [];
+      const run = codexManualRun(handle, events);
+      handle.child.stdout.emit('data', Buffer.from('not json\n'));
+      handle.child.stdout.emit(
+        'data',
+        Buffer.from(`${codexAgentMessage('# Late')}\n${codexCompleted}`),
+      );
+      handle.child.emit('close', 0);
+      await assert.rejects(run, { message: 'Codex returned an invalid event stream' });
+      assert.deepEqual(events, []);
+    },
+  );
+
+  it(
+    'Scenario: Given an invalid Codex line followed by unfinished text in the same chunk when ' +
+      'the child closes then the unfinished text is not read and no event is emitted',
+    async () => {
+      const handle = manualSpawn();
+      const events = [];
+      const run = codexManualRun(handle, events);
+      handle.child.stdout.emit('data', Buffer.from(`not json\n${codexAgentMessage('# Late')}`));
+      handle.child.emit('close', 0);
+      await assert.rejects(run, { message: 'Codex returned an invalid event stream' });
+      assert.deepEqual(events, []);
+    },
+  );
+});
+
+describe('Feature: Claude Code event stream edges', () => {
+  it(
+    'Scenario: Given Claude Code stream-json lines that end in CRLF when they are read then the ' +
+      'report is returned',
+    async () => {
+      const report = await claudeRun(
+        claudeSpawn([`${claudeAssistant('working')}\r\n${result('# Report')}\r\n`]),
+      );
+      assert.equal(report, '# Report');
+    },
+  );
+
+  it(
+    'Scenario: Given Claude Code stdout that arrives after the run began stopping when it is ' +
+      'received then no event is read but the clock is still read for the idle watchdog',
+    async () => {
+      const handle = manualSpawn();
+      const controller = new AbortController();
+      const events = [];
+      const run = claudeCode.runClaudeCode({
+        systemPrompt: 's',
+        userMessage: 'u',
+        repoPath: os.tmpdir(),
+        claudePath: path.join(os.tmpdir(), 'claude-fake'),
+        env: {},
+        signal: controller.signal,
+        onEvent: event => events.push(event),
+        spawnImpl: handle.spawn,
+      });
+      controller.abort();
+      assert.deepEqual(handle.kills, ['SIGTERM']);
+      const realNow = Date.now;
+      let clockReads = 0;
+      Date.now = () => {
+        clockReads += 1;
+        return realNow();
+      };
+      try {
+        handle.child.stdout.emit(
+          'data',
+          Buffer.from(`${claudeAssistant('late')}\n${result('# Late')}\n`),
+        );
+      } finally {
+        Date.now = realNow;
+      }
+      assert.equal(clockReads, 1);
+      handle.child.emit('close', 0);
+      await assert.rejects(run, { name: 'AbortError', message: 'Run cancelled' });
+      assert.deepEqual(events, []);
+    },
+  );
+
+  it(
+    'Scenario: Given an event handler that throws on a Claude Code line when the chunk is read ' +
+      'then the error leaves the data handler and later lines in that chunk are not read',
+    async () => {
+      const handle = manualSpawn();
+      const seen = [];
+      const run = claudeCode.runClaudeCode({
+        systemPrompt: 's',
+        userMessage: 'u',
+        repoPath: os.tmpdir(),
+        claudePath: path.join(os.tmpdir(), 'claude-fake'),
+        env: {},
+        onEvent: event => {
+          seen.push(event.text);
+          throw new Error('injected handler failure');
+        },
+        spawnImpl: handle.spawn,
+      });
+      assert.throws(
+        () =>
+          handle.child.stdout.emit(
+            'data',
+            Buffer.from(`${claudeAssistant('first')}\n${claudeAssistant('second')}\n`),
+          ),
+        /injected handler failure/,
+      );
+      assert.deepEqual(seen, ['first']);
+      handle.child.emit('close', 0);
+      await assert.rejects(run, { message: 'Claude Code run failed: exit code 0.' });
+    },
+  );
+});
