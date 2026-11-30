@@ -235,12 +235,8 @@ function latestTime(times, at) {
   if (times.length === 1) return times[0] <= at ? Math.max(times[0]) : -Infinity;
   return Math.max(...times.filter(time => time <= at));
 }
-function latestFindings(
-  state,
-  filters = {},
-  at = Infinity,
-  entries = scopedEntries(state, filters),
-) {
+/** The latest finding per lineage and branch at `at`: the later one in ledger order wins a tie (<=). */
+function latestWinners(entries, at) {
   const latest = new Map();
   for (const { finding, key, times } of entries) {
     if (!(finding.firstObservedAt <= at)) continue;
@@ -248,7 +244,15 @@ function latestFindings(
     if (!latest.has(key) || latest.get(key).observedAt <= time)
       latest.set(key, { finding, observedAt: time });
   }
-  return [...latest.values()].map(({ finding, observedAt }) => ({
+  return [...latest.values()];
+}
+function latestFindings(
+  state,
+  filters = {},
+  at = Infinity,
+  entries = scopedEntries(state, filters),
+) {
+  return latestWinners(entries, at).map(({ finding, observedAt }) => ({
     ...finding,
     ...observedSeverity(finding, at),
     disposition: effectiveDisposition(finding, at),
@@ -312,14 +316,18 @@ function overview(state, filters = {}) {
       ...selected.flatMap(item => item.reviewHistory.map(event => event.at)),
     ]),
   ].sort((a, b) => a - b);
+  // A stable sort once: the last scan at or before each point is the last one in this order.
+  const chronological = [...ingestions].sort((a, b) => a.observedAt - b.observedAt);
   const trends = eventTimes.map(at => {
-    const recent = ingestions
-      .filter(item => item.observedAt <= at)
-      .sort((a, b) => a.observedAt - b.observedAt)
-      .at(-1);
+    const recent = chronological.findLast(item => item.observedAt <= at);
+    // summarize() reads only the severity and disposition of each latest finding.
+    const states = latestWinners(entries, at).map(({ finding }) => ({
+      severity: observedSeverity(finding, at).severity,
+      disposition: effectiveDisposition(finding, at),
+    }));
     return {
       at,
-      ...summarize(latestFindings(state, filters, at, entries)),
+      ...summarize(states),
       coverage: recent?.coverage.status || 'unknown',
       resolutionPolicy:
         'An evidence-backed remediation or false-positive decision closes a finding. Absence is unknown; false positives are not counted as verified fixes.',
