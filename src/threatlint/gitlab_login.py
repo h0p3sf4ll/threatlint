@@ -23,7 +23,6 @@ import ipaddress
 import json
 import os
 import re
-import stat
 import sys
 import urllib.error
 import urllib.parse
@@ -31,7 +30,7 @@ import urllib.request
 from pathlib import Path
 
 from threatlint import tls
-from threatlint.kernel import transport
+from threatlint.kernel import secret_store, transport
 
 KEYRING_SERVICE = "threatlint-gitlab"
 DEFAULT_BASE = "https://gitlab.com"
@@ -180,15 +179,7 @@ def validate(token: str, *, base_url: str = "", opener=None) -> str:
 
 
 def _keyring():
-    if os.environ.get("THREATLINT_NO_KEYRING") == "1":
-        return None
-    try:
-        import keyring  # noqa: PLC0415 - optional dependency
-
-        keyring.get_keyring()
-        return keyring
-    except Exception:  # noqa: BLE001 - no usable backend
-        return None
+    return secret_store.optional_keyring("THREATLINT_NO_KEYRING")
 
 
 def _read_store() -> dict[str, dict]:
@@ -205,13 +196,7 @@ def _read_store() -> dict[str, dict]:
 
 
 def _write_store(records: dict[str, dict]) -> None:
-    path = store_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump({"version": 1, "targets": records}, handle)
-    if os.name != "nt":
-        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    secret_store.write_private_json(store_path(), {"version": 1, "targets": records})
 
 
 def save(token: str, *, base_url: str = "", username: str = "") -> str:

@@ -23,13 +23,13 @@ from __future__ import annotations
 import getpass
 import json
 import os
-import stat
 import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 from threatlint import org_config, parameter_store
+from threatlint.kernel import secret_store
 from threatlint.ado_payloads import (
     AdoLoginError,
     _ORG,
@@ -54,15 +54,7 @@ def store_path() -> Path:
 
 def _keyring():
     # Web profiles share a host OS identity; their credentials belong in their own home volume.
-    if os.environ.get("THREATLINT_PROFILE_WORKER") == "1":
-        return None
-    try:
-        import keyring  # noqa: PLC0415 - optional dependency
-
-        keyring.get_keyring()
-        return keyring
-    except Exception:  # noqa: BLE001 - any backend failure means "not available"
-        return None
+    return secret_store.optional_keyring("THREATLINT_PROFILE_WORKER")
 
 
 def _urlopen(request, timeout):
@@ -101,14 +93,8 @@ def _read_store() -> dict[str, dict]:
 
 
 def _write_store(records: dict[str, dict]) -> None:
-    path = store_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Create with owner-only permissions; on Windows the user profile ACL already limits access.
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump(store_payload(records), handle)
-    if os.name != "nt":
-        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    # Owner-only permissions; on Windows the user profile ACL already limits access.
+    secret_store.write_private_json(store_path(), store_payload(records))
 
 
 def save(organization: str, pat: str) -> str:

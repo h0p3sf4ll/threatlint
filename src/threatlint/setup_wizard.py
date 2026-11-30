@@ -15,7 +15,6 @@ from __future__ import annotations
 import getpass
 import json
 import os
-import stat
 import sys
 import types
 from pathlib import Path
@@ -28,6 +27,7 @@ from threatlint import (
     semgrep_platform,
     servicenow,
 )
+from threatlint.kernel import secret_store
 
 
 class SetupError(RuntimeError):
@@ -42,16 +42,11 @@ def _save_servicenow(instance: str, client_id: str, client_secret: str) -> Path:
     path = (
         Path(os.environ.get("THREATLINT_HOME") or Path.home() / ".threatlint") / "servicenow.json"
     )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump(
-            {"instance": instance, "clientId": client_id, "clientSecret": client_secret},
-            handle,
-            indent=2,
-        )
-    if os.name != "nt":
-        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    secret_store.write_private_json(
+        path,
+        {"instance": instance, "clientId": client_id, "clientSecret": client_secret},
+        indent=2,
+    )
     return path
 
 

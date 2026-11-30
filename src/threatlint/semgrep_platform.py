@@ -31,7 +31,6 @@ import json
 import os
 import re
 import shutil  # noqa: F401 - the public engine adapter retains the executable lookup seam
-import stat
 import subprocess
 import sys
 import tempfile
@@ -60,7 +59,7 @@ from threatlint.semgrep_rule_text import (
     tuned_rule_from_report,
 )
 from threatlint import tls
-from threatlint.kernel import transport
+from threatlint.kernel import secret_store, transport
 from threatlint.tls import ssl_context as ssl_context, tool_env
 
 API = os.environ.get("THREATLINT_SEMGREP_API", "https://semgrep.dev").rstrip("/")
@@ -87,15 +86,7 @@ def store_path() -> Path:
 
 def _keyring():
     # Web profiles must not read or write the host user's shared OS credential store.
-    if os.environ.get("THREATLINT_PROFILE_WORKER") == "1":
-        return None
-    try:
-        import keyring  # noqa: PLC0415 - optional
-
-        keyring.get_keyring()
-        return keyring
-    except Exception:  # noqa: BLE001
-        return None
+    return secret_store.optional_keyring("THREATLINT_PROFILE_WORKER")
 
 
 def _read_store() -> dict:
@@ -113,12 +104,7 @@ def save_token(token: str, deployment: str = "") -> str:
     else:
         record["token"] = token
     path = store_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump(record, handle)
-    if os.name != "nt":
-        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    secret_store.write_private_json(path, record)
     return "the OS credential store" if keyring else str(path)
 
 
