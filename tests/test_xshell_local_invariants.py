@@ -94,6 +94,52 @@ def test_given_a_lockfile_symlink_leaving_the_root_when_scanning_then_it_is_skip
     assert all(not entry["file"].startswith("linked/") for entry in result.inventory)
 
 
+GRADLE_MANIFEST = 'dependencies { implementation("org.apache.logging.log4j:log4j-core:2.11.0") }\n'
+UNPARSED_LOCKS = [
+    ("package-lock.json", "package.json", VULNERABLE_MANIFEST),
+    ("yarn.lock", "package.json", VULNERABLE_MANIFEST),
+    ("pnpm-lock.yaml", "package.json", VULNERABLE_MANIFEST),
+    ("gradle.lockfile", "build.gradle.kts", GRADLE_MANIFEST),
+]
+
+
+@pytest.mark.parametrize(
+    "lock, manifest, manifest_text", UNPARSED_LOCKS, ids=[row[0] for row in UNPARSED_LOCKS]
+)
+@pytest.mark.parametrize("subdir", ["", "app/"], ids=["root", "subdir"])
+def test_given_a_lockfile_link_beside_a_manifest_when_scanning_then_the_manifest_finding_stays(
+    lock, manifest, manifest_text, subdir, tmp_path, symlink
+):
+    outside = write(tmp_path / "outside", {lock: VULNERABLE_LOCK})
+    repo = (tmp_path / "repo").resolve()
+    write(repo, {f"{subdir}{manifest}": manifest_text, f"{subdir}app/page.tsx": ""})
+    symlink(repo / f"{subdir}{lock}", outside / lock)
+    result = scanner.scan_path(str(repo))
+    assert result.coverage == [f"Could not parse {subdir}{lock}: ValueError."]
+    assert [(f["file"], f["confidence"]) for f in result.findings] == [
+        (f"{subdir}{manifest}", "PLAUSIBLE")
+    ]
+    assert result.status not in ("clean", "not-applicable")
+
+
+@pytest.mark.parametrize(
+    "lock, manifest, manifest_text, how",
+    [(*row, "oversized") for row in UNPARSED_LOCKS]
+    + [("package-lock.json", "package.json", VULNERABLE_MANIFEST, "malformed")],
+    ids=[f"{row[0]}-oversized" for row in UNPARSED_LOCKS] + ["package-lock.json-malformed"],
+)
+def test_given_a_lockfile_that_is_not_parsed_when_scanning_then_it_covers_no_manifest(
+    lock, manifest, manifest_text, how, tmp_path, monkeypatch
+):
+    lock_text = "{not json\n" if how == "malformed" else VULNERABLE_LOCK
+    if how == "oversized":
+        monkeypatch.setattr(scanner, "MAX_FILE_BYTES", len(lock_text) - 1)
+    repo = write(tmp_path / "repo", {manifest: manifest_text, lock: lock_text})
+    result = scanner.scan_path(str(repo))
+    assert len(result.coverage) == 1 and lock in result.coverage[0]
+    assert [f["file"] for f in result.findings] == [manifest]
+
+
 def test_given_a_root_reached_through_a_symlink_when_scanning_then_it_reads_the_same_files(
     tmp_path, symlink
 ):

@@ -171,6 +171,7 @@ def scan_source(source: FileSource) -> ScanResult:
         manifests = manifests[:MAX_MANIFESTS]
 
     resolved: list[Resolved] = []
+    parsed_lockfiles: list[str] = []  # only a lockfile that was read pins what a manifest beside it declares
     for path in lockfiles:
         size = source.size(path)
         if size is not None and size > MAX_FILE_BYTES:
@@ -178,6 +179,7 @@ def scan_source(source: FileSource) -> ScanResult:
             continue
         try:
             resolved.extend(parse_lockfile(path, read(path), watched))
+            parsed_lockfiles.append(path)
             result.files_examined += 1
         except Exception as exc:  # noqa: BLE001 - one malformed lockfile must not stop the scan
             result.coverage.append(f"Could not parse {path}: {type(exc).__name__}.")
@@ -216,8 +218,8 @@ def scan_source(source: FileSource) -> ScanResult:
         except Exception as exc:  # noqa: BLE001
             result.coverage.append(f"Could not parse {path}: {type(exc).__name__}.")
 
-    npm_lock_dirs = {_dir(p) for p in lockfiles if not p.endswith("gradle.lockfile")}
-    gradle_lock_dirs = {_dir(p) for p in lockfiles if p.endswith("gradle.lockfile")}
+    npm_lock_dirs = {_dir(p) for p in parsed_lockfiles if not p.endswith("gradle.lockfile")}
+    gradle_lock_dirs = {_dir(p) for p in parsed_lockfiles if p.endswith("gradle.lockfile")}
 
     def covered(manifest: str) -> bool:
         """A lockfile already pins what this manifest declares (npm: same or parent dir; Gradle: same dir)."""
