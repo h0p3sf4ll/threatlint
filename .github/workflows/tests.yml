@@ -33,14 +33,18 @@ jobs:
           python -m pytest -q tests
         env:
           PYTHONPATH: src
+      # Each suite reports even when an earlier one failed: one run shows every failure.
+      - name: Install the Workbench
+        if: ${{ !cancelled() }}
+        run: npm --prefix web ci --ignore-scripts
       - name: Workbench tests
-        working-directory: web
-        run: |
-          npm ci --ignore-scripts
-          npm test
+        if: ${{ !cancelled() }}
+        run: npm --prefix web test
       - name: Check MCP tool documentation
+        if: ${{ !cancelled() }}
         run: npm --prefix web run docs:mcp:check
       - name: VS Code extension tests
+        if: ${{ !cancelled() }}
         run: npm --prefix ide/vscode test
 
   smoke:
