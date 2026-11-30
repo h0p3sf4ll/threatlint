@@ -114,6 +114,8 @@ def _one_mark(mark, at, length=200):
 WRAP_CASES = {
     "inline-code-600": ("runs", "A long token: `" + "a" * 600 + "` ends here.", 9.6, 512.0),
     "word-spans-runs": ("runs", "see `" + "a" * 400 + "`, next", 9.6, 512.0),
+    # Bold glyphs are wider, so a bold token must be measured with the bold widths where it breaks.
+    "bold-slash-path": ("runs", "**" + "path/to/" * 60 + "**", 9.6, 512.0),
     "slash-path-500": ("plain", _path(46)[:500], 9.6, 512.0),
     "slash-early-only": ("plain", "ab/" + "a" * 300, 9.6, 512.0),
     # With one 278-unit mark among 556-unit glyphs, 96 bytes fit, so cut // 2 is 48.
@@ -133,6 +135,7 @@ WRAP_CASES = {
 }
 
 WRAP_EXPECTED = {
+    "bold-slash-path": [[("B", 117)], [("B", 115)]] * 2 + [[("B", 16)]],
     "control-bytes": [[("C", 95)]] * 2 + [[("C", 26)]],
     "dot-at-half": [[("R", 49)]] + [[("R", 95)]] + [[("R", 56)]],
     "dot-before-half": [[("R", 96)]] + [[("R", 95)]] + [[("R", 9)]],
