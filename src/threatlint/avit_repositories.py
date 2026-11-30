@@ -165,8 +165,8 @@ def renamed_ado_repository(target: dict[str, str], args) -> str | None:
 
     Best effort: None when the name is unchanged or cannot be learned (a Semgrep error, no repository GUID or
     PAT, or a network, HTTP or JSON error from Azure DevOps), and the caller goes on without a rename. That
-    includes a redirect from Azure DevOps: it is refused, so the PAT is not sent on, and returns None
-    silently. Only a PAT store that fails to load raises, as ServiceNowError.
+    includes a redirect from Azure DevOps: the redirect is refused, so the PAT is not sent on, and the
+    function returns None silently. A PAT store that fails to load raises ServiceNowError.
     """
     from threatlint import semgrep_platform as sp
     from threatlint.ado_login import AdoLoginError, load

@@ -7,8 +7,9 @@
     py -3 scripts/bench.py --only cli-help --runs 9
 
 Timings are only comparable on the same machine, so CI pins structure, not milliseconds. Nothing here calls a
-model, a scanner or the network, and every run uses a private Threatlint home. The report format is the one
-web/scripts/bench.cjs writes.
+model, a scanner or the network, and every run uses a private Threatlint home. Each command runs once untimed
+before it is sampled, with a bytecode cache of its own under that home, so no timing includes compiling a module.
+The report format is the one web/scripts/bench.cjs writes.
 
 To add a benchmark, add one Bench entry to BENCHES.
 """

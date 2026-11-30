@@ -141,11 +141,12 @@ def ssl_context() -> ssl.SSLContext:
 class LazyOpener:
     """A shared urllib opener built on first use, so importing its module builds no TLS context.
 
-    The builder runs once, under a lock. A failed build propagates and is not cached: the next use
-    runs the builder again, and LazyOpener never substitutes another opener. A builder that calls
-    ssl_context() can succeed the second time with less trust, though: ca_bundle() caches a failed
-    export as None, so after one failed export the next build verifies with the default roots only
-    (certificate verification stays on). No __slots__, so tests can replace `open`.
+    The builder runs under a lock until one build succeeds, and that opener is kept. A failed build
+    propagates and is not cached: the next use runs the builder again, and LazyOpener never
+    substitutes another opener. A builder that calls ssl_context() can succeed the second time with
+    less trust, though: ca_bundle() caches a failed export as None, so after one failed export the
+    next build verifies with the default roots only (certificate verification stays on). No
+    __slots__, so tests can replace `open`.
     """
 
     def __init__(self, build: Callable[[], OpenerDirector]) -> None:
