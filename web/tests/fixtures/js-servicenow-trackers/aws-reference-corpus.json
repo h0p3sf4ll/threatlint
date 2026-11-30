@@ -25,9 +25,13 @@
     "accept": ["us-west-2", "us-gov-west-1", "eu-central-1"],
     "reject": ["us-west", "US-WEST-2", "us-west-2;x", "x"]
   },
-  "divergent": {
-    "note": "Python str patterns treat word and digit classes as Unicode; the JavaScript patterns are ASCII.",
-    "profiles": ["d\u00e9v"],
-    "regions": ["us-west-\u0661"]
+  "nonAscii": {
+    "note": "Unicode letters and digits that Python's Unicode word and digit classes would match; the CLI and both Workbench validators refuse them.",
+    "names": [
+      "arn:aws:ssm:us-west-2:\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u0660\u0661\u0662:parameter/x",
+      "arn:aws:ssm:us-west-2:12345678901\uff12:parameter/x"
+    ],
+    "profiles": ["d\u00e9v", "\u00e9", "user\u0661", "\uff44ev", "\u65e5\u672c"],
+    "regions": ["us-west-\u0661", "us-west-\uff12", "us-west-\u0e52"]
   }
 }

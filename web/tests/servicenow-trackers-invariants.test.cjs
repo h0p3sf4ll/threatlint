@@ -580,9 +580,10 @@ describe('Feature: Parameter Store reads run the AWS CLI without a shell', () =>
       ...CORPUS.profiles.reject.map(profile => [{ profile }, false]),
       ...CORPUS.regions.accept.map(region => [{ region }, true]),
       ...CORPUS.regions.reject.map(region => [{ region }, false]),
-      // Python accepts these (see tests/test_parameter_store_invariants.py).
-      ...CORPUS.divergent.profiles.map(profile => [{ profile }, false]),
-      ...CORPUS.divergent.regions.map(region => [{ region }, false]),
+      // Python refuses these too (see tests/test_parameter_store_invariants.py).
+      ...CORPUS.nonAscii.names.map(parameter => [{ parameter }, false]),
+      ...CORPUS.nonAscii.profiles.map(profile => [{ profile }, false]),
+      ...CORPUS.nonAscii.regions.map(region => [{ region }, false]),
     ];
     for (const [input, accepted] of cases) {
       assert.equal(await snow(input), accepted, `servicenow ${JSON.stringify(input)}`);

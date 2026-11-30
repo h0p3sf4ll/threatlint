@@ -9,9 +9,9 @@ import subprocess
 
 from threatlint import tls
 
-_PARAMETER = re.compile(r"(?:[A-Za-z0-9_./][A-Za-z0-9_./-]*|arn:aws(?:-[a-z]+)*:ssm:[a-z0-9-]+:\d{12}:parameter/[A-Za-z0-9_./-]+)\Z")
-_REGION = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+-\d+\Z")
-_PROFILE = re.compile(r"[\w.@+][\w.@+-]{0,127}\Z")
+_PARAMETER = re.compile(r"(?:[A-Za-z0-9_./][A-Za-z0-9_./-]*|arn:aws(?:-[a-z]+)*:ssm:[a-z0-9-]+:\d{12}:parameter/[A-Za-z0-9_./-]+)\Z", re.ASCII)
+_REGION = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+-\d+\Z", re.ASCII)
+_PROFILE = re.compile(r"[\w.@+][\w.@+-]{0,127}\Z", re.ASCII)
 _TIMEOUT = 60
 
 

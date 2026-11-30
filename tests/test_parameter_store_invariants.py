@@ -64,13 +64,16 @@ def test_given_a_corpus_region_when_the_cli_validates_it_then_it_matches_the_wor
     assert _accepted(parameter_store.validate_region, region) is accepted
 
 
-# Defect, pinned as it is today: Python's word and digit classes are Unicode-aware, so the CLI
-# accepts non-ASCII profiles and regions that both JavaScript validators refuse.
-@pytest.mark.parametrize("profile", CORPUS["divergent"]["profiles"])
-def test_given_a_non_ascii_profile_when_the_cli_validates_it_then_it_is_accepted(profile):
-    assert _accepted(parameter_store.validate_profile, profile) is True
+@pytest.mark.parametrize("profile", CORPUS["nonAscii"]["profiles"])
+def test_given_a_non_ascii_profile_when_the_cli_validates_it_then_it_is_refused(profile):
+    assert _accepted(parameter_store.validate_profile, profile) is False
 
 
-@pytest.mark.parametrize("region", CORPUS["divergent"]["regions"])
-def test_given_a_non_ascii_digit_region_when_the_cli_validates_it_then_it_is_accepted(region):
-    assert _accepted(parameter_store.validate_region, region) is True
+@pytest.mark.parametrize("region", CORPUS["nonAscii"]["regions"])
+def test_given_a_non_ascii_digit_region_when_the_cli_validates_it_then_it_is_refused(region):
+    assert _accepted(parameter_store.validate_region, region) is False
+
+
+@pytest.mark.parametrize("name", CORPUS["nonAscii"]["names"])
+def test_given_a_non_ascii_digit_arn_when_the_cli_validates_it_then_it_is_refused(name):
+    assert _accepted(parameter_store.validate_reference, name, None, "us-west-2") is False
