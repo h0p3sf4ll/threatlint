@@ -534,9 +534,7 @@ describe('Feature: atomic JSON writes never leave temporary files behind', () =>
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { sources: ['report'] });
   });
 
-  // Defect, pinned as it is today: unlike the ledger writer, the metrics preference writer has
-  // no cleanup, so a failed rename leaves its temporary file in the profile directory.
-  it('Scenario: Given the preference rename fails when saving then a temporary file remains', async t => {
+  it('Scenario: Given the preference rename fails when saving then no temporary file remains', async t => {
     const harness = await startWorkbench(t);
     fs.mkdirSync(path.join(harness.storage, 'metrics-preferences.json'), { recursive: true });
     const saved = await harness.api('/api/metrics/preferences', { sources: ['report'] });
@@ -544,7 +542,7 @@ describe('Feature: atomic JSON writes never leave temporary files behind', () =>
     const leftovers = fs
       .readdirSync(harness.storage)
       .filter(name => name.startsWith('metrics-preferences.json.') && name.endsWith('.tmp'));
-    assert.equal(leftovers.length, 1);
+    assert.deepEqual(leftovers, []);
     assert.deepEqual((await harness.api('/api/metrics/preferences')).body, { sources: ['all'] });
   });
 });

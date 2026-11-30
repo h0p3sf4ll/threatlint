@@ -81,6 +81,32 @@ function policyFixture(t) {
   return { state, session, target, file: path.join(state, 'reviewed-scanner-policies.json') };
 }
 
+/** Runs action with process.platform reading as `platform` until it settles, then restores it. */
+async function onPlatform(platform, action) {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...descriptor, value: platform });
+  try {
+    return await action();
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor);
+  }
+}
+
+/** Replaces chmodSync with `fake` while action runs and returns the calls aimed at target. */
+async function withChmod(t, target, fake, action) {
+  const chmod = t.mock.method(fs, 'chmodSync', fake);
+  try {
+    await action();
+  } finally {
+    chmod.mock.restore();
+  }
+  return chmod.mock.calls.map(call => call.arguments).filter(([file]) => String(file) === target);
+}
+
+const chmodFailure = () => {
+  throw Object.assign(new Error('injected chmod failure'), { code: 'EPERM' });
+};
+
 const trackerFetch = async () => ({
   ok: true,
   status: 200,
@@ -89,32 +115,30 @@ const trackerFetch = async () => ({
 });
 
 describe('Feature: route-level settings are replaced through a temporary file', () => {
-  it('Scenario: Given chosen metrics sources when they are saved then the preference file is their compact JSON written through a UUID sibling with mode 0600 and no exclusive flag', async t => {
+  it('Scenario: Given chosen metrics sources when they are saved then the preference file is their compact JSON written through an exclusive UUID sibling with mode 0600', async t => {
     const harness = await startWorkbench(t);
     const file = path.join(harness.storage, 'metrics-preferences.json');
     const calls = await recordWrites(t, file, async () => {
       const saved = await harness.api('/api/metrics/preferences', { sources: ['report'] });
       assert.equal(saved.status, 200);
     });
-    assertOneTemporaryWrite(calls, file, { mode: 0o600 }, 'metrics preferences');
+    assertOneTemporaryWrite(calls, file, { mode: 0o600, flag: 'wx' }, 'metrics preferences');
     assert.equal(fs.readFileSync(file, 'utf8'), '{"sources":["report"]}');
   });
 
-  it('Scenario: Given a reviewed scanner policy when it is saved then the policy file is compact JSON written through a UUID sibling with mode 0600 and no exclusive flag', async t => {
+  it('Scenario: Given a reviewed scanner policy when it is saved then the policy file is compact JSON written through an exclusive UUID sibling with mode 0600', async t => {
     const { state, session, target, file } = policyFixture(t);
     const policies = createScannerPolicies(state);
     const calls = await recordWrites(t, file, () =>
       policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FP-1'),
     );
-    assertOneTemporaryWrite(calls, file, { mode: 0o600 }, 'scanner policies');
+    assertOneTemporaryWrite(calls, file, { mode: 0o600, flag: 'wx' }, 'scanner policies');
     const raw = fs.readFileSync(file, 'utf8');
     assert.equal(raw, JSON.stringify(JSON.parse(raw)));
     assert.deepEqual(leftovers(state, 'reviewed-scanner-policies.json'), []);
   });
 
-  // Defect, pinned as it is today: the policy writer has no cleanup, so a failed rename leaves
-  // its temporary file in the state directory.
-  it('Scenario: Given a saved scanner policy when a later rename fails then the same error surfaces, the policies stay as they were and a temporary file remains', async t => {
+  it('Scenario: Given a saved scanner policy when a later rename fails then the same error surfaces, the policies stay as they were and no temporary file remains', async t => {
     const { state, session, target, file } = policyFixture(t);
     const policies = createScannerPolicies(state);
     policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FP-1');
@@ -130,10 +154,10 @@ describe('Feature: route-level settings are replaced through a temporary file', 
       policies.forSession(session).map(entry => entry.path),
       ['package-lock.json'],
     );
-    assert.equal(leftovers(state, 'reviewed-scanner-policies.json').length, 1);
+    assert.deepEqual(leftovers(state, 'reviewed-scanner-policies.json'), []);
   });
 
-  it('Scenario: Given a GitHub tracker connection when its settings are saved then the token file is compact JSON with the token, written through a UUID sibling with mode 0600 and no exclusive flag', async t => {
+  it('Scenario: Given a GitHub tracker connection when its settings are saved then the token file is compact JSON with the token, written through an exclusive UUID sibling with mode 0600', async t => {
     const harness = await startWorkbench(t, { integrations: { fetchImpl: trackerFetch } });
     const file = path.join(harness.home, 'tracker-github.json');
     const calls = await recordWrites(t, file, async () => {
@@ -143,16 +167,14 @@ describe('Feature: route-level settings are replaced through a temporary file', 
       });
       assert.equal(saved.status, 200, JSON.stringify(saved.body));
     });
-    assertOneTemporaryWrite(calls, file, { mode: 0o600 }, 'tracker settings');
+    assertOneTemporaryWrite(calls, file, { mode: 0o600, flag: 'wx' }, 'tracker settings');
     const raw = fs.readFileSync(file, 'utf8');
     assert.equal(raw, JSON.stringify(JSON.parse(raw)));
     assert.equal(JSON.parse(raw).token, TRACKER_TOKEN);
     assert.deepEqual(leftovers(harness.home, 'tracker-github.json'), []);
   });
 
-  // Defect, pinned as it is today: the tracker settings writer has no cleanup, so a failed
-  // rename leaves a temporary copy of the token file in the Threatlint home.
-  it('Scenario: Given saved GitHub tracker settings when a later rename fails then the route answers 400, the token file is unchanged and a temporary file remains', async t => {
+  it('Scenario: Given saved GitHub tracker settings when a later rename fails then the route answers 400, the token file is unchanged and no temporary file remains', async t => {
     const harness = await startWorkbench(t, { integrations: { fetchImpl: trackerFetch } });
     const file = path.join(harness.home, 'tracker-github.json');
     const body = { token: TRACKER_TOKEN, repository: 'owner/repo' };
@@ -164,7 +186,103 @@ describe('Feature: route-level settings are replaced through a temporary file', 
     assert.equal(saved.status, 400);
     assert.doesNotMatch(JSON.stringify(saved.body), /atomicWriterPinSecret/);
     assert.deepEqual(fs.readFileSync(file), before);
-    assert.equal(leftovers(harness.home, 'tracker-github.json').length, 1);
+    assert.deepEqual(leftovers(harness.home, 'tracker-github.json'), []);
+  });
+
+  it('Scenario: Given each route-level writer on a POSIX platform when it saves then its file is set to 0600 after the rename, and never when the platform reads win32', async t => {
+    const harness = await startWorkbench(t, { integrations: { fetchImpl: trackerFetch } });
+    const { state, session, target, file: policyFile } = policyFixture(t);
+    const policies = createScannerPolicies(state);
+    const writers = [
+      {
+        name: 'metrics preferences',
+        file: path.join(harness.storage, 'metrics-preferences.json'),
+        save: () => harness.api('/api/metrics/preferences', { sources: ['report'] }),
+      },
+      {
+        name: 'scanner policies',
+        file: policyFile,
+        save: async () => policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FP-1'),
+      },
+      {
+        name: 'tracker settings',
+        file: path.join(harness.home, 'tracker-github.json'),
+        save: () =>
+          harness.api('/api/issue-trackers/github/settings', {
+            token: TRACKER_TOKEN,
+            repository: 'owner/repo',
+          }),
+      },
+    ];
+    for (const writer of writers) {
+      const posix = await withChmod(
+        t,
+        writer.file,
+        () => {},
+        () => onPlatform('linux', writer.save),
+      );
+      assert.deepEqual(posix, [[writer.file, 0o600]], writer.name);
+      const windows = await withChmod(
+        t,
+        writer.file,
+        () => {},
+        () => onPlatform('win32', writer.save),
+      );
+      assert.deepEqual(windows, [], writer.name);
+    }
+  });
+
+  it('Scenario: Given saved metrics sources when chmod fails after the rename then the route answers 400 and keeps serving the old sources although the new file is on disk', async t => {
+    const harness = await startWorkbench(t);
+    const file = path.join(harness.storage, 'metrics-preferences.json');
+    await harness.api('/api/metrics/preferences', { sources: ['report'] });
+    let saved;
+    await withChmod(t, file, chmodFailure, async () => {
+      saved = await onPlatform('linux', () =>
+        harness.api('/api/metrics/preferences', { sources: ['runtime'] }),
+      );
+    });
+    assert.equal(saved.status, 400);
+    assert.equal(fs.readFileSync(file, 'utf8'), '{"sources":["runtime"]}');
+    assert.deepEqual((await harness.api('/api/metrics/preferences')).body, { sources: ['report'] });
+    assert.deepEqual(leftovers(harness.storage, 'metrics-preferences.json'), []);
+  });
+
+  it('Scenario: Given a saved scanner policy when chmod fails after the next rename then the error surfaces and the open policies keep their old entries although the new file is on disk', async t => {
+    const { state, session, target, file } = policyFixture(t);
+    const policies = createScannerPolicies(state);
+    policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FP-1');
+    await withChmod(t, file, chmodFailure, () =>
+      onPlatform('linux', async () =>
+        assert.throws(
+          () => policies.save(session, target('yarn.lock'), FOREVER, 'r', 'FP-2'),
+          /injected chmod failure/,
+        ),
+      ),
+    );
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).length, 2);
+    assert.deepEqual(
+      policies.forSession(session).map(entry => entry.path),
+      ['package-lock.json'],
+    );
+    assert.deepEqual(leftovers(state, 'reviewed-scanner-policies.json'), []);
+  });
+
+  it('Scenario: Given saved GitHub tracker settings when chmod fails after the next rename then the route answers 400 with no token in the body although the new file is on disk', async t => {
+    const harness = await startWorkbench(t, { integrations: { fetchImpl: trackerFetch } });
+    const file = path.join(harness.home, 'tracker-github.json');
+    const body = { token: TRACKER_TOKEN, repository: 'owner/repo' };
+    await harness.api('/api/issue-trackers/github/settings', body);
+    let saved;
+    await withChmod(t, file, chmodFailure, async () => {
+      saved = await onPlatform('linux', () =>
+        harness.api('/api/issue-trackers/github/settings', { ...body, repository: 'owner/next' }),
+      );
+    });
+    assert.equal(saved.status, 400);
+    assert.doesNotMatch(JSON.stringify(saved.body), /atomicWriterPinSecret/);
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).repository, 'owner/next');
+    assert.deepEqual(leftovers(harness.home, 'tracker-github.json'), []);
   });
 
   it(

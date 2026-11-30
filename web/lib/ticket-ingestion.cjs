@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const crypto = require('node:crypto');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 const { HttpError, handle } = require('./http.cjs');
 const { redactText } = require('./scan-import.cjs');
 
@@ -346,9 +346,7 @@ function registerIssueTrackerRoutes(app, { scanImports, integrations = {} }) {
       await request(id, conn, route, { fetchImpl: integrations.fetchImpl || fetch });
       const file = configFile(id);
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-      const temp = `${file}.${crypto.randomUUID()}.tmp`;
-      fs.writeFileSync(temp, JSON.stringify(conn), { mode: 0o600 });
-      fs.renameSync(temp, file);
+      writeFileAtomic(file, JSON.stringify(conn));
       return publicConfig(id);
     }),
   );

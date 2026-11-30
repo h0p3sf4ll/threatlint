@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 
 /** Approved exceptions are bound to the reviewed repository and exact file bytes. */
 function createScannerPolicies(directory) {
@@ -57,9 +58,7 @@ function createScannerPolicies(directory) {
     next.push(record);
     if (next.length > 2000) throw new Error('Reviewed scanner policy limit reached');
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-    fs.writeFileSync(temporary, JSON.stringify(next), { mode: 0o600 });
-    fs.renameSync(temporary, file);
+    writeFileAtomic(file, JSON.stringify(next));
     entries = next;
     return true;
   }

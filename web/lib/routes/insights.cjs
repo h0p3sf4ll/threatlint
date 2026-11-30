@@ -20,6 +20,7 @@ const issueTrackers = require('../ticket-ingestion.cjs');
 const defectdojo = require('../defectdojo-metrics.cjs');
 const { HELP_TOPICS, TOOLTIPS, VIDEOS } = require('../help.cjs');
 const { handle, HttpError } = require('../http.cjs');
+const { writeFileAtomic } = require('../atomic-file.cjs');
 
 const MEDIA = path.join(__dirname, '../../public/media');
 const CSV_COLUMNS = [
@@ -85,12 +86,11 @@ function registerInsightRoutes(
     handle(req => {
       const next = source(req.body?.sources);
       if (preferencesFile) {
-        const temporary = `${preferencesFile}.${require('node:crypto').randomUUID()}.tmp`;
         fs.mkdirSync(store.directory, { recursive: true, mode: 0o700 });
-        fs.writeFileSync(temporary, JSON.stringify({ sources: next === 'all' ? ['all'] : next }), {
-          mode: 0o600,
-        });
-        fs.renameSync(temporary, preferencesFile);
+        writeFileAtomic(
+          preferencesFile,
+          JSON.stringify({ sources: next === 'all' ? ['all'] : next }),
+        );
       }
       preferredSources = next;
       return { sources: next === 'all' ? ['all'] : next };
