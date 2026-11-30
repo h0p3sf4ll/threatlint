@@ -579,7 +579,7 @@ async function runClaude({
   const partial = []; // report text from turns cut off at the output limit, joined with the final turn
   let continuations = 0;
   // Every request carries cache breakpoints. A gateway or Bedrock may reject cache_control, so on those routes
-  // a 400 (or a 422 from a gateway built on a strict request model) to the first request of the run, before
+  // a 400 or 422 (a gateway built on a strict request model answers 422) to the first request of the run, before
   // any stream event or tool and unless the run is cancelled, is retried once without markers (same client,
   // URL and headers) and the run stays uncached. Only the status decides; the body is never read.
   let cache = true;

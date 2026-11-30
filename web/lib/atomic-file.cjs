@@ -30,17 +30,17 @@ function writeFileAtomic(file, data, { ifModeRefused = 'fail' } = {}) {
   if (ifModeRefused !== 'fail' && ifModeRefused !== 'continue')
     throw new TypeError("writeFileAtomic: ifModeRefused must be 'fail' or 'continue'");
   const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-  let created = false;
+  // Whether the path may hold a file this call made, and so must be cleaned up after a failure.
+  let ours = true;
   try {
     try {
       fs.writeFileSync(temporary, data, { mode: 0o600, flag: 'wx' });
     } catch (error) {
       // EEXIST is the exclusive create refusing a path that is not ours. Any other failure may come
       // after the create (ENOSPC while writing), so the partial file is ours to remove.
-      created = error?.code !== 'EEXIST';
+      ours = error?.code !== 'EEXIST';
       throw error;
     }
-    created = true;
     if (process.platform !== 'win32') {
       try {
         fs.chmodSync(temporary, 0o600);
@@ -50,7 +50,7 @@ function writeFileAtomic(file, data, { ifModeRefused = 'fail' } = {}) {
     }
     fs.renameSync(temporary, file);
   } catch (error) {
-    if (created) {
+    if (ours) {
       try {
         fs.unlinkSync(temporary);
       } catch {
