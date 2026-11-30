@@ -190,24 +190,44 @@ def dojo(monkeypatch):
     return install
 
 
-# Defect, pinned as it is today: a failed replace leaves <name>.<pid>.tmp, holding the new
-# token, beside the config; save_config does not remove it.
-def test_given_an_existing_config_when_the_atomic_replace_fails_then_the_old_file_is_intact(
-    monkeypatch, tmp_path
-):
-    monkeypatch.setenv("THREATLINT_HOME", str(tmp_path))
-    path = base.save_config("defectdojo.json", {"url": DOJO, "token": "old-token"})
-    assert (tmp_path / "defectdojo.json").read_text(encoding="utf-8").endswith("}\n")
-
+def _replace_fails(monkeypatch):
     def broken_replace(_source, _target):
         raise OSError("disk full")
 
     monkeypatch.setattr(base.os, "replace", broken_replace)
-    with pytest.raises(OSError):
+
+
+def _write_fails(monkeypatch):
+    def broken_dump(values, handle, **_options):
+        handle.write(json.dumps(values)[:-1])
+        raise OSError("disk full")
+
+    monkeypatch.setattr(base.json, "dump", broken_dump)
+
+
+def _interrupted(monkeypatch):
+    def interrupted_replace(_source, _target):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(base.os, "replace", interrupted_replace)
+
+
+@pytest.mark.parametrize(
+    "failure, error",
+    [(_replace_fails, OSError), (_write_fails, OSError), (_interrupted, KeyboardInterrupt)],
+    ids=["replace", "write", "interrupt"],
+)
+def test_given_an_existing_config_when_a_save_fails_then_it_is_intact_and_no_temp_remains(
+    monkeypatch, tmp_path, failure, error
+):
+    monkeypatch.setenv("THREATLINT_HOME", str(tmp_path))
+    path = base.save_config("defectdojo.json", {"url": DOJO, "token": "old-token"})
+    assert (tmp_path / "defectdojo.json").read_text(encoding="utf-8").endswith("}\n")
+    failure(monkeypatch)
+    with pytest.raises(error):
         base.save_config("defectdojo.json", {"url": DOJO, "token": "new-token"})
     assert json.loads(open(path, encoding="utf-8").read())["token"] == "old-token"
-    leftover = tmp_path / f"defectdojo.json.{os.getpid()}.tmp"
-    assert json.loads(leftover.read_text(encoding="utf-8"))["token"] == "new-token"
+    assert sorted(os.listdir(tmp_path)) == ["defectdojo.json"]
 
 
 def test_given_a_saved_config_when_written_then_no_temporary_file_is_left_beside_it(
