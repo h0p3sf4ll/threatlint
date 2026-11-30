@@ -8,6 +8,7 @@ import urllib.error
 import pytest
 
 from threatlint import bedrock, cli, responses_api, run_context
+from threatlint.kernel import transport
 
 
 class Response(io.BytesIO):
@@ -163,6 +164,31 @@ def test_responses_fail_closed_without_echoing_upstream_body():
             opener=opener,
         )
     assert "synthetic-secret" not in str(failure.value)
+
+
+def test_given_the_default_responses_opener_when_a_request_is_opened_then_redirects_are_refused(
+    monkeypatch,
+):
+    captured = []
+
+    class Opener:
+        def open(self, request, timeout):
+            captured.append((request, timeout))
+            return "response"
+
+    def build(*handlers):
+        assert len(handlers) == 1 and isinstance(handlers[0], transport.NoRedirect)
+        assert (
+            handlers[0].redirect_request(
+                None, None, 307, "redirect", {}, "https://attacker.invalid"
+            )
+            is None
+        )
+        return Opener()
+
+    monkeypatch.setattr(responses_api.urllib.request, "build_opener", build)
+    assert responses_api._open("request", 3) == "response"
+    assert captured == [("request", 3)]
 
 
 @pytest.mark.parametrize(
