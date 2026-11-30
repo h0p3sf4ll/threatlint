@@ -26,8 +26,12 @@ AVITS_FILE = "avits.json"
 
 
 def _save_state(state: dict) -> None:
+    # Resolved credential values never reach disk: private keys are dropped and every string (the plan's service env,
+    # findings, drafts) is redacted before serialising, so the env keeps names only.
+    saved = creds.redact_values({key: value for key, value in state.items() if not key.startswith("_")},
+                                state.get("_resolved") or {})
     with open(os.path.join(state["work"], "redteam-state.json"), "w", encoding="utf-8") as handle:
-        json.dump(state, handle, indent=1, default=str)
+        json.dump(saved, handle, indent=1, default=str)
 
 
 def provision(args, state: dict, env) -> dict:
@@ -104,7 +108,7 @@ def assess(args, state: dict, env) -> dict:
 
 
 def _save_state_without_private(state: dict) -> None:
-    _save_state({key: value for key, value in state.items() if not key.startswith("_")})
+    _save_state(state)
 
 
 def finalize(args, state: dict, env) -> dict:

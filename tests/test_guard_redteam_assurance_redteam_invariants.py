@@ -393,21 +393,50 @@ def test_given_resolved_credentials_when_provisioned_then_only_the_app_env_holds
     assert state["credential_mode"] == "resolved from aws-parameter-store (1 secret(s))"
 
 
-# Defect, pinned as it is today: the final redteam-state.json keeps plan.services[].env, so resolved
-# credentials persist on disk in the run directory after the run ends.
-def test_given_resolved_credentials_when_a_run_completes_then_the_state_file_still_holds_them(
-    tmp_path, fake_repo, removed, creds_config
+# No redteam-state.json write carries a resolved credential value: not the plan's service env,
+# not a finding or draft that echoed it, not a run that failed part way. The env keeps names only.
+@pytest.mark.parametrize(
+    ("echoed", "fail"),
+    [(False, {}), (True, {}), (False, {"deploy": RuntimeError("deploy failed")})],
+)
+def test_given_resolved_credentials_when_a_run_ends_then_the_state_file_holds_no_value(
+    tmp_path, fake_repo, removed, creds_config, monkeypatch, echoed, fail
 ):
-    code = assessment.run(
-        _args(tmp_path, credentials=creds_config({"TOKEN": SECRET})), env=FakeEnv()
-    )
+    if echoed:
+        monkeypatch.setattr(engine, "assess_endpoint", lambda *a, **k: [_finding_with(SECRET)])
+
+    args = _args(tmp_path, credentials=creds_config({"TOKEN": SECRET}))
+    if fail:
+        with pytest.raises(RuntimeError, match="deploy failed"):
+            assessment.run(args, env=FakeEnv(fail=fail))
+    else:
+        assert assessment.run(args, env=FakeEnv()) == 0
 
     work = tmp_path / "run"
-    state = json.loads(_read(work / "redteam-state.json"))
-    assert code == 0
+    raw = _read(work / "redteam-state.json")
+    state = json.loads(raw)
     assert "_resolved" not in state
-    assert SECRET in json.dumps(state["plan"])
+    assert SECRET not in raw
+    app = next(service for service in state["plan"]["services"] if service["name"] == "app")
+    assert "TOKEN" in app["env"]
     assert SECRET not in _read(work / assessment.REPORT_FILE)
+
+
+def test_given_resolved_credentials_when_provisioned_then_the_state_file_written_holds_no_value(
+    tmp_path, fake_repo, creds_config
+):
+    work = tmp_path / "run"
+    work.mkdir()
+    state = {"work": str(work), "run_id": "tl-dast-0000000000"}
+
+    assessment.provision(
+        _args(tmp_path, credentials=creds_config({"TOKEN": SECRET})), state, FakeEnv()
+    )
+
+    raw = _read(work / "redteam-state.json")
+    assert SECRET not in raw
+    assert "_resolved" not in json.loads(raw)
+    assert state["_resolved"] == {"TOKEN": SECRET}
 
 
 def _finding_with(text):

@@ -65,3 +65,14 @@ def redact_resolved(text: str, values: dict[str, str]) -> str:
         if value:
             text = text.replace(value, "<resolved-credential>")
     return text
+
+
+def redact_values(data, values: dict[str, str]):
+    """A copy of ``data`` with resolved credential literals replaced in every string, before it is serialised."""
+    if isinstance(data, str):
+        return redact_resolved(data, values)
+    if isinstance(data, dict):
+        return {redact_values(key, values): redact_values(item, values) for key, item in data.items()}
+    if isinstance(data, (list, tuple)):
+        return [redact_values(item, values) for item in data]
+    return data
