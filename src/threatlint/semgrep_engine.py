@@ -347,11 +347,14 @@ def publish(rule_path, token, *, run, error_type):
     shutil.copy(rule_path, directory / Path(rule_path).name)
     result = run(["publish", "--visibility=org_private", str(directory)], token=token)
     output = f"{result.stdout}\n{result.stderr}"
+    # Diagnostics give the step and exit status only: raw publish output can carry paths or rule text.
     if result.returncode != 0:
-        raise error_type(f"semgrep publish failed: {output.strip()[-300:]}")
+        rejected = re.search(r"(?i)\b(?:401|403|unauthori[sz]ed|forbidden|not logged in|invalid token)\b", output)
+        reason = "; Semgrep did not accept the login for publishing" if rejected else ""
+        raise error_type(f"semgrep publish failed (exit status {result.returncode}){reason}")
     match = re.search(r"/r/([\w.:-]+)", output) or re.search(r"(?:rule|path)[^\w]+([\w-]+\.[\w.-]+)", output, re.I)
     if not match:
-        raise error_type(f"semgrep publish did not report the rule path: {output.strip()[-300:]}")
+        raise error_type(f"semgrep publish did not report the rule path (exit status {result.returncode})")
     return match.group(1)
 
 

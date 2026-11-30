@@ -383,31 +383,53 @@ def publish_dir(monkeypatch, tmp_path):
     return rule
 
 
-# Defect, pinned as it is today: publish failures echo the last 300 characters of raw output.
+PUBLISH_FAILED = "semgrep publish failed (exit status {})"
+PUBLISH_DETAIL = "synthetic publish detail in {}"
+
+
 @pytest.mark.parametrize(
-    ("returncode", "prefix"),
+    ("returncode", "stdout", "stderr", "expected"),
     [
-        (1, "semgrep publish failed: "),
-        (0, "semgrep publish did not report the rule path: "),
+        (1, PUBLISH_DETAIL, "", PUBLISH_FAILED.format(1)),
+        (
+            2,
+            "",
+            "HTTP 401 Unauthorized for token " + TOKEN,
+            PUBLISH_FAILED.format(2) + "; Semgrep did not accept the login for publishing",
+        ),
+        (
+            1,
+            PUBLISH_DETAIL,
+            "403 Forbidden",
+            PUBLISH_FAILED.format(1) + "; Semgrep did not accept the login for publishing",
+        ),
+        (0, PUBLISH_DETAIL, "", "semgrep publish did not report the rule path (exit status 0)"),
+        (0, "", PUBLISH_DETAIL, "semgrep publish did not report the rule path (exit status 0)"),
     ],
 )
-def test_given_publish_output_when_it_fails_then_the_error_echoes_the_raw_tail(
-    monkeypatch, publish_dir, returncode, prefix
+def test_given_publish_output_when_it_fails_then_the_error_names_only_the_step_and_status(
+    monkeypatch, publish_dir, returncode, stdout, stderr, expected
 ):
-    raw = _raw_output("synthetic publish detail")
+    directory = str(publish_dir.parent / "publish")
+    streams = {
+        "stdout": _raw_output(stdout.format(directory)) if stdout else "",
+        "stderr": _raw_output(stderr.format(directory)) if stderr else "",
+    }
     calls = []
 
     def semgrep(args, cwd=None, token=None):
         calls.append((args, token))
-        return SimpleNamespace(returncode=returncode, stdout=raw, stderr="")
+        return SimpleNamespace(returncode=returncode, **streams)
 
     monkeypatch.setattr(sp, "_semgrep", semgrep)
 
     with pytest.raises(sp.SemgrepError) as error:
         sp.publish(str(publish_dir), TOKEN)
 
-    assert str(error.value) == prefix + f"{raw}\n".strip()[-300:]
-    assert "HEAD-MARKER" not in str(error.value)
+    message = str(error.value)
+    assert message == expected
+    for leaked in ("synthetic publish detail", "HEAD-MARKER", "xxx", directory, TOKEN):
+        assert leaked not in message
     args, token = calls[0]
     assert token == TOKEN
     assert TOKEN not in " ".join(args)
