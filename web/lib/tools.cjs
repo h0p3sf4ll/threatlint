@@ -31,7 +31,9 @@ const GIT_UNSAFE_FLAG = /^(?:--(?:git-dir|work-tree|upload-pack|receive-pack|exe
 
 // Per-program argument checks; each returns true when an argument set must be rejected.
 const PROGRAM_DENY = {
-  git: rest => !GIT_COMMANDS.has(rest[0]) || rest.some(arg => GIT_UNSAFE_FLAG.test(arg)),
+  // git grep -O / --open-files-in-pager runs a pager program; refuse it in a short cluster or an abbreviated long form.
+  git: rest => !GIT_COMMANDS.has(rest[0]) || rest.some(arg => GIT_UNSAFE_FLAG.test(arg))
+    || (rest[0] === 'grep' && rest.some(arg => /^(?:-[^-]*O|--op)/.test(arg))),
   find: rest => rest.some(arg => /^-(?:exec|execdir|ok|okdir|delete|fprint|fprintf|fls)/.test(arg)),
   sort: rest => rest.some(arg => /^-[oT]/.test(arg) || arg.startsWith('--compress-program') || arg.startsWith('--temporary-directory')),
   uniq: rest => rest.filter(arg => !arg.startsWith('-')).length > 1,

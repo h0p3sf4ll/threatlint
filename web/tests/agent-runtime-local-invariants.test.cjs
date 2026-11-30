@@ -88,17 +88,31 @@ describe('Feature: the Bash inspection tool path boundary', () => {
       assert.deepEqual(calls[0].args, ['--files0-from=src/a.js']);
     });
 
-  // Defect, pinned as it is today: git grep's short -O<pager> flag (open matches in a
-  // pager program) passes the parser, while the long --open-files-in-pager is refused.
-  it('Scenario: Given git grep with an attached -O pager when Bash runs then git starts with '
-    + 'that flag', async t => {
+  it('Scenario: Given git grep with any spelling of the open-in-pager flag when Bash runs then '
+    + 'it is refused before any process starts', async t => {
+    const { repo } = fixture(t);
+    const commands = [
+      'git grep -O needle',
+      'git grep -Oless needle',
+      'git grep -nOless needle',
+      'git grep --open-files-in-pager needle',
+      'git grep --open-files-in-pager=less needle',
+      'git grep --op=less needle',
+    ];
+    for (const command of commands) {
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      assert.equal(tools.isCommandSafe(command), false, command);
+      assert.match(await tools.executeTool('Bash', { command }, repo), /not permitted/, command);
+      assert.equal(calls.length, 0, command);
+    }
+  });
+
+  it('Scenario: Given git grep without a pager flag when Bash runs then git starts', async t => {
     const { repo } = fixture(t);
     const { tools, calls } = loadToolsWithFakeExecFile();
-    assert.equal(tools.isCommandSafe('git grep --open-files-in-pager=less needle'), false);
-    await tools.executeTool('Bash', { command: 'git grep -Oless needle' }, repo);
+    await tools.executeTool('Bash', { command: 'git grep -n needle' }, repo);
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].file, 'git');
-    assert.deepEqual(calls[0].args.slice(-3), ['grep', '-Oless', 'needle']);
+    assert.deepEqual(calls[0].args.slice(-3), ['grep', '-n', 'needle']);
   });
 
   it('Scenario: Given a slash-prefixed operand such as sort /O when Bash runs then it is treated '
