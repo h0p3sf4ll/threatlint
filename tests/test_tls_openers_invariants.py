@@ -131,3 +131,73 @@ def test_given_a_missing_ssl_cert_file_when_the_version_is_requested_then_it_cra
     assert result.returncode != 0
     assert "FileNotFoundError" in result.stderr
     assert "threatlint " not in result.stdout
+
+
+def _race(callers: int, target) -> list:
+    import threading
+
+    results: list = [None] * callers
+    errors: list = []
+
+    def call(index):
+        try:
+            results[index] = target()
+        except Exception as error:  # noqa: BLE001 - reported below
+            errors.append(error)
+
+    threads = [threading.Thread(target=call, args=(index,)) for index in range(callers)]
+    return results, errors, threads
+
+
+def test_given_slow_os_roots_when_two_threads_first_request_the_bundle_then_both_share_one_path(
+    monkeypatch, tmp_path
+):
+    import threading
+    import time
+
+    root = "-----BEGIN CERTIFICATE-----\nsynthetic-root\n-----END CERTIFICATE-----"
+    monkeypatch.setenv("THREATLINT_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(tls, "_built", False)
+    monkeypatch.setattr(tls, "_bundle", None)
+    entered = threading.Event()
+    reads = []
+
+    def slow_roots():
+        reads.append(1)
+        entered.set()
+        time.sleep(0.3)
+        return [root]
+
+    monkeypatch.setattr(tls, "_os_roots", slow_roots)
+    cleanup = []
+    monkeypatch.setattr(tls.atexit, "register", lambda callback, path: cleanup.append(path))
+    results, errors, threads = _race(2, tls.ca_bundle)
+    threads[0].start()
+    assert entered.wait(10)
+    threads[1].start()
+    for thread in threads:
+        thread.join(10)
+    assert errors == []
+    assert results[0] is not None
+    assert results == [results[0], results[0]]
+    assert reads == [1]
+    assert len(cleanup) == 1
+    for path in cleanup:
+        tls._remove_bundle(path)
+
+
+def test_given_no_os_roots_when_callers_race_for_the_bundle_then_all_get_none_and_it_is_cached(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("THREATLINT_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(tls, "_built", False)
+    monkeypatch.setattr(tls, "_bundle", None)
+    monkeypatch.setattr(tls, "_os_roots", list)
+    results, errors, threads = _race(8, tls.ca_bundle)
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert errors == []
+    assert results == [None] * 8
+    assert tls._built is True

@@ -16,6 +16,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 _MAC_KEYCHAINS = (
@@ -24,6 +25,8 @@ _MAC_KEYCHAINS = (
 )
 _bundle: str | None = None
 _built = False
+# Serializes the first build, so a caller racing it waits for the bundle instead of getting None.
+_lock = threading.Lock()
 
 
 def _remove_bundle(path: Path) -> None:
@@ -68,7 +71,18 @@ def ca_bundle() -> str | None:
     global _bundle, _built
     if _built:
         return _bundle
-    _built = True
+    with _lock:
+        if _built:
+            return _bundle
+        try:
+            _bundle = _export_bundle()
+        finally:
+            # A failed build is cached too: later callers get None rather than retrying.
+            _built = True
+        return _bundle
+
+
+def _export_bundle() -> str | None:
     roots = [pem for pem in _os_roots() if "BEGIN CERTIFICATE" in pem]
     if not roots:
         return None
@@ -98,9 +112,8 @@ def ca_bundle() -> str | None:
         if path is not None:
             _remove_bundle(path)
         return None
-    _bundle = str(path)
     atexit.register(_remove_bundle, path)
-    return _bundle
+    return str(path)
 
 
 def tool_env(base: dict[str, str] | None = None) -> dict[str, str]:
