@@ -1,4 +1,7 @@
-"""Keep every test away from the developer's real ~/.threatlint settings and GitHub credentials."""
+"""Keep every test away from the developer's real ~/.threatlint settings, GitHub credentials and the network."""
+
+import ipaddress
+import socket
 
 import pytest
 
@@ -22,6 +25,120 @@ def _isolated_threatlint_home(monkeypatch, tmp_path_factory):
     github_app.clear_cache()
     yield
     github_app.clear_cache()
+
+
+class NetworkAccessBlocked(RuntimeError):
+    """A test tried to connect to, or resolve, a host that is not loopback.
+
+    It is not an OSError, so code that turns connection failures into a friendly message cannot hide it.
+    """
+
+
+def _host_text(host):
+    if isinstance(host, (bytes, bytearray)):
+        host = bytes(host).decode("ascii", "replace")
+    return str(host)
+
+
+def _literal_address(host):
+    """The IP address a host string spells, or None when it is a name."""
+    try:
+        address = ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        return None
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped
+    return address
+
+
+def _is_loopback(host):
+    text = _host_text(host)
+    if text.rstrip(".").lower() == "localhost":
+        return True
+    address = _literal_address(text)
+    return address is not None and address.is_loopback
+
+
+class _NetworkGuard:
+    """Socket seams that refuse every host but loopback, recording each refusal."""
+
+    error = NetworkAccessBlocked
+
+    def __init__(self):
+        self.blocked = []
+        self._connect = socket.socket.connect
+        self._connect_ex = socket.socket.connect_ex
+        self._create_connection = socket.create_connection
+        self._getaddrinfo = socket.getaddrinfo
+
+    def refuse(self, action, host):
+        text = _host_text(host)
+        self.blocked.append((action, text))
+        raise NetworkAccessBlocked(
+            f"a test tried to {action} {text!r}, which is not loopback: tests must fake the transport "
+            "(the opener, urlopen, socket or getaddrinfo the code really uses), never reach the network"
+        )
+
+    def _check_socket_address(self, sock, address):
+        if (
+            sock.family in (socket.AF_INET, socket.AF_INET6)
+            and isinstance(address, tuple)
+            and address
+        ):
+            if not _is_loopback(address[0]):
+                self.refuse("connect to", address[0])
+
+    def install(self, monkeypatch):
+        guard = self
+
+        def connect(sock, address):
+            guard._check_socket_address(sock, address)
+            return guard._connect(sock, address)
+
+        def connect_ex(sock, address):
+            guard._check_socket_address(sock, address)
+            return guard._connect_ex(sock, address)
+
+        def getaddrinfo(host, *args, **kwargs):
+            # Spelling out an IP address resolves nothing, and connect still checks where it leads.
+            if (
+                host is not None
+                and not _is_loopback(host)
+                and _literal_address(_host_text(host)) is None
+            ):
+                guard.refuse("resolve", host)
+            return guard._getaddrinfo(host, *args, **kwargs)
+
+        def create_connection(address, *args, **kwargs):
+            host = address[0]
+            literal = _literal_address(_host_text(host))
+            if literal is not None and not literal.is_loopback:
+                guard.refuse("connect to", host)
+            # A name is resolved through socket.getaddrinfo: this guard refuses it, or a test's own fake answers.
+            if literal is None and not _is_loopback(host) and socket.getaddrinfo is getaddrinfo:
+                guard.refuse("resolve", host)
+            return guard._create_connection(address, *args, **kwargs)
+
+        monkeypatch.setattr(socket.socket, "connect", connect)
+        monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
+        monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+        monkeypatch.setattr(socket, "create_connection", create_connection)
+
+
+@pytest.fixture(autouse=True)
+def network_guard(monkeypatch):
+    """No test reaches the network: connecting to, or resolving, any host but loopback fails at once.
+
+    A test that patches socket.getaddrinfo, socket.create_connection or a socket method itself replaces this guard
+    for its own run. A refusal the code under test swallowed still fails the test when it ends.
+    """
+    guard = _NetworkGuard()
+    guard.install(monkeypatch)
+    yield guard
+    if guard.blocked:
+        pytest.fail(
+            f"the test tried to reach the network and must fake the transport: {guard.blocked}"
+        )
 
 
 @pytest.fixture
