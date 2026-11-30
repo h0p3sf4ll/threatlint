@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 const { companyMetadata, validSlug } = require('./companies.cjs');
 const { unavailable } = require('./auth0-management.cjs');
 const { permittedSubject } = require('./auth0-config.cjs');
@@ -73,21 +74,7 @@ function createOrganizationService({
   function save(next) {
     if (closed) throw unavailable();
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-    try {
-      fs.writeFileSync(
-        temporary,
-        `${JSON.stringify({ version: 1, operations: next }, null, 2)}\n`,
-        { flag: 'wx', mode: 0o600 },
-      );
-      fs.renameSync(temporary, file);
-      if (process.platform !== 'win32') fs.chmodSync(file, 0o600);
-    } catch (error) {
-      try {
-        fs.unlinkSync(temporary);
-      } catch {}
-      throw error;
-    }
+    writeFileAtomic(file, `${JSON.stringify({ version: 1, operations: next }, null, 2)}\n`);
     operations = next;
   }
   function requireIdentity(identity) {

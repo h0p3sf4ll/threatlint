@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 const { companyMetadata } = require('./companies.cjs');
 const COOKIE_NAME = 'threatlint_session';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -175,22 +176,7 @@ function createAuth({ directory, sessionTtlMs = SESSION_TTL_MS, now = Date.now }
   }
 
   function persist(next) {
-    const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-    try {
-      fs.writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, {
-        mode: 0o600,
-        flag: 'wx',
-      });
-      fs.renameSync(temporary, file);
-      if (process.platform !== 'win32') fs.chmodSync(file, 0o600);
-    } catch (error) {
-      try {
-        fs.unlinkSync(temporary);
-      } catch {
-        /* preserve the prior store */
-      }
-      throw error;
-    }
+    writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
     state = next;
   }
   function issue(user, identityExpiry, nextUsers) {

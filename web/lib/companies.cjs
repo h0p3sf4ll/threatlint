@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 
 const RESERVED = new Set(['auth', 'api', 'login', 'admin', 'vendor', 'www', 'app', 'personal']);
 const SLUG = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
@@ -119,22 +119,9 @@ function createCompanies({
     if (!dynamicFile) throw new Error('Persistent organization storage is required');
     if (bySlug.has(company.slug) || byOrganization.size >= 1000)
       throw new Error('The organization registry is full or the workspace name is already in use');
-    const next = [...dynamic, company],
-      temporary = `${dynamicFile}.${crypto.randomUUID()}.tmp`;
+    const next = [...dynamic, company];
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    try {
-      fs.writeFileSync(temporary, `${JSON.stringify({ version: 1, companies: next }, null, 2)}\n`, {
-        mode: 0o600,
-        flag: 'wx',
-      });
-      fs.renameSync(temporary, dynamicFile);
-      if (process.platform !== 'win32') fs.chmodSync(dynamicFile, 0o600);
-    } catch (error) {
-      try {
-        fs.unlinkSync(temporary);
-      } catch {}
-      throw error;
-    }
+    writeFileAtomic(dynamicFile, `${JSON.stringify({ version: 1, companies: next }, null, 2)}\n`);
     dynamic = next;
     bySlug.set(company.slug, company);
     byOrganization.set(company.organizationId, company);

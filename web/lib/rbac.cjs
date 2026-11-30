@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 const { permittedSubject } = require('./auth0-config.cjs');
 
 const ROLES = Object.freeze(['administrator', 'analyst', 'viewer']);
@@ -190,21 +191,10 @@ function createAccessControl({
     if (members.length + legacyMembers.length > MAX_MEMBERS || removed.length > MAX_MEMBERS)
       throw fail('Company member capacity reached', 503);
     fs.mkdirSync(path.dirname(state.file), { recursive: true, mode: 0o700 });
-    const temporary = `${state.file}.${crypto.randomUUID()}.tmp`;
-    try {
-      fs.writeFileSync(
-        temporary,
-        `${JSON.stringify({ version: 2, members, legacyMembers, removed }, null, 2)}\n`,
-        { mode: 0o600, flag: 'wx' },
-      );
-      fs.renameSync(temporary, state.file);
-      if (process.platform !== 'win32') fs.chmodSync(state.file, 0o600);
-    } catch (error) {
-      try {
-        fs.unlinkSync(temporary);
-      } catch {}
-      throw error;
-    }
+    writeFileAtomic(
+      state.file,
+      `${JSON.stringify({ version: 2, members, legacyMembers, removed }, null, 2)}\n`,
+    );
     Object.assign(state, { members, legacyMembers, removed });
   }
   // Lookup maps per stored array. save() always installs new arrays and nothing edits them in place,
