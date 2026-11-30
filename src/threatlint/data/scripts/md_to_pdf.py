@@ -1415,9 +1415,7 @@ class Layout:
             if not data:
                 wrapped.append((b"", kind))
             while data:
-                cut = len(data)
-                while cut > 1 and _width(data[:cut], "R", CODE) > room:
-                    cut -= 1
+                cut = _fit(data, "R", CODE, room)
                 if cut < len(data):
                     breaks = [
                         i + 1 for i in range(cut * 2 // 3, cut) if data[i : i + 1] in b" ,;(."

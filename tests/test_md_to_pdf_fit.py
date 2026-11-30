@@ -159,7 +159,6 @@ def test_given_a_1200_char_inline_token_when_wrapped_then_measuring_is_linear(pd
     assert measured[0] <= 5 * len(data)
 
 
-@pytest.mark.xfail(strict=True, reason="Layout._code still searches down from the end")
 def test_given_a_1200_char_code_line_when_laid_out_then_measuring_is_linear(pdf, measured):
     rows = pdf.Layout([])._code(pdf.Block("code", lines=["a" * 1200]), pdf.WIDTH)
 
