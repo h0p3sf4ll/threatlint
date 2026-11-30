@@ -5,11 +5,12 @@ Run snapshot AppSec analysis via OpenAI, GitHub Models, or LM Studio.
 Providers: openai (OPENAI_API_KEY), github-models (GH_TOKEN / GITHUB_TOKEN),
 lmstudio (LMSTUDIO_BASE_URL / LMSTUDIO_MODEL; no API key required).
 
-Install this script alongside all _appsec_prompts*.py siblings and gate_report.py.
+Install this script alongside all _appsec_prompts*.py siblings, _chat_content.py and gate_report.py.
 The prompt catalogs have no package dependencies; file-based imports work too.
 """
 import argparse
 import os
+import secrets
 import subprocess
 import sys
 from pathlib import Path
@@ -35,6 +36,7 @@ from _appsec_prompts import (
     THREAT_MODEL_SYSTEM, THREAT_MODEL_TEMPLATE,
     VERIFY_FIX_SYSTEM, VERIFY_FIX_TEMPLATE,
 )
+from _chat_content import fence  # noqa: E402 - sibling import after the sys.path insert above
 
 
 _SPECIALIST_MODES = {
@@ -361,6 +363,7 @@ def _pr_review_prompt(args, limits, parser):
     diff = get_diff(args.base, args.head, max_chars=limits['diff'])
     changed = get_changed_files(args.base, args.head)
     files_str = '\n'.join(f'- {f}' for f in changed[:60])
+    diff = fence('untrusted-diff', secrets.token_hex(8), diff)
     return PR_REVIEW_SYSTEM, PR_REVIEW_TEMPLATE.format(files=files_str, diff=diff)
 
 
