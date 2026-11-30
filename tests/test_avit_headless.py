@@ -173,6 +173,49 @@ def test_headless_true_positive_runs_draft_pr_after_report_writeback(monkeypatch
             assert outcome["pull_request"]["url"] == url
 
 
+class _PromptSeen(Exception):
+    """Stops a review once the first model prompt has been captured."""
+
+
+@pytest.mark.parametrize(
+    "scm, no_fix_pr, appended",
+    [
+        ("azure-devops", False, True),
+        ("github", False, True),
+        ("bitbucket", False, True),
+        ("bitbucket-server", False, True),
+        ("gitlab", False, True),
+        ("gitlab", True, False),
+        ("perforce", False, False),
+        ("", False, False),
+    ],
+)
+def test_given_a_target_scm_when_the_review_prompt_is_built_then_only_the_five_providers_get_the_fix_pr_section(
+    monkeypatch, scm, no_fix_pr, appended
+):
+    args = _args(AVIT_TP)
+    args.no_fix_pr = no_fix_pr
+    target = {"scm": scm, "organization": "contoso", "name": "repo", "branch": "main"}
+    monkeypatch.setattr(
+        avit_headless, "_checkout", lambda _item, _args, repo: repo.mkdir() or target
+    )
+    monkeypatch.setattr(avit_headless, "_rule_base", lambda *_: "")
+    monkeypatch.setattr(sn, "avits_markdown", lambda *_: "AVIT evidence")
+    prompts = []
+
+    def review(_provider, _system, prompt, *_):
+        prompts.append(prompt)
+        raise _PromptSeen
+
+    monkeypatch.setattr(avit_headless, "_run_review_model", review)
+    with pytest.raises(_PromptSeen):
+        avit_headless._review_one(
+            args, _item(AVIT_TP), "https://test.service-now.com", "reviewer", "", "1.99"
+        )
+    assert len(prompts) == 1
+    assert ("Wait for Threatlint to explicitly request a unified diff" in prompts[0]) is appended
+
+
 def test_no_resolve_when_word_report_fails_but_later_avit_continues(monkeypatch):
     args = _args(AVIT_FP, AVIT_TP)
     monkeypatch.setattr(sn, "requested_avits", lambda _args: [AVIT_FP, AVIT_TP])
