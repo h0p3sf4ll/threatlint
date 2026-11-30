@@ -145,4 +145,32 @@ describe('Feature: benchmark baselines that prove an optimization', () => {
     assert.deepEqual(Object.keys(report.machine).sort(), ['arch', 'cpus', 'node', 'platform']);
     assert.equal(report.results[0].name, 'a');
   });
+
+  it('Scenario: Given the committed hot-path baseline and result, when they are compared, then every hot-path entry is recorded on the same fixtures and none regressed', () => {
+    const read = name =>
+      JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'benchmarks', name), 'utf8'));
+    const baseline = read('baseline-2026-11-30-win32-node-hot-paths.json');
+    const result = read('result-2026-11-30-win32-node-hot-paths.json');
+    const hotPaths = require('../scripts/bench-hot-paths.cjs')
+      .hotPathBenches(bench.summarize)
+      .map(entry => entry.name);
+    assert.equal(hotPaths.length, 7);
+    for (const report of [baseline, result]) {
+      assert.equal(report.schema, bench.SCHEMA);
+      assert.deepEqual(
+        report.results.map(item => item.name),
+        hotPaths,
+      );
+      for (const item of report.results) {
+        assert.equal(item.samples.length, 7, item.name);
+        assert.equal(item.median, bench.median(item.samples), item.name);
+      }
+    }
+    assert.deepEqual(baseline.machine, result.machine);
+    for (const [index, item] of baseline.results.entries())
+      assert.deepEqual(result.results[index].extra, item.extra, item.name);
+    const outcome = bench.compare(baseline, result);
+    assert.deepEqual(outcome.regressions, []);
+    assert.deepEqual(outcome.missing, []);
+  });
 });

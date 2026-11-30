@@ -12,6 +12,8 @@
  * Nothing here calls a model, a scanner or the network, and every run uses a private Threatlint home.
  *
  * To add a benchmark, add one entry to BENCHES: { name, unit, about, run({ runs, home }) -> summarize(...) }.
+ * The server hot-path entries (rbac-*, intel-overview*, agent-tools-*) live in web/scripts/bench-hot-paths.cjs;
+ * their baseline on unchanged code is benchmarks/baseline-2026-11-30-win32-node-hot-paths.json.
  */
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');

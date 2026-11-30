@@ -1,0 +1,156 @@
+{
+  "schema": "threatlint.bench/v1",
+  "recordedAt": "2026-11-30T18:27:09.642Z",
+  "machine": {
+    "platform": "win32",
+    "arch": "x64",
+    "cpus": 24,
+    "node": "v24.11.1"
+  },
+  "results": [
+    {
+      "name": "rbac-admin-check",
+      "unit": "ms",
+      "samples": [
+        999.6,
+        953.2,
+        962.1,
+        963.9,
+        948.5,
+        935.3,
+        928.7
+      ],
+      "median": 953.2,
+      "min": 928.7,
+      "max": 999.6,
+      "extra": {
+        "savedMembers": 2000,
+        "removedMembers": 20
+      }
+    },
+    {
+      "name": "rbac-access-route",
+      "unit": "ms",
+      "samples": [
+        2841.2,
+        2824.4,
+        2752.3,
+        2804.5,
+        2957.8,
+        2747.1,
+        2795.2
+      ],
+      "median": 2804.5,
+      "min": 2747.1,
+      "max": 2957.8,
+      "extra": {
+        "savedMembers": 2000,
+        "removedMembers": 20
+      }
+    },
+    {
+      "name": "intel-overview",
+      "unit": "ms",
+      "samples": [
+        4585,
+        4676,
+        4505,
+        4475,
+        4534,
+        4609,
+        4560
+      ],
+      "median": 4560,
+      "min": 4475,
+      "max": 4676,
+      "extra": {
+        "ingestions": 200,
+        "findings": 20000,
+        "recurringLineages": true,
+        "trends": 200
+      }
+    },
+    {
+      "name": "intel-overview-distinct",
+      "unit": "ms",
+      "samples": [
+        6047,
+        6001,
+        5942,
+        5940,
+        5896,
+        5976,
+        5754
+      ],
+      "median": 5942,
+      "min": 5754,
+      "max": 6047,
+      "extra": {
+        "ingestions": 200,
+        "findings": 20000,
+        "recurringLineages": false,
+        "trends": 200
+      }
+    },
+    {
+      "name": "intel-overview-400",
+      "unit": "ms",
+      "samples": [
+        27940,
+        29164,
+        29130,
+        30108,
+        29829,
+        28954,
+        28616
+      ],
+      "median": 29130,
+      "min": 27940,
+      "max": 30108,
+      "extra": {
+        "ingestions": 400,
+        "findings": 40000,
+        "recurringLineages": true,
+        "trends": 400
+      }
+    },
+    {
+      "name": "agent-tools-loop-block",
+      "unit": "ms",
+      "samples": [
+        695.8,
+        687.2,
+        648.1,
+        675.8,
+        661.2,
+        696.1,
+        689.1
+      ],
+      "median": 687.2,
+      "min": 648.1,
+      "max": 696.1,
+      "extra": {
+        "files": 10000
+      }
+    },
+    {
+      "name": "agent-tools-wall",
+      "unit": "ms",
+      "samples": [
+        661.3,
+        673.6,
+        686.8,
+        640.2,
+        671.8,
+        719.9,
+        651
+      ],
+      "median": 671.8,
+      "min": 640.2,
+      "max": 719.9,
+      "extra": {
+        "files": 10000
+      }
+    }
+  ]
+}
