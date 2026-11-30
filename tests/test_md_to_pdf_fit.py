@@ -149,14 +149,14 @@ def measured(pdf, monkeypatch):
     return count
 
 
-@pytest.mark.xfail(strict=True, reason="wrap_runs still searches down from the end")
 def test_given_a_1200_char_inline_token_when_wrapped_then_measuring_is_linear(pdf, measured):
     data = "q" * 1200
 
     lines = pdf.wrap_runs([("C", data)], pdf.BODY, pdf.WIDTH)
 
     assert sum(len(atom.data) for line in lines for atom in line) == 1200
-    assert measured[0] <= 4 * len(data)
+    # Each byte is measured for the word, scanned by _fit, rechecked and measured as a piece.
+    assert measured[0] <= 5 * len(data)
 
 
 @pytest.mark.xfail(strict=True, reason="Layout._code still searches down from the end")
@@ -164,7 +164,7 @@ def test_given_a_1200_char_code_line_when_laid_out_then_measuring_is_linear(pdf,
     rows = pdf.Layout([])._code(pdf.Block("code", lines=["a" * 1200]), pdf.WIDTH)
 
     assert len(rows) == 12
-    assert measured[0] <= 4 * 1200
+    assert measured[0] <= 5 * 1200
 
 
 @pytest.mark.xfail(strict=True, reason="the footer still shortens the title byte by byte")
@@ -173,7 +173,7 @@ def test_given_a_2000_char_title_when_the_footer_is_drawn_then_measuring_is_line
 
     pdf._footer(pdf.Canvas(), 1, 9, title)
 
-    assert measured[0] <= 4 * len(title)
+    assert measured[0] <= 5 * len(title)
 
 
 # ── Rendering ────────────────────────────────────────────────────────────────
@@ -184,20 +184,21 @@ spec = importlib.util.spec_from_file_location("md_to_pdf_smoke", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
 spec.loader.exec_module(module)
-title = " ".join("Finding%04d" % n for n in range(400))[:4000]
-body = "".join("Paragraph %d. " % n + "Evidence words. " * 10 + "\\n\\n" for n in range(120))
+title = " ".join("Finding%04d" % n for n in range(800))[:8000]
+body = "".join("Paragraph %d. " % n + "Evidence words. " * 10 + "\\n\\n" for n in range(300))
 data = module.render(
-    "# " + title + "\\n\\nToken `" + "q" * 4000 + "`.\\n\\n```\\n" + "a" * 4000 + "\\n```\\n\\n" + body
+    "# " + title + "\\n\\nToken `" + "q" * 8000 + "`.\\n\\n```\\n" + "a" * 8000 + "\\n```\\n\\n" + body
 )
 assert data.startswith(b"%PDF-1.4")
 """
 
 
 @pytest.mark.xfail(
-    strict=True, raises=subprocess.TimeoutExpired, reason="the footer still shortens byte by byte"
+    strict=True, raises=subprocess.TimeoutExpired, reason="a caller still measures byte by byte"
 )
-def test_given_4000_char_tokens_and_title_when_rendered_then_it_finishes_within_seconds():
-    # Before _fit this report took over 20 s; the timeout fails a regression fast instead of hanging.
+def test_given_8000_char_tokens_and_title_when_rendered_then_it_finishes_within_seconds():
+    # Before _fit the token, the code line and the footers of this report each took well over 6 s
+    # on a fast machine; the timeout fails a regression fast instead of hanging.
     done = subprocess.run(
         [sys.executable, "-c", _SMOKE, str(SCRIPT)], capture_output=True, text=True, timeout=6
     )

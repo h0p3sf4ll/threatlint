@@ -734,9 +734,7 @@ def wrap_runs(
                 data = atom.data
                 while data:
                     room = width - used
-                    cut = len(data)
-                    while cut > 1 and _width(data[:cut], atom.font, atom.size) > room:
-                        cut -= 1
+                    cut = _fit(data, atom.font, atom.size, room)
                     if cut < len(data):
                         slash = max(
                             data.rfind(b"/", 0, cut),
