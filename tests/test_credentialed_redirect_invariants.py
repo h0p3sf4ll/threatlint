@@ -2,7 +2,8 @@
 
 Characterisation pins for credential-carrying requests outside the login validators: the
 OpenAI-compatible chat transport, the Azure DevOps lookups behind AVIT rename and removal checks, the
-Items API folder download, and the PR chat script's HTTP helper. Each runs against loopback servers;
+Items API folder download, the PR chat script's HTTP helper, and the Bitbucket and Azure Pipelines
+pull-request comment posters. Each runs against loopback servers;
 fixed https hosts are routed to a loopback server below urllib's redirect handling, so what follows a
 redirect is what urllib itself does. Nothing reaches a network, a model or a real credential.
 """
@@ -13,6 +14,7 @@ import base64
 import http.client
 import importlib
 import ssl
+import textwrap
 import threading
 import types
 import urllib.error
@@ -478,3 +480,114 @@ def test_given_an_injected_opener_when_the_chat_script_calls_then_it_is_used_unc
     )
     assert result == {"ok": True}
     assert seen == [("https://api.github.example.test/x", 30)]
+
+
+# ── CI comment posters outside the package ────────────────────────────────────
+
+CI_SCRIPTS = ROOT / "ci"
+AZURE_STEPS = ROOT / "azure-pipelines" / "templates" / "threatlint-steps.yml"
+BITBUCKET_TOKEN = "synthetic-bb-token-0123456789"
+ADO_JOB_TOKEN = "synthetic-ado-job-token-0123456789"
+
+
+@pytest.fixture
+def bitbucket_poster(monkeypatch, tmp_path):
+    """ci/bitbucket_pr_comment.py imported fresh, with a pull-request build's variables and a report."""
+    import sys
+
+    monkeypatch.syspath_prepend(str(CI_SCRIPTS))
+    saved = sys.modules.pop("bitbucket_pr_comment", None)
+    for name in ("BITBUCKET_BUILD_NUMBER", "BITBUCKET_PR_DESTINATION_BRANCH"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("BITBUCKET_PR_ID", "9")
+    monkeypatch.setenv("BITBUCKET_WORKSPACE", "acme")
+    monkeypatch.setenv("BITBUCKET_REPO_SLUG", "app")
+    monkeypatch.setenv("BITBUCKET_ACCESS_TOKEN", BITBUCKET_TOKEN)
+    report = tmp_path / "report.md"
+    report.write_text("# Review\n\nExecutive summary\n", encoding="utf-8")
+    try:
+        module = importlib.import_module("bitbucket_pr_comment")
+        yield module, ["--report", str(report), "--agent", "appsec-code-reviewer"]
+    finally:
+        sys.modules.pop("bitbucket_pr_comment", None)
+        if saved is not None:
+            sys.modules["bitbucket_pr_comment"] = saved
+
+
+def test_given_a_redirect_when_the_bitbucket_comment_is_posted_then_the_token_follows_it(
+    servers, bitbucket_poster, capsys
+):
+    start, seen, route_https = servers
+    module, argv = bitbucket_poster
+    elsewhere = start("elsewhere", lambda _path: (200, None, b"{}"))
+    start("origin", lambda path: (302, elsewhere + "/landed", b"redirect-body-marker"))
+    route_https("origin")
+
+    assert module.main(argv) == 0
+
+    comments = "/2.0/repositories/acme/app/pullrequests/9/comments"
+    assert seen["origin"] == [("POST", comments, "Bearer " + BITBUCKET_TOKEN)]
+    assert seen["elsewhere"] == [("GET", "/landed", "Bearer " + BITBUCKET_TOKEN)]
+    assert capsys.readouterr().out == "PR comment posted (HTTP 200).\n"
+
+
+def _azure_comment_python():
+    """The inline Python of the Azure template's 'comment on pull request' step, dedented."""
+    text = AZURE_STEPS.read_text(encoding="utf-8")
+    start = text.index("python3 - <<'PY'\n", text.index("commentOnPr, true")) + len(
+        "python3 - <<'PY'\n"
+    )
+    end = text.index("\n        PY\n", start) + 1
+    return textwrap.dedent(text[start:end])
+
+
+def _post_azure_comment(monkeypatch, tmp_path, collection):
+    report = tmp_path / "report.md"
+    report.write_text("# Review\n\nExecutive summary\n", encoding="utf-8")
+    variables = {
+        "TL_REPORT": str(report),
+        "TL_AGENT": "appsec-code-reviewer",
+        "SYSTEM_COLLECTIONURI": collection + "/acme/",
+        "SYSTEM_TEAMPROJECT": "shop",
+        "BUILD_BUILDID": "42",
+        "BUILD_REPOSITORY_ID": "repo-1",
+        "SYSTEM_PULLREQUEST_PULLREQUESTID": "7",
+        "SYSTEM_ACCESSTOKEN": ADO_JOB_TOKEN,
+    }
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    exec(
+        compile(_azure_comment_python(), "threatlint-steps.yml:comment", "exec"),
+        {"__name__": "__main__"},
+    )
+
+
+AZURE_THREADS = "/acme/shop/_apis/git/repositories/repo-1/pullRequests/7/threads?api-version=7.1"
+
+
+def test_given_a_redirect_when_the_azure_template_posts_its_comment_then_the_job_token_follows_it(
+    servers, monkeypatch, tmp_path, capsys
+):
+    start, seen, _route = servers
+    elsewhere = start("elsewhere", lambda _path: (200, None, b"{}"))
+    origin = start("origin", lambda _path: (302, elsewhere + "/landed", b"redirect-body-marker"))
+
+    _post_azure_comment(monkeypatch, tmp_path, origin)
+
+    assert seen["origin"] == [("POST", AZURE_THREADS, "Bearer " + ADO_JOB_TOKEN)]
+    assert seen["elsewhere"] == [("GET", "/landed", "Bearer " + ADO_JOB_TOKEN)]
+    assert capsys.readouterr().out == "PR thread created (HTTP 200).\n"
+
+
+def test_given_an_http_error_when_the_azure_template_posts_its_comment_then_it_is_raised(
+    servers, monkeypatch, tmp_path
+):
+    start, seen, _route = servers
+    origin = start("origin", lambda _path: (403, None, b"server-body-marker"))
+
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        _post_azure_comment(monkeypatch, tmp_path, origin)
+
+    assert caught.value.code == 403
+    assert "server-body-marker" not in str(caught.value)
+    assert len(seen["origin"]) == 1
