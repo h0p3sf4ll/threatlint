@@ -41,9 +41,13 @@ function parseArgs(argv) {
   const options = { mode: 'render', ids: [], narrationDir: '', outputDir: '' };
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
-    if (arg === '--help') { options.help = true; continue; }
+    if (arg === '--help') {
+      options.help = true;
+      continue;
+    }
     if (arg === '--export-scripts' || arg === '--check-narration') {
-      if (options.mode !== 'render') throw new Error('Choose either script export or narration checking, not both.');
+      if (options.mode !== 'render')
+        throw new Error('Choose either script export or narration checking, not both.');
       options.mode = arg === '--export-scripts' ? 'export' : 'check';
     } else if (arg === '--narration-dir' || arg === '--output-dir') {
       const value = argv[++index];
@@ -52,9 +56,12 @@ function parseArgs(argv) {
     } else if (arg.startsWith('-')) throw new Error(`Unknown option: ${arg}`);
     else options.ids.push(arg);
   }
-  if (!options.help && options.mode === 'export' && !options.outputDir) throw new Error('Script export requires --output-dir DIR.');
+  if (!options.help && options.mode === 'export' && !options.outputDir)
+    throw new Error('Script export requires --output-dir DIR.');
   if (!options.help && options.mode !== 'export' && !options.narrationDir) {
-    throw new Error('Human recordings are required. Export scripts with npm run videos:scripts -- --output-dir DIR, then supply --narration-dir DIR. Synthetic speech is not a fallback.');
+    throw new Error(
+      'Human recordings are required. Export scripts with npm run videos:scripts -- --output-dir DIR, then supply --narration-dir DIR. Synthetic speech is not a fallback.',
+    );
   }
   return options;
 }
@@ -65,68 +72,136 @@ function sceneFile(id, index) {
 
 function exportPacket(directory, videos) {
   if (fs.existsSync(directory) && fs.readdirSync(directory).length) {
-    throw new Error(`Recording packet destination is not empty: ${directory}. Choose a new directory; existing scripts and recordings will not be overwritten.`);
+    throw new Error(
+      `Recording packet destination is not empty: ${directory}. Choose a new directory; existing scripts and recordings will not be overwritten.`,
+    );
   }
   fs.mkdirSync(path.join(directory, 'scripts'), { recursive: true });
-  const manifest = { version: 1, videos: videos.map(video => ({
-    id: video.id, title: video.title,
-    scenes: video.scenes.map((scene, index) => ({ file: sceneFile(video.id, index), text: scene.say })),
-  })) };
+  const manifest = {
+    version: 1,
+    videos: videos.map(video => ({
+      id: video.id,
+      title: video.title,
+      scenes: video.scenes.map((scene, index) => ({
+        file: sceneFile(video.id, index),
+        text: scene.say,
+      })),
+    })),
+  };
   for (const video of manifest.videos) {
     fs.mkdirSync(path.join(directory, 'audio', video.id), { recursive: true });
-    const script = [`# ${video.title}`, '', 'Human female narrator. Follow the recording brief in README.md.', '',
-      ...video.scenes.flatMap((scene, index) => [`## Scene ${index + 1}`, '', `Save as: \`${scene.file}\``, '', scene.text, ''])].join('\n');
+    const script = [
+      `# ${video.title}`,
+      '',
+      'Human female narrator. Follow the recording brief in README.md.',
+      '',
+      ...video.scenes.flatMap((scene, index) => [
+        `## Scene ${index + 1}`,
+        '',
+        `Save as: \`${scene.file}\``,
+        '',
+        scene.text,
+        '',
+      ]),
+    ].join('\n');
     fs.writeFileSync(path.join(directory, 'scripts', `${video.id}.md`), script);
   }
   fs.writeFileSync(path.join(directory, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
-  fs.writeFileSync(path.join(directory, 'README.md'), BRIEF + '\n## Scene scripts\n\n' +
-    manifest.videos.map(video => `- [${video.title}](scripts/${video.id}.md) (${video.scenes.length} takes)`).join('\n') + '\n');
+  fs.writeFileSync(
+    path.join(directory, 'README.md'),
+    BRIEF +
+      '\n## Scene scripts\n\n' +
+      manifest.videos
+        .map(video => `- [${video.title}](scripts/${video.id}.md) (${video.scenes.length} takes)`)
+        .join('\n') +
+      '\n',
+  );
   return manifest;
 }
 
 function probeAudio(file, { run = execFileSync } = {}) {
   let raw;
   try {
-    raw = run('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,sample_rate,channels:format=duration,format_name', '-of', 'json', file], { encoding: 'utf8' });
+    raw = run(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-show_entries',
+        'stream=codec_type,sample_rate,channels:format=duration,format_name',
+        '-of',
+        'json',
+        file,
+      ],
+      { encoding: 'utf8' },
+    );
   } catch (error) {
-    if (error.code === 'ENOENT') throw new Error('ffprobe is required to validate recorded audio. Install ffmpeg before checking or rendering narration.');
-    throw new Error(`Cannot read WAV recording ${file}: ${error.stderr?.toString().trim() || error.message}`);
+    if (error.code === 'ENOENT')
+      throw new Error(
+        'ffprobe is required to validate recorded audio. Install ffmpeg before checking or rendering narration.',
+      );
+    throw new Error(
+      `Cannot read WAV recording ${file}: ${error.stderr?.toString().trim() || error.message}`,
+    );
   }
   const metadata = JSON.parse(raw);
   const stream = metadata.streams?.find(item => item.codec_type === 'audio');
   const seconds = Number(metadata.format?.duration);
-  if (metadata.format?.format_name !== 'wav' || !stream || ![1, 2].includes(stream.channels) ||
-      !(Number(stream.sample_rate) > 0) || !Number.isFinite(seconds) || seconds <= 0) {
-    throw new Error(`Recording must be a non-empty mono or stereo WAV with a valid duration: ${file}`);
+  if (
+    metadata.format?.format_name !== 'wav' ||
+    !stream ||
+    ![1, 2].includes(stream.channels) ||
+    !(Number(stream.sample_rate) > 0) ||
+    !Number.isFinite(seconds) ||
+    seconds <= 0
+  ) {
+    throw new Error(
+      `Recording must be a non-empty mono or stereo WAV with a valid duration: ${file}`,
+    );
   }
   return seconds;
 }
 
 function loadRecordings(directory, videos, { probe = probeAudio } = {}) {
   const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8'));
-  if (!manifest || manifest.version !== 1 || !Array.isArray(manifest.videos) ||
-      manifest.videos.some(video => !video || typeof video.id !== 'string')) {
+  if (
+    !manifest ||
+    manifest.version !== 1 ||
+    !Array.isArray(manifest.videos) ||
+    manifest.videos.some(video => !video || typeof video.id !== 'string')
+  ) {
     throw new Error('Unsupported narration manifest. Export a fresh recording packet.');
   }
   const recordings = new Map();
   for (const video of videos) {
     const matches = manifest.videos.filter(item => item.id === video.id);
     const saved = matches[0];
-    if (matches.length !== 1 || !Array.isArray(saved.scenes) || saved.scenes.length !== video.scenes.length) {
-      throw new Error(`Narration scenes do not match ${video.id}. Export a fresh recording packet.`);
+    if (
+      matches.length !== 1 ||
+      !Array.isArray(saved.scenes) ||
+      saved.scenes.length !== video.scenes.length
+    ) {
+      throw new Error(
+        `Narration scenes do not match ${video.id}. Export a fresh recording packet.`,
+      );
     }
     const clips = video.scenes.map((scene, index) => {
       const entry = saved.scenes[index];
       const relative = sceneFile(video.id, index);
       if (entry?.file !== relative || entry.text !== scene.say) {
-        throw new Error(`Narration script changed: ${video.id}, scene ${index + 1}. Export a fresh packet and re-record the changed take.`);
+        throw new Error(
+          `Narration script changed: ${video.id}, scene ${index + 1}. Export a fresh packet and re-record the changed take.`,
+        );
       }
       const file = path.join(directory, relative);
       if (!fs.existsSync(file) || !fs.statSync(file).isFile() || !fs.statSync(file).size) {
-        throw new Error(`Missing or empty human recording: ${file}. Record the matching scene; synthetic speech will not be substituted.`);
+        throw new Error(
+          `Missing or empty human recording: ${file}. Record the matching scene; synthetic speech will not be substituted.`,
+        );
       }
       const seconds = probe(file);
-      if (!Number.isFinite(seconds) || seconds <= 0) throw new Error(`Invalid recording duration: ${file}`);
+      if (!Number.isFinite(seconds) || seconds <= 0)
+        throw new Error(`Invalid recording duration: ${file}`);
       return { file, seconds };
     });
     recordings.set(video.id, clips);

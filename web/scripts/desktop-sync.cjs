@@ -20,15 +20,29 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const WEB = path.resolve(__dirname, '..');
-const INPUTS = ['server.js', 'package.json', 'package-lock.json', 'scripts/desktop-sync.cjs', 'lib', 'public', 'desktop', 'examples', '../src/threatlint'];
+const INPUTS = [
+  'server.js',
+  'package.json',
+  'package-lock.json',
+  'scripts/desktop-sync.cjs',
+  'lib',
+  'public',
+  'desktop',
+  'examples',
+  '../src/threatlint',
+];
 const INFO = path.join(WEB, 'build-assets/build-info.json');
 
 function files(entry) {
   const absolute = path.join(WEB, entry);
   if (!fs.existsSync(absolute)) return [];
   if (fs.statSync(absolute).isFile()) return [absolute];
-  return fs.readdirSync(absolute, { recursive: true, withFileTypes: true })
-    .filter(item => item.isFile() && item.name !== '.DS_Store' && !item.parentPath.includes('__pycache__'))
+  return fs
+    .readdirSync(absolute, { recursive: true, withFileTypes: true })
+    .filter(
+      item =>
+        item.isFile() && item.name !== '.DS_Store' && !item.parentPath.includes('__pycache__'),
+    )
     .map(item => path.join(item.parentPath, item.name));
 }
 
@@ -41,23 +55,42 @@ function fingerprint() {
 }
 
 function commit() {
-  try { return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: WEB, encoding: 'utf8' }).trim(); } catch { return 'unknown'; }
+  try {
+    return execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+      cwd: WEB,
+      encoding: 'utf8',
+    }).trim();
+  } catch {
+    return 'unknown';
+  }
 }
 
 function packagedInfo() {
   const release = path.join(WEB, 'release');
   if (!fs.existsSync(release)) return null;
-  const candidates = fs.readdirSync(release).flatMap(dir => [
-    path.join(release, dir, 'Threatlint.app/Contents/Resources/build-info.json'),
-    path.join(release, dir, 'resources/build-info.json'),
-  ]);
-  const found = candidates.filter(file => fs.existsSync(file)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
-  return found ? { file: found, ...JSON.parse(fs.readFileSync(found, 'utf8')) } : { file: null, fingerprint: null };
+  const candidates = fs
+    .readdirSync(release)
+    .flatMap(dir => [
+      path.join(release, dir, 'Threatlint.app/Contents/Resources/build-info.json'),
+      path.join(release, dir, 'resources/build-info.json'),
+    ]);
+  const found = candidates
+    .filter(file => fs.existsSync(file))
+    .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+  return found
+    ? { file: found, ...JSON.parse(fs.readFileSync(found, 'utf8')) }
+    : { file: null, fingerprint: null };
 }
 
 // `source` lets a packaged app find the checkout it was built from and rebuild itself on launch.
 function stamp() {
-  const info = { fingerprint: fingerprint(), commit: commit(), version: require('../package.json').version, builtAt: new Date().toISOString(), source: WEB };
+  const info = {
+    fingerprint: fingerprint(),
+    commit: commit(),
+    version: require('../package.json').version,
+    builtAt: new Date().toISOString(),
+    source: WEB,
+  };
   if (process.env.THREATLINT_LOCAL_DESKTOP_BUILD === '1') info.localBuild = true;
   fs.mkdirSync(path.dirname(INFO), { recursive: true });
   fs.writeFileSync(INFO, `${JSON.stringify(info, null, 2)}\n`);
@@ -66,7 +99,9 @@ function stamp() {
 
 const RETRIES = Math.max(1, Number(process.env.THREATLINT_ELECTRON_RETRIES) || 3);
 const RETRY_MS = Number(process.env.THREATLINT_ELECTRON_RETRY_MS ?? 2000);
-const sleep = ms => { if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+const sleep = ms => {
+  if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
 
 /**
  * electron/install.js downloads with Node's built-in fetch, which by default ignores the OS
@@ -74,7 +109,11 @@ const sleep = ms => { if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuf
  * even when git and npm work. Opt in to both; unknown NODE_* variables are ignored by older runtimes.
  */
 function electronEnv(extra = {}) {
-  const env = { ...process.env, NODE_USE_SYSTEM_CA: process.env.NODE_USE_SYSTEM_CA ?? '1', ...extra };
+  const env = {
+    ...process.env,
+    NODE_USE_SYSTEM_CA: process.env.NODE_USE_SYSTEM_CA ?? '1',
+    ...extra,
+  };
   if (['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy'].some(key => process.env[key])) {
     env.NODE_USE_ENV_PROXY ??= '1';
     env.ELECTRON_GET_USE_PROXY ??= 'true';
@@ -85,15 +124,33 @@ function electronEnv(extra = {}) {
 // Same lookup order @electron/get uses for its mirror settings (.npmrc, then environment).
 function mirrorSetting(name, fallback) {
   const snake = name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
-  return process.env[`npm_config_electron_${snake}`] || process.env[`NPM_CONFIG_ELECTRON_${snake.toUpperCase()}`]
-    || process.env[`ELECTRON_${snake.toUpperCase()}`] || fallback;
+  return (
+    process.env[`npm_config_electron_${snake}`] ||
+    process.env[`NPM_CONFIG_ELECTRON_${snake.toUpperCase()}`] ||
+    process.env[`ELECTRON_${snake.toUpperCase()}`] ||
+    fallback
+  );
 }
 
 function electronTarget() {
-  const platform = process.env.ELECTRON_INSTALL_PLATFORM || process.env.npm_config_platform || process.platform;
+  const platform =
+    process.env.ELECTRON_INSTALL_PLATFORM || process.env.npm_config_platform || process.platform;
   let arch = process.env.ELECTRON_INSTALL_ARCH || process.env.npm_config_arch || process.arch;
-  if (platform === 'darwin' && process.platform === 'darwin' && arch === 'x64' && !process.env.npm_config_arch) {
-    try { if (execFileSync('sysctl', ['-in', 'sysctl.proc_translated'], { encoding: 'utf8' }).trim() === '1') arch = 'arm64'; } catch { /* not under Rosetta */ }
+  if (
+    platform === 'darwin' &&
+    process.platform === 'darwin' &&
+    arch === 'x64' &&
+    !process.env.npm_config_arch
+  ) {
+    try {
+      if (
+        execFileSync('sysctl', ['-in', 'sysctl.proc_translated'], { encoding: 'utf8' }).trim() ===
+        '1'
+      )
+        arch = 'arm64';
+    } catch {
+      /* not under Rosetta */
+    }
   }
   return { platform, arch };
 }
@@ -110,7 +167,9 @@ function seedElectronCache(install) {
   try {
     version = JSON.parse(fs.readFileSync(path.join(electronDir, 'package.json'), 'utf8')).version;
     checksums = JSON.parse(fs.readFileSync(path.join(electronDir, 'checksums.json'), 'utf8'));
-  } catch { return null; }
+  } catch {
+    return null;
+  }
   const tag = `v${String(version).replace(/^v/, '')}`;
   const { platform, arch } = electronTarget();
   const fileName = mirrorSetting('customFilename', `electron-${tag}-${platform}-${arch}.zip`);
@@ -121,18 +180,39 @@ function seedElectronCache(install) {
   const url = `${base}${dir}/${fileName}`;
   // Mirrors @electron/get's Cache.getCacheDirectory: sha256 of the URL without its file name.
   const parsed = new URL(url);
-  parsed.hash = ''; parsed.search = ''; parsed.pathname = path.posix.dirname(parsed.pathname);
+  parsed.hash = '';
+  parsed.search = '';
+  parsed.pathname = path.posix.dirname(parsed.pathname);
   const cacheRoot = path.join(WEB, 'node_modules', '.cache', 'threatlint-electron');
-  const target = path.join(cacheRoot, crypto.createHash('sha256').update(parsed.toString()).digest('hex'), fileName);
+  const target = path.join(
+    cacheRoot,
+    crypto.createHash('sha256').update(parsed.toString()).digest('hex'),
+    fileName,
+  );
   const partial = `${target}.download`;
   fs.mkdirSync(path.dirname(target), { recursive: true });
   try {
     console.log(`Downloading ${fileName} with curl…`);
-    execFileSync(process.platform === 'win32' ? 'curl.exe' : 'curl',
-      ['--fail', '--location', '--silent', '--show-error', '--retry', '3', '--connect-timeout', '30', '--output', partial, url],
-      { stdio: 'inherit', env: process.env });
+    execFileSync(
+      process.platform === 'win32' ? 'curl.exe' : 'curl',
+      [
+        '--fail',
+        '--location',
+        '--silent',
+        '--show-error',
+        '--retry',
+        '3',
+        '--connect-timeout',
+        '30',
+        '--output',
+        partial,
+        url,
+      ],
+      { stdio: 'inherit', env: process.env },
+    );
     const actual = crypto.createHash('sha256').update(fs.readFileSync(partial)).digest('hex');
-    if (actual !== expected) throw new Error(`checksum mismatch for ${fileName}: expected ${expected}, got ${actual}`);
+    if (actual !== expected)
+      throw new Error(`checksum mismatch for ${fileName}: expected ${expected}, got ${actual}`);
     fs.renameSync(partial, target);
     return cacheRoot;
   } catch (error) {
@@ -147,7 +227,10 @@ function installElectron(run) {
   const install = require.resolve('electron/install.js', { paths: [WEB] });
   let lastError;
   for (let attempt = 1; attempt <= RETRIES; attempt += 1) {
-    try { run([install], electronEnv()); return; } catch (error) {
+    try {
+      run([install], electronEnv());
+      return;
+    } catch (error) {
       lastError = error;
       console.error(`Electron runtime download failed (attempt ${attempt} of ${RETRIES}).`);
       if (attempt < RETRIES) sleep(RETRY_MS * attempt);
@@ -155,24 +238,42 @@ function installElectron(run) {
   }
   const cacheRoot = seedElectronCache(install);
   if (cacheRoot) {
-    try { run([install], electronEnv({ electron_config_cache: cacheRoot })); return; } catch (error) { lastError = error; }
+    try {
+      run([install], electronEnv({ electron_config_cache: cacheRoot }));
+      return;
+    } catch (error) {
+      lastError = error;
+    }
   }
-  throw new Error('Could not download the Electron runtime. If you are behind a proxy, set HTTPS_PROXY; for TLS inspection, '
-    + 'set NODE_EXTRA_CA_CERTS to your root CA bundle; or point ELECTRON_MIRROR at a reachable mirror. '
-    + `Last error: ${lastError?.message}`, { cause: lastError });
+  throw new Error(
+    'Could not download the Electron runtime. If you are behind a proxy, set HTTPS_PROXY; for TLS inspection, ' +
+      'set NODE_EXTRA_CA_CERTS to your root CA bundle; or point ELECTRON_MIRROR at a reachable mirror. ' +
+      `Last error: ${lastError?.message}`,
+    { cause: lastError },
+  );
 }
 
 // Runs under whichever Node is executing this script (system Node or Electron as Node).
 function stage(output) {
-  const run = (args, env = process.env) => execFileSync(process.execPath, args, { cwd: WEB, stdio: 'inherit', env });
+  const run = (args, env = process.env) =>
+    execFileSync(process.execPath, args, { cwd: WEB, stdio: 'inherit', env });
   fs.rmSync(output, { recursive: true, force: true });
   // Electron 42+ downloads its runtime on demand; electron-builder uses electronDist directly.
   installElectron(run);
   run([path.join(WEB, 'desktop/build-icon.cjs')]);
   stamp();
-  run([require.resolve('electron-builder/cli.js', { paths: [WEB] }), '--dir', `--config.directories.output=${output}`]);
-  const bundle = fs.readdirSync(output, { withFileTypes: true }).filter(item => item.isDirectory())
-    .flatMap(item => [path.join(output, item.name, 'Threatlint.app'), ...(/-unpacked$/.test(item.name) ? [path.join(output, item.name)] : [])])
+  run([
+    require.resolve('electron-builder/cli.js', { paths: [WEB] }),
+    '--dir',
+    `--config.directories.output=${output}`,
+  ]);
+  const bundle = fs
+    .readdirSync(output, { withFileTypes: true })
+    .filter(item => item.isDirectory())
+    .flatMap(item => [
+      path.join(output, item.name, 'Threatlint.app'),
+      ...(/-unpacked$/.test(item.name) ? [path.join(output, item.name)] : []),
+    ])
     .find(candidate => fs.existsSync(candidate));
   if (!bundle) throw new Error(`electron-builder produced no unpacked app in ${output}`);
   console.log(`STAGED ${bundle}`);
@@ -185,7 +286,12 @@ function swapInto(staged, target) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.rmSync(previous, { recursive: true, force: true });
   if (fs.existsSync(target)) fs.renameSync(target, previous);
-  try { fs.renameSync(staged, target); } catch (error) { if (fs.existsSync(previous)) fs.renameSync(previous, target); throw error; }
+  try {
+    fs.renameSync(staged, target);
+  } catch (error) {
+    if (fs.existsSync(previous)) fs.renameSync(previous, target);
+    throw error;
+  }
   fs.rmSync(previous, { recursive: true, force: true });
 }
 
@@ -197,11 +303,24 @@ function withLock(work, lock = path.join(WEB, 'release', '.desktop-sync.lock')) 
   } catch {
     const owner = Number(fs.readFileSync(lock, 'utf8'));
     let alive = false;
-    try { alive = owner > 0 && process.kill(owner, 0); } catch { /* no such process: the lock is stale */ }
-    if (alive) { console.log(`Another desktop sync (pid ${owner}) is running; run "npm run desktop:sync" afterwards if the app is still stale.`); return; }
+    try {
+      alive = owner > 0 && process.kill(owner, 0);
+    } catch {
+      /* no such process: the lock is stale */
+    }
+    if (alive) {
+      console.log(
+        `Another desktop sync (pid ${owner}) is running; run "npm run desktop:sync" afterwards if the app is still stale.`,
+      );
+      return;
+    }
     fs.writeFileSync(lock, String(process.pid));
   }
-  try { work(); } finally { fs.rmSync(lock, { force: true }); }
+  try {
+    work();
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
 }
 
 /** Rebuild into release/.staging, then swap each built app into release/ only once the build has succeeded. */
@@ -225,10 +344,18 @@ function main(command = process.argv[2]) {
   } else if (command === 'stage' && process.argv[3]) {
     stage(path.resolve(process.argv[3]));
   } else if (command === 'verify' || command === 'ensure') {
-    const current = fingerprint(), packaged = packagedInfo();
+    const current = fingerprint(),
+      packaged = packagedInfo();
     const fresh = packaged?.fingerprint === current;
-    if (fresh) { console.log(`Packaged desktop app is current (${current}).`); process.exit(0); }
-    console.log(packaged ? `Packaged desktop app is stale: built ${packaged.fingerprint || 'without a stamp'}, code is ${current}.` : 'No packaged desktop app found in web/release.');
+    if (fresh) {
+      console.log(`Packaged desktop app is current (${current}).`);
+      process.exit(0);
+    }
+    console.log(
+      packaged
+        ? `Packaged desktop app is stale: built ${packaged.fingerprint || 'without a stamp'}, code is ${current}.`
+        : 'No packaged desktop app found in web/release.',
+    );
     if (command === 'verify') process.exit(1);
     withLock(ensure);
   } else {

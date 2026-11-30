@@ -14,9 +14,16 @@ const CLAUDE = ['low', 'medium', 'high', 'xhigh', 'max'];
 const OPENAI = ['low', 'medium', 'high', 'xhigh'];
 const BASIC = ['low', 'medium', 'high'];
 const EFFORT_LEVELS = Object.freeze({
-  claude: CLAUDE, bedrock: CLAUDE, 'claude-code': CLAUDE,
-  openai: OPENAI, codex: OPENAI, daybreak: OPENAI, 'daybreak-bedrock': OPENAI,
-  gemini: BASIC, copilot: BASIC, lmstudio: BASIC,
+  claude: CLAUDE,
+  bedrock: CLAUDE,
+  'claude-code': CLAUDE,
+  openai: OPENAI,
+  codex: OPENAI,
+  daybreak: OPENAI,
+  'daybreak-bedrock': OPENAI,
+  gemini: BASIC,
+  copilot: BASIC,
+  lmstudio: BASIC,
 });
 
 /** Returns a valid effort for the provider, '' for the default, or null when the value is not accepted. */

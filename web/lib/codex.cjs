@@ -18,54 +18,130 @@ const MAX_STDERR = 4096;
 // A model-directed command can inspect its own environment. Keep only what
 // Codex needs for its login, network connection, locale, and platform runtime.
 const CHILD_ENV_NAMES = new Set([
-  'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TMP', 'TEMP',
-  'LANG', 'LC_ALL', 'LC_CTYPE', 'CODEX_HOME', 'XDG_CONFIG_HOME',
-  'SSL_CERT_FILE', 'SSL_CERT_DIR', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE',
-  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
-  'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
-  'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'USERPROFILE',
-  'APPDATA', 'LOCALAPPDATA',
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'SHELL',
+  'TMPDIR',
+  'TMP',
+  'TEMP',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'CODEX_HOME',
+  'XDG_CONFIG_HOME',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'REQUESTS_CA_BUNDLE',
+  'CURL_CA_BUNDLE',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'ALL_PROXY',
+  'NO_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'all_proxy',
+  'no_proxy',
+  'SYSTEMROOT',
+  'WINDIR',
+  'COMSPEC',
+  'PATHEXT',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
 ]);
 
-function executable({ env = process.env, home = os.homedir(), platform = process.platform,
-  appPath = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex' } = {}) {
+function executable({
+  env = process.env,
+  home = os.homedir(),
+  platform = process.platform,
+  appPath = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex',
+} = {}) {
   const name = platform === 'win32' ? 'codex.exe' : 'codex';
-  const dirs = [...String(env.PATH || '').split(path.delimiter), path.join(home, '.local/bin'),
-    '/opt/homebrew/bin', '/usr/local/bin'];
+  const dirs = [
+    ...String(env.PATH || '').split(path.delimiter),
+    path.join(home, '.local/bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+  ];
   const candidates = dirs.filter(Boolean).map(dir => path.join(dir, name));
   if (platform === 'darwin') {
     candidates.push(appPath);
   }
-  return candidates.find(file => { try { fs.accessSync(file, fs.constants.X_OK); return true; } catch { return false; } }) || null;
+  return (
+    candidates.find(file => {
+      try {
+        fs.accessSync(file, fs.constants.X_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    }) || null
+  );
 }
 
 function childEnv(env = process.env) {
-  return Object.fromEntries(Object.entries(env).filter(([name, value]) =>
-    CHILD_ENV_NAMES.has(name) && typeof value === 'string'));
+  return Object.fromEntries(
+    Object.entries(env).filter(
+      ([name, value]) => CHILD_ENV_NAMES.has(name) && typeof value === 'string',
+    ),
+  );
 }
 
-function status({ env = process.env, execFileImpl = execFile, codexPath = executable({ env }) } = {}) {
+function status({
+  env = process.env,
+  execFileImpl = execFile,
+  codexPath = executable({ env }),
+} = {}) {
   if (!codexPath) return Promise.resolve({ installed: false, loggedIn: false, source: null });
   return new Promise(resolve => {
-    execFileImpl(codexPath, ['login', 'status'],
-      { env: childEnv(env), timeout: STATUS_TIMEOUT_MS, windowsHide: true }, (error, stdout, stderr) => {
+    execFileImpl(
+      codexPath,
+      ['login', 'status'],
+      { env: childEnv(env), timeout: STATUS_TIMEOUT_MS, windowsHide: true },
+      (error, stdout, stderr) => {
         const result = `${stdout || ''}\n${stderr || ''}`.trim();
         const loggedIn = !error && /^Logged in\b/i.test(result);
-        const method = /ChatGPT/i.test(result) ? 'ChatGPT' : /API key/i.test(result) ? 'API key' : 'account';
+        const method = /ChatGPT/i.test(result)
+          ? 'ChatGPT'
+          : /API key/i.test(result)
+            ? 'API key'
+            : 'account';
         resolve({ installed: true, loggedIn, source: loggedIn ? `Codex login (${method})` : null });
-      });
+      },
+    );
   });
 }
 
 function command({ repoPath, model = '', effort = '', daybreakBlue = false, images = [] }) {
-  return ['exec', '--json', '--ephemeral', '--sandbox', 'read-only', '--ignore-user-config',
-    '--skip-git-repo-check', '-C', repoPath, '-c', `daybreak=${daybreakBlue ? 'true' : 'false'}`,
-    ...(model ? ['--model', model] : []), ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), ...images.flatMap(file => ['--image', file]), '-'];
+  return [
+    'exec',
+    '--json',
+    '--ephemeral',
+    '--sandbox',
+    'read-only',
+    '--ignore-user-config',
+    '--skip-git-repo-check',
+    '-C',
+    repoPath,
+    '-c',
+    `daybreak=${daybreakBlue ? 'true' : 'false'}`,
+    ...(model ? ['--model', model] : []),
+    ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []),
+    ...images.flatMap(file => ['--image', file]),
+    '-',
+  ];
 }
 
 function withHistory(history, userMessage) {
-  const turns = (history || []).map(turn => `${turn.role === 'assistant' ? 'Assistant' : 'User'}: ${typeof turn.content === 'string' ? turn.content : JSON.stringify(turn.content)}`);
-  return turns.length ? `Conversation so far:\n\n${turns.join('\n\n')}\n\nUser: ${userMessage}` : userMessage;
+  const turns = (history || []).map(
+    turn =>
+      `${turn.role === 'assistant' ? 'Assistant' : 'User'}: ${typeof turn.content === 'string' ? turn.content : JSON.stringify(turn.content)}`,
+  );
+  return turns.length
+    ? `Conversation so far:\n\n${turns.join('\n\n')}\n\nUser: ${userMessage}`
+    : userMessage;
 }
 
 function promptText(systemPrompt, history, userMessage) {
@@ -77,53 +153,103 @@ function handleEvent(event, onEvent) {
     onEvent({ type: 'tool_executing', tool: 'Codex inspection', input: {}, id: event.item.id });
   } else if (event.type === 'item.completed') {
     if (event.item?.type === 'command_execution') {
-      onEvent({ type: 'tool_result', tool: 'Codex inspection', id: event.item.id, preview: 'Inspection completed' });
+      onEvent({
+        type: 'tool_result',
+        tool: 'Codex inspection',
+        id: event.item.id,
+        preview: 'Inspection completed',
+      });
     } else if (event.item?.type === 'agent_message' && typeof event.item.text === 'string') {
       onEvent({ type: 'text_chunk', text: event.item.text });
       return { text: event.item.text };
     }
-  } else if (event.type === 'turn.completed') return event.turn?.status && event.turn.status !== 'completed' ? { failed: true } : { completed: true };
-  else if (event.type === 'turn.failed' || event.type === 'turn.cancelled' || event.type === 'error') return { failed: true };
+  } else if (event.type === 'turn.completed')
+    return event.turn?.status && event.turn.status !== 'completed'
+      ? { failed: true }
+      : { completed: true };
+  else if (
+    event.type === 'turn.failed' ||
+    event.type === 'turn.cancelled' ||
+    event.type === 'error'
+  )
+    return { failed: true };
   return null;
 }
 
-async function runCodex({ systemPrompt, userMessage, images = [], history = [], model = '', effort = '', repoPath,
-  onEvent = () => {}, signal, daybreakBlue = false, env = process.env,
-  spawnImpl = spawn, codexPath = executable({ env }) }) {
-  if (!codexPath) throw new Error('Codex CLI is not installed. Install Codex, run `codex login`, then retry.');
+async function runCodex({
+  systemPrompt,
+  userMessage,
+  images = [],
+  history = [],
+  model = '',
+  effort = '',
+  repoPath,
+  onEvent = () => {},
+  signal,
+  daybreakBlue = false,
+  env = process.env,
+  spawnImpl = spawn,
+  codexPath = executable({ env }),
+}) {
+  if (!codexPath)
+    throw new Error('Codex CLI is not installed. Install Codex, run `codex login`, then retry.');
   if (signal?.aborted) throw Object.assign(new Error('Run cancelled'), { name: 'AbortError' });
-  const imageDir = images.length ? fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-codex-images-')) : null;
+  const imageDir = images.length
+    ? fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-codex-images-'))
+    : null;
   const imagePaths = images.map((image, index) => {
-    const file = path.join(imageDir, `${index + 1}-${path.basename(image.name || 'image').replace(/[^\w.-]/g, '_')}`);
+    const file = path.join(
+      imageDir,
+      `${index + 1}-${path.basename(image.name || 'image').replace(/[^\w.-]/g, '_')}`,
+    );
     fs.writeFileSync(file, Buffer.from(image.data, 'base64'), { mode: 0o600 });
     return file;
   });
   try {
     return await new Promise((resolve, reject) => {
-      const child = spawnImpl(codexPath, command({ repoPath, model, effort, daybreakBlue, images: imagePaths }),
-        { cwd: repoPath, env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-      let buffer = '', stderr = '', lastMessage = '', completed = false, failed = false;
+      const child = spawnImpl(
+        codexPath,
+        command({ repoPath, model, effort, daybreakBlue, images: imagePaths }),
+        { cwd: repoPath, env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
+      );
+      let buffer = '',
+        stderr = '',
+        lastMessage = '',
+        completed = false,
+        failed = false;
       const decoder = new StringDecoder('utf8');
       const invalidStream = message => lifecycle.stop(new Error(message));
       const consume = line => {
         if (!line.trim()) return;
         if (line.length > MAX_EVENT_LINE) return invalidStream('Codex returned an oversized event');
         let event;
-        try { event = JSON.parse(line); } catch { return invalidStream('Codex returned an invalid event stream'); }
+        try {
+          event = JSON.parse(line);
+        } catch {
+          return invalidStream('Codex returned an invalid event stream');
+        }
         try {
           const result = handleEvent(event, onEvent);
           if (result?.text) lastMessage = result.text;
           if (result?.completed) completed = true;
           if (result?.failed) failed = true;
-        } catch { invalidStream('Codex returned an invalid event stream'); }
+        } catch {
+          invalidStream('Codex returned an invalid event stream');
+        }
       };
-      const lifecycle = superviseChild(child, { signal, timeoutMs: RUN_TIMEOUT_MS,
-        timeoutMessage: 'Codex did not finish within the configured timeout', startMessage: 'Codex could not start. Check the installed CLI.', resolve, reject,
+      const lifecycle = superviseChild(child, {
+        signal,
+        timeoutMs: RUN_TIMEOUT_MS,
+        timeoutMessage: 'Codex did not finish within the configured timeout',
+        startMessage: 'Codex could not start. Check the installed CLI.',
+        resolve,
+        reject,
         onClose(code, finish) {
           buffer += decoder.end();
           if (buffer.trim()) consume(buffer);
           if (lifecycle.settled) return;
-          if (code === 0 && completed && !failed && lastMessage.trim()) return finish(null, lastMessage);
+          if (code === 0 && completed && !failed && lastMessage.trim())
+            return finish(null, lastMessage);
           const login = /login|auth/i.test(stderr) ? ' Run `codex login` and retry.' : '';
           finish(new Error(`Codex run did not complete.${login}`));
         },
@@ -131,12 +257,21 @@ async function runCodex({ systemPrompt, userMessage, images = [], history = [], 
       child.stdout.on('data', chunk => {
         if (lifecycle.settled || lifecycle.stopping) return;
         buffer += decoder.write(chunk);
-        const lines = buffer.split('\n'); buffer = lines.pop();
-        if (buffer.length > MAX_EVENT_LINE) return invalidStream('Codex returned an oversized event');
-        for (const line of lines) { if (lifecycle.settled || lifecycle.stopping) break; consume(line); }
+        const lines = buffer.split('\n');
+        buffer = lines.pop();
+        if (buffer.length > MAX_EVENT_LINE)
+          return invalidStream('Codex returned an oversized event');
+        for (const line of lines) {
+          if (lifecycle.settled || lifecycle.stopping) break;
+          consume(line);
+        }
       });
-      child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-MAX_STDERR); });
-      child.stdin.on('error', error => { if (error.code !== 'EPIPE') invalidStream('Codex could not receive the review request'); });
+      child.stderr.on('data', chunk => {
+        stderr = (stderr + chunk).slice(-MAX_STDERR);
+      });
+      child.stdin.on('error', error => {
+        if (error.code !== 'EPIPE') invalidStream('Codex could not receive the review request');
+      });
       child.stdin.end(promptText(systemPrompt, history, userMessage));
     });
   } finally {
@@ -144,4 +279,13 @@ async function runCodex({ systemPrompt, userMessage, images = [], history = [], 
   }
 }
 
-module.exports = { runCodex, status, executable, childEnv, command, handleEvent, withHistory, promptText };
+module.exports = {
+  runCodex,
+  status,
+  executable,
+  childEnv,
+  command,
+  handleEvent,
+  withHistory,
+  promptText,
+};

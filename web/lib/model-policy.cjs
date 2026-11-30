@@ -14,13 +14,21 @@ const { orgValue } = require('./org-config.cjs');
 const SCAN_MODEL = 'claude-opus-5-5';
 const GENERAL_MODEL = 'claude-opus-5-5';
 
-function scanModel() { return orgValue('scanModel') || SCAN_MODEL; }
-function generalModel() { return orgValue('generalModel') || GENERAL_MODEL; }
+function scanModel() {
+  return orgValue('scanModel') || SCAN_MODEL;
+}
+function generalModel() {
+  return orgValue('generalModel') || GENERAL_MODEL;
+}
 
 /** Default Claude model for a run purpose: 'chat' (and any non-review purpose) uses the general model. */
-function defaultModel(purpose = 'review') { return purpose === 'review' ? scanModel() : generalModel(); }
+function defaultModel(purpose = 'review') {
+  return purpose === 'review' ? scanModel() : generalModel();
+}
 
 /** The configured defaults, as shown in Settings. */
-function modelPolicy() { return { scan: scanModel(), general: generalModel() }; }
+function modelPolicy() {
+  return { scan: scanModel(), general: generalModel() };
+}
 
 module.exports = { SCAN_MODEL, GENERAL_MODEL, scanModel, generalModel, defaultModel, modelPolicy };

@@ -8,11 +8,15 @@ const fs = require('node:fs');
 
 const PDF_TYPE = 'application/pdf';
 const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-const UNAVAILABLE = 'The PDF report could not be generated; Markdown remains available. Check that Python 3 is installed (or set THREATLINT_PYTHON) and save the review again.';
+const UNAVAILABLE =
+  'The PDF report could not be generated; Markdown remains available. Check that Python 3 is installed (or set THREATLINT_PYTHON) and save the review again.';
 
 /** { path, ext, type } for the report's document, or null when it has none on disk. */
 function reportDocument(report) {
-  for (const [file, ext, type] of [[report?.pdfPath, 'pdf', PDF_TYPE], [report?.docxPath, 'docx', DOCX_TYPE]]) {
+  for (const [file, ext, type] of [
+    [report?.pdfPath, 'pdf', PDF_TYPE],
+    [report?.docxPath, 'docx', DOCX_TYPE],
+  ]) {
     if (typeof file === 'string' && fs.existsSync(file)) return { path: file, ext, type };
   }
   return null;

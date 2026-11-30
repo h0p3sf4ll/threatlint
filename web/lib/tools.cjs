@@ -8,13 +8,46 @@ const { parse } = require('shell-quote');
 const { minimatch } = require('minimatch');
 const execFileAsync = promisify(execFile);
 
-const GIT_COMMANDS = new Set(['log', 'show', 'ls-files', 'status', 'diff', 'blame', 'rev-parse', 'ls-tree', 'describe', 'shortlog', 'grep', 'rev-list', 'check-ignore']);
-const READ_COMMANDS = new Set(['find', 'grep', 'rg', 'cat', 'head', 'tail', 'wc', 'ls', 'file', 'stat', 'basename', 'dirname', 'sort', 'uniq', 'cut']);
+const GIT_COMMANDS = new Set([
+  'log',
+  'show',
+  'ls-files',
+  'status',
+  'diff',
+  'blame',
+  'rev-parse',
+  'ls-tree',
+  'describe',
+  'shortlog',
+  'grep',
+  'rev-list',
+  'check-ignore',
+]);
+const READ_COMMANDS = new Set([
+  'find',
+  'grep',
+  'rg',
+  'cat',
+  'head',
+  'tail',
+  'wc',
+  'ls',
+  'file',
+  'stat',
+  'basename',
+  'dirname',
+  'sort',
+  'uniq',
+  'cut',
+]);
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.venv', '__pycache__', 'release']);
 
 function inside(root, candidate) {
   const relative = path.relative(root, candidate);
-  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+  return (
+    relative === '' ||
+    (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+  );
 }
 
 function safeResolvePath(repoPath, filePath) {
@@ -23,19 +56,31 @@ function safeResolvePath(repoPath, filePath) {
     const root = fs.realpathSync(repoPath);
     const resolved = fs.realpathSync(path.resolve(root, filePath));
     return inside(root, resolved) ? resolved : null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
-const OUTPUT_OR_HOOK_FLAG = /^(-{1,2}(?:output|exec|ext-diff|textconv|config|files-from|pre|include|file-list|out)(?:=|$)|--(?:open|sort-files)|-[of]$)/;
-const GIT_UNSAFE_FLAG = /^(?:--(?:git-dir|work-tree|upload-pack|receive-pack|exec-path|output|no-index|ext-diff|textconv)|-[cC]$)/;
+const OUTPUT_OR_HOOK_FLAG =
+  /^(-{1,2}(?:output|exec|ext-diff|textconv|config|files-from|pre|include|file-list|out)(?:=|$)|--(?:open|sort-files)|-[of]$)/;
+const GIT_UNSAFE_FLAG =
+  /^(?:--(?:git-dir|work-tree|upload-pack|receive-pack|exec-path|output|no-index|ext-diff|textconv)|-[cC]$)/;
 
 // Per-program argument checks; each returns true when an argument set must be rejected.
 const PROGRAM_DENY = {
   // git grep -O / --open-files-in-pager runs a pager program; refuse it in a short cluster or an abbreviated long form.
-  git: rest => !GIT_COMMANDS.has(rest[0]) || rest.some(arg => GIT_UNSAFE_FLAG.test(arg))
-    || (rest[0] === 'grep' && rest.some(arg => /^(?:-[^-]*O|--op)/.test(arg))),
+  git: rest =>
+    !GIT_COMMANDS.has(rest[0]) ||
+    rest.some(arg => GIT_UNSAFE_FLAG.test(arg)) ||
+    (rest[0] === 'grep' && rest.some(arg => /^(?:-[^-]*O|--op)/.test(arg))),
   find: rest => rest.some(arg => /^-(?:exec|execdir|ok|okdir|delete|fprint|fprintf|fls)/.test(arg)),
-  sort: rest => rest.some(arg => /^-[oT]/.test(arg) || arg.startsWith('--compress-program') || arg.startsWith('--temporary-directory')),
+  sort: rest =>
+    rest.some(
+      arg =>
+        /^-[oT]/.test(arg) ||
+        arg.startsWith('--compress-program') ||
+        arg.startsWith('--temporary-directory'),
+    ),
   uniq: rest => rest.filter(arg => !arg.startsWith('-')).length > 1,
   rg: rest => rest.some(arg => /^(?:--(?:pre|hostname-bin)|--no-ignore|--follow|-L$)/.test(arg)),
   grep: rest => rest.some(arg => /^-[^-]*R/.test(arg) || arg === '--dereference-recursive'),
@@ -44,9 +89,13 @@ const PROGRAM_DENY = {
 function tokenize(command) {
   if (typeof command !== 'string' || command.length > 8000 || /[\r\n\0]/.test(command)) return null;
   try {
-    const args = parse(command, () => { throw new Error('Variable expansion is not allowed'); });
+    const args = parse(command, () => {
+      throw new Error('Variable expansion is not allowed');
+    });
     return args.length && args.every(token => typeof token === 'string') ? args : null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 function parseReadCommand(command) {
@@ -60,7 +109,9 @@ function parseReadCommand(command) {
   return { program, args: rest };
 }
 
-function isCommandSafe(command) { return !!parseReadCommand(command); }
+function isCommandSafe(command) {
+  return !!parseReadCommand(command);
+}
 
 function looksLikePath(repoPath, arg) {
   if (/^(?:\/|\.\.?$|\.\.?[\\/]|~[\\/])/.test(arg)) return true;
@@ -72,23 +123,32 @@ function looksLikePath(repoPath, arg) {
 // The whole argument is one too: after a '--' marker, '--x/../file' is a bare operand.
 function pathOperands(arg) {
   if (!arg.startsWith('-')) return [arg];
-  if (arg.startsWith('--')) return arg.includes('=') ? [arg, arg.slice(arg.indexOf('=') + 1)] : [arg];
+  if (arg.startsWith('--'))
+    return arg.includes('=') ? [arg, arg.slice(arg.indexOf('=') + 1)] : [arg];
   return [arg, ...Array.from({ length: Math.max(0, arg.length - 2) }, (_, i) => arg.slice(i + 2))];
 }
 
 function verifyCommandPaths(repoPath, program, args) {
   // Check explicit path-shaped arguments, including non-existent destinations, against symlinks.
-  const candidates = args.flatMap(pathOperands).filter(arg => arg && !arg.includes('*') && looksLikePath(repoPath, arg));
+  const candidates = args
+    .flatMap(pathOperands)
+    .filter(arg => arg && !arg.includes('*') && looksLikePath(repoPath, arg));
   for (const arg of candidates) {
     const resolved = path.resolve(repoPath, arg);
     if (!inside(repoPath, resolved)) throw new Error('Command path is outside the repository');
-    if (fs.existsSync(resolved) && !safeResolvePath(repoPath, arg)) throw new Error('Command path escapes through a symlink');
+    if (fs.existsSync(resolved) && !safeResolvePath(repoPath, arg))
+      throw new Error('Command path escapes through a symlink');
   }
-  if (program === 'find' && args.includes('-L')) throw new Error('Following symlinks is not allowed');
+  if (program === 'find' && args.includes('-L'))
+    throw new Error('Following symlinks is not allowed');
 }
 
 function readDirectory(directory) {
-  try { return fs.readdirSync(directory, { withFileTypes: true }); } catch { return []; }
+  try {
+    return fs.readdirSync(directory, { withFileTypes: true });
+  } catch {
+    return [];
+  }
 }
 
 function walkFiles(root, limit = 20_000) {
@@ -122,11 +182,17 @@ function readTool(root, input) {
   if (stats.size > READ_MAX_BYTES) return 'Error: file exceeds the 2 MB inspection limit';
   const start = Math.max(0, integerOr(input.offset, 0));
   const count = Math.min(2000, Math.max(1, integerOr(input.limit, 500)));
-  return fs.readFileSync(resolved, 'utf8').split('\n').slice(start, start + count).map((line, i) => `${start + i + 1}\t${line}`).join('\n');
+  return fs
+    .readFileSync(resolved, 'utf8')
+    .split('\n')
+    .slice(start, start + count)
+    .map((line, i) => `${start + i + 1}\t${line}`)
+    .join('\n');
 }
 
 function globTool(root, input) {
-  if (typeof input.pattern !== 'string' || input.pattern.length > 500) return 'Error: a bounded glob pattern is required';
+  if (typeof input.pattern !== 'string' || input.pattern.length > 500)
+    return 'Error: a bounded glob pattern is required';
   const matches = walkFiles(root).filter(file => minimatch(file, input.pattern, { dot: true }));
   return matches.slice(0, 1000).join('\n') || '(no matches within the 20,000-file inventory limit)';
 }
@@ -137,12 +203,42 @@ async function grepBatches(root, flags, pattern, files, index = 0, result = '') 
   if (index >= files.length || result.length >= OUTPUT_LIMIT) return result;
   let stdout = '';
   try {
-    const args = ['--no-pager', '--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.pager=cat',
-      'grep', '--no-index', '-n', '-H', '-I', '-E', ...(flags.includes('i') ? ['-i'] : []), '-e', pattern,
-      '--', ...files.slice(index, index + GREP_BATCH).map(file => path.relative(root, file).split(path.sep).join('/'))];
-    ({ stdout } = await execFileAsync('git', args, { cwd: root, timeout: 10_000, maxBuffer: 1024 * 1024,
-      windowsHide: true, env: { PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'en_US.UTF-8',
-        GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: osNull(), GIT_TERMINAL_PROMPT: '0' } }));
+    const args = [
+      '--no-pager',
+      '--no-optional-locks',
+      '--literal-pathspecs',
+      '-c',
+      'core.fsmonitor=false',
+      '-c',
+      'core.pager=cat',
+      'grep',
+      '--no-index',
+      '-n',
+      '-H',
+      '-I',
+      '-E',
+      ...(flags.includes('i') ? ['-i'] : []),
+      '-e',
+      pattern,
+      '--',
+      ...files
+        .slice(index, index + GREP_BATCH)
+        .map(file => path.relative(root, file).split(path.sep).join('/')),
+    ];
+    ({ stdout } = await execFileAsync('git', args, {
+      cwd: root,
+      timeout: 10_000,
+      maxBuffer: 1024 * 1024,
+      windowsHide: true,
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        LANG: 'en_US.UTF-8',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: osNull(),
+        GIT_TERMINAL_PROMPT: '0',
+      },
+    }));
   } catch (error) {
     if (error.code !== 1) throw new Error(error.message.slice(0, 300));
   }
@@ -150,32 +246,66 @@ async function grepBatches(root, flags, pattern, files, index = 0, result = '') 
 }
 
 async function grepTool(root, input) {
-  if (typeof input.pattern !== 'string' || input.pattern.length > 1000) return 'Error: a bounded pattern is required';
+  if (typeof input.pattern !== 'string' || input.pattern.length > 1000)
+    return 'Error: a bounded pattern is required';
   const target = safeResolvePath(root, input.path || '.');
   if (!target) return 'Error: search path is outside the repository';
-  const files = fs.statSync(target).isFile() ? [target] : walkFiles(target).map(file => path.join(target, file));
+  const files = fs.statSync(target).isFile()
+    ? [target]
+    : walkFiles(target).map(file => path.join(target, file));
   // Use Git's native regex engine rather than an unbounded model-controlled JavaScript regex.
-  const selected = files.filter(file => fs.statSync(file).size <= GREP_FILE_MAX_BYTES).slice(0, GREP_MAX_FILES);
+  const selected = files
+    .filter(file => fs.statSync(file).size <= GREP_FILE_MAX_BYTES)
+    .slice(0, GREP_MAX_FILES);
   const flags = String(input.flags || '').includes('i') ? '-nHiE' : '-nHE';
   try {
     const result = await grepBatches(root, flags, input.pattern, selected);
     return result.slice(0, OUTPUT_LIMIT) || '(no matches within inspection limits)';
-  } catch (error) { return `Error: ${error.message}`; }
+  } catch (error) {
+    return `Error: ${error.message}`;
+  }
 }
 
 function gitArguments(args) {
   const [subcommand, ...rest] = args;
-  const noExternalDiff = ['log', 'show', 'diff'].includes(subcommand) ? ['--no-ext-diff', '--no-textconv'] : [];
-  return ['--no-pager', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.pager=cat', subcommand, ...noExternalDiff, ...rest];
+  const noExternalDiff = ['log', 'show', 'diff'].includes(subcommand)
+    ? ['--no-ext-diff', '--no-textconv']
+    : [];
+  return [
+    '--no-pager',
+    '--no-optional-locks',
+    '-c',
+    'core.fsmonitor=false',
+    '-c',
+    'core.pager=cat',
+    subcommand,
+    ...noExternalDiff,
+    ...rest,
+  ];
 }
 
 async function bashTool(root, input) {
   const parsed = parseReadCommand(input.command || input.cmd);
-  if (!parsed) return 'Error: command not permitted; use one read-only command without shell operators';
+  if (!parsed)
+    return 'Error: command not permitted; use one read-only command without shell operators';
   verifyCommandPaths(root, parsed.program, parsed.args);
   const args = parsed.program === 'git' ? gitArguments(parsed.args) : parsed.args;
-  const env = { PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'en_US.UTF-8', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: osNull(), RG_CONFIG_PATH: '' };
-  const { stdout, stderr } = await execFileAsync(parsed.program, args, { cwd: root, env, timeout: 30_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true });
+  const env = {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    LANG: 'en_US.UTF-8',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: osNull(),
+    RG_CONFIG_PATH: '',
+  };
+  const { stdout, stderr } = await execFileAsync(parsed.program, args, {
+    cwd: root,
+    env,
+    timeout: 30_000,
+    maxBuffer: 2 * 1024 * 1024,
+    windowsHide: true,
+  });
   return (stdout + stderr).slice(0, OUTPUT_LIMIT);
 }
 
@@ -186,9 +316,20 @@ async function executeTool(name, input, repoPath) {
     const tool = Object.hasOwn(TOOLS, name) ? TOOLS[name] : null;
     if (!tool) return `Error: unknown tool ${name}`;
     return await tool(fs.realpathSync(repoPath), input || {});
-  } catch (error) { return `Tool error: ${String(error.message).slice(0, 500)}`; }
+  } catch (error) {
+    return `Tool error: ${String(error.message).slice(0, 500)}`;
+  }
 }
 
-function osNull() { return process.platform === 'win32' ? 'NUL' : '/dev/null'; }
+function osNull() {
+  return process.platform === 'win32' ? 'NUL' : '/dev/null';
+}
 
-module.exports = { executeTool, isCommandSafe, parseReadCommand, safeResolvePath, walkFiles, inside };
+module.exports = {
+  executeTool,
+  isCommandSafe,
+  parseReadCommand,
+  safeResolvePath,
+  walkFiles,
+  inside,
+};

@@ -42,21 +42,36 @@ function median(samples) {
 }
 
 function summarize(name, unit, samples, extra = {}) {
-  if (!Array.isArray(samples) || !samples.length) throw new Error(`Benchmark ${name} needs at least one sample`);
-  return { name, unit, samples, median: median(samples), min: Math.min(...samples), max: Math.max(...samples), extra };
+  if (!Array.isArray(samples) || !samples.length)
+    throw new Error(`Benchmark ${name} needs at least one sample`);
+  return {
+    name,
+    unit,
+    samples,
+    median: median(samples),
+    min: Math.min(...samples),
+    max: Math.max(...samples),
+    extra,
+  };
 }
 
 function report(results, now = new Date()) {
   return {
     schema: SCHEMA,
     recordedAt: now.toISOString(),
-    machine: { platform: process.platform, arch: process.arch, cpus: os.cpus().length, node: process.version },
+    machine: {
+      platform: process.platform,
+      arch: process.arch,
+      cpus: os.cpus().length,
+      node: process.version,
+    },
     results,
   };
 }
 
 function assertReport(value) {
-  if (value?.schema !== SCHEMA || !Array.isArray(value.results)) throw new Error('This is not a Threatlint benchmark report');
+  if (value?.schema !== SCHEMA || !Array.isArray(value.results))
+    throw new Error('This is not a Threatlint benchmark report');
   return value;
 }
 
@@ -70,10 +85,18 @@ function compare(baseline, current, { tolerance = DEFAULT_TOLERANCE } = {}) {
   const outcome = { regressions: [], improvements: [], unchanged: [], missing: [], added: [] };
   for (const [name, was] of before) {
     const now = after.get(name);
-    if (!now) { outcome.missing.push(name); continue; }
+    if (!now) {
+      outcome.missing.push(name);
+      continue;
+    }
     const change = Math.round(((now.median - was.median) / was.median) * 100) / 100;
     const row = { name, unit: was.unit, baseline: was.median, current: now.median, change };
-    const bucket = change > tolerance ? outcome.regressions : change < -tolerance ? outcome.improvements : outcome.unchanged;
+    const bucket =
+      change > tolerance
+        ? outcome.regressions
+        : change < -tolerance
+          ? outcome.improvements
+          : outcome.unchanged;
     bucket.push(row);
   }
   for (const name of after.keys()) if (!before.has(name)) outcome.added.push(name);
@@ -115,11 +138,20 @@ async function loadBench(name, specifier, { runs, home }) {
   return summarize(name, 'ms', samples, { modules: last.modules, heavy: last.heavy });
 }
 
-const load = (name, specifier, about) => Object.freeze({ name, unit: 'ms', about, run: options => loadBench(name, specifier, options) });
+const load = (name, specifier, about) =>
+  Object.freeze({ name, unit: 'ms', about, run: options => loadBench(name, specifier, options) });
 
 const BENCHES = Object.freeze([
-  load('workbench-load', './server.js', 'Load the Workbench in a fresh process: paid at desktop launch and by every hosted profile worker'),
-  load('agents-load', './lib/agents.cjs', 'Read and assemble the 24 agent and 28 skill definitions'),
+  load(
+    'workbench-load',
+    './server.js',
+    'Load the Workbench in a fresh process: paid at desktop launch and by every hosted profile worker',
+  ),
+  load(
+    'agents-load',
+    './lib/agents.cjs',
+    'Read and assemble the 24 agent and 28 skill definitions',
+  ),
   load('providers-load', './lib/providers.cjs', 'Load the model provider adapters'),
   load('scan-import-load', './lib/scan-import.cjs', 'Load the scan and report import pipeline'),
   load('mcp-load', './lib/mcp.cjs', 'Load the MCP server and its tools'),
@@ -140,26 +172,58 @@ async function runBenches({ only = [], runs = DEFAULT_RUNS, home } = {}) {
 }
 
 function table(results) {
-  const rows = results.map(item => [item.name, `${item.median} ${item.unit}`, `${item.min}-${item.max}`,
+  const rows = results.map(item => [
+    item.name,
+    `${item.median} ${item.unit}`,
+    `${item.min}-${item.max}`,
     item.extra?.modules ? `${item.extra.modules} modules` : '',
-    item.extra?.heavy ? Object.entries(item.extra.heavy).filter(([, loaded]) => loaded).map(([name]) => name).join(' ') : '']);
+    item.extra?.heavy
+      ? Object.entries(item.extra.heavy)
+          .filter(([, loaded]) => loaded)
+          .map(([name]) => name)
+          .join(' ')
+      : '',
+  ]);
   const widths = [0, 1, 2, 3].map(column => Math.max(...rows.map(row => row[column].length), 6));
-  return rows.map(row => row.map((cell, column) => (column < 4 ? cell.padEnd(widths[column]) : cell)).join('  ')).join('\n');
+  return rows
+    .map(row =>
+      row.map((cell, column) => (column < 4 ? cell.padEnd(widths[column]) : cell)).join('  '),
+    )
+    .join('\n');
 }
 
 function parseArguments(argv) {
-  const options = { only: [], runs: DEFAULT_RUNS, json: null, compare: null, tolerance: DEFAULT_TOLERANCE };
+  const options = {
+    only: [],
+    runs: DEFAULT_RUNS,
+    json: null,
+    compare: null,
+    tolerance: DEFAULT_TOLERANCE,
+  };
   for (let index = 0; index < argv.length; index++) {
-    const flag = argv[index], value = argv[index + 1];
-    if (flag === '--only') { options.only.push(...String(value).split(',')); index++; }
-    else if (flag === '--runs') { options.runs = Number(value); index++; }
-    else if (flag === '--json') { options.json = value; index++; }
-    else if (flag === '--compare') { options.compare = value; index++; }
-    else if (flag === '--tolerance') { options.tolerance = Number(value); index++; }
-    else throw new Error(`Unknown option: ${flag}`);
+    const flag = argv[index],
+      value = argv[index + 1];
+    if (flag === '--only') {
+      options.only.push(...String(value).split(','));
+      index++;
+    } else if (flag === '--runs') {
+      options.runs = Number(value);
+      index++;
+    } else if (flag === '--json') {
+      options.json = value;
+      index++;
+    } else if (flag === '--compare') {
+      options.compare = value;
+      index++;
+    } else if (flag === '--tolerance') {
+      options.tolerance = Number(value);
+      index++;
+    } else throw new Error(`Unknown option: ${flag}`);
   }
-  if (!Number.isInteger(options.runs) || options.runs < 1 || options.runs > 50) throw new Error('--runs must be between 1 and 50');
-  if (!(options.tolerance > 0 && options.tolerance < 5)) throw new Error('--tolerance must be a fraction such as 0.25');
+  if (!Number.isInteger(options.runs) || options.runs < 1 || options.runs > 50)
+    throw new Error('--runs must be between 1 and 50');
+  if (!(options.tolerance > 0 && options.tolerance < 5))
+    throw new Error('--tolerance must be a fraction such as 0.25');
   return options;
 }
 
@@ -170,14 +234,36 @@ async function main(argv = process.argv.slice(2)) {
   if (options.json) fs.writeFileSync(options.json, `${JSON.stringify(current, null, 2)}\n`);
   if (!options.compare) return 0;
   const outcome = compare(JSON.parse(fs.readFileSync(options.compare, 'utf8')), current, options);
-  const line = item => `  ${item.name}: ${item.baseline} -> ${item.current} ${item.unit} (${item.change > 0 ? '+' : ''}${Math.round(item.change * 100)}%)`;
-  if (outcome.improvements.length) console.log(`Faster than the baseline:\n${outcome.improvements.map(line).join('\n')}`);
-  if (outcome.regressions.length) console.log(`Slower than the baseline:\n${outcome.regressions.map(line).join('\n')}`);
+  const line = item =>
+    `  ${item.name}: ${item.baseline} -> ${item.current} ${item.unit} (${item.change > 0 ? '+' : ''}${Math.round(item.change * 100)}%)`;
+  if (outcome.improvements.length)
+    console.log(`Faster than the baseline:\n${outcome.improvements.map(line).join('\n')}`);
+  if (outcome.regressions.length)
+    console.log(`Slower than the baseline:\n${outcome.regressions.map(line).join('\n')}`);
   return outcome.regressions.length ? 1 : 0;
 }
 
 if (require.main === module) {
-  main().then(code => { process.exitCode = code; }, error => { console.error(error.message); process.exitCode = 2; });
+  main().then(
+    code => {
+      process.exitCode = code;
+    },
+    error => {
+      console.error(error.message);
+      process.exitCode = 2;
+    },
+  );
 }
 
-module.exports = { BENCHES, SCHEMA, HEAVY_PACKAGES, median, summarize, report, compare, runBenches, parseArguments, main };
+module.exports = {
+  BENCHES,
+  SCHEMA,
+  HEAVY_PACKAGES,
+  median,
+  summarize,
+  report,
+  compare,
+  runBenches,
+  parseArguments,
+  main,
+};

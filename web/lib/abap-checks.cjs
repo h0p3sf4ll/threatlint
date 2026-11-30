@@ -36,13 +36,30 @@ const CHECKS = Object.freeze({
   CheckOSCommandInjectionSxpg: ["OS Command Injection Vulnerability in SXPG Function", "High", "OS Command injection", 78],
   CheckWeakHashingAlgorithms: ["Using weak hashing algorithms", "Critical", "Weak Cryptography", 328],
 });
-const BY_TITLE = new Map(Object.entries(CHECKS).map(([name, [title]]) => [title.toLowerCase(), name]));
-const SECRET_CHECKS = new Set(['CheckHardcodedCredentials', 'CheckHardcodedITIN', 'CheckHardcodedUserAuth']);
+const BY_TITLE = new Map(
+  Object.entries(CHECKS).map(([name, [title]]) => [title.toLowerCase(), name]),
+);
+const SECRET_CHECKS = new Set([
+  'CheckHardcodedCredentials',
+  'CheckHardcodedITIN',
+  'CheckHardcodedUserAuth',
+]);
 /** Report Title -> check class; unknown (custom) checks get a stable synthetic ID like the CLI. */
 function checkForTitle(title) {
-  const known = BY_TITLE.get(String(title || '').trim().toLowerCase());
+  const known = BY_TITLE.get(
+    String(title || '')
+      .trim()
+      .toLowerCase(),
+  );
   if (known) return known;
-  const slug = String(title || '').replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ').filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1).toLowerCase()).join('').slice(0, 60);
+  const slug = String(title || '')
+    .replace(/[^A-Za-z0-9]+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean)
+    .map(w => w[0].toUpperCase() + w.slice(1).toLowerCase())
+    .join('')
+    .slice(0, 60);
   return `Custom${slug || 'Check'}`;
 }
 module.exports = { CHECKS, SECRET_CHECKS, checkForTitle };

@@ -37,14 +37,20 @@ const { registerSidekickRoutes } = require('./lib/routes/sidekick.cjs');
 const { registerScanImportRoutes, scanImportBodyParsers } = require('./lib/routes/scan-import.cjs');
 const { createScanImports } = require('./lib/scan-import.cjs');
 const { createDesignInputs } = require('./lib/design-inputs.cjs');
-const { registerDesignInputRoutes, designInputBodyParsers } = require('./lib/routes/design-inputs.cjs');
+const {
+  registerDesignInputRoutes,
+  designInputBodyParsers,
+} = require('./lib/routes/design-inputs.cjs');
 const { createScannerBatch } = require('./lib/scanner-batch.cjs');
 const { registerScannerRoutes } = require('./lib/routes/scanners.cjs');
 const { registerManagementRoutes } = require('./lib/routes/management.cjs');
 const { createSavedSourceActivator } = require('./lib/saved-sources.cjs');
 const { createSecurityScanner } = require('./lib/security-scanner.cjs');
 const { registerSecurityScannerRoutes } = require('./lib/routes/security-scanner.cjs');
-const { createFindingIntelligenceStore, ingestionFromScan } = require('./lib/finding-intelligence.cjs');
+const {
+  createFindingIntelligenceStore,
+  ingestionFromScan,
+} = require('./lib/finding-intelligence.cjs');
 const { registerFindingIntelligenceRoutes } = require('./lib/routes/finding-intelligence.cjs');
 
 const BODY_LIMIT = '7mb';
@@ -59,7 +65,9 @@ function buildInfo() {
   try {
     const stamped = JSON.parse(process.env.THREATLINT_BUILD_INFO || 'null');
     if (stamped) return stamped;
-  } catch { /* fall through to live source */ }
+  } catch {
+    /* fall through to live source */
+  }
   return { fingerprint: 'source', commit: 'live', version: require('./package.json').version };
 }
 
@@ -79,34 +87,90 @@ function createWorkbench(options = {}) {
   const scm = options.sourceManagers || createSourceManagers();
   const activateSavedSource = createSavedSourceActivator(scm);
   const resolveSource = require('./lib/source-context.cjs').createSourceResolver({ scm, store });
-  const runtime = require('./lib/runtime-sandbox.cjs').createSandboxRuntime({ live: options.runtimeScanner || createRuntimeScanner(), store, resolveSource, spawnImpl: options.integrations?.runtimeSpawn });
+  const runtime = require('./lib/runtime-sandbox.cjs').createSandboxRuntime({
+    live: options.runtimeScanner || createRuntimeScanner(),
+    store,
+    resolveSource,
+    spawnImpl: options.integrations?.runtimeSpawn,
+  });
   const history = createRuntimeHistory(runtime);
   const dashboards = createDashboardStore(store.directory);
   const trackerMetrics = createTrackerMetrics(store.directory);
-  const scannerPolicies = require('./lib/scanner-policies.cjs').createScannerPolicies(store.directory);
+  const scannerPolicies = require('./lib/scanner-policies.cjs').createScannerPolicies(
+    store.directory,
+  );
   const avitAggregate = createAvitAggregateStore(store.directory);
   const designInputs = createDesignInputs();
   const intelligence = createFindingIntelligenceStore({ directory: store.directory });
   let securityScanner;
-  const pipeline = createPipeline({ sessions: store.sessions, reports, override: options.runProvider, integrations: options.integrations, designInputs,
-    isSessionBusy: sessionId => securityScanner?.isBusy(sessionId) || false });
-  securityScanner = createSecurityScanner({ store, scannerPolicies, integrations: options.integrations,
+  const pipeline = createPipeline({
+    sessions: store.sessions,
+    reports,
+    override: options.runProvider,
+    integrations: options.integrations,
+    designInputs,
+    isSessionBusy: sessionId => securityScanner?.isBusy(sessionId) || false,
+  });
+  securityScanner = createSecurityScanner({
+    store,
+    scannerPolicies,
+    integrations: options.integrations,
     isSessionBusy: sessionId => pipeline.isSessionBusy(sessionId),
-    onScanComplete: (scan, session) => intelligence.ingest(ingestionFromScan(scan, session)) });
-  const conversations = createConversations({ store, reports, runtime, override: options.runProvider });
-  const scanImports = createScanImports({ store, reports, override: options.runProvider, integrations: { ...options.integrations, resolveSource, sourceConnections: () => scm.list() } });
+    onScanComplete: (scan, session) => intelligence.ingest(ingestionFromScan(scan, session)),
+  });
+  const conversations = createConversations({
+    store,
+    reports,
+    runtime,
+    override: options.runProvider,
+  });
+  const scanImports = createScanImports({
+    store,
+    reports,
+    override: options.runProvider,
+    integrations: { ...options.integrations, resolveSource, sourceConnections: () => scm.list() },
+  });
   const issueTrackers = require('./lib/ticket-ingestion.cjs');
-  const scannerBatch = createScannerBatch({ store, reports, override: options.runProvider, integrations: options.integrations });
-  const avitBatch = createAvitBatch({ store, reports, override: options.runProvider, integrations: options.integrations });
+  const scannerBatch = createScannerBatch({
+    store,
+    reports,
+    override: options.runProvider,
+    integrations: options.integrations,
+  });
+  const avitBatch = createAvitBatch({
+    store,
+    reports,
+    override: options.runProvider,
+    integrations: options.integrations,
+  });
   const avitRuns = createAvitRuns(avitBatch);
-  const reviews = require('./lib/mcp-reviews.cjs').createMcpReviews({ pipeline, store, scannerBatch, conversations });
-  const workspaces = require('./lib/workspaces.cjs').createWorkspaces({ store, integrations: options.integrations });
+  const reviews = require('./lib/mcp-reviews.cjs').createMcpReviews({
+    pipeline,
+    store,
+    scannerBatch,
+    conversations,
+  });
+  const workspaces = require('./lib/workspaces.cjs').createWorkspaces({
+    store,
+    integrations: options.integrations,
+  });
   // A disconnected socket can leave an aborting provider operation in flight. Keep the worker busy
   // until those promises settle, in addition to background jobs that intentionally outlive a page.
   let socketOperations = 0;
-  for (const [service, method] of [[pipeline, 'run'], [conversations, 'ask'], [scannerBatch, 'run']]) {
+  for (const [service, method] of [
+    [pipeline, 'run'],
+    [conversations, 'ask'],
+    [scannerBatch, 'run'],
+  ]) {
     const execute = service[method];
-    service[method] = async (...args) => { socketOperations++; try { return await execute(...args); } finally { socketOperations--; } };
+    service[method] = async (...args) => {
+      socketOperations++;
+      try {
+        return await execute(...args);
+      } finally {
+        socketOperations--;
+      }
+    };
   }
 
   app.use(securityHeaders(server));
@@ -115,108 +179,261 @@ function createWorkbench(options = {}) {
   designInputBodyParsers(app);
   app.use('/api/mcp', express.json({ limit: require('./lib/mcp.cjs').MAX_REQUEST_BYTES }));
   app.use(express.json({ limit: BODY_LIMIT }));
-  app.get('/vendor/marked.js', (_req, res) => res.sendFile(path.join(__dirname, 'node_modules/marked/lib/marked.umd.js'), SEND_FILE));
-  app.get('/vendor/purify.js', (_req, res) => res.sendFile(path.join(__dirname, 'node_modules/dompurify/dist/purify.min.js'), SEND_FILE));
+  app.get('/vendor/marked.js', (_req, res) =>
+    res.sendFile(path.join(__dirname, 'node_modules/marked/lib/marked.umd.js'), SEND_FILE),
+  );
+  app.get('/vendor/purify.js', (_req, res) =>
+    res.sendFile(path.join(__dirname, 'node_modules/dompurify/dist/purify.min.js'), SEND_FILE),
+  );
   app.use(express.static(path.join(__dirname, 'public')));
 
-  registerWorkspaceRoutes(app, { store, reports, build: buildInfo(), integrations: options.integrations });
-  const awsParameters = require('./lib/aws-parameters.cjs').registerAwsParameterRoutes(app, options.integrations?.awsParameters || {});
-  server.once('listening', () => { if (awsParameters.autoLoad()) void awsParameters.pull().catch(() => {}); });
+  registerWorkspaceRoutes(app, {
+    store,
+    reports,
+    build: buildInfo(),
+    integrations: options.integrations,
+  });
+  const awsParameters = require('./lib/aws-parameters.cjs').registerAwsParameterRoutes(
+    app,
+    options.integrations?.awsParameters || {},
+  );
+  server.once('listening', () => {
+    if (awsParameters.autoLoad()) void awsParameters.pull().catch(() => {});
+  });
   registerModelPreferenceRoutes(app, { store });
   registerUiPreferenceRoutes(app, { store });
   const sources = registerSourceRoutes(app, { store, scm, integrations: options.integrations });
   registerRuntimeRoutes(app, { runtime, history });
-  registerInsightRoutes(app, { store, history, dashboards, conversations, trackerMetrics, avitAggregate, integrations: options.integrations });
+  registerInsightRoutes(app, {
+    store,
+    history,
+    dashboards,
+    conversations,
+    trackerMetrics,
+    avitAggregate,
+    integrations: options.integrations,
+  });
   registerTriageRoutes(app, { reports, scannerPolicies, integrations: options.integrations });
   const sidekick = registerSidekickRoutes(app, { integrations: options.integrations });
   registerScanImportRoutes(app, { scanImports });
-  issueTrackers.registerIssueTrackerRoutes(app, { scanImports, integrations: options.integrations });
+  issueTrackers.registerIssueTrackerRoutes(app, {
+    scanImports,
+    integrations: options.integrations,
+  });
   registerDesignInputRoutes(app, { designInputs });
   registerScannerRoutes(app, { scannerBatch, integrations: options.integrations });
   registerSecurityScannerRoutes(app, { securityScanner });
-  const twoShellFleet = require('./lib/two-shell-fleet.cjs').createTwoShellFleet({ sources, store, pipeline, integrations: options.integrations });
+  const twoShellFleet = require('./lib/two-shell-fleet.cjs').createTwoShellFleet({
+    sources,
+    store,
+    pipeline,
+    integrations: options.integrations,
+  });
   require('./lib/routes/two-shell.cjs').registerTwoShellRoutes(app, { twoShellFleet });
   registerFindingIntelligenceRoutes(app, { intelligence, store });
   const mcpActivity = { active: 0 };
-  const mcpDependencies = { store, intelligence, reports, scm, securityScanner, workspaces, reviews, sources, mcpActivity,
-    scanImports, designInputs, runtime, history, conversations, scannerBatch, avitRuns, twoShellFleet, integrations: options.integrations };
+  const mcpDependencies = {
+    store,
+    intelligence,
+    reports,
+    scm,
+    securityScanner,
+    workspaces,
+    reviews,
+    sources,
+    mcpActivity,
+    scanImports,
+    designInputs,
+    runtime,
+    history,
+    conversations,
+    scannerBatch,
+    avitRuns,
+    twoShellFleet,
+    integrations: options.integrations,
+  };
   require('./lib/mcp.cjs').registerMcpRoutes(app, mcpDependencies);
 
   // Native desktop remains an individually owned application. Company authorization and shared
   // connections are handled by the authenticated gateway before requests reach a profile worker.
-  app.get('/api/access', (_req, res) => res.json({ role: 'administrator',
-    permissions: { read: true, manageSettings: true, manageMembers: false, review: true, manageFindings: true },
-    roles: ['administrator', 'analyst', 'viewer'], members: [], local: true }));
-  registerManagementRoutes(app, { directory: store.directory, reports, integrations: options.integrations,
-    activateSource: (_req, connection) => activateSavedSource(connection) });
+  app.get('/api/access', (_req, res) =>
+    res.json({
+      role: 'administrator',
+      permissions: {
+        read: true,
+        manageSettings: true,
+        manageMembers: false,
+        review: true,
+        manageFindings: true,
+      },
+      roles: ['administrator', 'analyst', 'viewer'],
+      members: [],
+      local: true,
+    }),
+  );
+  registerManagementRoutes(app, {
+    directory: store.directory,
+    reports,
+    integrations: options.integrations,
+    activateSource: (_req, connection) => activateSavedSource(connection),
+  });
 
   // Only the gateway can call these endpoints, using the private worker transport credential.
   // Never expose local report paths or source credentials in the response.
   app.get('/internal/management/report/:id', (req, res) => {
-    if (process.env.THREATLINT_PROFILE_WORKER !== '1') return res.status(404).json({ error: 'Not found' });
+    if (process.env.THREATLINT_PROFILE_WORKER !== '1')
+      return res.status(404).json({ error: 'Not found' });
     const located = reports.find(req.params.id);
     if (!located) return res.status(404).json({ error: 'Report not found' });
     res.json({ report: reports.metadata(located.report), parsed: reports.read(located.report) });
   });
   app.post('/internal/management/source', async (req, res) => {
-    if (process.env.THREATLINT_PROFILE_WORKER !== '1') return res.status(404).json({ error: 'Not found' });
+    if (process.env.THREATLINT_PROFILE_WORKER !== '1')
+      return res.status(404).json({ error: 'Not found' });
     try {
-      res.json(await activateSavedSource({ provider: req.body?.provider, token: req.body?.token, organization: req.body?.organization }));
-    } catch { res.status(502).json({ error: 'Source connection could not be activated. Check its credentials and permissions.' }); }
+      res.json(
+        await activateSavedSource({
+          provider: req.body?.provider,
+          token: req.body?.token,
+          organization: req.body?.organization,
+        }),
+      );
+    } catch {
+      res.status(502).json({
+        error: 'Source connection could not be activated. Check its credentials and permissions.',
+      });
+    }
   });
   app.get('/internal/management/servicenow/source', (_req, res) => {
-    if (process.env.THREATLINT_PROFILE_WORKER !== '1') return res.status(404).json({ error: 'Not found' });
-    try { const credentials = require('./lib/servicenow.cjs').validateCredentials({}); res.json({ instance: credentials.instance, available: true }); }
-    catch { res.json({ available: false }); }
-  });
-  app.post('/internal/management/servicenow/page', handle(async (req, res) => {
-    if (process.env.THREATLINT_PROFILE_WORKER !== '1') return res.status(404).json({ error: 'Not found' });
+    if (process.env.THREATLINT_PROFILE_WORKER !== '1')
+      return res.status(404).json({ error: 'Not found' });
     try {
-      const serviceNow = require('./lib/servicenow.cjs'), credentials = serviceNow.validateCredentials({});
-      if (credentials.instance !== req.body?.instance) return res.status(409).json({ error: 'ServiceNow instance changed' });
-      res.json(await serviceNow.fetchAvitPage(credentials, { filters: req.body?.filters || {}, offset: req.body?.offset ?? 0,
-        fetchImpl: options.integrations?.fetchImpl || fetch, signal: AbortSignal.timeout(25_000) }));
-    } catch { res.status(502).json({ error: 'ServiceNow issues could not be read. Check this profile’s ServiceNow Settings and filters.' }); }
-  }));
+      const credentials = require('./lib/servicenow.cjs').validateCredentials({});
+      res.json({ instance: credentials.instance, available: true });
+    } catch {
+      res.json({ available: false });
+    }
+  });
+  app.post(
+    '/internal/management/servicenow/page',
+    handle(async (req, res) => {
+      if (process.env.THREATLINT_PROFILE_WORKER !== '1')
+        return res.status(404).json({ error: 'Not found' });
+      try {
+        const serviceNow = require('./lib/servicenow.cjs'),
+          credentials = serviceNow.validateCredentials({});
+        if (credentials.instance !== req.body?.instance)
+          return res.status(409).json({ error: 'ServiceNow instance changed' });
+        res.json(
+          await serviceNow.fetchAvitPage(credentials, {
+            filters: req.body?.filters || {},
+            offset: req.body?.offset ?? 0,
+            fetchImpl: options.integrations?.fetchImpl || fetch,
+            signal: AbortSignal.timeout(25_000),
+          }),
+        );
+      } catch {
+        res.status(502).json({
+          error:
+            'ServiceNow issues could not be read. Check this profile’s ServiceNow Settings and filters.',
+        });
+      }
+    }),
+  );
 
   // Only the gateway's private worker credential can reach this endpoint. Desktop does not expose it.
   app.get('/internal/activity', (_req, res) => {
-    if (process.env.THREATLINT_PROFILE_WORKER !== '1') return res.status(404).json({ error: 'Not found' });
-    res.json({ busy: activeRequestCount() > 0 || mcpActivity.active > 0 || socketOperations > 0 || avitRuns.active || scanImports.active || twoShellFleet.active || [...store.sessions.keys()].some(id => securityScanner.isBusy(id)) || sidekick.active || runtime.active === true || wss.clients.size > 0 });
+    if (process.env.THREATLINT_PROFILE_WORKER !== '1')
+      return res.status(404).json({ error: 'Not found' });
+    res.json({
+      busy:
+        activeRequestCount() > 0 ||
+        mcpActivity.active > 0 ||
+        socketOperations > 0 ||
+        avitRuns.active ||
+        scanImports.active ||
+        twoShellFleet.active ||
+        [...store.sessions.keys()].some(id => securityScanner.isBusy(id)) ||
+        sidekick.active ||
+        runtime.active === true ||
+        wss.clients.size > 0,
+    });
   });
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Unknown API route' }));
   // Express 5 (path-to-regexp 8): a wildcard must be named; the braces make it match "/" too.
-  app.get('/{*spa}', (_req, res) => res.sendFile(path.join(__dirname, 'public/index.html'), SEND_FILE));
-  app.use((error, req, res, _next) => res.status(error.status || 500).json({ error: error.status === 413
-    ? (req.path.toLowerCase().startsWith('/api/mcp') ? 'MCP request exceeds the 36 MiB limit' : 'Request exceeds the 7 MB limit') : 'Request could not be processed' }));
+  app.get('/{*spa}', (_req, res) =>
+    res.sendFile(path.join(__dirname, 'public/index.html'), SEND_FILE),
+  );
+  app.use((error, req, res, _next) =>
+    res.status(error.status || 500).json({
+      error:
+        error.status === 413
+          ? req.path.toLowerCase().startsWith('/api/mcp')
+            ? 'MCP request exceeds the 36 MiB limit'
+            : 'Request exceeds the 7 MB limit'
+          : 'Request could not be processed',
+    }),
+  );
 
-  server.once('listening', () => { void avitBatch.retryCleanup(); });
+  server.once('listening', () => {
+    void avitBatch.retryCleanup();
+  });
   const wss = attachSocket(server, { pipeline, conversations, avitRuns, scannerBatch });
   // Scan-import progress goes to every open Workbench connection; polling GET /api/scan-import/:id works too.
-  const unsubscribe = scanImports.subscribe(event => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(event)); });
+  const unsubscribe = scanImports.subscribe(event => {
+    for (const socket of wss.clients)
+      if (socket.readyState === 1) socket.send(JSON.stringify(event));
+  });
 
   async function close() {
     awsParameters.close();
     pipeline.abortAll();
     const avitClosing = avitRuns.close();
     unsubscribe();
-    await Promise.all([avitClosing, reviews.close(), pipeline.close(), scanImports.close(), securityScanner.close(), twoShellFleet.close()]);
+    await Promise.all([
+      avitClosing,
+      reviews.close(),
+      pipeline.close(),
+      scanImports.close(),
+      securityScanner.close(),
+      twoShellFleet.close(),
+    ]);
     await runtime.close?.();
     for (const socket of wss.clients) socket.terminate();
     await new Promise(resolve => wss.close(resolve));
     if (server.listening) await new Promise(resolve => server.close(resolve));
   }
-  return { app, server, wss, store, close, scanImports, securityScanner, intelligence, generateReport: reports.save,
-    createMcpServer: () => require('./lib/mcp.cjs').createMcpServer(mcpDependencies) };
+  return {
+    app,
+    server,
+    wss,
+    store,
+    close,
+    scanImports,
+    securityScanner,
+    intelligence,
+    generateReport: reports.save,
+    createMcpServer: () => require('./lib/mcp.cjs').createMcpServer(mcpDependencies),
+  };
 }
 
 const workbench = createWorkbench();
 if (require.main === module) {
   const port = Number(process.env.PORT || DEFAULT_PORT);
-  workbench.server.listen(port, '127.0.0.1', () => console.log(`Threatlint Workbench: http://127.0.0.1:${workbench.server.address().port}\nReports and saved integrations remain local. Model keys are session-only.`));
+  workbench.server.listen(port, '127.0.0.1', () =>
+    console.log(
+      `Threatlint Workbench: http://127.0.0.1:${workbench.server.address().port}\nReports and saved integrations remain local. Model keys are session-only.`,
+    ),
+  );
   process.once('SIGINT', () => workbench.close().then(() => process.exit(0)));
   process.once('SIGTERM', () => workbench.close().then(() => process.exit(0)));
 }
 
-module.exports = { ...workbench, createWorkbench, buildUserMessage, validateAttachment, localRequest };
+module.exports = {
+  ...workbench,
+  createWorkbench,
+  buildUserMessage,
+  validateAttachment,
+  localRequest,
+};

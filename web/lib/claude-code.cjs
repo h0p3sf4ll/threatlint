@@ -31,16 +31,31 @@ const IDLE_TIMEOUT_MS = Number(process.env.THREATLINT_CLAUDE_CODE_IDLE_MS) || 15
 
 /** Claude Code's last error line (often a rate-limit or overload message), for stall and timeout reports. */
 function lastErrorLine(stderr) {
-  const line = String(stderr || '').trim().split('\n').map(item => item.trim()).filter(Boolean).pop();
+  const line = String(stderr || '')
+    .trim()
+    .split('\n')
+    .map(item => item.trim())
+    .filter(Boolean)
+    .pop();
   return line ? ` Last message from Claude Code: ${line.slice(0, 240)}` : '';
 }
 // Credit/billing errors come from API (Console) billing: the CLI is not on the user's Claude subscription login.
 const BILLING_ERROR = /credit balance|billing|purchase credits|insufficient credits/i;
-const SUBSCRIPTION_HINT = 'Claude Code is signed in to an API-billed Anthropic Console account, not your Claude subscription. Run `claude` in a terminal, use /logout, then /login and choose your Claude account (Pro/Max/Team/Enterprise), then retry.';
+const SUBSCRIPTION_HINT =
+  'Claude Code is signed in to an API-billed Anthropic Console account, not your Claude subscription. Run `claude` in a terminal, use /logout, then /login and choose your Claude account (Pro/Max/Team/Enterprise), then retry.';
 const STRIPPED_ENV = [
-  'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL',
-  'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_MANTLE', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_ANTHROPIC_AWS',
-  'AWS_BEARER_TOKEN_BEDROCK', 'BEDROCK_API_KEY', 'AWS_ENDPOINT_URL_BEDROCK_RUNTIME', 'AWS_ENDPOINT_URL_BEDROCK_MANTLE',
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_BASE_URL',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_MANTLE',
+  'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_FOUNDRY',
+  'CLAUDE_CODE_USE_ANTHROPIC_AWS',
+  'AWS_BEARER_TOKEN_BEDROCK',
+  'BEDROCK_API_KEY',
+  'AWS_ENDPOINT_URL_BEDROCK_RUNTIME',
+  'AWS_ENDPOINT_URL_BEDROCK_MANTLE',
 ];
 // Models offered in Settings; Claude Code also accepts any model ID it supports.
 const MODELS = [
@@ -53,8 +68,26 @@ const MODELS = [
 /** The `claude` executable: PATH first, then the installer's usual locations (apps started from Finder get a minimal PATH). */
 function executable({ env = process.env, home = os.homedir() } = {}) {
   const name = process.platform === 'win32' ? 'claude.exe' : 'claude';
-  const dirs = [...String(env.PATH || '').split(path.delimiter), path.join(home, '.local/bin'), path.join(home, '.claude/local'), '/opt/homebrew/bin', '/usr/local/bin'];
-  return dirs.filter(Boolean).map(dir => path.join(dir, name)).find(file => { try { fs.accessSync(file, fs.constants.X_OK); return true; } catch { return false; } }) || null;
+  const dirs = [
+    ...String(env.PATH || '').split(path.delimiter),
+    path.join(home, '.local/bin'),
+    path.join(home, '.claude/local'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+  ];
+  return (
+    dirs
+      .filter(Boolean)
+      .map(dir => path.join(dir, name))
+      .find(file => {
+        try {
+          fs.accessSync(file, fs.constants.X_OK);
+          return true;
+        } catch {
+          return false;
+        }
+      }) || null
+  );
 }
 
 // Never set CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: it tells the CLI the host owns authentication, so the CLI ignores
@@ -71,25 +104,60 @@ function status({ env = process.env, execFileImpl = execFile } = {}) {
   const file = executable({ env });
   if (!file) return Promise.resolve({ installed: false, loggedIn: false, source: null });
   return new Promise(resolve => {
-    execFileImpl(file, ['auth', 'status'], { env: childEnv(env), timeout: STATUS_TIMEOUT_MS }, (_error, stdout) => {
-      let parsed = {};
-      try { parsed = JSON.parse(String(stdout || '{}')); } catch { /* older CLI or unexpected output */ }
-      const loggedIn = parsed.loggedIn === true;
-      resolve({ installed: true, loggedIn, authMethod: parsed.authMethod || null, source: loggedIn ? `Claude Code login (${parsed.authMethod || 'signed in'})` : null });
-    });
+    execFileImpl(
+      file,
+      ['auth', 'status'],
+      { env: childEnv(env), timeout: STATUS_TIMEOUT_MS },
+      (_error, stdout) => {
+        let parsed = {};
+        try {
+          parsed = JSON.parse(String(stdout || '{}'));
+        } catch {
+          /* older CLI or unexpected output */
+        }
+        const loggedIn = parsed.loggedIn === true;
+        resolve({
+          installed: true,
+          loggedIn,
+          authMethod: parsed.authMethod || null,
+          source: loggedIn ? `Claude Code login (${parsed.authMethod || 'signed in'})` : null,
+        });
+      },
+    );
   });
 }
 
 /** argv for one locked-down headless run. */
 function command(model, systemPromptFile, extraDirs = [], effort = '') {
-  return ['-p', '--output-format', 'stream-json', '--verbose', '--restricted', '--tools', READ_ONLY_TOOLS.join(','), '--strict-mcp-config',
-    '--permission-mode', 'dontAsk', '--no-session-persistence', '--system-prompt-file', systemPromptFile, ...extraDirs.flatMap(dir => ['--add-dir', dir]), ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : [])];
+  return [
+    '-p',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--restricted',
+    '--tools',
+    READ_ONLY_TOOLS.join(','),
+    '--strict-mcp-config',
+    '--permission-mode',
+    'dontAsk',
+    '--no-session-persistence',
+    '--system-prompt-file',
+    systemPromptFile,
+    ...extraDirs.flatMap(dir => ['--add-dir', dir]),
+    ...(model ? ['--model', model] : []),
+    ...(effort ? ['--effort', effort] : []),
+  ];
 }
 
 /** Earlier chat turns, folded into the prompt (each headless run is a fresh session). */
 function withHistory(history, userMessage) {
-  const turns = (history || []).map(turn => `${turn.role === 'assistant' ? 'Assistant' : 'User'}: ${typeof turn.content === 'string' ? turn.content : JSON.stringify(turn.content)}`);
-  return turns.length ? `Conversation so far:\n\n${turns.join('\n\n')}\n\nUser: ${userMessage}` : userMessage;
+  const turns = (history || []).map(
+    turn =>
+      `${turn.role === 'assistant' ? 'Assistant' : 'User'}: ${typeof turn.content === 'string' ? turn.content : JSON.stringify(turn.content)}`,
+  );
+  return turns.length
+    ? `Conversation so far:\n\n${turns.join('\n\n')}\n\nUser: ${userMessage}`
+    : userMessage;
 }
 
 /** Maps one stream-json event to Workbench progress events; returns the final result event when it arrives. */
@@ -97,18 +165,39 @@ function handleEvent(event, onEvent) {
   if (event.type === 'assistant') {
     for (const block of event.message?.content || []) {
       if (block.type === 'text' && block.text) onEvent({ type: 'text_chunk', text: block.text });
-      if (block.type === 'tool_use') onEvent({ type: 'tool_executing', tool: block.name, input: block.input, id: block.id });
+      if (block.type === 'tool_use')
+        onEvent({ type: 'tool_executing', tool: block.name, input: block.input, id: block.id });
     }
   } else if (event.type === 'user') {
-    for (const block of event.message?.content || []) if (block.type === 'tool_result') onEvent({ type: 'tool_result', id: block.tool_use_id, preview: 'Inspection completed' });
+    for (const block of event.message?.content || [])
+      if (block.type === 'tool_result')
+        onEvent({ type: 'tool_result', id: block.tool_use_id, preview: 'Inspection completed' });
   } else if (event.type === 'result') return event;
   return null;
 }
 
 /** Runs one agent and resolves to its final report text. */
-async function runClaudeCode({ systemPrompt, userMessage, images = [], history = [], model, effort = '', repoPath, onEvent = () => {}, signal, env = process.env, spawnImpl = spawn, claudePath = executable({ env }), idleMs = IDLE_TIMEOUT_MS, idleCheckMs = 5000 }) {
+async function runClaudeCode({
+  systemPrompt,
+  userMessage,
+  images = [],
+  history = [],
+  model,
+  effort = '',
+  repoPath,
+  onEvent = () => {},
+  signal,
+  env = process.env,
+  spawnImpl = spawn,
+  claudePath = executable({ env }),
+  idleMs = IDLE_TIMEOUT_MS,
+  idleCheckMs = 5000,
+}) {
   const file = claudePath;
-  if (!file) throw new Error('Claude Code is not installed. Install it (https://claude.com/claude-code), run `claude` once to sign in, then retry.');
+  if (!file)
+    throw new Error(
+      'Claude Code is not installed. Install it (https://claude.com/claude-code), run `claude` once to sign in, then retry.',
+    );
   if (signal?.aborted) throw Object.assign(new Error('Run cancelled'), { name: 'AbortError' });
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-claude-code-'));
   const promptFile = path.join(temp, 'system-prompt.md');
@@ -117,32 +206,61 @@ async function runClaudeCode({ systemPrompt, userMessage, images = [], history =
   const imageDir = path.join(temp, 'images');
   const imagePaths = images.map((image, index) => {
     fs.mkdirSync(imageDir, { recursive: true, mode: 0o700 });
-    const file = path.join(imageDir, `${index + 1}-${path.basename(image.name).replace(/[^\w.-]/g, '_')}`);
+    const file = path.join(
+      imageDir,
+      `${index + 1}-${path.basename(image.name).replace(/[^\w.-]/g, '_')}`,
+    );
     fs.writeFileSync(file, Buffer.from(image.data, 'base64'), { mode: 0o600 });
     return file;
   });
-  const prompt = imagePaths.length ? `${userMessage}\n\nImage files (open each with the Read tool):\n${imagePaths.map((file, index) => `${index + 1}. ${file}`).join('\n')}` : userMessage;
+  const prompt = imagePaths.length
+    ? `${userMessage}\n\nImage files (open each with the Read tool):\n${imagePaths.map((file, index) => `${index + 1}. ${file}`).join('\n')}`
+    : userMessage;
   try {
     return await new Promise((resolve, reject) => {
-      const child = spawnImpl(file, command(model, promptFile, imagePaths.length ? [imageDir] : [], effort), { cwd: repoPath, env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'] });
-      let buffer = '', stderr = '', result = null, lastOutput = Date.now(), lastCheck = Date.now();
+      const child = spawnImpl(
+        file,
+        command(model, promptFile, imagePaths.length ? [imageDir] : [], effort),
+        { cwd: repoPath, env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'] },
+      );
+      let buffer = '',
+        stderr = '',
+        result = null,
+        lastOutput = Date.now(),
+        lastCheck = Date.now();
       const idle = setInterval(() => {
         const now = Date.now();
         // A gap far longer than the check interval means the computer slept: time asleep is not a stall.
         if (now - lastCheck > idleCheckMs * 6) lastOutput += now - lastCheck - idleCheckMs;
         lastCheck = now;
         if (now - lastOutput < idleMs) return;
-        lifecycle.stop(new Error(`Claude Code stalled: no output for ${Math.round(idleMs / 60000)} minutes, so the run was stopped (often API rate limiting or overload).${lastErrorLine(stderr)}`));
+        lifecycle.stop(
+          new Error(
+            `Claude Code stalled: no output for ${Math.round(idleMs / 60000)} minutes, so the run was stopped (often API rate limiting or overload).${lastErrorLine(stderr)}`,
+          ),
+        );
       }, idleCheckMs);
-      const settle = done => value => { clearInterval(idle); done(value); };
-      const lifecycle = superviseChild(child, { signal, timeoutMs: RUN_TIMEOUT_MS,
-        timeoutMessage: () => `Claude Code did not finish within ${Math.round(RUN_TIMEOUT_MS / 60000)} minutes.${lastErrorLine(stderr)}`,
-        startMessage: 'Claude Code could not start. Check the installed CLI.', resolve: settle(resolve), reject: settle(reject),
+      const settle = done => value => {
+        clearInterval(idle);
+        done(value);
+      };
+      const lifecycle = superviseChild(child, {
+        signal,
+        timeoutMs: RUN_TIMEOUT_MS,
+        timeoutMessage: () =>
+          `Claude Code did not finish within ${Math.round(RUN_TIMEOUT_MS / 60000)} minutes.${lastErrorLine(stderr)}`,
+        startMessage: 'Claude Code could not start. Check the installed CLI.',
+        resolve: settle(resolve),
+        reject: settle(reject),
         onClose(code, finish) {
-          if (result && !result.is_error && result.subtype === 'success' && code === 0) return finish(null, String(result.result || ''));
+          if (result && !result.is_error && result.subtype === 'success' && code === 0)
+            return finish(null, String(result.result || ''));
           const reason = result?.result || stderr.trim().split('\n').pop() || `exit code ${code}`;
-          const login = BILLING_ERROR.test(reason) ? ` ${SUBSCRIPTION_HINT}`
-            : /log ?in|auth|credential|unauthori[sz]ed/i.test(reason) ? ' Run `claude` in a terminal to sign in, then retry.' : '';
+          const login = BILLING_ERROR.test(reason)
+            ? ` ${SUBSCRIPTION_HINT}`
+            : /log ?in|auth|credential|unauthori[sz]ed/i.test(reason)
+              ? ' Run `claude` in a terminal to sign in, then retry.'
+              : '';
           finish(new Error(`Claude Code run failed: ${String(reason).slice(0, 300)}.${login}`));
         },
       });
@@ -155,12 +273,20 @@ async function runClaudeCode({ systemPrompt, userMessage, images = [], history =
         for (const line of lines) {
           if (!line.trim()) continue;
           let event;
-          try { event = JSON.parse(line); } catch { continue; }
+          try {
+            event = JSON.parse(line);
+          } catch {
+            continue;
+          }
           result = handleEvent(event, onEvent) || result;
         }
       });
-      child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-4000); });
-      child.stdin.on?.('error', () => lifecycle.stop(new Error('Claude Code could not receive the review request')));
+      child.stderr.on('data', chunk => {
+        stderr = (stderr + chunk).slice(-4000);
+      });
+      child.stdin.on?.('error', () =>
+        lifecycle.stop(new Error('Claude Code could not receive the review request')),
+      );
       child.stdin.end(withHistory(history, prompt));
     });
   } finally {
@@ -168,4 +294,14 @@ async function runClaudeCode({ systemPrompt, userMessage, images = [], history =
   }
 }
 
-module.exports = { runClaudeCode, status, executable, command, handleEvent, withHistory, childEnv, MODELS, READ_ONLY_TOOLS };
+module.exports = {
+  runClaudeCode,
+  status,
+  executable,
+  command,
+  handleEvent,
+  withHistory,
+  childEnv,
+  MODELS,
+  READ_ONLY_TOOLS,
+};

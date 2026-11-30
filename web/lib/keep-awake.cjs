@@ -14,15 +14,31 @@ const CAFFEINATE = '/usr/bin/caffeinate';
 let holders = 0;
 let child = null;
 
-function keepAwake({ platform = process.platform, env = process.env, spawnImpl = spawn, exists = fs.existsSync, pid = process.pid } = {}) {
-  if (platform !== 'darwin' || env.THREATLINT_KEEP_AWAKE === '0' || env.NODE_TEST_CONTEXT || !exists(CAFFEINATE)) return () => {};
+function keepAwake({
+  platform = process.platform,
+  env = process.env,
+  spawnImpl = spawn,
+  exists = fs.existsSync,
+  pid = process.pid,
+} = {}) {
+  if (
+    platform !== 'darwin' ||
+    env.THREATLINT_KEEP_AWAKE === '0' ||
+    env.NODE_TEST_CONTEXT ||
+    !exists(CAFFEINATE)
+  )
+    return () => {};
   holders += 1;
   if (!child) {
     try {
       child = spawnImpl(CAFFEINATE, ['-i', '-w', String(pid)], { stdio: 'ignore' });
-      child.on?.('error', () => { child = null; });
+      child.on?.('error', () => {
+        child = null;
+      });
       child.unref?.();
-    } catch { child = null; }
+    } catch {
+      child = null;
+    }
   }
   let released = false;
   return () => {
@@ -30,7 +46,11 @@ function keepAwake({ platform = process.platform, env = process.env, spawnImpl =
     released = true;
     holders = Math.max(0, holders - 1);
     if (!holders && child) {
-      try { child.kill(); } catch { /* caffeinate also exits with Threatlint (-w). */ }
+      try {
+        child.kill();
+      } catch {
+        /* caffeinate also exits with Threatlint (-w). */
+      }
       child = null;
     }
   };

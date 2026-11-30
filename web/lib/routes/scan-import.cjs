@@ -21,7 +21,9 @@ function parseMultipart(body, contentType) {
   if (!Buffer.isBuffer(body) || !body.length) throw new HttpError('The upload is empty');
   const delimiter = Buffer.from(`--${boundary[1] || boundary[2]}`);
   const fields = {};
-  let file = null, position = body.indexOf(delimiter), parts = 0;
+  let file = null,
+    position = body.indexOf(delimiter),
+    parts = 0;
   if (position < 0) throw new HttpError('Malformed multipart upload');
   for (;;) {
     position += delimiter.length;
@@ -50,35 +52,85 @@ function parseMultipart(body, contentType) {
 
 const STRICT_BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 function parseJsonUpload(body) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError('Send {filename, content} with the report base64-encoded in content');
+  if (!body || typeof body !== 'object' || Array.isArray(body))
+    throw new HttpError('Send {filename, content} with the report base64-encoded in content');
   const { filename, content, ...fields } = body;
-  if (typeof content !== 'string' || !content) throw new HttpError('content (the base64-encoded report) is required');
+  if (typeof content !== 'string' || !content)
+    throw new HttpError('content (the base64-encoded report) is required');
   const compact = content.replace(/\s+/g, '');
-  if (!STRICT_BASE64.test(compact)) throw new HttpError('content must be the base64-encoded report');
+  if (!STRICT_BASE64.test(compact))
+    throw new HttpError('content must be the base64-encoded report');
   const buffer = Buffer.from(compact, 'base64');
-  if (buffer.length > MAX_UPLOAD) throw new HttpError(`The upload exceeds the ${MAX_UPLOAD / 1024 / 1024} MB limit`, 413);
-  for (const [key, value] of Object.entries(fields)) if (typeof value === 'string' && value.length > MAX_FIELD) throw new HttpError(`The ${key} field is too long`);
+  if (buffer.length > MAX_UPLOAD)
+    throw new HttpError(`The upload exceeds the ${MAX_UPLOAD / 1024 / 1024} MB limit`, 413);
+  for (const [key, value] of Object.entries(fields))
+    if (typeof value === 'string' && value.length > MAX_FIELD)
+      throw new HttpError(`The ${key} field is too long`);
   return { filename: typeof filename === 'string' ? filename : '', content: buffer, fields };
 }
 
 /** Upload-sized body parsers for this route only; mounted before the Workbench's 7 MB JSON parser. */
 function scanImportBodyParsers(app) {
-  const tooLarge = (error, _req, res, next) => (error?.status === 413 ? res.status(413).json({ error: `The upload exceeds the ${MAX_UPLOAD / 1024 / 1024} MB limit` }) : next(error));
-  app.post('/api/scan-import', express.raw({ type: 'multipart/form-data', limit: MAX_UPLOAD + MAX_FIELD * 8 }), express.json({ limit: JSON_LIMIT }), tooLarge, (_req, _res, next) => next('route'));
+  const tooLarge = (error, _req, res, next) =>
+    error?.status === 413
+      ? res
+          .status(413)
+          .json({ error: `The upload exceeds the ${MAX_UPLOAD / 1024 / 1024} MB limit` })
+      : next(error);
+  app.post(
+    '/api/scan-import',
+    express.raw({ type: 'multipart/form-data', limit: MAX_UPLOAD + MAX_FIELD * 8 }),
+    express.json({ limit: JSON_LIMIT }),
+    tooLarge,
+    (_req, _res, next) => next('route'),
+  );
 }
 
 function registerScanImportRoutes(app, { scanImports }) {
-  app.post('/api/scan-import', handle(async req => {
-    const type = String(req.headers['content-type'] || '');
-    const upload = /^multipart\/form-data/i.test(type) ? parseMultipart(req.body, type) : /json/i.test(type) ? parseJsonUpload(req.body) : (() => { throw new HttpError('Upload as multipart/form-data or JSON {filename, content}', 415); })();
-    const { accepted } = await scanImports.create(upload);
-    return accepted;
-  }, { status: 201 }));
-  app.get('/api/scan-import', handle(() => scanImports.list()));
-  app.get('/api/scan-import/:id', handle(req => scanImports.get(req.params.id)));
-  app.post('/api/scan-import/:id/servicenow', handle(req => scanImports.post(req.params.id, req.body || {})));
+  app.post(
+    '/api/scan-import',
+    handle(
+      async req => {
+        const type = String(req.headers['content-type'] || '');
+        const upload = /^multipart\/form-data/i.test(type)
+          ? parseMultipart(req.body, type)
+          : /json/i.test(type)
+            ? parseJsonUpload(req.body)
+            : (() => {
+                throw new HttpError(
+                  'Upload as multipart/form-data or JSON {filename, content}',
+                  415,
+                );
+              })();
+        const { accepted } = await scanImports.create(upload);
+        return accepted;
+      },
+      { status: 201 },
+    ),
+  );
+  app.get(
+    '/api/scan-import',
+    handle(() => scanImports.list()),
+  );
+  app.get(
+    '/api/scan-import/:id',
+    handle(req => scanImports.get(req.params.id)),
+  );
+  app.post(
+    '/api/scan-import/:id/servicenow',
+    handle(req => scanImports.post(req.params.id, req.body || {})),
+  );
   // DefectDojo ({"tool": "dojo"}) or SonarQube ({"tool": "sonar"}); also only with {"confirm": true}.
-  app.post('/api/scan-import/:id/scanner', handle(req => scanImports.postScanner(req.params.id, req.body || {})));
+  app.post(
+    '/api/scan-import/:id/scanner',
+    handle(req => scanImports.postScanner(req.params.id, req.body || {})),
+  );
 }
 
-module.exports = { registerScanImportRoutes, scanImportBodyParsers, parseMultipart, parseJsonUpload, JSON_LIMIT };
+module.exports = {
+  registerScanImportRoutes,
+  scanImportBodyParsers,
+  parseMultipart,
+  parseJsonUpload,
+  JSON_LIMIT,
+};

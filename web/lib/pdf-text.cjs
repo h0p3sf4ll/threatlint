@@ -26,8 +26,15 @@ let pdfjs;
 async function loadPdfjs() {
   if (!pdfjs) {
     const warn = console.warn;
-    console.warn = (...args) => { if (!/^Warning: Cannot (load "@napi-rs\/canvas"|polyfill)/.test(String(args[0]))) warn(...args); };
-    try { pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs'); } finally { console.warn = warn; }
+    console.warn = (...args) => {
+      if (!/^Warning: Cannot (load "@napi-rs\/canvas"|polyfill)/.test(String(args[0])))
+        warn(...args);
+    };
+    try {
+      pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    } finally {
+      console.warn = warn;
+    }
   }
   return pdfjs;
 }
@@ -43,10 +50,16 @@ function lineParts(runs) {
     }
     const gap = previous ? run.x - (previous.x + previous.width) : Infinity;
     const tolerance = run.size * LIGATURE_GAP;
-    const joinsWord = previous && !previous.endsInSpace && !run.startsWithSpace
-      && previous.width > 0 && run.width > 0 && Math.abs(gap) <= tolerance
-      && /\p{L}$/u.test(previous.text) && /^\p{L}/u.test(run.text)
-      && (LATIN_LIGATURE.test(previous.text) || LATIN_LIGATURE.test(run.text));
+    const joinsWord =
+      previous &&
+      !previous.endsInSpace &&
+      !run.startsWithSpace &&
+      previous.width > 0 &&
+      run.width > 0 &&
+      Math.abs(gap) <= tolerance &&
+      /\p{L}$/u.test(previous.text) &&
+      /^\p{L}/u.test(run.text) &&
+      (LATIN_LIGATURE.test(previous.text) || LATIN_LIGATURE.test(run.text));
     if (joinsWord) parts[parts.length - 1].text += run.text;
     else parts.push({ x: run.x, size: run.size, text: run.text });
     previous = run;
@@ -61,15 +74,37 @@ function pageLines(items, page = 1) {
     if (typeof item.str !== 'string' || !item.str) continue;
     const [, , , height, x, y] = item.transform;
     let row = rows.find(candidate => Math.abs(candidate.y - y) < LINE_TOLERANCE);
-    if (!row) { row = { y, runs: [] }; rows.push(row); }
-    row.runs.push({ x, size: Math.abs(height), width: item.width, startsWithSpace: /^\s/.test(item.str), endsInSpace: /\s$/.test(item.str),
-      text: item.str.replace(/[\uFB00-\uFB06]/g, glyph => glyph.normalize('NFKC')).replace(/\s+/g, ' ').trim() });
+    if (!row) {
+      row = { y, runs: [] };
+      rows.push(row);
+    }
+    row.runs.push({
+      x,
+      size: Math.abs(height),
+      width: item.width,
+      startsWithSpace: /^\s/.test(item.str),
+      endsInSpace: /\s$/.test(item.str),
+      text: item.str
+        .replace(/[\uFB00-\uFB06]/g, glyph => glyph.normalize('NFKC'))
+        .replace(/\s+/g, ' ')
+        .trim(),
+    });
   }
   return rows
     .sort((a, b) => b.y - a.y) // PDF y grows upward
     .flatMap(({ y, runs }) => {
       const parts = lineParts(runs.sort((a, b) => a.x - b.x));
-      return parts.length ? [{ page, y, parts, size: Math.max(...parts.map(part => part.size)), text: parts.map(part => part.text).join(' ') }] : [];
+      return parts.length
+        ? [
+            {
+              page,
+              y,
+              parts,
+              size: Math.max(...parts.map(part => part.size)),
+              text: parts.map(part => part.text).join(' '),
+            },
+          ]
+        : [];
     });
 }
 
@@ -77,17 +112,31 @@ function pageLines(items, page = 1) {
 async function pdfLines(buffer, { maxPages = MAX_PAGES } = {}) {
   const { getDocument } = await loadPdfjs();
   const task = getDocument({
-    data: new Uint8Array(buffer), isEvalSupported: false, disableFontFace: true, useSystemFonts: false,
-    disableRange: true, disableStream: true, disableAutoFetch: true, enableXfa: false, verbosity: 0,
+    data: new Uint8Array(buffer),
+    isEvalSupported: false,
+    disableFontFace: true,
+    useSystemFonts: false,
+    disableRange: true,
+    disableStream: true,
+    disableAutoFetch: true,
+    enableXfa: false,
+    verbosity: 0,
   });
   let document;
   try {
     document = await task.promise;
   } catch (error) {
-    throw new Error(error?.name === 'PasswordException' ? 'The PDF is password-protected; export it without a password' : 'The PDF could not be read');
+    throw new Error(
+      error?.name === 'PasswordException'
+        ? 'The PDF is password-protected; export it without a password'
+        : 'The PDF could not be read',
+    );
   }
   try {
-    if (document.numPages > maxPages) throw new Error(`The PDF has ${document.numPages} pages; at most ${maxPages} can be imported`);
+    if (document.numPages > maxPages)
+      throw new Error(
+        `The PDF has ${document.numPages} pages; at most ${maxPages} can be imported`,
+      );
     const lines = [];
     let chars = 0;
     for (let number = 1; number <= document.numPages; number += 1) {

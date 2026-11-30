@@ -20,11 +20,25 @@ const path = require('node:path');
 
 const SEVERITY_ORDER = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO', 'UNSPECIFIED'];
 const SEVERITY_WEIGHT = { CRITICAL: 10, HIGH: 6, MEDIUM: 3, LOW: 1, INFO: 0, UNSPECIFIED: 1 };
-const DIMENSIONS = ['severity', 'agent', 'category', 'workspace', 'day', 'week', 'disposition', 'confidence', 'source', 'rule', 'findingType'];
+const DIMENSIONS = [
+  'severity',
+  'agent',
+  'category',
+  'workspace',
+  'day',
+  'week',
+  'disposition',
+  'confidence',
+  'source',
+  'rule',
+  'findingType',
+];
 const METRICS = ['findings', 'reports', 'riskScore', 'uniqueFindings', 'evidenceCoverage'];
 const CHARTS = ['kpi', 'bar', 'hbar', 'line', 'donut', 'table', 'heatmap'];
 
-function isoDay(timestamp) { return new Date(timestamp).toISOString().slice(0, 10); }
+function isoDay(timestamp) {
+  return new Date(timestamp).toISOString().slice(0, 10);
+}
 function isoWeek(timestamp) {
   const date = new Date(timestamp);
   date.setUTCHours(0, 0, 0, 0);
@@ -38,22 +52,68 @@ function collectFacts({ sessions, runtimeScans = [], agents = {}, trackerFacts =
     const workspace = session.repoPath.split(/[\\/]/).filter(Boolean).at(-1) || session.repoPath;
     for (const report of session.reports) {
       const agent = agents[report.agentId];
-      const base = { source: 'report', reportId: report.id, agentId: report.agentId, agentLabel: agent?.label || report.label || report.agentId,
-        category: agent?.category || 'Analysis', sessionId: session.id, workspace, timestamp: report.timestamp, day: isoDay(report.timestamp), week: isoWeek(report.timestamp) };
-      if (!report.findings?.length) { facts.push({ ...base, empty: true }); continue; }
+      const base = {
+        source: 'report',
+        reportId: report.id,
+        agentId: report.agentId,
+        agentLabel: agent?.label || report.label || report.agentId,
+        category: agent?.category || 'Analysis',
+        sessionId: session.id,
+        workspace,
+        timestamp: report.timestamp,
+        day: isoDay(report.timestamp),
+        week: isoWeek(report.timestamp),
+      };
+      if (!report.findings?.length) {
+        facts.push({ ...base, empty: true });
+        continue;
+      }
       for (const finding of report.findings) {
-        facts.push({ ...base, severity: finding.severity || 'UNSPECIFIED', confidence: finding.confidence || 'UNSPECIFIED', disposition: finding.disposition || 'OPEN',
-          findingType: findingType(finding), findingId: finding.id, rule: finding.rule || finding.id.replace(/-\d+$/, ''), title: finding.title, fingerprint: finding.fingerprint || `${report.agentId}|${finding.id}`, hasEvidence: !!finding.evidence?.length });
+        facts.push({
+          ...base,
+          severity: finding.severity || 'UNSPECIFIED',
+          confidence: finding.confidence || 'UNSPECIFIED',
+          disposition: finding.disposition || 'OPEN',
+          findingType: findingType(finding),
+          findingId: finding.id,
+          rule: finding.rule || finding.id.replace(/-\d+$/, ''),
+          title: finding.title,
+          fingerprint: finding.fingerprint || `${report.agentId}|${finding.id}`,
+          hasEvidence: !!finding.evidence?.length,
+        });
       }
     }
   }
   for (const scan of runtimeScans) {
-    const base = { source: 'runtime', reportId: scan.id, agentId: 'runtime-observer', agentLabel: 'Runtime observer', category: 'Runtime', sessionId: null,
-      workspace: scan.target, timestamp: scan.startedAt, day: isoDay(scan.startedAt), week: isoWeek(scan.startedAt) };
-    if (!scan.findings.length) { facts.push({ ...base, empty: true }); continue; }
+    const base = {
+      source: 'runtime',
+      reportId: scan.id,
+      agentId: 'runtime-observer',
+      agentLabel: 'Runtime observer',
+      category: 'Runtime',
+      sessionId: null,
+      workspace: scan.target,
+      timestamp: scan.startedAt,
+      day: isoDay(scan.startedAt),
+      week: isoWeek(scan.startedAt),
+    };
+    if (!scan.findings.length) {
+      facts.push({ ...base, empty: true });
+      continue;
+    }
     for (const finding of scan.findings) {
-      facts.push({ ...base, severity: finding.severity, confidence: 'OBSERVED', disposition: 'OPEN', findingType: findingType(finding), findingId: finding.id, rule: finding.rule, title: finding.title,
-        fingerprint: `${scan.target}|${finding.rule}|${finding.path}`, hasEvidence: true });
+      facts.push({
+        ...base,
+        severity: finding.severity,
+        confidence: 'OBSERVED',
+        disposition: 'OPEN',
+        findingType: findingType(finding),
+        findingId: finding.id,
+        rule: finding.rule,
+        title: finding.title,
+        fingerprint: `${scan.target}|${finding.rule}|${finding.path}`,
+        hasEvidence: true,
+      });
     }
   }
   return [...facts, ...trackerFacts];
@@ -62,7 +122,10 @@ function collectFacts({ sessions, runtimeScans = [], agents = {}, trackerFacts =
 function matches(fact, filters = {}) {
   for (const [key, value] of Object.entries(filters)) {
     if (value === undefined || value === '' || (Array.isArray(value) && !value.length)) continue;
-    if (key === 'since') { if (fact.timestamp < Date.parse(value)) return false; continue; }
+    if (key === 'since') {
+      if (fact.timestamp < Date.parse(value)) return false;
+      continue;
+    }
     const actual = key === 'agent' ? fact.agentId : fact[key];
     if (Array.isArray(value) ? !value.includes(actual) : actual !== value) return false;
   }
@@ -87,16 +150,36 @@ function aggregate(facts, { metric = 'findings', groupBy = 'severity', filters =
   const value = items => {
     const findings = items.filter(fact => !fact.empty);
     switch (metric) {
-      case 'findings': return findings.length;
-      case 'reports': return new Set(items.filter(fact => fact.reportId && ['report', 'runtime'].includes(fact.source)).map(fact => fact.reportId)).size;
-      case 'riskScore': return findings.filter(fact => fact.disposition !== 'FALSE POSITIVE' && fact.disposition !== 'REMEDIATED' && fact.disposition !== 'RESOLVED').reduce((sum, fact) => sum + SEVERITY_WEIGHT[fact.severity], 0);
-      case 'uniqueFindings': return new Set(findings.map(fact => fact.fingerprint)).size;
-      case 'evidenceCoverage': return findings.length ? Math.round(100 * findings.filter(fact => fact.hasEvidence).length / findings.length) : 0;
-      default: return 0;
+      case 'findings':
+        return findings.length;
+      case 'reports':
+        return new Set(
+          items
+            .filter(fact => fact.reportId && ['report', 'runtime'].includes(fact.source))
+            .map(fact => fact.reportId),
+        ).size;
+      case 'riskScore':
+        return findings
+          .filter(
+            fact =>
+              fact.disposition !== 'FALSE POSITIVE' &&
+              fact.disposition !== 'REMEDIATED' &&
+              fact.disposition !== 'RESOLVED',
+          )
+          .reduce((sum, fact) => sum + SEVERITY_WEIGHT[fact.severity], 0);
+      case 'uniqueFindings':
+        return new Set(findings.map(fact => fact.fingerprint)).size;
+      case 'evidenceCoverage':
+        return findings.length
+          ? Math.round((100 * findings.filter(fact => fact.hasEvidence).length) / findings.length)
+          : 0;
+      default:
+        return 0;
     }
   };
   let rows = [...groups].map(([key, items]) => ({ key: String(key), value: value(items) }));
-  if (groupBy === 'severity') rows.sort((a, b) => SEVERITY_ORDER.indexOf(a.key) - SEVERITY_ORDER.indexOf(b.key));
+  if (groupBy === 'severity')
+    rows.sort((a, b) => SEVERITY_ORDER.indexOf(a.key) - SEVERITY_ORDER.indexOf(b.key));
   else if (groupBy === 'day' || groupBy === 'week') rows.sort((a, b) => a.key.localeCompare(b.key));
   else rows.sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
   if (groupBy === 'severity') rows = rows.filter(row => row.key !== 'n/a');
@@ -105,74 +188,194 @@ function aggregate(facts, { metric = 'findings', groupBy = 'severity', filters =
 
 /** Two-dimensional counts for heatmaps: rows x columns. */
 function matrix(facts, { rows = 'agent', columns = 'severity', filters = {} } = {}) {
-  if (!DIMENSIONS.includes(rows) || !DIMENSIONS.includes(columns)) throw new Error('Unknown dimension');
+  if (!DIMENSIONS.includes(rows) || !DIMENSIONS.includes(columns))
+    throw new Error('Unknown dimension');
   const cells = new Map();
-  const rowKeys = new Set(), columnKeys = new Set();
+  const rowKeys = new Set(),
+    columnKeys = new Set();
   for (const fact of facts.filter(item => !item.empty && matches(item, filters))) {
-    const row = keyOf(fact, rows), column = keyOf(fact, columns);
-    rowKeys.add(row); columnKeys.add(column);
+    const row = keyOf(fact, rows),
+      column = keyOf(fact, columns);
+    rowKeys.add(row);
+    columnKeys.add(column);
     cells.set(`${row}\u0000${column}`, (cells.get(`${row}\u0000${column}`) || 0) + 1);
   }
-  const sortColumns = columns === 'severity' ? [...columnKeys].sort((a, b) => SEVERITY_ORDER.indexOf(a) - SEVERITY_ORDER.indexOf(b)) : [...columnKeys].sort();
+  const sortColumns =
+    columns === 'severity'
+      ? [...columnKeys].sort((a, b) => SEVERITY_ORDER.indexOf(a) - SEVERITY_ORDER.indexOf(b))
+      : [...columnKeys].sort();
   return { rows: [...rowKeys].sort(), columns: sortColumns, cells: Object.fromEntries(cells) };
 }
 
 function overview(facts, sessions) {
   const findings = facts.filter(fact => !fact.empty);
-  const open = findings.filter(fact => !['FALSE POSITIVE', 'REMEDIATED', 'RESOLVED'].includes(fact.disposition));
+  const open = findings.filter(
+    fact => !['FALSE POSITIVE', 'REMEDIATED', 'RESOLVED'].includes(fact.disposition),
+  );
   const day = 24 * 60 * 60 * 1000;
   const recent = findings.filter(fact => fact.timestamp >= Date.now() - 7 * day).length;
-  const previous = findings.filter(fact => fact.timestamp < Date.now() - 7 * day && fact.timestamp >= Date.now() - 14 * day).length;
+  const previous = findings.filter(
+    fact => fact.timestamp < Date.now() - 7 * day && fact.timestamp >= Date.now() - 14 * day,
+  ).length;
   return {
-    workspaces: sessions.size, reports: new Set(facts.filter(fact => fact.source === 'report').map(fact => fact.reportId)).size,
-    runtimeScans: new Set(facts.filter(fact => fact.source === 'runtime').map(fact => fact.reportId)).size,
-    findings: findings.length, open: open.length, critical: open.filter(fact => fact.severity === 'CRITICAL').length, high: open.filter(fact => fact.severity === 'HIGH').length,
+    workspaces: sessions.size,
+    reports: new Set(facts.filter(fact => fact.source === 'report').map(fact => fact.reportId))
+      .size,
+    runtimeScans: new Set(
+      facts.filter(fact => fact.source === 'runtime').map(fact => fact.reportId),
+    ).size,
+    findings: findings.length,
+    open: open.length,
+    critical: open.filter(fact => fact.severity === 'CRITICAL').length,
+    high: open.filter(fact => fact.severity === 'HIGH').length,
     riskScore: open.reduce((sum, fact) => sum + SEVERITY_WEIGHT[fact.severity], 0),
-    falsePositiveRate: findings.length ? Math.round(100 * findings.filter(fact => fact.disposition === 'FALSE POSITIVE').length / findings.length) : 0,
-    evidenceCoverage: findings.length ? Math.round(100 * findings.filter(fact => fact.hasEvidence).length / findings.length) : 0,
-    last7Days: recent, previous7Days: previous,
+    falsePositiveRate: findings.length
+      ? Math.round(
+          (100 * findings.filter(fact => fact.disposition === 'FALSE POSITIVE').length) /
+            findings.length,
+        )
+      : 0,
+    evidenceCoverage: findings.length
+      ? Math.round((100 * findings.filter(fact => fact.hasEvidence).length) / findings.length)
+      : 0,
+    last7Days: recent,
+    previous7Days: previous,
     topRules: aggregate(facts, { metric: 'findings', groupBy: 'rule' }).rows.slice(0, 5),
   };
 }
 
 const DEFAULT_DASHBOARD = Object.freeze({
-  id: 'default', name: 'Security posture', builtIn: true,
+  id: 'default',
+  name: 'Security posture',
+  builtIn: true,
   widgets: [
-    { id: 'w1', title: 'Open risk score', chart: 'kpi', metric: 'riskScore', groupBy: null, size: 1 },
+    {
+      id: 'w1',
+      title: 'Open risk score',
+      chart: 'kpi',
+      metric: 'riskScore',
+      groupBy: null,
+      size: 1,
+    },
     { id: 'w2', title: 'Findings', chart: 'kpi', metric: 'findings', groupBy: null, size: 1 },
-    { id: 'w3', title: 'Evidence coverage %', chart: 'kpi', metric: 'evidenceCoverage', groupBy: null, size: 1 },
+    {
+      id: 'w3',
+      title: 'Evidence coverage %',
+      chart: 'kpi',
+      metric: 'evidenceCoverage',
+      groupBy: null,
+      size: 1,
+    },
     { id: 'w4', title: 'Reports & scans', chart: 'kpi', metric: 'reports', groupBy: null, size: 1 },
-    { id: 'w5', title: 'Findings by severity', chart: 'donut', metric: 'findings', groupBy: 'severity', size: 2 },
-    { id: 'w6', title: 'Findings over time', chart: 'line', metric: 'findings', groupBy: 'day', size: 2 },
-    { id: 'w7', title: 'Risk by specialist or tracker', chart: 'hbar', metric: 'riskScore', groupBy: 'agent', size: 2 },
-    { id: 'w8', title: 'Specialist / tracker × severity', chart: 'heatmap', metric: 'findings', groupBy: 'agent', columns: 'severity', size: 2 },
-    { id: 'w10', title: 'Finding types', chart: 'hbar', metric: 'findings', groupBy: 'findingType', size: 4 },
-    { id: 'w9', title: 'Repository risk', chart: 'table', metric: 'riskScore', groupBy: 'workspace', size: 4 },
+    {
+      id: 'w5',
+      title: 'Findings by severity',
+      chart: 'donut',
+      metric: 'findings',
+      groupBy: 'severity',
+      size: 2,
+    },
+    {
+      id: 'w6',
+      title: 'Findings over time',
+      chart: 'line',
+      metric: 'findings',
+      groupBy: 'day',
+      size: 2,
+    },
+    {
+      id: 'w7',
+      title: 'Risk by specialist or tracker',
+      chart: 'hbar',
+      metric: 'riskScore',
+      groupBy: 'agent',
+      size: 2,
+    },
+    {
+      id: 'w8',
+      title: 'Specialist / tracker × severity',
+      chart: 'heatmap',
+      metric: 'findings',
+      groupBy: 'agent',
+      columns: 'severity',
+      size: 2,
+    },
+    {
+      id: 'w10',
+      title: 'Finding types',
+      chart: 'hbar',
+      metric: 'findings',
+      groupBy: 'findingType',
+      size: 4,
+    },
+    {
+      id: 'w9',
+      title: 'Repository risk',
+      chart: 'table',
+      metric: 'riskScore',
+      groupBy: 'workspace',
+      size: 4,
+    },
   ],
 });
 
 function validateDashboard(input) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('A dashboard object is required');
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    throw new Error('A dashboard object is required');
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   if (!name || name.length > 80) throw new Error('Name the dashboard (1–80 characters)');
-  if (!Array.isArray(input.widgets) || input.widgets.length > 24) throw new Error('A dashboard has at most 24 widgets');
+  if (!Array.isArray(input.widgets) || input.widgets.length > 24)
+    throw new Error('A dashboard has at most 24 widgets');
   const widgets = input.widgets.map((widget, index) => {
     if (!widget || typeof widget !== 'object') throw new Error(`Widget ${index + 1} is invalid`);
-    const title = typeof widget.title === 'string' && widget.title.trim() ? widget.title.trim().slice(0, 80) : `Widget ${index + 1}`;
+    const title =
+      typeof widget.title === 'string' && widget.title.trim()
+        ? widget.title.trim().slice(0, 80)
+        : `Widget ${index + 1}`;
     if (!CHARTS.includes(widget.chart)) throw new Error(`Widget ${index + 1}: unknown chart type`);
     if (!METRICS.includes(widget.metric)) throw new Error(`Widget ${index + 1}: unknown metric`);
     const groupBy = widget.chart === 'kpi' ? null : widget.groupBy;
-    if (groupBy !== null && !DIMENSIONS.includes(groupBy)) throw new Error(`Widget ${index + 1}: unknown dimension`);
-    if (widget.chart === 'heatmap' && !DIMENSIONS.includes(widget.columns)) throw new Error(`Widget ${index + 1}: choose heatmap columns`);
+    if (groupBy !== null && !DIMENSIONS.includes(groupBy))
+      throw new Error(`Widget ${index + 1}: unknown dimension`);
+    if (widget.chart === 'heatmap' && !DIMENSIONS.includes(widget.columns))
+      throw new Error(`Widget ${index + 1}: choose heatmap columns`);
     const filters = {};
-    for (const key of ['severity', 'agent', 'category', 'workspace', 'source', 'disposition', 'since']) {
+    for (const key of [
+      'severity',
+      'agent',
+      'category',
+      'workspace',
+      'source',
+      'disposition',
+      'since',
+    ]) {
       const value = widget.filters?.[key];
       if (value === undefined || value === '') continue;
-      if (!(typeof value === 'string' && value.length <= 300) && !(key === 'source' && Array.isArray(value) && value.length <= 10 && value.every(id => typeof id === 'string' && id.length <= 100))) throw new Error(`Widget ${index + 1}: invalid ${key} filter`);
+      if (
+        !(typeof value === 'string' && value.length <= 300) &&
+        !(
+          key === 'source' &&
+          Array.isArray(value) &&
+          value.length <= 10 &&
+          value.every(id => typeof id === 'string' && id.length <= 100)
+        )
+      )
+        throw new Error(`Widget ${index + 1}: invalid ${key} filter`);
       filters[key] = value;
     }
-    return { id: typeof widget.id === 'string' && /^[\w-]{1,40}$/.test(widget.id) ? widget.id : `w${index + 1}`, title, chart: widget.chart, metric: widget.metric, groupBy,
-      ...(widget.chart === 'heatmap' ? { columns: widget.columns } : {}), size: [1, 2, 4].includes(widget.size) ? widget.size : 2, filters };
+    return {
+      id:
+        typeof widget.id === 'string' && /^[\w-]{1,40}$/.test(widget.id)
+          ? widget.id
+          : `w${index + 1}`,
+      title,
+      chart: widget.chart,
+      metric: widget.metric,
+      groupBy,
+      ...(widget.chart === 'heatmap' ? { columns: widget.columns } : {}),
+      size: [1, 2, 4].includes(widget.size) ? widget.size : 2,
+      filters,
+    };
   });
   return { name, widgets };
 }
@@ -181,7 +384,11 @@ function createDashboardStore(directory) {
   const file = directory ? path.join(directory, 'dashboards.json') : null;
   let dashboards = [];
   if (file && fs.existsSync(file)) {
-    try { dashboards = JSON.parse(fs.readFileSync(file, 'utf8')).filter(item => item?.id && item?.name); } catch { dashboards = []; }
+    try {
+      dashboards = JSON.parse(fs.readFileSync(file, 'utf8')).filter(item => item?.id && item?.name);
+    } catch {
+      dashboards = [];
+    }
   }
   function persist() {
     if (!file) return;
@@ -195,7 +402,8 @@ function createDashboardStore(directory) {
     get: id => (id === 'default' ? DEFAULT_DASHBOARD : dashboards.find(item => item.id === id)),
     save(input, id) {
       const valid = validateDashboard(input);
-      if (id === 'default') throw new Error('The built-in dashboard is read-only. Duplicate it to customize');
+      if (id === 'default')
+        throw new Error('The built-in dashboard is read-only. Duplicate it to customize');
       if (id) {
         const existing = dashboards.find(item => item.id === id);
         if (!existing) throw new Error('Dashboard not found');
@@ -204,7 +412,12 @@ function createDashboardStore(directory) {
         return existing;
       }
       if (dashboards.length >= 50) throw new Error('At most 50 custom dashboards');
-      const dashboard = { id: crypto.randomUUID(), ...valid, createdAt: Date.now(), updatedAt: Date.now() };
+      const dashboard = {
+        id: crypto.randomUUID(),
+        ...valid,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
       dashboards.push(dashboard);
       persist();
       return dashboard;
@@ -218,4 +431,16 @@ function createDashboardStore(directory) {
   };
 }
 
-module.exports = { collectFacts, aggregate, matrix, overview, createDashboardStore, validateDashboard, DEFAULT_DASHBOARD, DIMENSIONS, METRICS, CHARTS, SEVERITY_WEIGHT };
+module.exports = {
+  collectFacts,
+  aggregate,
+  matrix,
+  overview,
+  createDashboardStore,
+  validateDashboard,
+  DEFAULT_DASHBOARD,
+  DIMENSIONS,
+  METRICS,
+  CHARTS,
+  SEVERITY_WEIGHT,
+};

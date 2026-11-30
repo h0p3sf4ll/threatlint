@@ -17,10 +17,16 @@ const SOURCE_META = Object.freeze({
 const SEVERITIES = new Set(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO', 'UNSPECIFIED']);
 const DISPOSITIONS = new Set(['OPEN', 'FALSE POSITIVE', 'REMEDIATED', 'RESOLVED']);
 
-function bounded(value, length) { return String(value ?? '').trim().slice(0, length); }
+function bounded(value, length) {
+  return String(value ?? '')
+    .trim()
+    .slice(0, length);
+}
 function time(value, fallback) {
   const number = typeof value === 'number' ? value : Date.parse(String(value || ''));
-  return Number.isFinite(number) && number > 0 && number < Date.now() + 86400000 ? number : fallback;
+  return Number.isFinite(number) && number > 0 && number < Date.now() + 86400000
+    ? number
+    : fallback;
 }
 function week(timestamp) {
   const date = new Date(timestamp);
@@ -35,14 +41,27 @@ function fact(source, item, syncedAt) {
   const severity = bounded(item.severity, 20).toUpperCase();
   const disposition = bounded(item.disposition, 30).toUpperCase();
   return {
-    source, reportId: null, agentId: source, agentLabel: SOURCE_META[source].label, category: 'Defect tracker',
-    sessionId: null, workspace: bounded(item.workspace, 120) || SOURCE_META[source].label,
-    timestamp, day: new Date(timestamp).toISOString().slice(0, 10), week: week(timestamp),
-    severity: SEVERITIES.has(severity) ? severity : 'UNSPECIFIED', confidence: 'TRACKER',
+    source,
+    reportId: null,
+    agentId: source,
+    agentLabel: SOURCE_META[source].label,
+    category: 'Defect tracker',
+    sessionId: null,
+    workspace: bounded(item.workspace, 120) || SOURCE_META[source].label,
+    timestamp,
+    day: new Date(timestamp).toISOString().slice(0, 10),
+    week: week(timestamp),
+    severity: SEVERITIES.has(severity) ? severity : 'UNSPECIFIED',
+    confidence: 'TRACKER',
     disposition: DISPOSITIONS.has(disposition) ? disposition : 'OPEN',
-    findingType: findingType(item), findingId: id, rule: bounded(item.rule, 120) || 'n/a', title: bounded(item.title, 300) || id,
-    fingerprint: bounded(item.fingerprint, 150).startsWith(source + '|') ? bounded(item.fingerprint, 150)
-      : source + '|' + (bounded(item.fingerprint, 150) || id), hasEvidence: item.hasEvidence === true,
+    findingType: findingType(item),
+    findingId: id,
+    rule: bounded(item.rule, 120) || 'n/a',
+    title: bounded(item.title, 300) || id,
+    fingerprint: bounded(item.fingerprint, 150).startsWith(source + '|')
+      ? bounded(item.fingerprint, 150)
+      : source + '|' + (bounded(item.fingerprint, 150) || id),
+    hasEvidence: item.hasEvidence === true,
   };
 }
 
@@ -56,8 +75,17 @@ function rawField(row, name) {
   return bounded(raw && typeof raw === 'object' ? raw.value : raw, 400);
 }
 function avitSeverity(row) {
-  const label = [field(row, 'severity'), field(row, 'risk_rating'), field(row, 'priority')].join(' ').toLowerCase();
-  for (const [word, severity] of [['critical', 'CRITICAL'], ['high', 'HIGH'], ['medium', 'MEDIUM'], ['moderate', 'MEDIUM'], ['low', 'LOW'], ['informational', 'INFO']]) {
+  const label = [field(row, 'severity'), field(row, 'risk_rating'), field(row, 'priority')]
+    .join(' ')
+    .toLowerCase();
+  for (const [word, severity] of [
+    ['critical', 'CRITICAL'],
+    ['high', 'HIGH'],
+    ['medium', 'MEDIUM'],
+    ['moderate', 'MEDIUM'],
+    ['low', 'LOW'],
+    ['informational', 'INFO'],
+  ]) {
     if (label.split(/[^a-z]+/).includes(word)) return severity;
   }
   return 'UNSPECIFIED';
@@ -67,17 +95,24 @@ function avitDisposition(row) {
   const substate = field(row, 'substate').toLowerCase();
   const stateCode = rawField(row, 'state');
   const substateCode = rawField(row, 'substate');
-  if (/false.?positive/.test(substate) ||
-      (stateCode === (process.env.THREATLINT_SNOW_FP_STATE || '3') && substateCode === (process.env.THREATLINT_SNOW_FP_SUBSTATE || '3'))) return 'FALSE POSITIVE';
+  if (
+    /false.?positive/.test(substate) ||
+    (stateCode === (process.env.THREATLINT_SNOW_FP_STATE || '3') &&
+      substateCode === (process.env.THREATLINT_SNOW_FP_SUBSTATE || '3'))
+  )
+    return 'FALSE POSITIVE';
   if (/remediated|fixed/.test(state) || /remediated|fixed/.test(substate)) return 'REMEDIATED';
-  if (/closed|resolved/.test(state) || stateCode === (process.env.THREATLINT_SNOW_FP_STATE || '3')) return 'RESOLVED';
+  if (/closed|resolved/.test(state) || stateCode === (process.env.THREATLINT_SNOW_FP_STATE || '3'))
+    return 'RESOLVED';
   return 'OPEN';
 }
 function avitTimestamp(row, fallback) {
   for (const name of ['first_found', 'sys_created_on', 'sys_updated_on', 'last_found']) {
     const value = rawField(row, name) || field(row, name);
     if (!value) continue;
-    const date = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value) ? `${value.replace(' ', 'T')}Z` : value;
+    const date = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value)
+      ? `${value.replace(' ', 'T')}Z`
+      : value;
     const parsed = time(date, 0);
     if (parsed) return parsed;
   }
@@ -85,12 +120,27 @@ function avitTimestamp(row, fallback) {
 }
 function avitMetricsItems(rows, syncedAt = Date.now()) {
   return rows.map(({ id, sysId, fields }) => ({
-    id, title: field(fields, 'short_description') || id, severity: avitSeverity(fields),
-    disposition: avitDisposition(fields), timestamp: avitTimestamp(fields, syncedAt),
-    workspace: field(fields, 'u_repository') || field(fields, 'repository') || field(fields, 'application_release') || field(fields, 'cmdb_ci') || 'ServiceNow AVIT',
-    rule: field(fields, 'rule') || field(fields, 'scanner') || field(fields, 'source') || field(fields, 'u_security_finding_source') || 'n/a',
+    id,
+    title: field(fields, 'short_description') || id,
+    severity: avitSeverity(fields),
+    disposition: avitDisposition(fields),
+    timestamp: avitTimestamp(fields, syncedAt),
+    workspace:
+      field(fields, 'u_repository') ||
+      field(fields, 'repository') ||
+      field(fields, 'application_release') ||
+      field(fields, 'cmdb_ci') ||
+      'ServiceNow AVIT',
+    rule:
+      field(fields, 'rule') ||
+      field(fields, 'scanner') ||
+      field(fields, 'source') ||
+      field(fields, 'u_security_finding_source') ||
+      'n/a',
     fingerprint: sysId || id,
-    hasEvidence: !!(field(fields, 'source_file') && field(fields, 'line_number')) || /:\d+\b/.test(field(fields, 'location')),
+    hasEvidence:
+      !!(field(fields, 'source_file') && field(fields, 'line_number')) ||
+      /:\d+\b/.test(field(fields, 'location')),
   }));
 }
 
@@ -104,14 +154,40 @@ function createTrackerMetrics(directory) {
         const entry = saved?.[source];
         if (!entry || !Array.isArray(entry.items)) continue;
         const syncedAt = time(entry.lastSyncedAt, Date.now());
-        snapshots[source] = { lastSyncedAt: syncedAt, createdThrough: /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/.test(entry.createdThrough) ? entry.createdThrough : null,
-          scope: source === 'servicenow-avit' && entry.scope?.type === 'avits' && Array.isArray(entry.scope.avits)
-            ? { type: 'avits', avits: entry.scope.avits.map(value => bounded(value, 30)).filter(Boolean).slice(0, 500) }
-            : source === 'servicenow-avit' && entry.scope?.type === 'query' && typeof entry.scope.query === 'string'
-              ? { type: 'query', query: bounded(entry.scope.query, 2000) } : null,
-          items: [...new Map(entry.items.map(item => [bounded(item.findingId, 100), fact(source, { ...item, id: item.findingId }, syncedAt)])).values()] };
+        snapshots[source] = {
+          lastSyncedAt: syncedAt,
+          createdThrough: /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/.test(entry.createdThrough)
+            ? entry.createdThrough
+            : null,
+          scope:
+            source === 'servicenow-avit' &&
+            entry.scope?.type === 'avits' &&
+            Array.isArray(entry.scope.avits)
+              ? {
+                  type: 'avits',
+                  avits: entry.scope.avits
+                    .map(value => bounded(value, 30))
+                    .filter(Boolean)
+                    .slice(0, 500),
+                }
+              : source === 'servicenow-avit' &&
+                  entry.scope?.type === 'query' &&
+                  typeof entry.scope.query === 'string'
+                ? { type: 'query', query: bounded(entry.scope.query, 2000) }
+                : null,
+          items: [
+            ...new Map(
+              entry.items.map(item => [
+                bounded(item.findingId, 100),
+                fact(source, { ...item, id: item.findingId }, syncedAt),
+              ]),
+            ).values(),
+          ],
+        };
       }
-    } catch { snapshots = {}; }
+    } catch {
+      snapshots = {};
+    }
   }
   function persist(next) {
     if (!file) return;
@@ -120,25 +196,53 @@ function createTrackerMetrics(directory) {
     try {
       fs.writeFileSync(temporary, JSON.stringify(next), { mode: 0o600 });
       fs.renameSync(temporary, file);
-    } finally { if (fs.existsSync(temporary)) fs.rmSync(temporary, { force: true }); }
+    } finally {
+      if (fs.existsSync(temporary)) fs.rmSync(temporary, { force: true });
+    }
   }
   return {
     facts: () => Object.values(snapshots).flatMap(entry => entry.items),
-    snapshot(source) { return snapshots[source] || null; },
+    snapshot(source) {
+      return snapshots[source] || null;
+    },
     replace(source, items, { createdThrough = null, scope = null } = {}) {
       if (!SOURCE_META[source]) throw new Error('Unknown defect tracker');
       if (!Array.isArray(items)) throw new Error('Defect tracker findings must be a list');
       const syncedAt = Date.now();
-      const normalized = [...new Map(items.map(item => [bounded(item?.id, 100), fact(source, item, syncedAt)])).values()];
-      const cutoff = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/.test(createdThrough) ? createdThrough : null;
-      const next = { ...snapshots, [source]: { lastSyncedAt: syncedAt, createdThrough: cutoff,
-        scope: source === 'servicenow-avit' ? scope : null, items: normalized } };
+      const normalized = [
+        ...new Map(
+          items.map(item => [bounded(item?.id, 100), fact(source, item, syncedAt)]),
+        ).values(),
+      ];
+      const cutoff = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/.test(createdThrough)
+        ? createdThrough
+        : null;
+      const next = {
+        ...snapshots,
+        [source]: {
+          lastSyncedAt: syncedAt,
+          createdThrough: cutoff,
+          scope: source === 'servicenow-avit' ? scope : null,
+          items: normalized,
+        },
+      };
       persist(next);
       snapshots = next;
-      return { source, count: normalized.length, lastSyncedAt: syncedAt, createdThrough: cutoff,
-        scope: source === 'servicenow-avit' ? scope : null };
+      return {
+        source,
+        count: normalized.length,
+        lastSyncedAt: syncedAt,
+        createdThrough: cutoff,
+        scope: source === 'servicenow-avit' ? scope : null,
+      };
     },
   };
 }
 
-module.exports = { SOURCE_META, createTrackerMetrics, avitMetricsItems, avitSeverity, avitDisposition };
+module.exports = {
+  SOURCE_META,
+  createTrackerMetrics,
+  avitMetricsItems,
+  avitSeverity,
+  avitDisposition,
+};

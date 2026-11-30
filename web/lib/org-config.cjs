@@ -31,14 +31,21 @@ const ENV = {
   repoStore: 'THREATLINT_REPO_STORE',
 };
 
-function orgPath() { return path.join(process.env.THREATLINT_HOME || path.join(os.homedir(), '.threatlint'), 'org.json'); }
+function orgPath() {
+  return path.join(
+    process.env.THREATLINT_HOME || path.join(os.homedir(), '.threatlint'),
+    'org.json',
+  );
+}
 
 function orgValue(key) {
   if (process.env[ENV[key]]) return process.env[ENV[key]].trim();
   try {
     const saved = JSON.parse(fs.readFileSync(orgPath(), 'utf8'));
     return saved && typeof saved === 'object' ? String(saved[key] || '').trim() : '';
-  } catch { return ''; }
+  } catch {
+    return '';
+  }
 }
 
 module.exports = { ENV, orgPath, orgValue };

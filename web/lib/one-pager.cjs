@@ -22,8 +22,12 @@ function attachmentName(reportName) {
  * Renders the summary of one finding in a saved Markdown report. options: { avit, findingId, signal, runCli }.
  * Throws an HttpError when the PDF cannot be produced, so callers attach nothing rather than a report alone.
  */
-async function render(mdPath, { avit = '', findingId = '', signal, runCli = require('./avit-batch.cjs').runCli } = {}) {
-  if (!mdPath || !fs.existsSync(mdPath)) throw new HttpError('The Markdown report for the one-page summary is unavailable', 409);
+async function render(
+  mdPath,
+  { avit = '', findingId = '', signal, runCli = require('./avit-batch.cjs').runCli } = {},
+) {
+  if (!mdPath || !fs.existsSync(mdPath))
+    throw new HttpError('The Markdown report for the one-page summary is unavailable', 409);
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-one-pager-'));
   const out = path.join(directory, 'summary.pdf');
   try {
@@ -33,10 +37,20 @@ async function render(mdPath, { avit = '', findingId = '', signal, runCli = requ
     const result = await runCli(args, { signal });
     const content = result.code === 0 && fs.existsSync(out) ? fs.readFileSync(out) : null;
     if (!content || content.subarray(0, 5).toString() !== '%PDF-') {
-      const reason = String(result.stderr || result.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || 'no output';
+      const reason =
+        String(result.stderr || result.stdout || '')
+          .trim()
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .pop() || 'no output';
       // Exit 3: the report has no structured finding, so there is nothing to summarize.
-      throw Object.assign(new HttpError(`The one-page summary could not be generated, so nothing was posted: ${reason.replace(/^ERROR:\s*/, '').slice(0, 300)}`,
-        result.code === 3 ? 409 : 500), result.code === 3 ? { code: 'one_pager_no_findings' } : {});
+      throw Object.assign(
+        new HttpError(
+          `The one-page summary could not be generated, so nothing was posted: ${reason.replace(/^ERROR:\s*/, '').slice(0, 300)}`,
+          result.code === 3 ? 409 : 500,
+        ),
+        result.code === 3 ? { code: 'one_pager_no_findings' } : {},
+      );
     }
     return content;
   } finally {
@@ -51,8 +65,12 @@ async function attachment(mdPath, wordName, options = {}) {
 
 /** As attachment(), but null for a narrative-only report that has no finding to summarize. */
 async function optionalAttachment(mdPath, wordName, options = {}) {
-  try { return await attachment(mdPath, wordName, options); }
-  catch (error) { if (error.code === 'one_pager_no_findings') return null; throw error; }
+  try {
+    return await attachment(mdPath, wordName, options);
+  } catch (error) {
+    if (error.code === 'one_pager_no_findings') return null;
+    throw error;
+  }
 }
 
 module.exports = { PREFIX, PDF_TYPE, attachmentName, render, attachment, optionalAttachment };

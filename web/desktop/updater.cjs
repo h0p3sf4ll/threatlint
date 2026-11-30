@@ -23,44 +23,87 @@ const RELAUNCHED = '--threatlint-updated';
 
 function createSplash() {
   const splash = new BrowserWindow({
-    width: 440, height: 260, frame: false, resizable: false, movable: true, show: false,
-    backgroundColor: '#101617', alwaysOnTop: false, skipTaskbar: false, title: 'Threatlint',
-    webPreferences: { preload: path.join(__dirname, 'splash-preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true },
+    width: 440,
+    height: 260,
+    frame: false,
+    resizable: false,
+    movable: true,
+    show: false,
+    backgroundColor: '#101617',
+    alwaysOnTop: false,
+    skipTaskbar: false,
+    title: 'Threatlint',
+    webPreferences: {
+      preload: path.join(__dirname, 'splash-preload.cjs'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
   });
   splash.once('ready-to-show', () => splash.show());
   const ready = splash.loadFile(path.join(__dirname, 'splash.html'));
-  const status = (title, detail = '') => ready.then(() => { if (!splash.isDestroyed()) splash.webContents.send('splash:status', { title, detail }); });
-  return { window: splash, status, close: () => { if (!splash.isDestroyed()) splash.close(); } };
+  const status = (title, detail = '') =>
+    ready.then(() => {
+      if (!splash.isDestroyed()) splash.webContents.send('splash:status', { title, detail });
+    });
+  return {
+    window: splash,
+    status,
+    close: () => {
+      if (!splash.isDestroyed()) splash.close();
+    },
+  };
 }
 
 // The rebuild needs the user's node/npm; user-path.cjs supplies the PATH a terminal would have.
 function userEnvironment() {
   const env = { ...process.env, PATH: userPath() };
   delete env.THREATLINT_LOCAL_DESKTOP_BUILD;
-  const node = env.PATH.split(path.delimiter).map(dir => path.join(dir, process.platform === 'win32' ? 'node.exe' : 'node')).find(file => fs.existsSync(file));
-  if (node) { delete env.ELECTRON_RUN_AS_NODE; return { env, node }; }
+  const node = env.PATH.split(path.delimiter)
+    .map(dir => path.join(dir, process.platform === 'win32' ? 'node.exe' : 'node'))
+    .find(file => fs.existsSync(file));
+  if (node) {
+    delete env.ELECTRON_RUN_AS_NODE;
+    return { env, node };
+  }
   // No system Node: Electron's bundled Node runs the build scripts instead.
   return { env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, node: process.execPath };
 }
 
 function runScript(runtime, source, args, onLine) {
   return new Promise((resolve, reject) => {
-    const child = spawn(runtime.node, [path.join(source, 'scripts/desktop-sync.cjs'), ...args], { cwd: source, env: { ...runtime.env, CSC_IDENTITY_AUTO_DISCOVERY: runtime.env.CSC_IDENTITY_AUTO_DISCOVERY ?? 'false' } });
-    let output = '', pending = '';
+    const child = spawn(runtime.node, [path.join(source, 'scripts/desktop-sync.cjs'), ...args], {
+      cwd: source,
+      env: {
+        ...runtime.env,
+        CSC_IDENTITY_AUTO_DISCOVERY: runtime.env.CSC_IDENTITY_AUTO_DISCOVERY ?? 'false',
+      },
+    });
+    let output = '',
+      pending = '';
     const collect = chunk => {
-      output += chunk; pending += chunk;
-      const lines = pending.split(/\r?\n/); pending = lines.pop();
+      output += chunk;
+      pending += chunk;
+      const lines = pending.split(/\r?\n/);
+      pending = lines.pop();
       for (const line of lines) if (line.trim()) onLine?.(line.trim());
     };
-    child.stdout.on('data', collect); child.stderr.on('data', collect);
+    child.stdout.on('data', collect);
+    child.stderr.on('data', collect);
     child.on('error', reject);
-    child.on('close', code => (code === 0 ? resolve(output) : reject(new Error(`desktop-sync ${args[0]} exited with ${code}: ${output.slice(-2000)}`))));
+    child.on('close', code =>
+      code === 0
+        ? resolve(output)
+        : reject(new Error(`desktop-sync ${args[0]} exited with ${code}: ${output.slice(-2000)}`)),
+    );
   });
 }
 
 // The directory the user launches: Threatlint.app on macOS, the unpacked folder elsewhere.
 function installedBundle() {
-  return process.platform === 'darwin' ? path.resolve(process.resourcesPath, '..', '..') : path.dirname(process.execPath);
+  return process.platform === 'darwin'
+    ? path.resolve(process.resourcesPath, '..', '..')
+    : path.dirname(process.execPath);
 }
 
 // Arguments to relaunch with: the user's own (for example --user-data-dir from a shortcut), then the update marker.
@@ -83,8 +126,8 @@ function windowsSwapScript({ pid, staged, bundle, exe, args, log }) {
     `$bundle = ${psQuote(bundle)}; $staged = ${psQuote(staged)}; $previous = $bundle + '.previous'`,
     '$deadline = (Get-Date).AddSeconds(60)',
     `while ((Get-Date) -lt $deadline) { $busy = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -eq ${Number(pid)} -or ($_.Path -and $_.Path.StartsWith($bundle + '\\', [StringComparison]::OrdinalIgnoreCase)) }); if ($busy.Count -eq 0) { break }; Start-Sleep -Milliseconds 250 }`,
-    '$swapped = $false; $reason = \'\'',
-    "for ($i = 0; $i -lt 40 -and -not $swapped; $i++) { try { if (Test-Path -LiteralPath $previous) { Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction Stop }; Rename-Item -LiteralPath $bundle -NewName (Split-Path -Leaf $previous) -ErrorAction Stop; try { Move-Item -LiteralPath $staged -Destination $bundle -ErrorAction Stop } catch { Rename-Item -LiteralPath $previous -NewName (Split-Path -Leaf $bundle) -ErrorAction SilentlyContinue; throw }; $swapped = $true } catch { $reason = $_.Exception.Message; Start-Sleep -Milliseconds 500 } }",
+    "$swapped = $false; $reason = ''",
+    'for ($i = 0; $i -lt 40 -and -not $swapped; $i++) { try { if (Test-Path -LiteralPath $previous) { Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction Stop }; Rename-Item -LiteralPath $bundle -NewName (Split-Path -Leaf $previous) -ErrorAction Stop; try { Move-Item -LiteralPath $staged -Destination $bundle -ErrorAction Stop } catch { Rename-Item -LiteralPath $previous -NewName (Split-Path -Leaf $bundle) -ErrorAction SilentlyContinue; throw }; $swapped = $true } catch { $reason = $_.Exception.Message; Start-Sleep -Milliseconds 500 } }',
     "if ($swapped) { Note 'Update helper: installed the new build.' } else { Note ('Update helper: kept the installed build; it could not be replaced: ' + $reason) }",
     `try { Start-Process -FilePath ${psQuote(exe)}${args.length ? ` -ArgumentList @(${args.map(argument).join(', ')})` : ''} -ErrorAction Stop } catch { Note ('Update helper: could not relaunch Threatlint: ' + $_.Exception.Message) }`,
   ].join('\n');
@@ -98,16 +141,40 @@ function windowsSwapScript({ pid, staged, bundle, exe, args, log }) {
 function launchWindowsHelper(script, spawnImpl = spawn) {
   // The system's own PowerShell by absolute path (as user-path.cjs pins it), never one found by search order.
   const systemRoot = process.env.SystemRoot || process.env.SYSTEMROOT || 'C:\\Windows';
-  if (!/^[a-z]:[\\/][^"\0-\x1f]*$/i.test(systemRoot)) return Promise.reject(new Error('The Windows update helper could not start (SystemRoot is not a local drive path); the installed build keeps running.'));
-  const powershell = path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  if (!/^[a-z]:[\\/][^"\0-\x1f]*$/i.test(systemRoot))
+    return Promise.reject(
+      new Error(
+        'The Windows update helper could not start (SystemRoot is not a local drive path); the installed build keeps running.',
+      ),
+    );
+  const powershell = path.win32.join(
+    systemRoot,
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe',
+  );
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
   const command = `"${powershell}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand ${encoded}`;
-  if (command.length > 32_000) return Promise.reject(new Error('The update helper command is too long'));
+  if (command.length > 32_000)
+    return Promise.reject(new Error('The update helper command is too long'));
   const launcher = `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ${psQuote(command)} }; exit [int]$r.ReturnValue`;
   return new Promise((resolve, reject) => {
-    const child = spawnImpl(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', launcher], { stdio: 'ignore', windowsHide: true });
+    const child = spawnImpl(
+      powershell,
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', launcher],
+      { stdio: 'ignore', windowsHide: true },
+    );
     child.on('error', reject);
-    child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`The Windows update helper could not start (WMI returned ${code}); the installed build keeps running.`))));
+    child.on('exit', code =>
+      code === 0
+        ? resolve()
+        : reject(
+            new Error(
+              `The Windows update helper could not start (WMI returned ${code}); the installed build keeps running.`,
+            ),
+          ),
+    );
   });
 }
 
@@ -116,7 +183,14 @@ async function swapAndRelaunch(staged, bundle, log = () => {}) {
   if (process.platform === 'win32') {
     // A running executable cannot be replaced on Windows; the helper swaps once every process from the bundle exits.
     const exe = path.join(bundle, path.basename(process.execPath));
-    const script = windowsSwapScript({ pid: process.pid, staged, bundle, exe, args: relaunchArgs(), log: path.join(app.getPath('userData'), 'updater.log') });
+    const script = windowsSwapScript({
+      pid: process.pid,
+      staged,
+      bundle,
+      exe,
+      args: relaunchArgs(),
+      log: path.join(app.getPath('userData'), 'updater.log'),
+    });
     await launchWindowsHelper(script);
     log('Update helper started; exiting so it can swap in the new build and relaunch.');
     app.exit(0);
@@ -125,7 +199,12 @@ async function swapAndRelaunch(staged, bundle, log = () => {}) {
   // POSIX keeps this process's open files alive by inode, so the bundle can be renamed out from under it.
   fs.rmSync(previous, { recursive: true, force: true });
   fs.renameSync(bundle, previous);
-  try { fs.renameSync(staged, bundle); } catch (error) { fs.renameSync(previous, bundle); throw error; }
+  try {
+    fs.renameSync(staged, bundle);
+  } catch (error) {
+    fs.renameSync(previous, bundle);
+    throw error;
+  }
   app.relaunch({ execPath: process.execPath, args: relaunchArgs() });
   app.exit(0);
 }
@@ -147,7 +226,13 @@ function replaceAppImage(file, target, log) {
 }
 
 async function updateFromRelease(info, splash, log, bundle, stageDir) {
-  const result = await prepareReleaseUpdate({ info, stageDir, fetchImpl: releaseFetch(), log, status: splash.status });
+  const result = await prepareReleaseUpdate({
+    info,
+    stageDir,
+    fetchImpl: releaseFetch(),
+    log,
+    status: splash.status,
+  });
   if (result.action === 'none') return true;
   splash.status('Restarting…', result.commit.slice(0, 7));
   if (result.action === 'replace-file') replaceAppImage(result.file, result.target, log);
@@ -160,20 +245,39 @@ async function updateFromRelease(info, splash, log, bundle, stageDir) {
  * never resolves when an update was installed, because the process exits to relaunch.
  */
 async function updateOnLaunch(info, splash, log) {
-  if (info.localBuild === true) { log('Keeping the explicitly packaged local build. Upstream updates are disabled for this bundle.'); return true; }
+  if (info.localBuild === true) {
+    log(
+      'Keeping the explicitly packaged local build. Upstream updates are disabled for this bundle.',
+    );
+    return true;
+  }
   const bundle = installedBundle();
   const stageDir = path.join(path.dirname(bundle), '.threatlint-update');
   // Leftovers from the previous update; the old process has exited by the time this one runs.
-  const leftovers = [`${bundle}.previous`, stageDir, ...(process.env.APPIMAGE ? [`${process.env.APPIMAGE}${NEW_APPIMAGE}`] : [])];
+  const leftovers = [
+    `${bundle}.previous`,
+    stageDir,
+    ...(process.env.APPIMAGE ? [`${process.env.APPIMAGE}${NEW_APPIMAGE}`] : []),
+  ];
   for (const leftover of leftovers) {
-    try { fs.rmSync(leftover, { recursive: true, force: true, maxRetries: 3 }); } catch (error) { log(`Could not remove ${leftover}: ${error.message}`); }
+    try {
+      fs.rmSync(leftover, { recursive: true, force: true, maxRetries: 3 });
+    } catch (error) {
+      log(`Could not remove ${leftover}: ${error.message}`);
+    }
   }
-  if (process.env.THREATLINT_SKIP_UPDATE === '1') { log('Update check explicitly disabled by THREATLINT_SKIP_UPDATE.'); return true; }
-  if (process.argv.includes(RELAUNCHED)) {
-    log('Continuing with the build just installed; the next normal launch checks for updates again.');
+  if (process.env.THREATLINT_SKIP_UPDATE === '1') {
+    log('Update check explicitly disabled by THREATLINT_SKIP_UPDATE.');
     return true;
   }
-  if (process.env.THREATLINT_UPDATE_FROM_SOURCE !== '1') return updateFromRelease(info, splash, log, bundle, stageDir);
+  if (process.argv.includes(RELAUNCHED)) {
+    log(
+      'Continuing with the build just installed; the next normal launch checks for updates again.',
+    );
+    return true;
+  }
+  if (process.env.THREATLINT_UPDATE_FROM_SOURCE !== '1')
+    return updateFromRelease(info, splash, log, bundle, stageDir);
   return updateFromSource(info, splash, log, bundle, stageDir);
 }
 
@@ -183,13 +287,23 @@ async function updateFromSource(info, splash, log, bundle, stageDir) {
   splash.status('Fetching latest Threatlint…', 'h0p3sf4ll/threatlint · default branch');
   const source = await prepareSource(path.join(app.getPath('userData'), 'update-source'), {
     env: runtime.env,
-    onLine: line => { log(line); splash.status('Checking for updates…', line.slice(0, 120)); },
+    onLine: line => {
+      log(line);
+      splash.status('Checking for updates…', line.slice(0, 120));
+    },
   });
-  const current = JSON.parse((await runScript(runtime, source, ['current'])).trim().split('\n').pop());
-  log(`Fetched h0p3sf4ll/threatlint: installed ${info.fingerprint} (${info.commit}); upstream ${current.fingerprint} (${current.commit}).`);
+  const current = JSON.parse(
+    (await runScript(runtime, source, ['current'])).trim().split('\n').pop(),
+  );
+  log(
+    `Fetched h0p3sf4ll/threatlint: installed ${info.fingerprint} (${info.commit}); upstream ${current.fingerprint} (${current.commit}).`,
+  );
   if (current.fingerprint === info.fingerprint) return true;
   splash.status('Updating Threatlint…', `${info.commit} → ${current.commit}`);
-  const output = await runScript(runtime, source, ['stage', stageDir], line => { log(line); splash.status('Updating Threatlint…', line.slice(0, 120)); });
+  const output = await runScript(runtime, source, ['stage', stageDir], line => {
+    log(line);
+    splash.status('Updating Threatlint…', line.slice(0, 120));
+  });
   const staged = /^STAGED (.+)$/m.exec(output)?.[1];
   if (!staged || !fs.existsSync(staged)) throw new Error('The rebuilt app could not be found');
   splash.status('Restarting…', current.commit);

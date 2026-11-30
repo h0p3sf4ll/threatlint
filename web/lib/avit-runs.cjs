@@ -23,32 +23,69 @@ const { parseBatchInput, avitExecution } = require('./avit-batch.cjs');
 const MAX_EVENTS = 200_000;
 
 function createAvitRuns(avitBatch) {
-  let current = null, closing = false;
+  let current = null,
+    closing = false;
 
   function record(run, event) {
     const last = run.events[run.events.length - 1];
     // Consecutive tool calls on one AVIT collapse into one entry with a repeat count, as the page stores them.
     if (event.tool && last?.tool && last.avit === event.avit) last.repeat = (last.repeat || 1) + 1;
-    else if (run.events.length < MAX_EVENTS || event.done || event.type !== 'avit_item') run.events.push({ ...event });
+    else if (run.events.length < MAX_EVENTS || event.done || event.type !== 'avit_item')
+      run.events.push({ ...event });
     for (const subscriber of run.subscribers) {
-      try { subscriber(event); } catch { /* one closed page never affects the run or the other pages */ }
+      try {
+        subscriber(event);
+      } catch {
+        /* one closed page never affects the run or the other pages */
+      }
     }
   }
 
   /** Starts a run and subscribes the starting page. Invalid input throws before any run exists. */
   function start(message, subscriber) {
     if (closing) throw new HttpError('The Workbench is shutting down', 503);
-    if (current?.active) throw Object.assign(new HttpError('A finding triage run is already in progress. It is shown on this page; stop it or wait for it to finish.', 409), { code: 'run_active' });
+    if (current?.active)
+      throw Object.assign(
+        new HttpError(
+          'A finding triage run is already in progress. It is shown on this page; stop it or wait for it to finish.',
+          409,
+        ),
+        { code: 'run_active' },
+      );
     const { avits, sctasks, issts } = parseBatchInput(message?.avits);
     const execution = avitExecution(message.execution);
-    const run = { id: randomUUID(), active: true, events: [], controller: new AbortController(), subscribers: new Set(subscriber ? [subscriber] : []) };
+    const run = {
+      id: randomUUID(),
+      active: true,
+      events: [],
+      controller: new AbortController(),
+      subscribers: new Set(subscriber ? [subscriber] : []),
+    };
     current = run;
     const label = typeof message.modelLabel === 'string' ? message.modelLabel.slice(0, 200) : '';
-    record(run, { type: 'fp_run_start', at: new Date().toISOString(), runId: run.id, avits, sctasks, issts, model: label, execution });
+    record(run, {
+      type: 'fp_run_start',
+      at: new Date().toISOString(),
+      runId: run.id,
+      avits,
+      sctasks,
+      issts,
+      model: label,
+      execution,
+    });
     run.promise = (async () => {
-      try { await avitBatch.run({ ...message, execution }, event => record(run, event), run.controller); }
-      catch (error) { record(run, { type: 'avit_batch_error', at: new Date().toISOString(), message: error.message }); }
-      finally { run.active = false; run.subscribers.clear(); }
+      try {
+        await avitBatch.run({ ...message, execution }, event => record(run, event), run.controller);
+      } catch (error) {
+        record(run, {
+          type: 'avit_batch_error',
+          at: new Date().toISOString(),
+          message: error.message,
+        });
+      } finally {
+        run.active = false;
+        run.subscribers.clear();
+      }
     })();
     return run.id;
   }
@@ -60,7 +97,9 @@ function createAvitRuns(avitBatch) {
     return { runId: current.id, active: current.active, events: current.events.slice() };
   }
 
-  function detach(subscriber) { current?.subscribers.delete(subscriber); }
+  function detach(subscriber) {
+    current?.subscribers.delete(subscriber);
+  }
 
   /** Stops the active run from any page; the runner reports the remaining AVITs as cancelled. */
   function cancel() {
@@ -74,7 +113,16 @@ function createAvitRuns(avitBatch) {
     return current?.promise || Promise.resolve();
   }
 
-  return { start, attach, detach, cancel, close, get active() { return !!current?.active; } };
+  return {
+    start,
+    attach,
+    detach,
+    cancel,
+    close,
+    get active() {
+      return !!current?.active;
+    },
+  };
 }
 
 module.exports = { createAvitRuns, MAX_EVENTS };
