@@ -2,7 +2,7 @@
 
 /** Last completed all-AVIT count summary; no credentials or individual AVIT records. */
 
-const crypto = require('node:crypto');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -48,13 +48,7 @@ function createAvitAggregateStore(directory) {
       if (!valid(next)) throw new Error('Invalid ServiceNow AVIT aggregate summary');
       if (file) {
         fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-        const temp = `${file}.${crypto.randomUUID()}.tmp`;
-        try {
-          fs.writeFileSync(temp, JSON.stringify(next), { mode: 0o600 });
-          fs.renameSync(temp, file);
-        } finally {
-          if (fs.existsSync(temp)) fs.rmSync(temp, { force: true });
-        }
+        writeFileAtomic(file, JSON.stringify(next));
       }
       summary = next;
       return summary;

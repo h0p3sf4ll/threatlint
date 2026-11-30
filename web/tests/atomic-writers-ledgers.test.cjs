@@ -22,6 +22,17 @@ function directory(t) {
 
 const leftovers = root => fs.readdirSync(root).filter(name => name.endsWith('.tmp'));
 
+/** Runs action with process.platform reading as `platform`, then restores it. */
+function onPlatform(platform, action) {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...descriptor, value: platform });
+  try {
+    return action();
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor);
+  }
+}
+
 function avitSummary(total) {
   return {
     source: 'servicenow-avit',
@@ -64,8 +75,8 @@ function ingestion(sourceId) {
 }
 
 /**
- * Each ledger as { name, file, write(n), read() }: write(n) performs the nth write through the
- * ledger's public API, and read() reopens the ledger to show what a new process would load.
+ * Each ledger as { name, file, format, write(n), memory() }: write(n) performs the nth write
+ * through the ledger's public API, and memory() shows what the open ledger currently holds.
  */
 function ledgers(root) {
   const tracker = path.join(root, 'tracker');
@@ -86,18 +97,21 @@ function ledgers(root) {
         trackerStore.replace('github', [
           { id: `GH-${n}`, fingerprint: `f${n}`, severity: 'HIGH', timestamp: 1 },
         ]),
+      memory: () => trackerStore.snapshot('github')?.items[0]?.id ?? null,
     },
     {
       name: 'avit-aggregate-store',
       file: path.join(avit, 'avit-aggregate.json'),
       format: 'compact',
       write: n => avitStore.replace(avitSummary(n)),
+      memory: () => avitStore.get()?.total ?? null,
     },
     {
       name: 'finding-intelligence',
       file: path.join(intel, 'finding-intelligence.json'),
       format: 'compact',
       write: n => intelStore.ingest(ingestion(`scan-${n}`)),
+      memory: () => intelStore.snapshot().ingestions.length,
     },
     {
       name: 'integration-management',
@@ -113,6 +127,7 @@ function ledgers(root) {
             token: TRACKER_TOKEN,
           }),
         ),
+      memory: () => managementStore.listConnections().length,
     },
   ];
 }
@@ -152,7 +167,7 @@ describe('Feature: finding and tracker ledgers are replaced through a temporary 
     assert.equal(Object.hasOwn(connection, 'token'), false);
   });
 
-  it('Scenario: Given each ledger when it is written then one write goes to a UUID sibling with mode 0600 and no exclusive flag, then one rename onto the ledger', t => {
+  it('Scenario: Given each ledger when it is written then one exclusive write goes to a UUID sibling with mode 0600, then one rename onto the ledger', t => {
     const root = directory(t);
     for (const ledger of ledgers(root)) {
       const calls = [];
@@ -173,7 +188,7 @@ describe('Feature: finding and tracker ledgers are replaced through a temporary 
       const [first, second] = mine;
       assert.equal(first.op, 'write', ledger.name);
       assert.match(first.file.slice(ledger.file.length), TEMPORARY_SUFFIX, ledger.name);
-      assert.deepEqual(first.options, { mode: 0o600 }, ledger.name);
+      assert.deepEqual(first.options, { mode: 0o600, flag: 'wx' }, ledger.name);
       assert.deepEqual(second, { op: 'rename', from: first.file, to: ledger.file }, ledger.name);
     }
   });
@@ -196,6 +211,49 @@ describe('Feature: finding and tracker ledgers are replaced through a temporary 
       );
       rename.mock.restore();
       assert.deepEqual(fs.readFileSync(ledger.file), before, ledger.name);
+      assert.deepEqual(leftovers(path.dirname(ledger.file)), [], ledger.name);
+    }
+  });
+
+  it('Scenario: Given each ledger on a POSIX platform when it is written then the ledger file is set to 0600 after the rename', t => {
+    const root = directory(t);
+    for (const ledger of ledgers(root)) {
+      const chmod = t.mock.method(fs, 'chmodSync', () => {});
+      onPlatform('linux', () => ledger.write(1));
+      const calls = chmod.mock.calls.map(call => call.arguments);
+      chmod.mock.restore();
+      assert.deepEqual(calls, [[ledger.file, 0o600]], ledger.name);
+    }
+  });
+
+  it('Scenario: Given each ledger when process.platform reads win32 at write time then chmodSync is never called', t => {
+    const root = directory(t);
+    for (const ledger of ledgers(root)) {
+      const chmod = t.mock.method(fs, 'chmodSync', () => {});
+      onPlatform('win32', () => ledger.write(1));
+      const count = chmod.mock.callCount();
+      chmod.mock.restore();
+      assert.equal(count, 0, ledger.name);
+    }
+  });
+
+  it('Scenario: Given each ledger already written when chmod fails after the rename then the error surfaces, the new bytes are on disk, the open ledger keeps its old contents and no temporary file remains', t => {
+    const root = directory(t);
+    for (const ledger of ledgers(root)) {
+      ledger.write(1);
+      const before = fs.readFileSync(ledger.file);
+      const remembered = ledger.memory();
+      const chmod = t.mock.method(fs, 'chmodSync', () => {
+        throw Object.assign(new Error('injected chmod failure'), { code: 'EPERM' });
+      });
+      assert.throws(
+        () => onPlatform('linux', () => ledger.write(2)),
+        /injected chmod failure/,
+        ledger.name,
+      );
+      chmod.mock.restore();
+      assert.notDeepEqual(fs.readFileSync(ledger.file), before, ledger.name);
+      assert.deepEqual(ledger.memory(), remembered, ledger.name);
       assert.deepEqual(leftovers(path.dirname(ledger.file)), [], ledger.name);
     }
   });

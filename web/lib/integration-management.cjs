@@ -2,6 +2,7 @@
 
 /** Organization-scoped connection and ticket registry. Secrets never enter public records. */
 const crypto = require('node:crypto');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { HttpError } = require('./http.cjs');
@@ -123,19 +124,7 @@ function createManagementStore(directory = null) {
         ? safe
         : { ...safe, encryptedToken: encrypt(token) };
     });
-    const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-    try {
-      fs.writeFileSync(temporary, JSON.stringify({ ...state, connections }, null, 2), {
-        mode: 0o600,
-      });
-      fs.renameSync(temporary, file);
-    } finally {
-      try {
-        fs.unlinkSync(temporary);
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-      }
-    }
+    writeFileAtomic(file, JSON.stringify({ ...state, connections }, null, 2));
   }
   function connection(id, { enabled = true, kind } = {}) {
     const value = typeof id === 'string' && state.connections.find(item => item.id === id);

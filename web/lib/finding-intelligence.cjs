@@ -2,6 +2,7 @@
 
 /** Local, revision-bound evidence ledger. Scanner observations are not verified decisions. */
 const crypto = require('node:crypto');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { parseReport } = require('./reports.cjs');
@@ -418,13 +419,7 @@ function createFindingIntelligenceStore({ directory } = {}) {
   function save(next) {
     if (file) {
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-      const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-      try {
-        fs.writeFileSync(temporary, JSON.stringify(next), { mode: 0o600 });
-        fs.renameSync(temporary, file);
-      } finally {
-        if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
-      }
+      writeFileAtomic(file, JSON.stringify(next));
     }
     state = next;
   }

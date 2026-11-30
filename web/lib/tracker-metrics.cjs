@@ -3,7 +3,7 @@
 /** Connector-neutral, locally persisted finding snapshots for metrics. No credentials or raw tracker rows are stored. */
 
 const { findingType } = require('./finding-types.cjs');
-const crypto = require('node:crypto');
+const { writeFileAtomic } = require('./atomic-file.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -192,13 +192,7 @@ function createTrackerMetrics(directory) {
   function persist(next) {
     if (!file) return;
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-    try {
-      fs.writeFileSync(temporary, JSON.stringify(next), { mode: 0o600 });
-      fs.renameSync(temporary, file);
-    } finally {
-      if (fs.existsSync(temporary)) fs.rmSync(temporary, { force: true });
-    }
+    writeFileAtomic(file, JSON.stringify(next));
   }
   return {
     facts: () => Object.values(snapshots).flatMap(entry => entry.items),
