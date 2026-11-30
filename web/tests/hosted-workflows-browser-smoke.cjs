@@ -89,7 +89,7 @@ const { createAuth0Fixture } = require('./helpers/auth0.cjs');
   } finally {
     await browser.close();
     await app.close();
-    fs.rmSync(directory, { recursive: true, force: true });
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
 })().catch(error => {
   console.error(error);
