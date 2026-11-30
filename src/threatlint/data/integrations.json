@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "about": "Reference copy of the source and model provider lists. Nothing reads it at runtime: each product copy stays a literal, and web/tests/integration-catalog-drift.test.cjs and tests/test_integration_catalog.py check every copy against this file. CONTRIBUTING.md has the add-a-provider checklist.",
+  "sourceProviders": [
+    {
+      "id": "github",
+      "label": "GitHub",
+      "shortLabel": "GitHub",
+      "apiOrigin": "https://api.github.com",
+      "gitOrigin": "https://github.com",
+      "tokenPermissions": "Contents: read; Metadata: read",
+      "xshellFleet": true,
+      "fixPullRequests": true
+    },
+    {
+      "id": "azure-devops",
+      "label": "Azure DevOps",
+      "shortLabel": "Azure DevOps",
+      "apiOrigin": "https://dev.azure.com",
+      "gitOrigin": "https://dev.azure.com",
+      "tokenPermissions": "Code: Read (vso.code)",
+      "xshellFleet": true,
+      "fixPullRequests": true
+    },
+    {
+      "id": "bitbucket",
+      "label": "Bitbucket Cloud",
+      "shortLabel": "Bitbucket",
+      "apiOrigin": "https://api.bitbucket.org",
+      "gitOrigin": "https://bitbucket.org",
+      "tokenPermissions": "API token with read:repository:bitbucket (enter your Atlassian account email), or a workspace, project or repository access token with Repositories: Read",
+      "xshellFleet": true,
+      "fixPullRequests": true
+    },
+    {
+      "id": "bitbucket-server",
+      "label": "Bitbucket Data Center",
+      "shortLabel": "Bitbucket Data Center",
+      "apiOrigin": null,
+      "gitOrigin": null,
+      "tokenPermissions": "HTTP access token with Repository read (project or repository tokens use Bearer authentication)",
+      "xshellFleet": true,
+      "fixPullRequests": true
+    },
+    {
+      "id": "gitlab",
+      "label": "GitLab",
+      "shortLabel": "GitLab",
+      "apiOrigin": "https://gitlab.com",
+      "gitOrigin": "https://gitlab.com",
+      "tokenPermissions": "Personal, group or project access token with read_api and read_repository",
+      "xshellFleet": true,
+      "fixPullRequests": true
+    }
+  ],
+  "modelProviders": [
+    "claude",
+    "claude-code",
+    "bedrock",
+    "daybreak",
+    "daybreak-bedrock",
+    "openai",
+    "gemini",
+    "copilot",
+    "codex",
+    "lmstudio"
+  ]
+}
