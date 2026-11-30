@@ -244,20 +244,24 @@ function createAccessControl({
       'analyst'
     );
   }
-  function access(user) {
+  /** A permission check: role() raises the same 401, 403 and store errors as access(), without the member list. */
+  function permissionsFor(user) {
     const current = role(user);
+    return { role: current, permissions: PERMISSIONS[current] };
+  }
+  function access(user) {
+    const current = permissionsFor(user);
     return {
-      role: current,
-      permissions: PERMISSIONS[current],
+      ...current,
       roles: ROLES,
       members:
-        current === 'administrator' && user.company
+        current.role === 'administrator' && user.company
           ? currentMembers(load(user)).map(publicMember)
           : [],
     };
   }
   function requireAdministrator(actor) {
-    if (!actor?.company || !access(actor).permissions.manageMembers)
+    if (!actor?.company || !permissionsFor(actor).permissions.manageMembers)
       throw fail('Only company administrators can manage members', 403);
     return load(actor);
   }
@@ -519,6 +523,7 @@ function createAccessControl({
   return {
     scopeDirectory,
     role,
+    permissionsFor,
     access,
     observe,
     update,
