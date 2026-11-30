@@ -1,0 +1,59 @@
+BT /F2 7.40 Tf 0.110 0.150 0.130 rg 1.10 Tc 40.00 748.08 Td (THREATLINT) Tj ET
+BT /F1 7.40 Tf 0.330 0.400 0.360 rg 0.70 Tc 103.35 748.08 Td (·   FINDING REVIEW SUMMARY) Tj ET
+BT /F2 9.00 Tf 0.110 0.150 0.130 rg 0.00 Tc 476.44 747.80 Td (AVIT000000000000001) Tj ET
+0.840 0.870 0.850 rg 40.00 740.40 532.00 0.60 re f
+BT /F2 17.00 Tf 0.110 0.150 0.130 rg 0.00 Tc 40.00 716.40 Td (Invoice export builds a shell command from the file name) Tj ET
+0.700 0.150 0.120 rg 40.00 683.26 100.76 20.00 re f
+BT /F2 9.40 Tf 1.000 1.000 1.000 rg 0.60 Tc 51.00 690.14 Td (TRUE POSITIVE) Tj ET
+0.965 0.973 0.969 rg 149.76 685.26 70.18 16.00 re f
+0.800 0.850 0.820 RG 0.60 w 149.76 685.26 70.18 16.00 re S
+BT /F1 7.80 Tf 0.200 0.260 0.230 rg 0.00 Tc 157.76 690.42 Td (Severity · HIGH) Tj ET
+0.965 0.973 0.969 rg 226.94 685.26 109.19 16.00 re f
+0.800 0.850 0.820 RG 0.60 w 226.94 685.26 109.19 16.00 re S
+BT /F1 7.80 Tf 0.200 0.260 0.230 rg 0.00 Tc 234.94 690.42 Td (Confidence · CONFIRMED) Tj ET
+0.984 0.937 0.933 rg 40.00 620.11 532.00 52.15 re f
+0.700 0.150 0.120 rg 40.00 620.11 3.20 52.15 re f
+BT /F2 6.80 Tf 0.700 0.150 0.120 rg 0.90 Tc 55.00 657.82 Td (BOTTOM LINE) Tj ET
+BT /F1 10.20 Tf 0.110 0.150 0.130 rg 0.00 Tc 55.00 644.10 Td (Confirmed high-severity finding at export.py:12: invoice export builds a shell command from the file name. The) Tj ET
+BT /F1 10.20 Tf 0.110 0.150 0.130 rg 0.00 Tc 55.00 630.02 Td (export handler passes a caller-supplied file name to a shell. Fix: apply the proposed code change on this page.) Tj ET
+BT /F1 6.50 Tf 0.420 0.480 0.440 rg 0.60 Tc 40.00 602.91 Td (REPOSITORY) Tj ET
+BT /F2 8.30 Tf 0.110 0.150 0.130 rg 0.00 Tc 40.00 591.47 Td (Synthetic Ledger Service) Tj ET
+BT /F1 6.50 Tf 0.420 0.480 0.440 rg 0.60 Tc 222.67 602.91 Td (LOCATION) Tj ET
+BT /F2 8.30 Tf 0.110 0.150 0.130 rg 0.00 Tc 222.67 591.47 Td (ledger/export.py:12) Tj ET
+BT /F1 6.50 Tf 0.420 0.480 0.440 rg 0.60 Tc 405.33 602.91 Td (SCANNER RULE) Tj ET
+BT /F2 8.30 Tf 0.110 0.150 0.130 rg 0.00 Tc 405.33 591.47 Td (synthetic.command-injection) Tj ET
+BT /F1 6.50 Tf 0.420 0.480 0.440 rg 0.60 Tc 40.00 575.31 Td (SUGGESTED OWNER) Tj ET
+BT /F2 8.30 Tf 0.110 0.150 0.130 rg 0.00 Tc 40.00 563.87 Td (Ledger engineering) Tj ET
+BT /F1 6.50 Tf 0.420 0.480 0.440 rg 0.60 Tc 222.67 575.31 Td (EFFORT) Tj ET
+BT /F2 8.30 Tf 0.110 0.150 0.130 rg 0.00 Tc 222.67 563.87 Td (Small; one call site and focused) Tj ET
+BT /F2 8.30 Tf 0.110 0.150 0.130 rg 0.00 Tc 222.67 553.27 Td (regression tests) Tj ET
+BT /F1 6.50 Tf 0.420 0.480 0.440 rg 0.60 Tc 405.33 575.31 Td (REVIEWED) Tj ET
+BT /F2 8.30 Tf 0.110 0.150 0.130 rg 0.00 Tc 405.33 563.87 Td (2026-11-29) Tj ET
+0.840 0.870 0.850 rg 40.00 539.71 532.00 0.60 re f
+BT /F2 7.00 Tf 0.250 0.310 0.280 rg 0.00 Tc 40.00 522.71 Td (WHAT IS AT RISK) Tj ET
+BT /F1 8.60 Tf 0.150 0.190 0.170 rg 0.00 Tc 40.00 508.43 Td (The export handler passes a caller-supplied file name to a shell. An) Tj ET
+BT /F1 8.60 Tf 0.150 0.190 0.170 rg 0.00 Tc 40.00 496.22 Td (authenticated user can append shell syntax and run commands as) Tj ET
+BT /F1 8.60 Tf 0.150 0.190 0.170 rg 0.00 Tc 40.00 484.00 Td (the service account -> ?? data at risk.) Tj ET
+BT /F2 7.00 Tf 0.250 0.310 0.280 rg 0.00 Tc 40.00 462.07 Td (WHY THIS IS A TRUE POSITIVE) Tj ET
+BT /F1 8.60 Tf 0.150 0.190 0.170 rg 0.00 Tc 40.00 447.79 Td (No allowlist or quoting protects the name.) Tj ET
+BT /F2 7.00 Tf 0.250 0.310 0.280 rg 0.00 Tc 40.00 425.86 Td (CODE REVIEWED · EXPORT.PY:12) Tj ET
+0.953 0.961 0.957 rg 40.00 378.21 257.00 40.25 re f
+0.870 0.900 0.880 RG 0.50 w 40.00 378.21 257.00 40.25 re S
+BT /F3 7.10 Tf 0.110 0.150 0.130 rg 0.00 Tc 46.00 407.78 Td (name = request.args["name"]) Tj ET
+BT /F3 7.10 Tf 0.110 0.150 0.130 rg 0.00 Tc 46.00 397.70 Td (command = f"zip /tmp/out.zip {name}") Tj ET
+BT /F3 7.10 Tf 0.110 0.150 0.130 rg 0.00 Tc 46.00 387.62 Td (subprocess.run\(command, shell=True\)) Tj ET
+BT /F2 7.00 Tf 0.250 0.310 0.280 rg 0.00 Tc 315.00 522.71 Td (PROPOSED FIX \(NOT APPLIED\)) Tj ET
+0.953 0.961 0.957 rg 315.00 475.06 257.00 40.25 re f
+0.870 0.900 0.880 RG 0.50 w 315.00 475.06 257.00 40.25 re S
+0.984 0.902 0.894 rg 315.50 501.43 256.00 10.08 re f
+BT /F3 7.10 Tf 0.600 0.130 0.100 rg 0.00 Tc 321.00 504.63 Td (-subprocess.run\(command, shell=True\)) Tj ET
+0.890 0.953 0.918 rg 315.50 491.34 256.00 10.08 re f
+BT /F3 7.10 Tf 0.080 0.390 0.260 rg 0.00 Tc 321.00 494.55 Td (+subprocess.run\(["zip", "/tmp/out.zip", name],) Tj ET
+BT /F3 7.10 Tf 0.110 0.150 0.130 rg 0.00 Tc 321.00 484.46 Td (  check=True\)) Tj ET
+BT /F2 7.00 Tf 0.250 0.310 0.280 rg 0.00 Tc 315.00 458.46 Td (DONE WHEN) Tj ET
+BT /F1 8.60 Tf 0.150 0.190 0.170 rg 0.00 Tc 315.00 444.18 Td (The archive command is an argument list for every input.) Tj ET
+BT /F2 7.00 Tf 0.250 0.310 0.280 rg 0.00 Tc 315.00 422.25 Td (TESTS TO ADD \(NOT RUN\)) Tj ET
+BT /F1 8.60 Tf 0.150 0.190 0.170 rg 0.00 Tc 315.00 407.97 Td (A name containing a semicolon creates no extra process.) Tj ET
+0.840 0.870 0.850 rg 40.00 49.00 532.00 0.60 re f
+BT /F1 6.80 Tf 0.420 0.480 0.440 rg 0.00 Tc 40.00 37.16 Td (Analysis only: no code was changed and the proposed tests were not run.) Tj ET
+BT /F1 6.80 Tf 0.420 0.480 0.440 rg 0.00 Tc 383.77 37.16 Td (Full evidence: PDF review attached to AVIT000000000000001) Tj ET

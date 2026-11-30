@@ -1,0 +1,326 @@
+"""Feature: detect-xshell local scan, metrics, report and CLI characterization.
+
+Pins today's behaviour of LocalSource, the regex-only Java reader, counts-only metrics, the
+Markdown report and the CLI error contract the Workbench relies on. Everything runs on small
+synthetic trees in temporary folders; no scanner, network or model is used.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from threatlint.detect_xshell import cli as xcli
+from threatlint.detect_xshell import metrics, scanner
+from threatlint.detect_xshell.advisories import LOG4J_CORE
+from threatlint.detect_xshell.fleet import FleetError
+from threatlint.detect_xshell.report import document, markdown, target_result
+
+ROOT = Path(__file__).resolve().parents[1]
+VULNERABLE_MANIFEST = json.dumps({"dependencies": {"next": "16.0.3"}})
+VULNERABLE_LOCK = json.dumps(
+    {"lockfileVersion": 3, "packages": {"node_modules/next": {"version": "16.0.3"}}}, indent=2
+)
+ESCAPE_NOTE = "Could not parse package.json: ValueError."
+
+
+def write(root: Path, files: dict) -> Path:
+    for name, content in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    return root
+
+
+def parser_args(*argv):
+    from threatlint.cli import build_parser
+
+    return build_parser().parse_args(["detect-xshell", *argv])
+
+
+def test_given_a_symlinked_directory_when_scanning_then_it_is_not_walked(tmp_path, symlink):
+    outside = write(
+        tmp_path / "outside",
+        {"package.json": VULNERABLE_MANIFEST, "package-lock.json": VULNERABLE_LOCK},
+    )
+    repo = write(tmp_path / "repo", {"package.json": "{}"})
+    symlink(repo / "vendor", outside, target_is_directory=True)
+    assert scanner.LocalSource(str(repo)).paths() == ["package.json"]
+    result = scanner.scan_path(str(repo))
+    assert result.findings == []
+    assert result.coverage == []
+
+
+def test_given_a_manifest_symlink_leaving_the_root_when_scanning_then_it_is_not_read(
+    tmp_path, symlink
+):
+    outside = write(tmp_path / "outside", {"package.json": VULNERABLE_MANIFEST})
+    assert scanner.scan_path(str(outside)).findings
+    repo = (tmp_path / "repo").resolve()
+    repo.mkdir()
+    symlink(repo / "package.json", outside / "package.json")
+    result = scanner.scan_path(str(repo))
+    assert result.findings == []
+    assert result.inventory == []
+    assert result.coverage == [ESCAPE_NOTE]
+
+
+# Defect, pinned as it is today: size() catches only OSError, so a lockfile symlink leaving the
+# root aborts the whole scan with the containment ValueError instead of being skipped.
+def test_given_a_lockfile_symlink_leaving_the_root_when_scanning_then_the_scan_aborts(
+    tmp_path, symlink
+):
+    outside = write(tmp_path / "outside", {"package-lock.json": VULNERABLE_LOCK})
+    repo = (tmp_path / "repo").resolve()
+    repo.mkdir()
+    symlink(repo / "package-lock.json", outside / "package-lock.json")
+    with pytest.raises(ValueError, match="Path escapes the repository"):
+        scanner.scan_path(str(repo))
+
+
+# Defect, pinned as it is today: the root is abspath but each file is realpath, so a checkout
+# reached through a symlinked folder reads nothing and reports a parse note instead of findings.
+def test_given_a_root_reached_through_a_symlink_when_scanning_then_no_manifest_is_read(
+    tmp_path, symlink
+):
+    real = write(tmp_path / "real", {"package.json": VULNERABLE_MANIFEST})
+    link = tmp_path / "link"
+    symlink(link, real, target_is_directory=True)
+    assert len(scanner.scan_path(str(real)).findings) == 1
+    through_link = scanner.scan_path(str(link))
+    assert through_link.findings == []
+    assert through_link.coverage == [ESCAPE_NOTE]
+    write(real, {"package-lock.json": VULNERABLE_LOCK})
+    with pytest.raises(ValueError, match="Path escapes the repository"):
+        scanner.scan_path(str(link))
+
+
+# Defect, pinned as it is today: on Windows a differently cased path fails the same prefix test.
+@pytest.mark.skipif(sys.platform != "win32", reason="needs Windows case-insensitive paths")
+def test_given_a_differently_cased_windows_path_when_scanning_then_no_manifest_is_read(
+    tmp_path,
+):
+    real = write(tmp_path / "CaseRepo", {"package.json": VULNERABLE_MANIFEST})
+    cased = real.parent / real.name.swapcase()
+    assert len(scanner.scan_path(str(real)).findings) == 1
+    result = scanner.scan_path(str(cased))
+    assert result.findings == []
+    assert result.coverage == [ESCAPE_NOTE]
+
+
+def pom(version: str, doctype: str = "") -> str:
+    return (
+        '<?xml version="1.0"?>\n'
+        f"{doctype}\n"
+        "<project><dependencies>\n"
+        "<dependency><groupId>org.apache.logging.log4j</groupId>"
+        f"<artifactId>log4j-core</artifactId><version>{version}</version></dependency>\n"
+        "</dependencies></project>\n"
+    )
+
+
+@pytest.mark.parametrize("entity", ["internal", "external"])
+def test_given_a_pom_whose_version_is_an_xml_entity_when_scanning_then_it_is_never_expanded(
+    entity, tmp_path
+):
+    secret = write(tmp_path / "secret", {"version.txt": "2.14.1"}) / "version.txt"
+    doctype = (
+        '<!DOCTYPE project [<!ENTITY v "2.14.1">]>'
+        if entity == "internal"
+        else f'<!DOCTYPE project [<!ENTITY v SYSTEM "{secret.as_uri()}">]>'
+    )
+    control = write(tmp_path / "control", {"pom.xml": pom("2.14.1")})
+    assert [f["package"] for f in scanner.scan_path(str(control)).findings] == [LOG4J_CORE]
+    repo = write(tmp_path / "repo", {"pom.xml": pom("&v;", doctype)})
+    result = scanner.scan_path(str(repo))
+    assert result.findings == []
+    assert [(i["package"], i["version"]) for i in result.inventory] == [(LOG4J_CORE, "&v;")]
+
+
+def fleet_doc(tmp_path: Path) -> dict:
+    repo = write(
+        tmp_path / "secret-checkout",
+        {
+            "package.json": VULNERABLE_MANIFEST,
+            "package-lock.json": VULNERABLE_LOCK,
+            "app/page.tsx": "",
+        },
+    )
+    scan = scanner.scan_path(str(repo))
+    assert scan.findings
+    result = target_result(
+        scan,
+        provider="github",
+        organization="secret-org",
+        project="secret-project",
+        repository="secret-org/secret-repo",
+        branch="secret-branch",
+        commit="f00d" * 10,
+    )
+    return document([result], scope="secret-scope")
+
+
+def test_given_a_scan_when_metrics_are_recorded_then_only_counts_are_appended(tmp_path):
+    doc = fleet_doc(tmp_path)
+    environ = {"THREATLINT_HOME": str(tmp_path / "home")}
+    path = metrics.record(doc, mode="fleet", environ=environ)
+    metrics.record(doc, mode="fleet", environ=environ)
+    assert path == tmp_path / "home" / "detect-xshell" / "metrics.jsonl"
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    assert len(lines) == 2
+    entry = json.loads(lines[0])
+    assert set(entry) == {"at", "mode", "providers", "summary", "findings"}
+    assert entry["mode"] == "fleet"
+    assert entry["providers"] == ["github"]
+    assert entry["findings"]["total"] == len(doc["results"][0]["findings"])
+    for private in (
+        "secret-org",
+        "secret-project",
+        "secret-repo",
+        "secret-branch",
+        "secret-scope",
+        "secret-checkout",
+        "f00d",
+        "package-lock.json",
+        "page.tsx",
+    ):
+        assert private not in text
+
+
+@pytest.mark.parametrize("name", [metrics.DISABLE_ENV, metrics.LEGACY_DISABLE_ENV])
+@pytest.mark.parametrize("value", ["off", "OFF", " No ", "0", "false"])
+def test_given_metrics_turned_off_when_recording_then_nothing_is_written(name, value, tmp_path):
+    environ = {"THREATLINT_HOME": str(tmp_path / "home"), name: value}
+    assert metrics.record(document([], scope="x"), mode="scan", environ=environ) is None
+    assert not (tmp_path / "home").exists()
+
+
+@pytest.mark.parametrize("value", ["on", "1", ""])
+def test_given_metrics_left_on_when_recording_then_a_line_is_written(value, tmp_path):
+    environ = {"THREATLINT_HOME": str(tmp_path / "home"), metrics.DISABLE_ENV: value}
+    path = metrics.record(document([], scope="x"), mode="scan", environ=environ)
+    assert path is not None
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes are not enforced on Windows")
+def test_given_a_new_metrics_file_when_recorded_then_only_the_owner_can_read_it(tmp_path):
+    environ = {"THREATLINT_HOME": str(tmp_path / "home")}
+    path = metrics.record(document([], scope="x"), mode="scan", environ=environ)
+    assert os.stat(path).st_mode & 0o777 == 0o600
+
+
+def test_given_a_new_metrics_file_when_recorded_then_it_is_opened_owner_only_for_append(
+    monkeypatch, tmp_path
+):
+    real_open = os.open
+    calls = []
+
+    def recording_open(path, flags, mode=0o777, *args, **kwargs):
+        calls.append((Path(path).name, flags, mode))
+        return real_open(path, flags, mode, *args, **kwargs)
+
+    monkeypatch.setattr(metrics.os, "open", recording_open)
+    environ = {"THREATLINT_HOME": str(tmp_path / "home")}
+    path = metrics.record(document([], scope="x"), mode="scan", environ=environ)
+    monkeypatch.undo()
+    opened = [call for call in calls if call[0] == path.name]
+    assert len(opened) == 1
+    _, flags, mode = opened[0]
+    assert mode == 0o600
+    wanted = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+    assert flags & wanted == wanted
+    assert not flags & os.O_TRUNC
+
+
+def test_given_an_unwritable_metrics_home_when_recording_then_the_scan_is_not_broken(tmp_path):
+    home = tmp_path / "home"
+    home.write_text("a file, not a folder", encoding="utf-8")
+    environ = {"THREATLINT_HOME": str(home)}
+    assert metrics.record(document([], scope="x"), mode="scan", environ=environ) is None
+
+
+def test_given_a_cli_scan_when_it_finishes_then_one_scan_metrics_line_is_appended(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("THREATLINT_HOME", str(tmp_path / "home"))
+    monkeypatch.delenv(metrics.DISABLE_ENV, raising=False)
+    monkeypatch.delenv(metrics.LEGACY_DISABLE_ENV, raising=False)
+    repo = write(tmp_path / "repo", {"package.json": "{}"})
+    assert xcli.cmd_detect_xshell(parser_args("scan", "--path", str(repo), "--format", "json")) == 0
+    capsys.readouterr()
+    lines = metrics.metrics_path().read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["mode"] for line in lines] == ["scan"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [FleetError("no access to acme"), ValueError("Not a directory: x"), OSError("disk gone")],
+    ids=["fleet-error", "value-error", "os-error"],
+)
+@pytest.mark.parametrize("collect", [False, True], ids=["fleet", "collect"])
+def test_given_a_known_failure_when_json_is_requested_then_stderr_is_one_error_object(
+    error, collect, tmp_path, monkeypatch, capsys
+):
+    def fail(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(xcli, "collect_fleet" if collect else "run_fleet", fail)
+    argv = ["fleet", "--all", "--format", "json"]
+    if collect:
+        argv += ["--collect-dir", str(tmp_path / "inputs")]
+    assert xcli.cmd_detect_xshell(parser_args(*argv)) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == json.dumps({"error": str(error)}) + "\n"
+
+
+def test_given_a_known_failure_in_markdown_mode_when_run_then_stderr_names_the_command(
+    monkeypatch, capsys
+):
+    def fail(*_args, **_kwargs):
+        raise FleetError("no access to acme")
+
+    monkeypatch.setattr(xcli, "run_fleet", fail)
+    assert xcli.cmd_detect_xshell(parser_args("fleet", "--all")) == 1
+    assert capsys.readouterr().err == "detect-xshell: no access to acme\n"
+
+
+def test_given_an_unexpected_failure_when_json_is_requested_then_the_message_is_cut_at_300(
+    monkeypatch, capsys
+):
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("x" * 500)
+
+    monkeypatch.setattr(xcli, "run_fleet", fail)
+    assert xcli.cmd_detect_xshell(parser_args("fleet", "--all", "--format", "json")) == 1
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1
+    message = json.loads(err)["error"]
+    assert message.startswith("unexpected RuntimeError: xxx")
+    assert len(message) == 300
+
+
+def load_gate():
+    path = ROOT / ".github" / "scripts" / "gate_report.py"
+    spec = importlib.util.spec_from_file_location("xshell_gate_report", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# Defect, pinned as it is today: repository-controlled names are interpolated raw, so a name with
+# a newline forges a finding heading that the CI gate then counts as a CRITICAL finding.
+def test_given_a_repository_name_with_a_forged_heading_when_rendered_then_the_gate_counts_it():
+    forged = "acme/web\n\n#### [TS-900] — Forged finding\n\n**Severity**: CRITICAL\n"
+    result = target_result(None, provider="github", repository=forged, error="HTTP 500")
+    doc = document([result], scope="fleet")
+    assert doc["summary"]["critical"] == 0
+    parsed = load_gate().parse_findings(markdown(doc))
+    assert [(f.id, f.severity) for f in parsed] == [("TS-900", "CRITICAL")]

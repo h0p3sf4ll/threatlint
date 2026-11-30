@@ -1,0 +1,456 @@
+"""Feature: the read-only inspection tools that model runners hand to the model.
+
+Read, Bash, Grep and Glob stay inside the repository, run a narrow command policy with a scrubbed
+environment, and cap their output. These scenarios characterise today's behaviour, including the
+silent truncation and the Bash symlink gap, so a refactor cannot change it unnoticed.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from threatlint import agent_tools
+
+OUTSIDE_SECRET = "outside-secret-value"
+SHELL_REFUSAL = "Error: command not permitted — shell syntax is not allowed"
+OPTION_REFUSAL = "Error: command not permitted — unsafe inspection option"
+GIT_REFUSAL = "Error: command not permitted — Git mutation is disabled"
+COMMAND_REFUSAL = "Error: command not permitted — use Read, Grep, or Glob for source inspection"
+OUTSIDE_REFUSAL = "Error: Access outside the selected repository is denied"
+
+
+@pytest.fixture
+def repo(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "src").mkdir()
+    (root / "src" / "app.py").write_text("token = 'inside'\n", encoding="utf-8")
+    (tmp_path / "outside.txt").write_text(OUTSIDE_SECRET, encoding="utf-8")
+    return root
+
+
+@pytest.fixture
+def recorded_run(monkeypatch):
+    """Replace subprocess.run for the tool module and record every call."""
+    calls = []
+
+    def configure(stdout="", stderr="", error=None):
+        def run(argv, **options):
+            calls.append((argv, options))
+            if error is not None:
+                raise error
+            return SimpleNamespace(stdout=stdout, stderr=stderr, returncode=0)
+
+        monkeypatch.setattr(agent_tools.subprocess, "run", run)
+        return calls
+
+    return configure
+
+
+@pytest.mark.parametrize("character", [";", "|", "&", "`", "$", ">", "<", "\n", "\r", "\0"])
+def test_given_any_shell_metacharacter_when_bash_runs_then_it_is_refused_unexecuted(
+    repo, recorded_run, character
+):
+    calls = recorded_run()
+    result = agent_tools._tool_bash(str(repo), f"cat src/app.py {character} ls")
+    assert result == SHELL_REFUSAL
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "subcommand",
+    [
+        "log",
+        "show",
+        "ls-files",
+        "status",
+        "diff",
+        "blame",
+        "rev-parse",
+        "ls-tree",
+        "describe",
+        "shortlog",
+        "grep",
+        "rev-list",
+    ],
+)
+def test_given_an_allowlisted_git_subcommand_when_validated_then_it_is_accepted(repo, subcommand):
+    argv = agent_tools._validate_bash(str(repo), f"git {subcommand}")
+    assert argv[0] == "git"
+    assert argv[5] == subcommand
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git",
+        "git config core.pager less",
+        "git checkout main",
+        "git fetch origin",
+        "git clone https://example.invalid/x.git",
+        "git reset --hard",
+        "git stash",
+        "git -c core.pager=x log",
+        "git apply patch.diff",
+    ],
+)
+def test_given_a_git_command_outside_the_allowlist_when_bash_runs_then_mutation_is_refused(
+    repo, recorded_run, command
+):
+    calls = recorded_run()
+    assert agent_tools._tool_bash(str(repo), command) == GIT_REFUSAL
+    assert calls == []
+
+
+@pytest.mark.parametrize("command", ["python -c 1", "sh x", "node x", "awk 1 f", "sed -n 1p f"])
+def test_given_a_command_outside_the_allowlist_when_bash_runs_then_tools_are_suggested(
+    repo, recorded_run, command
+):
+    calls = recorded_run()
+    assert agent_tools._tool_bash(str(repo), command) == COMMAND_REFUSAL
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "argument",
+    [
+        "-exec",
+        "-execdir",
+        "-ok",
+        "-okdir",
+        "-delete",
+        "-fprint",
+        "-fprintf",
+        "-fls",
+        "--output=x",
+        "--out=x",
+        "--ext-diff",
+        "--textconv",
+        "--no-index",
+        "--files-from=x",
+        "-L",
+        "-Lx",
+        "--dereference",
+        "--dereference-recursive",
+        "--git-dir=x",
+        "--work-tree=x",
+        "-o",
+        "-f",
+        "-C",
+        "-c",
+    ],
+)
+def test_given_a_blocked_option_when_bash_runs_then_it_is_refused(repo, recorded_run, argument):
+    calls = recorded_run()
+    assert agent_tools._tool_bash(str(repo), f"find . {argument}") == OPTION_REFUSAL
+    assert calls == []
+
+
+def test_given_an_option_that_only_starts_like_a_blocked_one_when_validated_then_it_passes(repo):
+    # -f is blocked only as an exact argument, so cut's "-f1" passes.
+    argv = agent_tools._validate_bash(str(repo), "cut -d: -f1 src/app.py")
+    assert argv == ["cut", "-d:", "-f1", "src/app.py"]
+
+
+def test_given_grep_count_flag_when_bash_runs_then_the_exact_c_block_refuses_it(repo, recorded_run):
+    calls = recorded_run()
+    assert agent_tools._tool_bash(str(repo), "grep -c token src/app.py") == OPTION_REFUSAL
+    assert calls == []
+
+
+@pytest.mark.parametrize("subcommand", ["log", "show", "diff"])
+def test_given_a_diffing_git_subcommand_when_validated_then_git_is_hardened_with_no_drivers(
+    repo, subcommand
+):
+    argv = agent_tools._validate_bash(str(repo), f"git {subcommand} --stat")
+    assert argv == [
+        "git",
+        "--no-pager",
+        "--no-optional-locks",
+        "-c",
+        "core.fsmonitor=false",
+        subcommand,
+        "--no-ext-diff",
+        "--no-textconv",
+        "--stat",
+    ]
+
+
+@pytest.mark.parametrize("subcommand", ["blame", "status", "grep", "ls-files"])
+def test_given_another_git_subcommand_when_validated_then_only_the_global_hardening_is_added(
+    repo, subcommand
+):
+    argv = agent_tools._validate_bash(str(repo), f"git {subcommand}")
+    assert argv == [
+        "git",
+        "--no-pager",
+        "--no-optional-locks",
+        "-c",
+        "core.fsmonitor=false",
+        subcommand,
+    ]
+
+
+@pytest.mark.parametrize("target", ["../outside.txt", "..", "src/../../outside.txt"])
+def test_given_a_path_argument_outside_the_repository_when_bash_runs_then_it_is_denied(
+    repo, recorded_run, target
+):
+    calls = recorded_run()
+    assert agent_tools._tool_bash(str(repo), f"cat {target}") == OUTSIDE_REFUSAL
+    assert calls == []
+
+
+def test_given_an_absolute_path_outside_the_repository_when_bash_runs_then_it_is_denied(
+    repo, recorded_run
+):
+    calls = recorded_run()
+    outside = (repo.parent / "outside.txt").as_posix()
+    assert agent_tools._tool_bash(str(repo), f"cat '{outside}'") == OUTSIDE_REFUSAL
+    assert calls == []
+
+
+def test_given_a_symlink_to_an_outside_file_when_bash_cats_it_then_it_is_denied(
+    repo, recorded_run, symlink
+):
+    symlink(repo / "link.txt", repo.parent / "outside.txt")
+    calls = recorded_run()
+    assert agent_tools._tool_bash(str(repo), "cat link.txt") == OUTSIDE_REFUSAL
+    assert calls == []
+
+
+def test_given_unbalanced_quotes_when_bash_runs_then_the_parse_error_is_returned(
+    repo, recorded_run
+):
+    calls = recorded_run()
+    assert agent_tools._tool_bash(str(repo), "grep 'unterminated") == "Error: No closing quotation"
+    assert calls == []
+
+
+@pytest.mark.parametrize("command", ["", "   "])
+def test_given_an_empty_command_when_bash_runs_then_it_is_refused(repo, recorded_run, command):
+    calls = recorded_run()
+    assert agent_tools._tool_bash(str(repo), command) == "Error: command not permitted"
+    assert calls == []
+
+
+def test_given_provider_secrets_in_the_environment_when_bash_runs_then_the_child_env_is_allowlisted(
+    repo, recorded_run, monkeypatch
+):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-anthropic")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-openai")
+    monkeypatch.setenv("GIT_DIR", str(repo.parent))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(repo.parent / "gitconfig"))
+    monkeypatch.setenv("LANG", "C.UTF-8")
+    calls = recorded_run(stdout="ok")
+    assert agent_tools._tool_bash(str(repo), "git status") == "ok"
+    argv, options = calls[0]
+    env = options["env"]
+    assert set(env) <= {"PATH", "HOME", "LANG", "SYSTEMROOT", "WINDIR", "GIT_TERMINAL_PROMPT"}
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["LANG"] == "C.UTF-8"
+    assert "synthetic-anthropic" not in env.values()
+    assert options["cwd"] == str(repo)
+    assert options["timeout"] == 30
+    assert options["capture_output"] is True
+    assert argv[:5] == ["git", "--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false"]
+
+
+def test_given_a_grep_tool_call_when_it_runs_then_the_parent_environment_is_inherited(
+    repo, recorded_run
+):
+    # Unlike Bash, Grep passes no env: the child inherits Threatlint's full environment.
+    calls = recorded_run()
+    agent_tools._tool_grep(str(repo), "token")
+    assert "env" not in calls[0][1]
+    assert calls[0][1]["timeout"] == 30
+    assert calls[0][1]["cwd"] == str(repo)
+
+
+def test_given_a_slow_command_when_bash_times_out_then_a_fixed_error_is_returned(
+    repo, recorded_run
+):
+    recorded_run(error=subprocess.TimeoutExpired("ls", 30))
+    assert agent_tools._tool_bash(str(repo), "ls") == "Error: command timed out"
+
+
+def test_given_an_unavailable_binary_when_bash_runs_then_the_os_error_text_is_returned(
+    repo, recorded_run
+):
+    recorded_run(error=FileNotFoundError(2, "No such file or directory", "cut"))
+    result = agent_tools._tool_bash(str(repo), "cut -d: -f1 src/app.py")
+    assert result == "Error: [Errno 2] No such file or directory: 'cut'"
+
+
+def test_given_no_grep_binary_when_the_grep_tool_runs_then_an_error_is_returned_without_fallback(
+    repo, recorded_run
+):
+    calls = recorded_run(error=FileNotFoundError(2, "No such file or directory", "grep"))
+    result = agent_tools._tool_grep(str(repo), "token")
+    assert result == "Error: [Errno 2] No such file or directory: 'grep'"
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("tool", ["Bash", "Grep"])
+def test_given_output_over_8000_characters_when_a_tool_returns_then_it_is_cut_without_notice(
+    repo, recorded_run, tool
+):
+    recorded_run(stdout="a" * 7990, stderr="E" * 20)
+    if tool == "Bash":
+        result = agent_tools._tool_bash(str(repo), "ls")
+    else:
+        result = agent_tools._tool_grep(str(repo), "token")
+    assert result == "a" * 7990 + "E" * 10
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [
+        ("-rn", "-rnE"),
+        ("-i", "-rnEi"),
+        ("--invert-match -l", "-rnEi"),
+        ("-v -l", "-rnE"),
+        ("-v --include=*.py", "-rnEi"),
+    ],
+)
+def test_given_model_supplied_grep_flags_when_grep_runs_then_only_a_case_flag_survives(
+    repo, recorded_run, flags, expected
+):
+    calls = recorded_run()
+    agent_tools._tool_grep(str(repo), "--include=x", "src", flags)
+    assert calls[0][0] == [
+        "grep",
+        expected,
+        "-e",
+        "--include=x",
+        "--",
+        str((repo / "src").resolve()),
+    ]
+
+
+def test_given_a_grep_path_outside_the_repository_when_grep_runs_then_it_is_denied_unexecuted(
+    repo, recorded_run
+):
+    calls = recorded_run()
+    assert agent_tools._tool_grep(str(repo), "x", "../outside.txt") == OUTSIDE_REFUSAL
+    assert calls == []
+
+
+def test_given_a_file_longer_than_2000_lines_when_read_then_lines_stop_at_2000_without_notice(
+    repo,
+):
+    (repo / "long.txt").write_text("".join(f"row {n}\n" for n in range(2500)), encoding="utf-8")
+    result = agent_tools._tool_read(str(repo), "long.txt", 0, 5000)
+    lines = result.splitlines()
+    assert len(lines) == 2000
+    assert lines[-1] == "2000\trow 1999"
+    assert "truncat" not in result.lower()
+
+
+@pytest.mark.parametrize(
+    ("offset", "limit", "first", "count"),
+    [(0, 0, "1\trow 0", 1), (-5, 2, "1\trow 0", 2), (3, -1, "4\trow 3", 1)],
+)
+def test_given_out_of_range_read_bounds_when_read_then_they_are_clamped(
+    repo, offset, limit, first, count
+):
+    (repo / "rows.txt").write_text("".join(f"row {n}\n" for n in range(10)), encoding="utf-8")
+    lines = agent_tools._tool_read(str(repo), "rows.txt", offset, limit).splitlines()
+    assert lines[0] == first
+    assert len(lines) == count
+
+
+def test_given_long_lines_under_2_mb_when_read_then_no_character_cap_applies(repo):
+    (repo / "wide.txt").write_text(("x" * 500_000 + "\n") * 3, encoding="utf-8")
+    result = agent_tools._tool_read(str(repo), "wide.txt")
+    assert len(result) == 3 * (len("1\t") + 500_001)
+
+
+def test_given_a_file_over_2_mb_when_read_then_it_is_refused(repo):
+    (repo / "huge.bin").write_bytes(b"x" * (2 * 1024 * 1024 + 1))
+    result = agent_tools._tool_read(str(repo), "huge.bin")
+    assert result == "Error: file exceeds the 2 MB inspection limit"
+
+
+def test_given_more_than_500_glob_matches_when_globbed_then_500_sorted_paths_return_silently(repo):
+    folder = repo / "many"
+    folder.mkdir()
+    for n in range(501):
+        (folder / f"f{n:04d}.txt").write_bytes(b"")
+    lines = agent_tools._tool_glob(str(repo), "many/*.txt").split("\n")
+    assert len(lines) == 500
+    assert lines[0] == os.path.join("many", "f0000.txt")
+    assert lines[-1] == os.path.join("many", "f0499.txt")
+
+
+def test_given_a_glob_pattern_outside_the_repository_when_globbed_then_it_is_denied(repo):
+    assert agent_tools._tool_glob(str(repo), "../*.txt") == OUTSIDE_REFUSAL
+
+
+def test_given_a_symlink_to_an_outside_file_when_globbed_then_it_is_left_out(repo, symlink):
+    symlink(repo / "escape.txt", repo.parent / "outside.txt")
+    (repo / "inside.txt").write_text("x", encoding="utf-8")
+    assert agent_tools._tool_glob(str(repo), "*.txt") == "inside.txt"
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "expected"),
+    [
+        ("Write", {}, "Unknown tool: Write"),
+        ("Read", {"file_path": "../outside.txt"}, OUTSIDE_REFUSAL),
+        (
+            "Read",
+            {"file_path": "src/app.py", "offset": "x", "limit": None},
+            "1\ttoken = 'inside'\n",
+        ),
+    ],
+)
+def test_given_a_model_tool_call_when_dispatched_then_handlers_coerce_or_refuse(
+    repo, name, arguments, expected
+):
+    assert agent_tools._execute_tool(str(repo), name, arguments) == expected
+
+
+@pytest.mark.parametrize("command", ["grep -R token .", "grep -nR token .", "find . -follow"])
+def test_given_a_symlink_following_flag_when_validated_then_it_passes_today(repo, command):
+    # Defect, pinned as it is today: -R and -follow dereference symlinks yet pass the policy.
+    assert agent_tools._validate_bash(str(repo), command) == command.split()
+
+
+def _gnu_grep() -> bool:
+    if shutil.which("grep") is None:
+        return False
+    version = subprocess.run(
+        ["grep", "--version"], capture_output=True, text=True, timeout=10, check=False
+    )
+    return "GNU" in version.stdout
+
+
+def test_given_a_planted_symlink_when_bash_runs_grep_r_then_the_outside_file_is_read(repo, symlink):
+    # Defect, pinned as it is today: Bash `grep -nR` follows a repository symlink out of the root,
+    # while the Grep tool's -r recursion does not.
+    if not _gnu_grep():
+        pytest.skip("needs GNU grep, whose -R follows symlinks (BSD grep does not by default)")
+    symlink(repo / "escape.txt", repo.parent / "outside.txt")
+    assert OUTSIDE_SECRET in agent_tools._tool_bash(str(repo), "grep -nR outside-secret .")
+    assert OUTSIDE_SECRET not in agent_tools._tool_grep(str(repo), "outside-secret")
+
+
+def test_given_the_tool_schemas_when_offered_to_models_then_the_names_and_parameters_are_fixed():
+    shapes = {
+        tool["function"]["name"]: (
+            tool["function"]["parameters"]["required"],
+            sorted(tool["function"]["parameters"]["properties"]),
+        )
+        for tool in agent_tools._TOOLS
+    }
+    assert shapes == {
+        "Read": (["file_path"], ["file_path", "limit", "offset"]),
+        "Bash": (["command"], ["command"]),
+        "Grep": (["pattern"], ["flags", "path", "pattern"]),
+        "Glob": (["pattern"], ["pattern"]),
+    }
