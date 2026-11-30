@@ -402,17 +402,41 @@ def test_given_an_unknown_contract_schema_when_the_fallback_composes_then_it_ref
     assert "Unsupported Threatlint agent contract version" in result.stderr
 
 
-# Defect, pinned as it is today: unlike skills.py and agents.cjs, the standalone fallback does
-# not check skill IDs against ^threatlint-[a-z0-9-]+$, so a traversal ID in the registry is
-# read from outside the skills folder into the prompt.
-def test_given_a_traversal_skill_id_when_the_fallback_composes_then_the_outside_file_is_read(
-    standalone, tmp_path
+@pytest.mark.parametrize(
+    "bad_id",
+    [
+        "../../escape",
+        "../threatlint-alpha",
+        "threatlint-alpha/../../escape",
+        "ABSOLUTE",
+        "..\\..\\escape",
+        "threatlint-ALPHA",
+        "threatlint-alpha\n",
+        ["threatlint-alpha"],
+    ],
+    ids=[
+        "traversal",
+        "traversal-to-valid-name",
+        "valid-prefix-then-traversal",
+        "absolute-path",
+        "windows-separators",
+        "uppercase",
+        "trailing-newline",
+        "non-string",
+    ],
+)
+def test_given_an_invalid_skill_id_when_the_fallback_composes_then_it_refuses_before_reading(
+    standalone, tmp_path, bad_id
 ):
     _, write, run = standalone
     outside = tmp_path / "escape"
     outside.mkdir()
     (outside / "SKILL.md").write_text("SMUGGLED OUTSIDE TEXT", encoding="utf-8")
-    write(skill_ids=("threatlint-alpha", "../../escape"))
+    if bad_id == "ABSOLUTE":
+        bad_id = str(outside)
+    write(skill_ids=("threatlint-alpha", bad_id))
     result = run()
-    assert result.returncode == 0, result.stderr
-    assert "SMUGGLED OUTSIDE TEXT" in json.loads(result.stdout)
+    assert result.returncode != 0
+    assert "Invalid skill ID in registry for appsec-threat-modeler" in result.stderr
+    assert "SMUGGLED OUTSIDE TEXT" not in result.stdout
+    assert str(tmp_path) not in result.stderr.strip().splitlines()[-1]

@@ -82,6 +82,9 @@ def required_workflows(mode):
             continue
         mapping = json.loads(registry.read_text(encoding='utf-8'))
         agent_id = _MODE_TO_AGENT[mode]
+        for name in mapping[agent_id]:
+            if not isinstance(name, str) or not re.fullmatch(r'threatlint-[a-z0-9-]+', name):
+                raise RuntimeError(f'Invalid skill ID in registry for {agent_id}')
         paths = [root / 'agents' / f'{agent_id}.md']
         paths += [root / 'skills' / name / 'SKILL.md' for name in mapping[agent_id]]
         bodies = [re.sub(r'^---\n[\s\S]*?\n---\n', '', source.read_text(encoding='utf-8')).strip() for source in paths]

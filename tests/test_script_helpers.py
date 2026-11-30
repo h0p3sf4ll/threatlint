@@ -224,14 +224,14 @@ def test_copied_snapshot_workflow_fallback_reads_installed_data_without_package(
     data = tmp_path / 'data'
     shutil.copytree(PACKAGED, data / 'scripts', ignore=shutil.ignore_patterns('__pycache__'))
     (data / 'agents').mkdir()
-    (data / 'skills/fixture-skill').mkdir(parents=True)
+    (data / 'skills/threatlint-fixture').mkdir(parents=True)
     (data / 'agent-skills.json').write_text(
-        json.dumps({'appsec-threat-modeler': ['fixture-skill']}), encoding='utf-8')
+        json.dumps({'appsec-threat-modeler': ['threatlint-fixture']}), encoding='utf-8')
     (data / 'agent-contracts.json').write_text(json.dumps({'schemaVersion': 1, 'agents': {
         'appsec-threat-modeler': {'evidenceMode': 'source', 'inputs': 'FIXTURE INPUT', 'outputs': 'FIXTURE OUTPUT', 'boundaries': 'READ ONLY'},
     }}), encoding='utf-8')
     (data / 'agents/appsec-threat-modeler.md').write_text('---\nname: fixture\n---\nAGENT', encoding='utf-8')
-    (data / 'skills/fixture-skill/SKILL.md').write_text('---\nname: fixture\n---\nSKILL', encoding='utf-8')
+    (data / 'skills/threatlint-fixture/SKILL.md').write_text('---\nname: fixture\n---\nSKILL', encoding='utf-8')
     result = subprocess.run(
         [sys.executable, '-I', '-S', '-c',
          'import runpy, sys; m = runpy.run_path(sys.argv[1]); print(m["required_workflows"]("threat-model"))',
