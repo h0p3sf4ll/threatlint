@@ -7,11 +7,11 @@ Timings only compare on the same machine. CI therefore pins structure (for examp
 ## Run
 
 ```bash
-npm --prefix web run bench                                 # Workbench: load time, modules, heavy packages
-PYTHONPATH=src python scripts/bench.py                     # command line: start-up and import time
+npm --prefix web run bench                                 # Workbench: load time, modules, first calls, server hot paths
+PYTHONPATH=src python scripts/bench.py                     # command line: start-up, import time, PDF rendering, guard
 ```
 
-Add `--json <file>` to save a report, `--only <name>` to run one benchmark, and `--runs <n>` to change the sample count.
+Add `--json <file>` to save a report, `--only <name>` to run one benchmark (or several, separated by commas), and `--runs <n>` to change the sample count.
 
 ## Compare with a baseline
 
@@ -21,6 +21,12 @@ PYTHONPATH=src python scripts/bench.py --compare benchmarks/baseline-2026-11-29-
 ```
 
 The command exits 1 when a benchmark's median is more than 25% slower than the baseline (`--tolerance` changes that) and lists what got faster.
+
+A recorded file is a rough guide only. To prove a change, measure both commits in one sitting:
+
+- **Same day.** One commit has read a third slower on another day on the same machine.
+- **Same kind of folder.** A fresh worktree under the temp folder read its files slower than the working checkout: `agents-load`, whose code had not changed, took 35 ms there against 10 ms. Put both commits in fresh worktrees side by side.
+- **Python files recorded before 2026-11-30** can include the time to compile modules whose bytecode was stale. Since then every command runs once untimed first, with a bytecode cache of its own, so no timing includes compiling.
 
 ## Baseline of 2026-11-29 (Windows 11, 24 cores, Node 24.11, Python 3.13; median of 7 runs)
 
@@ -36,6 +42,43 @@ The command exits 1 when a benchmark's median is more than 25% slower than the b
 | `cli-import` | 373 ms | `threatlint.servicenow` costs 184 ms by itself (a TLS opener built at import) |
 | `cli-gitlab-status` | 875 ms | a command that needs no network |
 
+## Result of the kernels and quick wins phase, 2026-11-30
+
+`main` at `f006b6e` against the phase's branch at `327f56f`, in one sitting on the machine above. Both commits were fresh worktrees side by side. Each number is the median of 9 runs; the two numbers are two alternating rounds.
+
+| Benchmark | Before | After | Change | Notes |
+| --- | --- | --- | --- | --- |
+| `interpreter-start` | 40, 40 ms | 40, 41 ms | none | reference |
+| `cli-help` | 840, 786 ms | 463, 453 ms | -42% | the HTTPS openers are built on first use; the goal of 250 ms is not reached |
+| `cli-import` | 332, 329 ms | 189, 194 ms | -43% | |
+| `cli-gitlab-status` | 801, 782 ms | 245, 248 ms | -69% | a built-in command builds only its own parser and skips plugin discovery |
+| `pdf-long-token` | 1,564, 1,574 ms | 139, 141 ms | -91% | a report with a 2,000-character token and code line; wrapping is now linear |
+| `pdf-typical` | 141, 140 ms | 139, 139 ms | none | the same report without long tokens, as a control |
+| `workbench-load` | 1,163, 1,195 ms | 424, 418 ms | -64% | 830 modules became 255: the Anthropic SDK, MCP SDK and zod load on first use |
+| `workbench-create` | 1,206, 1,191 ms | 434, 426 ms | -64% | desktop launch |
+| `agents-load` | 35, 38 ms | 35, 35 ms | none | unchanged code, as a control |
+| `providers-load` | 499, 514 ms | 5, 5 ms | -99% | 329 modules became 2 |
+| `scan-import-load` | 596, 590 ms | 114, 113 ms | -81% | 373 modules became 47 |
+| `mcp-load` | 355, 348 ms | 57, 59 ms | -84% | 264 modules became 15 |
+| `claude-first-call` | 495, 508 ms | 515, 515 ms | none to +4% | the first Claude run in a process now pays for loading the SDK |
+| `mcp-first-post` | 866, 874 ms | 404, 415 ms | -53% | the first MCP request pays for the MCP SDK and zod |
+
+In the working checkout itself the branch loaded the Workbench in 338 to 341 ms; the goal was 600 ms.
+
+The server hot paths run in one process and do not depend on where the tree lives. Same sitting, median of 3 runs before and 5 after:
+
+| Benchmark | Before | After | What it measures |
+| --- | --- | --- | --- |
+| `rbac-admin-check` | 671.8 ms | 0.8 ms | one proxied request from a company administrator with 2,000 saved members |
+| `rbac-access-route` | 2,018.8 ms | 12.7 ms | `GET /api/access` with 2,000 saved members |
+| `intel-overview` | 2,895 ms | 291 ms | one finding-intelligence overview: 200 scans of 100 recurring lineages (20,000 findings) |
+| `intel-overview-distinct` | 3,664 ms | 1,034 ms | the same with 100 new lineages in every scan |
+| `intel-overview-400` | 18,510 ms | 813 ms | 400 scans (40,000 findings) |
+| `agent-tools-loop-block` | 393.5 ms | 16.2 ms | longest event-loop delay while Glob and Grep inspect 10,000 files |
+| `agent-tools-wall` | 370.9 ms | 117.2 ms | wall time of the same Glob and Grep |
+
+`guard-tree` was measured when its change was made, also in one sitting: 656 ms before the pruned walk and 414 ms after (the walk alone 218 ms and 24 ms). The later fixes that keep the walk inside its root did not slow it: the walk alone took 18.5 ms before them and 17.6 ms after, again in one sitting.
+
 ## Add a benchmark
 
-Add one entry to `BENCHES` in `web/scripts/bench.cjs` or `scripts/bench.py`. Each entry has a name, a unit, a one-line description and a run function that returns `summarize(...)`. Benchmarks must not call a model, a scanner or the network, and must use the private home they are given.
+Add one entry to `BENCHES` in `web/scripts/bench.cjs` or `scripts/bench.py`; the server hot-path entries (`rbac-*`, `intel-overview*`, `agent-tools-*`) live in `web/scripts/bench-hot-paths.cjs`. Each entry has a name, a unit, a one-line description and a run function that returns `summarize(...)`. Benchmarks must not call a model, a scanner or the network, and must use the private home they are given.
