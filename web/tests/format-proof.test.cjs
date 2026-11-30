@@ -482,6 +482,34 @@ describe('Feature: the command line names each file that differs', () => {
     assert.match(result.output, /FAIL b\.json: not a JavaScript file/);
   });
 
+  it('Scenario: Given the repository reached through a linked folder when an explicit path is given then the file is named from the repository root', t => {
+    // CI runners spell the temp folder two ways (RUNNER~1 on Windows, /var and /private/var on
+    // macOS), and git reports the root by its real name. A link reproduces that everywhere.
+    const real = fs.mkdtempSync(path.join(os.tmpdir(), 'format-proof-'));
+    const link = `${real}-link`;
+    fs.symlinkSync(real, link, 'junction');
+    t.after(() => {
+      // A junction is removed like a folder and a symbolic link like a file; its target is untouched.
+      if (process.platform === 'win32') fs.rmdirSync(link);
+      else fs.unlinkSync(link);
+      fs.rmSync(real, { recursive: true, force: true });
+    });
+    git(real, ['init', '-q']);
+    git(real, ['config', 'core.autocrlf', 'false']);
+    fs.writeFileSync(path.join(real, 'a.cjs'), 'a();\n');
+    fs.writeFileSync(path.join(real, 'b.json'), '{}\n');
+    git(real, ['add', '--all']);
+    const base = git(real, ['write-tree']).trim();
+    fs.writeFileSync(path.join(real, 'b.json'), '{ }\n');
+    const lines = [];
+    const io = { out: line => lines.push(line), err: line => lines.push(line) };
+
+    const code = proof.main(['--base', base, 'b.json'], io, link);
+
+    assert.equal(code, 1, lines.join('\n'));
+    assert.match(lines.join('\n'), /FAIL b\.json: not a JavaScript file/);
+  });
+
   it('Scenario: Given a deleted file when the proof runs then it fails', () => {
     const result = withRepository({ 'gone.cjs': 'x();\n' }, dir => {
       fs.rmSync(path.join(dir, 'gone.cjs'));

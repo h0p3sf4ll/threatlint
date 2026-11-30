@@ -358,8 +358,14 @@ function git(root, args) {
   });
 }
 
+// A folder by its real name: no links, and no Windows short names. git reports the repository
+// root that way, so a path the caller gives is resolved the same way before the two are compared.
+function physical(directory) {
+  return fs.realpathSync.native(directory);
+}
+
 function repositoryRoot(cwd) {
-  return path.resolve(git(cwd, ['rev-parse', '--show-toplevel']).trim());
+  return physical(path.resolve(git(cwd, ['rev-parse', '--show-toplevel']).trim()));
 }
 
 // Every tracked path that differs between base and the working tree:
@@ -408,7 +414,8 @@ function proveFiles({ base, paths = [], cwd = process.cwd() }) {
   const changes = changedFiles(root, base);
   let targets = changes;
   if (paths.length) {
-    const wanted = paths.map(p => toPosix(path.relative(root, path.resolve(cwd, p))));
+    const here = physical(cwd);
+    const wanted = paths.map(p => toPosix(path.relative(root, path.resolve(here, p))));
     targets = [];
     for (const want of wanted) {
       const full = path.join(root, want);
