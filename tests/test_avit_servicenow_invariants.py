@@ -583,16 +583,27 @@ def test_given_a_summary_attachment_id_when_reading_an_outcome_then_only_a_hex_i
         assert "summary_name" not in outcome
 
 
-# Defect, pinned as it is today: avit_outcome never checks the AVIT's own sys_id before it is
-# placed in the attachment query, so encoded-query syntax in it reaches ServiceNow.
-def test_given_an_avit_sys_id_with_query_syntax_when_reading_an_outcome_then_it_reaches_the_query(
-    monkeypatch,
+@pytest.mark.parametrize(
+    "sys_id",
+    [
+        "x^ORtable_name=sys_user",
+        "a" * 32 + "^ORtable_name=sys_user",
+        "a" * 31 + "^",
+        "a" * 16 + "\r\n" + "a" * 16,
+        "A" * 32,
+        "a" * 31,
+        "",
+        None,
+    ],
+)
+def test_given_an_avit_sys_id_with_query_syntax_when_reading_an_outcome_then_it_is_refused(
+    monkeypatch, sys_id
 ):
     queries = []
-    injected = "x^ORtable_name=sys_user"
-    monkeypatch.setattr(sn, "_request_json", _outcome_request(injected, [], queries))
-    sctask.avit_outcome(INSTANCE, "token", AVIT)
-    assert f"table_sys_id={injected}^" in queries[1]
+    monkeypatch.setattr(sn, "_request_json", _outcome_request(sys_id, [], queries))
+    with pytest.raises(ResolveError, match=f"^{AVIT} returned an unexpected sys_id$"):
+        sctask.avit_outcome(INSTANCE, "token", AVIT)
+    assert queries == [f"number={AVIT}"], "no attachment query follows a malformed sys_id"
 
 
 def test_given_an_attachment_id_when_downloading_then_the_shared_no_redirect_opener_is_used(

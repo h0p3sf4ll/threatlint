@@ -63,6 +63,8 @@ def avit_outcome(instance: str, token: str, avit: str) -> dict:
     if not rows:
         return {"avit": avit, "disposition": "NOT FOUND", "state": "", "report": None}
     row = sn._flatten(rows[0])
+    if not re.fullmatch(r"[0-9a-f]{32}", str(row.get("sys_id", ""))):
+        raise ResolveError(f"{avit} returned an unexpected sys_id")
     notes = row.get("work_notes", "")
     disposition = sctask_text.journal_disposition(notes, (
         (CLOSING_COMMENT, "FALSE POSITIVE"),
