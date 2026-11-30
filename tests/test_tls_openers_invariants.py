@@ -82,6 +82,31 @@ def test_given_tls_ssl_context_patched_before_the_first_build_when_both_openers_
     assert result.stdout.strip() == "both-openers-use-the-patched-context"
 
 
+# Both modules are imported before the patch, so a builder that used a name bound at import (such as
+# semgrep_platform's `ssl_context` re-export) would still see the real function and fail this scenario.
+_PATCHED_AFTER_IMPORT_CHILD = """
+import urllib.request
+from threatlint import tls
+from threatlint import semgrep_platform as sp, servicenow as sn
+sentinel = object()
+tls.ssl_context = lambda: sentinel
+for module in (sn, sp):
+    handlers = module._OPENER.handlers
+    assert any(isinstance(h, module._NoRedirect) for h in handlers), module.__name__
+    contexts = [h._context for h in handlers if isinstance(h, urllib.request.HTTPSHandler)]
+    assert contexts and all(c is sentinel for c in contexts), module.__name__
+print("both-openers-use-the-patched-context", flush=True)
+"""
+
+
+def test_given_tls_ssl_context_patched_after_import_but_before_the_first_build_when_both_openers_build_then_both_use_it(
+    tmp_path,
+):
+    result = _run_child(tmp_path, ["-c", _PATCHED_AFTER_IMPORT_CHILD])
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "both-openers-use-the-patched-context"
+
+
 def test_given_the_semgrep_opener_when_built_then_it_refuses_redirects_with_its_own_handler():
     from threatlint import semgrep_platform as sp
 
