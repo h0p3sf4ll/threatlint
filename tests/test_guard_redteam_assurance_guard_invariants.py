@@ -74,13 +74,22 @@ def test_given_a_named_rule_then_a_reason_starting_with_all_when_scanned_then_on
     assert _ids(scan_text(line, language="python")) == ["TL-PY-PICKLE"]
 
 
-# Defect, pinned as it is today: code after a bare "threatlint-ignore" token (no rule, no reason) is
-# cut from the line before matching, so it is never scanned.
-def test_given_code_after_a_bare_ignore_token_when_scanned_then_that_code_is_not_matched():
-    line = "/* threatlint-ignore */ eval(userInput);"
-
-    assert scan_text(line, language="javascript") == []
+# Only a suppression comment in the documented form (the token, a colon and a rule id) ends the
+# scanned code. A bare token, a token with no rule id, the token inside a string or a longer word
+# hides nothing, so code after it is still matched.
+@pytest.mark.parametrize(
+    "line",
+    [
+        "/* threatlint-ignore */ eval(userInput);",
+        "/* threatlint-ignore-file */ eval(userInput);",
+        "// threatlint-ignore: eval(userInput);",
+        "const s = 'threatlint-ignore'; eval(userInput);",
+        "/* threatlint-ignored */ eval(userInput);",
+    ],
+)
+def test_given_code_after_a_bare_ignore_token_when_scanned_then_that_code_is_matched(line):
     assert _ids(scan_text("eval(userInput);", language="javascript")) == ["TL-JS-EVAL"]
+    assert _ids(scan_text(line, language="javascript")) == ["TL-JS-EVAL"]
 
 
 # The comment names a different rule, so only the cut at the token keeps eval() out of the match.

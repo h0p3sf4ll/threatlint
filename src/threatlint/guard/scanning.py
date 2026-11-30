@@ -80,7 +80,9 @@ def _rule_findings(rule: Rule, regex: re.Pattern[str], lines: Sequence[str], pat
         if len(line) > MAX_LINE_CHARS:
             continue
         # Match only the code before a suppression comment, never the comment text itself.
-        match = regex.search(line.split("threatlint-ignore")[0])
+        # Only a comment in the documented form ends the code; a bare token hides nothing.
+        comments = [found.start() for found in (SUPPRESS.search(line), SUPPRESS_FILE.search(line)) if found]
+        match = regex.search(line[: min(comments)] if comments else line)
         if not match or _suppressed(lines, index, rule.id):
             continue
         snippet = line[: match.start()].strip() + " [redacted]" if rule.id.startswith("TL-SECRET") else line.strip()
