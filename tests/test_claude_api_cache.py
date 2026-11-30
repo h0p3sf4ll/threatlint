@@ -9,11 +9,12 @@ from __future__ import annotations
 import copy
 import io
 import json
+import subprocess
 import urllib.error
 
 import pytest
 
-from threatlint import bedrock, claude_api
+from threatlint import agent_tools, bedrock, claude_api
 from threatlint.agent_tools import _TOOLS
 
 BEDROCK_URL = bedrock.endpoint("us-east-1")
@@ -24,6 +25,12 @@ HTTP_400_MESSAGE = (
 HTTP_422_MESSAGE = (
     "Model request failed (HTTP 422). Check the API key, model access, and provider region."
 )
+EPHEMERAL = {"type": "ephemeral"}
+IMAGE = {
+    "type": "image",
+    "source": {"type": "base64", "media_type": "image/png", "data": "c3ludA=="},
+}
+SYSTEM_PROMPT = "Synthetic agent instructions.\r\nRéport ✅  " * 40
 
 
 def _sse(*events):
@@ -112,6 +119,18 @@ def _strip(value):
     if isinstance(value, list):
         return [_strip(item) for item in value]
     return value
+
+
+def _markers(value):
+    """Every cache_control value in a request part, at any depth."""
+    if isinstance(value, dict):
+        found = [value["cache_control"]] if "cache_control" in value else []
+        return found + [
+            m for key, item in value.items() if key != "cache_control" for m in _markers(item)
+        ]
+    if isinstance(value, list):
+        return [m for item in value for m in _markers(item)]
+    return []
 
 
 def _repo(tmp_path):
@@ -222,25 +241,6 @@ def test_given_an_empty_file_and_a_read_past_the_end_when_read_then_the_tool_res
             {"type": "tool_result", "tool_use_id": "read_2", "content": ""},
         ],
     }
-
-
-def _markers(value):
-    """Every cache_control value in a request part, at any depth."""
-    if isinstance(value, dict):
-        found = [value["cache_control"]] if "cache_control" in value else []
-        return found + [
-            m for key, item in value.items() if key != "cache_control" for m in _markers(item)
-        ]
-    if isinstance(value, list):
-        return [m for item in value for m in _markers(item)]
-    return []
-
-
-EPHEMERAL = {"type": "ephemeral"}
-IMAGE = {
-    "type": "image",
-    "source": {"type": "base64", "media_type": "image/png", "data": "c3ludA=="},
-}
 
 
 def test_given_system_text_with_crlf_unicode_and_trailing_spaces_when_cached_then_one_marked_block_keeps_it():
@@ -456,11 +456,7 @@ def test_given_an_endpoint_when_the_cache_fallback_is_asked_then_only_bedrock_ma
     assert claude_api._cache_fallback_allowed(claude_api.ANTHROPIC_MESSAGES_URL) is False
 
 
-CACHED_ENDPOINTS = ENDPOINTS
-SYSTEM_PROMPT = "Synthetic agent instructions.\r\nRéport ✅  " * 40
-
-
-@pytest.mark.parametrize("endpoint", CACHED_ENDPOINTS)
+@pytest.mark.parametrize("endpoint", ENDPOINTS)
 def test_given_a_scripted_multi_turn_loop_when_run_then_each_request_carries_a_cacheable_prefix(
     endpoint, tmp_path
 ):
@@ -485,7 +481,7 @@ def test_given_a_scripted_multi_turn_loop_when_run_then_each_request_carries_a_c
         assert _strip(later["messages"])[: len(before)] == before
 
 
-@pytest.mark.parametrize("endpoint", CACHED_ENDPOINTS)
+@pytest.mark.parametrize("endpoint", ENDPOINTS)
 def test_given_empty_tool_results_when_sent_then_no_marker_sits_on_an_empty_block(
     endpoint, tmp_path
 ):
@@ -507,7 +503,7 @@ def test_given_empty_tool_results_when_sent_then_no_marker_sits_on_an_empty_bloc
     assert _markers(third) == [EPHEMERAL] and third["system"][0]["cache_control"] == EPHEMERAL
 
 
-@pytest.mark.parametrize("endpoint", CACHED_ENDPOINTS)
+@pytest.mark.parametrize("endpoint", ENDPOINTS)
 def test_given_an_empty_system_prompt_when_requests_are_sent_then_it_stays_an_empty_string(
     endpoint,
 ):
@@ -601,3 +597,82 @@ def test_given_a_bedrock_retry_that_fails_on_the_network_when_run_then_the_netwo
         "Model request failed. Check network connectivity and provider configuration."
     )
     assert len(script.requests) == 2
+
+
+def _chain(error):
+    """Every exception linked to error by __cause__ or __context__, error first."""
+    found = []
+    while error is not None and error not in found:
+        found.append(error)
+        error = error.__cause__ or error.__context__
+    return found
+
+
+@pytest.mark.parametrize("second", [_http_error(400), OSError("synthetic network failure")])
+def test_given_a_bedrock_retry_that_fails_when_run_then_the_first_rejection_is_not_in_its_exception_chain(
+    second,
+):
+    script = _Script(_http_error(400), second)
+    with pytest.raises(claude_api.MessagesError) as error:
+        _run(BEDROCK_URL, script)
+    assert len(script.requests) == 2
+    chain = _chain(error.value)
+    assert sum(isinstance(item, claude_api._HttpStatusError) for item in chain) == (
+        1 if isinstance(second, urllib.error.HTTPError) else 0
+    )
+    assert not any(
+        isinstance(item, urllib.error.HTTPError) and item.code == 400 and item is not second
+        for item in chain
+    )
+
+
+def _tool_turn(*calls):
+    """One streamed assistant turn that calls each (name, input) given, with ids call_1..."""
+    events = [{"type": "message_start", "message": {"type": "message", "content": []}}]
+    for index, (name, arguments) in enumerate(calls):
+        block = {"type": "tool_use", "id": f"call_{index + 1}", "name": name, "input": arguments}
+        events.append({"type": "content_block_start", "index": index, "content_block": block})
+        events.append({"type": "content_block_stop", "index": index})
+    return _sse(
+        *events,
+        {"type": "message_delta", "delta": {"stop_reason": "tool_use"}},
+        {"type": "message_stop"},
+    )
+
+
+@pytest.fixture
+def silent_subprocess(monkeypatch):
+    """agent_tools.subprocess.run answers like a command that printed nothing; the argv are kept."""
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 1 if command[0] == "grep" else 0, "", "")
+
+    monkeypatch.setattr(agent_tools.subprocess, "run", run)
+    return commands
+
+
+def test_given_a_silent_command_and_a_search_without_matches_when_run_then_the_tool_results_are_empty(
+    tmp_path, silent_subprocess
+):
+    repo = _repo(tmp_path)
+    assert claude_api._execute_tool(str(repo), "Bash", {"command": "ls"}) == ""
+    assert claude_api._execute_tool(str(repo), "Grep", {"pattern": "absent", "path": "."}) == ""
+    assert [command[0] for command in silent_subprocess] == ["ls", "grep"]
+
+
+@pytest.mark.parametrize("endpoint", ENDPOINTS)
+def test_given_empty_bash_and_grep_results_when_sent_then_neither_carries_a_cache_marker(
+    endpoint, tmp_path, silent_subprocess
+):
+    script = _Script(
+        _tool_turn(("Bash", {"command": "ls"}), ("Grep", {"pattern": "absent"})), _turn("Report.")
+    )
+    assert _run(endpoint, script, _repo(tmp_path)) == "Report."
+    second = script.bodies[1]
+    assert second["messages"][-1]["content"] == [
+        {"type": "tool_result", "tool_use_id": "call_1", "content": ""},
+        {"type": "tool_result", "tool_use_id": "call_2", "content": ""},
+    ]
+    assert _markers(second) == [EPHEMERAL] and second["system"][0]["cache_control"] == EPHEMERAL

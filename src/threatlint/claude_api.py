@@ -449,6 +449,7 @@ def run_agent(
             if not (fallback and error.status in _CACHE_REJECTED):
                 raise
             retry = True
+        # Retried outside the except block, so a failed retry never chains the first rejection.
         if retry:
             cache = False
             turn = send()
