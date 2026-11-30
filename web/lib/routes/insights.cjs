@@ -90,6 +90,7 @@ function registerInsightRoutes(
         writeFileAtomic(
           preferencesFile,
           JSON.stringify({ sources: next === 'all' ? ['all'] : next }),
+          { ifModeRefused: 'continue' },
         );
       }
       preferredSources = next;

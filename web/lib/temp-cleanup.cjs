@@ -25,7 +25,7 @@ function createTempCleanup({ directory, remove = fs.promises.rm, tempRoot = os.t
     if (!file) return false;
     try {
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-      writeFileAtomic(file, JSON.stringify([...pending]));
+      writeFileAtomic(file, JSON.stringify([...pending]), { ifModeRefused: 'continue' });
       return true;
     } catch {
       return false;

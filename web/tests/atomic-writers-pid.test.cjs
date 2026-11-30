@@ -74,8 +74,14 @@ async function withChmod(t, target, fake, action) {
     .filter(([file]) => String(file).startsWith(target));
 }
 
+/** A volume that refuses file modes (a CIFS mount owned by another uid). */
 const chmodFailure = () => {
   throw Object.assign(new Error('injected chmod failure'), { code: 'EPERM' });
+};
+
+/** A chmod that fails for a reason other than a refused mode. */
+const chmodError = () => {
+  throw Object.assign(new Error('injected chmod error'), { code: 'EIO' });
 };
 
 /** Exactly one chmod 0600, aimed at a UUID temporary sibling of target and never at target. */
@@ -118,8 +124,9 @@ async function fakeGitHub(url) {
 
 /**
  * Each credential writer that names its temporary file after the process id, as
- * { name, file, newline, write(n), marker(n) }: write(n) saves the nth value through the writer's
- * public API, and marker(n) is text only that save puts in the file.
+ * { name, strict, file, newline, write(n), marker(n) }: write(n) saves the nth value through the
+ * writer's public API, and marker(n) is text only that save puts in the file. A strict writer set
+ * a file mode before Phase 3, so it still fails when the volume refuses chmod; the others save.
  */
 function pidWriters(t) {
   const root = directory(t);
@@ -147,6 +154,7 @@ function pidWriters(t) {
   return [
     {
       name: 'servicenow',
+      strict: true,
       file: path.join(home, 'servicenow.json'),
       newline: true,
       write: async n =>
@@ -159,6 +167,7 @@ function pidWriters(t) {
     },
     {
       name: 'semgrep',
+      strict: true,
       file: path.join(home, 'semgrep.json'),
       newline: true,
       write: async n => writeSemgrep({ token: `semgrep-token-${n}`, deployment: 'example' }),
@@ -166,6 +175,7 @@ function pidWriters(t) {
     },
     {
       name: 'scanners',
+      strict: true,
       file: path.join(home, 'defectdojo.json'),
       newline: true,
       write: async n => writeConfig('dojo', { url: 'https://dojo.test', token: `dojo-token-${n}` }),
@@ -173,6 +183,7 @@ function pidWriters(t) {
     },
     {
       name: 'github-app',
+      strict: true,
       file: path.join(home, 'github-app.json'),
       newline: true,
       write: async n =>
@@ -186,6 +197,7 @@ function pidWriters(t) {
     },
     {
       name: 'aws-parameters',
+      strict: false,
       file: path.join(awsDirectory, 'aws-parameters.json'),
       newline: false,
       write: async n => aws.save(awsSettings(n)),
@@ -314,14 +326,48 @@ describe('Feature: credential writers that name temporary files after the proces
     }
   });
 
-  it('Scenario: Given each writer already saved when chmod fails then the error surfaces, the saved file keeps the old credential and no temporary file remains', async t => {
-    for (const writer of pidWriters(t)) {
+  it('Scenario: Given each strict writer already saved on a POSIX platform when the volume refuses chmod then the error surfaces, the saved file keeps the old credential and no temporary file remains', async t => {
+    const strict = pidWriters(t).filter(writer => writer.strict);
+    assert.deepEqual(
+      strict.map(writer => writer.name),
+      ['servicenow', 'semgrep', 'scanners', 'github-app'],
+    );
+    for (const writer of strict) {
       await writer.write(1);
       const before = fs.readFileSync(writer.file, 'utf8');
       await withChmod(t, writer.file, chmodFailure, () =>
         assert.rejects(
           onPlatform('linux', () => writer.write(2)),
           /injected chmod failure/,
+          writer.name,
+        ),
+      );
+      assert.equal(fs.readFileSync(writer.file, 'utf8'), before, writer.name);
+      assert.ok(before.includes(writer.marker(1)), writer.name);
+      assert.deepEqual(temporaries(writer.file), [], writer.name);
+    }
+  });
+
+  it('Scenario: Given the AWS parameters writer already saved on a POSIX platform when the volume refuses chmod then the save succeeds, the file holds the new value and no temporary file remains', async t => {
+    const [writer] = pidWriters(t).filter(item => !item.strict);
+    assert.equal(writer.name, 'aws-parameters');
+    await writer.write(1);
+    const calls = await withChmod(t, writer.file, chmodFailure, () =>
+      onPlatform('linux', () => writer.write(2)),
+    );
+    assertTemporaryChmod(calls, writer.file, writer.name);
+    assert.ok(fs.readFileSync(writer.file, 'utf8').includes(writer.marker(2)));
+    assert.deepEqual(temporaries(writer.file), []);
+  });
+
+  it('Scenario: Given each writer already saved when chmod fails with EIO then the error surfaces, the saved file keeps the old credential and no temporary file remains', async t => {
+    for (const writer of pidWriters(t)) {
+      await writer.write(1);
+      const before = fs.readFileSync(writer.file, 'utf8');
+      await withChmod(t, writer.file, chmodError, () =>
+        assert.rejects(
+          onPlatform('linux', () => writer.write(2)),
+          /injected chmod error/,
           writer.name,
         ),
       );
@@ -404,11 +450,24 @@ describe('Feature: the AVIT cleanup retry queue is replaced through a temporary 
     assertTemporaryChmod(calls, file, 'cleanup queue');
   });
 
-  it('Scenario: Given a queued cleanup when chmod fails on the next write then the cleanup reports it was not scheduled and the queue file still holds only the first entry', async t => {
+  it('Scenario: Given a queued cleanup on a POSIX platform when the volume refuses chmod on the next write then the cleanup is scheduled and the queue file holds both entries', async t => {
     const { file, entry, queue } = cleanupQueue(t);
     await queue.cleanup(entry(1));
     let result;
-    await withChmod(t, file, chmodFailure, async () => {
+    const calls = await withChmod(t, file, chmodFailure, async () => {
+      result = await onPlatform('linux', () => queue.cleanup(entry(2)));
+    });
+    assertTemporaryChmod(calls, file, 'cleanup queue');
+    assert.deepEqual(result, { removed: false, scheduled: true });
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), [entry(1), entry(2)]);
+    assert.deepEqual(temporaries(file), []);
+  });
+
+  it('Scenario: Given a queued cleanup when chmod fails with EIO on the next write then the cleanup reports it was not scheduled and the queue file still holds only the first entry', async t => {
+    const { file, entry, queue } = cleanupQueue(t);
+    await queue.cleanup(entry(1));
+    let result;
+    await withChmod(t, file, chmodError, async () => {
       result = await onPlatform('linux', () => queue.cleanup(entry(2)));
     });
     assert.deepEqual(result, { removed: false, scheduled: false });

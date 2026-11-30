@@ -10,18 +10,34 @@
  * fails therefore does so before the commit, leaving the old file intact. On any failure the
  * temporary file is removed and the original error is rethrown.
  *
- * The kernel never creates directories and has no options: callers own serialization, directory
- * creation (and its 0700 mode) and how a failure is reported. fs is called through the shared
- * node:fs object at call time, so test spies on fs see every step.
+ * One option, ifModeRefused, says what happens when the volume refuses that chmod (EPERM, ENOTSUP,
+ * EOPNOTSUPP or ENOSYS, as a CIFS mount owned by another uid, a FAT volume or some FUSE mounts do):
+ * 'fail' (the default) throws before the rename; 'continue' renames anyway. Continuing is safe
+ * because the file was created with mode 0600, so a volume that honours modes never holds it wider,
+ * and on a volume that ignores modes no chmod could have narrowed it. Any other chmod error fails
+ * before the rename either way. Callers own serialization, directory creation (and its 0700 mode)
+ * and how a failure is reported; the kernel never creates directories. fs is called through the
+ * shared node:fs object at call time, so test spies on fs see every step.
  */
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 
-function writeFileAtomic(file, data) {
+/** The chmod codes with which a volume says it does not support file modes. */
+const MODE_REFUSED = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']);
+
+function writeFileAtomic(file, data, { ifModeRefused = 'fail' } = {}) {
+  if (ifModeRefused !== 'fail' && ifModeRefused !== 'continue')
+    throw new TypeError("writeFileAtomic: ifModeRefused must be 'fail' or 'continue'");
   const temporary = `${file}.${crypto.randomUUID()}.tmp`;
   try {
     fs.writeFileSync(temporary, data, { mode: 0o600, flag: 'wx' });
-    if (process.platform !== 'win32') fs.chmodSync(temporary, 0o600);
+    if (process.platform !== 'win32') {
+      try {
+        fs.chmodSync(temporary, 0o600);
+      } catch (error) {
+        if (!(ifModeRefused === 'continue' && MODE_REFUSED.has(error?.code))) throw error;
+      }
+    }
     fs.renameSync(temporary, file);
   } catch (error) {
     try {

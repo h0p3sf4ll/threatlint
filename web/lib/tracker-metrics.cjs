@@ -192,7 +192,7 @@ function createTrackerMetrics(directory) {
   function persist(next) {
     if (!file) return;
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    writeFileAtomic(file, JSON.stringify(next));
+    writeFileAtomic(file, JSON.stringify(next), { ifModeRefused: 'continue' });
   }
   return {
     facts: () => Object.values(snapshots).flatMap(entry => entry.items),

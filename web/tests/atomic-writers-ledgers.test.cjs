@@ -97,7 +97,7 @@ function ledgers(root) {
         trackerStore.replace('github', [
           { id: `GH-${n}`, fingerprint: `f${n}`, severity: 'HIGH', timestamp: 1 },
         ]),
-      memory: () => trackerStore.snapshot('github')?.items[0]?.id ?? null,
+      memory: () => trackerStore.snapshot('github')?.items[0]?.findingId ?? null,
     },
     {
       name: 'avit-aggregate-store',
@@ -241,14 +241,33 @@ describe('Feature: finding and tracker ledgers are replaced through a temporary 
     }
   });
 
-  it('Scenario: Given each ledger already written when chmod fails then the error surfaces, the ledger file keeps its old bytes, the open ledger keeps its old contents and no temporary file remains', t => {
+  it('Scenario: Given each ledger already written on a POSIX platform when the volume refuses chmod with EPERM then the write succeeds, the ledger file and the open ledger hold the new contents and no temporary file remains', t => {
     const root = directory(t);
     for (const ledger of ledgers(root)) {
       ledger.write(1);
       const before = fs.readFileSync(ledger.file);
       const remembered = ledger.memory();
       const chmod = t.mock.method(fs, 'chmodSync', () => {
-        throw Object.assign(new Error('injected chmod failure'), { code: 'EPERM' });
+        throw Object.assign(new Error('injected chmod refusal'), { code: 'EPERM' });
+      });
+      onPlatform('linux', () => ledger.write(2));
+      const calls = chmod.mock.callCount();
+      chmod.mock.restore();
+      assert.equal(calls, 1, ledger.name);
+      assert.notDeepEqual(fs.readFileSync(ledger.file), before, ledger.name);
+      assert.notDeepEqual(ledger.memory(), remembered, ledger.name);
+      assert.deepEqual(leftovers(path.dirname(ledger.file)), [], ledger.name);
+    }
+  });
+
+  it('Scenario: Given each ledger already written when chmod fails with EIO then the error surfaces, the ledger file keeps its old bytes, the open ledger keeps its old contents and no temporary file remains', t => {
+    const root = directory(t);
+    for (const ledger of ledgers(root)) {
+      ledger.write(1);
+      const before = fs.readFileSync(ledger.file);
+      const remembered = ledger.memory();
+      const chmod = t.mock.method(fs, 'chmodSync', () => {
+        throw Object.assign(new Error('injected chmod failure'), { code: 'EIO' });
       });
       assert.throws(
         () => onPlatform('linux', () => ledger.write(2)),

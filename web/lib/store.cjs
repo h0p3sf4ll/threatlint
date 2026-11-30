@@ -36,7 +36,7 @@ function createStore(directory) {
       updatedAt: session.updatedAt,
       reports: session.reports,
     }));
-    writeFileAtomic(index, JSON.stringify(records, null, 2));
+    writeFileAtomic(index, JSON.stringify(records, null, 2), { ifModeRefused: 'continue' });
   }
   function create(repoPath, isTempRepo = false, tempDir = null) {
     const id = crypto.randomUUID();

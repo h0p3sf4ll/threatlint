@@ -48,7 +48,7 @@ function createAvitAggregateStore(directory) {
       if (!valid(next)) throw new Error('Invalid ServiceNow AVIT aggregate summary');
       if (file) {
         fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-        writeFileAtomic(file, JSON.stringify(next));
+        writeFileAtomic(file, JSON.stringify(next), { ifModeRefused: 'continue' });
       }
       summary = next;
       return summary;

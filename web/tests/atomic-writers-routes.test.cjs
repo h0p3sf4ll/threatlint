@@ -108,8 +108,14 @@ async function withChmod(t, target, fake, action) {
     .filter(([file]) => String(file).startsWith(target));
 }
 
+/** A volume that refuses file modes (a CIFS mount owned by another uid). */
+const chmodRefusal = () => {
+  throw Object.assign(new Error('injected chmod refusal'), { code: 'EPERM' });
+};
+
+/** A chmod that fails for a reason other than a refused mode. */
 const chmodFailure = () => {
-  throw Object.assign(new Error('injected chmod failure'), { code: 'EPERM' });
+  throw Object.assign(new Error('injected chmod failure'), { code: 'EIO' });
 };
 
 /** Exactly one chmod 0600, aimed at a UUID temporary sibling of target and never at target. */
@@ -245,7 +251,7 @@ describe('Feature: route-level settings are replaced through a temporary file', 
     }
   });
 
-  it('Scenario: Given saved metrics sources when chmod fails then the route answers 400, keeps serving the old sources and the file keeps them', async t => {
+  it('Scenario: Given saved metrics sources when chmod fails with EIO then the route answers 400, keeps serving the old sources and the file keeps them', async t => {
     const harness = await startWorkbench(t);
     const file = path.join(harness.storage, 'metrics-preferences.json');
     await harness.api('/api/metrics/preferences', { sources: ['report'] });
@@ -261,7 +267,7 @@ describe('Feature: route-level settings are replaced through a temporary file', 
     assert.deepEqual(leftovers(harness.storage, 'metrics-preferences.json'), []);
   });
 
-  it('Scenario: Given a saved scanner policy when chmod fails on the next save then the error surfaces, the open policies keep their old entries and the policy file is unchanged', async t => {
+  it('Scenario: Given a saved scanner policy when chmod fails with EIO on the next save then the error surfaces, the open policies keep their old entries and the policy file is unchanged', async t => {
     const { state, session, target, file } = policyFixture(t);
     const policies = createScannerPolicies(state);
     policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FP-1');
@@ -282,7 +288,7 @@ describe('Feature: route-level settings are replaced through a temporary file', 
     assert.deepEqual(leftovers(state, 'reviewed-scanner-policies.json'), []);
   });
 
-  it('Scenario: Given saved GitHub tracker settings when chmod fails on the next save then the route answers 400 with no token in the body and the settings file is unchanged', async t => {
+  it('Scenario: Given saved GitHub tracker settings when chmod fails with EIO on the next save then the route answers 400 with no token in the body and the settings file is unchanged', async t => {
     const harness = await startWorkbench(t, { integrations: { fetchImpl: trackerFetch } });
     const file = path.join(harness.home, 'tracker-github.json');
     const body = { token: TRACKER_TOKEN, repository: 'owner/repo' };
@@ -298,6 +304,61 @@ describe('Feature: route-level settings are replaced through a temporary file', 
     assert.doesNotMatch(JSON.stringify(saved.body), /atomicWriterPinSecret/);
     assert.equal(fs.readFileSync(file, 'utf8'), before);
     assert.equal(JSON.parse(before).repository, 'owner/repo');
+    assert.deepEqual(leftovers(harness.home, 'tracker-github.json'), []);
+  });
+
+  it('Scenario: Given saved metrics sources on a POSIX platform when the volume refuses chmod then the route answers 200, serves the new sources and the file holds them', async t => {
+    const harness = await startWorkbench(t);
+    const file = path.join(harness.storage, 'metrics-preferences.json');
+    await harness.api('/api/metrics/preferences', { sources: ['report'] });
+    let saved;
+    const calls = await withChmod(t, file, chmodRefusal, async () => {
+      saved = await onPlatform('linux', () =>
+        harness.api('/api/metrics/preferences', { sources: ['runtime'] }),
+      );
+    });
+    assertTemporaryChmod(calls, file, 'metrics preferences');
+    assert.equal(saved.status, 200);
+    assert.equal(fs.readFileSync(file, 'utf8'), '{"sources":["runtime"]}');
+    assert.deepEqual((await harness.api('/api/metrics/preferences')).body, {
+      sources: ['runtime'],
+    });
+    assert.deepEqual(leftovers(harness.storage, 'metrics-preferences.json'), []);
+  });
+
+  it('Scenario: Given a saved scanner policy on a POSIX platform when the volume refuses chmod on the next save then the save succeeds and the open policies and the policy file hold both entries', async t => {
+    const { state, session, target, file } = policyFixture(t);
+    const policies = createScannerPolicies(state);
+    policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FP-1');
+    const calls = await withChmod(t, file, chmodRefusal, () =>
+      onPlatform('linux', async () =>
+        policies.save(session, target('yarn.lock'), FOREVER, 'r', 'FP-2'),
+      ),
+    );
+    assertTemporaryChmod(calls, file, 'scanner policies');
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).length, 2);
+    assert.deepEqual(
+      policies.forSession(session).map(entry => entry.path),
+      ['package-lock.json', 'yarn.lock'],
+    );
+    assert.deepEqual(leftovers(state, 'reviewed-scanner-policies.json'), []);
+  });
+
+  it('Scenario: Given saved GitHub tracker settings on a POSIX platform when the volume refuses chmod on the next save then the route answers 200 and the settings file holds the new repository', async t => {
+    const harness = await startWorkbench(t, { integrations: { fetchImpl: trackerFetch } });
+    const file = path.join(harness.home, 'tracker-github.json');
+    const body = { token: TRACKER_TOKEN, repository: 'owner/repo' };
+    await harness.api('/api/issue-trackers/github/settings', body);
+    let saved;
+    const calls = await withChmod(t, file, chmodRefusal, async () => {
+      saved = await onPlatform('linux', () =>
+        harness.api('/api/issue-trackers/github/settings', { ...body, repository: 'owner/next' }),
+      );
+    });
+    assertTemporaryChmod(calls, file, 'tracker settings');
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.doesNotMatch(JSON.stringify(saved.body), /atomicWriterPinSecret/);
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).repository, 'owner/next');
     assert.deepEqual(leftovers(harness.home, 'tracker-github.json'), []);
   });
 

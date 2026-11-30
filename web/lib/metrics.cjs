@@ -394,7 +394,7 @@ function createDashboardStore(directory) {
   function persist() {
     if (!file) return;
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    writeFileAtomic(file, JSON.stringify(dashboards, null, 2));
+    writeFileAtomic(file, JSON.stringify(dashboards, null, 2), { ifModeRefused: 'continue' });
   }
   return {
     list: () => [DEFAULT_DASHBOARD, ...dashboards],

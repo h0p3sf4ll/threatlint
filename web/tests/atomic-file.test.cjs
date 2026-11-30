@@ -190,6 +190,39 @@ describe('Feature: writeFileAtomic replaces a file through a private temporary f
     });
   }
 
+  it("Scenario: Given ifModeRefused 'fail' and a chmodSync that throws EPERM when it writes then it fails before any rename exactly as with no options", t => {
+    const root = directory(t);
+    const file = path.join(root, 'store.json');
+    fs.writeFileSync(file, 'old');
+    t.mock.method(fs, 'chmodSync', () => {
+      throw Object.assign(new Error('injected EPERM'), { code: 'EPERM' });
+    });
+    assert.throws(
+      () => onPlatform('linux', () => writeFileAtomic(file, 'new', { ifModeRefused: 'fail' })),
+      { code: 'EPERM' },
+    );
+    assert.equal(fs.readFileSync(file, 'utf8'), 'old');
+    assert.deepEqual(leftovers(root), []);
+  });
+
+  it('Scenario: Given an empty options object when it writes then the bytes are written', t => {
+    const root = directory(t);
+    const file = path.join(root, 'store.json');
+    writeFileAtomic(file, 'x', {});
+    assert.equal(fs.readFileSync(file, 'utf8'), 'x');
+  });
+
+  for (const value of ['ignore', 'Continue', true, null, 0]) {
+    it(`Scenario: Given ifModeRefused ${JSON.stringify(value)} when it writes then a TypeError is thrown and nothing is created`, t => {
+      const root = directory(t);
+      const file = path.join(root, 'store.json');
+      const write = t.mock.method(fs, 'writeFileSync');
+      assert.throws(() => writeFileAtomic(file, 'x', { ifModeRefused: value }), TypeError);
+      assert.equal(write.mock.callCount(), 0);
+      assert.deepEqual(fs.readdirSync(root), []);
+    });
+  }
+
   it('Scenario: Given a failed rename and an unlink that also throws when it writes then the rename error is the one thrown', t => {
     const root = directory(t);
     const file = path.join(root, 'store.json');
@@ -215,6 +248,70 @@ describe('Feature: writeFileAtomic replaces a file through a private temporary f
       assert.equal(fs.lstatSync(file).isSymbolicLink(), false);
       assert.equal(fs.readFileSync(file, 'utf8'), 'inside');
       assert.equal(fs.readFileSync(outside, 'utf8'), 'outside');
+    },
+  );
+});
+
+describe("Feature: writeFileAtomic with ifModeRefused 'continue' saves on a volume that refuses file modes", () => {
+  for (const code of ['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']) {
+    it(`Scenario: Given an existing file and a chmodSync that throws ${code} when it writes then the rename goes ahead, the new bytes are on disk and no temporary file remains`, t => {
+      const root = directory(t);
+      const file = path.join(root, 'store.json');
+      fs.writeFileSync(file, 'old');
+      const chmod = t.mock.method(fs, 'chmodSync', () => {
+        throw Object.assign(new Error(`injected ${code}`), { code });
+      });
+      const rename = t.mock.method(fs, 'renameSync');
+      onPlatform('linux', () => writeFileAtomic(file, 'new', { ifModeRefused: 'continue' }));
+      assert.equal(chmod.mock.callCount(), 1);
+      assert.equal(rename.mock.callCount(), 1);
+      assert.equal(fs.readFileSync(file, 'utf8'), 'new');
+      assert.deepEqual(leftovers(root), []);
+    });
+  }
+
+  it('Scenario: Given an existing file and a chmodSync that throws EIO when it writes then the error surfaces before any rename, the old bytes stay and no temporary file remains', t => {
+    const root = directory(t);
+    const file = path.join(root, 'store.json');
+    fs.writeFileSync(file, 'old');
+    const failure = Object.assign(new Error('injected EIO'), { code: 'EIO' });
+    t.mock.method(fs, 'chmodSync', () => {
+      throw failure;
+    });
+    const rename = t.mock.method(fs, 'renameSync');
+    assert.throws(
+      () => onPlatform('linux', () => writeFileAtomic(file, 'new', { ifModeRefused: 'continue' })),
+      error => error === failure,
+    );
+    assert.equal(rename.mock.callCount(), 0);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'old');
+    assert.deepEqual(leftovers(root), []);
+  });
+
+  it('Scenario: Given a POSIX platform and a chmodSync that succeeds when it writes then the temporary file is still set to 0600 before the rename', t => {
+    const root = directory(t);
+    const file = path.join(root, 'store.json');
+    const order = [];
+    const { renameSync } = fs;
+    t.mock.method(fs, 'renameSync', (from, to) => {
+      order.push('rename');
+      return renameSync.call(fs, from, to);
+    });
+    t.mock.method(fs, 'chmodSync', (target, mode) => order.push(['chmod', mode]));
+    onPlatform('linux', () => writeFileAtomic(file, 'x', { ifModeRefused: 'continue' }));
+    assert.deepEqual(order, [['chmod', 0o600], 'rename']);
+  });
+
+  it(
+    'Scenario: Given POSIX and a process umask of 0277 when it writes then the file mode is exactly 0600',
+    { skip: process.platform === 'win32' && 'POSIX file modes are not enforced on Windows' },
+    t => {
+      const root = directory(t);
+      const file = path.join(root, 'store.json');
+      const previous = process.umask(0o277);
+      t.after(() => process.umask(previous));
+      writeFileAtomic(file, 'x', { ifModeRefused: 'continue' });
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     },
   );
 });

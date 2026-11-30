@@ -419,7 +419,7 @@ function createFindingIntelligenceStore({ directory } = {}) {
   function save(next) {
     if (file) {
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-      writeFileAtomic(file, JSON.stringify(next));
+      writeFileAtomic(file, JSON.stringify(next), { ifModeRefused: 'continue' });
     }
     state = next;
   }

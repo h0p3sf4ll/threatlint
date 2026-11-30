@@ -124,7 +124,9 @@ function createManagementStore(directory = null) {
         ? safe
         : { ...safe, encryptedToken: encrypt(token) };
     });
-    writeFileAtomic(file, JSON.stringify({ ...state, connections }, null, 2));
+    writeFileAtomic(file, JSON.stringify({ ...state, connections }, null, 2), {
+      ifModeRefused: 'continue',
+    });
   }
   function connection(id, { enabled = true, kind } = {}) {
     const value = typeof id === 'string' && state.connections.find(item => item.id === id);

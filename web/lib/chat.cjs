@@ -56,7 +56,9 @@ function createConversations({ store, reports, runtime, override }) {
 
   function persist() {
     if (!file) return;
-    writeFileAtomic(file, JSON.stringify([...conversations.values()], null, 2));
+    writeFileAtomic(file, JSON.stringify([...conversations.values()], null, 2), {
+      ifModeRefused: 'continue',
+    });
   }
 
   function summary({ id, sessionId, title, context, createdAt, updatedAt, messages }) {

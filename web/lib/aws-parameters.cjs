@@ -154,7 +154,7 @@ function createAwsParameters({
     const saved = validate(input);
     const previous = read();
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    writeFileAtomic(file, JSON.stringify(saved, null, 2));
+    writeFileAtomic(file, JSON.stringify(saved, null, 2), { ifModeRefused: 'continue' });
     if (
       saved.profile !== previous.profile ||
       saved.region !== previous.region ||

@@ -218,7 +218,7 @@ describe('Feature: profile stores are replaced through a temporary file', () => 
     }
   });
 
-  it('Scenario: Given each profile store already written when chmod fails then the error surfaces, the store file keeps its old bytes and no temporary file remains', async t => {
+  it('Scenario: Given each profile store already written on a POSIX platform when the volume refuses chmod with EPERM then the write succeeds, the store file holds the new bytes and no temporary file remains', async t => {
     const root = directory(t);
     const { stores, background } = profileStores(root);
     for (const store of stores) {
@@ -226,7 +226,31 @@ describe('Feature: profile stores are replaced through a temporary file', () => 
       await Promise.allSettled(background);
       const before = fs.readFileSync(store.file);
       const chmod = t.mock.method(fs, 'chmodSync', () => {
-        throw Object.assign(new Error('injected chmod failure'), { code: 'EPERM' });
+        throw Object.assign(new Error('injected chmod refusal'), { code: 'EPERM' });
+      });
+      await onPlatform('linux', async () => {
+        await store.write(2);
+        await Promise.allSettled(background);
+      });
+      const calls = chmod.mock.calls.filter(call =>
+        String(call.arguments[0]).startsWith(store.file),
+      ).length;
+      chmod.mock.restore();
+      assert.ok(calls >= 1, store.name);
+      assert.notDeepEqual(fs.readFileSync(store.file), before, store.name);
+      assert.deepEqual(leftovers(path.dirname(store.file)), [], store.name);
+    }
+  });
+
+  it('Scenario: Given each profile store already written when chmod fails with EIO then the error surfaces, the store file keeps its old bytes and no temporary file remains', async t => {
+    const root = directory(t);
+    const { stores, background } = profileStores(root);
+    for (const store of stores) {
+      await store.write(1);
+      await Promise.allSettled(background);
+      const before = fs.readFileSync(store.file);
+      const chmod = t.mock.method(fs, 'chmodSync', () => {
+        throw Object.assign(new Error('injected chmod failure'), { code: 'EIO' });
       });
       await assert.rejects(
         onPlatform('linux', () => store.write(2)),

@@ -58,7 +58,7 @@ function createScannerPolicies(directory) {
     next.push(record);
     if (next.length > 2000) throw new Error('Reviewed scanner policy limit reached');
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    writeFileAtomic(file, JSON.stringify(next));
+    writeFileAtomic(file, JSON.stringify(next), { ifModeRefused: 'continue' });
     entries = next;
     return true;
   }

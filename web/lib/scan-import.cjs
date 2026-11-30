@@ -2622,7 +2622,9 @@ function createScanImports({ store, reports, override, integrations = {} }) {
 
   function persist() {
     if (!index) return;
-    writeFileAtomic(index, JSON.stringify([...jobs.values()].slice(-MAX_JOBS), null, 2));
+    writeFileAtomic(index, JSON.stringify([...jobs.values()].slice(-MAX_JOBS), null, 2), {
+      ifModeRefused: 'continue',
+    });
   }
 
   function summary(job, withFindings = true) {

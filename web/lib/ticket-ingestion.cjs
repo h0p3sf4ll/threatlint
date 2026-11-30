@@ -346,7 +346,7 @@ function registerIssueTrackerRoutes(app, { scanImports, integrations = {} }) {
       await request(id, conn, route, { fetchImpl: integrations.fetchImpl || fetch });
       const file = configFile(id);
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-      writeFileAtomic(file, JSON.stringify(conn));
+      writeFileAtomic(file, JSON.stringify(conn), { ifModeRefused: 'continue' });
       return publicConfig(id);
     }),
   );
