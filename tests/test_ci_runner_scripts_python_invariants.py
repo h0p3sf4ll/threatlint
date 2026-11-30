@@ -1029,7 +1029,7 @@ def bitbucket(monkeypatch):
         response.status = 201
         return response
 
-    monkeypatch.setattr(module.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(module, "_urlopen", fake_urlopen)
     return SimpleNamespace(module=module, sent=sent)
 
 
@@ -1093,7 +1093,7 @@ def test_given_bitbucket_refuses_when_the_comment_is_posted_then_the_build_is_no
     def refuse(request, timeout=None):
         raise failure
 
-    monkeypatch.setattr(bitbucket.module.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(bitbucket.module, "_urlopen", refuse)
 
     assert bitbucket.module.main(_report(tmp_path, b"# Review\n")) == 0
 

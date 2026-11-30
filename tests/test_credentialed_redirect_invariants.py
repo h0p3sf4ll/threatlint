@@ -514,21 +514,49 @@ def bitbucket_poster(monkeypatch, tmp_path):
             sys.modules["bitbucket_pr_comment"] = saved
 
 
-def test_given_a_redirect_when_the_bitbucket_comment_is_posted_then_the_token_follows_it(
-    servers, bitbucket_poster, capsys
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_given_a_redirect_when_the_bitbucket_comment_is_posted_then_the_token_stays_put(
+    servers, bitbucket_poster, capsys, status
 ):
     start, seen, route_https = servers
     module, argv = bitbucket_poster
     elsewhere = start("elsewhere", lambda _path: (200, None, b"{}"))
-    start("origin", lambda path: (302, elsewhere + "/landed", b"redirect-body-marker"))
+    start("origin", lambda path: (status, elsewhere + "/landed", b"redirect-body-marker"))
     route_https("origin")
 
     assert module.main(argv) == 0
 
     comments = "/2.0/repositories/acme/app/pullrequests/9/comments"
     assert seen["origin"] == [("POST", comments, "Bearer " + BITBUCKET_TOKEN)]
-    assert seen["elsewhere"] == [("GET", "/landed", "Bearer " + BITBUCKET_TOKEN)]
-    assert capsys.readouterr().out == "PR comment posted (HTTP 200).\n"
+    assert seen["elsewhere"] == []
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == (
+        f"Bitbucket refused the PR comment (HTTP {status}); "
+        "check the token's Pull requests: Write permission.\n"
+    )
+
+
+def test_given_the_bitbucket_poster_when_it_opens_a_request_then_it_refuses_redirects(
+    bitbucket_poster, monkeypatch
+):
+    module, _argv = bitbucket_poster
+    built = []
+
+    class Opener:
+        def open(self, request, timeout):
+            return (request, timeout)
+
+    def build_opener(*handlers):
+        built.append(handlers)
+        return Opener()
+
+    monkeypatch.setattr(module.urllib.request, "build_opener", build_opener)
+
+    assert module._urlopen("request", timeout=30) == ("request", 30)
+    ((handler,),) = built
+    assert isinstance(handler, module._NoRedirect)
+    assert handler.redirect_request(None, None, 302, "Found", {}, "https://elsewhere.test/") is None
 
 
 def _azure_comment_python():

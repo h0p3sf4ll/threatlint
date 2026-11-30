@@ -64,6 +64,18 @@ def body_for(
     )
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuses every redirect: urllib would resend the Authorization header to wherever it points."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401 - urllib hook
+        return None
+
+
+def _urlopen(request, timeout):
+    # A 3xx then reaches main as the HTTPError it already reports; the response body is never read.
+    return urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout)  # noqa: S310 - fixed Bitbucket API host
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--report", required=True)
@@ -126,7 +138,7 @@ def main(argv=None) -> int:
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - fixed Bitbucket API host
+        with _urlopen(request, timeout=30) as response:
             print(f"PR comment posted (HTTP {response.status}).")
     except urllib.error.HTTPError as exc:
         print(
