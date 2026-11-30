@@ -13,6 +13,7 @@ from threatlint.dast_evidence import redact_response, redact_text
 from threatlint.dast_passive import passive_checks
 from threatlint.dast_probe import assess
 from threatlint.dast_requests import PROBE_ORIGIN, _request, plan_requests
+from threatlint.redteam.credentials import redact_resolved
 
 MAX_PROBES = 400          # hard ceiling on probe requests per assessment
 MAX_PARAMS_PER_RULE = 4   # targeted parameters per active rule per endpoint
@@ -59,6 +60,8 @@ def assess_endpoint(state: dict, env, ruleset, endpoint: dict, run_id: str, budg
     passive_rules = {rule.id: rule for rule in applicable if not rule.applies.get("needs_param")}
     active_rules = [rule for rule in applicable if rule.applies.get("needs_param")]
     findings: list[dict] = []
+    # The learned store outlives the run: redact resolved credentials before a signal is recorded and cut.
+    resolved = state.get("_resolved") or {}
 
     # One baseline round serves every passive rule for this endpoint.
     if passive_rules:
@@ -77,7 +80,7 @@ def assess_endpoint(state: dict, env, ruleset, endpoint: dict, run_id: str, budg
         for rule_id, rule in passive_rules.items():
             hits = hit_rules.get(rule_id, [])
             signal = "; ".join(item["observation"] for item in hits) if hits else "not observed"
-            ruleset.record(rule_id, endpoint, bool(hits), signal, run_id)
+            ruleset.record(rule_id, endpoint, bool(hits), redact_resolved(signal, resolved), run_id)
             if hits:
                 findings.append(_candidate(rule, endpoint, "", [item["observation"] for item in hits], responses, run_id))
 
@@ -94,7 +97,7 @@ def assess_endpoint(state: dict, env, ruleset, endpoint: dict, run_id: str, budg
             responses = env.probe(state, requests)
             result = assess(finding, requests, responses, run_id)
             confirmed = result["observed"] is True
-            ruleset.record(rule.id, endpoint, confirmed, "; ".join(result["signals"][:3]), run_id)
+            ruleset.record(rule.id, endpoint, confirmed, redact_resolved("; ".join(result["signals"][:3]), resolved), run_id)
             if confirmed:
                 findings.append(_candidate(rule, endpoint, parameter, result["signals"], responses, run_id))
     return findings

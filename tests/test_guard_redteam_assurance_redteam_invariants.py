@@ -439,6 +439,31 @@ def test_given_resolved_credentials_when_provisioned_then_the_state_file_written
     assert state["_resolved"] == {"TOKEN": SECRET}
 
 
+# The learned ruleset store outlives the run, so a resolved credential the app echoes into a probe
+# signal is redacted before the signal is recorded and cut to 200 characters: neither the value
+# nor a partial value left by the cut lands in the store.
+@pytest.mark.parametrize(
+    "headers",
+    [
+        [["set-cookie", f"{SECRET}=1; Path=/"]],
+        [["server", "s" * 28 + SECRET], ["x-powered-by", "Express/4.0 " + "y" * 68]],
+    ],
+    ids=["echoed-in-a-cookie-name", "cut-inside-the-value"],
+)
+def test_given_an_app_echoing_a_credential_when_assessed_then_the_ruleset_store_holds_no_value(
+    tmp_path, fake_repo, removed, creds_config, headers
+):
+    env = FakeEnv(headers=[["content-type", "text/html"], *headers])
+
+    assert (
+        assessment.run(_args(tmp_path, credentials=creds_config({"TOKEN": SECRET})), env=env) == 0
+    )
+
+    raw = _read(tmp_path / "ruleset.json")
+    assert SECRET[:8] not in raw
+    assert "<resolved-credential>" in raw
+
+
 def _finding_with(text):
     return {
         "rule_id": "RT-RT-XSS",
