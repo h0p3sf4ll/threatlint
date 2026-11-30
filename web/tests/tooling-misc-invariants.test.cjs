@@ -501,31 +501,63 @@ describe('Feature: VS Code explain asks before any source leaves the editor', ()
 });
 
 describe('Feature: VS Code settings that choose binaries and URLs', () => {
-  // Defect, pinned as it is today: executable, claudeExecutable and workbenchUrl declare no
-  // scope, so a repository's .vscode/settings.json can choose the binary or URL; no
-  // untrustedWorkspaces capability is declared and openWorkbench opens any scheme.
-  it('Scenario: Given the manifest when read then the binary and URL settings are unscoped', () => {
+  // A repository's .vscode/settings.json must not choose the program the extension runs or the
+  // URL it opens: those settings are machine-scoped, restricted in untrusted workspaces, and the
+  // workbench command opens only http(s) URLs.
+  const SETTINGS_THAT_CHOOSE = ['executable', 'claudeExecutable', 'workbenchUrl'];
+
+  it('Scenario: Given the manifest when read then the binary and URL settings are machine-scoped', () => {
     const file = path.join(VSCODE_DIR, 'package.json');
     const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
     const properties = manifest.contributes.configuration.properties;
 
-    for (const key of ['executable', 'claudeExecutable', 'workbenchUrl']) {
-      assert.equal(properties[`threatlint.${key}`].scope, undefined, key);
+    for (const key of SETTINGS_THAT_CHOOSE) {
+      assert.equal(properties[`threatlint.${key}`].scope, 'machine', key);
     }
-    assert.equal(manifest.capabilities, undefined);
+    const untrusted = manifest.capabilities.untrustedWorkspaces;
+    assert.equal(untrusted.supported, 'limited');
+    assert.equal(typeof untrusted.description, 'string');
+    const restricted = SETTINGS_THAT_CHOOSE.map(key => `threatlint.${key}`);
+    assert.deepEqual([...untrusted.restrictedConfigurations].sort(), restricted.sort());
     assert.deepEqual(manifest.activationEvents, ['onStartupFinished']);
   });
 
-  it('Scenario: Given a non-HTTP workbench URL when opened then it is passed through', async t => {
-    const state = extensionState();
-    state.settings.workbenchUrl = 'file:///etc/hosts';
-    const { commands } = loadExtension(t, state);
+  const refusedUrls = [
+    'file:///etc/hosts',
+    'javascript:alert(1)',
+    'vscode://ms-vscode.remote/open',
+    'command:workbench.action.terminal.new',
+    ' http://127.0.0.1:3000',
+    'http:127.0.0.1',
+    '',
+    undefined,
+  ];
+  for (const url of refusedUrls) {
+    it(`Scenario: Given the workbench URL ${JSON.stringify(url)} when opened then it is refused`, async t => {
+      const state = extensionState();
+      state.settings.workbenchUrl = url;
+      const { commands } = loadExtension(t, state);
 
-    await commands.get('threatlint.openWorkbench')();
+      await commands.get('threatlint.openWorkbench')();
 
-    const opened = state.log.filter(entry => entry[0] === 'open');
-    assert.deepEqual(opened, [['open', 'file:///etc/hosts']]);
-  });
+      assert.deepEqual(state.log.filter(entry => entry[0] === 'open'), []);
+      const errors = state.log.filter(entry => entry[0] === 'error');
+      const message = 'Threatlint: threatlint.workbenchUrl must be an http:// or https:// URL.';
+      assert.deepEqual(errors, [['error', message]]);
+    });
+  }
+
+  for (const url of ['http://127.0.0.1:3000', 'HTTPS://workbench.example.test/app']) {
+    it(`Scenario: Given the workbench URL ${url} when opened then it is opened`, async t => {
+      const state = extensionState();
+      state.settings.workbenchUrl = url;
+      const { commands } = loadExtension(t, state);
+
+      await commands.get('threatlint.openWorkbench')();
+
+      assert.deepEqual(state.log.filter(entry => entry[0] === 'open'), [['open', url]]);
+    });
+  }
 });
 
 describe('Feature: VS Code Claude configuration and requests', () => {

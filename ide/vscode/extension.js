@@ -222,7 +222,11 @@ function activate(context) {
     vscode.commands.registerCommand('threatlint.explainFinding', explainFinding),
     vscode.commands.registerCommand('threatlint.scanWorkspace', scanWorkspace),
     vscode.commands.registerCommand('threatlint.scanFile', () => vscode.window.activeTextEditor && scanDocument(vscode.window.activeTextEditor.document)),
-    vscode.commands.registerCommand('threatlint.openWorkbench', () => vscode.env.openExternal(vscode.Uri.parse(config().get('workbenchUrl')))),
+    vscode.commands.registerCommand('threatlint.openWorkbench', () => {
+      const url = String(config().get('workbenchUrl') ?? '');
+      if (!/^https?:\/\//i.test(url)) return vscode.window.showErrorMessage('Threatlint: threatlint.workbenchUrl must be an http:// or https:// URL.');
+      return vscode.env.openExternal(vscode.Uri.parse(url));
+    }),
     vscode.commands.registerCommand('threatlint.installInstructions', () => {
       const folder = vscode.workspace.workspaceFolders?.[0];
       if (!folder) return vscode.window.showWarningMessage('Open a folder first.');

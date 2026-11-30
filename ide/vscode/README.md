@@ -54,6 +54,11 @@ See the [suppression policy](../../docs/ide.md#suppression-policy).
 | `threatlint.claudeExecutable` | `claude` | Claude CLI path |
 | `threatlint.workbenchUrl` | `http://127.0.0.1:3000` | Already-running Workbench |
 
+`threatlint.executable`, `threatlint.claudeExecutable` and `threatlint.workbenchUrl` are
+machine settings: set them in your user settings, because a workspace's
+`.vscode/settings.json` cannot change them. The Workbench command opens only `http://` or
+`https://` URLs.
+
 ## Troubleshooting
 
 | Symptom | Next action |

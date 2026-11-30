@@ -11,6 +11,13 @@
   "main": "./extension.js",
   "scripts": { "test": "node --test test/models.test.js" },
   "activationEvents": ["onStartupFinished"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In an untrusted workspace the CLI paths and Workbench URL come only from your user settings.",
+      "restrictedConfigurations": ["threatlint.executable", "threatlint.claudeExecutable", "threatlint.workbenchUrl"]
+    }
+  },
   "contributes": {
     "commands": [
       { "command": "threatlint.scanWorkspace", "title": "Threatlint: Scan workspace" },
@@ -23,11 +30,11 @@
     "configuration": {
       "title": "Threatlint",
       "properties": {
-        "threatlint.executable": { "type": "string", "default": "threatlint", "description": "Path to the threatlint CLI (pip install threatlint)." },
+        "threatlint.executable": { "type": "string", "default": "threatlint", "scope": "machine", "description": "Path to the threatlint CLI (pip install threatlint)." },
         "threatlint.scanOnSave": { "type": "boolean", "default": true, "description": "Run threatlint guard when a file is saved." },
         "threatlint.scanOnOpen": { "type": "boolean", "default": true, "description": "Run threatlint guard when a file is opened." },
-        "threatlint.workbenchUrl": { "type": "string", "default": "http://127.0.0.1:3000", "description": "Local Threatlint Workbench URL (start it with `npm --prefix web start`)." },
-        "threatlint.claudeExecutable": { "type": "string", "default": "claude", "description": "Path to the Claude Code CLI used when Claude is signed in locally without an API key." },
+        "threatlint.workbenchUrl": { "type": "string", "default": "http://127.0.0.1:3000", "scope": "machine", "description": "Local Threatlint Workbench URL (start it with `npm --prefix web start`)." },
+        "threatlint.claudeExecutable": { "type": "string", "default": "claude", "scope": "machine", "description": "Path to the Claude Code CLI used when Claude is signed in locally without an API key." },
         "threatlint.minimumSeverity": { "type": "string", "enum": ["info", "low", "medium", "high", "critical"], "default": "low", "description": "Hide findings below this severity." }
       }
     }
