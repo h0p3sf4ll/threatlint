@@ -135,14 +135,14 @@ describe('Feature: Workbench modules keep their exports', () => {
 
 /** Which SDK families requiring each module puts in require.cache. */
 const LOADS = {
-  './server.js': { anthropic: false, mcp: true, zod: true },
+  './server.js': { anthropic: false, mcp: false, zod: false },
   './lib/providers.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/pipeline.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/chat.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/scan-import.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/model-discovery.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/model-preferences.cjs': { anthropic: false, mcp: false, zod: false },
-  './lib/mcp.cjs': { anthropic: false, mcp: true, zod: true },
+  './lib/mcp.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/agents.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/tools.cjs': { anthropic: false, mcp: false, zod: false },
 };
@@ -476,4 +476,127 @@ describe('Feature: the Anthropic SDK loads on the first Claude run', () => {
     );
     assert.deepEqual(seen, { message: 'Cancelled' });
   });
+});
+
+/**
+ * Child code: an Express app with the MCP routes on loopback, plus `post(body)` and `initialize()`.
+ * `globalThis.brokenModule` names one SDK specifier whose load fails, with a path, while it is set.
+ */
+const MCP_APP = `
+  const Module = require('node:module');
+  const resolveFilename = Module._resolveFilename;
+  Module._resolveFilename = function (request, ...rest) {
+    if (request === globalThis.brokenModule) {
+      const error = new Error("Cannot find module '" + request + "'" + String.fromCharCode(10) + '- ' + __filename);
+      error.code = 'MODULE_NOT_FOUND';
+      throw error;
+    }
+    return resolveFilename.call(this, request, ...rest);
+  };
+  const express = require('express');
+  const { registerMcpRoutes } = require('./lib/mcp.cjs');
+  const app = express();
+  app.use(express.json());
+  registerMcpRoutes(app, {
+    store: { sessions: new Map() },
+    reports: { metadata: value => value, read: () => ({}) },
+    intelligence: {},
+  });
+  const listener = app.listen(0, '127.0.0.1');
+  // Print, then let the process end on its own: process.exit with fetch sockets open trips a libuv assertion on Windows.
+  const finish = value => {
+    console.log(JSON.stringify(value));
+    listener.closeAllConnections();
+    listener.close();
+  };
+  const url = () => 'http://127.0.0.1:' + listener.address().port + '/api/mcp';
+  const post = body =>
+    fetch(url(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify(body),
+    });
+  const initialize = () =>
+    post({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'pin', version: '1' } },
+    });
+`;
+
+describe('Feature: the MCP SDK and zod load on the first MCP request', () => {
+  it('Scenario: Given the MCP routes, when GET /api/mcp is requested, then it answers 405 without loading the SDK, and the first initialize loads it and answers statelessly', t => {
+    const { seen } = runChild(
+      t,
+      `${HEAVY}${MCP_APP}
+        listener.once('listening', async () => {
+          const get = await fetch(url());
+          const refused = {
+            status: get.status,
+            allow: get.headers.get('allow'),
+            body: await get.json(),
+            heavy: heavy(),
+          };
+          const response = await initialize();
+          const initialized = {
+            status: response.status,
+            session: response.headers.has('mcp-session-id'),
+            name: (await response.json()).result.serverInfo.name,
+            heavy: heavy(),
+          };
+          finish({ refused, initialized });
+        });
+      `,
+    );
+    assert.deepEqual(seen.refused, {
+      status: 405,
+      allow: 'POST',
+      body: {
+        jsonrpc: '2.0',
+        error: { code: -32000, message: 'Use Streamable HTTP POST; this endpoint is stateless.' },
+        id: null,
+      },
+      heavy: { anthropic: false, mcp: false, zod: false },
+    });
+    assert.deepEqual(seen.initialized, {
+      status: 200,
+      session: false,
+      name: 'threatlint',
+      heavy: { anthropic: false, mcp: true, zod: true },
+    });
+  });
+
+  for (const broken of [
+    '@modelcontextprotocol/sdk/server/mcp.js',
+    '@modelcontextprotocol/sdk/server/streamableHttp.js',
+    'zod',
+  ]) {
+    it(`Scenario: Given ${broken} cannot be loaded, when nine MCP requests are posted in turn, then each gets the MCP 500 body, none is refused as busy, and a request after the repair succeeds`, t => {
+      const { seen } = runChild(
+        t,
+        `${MCP_APP}
+          globalThis.brokenModule = ${JSON.stringify(broken)};
+          listener.once('listening', async () => {
+            const failures = [];
+            for (let index = 0; index < 9; index++) {
+              const response = await initialize();
+              failures.push({ status: response.status, body: await response.json() });
+            }
+            globalThis.brokenModule = null;
+            const repaired = (await initialize()).status;
+            finish({ failures, repaired });
+          });
+        `,
+      );
+      assert.deepEqual(
+        seen.failures,
+        Array.from({ length: 9 }, () => ({
+          status: 500,
+          body: { error: 'MCP request could not complete' },
+        })),
+      );
+      assert.equal(seen.repaired, 200);
+    });
+  }
 });

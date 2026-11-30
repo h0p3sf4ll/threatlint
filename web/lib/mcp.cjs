@@ -1,18 +1,28 @@
 'use strict';
 
-const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
-const {
-  StreamableHTTPServerTransport,
-} = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
-const { z } = require('zod');
 const { AGENTS, SKILLS, publicAgent } = require('./agents.cjs');
 const { executeTool } = require('./tools.cjs');
 
 const MAX_RESULT_BYTES = 2 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 36 * 1024 * 1024;
 
+/**
+ * The MCP SDK and zod load on the first MCP use, not with this module: the Workbench registers the MCP routes in
+ * every process, and most never receive an MCP request. Specifiers stay string literals so they resolve from web/,
+ * never from a workspace directory.
+ */
+function loadMcpSdk() {
+  const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
+  const {
+    StreamableHTTPServerTransport,
+  } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
+  const { z } = require('zod');
+  return { McpServer, StreamableHTTPServerTransport, z };
+}
+
 /** Protocol instances are transport-local; jobs and authorization scope live in profile services. */
 function createMcpServer(dependencies) {
+  const { McpServer, z } = loadMcpSdk();
   const { store, intelligence, reports, workspaces, reviews, sources } = dependencies;
   const activity = dependencies.mcpActivity || { active: 0 };
   const server = new McpServer(
@@ -343,9 +353,16 @@ function registerMcpRoutes(app, dependencies) {
     if (active >= 8) return res.status(429).json({ error: 'Too many concurrent MCP requests' });
     if (Buffer.byteLength(JSON.stringify(req.body || {})) > MAX_REQUEST_BYTES)
       return res.status(413).json({ error: 'MCP request is too large' });
+    // Load before admission: a failed load must not hold one of the eight slots.
+    let sdk;
+    try {
+      sdk = loadMcpSdk();
+    } catch {
+      return res.status(500).json({ error: 'MCP request could not complete' });
+    }
     active++;
     const server = createMcpServer(dependencies);
-    const transport = new StreamableHTTPServerTransport({
+    const transport = new sdk.StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
     });
