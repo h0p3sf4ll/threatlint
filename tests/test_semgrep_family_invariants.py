@@ -32,6 +32,7 @@ from threatlint import semgrep_platform as sp
 from threatlint import servicenow as sn
 from threatlint.avit_report import ResolveError
 from threatlint.avit_tuning import repairable_rule_error
+from threatlint.kernel import secret_store
 
 TOKEN = "synthetic-semgrep-token-0123456789"
 API = "https://semgrep.example"
@@ -258,6 +259,7 @@ def test_given_an_os_when_the_token_file_is_written_then_it_is_created_owner_onl
 ):
     view = OsView(name)
     monkeypatch.setattr(sp, "os", view)
+    monkeypatch.setattr(secret_store, "os", view)  # the shared writer save_token may use
 
     sp.save_token(TOKEN)
 

@@ -14,6 +14,7 @@ import pytest
 
 from threatlint import ado_login, bitbucket_login as bl, github_app, gitlab_login as gl, org_config
 from threatlint.cli import build_parser
+from threatlint.kernel import secret_store
 
 ADO_PAT = "synthetic-ado-pat-value-0123456789"
 GITLAB_TOKEN = "gltest-synthetic-token-123"
@@ -148,10 +149,14 @@ STORE_WRITERS = [
 
 
 def _os_view(module, monkeypatch, name: str, chmods: list) -> None:
-    """Swap the module's os for a view with another os.name; chmod only records its arguments."""
+    """Swap os for a view with another os.name in the module and the shared store writer.
+
+    chmod only records its arguments.
+    """
     names = {key: getattr(os, key) for key in dir(os) if not key.startswith("__")}
-    view = {**names, "name": name, "chmod": lambda *args: chmods.append(args)}
-    monkeypatch.setattr(module, "os", types.SimpleNamespace(**view))
+    view = types.SimpleNamespace(**{**names, "name": name, "chmod": lambda *a: chmods.append(a)})
+    monkeypatch.setattr(module, "os", view)
+    monkeypatch.setattr(secret_store, "os", view)
 
 
 @pytest.mark.parametrize("module,save", STORE_WRITERS)

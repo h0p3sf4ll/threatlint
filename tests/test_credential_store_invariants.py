@@ -25,6 +25,7 @@ from threatlint import ado_login, org_config, setup_wizard
 from threatlint import bitbucket_login as bl
 from threatlint import gitlab_login as gl
 from threatlint import semgrep_platform as sp
+from threatlint.kernel import secret_store
 from threatlint.sidekick import clients
 
 PAT = "synthetic-ado-pat-0123456789"
@@ -263,6 +264,7 @@ def test_given_an_os_when_the_setup_wizard_saves_servicenow_then_it_is_created_o
 ):
     view = _OsView(name)
     monkeypatch.setattr(setup_wizard, "os", view)
+    monkeypatch.setattr(secret_store, "os", view)  # the shared writer the wizard may use
     path = setup_wizard._save_servicenow("https://acme.service-now.com", "client", TOKEN)
     assert view.opened == [(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)]
     assert view.chmods == [(path, stat.S_IRUSR | stat.S_IWUSR)] * chmods
