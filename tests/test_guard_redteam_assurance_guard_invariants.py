@@ -42,14 +42,36 @@ def test_given_a_file_suppression_naming_all_when_scanned_then_it_suppresses_not
     assert _ids(scan_text(text, language="python")) == ["TL-PY-EVAL"]
 
 
-# Defect, pinned as it is today: "ALL" has no word boundary, so a reason that starts with "ALL"
-# (here "ALLOWLISTED") parses as the ALL rule list and silences every rule on the line.
-def test_given_a_reason_starting_with_all_letters_when_scanned_then_every_rule_is_suppressed():
-    line = TWO_RULE_LINE + "  # threatlint-ignore: ALLOWLISTED by review"
+# Only the exact token ALL means every rule. A reason or word that merely starts with the letters
+# ALL is not a rule list, so the line is not suppressed and both rules still fire.
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "# threatlint-ignore: ALLOWLISTED by review",
+        "# threatlint-ignore: ALL-RULES by review",
+        "# threatlint-ignore: ALL_RULES by review",
+        "# threatlint-ignore:ALLOW by review",
+        "# threatlint-ignore: ALL: by review",
+    ],
+)
+def test_given_a_reason_starting_with_all_letters_when_scanned_then_no_rule_is_suppressed(comment):
+    line = TWO_RULE_LINE + "  " + comment
     unsuppressed = _ids(scan_text(TWO_RULE_LINE, language="python"))
 
     assert unsuppressed == ["TL-PY-EVAL", "TL-PY-PICKLE"]
+    assert _ids(scan_text(line, language="python")) == unsuppressed
+
+
+def test_given_the_all_token_followed_by_a_comma_when_scanned_then_all_rules_are_silenced():
+    line = TWO_RULE_LINE + "  # threatlint-ignore: ALL, generated fixture"
+
     assert scan_text(line, language="python") == []
+
+
+def test_given_a_named_rule_then_a_reason_starting_with_all_when_scanned_then_only_it_is_silenced():
+    line = TWO_RULE_LINE + "  # threatlint-ignore: TL-PY-EVAL ALLOWLISTED by review"
+
+    assert _ids(scan_text(line, language="python")) == ["TL-PY-PICKLE"]
 
 
 # Defect, pinned as it is today: code after a bare "threatlint-ignore" token (no rule, no reason) is

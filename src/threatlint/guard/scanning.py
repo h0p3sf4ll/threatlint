@@ -35,7 +35,7 @@ MAX_FILE_BYTES = 1_000_000
 MAX_LINE_CHARS = 4000
 SNIPPET_CHARS = 200
 FILE_SUPPRESSION_LINES = 10
-SUPPRESS = re.compile(r"threatlint-ignore:\s*((?:(?:TL-[A-Z0-9-]+|ALL)[\s,]*)+)(\S.*)?$")
+SUPPRESS = re.compile(r"threatlint-ignore:\s*((?:(?:TL-[A-Z0-9-]+|ALL(?![^\s,]))[\s,]*)+)(\S.*)?$")
 SUPPRESS_FILE = re.compile(r"threatlint-ignore-file:\s*((?:(?:TL-[A-Z0-9-]+|ALL)[\s,]*)+)(\S.*)$")
 
 
