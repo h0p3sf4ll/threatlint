@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from threatlint import agent_runner, avit_repositories
+from threatlint import agent_runner, avit_repositories, servicenow_checkout
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGED_SCRIPTS = ROOT / "src" / "threatlint" / "data" / "scripts"
@@ -275,6 +275,43 @@ def test_given_the_ado_lookups_when_they_open_a_request_then_they_refuse_redirec
     [handlers] = built
     assert any(isinstance(handler, urllib.request.HTTPRedirectHandler) for handler in handlers)
     assert [h._context for h in handlers if isinstance(h, urllib.request.HTTPSHandler)] == [context]
+
+
+# ── Azure DevOps Items API folder download ────────────────────────────────────
+
+
+def test_defect_pinned_as_it_is_today_given_a_redirect_when_a_folder_is_downloaded_then_the_credential_follows(
+    servers, tmp_path
+):
+    """Defect, pinned as it is today: the folder download follows a redirect with the credential.
+
+    Whether Azure DevOps ever answers an Items API download with a redirect to another host is not
+    known here, so this path is a recorded exception until that is decided."""
+    start, seen, route_https = servers
+
+    def items(path):
+        if "scopePath" in path:
+            return 200, None, b'{"value": [{"path": "/src/A.cls"}]}'
+        return 200, None, b"public class A {}"
+
+    elsewhere = start("elsewhere", items)
+    start("origin", _redirect_to(elsewhere))
+    route_https("origin")
+    target = {
+        "clone_url": "https://dev.azure.com/o/p/_git/r",
+        "web_url": "https://dev.azure.com/o/p/_git/r",
+        "branch": "",
+        "organization": "o",
+    }
+    servicenow_checkout.ado_folder_download(
+        target,
+        str(tmp_path / "co"),
+        "src/A.cls",
+        git_credential=lambda *a: (BASIC, "store"),
+        error_type=RuntimeError,
+    )
+    assert (tmp_path / "co" / "src" / "A.cls").read_bytes() == b"public class A {}"
+    assert [auth for _m, _p, auth in seen["elsewhere"]] == [BASIC, BASIC]
 
 
 # ── PR chat script HTTP helper ────────────────────────────────────────────────
