@@ -1,0 +1,25 @@
+# Editors that read EditorConfig match what the formatters produce (Prettier for JavaScript, Ruff for Python).
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+
+[*.{js,cjs,mjs,json,yml,yaml,css,html}]
+indent_style = space
+indent_size = 2
+
+[*.{js,cjs,mjs}]
+max_line_length = 100
+
+[*.py]
+indent_style = space
+indent_size = 4
+max_line_length = 100
+
+# Fixtures and golden files keep their exact bytes.
+[{tests/fixtures/**,web/tests/fixtures/**,**/golden/**}]
+insert_final_newline = unset
+end_of_line = unset
+charset = unset

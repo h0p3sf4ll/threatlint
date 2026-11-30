@@ -5,3 +5,11 @@
 78fa9a0cfd96d98fca7d7c2405379107a46c0112
 # Format: Python tests (Ruff, nothing else)
 fd90458ba194bf683077bacc4bea51d573ec71f3
+# Format: Workbench server, desktop shell and scripts (Prettier, nothing else)
+259ab770b24a35479d61752ab4402b43b39133a7
+# Format: Workbench front end (Prettier, nothing else)
+abee3361e0218a145fed545d24f5a05a357b2388
+# Format: Workbench tests (Prettier, nothing else)
+531e9bdcc5cc3f2ea0e3496ac4be20523cb9e7fa
+# Format: Teams bot, VS Code extension, docs scripts and workflow scripts (Prettier, nothing else)
+2afadbe08b7c067dd6c8ab75fa3fcdd3bd9a3b43
