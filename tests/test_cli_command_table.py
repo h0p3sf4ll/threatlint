@@ -71,3 +71,25 @@ def test_given_a_registration_function_patched_on_cli_when_the_parser_builds_the
     monkeypatch.setattr(cli, "_add_list_parser", lambda sub: calls.append(1) or original(sub))
     cli.build_parser()
     assert calls == [1]
+
+
+def test_given_handlers_patched_on_cli_after_import_when_looked_up_then_the_patches_are_returned(
+    cli, monkeypatch
+):
+    def fake_run(args):
+        return 0
+
+    def fake_ado(args):
+        return 0
+
+    monkeypatch.setattr(cli, "cmd_run", fake_run)
+    monkeypatch.setattr(cli, "_cmd_ado", fake_ado)
+    assert cli._handler_for("run") is fake_run
+    assert cli._handler_for("ado") is fake_ado
+
+
+@pytest.mark.parametrize(
+    "command", [None, "", "dojo", "detect-2shell", "a-plugin-command", "cmd_run"]
+)
+def test_given_a_command_without_a_table_handler_when_looked_up_then_none_is_returned(cli, command):
+    assert cli._handler_for(command) is None

@@ -14,7 +14,7 @@ from threatlint.servicenow import (
     ServiceNowError,
     add_avit_arguments,
     add_avit_parser as add_avit_parser,
-    cmd_avit,
+    cmd_avit as cmd_avit,
 )
 from threatlint.skills import agent_prompt
 
@@ -655,6 +655,13 @@ _COMMANDS: tuple[_Command, ...] = (
     _Command((("security-scanner",),), "_add_security_scanner_parser"),
     _Command((("detect-xshell", "detect-2shell", "detect-4shell"),), "_add_detect_xshell_parser"),
 )
+_HANDLERS = {
+    name: command.handler
+    for command in _COMMANDS
+    if command.handler
+    for names in command.names
+    for name in names
+}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -766,10 +773,14 @@ def _cmd_orchestrator(args: argparse.Namespace) -> int:
     return cmd_orchestrator(args)
 
 
-def main() -> None:
-    from threatlint.guard import cmd_guard
-    from threatlint.ide import cmd_ide
+def _handler_for(command: str | None):
+    """The table's handler for a top-level command, looked up now so patches on cli apply; None when the
+    parser's integration_handler default (or nothing) dispatches it."""
+    name = _HANDLERS.get(command or "")
+    return globals()[name] if name else None
 
+
+def main() -> None:
     # Windows consoles on legacy code pages cannot encode ✓ / →; substitute rather than crash.
     # Pipes (the Workbench, CI) read UTF-8, so write UTF-8 to them rather than the ANSI code page.
     for stream in (sys.stdout, sys.stderr):
@@ -786,31 +797,8 @@ def main() -> None:
         # Each CLI invocation is its own process; nested clone/Sidekick credential
         # lookups must use the same selected profile as ServiceNow and Semgrep.
         os.environ["THREATLINT_AWS_PROFILE"] = args.aws_profile
-    commands = {
-        "guard": cmd_guard,
-        "ide": cmd_ide,
-        "run": cmd_run,
-        "install": cmd_install,
-        "list": cmd_list,
-        "uninstall": cmd_uninstall,
-        "avit": cmd_avit,
-        "aws": _cmd_aws,
-        "ado": _cmd_ado,
-        "bitbucket": _cmd_bitbucket,
-        "gitlab": _cmd_gitlab,
-        "github": _cmd_github,
-        "semgrep": _cmd_semgrep,
-        "setup": _cmd_setup,
-        "sctask": _cmd_sctask,
-        "isst": _cmd_isst,
-        "one-pager": _cmd_one_pager,
-        "sidekick": _cmd_sidekick,
-        "orchestrator": _cmd_orchestrator,
-        "redteam": _cmd_redteam,
-        "assure": _cmd_assure,
-    }
     # Integration commands (built-in and plugin) register their own handler.
-    handler = commands.get(args.command) or getattr(args, "integration_handler", None)
+    handler = _handler_for(args.command) or getattr(args, "integration_handler", None)
     if handler is None:
         parser.print_help()
         sys.exit(0)
