@@ -58,6 +58,8 @@ _BLOCKED_OPTION_PREFIXES = ("-exec", "-ok", "-delete", "-fprint", "-fprintf", "-
                             "--ext-diff", "--textconv", "--no-index", "--files", "-L", "--dereference",
                             "--git-dir", "--work-tree")
 _BLOCKED_OPTIONS = frozenset({"-o", "-f", "-C", "-c"})
+_SYMLINK_FOLLOWING_OPTIONS = ("-follow", "--der")
+_SYMLINK_FOLLOWING_FLAGS = {"grep": "R", "ls": "L"}
 _SAFE_ENV_KEYS = frozenset({"PATH", "HOME", "LANG", "SYSTEMROOT", "WINDIR"})
 
 
@@ -91,6 +93,13 @@ def _check_bash_command(args: list[str]) -> None:
         raise ValueError("command not permitted — use Read, Grep, or Glob for source inspection")
 
 
+def _check_symlink_following(program: str, argument: str) -> None:
+    flag = _SYMLINK_FOLLOWING_FLAGS.get(program)
+    in_cluster = flag is not None and argument.startswith("-") and not argument.startswith("--") and flag in argument
+    if in_cluster or argument.startswith(_SYMLINK_FOLLOWING_OPTIONS):
+        raise ValueError("command not permitted — unsafe inspection option")
+
+
 def _check_bash_argument(repo_root: str, argument: str) -> None:
     if argument.startswith(_BLOCKED_OPTION_PREFIXES) or argument in _BLOCKED_OPTIONS:
         raise ValueError("command not permitted — unsafe inspection option")
@@ -116,6 +125,7 @@ def _validate_bash(repo_root: str, command: str) -> list[str]:
         raise ValueError("command not permitted")
     _check_bash_command(args)
     for argument in args[1:]:
+        _check_symlink_following(args[0], argument)
         _check_bash_argument(repo_root, argument)
     return _harden_git(args) if args[0] == "git" else args
 

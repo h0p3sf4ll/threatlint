@@ -2,13 +2,12 @@
 
 Read, Bash, Grep and Glob stay inside the repository, run a narrow command policy with a scrubbed
 environment, and cap their output. These scenarios characterise today's behaviour, including the
-silent truncation and the Bash symlink gap, so a refactor cannot change it unnoticed.
+silent truncation, so a refactor cannot change it unnoticed.
 """
 
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 from types import SimpleNamespace
 
@@ -415,45 +414,62 @@ def test_given_a_model_tool_call_when_dispatched_then_handlers_coerce_or_refuse(
     assert agent_tools._execute_tool(str(repo), name, arguments) == expected
 
 
-@pytest.mark.parametrize("command", ["grep -R token .", "grep -nR token .", "find . -follow"])
-def test_given_a_symlink_following_flag_when_validated_then_it_passes_today(repo, command):
-    # Defect, pinned as it is today: -R and -follow dereference symlinks yet pass the policy.
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -R token .",
+        "grep -nR token .",
+        "grep -Rn token .",
+        "grep -iRl token src",
+        "grep --dereference-recursive token .",
+        "grep --deref token .",
+        "grep --der token .",
+        "find . -follow",
+        "find . -name x -follow",
+        "find -L .",
+        "ls -LR .",
+        "ls -lL src",
+        "ls --deref src",
+    ],
+)
+def test_given_a_symlink_following_option_when_bash_runs_then_it_is_refused_unexecuted(
+    repo, recorded_run, command
+):
+    calls = recorded_run()
+    assert agent_tools._tool_bash(str(repo), command) == OPTION_REFUSAL
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -r token .",
+        "grep -rn token .",
+        "grep -rni token src",
+        "find . -name x",
+        "ls -R .",
+        "ls -la src",
+    ],
+)
+def test_given_recursion_that_does_not_follow_symlinks_when_validated_then_it_passes(repo, command):
     assert agent_tools._validate_bash(str(repo), command) == command.split()
 
 
-def _gnu_grep() -> bool:
-    """True only for GNU grep; macOS BSD grep prints "grep (BSD grep, GNU compatible)"."""
-    if shutil.which("grep") is None:
-        return False
-    try:
-        version = subprocess.run(
-            ["grep", "--version"], capture_output=True, text=True, timeout=10, check=False
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    lines = version.stdout.splitlines()
-    return bool(lines) and lines[0].startswith("grep (GNU grep)")
-
-
-def test_given_a_planted_symlink_when_bash_runs_grep_r_then_the_policy_lets_it_through(
+def test_given_a_planted_symlink_when_bash_runs_grep_dereferencing_then_it_is_refused_unexecuted(
     repo, recorded_run, symlink
 ):
-    # Defect, pinned as it is today: the Bash policy accepts `grep -nR` beside a repository symlink
-    # that leads out of the root, and hands it to the process runner unrefused.
     symlink(repo / "escape.txt", repo.parent / "outside.txt")
     calls = recorded_run(stdout="ran")
-    assert agent_tools._tool_bash(str(repo), "grep -nR outside-secret .") == "ran"
-    assert [argv for argv, _ in calls] == [["grep", "-nR", "outside-secret", "."]]
-    assert calls[0][1]["cwd"] == str(repo)
+    assert agent_tools._tool_bash(str(repo), "grep -nR outside-secret .") == OPTION_REFUSAL
+    assert calls == []
 
 
-def test_given_a_planted_symlink_when_bash_runs_grep_r_then_the_outside_file_is_read(repo, symlink):
-    # Defect, pinned as it is today: Bash `grep -nR` follows a repository symlink out of the root,
-    # while the Grep tool's -r recursion does not.
-    if not _gnu_grep():
-        pytest.skip("needs GNU grep, whose -R follows symlinks (BSD grep on macOS does not)")
+@pytest.mark.parametrize("command", ["grep -nR outside-secret .", "grep -rn outside-secret ."])
+def test_given_a_planted_symlink_when_bash_greps_the_repository_then_the_outside_file_is_not_read(
+    repo, symlink, command
+):
     symlink(repo / "escape.txt", repo.parent / "outside.txt")
-    assert OUTSIDE_SECRET in agent_tools._tool_bash(str(repo), "grep -nR outside-secret .")
+    assert OUTSIDE_SECRET not in agent_tools._tool_bash(str(repo), command)
     assert OUTSIDE_SECRET not in agent_tools._tool_grep(str(repo), "outside-secret")
 
 
