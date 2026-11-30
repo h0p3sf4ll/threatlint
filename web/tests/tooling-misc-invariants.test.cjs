@@ -27,6 +27,8 @@ function temporary(t) {
   return directory;
 }
 
+const BOT_CREDENTIALS = { BOT_APP_ID: 'test-app-id', BOT_APP_PASSWORD: 'test-app-password' };
+
 function loadBot({ env = {}, dirname = TEAMS_DIR, stream } = {}) {
   const seen = { requests: [], adapterOptions: null, streams: [], handlers: {} };
   class ActivityHandler {
@@ -79,7 +81,8 @@ function loadBot({ env = {}, dirname = TEAMS_DIR, stream } = {}) {
   const code = `(function (${params}) {${source}\n})`;
   const wrapper = vm.runInThisContext(code, { filename: BOT_FILE });
   const quiet = { log() {}, error() {} };
-  wrapper(module.exports, fakeRequire, module, BOT_FILE, dirname, { env }, quiet);
+  const processEnv = { ...BOT_CREDENTIALS, ...env };
+  wrapper(module.exports, fakeRequire, module, BOT_FILE, dirname, { env: processEnv }, quiet);
   return { seen, exports: module.exports };
 }
 
@@ -101,12 +104,30 @@ describe('Feature: Teams bot wiring and prompt', () => {
     assert.ok(fs.statSync(agents).isDirectory());
   });
 
-  // Defect, pinned as it is today: without BOT_APP_ID/BOT_APP_PASSWORD the adapter is built with
-  // empty credentials (Bot Framework then skips authentication) instead of refusing to start.
-  it('Scenario: Given no bot credentials when it loads then the adapter gets empty ones', () => {
+  // Empty Bot Framework credentials make the adapter skip authentication, so the bot must not
+  // start without both of them.
+  const missingCredentials = [
+    ['neither', { BOT_APP_ID: undefined, BOT_APP_PASSWORD: undefined }],
+    ['no password', { BOT_APP_PASSWORD: undefined }],
+    ['no app id', { BOT_APP_ID: undefined }],
+    ['empty values', { BOT_APP_ID: '', BOT_APP_PASSWORD: '' }],
+    ['blank password', { BOT_APP_PASSWORD: '   ' }],
+  ];
+  for (const [label, env] of missingCredentials) {
+    it(`Scenario: Given ${label} of the bot credentials when it loads then it refuses to start`, () => {
+      assert.throws(
+        () => loadBot({ env }),
+        error => /BOT_APP_ID and BOT_APP_PASSWORD/.test(error.message)
+          && !error.message.includes('test-app-password'),
+      );
+    });
+  }
+
+  it('Scenario: Given both bot credentials when it loads then the adapter receives them', () => {
     const { seen } = loadBot();
 
-    assert.deepEqual(seen.adapterOptions, { appId: '', appPassword: '' });
+    const expected = { appId: 'test-app-id', appPassword: 'test-app-password' };
+    assert.deepEqual(seen.adapterOptions, expected);
   });
 
   it('Scenario: Given a command when it runs'

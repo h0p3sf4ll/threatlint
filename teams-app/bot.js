@@ -42,9 +42,16 @@ function chunks(text, size) {
   return Array.from({ length: Math.ceil(text.length / size) }, (_, index) => text.slice(index * size, (index + 1) * size));
 }
 
+const BOT_APP_ID = process.env.BOT_APP_ID || '';
+const BOT_APP_PASSWORD = process.env.BOT_APP_PASSWORD || '';
+// Empty credentials make Bot Framework skip request authentication, so refuse to start without them.
+if (!BOT_APP_ID.trim() || !BOT_APP_PASSWORD.trim()) {
+  throw new Error('BOT_APP_ID and BOT_APP_PASSWORD must both be set; the threatlint Teams bot will not start without them.');
+}
+
 const adapter = new BotFrameworkAdapter({
-  appId: process.env.BOT_APP_ID || '',
-  appPassword: process.env.BOT_APP_PASSWORD || '',
+  appId: BOT_APP_ID,
+  appPassword: BOT_APP_PASSWORD,
 });
 
 adapter.onTurnError = async (context, error) => {

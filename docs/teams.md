@@ -35,6 +35,7 @@ Deploy with the repository layout intact: the bot loads agent definitions from
    `https://YOUR_HOST/api/messages`.
 2. Configure `ANTHROPIC_API_KEY`, `BOT_APP_ID`, and `BOT_APP_PASSWORD` securely in
    the host environment. Do not put their values in the manifest or repository.
+   The bot refuses to start when `BOT_APP_ID` or `BOT_APP_PASSWORD` is unset.
 3. From the checkout:
 
    ```bash
