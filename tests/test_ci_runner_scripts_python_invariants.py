@@ -398,19 +398,48 @@ def test_given_a_context_file_resolving_outside_the_checkout_when_added_then_it_
     assert parts == []
 
 
-def test_given_a_context_file_linked_inside_the_checkout_when_added_then_it_is_read(
-    api, tmp_path, monkeypatch, symlink
+@pytest.mark.parametrize(
+    "layout", ["git-config-link", "template-link", "directory-link", "absolute-git-config-link"]
+)
+def test_given_a_context_file_linked_inside_the_checkout_when_added_then_it_is_not_read(
+    api, tmp_path, monkeypatch, symlink, layout
 ):
     checkout = tmp_path / "checkout"
-    checkout.mkdir()
+    (checkout / ".git").mkdir(parents=True)
+    (checkout / ".git" / "config").write_text(
+        "url = https://gitlab-ci-token:SYNTHETIC-JOB-TOKEN@gitlab.example.test/app.git",
+        encoding="utf-8",
+    )
     (checkout / "env.template").write_text("INSIDE-VALUE", encoding="utf-8")
-    symlink(checkout / ".env.example", checkout / "env.template")
+    (checkout / "shared").mkdir()
+    (checkout / "shared" / "main.yml").write_text("INSIDE-VALUE", encoding="utf-8")
     monkeypatch.chdir(checkout)
+    path = ".env.example"
+    if layout in ("git-config-link", "absolute-git-config-link"):
+        symlink(checkout / ".env.example", checkout / ".git" / "config")
+    elif layout == "template-link":
+        symlink(checkout / ".env.example", checkout / "env.template")
+    else:
+        symlink(checkout / "infra", checkout / "shared", target_is_directory=True)
+        path = "infra/main.yml"
+    if layout == "absolute-git-config-link":
+        path = str(checkout / ".env.example")
     parts = []
 
-    assert api._append_file(parts, ".env.example", 6000) is True
+    assert api._append_file(parts, path, 6000) is True
 
-    assert parts == ["## .env.example\n```\nINSIDE-VALUE\n```"]
+    assert parts == []
+
+
+def test_given_a_regular_context_file_when_added_then_it_is_read(api, tmp_path, monkeypatch):
+    (tmp_path / "infra").mkdir()
+    (tmp_path / "infra" / "main.yml").write_text("INSIDE-VALUE", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    parts = []
+
+    assert api._append_file(parts, "infra/main.yml", 6000) is True
+
+    assert parts == ["## infra/main.yml\n```\nINSIDE-VALUE\n```"]
 
 
 def _pr_prompt(api, monkeypatch, diff):

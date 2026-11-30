@@ -157,12 +157,26 @@ IAC_FILES_PER_DIR = 3
 
 
 def _inside_checkout(path):
-    """True when the path, after following links, stays under the checkout (the working directory)."""
-    root = os.path.realpath(os.getcwd())
+    """True when the path stays under the checkout (the working directory) and no part of it there is a link.
+
+    Links are refused even when they stay inside: one could point into .git, whose config may hold a CI job token.
+    """
+    cwd = os.getcwd()
+    root = os.path.realpath(cwd)
     try:
-        return os.path.commonpath([root, os.path.realpath(path)]) == root
+        if os.path.commonpath([root, os.path.realpath(path)]) != root:
+            return False
+        relative = os.path.relpath(os.path.abspath(path), cwd)
     except ValueError:  # another drive on Windows
         return False
+    if relative == os.pardir or relative.startswith(os.pardir + os.sep):
+        return False
+    current = cwd
+    for part in relative.split(os.sep):
+        current = os.path.join(current, part)
+        if os.path.islink(current):
+            return False
+    return True
 
 
 def _append_file(parts, path, max_file_bytes):
