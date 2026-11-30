@@ -1,8 +1,8 @@
 """Feature: Semgrep family invariants the refactoring programme must preserve.
 
 These scenarios pin the Semgrep transport (no redirects, no response caching), the token store
-(precedence and owner-only file), the proof diagnostics as they read today (including the raw
-Semgrep output they still carry into the model repair prompt), the uncertainty flag on legacy
+(precedence and owner-only file), the proof diagnostics (which carry no raw Semgrep output into
+logs or the model repair prompt), the uncertainty flag on legacy
 policy writes, the positional seams that tune_rule calls, and the Windows-specific details.
 
 Nothing here opens a socket or runs Semgrep: the redirect scenarios keep urllib's real openers
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import email.message
 import io
+import json
 import os
 import stat
 import subprocess
@@ -318,13 +319,45 @@ def test_given_unreadable_scan_output_when_matched_then_the_error_names_no_path_
         assert leaked not in message
 
 
-# Defect, pinned as it is today: an unrecognised validation failure echoes raw Semgrep output,
-# and because the message is repairable it is the text the model repair prompt receives.
-def test_given_an_unrecognised_validation_failure_when_proven_then_the_raw_tail_is_repairable(
-    monkeypatch, tmp_path
+def _validation_failures():
+    """Unrecognised validation failures whose raw text quotes the rule or scanned source."""
+    raw = _raw_output(SECRET_TAIL)
+    quoted = f"Rule {SECRET_TAIL} is invalid at /tmp/threatlint-rule-x/js.rule.tuned.yaml"
+    return [
+        pytest.param(SimpleNamespace(returncode=2, stdout="", stderr=raw), "", id="stderr"),
+        pytest.param(SimpleNamespace(returncode=2, stdout=raw, stderr=""), "", id="stdout"),
+        pytest.param(
+            SimpleNamespace(
+                returncode=7,
+                stdout=json.dumps(
+                    {"errors": [{"type": "InvalidRuleSchemaError", "short_msg": quoted}]}
+                ),
+                stderr=raw,
+            ),
+            "InvalidRuleSchemaError, ",
+            id="short-msg",
+        ),
+        pytest.param(
+            SimpleNamespace(
+                returncode=2,
+                stdout=json.dumps({"errors": [{"type": [SECRET_TAIL], "message": quoted}]}),
+                stderr="",
+            ),
+            "",
+            id="unsafe-type",
+        ),
+    ]
+
+
+def _assert_no_raw_output(text):
+    for leaked in ("synthetic_secret_literal", "HEAD-MARKER", "xxx", "threatlint-rule-x"):
+        assert leaked not in text
+
+
+@pytest.mark.parametrize(("failure", "category"), _validation_failures())
+def test_given_an_unrecognised_validation_failure_when_proven_then_it_is_repairable_without_raw_output(
+    monkeypatch, tmp_path, failure, category
 ):
-    raw = _raw_output("query = 'SELECT synthetic_secret_literal'")
-    failure = SimpleNamespace(returncode=2, stdout="", stderr=raw)
     monkeypatch.setattr(sp, "_semgrep", lambda _args: failure)
 
     with pytest.raises(sp.SemgrepError) as error:
@@ -332,7 +365,11 @@ def test_given_an_unrecognised_validation_failure_when_proven_then_the_raw_tail_
             "rules:\n  - id: js.rule.tuned\n", "js.rule", "", None, work=tmp_path
         )
 
-    assert str(error.value) == f"Tuned rule is not valid: {raw.strip()[-300:]}"
+    assert str(error.value) == (
+        f"Tuned rule is not valid: Semgrep rejected the rule ({category}exit status "
+        f"{failure.returncode}). Compare its keys and nesting with the base rule around the edit."
+    )
+    _assert_no_raw_output(str(error.value))
     assert repairable_rule_error(error.value)
 
 
@@ -427,12 +464,11 @@ def _repair_setup(monkeypatch, failure):
     return args, prompts
 
 
-# Defect, pinned as it is today: raw Semgrep output inside a proof diagnostic reaches the model.
-def test_given_a_repairable_proof_failure_when_repaired_then_the_engine_text_is_model_input(
-    monkeypatch,
+@pytest.mark.parametrize(("failure", "_category"), _validation_failures())
+def test_given_a_repairable_proof_failure_when_repaired_then_the_prompt_carries_no_raw_output(
+    monkeypatch, failure, _category
 ):
-    raw = _raw_output("query = 'SELECT synthetic_secret_literal'")
-    message = engine._rule_validation_error(SimpleNamespace(stdout="", stderr=raw))
+    message = engine._rule_validation_error(failure)
     args, prompts = _repair_setup(monkeypatch, sp.SemgrepError(message))
 
     avit_headless.run(args, "reviewer", "", "1.99")
@@ -440,7 +476,7 @@ def test_given_a_repairable_proof_failure_when_repaired_then_the_engine_text_is_
     assert len(prompts) == 2
     expected = f"did not pass a required proof: {message}. Keep all true-positive shapes"
     assert expected in prompts[1]
-    assert "synthetic_secret_literal" in prompts[1]
+    _assert_no_raw_output(prompts[1])
 
 
 def test_given_a_non_repairable_proof_failure_when_reviewed_then_no_repair_prompt_is_sent(

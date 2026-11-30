@@ -224,6 +224,7 @@ def _rule_validation_error(result) -> str:
     detail = (result.stderr or result.stdout or "").strip()
     pattern_error = False
     location = ""
+    category = ""
     for error in errors if isinstance(errors, list) else ():
         if not isinstance(error, dict):
             continue
@@ -238,6 +239,9 @@ def _rule_validation_error(result) -> str:
             ):
                 location = " at " + ".".join(path)
             break
+        name = kind[0] if isinstance(kind, list) and kind else kind
+        if not category and isinstance(name, str) and re.fullmatch(r"[A-Z][A-Za-z]{2,40}", name):
+            category = name + ", "
         message = error.get("short_msg") or error.get("message")
         if isinstance(message, str) and message.strip():
             detail = message
@@ -253,7 +257,10 @@ def _rule_validation_error(result) -> str:
         return (f"Semgrep could not parse the tuned rule pattern{location}. Use a complete expression or statement "
                 "in the target language. Use a metavariable such as $VALUE for a sensitive operand and "
                 "preserve the enclosing call, quotes, and template delimiters.")
-    return f"Tuned rule is not valid: {detail.strip()[-300:]}"
+    # Raw Semgrep text can quote the rule, scanned source, or temporary paths, and this diagnostic
+    # reaches logs and the model repair prompt: give only a safe error type and the exit status.
+    return (f"Tuned rule is not valid: Semgrep rejected the rule ({category}exit status {result.returncode}). "
+            "Compare its keys and nesting with the base rule around the edit.")
 
 
 def _check_fixture_result(result, rule_path, fixture_path, expect, avoid, *, error_type):
