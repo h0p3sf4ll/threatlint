@@ -13,6 +13,7 @@ import base64
 import http.client
 import ssl
 import threading
+import types
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from threatlint import agent_runner
+from threatlint import agent_runner, avit_repositories
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGED_SCRIPTS = ROOT / "src" / "threatlint" / "data" / "scripts"
@@ -168,3 +169,58 @@ def test_given_the_chat_transport_when_it_opens_a_request_then_it_refuses_redire
     )
     [handlers] = built
     assert any(isinstance(handler, urllib.request.HTTPRedirectHandler) for handler in handlers)
+
+
+# ── Azure DevOps lookups for AVIT rename and removal ──────────────────────────
+
+
+def _rename_lookup(monkeypatch):
+    from threatlint import ado_login
+    from threatlint import semgrep_platform as sp
+
+    monkeypatch.setattr(sp, "resolve_token", lambda *_a: ("synthetic-semgrep", "x"))
+    monkeypatch.setattr(sp, "deployment", lambda *_a: {"slug": "example_org"})
+    monkeypatch.setattr(
+        sp,
+        "call",
+        lambda *a, **k: {
+            "project": {"url": f"https://dev.azure.com/contoso/p/_apis/git/repositories/{GUID}"}
+        },
+    )
+    monkeypatch.setattr(
+        ado_login, "load", lambda organization="", profile=None: ("synthetic-ado-pat", "x")
+    )
+    target = {"organization": "contoso", "project": "P", "name": "workflow-api"}
+    return target, types.SimpleNamespace(aws_profile=None)
+
+
+def test_defect_pinned_as_it_is_today_given_a_redirect_when_a_rename_is_looked_up_then_the_pat_follows(
+    servers, monkeypatch
+):
+    """Defect, pinned as it is today: the rename lookup follows a redirect with the PAT."""
+    start, seen, route_https = servers
+    elsewhere = start("elsewhere", lambda _path: (200, None, b'{"name": "workflow-pro-api"}'))
+    start("origin", _redirect_to(elsewhere))
+    route_https("origin")
+    target, args = _rename_lookup(monkeypatch)
+    assert avit_repositories.renamed_ado_repository(target, args) == "workflow-pro-api"
+    path = f"/contoso/_apis/git/repositories/{GUID}?api-version=7.1"
+    assert seen["origin"] == [("GET", path, BASIC)]
+    assert seen["elsewhere"] == [("GET", path, BASIC)]
+
+
+def test_defect_pinned_as_it_is_today_given_a_redirect_when_removal_is_checked_then_the_credential_follows(
+    servers, monkeypatch
+):
+    """Defect, pinned as it is today: the removal check follows a redirect with the credential,
+    and trusts the listing it finds there."""
+    start, seen, route_https = servers
+    elsewhere = start("elsewhere", lambda _path: (200, None, b'{"value": [{"name": "other"}]}'))
+    start("origin", _redirect_to(elsewhere))
+    route_https("origin")
+    monkeypatch.setattr(avit_repositories.sn, "git_credential", lambda *a: (BASIC, "store"))
+    target = {"scm": "azure-devops", "organization": "contoso", "name": "workflow-api"}
+    assert avit_repositories.repository_removed(target) is True
+    path = "/contoso/_apis/git/repositories?api-version=7.1"
+    assert seen["origin"] == [("GET", path, BASIC)]
+    assert seen["elsewhere"] == [("GET", path, BASIC)]
