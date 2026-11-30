@@ -900,12 +900,23 @@ def test_given_bitbucket_refuses_when_the_comment_is_posted_then_the_build_is_no
     assert "synthetic-bb-token-123" not in err
 
 
-# Defect, pinned as it is today: unlike the GitLab poster, the Bitbucket poster neither redacts
-# credential values nor neutralises @mentions before publishing model output.
-def test_given_a_report_echoing_the_token_when_bitbucket_posts_then_the_value_is_published(
-    bitbucket, tmp_path
+@pytest.mark.parametrize(
+    "variable, value, extra",
+    [
+        ("BITBUCKET_ACCESS_TOKEN", "synthetic-bb-token-123", []),
+        ("ANTHROPIC_API_KEY", "synthetic-anthropic-key-456", []),
+        ("OPENAI_API_KEY", "synthetic-openai-key-789", []),
+        ("THREATLINT_CLONE_TOKEN", "synthetic-clone-token-012", []),
+        ("TEAM_BB_TOKEN", "synthetic-team-token-345", ["--token-variable", "TEAM_BB_TOKEN"]),
+    ],
+    ids=["access-token", "anthropic-key", "openai-key", "clone-token", "custom-token-variable"],
+)
+def test_given_a_report_echoing_a_credential_when_bitbucket_posts_then_it_is_redacted_and_defused(
+    bitbucket, monkeypatch, tmp_path, variable, value, extra
 ):
-    argv = _report(tmp_path, b"# Review\n\nLeaked synthetic-bb-token-123 cc @all\n")
+    monkeypatch.setenv(variable, value)
+    text = f"# Review\n\nLeaked {value} cc @all @{{557058:abc}} @_team\n\n```\nuser@host\n```\n"
+    argv = _report(tmp_path, text.encode()) + extra
 
     assert bitbucket.module.main(argv) == 0
 
@@ -913,9 +924,12 @@ def test_given_a_report_echoing_the_token_when_bitbucket_posts_then_the_value_is
     assert request.full_url == (
         "https://api.bitbucket.org/2.0/repositories/acme/app/pullrequests/9/comments"
     )
-    assert request.get_header("Authorization") == "Bearer synthetic-bb-token-123"
     raw = json.loads(request.data)["content"]["raw"]
-    assert "Leaked synthetic-bb-token-123 cc @all" in raw
+    assert value not in raw
+    assert f"Leaked [REDACTED {variable}]" in raw
+    assert re.search(r"@(?=[A-Za-z0-9_{])", raw.split("```")[0]) is None
+    assert "cc @\u200ball @\u200b{557058:abc} @\u200b_team" in raw
+    assert "\nuser@host\n" in raw
 
 
 @pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])

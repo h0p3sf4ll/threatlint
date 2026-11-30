@@ -19,11 +19,36 @@ import urllib.request
 
 API = "https://api.bitbucket.org/2.0"
 _SLUG = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+SECRET_VARIABLES = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "BITBUCKET_ACCESS_TOKEN", "THREATLINT_CLONE_TOKEN")
+_FENCE = re.compile(r"^ {0,3}(```|~~~)")
+_MENTION = re.compile(r"@(?=[A-Za-z0-9_{])")
 
 
-def body_for(report: str, agent: str, run_url: str) -> str:
+def neutralize(markdown: str) -> str:
+    """Stop report text from notifying anyone: outside code fences "@" gets a zero-width space (@name, @{id})."""
+    lines, fenced = [], False
+    for line in markdown.split("\n"):
+        if _FENCE.match(line):
+            fenced = not fenced
+            lines.append(line)
+        else:
+            lines.append(line if fenced else _MENTION.sub("@\u200b", line))
+    return "\n".join(lines)
+
+
+def redact(text: str, environ=os.environ, names=SECRET_VARIABLES) -> str:
+    """Replace the values of known credential variables, in case a prompt-injected agent echoed one into the report."""
+    for name in names:
+        value = environ.get(name, "")
+        if len(value) >= 8:
+            text = text.replace(value, f"[REDACTED {name}]")
+    return text
+
+
+def body_for(report: str, agent: str, run_url: str, environ=os.environ, names=SECRET_VARIABLES) -> str:
     # Executive tier only; the full report stays in the pipeline artifact.
     summary = re.split(r"\n#{1,2} .*TIER 2|\n#{1,2} Technical", report, maxsplit=1)[0][:30000]
+    summary = neutralize(redact(summary, environ, names))
     return (f"<!-- threatlint:report agent={agent} -->\n## Threatlint · {agent}\n\n{summary}\n\n---\n"
             f"[Full report and SARIF]({run_url}) · Proposed fixes are advisory and NOT APPLIED.")
 
@@ -55,7 +80,7 @@ def main(argv=None) -> int:
     run_url = (f"https://bitbucket.org/{workspace}/{slug}/pipelines/results/{os.environ.get('BITBUCKET_BUILD_NUMBER', '')}"
                if os.environ.get("BITBUCKET_BUILD_NUMBER", "").isdigit() else f"https://bitbucket.org/{workspace}/{slug}/pipelines")
     url = f"{API}/repositories/{urllib.parse.quote(workspace)}/{urllib.parse.quote(slug)}/pullrequests/{pr_id}/comments"
-    request = urllib.request.Request(url, method="POST", data=json.dumps({"content": {"raw": body_for(report, args.agent, run_url)}}).encode(),
+    request = urllib.request.Request(url, method="POST", data=json.dumps({"content": {"raw": body_for(report, args.agent, run_url, os.environ, SECRET_VARIABLES + (args.token_variable,))}}).encode(),
                                      headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - fixed Bitbucket API host
