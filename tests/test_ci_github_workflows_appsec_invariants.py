@@ -855,23 +855,18 @@ def test_given_a_missing_report_when_gate_report_runs_in_fail_mode_then_it_exits
     assert result.returncode == 2
 
 
-# Defect, pinned as it is today: these review jobs hand a model the Bash tool over a checkout that
-# keeps the job token in .git/config; only detect-xshell sets persist-credentials: false.
-def test_given_the_model_jobs_when_checkouts_are_read_then_these_persist_the_job_token():
-    persisting = []
-    for name in APPSEC:
-        for job in model_jobs(read(name)).values():
-            for step in steps(job):
-                if (
-                    "actions/checkout@" in step
-                    and value(step, "persist-credentials", 10) != "false"
-                ):
-                    persisting.append(name)
+REMOTE_GIT = re.compile(r"\bgit\s+(?:-c\s+\S+\s+)*(?:fetch|pull|push|clone|ls-remote|submodule)\b")
 
-    assert sorted(set(persisting)) == sorted(
-        set(APPSEC) - {"appsec-auto-fix.yml", "appsec-detect-xshell.yml"}
-    )
-    assert len(persisting) == 13
+
+@pytest.mark.parametrize("name", APPSEC)
+def test_given_a_model_job_when_its_checkouts_are_read_then_none_persists_the_job_token(name):
+    for job_name, job in model_jobs(read(name)).items():
+        checkouts = [step for step in steps(job) if "actions/checkout@" in step]
+
+        assert checkouts, f"{name}:{job_name}"
+        for step in checkouts:
+            assert value(step, "persist-credentials", 10) == "false", f"{name}:{job_name}"
+        assert not REMOTE_GIT.search(job), f"{name}:{job_name} needs a git credential"
 
 
 def test_given_the_review_jobs_when_scopes_are_resolved_then_the_token_can_write_issues():
