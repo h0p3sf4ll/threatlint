@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import stat
+from collections import deque
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
@@ -177,28 +178,53 @@ class _RootBounds:
         real = os.path.realpath(path)
         return self._inside(real, os.path.normcase(real))
 
-    def enters(self, holder: str, path: str) -> bool:
-        """Whether the folder link at ``path``, listed in folder ``holder``, may be walked.
+    def enters(self, holder: str, path: str) -> str | None:
+        """The real location of the folder link at ``path``, listed in folder ``holder``, if it may be walked.
 
         Its real location must lie inside the root's, must be neither holder's nor one of holder's ancestors (which
-        would walk the same folders again until the path grew too long), and must not have been entered before.
+        would walk the same folders again until the path grew too long), and must not have been walked before,
+        through a link or as an ordinary folder. None means the link is not entered.
         """
         real = os.path.realpath(path)
         normal = os.path.normcase(real)
         if normal in self._entered or not self._inside(real, normal):
-            return False
+            return None
         around = os.path.normcase(os.path.realpath(holder))
         if around == normal or around.startswith(
             normal if normal.endswith(os.sep) else normal + os.sep
         ):
+            return None
+        self._entered.add(normal)
+        return normal
+
+    def walked(self, top: str, folders: Iterable[str]) -> None:
+        """Records folders the walk from ``top`` reached through ordinary folders alone, so no link re-enters one.
+
+        Each such folder's real location is the root's followed by the rest of its path, so only the root's real
+        location is resolved.
+        """
+        self._resolve_root()
+        separators = os.sep + (os.altsep or "")
+        for folder in folders:
+            rest = folder[len(top) :].lstrip(separators)
+            self._entered.add(
+                os.path.normcase(os.path.join(self._real, rest)) if rest else self._real
+            )
+
+    def claims(self, normal: str) -> bool:
+        """Whether an ordinary folder reached past a link, at real location ``normal``, is walked for the first time."""
+        if normal in self._entered:
             return False
         self._entered.add(normal)
         return True
 
-    def _inside(self, real: str, normal: str) -> bool:
+    def _resolve_root(self) -> None:
         if not self._real:
             self._real = os.path.normcase(os.path.realpath(self._root))
             self._prefix = self._real if self._real.endswith(os.sep) else self._real + os.sep
+
+    def _inside(self, real: str, normal: str) -> bool:
+        self._resolve_root()
         if normal == self._real or normal.startswith(self._prefix):
             return True
         # A case-blind POSIX disk (macOS) can spell the root's folder in another case, which normcase does not
@@ -256,16 +282,34 @@ def _first(item: tuple[Path, bool]) -> Path:
 def _walk(root: Path) -> Iterable[Path]:
     # Skipped folders are pruned before they are opened. Directory symlinks are never entered; a Windows junction
     # (or any other directory reparse point, such as a mount point) is entered only when its real location lies
-    # inside the root's, is not the folder that holds it or one of that folder's ancestors, and was not entered
-    # already, and a link to a file is read only when its target lies inside, so the walk never reads outside the
-    # folder it was given or loops. Both are decided from the directory entries scandir returns, so ordinary files
-    # and folders cost no extra system call. Sorting the whole list keeps rglob's part-by-part Path order, and
-    # is_file() is still asked first.
+    # inside the root's, is not the folder that holds it or one of that folder's ancestors, and has not been
+    # walked already, and a link to a file is read only when its target lies inside, so the walk never reads
+    # outside the folder it was given, loops or walks one folder twice. Folder links wait until every ordinary
+    # folder has been walked, so a folder is reported under its own path rather than a link's, and they are
+    # entered in the order they were met. Links are told apart from the directory entries scandir returns, and the
+    # real location of an ordinary folder is its holder's followed by its name, so ordinary files and folders cost
+    # no extra system call. Sorting the whole list keeps rglob's part-by-part Path order, and is_file() is still
+    # asked first.
     bounds = _RootBounds(root)
     found: list[tuple[Path, bool]] = []  # Each file, and whether its entry is a symlink.
-    pending = [os.fspath(root)]
-    while pending:
-        directory = pending.pop()
+    top = os.fspath(root)
+    plain: list[str] = []  # Folders reached from the root through ordinary folders alone.
+    links: deque[tuple[str, str]] = deque()  # Each folder link met, and the folder that holds it.
+    # Each folder still to list, and its real location once the walk has passed a link (None before).
+    pending: list[tuple[str, str | None]] = [(top, None)]
+    while pending or links:
+        if not pending:
+            if plain:
+                bounds.walked(top, plain)
+                plain = []
+            holder, link = links.popleft()
+            entered = bounds.enters(holder, link)
+            if entered is not None:
+                pending.append((link, entered))
+            continue
+        directory, real = pending.pop()
+        if real is None:
+            plain.append(directory)
         try:
             with os.scandir(directory) as listing:
                 entries = list(listing)
@@ -280,8 +324,14 @@ def _walk(root: Path) -> Iterable[Path]:
                 found.append((Path(directory, entry.name), _is_link(entry)))
             elif entry.name in SKIP_DIRS or _is_link(entry):
                 continue
-            elif not _is_reparse_point(entry) or bounds.enters(directory, entry.path):
-                pending.append(entry.path)
+            elif _is_reparse_point(entry):
+                links.append((directory, entry.path))
+            elif real is None:
+                pending.append((entry.path, None))
+            else:
+                inner = os.path.join(real, os.path.normcase(entry.name))
+                if bounds.claims(inner):
+                    pending.append((entry.path, inner))
     for path, linked in sorted(found, key=_first):
         if not path.is_file() or not _scannable(path):
             continue

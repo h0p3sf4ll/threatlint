@@ -3,8 +3,9 @@
 Characterisation pins for threatlint.guard.iter_files over a directory: which files come out, in which order and
 spelled how. The oracle below is the walk as it was written before any optimisation (every entry under the root,
 sorted as Paths, then filtered), so a faster walk must give exactly the same list on every operating system. The
-one deliberate difference: the walk never reads a file, or enters a folder, whose real location lies outside the
-real location of the root it was given.
+deliberate differences: the walk never reads a file, or enters a folder, whose real location lies outside the
+real location of the root it was given, and on Windows it never walks one real folder twice through a junction or
+other folder link.
 """
 
 import os
@@ -477,8 +478,8 @@ def test_given_a_junction_to_a_folder_outside_the_root_when_walked_then_it_is_no
 
 
 @_WINDOWS_ONLY
-def test_given_a_junction_to_a_folder_inside_the_root_when_walked_then_it_is_entered_like_a_folder(
-    tmp_path,
+def test_given_a_junction_to_a_folder_inside_the_root_when_walked_then_only_the_folder_itself_is_walked(
+    tmp_path, scandirs
 ):
     root = tmp_path / "root"
     _write(root / "real" / "x.py")
@@ -486,8 +487,8 @@ def test_given_a_junction_to_a_folder_inside_the_root_when_walked_then_it_is_ent
 
     found = _walked(root)
 
-    assert found == _rglob_oracle(root)
-    assert _relative(root, found) == ["joined/x.py", "real/x.py"]
+    assert _relative(root, found) == ["real/x.py"]
+    assert _opened_under(scandirs, root / "joined") == []
 
 
 @_WINDOWS_ONLY
@@ -541,7 +542,7 @@ def test_given_a_junction_to_the_root_itself_when_walked_then_it_is_not_entered(
 
 
 @_WINDOWS_ONLY
-def test_given_two_junctions_to_one_folder_inside_the_root_when_walked_then_only_the_first_is_entered(
+def test_given_two_junctions_to_one_folder_inside_the_root_when_walked_then_neither_is_entered(
     tmp_path,
 ):
     root = tmp_path / "root"
@@ -549,7 +550,19 @@ def test_given_two_junctions_to_one_folder_inside_the_root_when_walked_then_only
     _junction(root / "j1", root / "real")
     _junction(root / "j2", root / "real")
 
-    assert _relative(root, _walked(root)) == ["j1/x.py", "real/x.py"]
+    assert _relative(root, _walked(root)) == ["real/x.py"]
+
+
+@_WINDOWS_ONLY
+def test_given_two_junctions_to_one_folder_inside_a_skipped_folder_when_walked_then_only_the_first_is_entered(
+    tmp_path,
+):
+    root = tmp_path / "root"
+    _write(root / "node_modules" / "lib" / "x.py")
+    _junction(root / "j1", root / "node_modules" / "lib")
+    _junction(root / "j2", root / "node_modules" / "lib")
+
+    assert _relative(root, _walked(root)) == ["j1/x.py"]
 
 
 @_WINDOWS_ONLY
@@ -564,12 +577,12 @@ def test_given_junctions_that_lead_into_each_others_folders_when_walked_then_eac
 
     found = _relative(root, _walked(root))
 
-    assert sorted(Path(path).name for path in found) == ["x.py", "x.py", "y.py", "y.py"]
-    assert len(scandirs) == 5
+    assert found == ["a/x.py", "b/y.py"]
+    assert len(scandirs) == 3
 
 
 @_WINDOWS_ONLY
-def test_given_a_junction_to_a_folder_nested_in_a_later_ordinary_folder_when_walked_then_both_copies_are_yielded(
+def test_given_a_junction_to_a_folder_nested_in_a_later_ordinary_folder_when_walked_then_only_the_folder_is_walked(
     tmp_path,
 ):
     root = tmp_path / "root"
@@ -577,7 +590,7 @@ def test_given_a_junction_to_a_folder_nested_in_a_later_ordinary_folder_when_wal
     (root / "a").mkdir()
     _junction(root / "a" / "link", root / "z" / "deep")
 
-    assert _relative(root, _walked(root)) == ["a/link/x.py", "z/deep/x.py"]
+    assert _relative(root, _walked(root)) == ["z/deep/x.py"]
 
 
 @_WINDOWS_ONLY
@@ -592,7 +605,7 @@ def test_given_a_junction_to_a_folder_inside_a_skipped_folder_when_walked_then_i
 
 
 @_WINDOWS_ONLY
-def test_given_junctions_to_a_skipped_folder_and_to_a_folder_inside_it_when_walked_then_both_are_entered(
+def test_given_junctions_to_a_skipped_folder_and_to_a_folder_inside_it_when_walked_then_the_inner_folder_is_walked_once(
     tmp_path,
 ):
     root = tmp_path / "root"
@@ -601,7 +614,20 @@ def test_given_junctions_to_a_skipped_folder_and_to_a_folder_inside_it_when_walk
     _junction(root / "j1", root / "node_modules" / "lib")
     _junction(root / "j2", root / "node_modules" / "lib" / "sub")
 
-    assert _relative(root, _walked(root)) == ["j1/sub/y.py", "j1/x.py", "j2/y.py"]
+    assert _relative(root, _walked(root)) == ["j1/sub/y.py", "j1/x.py"]
+
+
+@_WINDOWS_ONLY
+def test_given_a_junction_to_an_inner_folder_listed_before_one_to_its_parent_when_walked_then_the_inner_folder_is_walked_once(
+    tmp_path,
+):
+    root = tmp_path / "root"
+    _write(root / "node_modules" / "lib" / "x.py")
+    _write(root / "node_modules" / "lib" / "sub" / "y.py")
+    _junction(root / "a-inner", root / "node_modules" / "lib" / "sub")
+    _junction(root / "b-outer", root / "node_modules" / "lib")
+
+    assert _relative(root, _walked(root)) == ["a-inner/y.py", "b-outer/x.py"]
 
 
 class _NotAJunction:
@@ -651,7 +677,7 @@ def test_given_a_reparse_point_that_is_not_a_junction_to_an_outside_folder_when_
 
 
 @_WINDOWS_ONLY
-def test_given_reparse_points_that_are_not_junctions_inside_the_root_when_walked_then_only_the_loop_is_skipped(
+def test_given_reparse_points_that_are_not_junctions_inside_the_root_when_walked_then_neither_is_entered(
     tmp_path, monkeypatch
 ):
     root = tmp_path / "root"
@@ -664,7 +690,7 @@ def test_given_reparse_points_that_are_not_junctions_inside_the_root_when_walked
         patch.setattr(os, "scandir", lambda path: _Listing(real_scandir(path)))
         found = _walked(root)
 
-    assert _relative(root, found) == ["joined/x.py", "real/x.py"]
+    assert _relative(root, found) == ["real/x.py"]
 
 
 def test_given_ordinary_files_and_folders_when_walked_then_no_real_path_is_resolved(
