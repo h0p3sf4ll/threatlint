@@ -2,6 +2,10 @@
 
 The model only inspects a temporary checkout. Threatlint owns ServiceNow and
 Semgrep writes after a complete report has been checked and rendered as a PDF.
+
+_review_one names the stages of one review; each stage is a private function here, so the seams tests patch on this
+module (_checkout, _rule_base, _run_review_model, _guard_fp_rule, _prove_tuned_rule, _review_one) stay late-bound.
+The review's typed state and outcome live in avit_review_state, credential redaction in avit_redaction.
 """
 
 from __future__ import annotations
@@ -626,6 +630,14 @@ def _review_one(
     base_url: str = "",
     api_key: str = "",
 ) -> dict:
+    """Review one AVIT in its own temporary checkout, write its verdict back, and return its outcome.
+
+    The stages run in this order over one ReviewPlan and one ReviewState: _prepare, _draft (with _investigate),
+    _repair_tuning, _render, _write_back, _fix_pr, then the outcome (review_outcome). Only _write_back and _fix_pr
+    write to a tracker or a repository provider, and only after _render has produced the PDF. Every model draft
+    passes _sanitize before it reaches a prompt or an upload. The Workbench twin (reviewOne in
+    web/lib/avit-review.cjs) keeps the same stage names and order of effects, but shares no code with this one.
+    """
     from . import runtime_env as rt
 
     call = ModelCall(provider, system_prompt, model, args, base_url, api_key)
