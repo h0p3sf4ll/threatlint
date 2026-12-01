@@ -1,0 +1,706 @@
+{
+  "github-user": {
+    "summary": {
+      "id": "<id>",
+      "provider": "github",
+      "label": "GitHub · octocat",
+      "account": "octocat",
+      "host": "github.com"
+    },
+    "requests": [
+      "GET https://api.github.com/user | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28",
+      "GET https://api.github.com/user/repos?per_page=100&page=1&sort=full_name&direction=asc | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28",
+      "GET https://api.github.com/repos/octocat/svc/branches?per_page=100&page=2 | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28",
+      "GET https://api.github.com/repos/octocat/svc/branches?per_page=100&page=1 | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28",
+      "GET https://api.github.com/repos/octocat/svc/branches/main | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28"
+    ],
+    "repositories": {
+      "repositories": [
+        {
+          "id": "101",
+          "name": "svc",
+          "fullName": "octocat/svc",
+          "defaultBranch": "main",
+          "webUrl": "https://github.com/octocat/svc"
+        }
+      ],
+      "page": 1,
+      "hasMore": false
+    },
+    "branches": {
+      "page1": {
+        "branches": [
+          {
+            "name": "main"
+          }
+        ],
+        "page": 1,
+        "hasMore": true
+      },
+      "page2": {
+        "branches": [
+          {
+            "name": "dev"
+          }
+        ],
+        "page": 2,
+        "hasMore": false
+      }
+    },
+    "git": {
+      "clone": [
+        "--no-pager",
+        "--no-optional-locks",
+        "clone",
+        "--quiet",
+        "--no-progress",
+        "--depth=1",
+        "--single-branch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--template=",
+        "--branch",
+        "main",
+        "--",
+        "https://github.com/octocat/svc.git",
+        "<repoPath>"
+      ],
+      "header": [
+        "http.https://github.com/octocat/svc.git.extraHeader",
+        "Basic x-access-token:<token>"
+      ],
+      "resolve": [
+        "github.com:443:140.82.112.4"
+      ]
+    },
+    "provenance": {
+      "provider": "github",
+      "repository": "octocat/svc",
+      "branch": "main",
+      "commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "webUrl": "https://github.com/octocat/svc"
+    },
+    "credential": {
+      "provider": "github",
+      "token": "<token>",
+      "account": "octocat",
+      "kind": "user",
+      "apiBase": "https://api.github.com"
+    }
+  },
+  "github-installation": {
+    "summary": {
+      "id": "<id>",
+      "provider": "github",
+      "label": "GitHub · octocat",
+      "account": "octocat",
+      "host": "github.com"
+    },
+    "requests": [
+      "GET https://api.github.com/user | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28",
+      "GET https://api.github.com/installation/repositories?per_page=100&page=1 | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28",
+      "GET https://api.github.com/repos/octocat/svc/branches?per_page=100&page=2 | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28",
+      "GET https://api.github.com/repos/octocat/svc/branches?per_page=100&page=1 | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28",
+      "GET https://api.github.com/repos/octocat/svc/branches/main | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28"
+    ],
+    "repositories": {
+      "repositories": [
+        {
+          "id": "101",
+          "name": "svc",
+          "fullName": "octocat/svc",
+          "defaultBranch": "main",
+          "webUrl": "https://github.com/octocat/svc"
+        }
+      ],
+      "page": 1,
+      "hasMore": false
+    },
+    "branches": {
+      "page1": {
+        "branches": [
+          {
+            "name": "main"
+          }
+        ],
+        "page": 1,
+        "hasMore": true
+      },
+      "page2": {
+        "branches": [
+          {
+            "name": "dev"
+          }
+        ],
+        "page": 2,
+        "hasMore": false
+      }
+    },
+    "git": {
+      "clone": [
+        "--no-pager",
+        "--no-optional-locks",
+        "clone",
+        "--quiet",
+        "--no-progress",
+        "--depth=1",
+        "--single-branch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--template=",
+        "--branch",
+        "main",
+        "--",
+        "https://github.com/octocat/svc.git",
+        "<repoPath>"
+      ],
+      "header": [
+        "http.https://github.com/octocat/svc.git.extraHeader",
+        "Basic x-access-token:<token>"
+      ],
+      "resolve": [
+        "github.com:443:140.82.112.4"
+      ]
+    },
+    "provenance": {
+      "provider": "github",
+      "repository": "octocat/svc",
+      "branch": "main",
+      "commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "webUrl": "https://github.com/octocat/svc"
+    },
+    "credential": {
+      "provider": "github",
+      "token": "<token>",
+      "account": "octocat",
+      "kind": "installation",
+      "apiBase": "https://api.github.com"
+    }
+  },
+  "azure-devops": {
+    "summary": {
+      "id": "<id>",
+      "provider": "azure-devops",
+      "label": "Azure DevOps · contoso",
+      "account": "contoso",
+      "host": "dev.azure.com"
+    },
+    "requests": [
+      "GET https://dev.azure.com/contoso/_apis/git/repositories?api-version=7.1&includeLinks=false&includeAllUrls=false | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Basic :<token>",
+      "GET https://dev.azure.com/contoso/proj-1/_apis/git/repositories/repo-1/refs?api-version=7.1&filter=heads%2F&%24top=100 | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Basic :<token>",
+      "GET https://dev.azure.com/contoso/proj-1/_apis/git/repositories/repo-1/refs?api-version=7.1&filter=heads%2F&%24top=100&continuationToken=next-2 | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Basic :<token>",
+      "GET https://dev.azure.com/contoso/proj-1/_apis/git/repositories/repo-1/refs?api-version=7.1&filter=heads%2Fmain&%24top=100 | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Basic :<token>"
+    ],
+    "repositories": {
+      "repositories": [
+        {
+          "id": "repo-1",
+          "name": "svc",
+          "fullName": "contoso/Platform/svc",
+          "defaultBranch": "main",
+          "webUrl": "https://dev.azure.com/contoso/proj-1/_git/repo-1"
+        }
+      ],
+      "page": 1,
+      "hasMore": false
+    },
+    "branches": {
+      "page1": {
+        "branches": [
+          {
+            "name": "main"
+          }
+        ],
+        "page": 1,
+        "hasMore": true
+      },
+      "page2": {
+        "branches": [
+          {
+            "name": "dev"
+          }
+        ],
+        "page": 2,
+        "hasMore": false
+      }
+    },
+    "git": {
+      "clone": [
+        "--no-pager",
+        "--no-optional-locks",
+        "clone",
+        "--quiet",
+        "--no-progress",
+        "--depth=1",
+        "--single-branch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--template=",
+        "--branch",
+        "main",
+        "--",
+        "https://dev.azure.com/contoso/proj-1/_git/repo-1",
+        "<repoPath>"
+      ],
+      "header": [
+        "http.https://dev.azure.com/contoso/proj-1/_git/repo-1.extraHeader",
+        "Basic :<token>"
+      ],
+      "resolve": [
+        "dev.azure.com:443:140.82.112.4"
+      ]
+    },
+    "provenance": {
+      "provider": "azure-devops",
+      "repository": "contoso/Platform/svc",
+      "branch": "main",
+      "commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "webUrl": "https://dev.azure.com/contoso/proj-1/_git/repo-1"
+    },
+    "credential": {
+      "provider": "azure-devops",
+      "token": "<token>",
+      "account": "contoso",
+      "organization": "contoso"
+    }
+  },
+  "bitbucket-email": {
+    "summary": {
+      "id": "<id>",
+      "provider": "bitbucket",
+      "label": "Bitbucket · acme",
+      "account": "acme",
+      "host": "bitbucket.org"
+    },
+    "requests": [
+      "GET https://api.bitbucket.org/2.0/repositories/acme?pagelen=100&page=1&sort=full_name | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Basic dev@example.test:<token>",
+      "GET https://api.bitbucket.org/2.0/repositories/acme?pagelen=100&page=2&sort=full_name | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Basic dev@example.test:<token>",
+      "GET https://api.bitbucket.org/2.0/repositories/acme/svc/refs/branches?pagelen=100&page=2&sort=name | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Basic dev@example.test:<token>",
+      "GET https://api.bitbucket.org/2.0/repositories/acme/svc/refs/branches?pagelen=100&page=1&sort=name | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Basic dev@example.test:<token>",
+      "GET https://api.bitbucket.org/2.0/repositories/acme/svc/refs/branches/main | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Basic dev@example.test:<token>"
+    ],
+    "repositories": {
+      "repositories": [
+        {
+          "id": "{0b0e0c0d-0000-4000-8000-000000000001}",
+          "name": "svc",
+          "fullName": "acme/svc",
+          "defaultBranch": "main",
+          "webUrl": "https://bitbucket.org/acme/svc"
+        }
+      ],
+      "page": 1,
+      "hasMore": false
+    },
+    "branches": {
+      "page1": {
+        "branches": [
+          {
+            "name": "main"
+          }
+        ],
+        "page": 1,
+        "hasMore": true
+      },
+      "page2": {
+        "branches": [
+          {
+            "name": "dev"
+          }
+        ],
+        "page": 2,
+        "hasMore": false
+      }
+    },
+    "git": {
+      "clone": [
+        "--no-pager",
+        "--no-optional-locks",
+        "clone",
+        "--quiet",
+        "--no-progress",
+        "--depth=1",
+        "--single-branch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--template=",
+        "--branch",
+        "main",
+        "--",
+        "https://bitbucket.org/acme/svc.git",
+        "<repoPath>"
+      ],
+      "header": [
+        "http.https://bitbucket.org/acme/svc.git.extraHeader",
+        "Basic x-bitbucket-api-token-auth:<token>"
+      ],
+      "resolve": [
+        "bitbucket.org:443:140.82.112.4"
+      ]
+    },
+    "provenance": {
+      "provider": "bitbucket",
+      "repository": "acme/svc",
+      "branch": "main",
+      "commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "webUrl": "https://bitbucket.org/acme/svc"
+    },
+    "credential": {
+      "provider": "bitbucket",
+      "token": "<token>",
+      "account": "acme",
+      "organization": "acme",
+      "email": "dev@example.test"
+    }
+  },
+  "bitbucket-access-token": {
+    "summary": {
+      "id": "<id>",
+      "provider": "bitbucket",
+      "label": "Bitbucket · acme",
+      "account": "acme",
+      "host": "bitbucket.org"
+    },
+    "requests": [
+      "GET https://api.bitbucket.org/2.0/repositories/acme?pagelen=100&page=1&sort=full_name | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token>",
+      "GET https://api.bitbucket.org/2.0/repositories/acme?pagelen=100&page=2&sort=full_name | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token>",
+      "GET https://api.bitbucket.org/2.0/repositories/acme/svc/refs/branches?pagelen=100&page=2&sort=name | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token>",
+      "GET https://api.bitbucket.org/2.0/repositories/acme/svc/refs/branches?pagelen=100&page=1&sort=name | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token>",
+      "GET https://api.bitbucket.org/2.0/repositories/acme/svc/refs/branches/main | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token>"
+    ],
+    "repositories": {
+      "repositories": [
+        {
+          "id": "{0b0e0c0d-0000-4000-8000-000000000001}",
+          "name": "svc",
+          "fullName": "acme/svc",
+          "defaultBranch": "main",
+          "webUrl": "https://bitbucket.org/acme/svc"
+        }
+      ],
+      "page": 1,
+      "hasMore": false
+    },
+    "branches": {
+      "page1": {
+        "branches": [
+          {
+            "name": "main"
+          }
+        ],
+        "page": 1,
+        "hasMore": true
+      },
+      "page2": {
+        "branches": [
+          {
+            "name": "dev"
+          }
+        ],
+        "page": 2,
+        "hasMore": false
+      }
+    },
+    "git": {
+      "clone": [
+        "--no-pager",
+        "--no-optional-locks",
+        "clone",
+        "--quiet",
+        "--no-progress",
+        "--depth=1",
+        "--single-branch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--template=",
+        "--branch",
+        "main",
+        "--",
+        "https://bitbucket.org/acme/svc.git",
+        "<repoPath>"
+      ],
+      "header": [
+        "http.https://bitbucket.org/acme/svc.git.extraHeader",
+        "Basic x-token-auth:<token>"
+      ],
+      "resolve": [
+        "bitbucket.org:443:140.82.112.4"
+      ]
+    },
+    "provenance": {
+      "provider": "bitbucket",
+      "repository": "acme/svc",
+      "branch": "main",
+      "commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "webUrl": "https://bitbucket.org/acme/svc"
+    },
+    "credential": {
+      "provider": "bitbucket",
+      "token": "<token>",
+      "account": "acme",
+      "organization": "acme"
+    }
+  },
+  "bitbucket-server": {
+    "summary": {
+      "id": "<id>",
+      "provider": "bitbucket-server",
+      "label": "Bitbucket Data Center · bb.corp.example",
+      "account": "bb.corp.example",
+      "host": "bb.corp.example"
+    },
+    "requests": [
+      "GET https://bb.corp.example/bitbucket/rest/api/1.0/repos?limit=100&start=0 | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token> | customHost",
+      "GET https://bb.corp.example/bitbucket/rest/api/1.0/projects/PRJ/repos/svc/branches?limit=100&start=0&orderBy=ALPHABETICAL | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token> | customHost",
+      "GET https://bb.corp.example/bitbucket/rest/api/1.0/projects/PRJ/repos/svc/branches?limit=100&start=100&orderBy=ALPHABETICAL | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token> | customHost",
+      "GET https://bb.corp.example/bitbucket/rest/api/1.0/projects/PRJ/repos/svc/default-branch | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token> | customHost",
+      "GET https://bb.corp.example/bitbucket/rest/api/1.0/projects/PRJ/repos/svc/branches?filterText=main&limit=100&start=0 | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token> | customHost"
+    ],
+    "repositories": {
+      "repositories": [
+        {
+          "id": "5",
+          "name": "svc",
+          "fullName": "PRJ/svc",
+          "defaultBranch": "",
+          "webUrl": "https://bb.corp.example/bitbucket/projects/PRJ/repos/svc/browse"
+        }
+      ],
+      "page": 1,
+      "hasMore": false
+    },
+    "branches": {
+      "page1": {
+        "branches": [
+          {
+            "name": "main"
+          }
+        ],
+        "page": 1,
+        "hasMore": true
+      },
+      "page2": {
+        "branches": [
+          {
+            "name": "dev"
+          }
+        ],
+        "page": 2,
+        "hasMore": false
+      }
+    },
+    "git": {
+      "clone": [
+        "--no-pager",
+        "--no-optional-locks",
+        "clone",
+        "--quiet",
+        "--no-progress",
+        "--depth=1",
+        "--single-branch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--template=",
+        "--branch",
+        "main",
+        "--",
+        "https://bb.corp.example/bitbucket/scm/prj/svc.git",
+        "<repoPath>"
+      ],
+      "header": [
+        "http.https://bb.corp.example/bitbucket/scm/prj/svc.git.extraHeader",
+        "Bearer <token>"
+      ],
+      "resolve": [
+        "bb.corp.example:443:140.82.112.4"
+      ]
+    },
+    "provenance": {
+      "provider": "bitbucket-server",
+      "repository": "PRJ/svc",
+      "branch": "main",
+      "commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "webUrl": "https://bb.corp.example/bitbucket/projects/PRJ/repos/svc/browse"
+    },
+    "credential": {
+      "provider": "bitbucket-server",
+      "token": "<token>",
+      "account": "bb.corp.example",
+      "apiBase": "https://bb.corp.example/bitbucket"
+    }
+  },
+  "gitlab-com": {
+    "summary": {
+      "id": "<id>",
+      "provider": "gitlab",
+      "label": "GitLab · gitlab.com",
+      "account": "gitlab.com",
+      "host": "gitlab.com"
+    },
+    "requests": [
+      "GET https://gitlab.com/api/v4/projects?membership=true&archived=false&per_page=100&page=1&order_by=path&sort=asc | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token>",
+      "GET https://gitlab.com/api/v4/projects/7/repository/branches?per_page=100&page=2 | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token>",
+      "GET https://gitlab.com/api/v4/projects/7/repository/branches?per_page=100&page=1 | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token>",
+      "GET https://gitlab.com/api/v4/projects/7/repository/branches/main | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token>"
+    ],
+    "repositories": {
+      "repositories": [
+        {
+          "id": "7",
+          "name": "svc",
+          "fullName": "acme/svc",
+          "defaultBranch": "main",
+          "webUrl": "https://gitlab.com/acme/svc"
+        }
+      ],
+      "page": 1,
+      "hasMore": false
+    },
+    "branches": {
+      "page1": {
+        "branches": [
+          {
+            "name": "main"
+          }
+        ],
+        "page": 1,
+        "hasMore": true
+      },
+      "page2": {
+        "branches": [
+          {
+            "name": "dev"
+          }
+        ],
+        "page": 2,
+        "hasMore": false
+      }
+    },
+    "git": {
+      "clone": [
+        "--no-pager",
+        "--no-optional-locks",
+        "clone",
+        "--quiet",
+        "--no-progress",
+        "--depth=1",
+        "--single-branch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--template=",
+        "--branch",
+        "main",
+        "--",
+        "https://gitlab.com/acme/svc.git",
+        "<repoPath>"
+      ],
+      "header": [
+        "http.https://gitlab.com/acme/svc.git.extraHeader",
+        "Basic oauth2:<token>"
+      ],
+      "resolve": [
+        "gitlab.com:443:140.82.112.4"
+      ]
+    },
+    "provenance": {
+      "provider": "gitlab",
+      "repository": "acme/svc",
+      "branch": "main",
+      "commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "webUrl": "https://gitlab.com/acme/svc"
+    },
+    "credential": {
+      "provider": "gitlab",
+      "token": "<token>",
+      "account": "gitlab.com",
+      "apiBase": "https://gitlab.com"
+    }
+  },
+  "gitlab-self-managed": {
+    "summary": {
+      "id": "<id>",
+      "provider": "gitlab",
+      "label": "GitLab · git.corp.example:8443",
+      "account": "git.corp.example:8443",
+      "host": "git.corp.example:8443"
+    },
+    "requests": [
+      "GET https://git.corp.example:8443/gitlab/api/v4/projects?membership=true&archived=false&per_page=100&page=1&order_by=path&sort=asc | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token> | customHost",
+      "GET https://git.corp.example:8443/gitlab/api/v4/projects/7/repository/branches?per_page=100&page=2 | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token> | customHost",
+      "GET https://git.corp.example:8443/gitlab/api/v4/projects/7/repository/branches?per_page=100&page=1 | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token> | customHost",
+      "GET https://git.corp.example:8443/gitlab/api/v4/projects/7/repository/branches/main | redirect=manual credentials=omit cache=no-store | Accept: application/json | Authorization: Bearer <token> | customHost"
+    ],
+    "repositories": {
+      "repositories": [
+        {
+          "id": "7",
+          "name": "svc",
+          "fullName": "acme/svc",
+          "defaultBranch": "main",
+          "webUrl": "https://git.corp.example:8443/gitlab/acme/svc"
+        }
+      ],
+      "page": 1,
+      "hasMore": false
+    },
+    "branches": {
+      "page1": {
+        "branches": [
+          {
+            "name": "main"
+          }
+        ],
+        "page": 1,
+        "hasMore": true
+      },
+      "page2": {
+        "branches": [
+          {
+            "name": "dev"
+          }
+        ],
+        "page": 2,
+        "hasMore": false
+      }
+    },
+    "git": {
+      "clone": [
+        "--no-pager",
+        "--no-optional-locks",
+        "clone",
+        "--quiet",
+        "--no-progress",
+        "--depth=1",
+        "--single-branch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--template=",
+        "--branch",
+        "main",
+        "--",
+        "https://git.corp.example:8443/gitlab/acme/svc.git",
+        "<repoPath>"
+      ],
+      "header": [
+        "http.https://git.corp.example:8443/gitlab/acme/svc.git.extraHeader",
+        "Basic oauth2:<token>"
+      ],
+      "resolve": [
+        "git.corp.example:8443:140.82.112.4"
+      ]
+    },
+    "provenance": {
+      "provider": "gitlab",
+      "repository": "acme/svc",
+      "branch": "main",
+      "commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "webUrl": "https://git.corp.example:8443/gitlab/acme/svc"
+    },
+    "credential": {
+      "provider": "gitlab",
+      "token": "<token>",
+      "account": "git.corp.example:8443",
+      "apiBase": "https://git.corp.example:8443/gitlab"
+    }
+  }
+}

@@ -357,7 +357,8 @@ function world(t, options = {}) {
     return options.lookup ? options.lookup(host) : [{ address: PUBLIC, family: 4 }];
   };
   const manager = create({
-    fetch,
+    // nativeFetch keeps the module's own DNS-pinned HTTPS transport: only for refusals decided before a socket.
+    ...(options.nativeFetch ? {} : { fetch }),
     execFile,
     lookup,
     createRepositoryDirectory: prefix => fsp.mkdtemp(path.join(root, prefix)),
@@ -366,7 +367,64 @@ function world(t, options = {}) {
   return { manager, requests, executions, lookups, root };
 }
 
+/** An Authorization value with the token and Basic encoding spelled out, so goldens carry no credential bytes. */
+function describeAuthorization(value) {
+  if (!value) return value;
+  const user = basicUser(value);
+  const spelled = user === null ? value : `Basic ${user}:${TOKEN}`;
+  return spelled.split(TOKEN).join('<token>');
+}
+
+/** Connect, list, branch pages 2 then 1, check out the default branch and read the credential, recording all. */
+async function transcript(t, item) {
+  const recorded = world(t, { installation: item.installation });
+  const { manager, requests, executions, root } = recorded;
+  const summary = await manager.connect(item.input);
+  const listing = await manager.repositories(summary.id);
+  const [repo] = listing.repositories;
+  const page2 = await manager.branches(summary.id, repo.id, { page: 2 });
+  const page1 = await manager.branches(summary.id, repo.id, { page: 1 });
+  const checkout = await manager.checkout(summary.id, { repositoryId: repo.id });
+  const credential = manager.credential(summary.id);
+  const clone = executions.find(run => run.args.includes('clone'));
+  const header = gitHeader(clone.env);
+  const resolve = Object.keys(clone.env)
+    .filter(key => clone.env[key] === 'http.curloptResolve')
+    .map(key => clone.env[key.replace('KEY', 'VALUE')]);
+  const golden = {
+    summary: { ...summary, id: '<id>' },
+    requests: requests.map(({ url, init }) =>
+      [
+        `${init.method} ${url}`,
+        `redirect=${init.redirect} credentials=${init.credentials} cache=${init.cache}`,
+        `Accept: ${init.headers.Accept}`,
+        `Authorization: ${describeAuthorization(init.headers.Authorization)}`,
+        ...(init.headers['X-GitHub-Api-Version']
+          ? [`X-GitHub-Api-Version: ${init.headers['X-GitHub-Api-Version']}`]
+          : []),
+        ...(init.allowPrivate ? ['allowPrivate'] : []),
+        ...(init.customHost ? ['customHost'] : []),
+      ].join(' | '),
+    ),
+    repositories: listing,
+    branches: { page1, page2 },
+    git: {
+      clone: [...clone.args.slice(0, -1), '<repoPath>'],
+      header: header && [
+        header[0],
+        describeAuthorization(header[1].replace(/^Authorization: /, '')),
+      ],
+      resolve,
+    },
+    provenance: checkout.provenance,
+    credential: { ...credential, token: credential.token === TOKEN ? '<token>' : credential.token },
+  };
+  return { ...recorded, summary, repo, checkout, credential, golden, root };
+}
+
 module.exports = {
+  describeAuthorization,
+  transcript,
   TOKEN,
   EMAIL,
   COMMIT,

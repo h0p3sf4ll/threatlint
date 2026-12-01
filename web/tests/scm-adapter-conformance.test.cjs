@@ -1,0 +1,318 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { SOURCE_MANAGER_CAPABILITIES } = require('../lib/scm.cjs');
+const {
+  TOKEN,
+  FOREIGN,
+  SETUPS,
+  json,
+  respond,
+  gitHeader,
+  basicUser,
+  transcript,
+  world,
+} = require('./helpers/scm-fixture.cjs');
+
+/*
+ * The source-provider conformance suite: every way of connecting (helpers/scm-fixture.cjs SETUPS) must pass the
+ * same black-box checks through createSourceManagers, so a provider moved into its own adapter is proven by the
+ * suite before any caller relies on the move. The provider answers are hostile: their web, clone and next URLs
+ * point at another host, and excluded records carry the token.
+ *
+ * The expected values come from the setups and from scm-transcripts.json, recorded on the code before any move;
+ * credential() is compared with scm-collector-credentials.json, the fields the Python collector reads.
+ */
+const FIXTURES = path.join(__dirname, 'fixtures', 'js-source-control');
+const TRANSCRIPTS = JSON.parse(
+  fs.readFileSync(path.join(FIXTURES, 'scm-transcripts.json'), 'utf8'),
+);
+const COLLECTOR = JSON.parse(
+  fs.readFileSync(path.join(FIXTURES, 'scm-collector-credentials.json'), 'utf8'),
+);
+const provider = item => item.input.provider;
+
+async function rejectsWith(action, code, status) {
+  await assert.rejects(action, error => {
+    assert.deepEqual(Object.keys(error).sort(), ['code', 'name', 'status', 'statusCode']);
+    assert.equal(error.code, code);
+    if (status !== undefined) assert.equal(error.status, status);
+    assert.equal(String(error.message).includes('provider says'), false);
+    return true;
+  });
+}
+
+for (const item of SETUPS) {
+  describe(`Feature: Source provider conformance for ${item.name}`, () => {
+    it(
+      'Scenario: Given the setup, when connect, repositories, branches and checkout run, then ' +
+        'the request transcript, summaries, Git clone and credential equal the recorded golden',
+      async t => {
+        const { golden } = await transcript(t, item);
+        assert.deepEqual(golden, TRANSCRIPTS[item.name]);
+      },
+    );
+
+    it(
+      'Scenario: Given the setup, when connecting, then the summary has exactly id, provider, ' +
+        'label, account and host',
+      async t => {
+        const { summary } = await transcript(t, item);
+        assert.deepEqual(Object.keys(summary), ['id', 'provider', 'label', 'account', 'host']);
+        assert.match(summary.id, /^[0-9a-f-]{36}$/);
+        assert.deepEqual(
+          { label: summary.label, account: summary.account, host: summary.host },
+          { label: item.expect.label, account: item.expect.account, host: item.expect.host },
+        );
+      },
+    );
+
+    it(
+      'Scenario: Given the setup, when it runs, then every API request is a credential-free GET ' +
+        'with manual redirects to its own origin and scope, with its own Authorization',
+      async t => {
+        const { requests } = await transcript(t, item);
+        assert.ok(requests.length >= 4);
+        for (const { url, init } of requests) {
+          const parsed = new URL(url);
+          assert.equal(parsed.origin, item.expect.apiOrigin, url);
+          if (item.expect.apiScope)
+            assert.ok(parsed.pathname.startsWith(item.expect.apiScope), url);
+          assert.equal(url.includes(new URL(FOREIGN).host), false);
+          assert.equal(init.method, 'GET');
+          assert.equal(init.redirect, 'manual');
+          assert.equal(init.credentials, 'omit');
+          assert.equal(init.headers.Authorization, item.expect.apiAuthorization);
+          assert.equal(init.customHost === true, item.expect.customHost === true);
+        }
+      },
+    );
+
+    it(
+      'Scenario: Given hostile repository records, when listed, then each DTO has exactly id, ' +
+        'name, fullName, defaultBranch and webUrl, built on the owned origin, and excluded ' +
+        'records are absent',
+      async t => {
+        const { golden } = await transcript(t, item);
+        const { repositories, hasMore, page } = golden.repositories;
+        assert.equal(page, 1);
+        assert.equal(hasMore, false);
+        assert.equal(repositories.length, 1);
+        assert.deepEqual(Object.keys(repositories[0]), [
+          'id',
+          'name',
+          'fullName',
+          'defaultBranch',
+          'webUrl',
+        ]);
+        assert.equal(repositories[0].fullName, item.expect.fullName);
+        assert.equal(repositories[0].webUrl, item.expect.webUrl);
+        assert.equal(new URL(repositories[0].webUrl).origin, item.expect.gitOrigin);
+        assert.equal(JSON.stringify(golden).includes(TOKEN), false);
+      },
+    );
+
+    it(
+      `Scenario: Given branch page 2 asked first, when listed, then ${item.expect.branchPaging} ` +
+        'paging fetches only what it must and both pages hold their own names',
+      async t => {
+        const { golden } = await transcript(t, item);
+        assert.deepEqual(golden.branches.page2.branches, [{ name: 'dev' }]);
+        assert.deepEqual(golden.branches.page1, {
+          branches: [{ name: 'main' }],
+          page: 1,
+          hasMore: true,
+        });
+        const branchRequests = golden.requests.filter(line =>
+          /branches\?(?!filterText)|\/refs\?[^ ]*filter=heads%2F(?:&|\s)/.test(line),
+        );
+        // direct: page 2, then page 1; chained: page 1, then page 2, and page 1 is then served from memory.
+        assert.equal(branchRequests.length, 2, branchRequests.join('\n'));
+      },
+    );
+
+    it(
+      'Scenario: Given a checkout, when Git clones, then the clone URL is on the owned origin, ' +
+        'the one Authorization header is scoped to it with an allowed scheme, and argv has no token',
+      async t => {
+        const { executions, checkout } = await transcript(t, item);
+        const clone = executions.find(run => run.args.includes('clone'));
+        const cloneUrl = clone.args.at(-2);
+        assert.equal(cloneUrl, item.expect.cloneUrl);
+        assert.equal(new URL(cloneUrl).origin, item.expect.gitOrigin);
+        const [key, value] = gitHeader(clone.env);
+        assert.equal(key, `http.${cloneUrl}.extraHeader`);
+        const authorization = value.replace(/^Authorization: /, '');
+        if (item.expect.gitAuthorization) assert.equal(authorization, item.expect.gitAuthorization);
+        else assert.equal(basicUser(authorization), item.expect.gitUser);
+        for (const run of executions) assert.equal(run.args.join(' ').includes(TOKEN), false);
+        assert.equal(checkout.provenance.provider, provider(item));
+      },
+    );
+
+    it(
+      'Scenario: Given a connection, when credential() is read, then it is frozen and holds the ' +
+        'collector fields; after disconnect it throws SCM_CONNECTION_NOT_FOUND',
+      async t => {
+        const { manager, summary, credential } = await transcript(t, item);
+        assert.equal(Object.isFrozen(credential), true);
+        assert.deepEqual({ ...credential }, { ...COLLECTOR[item.name], token: TOKEN });
+        manager.disconnect(summary.id);
+        assert.throws(() => manager.credential(summary.id), { code: 'SCM_CONNECTION_NOT_FOUND' });
+      },
+    );
+
+    for (const [label, answer, code, status] of [
+      [
+        '401',
+        () => json({ message: 'provider says no' }, {}, 401),
+        'SCM_AUTHORIZATION_FAILED',
+        401,
+      ],
+      [
+        '403 with an HTML body',
+        () =>
+          new Response('<html>provider says no</html>', {
+            status: 403,
+            headers: { 'Content-Type': 'text/html' },
+          }),
+        'SCM_AUTHORIZATION_FAILED',
+        403,
+      ],
+      ['500', () => json({ message: 'provider says no' }, {}, 500), 'SCM_PROVIDER_FAILED', 502],
+      [
+        '200 with an HTML body',
+        () =>
+          new Response('<html>provider says no</html>', {
+            status: 200,
+            headers: { 'Content-Type': 'text/html' },
+          }),
+        'SCM_INVALID_RESPONSE',
+        502,
+      ],
+    ]) {
+      // A GitHub 403 on /user means an installation token, so the GitHub setups refuse on their listing instead.
+      it(`Scenario: Given every answer is ${label}, when connecting, then ${code} ${status} with no provider text`, async t => {
+        const { manager } = world(t, {
+          installation:
+            item.installation || (item.name === 'github-user' && label.startsWith('403')),
+          handle: url =>
+            label.startsWith('403') && url.pathname === '/user' ? undefined : answer(),
+        });
+        await rejectsWith(manager.connect(item.input), code, status);
+        assert.deepEqual(manager.list(), []);
+      });
+    }
+
+    it(
+      'Scenario: Given a repository record with a traversal or slash segment, when listed, then ' +
+        'SCM_INVALID_RESPONSE',
+      async t => {
+        const LISTS =
+          /(?:\/user\/repos|\/installation\/repositories|\/_apis\/git\/repositories|\/2\.0\/repositories\/acme|\/rest\/api\/1\.0\/repos|\/api\/v4\/projects)$/;
+        const forge = record =>
+          'path_with_namespace' in record
+            ? { ...record, path_with_namespace: 'acme/../svc' }
+            : 'slug' in record
+              ? { ...record, slug: 'acme/svc' }
+              : { ...record, name: '..' };
+        const forged = async url => {
+          if (!LISTS.test(url.pathname)) return undefined;
+          const response = respond(url, item);
+          const nextPage = response.headers.get('x-next-page');
+          const body = await response.json();
+          const field = ['repositories', 'value', 'values'].find(key => Array.isArray(body[key]));
+          const forgedBody = field ? { ...body, [field]: body[field].map(forge) } : body.map(forge);
+          return json(forgedBody, nextPage === null ? {} : { 'x-next-page': nextPage });
+        };
+        const { manager } = world(t, { installation: item.installation, handle: forged });
+        const connecting = manager.connect(item.input);
+        if (item.name === 'github-user') {
+          const { id } = await connecting;
+          await rejectsWith(manager.repositories(id), 'SCM_INVALID_RESPONSE', 502);
+        } else await rejectsWith(connecting, 'SCM_INVALID_RESPONSE', 502);
+      },
+    );
+
+    if (item.expect.customHost)
+      it(
+        'Scenario: Given a custom host resolving to a private address where private hosts are not ' +
+          'allowed, or to loopback in any IPv6 spelling where they are, when connecting, then it ' +
+          'is refused before a socket opens',
+        async t => {
+          const privateHost = world(t, {
+            nativeFetch: true,
+            lookup: () => [{ address: '10.0.0.7', family: 4 }],
+          });
+          await rejectsWith(privateHost.manager.connect(item.input), 'SCM_PRIVATE_HOST', 400);
+          for (const address of ['::1', '::ffff:127.0.0.1', '0:0:0:0:0:0:0:1', 'fe80::1%eth0']) {
+            const loopback = world(t, {
+              nativeFetch: true,
+              allowPrivateHosts: true,
+              lookup: () => [{ address, family: 6 }],
+            });
+            await rejectsWith(loopback.manager.connect(item.input), 'SCM_PROVIDER_FAILED', 502);
+          }
+        },
+      );
+  });
+}
+
+describe('Feature: No source provider reaches another provider origin or credential form', () => {
+  it(
+    'Scenario: Given every pair of providers A and B, when A runs end to end, then no request and ' +
+      'no Git header of A goes to an origin B owns, and A uses none of B Basic usernames',
+    async t => {
+      const runs = [];
+      for (const item of SETUPS) {
+        const run = await transcript(t, item);
+        const clone = run.executions.find(entry => entry.args.includes('clone'));
+        const header = gitHeader(clone.env)[1].replace(/^Authorization: /, '');
+        runs.push({
+          item,
+          origins: new Set([
+            ...run.requests.map(request => new URL(request.url).origin),
+            new URL(clone.args.at(-2)).origin,
+          ]),
+          users: new Set(
+            [
+              ...run.requests.map(request => basicUser(request.init.headers.Authorization)),
+              basicUser(header),
+            ].filter(user => user !== null),
+          ),
+          owned: new Set([item.expect.apiOrigin, item.expect.gitOrigin]),
+        });
+      }
+      for (const a of runs)
+        for (const b of runs) {
+          if (provider(a.item) === provider(b.item)) continue;
+          for (const origin of a.origins)
+            assert.equal(
+              b.owned.has(origin),
+              false,
+              `${a.item.name} reached ${b.item.name} ${origin}`,
+            );
+          for (const user of a.users)
+            assert.equal(
+              b.users.has(user),
+              false,
+              `${a.item.name} used ${b.item.name} user "${user}"`,
+            );
+        }
+    },
+  );
+
+  it(
+    'Scenario: Given the capability table, when its fixed origins are compared, then no two ' +
+      'providers share an API or Git origin',
+    () => {
+      const origins = Object.values(SOURCE_MANAGER_CAPABILITIES.providers)
+        .flatMap(entry => [...new Set([entry.apiOrigin, entry.gitOrigin])])
+        .filter(Boolean);
+      assert.equal(new Set(origins).size, origins.length);
+    },
+  );
+});
