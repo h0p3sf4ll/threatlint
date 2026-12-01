@@ -182,6 +182,43 @@ describe('Feature: extraction refuses a source:format with no parser', () => {
   });
 });
 
+describe('Feature: the scanner-confirmation clause of a finding', () => {
+  const render = parsed =>
+    scan.reportMarkdown(parsed, new Map(), {
+      filename: 'x.json',
+      uploadedAt: new Date('2026-11-01T00:00:00Z'),
+    });
+  const withoutUrls = parsed => ({
+    ...parsed,
+    findings: parsed.findings.map(finding => ({ ...finding, url: '' })),
+  });
+  it('Scenario: Given Invicti findings with no URL, when the report is rendered, then each still says whether the scanner confirmed it', async () => {
+    const parsed = scan.extract(
+      await scan.readReport(fs.readFileSync(path.join(FIXTURES, 'invicti.json')), 'auto'),
+    );
+    const markdown = render(withoutUrls(parsed));
+    assert.equal(
+      markdown.match(/; (?:not )?confirmed by the scanner\n/g)?.length,
+      parsed.findings.length,
+    );
+  });
+  it('Scenario: Given MobSF findings with no URL, when the report is rendered, then none carries the clause', async () => {
+    const parsed = scan.extract(
+      await scan.readReport(fs.readFileSync(path.join(FIXTURES, 'mobsf.json')), 'auto'),
+    );
+    assert.doesNotMatch(render(withoutUrls(parsed)), /confirmed by the scanner/);
+  });
+  it('Scenario: Given a Semgrep finding that carries a URL, when the report is rendered, then it carries the clause', async () => {
+    const pair = PAIRS.find(item => pairKey(item) === 'semgrep:json');
+    const parsed = scan.extract(await scan.readReport(await pair.build(), 'auto'));
+    const markdown = render({
+      ...parsed,
+      findings: [{ ...parsed.findings[0], url: 'https://app.example.test/search' }],
+    });
+    assert.match(markdown, /; not confirmed by the scanner\n/);
+  });
+});
+
 describe('Feature: a source the catalog does not list is refused by the renderers and triage', () => {
   const parsedInvicti = async () =>
     scan.extract(
