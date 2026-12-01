@@ -717,6 +717,67 @@ describe('Feature: Workbench test harness fails closed on external calls', () =>
   );
 });
 
+describe('Feature: Workbench test harness covers every probe the page makes at load', () => {
+  it(
+    'Scenario: Given no credentialSources fake, when GET /api/config runs, then providers is ' +
+      'empty and no child process starts',
+    SERVER_TEST,
+    async t => {
+      const guard = require('./helpers/no-child-process.cjs');
+      const harness = await startWorkbench(t);
+      const before = guard.calls.length;
+
+      const config = await harness.api('/api/config');
+
+      assert.equal(config.status, 200);
+      assert.deepEqual(config.body.providers, {});
+      assert.equal(config.body.semgrep, null);
+      assert.deepEqual(guard.calls.slice(before), []);
+    },
+  );
+
+  it(
+    'Scenario: Given no semgrepEngineStatus fake, when GET /api/semgrep/engine runs, then the ' +
+      'request fails with the harness refusal and no Python process starts',
+    SERVER_TEST,
+    async t => {
+      const guard = require('./helpers/no-child-process.cjs');
+      const harness = await startWorkbench(t);
+      const before = guard.calls.length;
+
+      const engine = await harness.api('/api/semgrep/engine');
+
+      assert.equal(engine.status, 400);
+      assert.deepEqual(engine.body, {
+        error:
+          'The test harness runs no Semgrep engine probe: pass integrations.semgrepEngineStatus',
+      });
+      assert.deepEqual(guard.calls.slice(before), []);
+    },
+  );
+
+  it(
+    'Scenario: Given no convertToPdf fake, when a report is saved, then a PDF-signed stand-in ' +
+      'is written and no Python process starts',
+    SERVER_TEST,
+    async t => {
+      const guard = require('./helpers/no-child-process.cjs');
+      const harness = await startWorkbench(t);
+      const { sessionId } = await harness.createWorkspace('paddock-api');
+      const before = guard.calls.length;
+
+      const report = await harness.workbench.generateReport(
+        'appsec-threat-modeler',
+        REPORT,
+        sessionId,
+      );
+
+      assert.equal(fs.readFileSync(report.pdfPath, 'utf8'), '%PDF-test');
+      assert.deepEqual(guard.calls.slice(before), []);
+    },
+  );
+});
+
 describe('Feature: Workbench test harness keeps to a private home', () => {
   const SERVICENOW = [
     'THREATLINT_SNOW_INSTANCE',

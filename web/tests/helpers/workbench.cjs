@@ -33,6 +33,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { WebSocket } = require('ws');
 const { collectRun } = require('./socket-run.cjs');
+const { convertToPdf } = require('./pdf.cjs');
 
 const DIRECTORY_PREFIX = 'threatlint-harness-';
 
@@ -72,9 +73,21 @@ function refuseModelCalls() {
   throw new Error('The test harness makes no model calls: pass a runProvider fake');
 }
 
-/** Deterministic on every machine: no local Semgrep probe, no network, no Python CLI. */
+/**
+ * Deterministic on every machine: no local Semgrep probe, no CLI login probe, no network, no
+ * Python CLI and no Python PDF converter. The page asks for /api/config (the login probes) and
+ * /api/semgrep/engine (a Python probe of the Semgrep engine) at load.
+ */
 const OFFLINE_INTEGRATIONS = Object.freeze({
   semgrepVersion: async () => null,
+  // No claude, codex or gh login is consulted: no credential sources.
+  credentialSources: async () => ({}),
+  semgrepEngineStatus: async () => {
+    const hint = 'pass integrations.semgrepEngineStatus';
+    throw new Error(`The test harness runs no Semgrep engine probe: ${hint}`);
+  },
+  // Writes a PDF-signed file instead of running md_to_pdf.py (see helpers/pdf.cjs).
+  convertToPdf,
   fetchImpl: async url => {
     const hint = 'pass integrations.fetchImpl';
     throw new Error(`The test harness makes no network calls (${url}): ${hint}`);
