@@ -100,6 +100,7 @@ jobs:
       # web/public rendered from routed static files, no server: self-test, every page twice, invariants.
       - name: Rendering proof self-check
         working-directory: web
+        timeout-minutes: 6
         run: npm run render:check
       - name: Build the documentation site
         run: npm --prefix docs-site ci --no-audit --no-fund && npm --prefix docs-site run build
