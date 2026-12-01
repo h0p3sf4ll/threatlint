@@ -77,7 +77,7 @@ def _index(rows: Iterable[ModelProvider]) -> Mapping[str, ModelProvider]:
         if row.name in by_name:
             raise ValueError(f"Duplicate model provider: {row.name}")
         if row.protocol not in PROTOCOLS:
-            raise ValueError(f"Unknown transport for {row.name}: {row.protocol}")
+            raise ValueError(f"Unknown protocol for {row.name}: {row.protocol}")
         if row.default_model_source not in DEFAULT_MODEL_SOURCES:
             raise ValueError(
                 f"Unknown default model source for {row.name}: {row.default_model_source}"

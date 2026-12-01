@@ -110,7 +110,7 @@ def _run_model(
 
         return run_copilot(system_prompt, user_msg, repo_root, model, images=images)
     # No default protocol: a row this function does not know reaches no runner.
-    raise RuntimeError(f"No runner for model transport {spec.protocol!r}.")
+    raise RuntimeError(f"No runner for model protocol {spec.protocol!r}.")
 
 
 def cmd_run(args: argparse.Namespace) -> int:

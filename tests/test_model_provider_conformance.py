@@ -166,7 +166,7 @@ def test_given_the_registry_when_a_row_is_added_replaced_or_changed_then_it_refu
     ("change", "message"),
     [
         ({"name": "openai"}, "Duplicate model provider: openai"),
-        ({"protocol": "smtp"}, "Unknown transport for synthetic: smtp"),
+        ({"protocol": "smtp"}, "Unknown protocol for synthetic: smtp"),
         ({"default_model_source": "guess"}, "Unknown default model source for synthetic: guess"),
         ({"key_envs": ("SYNTHETIC_KEY",)}, "synthetic: key_envs and api_base_url go together"),
         ({"api_base_url": "http://plain.example/v1"}, "synthetic: api_base_url must be https"),
@@ -358,7 +358,7 @@ def test_given_a_row_whose_protocol_has_no_branch_when_run_model_dispatches_then
     recorded_runners,
 ):
     spec = model_providers.ModelProvider("synthetic", "Synthetic", "smtp")
-    with pytest.raises(RuntimeError, match="^No runner for model transport 'smtp'.$"):
+    with pytest.raises(RuntimeError, match="^No runner for model protocol 'smtp'.$"):
         cli._run_model(spec, "https://synthetic.example/v1", "m", "s", "u", "/repo", "k", ())
     assert recorded_runners == []
 
