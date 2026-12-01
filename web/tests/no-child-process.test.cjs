@@ -34,6 +34,9 @@ function runGuarded(lines, extraEnv) {
     `const guard = require(${JSON.stringify(GUARD)});`,
     'const out = {};',
     'function attempt(fn) { try { fn(); return null; } catch (error) { return { code: error.code, message: error.message, programs: error.programs }; } }',
+    // A call that would start a real tool if the guard let it through is made only after the
+    // guard's own verdict refuses it, so a regression fails the assertion instead of starting it.
+    'function ifRefused(verdict, fn) { return verdict.refused.length ? attempt(fn) : { notRefused: verdict }; }',
     ...lines,
   ].join('\n');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-'));
@@ -298,5 +301,121 @@ describe('Feature: the guard names the programs a call would run', () => {
       ]),
       [['git', 'gh'], ['aws', 'python3'], ['docker', 'semgrep'], ['codex'], ['bash']],
     );
+  });
+
+  it('Scenario: Given separators inside quotes and ampersands inside redirections when a shell string is read then only the real commands are named', () => {
+    assert.deepEqual(
+      names([
+        ['node -e "a();b()"', [], true],
+        ['git status 2>&1', [], true],
+        ['git commit -m "x & y"', [], true],
+        ['git status >&2 && node x.cjs', [], true],
+        ['sh', ['-c', "node -e 'a; b | c' | git status 2>&1"], false],
+        ['bash', ['-c', 'node x.cjs &> out.txt; git status'], false],
+        ['cmd', ['/c', 'echo a ^& b & node x.cjs'], false],
+      ]),
+      [
+        ['node'],
+        ['git'],
+        ['git'],
+        ['git', 'node'],
+        ['node', 'git'],
+        ['node', 'git'],
+        ['echo', 'node'],
+      ],
+    );
+  });
+
+  it("Scenario: Given single quotes in a cmd string when it is read then cmd's separator is honoured, because cmd does not quote with them", () => {
+    assert.deepEqual(names([['cmd.exe', ['/d', '/s', '/c', '"echo \'a & semgrep\'"'], false]]), [
+      ['echo', 'semgrep'],
+    ]);
+  });
+
+  it('Scenario: Given a command substitution, backticks or a process substitution when the string is read then the program inside is named too', () => {
+    assert.deepEqual(
+      names([
+        ['git log $(semgrep --version)', [], true],
+        ['git log --format=`gh auth token`', [], true],
+        ['node <(docker ps)', [], true],
+        ['pwsh', ['-Command', 'node (semgrep)'], false],
+      ]),
+      [
+        ['git', 'semgrep'],
+        ['git', 'gh'],
+        ['node', 'docker'],
+        ['node', 'semgrep'],
+      ],
+    );
+  });
+});
+
+describe('Feature: the guard refuses a shell string it cannot vouch for', () => {
+  it('Scenario: Given exec, execSync, shell: true or a shell started directly with a substitution inside an allowed command when it runs then it is refused and names semgrep, gh or docker', () => {
+    const run = runGuarded([
+      "guard.restrict(['node', 'git', process.execPath]);",
+      'const cases = [',
+      "  ['exec', 'git log $(semgrep --version)', [], true, () => cp.exec('git log $(semgrep --version)', () => {})],",
+      "  ['execSync', 'git log --format=`gh auth token`', [], true, () => cp.execSync('git log --format=`gh auth token`')],",
+      "  ['spawn', 'node <(docker ps)', [], true, () => cp.spawn('node <(docker ps)', { shell: true })],",
+      "  ['spawnSync', 'pwsh', ['-Command', 'node (semgrep)'], false, () => cp.spawnSync('pwsh', ['-Command', 'node (semgrep)'])],",
+      '];',
+      'out.results = cases.map(([api, file, args, shell, start]) => {',
+      '  const verdict = guard.verdict(file, args, shell);',
+      '  return { api, verdict, error: ifRefused(verdict, start) };',
+      '});',
+      'guard.takeRefusals();',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    const expected = { exec: 'semgrep', execSync: 'gh', spawn: 'docker', spawnSync: 'semgrep' };
+    for (const { api, verdict, error } of run.result.results) {
+      assert.equal(error?.code, CODE, `${api}: ${JSON.stringify(error)}`);
+      assert.ok(error.programs.includes(expected[api]), `${api} names ${expected[api]}`);
+      assert.match(error.message, new RegExp(`'${expected[api]}'`));
+      assert.ok(verdict.reasons.length > 0, `${api} gives a reason`);
+    }
+    assert.match(run.result.results[0].error.message, /command substitution/);
+    assert.match(run.result.results[1].error.message, /backtick/);
+    assert.match(run.result.results[2].error.message, /process substitution/);
+    assert.match(run.result.results[3].error.message, /PowerShell/);
+  });
+
+  it('Scenario: Given a substitution that names only allowed programs, an unclosed quote or a PowerShell call operator when the call is judged then it is still refused', () => {
+    const run = runGuarded([
+      "guard.restrict(['node', 'git', 'pwsh', process.execPath]);",
+      'out.verdicts = [',
+      "  guard.verdict('node $(node -v)', [], true),",
+      "  guard.verdict('node -e \"x', [], true),",
+      "  guard.verdict('pwsh', ['-Command', '& node x.cjs'], false),",
+      "  guard.verdict('pwsh', ['-Command', 'iex node'], false),",
+      "  guard.verdict('powershell', ['-c', 'Invoke-Expression node'], false),",
+      '];',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    const [substitution, unclosed, call, iex, invoke] = run.result.verdicts;
+    assert.deepEqual(substitution.refused, ['node']);
+    assert.match(substitution.reasons.join(' '), /command substitution/);
+    assert.ok(unclosed.refused.length > 0);
+    assert.match(unclosed.reasons.join(' '), /never closed/);
+    for (const verdict of [call, iex, invoke]) {
+      assert.ok(verdict.refused.length > 0, JSON.stringify(verdict));
+      assert.match(verdict.reasons.join(' '), /PowerShell/);
+    }
+  });
+
+  it('Scenario: Given allowed commands with quoted separators and redirections when they are judged then they are allowed', () => {
+    const run = runGuarded([
+      "guard.restrict(['node', 'git', process.execPath]);",
+      'out.refused = [',
+      '  [\'node -e "a();b()"\', [], true],',
+      "  ['git status 2>&1', [], true],",
+      '  [\'git commit -m "x & y"\', [], true],',
+      '].map(([file, args, shell]) => guard.verdict(file, args, shell).refused);',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result.refused, [[], [], []]);
   });
 });

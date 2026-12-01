@@ -12,9 +12,18 @@
  * - the file itself, by its base name in lower case with .exe, .cmd, .bat or .com removed, so
  *   'C:\Tools\GH.EXE' is gh;
  * - for a shell string (exec, execSync, shell: true, or a shell such as sh -c, bash -c, cmd /c or
- *   powershell -Command started directly), the first word of every command in it, split at &&, ||,
- *   |, ;, & and new lines, after any NAME=value prefixes. exec('gh auth token') therefore runs gh,
- *   and spawn('git status && docker ps', { shell: true }) runs git and docker.
+ *   powershell -Command started directly), the first word of every command in it, after any
+ *   NAME=value prefixes and redirections. The string is read with that shell's own quoting (sh:
+ *   single and double quotes and backslash; cmd: double quotes and ^; PowerShell: single and double
+ *   quotes) and split, outside quotes, at &&, ||, |, & (not the & of 2>&1, >& or &>), ; (not in
+ *   cmd), new lines, parentheses and backticks. exec('gh auth token') therefore runs gh,
+ *   spawn('git status && docker ps', { shell: true }) runs git and docker, and
+ *   exec('node -e "a();b()"') runs node alone.
+ *
+ * The guard refuses a shell string it cannot vouch for, whatever programs it names: one with a
+ * backtick, $(, <( or >( anywhere (quoted or not), a quote that is never closed, or, for PowerShell,
+ * (, & or Invoke-Expression (iex). It still names what such a string runs, the inside of the
+ * substitution included, so exec('git log $(semgrep --version)') is refused naming git and semgrep.
  *
  * A call is allowed only when every program it would run is on the allow-list. An entry is a base
  * name ('git') or an absolute path, which matches only that file (the render proof allows its
@@ -54,19 +63,36 @@ const ADVICE =
   'tests must fake the process seam (the spawn, execFile or CLI runner the code really uses), ' +
   'never start a real tool';
 const DEFAULT_ALLOW = Object.freeze(['node', 'git']);
-const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'cmd', 'powershell', 'pwsh']);
+const SHELLS = new Map([
+  ['sh', 'posix'],
+  ['bash', 'posix'],
+  ['dash', 'posix'],
+  ['zsh', 'posix'],
+  ['ksh', 'posix'],
+  ['cmd', 'cmd'],
+  ['powershell', 'powershell'],
+  ['pwsh', 'powershell'],
+]);
+
+/** Why a call is refused: off the allow-list, or the reasons the guard cannot vouch for it. */
+function refusalText(reasons) {
+  return reasons.length
+    ? `which the guard refuses because of ${reasons.join(', ')}`
+    : 'which is not on the allow-list';
+}
 
 class ProcessStartBlocked extends Error {
-  constructor(programs, command, api) {
+  constructor(programs, command, api, reasons = []) {
     super(
       `a test tried to start ${programs.map(name => `'${name}'`).join(', ')} (${api}: ${command}), ` +
-        `which is not on the allow-list: ${ADVICE}`,
+        `${refusalText(reasons)}: ${ADVICE}`,
     );
     this.name = 'ProcessStartBlocked';
     this.code = CODE;
     this.programs = programs;
     this.command = command;
     this.api = api;
+    this.reasons = reasons;
   }
 }
 
@@ -79,15 +105,129 @@ function programName(file) {
   return base.toLowerCase().replace(/\.(exe|cmd|bat|com)$/, '');
 }
 
-/** The first word of each command in a shell string: ['gh'] for 'gh auth token'. */
-function programsInShellString(script) {
-  const programs = [];
-  for (const segment of String(script).split(/&&|\|\||[;&|\n\r]/)) {
-    const words = segment.trim().match(/"[^"]*"|'[^']*'|\S+/g) || [];
-    const first = words.find(word => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
-    if (first && !/^[()@]+$/.test(first)) programs.push(programName(first.replace(/^[(@]+/, '')));
+/**
+ * Splits a shell script into commands, each a list of words with their quotes removed, reading
+ * quotes the way that shell does: kind 'posix' (sh, bash: single and double quotes, backslash),
+ * 'cmd' (double quotes only, ^ escapes) or 'powershell' (single and double quotes). Commands end at
+ * &&, ||, |, & (but not the & of a redirection such as 2>&1, >& or &>), ; (not in cmd), new lines,
+ * parentheses and backticks, so the inside of $(...), `...` and <(...) is read as commands of its
+ * own. unclosed is true when a quote is never closed.
+ */
+function splitCommands(script, kind) {
+  const text = String(script);
+  const commands = [];
+  let words = [];
+  let word = '';
+  let inWord = false;
+  let quote = null;
+  const endWord = () => {
+    if (inWord) words.push(word);
+    word = '';
+    inWord = false;
+  };
+  const endCommand = () => {
+    endWord();
+    if (words.length) commands.push(words);
+    words = [];
+  };
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    const next = text[index + 1];
+    if (quote === "'") {
+      if (char === "'") quote = null;
+      else word += char;
+    } else if (quote === '"') {
+      if (char === '"') quote = null;
+      else if (
+        kind === 'posix' &&
+        char === '\\' &&
+        next !== undefined &&
+        '$`"\\\n'.includes(next)
+      ) {
+        word += next;
+        index++;
+      } else word += char;
+    } else if (char === '"' || (char === "'" && kind !== 'cmd')) {
+      quote = char;
+      inWord = true;
+    } else if (
+      next !== undefined &&
+      ((kind === 'posix' && char === '\\') || (kind === 'cmd' && char === '^'))
+    ) {
+      word += next;
+      inWord = true;
+      index++;
+    } else if (char === ' ' || char === '\t') {
+      endWord();
+    } else if ('\n\r()`'.includes(char) || (char === ';' && kind !== 'cmd')) {
+      endCommand();
+    } else if (char === '|') {
+      endCommand();
+      if (next === '|' || next === '&') index++;
+    } else if (
+      char === '&' &&
+      (/[<>]/.test(text[index - 1] ?? '') || (kind === 'posix' && next === '>'))
+    ) {
+      word += char;
+      inWord = true;
+    } else if (char === '&') {
+      endCommand();
+      if (next === '&') index++;
+    } else {
+      word += char;
+      inWord = true;
+    }
   }
-  return programs;
+  const unclosed = quote !== null;
+  endCommand();
+  return { commands, unclosed };
+}
+
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const BARE_REDIRECTION = /^\d*(>>?|<|&>|>&)$/;
+
+/** The program a command's words run and its arguments, or null: skips NAME=value and redirections. */
+function commandOf(words) {
+  let at = 0;
+  while (at < words.length) {
+    const word = words[at];
+    if (BARE_REDIRECTION.test(word)) at += 2;
+    else if (ASSIGNMENT.test(word) || /^\d*[<>]/.test(word) || /^[@!{}$]+$/.test(word)) at += 1;
+    else break;
+  }
+  if (at >= words.length) return null;
+  return {
+    name: programName(words[at].replace(/^@+/, '')),
+    args: words.slice(at + 1),
+    direct: false,
+  };
+}
+
+/** Why the guard cannot vouch for a shell script: [] when it can read every command in it. */
+function scriptProblems(script, kind, unclosed) {
+  const text = String(script);
+  const problems = [];
+  if (text.includes('`')) problems.push('a backtick');
+  if (text.includes('$(')) problems.push('a command substitution $(...)');
+  if (/[<>]\(/.test(text)) problems.push('a process substitution <(...)');
+  if (unclosed) problems.push('a quote that is never closed');
+  if (kind === 'powershell') {
+    if (text.includes('(')) problems.push('a PowerShell subexpression (...)');
+    if (text.includes('&')) problems.push('the PowerShell call operator &');
+    if (/(^|[^\w-])(iex|invoke-expression)([^\w-]|$)/i.test(text)) {
+      problems.push('PowerShell Invoke-Expression');
+    }
+  }
+  return problems;
+}
+
+/** The commands a shell script runs, and why the guard cannot vouch for it. */
+function readScript(script, kind) {
+  const { commands, unclosed } = splitCommands(script, kind);
+  return {
+    commands: commands.map(commandOf).filter(Boolean),
+    problems: scriptProblems(script, kind, unclosed),
+  };
 }
 
 /** The script a shell started directly runs, or null: sh -c X, cmd /d /s /c X, pwsh -Command X. */
@@ -104,22 +244,38 @@ function shellScript(name, args) {
   return at === -1 ? null : String(args[at + 1] ?? '');
 }
 
+/** The kind of shell the shell option names: true is /bin/sh, or cmd.exe on Windows. */
+function shellKind(shell) {
+  if (typeof shell === 'string') return SHELLS.get(programName(shell)) ?? 'posix';
+  return process.platform === 'win32' ? 'cmd' : 'posix';
+}
+
 /**
- * What a call would run: { programs, direct }. file and args as spawn takes them; shell is true
- * for exec, execSync and the shell option. A shell that runs a script (sh -c, cmd /c) is only the
- * vehicle: the programs are the script's. direct is true when the one program is file itself.
+ * What a call would run: { commands: [{ name, args, direct }], problems }. file and args as spawn
+ * takes them; shell is true (or a shell's name) for exec, execSync and the shell option. A shell
+ * that runs a script (sh -c, cmd /c, pwsh -Command) is only the vehicle: the commands are the
+ * script's. direct is true when the command is file itself. problems says why the guard cannot
+ * vouch for a script (a substitution, an unclosed quote, a PowerShell construct).
  */
 function analyse(file, args = [], shell = false) {
-  if (shell) return { programs: programsInShellString([file, ...args].join(' ')), direct: false };
+  const list = args.map(String);
+  if (shell) {
+    const named = typeof shell === 'string' ? programName(shell) : null;
+    const read = readScript([file, ...list].join(' '), shellKind(shell));
+    // A shell option that names something other than a shell is a program of its own.
+    if (named && !SHELLS.has(named))
+      read.commands.unshift({ name: named, args: [], direct: false });
+    return read;
+  }
   const name = programName(file);
-  const script = SHELLS.has(name) ? shellScript(name, args.map(String)) : null;
-  if (script === null) return { programs: [name], direct: true };
-  return { programs: programsInShellString(script.replace(/^"(.*)"$/s, '$1')), direct: false };
+  const script = SHELLS.has(name) ? shellScript(name, list) : null;
+  if (script === null) return { commands: [{ name, args: list, direct: true }], problems: [] };
+  return readScript(script.replace(/^"(.*)"$/s, '$1'), SHELLS.get(name));
 }
 
 /** Every program a call would run, by name. */
 function programsOf(file, args = [], shell = false) {
-  return analyse(file, args, shell).programs;
+  return analyse(file, args, shell).commands.map(command => command.name);
 }
 
 function samePath(a, b) {
@@ -150,12 +306,26 @@ function install() {
   const calls = [];
   let allow = [...DEFAULT_ALLOW, process.execPath];
 
+  /** What the guard would decide for a call, without recording or starting anything. */
+  function verdict(file, args = [], shell = false) {
+    const list = Array.isArray(args) ? args.map(String) : [];
+    const { commands, problems } = analyse(file, list, shell);
+    const programs = commands.map(command => command.name);
+    // Only a file started directly can match an absolute entry; a program named inside a shell
+    // string matches by name. A script the guard cannot vouch for refuses every program it names.
+    const refused = commands
+      .filter(
+        command =>
+          problems.length || !allowedBy(allow, command.name, command.direct ? file : command.name),
+      )
+      .map(command => command.name);
+    if (problems.length && refused.length === 0) refused.push(shell ? 'shell' : programName(file));
+    return { programs, refused: [...new Set(refused)], reasons: problems };
+  }
+
   function check(api, file, args, shell) {
     const list = Array.isArray(args) ? args.map(String) : [];
-    const { programs, direct } = analyse(file, list, shell);
-    // Only a file started directly can match an absolute entry; a program named inside a shell
-    // string matches by name.
-    const refused = programs.filter(program => !allowedBy(allow, program, direct ? file : program));
+    const { programs, refused, reasons } = verdict(file, list, shell);
     const command = commandText(file, list);
     const entry = { api, command, programs, refused: refused.length > 0 };
     calls.push(entry);
@@ -168,8 +338,8 @@ function install() {
       }
     }
     if (refused.length === 0) return;
-    refusals.push({ api, command, programs: refused });
-    throw new ProcessStartBlocked(refused, command, api);
+    refusals.push({ api, command, programs: refused, ...(reasons.length ? { reasons } : {}) });
+    throw new ProcessStartBlocked(refused, command, api, reasons);
   }
 
   // spawn, exec, execFile and fork all end in ChildProcess.prototype.spawn with options Node has
@@ -186,21 +356,25 @@ function install() {
   // The synchronous functions reach the spawn_sync binding without the prototype.
   function syncArguments(args, options) {
     if (Array.isArray(args)) return { args, options: options || {} };
-    return { args: [], options: args && typeof args === 'object' ? args : {} };
+    if (args == null) return { args: [], options: options || {} };
+    return { args: [], options: typeof args === 'object' ? args : {} };
   }
+  // The shell option as the call gave it: true, a shell's name, or nothing.
+  const shellOption = options =>
+    typeof options?.shell === 'string' ? options.shell : Boolean(options?.shell);
   const { spawnSync, execFileSync, execSync } = childProcess;
   childProcess.spawnSync = function spawnSyncAllowedOnly(file, args, options) {
     const call = syncArguments(args, options);
-    check('spawnSync', file, call.args, Boolean(call.options.shell));
+    check('spawnSync', file, call.args, shellOption(call.options));
     return spawnSync.apply(this, arguments);
   };
   childProcess.execFileSync = function execFileSyncAllowedOnly(file, args, options) {
     const call = syncArguments(args, options);
-    check('execFileSync', file, call.args, Boolean(call.options.shell));
+    check('execFileSync', file, call.args, shellOption(call.options));
     return execFileSync.apply(this, arguments);
   };
-  childProcess.execSync = function execSyncAllowedOnly(command) {
-    check('execSync', command, [], true);
+  childProcess.execSync = function execSyncAllowedOnly(command, options) {
+    check('execSync', command, [], typeof options?.shell === 'string' ? options.shell : true);
     return execSync.apply(this, arguments);
   };
 
@@ -232,7 +406,8 @@ function install() {
   process.on('exit', () => {
     if (refusals.length === 0) return;
     const lines = refusals.map(
-      ({ api, command, programs }) => `  ${programs.join(', ')} (${api}: ${command})`,
+      ({ api, command, programs, reasons = [] }) =>
+        `  ${programs.join(', ')} (${api}: ${command})${reasons.length ? `: ${reasons.join(', ')}` : ''}`,
     );
     const message =
       `\n${CODE}: this test process tried to start ${refusals.length} program(s) that are not ` +
@@ -251,6 +426,7 @@ function install() {
     ProcessStartBlocked,
     programName,
     programsOf,
+    verdict,
     preloaded: require.main === undefined,
     get allow() {
       return [...allow];
