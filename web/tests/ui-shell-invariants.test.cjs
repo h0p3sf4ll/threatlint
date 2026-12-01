@@ -1440,6 +1440,51 @@ describe('Feature: the shell publishes context on request and on every agent eve
   );
 });
 
+describe('Feature: the shell answers context requests only once its listeners are wired', () => {
+  async function heldBoot() {
+    let release;
+    const held = new Promise(resolve => {
+      release = resolve;
+    });
+    const route = request =>
+      request.url === '/api/model-preferences' && request.method === 'GET' ? held : undefined;
+    const f = await bootShell({ route });
+    const contexts = f.events('threatlint:context');
+    let firstAfter = null;
+    f.document.addEventListener('threatlint:context', () => {
+      firstAfter ??= f.requests.map(item => item.url);
+    });
+    f.emit('threatlint:request-context');
+    return { f, contexts, release, firstAfter: () => firstAfter };
+  }
+
+  for (const [outcome, answer] of [
+    ['succeeds', () => reply({ preferences: null })],
+    ['fails', () => reply({ error: 'Preferences store offline' }, { status: 503 })],
+  ]) {
+    it(
+      `Scenario: Given /api/model-preferences still pending, when request-context is sent, then ` +
+        `no context arrives; when the request ${outcome}, then the first render publishes it`,
+      async () => {
+        const { f, contexts, release, firstAfter } = await heldBoot();
+        assert.deepEqual(
+          f.requests.map(item => item.url),
+          ['/api/model-preferences'],
+        );
+        assert.equal(contexts.length, 0, 'nothing answers before the shell is wired');
+        release(answer());
+        await f.flush();
+        assert.ok(contexts.length > 0);
+        // The first context comes from the shell's own first render, before the agents load.
+        assert.deepEqual(firstAfter(), ['/api/model-preferences']);
+        const answered = contexts.length;
+        f.emit('threatlint:request-context');
+        assert.equal(contexts.length, answered + 1);
+      },
+    );
+  }
+});
+
 describe('Feature: the shell acts on handoffs from other views', () => {
   const sessions = [
     { id: 's1', repoPath: '/repos/payments-api' },
