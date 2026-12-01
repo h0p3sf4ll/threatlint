@@ -18,6 +18,10 @@ const {
 } = require('../lib/semgrep-cloud.cjs');
 const { avitFor } = require('../lib/routes/triage.cjs');
 const { convertToPdf } = require('./helpers/pdf.cjs');
+const { usePython } = require('./helpers/test-python.cjs');
+
+// The real one-page PDF is rendered here (the one-pager command); Python may run nothing else.
+usePython();
 
 const INSTANCE = 'https://example.service-now.com';
 const SYS_ID = 'a'.repeat(32);
