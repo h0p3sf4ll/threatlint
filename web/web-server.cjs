@@ -120,7 +120,7 @@ function createWebApp(options = {}) {
   let closing = false;
   // Code that may move out of createWebApp reads the flag through this function, never a copy.
   const isClosing = () => closing;
-  const { activeSession, verifiedSession, membershipChecks, tunnels, expireTunnels, sweep } =
+  const { activeSession, verifiedSession, forgetMemberships, tunnels, expireTunnels, sweep } =
     createLiveSessions({ auth, companies, organizations, access, isClosing });
 
   function allowed(req, mutation = false) {
@@ -349,7 +349,7 @@ function createWebApp(options = {}) {
           .status(429)
           .json({ error: 'Too many organization requests. Try again later.' });
       const company = await organizations.create(auth.identity(session.user.id), req.body);
-      membershipChecks.clear();
+      forgetMemberships();
       res.status(201).json({ organization: company });
     } catch (error) {
       next(error);
@@ -553,7 +553,7 @@ function createWebApp(options = {}) {
             );
           }
         }
-        membershipChecks.clear();
+        forgetMemberships();
         await expireTunnels();
         res.json(await memberAccess(actor));
       });
@@ -580,7 +580,7 @@ function createWebApp(options = {}) {
         access.removeIdentity(actor, target);
         await expireTunnels();
         await organizations.management.removeMember(actor.company.organizationId, target.subject);
-        membershipChecks.clear();
+        forgetMemberships();
         if (auth.identity(actor.id)?.subject === target.subject)
           return res
             .set('Set-Cookie', clearCookie({ secure }))

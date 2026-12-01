@@ -149,6 +149,17 @@ describe('Feature: verified sessions check organization membership', () => {
     );
   });
 
+  it('Scenario: Given a cached membership when forgetMemberships() runs then the next verification asks Management again', async t => {
+    const world = fakes();
+    const sessions = live(t, world.deps);
+    const req = world.signIn('bob');
+    await sessions.verifiedSession(req);
+    sessions.forgetMemberships();
+    await sessions.verifiedSession(req);
+    assert.equal(world.state.memberCalls.length, 2);
+    assert.equal('membershipChecks' in sessions, false, 'the cache itself is not exposed');
+  });
+
   it('Scenario: Given concurrent verifications of one member when the check is pending then they share one Management call', async t => {
     const gate = deferred();
     const world = fakes({ member: () => gate.promise });

@@ -104,7 +104,9 @@ function createLiveSessions({
   }
   const sweep = setInterval(expireTunnels, sweepMs);
   sweep.unref();
-  return { activeSession, verifiedSession, membershipChecks, tunnels, expireTunnels, sweep };
+  /** The next verification of every identity asks Management again (after a membership change). */
+  const forgetMemberships = () => membershipChecks.clear();
+  return { activeSession, verifiedSession, forgetMemberships, tunnels, expireTunnels, sweep };
 }
 
 module.exports = { createLiveSessions };
