@@ -13,12 +13,12 @@ const { contextFor } = require('./trackers/transport.cjs');
 const { ORGANIZATION, text, input } = require('./trackers/shared.cjs');
 const registry = require('./trackers/registry.cjs');
 
-const { PROVIDERS, adapterFor, isPullOnly, descriptorFor } = registry;
+const { PROVIDERS, adapterById, adapterFor, isPullOnly, descriptorFor } = registry;
 
 function validateConnection(raw, previous = null) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     throw new HttpError('Enter connection settings');
-  const adapter = registry.adapterById(raw.provider);
+  const adapter = adapterById(raw.provider);
   const provider = adapter?.descriptor;
   if (!provider || raw.kind !== provider.kind)
     throw new HttpError('Choose a supported connection type and provider');

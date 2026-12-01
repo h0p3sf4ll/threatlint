@@ -61,7 +61,10 @@ function descriptorFor(provider) {
 function isPullOnly(provider) {
   return descriptorFor(provider)?.pullOnly === true;
 }
-/** The adapter for a saved connection and operation, without the stored-row check or refusals. */
+/**
+ * The adapter for a saved connection and operation. It still refuses an unknown provider or kind and an
+ * unsupported operation; only checkStored and the adapter's per-operation 409 refusals are skipped.
+ */
 function adapterWithoutStoredCheck(connection, operation) {
   const adapter = adapterById(connection?.provider);
   if (!adapter || connection.kind !== adapter.kind)
