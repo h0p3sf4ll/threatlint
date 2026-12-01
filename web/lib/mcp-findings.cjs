@@ -3,6 +3,12 @@
 /** MCP adapters use the same evidence ledger and decision gates as the Workbench. */
 const { ingestionFromReport, ingestionFromImport } = require('./finding-intelligence.cjs');
 const { serviceNowPreview, developerRiskPreview } = require('./finding-intelligence-previews.cjs');
+const {
+  findingInWorkspace,
+  compositeInWorkspace,
+  contributorsInWorkspace,
+  workspaceFindings,
+} = require('./finding-intelligence-scope.cjs');
 
 function registerFindingTools({ tool, z, id, workspace, intelligence }) {
   const text = max => z.string().max(max);
@@ -59,19 +65,17 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
     snippet: text(12000).optional(),
     recommendation: text(12000).optional(),
   });
-  const selectedFinding = (sessionId, findingId) => {
-    const selected = intelligence.getFinding(findingId);
-    if (!selected || selected.provenance.repo.id !== workspace(sessionId).repoPath)
-      throw new Error('Finding not found in this workspace');
-    return selected;
-  };
-  const selectedComposite = (sessionId, compositeId) => {
-    const selected = intelligence.getComposite(compositeId);
-    if (!selected || selected.provenance.repo.id !== workspace(sessionId).repoPath)
-      throw new Error('Composite not found in this workspace');
-    for (const node of selected.contributors) selectedFinding(sessionId, node.findingId);
-    return selected;
-  };
+  const repoPathOf = sessionId => () => workspace(sessionId).repoPath;
+  const selectedFinding = (sessionId, findingId) =>
+    findingInWorkspace(intelligence, findingId, repoPathOf(sessionId));
+  // get_composite and the ServiceNow preview both read a chain here, so neither can skip the contributor
+  // check that keeps a hand-edited chain from exporting another workspace's findings.
+  const selectedComposite = (sessionId, compositeId) =>
+    contributorsInWorkspace(
+      intelligence,
+      compositeInWorkspace(intelligence, compositeId, repoPathOf(sessionId)),
+      repoPathOf(sessionId),
+    );
   const write = { readOnly: false };
   // Mutations may touch records with long evidence histories. Return stable handles rather
   // than failing the response-size limit after the decision has already been committed.
@@ -283,12 +287,7 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
       const selected = workspace(sessionId);
       for (const observation of input.observations)
         selectedFinding(sessionId, observation.findingId);
-      return developerRiskPreview(
-        intelligence
-          .snapshot()
-          .findings.filter(item => item.provenance.repo.id === selected.repoPath),
-        input,
-      );
+      return developerRiskPreview(workspaceFindings(intelligence, selected.repoPath), input);
     },
   );
 }
