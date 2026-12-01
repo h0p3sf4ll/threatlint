@@ -538,6 +538,31 @@ describe('Feature: tests never spawn a login shell to extend PATH', () => {
     },
   );
 
+  /** PATH after extendPath on linux outside tests, when the login shell prints stdout. */
+  function extendedWith(t, stdout) {
+    privateHome(t);
+    const shell = recordingShell(stdout);
+    const systemEnv = loadSystemEnv(t, shell.spawnSync);
+    const env = { PATH: '/existing/bin', SHELL: '/bin/zsh' };
+    outsideTestContext(() => systemEnv.extendPath(env, 'linux'));
+    return {
+      entries: env.PATH.split(path.delimiter),
+      inheritedOnly: [
+        ...new Set(['/existing/bin', ...existingExtras(systemEnv, env, 'linux')]),
+      ].join(path.delimiter),
+      path: env.PATH,
+    };
+  }
+
+  it(
+    'Scenario: Given the login shell prints no start marker, when PATH is extended, then no ' +
+      'login-shell entry is added and PATH keeps the inherited entries and the extra directories',
+    t => {
+      const extended = extendedWith(t, `motd\n${joined('/login/bin', '/last/bin')}\n`);
+      assert.equal(extended.path, extended.inheritedOnly);
+    },
+  );
+
   it(
     'Scenario: Given loginShell false on linux outside tests, when PATH is extended, then no ' +
       'probe runs and PATH keeps the inherited entries, then the extra directories that exist',
