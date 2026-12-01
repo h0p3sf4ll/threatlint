@@ -27,6 +27,10 @@ const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
  * and the user and the password are not both empty. Buffer.from(text, 'base64') never throws and drops characters
  * outside the alphabet, so the alphabet and the length are checked first. Nonzero bits after the last byte are
  * ignored, as common server decoders ignore them.
+ *
+ * Accepted gaps, the same on both sides: only one reading of the bytes is listed. A server that decodes UTF-8 with
+ * replacement characters, or that reads valid UTF-8 bytes as ISO-8859-1, may echo a reading that is not listed; so
+ * may a server that accepts a pair written in the URL-safe alphabet.
  */
 function decodedPair(pair) {
   const unpadded = pair.replace(/=+$/, '');

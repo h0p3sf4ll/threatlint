@@ -1423,13 +1423,39 @@ describe('Feature: the decoded Basic pair of a headers profile is a secret', () 
         config({ auth: decodedHeaders(bytes.toString('base64')) }),
       );
       const text = bytes.toString('latin1');
-      const echo = `pair ${text} password ${text.slice(4)} end`;
+      const echo = `pair ${text} password ${text.slice(text.indexOf(':') + 1)} end`;
       const redacted = 'pair <redacted credential> password <redacted credential> end';
       children[0].stdout.emit('data', line({ stage: echo }));
       complete(children[0], result({ isolation: echo }));
       const scan = runtime.get(id);
       assert.equal(scan.events[0].message, redacted);
       assert.equal(scan.coverage.isolation, redacted);
+    });
+  }
+
+  // Accepted gaps, not the right outcome: the rule lists one reading of the bytes, as the Python bridge does. A
+  // server that decodes UTF-8 with replacement characters, or reads valid UTF-8 bytes as ISO-8859-1, may echo a
+  // reading neither side lists. The non-ASCII bytes are built here, never typed.
+  for (const [label, bytes, echoedAs] of [
+    [
+      'bytes that are not valid UTF-8, echoed with replacement characters',
+      Buffer.concat([Buffer.from('dev:hunter2'), Buffer.from([0xff])]),
+      'utf8',
+    ],
+    [
+      'a UTF-8 password, echoed in its ISO-8859-1 reading',
+      Buffer.concat([Buffer.from('dev:p'), Buffer.from([0xc3, 0xa4]), Buffer.from('ss')]),
+      'latin1',
+    ],
+  ]) {
+    it(`Scenario: Given a headers profile whose Basic pair holds ${label} when the result holds that reading then it stays (an accepted gap)`, async () => {
+      const { runtime, children } = harness();
+      const { id } = await runtime.start(
+        config({ auth: decodedHeaders(bytes.toString('base64')) }),
+      );
+      const echo = `pair ${bytes.toString(echoedAs)} end`;
+      complete(children[0], result({ isolation: echo }));
+      assert.equal(runtime.get(id).coverage.isolation, echo);
     });
   }
 
