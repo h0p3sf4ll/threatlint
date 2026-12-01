@@ -4,6 +4,8 @@
 // from the real browser script against the fake DOM. They pin what a refactor must preserve.
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { describe, it } = require('node:test');
 const {
   DetailEvent,
@@ -377,6 +379,95 @@ describe('Feature: Sources page error catalogue and checkout handoff', () => {
         'does not allow. Use a publicly reachable URL or the desktop app.';
       const text = await connectFailure({ code: 'SCM_PRIVATE_HOST', error: message });
       assert.equal(text, `${CONNECT_REFUSED} ${GENERIC_SOURCE_ERROR}`);
+    },
+  );
+
+  // Defect, pinned as it is today: SCM_INVALID_HOST is not catalogued either, so the server's
+  // explanation of the base URL it wants is lost and the generic transport sentence is appended.
+  it(
+    'Scenario: Given an invalid-host refusal, when a connection is rejected, ' +
+      'then only the generic sentence is appended',
+    async () => {
+      const message =
+        'Use the https:// base URL of your Bitbucket Data Center or GitLab Self-Managed ' +
+        'server, without credentials, query or fragment.';
+      const text = await connectFailure({ code: 'SCM_INVALID_HOST', error: message });
+      assert.equal(text, `${CONNECT_REFUSED} ${GENERIC_SOURCE_ERROR}`);
+    },
+  );
+
+  // Defect, pinned as it is today: a checkout refused because the server is on a private
+  // network shows only the generic checkout sentence.
+  it(
+    'Scenario: Given a checkout refused with SCM_PRIVATE_HOST, when it fails, ' +
+      'then the generic checkout sentence is shown',
+    async () => {
+      const raw = { code: 'SCM_PRIVATE_HOST', error: 'raw server detail' };
+      const page = checkoutPage(response(raw, { status: 400 }));
+      await openCheckout(page);
+      page.node('scm-checkout').click();
+      await settle(4);
+      assert.deepEqual(statusOf(page, 'scm-status'), {
+        text:
+          'The checkout was not acknowledged. Check repository access and the local runner ' +
+          'before retrying.',
+        error: true,
+      });
+    },
+  );
+
+  it(
+    'Scenario: Given a connect answer that is not a connection, when it arrives, ' +
+      'then the refusal is followed by " Invalid connection."',
+    async () => {
+      const reply = response({ unexpected: true });
+      const page = operationsPage({ route: router([['/api/scm/connections', reply]]) });
+      page.node('scm-add-connection').click();
+      page.node('scm-token').value = 'synthetic-token';
+      page.node('scm-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await settle(4);
+      assert.deepEqual(statusOf(page, 'scm-status'), {
+        text: `${CONNECT_REFUSED} Invalid connection.`,
+        error: true,
+      });
+    },
+  );
+
+  it(
+    'Scenario: Given the server SCM error codes, when compared with the client catalogue, ' +
+      'then exactly the listed codes are left out and the client invents none',
+    () => {
+      const web = path.join(__dirname, '..');
+      const { ERRORS } = require(path.join(web, 'lib', 'scm-providers', 'shared.cjs'));
+      const routes = fs.readFileSync(path.join(web, 'lib', 'routes', 'sources.cjs'), 'utf8');
+      const raised = [...routes.matchAll(/code: '(SCM_[A-Z_]+)'/g)].map(match => match[1]);
+      const server = new Set([...Object.keys(ERRORS), ...raised]);
+      const source = fs.readFileSync(path.join(web, 'public', 'operations.js'), 'utf8');
+      const block = /const SOURCE_ERRORS = \{([\s\S]*?)\n {2}\};/.exec(source)[1];
+      const client = [...block.matchAll(/^ {4}(SCM_[A-Z_]+):/gm)].map(match => match[1]);
+      assert.equal(server.size, 26, 'the 24 catalogue codes and the 2 raised by the routes');
+      assert.deepEqual(
+        client.filter(code => !server.has(code)),
+        [],
+      );
+      // The browser keeps only fixed sentences; these server codes reach it as the generic one.
+      assert.deepEqual([...server].filter(code => !client.includes(code)).sort(), [
+        'SCM_INVALID_BRANCH',
+        'SCM_INVALID_EMAIL',
+        'SCM_INVALID_HOST',
+        'SCM_INVALID_INPUT',
+        'SCM_INVALID_ORGANIZATION',
+        'SCM_INVALID_PAGE',
+        'SCM_INVALID_PROVIDER',
+        'SCM_INVALID_RESPONSE',
+        'SCM_INVALID_TOKEN',
+        'SCM_LIMIT',
+        'SCM_PRIVATE_HOST',
+        'SCM_PROVIDER_FAILED',
+        'SCM_REPOSITORY_NOT_FOUND',
+        'SCM_RESPONSE_TOO_LARGE',
+        'SCM_STORAGE_UNAVAILABLE',
+      ]);
     },
   );
 
