@@ -465,3 +465,34 @@ describe('Feature: the ServiceNow transport bounds token and page replies', () =
     );
   });
 });
+
+describe('Feature: each metrics scope query keeps its own total', () => {
+  it('Scenario: Given 120 AVIT numbers whose chunks report totals of 50, 50 and 20, when metrics are synced, then every AVIT is kept', async () => {
+    const numbers = Array.from({ length: 120 }, (_, index) => `AVIT${7000000 + index}`);
+    const totals = [];
+    const synced = await sn.fetchAvitMetrics(CREDS, {
+      scope: { type: 'avits', avits: numbers },
+      now: Date.parse('2026-06-01T00:00:00Z'),
+      fetchImpl: async url => {
+        if (url.endsWith('/oauth_token.do')) return reply({ access_token: 'fixture-token' });
+        const chunk = new URL(url).searchParams
+          .get('sysparm_query')
+          .split('^')[0]
+          .replace(/^numberIN/, '')
+          .split(',');
+        totals.push(chunk.length);
+        const rows = chunk.map(number => ({
+          sys_id: { value: (numbers.indexOf(number) + 1).toString(16).padStart(32, '0') },
+          number: { value: number, display_value: number },
+          sys_created_on: { value: '2026-01-01 00:00:00' },
+        }));
+        return reply({ result: rows }, { headers: { 'x-total-count': String(chunk.length) } });
+      },
+    });
+    assert.deepEqual(totals, [50, 50, 20]);
+    assert.deepEqual(
+      synced.items.map(item => item.id),
+      numbers,
+    );
+  });
+});
