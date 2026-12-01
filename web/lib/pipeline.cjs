@@ -151,7 +151,7 @@ function runModel({
   };
   // The resolved credential may come from the server environment, so no caller can strip it by value.
   // Only values of 8 or more characters are replaced: a shorter value would shred ordinary text.
-  const credentials = [settings.key, settings.bearer]
+  const credentials = [settings.key]
     .filter(value => typeof value === 'string' && value.length >= 8)
     .sort((a, b) => b.length - a.length);
   const withoutCredentials = text =>
