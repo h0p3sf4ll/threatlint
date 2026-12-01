@@ -168,6 +168,8 @@ function runModel({
         });
       // Fail closed: modelProvider refuses a provider outside the registry before any adapter runs, so no
       // default client gets its key. The Daybreak Codex fallback (transport 'codex') runs on the Codex CLI.
+      // settings.transport is only that fallback (set in model-route.cjs); the adapter is chosen by the protocol,
+      // which the Python registry (src/threatlint/model_providers.py) calls the transport.
       const { protocol } = modelProvider(settings.provider);
       const codexTransport = settings.transport === 'codex';
       const runner = codexTransport ? runCodex : PROTOCOL_RUNNERS[protocol];

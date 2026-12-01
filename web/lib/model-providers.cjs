@@ -5,10 +5,13 @@
  *
  * A descriptor is data only, and holds just the fields every provider has:
  *   id               the provider id clients send
- *   protocol         which adapter runs it (see PROTOCOLS; pipeline.cjs maps each to one runner, with no default)
+ *   protocol         which adapter runs it (see PROTOCOLS; pipeline.cjs maps each to one runner, with no default).
+ *                    The Python registry calls this selector the transport; on this side settings.transport means
+ *                    only the Daybreak Codex fallback (model-route.cjs)
  *   sessionKeyField  the one request field its session key is read from, or null for a provider that
  *                    authenticates itself (no key passes through Threatlint)
- *   origin           where its requests go: a fixed https origin, 'credential' (the credential resolver
+ *   origin           where its requests go: a fixed https base URL, which may carry a path (OPENAI_API ends in
+ *                    /v1), so it is not a URL origin in the strict sense; 'credential' (the credential resolver
  *                    names the host: Anthropic or its gateway, the Bedrock region, the Mantle endpoint),
  *                    'lmstudio' (the validated LM Studio URL), or null for a CLI that reaches its own host
  *   efforts          the reasoning effort levels it accepts

@@ -66,6 +66,8 @@ function resolveModelRoute(
     model: model.trim(),
     ...(effort ? { effort } : {}),
     baseUrl,
+    // settings.transport here means only the Daybreak Codex fallback (read by runModel in pipeline.cjs). It is not
+    // the adapter selector: that is the descriptor's protocol, which the Python registry calls its transport.
     ...(codexDaybreak ? { transport: 'codex' } : {}),
     daybreakBlue: codexDaybreak || (provider === 'codex' && message.codexDaybreak === true),
     headers: route.headers === null ? undefined : route.headers,
