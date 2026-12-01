@@ -293,12 +293,31 @@ for (const item of SETUPS) {
               ? { ...record, slug: 'acme/svc' }
               : { ...record, name: '..' };
         const handler = forgedListing(item, forge);
-        await rejectsWith(
-          listWith(t, item, handler),
-          'SCM_INVALID_RESPONSE',
-          502,
-          `${item.name}: a traversal record in its listing at ${item.expect.listPath} was listed`,
-        );
+        const { manager } = world(t, { installation: item.installation, handle: handler });
+        const connecting = manager.connect(item.input);
+        // github-user connects on /user and loads no repository page; every other setup loads its first page
+        // during connect, so connect itself must refuse the record.
+        if (item.name === 'github-user') {
+          const { id } = await connecting;
+          assert.equal(
+            handler.served,
+            0,
+            `${item.name}: connect loaded its listing at ${item.expect.listPath}`,
+          );
+          await rejectsWith(
+            manager.repositories(id),
+            'SCM_INVALID_RESPONSE',
+            502,
+            `${item.name}: a traversal record in its listing at ${item.expect.listPath} was listed`,
+          );
+        } else
+          await rejectsWith(
+            connecting,
+            'SCM_INVALID_RESPONSE',
+            502,
+            `${item.name}: connect accepted a traversal record in its listing at ` +
+              item.expect.listPath,
+          );
         assertServed(item, handler);
       },
     );
