@@ -491,6 +491,25 @@ def test_given_an_organization_the_operator_has_not_configured_when_the_login_hi
 
 
 @pytest.mark.parametrize("scm_id", IDS)
+def test_given_a_server_the_operator_has_not_configured_when_the_login_hint_is_read_then_it_ends_with_the_declared_placeholder(
+    scm_id,
+):
+    # setup_instruction adds the unconfigured-server note after a command that ends with the spec's own
+    # server_placeholder, so a self-hosted adapter declares the placeholder its login_hint gives.
+    spec = registry.SCMS[scm_id]
+    placeholder = spec.server_placeholder
+    assert isinstance(placeholder, str)
+    hint = spec.login_hint("https://unconfigured.example")
+    if FIXTURES[scm_id].multi_host:
+        assert placeholder.startswith("<") and placeholder.endswith(">"), (
+            f"{scm_id}: a self-hosted adapter declares server_placeholder in its ScmSpec"
+        )
+        assert hint.endswith(" " + placeholder), (hint, placeholder)
+    else:
+        assert placeholder == "" and "<" not in hint, hint
+
+
+@pytest.mark.parametrize("scm_id", IDS)
 def test_given_a_fresh_interpreter_when_the_adapter_module_is_imported_then_no_login_or_caller_loads(
     scm_id,
 ):

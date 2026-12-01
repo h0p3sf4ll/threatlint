@@ -433,7 +433,9 @@ def publish(
         # The adapters' own login hint, as the checkout shows it: never a ready-to-run command for a server that
         # only the ticket names.
         spec = bitbucket_scm.CLOUD if provider == "bitbucket" else bitbucket_scm.SERVER
-        setup = setup_instruction(spec.login_hint(canonical["organization"]), "with write access")
+        setup = setup_instruction(
+            spec, spec.login_hint(canonical["organization"]), "with write access"
+        )
         hint = bitbucket_login.environment_hint(provider, base_url=canonical["organization"])
         raise ResolveError(
             f"No Bitbucket token is saved for this repository; {setup}"

@@ -33,6 +33,7 @@ from .avit_pr import (
     recent_authors,
 )
 from .avit_report import ResolveError
+from .scm import gitlab as gitlab_scm
 from .scm.spec import setup_instruction
 
 _NoRedirect = transport.NoRedirect  # the handler every opener here is built with
@@ -356,6 +357,7 @@ def publish(
     token, _source = gitlab_login.load(instance)
     if not token:
         setup = setup_instruction(
+            gitlab_scm.SPEC,
             gitlab_login.login_hint(instance),
             "with a token that has the api and write_repository scopes",
         )

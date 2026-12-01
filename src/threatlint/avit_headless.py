@@ -180,7 +180,7 @@ def _checkout(item: dict, args, repo: Path) -> dict[str, str]:
         setup = spec.login_hint(target.get("organization", ""))
         hint = spec.withheld_hint(target.get("organization", ""))
         raise ResolveError(
-            f"No noninteractive read credential for {target['web_url']}; {setup_instruction(setup, 'first')}"
+            f"No noninteractive read credential for {target['web_url']}; {setup_instruction(spec, setup, 'first')}"
             + (f". {hint}" if hint else "")
         )
     file_path = context.get("file_path", "")

@@ -232,18 +232,42 @@ def test_given_the_isst_and_integration_url_parsers_when_they_name_an_scm_tool_t
     assert all(registry.for_tool(tool) is not None for tool in tools)
 
 
-# setup_instruction adds the unconfigured-server note from declared values: the two placeholder constants.
+# setup_instruction adds the unconfigured-server note from a declared value: the spec's own server_placeholder.
 NOTE = "The AVIT named this server: check that it is yours before you save a token for it"
 
 
-def test_given_a_command_ending_in_a_declared_placeholder_when_the_setup_instruction_is_built_then_the_note_follows():
+def test_given_the_self_hosted_adapters_when_their_placeholders_are_read_then_each_declares_its_own():
     from threatlint import gitlab_login
     from threatlint.scm import bitbucket
+
+    declared = {scm_id: one.server_placeholder for scm_id, one in registry.SCMS.items()}
+    assert declared == {
+        "github": "",
+        "azure-devops": "",
+        "bitbucket": "",
+        "bitbucket-server": bitbucket.SERVER_PLACEHOLDER,
+        "gitlab": gitlab_login.PLACEHOLDER,
+    }
+
+
+@pytest.mark.parametrize("scm_id", ["bitbucket-server", "gitlab"])
+def test_given_a_command_ending_in_the_specs_placeholder_when_the_setup_instruction_is_built_then_the_note_follows(
+    scm_id,
+):
     from threatlint.scm.spec import setup_instruction
 
-    for placeholder in (bitbucket.SERVER_PLACEHOLDER, gitlab_login.PLACEHOLDER):
-        command = f"threatlint example login --base-url {placeholder}"
-        assert setup_instruction(command, "first") == f"run `{command}` first. {NOTE}"
+    owner = registry.SCMS[scm_id]
+    command = f"threatlint example login --base-url {owner.server_placeholder}"
+    assert setup_instruction(owner, command, "first") == f"run `{command}` first. {NOTE}"
+
+
+def test_given_a_command_ending_in_another_specs_placeholder_when_the_setup_instruction_is_built_then_no_note_follows():
+    from threatlint.scm.spec import setup_instruction
+
+    gitlab = registry.SCMS["gitlab"]
+    command = f"threatlint example login --base-url {registry.SCMS['bitbucket-server'].server_placeholder}"
+    assert setup_instruction(gitlab, command, "first") == f"run `{command}` first"
+    assert setup_instruction(spec("example"), command, "first") == f"run `{command}` first"
 
 
 @pytest.mark.parametrize(
@@ -255,9 +279,14 @@ def test_given_a_command_ending_in_a_declared_placeholder_when_the_setup_instruc
         "threatlint example login",
     ],
 )
+@pytest.mark.parametrize("scm_id", list(registry.SCMS))
 def test_given_a_command_without_a_declared_placeholder_when_the_setup_instruction_is_built_then_no_note_follows(
-    command,
+    scm_id, command
 ):
     from threatlint.scm.spec import setup_instruction
 
-    assert setup_instruction(command, "with write access") == f"run `{command}` with write access"
+    owner = registry.SCMS[scm_id]
+    assert (
+        setup_instruction(owner, command, "with write access")
+        == f"run `{command}` with write access"
+    )

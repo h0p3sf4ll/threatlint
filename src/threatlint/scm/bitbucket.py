@@ -172,4 +172,5 @@ SERVER = ScmSpec(
     ),
     login_hint=server_login_hint,
     withheld_hint=server_withheld_hint,
+    server_placeholder=SERVER_PLACEHOLDER,
 )

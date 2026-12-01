@@ -19,6 +19,10 @@ SELF_MANAGED_ALIASES = (
     "gitlab onprem",
 )
 ANY_ALIASES = ("gitlab", "gl")
+# The placeholder gitlab_login.login_hint gives for an instance the operator has not configured. It is
+# gitlab_login.PLACEHOLDER, written here so that loading the registry loads no login module;
+# tests/test_scm_registry.py checks the two agree.
+SERVER_PLACEHOLDER = "<your GitLab instance URL>"
 AUTH_FAILURE_HINT = (
     "Repository authentication or read access was rejected. Check the saved GitLab token "
     "(`threatlint gitlab status`) and its read_repository scope."
@@ -98,4 +102,5 @@ SPEC = ScmSpec(
     git_host=git_host,
     auth_failure_hint=AUTH_FAILURE_HINT,
     login_hint=login_hint,
+    server_placeholder=SERVER_PLACEHOLDER,
 )

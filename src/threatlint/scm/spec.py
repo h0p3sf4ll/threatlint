@@ -17,21 +17,14 @@ UNCONFIGURED_SERVER_NOTE = (
 """Follows a login_hint whose server is a <placeholder>: the ticket named a server the operator has not configured."""
 
 
-def server_placeholders() -> tuple[str, ...]:
-    """The declared placeholders a self-hosted adapter's login_hint ends with when it may not name the server."""
-    from threatlint import gitlab_login  # noqa: PLC0415
-    from threatlint.scm import bitbucket  # noqa: PLC0415
-
-    return (bitbucket.SERVER_PLACEHOLDER, gitlab_login.PLACEHOLDER)
-
-
-def setup_instruction(command: str, rest: str) -> str:
-    """'run `<command>` <rest>', followed by UNCONFIGURED_SERVER_NOTE when the command ends with a declared
-    server placeholder (server_placeholders); other angle brackets in a command add nothing.
+def setup_instruction(spec: ScmSpec, command: str, qualifier: str) -> str:
+    """'run `<command>` <qualifier>', followed by UNCONFIGURED_SERVER_NOTE when the command ends with the
+    server_placeholder that spec declares; other angle brackets in a command add nothing. command is the
+    login_hint of that spec, and qualifier the words that follow it, such as 'first' or 'with write access'.
 
     Every message that offers a login_hint is built here, so a placeholder never appears without the note."""
-    placeholder = command.endswith(server_placeholders())
-    return f"run `{command}` {rest}" + (f". {UNCONFIGURED_SERVER_NOTE}" if placeholder else "")
+    placeholder = bool(spec.server_placeholder) and command.endswith(spec.server_placeholder)
+    return f"run `{command}` {qualifier}" + (f". {UNCONFIGURED_SERVER_NOTE}" if placeholder else "")
 
 
 def no_withheld_hint(organization: str = "") -> str:
@@ -70,3 +63,6 @@ class ScmSpec:
     withheld_hint: Callable[[str], str] = no_withheld_hint
     """(organization) -> why an environment credential is withheld from this target and how to give it one; ''
     when none is withheld. It never repeats the token or a URL taken from the target."""
+    server_placeholder: str = ""
+    """The <placeholder> a self-hosted adapter's login_hint ends with when it may not name the server; '' for an
+    adapter whose login_hint never needs one. setup_instruction follows it with UNCONFIGURED_SERVER_NOTE."""
