@@ -27,7 +27,10 @@ const {
   outcomeActions,
   terminalResult,
 } = require('./avit-review-policy.cjs');
-const { createAvitReview } = require('./avit-review.cjs');
+
+/** What a run says when the single-AVIT review cannot be loaded (avit-review.cjs). */
+const REVIEW_UNAVAILABLE =
+  'The AVIT review could not be loaded. Restart the Workbench; if it persists, reinstall Threatlint.';
 
 function avitExecution(value) {
   try {
@@ -110,7 +113,21 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
         !item.configured && !(item.name.startsWith('ServiceNow') && env.THREATLINT_SNOW_CLIENT_ID),
     );
   const semgrepVersion = integrations.semgrepVersion || servicenow.semgrepVersion;
-  const { reviewOne } = createAvitReview({ cli, store, reports, override, cleanup });
+  // The single-AVIT review loads with the first run, not with the Workbench. Each batch builds its own reviewer over
+  // its own store, reports, override and cleanup. A failed load carries paths and a require stack, so the run fails
+  // with REVIEW_UNAVAILABLE instead, and the next run tries again.
+  let reviewer;
+  function loadReviewer() {
+    if (reviewer) return reviewer;
+    let createAvitReview;
+    try {
+      ({ createAvitReview } = require('./avit-review.cjs'));
+    } catch {
+      throw new HttpError(REVIEW_UNAVAILABLE, 500);
+    }
+    reviewer = createAvitReview({ cli, store, reports, override, cleanup });
+    return reviewer;
+  }
 
   function validate(message) {
     // SCTASK and ISST numbers are expanded server-side (SCTASK from its description, ISST by repository + branch).
@@ -160,6 +177,7 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
     const send = event => rawSend({ at: new Date().toISOString(), ...event });
     const { numbers, sctasks, issts, order, settings, execution } = validate(message);
     checkAbort(controller.signal);
+    const { reviewOne } = loadReviewer();
     await cleanup.retry();
     checkAbort(controller.signal);
     const writeback = createLimiter(1);

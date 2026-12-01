@@ -1016,3 +1016,148 @@ describe('Feature: the scan-import stages load on first use', () => {
       assert.doesNotMatch(seen.text, /Cannot find module|Require stack/);
     });
 });
+
+/**
+ * Child code: which AVIT modules are loaded, a batch on a private store whose CLI fails every fetch
+ * (so a review ends before any model call), and the same resolver hook as the scan-import child.
+ */
+const AVIT_CHILD = `
+  const Module = require('node:module');
+  const resolveFilename = Module._resolveFilename;
+  Module._resolveFilename = function (request, ...rest) {
+    if (request === globalThis.brokenModule) {
+      const error = new Error("Cannot find module '" + request + "'" + String.fromCharCode(10) + 'Require stack:' + String.fromCharCode(10) + '- ' + __filename);
+      error.code = 'MODULE_NOT_FOUND';
+      throw error;
+    }
+    return resolveFilename.call(this, request, ...rest);
+  };
+  const fs = require('node:fs');
+  const web = process.cwd().split(String.fromCharCode(92)).join('/') + '/';
+  const AVIT = ['lib/avit-batch.cjs', 'lib/avit-review.cjs', 'lib/avit-review-policy.cjs', 'lib/checkout-redaction.cjs', 'lib/python-cli.cjs'];
+  const avitModules = () =>
+    Object.keys(require.cache)
+      .map(file => file.split(String.fromCharCode(92)).join('/'))
+      .filter(file => file.startsWith(web))
+      .map(file => file.slice(web.length))
+      .filter(file => AVIT.includes(file))
+      .sort();
+  const batchRunner = () => {
+    const { createAvitBatch } = require('./lib/avit-batch.cjs');
+    const { createStore } = require('./lib/store.cjs');
+    const store = createStore(process.env.THREATLINT_STATE_DIR + '-avit');
+    const calls = [];
+    const events = [];
+    const threatlintCli = async args => {
+      calls.push(args[0] === 'setup' ? 'setup' : args[1]);
+      return args[0] === 'setup'
+        ? { code: 0, stdout: '[]', stderr: '' }
+        : { code: 1, stdout: '', stderr: 'ERROR: synthetic fetch failure' };
+    };
+    const batch = createAvitBatch({
+      store,
+      reports: {},
+      override: async () => '',
+      integrations: {
+        threatlintCli,
+        semgrepVersion: async () => null,
+        keepAwake: () => () => {},
+        removeAvitTemporaryDirectory: (work, options) => fs.promises.rm(work, options),
+      },
+    });
+    const run = avits =>
+      batch
+        .run({ provider: 'lmstudio', model: 'fixture', avits }, event => events.push(event), new AbortController())
+        .then(() => null, error => ({ status: error.status, message: error.message }));
+    const items = () => events.filter(event => event.type === 'avit_item');
+    return { run, calls, items };
+  };
+`;
+
+const REVIEW_UNAVAILABLE = {
+  status: 500,
+  message:
+    'The AVIT review could not be loaded. Restart the Workbench; if it persists, reinstall Threatlint.',
+};
+
+describe('Feature: the single-AVIT review loads with the first AVIT run', () => {
+  it('Scenario: Given a fresh process, when server.js builds its default Workbench, then the AVIT queue, the launcher, redaction and the review policy are loaded and the review is not', t => {
+    const { seen } = runChild(
+      t,
+      `${AVIT_CHILD}
+        require('./server.js');
+        console.log(JSON.stringify(avitModules()));
+        process.exit(0);
+      `,
+      inMemory,
+    );
+    assert.deepEqual(seen, [
+      'lib/avit-batch.cjs',
+      'lib/avit-review-policy.cjs',
+      'lib/checkout-redaction.cjs',
+      'lib/python-cli.cjs',
+    ]);
+  });
+
+  it('Scenario: Given a bad AVIT list, when a batch runs, then it is refused with today’s message before the review loads or any CLI call', t => {
+    const { seen } = runChild(
+      t,
+      `${AVIT_CHILD}
+        const { run, calls, items } = batchRunner();
+        (async () => {
+          const failure = await run('BAD');
+          console.log(JSON.stringify({ failure, calls, items: items().length, loaded: avitModules().includes('lib/avit-review.cjs') }));
+          process.exit(0);
+        })();
+      `,
+      inMemory,
+    );
+    assert.equal(seen.failure.status, 400);
+    assert.match(seen.failure.message, /^Not an AVIT, SCTASK, or ISST number: BAD \(expected /);
+    assert.deepEqual(seen.calls, []);
+    assert.equal(seen.items, 0);
+    assert.equal(seen.loaded, false);
+  });
+
+  it('Scenario: Given a valid AVIT list, when a batch runs, then the review loads and the AVIT is reviewed', t => {
+    const { seen } = runChild(
+      t,
+      `${AVIT_CHILD}
+        const { run, items } = batchRunner();
+        (async () => {
+          const failure = await run('AVIT0000001');
+          const done = items().find(event => event.done);
+          console.log(JSON.stringify({ failure, done: [done.stage, done.detail], loaded: avitModules() }));
+          process.exit(0);
+        })();
+      `,
+      inMemory,
+    );
+    assert.equal(seen.failure, null);
+    assert.deepEqual(seen.done, ['error', 'synthetic fetch failure']);
+    assert.ok(seen.loaded.includes('lib/avit-review.cjs'));
+  });
+
+  it('Scenario: Given avit-review.cjs cannot be loaded, when two batches run, then each fails with the generic message before any CLI call or item event, and a batch after the repair runs', t => {
+    const { seen } = runChild(
+      t,
+      `${AVIT_CHILD}
+        const { run, calls, items } = batchRunner();
+        globalThis.brokenModule = './avit-review.cjs';
+        (async () => {
+          const failures = [await run('AVIT0000001'), await run('AVIT0000001')];
+          const before = { calls: calls.slice(), items: items().length };
+          globalThis.brokenModule = null;
+          const repaired = await run('AVIT0000001');
+          console.log(JSON.stringify({ failures, before, repaired, items: items().length }));
+          process.exit(0);
+        })();
+      `,
+      inMemory,
+    );
+    assert.deepEqual(seen.failures, [REVIEW_UNAVAILABLE, REVIEW_UNAVAILABLE]);
+    assert.deepEqual(seen.before, { calls: [], items: 0 });
+    assert.equal(seen.repaired, null);
+    assert.ok(seen.items > 0);
+  });
+});
