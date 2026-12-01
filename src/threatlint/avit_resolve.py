@@ -120,15 +120,6 @@ def attach(
     return attachment_id
 
 
-def __getattr__(name: str):
-    """report_family lives in servicenow_report_names, loaded on first use rather than with --help."""
-    if name == "report_family":
-        from threatlint.servicenow_report_names import report_family  # noqa: PLC0415
-
-        return report_family
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 def _report_attachments(
     instance: str, token: str, sys_id: str, number: str, table: str = sn.AVIT_TABLE
 ) -> set[str]:
@@ -673,6 +664,8 @@ def cmd_close_removed(args) -> int:
 
 
 def cmd_resolve(args) -> int:
+    from threatlint.servicenow_report_names import fp_review_name, fp_review_pattern  # noqa: PLC0415 - loaded on use, not with --help
+
     [avit] = sn.parse_avit_numbers(args.number)
     with open(os.path.expanduser(args.report), encoding="utf-8") as handle:
         markdown = handle.read()
@@ -688,8 +681,6 @@ def cmd_resolve(args) -> int:
     kind = sn.finding_kind(record)
     false_positive = verdict["disposition"] == "FALSE POSITIVE"
     document = args.document
-    from threatlint.servicenow_report_names import fp_review_name, fp_review_pattern  # noqa: PLC0415 - loaded on use, not with --help
-
     name = getattr(args, "attachment_name", None) or fp_review_name(
         avit, report_document.extension(document)
     )
@@ -895,3 +886,12 @@ def cmd_semgrep(args) -> int:
 
 def run(handler, args) -> int:
     return avit_cli.run(handler, args, remove_checkout=remove_checkout)
+
+
+def __getattr__(name: str):
+    """report_family lives in servicenow_report_names, loaded on first use rather than with --help."""
+    if name == "report_family":
+        from threatlint.servicenow_report_names import report_family  # noqa: PLC0415
+
+        return report_family
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
