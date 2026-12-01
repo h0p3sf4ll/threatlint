@@ -11,20 +11,50 @@ import signal
 import subprocess
 import tempfile
 import time
-from pathlib import Path
+from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
+from types import MappingProxyType
 
 from threatlint.assurance.sast import _severity
 
 from .normalize import finding, MAX_FINDINGS
 from .snapshot import ScannerError
 
-ENGINE_CATEGORIES = {"semgrep": ["sast"], "trivy": ["sca", "secrets", "iac"], "mobsf": ["sast"]}
-ENGINE_EXECUTABLE = {"semgrep": "semgrep", "trivy": "trivy", "mobsf": "mobsfscan"}
-
 
 class EngineUnavailable(ScannerError):
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class EngineSpec:
+    """One opt-in scanner engine (security-scanner --engine). The frozen dataclass is the contract."""
+
+    id: str
+    categories: tuple[str, ...]
+    executable: str
+    install_hint: str = ""
+
+
+SEMGREP = EngineSpec(id="semgrep", categories=("sast",), executable="semgrep")
+TRIVY = EngineSpec(id="trivy", categories=("sca", "secrets", "iac"), executable="trivy")
+MOBSF = EngineSpec(
+    id="mobsf",
+    categories=("sast",),
+    executable="mobsfscan",
+    install_hint=" Install it with `pip install mobsfscan`.",
+)
+# Read-only, in status order. There is no register() and no default engine.
+ENGINES = MappingProxyType({spec.id: spec for spec in (SEMGREP, TRIVY, MOBSF)})
+ENGINE_IDS = tuple(ENGINES)
+
+
+def engine_spec(engine: str) -> EngineSpec:
+    """Fail closed: an unknown or misspelled engine never falls through to another engine."""
+    try:
+        return ENGINES[engine]
+    except KeyError:
+        raise ScannerError("Unknown scanner engine") from None
 
 
 def reviewed_trivy_policy(root: str) -> dict:
@@ -243,17 +273,10 @@ def _run(args: list[str], root: str, env: dict):
             process.wait(timeout=10)
 
 
-def _known(engine: str) -> None:
-    """Fail closed: an unknown or misspelled engine never falls through to another engine."""
-    if engine not in ENGINE_EXECUTABLE:
-        raise ScannerError("Unknown scanner engine")
-
-
 def run_engine(engine: str, root: str, profile: dict | None = None):
     from threatlint.tls import tool_env
 
-    _known(engine)
-
+    engine_spec(engine)
     environment = tool_env()
     if engine == "mobsf":
         from . import mobile
@@ -347,7 +370,7 @@ def run_engine(engine: str, root: str, profile: dict | None = None):
 
 def engine_provenance(engine: str, output: str) -> dict:
     """Retain only non-secret version/database fields from engine-owned output."""
-    _known(engine)
+    engine_spec(engine)
     provenance = {
         "engineVersion": "unrecorded",
         "rulePack": {
@@ -391,10 +414,10 @@ def external_scans(
     files: dict[str, bytes], requested: list[str], *, runner=run_engine, which=shutil.which
 ) -> tuple[list, list]:
     findings, statuses = [], []
-    for engine, categories in ENGINE_CATEGORIES.items():
+    for engine, spec in ENGINES.items():
         status = {
             "id": engine,
-            "categories": categories,
+            "categories": list(spec.categories),
             "status": "not_requested",
             "findings": 0,
             "detail": "Available but not requested; opt-in may download rules or vulnerability databases.",
@@ -416,11 +439,10 @@ def external_scans(
                 statuses.append(status)
                 continue
             status["platforms"] = profile["platforms"]
-        if not which(ENGINE_EXECUTABLE[engine]):
-            hint = " Install it with `pip install mobsfscan`." if engine == "mobsf" else ""
+        if not which(spec.executable):
             status.update(
                 status="unavailable",
-                detail=f"{ENGINE_EXECUTABLE[engine]} is not installed; its detection coverage was not evaluated.{hint}",
+                detail=f"{spec.executable} is not installed; its detection coverage was not evaluated.{spec.install_hint}",
             )
         elif engine in requested:
             try:
