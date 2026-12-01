@@ -19,6 +19,7 @@ function childEnv(extra = {}) {
   delete env.NODE_TEST_CONTEXT; // a nested node --test would otherwise report to this runner
   delete env.NODE_OPTIONS;
   delete env.THREATLINT_TEST_PROCESS_LOG;
+  delete env.THREATLINT_TEST_PROCESS_REFUSALS;
   return Object.assign(env, extra);
 }
 
@@ -27,7 +28,7 @@ function childEnv(extra = {}) {
  * program goes in a file, not on the command line: some endpoint protection refuses to start a
  * process whose command line spells several CLI invocations.
  */
-function runGuarded(lines, extraEnv) {
+function runGuarded(lines, extraEnv, { preload = 'absolute' } = {}) {
   const program = [
     "const cp = require('node:child_process');",
     "const util = require('node:util');",
@@ -42,9 +43,16 @@ function runGuarded(lines, extraEnv) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-'));
   const file = path.join(dir, 'scenario.cjs');
   fs.writeFileSync(file, program);
+  // preload: 'absolute' (--require <absolute path>), 'relative' (--require ./no-child-process.cjs
+  // from the helpers folder, as package.json spells it from web/) or false (the program requires it).
+  const flags = {
+    absolute: ['--require', GUARD],
+    relative: ['--require', './no-child-process.cjs'],
+  };
   let child;
   try {
-    child = spawnSync(process.execPath, ['--require', GUARD, file], {
+    child = spawnSync(process.execPath, [...(flags[preload] || []), file], {
+      cwd: preload === 'relative' ? path.dirname(GUARD) : undefined,
       encoding: 'utf8',
       env: childEnv(extraEnv),
       timeout: 60_000,
@@ -273,6 +281,90 @@ describe('Feature: the child-process guard refuses programs that are not on the 
     assert.match(run.result.error?.message ?? '', /restrict\(allow\) needs an array/);
     assert.match(run.result.empty?.message ?? '', /restrict\(allow\) needs an array/);
     assert.deepEqual(run.result.allow, ['node', run.result.execPath]);
+  });
+});
+
+describe('Feature: a preloaded guard follows the node processes the run starts', () => {
+  // The child tries a program that exists nowhere, so even a guard that failed to follow it would
+  // start nothing.
+  const ABSENT = 'threatlint-guard-test-absent-tool';
+  const writeChild = [
+    "const childFile = require('node:path').join(__dirname, 'child.cjs');",
+    `require('node:fs').writeFileSync(childFile, "try { require('node:child_process').execSync('${ABSENT} --version', { stdio: 'ignore' }); } catch {}\\n");`,
+  ];
+
+  it('Scenario: Given a node child started with spawnSync when it starts a refused program and catches the error then the child and the whole run exit non-zero naming it', () => {
+    const run = runGuarded([
+      ...writeChild,
+      'out.child = cp.spawnSync(process.execPath, [childFile], { encoding: "utf8" }).status;',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.notEqual(run.result.child, 0);
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, new RegExp(`${CODE}: .*a child process`));
+    assert.match(run.stderr, new RegExp(ABSENT));
+  });
+
+  it('Scenario: Given a node child started with its own env that has no NODE_OPTIONS when it starts a refused program then the run still fails naming it', () => {
+    const run = runGuarded([
+      ...writeChild,
+      'const env = { PATH: process.env.PATH };',
+      'if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;',
+      'out.child = cp.spawnSync(process.execPath, [childFile], { env, encoding: "utf8" }).status;',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.notEqual(run.result.child, 0);
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, new RegExp(ABSENT));
+  });
+
+  it('Scenario: Given the guard preloaded by a relative path when a fork runs with another cwd then the fork loads the guard and its refusal fails the run', () => {
+    const run = runGuarded(
+      [
+        ...writeChild,
+        'out.execArgv = process.execArgv;',
+        "const fork = cp.fork(childFile, [], { cwd: require('node:os').tmpdir(), stdio: 'pipe' });",
+        "fork.on('exit', code => { out.child = code; console.log(JSON.stringify(out)); });",
+      ],
+      {},
+      { preload: 'relative' },
+    );
+    assert.deepEqual(run.result.execArgv, ['--require', GUARD]);
+    assert.notEqual(run.result.child, 0);
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, new RegExp(ABSENT));
+  });
+
+  it('Scenario: Given a child refusal when the root takes the refusals off the record then they include the child one and the run exits 0', () => {
+    const run = runGuarded([
+      ...writeChild,
+      'cp.spawnSync(process.execPath, [childFile]);',
+      'out.taken = guard.takeRefusals().map(refusal => refusal.programs);',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result.taken, [[ABSENT]]);
+  });
+
+  it('Scenario: Given a test file that requires the guard instead of preloading it when it loads then NODE_OPTIONS and execArgv are left alone', () => {
+    const run = runGuarded(
+      [
+        'out.nodeOptions = process.env.NODE_OPTIONS ?? null;',
+        'out.refusalsFile = process.env.THREATLINT_TEST_PROCESS_REFUSALS ?? null;',
+        'out.execArgv = process.execArgv;',
+        'out.preloaded = guard.preloaded;',
+        'console.log(JSON.stringify(out));',
+      ],
+      {},
+      { preload: false },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result, {
+      nodeOptions: null,
+      refusalsFile: null,
+      execArgv: [],
+      preloaded: false,
+    });
   });
 });
 

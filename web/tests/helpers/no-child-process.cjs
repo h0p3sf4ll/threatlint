@@ -46,13 +46,21 @@
  * provokes one on purpose takes it off the record with takeRefusals(). When the environment names
  * a file in THREATLINT_TEST_PROCESS_LOG, every call is also appended to it as one JSON line.
  *
+ * Node children. When it is preloaded (not when a test file merely requires it), the guard follows
+ * every node process the run starts: it adds --require <its absolute path> to NODE_OPTIONS, in
+ * process.env and in any env a call passes itself, so spawn('node', ['cli.js']), execFile(
+ * process.execPath, ...), a fork given execArgv: [] and a node started by a shell all load it with
+ * the default list. It makes a relative --require in process.execArgv absolute, so a fork with
+ * another cwd finds its preloads. A guarded child hands the refusals it still holds at exit to the
+ * root of the run through the file named in THREATLINT_TEST_PROCESS_REFUSALS, and the root reports
+ * them with its own and exits non-zero, even when the code under test ignored the child's exit code;
+ * takeRefusals() in the root takes them too.
+ *
  * Not covered:
- * - grandchildren: an allowed program that starts another one (git running a hook, a browser
- *   starting its renderers, a shell script naming a program on a later line it builds itself);
- * - child processes started without the flag: a fork given execArgv: [] (as
- *   web-entrypoints.test.cjs does), a fork with another cwd (the flag is the cwd-relative
- *   ./tests/helpers/no-child-process.cjs, so it fails with Cannot find module), and any process
- *   started by hand without --require;
+ * - non-node grandchildren: an allowed program that starts another one (git running a hook, a
+ *   browser starting its renderers, a shell script naming a program on a later line it builds);
+ * - a node child whose env strips NODE_OPTIONS after the guard added it, a refusal in a node child
+ *   still running when the root exits, and any process started by hand outside the run;
  * - a test that replaces ChildProcess.prototype.spawn or a child_process function itself, and
  *   process.binding('spawn_sync') or other internals reached directly;
  * - the program a shell resolves by PATH or alias: the guard checks the name the call spells;
@@ -62,8 +70,14 @@
 
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const util = require('node:util');
+
+const REFUSALS_ENV = 'THREATLINT_TEST_PROCESS_REFUSALS';
+// Quoted as NODE_OPTIONS reads it: double quotes, with backslashes escaped.
+const GUARD_OPTION = `--require ${JSON.stringify(__filename)}`;
+const RELATIVE = /^\.\.?[\\/]/;
 
 const GUARD = Symbol.for('threatlint.tests.no-child-process');
 const CODE = 'ERR_TEST_PROCESS_BLOCKED';
@@ -365,10 +379,68 @@ function commandText(file, args) {
   return [file, ...args].map(String).join(' ');
 }
 
+/** NODE_OPTIONS with this guard's --require added once. */
+function withGuardOption(value) {
+  const current = typeof value === 'string' ? value : '';
+  return current.includes(GUARD_OPTION) ? current : `${current} ${GUARD_OPTION}`.trim();
+}
+
+/** Makes a relative --require in process.execArgv absolute, so a fork with another cwd finds it. */
+function absoluteRequires(execArgv) {
+  for (let index = 0; index < execArgv.length; index++) {
+    const arg = execArgv[index];
+    const next = execArgv[index + 1];
+    if ((arg === '--require' || arg === '-r') && RELATIVE.test(next ?? '')) {
+      execArgv[index + 1] = path.resolve(next);
+    } else if (arg.startsWith('--require=') && RELATIVE.test(arg.slice('--require='.length))) {
+      execArgv[index] = `--require=${path.resolve(arg.slice('--require='.length))}`;
+    }
+  }
+}
+
 function install() {
   const refusals = [];
   const calls = [];
   let allow = [...DEFAULT_ALLOW, process.execPath];
+
+  // Preloaded, the guard is the run's policy: every node process the run starts loads it too
+  // (through NODE_OPTIONS, added to an env a call passes itself), and hands its refusals to the
+  // first guarded process, the root, through a file named in the environment. A test file that
+  // only requires the guard guards its own process and changes nothing else.
+  const preloaded = require.main === undefined;
+  const inherited = process.env[REFUSALS_ENV];
+  const ownsRefusalsFile = preloaded && !inherited;
+  const refusalsFile =
+    inherited ||
+    (ownsRefusalsFile
+      ? path.join(os.tmpdir(), `threatlint-process-refusals-${process.pid}-${Date.now()}.jsonl`)
+      : null);
+  const follow = preloaded;
+  if (follow) {
+    absoluteRequires(process.execArgv);
+    process.env.NODE_OPTIONS = withGuardOption(process.env.NODE_OPTIONS);
+    process.env[REFUSALS_ENV] = refusalsFile;
+  }
+  const followEnv = env => ({
+    ...env,
+    NODE_OPTIONS: withGuardOption(env.NODE_OPTIONS),
+    [REFUSALS_ENV]: refusalsFile,
+  });
+  function followPairs(pairs) {
+    const set = (name, value) => {
+      const prefix = `${name}=`;
+      const at = pairs.findIndex(pair =>
+        process.platform === 'win32'
+          ? pair.toUpperCase().startsWith(prefix)
+          : pair.startsWith(prefix),
+      );
+      const next = `${prefix}${value(at === -1 ? undefined : pairs[at].slice(prefix.length))}`;
+      if (at === -1) pairs.push(next);
+      else pairs[at] = next;
+    };
+    set('NODE_OPTIONS', withGuardOption);
+    set(REFUSALS_ENV, () => refusalsFile);
+  }
 
   /** What the guard would decide for a call, without recording or starting anything. */
   function verdict(file, args = [], shell = false) {
@@ -418,6 +490,8 @@ function install() {
     if (options && typeof options.file === 'string') {
       const args = Array.isArray(options.args) ? options.args.slice(1) : [];
       check('spawn', options.file, args, false);
+      // Node has already turned env (or process.env) into envPairs.
+      if (follow && Array.isArray(options.envPairs)) followPairs(options.envPairs);
     }
     return prototypeSpawn.call(this, options);
   };
@@ -431,20 +505,33 @@ function install() {
   // The shell option as the call gave it: true, a shell's name, or nothing.
   const shellOption = options =>
     typeof options?.shell === 'string' ? options.shell : Boolean(options?.shell);
+  // A call that passes its own env gets the guard's variables added to a copy of it; a call that
+  // passes none inherits process.env, which already has them.
+  const followed = options =>
+    follow && options?.env && typeof options.env === 'object'
+      ? { ...options, env: followEnv(options.env) }
+      : null;
   const { spawnSync, execFileSync, execSync } = childProcess;
   childProcess.spawnSync = function spawnSyncAllowedOnly(file, args, options) {
     const call = syncArguments(args, options);
     check('spawnSync', file, call.args, shellOption(call.options));
-    return spawnSync.apply(this, arguments);
+    const changed = followed(call.options);
+    return changed
+      ? spawnSync.call(this, file, call.args, changed)
+      : spawnSync.apply(this, arguments);
   };
   childProcess.execFileSync = function execFileSyncAllowedOnly(file, args, options) {
     const call = syncArguments(args, options);
     check('execFileSync', file, call.args, shellOption(call.options));
-    return execFileSync.apply(this, arguments);
+    const changed = followed(call.options);
+    return changed
+      ? execFileSync.call(this, file, call.args, changed)
+      : execFileSync.apply(this, arguments);
   };
   childProcess.execSync = function execSyncAllowedOnly(command, options) {
     check('execSync', command, [], typeof options?.shell === 'string' ? options.shell : true);
-    return execSync.apply(this, arguments);
+    const changed = followed(options);
+    return changed ? execSync.call(this, command, changed) : execSync.apply(this, arguments);
   };
 
   // util.promisify(exec or execFile) calls the original synchronously inside its own function, so
@@ -472,14 +559,54 @@ function install() {
     childProcess[name] = twin;
   }
 
+  /** The refusals node children wrote to the run's file (the root only), removing the file. */
+  function takeChildRefusals() {
+    if (!ownsRefusalsFile) return [];
+    let text = '';
+    try {
+      text = fs.readFileSync(refusalsFile, 'utf8');
+      fs.rmSync(refusalsFile, { force: true });
+    } catch {
+      return [];
+    }
+    return text
+      .split('\n')
+      .filter(Boolean)
+      .map(line => {
+        try {
+          return JSON.parse(line);
+        } catch {
+          return { pid: 0, api: 'unknown', command: line, programs: ['unreadable refusal'] };
+        }
+      });
+  }
+
   process.on('exit', () => {
-    if (refusals.length === 0) return;
-    const lines = refusals.map(
-      ({ api, command, programs, reasons = [] }) =>
-        `  ${programs.join(', ')} (${api}: ${command})${reasons.length ? `: ${reasons.join(', ')}` : ''}`,
-    );
+    // A node child hands its refusals to the root of the run, which reports them with its own.
+    if (refusals.length && refusalsFile && !ownsRefusalsFile) {
+      try {
+        fs.appendFileSync(
+          refusalsFile,
+          refusals.map(entry => `${JSON.stringify({ pid: process.pid, ...entry })}\n`).join(''),
+        );
+      } catch {
+        // The child's own report and exit code below still hold.
+      }
+    }
+    const fromChildren = takeChildRefusals();
+    if (refusals.length === 0 && fromChildren.length === 0) return;
+    const line = ({ api, command, programs, reasons = [] }, child) =>
+      `  ${programs.join(', ')} (${child ? `child process ${child}, ` : ''}${api}: ${command})` +
+      `${reasons.length ? `: ${reasons.join(', ')}` : ''}`;
+    const lines = [
+      ...refusals.map(entry => line(entry)),
+      ...fromChildren.map(entry => line(entry, entry.pid)),
+    ];
+    const who = fromChildren.length
+      ? 'this test process or a child process it started'
+      : 'this test process';
     const message =
-      `\n${CODE}: this test process tried to start ${refusals.length} program(s) that are not ` +
+      `\n${CODE}: ${who} tried to start ${lines.length} program(s) that are not ` +
       `on the allow-list; ${ADVICE}:\n${lines.join('\n')}\n`;
     try {
       fs.writeSync(2, message);
@@ -496,7 +623,7 @@ function install() {
     programName,
     programsOf,
     verdict,
-    preloaded: require.main === undefined,
+    preloaded,
     get allow() {
       return [...allow];
     },
@@ -513,9 +640,12 @@ function install() {
     get refusals() {
       return refusals.map(entry => ({ ...entry, programs: [...entry.programs] }));
     },
-    /** Take the recorded refusals off the record (a test that provokes one on purpose). */
+    /**
+     * Take the recorded refusals off the record (a test that provokes one on purpose), those the
+     * node children of this run have already handed over included.
+     */
     takeRefusals() {
-      return refusals.splice(0, refusals.length);
+      return [...refusals.splice(0, refusals.length), ...takeChildRefusals()];
     },
   });
 }
