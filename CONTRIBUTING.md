@@ -45,17 +45,19 @@ the same program with `python3 scripts/format_proof.py --base <commit>` and
 
 ## Registries at a glance
 
-Every integration is a row in a closed, read-only table. A lookup that returns nothing gives `None` (Python) or `undefined` (Workbench) and never throws; a lookup that refuses raises, and an unknown id never falls through to another row. Refusal messages are pinned in the tests, not here: the conformance suites and the registry tests beside them.
+Every integration is a row in a closed, read-only table. A lookup that returns nothing gives `None` (Python) or `undefined` (Workbench) and never throws; a lookup that refuses raises and never falls through to another row. An id no row owns finds no row, except in the two Python source provider defaults named under the table. Refusal messages are pinned in the tests, not here: the conformance suites and the registry tests beside them.
 
 | Registry | File | Table | Returns nothing | Refuses | Conformance suite |
 | --- | --- | --- | --- | --- | --- |
-| Source providers (Python) | `src/threatlint/scm/registry.py` | `SCMS` | `find`, `for_checkout`, `for_tool` | `get` | `tests/test_scm_conformance.py` |
+| Source providers (Python) | `src/threatlint/scm/registry.py` | `SCMS` | `find`, `for_tool`, `for_checkout` (except for `'git'`); `for_hint` is a default and never returns nothing | `get` | `tests/test_scm_conformance.py` |
 | Model providers (Python) | `src/threatlint/model_providers.py` | `REGISTRY` | `find` | `get` | `tests/test_model_provider_conformance.py` |
 | Scanner engines | `src/threatlint/security_scanner/engines.py` | `ENGINES` | none | `engine_spec` | `tests/test_scanner_engine_conformance.py` |
 | Source providers (Workbench) | `web/lib/scm.cjs` | `ADAPTERS` | none | `scmAdapter` (private) | `web/tests/scm-adapter-conformance.test.cjs` |
 | Issue trackers | `web/lib/trackers/registry.cjs` | `ADAPTERS` | `adapterById`, `descriptorFor` | `adapterFor` (also checks the kind, the operation and the saved connection) | `web/tests/tracker-adapter-conformance.test.cjs` |
 | Model providers (Workbench) | `web/lib/model-providers.cjs` | `ROUTES` | none | `modelProvider` | `web/tests/model-provider-conformance.test.cjs` |
 | Scan report sources | `web/lib/scan-sources.cjs` | `SCAN_SOURCES` | `sourceEntry` | `entryFor` (private, in `web/lib/scan-import.cjs`) | `web/tests/scan-source-catalog.test.cjs` |
+
+Two lookups in `src/threatlint/scm/registry.py` give the GitHub adapter for an id it does not own. `for_checkout` maps dast's generic `'git'` to it, so a checkout uses the configured GitHub host's credential and its header stays scoped to that host. `for_hint` returns it for any id it does not find, for its hint text only: never read `credential` or `git_host` from what `for_hint` returns, take them from `for_checkout`.
 
 `protocol` is the field that picks a model provider's runner in both languages (the values differ because the runners differ). In Python, `transport` means only HTTP plumbing (`src/threatlint/kernel/transport.py`). In the Workbench, `settings.transport` means only the Daybreak Codex fallback, which is also the public `transport` field of `/api/models` and of the MCP `list_models` tool.
 
