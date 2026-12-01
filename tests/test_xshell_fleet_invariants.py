@@ -758,7 +758,10 @@ def test_given_the_provider_lists_when_compared_then_python_cli_help_and_workben
     from threatlint.cli import build_parser
 
     source = (ROOT / "web" / "lib" / "two-shell-fleet.cjs").read_text(encoding="utf-8")
-    declared = re.search(r"const SCAN_PROVIDERS = \[([^\]]*)\]", source).group(1)
+    # The list may be declared bare or frozen where it is declared (Object.freeze([...])).
+    match = re.search(r"const SCAN_PROVIDERS = (?:Object\.freeze\()?\[([^\]]*)\]", source)
+    assert match, "web/lib/two-shell-fleet.cjs no longer declares const SCAN_PROVIDERS as a list"
+    declared = match.group(1)
     assert re.findall(r"'([^']+)'", declared) == list(fleet.PROVIDERS)
     with pytest.raises(SystemExit):
         build_parser().parse_args(["detect-xshell", "fleet", "--help"])
