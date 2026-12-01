@@ -41,8 +41,10 @@
  *   --require ./web/tests/helpers/no-network.cjs, or run it through an npm script;
  * - child processes the tests spawn with spawn, execFile or exec: they inherit only the proxy-free
  *   environment, not the guard. A child started with child_process.fork inherits the flag through
- *   process.execArgv and is guarded. Worker threads load the preload as well, but a refusal a worker
- *   swallows sets only that worker's exit code;
+ *   process.execArgv and is guarded, but the flag is the cwd-relative ./tests/helpers/no-network.cjs,
+ *   so a fork with another cwd fails with Cannot find module, and a fork given execArgv: [] (as
+ *   web-entrypoints.test.cjs does) runs unguarded. Worker threads load the preload as well, but a
+ *   refusal a worker swallows sets only that worker's exit code;
  * - UDP (dgram), raw handles reached without net.Socket, and a test that replaces
  *   net.Socket.prototype.connect or a dns function itself (its own fake then answers);
  * - the browser smoke scripts (test:browser, test:sources-browser, test:bedrock-browser, test:videos)
@@ -138,6 +140,11 @@ function isLoopbackName(host) {
   return bare(host).replace(/\.$/, '') === 'localhost' || isLoopbackAddress(host);
 }
 
+/** True when dns.lookup would ask a resolver: not localhost and not a spelled-out address. */
+function needsResolving(hostname) {
+  return !isLoopbackName(hostname) && !net.isIP(hostText(hostname));
+}
+
 function install() {
   const refusals = [];
 
@@ -169,7 +176,8 @@ function install() {
 
   const connect = net.Socket.prototype.connect;
   net.Socket.prototype.connect = function connectLoopbackOnly(...args) {
-    // net.connect and tls.connect pass the array net normalized itself ([options, callback]).
+    // net.connect passes the [options, callback] array net normalized itself; every other caller
+    // (tls.connect calls socket.connect(options, callback)) is normalized here.
     const normalized = Array.isArray(args[0]) ? args[0] : net._normalizeArgs(args);
     const options = normalized[0];
     if (options.path) {
@@ -195,26 +203,25 @@ function install() {
 
   const lookup = dns.lookup;
   dns.lookup = function lookupLoopbackOnly(hostname, ...rest) {
-    if (!isLoopbackName(hostname) && !net.isIP(hostText(hostname)))
-      throw refuse('resolve', hostname);
+    if (needsResolving(hostname)) throw refuse('resolve', hostname);
     return lookup.call(this, hostname, ...rest);
   };
   const promisesLookup = dns.promises.lookup;
   dns.promises.lookup = function lookupLoopbackOnly(hostname, ...rest) {
-    if (!isLoopbackName(hostname) && !net.isIP(hostText(hostname))) {
-      return Promise.reject(refuse('resolve', hostname));
-    }
+    if (needsResolving(hostname)) return Promise.reject(refuse('resolve', hostname));
     return promisesLookup.call(this, hostname, ...rest);
   };
 
-  // The resolvers ask a DNS server directly, so only localhost is let through (and only loopback to reverse).
+  // The resolvers let localhost through, and reverse and lookupService only loopback addresses,
+  // because the guard allows loopback by name. That is not free of traffic: dns.resolve4('localhost')
+  // or dns.reverse('127.0.0.1') still sends its query to the configured DNS server.
   function guardResolvers(target, promises) {
     for (const name of [...RESOLVER_METHODS, 'reverse', 'lookupService']) {
       const original = target[name];
       if (typeof original !== 'function') continue;
-      const allowed =
-        name === 'reverse' || name === 'lookupService' ? isLoopbackAddress : isLoopbackName;
-      const action = name === 'reverse' || name === 'lookupService' ? 'reverse-resolve' : 'resolve';
+      const reverse = name === 'reverse' || name === 'lookupService';
+      const allowed = reverse ? isLoopbackAddress : isLoopbackName;
+      const action = reverse ? 'reverse-resolve' : 'resolve';
       target[name] = function resolveLoopbackOnly(hostname, ...rest) {
         if (!allowed(hostname)) {
           const error = refuse(action, hostname);
