@@ -1,0 +1,586 @@
+"""Feature: tune_rule's progress output, gate order, return values and errors stay exactly as they are.
+
+These are characterization scenarios for semgrep_platform.tune_rule. The Workbench reads the printed
+lines into its history (web/lib/avit-batch.cjs picks out the lines that start with a check mark or a
+"!" and treats "Rule tuning verified:" as success), so every branch pins its exact output. Each
+scenario also records an ordered trace of the seams tune_rule reaches at its own level, so the gate
+order (proof, legacy selection, deployment check, publish, fresh re-read of the live rule, apply) is
+pinned, and every error pins the output already printed when it is raised.
+
+Nothing here runs Semgrep or opens a socket: the API, the rule download, the proof and the publish
+step are synthetic fakes, and the Unified fixtures use a bundle registry path ("javascript.app.r")
+that differs from the finding's rule id ("r").
+"""
+
+from __future__ import annotations
+
+import io
+from copy import deepcopy
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from threatlint import semgrep_platform as sp
+from threatlint import semgrep_unified
+
+TOKEN = "synthetic-semgrep-token-0123456789"
+VERSION = "r.tl-" + "a" * 32 + ".tuned"
+BUNDLE_RULE = "javascript.app.r"
+
+LEGACY_REPORT = """#### [FP-001] - safe
+**Tuned rule**:
+
+```yaml
+rules:
+  - id: js.rule.tuned
+    languages: [javascript]
+    severity: WARNING
+    message: m
+    pattern: eval($X)
+```
+**Tuned rule fixtures**:
+
+```javascript
+// ruleid: js.rule.tuned
+eval(req.body.x)
+// ok: js.rule.tuned
+eval('1')
+```
+"""
+
+UNIFIED_REPORT = """**Tuned rule**:
+
+```yaml
+rules:
+  - id: r.tuned
+    message: flag
+    severity: WARNING
+    languages: [python]
+    pattern: check($X)
+```
+**Tuned rule fixtures**:
+
+```python
+# ruleid: r.tuned
+check(x)
+# ok: r.tuned
+print("r.tuned")
+```
+"""
+
+LIVE_LEGACY = "rules:\n  - id: org.js.rule.tuned\n    pattern: eval($X)\n"
+LIVE_WITH_SANITIZER = LIVE_LEGACY + "    pattern-sanitizers:\n      - pattern: clean(...)\n"
+LIVE_UNIFIED = "rules:\n  - id: synthetic.r.tuned\n"
+
+
+class Trace:
+    """Records the seams tune_rule reaches directly; work done inside a recorded seam is not repeated."""
+
+    def __init__(self):
+        self.steps = []
+        self.depth = 0
+
+    def note(self, step):
+        if self.depth == 0:
+            self.steps.append(step)
+
+    def wrap(self, label, function):
+        def recorded(*args, **kwargs):
+            self.note(label)
+            self.depth += 1
+            try:
+                return function(*args, **kwargs)
+            finally:
+                self.depth -= 1
+
+        return recorded
+
+
+class World:
+    """One synthetic Semgrep deployment, legacy or Unified, with recorded seams."""
+
+    def __init__(self, monkeypatch, tmp_path, *, unified=False):
+        self.monkeypatch = monkeypatch
+        self.trace = Trace()
+        self.unified = unified
+        self.writes = []
+        self.published = []
+        self.proofs = []
+        self.downloads = {}
+        self.live_matches = []
+        self.proof = None
+        self.publish_result = None
+        self.fail_put = None
+        self.current_deployment = 7 if unified else 1
+        self.legacy_rules = [{"path": "js.rule", "policyMode": "MODE_BLOCK"}]
+        self.flagged = tmp_path / "flagged.js"
+        self.flagged.write_text("eval(x)\n", encoding="utf-8")
+        self.tmp_path = tmp_path
+        self.state = {
+            "code": {
+                "bundle": self._bundle("code", [BUNDLE_RULE, "unrelated"]),
+                "state_version": "v1",
+            },
+            "secrets": {"bundle": self._bundle("secrets", []), "state_version": "s1"},
+        }
+        self.preview = None
+        trace = self.trace
+        monkeypatch.setattr(sp, "call", self.call)
+        monkeypatch.setattr(sp, "original_rule_yaml", trace.wrap("download", self.download))
+        monkeypatch.setattr(sp, "_matches", self.matches)
+        monkeypatch.setattr(sp, "validate_tuned_rule", trace.wrap("validate", self.validate))
+        monkeypatch.setattr(sp, "publish", trace.wrap("publish", self.publish))
+        monkeypatch.setattr(
+            sp, "uuid", SimpleNamespace(uuid4=lambda: SimpleNamespace(hex="a" * 32))
+        )
+        for name in (
+            "existing_tuning",
+            "policy_reads",
+            "_policy_rules",
+            "live_rule_matches",
+            "disable_originals",
+            "replace_in_policies",
+        ):
+            monkeypatch.setattr(sp, name, trace.wrap(name, getattr(sp, name)))
+        monkeypatch.setattr(
+            semgrep_unified, "apply", trace.wrap("unified.apply", semgrep_unified.apply)
+        )
+
+    @staticmethod
+    def _bundle(product, rules):
+        return {
+            "deployment_slug": "synthetic",
+            "product": product,
+            "rulesets": [],
+            "rules": list(rules),
+            "disabled": [],
+            "exceptions": [],
+        }
+
+    @property
+    def code(self):
+        return self.state["code"]["bundle"]
+
+    def call(self, path, token, *, method="GET", body=None, headers=None):
+        assert token == TOKEN
+        self.trace.note(f"{method} {path}")
+        if method != "GET":
+            self.writes.append((method, path, deepcopy(body)))
+        if path == "/api/agent/deployments/current":
+            return {"deployment": {"id": self.current_deployment}}
+        if self.unified:
+            if "/v1/" in path:
+                raise sp.SemgrepError("legacy retired", status=410)
+            product = path.rsplit("/", 1)[-1].removesuffix(":dryRun")
+            if path.endswith(":dryRun"):
+                self.preview = deepcopy(body)
+                return {
+                    "state_version": self.state[product]["state_version"],
+                    "validation_errors": [],
+                }
+            if method == "PUT":
+                assert body == self.preview
+                self.state[product] = {"bundle": deepcopy(body["bundle"]), "state_version": "v2"}
+            return deepcopy(self.state[product])
+        if method == "PUT":
+            if self.fail_put and path.endswith("/" + self.fail_put):
+                raise sp.SemgrepError("Semgrep returned HTTP 503 for a policy rule.", status=503)
+            return {}
+        if path.endswith("/deployments/1"):
+            return {
+                "policies": [
+                    {"id": "5", "name": "Global Policy", "productType": "PRODUCT_TYPE_SAST"}
+                ]
+            }
+        return {"rules": deepcopy(self.legacy_rules)}
+
+    def download(self, rule, token):
+        assert token == TOKEN
+        source = self.downloads[rule]
+        return source.pop(0) if isinstance(source, list) else source
+
+    def matches(self, config, target, line, exact=False):
+        return list(self.live_matches)
+
+    def validate(self, *args):
+        self.proofs.append(args)
+        if isinstance(self.proof, Exception):
+            raise self.proof
+        rule_id = args[0].split("- id: ", 1)[1].split("\n", 1)[0].strip()
+        result = {
+            "id": rule_id,
+            "path": str(self.tmp_path / f"{rule_id}.yaml"),
+            "dropped": True,
+            "original_checked": True,
+        }
+        result.update(self.proof or {})
+        return result
+
+    def publish(self, path, token):
+        self.published.append(Path(path).name)
+        if isinstance(self.publish_result, BaseException):
+            raise self.publish_result
+        return self.publish_result or "synthetic." + Path(path).stem
+
+    def tune(self, report, kind="sast", rule=None, *, target=None, line=10, **kwargs):
+        out = io.StringIO()
+        rule = rule or ("r" if self.unified else "js.rule")
+        target = str(self.flagged) if target is None else target
+        dep = {"id": 7 if self.unified else 1}
+        try:
+            result = sp.tune_rule(report, kind, rule, target, line, TOKEN, dep, out, **kwargs)
+        except sp.SemgrepError as error:
+            return error, out.getvalue()
+        return result, out.getvalue()
+
+
+def legacy(monkeypatch, tmp_path, *, live=None, original_mode="MODE_DISABLED"):
+    world = World(monkeypatch, tmp_path)
+    world.downloads["js.rule"] = "rules:\n  - id: js.rule\n    pattern: eval($X)\n"
+    if live:
+        world.legacy_rules = [
+            {"path": "org.js.rule.tuned", "policyMode": "MODE_COMMENT"},
+            {"path": "js.rule", "policyMode": original_mode},
+        ]
+        world.downloads["org.js.rule.tuned"] = live
+    return world
+
+
+def unified_world(monkeypatch, tmp_path, *, live=False):
+    world = World(monkeypatch, tmp_path, unified=True)
+    if live:
+        world.code["rules"].append("synthetic.r.tuned")
+        world.downloads["synthetic.r.tuned"] = LIVE_UNIFIED
+    return world
+
+
+PROVEN_LEGACY = (
+    "  ✓ Tuned rule js.rule.tuned is valid, keeps every true-positive fixture, drops the "
+    "false-positive shape, matches the original rule, and no longer reports the flagged line\n"
+)
+PROVEN_UNIFIED = (
+    f"  ✓ Tuned rule {VERSION} is valid, keeps every true-positive fixture, drops the "
+    "false-positive shape, matches the original rule, and no longer reports the flagged line\n"
+)
+LEGACY_CHANGE = (
+    "  ✓ Global Policy: org.js.rule.tuned enabled (MODE_MONITOR); js.rule disabled\n"
+    "    Rollback: set js.rule back to MODE_BLOCK and disable the tuned rule in Global Policy.\n"
+)
+LEGACY_SELECTION = ["policy_reads", "_policy_rules"]
+UNIFIED_START = ["existing_tuning", "policy_reads"]
+
+
+# ── Successful branches ───────────────────────────────────────────────────────
+
+
+def test_given_a_new_legacy_tuning_when_tuned_then_proof_selection_publish_and_replace_run_in_order(
+    monkeypatch, tmp_path
+):
+    world = legacy(monkeypatch, tmp_path)
+    world.publish_result = "org.js.rule.tuned"
+
+    result, out = world.tune(LEGACY_REPORT)
+
+    assert out == (
+        PROVEN_LEGACY
+        + "  ✓ Published org-private rule org.js.rule.tuned\n"
+        + LEGACY_CHANGE
+        + "  ✓ Rule tuning verified: org.js.rule.tuned selected in the detection policy\n"
+    )
+    assert world.trace.steps == [
+        "existing_tuning",
+        "validate",
+        *LEGACY_SELECTION,
+        "publish",
+        "replace_in_policies",
+    ]
+    assert result == [
+        {
+            "policy": "Global Policy",
+            "policy_id": "5",
+            "original": "js.rule",
+            "tuned": "org.js.rule.tuned",
+            "mode": "MODE_MONITOR",
+            "original_mode": "MODE_BLOCK",
+        }
+    ]
+    assert [write[1].rsplit("/", 1)[-1] for write in world.writes] == [
+        "org.js.rule.tuned",
+        "js.rule",
+    ]
+
+
+def test_given_a_proof_that_needs_interfile_analysis_when_tuned_then_the_proof_line_says_so(
+    monkeypatch, tmp_path
+):
+    world = legacy(monkeypatch, tmp_path)
+    world.publish_result = "org.js.rule.tuned"
+    world.proof = {"dropped": False, "original_checked": False}
+
+    _, out = world.tune(LEGACY_REPORT)
+
+    assert out.splitlines()[0] == (
+        "  ✓ Tuned rule js.rule.tuned is valid, keeps every true-positive fixture, drops the "
+        "false-positive shape (the flagged line needs interfile analysis, so the fixtures are the proof)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("original_mode", "repair_lines", "writes"),
+    [
+        ("MODE_DISABLED", "", []),
+        (
+            "MODE_MONITOR",
+            "  ✓ Global Policy: js.rule was still enabled (MODE_MONITOR) beside its tuned rule; disabled\n",
+            [
+                (
+                    "PUT",
+                    "/api/policies/v1/deployments/1/5/rules/js.rule",
+                    {"policyMode": "MODE_DISABLED"},
+                )
+            ],
+        ),
+    ],
+)
+def test_given_a_legacy_live_tuning_that_covers_the_line_when_tuned_then_nothing_is_proved_or_published(
+    monkeypatch, tmp_path, original_mode, repair_lines, writes
+):
+    world = legacy(monkeypatch, tmp_path, live=LIVE_LEGACY, original_mode=original_mode)
+
+    result, out = world.tune("no block")
+
+    assert out == (
+        "  ✓ Global Policy already runs org.js.rule.tuned (MODE_COMMENT), which covers the flagged line\n"
+        + repair_lines
+        + "  ✓ Rule tuning verified: org.js.rule.tuned covers the flagged line\n"
+    )
+    assert world.trace.steps == [
+        "existing_tuning",
+        "download",
+        "live_rule_matches",
+        "disable_originals",
+    ]
+    assert result == []
+    assert world.writes == writes
+    assert world.proofs == [] and world.published == []
+
+
+def test_given_a_legacy_live_tuning_that_still_reports_the_line_when_tuned_then_it_is_extended(
+    monkeypatch, tmp_path
+):
+    world = legacy(monkeypatch, tmp_path, live=LIVE_LEGACY)
+    world.live_matches = [10]
+    world.publish_result = "org.js.rule.tuned"
+
+    result, out = world.tune(LEGACY_REPORT)
+
+    assert out == (
+        "  ! The live tuned rule org.js.rule.tuned still reports this line; extending it\n"
+        + PROVEN_LEGACY
+        + "  ✓ Published org-private rule org.js.rule.tuned (new version of the live tuned rule)\n"
+        + "  ✓ Rule tuning verified: updated active rule org.js.rule.tuned\n"
+    )
+    assert world.trace.steps == [
+        "existing_tuning",
+        "download",
+        "live_rule_matches",
+        "validate",
+        "publish",
+        "disable_originals",
+    ]
+    assert result == [
+        {
+            "policy": "Global Policy",
+            "tuned": "org.js.rule.tuned",
+            "mode": "MODE_COMMENT",
+            "original": "js.rule",
+        }
+    ]
+    assert world.writes == []
+
+
+@pytest.mark.parametrize("unchecked", ["shortcut disabled", "missing flagged file"])
+def test_given_a_live_tuning_that_cannot_be_checked_when_tuned_then_its_exclusions_are_merged_and_proved(
+    monkeypatch, tmp_path, unchecked
+):
+    world = legacy(monkeypatch, tmp_path, live=LIVE_WITH_SANITIZER)
+    world.publish_result = "org.js.rule.tuned"
+    world.live_matches = [10]
+    merged = []
+
+    def merge(proposed, live, base):
+        merged.append((live, base))
+        return proposed + "    pattern-sanitizers:\n      - pattern: clean(...)\n"
+
+    monkeypatch.setattr(sp, "merge_exclusions", world.trace.wrap("merge_exclusions", merge))
+    if unchecked == "shortcut disabled":
+        result, out = world.tune(LEGACY_REPORT, allow_live_shortcut=False)
+        checked = ["existing_tuning", "download"]
+    else:
+        result, out = world.tune(LEGACY_REPORT, target=str(tmp_path / "missing.js"))
+        checked = ["existing_tuning", "download", "live_rule_matches"]
+
+    assert out == (
+        "  ! The live tuned rule org.js.rule.tuned cannot be checked against the flagged line; validating an extension\n"
+        "  ! The live tuned rule gained 1 exclusion(s) since this proposal was written; merged them in (the proof gate still runs)\n"
+        + PROVEN_LEGACY
+        + "  ✓ Published org-private rule org.js.rule.tuned (new version of the live tuned rule)\n"
+        + "  ✓ Rule tuning verified: updated active rule org.js.rule.tuned\n"
+    )
+    assert world.trace.steps == [
+        *checked,
+        "download",
+        "merge_exclusions",
+        "validate",
+        "publish",
+        "disable_originals",
+    ]
+    assert merged == [(LIVE_WITH_SANITIZER, world.downloads["js.rule"])]
+    assert "pattern: clean(...)" in world.proofs[0][0]
+    assert len(result) == 1
+
+
+def test_given_a_new_unified_tuning_when_the_bundle_path_differs_from_the_rule_id_then_only_the_bundle_path_is_excluded(
+    monkeypatch, tmp_path
+):
+    world = unified_world(monkeypatch, tmp_path)
+
+    result, out = world.tune(UNIFIED_REPORT, project="org/repo")
+
+    assert out == (
+        PROVEN_UNIFIED
+        + f"  ✓ Published org-private rule synthetic.{VERSION}\n"
+        + f"  ✓ Unified code detection: synthetic.{VERSION} enabled (include); {BUNDLE_RULE} disabled\n"
+        + "    Rollback: restore the returned policy bundle with If-Match v2.\n"
+        + f"  ✓ Rule tuning verified: synthetic.{VERSION} selected in the detection policy\n"
+    )
+    assert world.trace.steps == [
+        *UNIFIED_START,
+        "validate",
+        "GET /api/agent/deployments/current",
+        "publish",
+        "unified.apply",
+    ]
+    # The proof and the published identity use the finding's rule id; the policy uses the bundle path.
+    assert world.proofs[0][1:] == ("r", str(world.flagged), 10, world.proofs[0][4], TOKEN)
+    assert f"- id: {VERSION}\n" in world.proofs[0][0]
+    assert world.published == [f"{VERSION}.yaml"]
+    assert [(item["original"], item["tuned"]) for item in result] == [
+        (BUNDLE_RULE, f"synthetic.{VERSION}")
+    ]
+    assert world.code["exceptions"] == [
+        {
+            "project": "org/repo",
+            "rule": BUNDLE_RULE,
+            "rule_type": "rule",
+            "exception_type": "exclude",
+        },
+        {
+            "project": "org/repo",
+            "rule": f"synthetic.{VERSION}",
+            "rule_type": "rule",
+            "exception_type": "include",
+        },
+    ]
+
+
+def test_given_a_unified_live_tuning_that_still_reports_the_line_when_tuned_then_a_new_version_replaces_it(
+    monkeypatch, tmp_path
+):
+    world = unified_world(monkeypatch, tmp_path, live=True)
+    world.live_matches = [10]
+
+    result, out = world.tune(UNIFIED_REPORT, project="org/repo")
+
+    assert out == (
+        "  ! The live tuned rule synthetic.r.tuned still reports this line; extending it\n"
+        + PROVEN_UNIFIED
+        + f"  ✓ Published org-private rule synthetic.{VERSION} (new version of the live tuned rule)\n"
+        + f"  ✓ Unified code detection: synthetic.{VERSION} enabled (include); {BUNDLE_RULE} disabled\n"
+        + "    Rollback: restore the returned policy bundle with If-Match v2.\n"
+        + f"  ✓ Rule tuning verified: synthetic.{VERSION} selected in the detection policy\n"
+    )
+    assert world.trace.steps == [
+        *UNIFIED_START,
+        "download",
+        "live_rule_matches",
+        "validate",
+        "GET /api/agent/deployments/current",
+        "publish",
+        "download",
+        "unified.apply",
+    ]
+    assert [(item["original"], item["previous"]) for item in result] == [
+        (BUNDLE_RULE, "synthetic.r.tuned")
+    ]
+
+
+@pytest.mark.parametrize("needs_repair", [True, False])
+def test_given_a_unified_live_tuning_that_covers_the_line_when_tuned_then_only_the_bundle_original_is_repaired(
+    monkeypatch, tmp_path, needs_repair
+):
+    world = unified_world(monkeypatch, tmp_path, live=True)
+    if not needs_repair:
+        world.code["exceptions"].append(
+            {
+                "project": "org/repo",
+                "rule": BUNDLE_RULE,
+                "rule_type": "rule",
+                "exception_type": "exclude",
+            }
+        )
+
+    result, out = world.tune("unused", project="org/repo")
+
+    repair = (
+        f"  ✓ Unified code detection: {BUNDLE_RULE} was still enabled (include) beside its tuned rule; disabled\n"
+        if needs_repair
+        else ""
+    )
+    assert out == (
+        "  ✓ Unified code detection already runs synthetic.r.tuned (include), which covers the flagged line\n"
+        + repair
+        + "  ✓ Rule tuning verified: synthetic.r.tuned covers the flagged line\n"
+    )
+    fresh = "GET /api/policies/v2/deployments/7/detection-policy/code"
+    assert world.trace.steps == [
+        *UNIFIED_START,
+        "download",
+        "live_rule_matches",
+        "unified.apply" if needs_repair else fresh,
+    ]
+    assert world.proofs == [] and world.published == []
+    if needs_repair:
+        assert [(item["original"], item["tuned"]) for item in result] == [
+            (BUNDLE_RULE, "synthetic.r.tuned")
+        ]
+        assert result[0]["rollback"]["if_match"] == "v2"
+    else:
+        assert result == [] and world.writes == []
+
+
+def test_given_a_verified_ruleset_finding_when_tuned_then_the_finding_rule_id_is_excluded_for_the_project(
+    monkeypatch, tmp_path
+):
+    world = unified_world(monkeypatch, tmp_path)
+    world.code["rules"] = []
+    world.code["rulesets"] = ["p/synthetic"]
+
+    result, out = world.tune(UNIFIED_REPORT, project="org/repo", verified_finding=True)
+
+    assert out == (
+        PROVEN_UNIFIED
+        + f"  ✓ Published org-private rule synthetic.{VERSION}\n"
+        + f"  ✓ Unified code detection: synthetic.{VERSION} enabled (include); r disabled\n"
+        + "    Rollback: restore the returned policy bundle with If-Match v2.\n"
+        + f"  ✓ Rule tuning verified: synthetic.{VERSION} selected in the detection policy\n"
+    )
+    assert world.trace.steps == [
+        *UNIFIED_START,
+        "validate",
+        "GET /api/agent/deployments/current",
+        "publish",
+        "unified.apply",
+    ]
+    assert [item["original"] for item in result] == ["r"]
