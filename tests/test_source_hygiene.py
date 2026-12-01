@@ -1,8 +1,9 @@
 """Feature: tracked files hold no character a reviewer cannot see.
 
 A zero-width space, a byte order mark, a soft hyphen, a bidirectional control, an unusual space, a control
-character, a blank filler, a variation selector or a private-use character changes what code does without showing in a diff or an editor. An editor can silently strip one that a
-security control depends on (the GitLab comment poster defuses @-mentions with a zero-width space), and
+character, a blank filler, a variation selector, a private-use character or another default-ignorable code point
+(the ones listed below) changes what code does without showing in a diff or an editor. An editor can silently strip
+one that a security control depends on (the GitLab comment poster defuses @-mentions with a zero-width space), and
 bidirectional controls can make code read differently from how it runs. Every such character is therefore written
 as an escape or built in code: a backslash escape or chr(0x200B) in Python, an escape or String.fromCharCode(0x200b)
 in JavaScript, a quoted escape in JSON and YAML, an entity in HTML and Markdown.
@@ -41,11 +42,25 @@ _VARIATION_SELECTORS = (
     *range(0xFE00, 0xFE0F),
     *range(0xE0100, 0xE01F0),
 )
+# Default-ignorable code points that the categories above miss: two Khmer vowels that render as nothing (and
+# may sit inside an identifier), and the ranges unassigned in Unicode 15.1. The whole unassigned category is
+# not flagged: a Python with older Unicode data would then flag emoji assigned since.
+_DEFAULT_IGNORABLE = (
+    0x17B4,
+    0x17B5,
+    0x2065,
+    *range(0xFFF0, 0xFFF9),
+    0xE0000,
+    *range(0xE0002, 0xE0020),
+    *range(0xE0080, 0xE0100),
+    *range(0xE01F0, 0xE1000),
+)
 UNSEEN = {
     0x034F: "combining grapheme joiner",
     **dict.fromkeys(_HANGUL_FILLERS, "Hangul filler"),
     0x2800: "blank Braille pattern",
     **dict.fromkeys(_VARIATION_SELECTORS, "variation selector"),
+    **dict.fromkeys(_DEFAULT_IGNORABLE, "default-ignorable character"),
 }
 
 
@@ -149,6 +164,22 @@ def test_given_the_tracked_files_when_read_then_none_holds_a_character_a_reviewe
         pytest.param(0xE01EF, "variation selector", id="variation-selector-supplement-last"),
         pytest.param(0xE000, "private-use character", id="private-use-first"),
         pytest.param(0xF8FF, "private-use character", id="private-use-last-of-bmp"),
+        pytest.param(0x17B4, "default-ignorable character", id="khmer-vowel-inherent-aq"),
+        pytest.param(0x17B5, "default-ignorable character", id="khmer-vowel-inherent-aa"),
+        pytest.param(0x2065, "default-ignorable character", id="unassigned-in-invisible-operators"),
+        pytest.param(0xFFF0, "default-ignorable character", id="unassigned-before-specials-first"),
+        pytest.param(0xFFF8, "default-ignorable character", id="unassigned-before-specials-last"),
+        pytest.param(0xE0000, "default-ignorable character", id="unassigned-before-language-tag"),
+        pytest.param(
+            0xE0002, "default-ignorable character", id="unassigned-after-language-tag-first"
+        ),
+        pytest.param(
+            0xE001F, "default-ignorable character", id="unassigned-after-language-tag-last"
+        ),
+        pytest.param(0xE0080, "default-ignorable character", id="unassigned-after-tags-first"),
+        pytest.param(0xE00FF, "default-ignorable character", id="unassigned-after-tags-last"),
+        pytest.param(0xE01F0, "default-ignorable character", id="unassigned-after-selectors-first"),
+        pytest.param(0xE0FFF, "default-ignorable character", id="unassigned-after-selectors-last"),
     ],
 )
 def test_given_a_character_a_reader_cannot_see_when_text_is_searched_then_it_is_found_with_its_reason(
