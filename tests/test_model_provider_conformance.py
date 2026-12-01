@@ -200,16 +200,43 @@ def test_given_the_resolver_table_when_compared_then_it_has_one_resolver_per_row
     assert run_context._RESOLVERS["daybreak"] is run_context._resolve_daybreak
 
 
+def _resolver_table_reads(source: str) -> list[str]:
+    """How run_context reads _RESOLVERS: 'call' for a plain `_RESOLVERS[name](...)` in a function with no try
+    block, otherwise the unparsed expression around the read (a .get, an `in` test, a try, a copy)."""
+    tree = ast.parse(source)
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+    def enclosing(node, kind):
+        while node in parents and not isinstance(node, kind):
+            node = parents[node]
+        return node if isinstance(node, kind) else None
+
+    reads = []
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Name)
+            and node.id == "_RESOLVERS"
+            and isinstance(node.ctx, ast.Load)
+        ):
+            continue
+        parent = parents[node]
+        called = (
+            isinstance(parent, ast.Subscript)
+            and parent.value is node
+            and isinstance(parents[parent], ast.Call)
+            and parents[parent].func is parent
+        )
+        function = enclosing(node, ast.FunctionDef)
+        guarded = function is not None and any(isinstance(n, ast.Try) for n in ast.walk(function))
+        reads.append("call" if called and not guarded else ast.unparse(parents[parent]))
+    return reads
+
+
 def test_given_the_run_context_source_when_scanned_then_the_resolver_table_is_never_read_with_a_default():
-    tree = ast.parse((ROOT / "src" / "threatlint" / "run_context.py").read_text(encoding="utf-8"))
-    reads = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Attribute)
-        and isinstance(node.value, ast.Name)
-        and node.value.id == "_RESOLVERS"
-    ]
-    assert [node.attr for node in reads] == []
+    source = (ROOT / "src" / "threatlint" / "run_context.py").read_text(encoding="utf-8")
+    # One read, `_RESOLVERS[spec.name](...)` after the registry lookup: no .get, no membership fallback such as
+    # `_RESOLVERS[x] if x in _RESOLVERS else _resolve_lmstudio`, and no try that turns a KeyError into a default.
+    assert _resolver_table_reads(source) == ["call"]
 
 
 @pytest.fixture
