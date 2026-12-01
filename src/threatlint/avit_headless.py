@@ -382,6 +382,71 @@ def _render(plan: ReviewPlan, state: ReviewState) -> tuple[Path, Path]:
     return markdown, document
 
 
+def _resolve_request(
+    plan: ReviewPlan,
+    args,
+    markdown: Path,
+    document: Path,
+    tuning_reason: str,
+    *,
+    now: datetime,
+) -> SimpleNamespace:
+    """The avit_resolve.cmd_resolve arguments for one rendered review: a confirmed, complete write, stamped `now`."""
+    from .servicenow_report_names import fp_review_name  # noqa: PLC0415
+
+    return SimpleNamespace(
+        number=plan.avit,
+        report=str(markdown),
+        document=str(document),
+        checkout=str(plan.repo) if plan.target else None,
+        attachment_name=fp_review_name(plan.avit, "pdf", now),
+        snow_instance=args.snow_instance,
+        aws_profile=args.aws_profile,
+        semgrep_deployment=getattr(args, "semgrep_deployment", None),
+        semgrep_rule_hash_id=getattr(args, "semgrep_rule_hash_id", None),
+        skip_semgrep=False,
+        skip_rule_tuning=bool(tuning_reason),
+        tuning_reason=tuning_reason,
+        require_complete_semgrep=True,
+        yes=True,
+    )
+
+
+def _write_back(
+    plan: ReviewPlan, state: ReviewState, args, markdown: Path, document: Path
+) -> WriteBack:
+    """Attach the report and apply the verdict in ServiceNow (and Semgrep) through cmd_resolve.
+
+    A RuleNotTuned answer replaces state.tuning_reason, as the resolver's reason is the one reported.
+    """
+    resolve_args = _resolve_request(
+        plan, args, markdown, document, state.tuning_reason, now=datetime.now(timezone.utc)
+    )
+    triage_reason = ""
+    scanner_error = ""
+    try:
+        completed = avit_resolve.cmd_resolve(resolve_args) == 0
+    except RuleNotTuned as exc:
+        completed, state.tuning_reason, triage_reason = (
+            True,
+            _safe_error(exc),
+            exc.triage_reason,
+        )
+        print(f"  ! Rule not tuned: {state.tuning_reason}", flush=True)
+    except TriageScopeBlocked as exc:
+        completed, triage_reason = True, _safe_error(exc)
+    except ClosedAvitSemgrepError as exc:
+        # The AVIT is closed with its report; the Semgrep step was logged for repair later, so the review completed.
+        completed, scanner_error = True, _safe_error(exc)
+        print(
+            f"  ! {plan.avit} closed with its report. Semgrep follow-up logged for repair later: {scanner_error}",
+            flush=True,
+        )
+    if triage_reason:
+        print(f"  ! {triage_reason}", flush=True)
+    return WriteBack(completed, triage_reason, scanner_error, resolve_args.attachment_name)
+
+
 def _review_one(
     args,
     item: dict,
@@ -498,44 +563,8 @@ def _review_one(
             )
             print(f"  ! Rule not tuned: {state.tuning_reason}", flush=True)
         markdown, document = _render(plan, state)
-        resolve_args = SimpleNamespace(
-            number=plan.avit,
-            report=str(markdown),
-            document=str(document),
-            checkout=str(plan.repo) if plan.target else None,
-            attachment_name=f"{plan.avit}-threatlint-fp-review-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}.pdf",
-            snow_instance=args.snow_instance,
-            aws_profile=args.aws_profile,
-            semgrep_deployment=getattr(args, "semgrep_deployment", None),
-            semgrep_rule_hash_id=getattr(args, "semgrep_rule_hash_id", None),
-            skip_semgrep=False,
-            skip_rule_tuning=bool(state.tuning_reason),
-            tuning_reason=state.tuning_reason,
-            require_complete_semgrep=True,
-            yes=True,
-        )
-        triage_reason = ""
-        scanner_error = ""
-        try:
-            completed = avit_resolve.cmd_resolve(resolve_args) == 0
-        except RuleNotTuned as exc:
-            completed, state.tuning_reason, triage_reason = (
-                True,
-                _safe_error(exc),
-                exc.triage_reason,
-            )
-            print(f"  ! Rule not tuned: {state.tuning_reason}", flush=True)
-        except TriageScopeBlocked as exc:
-            completed, triage_reason = True, _safe_error(exc)
-        except ClosedAvitSemgrepError as exc:
-            # The AVIT is closed with its report; the Semgrep step was logged for repair later, so the review completed.
-            completed, scanner_error = True, _safe_error(exc)
-            print(
-                f"  ! {plan.avit} closed with its report. Semgrep follow-up logged for repair later: {scanner_error}",
-                flush=True,
-            )
-        if triage_reason:
-            print(f"  ! {triage_reason}", flush=True)
+        wb = _write_back(plan, state, args, markdown, document)
+        completed = wb.resolved
         pull_request = None
         if completed and state.verdict["disposition"] == "TRUE POSITIVE" and plan.prepare_fix:
             from .avit_pr import create_fix_pr  # noqa: PLC0415
@@ -584,7 +613,6 @@ def _review_one(
                 completed = False
                 pull_request = {"status": "error", "reason": _safe_error(exc)}
                 print(f"  ! Report attached, but the fix PR failed: {_safe_error(exc)}", flush=True)
-        wb = WriteBack(triage_reason, scanner_error, resolve_args.attachment_name)
         true_positive = state.verdict["disposition"] == "TRUE POSITIVE"
         report_bytes = document.read_bytes() if true_positive else b""
         summary_bytes = (

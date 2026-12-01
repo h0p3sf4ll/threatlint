@@ -7,9 +7,102 @@ _rule_base, _guard_fp_rule, _prove_tuned_rule) keep working.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
 from threatlint import avit_headless
+from threatlint.avit_review_state import ReviewPlan
+
+AVIT = "AVIT0000001"
+NOW = datetime(2026, 12, 1, 10, 20, 30, 123456, tzinfo=timezone.utc)
+
+
+def _plan(target) -> ReviewPlan:
+    return ReviewPlan(
+        avit=AVIT,
+        item={"fields": {"number": AVIT}, "context": {}},
+        kind="sast",
+        work="/synthetic/work",
+        repo=Path("/synthetic/work/repo"),
+        target=target,
+        source="AVIT evidence",
+        rule_base="",
+        prompt="prompt",
+        prepare_fix=False,
+        file_path="src/app.js",
+        evidence_target={},
+    )
+
+
+def _request(*, target=None, tuning_reason="", **args):
+    namespace = argparse.Namespace(
+        **{"snow_instance": "https://test.service-now.com", "aws_profile": "audit", **args}
+    )
+    return avit_headless._resolve_request(
+        _plan({"scm": "github"} if target is None else target),
+        namespace,
+        Path("/synthetic/work/AVIT0000001-review.md"),
+        Path("/synthetic/work/AVIT0000001-review.pdf"),
+        tuning_reason,
+        now=NOW,
+    )
+
+
+def test_given_a_moment_when_the_write_back_request_is_built_then_the_attachment_is_stamped_with_it():
+    assert _request().attachment_name == f"{AVIT}-threatlint-fp-review-20261201T102030123456Z.pdf"
+
+
+@pytest.mark.parametrize("tuning_reason", ["", "The Semgrep CLI is unavailable"])
+def test_given_any_review_when_the_write_back_request_is_built_then_it_demands_a_complete_confirmed_write(
+    tuning_reason,
+):
+    request = _request(tuning_reason=tuning_reason)
+
+    assert (request.yes, request.require_complete_semgrep, request.skip_semgrep) == (
+        True,
+        True,
+        False,
+    )
+    assert request.skip_rule_tuning is bool(tuning_reason)
+    assert request.tuning_reason == tuning_reason
+    assert request.number == AVIT
+    assert request.report == str(Path("/synthetic/work/AVIT0000001-review.md"))
+    assert request.document == str(Path("/synthetic/work/AVIT0000001-review.pdf"))
+
+
+def test_given_no_checkout_target_when_the_write_back_request_is_built_then_no_checkout_is_named():
+    assert _request(target={}).checkout is None
+    assert _request().checkout == str(Path("/synthetic/work/repo"))
+
+
+def test_given_args_without_semgrep_options_when_the_write_back_request_is_built_then_they_are_none():
+    request = _request()
+
+    assert (request.semgrep_deployment, request.semgrep_rule_hash_id) == (None, None)
+    assert (request.snow_instance, request.aws_profile) == ("https://test.service-now.com", "audit")
+    named = _request(semgrep_deployment="acme", semgrep_rule_hash_id="abc123")
+    assert (named.semgrep_deployment, named.semgrep_rule_hash_id) == ("acme", "abc123")
+
+
+def test_given_the_write_back_request_when_listed_then_it_has_exactly_today_s_fields():
+    assert list(vars(_request())) == [
+        "number",
+        "report",
+        "document",
+        "checkout",
+        "attachment_name",
+        "snow_instance",
+        "aws_profile",
+        "semgrep_deployment",
+        "semgrep_rule_hash_id",
+        "skip_semgrep",
+        "skip_rule_tuning",
+        "tuning_reason",
+        "require_complete_semgrep",
+        "yes",
+    ]
 
 
 def _call(**overrides) -> avit_headless.ModelCall:

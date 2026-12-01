@@ -56,8 +56,14 @@ class ReviewState:
 
 @dataclass(frozen=True, slots=True)
 class WriteBack:
-    """What ServiceNow write-back reported besides completion: a blocked triage, a Semgrep follow-up, the name."""
+    """What ServiceNow write-back reported: whether cmd_resolve completed, a blocked triage, a Semgrep follow-up, the
+    attachment name.
 
+    resolved is completion as write-back left it. The fix-PR stage can still clear it, so the outcome always takes
+    completion from the fix-PR stage, never from here.
+    """
+
+    resolved: bool
     triage_reason: str
     scanner_error: str
     attachment_name: str

@@ -109,7 +109,12 @@ def test_given_the_state_module_when_its_imports_are_read_then_it_imports_no_thr
 
 
 def _write_back(**overrides) -> WriteBack:
-    values = {"triage_reason": "", "scanner_error": "", "attachment_name": "AVIT0000001-review.pdf"}
+    values = {
+        "resolved": True,
+        "triage_reason": "",
+        "scanner_error": "",
+        "attachment_name": "AVIT0000001-review.pdf",
+    }
     return WriteBack(**{**values, **overrides})
 
 
@@ -190,6 +195,12 @@ def test_given_an_incomplete_false_positive_with_a_scanner_error_when_the_outcom
 
 def test_given_an_incomplete_false_positive_without_a_scanner_error_when_the_outcome_is_built_then_it_is_not_closed():
     assert "closed" not in _outcome(completed=False)
+
+
+def test_given_a_resolved_write_back_whose_fix_pr_cleared_completion_when_the_outcome_is_built_then_it_is_incomplete():
+    outcome = _outcome("TRUE POSITIVE", completed=False, wb=_write_back(resolved=True))
+
+    assert outcome["completed"] is False
 
 
 def test_given_a_true_positive_when_the_outcome_is_built_then_it_is_never_closed_and_optional_keys_need_values():
