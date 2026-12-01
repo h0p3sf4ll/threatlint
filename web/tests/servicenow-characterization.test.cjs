@@ -308,3 +308,92 @@ describe('Feature: a review ticket is attached to its concrete ServiceNow table'
     );
   });
 });
+
+const SCTASK = 'SCTASK0000099';
+const SCTASK_ID = '1'.repeat(32);
+/** attachReview against one SCTASK whose attachment list is `list(url)`. */
+function attachWithList(calls, list) {
+  return sn.attachReview(CREDS, SCTASK, review, {
+    fetchImpl: ticketInstance(calls, {
+      sc_task: () => ticketRow(SCTASK, SCTASK_ID),
+      '/api/now/attachment': list,
+    }),
+  });
+}
+const uploads = calls => calls.filter(call => call.pathname === '/api/now/attachment/file');
+
+describe('Feature: an unreadable attachment list stops the report replacement', () => {
+  for (const [label, result] of [
+    ['is not a list', { rows: 1 }],
+    ['has a row without a file name', [{ sys_id: { value: '2'.repeat(32) } }]],
+  ]) {
+    it(`Scenario: Given the attachment list ${label}, when a review is attached, then it fails with 502 and uploads nothing`, async () => {
+      const calls = [];
+      await assert.rejects(
+        attachWithList(calls, () => reply({ result })),
+        error => {
+          assert.equal(
+            error.message,
+            `ServiceNow did not return a readable attachment list for ${SCTASK}; no new report was uploaded`,
+          );
+          assert.equal(error.status, 502);
+          return true;
+        },
+      );
+      assert.deepEqual(uploads(calls), []);
+    });
+  }
+
+  it('Scenario: Given an earlier report listed against another record, when a review is attached, then it fails with 502 and uploads nothing', async () => {
+    const calls = [];
+    const earlier = {
+      sys_id: { value: '3'.repeat(32) },
+      file_name: { value: `${SCTASK}-threatlint-review-${'a'.repeat(20)}.md` },
+      table_name: { value: 'sc_task' },
+      table_sys_id: { value: '4'.repeat(32) },
+    };
+    await assert.rejects(
+      attachWithList(calls, () => reply({ result: [earlier] })),
+      error => {
+        assert.equal(
+          error.message,
+          `ServiceNow did not identify a previous report for ${SCTASK} on this record; no new report was uploaded`,
+        );
+        assert.equal(error.status, 502);
+        return true;
+      },
+    );
+    assert.deepEqual(uploads(calls), []);
+    assert.equal(
+      calls.some(call => call.method === 'DELETE'),
+      false,
+    );
+  });
+
+  it('Scenario: Given more than 2,000 attachment rows, when a review is attached, then it stops at the review limit and uploads nothing', async () => {
+    const calls = [];
+    const page = Array.from({ length: 200 }, (_, index) => ({
+      sys_id: { value: index.toString(16).padStart(32, '5') },
+      file_name: { value: `${SCTASK}-threatlint-notes-${index}.txt` },
+    }));
+    await assert.rejects(
+      attachWithList(calls, () => reply({ result: page })),
+      error => {
+        assert.equal(
+          error.message,
+          `The attachment list for ${SCTASK} exceeded the review limit; no new report was uploaded`,
+        );
+        assert.equal(error.status, 502);
+        return true;
+      },
+    );
+    const offsets = calls
+      .filter(call => call.pathname === '/api/now/attachment')
+      .map(call => new URL(call.url).searchParams.get('sysparm_offset'));
+    assert.deepEqual(
+      offsets,
+      Array.from({ length: 10 }, (_, index) => String(index * 200)),
+    );
+    assert.deepEqual(uploads(calls), []);
+  });
+});
