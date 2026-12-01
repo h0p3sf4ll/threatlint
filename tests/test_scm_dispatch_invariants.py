@@ -684,6 +684,44 @@ def test_given_the_operators_configuration_when_the_data_center_login_hint_is_bu
     assert bitbucket_scm.server_login_hint(organization) == hint
 
 
+MALFORMED_DC_URL = "https://[x"
+
+
+def test_given_a_malformed_bitbucket_url_when_a_data_center_target_has_no_credential_then_the_hint_is_the_placeholder_and_the_note(
+    monkeypatch, tmp_path
+):
+    from threatlint import avit_bitbucket_pr
+
+    # An invalid THREATLINT_BITBUCKET_URL configures no server: the set-up hint is the placeholder and the note.
+    monkeypatch.setenv(bl.ENV_URL, MALFORMED_DC_URL)
+    monkeypatch.setattr(sn, "repository_target", lambda _context: dict(DC_TARGET))
+    monkeypatch.setattr(sn, "git_credential", lambda *a: ("", ""))
+    with pytest.raises(ResolveError) as raised:
+        avit_headless._checkout({"context": {}}, types.SimpleNamespace(), tmp_path / "repo")
+    assert str(raised.value) == (
+        f"No noninteractive read credential for {DC_TARGET['web_url']}; run `{DC_PLACEHOLDER}` first. "
+        f"{SERVER_NOTE}"
+    )
+    with pytest.raises(ResolveError) as raised:
+        avit_bitbucket_pr.publish(AVIT, {}, tmp_path, dict(DC_TARGET), "", "", [], "", AVIT)
+    assert str(raised.value) == (
+        f"No Bitbucket token is saved for this repository; run `{DC_PLACEHOLDER}` with write access. "
+        f"{SERVER_NOTE}"
+    )
+
+
+def test_given_a_malformed_bitbucket_url_when_a_ticket_names_only_project_and_repository_then_the_mapping_error_is_raised(
+    monkeypatch,
+):
+    monkeypatch.setenv(bl.ENV_URL, MALFORMED_DC_URL)
+    context = {"scm_tool": "Bitbucket Data Center", "project": "PAY", "repository": "billing"}
+    with pytest.raises(sn.ServiceNowError) as raised:
+        sn.repository_target(context)
+    assert str(raised.value) == (
+        "Use the https:// base URL of your Bitbucket Data Center server, without credentials, query or fragment"
+    )
+
+
 PUBLISH_SETUP = [
     (
         BITBUCKET_TARGET,

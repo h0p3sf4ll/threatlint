@@ -61,6 +61,42 @@ def test_base_urls_must_be_plain_https_hostnames(value):
         bl.normalize_base(value)
 
 
+INVALID_BASE = "Use the https:// base URL of your Bitbucket Data Center server, without credentials, query or fragment"
+
+
+@pytest.mark.parametrize("value", ["https://[x", "https://[bb.corp", "https://bb.corp]/"])
+def test_given_a_url_urlsplit_cannot_parse_when_normalized_then_the_invalid_base_error_is_raised(
+    value,
+):
+    with pytest.raises(bl.BitbucketLoginError) as raised:
+        bl.normalize_base(value)
+    assert str(raised.value) == INVALID_BASE
+    assert isinstance(raised.value, ValueError)
+
+
+def test_given_an_env_token_and_a_malformed_url_when_loaded_then_no_target_gets_the_env_token(
+    monkeypatch,
+):
+    monkeypatch.setenv(bl.ENV_TOKEN, "env-token-1234")
+    monkeypatch.setenv(bl.ENV_URL, "https://[bb.corp")
+    assert bl.load("bitbucket-server", base_url="https://bb.corp.example") == ("", "", "")
+    assert bl.load("bitbucket", workspace="acme") == ("", "", "")
+    assert bl.load("bitbucket-server", base_url="https://[bb.corp") == ("", "", "")
+
+
+def test_given_a_malformed_base_url_when_login_runs_then_the_invalid_base_error_is_printed(
+    monkeypatch, capsys
+):
+    from threatlint.cli import build_parser
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("server-token-1234\n"))
+    args = build_parser().parse_args(
+        ["bitbucket", "login", "--base-url", "https://[bb.corp", "--token-stdin"]
+    )
+    assert bl.cmd_bitbucket(args) == 1
+    assert capsys.readouterr().err == f"ERROR: {INVALID_BASE}\n"
+
+
 def test_validate_save_load_and_logout_per_workspace_and_server(tmp_path):
     seen = []
     opener = lambda request, timeout: seen.append(

@@ -57,9 +57,14 @@ def store_path() -> Path:
 
 
 def normalize_base(value: str) -> str:
-    """https://host[:port][/context] with nothing else; raises for anything that could carry a credential."""
-    url = urllib.parse.urlsplit(str(value or "").strip())
-    host = url.hostname or ""
+    """https://host[:port][/context] with nothing else; raises for anything that could carry a credential.
+
+    Always BitbucketLoginError (a ValueError), also for a value urlsplit cannot parse, such as 'https://[x'."""
+    try:
+        url = urllib.parse.urlsplit(str(value or "").strip())
+        host = url.hostname or ""
+    except ValueError:
+        raise BitbucketLoginError(_INVALID_BASE) from None
     try:
         literal = bool(ipaddress.ip_address(host))
     except ValueError:
@@ -76,10 +81,11 @@ def normalize_base(value: str) -> str:
         or not re.fullmatch(r"[A-Za-z0-9.-]+", host)
         or (path and not re.fullmatch(r"(?:/[A-Za-z0-9._~-]+){1,4}", path))
     ):
-        raise BitbucketLoginError(
-            "Use the https:// base URL of your Bitbucket Data Center server, without credentials, query or fragment"
-        )
+        raise BitbucketLoginError(_INVALID_BASE)
     return f"https://{url.netloc.lower()}{path}"
+
+
+_INVALID_BASE = "Use the https:// base URL of your Bitbucket Data Center server, without credentials, query or fragment"
 
 
 def _key(provider: str, workspace: str = "", base_url: str = "") -> str:
