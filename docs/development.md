@@ -128,6 +128,8 @@ Strict rules, with no exceptions:
   relative require names a scanned file, extension included.
 - Domain modules never require `express`, `ws`, `zod`,
   `@modelcontextprotocol/*` or `@auth0/*`.
+- No file under `lib/` requires a file outside `lib/` (an entry file or
+  `desktop/*.cjs`).
 
 Ratcheted rules, each with an allowlist in the test:
 
