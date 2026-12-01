@@ -370,7 +370,7 @@ def _draft(plan: ReviewPlan, call: ModelCall) -> ReviewState:
 
 def _render(plan: ReviewPlan, state: ReviewState) -> tuple[Path, Path]:
     """Write the final report and its PDF in the work folder; refuse before any write-back if the PDF is missing."""
-    from . import dast
+    from . import dast  # noqa: PLC0415 - loaded on use, not with the module
 
     markdown = Path(plan.work) / f"{plan.avit}-review.md"
     document = Path(plan.work) / f"{plan.avit}-review.pdf"
@@ -396,7 +396,7 @@ def _resolve_request(
     now: datetime,
 ) -> SimpleNamespace:
     """The avit_resolve.cmd_resolve arguments for one rendered review: a confirmed, complete write, stamped `now`."""
-    from .servicenow_report_names import fp_review_name  # noqa: PLC0415
+    from .servicenow_report_names import fp_review_name  # noqa: PLC0415 - loaded on use, not with the module
 
     return SimpleNamespace(
         number=plan.avit,
@@ -522,7 +522,7 @@ def _repair_tuning(
     the proof; the changed-disposition refusal is raised from its handler and the disagreement refusal after the
     loop, so neither is swallowed and nothing is written.
     """
-    from . import semgrep_platform as sp  # noqa: PLC0415 - loaded with the review, not with the module
+    from . import semgrep_platform as sp  # noqa: PLC0415 - loaded on use, not with the module
 
     if state.verdict["disposition"] == "FALSE POSITIVE":
         if plan.target.get("branch_deleted"):
