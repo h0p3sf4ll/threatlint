@@ -1512,12 +1512,7 @@ function parseSarif(document, source = sarifSource(document)) {
       });
     }
   }
-  const target =
-    {
-      codesonar: 'CodeSonar analysis',
-      'datadog-saist': 'Datadog SAIST scan',
-      'owasp-abap': 'OWASP ABAP Code Scanner',
-    }[source] || 'SARIF results';
+  const target = sourceEntry(source)?.sarifTarget || 'SARIF results';
   return {
     target,
     host: '',
