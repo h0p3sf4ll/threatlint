@@ -299,6 +299,45 @@ def _prepare(args, item: dict, instance: str, work: str) -> ReviewPlan:
     )
 
 
+def _sanitize(plan: ReviewPlan, draft: str) -> tuple[str, int]:
+    """Normalize one model draft and redact credential values: (draft, redacted count).
+
+    Every draft passes here before it reaches a prompt, a verdict, the PDF, ServiceNow or a fix PR.
+    """
+    try:
+        draft = normalize_report(draft)
+    except FindingReviewError:
+        if not plan.prepare_fix:
+            raise
+        # The assessor asks the reviewer to repair malformed declarations;
+        # the final verdict still must parse before any tracker write.
+    return redact_secrets(draft, plan.repo, plan.file_path, plan.source)
+
+
+def _investigate(plan: ReviewPlan, call: ModelCall, followups: dict[str, int], draft: str):
+    """Evidence and fix readiness with up to two follow-ups per phase: (draft, readiness, redacted count)."""
+    from .avit_evidence import assess_review  # noqa: PLC0415
+
+    found = 0
+    state = assess_review(plan.avit, draft, str(plan.repo), plan.evidence_target)
+    while state["status"] == "refine":
+        phase = "patch" if state.get("phase") == "patch" else "evidence"
+        if followups[phase] >= 2:
+            break
+        followups[phase] += 1
+        action = (
+            "Preparing the proposed fix"
+            if phase == "patch"
+            else "Investigating the finding evidence"
+        )
+        print(f"  {action} (follow-up {followups[phase]}/2)", flush=True)
+        draft = _ask(call, plan.prompt + "\n\n" + state["prompt"], plan.repo)
+        draft, count = _sanitize(plan, draft)
+        found += count
+        state = assess_review(plan.avit, draft, str(plan.repo), plan.evidence_target)
+    return draft, state, found
+
+
 def _review_one(
     args,
     item: dict,
@@ -329,44 +368,11 @@ def _review_one(
                 raise ResolveError(
                     "The flagged Secrets file is unavailable; no report was uploaded"
                 )
-        followups = state.followups
-
-        def sanitized_draft(draft):
-            try:
-                draft = normalize_report(draft)
-            except FindingReviewError:
-                if not plan.prepare_fix:
-                    raise
-                # The assessor asks the reviewer to repair malformed declarations;
-                # the final verdict still must parse before any tracker write.
-            return redact_secrets(draft, plan.repo, plan.file_path, plan.source)
-
-        def investigate(draft):
-            """Evidence and fix readiness with up to two follow-ups per phase: (draft, readiness, redacted count)."""
-            from .avit_evidence import assess_review  # noqa: PLC0415
-
-            found = 0
-            state = assess_review(plan.avit, draft, str(plan.repo), plan.evidence_target)
-            while state["status"] == "refine":
-                phase = "patch" if state.get("phase") == "patch" else "evidence"
-                if followups[phase] >= 2:
-                    break
-                followups[phase] += 1
-                action = (
-                    "Preparing the proposed fix"
-                    if phase == "patch"
-                    else "Investigating the finding evidence"
-                )
-                print(f"  {action} (follow-up {followups[phase]}/2)", flush=True)
-                draft = _ask(call, plan.prompt + "\n\n" + state["prompt"], plan.repo)
-                draft, count = sanitized_draft(draft)
-                found += count
-                state = assess_review(plan.avit, draft, str(plan.repo), plan.evidence_target)
-            return draft, state, found
-
-        state.output, state.redacted = sanitized_draft(state.output)
+        state.output, state.redacted = _sanitize(plan, state.output)
         if plan.prepare_fix:
-            state.output, state.readiness, count = investigate(state.output)
+            state.output, state.readiness, count = _investigate(
+                plan, call, state.followups, state.output
+            )
             state.redacted += count
         state.verdict = verdict_for(state.output, plan.avit)
         if state.verdict["disposition"] == "FALSE POSITIVE":
@@ -406,7 +412,7 @@ def _review_one(
                     )
                     try:
                         revised = _ask(call, repair_prompt, plan.repo)
-                        revision, count = sanitized_draft(revised)
+                        revision, count = _sanitize(plan, revised)
                         revised_verdict = verdict_for(revision, plan.avit)
                     except (FindingReviewError, ResolveError) as invalid:
                         state.tuning_reason = (
@@ -433,7 +439,9 @@ def _review_one(
                             True,
                         )
                         if plan.prepare_fix:
-                            state.output, state.readiness, count = investigate(state.output)
+                            state.output, state.readiness, count = _investigate(
+                                plan, call, state.followups, state.output
+                            )
                             state.redacted += count
                             state.verdict = verdict_for(state.output, plan.avit)
                         break
