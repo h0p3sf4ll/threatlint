@@ -13,6 +13,8 @@ const chunked = (values, size = AVIT_QUERY_CHUNK) =>
   Array.from({ length: Math.ceil(values.length / size) }, (_, index) =>
     values.slice(index * size, (index + 1) * size),
   );
+const METRICS_PAGE_MAX_BYTES = 8 * 1024 * 1024;
+const SYS_ID_PATTERN = /^[0-9a-f]{32}$/;
 const MAX_FIELD_CHARS = 4000;
 const KEPT_SYSTEM_FIELDS = new Set(['sys_id', 'sys_created_on', 'sys_updated_on']);
 const SCM_FIELDS = { tool: ['u_scm_tool', 'scm_tool'], repository: ['u_repository', 'repository'] };
@@ -84,6 +86,8 @@ function reportFamily(number) {
 }
 
 module.exports = {
+  METRICS_PAGE_MAX_BYTES,
+  SYS_ID_PATTERN,
   chunked,
   fieldValue,
   flatten,
