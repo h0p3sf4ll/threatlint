@@ -196,7 +196,8 @@ def cmd_guard(args) -> int:
         findings = _scan_staged()
         if findings is None:
             print("threatlint guard: --staged requires a git repository", file=sys.stderr)
-            # Exit 2: no repository, as for the hook and usage errors (docs/ci-templates.md#exit-codes).
+            # Exit 2: --staged outside a git repository (2 is also the hook's findings code and
+            # argparse's usage code; docs/ci-templates.md#exit-codes).
             return 2
     else:
         # Names given on the command line are read as named, wherever they point.
