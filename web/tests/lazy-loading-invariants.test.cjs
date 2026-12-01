@@ -820,3 +820,183 @@ describe('Feature: the MCP SDK and zod load on the first MCP request', () => {
     });
   }
 });
+
+/** The scan-import modules that load only when an upload or its job needs them. */
+const SCAN_IMPORT_STAGES = [
+  'lib/abap-checks.cjs',
+  'lib/scan-import-pdf.cjs',
+  'lib/scan-import.cjs',
+  'lib/scan-import/intake.cjs',
+  'lib/scan-import/model-triage.cjs',
+  'lib/scan-import/parse-code-findings.cjs',
+  'lib/scan-import/parse-dast-mobile.cjs',
+  'lib/scan-import/report-markdown.cjs',
+  'lib/scan-import/write-back.cjs',
+];
+
+/**
+ * Child code: which scan-import modules are loaded, an import runner on a private store, a
+ * recognised upload, and a resolver hook that refuses globalThis.brokenModule with an error that
+ * carries a path and a require stack.
+ */
+const SCAN_IMPORT_CHILD = `
+  const Module = require('node:module');
+  const resolveFilename = Module._resolveFilename;
+  Module._resolveFilename = function (request, ...rest) {
+    if (request === globalThis.brokenModule) {
+      const error = new Error("Cannot find module '" + request + "'" + String.fromCharCode(10) + 'Require stack:' + String.fromCharCode(10) + '- ' + __filename);
+      error.code = 'MODULE_NOT_FOUND';
+      throw error;
+    }
+    return resolveFilename.call(this, request, ...rest);
+  };
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const web = process.cwd().split(String.fromCharCode(92)).join('/') + '/';
+  const scanModules = () =>
+    Object.keys(require.cache)
+      .map(file => file.split(String.fromCharCode(92)).join('/'))
+      .filter(file => file.startsWith(web))
+      .map(file => file.slice(web.length))
+      .filter(file => file.startsWith('lib/scan-import') || file === 'lib/abap-checks.cjs')
+      .sort();
+  const invicti = fs.readFileSync(path.join('tests', 'fixtures', 'scan-import', 'invicti.json'));
+  const runner = () => {
+    const { createStore } = require('./lib/store.cjs');
+    const { createScanImports } = require('./lib/scan-import/jobs.cjs');
+    const root = process.env.THREATLINT_STATE_DIR + '-imports';
+    const reports = { save: async () => ({ id: 'report-1', pdfPath: null }), find: () => null, metadata: () => null };
+    const events = [];
+    const imports = createScanImports({ store: createStore(root), reports });
+    imports.subscribe(event => events.push(event));
+    return { imports, events, index: path.join(root, 'scan-imports.json') };
+  };
+  const outcome = promise => promise.then(() => null, error => ({ status: error.status, message: error.message }));
+`;
+
+const STAGE_UNAVAILABLE = {
+  status: 500,
+  message:
+    'The scan import could not be loaded. Restart the Workbench; if it persists, reinstall Threatlint.',
+};
+
+describe('Feature: the scan-import stages load on first use', () => {
+  it('Scenario: Given a fresh process, when server.js builds its default Workbench, then the job store, the vocabulary and redaction are loaded and no stage is', t => {
+    const { seen } = runChild(
+      t,
+      `${SCAN_IMPORT_CHILD}
+        require('./server.js');
+        console.log(JSON.stringify(scanModules()));
+        process.exit(0);
+      `,
+      inMemory,
+    );
+    assert.deepEqual(seen, [
+      'lib/scan-import/jobs.cjs',
+      'lib/scan-import/redaction.cjs',
+      'lib/scan-import/vocabulary.cjs',
+    ]);
+  });
+
+  it('Scenario: Given the job store, when an unrecognised upload is refused, then intake and both parser modules have loaded and write-back, triage and the report have not', t => {
+    const { seen } = runChild(
+      t,
+      `${SCAN_IMPORT_CHILD}
+        const { imports } = runner();
+        imports.create({ filename: 'x.json', content: Buffer.from('garbage') }).catch(() => {
+          console.log(JSON.stringify(scanModules()));
+          process.exit(0);
+        });
+      `,
+      onDisk,
+    );
+    assert.deepEqual(
+      SCAN_IMPORT_STAGES.filter(file => seen.includes(file)),
+      [
+        'lib/abap-checks.cjs',
+        'lib/scan-import-pdf.cjs',
+        'lib/scan-import/intake.cjs',
+        'lib/scan-import/parse-code-findings.cjs',
+        'lib/scan-import/parse-dast-mobile.cjs',
+      ],
+    );
+  });
+
+  it('Scenario: Given the job store, when a recognised upload finishes, then write-back, triage and the report have loaded too and the facade has not', t => {
+    const { seen } = runChild(
+      t,
+      `${SCAN_IMPORT_CHILD}
+        const { imports } = runner();
+        (async () => {
+          const created = await imports.create({ filename: 'invicti.json', content: invicti });
+          await created.done;
+          console.log(JSON.stringify({ status: imports.get(created.job.id).status, modules: scanModules() }));
+          process.exit(0);
+        })();
+      `,
+      onDisk,
+    );
+    assert.equal(seen.status, 'done');
+    assert.deepEqual(
+      SCAN_IMPORT_STAGES.filter(file => seen.modules.includes(file)),
+      SCAN_IMPORT_STAGES.filter(file => file !== 'lib/scan-import.cjs'),
+    );
+  });
+
+  for (const broken of ['./intake.cjs', './write-back.cjs'])
+    it(`Scenario: Given ${broken} cannot be loaded, when two uploads are created, then each is refused with the generic message and no path or require stack, and an upload after the repair finishes`, t => {
+      const { seen } = runChild(
+        t,
+        `${SCAN_IMPORT_CHILD}
+        const { imports } = runner();
+        globalThis.brokenModule = ${JSON.stringify(broken)};
+        (async () => {
+          const upload = () => imports.create({ filename: 'invicti.json', content: invicti });
+          const failures = [await outcome(upload()), await outcome(upload())];
+          globalThis.brokenModule = null;
+          const created = await upload();
+          await created.done;
+          console.log(JSON.stringify({ failures, repaired: imports.get(created.job.id).status, jobs: imports.list().length }));
+          process.exit(0);
+        })();
+      `,
+        onDisk,
+      );
+      assert.deepEqual(seen.failures, [STAGE_UNAVAILABLE, STAGE_UNAVAILABLE]);
+      assert.equal(seen.repaired, 'done');
+      assert.equal(seen.jobs, 1, 'a refused upload records no job');
+    });
+
+  for (const broken of ['./model-triage.cjs', './report-markdown.cjs'])
+    it(`Scenario: Given ${broken} cannot be loaded, when an upload runs, then the job ends in error with the generic message in the job, its event and scan-imports.json, and no path or require stack`, t => {
+      const { seen } = runChild(
+        t,
+        `${SCAN_IMPORT_CHILD}
+          const { imports, events, index } = runner();
+          globalThis.brokenModule = ${JSON.stringify(broken)};
+          (async () => {
+            const created = await imports.create({ filename: 'invicti.json', content: invicti });
+            await created.done;
+            const job = imports.get(created.job.id);
+            const last = events.at(-1);
+            const stored = fs.readFileSync(index, 'utf8');
+            const persisted = JSON.parse(stored).find(item => item.id === job.id);
+            console.log(JSON.stringify({
+              status: job.status,
+              error: job.error,
+              event: [last.status, last.scanImport.error],
+              persisted: [persisted.status, persisted.error],
+              text: stored + JSON.stringify(events),
+            }));
+            process.exit(0);
+          })();
+        `,
+        onDisk,
+      );
+      assert.equal(seen.status, 'error');
+      assert.equal(seen.error, STAGE_UNAVAILABLE.message);
+      assert.deepEqual(seen.event, ['error', STAGE_UNAVAILABLE.message]);
+      assert.deepEqual(seen.persisted, ['error', STAGE_UNAVAILABLE.message]);
+      assert.doesNotMatch(seen.text, /Cannot find module|Require stack/);
+    });
+});

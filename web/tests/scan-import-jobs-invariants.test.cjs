@@ -310,3 +310,39 @@ describe('Feature: create() refuses a bad upload before any job exists', () => {
     assert.equal(running.get(created.job.id).status, 'done');
   });
 });
+
+describe('Feature: a scan-import stage loads on first use and a failed load says nothing about the install', () => {
+  const { onFirstUse, ScanImportError } = require('../lib/scan-import/vocabulary.cjs');
+  const STAGE_UNAVAILABLE =
+    'The scan import could not be loaded. Restart the Workbench; if it persists, reinstall Threatlint.';
+
+  it('Scenario: Given a load that fails with a path and a require stack, when the loader is called twice, then each call throws the generic 500 and tries the load again', () => {
+    let attempts = 0;
+    const load = onFirstUse(() => {
+      attempts++;
+      throw new Error(
+        "Cannot find module '/opt/threatlint/web/lib/x.cjs'\nRequire stack:\n- /opt/a.cjs",
+      );
+    });
+    for (let index = 0; index < 2; index++)
+      assert.throws(load, error => {
+        assert.ok(error instanceof ScanImportError);
+        assert.equal(error.status, 500);
+        assert.equal(error.message, STAGE_UNAVAILABLE);
+        return true;
+      });
+    assert.equal(attempts, 2);
+  });
+
+  it('Scenario: Given a load that succeeds, when the loader is called twice, then it loads once and returns the same exports', () => {
+    let attempts = 0;
+    const exports = { ready: true };
+    const load = onFirstUse(() => {
+      attempts++;
+      return exports;
+    });
+    assert.equal(load(), exports);
+    assert.equal(load(), exports);
+    assert.equal(attempts, 1);
+  });
+});

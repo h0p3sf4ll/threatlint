@@ -15,7 +15,10 @@ const servicenow = require('../servicenow.cjs');
 const onePager = require('../one-pager.cjs');
 const semgrep = require('../semgrep-cloud.cjs');
 const scanners = require('../scanners.cjs');
-const { reviewSemgrepAvit } = require('../scan-import/write-back.cjs');
+const { onFirstUse } = require('../scan-import/vocabulary.cjs');
+
+// The Semgrep bridge loads with the first false-positive close that needs it, not with the Workbench.
+const fromWriteBack = onFirstUse(() => require('../scan-import/write-back.cjs'));
 
 const FP_REVIEWER = 'appsec-fp-reviewer';
 const AVIT_TOKEN = /\bAVIT\d{7,15}\b/g;
@@ -377,7 +380,11 @@ function registerTriageRoutes(app, { reports, scannerPolicies, integrations = {}
         {
           fetchImpl,
           reviewSemgrep: number =>
-            reviewSemgrepAvit(number, { body: req.body || {}, credentials, integrations }),
+            fromWriteBack().reviewSemgrepAvit(number, {
+              body: req.body || {},
+              credentials,
+              integrations,
+            }),
         },
       );
     }),

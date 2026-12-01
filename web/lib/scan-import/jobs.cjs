@@ -24,23 +24,30 @@ const {
   batchExecution,
 } = require('../concurrency.cjs');
 const { reportDocument, UNAVAILABLE: DOCUMENT_UNAVAILABLE } = require('../report-document.cjs');
-const { AGENT_ID, BATCH_SIZE, NOT_TRIAGED, fail, entryFor, clip } = require('./vocabulary.cjs');
-const { redactEvidenceText } = require('./redaction.cjs');
-const { triage } = require('./model-triage.cjs');
-const { counts, reportTitle, reportMarkdown } = require('./report-markdown.cjs');
 const {
-  parseAvitMapping,
-  avitTargets,
-  parseReferenceMapping,
-  groupTargets,
-  reviewSemgrepAvit,
-} = require('./write-back.cjs');
-const { readReport, extract } = require('./intake.cjs');
+  AGENT_ID,
+  BATCH_SIZE,
+  NOT_TRIAGED,
+  fail,
+  entryFor,
+  clip,
+  onFirstUse,
+} = require('./vocabulary.cjs');
+const { redactEvidenceText } = require('./redaction.cjs');
 
 const BATCH_CONCURRENCY = environmentLimit('THREATLINT_BATCH_CONCURRENCY', 3, 8);
 
 const MAX_SUPPORTING_EVIDENCE = 16_000;
 const MAX_JOBS = 200;
+
+/**
+ * Intake with both parser modules (and the PDF layout parser), write-back, model triage and the report load
+ * on the first upload, job or post that needs them, not with the Workbench (see onFirstUse in vocabulary.cjs).
+ */
+const fromIntake = onFirstUse(() => require('./intake.cjs'));
+const fromTriage = onFirstUse(() => require('./model-triage.cjs'));
+const fromReport = onFirstUse(() => require('./report-markdown.cjs'));
+const fromWriteBack = onFirstUse(() => require('./write-back.cjs'));
 
 /**
  * An upload recognised by readReport (intake.cjs): its catalog source, its format, and the parsed
@@ -202,10 +209,10 @@ function createScanImports({ store, reports, override, integrations = {} }) {
     try {
       checkAbort(signal);
       update(job, { status: 'parsing', detail: 'Extracting and redacting findings' });
-      const parsed = extract(detected);
+      const parsed = fromIntake().extract(detected);
       update(job, {
         target: parsed.target,
-        title: reportTitle(parsed, null, uploadedAt),
+        title: fromReport().reportTitle(parsed, null, uploadedAt),
         counts: { total: parsed.findings.length, tp: 0, fp: 0, unverified: 0 },
         findings: parsed.findings.map(finding => ({
           id: finding.id,
@@ -228,7 +235,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
           ? `Triaging with ${settings.model}`
           : 'Saving findings without model review',
       });
-      const verdicts = await triage(parsed, {
+      const verdicts = await fromTriage().triage(parsed, {
         settings,
         override,
         workspace,
@@ -241,15 +248,15 @@ function createScanImports({ store, reports, override, integrations = {} }) {
         onProgress: detail => update(job, { detail }),
       });
       checkAbort(signal);
-      const tally = counts(parsed.findings, verdicts);
+      const tally = fromReport().counts(parsed.findings, verdicts);
       const unreviewed = [...verdicts.values()].filter(verdict => !verdict.triaged);
       const reviewedCount = tally.total - unreviewed.length;
       const warning = unreviewed.length
         ? job.warning ||
           `${unreviewed.length} finding(s) received no usable verdict. ${unreviewed[0].rationale}`
         : null;
-      const title = reportTitle(parsed, tally, uploadedAt);
-      const markdown = reportMarkdown(parsed, verdicts, {
+      const title = fromReport().reportTitle(parsed, tally, uploadedAt);
+      const markdown = fromReport().reportMarkdown(parsed, verdicts, {
         filename: job.filename,
         workspace,
         model: settings ? `${settings.provider} ${settings.model}` : null,
@@ -319,14 +326,17 @@ function createScanImports({ store, reports, override, integrations = {} }) {
         `Supporting evidence must be text of at most ${MAX_SUPPORTING_EVIDENCE.toLocaleString('en-US')} characters`,
       );
     }
-    const detected = await readReport(content, String(fields.source || 'auto').toLowerCase());
+    const detected = await fromIntake().readReport(
+      content,
+      String(fields.source || 'auto').toLowerCase(),
+    );
     if (closed) fail('The import runner is shutting down', 503);
     const number =
       fields.number == null || fields.number === ''
         ? null
         : servicenow.parseReviewTicket(fields.number);
     if (number && fields.avit) fail('Supply either a ServiceNow ticket number or an AVIT mapping');
-    const avit = parseAvitMapping(
+    const avit = fromWriteBack().parseAvitMapping(
       number && servicenow.AVIT_PATTERN.test(number) ? number : fields.avit,
     );
     let workspace = null;
@@ -420,7 +430,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
         : servicenow.parseReviewTicket(body.number);
     const attachmentOnly = number && !servicenow.AVIT_PATTERN.test(number);
     const mapping = explicitAvit
-      ? parseAvitMapping(body.avit)
+      ? fromWriteBack().parseAvitMapping(body.avit)
       : number && !attachmentOnly
         ? number
         : job.avit;
@@ -449,7 +459,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
       });
       return { ok: true, actions: [action] };
     }
-    const targets = avitTargets(mapping, job.findings);
+    const targets = fromWriteBack().avitTargets(mapping, job.findings);
     const content = fs.readFileSync(document.path);
     const actions = [];
     for (const target of targets) {
@@ -469,7 +479,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
           {
             fetchImpl: integrations.fetchImpl,
             reviewSemgrep: avit =>
-              reviewSemgrepAvit(avit, { job, body, credentials, integrations }),
+              fromWriteBack().reviewSemgrepAvit(avit, { job, body, credentials, integrations }),
           },
         );
         const attached = result.attachments
@@ -528,7 +538,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
     if (job.status !== 'done') fail(`The import is ${job.status}; post once triage is done`, 409);
     let mapping =
       body.references != null && body.references !== ''
-        ? parseReferenceMapping(spec.id, body.references)
+        ? fromWriteBack().parseReferenceMapping(spec.id, body.references)
         : null;
     // job.source comes from the persisted index: an unknown, old or prototype-key source has no write-back tool.
     if (!mapping && sourceEntry(job.source)?.writeBack === spec.id)
@@ -557,7 +567,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
       } else
         where = `Threatlint Workbench report "${String(job.title).slice(0, 200)}" (Findings; PDF ${document ? path.basename(document.path) : 'unavailable'})`;
     }
-    const targets = groupTargets(mapping, job.findings);
+    const targets = fromWriteBack().groupTargets(mapping, job.findings);
     const connection = scanners.connection(spec.id);
     const content = spec.attachments ? fs.readFileSync(document.path) : null;
     const actions = [];

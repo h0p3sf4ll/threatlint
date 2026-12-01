@@ -2,9 +2,9 @@
 
 /**
  * The names more than one part of the scan-report import uses: its error type and refusal, the catalog
- * lookup that refuses an unknown source, text clipping and normalising, the severity scale, and the
- * shared limits. It requires only the HTTP error type and the scan-source catalog, so the start-up
- * modules that need a limit or a refusal load nothing else.
+ * lookup that refuses an unknown source, text clipping and normalising, the severity scale, the shared
+ * limits, and the loader that brings a stage in on first use. It requires only the HTTP error type and
+ * the scan-source catalog, so the start-up modules that need a limit or a refusal load nothing else.
  */
 
 const { HttpError } = require('../http.cjs');
@@ -57,6 +57,30 @@ function dateOf(value) {
 
 const SEVERITY_RANK = Object.fromEntries(SEVERITIES.map((severity, index) => [severity, index]));
 
+/** What a request, a job and scan-imports.json say when a scan-import module cannot be loaded. */
+const STAGE_UNAVAILABLE =
+  'The scan import could not be loaded. Restart the Workbench; if it persists, reinstall Threatlint.';
+
+/**
+ * A loader that requires a scan-import module on its first call and returns the same exports after
+ * that, so the stages load with the first upload, job or post, not with the Workbench. A failed load
+ * carries absolute paths and a require stack, so it maps to STAGE_UNAVAILABLE (500), and the next call
+ * tries again. Callers pass a string-literal require, so it resolves from web/lib and the packaged
+ * require closure still sees it.
+ */
+function onFirstUse(load) {
+  let loaded;
+  return () => {
+    if (loaded) return loaded;
+    try {
+      loaded = load();
+    } catch {
+      fail(STAGE_UNAVAILABLE, 500);
+    }
+    return loaded;
+  };
+}
+
 module.exports = {
   AGENT_ID,
   MAX_UPLOAD,
@@ -72,4 +96,5 @@ module.exports = {
   cweOf,
   dateOf,
   SEVERITY_RANK,
+  onFirstUse,
 };
