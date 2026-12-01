@@ -344,6 +344,19 @@ describe('Feature: the overview shows a chain only through its own workspace', (
     assert.deepEqual(section.result.items, []);
   });
 
+  it('Scenario: Given a saved chain hand-edited to drop its recorded repository when shop reads its overview over HTTP then it answers exactly as for a finding hand-edited the same way', async t => {
+    const { store, composite } = chainStore();
+    const chainEdited = store.snapshot();
+    delete chainEdited.composites.find(item => item.id === composite.id).provenance.repo;
+    const findingEdited = store.snapshot();
+    delete findingEdited.findings[0].provenance.repo;
+    const read = async state =>
+      (await http(t, handEdited(t, state))).get('/api/intelligence/overview?sessionId=shop');
+    const forFinding = await read(findingEdited);
+    assert.notEqual(forFinding.status, 200);
+    assert.deepEqual(await read(chainEdited), forFinding);
+  });
+
   it('Scenario: Given an unedited saved chain when shop reads its overview over HTTP and MCP then the chain is listed and counted', async t => {
     const { store, composite } = chainStore();
     const api = await http(t, store);
