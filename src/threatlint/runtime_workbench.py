@@ -75,11 +75,14 @@ def decoded_pairs(auth: dict) -> list[str]:
     """The decoded credentials of a headers profile's own Basic Authorization: 'user:password' and the password.
 
     A basic profile's password is already a secret, but a headers profile carries only the encoded pair, so an
-    application that echoes the decoded pair ('dev:s3cret') or the password alone would leak it. Each pair that
-    encoded_pairs reads from a headers profile is decoded as standard Base64; padding is optional and extra padding
-    is ignored. One that does not decode, is not valid UTF-8, holds no ':' or whose user and password are both
-    empty is skipped silently. The decoded 'user:password' and the password (everything after the first ':') are
-    listed when nonempty, each once. Other profile types list nothing."""
+    application that echoes the decoded pair ('dev:s3cret') or the password alone would leak it. Each Authorization
+    value that encoded_pairs reads from a headers profile follows the rule web/lib/runtime-sandbox.cjs states in the
+    same words: the text after the scheme is a pair when, with its trailing '=' removed, it uses only the standard
+    Base64 alphabet and its length is not one more than a multiple of four; padding is optional and extra padding is
+    ignored. It is decoded as UTF-8, and as ISO-8859-1 when the bytes are not valid UTF-8. The decoded
+    'user:password' and the password (everything after the first ':') are secrets when the decoded text holds a ':'
+    and the user and the password are not both empty. They are listed when nonempty, each once; any other value is
+    skipped silently. Other profile types list nothing."""
     if auth.get("type") != "headers":
         return []
     secrets = []
@@ -88,9 +91,14 @@ def decoded_pairs(auth: dict) -> list[str]:
         try:
             # The pair without its own '=', padded back to a multiple of four with just the '=' it needs.
             padded = unpadded + "=" * (-len(unpadded) % 4)
-            text = base64.b64decode(padded, validate=True).decode("utf-8")
+            raw = base64.b64decode(padded, validate=True)
         except ValueError:
             continue
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            # Servers such as Tomcat decode Basic credentials as ISO-8859-1, which reads every byte.
+            text = raw.decode("latin-1")
         # ':' alone (empty user and password) would match every colon in every response string.
         if ":" in text and text != ":":
             secrets += [text, text.split(":", 1)[1]]

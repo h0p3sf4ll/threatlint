@@ -469,6 +469,13 @@ def headers_basic(pair):
     return {"type": "headers", "headers": {"Authorization": f"Basic {pair}"}}
 
 
+# Bytes that are not valid UTF-8; the non-ASCII ones are built here, never typed into the file.
+NOT_UTF8 = bytes([0xFF, 0xFE, 0x3A, 0x41])
+# 'dev:p' + a-umlaut + 'ss' in ISO-8859-1, as a client may send it to a server such as Tomcat.
+LATIN1_PAIR = b"dev:p" + bytes([0xE4]) + b"ss"
+LATIN1_PASSWORD = "p" + chr(0xE4) + "ss"
+
+
 @pytest.mark.parametrize(
     ("echo", "expected"),
     [("user dev:s3cret here", f"user {REDACTED} here"), ("only s3cret", f"only {REDACTED}")],
@@ -510,7 +517,15 @@ def test_given_a_headers_profile_with_its_own_basic_authorization_when_the_decod
         (headers_basic("not*base64!"), []),
         (headers_basic(base64.urlsafe_b64encode(b"dev:s3cret??>").decode()), []),
         (headers_basic(base64.b64encode(b"no-colon-synthetic").decode()), []),
-        (headers_basic(base64.b64encode(bytes([0xFF, 0xFE, 0x3A, 0x41])).decode()), []),
+        # Bytes that are not valid UTF-8 are read as ISO-8859-1, which reads every byte.
+        (
+            headers_basic(base64.b64encode(NOT_UTF8).decode()),
+            [NOT_UTF8.decode("latin-1"), "A"],
+        ),
+        (
+            headers_basic(base64.b64encode(LATIN1_PAIR).decode()),
+            [LATIN1_PAIR.decode("latin-1"), LATIN1_PASSWORD],
+        ),
         ({"type": "basic", "username": "dev", "password": "s3cret"}, []),
         ({"type": "bearer", "token": f"Basic {DEV_PAIR}"}, []),
     ],
@@ -531,6 +546,7 @@ def test_given_a_headers_profile_with_its_own_basic_authorization_when_the_decod
         "base64url-alphabet",
         "no-colon",
         "not-utf8",
+        "iso-8859-1-password",
         "basic-profile",
         "bearer",
     ],
@@ -548,6 +564,15 @@ def test_given_a_headers_profile_whose_basic_pair_decodes_to_a_lone_colon_when_a
         scan_config(tmp_path, headers_basic("Og==")), provider=EchoProvider("at 12:30 status:ok")
     )
     assert bodies(result) == ["at 12:30 status:ok"]
+
+
+def test_given_a_headers_profile_whose_basic_pair_is_iso_8859_1_when_its_password_is_echoed_then_it_is_redacted(
+    tmp_path,
+):
+    auth = headers_basic(base64.b64encode(LATIN1_PAIR).decode())
+    echo = f"welcome back, {LATIN1_PASSWORD}"
+    result = bridge.run(scan_config(tmp_path, auth), provider=EchoProvider(echo))
+    assert bodies(result) == [f"welcome back, {REDACTED}"]
 
 
 def test_given_a_headers_profile_whose_basic_value_is_not_base64_when_the_bridge_runs_then_nothing_changes(
