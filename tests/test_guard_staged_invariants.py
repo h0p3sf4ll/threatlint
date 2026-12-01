@@ -2,8 +2,10 @@
 
 `threatlint guard --staged` takes the names `git diff --cached --name-only` prints and scans them. Git stores a
 symbolic link as the link itself, not as the file it points to, and an embedded repository as one commit id, so these
-scenarios pin which staged names are read when one of them is a link, a folder or sits behind a linked folder. Git
-also prints every name in UTF-8 and from the repository root, whatever the locale and wherever the command runs.
+scenarios pin which staged names are read when one of them is a link, a folder or sits behind a linked folder. A
+file git staged through a path that leads outside the repository (a Windows junction, or a folder since replaced by a
+link) is scanned from its staged content, never from the outside file. Git also prints every name in UTF-8 and from
+the repository root, whatever the locale and wherever the command runs.
 Each scenario runs in a throwaway repository with no global or system git configuration.
 """
 
@@ -15,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from threatlint import guard
+from threatlint.guard import scanning
 
 AWS_LINE = "AWS_KEY=" + "AKIA" + "IOSFODNN7EXAMPLE" + "\n"
 EVAL_LINE = "result = eval(user_input)\n"
@@ -152,6 +155,56 @@ def test_given_a_staged_file_whose_folder_became_a_link_outside_when_guarded_the
     symlink(repo / "conf", repo.parent / "home", target_is_directory=True)
 
     assert _guard(capsys) == (0, [("app.py", "TL-PY-EVAL")])
+
+
+def _swap_for_link(folder, target, symlink):
+    """Replace a folder of staged files in the working tree with a link to ``target``; the index keeps the files."""
+    for child in folder.iterdir():
+        child.unlink()
+    folder.rmdir()
+    target.mkdir(parents=True, exist_ok=True)
+    symlink(folder, target, target_is_directory=True)
+
+
+def test_given_a_staged_secret_whose_folder_became_a_link_outside_when_guarded_then_the_staged_content_is_scanned(
+    repo, capsys, symlink
+):
+    _write(repo / "conf" / "app.env", AWS_LINE)
+    _git("add", "conf/app.env")
+    _write(repo.parent / "home" / "app.env", "x=1\n")
+    _swap_for_link(repo / "conf", repo.parent / "home", symlink)
+
+    assert _guard(capsys) == (0, [(os.path.join("conf", "app.env"), "TL-SECRET-AWS")])
+
+
+def test_given_a_staged_entry_larger_than_the_limit_behind_a_link_outside_when_guarded_then_it_is_skipped(
+    repo, capsys, symlink, monkeypatch
+):
+    _write(repo / "conf" / "large.env", AWS_LINE * 4)
+    _write(repo / "conf" / "small.env", AWS_LINE)
+    _git("add", "conf/large.env", "conf/small.env")
+    _swap_for_link(repo / "conf", repo.parent / "home", symlink)
+    monkeypatch.setattr(scanning, "MAX_FILE_BYTES", 2 * len(AWS_LINE) + 2)
+
+    assert _guard(capsys) == (0, [(os.path.join("conf", "small.env"), "TL-SECRET-AWS")])
+
+
+def _junction(link, target):
+    """A Windows directory junction, which Git for Windows treats as an ordinary folder."""
+    import _winapi
+
+    _winapi.CreateJunction(str(target), str(link))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="junctions exist only on Windows")
+def test_given_a_file_staged_through_a_junction_outside_when_guarded_then_its_staged_content_is_reported(
+    repo, capsys
+):
+    _write(repo.parent / "home" / "app.py")
+    _junction(repo / "junc", repo.parent / "home")
+    _git("add", "junc/app.py")
+
+    assert _guard(capsys) == (0, [(os.path.join("junc", "app.py"), "TL-PY-EVAL")])
 
 
 def test_given_a_staged_file_in_a_subfolder_when_guarded_from_the_repository_root_then_it_is_reported(

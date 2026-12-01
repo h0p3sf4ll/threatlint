@@ -8,7 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .models import SEVERITIES, _rank
+from . import scanning
+from .models import SEVERITIES, Finding, _rank
 from .rules import RULES
 from .scanning import scan_paths
 from .output import failing, to_json, to_sarif, to_text
@@ -51,6 +52,44 @@ def _staged_paths(names: list[str], root: str) -> list[str]:
     return [os.path.join(root, name) for name in names]
 
 
+def _staged_blob(name: str, root: str) -> bytes | None:
+    """The content git staged for ``name`` when it is a regular file of a scannable size, else None.
+
+    A staged link (mode 120000) or embedded repository (160000) has no content to scan, and an entry git cannot
+    read is skipped as an unreadable file is.
+    """
+    try:
+        listing = _git(["ls-files", "--stage", "-z", "--", f":(top,literal){name}"], root)
+        for entry in listing.split("\0"):
+            fields, _, listed = entry.partition("\t")
+            mode, object_id, stage = (fields.split(" ") + ["", "", ""])[:3]
+            if listed == name and stage == "0" and mode in ("100644", "100755"):
+                if int(_git(["cat-file", "-s", object_id], root)) > scanning.MAX_FILE_BYTES:
+                    return None
+                return subprocess.run(
+                    ["git", "cat-file", "blob", object_id],
+                    cwd=root,
+                    capture_output=True,
+                    check=True,
+                ).stdout
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        pass
+    return None
+
+
+def _scan_staged_content(entries: list[tuple[str, str]], root: str) -> list[Finding]:
+    """Findings in the content git staged for each (name, path) pair, reported under the path."""
+    findings: list[Finding] = []
+    for name, path in entries:
+        shown = Path(path)
+        if not scanning._scannable(shown):
+            continue
+        blob = _staged_blob(name, root)
+        if blob is not None:
+            findings.extend(scanning.scan_text(blob.decode("utf-8", errors="replace"), str(shown)))
+    return findings
+
+
 def run_hook(stdin_text: str) -> int:
     """Claude Code PostToolUse hook: exit 2 with findings on stderr so the model fixes them."""
     try:
@@ -86,20 +125,33 @@ def cmd_guard(args) -> int:
         return 0
     paths = list(args.paths) or ["."]
     root = None
+    outside: list[tuple[str, str]] = []
     if args.staged:
         try:
-            # Git stores a link, not what it points to: a staged name that resolves outside the repository is not
-            # what is being committed, so it is not read. Names given on the command line are read as named.
             root = _repository_root()
-            staged = _staged_paths(staged_files(), root)
+            names = staged_files()
+            staged = _staged_paths(names, root)
         except (OSError, subprocess.CalledProcessError):
             print("threatlint guard: --staged requires a git repository", file=sys.stderr)
             return 2
         # Git stages files and links, never folders: a staged name that is a folder here is a link to one or an
         # embedded repository, and none of its files is part of the commit. Only an empty staged selection falls
         # back to the current directory (docs/ide.md).
-        paths = [path for path in staged if not os.path.isdir(path)] if staged else ["."]
+        paths = [] if staged else ["."]
+        bounds = scanning._RootBounds(Path(root))
+        for name, path in zip(names, staged):
+            if os.path.isdir(path):
+                continue
+            # A staged link is never followed out of the repository. A working-tree path that leads outside it
+            # (a folder swapped for a link, or a Windows junction git took for a folder) is not read either: the
+            # file git staged there is scanned from its staged content instead. Command-line names are read as named.
+            if bounds.contains(path):
+                paths.append(path)
+            else:
+                outside.append((name, path))
     findings = scan_paths(paths, root=root)
+    if outside:
+        findings.extend(_scan_staged_content(outside, root))
     rendered = {"text": to_text, "json": to_json, "sarif": to_sarif}[args.format](findings)
     if args.output:
         Path(args.output).write_text(rendered + "\n", encoding="utf-8")
