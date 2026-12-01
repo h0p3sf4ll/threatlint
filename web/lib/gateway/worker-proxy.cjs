@@ -30,8 +30,16 @@ const DROPPED_CLIENT_HEADERS = Object.freeze([
   'x-rewrite-url',
   'x-original-host',
 ]);
-/** Worker reply headers the browser never receives over HTTP: cookies and a report-only policy. */
-const DROPPED_REPLY_HEADERS = Object.freeze(['set-cookie', 'content-security-policy-report-only']);
+/**
+ * Worker reply headers the browser never receives over HTTP: cookies (Set-Cookie and the obsolete
+ * Set-Cookie2), Clear-Site-Data, which would delete the gateway's session cookie, and a report-only policy.
+ */
+const DROPPED_REPLY_HEADERS = Object.freeze([
+  'set-cookie',
+  'set-cookie2',
+  'clear-site-data',
+  'content-security-policy-report-only',
+]);
 
 /**
  * A worker's HTTP reply headers as the gateway relays them: names in lower case, without

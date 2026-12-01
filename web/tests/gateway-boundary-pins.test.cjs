@@ -543,6 +543,23 @@ describe('Feature: the worker proxy rewrites response headers exactly as today',
     assert.equal(response.headers['access-control-allow-origin'], '*');
   });
 
+  it('Scenario: Given a worker reply with a mixed-case Clear-Site-Data "cookies" and a Set-Cookie2, when it is relayed over HTTP, then the browser gets neither and the other worker headers are relayed', async t => {
+    const gateway = await startGateway(t, {
+      workerHeaders: {
+        'cLeAr-SiTe-DaTa': '"cookies"',
+        'SET-COOKIE2': 'worker_legacy=1',
+        'Access-Control-Allow-Origin': '*',
+      },
+    });
+    const alice = await gateway.login('github|alice');
+    const response = await gateway.raw('GET', '/api/agents', { Cookie: alice.cookie });
+    assert.equal(response.status, 200);
+    assert.equal(gateway.seen.http.length, 1);
+    assert.equal(response.headers['clear-site-data'], undefined);
+    assert.equal(response.headers['set-cookie2'], undefined);
+    assert.equal(response.headers['access-control-allow-origin'], '*');
+  });
+
   it("Scenario: Given an https gateway and a worker reply with Strict-Transport-Security max-age=0, when it is relayed, then the browser gets the gateway's Strict-Transport-Security", async t => {
     const gateway = await startGateway(t, {
       https: true,

@@ -197,6 +197,19 @@ describe('Feature: the headers the worker proxy relays from a worker reply', () 
     assert.equal(relayed['x-frame-options'], 'DENY');
   });
 
+  it('Scenario: Given a worker reply with Clear-Site-Data and Set-Cookie2 in any spelling when it is relayed then neither reaches the browser', () => {
+    for (const reply of [
+      { 'clear-site-data': '"cookies"', 'set-cookie2': 'a=1' },
+      { 'Clear-Site-Data': '"*"', 'Set-Cookie2': 'a=1' },
+      { 'CLEAR-SITE-DATA': '"storage"', 'sEt-CoOkIe2': 'a=1' },
+    ]) {
+      const relayed = relayedHeaders({ ...reply, 'content-type': 'text/plain' }, gateway);
+      assert.equal(relayed['clear-site-data'], undefined, JSON.stringify(reply));
+      assert.equal(relayed['set-cookie2'], undefined, JSON.stringify(reply));
+      assert.equal(relayed['content-type'], 'text/plain');
+    }
+  });
+
   it('Scenario: Given a gateway without a value for a header (no HSTS on plain http) when a worker sends it then the worker value is relayed', () => {
     const relayed = relayedHeaders(
       { 'strict-transport-security': 'max-age=0' },
