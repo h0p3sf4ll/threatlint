@@ -35,8 +35,8 @@ function basicPairs(auth) {
 }
 
 /**
- * The scope's own credential values, once each, sorted longest first. This is the one place they are sorted:
- * withoutSecrets merges overlapping occurrences itself, so it takes them in any order.
+ * The scope's own credential values, once each, in scope order. They are not sorted: withoutSecrets finds every
+ * occurrence of every secret in one scan and merges overlapping runs, so its output does not depend on the order.
  */
 function scopeSecrets(scope) {
   const auths = [scope.auth, ...scope.roles.map(role => role.auth)];
@@ -53,8 +53,7 @@ function scopeSecrets(scope) {
     .concat(auths.flatMap(basicPairs))
     .filter(
       (value, index, all) => typeof value === 'string' && value && all.indexOf(value) === index,
-    )
-    .sort((a, b) => b.length - a.length);
+    );
 }
 
 const secretNeedles = new WeakMap();
@@ -62,8 +61,8 @@ const secretNeedles = new WeakMap();
  * text with every secret replaced in one pass over the original text, so a marker already written is never rewritten.
  * Every occurrence of every secret is found, overlapping ones included, and each run of overlapping occurrences
  * becomes one marker: no credential keeps a visible head or tail when another one overlaps it. Occurrences that only
- * touch stay separate markers, as two separate echoes do. The secrets may come in any order and are not sorted
- * here; scopeSecrets sorts them once, longest first.
+ * touch stay separate markers, as two separate echoes do. The secrets may come in any order: the result is the
+ * same for every order, so neither this function nor scopeSecrets sorts them.
  */
 function withoutSecrets(text, secrets) {
   const value = String(text ?? '');
@@ -117,7 +116,7 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
   const publicScan = scan => structuredClone(scan);
   const event = (scan, message) => scan.events.push({ at: Date.now(), message });
   function finish(scan, result, scope) {
-    // Each credential value is replaced in one pass, longest first, inside string values only. Keys, numbers and
+    // Each credential value is replaced in one pass, in any order, inside string values only. Keys, numbers and
     // booleans are never touched, and neither is a request id: ids are the bridge's own request indexes.
     const secrets = scopeSecrets(scope);
     const redact = value => redactValues(value, secrets);

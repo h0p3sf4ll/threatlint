@@ -1020,7 +1020,7 @@ const MARKER_SCOPE = {
   roles: [{ label: 'reader', auth: { type: 'headers', headers: { 'X-Short': 'e' } } }],
 };
 
-describe('Feature: each credential is replaced in one pass, longest first', () => {
+describe('Feature: each credential is replaced in one pass, whatever the order of the credentials', () => {
   it('Scenario: Given a long credential and a short one that occurs in the marker when an event line and the result echo the long one then each shows one whole marker', async () => {
     const { runtime, children } = harness();
     const { id } = await runtime.start(config(MARKER_SCOPE));
