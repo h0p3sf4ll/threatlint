@@ -757,6 +757,31 @@ describe('Feature: Workbench test harness covers every probe the page makes at l
   );
 
   it(
+    'Scenario: Given no sidekickCli fake, when GET /api/sidekick/loadouts and ' +
+      '/api/sidekick/actions run, then each fails with the harness refusal and no Python ' +
+      'process starts, not even the interpreter probe',
+    SERVER_TEST,
+    async t => {
+      const guard = require('./helpers/no-child-process.cjs');
+      const harness = await startWorkbench(t);
+      const before = guard.calls.length;
+
+      const loadouts = await harness.api('/api/sidekick/loadouts');
+      const actions = await harness.api('/api/sidekick/actions');
+
+      assert.equal(loadouts.status, 400);
+      assert.deepEqual(loadouts.body, {
+        error:
+          'The test harness runs no Sidekick CLI (sidekick loadouts): pass ' +
+          'integrations.sidekickCli',
+      });
+      assert.equal(actions.status, 400);
+      assert.match(actions.body.error, /runs no Sidekick CLI \(sidekick actions --limit 200\)/);
+      assert.deepEqual(guard.calls.slice(before), []);
+    },
+  );
+
+  it(
     'Scenario: Given no convertToPdf fake, when a report is saved, then a PDF-signed stand-in ' +
       'is written and no Python process starts',
     SERVER_TEST,

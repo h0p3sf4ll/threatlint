@@ -75,8 +75,9 @@ function refuseModelCalls() {
 
 /**
  * Deterministic on every machine: no local Semgrep probe, no CLI login probe, no network, no
- * Python CLI and no Python PDF converter. The page asks for /api/config (the login probes) and
- * /api/semgrep/engine (a Python probe of the Semgrep engine) at load.
+ * Python CLI (the Sidekick CLI included) and no Python PDF converter. The page asks for /api/config
+ * (the login probes), /api/semgrep/engine (a Python probe of the Semgrep engine) and, on the
+ * Sidekick page, /api/sidekick/loadouts and /api/sidekick/actions at load.
  */
 const OFFLINE_INTEGRATIONS = Object.freeze({
   semgrepVersion: async () => null,
@@ -95,6 +96,14 @@ const OFFLINE_INTEGRATIONS = Object.freeze({
   threatlintCli: async args => {
     const command = Array.isArray(args) ? args.join(' ') : String(args);
     throw new Error(`The test harness runs no CLI (${command}): pass integrations.threatlintCli`);
+  },
+  // The Sidekick routes run `threatlint sidekick …` through Python, after the launcher's probe of
+  // every interpreter on PATH; the Sidekick page asks for loadouts and actions at load.
+  sidekickCli: async args => {
+    const command = ['sidekick', ...(Array.isArray(args) ? args : [args])].join(' ');
+    throw new Error(
+      `The test harness runs no Sidekick CLI (${command}): pass integrations.sidekickCli`,
+    );
   },
 });
 
