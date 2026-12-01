@@ -14,19 +14,52 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SRC = Path(__file__).resolve().parents[1] / "src"
 CLI_SOURCE = SRC / "threatlint" / "cli.py"
 
 
+def _is_module(name: str) -> bool:
+    path = SRC.joinpath(*name.split("."))
+    return path.with_suffix(".py").is_file() or (path / "__init__.py").is_file()
+
+
 def _imported_modules(function: ast.FunctionDef) -> list[str]:
-    """The threatlint modules a function imports in its body, absolute or relative to the threatlint package."""
+    """The threatlint modules a function imports in its body, absolute or relative to the threatlint package.
+
+    `from X import name` counts as X.name when that is a module of its own (`from . import foo_cli` and
+    `from threatlint import foo_cli` both name threatlint.foo_cli), and as X otherwise.
+    """
     modules = []
     for node in ast.walk(function):
         if isinstance(node, ast.Import):
             modules += [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            modules.append(f"threatlint.{node.module}" if node.level else node.module)
+        elif isinstance(node, ast.ImportFrom):
+            # cli.py is a module of the threatlint package, so a relative import starts there.
+            package = ".".join(
+                filter(None, ("threatlint" if node.level else "", node.module or ""))
+            )
+            for alias in node.names:
+                candidate = f"{package}.{alias.name}"
+                modules.append(candidate if _is_module(candidate) else package)
     return [name for name in modules if name.split(".")[0] == "threatlint"]
+
+
+def _defined_functions() -> dict[str, ast.FunctionDef]:
+    tree = ast.parse(CLI_SOURCE.read_text(encoding="utf-8"))
+    return {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+
+
+# The registrars that build their parser in cli.py itself and import nothing. A new row's registrar that
+# imports its module in a form _imported_modules cannot read also imports "nothing", and fails here.
+_INLINE_REGISTRARS = (
+    "_add_install_parser",
+    "_add_run_parser",
+    "_add_one_pager_parser",
+    "_add_list_parser",
+    "_add_uninstall_parser",
+)
 
 
 def _registrar_modules() -> tuple[str, ...]:
@@ -38,8 +71,7 @@ def _registrar_modules() -> tuple[str, ...]:
     """
     from threatlint import cli
 
-    tree = ast.parse(CLI_SOURCE.read_text(encoding="utf-8"))
-    defined = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    defined = _defined_functions()
     modules = [
         name
         for row in cli._COMMANDS
@@ -94,11 +126,30 @@ def _modules_after(tmp_path: Path, *argv: str) -> set[str]:
     return set(json.loads(out.read_text(encoding="utf-8")))
 
 
+@pytest.mark.parametrize(
+    ("statement", "module"),
+    [
+        ("from .guard import add_guard_parser", "threatlint.guard"),
+        ("from threatlint.guard import add_guard_parser", "threatlint.guard"),
+        ("from . import guard", "threatlint.guard"),
+        ("from threatlint import guard", "threatlint.guard"),
+        ("import threatlint.guard", "threatlint.guard"),
+        ("from .sidekick import cli", "threatlint.sidekick.cli"),
+        ("from threatlint import __version__", "threatlint"),
+    ],
+)
+def test_given_an_import_form_in_a_registrar_when_its_modules_are_derived_then_it_names_the_module(
+    statement, module
+):
+    function = ast.parse(f"def _add_example_parser(sub):\n    {statement}\n").body[0]
+    assert _imported_modules(function) == [module]
+
+
 def test_given_the_command_table_when_registrar_modules_are_derived_then_no_row_escapes_the_derivation():
     from threatlint import cli
 
     tree = ast.parse(CLI_SOURCE.read_text(encoding="utf-8"))
-    defined = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+    defined = _defined_functions()
     imported = {
         alias.asname or alias.name
         for node in tree.body
@@ -108,7 +159,21 @@ def test_given_the_command_table_when_registrar_modules_are_derived_then_no_row_
     # A registrar cli.py does not define must be one it imports at module level, loaded with cli itself.
     elsewhere = [row.register for row in cli._COMMANDS if row.register not in defined]
     assert [name for name in elsewhere if name not in imported] == []
+    # Every registrar cli.py defines either imports a module the derivation names or builds its parser inline.
+    inline = [
+        row.register
+        for row in cli._COMMANDS
+        if row.register in defined and not _imported_modules(defined[row.register])
+    ]
+    assert inline == list(_INLINE_REGISTRARS), (
+        "a registrar in src/threatlint/cli.py imports no module this test can name; import its parser "
+        "module by name, or list it in _INLINE_REGISTRARS if it builds its parser in cli.py"
+    )
     modules = _registrar_modules()
+    # The threatlint package itself is always loaded, so a pin on it would pass whatever start-up loads.
+    assert "threatlint" not in modules, (
+        "a registrar in src/threatlint/cli.py imports the threatlint package itself; import its parser module"
+    )
     assert "threatlint.integrations.cli" in modules
     assert all(module != "threatlint.cli" for module in modules)
 
