@@ -57,16 +57,20 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
           : value && typeof value === 'object'
             ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redact(item)]))
             : value;
+    // The raw identities key the observed responses by the scope's own path and label, which the lookups
+    // below read; a credential that also appears in a path or label would otherwise make every lookup miss.
+    const identities = result.identities;
+    const responseIds = (result.responses || []).map(response => response?.id);
     result = redact(result);
-    // The one exception: result.identities is keyed by request ids, which are data, and response.id (a
-    // string value, redacted above) must still find its identity, so the keys get the same replacement.
-    if (result.identities && typeof result.identities === 'object')
-      result.identities = Object.fromEntries(
-        Object.entries(result.identities).map(([key, item]) => [
-          withoutSecrets(key, secrets),
-          item,
-        ]),
-      );
+    // The one exception: result.identities is keyed by request ids, which are data, and response.id may
+    // arrive redacted by the bridge, so each key is also matched in its redacted form.
+    const byRedactedId = new Map(
+      Object.entries(identities ?? {}).map(([key, item]) => [withoutSecrets(key, secrets), item]),
+    );
+    const identityAt = (index, id) =>
+      (Object.hasOwn(identities, String(responseIds[index]))
+        ? identities[responseIds[index]]
+        : byRedactedId.get(id)) || {};
     scan.coverage.cleanup = result.cleanup;
     scan.coverage.isolation = result.isolation;
     scan.coverage.tests = result.tests;
@@ -77,7 +81,8 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
         id: `RT-${String(scan.findings.length + 1).padStart(3, '0')}`,
       });
     for (const [index, response] of (result.responses || []).entries()) {
-      const identity = result.identities[response.id] || {};
+      const raw = identityAt(index, response.id);
+      const identity = redact(raw);
       const headers = Object.fromEntries(
         (response.headers || []).map(([key, value]) => [key.toLowerCase(), redactText(value)]),
       );
@@ -91,7 +96,8 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
       };
       // Bodies and auth headers never enter the public snapshot. Findings contain bounded, redacted observations.
       scan.requests.push(record);
-      observed.set(`${identity.identity}|${identity.path}`, {
+      // Keyed by the raw scope label and path, never published; the body stored here is redacted.
+      observed.set(`${raw.identity}|${raw.path}`, {
         status: response.status,
         body: response.body || '',
       });

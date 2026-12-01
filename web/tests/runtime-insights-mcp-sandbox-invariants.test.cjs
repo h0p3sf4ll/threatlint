@@ -928,9 +928,7 @@ const OVERLAP_ROWS = [
 
 describe('Feature: a credential that appears in a scope path or role label still raises its access-control finding', () => {
   for (const row of OVERLAP_ROWS) {
-    // Defect, pinned as it is today: finish() redacts the identity's path and label before keying the
-    // observed responses, but reads them back by the raw scope path and label, so every lookup misses.
-    it(`Scenario: Given ${row.label} and identical bodies when the result arrives then ${row.rule} is not raised`, async () => {
+    it(`Scenario: Given ${row.label} and identical bodies when the result arrives then ${row.rule} is raised for that path`, async () => {
       const { runtime, children } = harness();
       const { id } = await runtime.start(config(row.scope));
       complete(
@@ -939,11 +937,13 @@ describe('Feature: a credential that appears in a scope path or role label still
       );
       const scan = runtime.get(id);
       assert.equal(scan.status, 'complete');
-      assert.equal(
-        scan.findings.some(finding => finding.rule === row.rule),
-        false,
+      const finding = scan.findings.find(item => item.rule === row.rule);
+      assert.ok(finding, `${row.rule} is raised`);
+      assert.deepEqual(
+        { path: finding.path, identity: finding.identity },
+        { path: row.path, identity: row.identity },
       );
-      // The public records keep the redacted path and label either way.
+      // The public records still carry the redacted path, as before.
       assert.equal(scan.requests[1].path.includes('<redacted credential>'), true);
     });
   }
