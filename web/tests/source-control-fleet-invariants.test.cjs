@@ -647,4 +647,29 @@ describe('Feature: Fleet naming covers exactly the scan providers', () => {
         assert.equal(fleetModule.normalizeRepositories('all', { provider }), 'all');
     },
   );
+
+  it(
+    'Scenario: Given the exported SCAN_PROVIDERS and the FLEET_NAMING keys, when they are compared ' +
+      'in both directions, then each names exactly the providers of the other',
+    () => {
+      const { SCAN_PROVIDERS, NAMED_PROVIDERS } = fleetModule;
+      assert.ok(Object.isFrozen(SCAN_PROVIDERS) && Object.isFrozen(NAMED_PROVIDERS));
+      assert.deepEqual(SCAN_PROVIDERS, [
+        'github',
+        'azure-devops',
+        'bitbucket',
+        'bitbucket-server',
+        'gitlab',
+      ]);
+      assert.deepEqual(
+        NAMED_PROVIDERS.filter(provider => !SCAN_PROVIDERS.includes(provider)),
+        [],
+      );
+      assert.deepEqual(
+        SCAN_PROVIDERS.filter(provider => !NAMED_PROVIDERS.includes(provider)),
+        [],
+      );
+      assert.equal(NAMED_PROVIDERS.length, SCAN_PROVIDERS.length);
+    },
+  );
 });

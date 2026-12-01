@@ -290,6 +290,33 @@ describe('Feature: worker-only /internal routes stay hidden outside profile work
       assert.deepEqual(offline.connects, [{ ...source, organization: undefined }]);
     },
   );
+
+  it(
+    'Scenario: Given a profile worker, when the private source route receives further fields ' +
+      'beside provider, token and organization, then the source manager is asked to connect with ' +
+      'exactly those three',
+    async t => {
+      const token = crypto.randomBytes(16).toString('hex');
+      const offline = offlineSourceManagers();
+      const harness = await startWorkbench(t, {
+        sourceManagers: offline.managers,
+        env: { THREATLINT_PROFILE_WORKER: '1', THREATLINT_WORKER_TOKEN: token },
+      });
+      const body = {
+        ...source,
+        organization: 'acme',
+        baseUrl: 'https://git.corp.example',
+        apiBase: 'https://git.corp.example/api',
+        email: 'dev@example.test',
+        kind: 'installation',
+      };
+      const activated = await harness.request('POST', routes[1][1], body, {
+        'x-threatlint-worker': token,
+      });
+      assert.equal(activated.status, 502);
+      assert.deepEqual(offline.connects, [{ ...source, organization: 'acme' }]);
+    },
+  );
 });
 
 describe('Feature: Workbench body-size limits depend on parser order', () => {

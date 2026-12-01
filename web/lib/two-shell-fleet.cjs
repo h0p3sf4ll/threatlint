@@ -761,4 +761,7 @@ module.exports = {
   spawnCli,
   AGENT_ID,
   COLLECTION_SCHEMA,
+  // Frozen copies for the drift test: the providers a fleet scan accepts and the providers with a naming rule.
+  SCAN_PROVIDERS: Object.freeze([...SCAN_PROVIDERS]),
+  NAMED_PROVIDERS: Object.freeze(Object.keys(FLEET_NAMING)),
 };

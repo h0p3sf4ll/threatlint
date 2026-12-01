@@ -1,6 +1,6 @@
 'use strict';
 
-const { it } = require('node:test');
+const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -11,6 +11,7 @@ const { createWebApp } = require('../web-server.cjs');
 const { workerCall } = require('../lib/management-gateway.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
 const { parseReport } = require('../lib/reports.cjs');
+const { loadPatched } = require('./helpers/patched-module.cjs');
 
 const REPORT = 'e69b97c0-d8ed-4447-9a6f-6bdf61620718';
 const COMPANY = { slug: 'acme', name: 'Acme', auth0OrganizationId: 'org_Acme123' };
@@ -373,5 +374,74 @@ it('discovers and pulls ServiceNow only through the requesting member’s leased
   assert.equal(
     (await f.call('/internal/management/servicenow/source', { cookie: analyst.cookie })).status,
     404,
+  );
+});
+
+describe('Feature: A managed source reaches the member runtime as provider, token and organization only', () => {
+  const GATEWAY = path.join(__dirname, '..', 'lib', 'management-gateway.cjs');
+  const ROUTES = path.join(__dirname, '..', 'lib', 'routes', 'management.cjs');
+
+  it(
+    'Scenario: Given a stored source connection with further fields, when the gateway activates it, ' +
+      'then the worker receives exactly provider, token and organization',
+    async t => {
+      const bodies = [];
+      const worker = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', chunk => {
+          body += chunk;
+        });
+        req.on('end', () => {
+          bodies.push({ url: req.url, body: JSON.parse(body) });
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ id: 'active-source', provider: 'gitlab', account: 'acme' }));
+        });
+      });
+      await new Promise(resolve => worker.listen(0, '127.0.0.1', resolve));
+      t.after(() => new Promise(resolve => worker.close(resolve)));
+      const port = worker.address().port;
+      // The route table is replaced by one that hands back the options the gateway gives it.
+      const { registerGatewayManagement } = loadPatched(GATEWAY, [], {
+        requires: { [ROUTES]: { registerManagementRoutes: (_app, options) => options } },
+      });
+      const options = registerGatewayManagement(
+        { use: () => {} },
+        {
+          scopeDirectory: () => os.tmpdir(),
+          userForRequest: () => ({ id: 'member-1' }),
+          workers: {
+            acquire: async () => ({
+              worker: { port, workerPort: port, token: 'private-worker-transport' },
+              release: () => {},
+            }),
+          },
+        },
+      );
+      const extra = {
+        baseUrl: 'https://git.corp.example',
+        apiBase: 'https://git.corp.example/api',
+        email: 'dev@example.test',
+        kind: 'scm',
+        name: 'Engineering source',
+      };
+      await options.activateSource(
+        {},
+        { provider: 'gitlab', token: 'fixture-source-token', organization: 'acme', ...extra },
+      );
+      await options.activateSource(
+        {},
+        { provider: 'github', token: 'fixture-other-token', ...extra },
+      );
+      assert.deepEqual(bodies, [
+        {
+          url: '/internal/management/source',
+          body: { provider: 'gitlab', token: 'fixture-source-token', organization: 'acme' },
+        },
+        {
+          url: '/internal/management/source',
+          body: { provider: 'github', token: 'fixture-other-token' },
+        },
+      ]);
+    },
   );
 });
