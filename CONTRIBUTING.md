@@ -71,6 +71,16 @@ This covers the opt-in engines of `threatlint security-scanner --engine` (Semgre
 3. Add a row to `ENGINE_FIXTURES` in `tests/test_scanner_engine_conformance.py`. The suite fails until the row exists and the adapter's own `run` and `normalize` pass it.
 4. `tests/test_scanner_engine_drift.py` names each Workbench copy of the engine ids to update: `web/lib/security-scanner.cjs`, the MCP enum in `web/lib/mcp-workflows.cjs`, `web/public/security-platform.js` and the checkboxes in `web/public/index.html`.
 
+## Add a scan report format
+
+This covers report import in the Workbench (`web/lib/scan-import.cjs`); there is no Python copy.
+
+1. Add one frozen record to `SCAN_SOURCES` in `web/lib/scan-sources.cjs`. Its order is the order the hint refusal lists. Every field routes something (the field list is written above the table). `label` is saved as `report.source.scanner` and is the fallback scanner origin that `web/lib/routes/triage.cjs` and `web/public/app.js` match to choose a false-positive tuning path and the SonarQube credential, so it must not match another scanner's tuning pattern. `writeBack` stays `null` unless the source is that findings tool's own export; it is a literal, never computed.
+2. Write the parser and add its `'<id>:<format>'` line to `PARSERS`, the only list of supported pairs. A vendor SARIF producer instead gets a driver-name branch in `sarifSource` and `sarifChoice: true`.
+3. Add the detection branch in `detect()` (or in `readReport` for PDF and XLSX) at the right place: the order is load-bearing (DefectDojo before Semgrep, MobSF before SonarQube) and pinned in `web/tests/scan-source-routing.test.cjs`, with the hint matrix you extend there.
+4. Add a synthetic upload to `PAIRS` in `web/tests/helpers/scan-source-fixtures.cjs` and its golden, recorded with `observe()`, to `web/tests/fixtures/scan-import/source-goldens.json`. `web/tests/scan-source-catalog.test.cjs` fails until the record, its parser and its fixture agree.
+5. When the record is `selectable`, add its option to `#scanimport-source` in `web/public/index.html` (drift-tested). The browser keeps its own copies, drift-tested but not derived: the label table and job monograms in `web/public/scan-import.js` (today's gaps are pinned; correcting a label is a `[behaviour]` commit) and the write-back map in `web/public/scanners.js`. Scanner tuning for a new origin is separate work in `web/lib/routes/triage.cjs` and `web/public/app.js`.
+
 ## Pull requests
 
 - Keep each pull request focused on one change, with tests for new behaviour.
