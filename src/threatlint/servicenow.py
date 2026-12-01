@@ -406,24 +406,20 @@ def git_credential(scm: str, organization: str = "") -> tuple[str, str]:
 
 def _git_auth_env(scm: str, organization: str = "") -> dict[str, str]:
     """Credentials as GIT_CONFIG_* variables, kept out of argv and .git/config."""
-    header, _source = git_credential(scm, organization)
+    header, _source = git_credential(scm, organization)  # The credential is read before the host.
     if not header:
         return {}
-    if scm == "azure-devops":
-        host = "https://dev.azure.com/"
-    elif scm == "bitbucket":
-        host = "https://bitbucket.org/"
-    elif scm in ("bitbucket-server", "gitlab"):
-        host = (
-            organization.rstrip("/") + "/"
-        )  # The target's normalized Data Center or GitLab instance base URL.
-    else:
-        from threatlint.github_repository import GitHubAppError, endpoints  # noqa: PLC0415
+    from threatlint.github_repository import GitHubAppError  # noqa: PLC0415
+    from threatlint.scm import registry  # noqa: PLC0415
 
-        try:
-            host = endpoints()["web_url"] + "/"
-        except GitHubAppError as exc:
-            raise ServiceNowError(str(exc)) from None
+    # 'git' is dast's generic https Git, scoped to the configured GitHub host like its credential.
+    spec = registry.find("github" if scm == "git" else scm)
+    if spec is None:
+        return {}  # git_credential reads nothing for an unknown scm, so no header reaches here.
+    try:
+        host = spec.git_host(organization)  # The adapter owns the host its header may reach.
+    except GitHubAppError as exc:
+        raise ServiceNowError(str(exc)) from None
     return {
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": f"http.{host}.extraHeader",
