@@ -1042,8 +1042,12 @@ describe('Feature: Workbench test harness never touches the developer home', () 
     const decoy = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-harness-decoy-'));
     t.after(() => fs.rmSync(decoy, { recursive: true, force: true, maxRetries: 10 }));
     // SHELL: outside node --test the Workbench asks the login shell for PATH on macOS and Linux;
-    // the child must not start the developer's shell profile to answer a question about files.
-    const env = { ...process.env, HOME: decoy, USERPROFILE: decoy, SHELL: '/bin/false' };
+    // the child must not start the developer's shell profile to answer a question about files. It
+    // names a file that does not exist in this test's own folder, so the probe fails to start and
+    // no program runs; the child-process guard allows that one path for the child and no other.
+    const shell = path.join(decoy, 'no-login-shell');
+    require('./helpers/no-child-process.cjs').permit([shell]);
+    const env = { ...process.env, HOME: decoy, USERPROFILE: decoy, SHELL: shell };
     for (const name of ['NODE_TEST_CONTEXT', 'THREATLINT_HOME', 'THREATLINT_STATE_DIR']) {
       delete env[name];
     }
