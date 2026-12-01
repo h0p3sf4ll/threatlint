@@ -19,6 +19,7 @@ const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js');
 const { createMcpServer } = require('../lib/mcp.cjs');
 const { SOURCE_MANAGER_CAPABILITIES } = require('../lib/scm.cjs');
 const { MODEL_PROVIDERS } = require('../lib/model-discovery.cjs');
+const { MODEL_PROVIDERS: REGISTRY_PROVIDERS } = require('../lib/model-providers.cjs');
 const {
   loadCatalog,
   sourceProviderIds,
@@ -187,9 +188,8 @@ function assertModelProviderKeys(relative, pattern, what) {
 }
 
 describe('Feature: Workbench model provider copies match the integration catalog', () => {
-  it('Scenario: Given pipeline.cjs PROVIDERS and model-discovery MODEL_PROVIDERS, when compared with the catalog, then both list the model providers in Workbench order', () => {
-    const body = declaration('lib/pipeline.cjs', /\nconst PROVIDERS = \[([^\]]*)\]/, 'PROVIDERS');
-    assert.deepEqual(strings(body), modelProviderIds(catalog));
+  it('Scenario: Given the model provider registry and model-discovery MODEL_PROVIDERS, when compared with the catalog, then both list the model providers in Workbench order', () => {
+    assert.deepEqual([...REGISTRY_PROVIDERS], modelProviderIds(catalog));
     assert.deepEqual([...MODEL_PROVIDERS], modelProviderIds(catalog));
   });
 

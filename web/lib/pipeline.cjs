@@ -31,18 +31,16 @@ const MAX_ATTACHMENT = 5 * 1024 * 1024;
 const ATTACHMENT_PREVIEW = 100_000;
 const CONTEXT_BUDGET = 48_000;
 const MAX_SCOPE = 12_000;
-const PROVIDERS = [
-  'claude',
-  'claude-code',
-  'bedrock',
-  'daybreak',
-  'daybreak-bedrock',
-  'openai',
-  'gemini',
-  'copilot',
-  'codex',
-  'lmstudio',
-];
+/** The adapter for each registry protocol; a protocol not listed here has no runner, and there is no default. */
+const PROTOCOL_RUNNERS = Object.freeze(
+  Object.assign(Object.create(null), {
+    messages: runClaude,
+    'chat-completions': runOpenAi,
+    responses: runResponses,
+    'claude-code': runClaudeCode,
+    codex: runCodex,
+  }),
+);
 const SECRET_PATTERN = /(?:sk-|ghp_|github_pat_)[\w-]+/g;
 
 const redact = message => String(message).replace(SECRET_PATTERN, '[REDACTED]').slice(0, 500);
@@ -158,19 +156,10 @@ function runModel({
           agentId,
           purpose,
         });
-      // Fail closed: a provider outside the ten never reaches an adapter, so no default client gets its key.
-      if (!PROVIDERS.includes(settings.provider)) throw new HttpError('Unknown model provider');
-      const runner =
-        settings.transport === 'codex'
-          ? runCodex
-          : {
-              claude: runClaude,
-              bedrock: runClaude,
-              'claude-code': runClaudeCode,
-              codex: runCodex,
-              daybreak: runResponses,
-              'daybreak-bedrock': runResponses,
-            }[settings.provider] || runOpenAi;
+      // Fail closed: modelProvider refuses a provider outside the registry before any adapter runs, so no
+      // default client gets its key. The Daybreak Codex fallback (transport 'codex') runs on the Codex CLI.
+      const { protocol } = modelProvider(settings.provider);
+      const runner = settings.transport === 'codex' ? runCodex : PROTOCOL_RUNNERS[protocol];
       // An HTTP adapter given no base URL would fall back to its SDK's default host (or the process's
       // ANTHROPIC_BASE_URL) and send this provider's key there; refuse instead.
       if (
