@@ -1265,4 +1265,22 @@ describe('Feature: every form of a Basic pair is redacted', () => {
       );
     });
   }
+
+  // A headers profile's own Basic pair, typed padded; the application echoes one form of it.
+  const headerPair = Buffer.from(`${PADDED_BASIC.username}:${PADDED_BASIC.password}`);
+  const headerPadded = headerPair.toString('base64');
+  for (const [label, value, form] of [
+    ['echoes the pair unpadded', `Basic ${headerPadded}`, headerPadded.replace(/=+$/, '')],
+    ['echoes the pair in base64url', `Basic ${headerPadded}`, headerPair.toString('base64url')],
+    ["starts with a space before 'Basic'", ` Basic ${headerPadded}`, headerPadded],
+    ["separates 'Basic' from the pair with a tab", `Basic\t${headerPadded}`, headerPadded],
+  ]) {
+    it(`Scenario: Defect, pinned as it is today: Given a headers profile whose Authorization value ${label} when the result arrives then that form is left in clear text`, async () => {
+      const { runtime, children } = harness();
+      const auth = { type: 'headers', headers: { Authorization: value } };
+      const { id } = await runtime.start(config({ auth }));
+      complete(children[0], result({ isolation: `echoed ${form} end` }));
+      assert.equal(runtime.get(id).coverage.isolation, `echoed ${form} end`);
+    });
+  }
 });
