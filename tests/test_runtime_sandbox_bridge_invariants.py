@@ -282,3 +282,19 @@ def test_given_secrets_in_any_order_when_redacted_then_each_occurrence_is_one_ma
     assert bridge.redact(text, secrets) == expected
     assert bridge.redact(text, list(reversed(secrets))) == expected
     assert bridge.redact(text, []) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "secrets", "left_in_clear"),
+    [
+        ("xTOKEN-LONG-SECRET", ["TOKEN-LONG-SECRET", "xT"], "OKEN-LONG-SECRET"),
+        ("12-secret-token-value-zz", ["12-secret-token-value", "value-zz"], "-zz"),
+    ],
+)
+def test_given_overlapping_secrets_when_redacted_then_the_rest_of_one_is_left_in_clear(
+    text, secrets, left_in_clear
+):
+    # Defect, pinned as it is today: the one-pass alternation takes the leftmost match first, so a secret that
+    # starts before another and ends inside it is replaced and the rest of the other one stays in clear text.
+    assert bridge.redact(text, secrets) == REDACTED + left_in_clear
+    assert bridge.redact(text, list(reversed(secrets))) == REDACTED + left_in_clear
