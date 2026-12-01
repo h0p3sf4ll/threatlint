@@ -1082,6 +1082,23 @@ describe('Feature: each credential is replaced in one pass, longest first', () =
     });
   }
 
+  it('Scenario: Given the short credential on the main identity and the long one on a role, so the scope lists the short one first, when an event line and the result echo them then each overlapping run and each echo is one whole marker', async () => {
+    const { runtime, children } = harness();
+    const { id } = await runtime.start(
+      config({
+        auth: { type: 'headers', headers: { 'X-Short': 'ab12' } },
+        roles: [{ label: 'reader', auth: { type: 'bearer', token: '12-secret-token-value' } }],
+      }),
+    );
+    const echo = 'saw ab12-secret-token-value and 12-secret-token-value end';
+    children[0].stdout.emit('data', line({ stage: echo }));
+    complete(children[0], result({ isolation: echo }));
+    const scan = runtime.get(id);
+    const expected = 'saw <redacted credential> and <redacted credential> end';
+    assert.equal(scan.events[0].message, expected);
+    assert.equal(scan.coverage.isolation, expected);
+  });
+
   it('Scenario: Given a credential made of regular-expression metacharacters when the result echoes it then only that text is replaced', async () => {
     const { runtime, children } = harness();
     const token = '.*+?^${}()|[]-distinct';
