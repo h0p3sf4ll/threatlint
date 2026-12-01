@@ -466,6 +466,17 @@ def test_given_resolve_avits_with_a_non_headless_provider_when_cmd_run_starts_th
     assert RESOLVE_AVITS_REFUSAL in capsys.readouterr().out
 
 
+def test_given_resolve_avits_with_another_mode_and_no_provider_attribute_when_cmd_run_starts_then_the_mode_refuses_first(
+    runners, capsys
+):
+    # A programmatic Namespace argparse cannot build: the mode is checked before the provider is read.
+    args = cli.build_parser().parse_args(["run", "secrets-scan", "--resolve-avits", "--yes"])
+    del args.provider
+    assert cli.cmd_run(args) == 1
+    assert runners == []
+    assert capsys.readouterr().out == f"{RESOLVE_AVITS_REFUSAL}\n"
+
+
 @pytest.mark.parametrize(
     "provider",
     ["lmstudio", "openai", "gemini", "bedrock", "daybreak", "daybreak-bedrock", "opneai"],
