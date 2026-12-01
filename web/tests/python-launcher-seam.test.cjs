@@ -50,7 +50,12 @@ describe('Feature: avit-batch re-exports the launcher it no longer owns', () => 
 
 describe('Feature: the interpreter stub reaches each call-time reader', () => {
   it('Scenario: Given python() is replaced, when the report writer exports a PDF with its default converter, then the replacement is asked for the interpreter', async t => {
-    const missing = path.join(os.tmpdir(), 'threatlint-missing-python-stub');
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-seam-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    // A made-up interpreter in this test's own folder: the real execFile fails to start it, which
+    // is the failure under test. The child-process guard allows that one path and nothing else.
+    const missing = path.join(directory, 'missing-python');
+    require('./helpers/no-child-process.cjs').permit([missing]);
     let asked = 0;
     t.mock.method(launcher, 'python', () => {
       asked++;
@@ -58,8 +63,6 @@ describe('Feature: the interpreter stub reaches each call-time reader', () => {
     });
     const { createStore } = require('../lib/store.cjs');
     const { createReportWriter } = require('../lib/report-writer.cjs');
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-seam-'));
-    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     const store = createStore(directory);
     const sessionId = store.create(directory);
     const saved = await createReportWriter(store).save(
