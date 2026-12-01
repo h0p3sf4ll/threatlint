@@ -113,6 +113,37 @@ def _scan_staged_content(entries: list[tuple[str, str]], root: str) -> list[Find
     return findings
 
 
+def _scan_staged() -> list[Finding] | None:
+    """Findings in the files git has staged, or None when git finds no repository here.
+
+    - Names come from git with diff.relative off, so each one is relative to the repository root.
+    - Away from the root each name is joined to it, so the staged file is read and not a namesake here.
+    - A name that is a folder here (a link to one, or an embedded repository) is left out: git stages no folders.
+    - A path that leads outside the repository is never read: when git staged a regular file there (through a
+      Windows junction, or in a folder since swapped for a link), its staged content is scanned under that path.
+    - Nothing staged falls back to scanning the current directory (docs/ide.md).
+    """
+    try:
+        root = _repository_root()
+        names = staged_files()
+        staged = _staged_paths(names, root)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    if not staged:
+        return scan_paths(["."], root=root)
+    bounds = scanning._RootBounds(Path(root))
+    inside: list[str] = []
+    outside: list[tuple[str, str]] = []
+    for name, path in zip(names, staged):
+        if os.path.isdir(path):
+            continue
+        if bounds.contains(path):
+            inside.append(path)
+        else:
+            outside.append((name, path))
+    return scan_paths(inside, root=root) + _scan_staged_content(outside, root)
+
+
 def run_hook(stdin_text: str) -> int:
     """Claude Code PostToolUse hook: exit 2 with findings on stderr so the model fixes them."""
     try:
@@ -146,35 +177,14 @@ def cmd_guard(args) -> int:
         for rule in RULES:
             print(f"{rule.id:30} {rule.severity:8} {rule.cwe:8} {rule.message}")
         return 0
-    paths = list(args.paths) or ["."]
-    root = None
-    outside: list[tuple[str, str]] = []
     if args.staged:
-        try:
-            root = _repository_root()
-            names = staged_files()
-            staged = _staged_paths(names, root)
-        except (OSError, subprocess.CalledProcessError):
+        findings = _scan_staged()
+        if findings is None:
             print("threatlint guard: --staged requires a git repository", file=sys.stderr)
             return 2
-        # Git stages files and links, never folders: a staged name that is a folder here is a link to one or an
-        # embedded repository, and none of its files is part of the commit. Only an empty staged selection falls
-        # back to the current directory (docs/ide.md).
-        paths = [] if staged else ["."]
-        bounds = scanning._RootBounds(Path(root))
-        for name, path in zip(names, staged):
-            if os.path.isdir(path):
-                continue
-            # A staged link is never followed out of the repository. A working-tree path that leads outside it
-            # (a folder swapped for a link, or a Windows junction git took for a folder) is not read either: the
-            # file git staged there is scanned from its staged content instead. Command-line names are read as named.
-            if bounds.contains(path):
-                paths.append(path)
-            else:
-                outside.append((name, path))
-    findings = scan_paths(paths, root=root)
-    if outside:
-        findings.extend(_scan_staged_content(outside, root))
+    else:
+        # Names given on the command line are read as named, wherever they point.
+        findings = scan_paths(list(args.paths) or ["."])
     rendered = {"text": to_text, "json": to_json, "sarif": to_sarif}[args.format](findings)
     if args.output:
         Path(args.output).write_text(rendered + "\n", encoding="utf-8")
