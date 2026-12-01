@@ -23,6 +23,7 @@ azure-pipelines/templates/threatlint-steps.yml.
 
 from __future__ import annotations
 
+import urllib.error
 import urllib.parse
 import urllib.request
 from typing import TYPE_CHECKING
@@ -33,6 +34,13 @@ if TYPE_CHECKING:
 
 # The 3xx statuses urllib's redirect handler acts on, so the ones a refused redirect raises as an HTTPError.
 REDIRECT_STATUSES = (301, 302, 303, 307, 308)
+
+
+def refused_redirect(exc: BaseException) -> int | None:
+    """The status when exc is a urllib HTTPError for a redirect that was refused, otherwise None."""
+    if isinstance(exc, urllib.error.HTTPError) and exc.code in REDIRECT_STATUSES:
+        return exc.code
+    return None
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

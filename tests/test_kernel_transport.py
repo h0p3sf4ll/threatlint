@@ -253,6 +253,50 @@ def test_given_the_redirect_statuses_when_compared_with_urllib_then_they_are_the
     assert transport.REDIRECT_STATUSES == followed == (301, 302, 303, 307, 308)
 
 
+def _http_error(code):
+    return urllib.error.HTTPError("https://dev.azure.com/o", code, "status", {}, None)
+
+
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+def test_given_an_http_error_with_a_redirect_status_when_asked_whether_it_is_a_refused_redirect_then_its_status_is_returned(
+    code,
+):
+    from threatlint.kernel import transport
+
+    assert transport.refused_redirect(_http_error(code)) == code
+
+
+@pytest.mark.parametrize("code", [300, 304, 305, 400, 404, 500])
+def test_given_an_http_error_with_another_status_when_asked_whether_it_is_a_refused_redirect_then_none_is_returned(
+    code,
+):
+    from threatlint.kernel import transport
+
+    assert transport.refused_redirect(_http_error(code)) is None
+
+
+class _CodedError(OSError):
+    code = 302
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        urllib.error.URLError("unreachable"),
+        OSError("reset"),
+        ValueError("bad"),
+        _CodedError("not an HTTPError"),
+    ],
+    ids=["url-error", "os-error", "value-error", "coded-non-http-error"],
+)
+def test_given_an_exception_that_is_not_an_http_error_when_asked_whether_it_is_a_refused_redirect_then_none_is_returned(
+    exc,
+):
+    from threatlint.kernel import transport
+
+    assert transport.refused_redirect(exc) is None
+
+
 def test_given_the_package_sources_when_read_then_only_the_transport_spells_out_the_redirect_statuses():
     package = SRC / "threatlint"
     spelled = sorted(
