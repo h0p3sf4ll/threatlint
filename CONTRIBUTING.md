@@ -52,6 +52,16 @@ The source and model provider lists are copied on purpose into the Python packag
 5. Labels are per surface: Bitbucket is "Bitbucket Cloud" in the source form, "Bitbucket" in saved-source rows and the *-Shell page, and "Bitbucket DC" in *-Shell results.
 6. Some messages name every provider in prose and are pinned by tests: `SCM_INVALID_PROVIDER` in `web/lib/scm-providers/shared.cjs`, the *-Shell source refusal in `web/lib/two-shell-fleet.cjs`, and the fix-PR skip reason in `src/threatlint/avit_pr.py`. Changing one changes what users see, so say so in the commit and update its test.
 
+## Add an issue tracker
+
+Issue management (saved connections, create, close, import, sync and pull) is Workbench only. `web/lib/issue-trackers.cjs` is the facade; each tracker is one adapter.
+
+1. Write `web/lib/trackers/<id>.cjs`. The contract is written above the `ADAPTERS` table in `web/lib/trackers/registry.cjs`. Its `hosts` policy is a literal: a tracker with a new credential host gets its own family. `checkStored` runs the save-time scope and host rules again, because saved rows are not validated when the store loads them. `normalize` clips ticket text with `text()`, and ticket text stays untrusted evidence.
+2. Add one literal line to `ADAPTERS`, after the existing ones. Its order is the published `PROVIDERS` order.
+3. Add each of the adapter's `scopeFields` to `DESTINATION_FIELDS` and `CURSOR_SCOPE_FIELDS` in `web/lib/integration-management.cjs`. `web/tests/tracker-registry.test.cjs` fails until they are listed there. Appending to `CURSOR_SCOPE_FIELDS` changes every pull cursor's scope hash, so outstanding cursors restart: that is a `[behaviour]` commit.
+4. Add a fixture to `TICKET_FIXTURES`, `PULL_ONLY_FIXTURES` or `PROBE_FIXTURES` in `web/tests/tracker-adapter-conformance.test.cjs`. The suite fails until the fixture exists and passes, including the check that no credential reaches another family's hosts. A provider with no adapter fails closed.
+5. The browser keeps its own copy in `web/public/management.js` (`fallbackProviders` and the provider switches). Triage and Metrics trackers are a separate, frozen surface: `web/lib/ticket-ingestion.cjs` (`LABELS`; `fetchItems` refuses any other id), its `tracker-<id>.json` files and the MCP `triage_tickets` enum.
+
 ## Pull requests
 
 - Keep each pull request focused on one change, with tests for new behaviour.
