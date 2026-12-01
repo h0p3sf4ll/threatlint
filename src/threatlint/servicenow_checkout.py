@@ -117,15 +117,10 @@ def checkout_failure(stderr, target):
         text,
         re.I,
     ):
-        text = {
-            "azure-devops": "Repository authentication or read access was rejected. Check the configured Azure DevOps PAT and Code: Read permission.",
-            "bitbucket": "Repository authentication or read access was rejected. Check the saved Bitbucket token (`threatlint bitbucket status`) and its read:repository:bitbucket scope.",
-            "bitbucket-server": "Repository authentication or read access was rejected. Check the saved Bitbucket Data Center HTTP access token and its Repository read permission.",
-            "gitlab": "Repository authentication or read access was rejected. Check the saved GitLab token (`threatlint gitlab status`) and its read_repository scope.",
-        }.get(
-            target["scm"],
-            "Repository authentication or read access was rejected. Check the GitHub App installation and Contents: Read permission.",
-        )
+        from threatlint.scm import registry  # noqa: PLC0415 - kept off the CLI start-up path
+
+        # dast's generic 'git' arrives from a GitHub Enterprise Server host, so the GitHub text is the right one.
+        text = (registry.find(target["scm"]) or registry.spec_for("github")).auth_failure_hint
         if target["scm"] in ("bitbucket", "bitbucket-server"):
             from threatlint import bitbucket_login  # noqa: PLC0415
 
