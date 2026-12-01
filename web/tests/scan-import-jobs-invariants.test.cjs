@@ -173,6 +173,18 @@ describe('Feature: the persisted job format in scan-imports.json', () => {
     expected.splice(expected.indexOf('avit') + 1, 0, 'number');
     assert.deepEqual(Object.keys(job), expected);
   });
+
+  it('Scenario: Given the ScanImportJob typedef in jobs.cjs, when its properties are read, then they are the recorded keys in order, with number after avit and error last', () => {
+    const source = fs.readFileSync(
+      path.join(__dirname, '..', 'lib', 'scan-import', 'jobs.cjs'),
+      'utf8',
+    );
+    const typedef = /@typedef \{object\} ScanImportJob\n([\s\S]*?)\*\//.exec(source)?.[1] ?? '';
+    const properties = [...typedef.matchAll(/@property \{[^\n]*\} \[?(\w+)\]?/g)].map(m => m[1]);
+    const expected = [...JOB_KEYS, 'error'];
+    expected.splice(expected.indexOf('avit') + 1, 0, 'number');
+    assert.deepEqual(properties, expected);
+  });
 });
 
 describe('Feature: create() refuses a bad upload before any job exists', () => {

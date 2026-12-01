@@ -42,6 +42,56 @@ const BATCH_CONCURRENCY = environmentLimit('THREATLINT_BATCH_CONCURRENCY', 3, 8)
 const MAX_SUPPORTING_EVIDENCE = 16_000;
 const MAX_JOBS = 200;
 
+/**
+ * An upload recognised by readReport (intake.cjs): its catalog source, its format, and the parsed
+ * document its parser in PARSERS reads.
+ * @typedef {object} DetectedReport
+ * @property {string} source
+ * @property {'xml'|'json'|'pdf'|'xlsx'} format
+ * @property {unknown} document
+ */
+
+/**
+ * The redacted findings extract() returns, highest severity first with stable FP-NNN ids, plus the
+ * parser's target, host, app and scan date where the source records them.
+ * @typedef {object} ParsedReport
+ * @property {string} source
+ * @property {string} format
+ * @property {object[]} findings
+ * @property {number} total
+ * @property {number} omitted
+ */
+
+/**
+ * One import, as kept in memory and persisted in scan-imports.json, in this key order. number is
+ * present only for an ISST or SCTASK ticket; error only once the import failed or was interrupted.
+ * @typedef {object} ScanImportJob
+ * @property {string} id
+ * @property {object} execution
+ * @property {'queued'|'parsing'|'triaging'|'done'|'error'} status
+ * @property {string} source
+ * @property {string} format
+ * @property {string} filename
+ * @property {string} title
+ * @property {string} target
+ * @property {{total: number, tp: number, fp: number, unverified: number}} counts
+ * @property {object[]} findings
+ * @property {string|null} reportId
+ * @property {string|null} sessionId
+ * @property {string|null} workspaceId
+ * @property {string|Object<string, string>|null} avit
+ * @property {string} [number]
+ * @property {{provider: string, model: string, effort?: string}|null} model
+ * @property {string|null} warning
+ * @property {string} detail
+ * @property {object|null} servicenow
+ * @property {Object<string, object>} scanners
+ * @property {number} createdAt
+ * @property {number} updatedAt
+ * @property {number} [reviewedCount]
+ * @property {string} [error]
+ */
+
 // ── Jobs ─────────────────────────────────────────────────────────────────────
 
 const PROVIDER_FIELDS = [
