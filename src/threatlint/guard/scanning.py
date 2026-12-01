@@ -295,9 +295,9 @@ def _walk(root: Path) -> Iterable[Path]:
     bounds = _RootBounds(root)
     found: list[tuple[Path, bool]] = []  # Each file, and whether its entry is a symlink.
     top = os.fspath(root)
-    # Handed to walked() exactly once: only folders listed before the first link is entered are plain; every later
-    # folder carries its key.
-    plain: list[str] = []  # Folders reached from the root through ordinary folders alone.
+    # Folders reached from the root through ordinary folders alone. They are handed to walked() at most once, just
+    # before the first link is entered (never when there is none): every later folder carries its key.
+    plain: list[str] = []
     links: deque[tuple[str, str]] = deque()  # Each folder link met, and the folder that holds it.
     # Each folder still to list, and once the walk has passed a link, its normcased real location, a ledger key
     # (None before).

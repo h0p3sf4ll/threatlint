@@ -51,14 +51,14 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _opener(
-    redirects: urllib.request.HTTPRedirectHandler, context: ssl.SSLContext | None
+    redirect_handler: urllib.request.HTTPRedirectHandler, context: ssl.SSLContext | None
 ) -> urllib.request.OpenerDirector:
     """A new opener with this redirect handler and, given a context, HTTPS verified with it.
 
     Without a context the opener keeps urllib's default HTTPS handling. build_opener is looked up on
     every call, so tests that replace urllib.request.build_opener see each opener being built.
     """
-    handlers: list[urllib.request.BaseHandler] = [redirects]
+    handlers: list[urllib.request.BaseHandler] = [redirect_handler]
     if context is not None:
         handlers.append(urllib.request.HTTPSHandler(context=context))
     return urllib.request.build_opener(*handlers)
