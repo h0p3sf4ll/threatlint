@@ -250,30 +250,26 @@ function colourSchemeProblem(cssTexts) {
 }
 
 /**
- * Headless Chromium sometimes rasters one subpixel edge two ways between page loads: on this
- * machine 7 pixels of a button border, in about one render in eight, with the DOM, text, every
- * computed style and every box exactly equal. A screenshot difference is set aside as raster noise
- * only when it is the render's only difference and at most RASTER_NOISE_PIXELS pixels differ;
- * anything else stays a difference. pixels: Map of key to { differing } (run.differingPixels).
+ * Headless Chromium sometimes rasters the same page two ways between page loads, with the DOM,
+ * text, every listed computed style and every exact box equal: on this machine 7 pixels of a
+ * button border, or the antialiasing of one navigation label (27 to 43 pixels), in roughly one
+ * render in eight. A lone screenshot difference is therefore re-rendered (run.cjs) and set aside
+ * as raster noise only when both revisions produced one identical screenshot at least once: a
+ * real change can never render identically. Anything else stays a difference.
+ * hashes: Map of key to { base: Set, head: Set } of every screenshot hash seen.
  * Returns { same, differences, rasterNoise }.
  */
-const RASTER_NOISE_PIXELS = 32;
-
-function setAsideRasterNoise(result, pixels) {
+function setAsideRasterNoise(result, hashes) {
   const differences = [];
   const rasterNoise = [];
   for (const difference of result.differences) {
     const alone = result.differences.every(
       other => other.key !== difference.key || other === difference,
     );
-    const count = pixels.get(difference.key)?.differing;
-    if (
-      difference.section === 'screenshot' &&
-      alone &&
-      Number.isInteger(count) &&
-      count <= RASTER_NOISE_PIXELS
-    ) {
-      rasterNoise.push({ key: difference.key, pixels: pixels.get(difference.key) });
+    const seen = hashes.get(difference.key);
+    const common = seen ? [...seen.base].filter(hash => seen.head.has(hash)) : [];
+    if (difference.section === 'screenshot' && alone && common.length) {
+      rasterNoise.push({ key: difference.key, pixels: difference.detail.pixels, common });
     } else {
       differences.push(difference);
     }
@@ -281,9 +277,17 @@ function setAsideRasterNoise(result, pixels) {
   return { same: differences.length === 0, differences, rasterNoise };
 }
 
+/** True when a difference may be raster noise and is worth re-rendering. */
+function loneScreenshot(result, difference) {
+  return (
+    difference.section === 'screenshot' &&
+    result.differences.every(other => other.key !== difference.key || other === difference)
+  );
+}
+
 module.exports = {
   SECTIONS,
-  RASTER_NOISE_PIXELS,
+  loneScreenshot,
   setAsideRasterNoise,
   parseAllowAssets,
   compareReports,

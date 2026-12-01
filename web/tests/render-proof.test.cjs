@@ -348,21 +348,27 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
-  it('Scenario: Given screenshot differences when raster noise is set aside then only a lone difference of at most 32 pixels is, and a larger one or one beside another section stays', () => {
+  it('Scenario: Given screenshot differences when raster noise is set aside then only a lone difference whose re-renders met on one identical screenshot is, and one that never met or sits beside another section stays', () => {
     const shot = report('a', { screenshot: 'bb' });
     const lone = compare.compareReports([report('a')], [shot]);
-    const small = new Map([['a', { differing: 7 }]]);
-    const large = new Map([['a', { differing: compare.RASTER_NOISE_PIXELS + 1 }]]);
+    lone.differences[0].detail.pixels = { differing: 7 };
+    const met = new Map([['a', { base: new Set(['aa', 'cc']), head: new Set(['bb', 'cc']) }]]);
+    const never = new Map([['a', { base: new Set(['aa', 'dd']), head: new Set(['bb', 'ee']) }]]);
 
-    const setAside = compare.setAsideRasterNoise(lone, small);
+    assert.equal(compare.loneScreenshot(lone, lone.differences[0]), true);
+    const setAside = compare.setAsideRasterNoise(lone, met);
     assert.equal(setAside.same, true);
-    assert.deepEqual(setAside.rasterNoise, [{ key: 'a', pixels: { differing: 7 } }]);
-    assert.equal(compare.setAsideRasterNoise(lone, large).same, false);
+    assert.deepEqual(setAside.rasterNoise, [
+      { key: 'a', pixels: { differing: 7 }, common: ['cc'] },
+    ]);
+    assert.equal(compare.setAsideRasterNoise(lone, never).same, false);
+    assert.equal(compare.setAsideRasterNoise(lone, new Map()).same, false);
     const withText = compare.compareReports(
       [report('a')],
       [report('a', { screenshot: 'bb', text: 'x' })],
     );
-    const kept = compare.setAsideRasterNoise(withText, small);
+    assert.equal(compare.loneScreenshot(withText, withText.differences[1]), false);
+    const kept = compare.setAsideRasterNoise(withText, met);
     assert.deepEqual(
       kept.differences.map(entry => entry.section),
       ['text', 'screenshot'],

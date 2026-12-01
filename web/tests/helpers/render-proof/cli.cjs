@@ -134,11 +134,36 @@ function cssTexts(revision) {
     .map(([, body]) => body.toString('utf8'));
 }
 
+const RERENDERS = 4;
+
 function createRenderer(browser, budget) {
   const started = Date.now();
   const csp = { workbench: site.workbenchCsp(), gateway: site.gatewayCsp() };
   const vendor = site.readVendor();
   let count = 0;
+
+  async function renderOne(revision, page, width, motion) {
+    if ((Date.now() - started) / 1000 > budget) {
+      throw new Error(`the matrix exceeded its time budget of ${budget} s after ${count} renders`);
+    }
+    const report = await render(browser, {
+      revision,
+      vendor,
+      fixtures: fixtures.forProfile(page.fixtures),
+      csp: csp[page.csp],
+      page,
+      width,
+      motion,
+    });
+    count++;
+    // How to render this page again, for a screenshot that may be raster noise.
+    Object.defineProperty(report, 'again', {
+      value: () => renderOne(revision, page, width, motion),
+      enumerable: false,
+    });
+    return report;
+  }
+
   return {
     get count() {
       return count;
@@ -147,23 +172,31 @@ function createRenderer(browser, budget) {
       return (Date.now() - started) / 1000;
     },
     /**
-     * compareReports, with every differing screenshot measured (pixels and their box) and
-     * raster noise set aside (compare.setAsideRasterNoise). pairs: the reports whose screenshots
-     * still differ, for --out.
+     * compareReports, with every differing screenshot measured (pixels and their box); a lone
+     * screenshot difference is re-rendered up to RERENDERS times on each side, and set aside as
+     * raster noise when both sides produced one identical screenshot (compare.setAsideRasterNoise).
+     * pairs: the reports whose screenshots still differ, for --out.
      */
     async judge(baseReports, headReports, options = {}) {
       const result = compare.compareReports(baseReports, headReports, options);
-      const pixels = new Map();
+      const hashes = new Map();
       const shots = new Map();
       for (const difference of result.differences) {
         if (difference.section !== 'screenshot') continue;
         const a = baseReports.find(report => report.key === difference.key);
         const b = headReports.find(report => report.key === difference.key);
         difference.detail.pixels = await differingPixels(browser, a.png, b.png);
-        pixels.set(difference.key, difference.detail.pixels);
         shots.set(difference.key, { base: a, head: b });
+        if (!compare.loneScreenshot(result, difference)) continue;
+        const seen = { base: new Set([a.screenshot]), head: new Set([b.screenshot]) };
+        for (let attempt = 0; attempt < RERENDERS; attempt++) {
+          if ([...seen.base].some(hash => seen.head.has(hash))) break;
+          seen.base.add((await a.again()).screenshot);
+          seen.head.add((await b.again()).screenshot);
+        }
+        hashes.set(difference.key, seen);
       }
-      const judged = compare.setAsideRasterNoise(result, pixels);
+      const judged = compare.setAsideRasterNoise(result, hashes);
       judged.pairs = judged.differences
         .filter(difference => difference.section === 'screenshot')
         .map(difference => shots.get(difference.key));
@@ -174,25 +207,8 @@ function createRenderer(browser, budget) {
       for (const page of list) {
         const runs = widths.map(width => ({ width, motion: 'reduce' }));
         if (motion) runs.push({ width: widths[0], motion: 'no-preference' });
-        for (const run of runs) {
-          if ((Date.now() - started) / 1000 > budget) {
-            throw new Error(
-              `the matrix exceeded its time budget of ${budget} s after ${count} renders`,
-            );
-          }
-          reports.push(
-            await render(browser, {
-              revision,
-              vendor,
-              fixtures: fixtures.forProfile(page.fixtures),
-              csp: csp[page.csp],
-              page,
-              width: run.width,
-              motion: run.motion,
-            }),
-          );
-          count++;
-        }
+        for (const run of runs)
+          reports.push(await renderOne(revision, page, run.width, run.motion));
       }
       return reports;
     },
