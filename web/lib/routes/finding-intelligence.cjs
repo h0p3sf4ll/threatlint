@@ -78,10 +78,7 @@ function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
       const ids = req.body?.findingIds;
       if (!Array.isArray(ids) || !ids.length || ids.length > 100)
         throw new HttpError('Select between 1 and 100 findings');
-      for (const id of ids) {
-        if (intelligence.getFinding(id)?.provenance.repo.id !== selected.repoPath)
-          throw new HttpError('Finding not found in this workspace', 404);
-      }
+      for (const id of ids) findingInWorkspace(intelligence, id, () => selected.repoPath);
       return { resolved: intelligence.resolveMany(ids, req.body?.review) };
     }),
   );
