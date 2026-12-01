@@ -83,6 +83,59 @@ function input(value, label, max = 200, optional = false) {
     throw new HttpError(`Enter a valid ${label}`);
   return value.trim();
 }
+const JIRA_HOST = /^[a-z0-9][a-z0-9-]*\.atlassian\.net$/;
+const ORGANIZATION = /^[A-Za-z0-9][A-Za-z0-9-]{0,49}$/;
+const JIRA_PROJECT = /^[A-Z][A-Z0-9_]{1,39}$/;
+const GITHUB_REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/;
+/**
+ * The static host policy: the only hosts a request carrying each provider's credential may reach, as
+ * literals. Jira Cloud sites are any HTTPS *.atlassian.net origin without a port or userinfo, which is
+ * exactly what saving a Jira connection accepts; the token is then bound to that row's saved site by
+ * storedScope below, which runs the save-time rules again on every use.
+ */
+function hostAllowed(provider, url) {
+  if (url.protocol !== 'https:' || url.port || url.username || url.password) return false;
+  if (provider === 'jira') return JIRA_HOST.test(url.hostname);
+  if (provider === 'github-issues' || provider === 'github')
+    return url.hostname === 'api.github.com';
+  if (provider === 'azure-boards' || provider === 'azure-devops')
+    return url.hostname === 'dev.azure.com';
+  return false;
+}
+function jiraSite(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  return !hostAllowed('jira', url) || url.search || url.hash || url.pathname !== '/' ? null : url;
+}
+/**
+ * A saved row is plain text beside its encrypted token and the store does not validate it again on
+ * load, so each use re-runs the save-time scope and host rules before the token is sent anywhere.
+ */
+function storedScope(connection) {
+  if (connection.provider === 'jira') {
+    if (
+      typeof connection.baseUrl !== 'string' ||
+      jiraSite(connection.baseUrl)?.origin !== connection.baseUrl
+    )
+      throw new HttpError('Use a Jira Cloud site origin such as https://company.atlassian.net');
+    if (typeof connection.project !== 'string' || !JIRA_PROJECT.test(connection.project))
+      throw new HttpError('Use the Jira project key');
+  }
+  if (
+    connection.provider === 'github-issues' &&
+    (typeof connection.repository !== 'string' || !GITHUB_REPOSITORY.test(connection.repository))
+  )
+    throw new HttpError('Use owner/repository for GitHub Issues');
+  if (
+    (connection.provider === 'azure-boards' || connection.provider === 'azure-devops') &&
+    (typeof connection.organization !== 'string' || !ORGANIZATION.test(connection.organization))
+  )
+    throw new HttpError('Use an organization slug, not a URL');
+}
 /**
  * Every exported operation starts here, before any URL, header or token is touched: an unknown,
  * misspelled or prototype-named provider, or one saved with another kind, is refused and never falls
@@ -94,6 +147,7 @@ function supported(connection) {
     PROVIDERS.find(item => item.id === connection.provider);
   if (!provider || connection.kind !== provider.kind)
     throw new HttpError('Choose a supported connection type and provider');
+  storedScope(connection);
   return provider;
 }
 /** Ticket operations also refuse the source-control probe entries, which only test a token. */
@@ -137,7 +191,7 @@ function validateConnection(raw, previous = null) {
   )
     throw new HttpError('Enter an API token without whitespace');
   value.token = token;
-  if (value.organization && !/^[A-Za-z0-9][A-Za-z0-9-]{0,49}$/.test(value.organization))
+  if (value.organization && !ORGANIZATION.test(value.organization))
     throw new HttpError('Use an organization slug, not a URL');
   if (provider.id === 'jira') {
     let url;
@@ -146,20 +200,10 @@ function validateConnection(raw, previous = null) {
     } catch {
       throw new HttpError('Enter the Jira Cloud HTTPS site URL');
     }
-    if (
-      url.protocol !== 'https:' ||
-      !/^[a-z0-9][a-z0-9-]*\.atlassian\.net$/.test(url.hostname) ||
-      url.port ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash ||
-      url.pathname !== '/'
-    )
+    if (!jiraSite(value.baseUrl))
       throw new HttpError('Use a Jira Cloud site origin such as https://company.atlassian.net');
     value.baseUrl = url.origin;
-    if (!/^[A-Z][A-Z0-9_]{1,39}$/.test(value.project))
-      throw new HttpError('Use the Jira project key');
+    if (!JIRA_PROJECT.test(value.project)) throw new HttpError('Use the Jira project key');
     if (value.closeTransitionId && !/^\d{1,10}$/.test(value.closeTransitionId))
       throw new HttpError('Use a numeric Jira close transition ID');
     value.issueType ||= 'Task';
@@ -168,10 +212,7 @@ function validateConnection(raw, previous = null) {
     value.issueType ||= 'Bug';
     value.closeState ||= 'Closed';
   }
-  if (
-    provider.id === 'github-issues' &&
-    !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(value.repository)
-  )
+  if (provider.id === 'github-issues' && !GITHUB_REPOSITORY.test(value.repository))
     throw new HttpError('Use owner/repository for GitHub Issues');
   return value;
 }
@@ -185,6 +226,12 @@ function endpoint(connection, suffix) {
     );
   if (connection.provider === 'github') return 'https://api.github.com' + suffix;
   return 'https://dev.azure.com/' + segment(connection.organization) + suffix;
+}
+/** The URL a request goes to, checked against the static host policy inside request()'s try. */
+function target(connection, suffix) {
+  const url = endpoint(connection, suffix);
+  if (!hostAllowed(connection.provider, new URL(url))) throw new Error('Outside the host policy');
+  return url;
 }
 function headers(connection) {
   return {
@@ -233,7 +280,7 @@ async function responseJson(response) {
 async function request(connection, suffix, options = {}, fetchImpl = fetch) {
   let response;
   try {
-    response = await fetchImpl(endpoint(connection, suffix), {
+    response = await fetchImpl(target(connection, suffix), {
       method: options.method || 'GET',
       headers: {
         ...headers(connection),

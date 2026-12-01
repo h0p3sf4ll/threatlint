@@ -526,7 +526,7 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
     assert.equal(calls.length, 0);
   });
 
-  it('Scenario: Defect, pinned as it is today: Given a saved Jira row whose baseUrl was edited on disk to another origin, when testConnection, getIssue and createIssue run, then each sends the Basic credential there', async t => {
+  it('Scenario: Given a saved Jira row whose baseUrl was edited on disk to another origin, when testConnection, getIssue and createIssue run, then each is refused before the Basic credential is sent', async t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-tracker-tamper-'));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     const store = createManagementStore(directory);
@@ -535,17 +535,57 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
     store.save();
     const connection = createManagementStore(directory).connection(saved.id);
     const { fetchImpl, calls } = recorder();
-    await assert.rejects(trackers.testConnection(connection, { fetchImpl }));
-    await assert.rejects(trackers.getIssue(connection, 'SEC-4', { fetchImpl }));
+    const refused = {
+      status: 400,
+      message: 'Use a Jira Cloud site origin such as https://company.atlassian.net',
+    };
+    await assert.rejects(trackers.testConnection(connection, { fetchImpl }), refused);
+    await assert.rejects(trackers.getIssue(connection, 'SEC-4', { fetchImpl }), refused);
     await assert.rejects(
       trackers.createIssue(connection, { title: 'T', body: 'B' }, { fetchImpl }),
+      refused,
     );
-    assert.equal(calls.length, 3);
-    for (const call of calls) {
-      assert.equal(new URL(call.url).origin, 'https://evil.example');
-      assert.equal(call.options.headers.Authorization, basic('security@example.test:jira-token'));
-    }
+    assert.equal(calls.length, 0);
   });
+
+  const JIRA_SITE = 'Use a Jira Cloud site origin such as https://company.atlassian.net';
+  const tampered = [
+    ['jira', { baseUrl: 'https://evil.example' }, JIRA_SITE],
+    ['jira', { baseUrl: 'http://example.atlassian.net' }, JIRA_SITE],
+    ['jira', { baseUrl: 'https://example.atlassian.net:8443' }, JIRA_SITE],
+    ['jira', { baseUrl: 'https://user:pass@example.atlassian.net' }, JIRA_SITE],
+    ['jira', { baseUrl: 'https://example.atlassian.net/jira' }, JIRA_SITE],
+    ['jira', { baseUrl: 'https://example.atlassian.net/' }, JIRA_SITE],
+    ['jira', { baseUrl: 'https://example.atlassian.net.evil.example' }, JIRA_SITE],
+    ['jira', { baseUrl: 7 }, JIRA_SITE],
+    ['jira', { baseUrl: undefined }, JIRA_SITE],
+    ['jira', { project: 'SEC|.*' }, 'Use the Jira project key'],
+    [
+      'github-issues',
+      { repository: 'example/app/extra' },
+      'Use owner/repository for GitHub Issues',
+    ],
+    ['github-issues', { repository: undefined }, 'Use owner/repository for GitHub Issues'],
+    ['azure-boards', { organization: 'evil.example' }, 'Use an organization slug, not a URL'],
+    ['azure-devops', { organization: 'evil.example/x' }, 'Use an organization slug, not a URL'],
+  ];
+  for (const [provider, change, message] of tampered)
+    it(`Scenario: Given a stored ${provider} row changed to ${JSON.stringify(change)}, when it is used, then the save-time rule refuses it before any request`, async () => {
+      const { fetchImpl, calls } = recorder(() => Response.json({}));
+      const connection = { ...connectionFor(provider), ...change };
+      await assert.rejects(trackers.testConnection(connection, { fetchImpl }), {
+        status: 400,
+        message,
+      });
+      if (provider !== 'azure-devops') {
+        await assert.rejects(trackers.getIssue(connection, '5', { fetchImpl }), { status: 400 });
+        await assert.rejects(trackers.pullIssues(connection, { fetchImpl }), {
+          status: 400,
+          message,
+        });
+      }
+      assert.equal(calls.length, 0);
+    });
 
   it('Scenario: Given an unknown-provider tracker row, when its tickets are imported, then the whole request is refused with 400 and no request is made', async t => {
     const { call, store, calls } = await routes(t);
