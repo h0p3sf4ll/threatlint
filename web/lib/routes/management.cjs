@@ -102,7 +102,7 @@ function registerManagementRoutes(app, options = {}) {
     return row;
   }
   function requireTicketActions(connection) {
-    if (trackers.PROVIDERS.find(provider => provider.id === connection.provider)?.pullOnly)
+    if (trackers.isPullOnly(connection.provider))
       throw new HttpError('Use the dedicated AVIT workflow for ServiceNow ticket actions', 409);
   }
   async function serviceNowSource(req) {
@@ -492,15 +492,13 @@ function registerManagementRoutes(app, options = {}) {
         const connectionId = req.body?.connectionId;
         if (connectionId !== undefined) {
           const selected = store.connection(connectionId, { kind: 'tracker' });
-          if (trackers.PROVIDERS.find(provider => provider.id === selected.provider)?.pullOnly)
+          if (trackers.isPullOnly(selected.provider))
             throw new HttpError('ServiceNow AVIT records are refreshed with Pull issues.', 409);
         }
         const candidates = store.state.findings.filter(
           row => !connectionId || row.connectionId === connectionId,
         );
-        const scoped = candidates.filter(
-          row => !trackers.PROVIDERS.find(provider => provider.id === row.provider)?.pullOnly,
-        );
+        const scoped = candidates.filter(row => !trackers.isPullOnly(row.provider));
         const skippedReadOnly = candidates.length - scoped.length;
         const cursor = req.body?.cursor;
         if (
