@@ -15,6 +15,7 @@ import pytest
 from threatlint.security_scanner import engines
 from threatlint.security_scanner.scan import scan_repository
 from threatlint.security_scanner.snapshot import ScannerError
+from test_scanner_engine_run_pins import GATE  # one copy of the pinned gate text
 
 ROOT = Path(__file__).resolve().parents[1]
 QUOTED = re.compile(r"'([a-z0-9-]+)'")
@@ -44,9 +45,6 @@ def test_given_a_workbench_copy_of_the_engine_ids_when_read_then_it_matches_the_
     relative,
 ):
     assert _ids(relative) == engines.ENGINE_IDS, f"{relative} disagrees with ENGINE_IDS"
-
-
-GATE = "Choose semgrep, trivy and/or mobsf; the baseline always runs"
 
 
 class _Reached(Exception):

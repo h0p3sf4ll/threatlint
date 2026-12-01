@@ -18,6 +18,8 @@ from threatlint.security_scanner import engines, mobile
 from threatlint.security_scanner.normalize import MAX_FINDINGS
 from threatlint.security_scanner.snapshot import ScannerCancelled, ScannerError
 
+# The reviewed pin of the engine ids and their order, read only by the ids scenario. Every other scenario is
+# parametrized over engines.ENGINE_IDS, so a new engine with an ENGINE_FIXTURES row runs through all of them.
 IDS = ("semgrep", "trivy", "mobsf")
 CATEGORIES = {"sast", "sca", "secrets", "iac"}
 UNKNOWN_NAMES = ["bogus", "trivyy", "Semgrep", " trivy", "trivy ", "", "MOBSF", "mobsfscan"]
@@ -51,7 +53,7 @@ def test_given_the_spec_contract_when_read_then_every_engine_decides_its_version
     assert {"version_key", "reports_errors"} <= required
 
 
-@pytest.mark.parametrize("name", IDS)
+@pytest.mark.parametrize("name", engines.ENGINE_IDS)
 def test_given_a_registered_name_when_looked_up_then_its_own_spec_is_returned(name):
     assert engines.engine_spec(name) is engines.ENGINES[name]
 
@@ -63,7 +65,7 @@ def test_given_an_unknown_name_when_looked_up_then_it_is_refused_not_defaulted(n
     assert str(raised.value) == "Unknown scanner engine"
 
 
-@pytest.mark.parametrize("name", IDS)
+@pytest.mark.parametrize("name", engines.ENGINE_IDS)
 def test_given_each_spec_when_checked_then_its_categories_are_a_known_non_empty_tuple(name):
     spec = engines.ENGINES[name]
     assert isinstance(spec.categories, tuple) and spec.categories
@@ -71,7 +73,7 @@ def test_given_each_spec_when_checked_then_its_categories_are_a_known_non_empty_
     assert spec.executable and isinstance(spec.install_hint, str)
 
 
-@pytest.mark.parametrize("name", IDS)
+@pytest.mark.parametrize("name", engines.ENGINE_IDS)
 def test_given_each_spec_when_provenance_is_read_then_its_own_rule_pack_and_version_key_apply(
     name,
 ):
@@ -207,7 +209,7 @@ def _tree(root):
     )
 
 
-@pytest.mark.parametrize("name", IDS)
+@pytest.mark.parametrize("name", engines.ENGINE_IDS)
 def test_given_each_adapter_when_it_runs_then_it_calls_only_its_executable_in_the_snapshot(
     boundary, name
 ):
@@ -230,7 +232,7 @@ def test_given_each_adapter_when_it_runs_then_it_calls_only_its_executable_in_th
     assert completed.provenance["rulePack"]["source"] == spec.rule_pack
 
 
-@pytest.mark.parametrize("name", IDS)
+@pytest.mark.parametrize("name", engines.ENGINE_IDS)
 def test_given_each_adapter_when_any_of_its_processes_is_cancelled_then_cancellation_propagates(
     boundary, name
 ):
@@ -245,7 +247,7 @@ def test_given_each_adapter_when_any_of_its_processes_is_cancelled_then_cancella
             spec.run(str(boundary.root), ENGINE_FIXTURES[name]["profile"])
 
 
-@pytest.mark.parametrize("name", IDS)
+@pytest.mark.parametrize("name", engines.ENGINE_IDS)
 def test_given_a_resolved_credential_when_each_adapter_runs_then_only_its_owner_receives_it(
     boundary, name
 ):
@@ -271,7 +273,7 @@ def _scan(boundary, name, payload):
     return engines.external_scans(SNAPSHOT, [name], which=lambda n: "/synthetic/" + n)
 
 
-@pytest.mark.parametrize("name", IDS)
+@pytest.mark.parametrize("name", engines.ENGINE_IDS)
 def test_given_a_match_inside_and_one_outside_when_each_engine_scans_then_no_outside_path_leaks(
     boundary, name
 ):
@@ -288,7 +290,7 @@ def test_given_a_match_inside_and_one_outside_when_each_engine_scans_then_no_out
     assert (status["status"], status["findings"]) == ("completed", len(findings))
 
 
-@pytest.mark.parametrize("name", IDS)
+@pytest.mark.parametrize("name", engines.ENGINE_IDS)
 def test_given_more_matches_than_the_cap_when_each_engine_scans_then_the_cap_is_kept_and_partial(
     boundary, name
 ):
@@ -299,7 +301,7 @@ def test_given_more_matches_than_the_cap_when_each_engine_scans_then_the_cap_is_
     assert (status["status"], status["findings"]) == ("partial", MAX_FINDINGS)
 
 
-@pytest.mark.parametrize("name", IDS)
+@pytest.mark.parametrize("name", engines.ENGINE_IDS)
 def test_given_a_payload_with_errors_when_each_engine_scans_then_partial_follows_reports_errors(
     boundary, name
 ):
@@ -310,7 +312,7 @@ def test_given_a_payload_with_errors_when_each_engine_scans_then_partial_follows
     assert status["status"] == ("partial" if spec.reports_errors else "completed")
 
 
-@pytest.mark.parametrize("name", IDS)
+@pytest.mark.parametrize("name", engines.ENGINE_IDS)
 def test_given_each_spec_when_it_normalizes_then_it_returns_findings_and_an_exception_count(
     monkeypatch, name
 ):
@@ -335,7 +337,7 @@ def _never(*_args):
     pytest.fail("the engine must not run")
 
 
-@pytest.mark.parametrize("name", IDS)
+@pytest.mark.parametrize("name", engines.ENGINE_IDS)
 def test_given_an_installed_engine_not_requested_when_scanned_then_it_is_idle_and_never_runs(name):
     spec = engines.ENGINES[name]
     _findings, statuses = engines.external_scans(
@@ -347,8 +349,8 @@ def test_given_an_installed_engine_not_requested_when_scanned_then_it_is_idle_an
     assert status["detail"] == dict(spec.idle).get("detail", IDLE)
 
 
-@pytest.mark.parametrize("requested", [[], list(IDS)])
-@pytest.mark.parametrize("name", IDS)
+@pytest.mark.parametrize("requested", [[], list(engines.ENGINE_IDS)])
+@pytest.mark.parametrize("name", engines.ENGINE_IDS)
 def test_given_a_missing_executable_when_scanned_then_it_is_unavailable_even_if_not_requested(
     name, requested
 ):
@@ -364,7 +366,9 @@ def test_given_a_missing_executable_when_scanned_then_it_is_unavailable_even_if_
     )
 
 
-@pytest.mark.parametrize("name", [name for name in IDS if engines.ENGINES[name].applies])
+@pytest.mark.parametrize(
+    "name", [name for name in engines.ENGINE_IDS if engines.ENGINES[name].applies]
+)
 def test_given_an_engine_that_does_not_apply_when_scanned_then_not_applicable_comes_first(name):
     spec = engines.ENGINES[name]
     files = {"a.py": b"x = 1\n"}
@@ -381,7 +385,7 @@ def test_given_an_engine_that_does_not_apply_when_scanned_then_not_applicable_co
         assert (status["status"], status["detail"]) == ("not_applicable", detail)
 
 
-@pytest.mark.parametrize("name", IDS)
+@pytest.mark.parametrize("name", engines.ENGINE_IDS)
 def test_given_a_requested_engine_when_run_then_it_sees_only_the_snapshot_and_its_profile_rule(
     name,
 ):
@@ -413,7 +417,7 @@ def test_given_a_requested_engine_when_run_then_it_sees_only_the_snapshot_and_it
     assert "credential" not in json.dumps(statuses)
 
 
-@pytest.mark.parametrize("name", IDS)
+@pytest.mark.parametrize("name", engines.ENGINE_IDS)
 def test_given_a_cancelled_runner_when_each_engine_scans_then_cancellation_propagates(name):
     def runner(*_args):
         raise ScannerCancelled("synthetic")
@@ -422,7 +426,7 @@ def test_given_a_cancelled_runner_when_each_engine_scans_then_cancellation_propa
         engines.external_scans(SNAPSHOT, [name], runner=runner, which=lambda n: "/synthetic/" + n)
 
 
-@pytest.mark.parametrize("name", IDS)
+@pytest.mark.parametrize("name", engines.ENGINE_IDS)
 def test_given_a_completed_engine_when_its_status_is_finished_then_shared_keys_lead_and_fields_merge(
     monkeypatch, name
 ):
