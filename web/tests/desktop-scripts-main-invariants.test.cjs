@@ -662,7 +662,7 @@ describe('Feature: desktop Workbench start-up and quit', () => {
           before('listen', step);
           for (const channel of channels) before(step, channel);
         }
-        for (const channel of channels) before(channel, 'window');
+        // Each channel before the menu, and the menu before the window: so each channel before the window.
         for (const channel of channels) before(channel, 'menu');
         before('menu', 'window');
         before('window', 'loadURL');
