@@ -1,0 +1,646 @@
+'use strict';
+
+/*
+ * The Issue-management tracker surface (web/lib/issue-trackers.cjs, reviewReference and the store in
+ * web/lib/integration-management.cjs, and the management routes), pinned on the code as it is before
+ * the trackers move into adapters. Every transport is a recording fake fetch; nothing reaches a network.
+ *
+ * Scenarios named 'Defect, pinned as it is today:' record behaviour that is wrong and is meant to
+ * change in its own [behaviour] commit; that commit flips them to the new expectation.
+ */
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const express = require('express');
+const trackers = require('../lib/issue-trackers.cjs');
+const { createManagementStore, reviewReference } = require('../lib/integration-management.cjs');
+const { registerManagementRoutes } = require('../lib/routes/management.cjs');
+
+const RAW = Object.freeze({
+  jira: {
+    provider: 'jira',
+    kind: 'tracker',
+    name: 'Jira security',
+    baseUrl: 'https://example.atlassian.net',
+    username: 'security@example.test',
+    project: 'SEC',
+    closeTransitionId: '31',
+    token: 'jira-token',
+  },
+  'azure-boards': {
+    provider: 'azure-boards',
+    kind: 'tracker',
+    name: 'Azure security',
+    organization: 'example',
+    project: 'Web App',
+    token: 'azure-token',
+  },
+  'github-issues': {
+    provider: 'github-issues',
+    kind: 'tracker',
+    name: 'Engineering issues',
+    repository: 'example/application',
+    token: 'github-token',
+  },
+  github: { provider: 'github', kind: 'scm', name: 'GitHub source', token: 'github-scm-token' },
+  'azure-devops': {
+    provider: 'azure-devops',
+    kind: 'scm',
+    name: 'Azure source',
+    organization: 'example',
+    token: 'azure-scm-token',
+  },
+});
+const SERVICENOW = Object.freeze({
+  id: 'servicenow-avit-fixture',
+  provider: 'servicenow-avit',
+  kind: 'tracker',
+  credentialSource: 'servicenow-settings',
+  instance: 'https://example.service-now.com',
+});
+const basic = value => `Basic ${Buffer.from(value).toString('base64')}`;
+const connectionFor = provider => trackers.validateConnection(RAW[provider]);
+
+function recorder(answer = () => new Response('not found', { status: 404 })) {
+  const calls = [];
+  async function fetchImpl(url, options = {}) {
+    calls.push({ url, options, body: options.body ? JSON.parse(options.body) : undefined });
+    return answer(url, options, calls.length);
+  }
+  return { fetchImpl, calls };
+}
+
+const GOLDEN_PROVIDERS = [
+  {
+    id: 'servicenow-avit',
+    label: 'ServiceNow AVIT',
+    kind: 'tracker',
+    credentialSource: 'servicenow-settings',
+    pullOnly: true,
+    fields: [],
+  },
+  {
+    id: 'jira',
+    label: 'Jira Cloud',
+    kind: 'tracker',
+    fields: [
+      {
+        name: 'baseUrl',
+        label: 'Jira site URL',
+        type: 'url',
+        required: true,
+        placeholder: 'https://company.atlassian.net',
+      },
+      { name: 'username', label: 'Account email', required: true },
+      { name: 'project', label: 'Project key', required: true },
+      { name: 'issueType', label: 'Issue type', placeholder: 'Task' },
+      {
+        name: 'closeTransitionId',
+        label: 'False-positive close transition ID',
+        placeholder: 'Workflow transition to a Done status',
+      },
+    ],
+  },
+  {
+    id: 'azure-boards',
+    label: 'Azure Boards',
+    kind: 'tracker',
+    fields: [
+      { name: 'organization', label: 'Organization slug', required: true },
+      { name: 'project', label: 'Project', required: true },
+      { name: 'issueType', label: 'Work item type', placeholder: 'Bug' },
+      { name: 'closeState', label: 'Closed state', placeholder: 'Closed' },
+    ],
+  },
+  {
+    id: 'github-issues',
+    label: 'GitHub Issues',
+    kind: 'tracker',
+    fields: [
+      { name: 'repository', label: 'Repository', required: true, placeholder: 'owner/repository' },
+    ],
+  },
+  {
+    id: 'github',
+    label: 'GitHub',
+    kind: 'scm',
+    fields: [{ name: 'organization', label: 'Organization filter (optional)' }],
+  },
+  {
+    id: 'azure-devops',
+    label: 'Azure DevOps',
+    kind: 'scm',
+    fields: [{ name: 'organization', label: 'Organization slug', required: true }],
+  },
+];
+
+async function routes(t) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-tracker-pins-'));
+  const provider = recorder();
+  const app = express();
+  app.use(express.json());
+  const management = registerManagementRoutes(app, {
+    directory,
+    serviceNowSource: async () => ({ available: false }),
+    integrations: { fetchImpl: provider.fetchImpl },
+  });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  async function call(route, body) {
+    const response = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/management${route}`,
+      {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      },
+    );
+    return { status: response.status, body: await response.json() };
+  }
+  const store = () => management.stores.get(directory);
+  return { call, store, calls: provider.calls };
+}
+
+describe('Feature: Published tracker provider list', () => {
+  it('Scenario: Given the tracker module, when PROVIDERS is serialized, then it equals the golden JSON in order, keys and key order', () => {
+    assert.equal(JSON.stringify(trackers.PROVIDERS), JSON.stringify(GOLDEN_PROVIDERS));
+    assert.equal(Object.isFrozen(trackers.PROVIDERS), true);
+  });
+
+  it('Scenario: Given the management routes, when connections and issue sources are listed, then both publish the same golden provider list', async t => {
+    const { call } = await routes(t);
+    const connections = await call('/connections');
+    const sources = await call('/issue-sources');
+    assert.equal(JSON.stringify(connections.body.providers), JSON.stringify(GOLDEN_PROVIDERS));
+    assert.equal(JSON.stringify(sources.body.providers), JSON.stringify(GOLDEN_PROVIDERS));
+  });
+});
+
+describe('Feature: Tracker connection validation order and defaults', () => {
+  it('Scenario: Given a connection with a bad token and a bad organization slug, when it is validated, then the token error comes first', () => {
+    assert.throws(
+      () =>
+        trackers.validateConnection({
+          ...RAW['azure-boards'],
+          token: 'has space',
+          organization: 'https://evil.test',
+        }),
+      { message: 'Enter an API token without whitespace' },
+    );
+    assert.throws(
+      () =>
+        trackers.validateConnection({ ...RAW['azure-boards'], organization: 'https://evil.test' }),
+      { message: 'Use an organization slug, not a URL' },
+    );
+  });
+
+  it('Scenario: Given a Jira connection with a bad token and a bad site URL, when it is validated, then the token error comes before the Jira error', () => {
+    assert.throws(
+      () =>
+        trackers.validateConnection({
+          ...RAW.jira,
+          token: 'has space',
+          baseUrl: 'https://evil.test',
+        }),
+      { message: 'Enter an API token without whitespace' },
+    );
+    assert.throws(
+      () => trackers.validateConnection({ ...RAW.jira, baseUrl: 'https://evil.test' }),
+      {
+        message: 'Use a Jira Cloud site origin such as https://company.atlassian.net',
+      },
+    );
+  });
+
+  it('Scenario: Given Jira and Azure Boards connections without a type, when validated, then Jira defaults to Task and Azure to Bug and Closed', () => {
+    const { closeTransitionId, ...jira } = RAW.jira;
+    assert.equal(trackers.validateConnection(jira).issueType, 'Task');
+    const azure = trackers.validateConnection(RAW['azure-boards']);
+    assert.equal(azure.issueType, 'Bug');
+    assert.equal(azure.closeState, 'Closed');
+  });
+});
+
+describe('Feature: Probe request shape per provider', () => {
+  const expected = {
+    jira: {
+      url: 'https://example.atlassian.net/rest/api/3/project/SEC',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'ThreatLint',
+        Authorization: basic('security@example.test:jira-token'),
+      },
+    },
+    'azure-boards': {
+      url: 'https://dev.azure.com/example/_apis/projects/Web%20App?api-version=7.1',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'ThreatLint',
+        Authorization: basic(':azure-token'),
+      },
+    },
+    'github-issues': {
+      url: 'https://api.github.com/repos/example/application',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'ThreatLint',
+        Authorization: 'Bearer github-token',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+    },
+    github: {
+      url: 'https://api.github.com/user',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'ThreatLint',
+        Authorization: 'Bearer github-scm-token',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+    },
+    'azure-devops': {
+      url: 'https://dev.azure.com/example/_apis/projects?$top=1&api-version=7.1',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'ThreatLint',
+        Authorization: basic(':azure-scm-token'),
+      },
+    },
+  };
+  for (const [provider, shape] of Object.entries(expected)) {
+    it(`Scenario: Given a ${provider} connection, when testConnection runs, then one GET goes to its probe URL with exactly the pinned headers and no Content-Type`, async () => {
+      const { fetchImpl, calls } = recorder(() => Response.json({}));
+      assert.deepEqual(await trackers.testConnection(connectionFor(provider), { fetchImpl }), {
+        ok: true,
+      });
+      assert.equal(calls.length, 1);
+      const [{ url, options }] = calls;
+      assert.equal(url, shape.url);
+      assert.equal(options.method, 'GET');
+      assert.equal(JSON.stringify(options.headers), JSON.stringify(shape.headers));
+      assert.equal(options.redirect, 'error');
+      assert.ok(options.signal instanceof AbortSignal);
+      assert.equal(options.body, undefined);
+    });
+  }
+
+  it('Scenario: Given the ServiceNow AVIT source, when testConnection runs, then it is refused with 409 before any request', async () => {
+    const { fetchImpl, calls } = recorder();
+    await assert.rejects(trackers.testConnection(SERVICENOW, { fetchImpl }), {
+      status: 409,
+      message: 'Check the current profile’s ServiceNow connection in Settings',
+    });
+    assert.equal(calls.length, 0);
+  });
+});
+
+describe('Feature: Ticket read URL per provider', () => {
+  const cases = [
+    [
+      'jira',
+      'SEC-4',
+      'https://example.atlassian.net/rest/api/3/issue/SEC-4?fields=summary,status,description,priority,labels,issuetype',
+    ],
+    ['github-issues', '7', 'https://api.github.com/repos/example/application/issues/7'],
+    [
+      'azure-boards',
+      '9',
+      'https://dev.azure.com/example/Web%20App/_apis/wit/workitems/9?api-version=7.1',
+    ],
+  ];
+  for (const [provider, id, url] of cases) {
+    it(`Scenario: Given a ${provider} connection, when getIssue runs, then it reads ${url}`, async () => {
+      const { fetchImpl, calls } = recorder();
+      await assert.rejects(trackers.getIssue(connectionFor(provider), id, { fetchImpl }), {
+        status: 502,
+      });
+      assert.deepEqual(
+        calls.map(call => [call.url, call.options.method]),
+        [[url, 'GET']],
+      );
+    });
+  }
+});
+
+describe('Feature: Closure proof reference per provider', () => {
+  it('Scenario: Given each tracker connection, when reviewReference runs, then it equals the golden closure proof', () => {
+    assert.equal(
+      reviewReference(SERVICENOW, 'AVIT0000001'),
+      'https://example.service-now.com#AVIT0000001',
+    );
+    assert.equal(
+      reviewReference(connectionFor('jira'), 'SEC-4'),
+      'https://example.atlassian.net/browse/SEC-4',
+    );
+    assert.equal(reviewReference(connectionFor('github-issues'), '7'), 'example/application#7');
+    assert.equal(reviewReference(connectionFor('azure-boards'), '9'), 'example/Web App#9');
+  });
+
+  it('Scenario: Defect, pinned as it is today: Given an unknown provider, when reviewReference runs, then it returns undefined/undefined#N', () => {
+    assert.equal(
+      reviewReference({ provider: 'gitlab-issues', kind: 'tracker' }, '5'),
+      'undefined/undefined#5',
+    );
+  });
+});
+
+describe('Feature: Pull filters per provider', () => {
+  it('Scenario: Given the ServiceNow AVIT source, when pullFilters runs with an issue type, then only the state is returned', () => {
+    assert.deepEqual(trackers.pullFilters(SERVICENOW, {}), { state: 'all' });
+    assert.deepEqual(trackers.pullFilters(SERVICENOW, { state: 'open', issueType: 'Bug' }), {
+      state: 'open',
+    });
+  });
+
+  it('Scenario: Defect, pinned as it is today: Given an unknown provider, when pullFilters runs, then it returns the state as if supported', () => {
+    assert.deepEqual(trackers.pullFilters({ provider: 'gitlab-issues', kind: 'tracker' }, {}), {
+      state: 'all',
+    });
+  });
+});
+
+describe('Feature: Create reads the new id and records it before readback', () => {
+  const cases = {
+    jira: {
+      created: { key: 'SEC-4' },
+      row: {
+        key: 'SEC-4',
+        fields: { summary: 'A finding', status: { name: 'Open', statusCategory: { key: 'new' } } },
+      },
+      id: 'SEC-4',
+    },
+    'github-issues': {
+      created: { number: 7 },
+      row: { number: 7, title: 'A finding', state: 'open', body: '' },
+      id: '7',
+    },
+    'azure-boards': {
+      created: { id: 9 },
+      row: {
+        id: 9,
+        rev: 1,
+        fields: {
+          'System.TeamProject': 'Web App',
+          'System.Title': 'A finding',
+          'System.State': 'New',
+        },
+      },
+      id: '9',
+    },
+  };
+  for (const [provider, fixture] of Object.entries(cases)) {
+    it(`Scenario: Given a ${provider} create answered with its id field, when createIssue runs, then onCreated receives ${fixture.id} before the readback request`, async () => {
+      const events = [];
+      const { fetchImpl, calls } = recorder((_url, options) => {
+        events.push(options.method);
+        return Response.json(options.method === 'POST' ? fixture.created : fixture.row);
+      });
+      const issue = await trackers.createIssue(
+        connectionFor(provider),
+        { title: 'A finding', body: 'Evidence' },
+        { fetchImpl, onCreated: id => events.push('created:' + id) },
+      );
+      assert.deepEqual(events, ['POST', 'created:' + fixture.id, 'GET']);
+      assert.equal(issue.externalId, fixture.id);
+      assert.equal(calls.length, 2);
+    });
+  }
+});
+
+describe('Feature: Per-provider identity and scope checks as they are today', () => {
+  it('Scenario: Defect, pinned as it is today: Given a GitHub issue row without repository_url, when getIssue runs, then it is accepted', async () => {
+    const { fetchImpl } = recorder(() =>
+      Response.json({ number: 7, title: 'A finding', state: 'open', body: '' }),
+    );
+    const issue = await trackers.getIssue(connectionFor('github-issues'), '7', { fetchImpl });
+    assert.equal(issue.externalId, '7');
+  });
+
+  it('Scenario: Defect, pinned as it is today: Given a Jira issue of another issue type, when getIssue runs, then it is accepted', async () => {
+    const { fetchImpl } = recorder(() =>
+      Response.json({
+        key: 'SEC-4',
+        fields: {
+          summary: 'A finding',
+          issuetype: { name: 'Epic' },
+          status: { name: 'Open', statusCategory: { key: 'new' } },
+        },
+      }),
+    );
+    const issue = await trackers.getIssue(connectionFor('jira'), 'SEC-4', { fetchImpl });
+    assert.equal(issue.issueType, 'Epic');
+  });
+
+  it('Scenario: Given a Jira answer with a key from another project, when getIssue runs, then it is refused with 400, not 502', async () => {
+    const { fetchImpl } = recorder(() => Response.json({ key: 'OTHER-4', fields: {} }));
+    await assert.rejects(trackers.getIssue(connectionFor('jira'), 'SEC-4', { fetchImpl }), {
+      status: 400,
+      message: 'Use Jira issue keys in this connection’s project',
+    });
+  });
+});
+
+describe('Feature: Unknown, misspelled, mismatched or tampered tracker connections', () => {
+  const unknown = {
+    id: 'unknown-fixture',
+    provider: 'gitlab-issues',
+    kind: 'tracker',
+    name: 'Unknown',
+    token: 'unknown-token',
+  };
+
+  it('Scenario: Defect, pinned as it is today: Given a gitlab-issues tracker row, when testConnection, getIssue and createIssue run, then each sends Bearer <token> to https://dev.azure.com/undefined', async () => {
+    const { fetchImpl, calls } = recorder();
+    await assert.rejects(trackers.testConnection(unknown, { fetchImpl }), { status: 502 });
+    await assert.rejects(trackers.getIssue(unknown, '5', { fetchImpl }), { status: 502 });
+    await assert.rejects(trackers.createIssue(unknown, { title: 'T', body: 'B' }, { fetchImpl }), {
+      status: 502,
+    });
+    assert.deepEqual(
+      calls.map(call => [call.url, call.options.headers.Authorization]),
+      [
+        [
+          'https://dev.azure.com/undefined/_apis/projects?$top=1&api-version=7.1',
+          'Bearer unknown-token',
+        ],
+        [
+          'https://dev.azure.com/undefined/undefined/_apis/wit/workitems/5?api-version=7.1',
+          'Bearer unknown-token',
+        ],
+        [
+          'https://dev.azure.com/undefined/undefined/_apis/wit/workitems/$undefined?api-version=7.1',
+          'Bearer unknown-token',
+        ],
+      ],
+    );
+  });
+
+  it('Scenario: Defect, pinned as it is today: Given a jira connection whose kind is scm, when testConnection runs, then it is probed as Jira with its Basic credential', async () => {
+    const { fetchImpl, calls } = recorder(() => Response.json({}));
+    await trackers.testConnection({ ...connectionFor('jira'), kind: 'scm' }, { fetchImpl });
+    assert.deepEqual(
+      calls.map(call => call.url),
+      ['https://example.atlassian.net/rest/api/3/project/SEC'],
+    );
+  });
+
+  it('Scenario: Given a saved row whose provider is not a string, when testConnection runs, then no request is made and the caller gets the generic 502', async () => {
+    const { fetchImpl, calls } = recorder();
+    await assert.rejects(trackers.testConnection({ ...unknown, provider: 7 }, { fetchImpl }), {
+      status: 502,
+      message:
+        'Issue provider request failed or timed out. Check connection settings and provider availability.',
+    });
+    assert.equal(calls.length, 0);
+  });
+
+  it('Scenario: Defect, pinned as it is today: Given a saved Jira row whose baseUrl was edited on disk to another origin, when testConnection, getIssue and createIssue run, then each sends the Basic credential there', async t => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-tracker-tamper-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const store = createManagementStore(directory);
+    const saved = store.upsert(RAW.jira);
+    store.state.connections[0].baseUrl = 'https://evil.example';
+    store.save();
+    const connection = createManagementStore(directory).connection(saved.id);
+    const { fetchImpl, calls } = recorder();
+    await assert.rejects(trackers.testConnection(connection, { fetchImpl }));
+    await assert.rejects(trackers.getIssue(connection, 'SEC-4', { fetchImpl }));
+    await assert.rejects(
+      trackers.createIssue(connection, { title: 'T', body: 'B' }, { fetchImpl }),
+    );
+    assert.equal(calls.length, 3);
+    for (const call of calls) {
+      assert.equal(new URL(call.url).origin, 'https://evil.example');
+      assert.equal(call.options.headers.Authorization, basic('security@example.test:jira-token'));
+    }
+  });
+
+  it('Scenario: Defect, pinned as it is today: Given an unknown-provider tracker row, when its tickets are imported, then the route answers 200 with an error per id after an Azure request', async t => {
+    const { call, store, calls } = await routes(t);
+    const saved = await call('/connections', RAW['github-issues']);
+    store().state.connections[0].provider = 'gitlab-issues';
+    const imported = await call('/findings/import', {
+      connectionId: saved.body.connection.id,
+      ids: ['5', '6'],
+    });
+    assert.equal(imported.status, 200);
+    assert.deepEqual(imported.body, {
+      findings: [],
+      errors: [
+        {
+          id: '5',
+          error: 'Issue provider returned HTTP 404. Check permissions and workflow settings.',
+        },
+        {
+          id: '6',
+          error: 'Issue provider returned HTTP 404. Check permissions and workflow settings.',
+        },
+      ],
+    });
+    assert.deepEqual(
+      calls.map(item => [new URL(item.url).origin, item.options.headers.Authorization]),
+      [
+        ['https://dev.azure.com', 'Bearer github-token'],
+        ['https://dev.azure.com', 'Bearer github-token'],
+      ],
+    );
+  });
+
+  it('Scenario: Given an unknown-provider tracker row, when it is pulled, then its source result says Choose a supported issue source and no request is made', async t => {
+    const { call, store, calls } = await routes(t);
+    const saved = await call('/connections', RAW['github-issues']);
+    store().state.connections[0].provider = 'gitlab-issues';
+    const pulled = await call('/findings/pull', {
+      sources: [{ connectionId: saved.body.connection.id }],
+    });
+    assert.equal(pulled.status, 200);
+    assert.deepEqual(pulled.body.sources, [
+      {
+        connectionId: saved.body.connection.id,
+        provider: 'gitlab-issues',
+        imported: 0,
+        nextCursor: null,
+        error: 'Choose a supported issue source',
+      },
+    ]);
+    assert.equal(calls.length, 0);
+  });
+
+  it('Scenario: Given an unknown-provider row in the store, when connections are listed, then it is listed without throwing and without field keys', async t => {
+    const { call, store } = await routes(t);
+    await call('/connections', RAW['github-issues']);
+    store().state.connections[0].provider = 'gitlab-issues';
+    const listed = await call('/connections');
+    assert.equal(listed.status, 200);
+    assert.deepEqual(Object.keys(listed.body.connections[0]), [
+      'id',
+      'name',
+      'kind',
+      'provider',
+      'enabled',
+      'isDefault',
+      'hasToken',
+      'updatedAt',
+    ]);
+    assert.equal(listed.body.connections[0].provider, 'gitlab-issues');
+  });
+});
+
+describe('Feature: Destination lock for connections with ticket history', () => {
+  const moves = [
+    ['jira', 'baseUrl', 'https://other.atlassian.net'],
+    ['jira', 'project', 'OPS'],
+    ['github-issues', 'repository', 'example/other'],
+    ['azure-boards', 'organization', 'other'],
+    ['azure-boards', 'project', 'Other'],
+  ];
+  for (const [provider, field, value] of moves) {
+    it(`Scenario: Given a ${provider} connection with ticket history, when its ${field} changes, then the save is refused with 409`, () => {
+      const store = createManagementStore(null);
+      const saved = store.upsert(RAW[provider]);
+      store.state.findings.push({ id: 'row', connectionId: saved.id });
+      assert.throws(() => store.upsert({ ...RAW[provider], id: saved.id, [field]: value }), {
+        status: 409,
+        message:
+          'This connection has ticket history. Add a new named connection to change its destination.',
+      });
+      assert.equal(
+        store.upsert({ ...RAW[provider], id: saved.id, name: 'Renamed' }).name,
+        'Renamed',
+      );
+    });
+  }
+});
+
+describe('Feature: Pull cursors are bound to the source scope', () => {
+  for (const field of [
+    'instance',
+    'baseUrl',
+    'organization',
+    'project',
+    'repository',
+    'issueType',
+    'closeState',
+  ]) {
+    it(`Scenario: Given a pull cursor, when the connection's ${field} changes, then the cursor is refused`, () => {
+      const store = createManagementStore(null);
+      const connection = { id: 'c1', provider: 'jira', kind: 'tracker' };
+      const filters = { state: 'all' };
+      const cursor = store.pullCursor(connection, filters, 'next');
+      assert.equal(store.readPullCursor(connection, filters, cursor), 'next');
+      assert.throws(
+        () => store.readPullCursor({ ...connection, [field]: 'changed' }, filters, cursor),
+        {
+          message: 'Issue pull filters or source changed; start this source again',
+        },
+      );
+    });
+  }
+});
