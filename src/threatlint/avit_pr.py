@@ -574,6 +574,16 @@ def create_fix_pr(
         return publish_gitlab(
             avit, verdict, repo, canonical, patch, head, changes, tree, avit_label
         )
+    return _publish_azure_devops(
+        avit, verdict, repo, canonical, patch, head, changes, tree, avit_label, profile=profile
+    )
+
+
+def _publish_azure_devops(
+    avit, verdict, repo, canonical, patch, head, changes, tree, avit_label, *, profile
+) -> dict:
+    """Create or reuse the Azure DevOps fix PR over REST with the service-account PAT."""
+    target_ref = "refs/heads/" + canonical["branch"]
     from .ado_login import AdoLoginError, service_account_pat
 
     try:
