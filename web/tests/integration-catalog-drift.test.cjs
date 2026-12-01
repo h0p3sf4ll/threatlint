@@ -4,7 +4,10 @@
  * The literal provider lists and maps in web/ that a scenario below names, the #scm-provider options, the
  * Settings provider radios and the MCP provider enums are compared with src/threatlint/data/integrations.json.
  * The copies stay literals on purpose (gates with defaults route credentials, MCP schemas and pinned
- * responses are published bytes); this test names each of those copies that a catalog edit leaves behind.
+ * responses are published bytes); this test names each of those copies that a catalog edit leaves behind. The
+ * Workbench model provider lists in lib/ derive from the frozen registry in lib/model-providers.cjs, itself a
+ * literal gate, so the registry and the running values are compared here; model-provider-conformance.test.cjs
+ * holds each provider's reviewed contract.
  * It covers lists, not dispatch: the source-manager dispatch is one adapter per provider in lib/scm-providers,
  * held by scm-adapter-conformance.test.cjs instead; SAVED_TOKEN_NAMES is checked only as a subset, and the
  * ensemble provider selects in index.html (a chosen subset) are not compared. CONTRIBUTING.md says how to find
