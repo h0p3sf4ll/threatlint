@@ -595,4 +595,21 @@ describe('Feature: cancelling AWS sign-in stops the whole process tree', () => {
       assert.deepEqual(windows.originalKills, ['SIGTERM']);
     },
   );
+
+  for (const platform of ['linux', 'win32']) {
+    for (const end of ['cancel', 'close']) {
+      it(
+        `Scenario: Given a test's own spawnImpl whose stand-in child has a process id, when ` +
+          `sign-in ends by ${end} on ${platform}, then only the stand-in's own kill is called ` +
+          'and no process group is signalled and no taskkill is started',
+        async t => {
+          const result = await endSignIn(t, platform, { standIn: true, end });
+          assert.equal(result.spawned.length, 1);
+          assert.deepEqual(result.originalKills, ['SIGTERM']);
+          assert.deepEqual(result.signals, []);
+          assert.deepEqual(result.treeKills, []);
+        },
+      );
+    }
+  }
 });
