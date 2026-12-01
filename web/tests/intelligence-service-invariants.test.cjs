@@ -255,12 +255,11 @@ describe('Feature: composites are read only through their own workspace', () => 
     assert.deepEqual(await call('preview_composite_servicenow', args), notFound);
   });
 
-  it('Scenario: Defect, pinned as it is today: Given a hand-edited composite whose contributor belongs to another repo when HTTP reads it then it is returned with 200', async t => {
-    const { intelligence, composite, findings } = foreignContributor(t);
+  it('Scenario: Given a hand-edited composite whose contributor belongs to another repo when HTTP reads it then 404 names the finding and the composite is not returned', async t => {
+    const { intelligence, composite } = foreignContributor(t);
     const api = await http(t, intelligence);
     const read = await api.get(`/api/intelligence/composites/${composite.id}?sessionId=shop`);
-    assert.equal(read.status, 200);
-    assert.ok(read.body.contributors.some(node => node.findingId === findings[2].id));
+    assert.deepEqual(read, { status: 404, body: notFound });
   });
 
   it('Scenario: Given a hand-edited composite whose contributor belongs to another repo when HTTP previews it for ServiceNow then 404 names the finding and nothing is exported', async t => {
@@ -283,12 +282,11 @@ describe('Feature: composites are read only through their own workspace', () => 
     assert.deepEqual(preview, { status: 404, body: notFound });
   });
 
-  it('Scenario: Defect, pinned as it is today: Given a hand-edited composite whose contributor is missing from the ledger when HTTP reads it then it is returned with 200', async t => {
+  it('Scenario: Given a hand-edited composite whose contributor is missing from the ledger when HTTP reads it then 404 names the finding and the composite is not returned', async t => {
     const { intelligence, composite } = missingContributor(t);
     const api = await http(t, intelligence);
     const read = await api.get(`/api/intelligence/composites/${composite.id}?sessionId=shop`);
-    assert.equal(read.status, 200);
-    assert.ok(read.body.contributors.some(node => node.findingId === 'finding-not-in-ledger'));
+    assert.deepEqual(read, { status: 404, body: notFound });
   });
 
   it('Scenario: Given a hand-edited composite whose contributor is missing from the ledger when MCP reads or previews it then the finding is not found', async t => {

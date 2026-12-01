@@ -105,9 +105,13 @@ function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
       { status: 201 },
     ),
   );
+  // A read and a preview both pass the chain through contributorsInWorkspace, as MCP get_composite does,
+  // so a hand-edited chain never returns another workspace's finding or one the ledger lacks.
   app.get(
     '/api/intelligence/composites/:id',
-    handle(req => composite(req)),
+    handle(req =>
+      contributorsInWorkspace(intelligence, composite(req), () => session(req).repoPath),
+    ),
   );
   app.post(
     '/api/intelligence/composites/:id/servicenow-preview',
