@@ -292,6 +292,13 @@ BENCHES: tuple[Bench, ...] = (
         _wall("cli-gitlab-status", ["-m", "threatlint", "gitlab", "status", "--json"]),
     ),
     Bench(
+        "runtime-workbench-import",
+        "ms",
+        "Importing threatlint.runtime_workbench, which the Workbench spawns for each runtime "
+        "sandbox operation",
+        _wall("runtime-workbench-import", ["-c", "import threatlint.runtime_workbench"]),
+    ),
+    Bench(
         "pdf-long-token",
         "ms",
         "md_to_pdf: a report with a 2,000-char token, a 2,000-char code line and a 600-char title",
