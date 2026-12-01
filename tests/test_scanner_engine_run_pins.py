@@ -390,9 +390,11 @@ def test_given_semgrep_settings_when_all_engines_run_then_only_semgrep_gets_them
 
 
 UNKNOWN_NAMES = ["bogus", "trivyy", "Semgrep", " trivy", "trivy ", "", "MOBSF", "mobsfscan"]
+# Not a name at all: an unhashable list or dict is refused the same way, never as a TypeError.
+UNHASHABLE = [["trivy"], {"trivy": "trivy"}]
 
 
-@pytest.mark.parametrize("name", UNKNOWN_NAMES)
+@pytest.mark.parametrize("name", UNKNOWN_NAMES + UNHASHABLE)
 def test_given_an_unknown_engine_name_when_run_then_it_is_refused_and_nothing_runs(
     monkeypatch, name
 ):
@@ -403,7 +405,7 @@ def test_given_an_unknown_engine_name_when_run_then_it_is_refused_and_nothing_ru
     assert fake.calls == []
 
 
-@pytest.mark.parametrize("name", UNKNOWN_NAMES)
+@pytest.mark.parametrize("name", UNKNOWN_NAMES + UNHASHABLE)
 def test_given_an_unknown_engine_name_when_provenance_is_read_then_it_is_refused(name):
     with pytest.raises(ScannerError) as raised:
         engines.engine_provenance(name, '{"Version": "1.2.3"}')

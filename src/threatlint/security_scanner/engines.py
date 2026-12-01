@@ -60,11 +60,12 @@ class EngineSpec:
 
 
 def engine_spec(engine: str) -> EngineSpec:
-    """Fail closed: an unknown or misspelled engine never falls through to another engine."""
-    try:
-        return ENGINES[engine]
-    except KeyError:
+    """Fail closed: an unknown or misspelled engine, or anything that is not a str, never falls through to
+    another engine and is refused with the same ScannerError."""
+    spec = ENGINES.get(engine) if isinstance(engine, str) else None
+    if spec is None:
         raise ScannerError("Unknown scanner engine") from None
+    return spec
 
 
 def reviewed_trivy_policy(root: str) -> dict:
