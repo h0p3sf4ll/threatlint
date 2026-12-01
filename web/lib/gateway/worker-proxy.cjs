@@ -6,8 +6,12 @@ const { requiredPermission } = require('../rbac.cjs');
 /**
  * The gateway's two proxies to a signed-in profile's worker: forward (HTTP, the last middleware before
  * the error handler) and upgrade (the server's WebSocket upgrade listener). Both lease the worker,
- * check the session and role again after the lease, and send only the worker's own token and
- * internal Host and Origin. A WebSocket is tracked for the tunnel sweep before the worker is leased.
+ * check the session and role again after the lease. workerHeaders strips Cookie, Authorization,
+ * Forwarded/X-Forwarded-* and the client's X-Threatlint-* headers, adds the worker's own token as
+ * X-Threatlint-Worker, and rewrites Host (and Origin, when the client sent one) to the worker's
+ * loopback address. Every other client header, hop-by-hop and proxy headers included, passes
+ * through to the worker as it does today (pinned in web/tests/gateway-boundary-pins.test.cjs).
+ * A WebSocket is tracked for the tunnel sweep before the worker is leased.
  * allowed(req) is the gateway's origin guard and origin its own URL.
  */
 function createWorkerProxy({
