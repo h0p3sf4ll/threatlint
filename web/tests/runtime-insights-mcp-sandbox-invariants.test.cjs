@@ -1387,6 +1387,25 @@ describe('Feature: the decoded Basic pair of a headers profile is a secret', () 
     assert.equal(scan.coverage.isolation, redacted);
   });
 
+  // One empty side still leaves a credential: the decoded text, and the password when it is not empty.
+  for (const [label, decoded, echo, redacted] of [
+    [
+      'an empty user',
+      ':s3cret',
+      'pair :s3cret password s3cret end',
+      'pair <redacted credential> password <redacted credential> end',
+    ],
+    ['an empty password', 'dev:', 'pair dev: end', 'pair <redacted credential> end'],
+  ]) {
+    it(`Scenario: Given a headers profile whose Basic pair decodes to ${label} when the result echoes it then the nonempty credentials are redacted`, async () => {
+      const { runtime, children } = harness();
+      const encoded = Buffer.from(decoded).toString('base64');
+      const { id } = await runtime.start(config({ auth: decodedHeaders(encoded) }));
+      complete(children[0], result({ isolation: echo }));
+      assert.equal(runtime.get(id).coverage.isolation, redacted);
+    });
+  }
+
   // Buffer.from(text, 'base64') would drop the '*', or read '-_' as '+/', and still decode the pair.
   const lenient = Buffer.from(DECODED_PAIR).toString('base64').replace(/=+$/, '');
   for (const [label, encoded, echo] of [
