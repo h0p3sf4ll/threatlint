@@ -275,7 +275,8 @@ BENCHES: tuple[Bench, ...] = (
         "cli-help",
         "ms",
         "threatlint --help: top-level help (literal help lines plus the plugin registry); "
-        "cli-import and cli-gitlab-status are the floor every command pays",
+        "cli-import is the floor every command pays; "
+        "cli-gitlab-status is a typical fast command on top of it",
         _wall("cli-help", ["-m", "threatlint", "--help"]),
     ),
     Bench(
