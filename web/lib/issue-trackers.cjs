@@ -1,8 +1,9 @@
 'use strict';
 
 const { HttpError } = require('./http.cjs');
+const transport = require('./trackers/transport.cjs');
+const { PAGE_SIZE, ORGANIZATION, text, input, segment } = require('./trackers/shared.cjs');
 
-const MAX_RESPONSE = 4 * 1024 * 1024;
 const PROVIDERS = Object.freeze([
   {
     id: 'servicenow-avit',
@@ -67,24 +68,7 @@ const PROVIDERS = Object.freeze([
   },
 ]);
 
-function text(value, max = 300) {
-  return String(value ?? '')
-    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
-    .slice(0, max);
-}
-function input(value, label, max = 200, optional = false) {
-  if (optional && (value === undefined || value === '')) return '';
-  if (
-    typeof value !== 'string' ||
-    !value.trim() ||
-    value.length > max ||
-    /[\p{Cc}\p{Cf}]/u.test(value)
-  )
-    throw new HttpError(`Enter a valid ${label}`);
-  return value.trim();
-}
 const JIRA_HOST = /^[a-z0-9][a-z0-9-]*\.atlassian\.net$/;
-const ORGANIZATION = /^[A-Za-z0-9][A-Za-z0-9-]{0,49}$/;
 const JIRA_PROJECT = /^[A-Z][A-Z0-9_]{1,39}$/;
 const GITHUB_REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/;
 /**
@@ -155,9 +139,6 @@ function ticketSource(connection) {
   if (supported(connection).kind !== 'tracker')
     throw new HttpError('Choose a supported issue source');
 }
-function segment(value) {
-  return encodeURIComponent(value);
-}
 function validateConnection(raw, previous = null) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     throw new HttpError('Enter connection settings');
@@ -227,12 +208,6 @@ function endpoint(connection, suffix) {
   if (connection.provider === 'github') return 'https://api.github.com' + suffix;
   return 'https://dev.azure.com/' + segment(connection.organization) + suffix;
 }
-/** The URL a request goes to, checked against the static host policy inside request()'s try. */
-function target(connection, suffix) {
-  const url = endpoint(connection, suffix);
-  if (!hostAllowed(connection.provider, new URL(url))) throw new Error('Outside the host policy');
-  return url;
-}
 function headers(connection) {
   return {
     Accept: 'application/json',
@@ -246,70 +221,16 @@ function headers(connection) {
     ...(connection.provider.startsWith('github') ? { 'X-GitHub-Api-Version': '2022-11-28' } : {}),
   };
 }
-async function responseJson(response) {
-  if (Number(response.headers?.get?.('content-length') || 0) > MAX_RESPONSE)
-    throw new HttpError('Provider response is too large', 502);
-  let body = '';
-  if (response.body?.getReader) {
-    const reader = response.body.getReader();
-    const chunks = [];
-    let size = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.length;
-        if (size > MAX_RESPONSE) throw new HttpError('Provider response is too large', 502);
-        chunks.push(value);
-      }
-    } finally {
-      reader.releaseLock();
-    }
-    body = Buffer.concat(chunks).toString('utf8');
-  } else if (typeof response.text === 'function') body = await response.text();
-  else return response.json();
-  if (Buffer.byteLength(body) > MAX_RESPONSE)
-    throw new HttpError('Provider response is too large', 502);
-  if (!body.trim()) return {};
-  try {
-    return JSON.parse(body);
-  } catch {
-    throw new HttpError('Provider returned an invalid JSON response', 502);
-  }
-}
-async function request(connection, suffix, options = {}, fetchImpl = fetch) {
-  let response;
-  try {
-    response = await fetchImpl(target(connection, suffix), {
-      method: options.method || 'GET',
-      headers: {
-        ...headers(connection),
-        ...(options.body !== undefined
-          ? { 'Content-Type': options.contentType || 'application/json' }
-          : {}),
-      },
-      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-      redirect: 'error',
-      signal: options.signal
-        ? AbortSignal.any([AbortSignal.timeout(15_000), options.signal])
-        : AbortSignal.timeout(15_000),
-    });
-  } catch {
-    throw new HttpError(
-      'Issue provider request failed or timed out. Check connection settings and provider availability.',
-      502,
-    );
-  }
-  if (!response.ok)
-    throw Object.assign(
-      new HttpError(
-        `Issue provider returned HTTP ${response.status}. Check permissions and workflow settings.`,
-        response.status === 401 || response.status === 403 ? 403 : 502,
-      ),
-      { upstreamStatus: response.status },
-    );
-  const data = await responseJson(response);
-  return options.includeHeaders ? { data, headers: response.headers } : data;
+function request(connection, suffix, options = {}, fetchImpl = fetch) {
+  return transport.request(
+    () => ({
+      url: endpoint(connection, suffix),
+      headers: headers(connection),
+      allows: url => hostAllowed(connection.provider, url),
+    }),
+    options,
+    fetchImpl,
+  );
 }
 function adf(body) {
   return {
@@ -600,7 +521,6 @@ async function closeIssue(connection, id, note, { fetchImpl, onClosed } = {}) {
   return after;
 }
 
-const PAGE_SIZE = 100;
 function pullFilters(connection, raw = {}) {
   ticketSource(connection);
   if (
