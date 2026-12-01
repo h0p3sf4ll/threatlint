@@ -119,8 +119,9 @@ def checkout_failure(stderr, target):
     ):
         from threatlint.scm import registry  # noqa: PLC0415 - kept off the CLI start-up path
 
-        # dast's generic 'git' arrives from a GitHub Enterprise Server host, so the GitHub text is the right one.
-        spec = registry.find(target["scm"]) or registry.spec_for("github")
+        # dast gives 'git' to every https host that is not github.com, and its checkout uses the GitHub credential
+        # (registry.for_checkout), so the GitHub text is the right one; for_hint gives it to any other id too.
+        spec = registry.for_hint(target["scm"])
         hint = spec.withheld_hint(target.get("organization", ""))
         return spec.auth_failure_hint + (f" {hint}" if hint else "")
     if re.search(

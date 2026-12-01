@@ -1,6 +1,8 @@
 """The closed list of SCM adapters, in catalog order. Plugins cannot add one: an adapter receives Git credentials.
 
-An unknown or misspelled id or SCM Tool finds nothing; it is never routed to a default adapter.
+An unknown or misspelled id or SCM Tool finds nothing: no adapter's credential, Git header host or fix-PR
+publisher is ever chosen for it by default. The one default is for_hint, which hands out the GitHub adapter's
+hint text (auth-failure, login and withheld hints) and never a credential.
 """
 
 from __future__ import annotations
@@ -52,6 +54,13 @@ def for_checkout(scm_id: object) -> ScmSpec | None:
     is the configured GitHub host's, and its header stays scoped to that configured host (git_host), never to
     the host the clone URL names. Any other id is find(scm_id): an unknown id still finds nothing."""
     return find("github" if scm_id == "git" else scm_id)
+
+
+def for_hint(scm_id: object) -> ScmSpec:
+    """The adapter whose hint text a message for this scm id shows: its own, or the GitHub adapter's for any other
+    value (dast's generic 'git' among them). Text only: read auth_failure_hint, login_hint and withheld_hint from
+    it, never credential or git_host, which come from for_checkout and find nothing for an unknown id."""
+    return find(scm_id) or SCMS["github"]
 
 
 def spec_for(scm_id: object) -> ScmSpec:

@@ -129,6 +129,19 @@ def test_given_an_unknown_id_when_a_checkout_adapter_is_asked_then_nothing_is_fo
     assert registry.for_checkout(value) is None
 
 
+@pytest.mark.parametrize("scm_id", list(registry.SCMS))
+def test_given_a_registered_id_when_hint_text_is_asked_then_it_is_that_ids_own_adapter(scm_id):
+    assert registry.for_hint(scm_id) is registry.SCMS[scm_id]
+
+
+@pytest.mark.parametrize("value", ["git", "perforce", "Github", "", None, 7, ["github"]])
+def test_given_any_other_id_when_hint_text_is_asked_then_it_is_the_github_adapters_text_only(value):
+    # Hint text only: the credential and its header host come from for_checkout, which finds nothing for these
+    # (except dast's 'git').
+    assert registry.for_hint(value) is registry.SCMS["github"]
+    assert registry.find(value) is None
+
+
 @pytest.mark.parametrize("value", ["perforce", "", "  ", None, 7, "git"])
 def test_given_an_unknown_scm_tool_when_looked_up_then_nothing_is_found(value):
     assert registry.for_tool(value) is None
