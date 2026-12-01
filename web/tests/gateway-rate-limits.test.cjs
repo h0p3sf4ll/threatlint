@@ -5,7 +5,7 @@
  * responses: the per-IP sign-in budget, per-actor operation budgets, the key cap and the admission of at
  * most four concurrent sign-ins.
  */
-const { describe, it } = require('node:test');
+const { describe, it, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { createRateLimiter } = require('../lib/gateway/rate-limits.cjs');
@@ -114,6 +114,16 @@ describe('Feature: the gateway rate limiter', () => {
     assert.equal(limiter.limit(request(), 'member-search', 'profile-new'), false);
     time += 15 * 60_000;
     assert.equal(limiter.limit(request(), 'member-search', 'profile-new'), true);
+  });
+
+  it('Scenario: Given no injected clock when Date is mocked after the limiter was created then the limiter reads the mocked Date at call time, as the gateway always did', t => {
+    const limiter = createRateLimiter();
+    mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    t.after(() => mock.timers.reset());
+    for (let index = 0; index < 100; index++) limiter.limit(request());
+    assert.equal(limiter.limit(request()), false);
+    mock.timers.tick(15 * 60_000);
+    assert.equal(limiter.limit(request()), true);
   });
 
   it('Scenario: Given two limiters when one is exhausted then the other keeps its own budget and pending count', () => {

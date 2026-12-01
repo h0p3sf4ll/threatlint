@@ -5,10 +5,10 @@
  * verified profile, in 15-minute buckets, at most 10000 live buckets, and at most four sign-ins in flight.
  *
  * Each createRateLimiter() call owns its buckets and pending sign-ins; createWebApp makes one per gateway,
- * so two gateways in one process never share a budget. `now` is the clock (Date.now unless a test injects
- * one); the gateway passes none.
+ * so two gateways in one process never share a budget. `now` is the clock (Date.now, read at call time,
+ * unless a test injects one); the gateway passes none.
  */
-function createRateLimiter({ now: clock = Date.now } = {}) {
+function createRateLimiter({ now: clock = () => Date.now() } = {}) {
   const buckets = new Map();
   let authPending = 0;
   function limit(req, operation = 'signin', actorId) {
