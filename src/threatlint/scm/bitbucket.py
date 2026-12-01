@@ -57,16 +57,19 @@ def build_server_target(
         raise error_type(
             "The AVIT needs a valid Project Name (project key) and Repository for Bitbucket Data Center"
         )
-    quote = lambda value: urllib.parse.quote(value, safe="")  # noqa: E731
     return {
         "scm": "bitbucket-server",
-        "clone_url": f"{base}/scm/{quote(key.lower())}/{quote(repo)}.git",
-        "web_url": f"{base}/projects/{quote(key)}/repos/{quote(repo)}",
+        "clone_url": f"{base}/scm/{_quote(key.lower())}/{_quote(repo)}.git",
+        "web_url": f"{base}/projects/{_quote(key)}/repos/{_quote(repo)}",
         "branch": branch,
         "name": repo,
         "organization": base,
         "project": key,
     }
+
+
+def _quote(value: str) -> str:
+    return urllib.parse.quote(value, safe="")
 
 
 def cloud_credential(organization: str = "", *, run_tool) -> tuple[str, str]:
