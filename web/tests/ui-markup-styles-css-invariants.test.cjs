@@ -280,6 +280,7 @@ describe('Feature: one cascade layer, with utilities and late rules left unlayer
         .map(declaration => [rule.file, layered(rule), rule.selector, declaration.property]),
     );
     assert.deepEqual(important, [
+      ['styles.css', false, '.hidden,[hidden]', 'display'],
       ['styles.css', false, '.fp-task-avits', 'padding'],
       [
         'styles.css',
@@ -314,18 +315,18 @@ describe('Feature: hidden elements stay hidden whatever their component display 
     assert.deepEqual(rule.declarations, [{ property: 'display', value: 'none', important: true }]);
   });
 
-  // Defect, pinned as it is today: the .hidden class has no forced priority, so a later
-  // unlayered display rule of equal specificity (.fp-run{display:flex}) shows a "hidden" run
-  // card; controls.css patches that single case.
-  it('Scenario: Given the .hidden class when compared with .fp-run then only a patch wins', () => {
+  it('Scenario: Given the .hidden class when compared with .fp-run then the forced class wins', () => {
     const { rules } = SHEETS.get('styles.css');
     const utility = ruleWith('styles.css', '.hidden,[hidden]');
-    const none = [{ property: 'display', value: 'none', important: false }];
+    const none = [{ property: 'display', value: 'none', important: true }];
     assert.deepEqual(utility.declarations, none);
     const run = ruleWith('styles.css', '.fp-run');
     assert.equal(layered(run), false);
     assert.equal(value(run, 'display'), 'flex');
-    assert.ok(rules.indexOf(run) > rules.indexOf(utility), '.fp-run comes later and wins');
+    assert.ok(rules.indexOf(run) > rules.indexOf(utility), '.fp-run comes later, but not forced');
+    const card = parseHtml('<section class="fp-run hidden"></section>').children[0];
+    assert.deepEqual(outranksHidden(card), []);
+    // The controls.css patch for this one case is still there; the next step removes it.
     assert.equal(value(ruleWith('controls.css', '.fp-run.hidden'), 'display'), 'none');
   });
 
@@ -654,7 +655,7 @@ describe('Feature: what outranks the hidden class, element by element', () => {
 
   it(
     'Scenario: Given every element that carries the hidden class when the stylesheets are ' +
-      'ranked then only the API-key label and the false-positive run card outrank it',
+      'ranked then no display rule outranks it',
     () => {
       const tree = parseHtml(readPublic('index.html'));
       const nodes = [...walk(tree)];
@@ -727,18 +728,11 @@ describe('Feature: what outranks the hidden class, element by element', () => {
         })
         .sort(([left], [right]) => left.localeCompare(right));
       assert.equal(table.length, 25);
-      // Defect, pinned as it is today: .hidden is not forced, so two later, unlayered display
-      // rules show a "hidden" element. The API-key label stays visible for Claude Code and
-      // Codex, and the run card relies on the .fp-run.hidden patch in controls.css.
+      // .hidden is forced, so no display rule beats it. Before, two rows did: #api-key-label
+      // ('.settings-card label:not(.checkbox-label)') and #fpreview-run ('.fp-run').
       assert.deepEqual(
         table.filter(([, winners]) => winners.length),
-        [
-          [
-            '#api-key-label',
-            ['styles.css .settings-card label:not(.checkbox-label) {display:block}'],
-          ],
-          ['#fpreview-run', ['styles.css .fp-run {display:flex}']],
-        ],
+        [],
       );
     },
   );
