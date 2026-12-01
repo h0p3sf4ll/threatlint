@@ -281,7 +281,11 @@ def test_given_a_payload_with_errors_when_each_engine_scans_then_partial_follows
 
 
 @pytest.mark.parametrize("name", IDS)
-def test_given_each_spec_when_it_normalizes_then_it_returns_findings_and_an_exception_count(name):
+def test_given_each_spec_when_it_normalizes_then_it_returns_findings_and_an_exception_count(
+    monkeypatch, name
+):
+    # MobSF's normalize reads the reviewed-exception manifest named here; the real environment never applies.
+    monkeypatch.delenv("THREATLINT_REVIEWED_TRIVY_POLICY", raising=False)
     spec = engines.ENGINES[name]
     payload = ENGINE_FIXTURES[name]["payload"]([("inside", "app/Main.java")])
     findings, excepted = spec.normalize(payload, "/snapshot", SNAPSHOT)
