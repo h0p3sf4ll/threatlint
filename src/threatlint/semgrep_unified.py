@@ -9,6 +9,10 @@ unambiguous (no pack or project-tag exception touches the rule). Every write is:
 
 A failed write carries `rollback` (the original bundle and the If-Match to restore it) on the raised error.
 Callers inject `call` (semgrep_platform.call), `same_rule`, and `error_type` so this module has no I/O of its own.
+
+It also owns the per-policy Unified operations that semgrep_policies dispatches to: replace_original,
+disable_original and find_tuning. semgrep_policies passes `same_rule` and `tunes` in, so this module imports no
+other Threatlint module.
 """
 
 from __future__ import annotations
@@ -314,3 +318,109 @@ def apply(
             **({"previous": previous} if previous else {}),
         }
     ]
+
+
+def replace_original(
+    token, dep, policy, original_rule, tuned_path, project, mode, *, call, same_rule, error_type
+):
+    changes = []
+    bundle = policy["snapshot"]["bundle"]
+    check_scope(
+        bundle,
+        project,
+        [original_rule, tuned_path],
+        same_rule=same_rule,
+        error_type=error_type,
+    )
+    if mode != "include":
+        raise error_type(
+            "Unified detection policies do not support legacy MODE_MONITOR; "
+            "explicit mode='include' opts into project-scoped detection only"
+        )
+    active = enabled(bundle, project, same_rule=same_rule)
+    original = [rule for rule in active if same_rule(rule, original_rule)]
+    if len(original) > 1:
+        raise error_type(
+            "Several Unified rules match the original; use its unambiguous full registry path"
+        )
+    for rule in original:
+        changes += apply(
+            token,
+            dep,
+            policy,
+            rule,
+            tuned_path,
+            project,
+            call=call,
+            same_rule=same_rule,
+            error_type=error_type,
+        )
+    return changes
+
+
+def disable_original(
+    token, dep, policy, original_rule, project, *, call, same_rule, tunes, error_type
+):
+    changes = []
+    bundle = policy["snapshot"]["bundle"]
+    check_scope(bundle, project, [original_rule], same_rule=same_rule, error_type=error_type)
+    active = enabled(bundle, project, same_rule=same_rule)
+    tuned = sorted(rule for rule in active if tunes(rule, original_rule))
+    if not tuned:
+        return []
+    check_scope(
+        bundle, project, [*tuned, original_rule], same_rule=same_rule, error_type=error_type
+    )
+    originals = [rule for rule in active if same_rule(rule, original_rule)]
+    if len(originals) > 1 or len(tuned) > 1:
+        raise error_type(
+            "Several Unified rules match this tuning; resolve the ambiguity before mutation"
+        )
+    if (
+        not originals
+        and bundle["rulesets"]
+        and not any(same_rule(rule, original_rule) for rule in bundle["disabled"])
+        and not any(
+            item.get("project") == project
+            and item.get("rule_type") == "rule"
+            and item.get("exception_type") == "exclude"
+            and same_rule(item.get("rule", ""), original_rule)
+            for item in bundle["exceptions"]
+        )
+    ):
+        originals = [original_rule]
+    for rule in originals:
+        changes += apply(
+            token,
+            dep,
+            policy,
+            rule,
+            tuned[0],
+            project,
+            call=call,
+            same_rule=same_rule,
+            error_type=error_type,
+        )
+    return changes
+
+
+def find_tuning(policy, original_rule, project, *, same_rule, tunes, error_type):
+    found = []
+    bundle = policy["snapshot"]["bundle"]
+    active = enabled(bundle, project, same_rule=same_rule)
+    for rule in sorted(active):
+        if tunes(rule, original_rule):
+            if project:
+                check_scope(bundle, project, [rule], same_rule=same_rule, error_type=error_type)
+            found.append(
+                {
+                    "policy": policy["name"],
+                    "policy_id": policy["id"],
+                    "tuned": rule,
+                    "mode": "include",
+                    "project": project,
+                    "unified": True,
+                    "state_version": policy["snapshot"]["state_version"],
+                }
+            )
+    return found

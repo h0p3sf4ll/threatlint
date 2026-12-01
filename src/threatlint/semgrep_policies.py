@@ -1,4 +1,9 @@
-"""Semgrep policy pagination and conservative original/tuned rule replacement."""
+"""Semgrep policy pagination and conservative original/tuned rule replacement.
+
+This module owns rule identity (same_rule, tunes, original_id), the legacy v1 per-rule policy API, backend
+selection (policy_reads switches to Unified only on legacy HTTP 410) and the public operations, which send each
+Unified policy to semgrep_unified (replace_original, disable_original, find_tuning).
+"""
 
 from __future__ import annotations
 
@@ -90,44 +95,6 @@ def replace_in_policies(
     )
 
 
-def _unified_replace(
-    token, dep, policy, original_rule, tuned_path, project, mode, *, call, same_rule, error_type
-):
-    changes = []
-    bundle = policy["snapshot"]["bundle"]
-    unified.check_scope(
-        bundle,
-        project,
-        [original_rule, tuned_path],
-        same_rule=same_rule,
-        error_type=error_type,
-    )
-    if mode != "include":
-        raise error_type(
-            "Unified detection policies do not support legacy MODE_MONITOR; "
-            "explicit mode='include' opts into project-scoped detection only"
-        )
-    active = unified.enabled(bundle, project, same_rule=same_rule)
-    original = [rule for rule in active if same_rule(rule, original_rule)]
-    if len(original) > 1:
-        raise error_type(
-            "Several Unified rules match the original; use its unambiguous full registry path"
-        )
-    for rule in original:
-        changes += unified.apply(
-            token,
-            dep,
-            policy,
-            rule,
-            tuned_path,
-            project,
-            call=call,
-            same_rule=same_rule,
-            error_type=error_type,
-        )
-    return changes
-
-
 def replace_in(
     token,
     dep,
@@ -144,7 +111,7 @@ def replace_in(
     changes = []
     for policy in policies:
         if policy.get("unified"):
-            changes += _unified_replace(
+            changes += unified.replace_original(
                 token,
                 dep,
                 policy,
@@ -195,54 +162,6 @@ def replace_in(
     return changes
 
 
-def _unified_disable(
-    token, dep, policy, original_rule, project, *, call, same_rule, tunes, error_type
-):
-    changes = []
-    bundle = policy["snapshot"]["bundle"]
-    unified.check_scope(
-        bundle, project, [original_rule], same_rule=same_rule, error_type=error_type
-    )
-    active = unified.enabled(bundle, project, same_rule=same_rule)
-    tuned = sorted(rule for rule in active if tunes(rule, original_rule))
-    if not tuned:
-        return []
-    unified.check_scope(
-        bundle, project, [*tuned, original_rule], same_rule=same_rule, error_type=error_type
-    )
-    originals = [rule for rule in active if same_rule(rule, original_rule)]
-    if len(originals) > 1 or len(tuned) > 1:
-        raise error_type(
-            "Several Unified rules match this tuning; resolve the ambiguity before mutation"
-        )
-    if (
-        not originals
-        and bundle["rulesets"]
-        and not any(same_rule(rule, original_rule) for rule in bundle["disabled"])
-        and not any(
-            item.get("project") == project
-            and item.get("rule_type") == "rule"
-            and item.get("exception_type") == "exclude"
-            and same_rule(item.get("rule", ""), original_rule)
-            for item in bundle["exceptions"]
-        )
-    ):
-        originals = [original_rule]
-    for rule in originals:
-        changes += unified.apply(
-            token,
-            dep,
-            policy,
-            rule,
-            tuned[0],
-            project,
-            call=call,
-            same_rule=same_rule,
-            error_type=error_type,
-        )
-    return changes
-
-
 def disable_originals(
     token, dep, kind, original_rule, *, call, policy_rules, project=None, error_type=RuntimeError
 ):
@@ -251,7 +170,7 @@ def disable_originals(
         if policy.get("productType") not in products(kind):
             continue
         if policy.get("unified"):
-            changes += _unified_disable(
+            changes += unified.disable_original(
                 token,
                 dep,
                 policy,
@@ -289,30 +208,6 @@ def disable_originals(
     return changes
 
 
-def _unified_find(policy, original_rule, project, *, same_rule, tunes, error_type):
-    found = []
-    bundle = policy["snapshot"]["bundle"]
-    active = unified.enabled(bundle, project, same_rule=same_rule)
-    for rule in sorted(active):
-        if tunes(rule, original_rule):
-            if project:
-                unified.check_scope(
-                    bundle, project, [rule], same_rule=same_rule, error_type=error_type
-                )
-            found.append(
-                {
-                    "policy": policy["name"],
-                    "policy_id": policy["id"],
-                    "tuned": rule,
-                    "mode": "include",
-                    "project": project,
-                    "unified": True,
-                    "state_version": policy["snapshot"]["state_version"],
-                }
-            )
-    return found
-
-
 def existing_tuning(
     token, dep, kind, original_rule, *, call, policy_rules, project=None, error_type=RuntimeError
 ):
@@ -321,7 +216,7 @@ def existing_tuning(
         if policy.get("productType") not in products(kind):
             continue
         if policy.get("unified"):
-            found += _unified_find(
+            found += unified.find_tuning(
                 policy,
                 original_rule,
                 project,
