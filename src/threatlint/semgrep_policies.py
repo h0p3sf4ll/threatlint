@@ -95,6 +95,48 @@ def replace_in_policies(
     )
 
 
+def _legacy_replace(
+    token, dep, policy, original_rule, tuned_path, mode, *, call, policy_rules, error_type
+):
+    changes = []
+    if mode not in ("MODE_MONITOR", "MODE_BLOCK", "MODE_COMMENT", "MODE_DISABLED"):
+        raise error_type(
+            "Legacy policy replacement requires a legacy policy mode, not a Unified include"
+        )
+    rules = policy_rules(str(dep["id"]), str(policy["id"]), token)
+    original = [
+        rule
+        for rule in rules
+        if same_rule(str(rule.get("path", "")), original_rule)
+        and rule.get("policyMode") != "MODE_DISABLED"
+    ]
+    for rule in original:
+        base = f"/api/policies/v1/deployments/{dep['id']}/{policy['id']}/rules"
+        call(
+            f"{base}/{urllib.parse.quote(tuned_path, safe='.')}",
+            token,
+            method="PUT",
+            body={"policyMode": mode},
+        )
+        call(
+            f"{base}/{urllib.parse.quote(rule['path'], safe='.')}",
+            token,
+            method="PUT",
+            body={"policyMode": "MODE_DISABLED"},
+        )
+        changes.append(
+            {
+                "policy": policy.get("name"),
+                "policy_id": policy["id"],
+                "original": rule["path"],
+                "tuned": tuned_path,
+                "mode": mode,
+                "original_mode": rule.get("policyMode", "MODE_MONITOR"),
+            }
+        )
+    return changes
+
+
 def replace_in(
     token,
     dep,
@@ -124,40 +166,44 @@ def replace_in(
                 error_type=error_type,
             )
             continue
-        if mode not in ("MODE_MONITOR", "MODE_BLOCK", "MODE_COMMENT", "MODE_DISABLED"):
-            raise error_type(
-                "Legacy policy replacement requires a legacy policy mode, not a Unified include"
-            )
-        rules = policy_rules(str(dep["id"]), str(policy["id"]), token)
-        original = [
-            rule
-            for rule in rules
-            if same_rule(str(rule.get("path", "")), original_rule)
+        changes += _legacy_replace(
+            token,
+            dep,
+            policy,
+            original_rule,
+            tuned_path,
+            mode,
+            call=call,
+            policy_rules=policy_rules,
+            error_type=error_type,
+        )
+    return changes
+
+
+def _legacy_disable(token, dep, policy, original_rule, *, call, policy_rules):
+    changes = []
+    rules = policy_rules(str(dep["id"]), str(policy["id"]), token)
+    if not any(
+        tunes(str(rule.get("path", "")), original_rule)
+        and rule.get("policyMode") != "MODE_DISABLED"
+        for rule in rules
+    ):
+        return []
+    for rule in rules:
+        path = str(rule.get("path", ""))
+        if (
+            not path.endswith(".tuned")
+            and same_rule(path, original_rule)
             and rule.get("policyMode") != "MODE_DISABLED"
-        ]
-        for rule in original:
-            base = f"/api/policies/v1/deployments/{dep['id']}/{policy['id']}/rules"
+        ):
             call(
-                f"{base}/{urllib.parse.quote(tuned_path, safe='.')}",
-                token,
-                method="PUT",
-                body={"policyMode": mode},
-            )
-            call(
-                f"{base}/{urllib.parse.quote(rule['path'], safe='.')}",
+                f"/api/policies/v1/deployments/{dep['id']}/{policy['id']}/rules/{urllib.parse.quote(path, safe='.')}",
                 token,
                 method="PUT",
                 body={"policyMode": "MODE_DISABLED"},
             )
             changes.append(
-                {
-                    "policy": policy.get("name"),
-                    "policy_id": policy["id"],
-                    "original": rule["path"],
-                    "tuned": tuned_path,
-                    "mode": mode,
-                    "original_mode": rule.get("policyMode", "MODE_MONITOR"),
-                }
+                {"policy": policy.get("name"), "original": path, "mode": rule.get("policyMode")}
             )
     return changes
 
@@ -182,30 +228,21 @@ def disable_originals(
                 error_type=error_type,
             )
             continue
-        rules = policy_rules(str(dep["id"]), str(policy["id"]), token)
-        if not any(
-            tunes(str(rule.get("path", "")), original_rule)
-            and rule.get("policyMode") != "MODE_DISABLED"
-            for rule in rules
-        ):
-            continue
-        for rule in rules:
-            path = str(rule.get("path", ""))
-            if (
-                not path.endswith(".tuned")
-                and same_rule(path, original_rule)
-                and rule.get("policyMode") != "MODE_DISABLED"
-            ):
-                call(
-                    f"/api/policies/v1/deployments/{dep['id']}/{policy['id']}/rules/{urllib.parse.quote(path, safe='.')}",
-                    token,
-                    method="PUT",
-                    body={"policyMode": "MODE_DISABLED"},
-                )
-                changes.append(
-                    {"policy": policy.get("name"), "original": path, "mode": rule.get("policyMode")}
-                )
+        changes += _legacy_disable(
+            token, dep, policy, original_rule, call=call, policy_rules=policy_rules
+        )
     return changes
+
+
+def _legacy_find(token, dep, policy, original_rule, *, policy_rules):
+    found = []
+    for rule in policy_rules(str(dep["id"]), str(policy["id"]), token):
+        path = str(rule.get("path", ""))
+        if tunes(path, original_rule) and rule.get("policyMode") != "MODE_DISABLED":
+            found.append(
+                {"policy": policy.get("name"), "tuned": path, "mode": rule.get("policyMode")}
+            )
+    return found
 
 
 def existing_tuning(
@@ -225,12 +262,7 @@ def existing_tuning(
                 error_type=error_type,
             )
             continue
-        for rule in policy_rules(str(dep["id"]), str(policy["id"]), token):
-            path = str(rule.get("path", ""))
-            if tunes(path, original_rule) and rule.get("policyMode") != "MODE_DISABLED":
-                found.append(
-                    {"policy": policy.get("name"), "tuned": path, "mode": rule.get("policyMode")}
-                )
+        found += _legacy_find(token, dep, policy, original_rule, policy_rules=policy_rules)
     if project and len(found) > 1 and any(item.get("unified") for item in found):
         raise error_type(
             "Several active Unified rules or products match this tuning for the project"
