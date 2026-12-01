@@ -14,7 +14,9 @@ const { runClaudeCode } = require('./claude-code.cjs');
 const { runCodex } = require('./codex.cjs');
 const { HttpError } = require('./http.cjs');
 const servicenow = require('./servicenow.cjs');
-const { configuredKey, COPILOT_API, COPILOT_HEADERS } = require('./model-catalog.cjs');
+const { configuredKey } = require('./model-catalog.cjs');
+const { modelProvider, modelRule } = require('./model-providers.cjs');
+const { resolveModelRoute } = require('./model-route.cjs');
 const { defaultModel } = require('./model-policy.cjs');
 const { normalizeEffort } = require('./effort.cjs');
 const { designContext } = require('./design-inputs.cjs');
@@ -41,9 +43,6 @@ const PROVIDERS = [
   'codex',
   'lmstudio',
 ];
-// Providers that authenticate themselves (no key passes through Threatlint).
-const GEMINI_API = require('./model-catalog.cjs').GEMINI_API;
-const KEYLESS = new Set(['lmstudio', 'claude-code', 'codex']);
 const SECRET_PATTERN = /(?:sk-|ghp_|github_pat_)[\w-]+/g;
 
 const redact = message => String(message).replace(SECRET_PATTERN, '[REDACTED]').slice(0, 500);
@@ -102,73 +101,16 @@ function buildUserMessage(
  * or 'chat') picks the Claude default model when the user has not chosen one (see model-policy.cjs).
  */
 function providerRequest(message, purpose = 'review') {
+  // A request with no provider means Claude, and the Claude route reads only its own key field (apiKey).
   const provider = message.provider || 'claude';
-  if (!PROVIDERS.includes(provider)) throw new HttpError('Unknown model provider');
-  const sessionKey = {
-    claude: message.apiKey,
-    bedrock: message.bedrockApiKey,
-    daybreak: message.openaiApiKey,
-    'daybreak-bedrock': message.bedrockApiKey,
-    openai: message.openaiApiKey,
-    gemini: message.geminiApiKey,
-    copilot: message.copilotToken,
-  }[provider];
-  const credential = KEYLESS.has(provider)
-    ? { key: null }
-    : configuredKey(provider, sessionKey, { region: message.bedrockRegion });
-  const key = credential.key;
-  // Daybreak is also available through the user's signed-in Codex account. Keep
-  // API keys authoritative; when absent, let Codex authenticate its own request.
-  const codexDaybreak = provider === 'daybreak' && !key;
-  if (!KEYLESS.has(provider) && !key && !codexDaybreak)
-    throw new HttpError(
-      provider === 'copilot'
-        ? 'Sign in with the GitHub CLI (gh auth login) or enter a GitHub token with Copilot access in Settings'
-        : 'Add a provider API key in Settings or configure the server environment',
-    );
-  let model = provider === 'lmstudio' ? message.lmstudioModel || message.model : message.model;
-  // An explicit model always wins; otherwise Claude follows the policy (Sonnet for scanning, Opus for chat).
-  if (
-    (provider === 'claude' || provider === 'claude-code') &&
-    (model == null || (typeof model === 'string' && !model.trim()))
-  )
-    model = defaultModel(purpose);
-  if (provider === 'daybreak' && !model) model = 'gpt-6-sol';
-  if (provider === 'daybreak-bedrock' && !model) model = 'openai.gpt-daybreak-blue-5.6-sol';
-  if (provider === 'codex' && !model) model = message.codexDaybreak === true ? 'gpt-6-sol' : '';
-  if (typeof model !== 'string' || (provider !== 'codex' && !model.trim()) || model.length > 200)
-    throw new HttpError('Choose a model in Settings before running');
-  if (provider === 'daybreak' && model.trim() !== 'gpt-6-sol')
-    throw new HttpError('Daybreak Blue through OpenAI uses gpt-6-sol');
-  if (provider === 'daybreak-bedrock' && model.trim() !== 'openai.gpt-daybreak-blue-5.6-sol')
-    throw new HttpError('Choose the Daybreak Blue Bedrock model');
-  if (provider === 'bedrock' && /^openai\./.test(model.trim()))
-    throw new HttpError('Choose Daybreak Blue on Bedrock for OpenAI models');
-  const effort = normalizeEffort(provider, message.effort);
-  if (effort === null)
-    throw new HttpError('Choose a supported effort level for this provider in Settings');
-  const baseUrl =
-    {
-      claude: credential.baseUrl,
-      bedrock: credential.baseUrl,
-      daybreak: 'https://api.openai.com/v1',
-      'daybreak-bedrock': credential.baseUrl,
-      openai: 'https://api.openai.com/v1',
-      gemini: GEMINI_API,
-      copilot: COPILOT_API,
-      lmstudio: provider === 'lmstudio' ? validateBaseUrl(message.lmstudioUrl) : null,
-    }[provider] || null;
-  return {
-    provider,
-    key: codexDaybreak ? null : key,
-    bearer: !!credential.bearer,
-    model: model.trim(),
-    ...(effort ? { effort } : {}),
-    baseUrl: codexDaybreak ? null : baseUrl,
-    ...(codexDaybreak ? { transport: 'codex' } : {}),
-    daybreakBlue: codexDaybreak || (provider === 'codex' && message.codexDaybreak === true),
-    headers: provider === 'copilot' ? COPILOT_HEADERS : undefined,
-  };
+  return resolveModelRoute(modelProvider(provider), message, {
+    purpose,
+    modelRule: modelRule(provider),
+    configuredKey,
+    validateBaseUrl,
+    defaultModel,
+    normalizeEffort,
+  });
 }
 
 /** One model run with read-only repository tools. `override` replaces the provider in tests and recordings. */
