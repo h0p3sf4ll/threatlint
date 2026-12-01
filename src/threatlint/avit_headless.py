@@ -12,9 +12,11 @@ import shutil
 import subprocess
 import sys
 import urllib.parse
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from . import avit_repositories, avit_resolve, one_pager, servicenow as sn
 from .avit_redaction import redact_secrets
@@ -197,6 +199,32 @@ def _run_review_model(
     raise ResolveError(f"{provider} is not a supported headless FP review provider")
 
 
+@dataclass(frozen=True, slots=True)
+class ModelCall:
+    """How one review reaches its model. It holds no function, so a patched _run_review_model still answers."""
+
+    provider: str
+    system_prompt: str = field(repr=False)
+    model: str
+    args: Any = field(repr=False)
+    base_url: str
+    api_key: str = field(repr=False)
+
+
+def _ask(call: ModelCall, prompt: str, repo: Path) -> str:
+    """One model turn, through the module-level _run_review_model looked up at each call."""
+    return _run_review_model(
+        call.provider,
+        call.system_prompt,
+        prompt,
+        repo,
+        call.model,
+        call.args,
+        call.base_url,
+        call.api_key,
+    )
+
+
 OVERTURNED_NOTE = (
     "\n\n**Disposition history**: The first review proposed FALSE POSITIVE, but its Semgrep tuning did not pass "
     "validation. Re-examining the code to repair the rule established a TRUE POSITIVE, so Threatlint reports a "
@@ -219,6 +247,7 @@ def _review_one(
     from . import dast, semgrep_platform as sp
     from . import runtime_env as rt
 
+    call = ModelCall(provider, system_prompt, model, args, base_url, api_key)
     avit = item["fields"]["number"]
     print(f"\n{avit}: fetching evidence and checking out the AVIT branch", flush=True)
     with rt.temporary_repo(prefix="threatlint-avit-") as work:
@@ -267,9 +296,7 @@ def _review_one(
             )
         print(f"  Reviewing {kind.upper()} with {provider}", flush=True)
         state = ReviewState()
-        state.output = _run_review_model(
-            provider, system_prompt, prompt, repo, model, args, base_url, api_key
-        )
+        state.output = _ask(call, prompt, repo)
         file_path = item["context"].get("file_path", "")
         if kind == "secrets" and sn.in_code_security_view(item):
             root = repo.resolve()
@@ -312,16 +339,7 @@ def _review_one(
                     else "Investigating the finding evidence"
                 )
                 print(f"  {action} (follow-up {followups[phase]}/2)", flush=True)
-                draft = _run_review_model(
-                    provider,
-                    system_prompt,
-                    prompt + "\n\n" + state["prompt"],
-                    repo,
-                    model,
-                    args,
-                    base_url,
-                    api_key,
-                )
+                draft = _ask(call, prompt + "\n\n" + state["prompt"], repo)
                 draft, count = sanitized_draft(draft)
                 found += count
                 state = assess_review(avit, draft, str(repo), evidence_target)
@@ -368,16 +386,7 @@ def _review_one(
                         + state.output[:60_000]
                     )
                     try:
-                        revised = _run_review_model(
-                            provider,
-                            system_prompt,
-                            repair_prompt,
-                            repo,
-                            model,
-                            args,
-                            base_url,
-                            api_key,
-                        )
+                        revised = _ask(call, repair_prompt, repo)
                         revision, count = sanitized_draft(revised)
                         revised_verdict = verdict_for(revision, avit)
                     except (FindingReviewError, ResolveError) as invalid:
