@@ -3,7 +3,14 @@
 const { HttpError } = require('./http.cjs');
 const transport = require('./trackers/transport.cjs');
 const { contextFor } = transport;
-const { PAGE_SIZE, ORGANIZATION, text, input, segment } = require('./trackers/shared.cjs');
+const {
+  PAGE_SIZE,
+  ORGANIZATION,
+  text,
+  input,
+  segment,
+  numericId,
+} = require('./trackers/shared.cjs');
 const registry = require('./trackers/registry.cjs');
 
 const { PROVIDERS } = registry;
@@ -11,7 +18,7 @@ const { PROVIDERS } = registry;
  * Providers whose operations run through their adapter in ./trackers/ (registry.adapterFor, which fails
  * closed and re-checks the stored row); the others still use the branches below, behind supported().
  */
-const MIGRATED = Object.freeze(['jira', 'github-issues']);
+const MIGRATED = Object.freeze(['jira', 'github-issues', 'azure-boards']);
 function migrated(connection, operation) {
   return typeof connection?.provider === 'string' && MIGRATED.includes(connection.provider)
     ? registry.adapterFor(connection, operation)
@@ -25,8 +32,7 @@ function migrated(connection, operation) {
 function hostAllowed(provider, url) {
   if (url.protocol !== 'https:' || url.port || url.username || url.password) return false;
   if (provider === 'github') return url.hostname === 'api.github.com';
-  if (provider === 'azure-boards' || provider === 'azure-devops')
-    return url.hostname === 'dev.azure.com';
+  if (provider === 'azure-devops') return url.hostname === 'dev.azure.com';
   return false;
 }
 /**
@@ -35,7 +41,7 @@ function hostAllowed(provider, url) {
  */
 function storedScope(connection) {
   if (
-    (connection.provider === 'azure-boards' || connection.provider === 'azure-devops') &&
+    connection.provider === 'azure-devops' &&
     (typeof connection.organization !== 'string' || !ORGANIZATION.test(connection.organization))
   )
     throw new HttpError('Use an organization slug, not a URL');
@@ -95,10 +101,6 @@ function validateConnection(raw, previous = null) {
   if (value.organization && !ORGANIZATION.test(value.organization))
     throw new HttpError('Use an organization slug, not a URL');
   if (MIGRATED.includes(provider.id)) registry.ADAPTERS[provider.id].validate(value);
-  if (provider.id === 'azure-boards') {
-    value.issueType ||= 'Bug';
-    value.closeState ||= 'Closed';
-  }
   return value;
 }
 function endpoint(connection, suffix) {
@@ -130,37 +132,7 @@ function externalId(connection, value) {
   const adapter = migrated(connection, 'externalId');
   if (adapter) return adapter.externalId(connection, value);
   ticketSource(connection);
-  const id = String(value ?? '').trim();
-  if (!/^[1-9][0-9]{0,14}$/.test(id))
-    throw new HttpError('Use positive issue or work item numbers');
-  return id;
-}
-function issueSuffix(connection, id) {
-  externalId(connection, id);
-  return `/${segment(connection.project)}/_apis/wit/workitems/${id}?api-version=7.1`;
-}
-function normalized(connection, row) {
-  if (!row || typeof row !== 'object')
-    throw new HttpError('Provider returned an invalid ticket', 502);
-  const id = externalId(connection, row.id),
-    fields = row.fields || {};
-  // Item IDs are organization-wide. Verify the project before returning or updating one.
-  if (
-    typeof fields['System.TeamProject'] !== 'string' ||
-    fields['System.TeamProject'].toLowerCase() !== connection.project.toLowerCase()
-  )
-    throw new HttpError('Azure Boards returned a work item outside this project', 502);
-  return {
-    externalId: id,
-    title: text(fields['System.Title']),
-    state: text(fields['System.State'], 100),
-    closed: String(fields['System.State']).toLowerCase() === connection.closeState.toLowerCase(),
-    url: `https://dev.azure.com/${segment(connection.organization)}/${segment(connection.project)}/_workitems/edit/${id}`,
-    body: text(fields['System.Description'], 100_000),
-    severity: 'UNSPECIFIED',
-    revision: row.rev,
-    issueType: text(fields['System.WorkItemType'], 200),
-  };
+  return numericId(value);
 }
 async function getIssue(connection, id, { fetchImpl } = {}) {
   const adapter = migrated(connection, 'getIssue');
@@ -168,19 +140,15 @@ async function getIssue(connection, id, { fetchImpl } = {}) {
     ticketSource(connection);
     if (connection.provider === 'servicenow-avit')
       throw new HttpError('Use Pull issues to refresh ServiceNow AVIT records', 409);
+    throw new HttpError('Choose a supported issue source');
   }
-  const expected = adapter ? adapter.externalId(connection, id) : externalId(connection, id),
-    issue = adapter
-      ? adapter.normalize(
-          connection,
-          await contextFor(adapter, connection, fetchImpl).request(
-            adapter.issueSuffix(connection, expected),
-          ),
-        )
-      : normalized(
-          connection,
-          await request(connection, issueSuffix(connection, expected), {}, fetchImpl),
-        );
+  const expected = adapter.externalId(connection, id),
+    issue = adapter.normalize(
+      connection,
+      await contextFor(adapter, connection, fetchImpl).request(
+        adapter.issueSuffix(connection, expected),
+      ),
+    );
   if (issue.externalId !== expected)
     throw new HttpError('Provider returned an unexpected ticket identity', 502);
   return issue;
@@ -196,11 +164,9 @@ async function testConnection(connection, { fetchImpl } = {}) {
     throw new HttpError('Check the current profile’s ServiceNow connection in Settings', 409);
   let suffix;
   if (connection.provider === 'github') suffix = '/user';
-  else
-    suffix =
-      connection.provider === 'azure-boards'
-        ? `/_apis/projects/${segment(connection.project)}?api-version=7.1`
-        : '/_apis/projects?$top=1&api-version=7.1';
+  else if (connection.provider === 'azure-devops')
+    suffix = '/_apis/projects?$top=1&api-version=7.1';
+  else throw new HttpError('Choose a supported connection type and provider');
   await request(connection, suffix, {}, fetchImpl);
   return { ok: true };
 }
@@ -213,50 +179,23 @@ async function createIssue(connection, finding, { fetchImpl, onCreated } = {}) {
         'ServiceNow AVIT is a read-only issue source; use the dedicated AVIT workflow',
         409,
       );
+    throw new HttpError('Choose a supported issue source');
   }
   const title = text(`[ThreatLint] ${finding.title}`, 250),
     body = finding.body;
   let response;
   try {
-    if (adapter) {
-      const { suffix, options } = adapter.createRequest(connection, title, body);
-      response = await contextFor(adapter, connection, fetchImpl).request(suffix, options);
-    } else
-      response = await request(
-        connection,
-        `/${segment(connection.project)}/_apis/wit/workitems/$${segment(connection.issueType)}?api-version=7.1`,
-        {
-          method: 'POST',
-          contentType: 'application/json-patch+json',
-          body: [
-            { op: 'add', path: '/fields/System.Title', value: title },
-            {
-              op: 'add',
-              path: '/fields/System.Description',
-              value: `<pre>${escapeHtml(body)}</pre>`,
-            },
-            { op: 'add', path: '/fields/System.Tags', value: 'ThreatLint' },
-          ],
-        },
-        fetchImpl,
-      );
+    const { suffix, options } = adapter.createRequest(connection, title, body);
+    response = await contextFor(adapter, connection, fetchImpl).request(suffix, options);
   } catch (error) {
     // An explicit client rejection of the POST did not create a ticket. Readback errors below remain uncertain.
     if ([400, 401, 403, 404, 405, 409, 422, 429].includes(error.upstreamStatus))
       error.safeToRetry = true;
     throw error;
   }
-  const id = adapter
-    ? adapter.externalId(connection, adapter.createdId(response))
-    : externalId(connection, response.id);
+  const id = adapter.externalId(connection, adapter.createdId(response));
   if (onCreated) await onCreated(id);
   return getIssue(connection, id, { fetchImpl });
-}
-function escapeHtml(value) {
-  return String(value).replace(
-    /[&<>"']/g,
-    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
-  );
 }
 async function closeIssue(connection, id, note, { fetchImpl, onClosed } = {}) {
   const adapter = migrated(connection, 'closeIssue');
@@ -264,29 +203,11 @@ async function closeIssue(connection, id, note, { fetchImpl, onClosed } = {}) {
     ticketSource(connection);
     if (connection.provider === 'servicenow-avit')
       throw new HttpError('Use the dedicated AVIT review workflow to update ServiceNow', 409);
+    throw new HttpError('Choose a supported issue source');
   }
   const before = await getIssue(connection, id, { fetchImpl });
   if (before.closed) return { ...before, alreadyClosed: true };
-  if (adapter)
-    await adapter.close(contextFor(adapter, connection, fetchImpl), connection, id, note, before);
-  else {
-    if (!Number.isSafeInteger(before.revision))
-      throw new HttpError('Azure Boards did not return the work item revision', 502);
-    await request(
-      connection,
-      `/${segment(connection.project)}/_apis/wit/workitems/${id}?api-version=7.1`,
-      {
-        method: 'PATCH',
-        contentType: 'application/json-patch+json',
-        body: [
-          { op: 'test', path: '/rev', value: before.revision },
-          { op: 'add', path: '/fields/System.History', value: escapeHtml(note) },
-          { op: 'add', path: '/fields/System.State', value: connection.closeState },
-        ],
-      },
-      fetchImpl,
-    );
-  }
+  await adapter.close(contextFor(adapter, connection, fetchImpl), connection, id, note, before);
   // Record only an acknowledged closing mutation. A failed or merely attempted request cannot
   // justify reclassifying a ticket that a later read finds closed by somebody else.
   if (onClosed) await onClosed();
@@ -313,18 +234,7 @@ function pullFilters(connection, raw = {}) {
   if (!['all', 'open', 'closed'].includes(state))
     throw new HttpError('Choose all, open or closed issues');
   if (adapter) return { state, ...adapter.pullScope(connection, raw) };
-  return {
-    state,
-    ...(connection.provider === 'azure-boards'
-      ? { issueType: input(raw.issueType ?? connection.issueType, 'issue type', 200) }
-      : {}),
-  };
-}
-function wiqlString(value) {
-  // WIQL accepts either quote delimiter. Never splice an unquoted user expression.
-  if (!value.includes("'")) return "'" + value + "'";
-  if (!value.includes('"')) return '"' + value + '"';
-  throw new HttpError('Azure project and work item type names cannot contain both quote styles');
+  return { state };
 }
 function serviceNowIssue(connection, row) {
   if (!row || !/^AVIT\d{7,15}$/.test(row.number || '') || !/^[a-f0-9]{32}$/i.test(row.id || ''))
@@ -360,110 +270,27 @@ async function pullIssues(
       serviceNowPage,
     });
   ticketSource(connection);
-  if (connection.provider === 'servicenow-avit') {
-    if (typeof serviceNowPage !== 'function')
-      throw new HttpError('ServiceNow issue pull is unavailable in this runtime', 503);
-    const selected = require('./servicenow.cjs').validateAggregateFilters(filters || {});
-    if (
-      position !== null &&
-      (!Number.isSafeInteger(position) || position < 0 || position > 10000000)
-    )
-      throw new HttpError('Invalid ServiceNow issue cursor');
-    const page = await serviceNowPage(connection, { filters: selected, offset: position || 0 });
-    if (
-      !page ||
-      !Array.isArray(page.items) ||
-      page.items.length > PAGE_SIZE ||
-      (page.nextOffset !== null &&
-        (!Number.isSafeInteger(page.nextOffset) ||
-          page.nextOffset <= (position || 0) ||
-          page.nextOffset > 10000000))
-    )
-      throw new HttpError('ServiceNow returned an invalid issue page', 502);
-    return {
-      issues: page.items.map(row => serviceNowIssue(connection, row)),
-      nextPosition: page.nextOffset,
-      filters: selected,
-    };
-  }
-  const selected = pullFilters(connection, filters);
-  if (connection.provider !== 'azure-boards')
+  if (connection.provider !== 'servicenow-avit')
     throw new HttpError('Choose a supported issue source');
+  if (typeof serviceNowPage !== 'function')
+    throw new HttpError('ServiceNow issue pull is unavailable in this runtime', 503);
+  const selected = require('./servicenow.cjs').validateAggregateFilters(filters || {});
+  if (position !== null && (!Number.isSafeInteger(position) || position < 0 || position > 10000000))
+    throw new HttpError('Invalid ServiceNow issue cursor');
+  const page = await serviceNowPage(connection, { filters: selected, offset: position || 0 });
   if (
-    position !== null &&
-    (!Number.isSafeInteger(position) || position < 1 || position > 2147483647)
+    !page ||
+    !Array.isArray(page.items) ||
+    page.items.length > PAGE_SIZE ||
+    (page.nextOffset !== null &&
+      (!Number.isSafeInteger(page.nextOffset) ||
+        page.nextOffset <= (position || 0) ||
+        page.nextOffset > 10000000))
   )
-    throw new HttpError('Invalid Azure work item cursor');
-  const state =
-    selected.state === 'all'
-      ? ''
-      : ` AND [System.State] ${selected.state === 'closed' ? '=' : '<>'} ${wiqlString(connection.closeState)}`;
-  const query = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = ${wiqlString(connection.project)} AND [System.WorkItemType] = ${wiqlString(selected.issueType)}${state}${position ? ` AND [System.Id] > ${position}` : ''} ORDER BY [System.Id] ASC`;
-  const page = await request(
-    connection,
-    `/${segment(connection.project)}/_apis/wit/wiql?$top=${PAGE_SIZE + 1}&api-version=7.1`,
-    { method: 'POST', signal, body: { query } },
-    fetchImpl,
-  );
-  if (!Array.isArray(page.workItems) || page.workItems.length > PAGE_SIZE + 1)
-    throw new HttpError('Azure Boards returned an invalid work item page', 502);
-  const ids = page.workItems.map(row => row.id);
-  if (
-    ids.some(
-      (id, index) =>
-        !Number.isSafeInteger(id) ||
-        id < 1 ||
-        id > 2147483647 ||
-        (index ? id <= ids[index - 1] : position && id <= position),
-    )
-  )
-    throw new HttpError('Azure Boards returned invalid or repeated work item IDs', 502);
-  const selectedIds = ids.slice(0, PAGE_SIZE);
-  if (!selectedIds.length) return { issues: [], nextPosition: null, filters: selected };
-  if (
-    page.asOf !== undefined &&
-    (typeof page.asOf !== 'string' ||
-      page.asOf.length > 64 ||
-      !Number.isFinite(Date.parse(page.asOf)))
-  )
-    throw new HttpError('Azure Boards returned an invalid query timestamp', 502);
-  const rows = await request(
-    connection,
-    `/${segment(connection.project)}/_apis/wit/workitemsbatch?api-version=7.1`,
-    {
-      method: 'POST',
-      signal,
-      body: {
-        ids: selectedIds,
-        errorPolicy: 'Fail',
-        fields: [
-          'System.Id',
-          'System.TeamProject',
-          'System.WorkItemType',
-          'System.Title',
-          'System.State',
-          'System.Description',
-        ],
-        ...(typeof page.asOf === 'string' ? { asOf: page.asOf } : {}),
-      },
-    },
-    fetchImpl,
-  );
-  if (
-    !Array.isArray(rows.value) ||
-    rows.value.length !== selectedIds.length ||
-    new Set(rows.value.map(row => row.id)).size !== selectedIds.length ||
-    rows.value.some(
-      row =>
-        !selectedIds.includes(row.id) ||
-        typeof row.fields?.['System.WorkItemType'] !== 'string' ||
-        row.fields['System.WorkItemType'].toLowerCase() !== selected.issueType.toLowerCase(),
-    )
-  )
-    throw new HttpError('Azure Boards returned work items outside the selected scope', 502);
+    throw new HttpError('ServiceNow returned an invalid issue page', 502);
   return {
-    issues: rows.value.map(row => normalized(connection, row)),
-    nextPosition: ids.length > PAGE_SIZE ? selectedIds.at(-1) : null,
+    issues: page.items.map(row => serviceNowIssue(connection, row)),
+    nextPosition: page.nextOffset,
     filters: selected,
   };
 }
@@ -475,8 +302,6 @@ function reviewReference(connection, externalId) {
   if (typeof connection.provider === 'string' && MIGRATED.includes(connection.provider))
     return registry.resolve(connection, 'reviewReference').reviewReference(connection, externalId);
   if (connection.provider === 'servicenow-avit') return `${connection.instance}#${externalId}`;
-  if (connection.provider === 'azure-boards')
-    return `${connection.organization}/${connection.project}#${externalId}`;
   // A provider without its own closure proof never gets one: an unscoped reference would authorize closure.
   throw new HttpError('Choose a supported connection type and provider');
 }
