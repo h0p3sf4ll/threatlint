@@ -256,6 +256,13 @@ describe('Feature: Every adapter with operations has a conformance fixture', () 
       ids(adapter => !!adapter.refusals),
       Object.keys(PULL_ONLY_FIXTURES).sort(),
     );
+    assert.deepEqual(
+      Object.values(registry.ADAPTERS)
+        .filter(adapter => !adapter.operations.includes('getIssue'))
+        .map(adapter => adapter.id)
+        .sort(),
+      Object.keys(PROBE_FIXTURES).sort(),
+    );
   });
 });
 
@@ -556,3 +563,118 @@ for (const [id, fixture] of Object.entries(PULL_ONLY_FIXTURES)) {
     });
   });
 }
+
+/** One fixture per source-control probe entry. Values are synthetic. */
+const PROBE_FIXTURES = {
+  github: {
+    connection: {
+      id: 'c-github-scm',
+      provider: 'github',
+      kind: 'scm',
+      name: 'GitHub source',
+      organization: '',
+      token: 'github-scm-token',
+    },
+    authorization: 'Bearer github-scm-token',
+    extraHeaders: { 'X-GitHub-Api-Version': '2022-11-28' },
+    probeUrl: 'https://api.github.com/user',
+    storedRefusals: [],
+  },
+  'azure-devops': {
+    connection: {
+      id: 'c-azure-scm',
+      provider: 'azure-devops',
+      kind: 'scm',
+      name: 'Azure source',
+      organization: 'example',
+      token: 'azure-scm-token',
+    },
+    authorization: basic(':azure-scm-token'),
+    extraHeaders: {},
+    probeUrl: 'https://dev.azure.com/example/_apis/projects?$top=1&api-version=7.1',
+    storedRefusals: [{ organization: 'evil.example' }, { organization: undefined }],
+  },
+};
+
+for (const [id, fixture] of Object.entries(PROBE_FIXTURES)) {
+  const adapter = registry.ADAPTERS[id];
+  const connection = fixture.connection;
+
+  describe(`Feature: Source-control probe conformance for ${id}`, () => {
+    it('Scenario: Given the probe entry, when a ticket operation is asked for, then it is refused with Choose a supported issue source and only testConnection is listed', () => {
+      assert.deepEqual([...adapter.operations], ['testConnection']);
+      for (const operation of [
+        'getIssue',
+        'createIssue',
+        'closeIssue',
+        'pullIssues',
+        'pullFilters',
+        'externalId',
+        'reviewReference',
+      ])
+        assert.throws(() => registry.adapterFor(connection, operation), {
+          status: 400,
+          message: 'Choose a supported issue source',
+        });
+    });
+
+    it('Scenario: Given the fixture connection, when the probe runs through its context, then one GET reaches its own host with its own Authorization and extra headers', async () => {
+      const { fetchImpl, calls } = recorder(() => json({}));
+      const probe = registry.adapterFor(connection, 'testConnection');
+      await contextFor(probe, connection, fetchImpl).request(probe.probeSuffix(connection));
+      assert.deepEqual(
+        calls.map(call => call.url),
+        [fixture.probeUrl],
+      );
+      assertOwnRequests(adapter, fixture, calls);
+      assert.equal(
+        JSON.stringify(Object.keys(calls[0].options.headers)),
+        JSON.stringify([
+          'Accept',
+          'User-Agent',
+          'Authorization',
+          ...Object.keys(fixture.extraHeaders),
+        ]),
+      );
+    });
+
+    it('Scenario: Given a stored row changed outside the scope rules, when checkStored runs, then each change is refused with 400', () => {
+      adapter.checkStored(connection);
+      for (const change of fixture.storedRefusals)
+        assert.throws(
+          () => adapter.checkStored({ ...connection, ...change }),
+          error => error instanceof HttpError && error.status === 400,
+          JSON.stringify(change),
+        );
+    });
+  });
+}
+
+describe('Feature: No credential crosses to another family', () => {
+  it('Scenario: Given one connection of every probe-capable adapter in one test, when each probe runs, then each Authorization reaches only hosts of its own credential family', async () => {
+    const fixtures = { ...TICKET_FIXTURES, ...PROBE_FIXTURES };
+    const { fetchImpl, calls } = recorder(() => json({}));
+    for (const [id, fixture] of Object.entries(fixtures)) {
+      const adapter = registry.adapterFor(fixture.connection, 'testConnection');
+      assert.equal(adapter.id, id);
+      await contextFor(adapter, fixture.connection, fetchImpl).request(
+        adapter.probeSuffix(fixture.connection),
+      );
+    }
+    assert.equal(calls.length, Object.keys(fixtures).length);
+    for (const call of calls) {
+      const url = new URL(call.url);
+      const owners = Object.entries(fixtures).filter(
+        ([, fixture]) => fixture.authorization === call.options.headers.Authorization,
+      );
+      assert.equal(owners.length, 1, call.url);
+      const owner = registry.ADAPTERS[owners[0][0]];
+      for (const adapter of Object.values(registry.ADAPTERS))
+        assert.equal(
+          adapter.hosts.allows(url),
+          adapter.hosts.family === owner.hosts.family,
+          `${adapter.id} on ${call.url} carrying ${owner.id}'s credential`,
+        );
+    }
+  });
+});

@@ -9,6 +9,8 @@ const { HttpError } = require('../http.cjs');
 const {
   PAGE_SIZE,
   GITHUB_HOSTS,
+  GITHUB_HEADERS,
+  githubAuthorization,
   text,
   segment,
   numericId,
@@ -53,8 +55,8 @@ const githubIssuesAdapter = {
     'https://api.github.com/repos/' +
     connection.repository.split('/').map(segment).join('/') +
     suffix,
-  authorization: connection => `Bearer ${connection.token}`,
-  extraHeaders: { 'X-GitHub-Api-Version': '2022-11-28' },
+  authorization: githubAuthorization,
+  extraHeaders: GITHUB_HEADERS,
   probeSuffix: () => '',
   externalId: (_connection, value) => numericId(value),
   issueSuffix(connection, id) {

@@ -57,6 +57,11 @@ function exactHost(hostname) {
  */
 const GITHUB_HOSTS = Object.freeze({ family: 'github', allows: exactHost('api.github.com') });
 const AZURE_HOSTS = Object.freeze({ family: 'azure', allows: exactHost('dev.azure.com') });
+/** GitHub takes a Bearer token and the pinned REST API version (github-issues and the probe). */
+function githubAuthorization(connection) {
+  return `Bearer ${connection.token}`;
+}
+const GITHUB_HEADERS = Object.freeze({ 'X-GitHub-Api-Version': '2022-11-28' });
 /** Azure DevOps takes a personal access token as Basic ':<token>' (azure-boards and the probe). */
 function azureAuthorization(connection) {
   return `Basic ${Buffer.from(`:${connection.token}`).toString('base64')}`;
@@ -74,7 +79,9 @@ module.exports = {
   PAGE_SIZE,
   ORGANIZATION,
   GITHUB_HOSTS,
+  GITHUB_HEADERS,
   AZURE_HOSTS,
+  githubAuthorization,
   azureAuthorization,
   text,
   input,
