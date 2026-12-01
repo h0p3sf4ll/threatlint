@@ -196,5 +196,6 @@ def cmd_detect_xshell(args) -> int:
             for r in doc["results"]
             for f in r["findings"]
         ):
+            # Exit 3: CI pipelines fail on it (docs/ci-templates.md#exit-codes).
             return 3
     return 0

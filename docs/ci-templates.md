@@ -331,6 +331,35 @@ missing-report behavior](github-actions.md#warn-vs-fail).
 A pass is not security approval. Choose a threshold that fits your review process,
 then read the report and its residual risks.
 
+## Exit codes
+
+`threatlint` commands exit 0 on success and 1 on failure. The codes below say more, and CI pipelines, the
+Workbench and Claude Code read them as numbers, so none of them changes value. The 3 that a GitLab `warn` gate
+returns comes from `gate_report.py --warn-exit-code 3` (see [Gate and job status](#gate-and-job-status)), not from
+these commands.
+
+| Code | Command | Meaning | Output | Read by |
+| --- | --- | --- | --- | --- |
+| 0 | any; `threatlint` with no command | Success. With no command, the help is printed | | Everything |
+| 1 | any | The command failed. An unexpected error also exits 1, with a traceback | An error message, on stdout for `run` and on stderr for most others | Everything |
+| 2 | any | The command line is invalid (argparse) | `usage:` and the error on stderr | Workbench \*-Shell fleet review (the CLI rejected the `detect-xshell` arguments) |
+| 2 | `guard --hook` | A file the agent just wrote has findings at medium or above. This is a `PostToolUse` hook: the write has already happened. Claude Code passes the findings back to the agent so it rewrites the code; the write is not prevented or undone | The findings on stderr | Claude Code ([IDE setup](ide.md)) |
+| 2 | `guard --staged` | git finds no repository here | `threatlint guard: --staged requires a git repository` on stderr | |
+| 2 | `ide install` | A name in `--editors` is unknown, or `--target` is not a directory. Nothing is written | The reason on stderr | |
+| 3 | `avit` actions (`resolve`, `semgrep`, `note` and the others that change an AVIT) | Semgrep triage was blocked before any Semgrep write (a confirmed pre-write scope block) | `BLOCKED: ...` on stderr | Workbench AVIT batch |
+| 3 | `detect-xshell --fail-on SEVERITY` | A CONFIRMED or PLAUSIBLE finding at or above the severity. THEORETICAL findings do not count | The report as usual | CI pipelines ([\*-Shell exposure](detect-xshell.md)) |
+| 3 | `one-pager` | The report has no structured finding to summarize | `ERROR: ...` on stderr | Workbench (HTTP 409, `one_pager_no_findings`) |
+| 4 | `avit` actions | The Semgrep rule was not tuned | `! Rule not tuned: ...` on stdout | Workbench AVIT batch |
+| 5 | `avit` actions | The AVIT was closed with its report; a Semgrep step was logged for repair later (`threatlint avit tuning-backlog`) | `! Semgrep follow-up needed ...` on stdout | Workbench AVIT batch ([AVIT integration](avit-integration.md)) |
+
+Limits: `run --targets-file` exits with the batch's own code. Integration commands added by plugins choose their
+own codes. `python -m threatlint.one_pager` rejects a bad command line with 2 from its own parser. Ctrl-C ends a
+command through the interrupt (130 in POSIX shells) unless the command handles it. `sidekick` returns 2 for an
+action it has no branch for, which no command line reaches because argparse rejects an unknown action first.
+
+A new exit code, or a new meaning for one, adds a row here and a scenario that drives the command line in
+`tests/test_exit_code_invariants.py`. Changing a value is a `[behaviour]` change for every reader in the last column.
+
 ## Conversing with Threatlint on pull requests
 
 Report comments invite follow-up questions. Comment on the pull

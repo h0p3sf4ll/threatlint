@@ -207,6 +207,7 @@ def cmd_ide(args) -> int:
         return 0
     editors = [item.strip() for item in args.editors.split(",") if item.strip()]
     unknown = sorted(set(editors) - set(EDITORS))
+    # Exit 2 for an unknown editor or a target that is not a directory; nothing is written (docs/ci-templates.md#exit-codes).
     if unknown:
         print(
             f"Unknown editor(s): {', '.join(unknown)}. Choose from: {', '.join(EDITORS)}",

@@ -246,6 +246,7 @@ def run(handler, args, *, remove_checkout) -> int:
         if exc.triage_reason:
             print(f"  ! {exc.triage_reason}")
         print(f"  ! Rule not tuned: {exc}")
+        # Exit 4: the Workbench reads it as rule-not-tuned (docs/ci-templates.md#exit-codes).
         return 4
     except TriageScopeBlocked as exc:
         # Workbench distinguishes a confirmed pre-write scope block from an uncertain write.

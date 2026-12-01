@@ -1494,6 +1494,7 @@ def main(argv: list[str] | None = None) -> int:
         write(args.report, args.out, args.avit.strip().upper(), args.finding.strip())
     except (OnePagerError, OSError, UnicodeDecodeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
+        # Exit 3: no finding to summarize; the Workbench answers HTTP 409 (docs/ci-templates.md#exit-codes).
         return 3 if isinstance(exc, NoFindings) else 1
     print(args.out)
     return 0

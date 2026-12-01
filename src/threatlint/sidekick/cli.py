@@ -338,4 +338,5 @@ def cmd_sidekick(args) -> int:
     except (SidekickError, ValueError, sn.ServiceNowError, TimeoutError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
+    # Exit 2: an action with no branch above; argparse rejects unknown ones first (docs/ci-templates.md#exit-codes).
     return 2
