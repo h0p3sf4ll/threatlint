@@ -17,6 +17,9 @@ const { ENV: ORG_ENV, orgValue } = require('./org-config.cjs');
 
 const execFileAsync = promisify(execFile);
 const { dispositionState, CONSERVATIVE_NOTE } = require('./finding-disposition.cjs');
+// Loaded on first use: semgrep-preflight.cjs runs the Semgrep CLI and is not needed at start-up.
+let semgrepPreflight;
+const preflight = () => (semgrepPreflight ??= require('./semgrep-preflight.cjs'));
 
 const DEFAULT_AWS_REGION = 'us-west-2';
 // Keep accepted references in step with src/threatlint/parameter_store.py.
@@ -41,7 +44,6 @@ const TABLE_PATTERN = /^[a-z][a-z0-9_]{1,79}$/;
 const SERVICENOW_DOMAINS = ['.service-now.com', '.servicenowservices.com'];
 const HTTP_TIMEOUT_MS = 30_000;
 const AWS_TIMEOUT_MS = 60_000;
-const SEMGREP_TIMEOUT_MS = 30_000;
 const MAX_FIELD_CHARS = 4000;
 const INLINE_LIMIT = 160;
 const FOLLOW_REFERENCES = ['vulnerability'];
@@ -1815,21 +1817,6 @@ async function resolveAvit(
   };
 }
 
-/** Installed Semgrep version, or null. Checked per call so a fresh install is picked up without restart. */
-async function semgrepVersion() {
-  try {
-    const { stdout } = await execFileAsync('semgrep', ['--version'], {
-      timeout: SEMGREP_TIMEOUT_MS,
-      maxBuffer: 64 * 1024,
-      windowsHide: true,
-      env: { ...process.env, SEMGREP_SEND_METRICS: 'off' },
-    });
-    return stdout.trim().split('\n')[0] || null;
-  } catch {
-    return null;
-  }
-}
-
 module.exports = {
   access,
   AVIT_TABLE,
@@ -1850,7 +1837,7 @@ module.exports = {
   resolveAvit,
   avitsMarkdown,
   loadAvitAttachment,
-  semgrepVersion,
+  semgrepVersion: (...args) => preflight().semgrepVersion(...args),
   fetchAvitMetrics,
   validateMetricsScope,
   fetchAvitAggregate,
