@@ -24,11 +24,19 @@ const { promisify } = require('node:util');
 const { HttpError } = require('./http.cjs');
 const { bedrockCredential, daybreakBedrockCredential } = require('./bedrock.cjs');
 // The provider hosts and Copilot headers live with the route registry, so each has one copy.
-const { OPENAI_API, GEMINI_API, COPILOT_API, COPILOT_HEADERS } = require('./model-providers.cjs');
+const {
+  MODEL_PROVIDERS,
+  modelProvider,
+  OPENAI_API,
+  GEMINI_API,
+  COPILOT_API,
+  COPILOT_HEADERS,
+} = require('./model-providers.cjs');
 
 const execFileAsync = promisify(execFile);
 const LIST_TIMEOUT_MS = 8000;
 const ANTHROPIC_API = 'https://api.anthropic.com';
+const KEYED_PROVIDERS = MODEL_PROVIDERS.filter(id => modelProvider(id).sessionKeyField !== null);
 
 function claudeSettingsEnv(home = os.homedir()) {
   try {
@@ -174,9 +182,11 @@ async function resolveKey(
 /** Which providers have a credential outside the session, by source label, for the settings UI. */
 async function credentialSources(options = {}) {
   const entries = await Promise.all(
-    ['claude', 'bedrock', 'daybreak', 'daybreak-bedrock', 'openai', 'gemini', 'copilot'].map(
-      async provider => [provider, (await resolveKey(provider, '', options)).source],
-    ),
+    // Every provider with a session key field, in registry order; the keyless CLIs report their own login.
+    KEYED_PROVIDERS.map(async provider => [
+      provider,
+      (await resolveKey(provider, '', options)).source,
+    ]),
   );
   const claudeCode = await (options.claudeCodeStatus || require('./claude-code.cjs').status)();
   const codex = await (options.codexStatus || require('./codex.cjs').status)();
