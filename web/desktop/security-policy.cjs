@@ -8,7 +8,9 @@
  * True when url lies inside origin (scheme, host and port, with no path). The check is the
  * prefix `${origin}/` on purpose: the trailing slash refuses the bare origin, another port
  * that starts with the same digits (`${origin}0/`) and userinfo naming another host
- * (`${origin}@evil.test/`). Do not replace it with a URL parse, which accepts the bare origin.
+ * (`${origin}@evil.test/`). Do not replace it with a URL parse and an origin comparison: URL.origin
+ * drops userinfo, so `http://user@127.0.0.1:PORT/` would pass although the pins refuse it, and the
+ * bare origin would pass too.
  */
 function withinOrigin(url, origin) {
   return url.startsWith(`${origin}/`);
