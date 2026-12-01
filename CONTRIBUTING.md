@@ -43,6 +43,22 @@ A commit that only reformats code is listed in `.git-blame-ignore-revs` and is p
 the same program with `python3 scripts/format_proof.py --base <commit>` and
 `node web/scripts/format-proof.cjs --base <commit>`.
 
+## Registries at a glance
+
+Every integration is a row in a closed, read-only table. A lookup that returns nothing gives `None` (Python) or `undefined` (Workbench) and never throws; a lookup that refuses raises, and an unknown id never falls through to another row. Refusal messages are pinned in the tests, not here: the conformance suites and the registry tests beside them.
+
+| Registry | File | Table | Returns nothing | Refuses | Conformance suite |
+| --- | --- | --- | --- | --- | --- |
+| Source providers (Python) | `src/threatlint/scm/registry.py` | `SCMS` | `find`, `for_checkout`, `for_tool` | `get` | `tests/test_scm_conformance.py` |
+| Model providers (Python) | `src/threatlint/model_providers.py` | `REGISTRY` | `find` | `get` | `tests/test_model_provider_conformance.py` |
+| Scanner engines | `src/threatlint/security_scanner/engines.py` | `ENGINES` | none | `engine_spec` | `tests/test_scanner_engine_conformance.py` |
+| Source providers (Workbench) | `web/lib/scm.cjs` | `ADAPTERS` | none | `scmAdapter` (private) | `web/tests/scm-adapter-conformance.test.cjs` |
+| Issue trackers | `web/lib/trackers/registry.cjs` | `ADAPTERS` | `adapterById`, `descriptorFor` | `adapterFor` (also checks the kind, the operation and the saved connection) | `web/tests/tracker-adapter-conformance.test.cjs` |
+| Model providers (Workbench) | `web/lib/model-providers.cjs` | `ROUTES` | none | `modelProvider` | `web/tests/model-provider-conformance.test.cjs` |
+| Scan report sources | `web/lib/scan-sources.cjs` | `SCAN_SOURCES` | `sourceEntry` | `entryFor` (private, in `web/lib/scan-import.cjs`) | `web/tests/scan-source-catalog.test.cjs` |
+
+`protocol` is the field that picks a model provider's runner in both languages (the values differ because the runners differ). In Python, `transport` means only HTTP plumbing (`src/threatlint/kernel/transport.py`). In the Workbench, `settings.transport` means only the Daybreak Codex fallback, which is also the public `transport` field of `/api/models` and of the MCP `list_models` tool.
+
 ## Add a source or model provider
 
 The source and model provider lists are copied on purpose into the Python package, the Workbench and its MCP tools. [`src/threatlint/data/integrations.json`](src/threatlint/data/integrations.json) is the reference copy. Two drift tests compare the copies they name with it and name each one that disagrees: `web/tests/integration-catalog-drift.test.cjs` covers the Workbench provider lists and maps it names, the `#scm-provider` options, the Settings provider radios and the MCP provider enums, and `tests/test_integration_catalog.py` covers the Python provider lists it names and the fix-pull-request gates. They cover lists, not dispatch.
