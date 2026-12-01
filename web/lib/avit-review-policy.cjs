@@ -8,7 +8,7 @@
 
 const servicenow = require('./servicenow.cjs');
 
-// Keep the fixture visible to the repair model even when a long YAML proposal fills the report excerpt.
+// A model error that marks a stalled or overlong review; the review retries such an error once.
 const STALLED = /^(?:Claude Code (?:stalled|did not finish)|.* did not finish within \d+ minutes)/;
 
 /** The report's own binary disposition, read when Semgrep cannot classify the draft. */
@@ -29,6 +29,7 @@ const OVERTURNED_NOTE =
 const escapeClosing = (text, name) =>
   String(text).replace(new RegExp(`<\\s*/\\s*${name}\\s*>`, 'gi'), `</${name}-escaped>`);
 
+// Keep the fixture visible to the repair model even when a long YAML proposal fills the report excerpt.
 function tuningRepairContext(markdown, reason) {
   const fixture = /^\*\*Tuned rule fixtures\*\*:[ \t]*\n+```\w*\n([\s\S]*?)\n```/m.exec(markdown);
   if (!fixture) return markdown.slice(0, 60_000);
