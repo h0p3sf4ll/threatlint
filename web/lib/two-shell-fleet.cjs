@@ -146,17 +146,33 @@ function normalizeBranches(value) {
   return patterns;
 }
 
-/** Remove every token (and common encodings of it) from text that may reach a user. */
-function redactor(tokens) {
-  const secrets = tokens
-    .flatMap(token => [
+/**
+ * Remove every token (and every encoding a source sends of it) from text that may reach a user. credentials are
+ * the { token, email } pairs whose '<email>:<token>' Basic form a source sends (Bitbucket Cloud API tokens).
+ */
+function redactor(tokens, credentials = []) {
+  const basic = (user, token) => Buffer.from(`${user}:${token}`).toString('base64');
+  const secrets = [
+    ...tokens.flatMap(token => [
       token,
       encodeURIComponent(token),
-      Buffer.from(`:${token}`).toString('base64'),
-      Buffer.from(`x-access-token:${token}`).toString('base64'),
-      Buffer.from(`oauth2:${token}`).toString('base64'),
-    ])
-    .filter(secret => secret && secret.length >= 8);
+      basic('', token),
+      basic('x-access-token', token),
+      basic('oauth2', token),
+    ]),
+    // After the forms above, so every replacement they made before stays exactly as it was.
+    ...tokens.flatMap(token => [
+      encodeURIComponent(token).replace(
+        /[!'()*]/g,
+        char => `%${char.codePointAt(0).toString(16).toUpperCase()}`,
+      ),
+      basic('x-token-auth', token),
+      basic('x-bitbucket-api-token-auth', token),
+    ]),
+    ...credentials
+      .filter(item => item.token && item.email)
+      .map(item => basic(item.email, item.token)),
+  ].filter(secret => secret && secret.length >= 8);
   return text => {
     let value = String(text ?? '');
     for (const secret of secrets) value = value.split(secret).join('[REDACTED]');
@@ -396,6 +412,7 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
 
   async function collect(job, settings, controller, inputs) {
     const tokens = [];
+    const emails = [];
     let redact = redactor(tokens);
     const scratch = fs.mkdtempSync(
       path.join(integrations.tmpdir || os.tmpdir(), 'threatlint-xshell-run-'),
@@ -410,6 +427,7 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
             503,
           );
         tokens.push(credential.token);
+        if (credential.email) emails.push({ token: credential.token, email: credential.email });
         connections.push({
           id: item.connectionId,
           provider: credential.provider,
@@ -424,7 +442,7 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
           ...(credential.email ? { email: credential.email } : {}),
         });
       }
-      redact = redactor(tokens);
+      redact = redactor(tokens, emails);
       job.redact = redact;
       if (controller.signal.aborted)
         throw Object.assign(new Error('Run cancelled'), { name: 'AbortError' });

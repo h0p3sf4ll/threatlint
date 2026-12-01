@@ -475,9 +475,9 @@ describe('Feature: Fleet redaction of every credential form a source sends', () 
     sourcesFacade({ 'bitbucket-1': CREDENTIALS['bitbucket-1'] }, { 'bitbucket-1': token });
 
   it(
-    'Scenario: Defect, pinned as it is today: given a Bitbucket Cloud credential with an email, ' +
-      'when the collector echoes its RFC 3986, x-bitbucket-api-token-auth or email:token Basic ' +
-      'form into the index, a note or stderr, then that form reaches the job unredacted',
+    'Scenario: Given a Bitbucket Cloud credential with an email, when the collector echoes its ' +
+      'RFC 3986, x-bitbucket-api-token-auth or email:token Basic form into the index, a note or ' +
+      'stderr, then each form reaches the job as [REDACTED]',
     async t => {
       const results = Object.entries(forms).map(([name, form]) => ({
         provider: 'bitbucket',
@@ -502,9 +502,15 @@ describe('Feature: Fleet redaction of every credential form a source sends', () 
       assert.equal(job.status, 'completed', job.error);
       assert.deepEqual(
         job.results.map(item => item.error),
-        Object.values(forms).map(form => `denied ${form}`),
+        Object.values(forms).map(() => 'denied [REDACTED]'),
       );
-      assert.deepEqual(job.notes, notes);
+      assert.deepEqual(
+        job.notes,
+        notes.map(() => 'note [REDACTED]'),
+      );
+      const text = JSON.stringify(fleet.get(id));
+      for (const form of [...Object.values(forms), basic('x-token-auth')])
+        assert.equal(text.includes(form), false);
 
       const failing = fleetFixture(
         t,
@@ -522,7 +528,7 @@ describe('Feature: Fleet redaction of every credential form a source sends', () 
       );
       assert.equal(
         failed.error,
-        `Collecting review inputs failed: rejected ${forms.rfc3986}; no result is claimed`,
+        'Collecting review inputs failed: rejected [REDACTED]; no result is claimed',
       );
     },
   );
