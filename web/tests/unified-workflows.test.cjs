@@ -287,7 +287,15 @@ test('ticket triage and multi-source metrics share the real routes and saved rep
   }
 });
 
-test('sandbox requires source-build consent and test credentials, and never returns echoed credentials', async () => {
+test('sandbox requires source-build consent and test credentials, and never returns echoed credentials', async t => {
+  // spawnImpl below is a stand-in, so the interpreter is only a name: never start the launcher's
+  // probe of every python on PATH to choose one.
+  const previousPython = process.env.THREATLINT_PYTHON;
+  process.env.THREATLINT_PYTHON = 'python-stand-in';
+  t.after(() => {
+    if (previousPython === undefined) delete process.env.THREATLINT_PYTHON;
+    else process.env.THREATLINT_PYTHON = previousPython;
+  });
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-sandbox-fixture-'));
   const store = { sessions: new Map([['workspace', { repoPath: repo }]]) };
   let input;
