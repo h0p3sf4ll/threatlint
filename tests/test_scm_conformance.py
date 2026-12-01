@@ -253,6 +253,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("THREATLINT_HOME", str(tmp_path / "threatlint-home"))
     monkeypatch.setenv("THREATLINT_NO_KEYRING", "1")
+    monkeypatch.setenv("THREATLINT_PROFILE_WORKER", "1")
     for name in ISOLATED_ENV:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(gh, "_gh_cli_token", lambda _hostname: "")

@@ -39,6 +39,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("THREATLINT_HOME", str(tmp_path / "threatlint-home"))
     monkeypatch.setenv("THREATLINT_NO_KEYRING", "1")
+    monkeypatch.setenv("THREATLINT_PROFILE_WORKER", "1")
     names = (
         *ado_login.ENV_NAMES,
         *org_config.ENV.values(),
