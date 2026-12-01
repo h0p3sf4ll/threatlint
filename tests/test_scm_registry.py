@@ -72,8 +72,13 @@ def fix_pr_gate() -> list[str]:
     return list(gates[0])
 
 
-def test_given_the_registry_when_its_ids_are_listed_then_they_are_the_fix_pr_gate_providers():
-    assert sorted(registry.SCMS) == sorted(fix_pr_gate())
+def test_given_the_fix_pr_gate_when_its_providers_are_listed_then_it_admits_only_registered_providers():
+    # A registered provider may stay outside the gate (fixPullRequests false: create_fix_pr skips it), but the gate
+    # never admits an id no adapter owns. tests/test_integration_catalog.py ties the gate to the catalog flag.
+    unregistered = sorted(set(fix_pr_gate()) - set(registry.SCMS))
+    assert not unregistered, (
+        f"avit_pr.create_fix_pr's scm gate admits unregistered ids: {unregistered}"
+    )
 
 
 def test_given_the_registry_when_an_entry_is_assigned_then_type_error_is_raised():

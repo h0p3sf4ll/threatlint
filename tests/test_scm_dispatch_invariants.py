@@ -7,11 +7,13 @@ Everything is synthetic: a private home, no keyring, no network, no real Git rem
 """
 
 import base64
+import json
 import os
 import subprocess
 import sys
 import types
 import urllib.parse
+from importlib import resources
 from pathlib import Path
 
 import pytest
@@ -952,9 +954,8 @@ def test_given_a_checkout_of_each_provider_when_a_fix_pr_is_requested_then_its_o
     assert module == PUBLISHERS[target["scm"]] and canonical == target
 
 
-def test_given_the_fix_pr_publishers_when_listed_then_they_are_frozen_and_keyed_by_the_registered_ids():
+def test_given_the_fix_pr_publishers_when_listed_then_they_are_frozen_and_keyed_by_the_catalog_fix_pr_providers():
     from threatlint import avit_pr
-    from threatlint.scm import registry
 
     assert list(avit_pr._PUBLISHERS) == [
         "azure-devops",
@@ -963,7 +964,13 @@ def test_given_the_fix_pr_publishers_when_listed_then_they_are_frozen_and_keyed_
         "bitbucket-server",
         "gitlab",
     ]
-    assert set(avit_pr._PUBLISHERS) == set(registry.SCMS)
+    catalog = json.loads(
+        (resources.files("threatlint") / "data" / "integrations.json").read_text(encoding="utf-8")
+    )
+    # Equal to the providers flagged fixPullRequests, which tests/test_integration_catalog.py makes each literal
+    # fix-PR gate admit: every admitted provider has a publisher, and a checkout-only provider needs none.
+    flagged = {item["id"] for item in catalog["sourceProviders"] if item["fixPullRequests"]}
+    assert set(avit_pr._PUBLISHERS) == flagged, "avit_pr._PUBLISHERS"
     with pytest.raises(TypeError):
         avit_pr._PUBLISHERS["perforce"] = avit_pr._publish_github
 
