@@ -439,7 +439,7 @@ describe('Feature: Per-provider identity and scope checks as they are today', ()
     assert.equal(issue.issueType, 'Epic');
   });
 
-  it('Scenario: Given a Jira answer with a key from another project, when getIssue runs, then it is refused with 400, not 502', async () => {
+  it('Scenario: Defect, pinned as it is today: Given a Jira answer with a key from another project, when getIssue runs, then it is refused with 400, not 502', async () => {
     const { fetchImpl } = recorder(() => Response.json({ key: 'OTHER-4', fields: {} }));
     await assert.rejects(trackers.getIssue(connectionFor('jira'), 'SEC-4', { fetchImpl }), {
       status: 400,
