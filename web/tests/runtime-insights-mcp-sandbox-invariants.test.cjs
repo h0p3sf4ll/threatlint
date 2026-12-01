@@ -1311,3 +1311,57 @@ describe('Feature: every form of a Basic pair is redacted', () => {
     });
   }
 });
+
+// The decoded Basic pair of a headers profile: 'dev:s3cret' and its password, as an application may echo them.
+const DECODED_PAIR = 'dev:s3cret';
+const DECODED_PASSWORD = 's3cret';
+const decodedHeaders = encoded => ({
+  type: 'headers',
+  headers: { Authorization: `Basic ${encoded}` },
+});
+
+describe('Feature: the decoded Basic pair of a headers profile is a secret', () => {
+  // Buffer.from(text, 'base64') would drop the '*', or read '-_' as '+/', and still decode the pair.
+  const lenient = Buffer.from(DECODED_PAIR).toString('base64').replace(/=+$/, '');
+  for (const [label, encoded, echo] of [
+    [
+      "text after 'Basic ' that is not Base64",
+      `${lenient}*`,
+      `${DECODED_PAIR} and ${DECODED_PASSWORD}`,
+    ],
+    [
+      "text after 'Basic ' in base64url",
+      Buffer.from('dev:s3cret>?').toString('base64url'),
+      'dev:s3cret>? and s3cret>?',
+    ],
+    [
+      "Base64 that decodes to text without ':'",
+      Buffer.from('devs3cret').toString('base64'),
+      'devs3cret',
+    ],
+    [
+      'Base64 whose bytes are not valid UTF-8',
+      Buffer.concat([Buffer.from('dev:'), Buffer.from([0xff]), Buffer.from('x')]).toString(
+        'base64',
+      ),
+      `dev:${String.fromCharCode(0xfffd)}x and ${String.fromCharCode(0xfffd)}x`,
+    ],
+  ]) {
+    it(`Scenario: Given a headers profile whose Authorization value is 'Basic' and ${label} when the result echoes what a lenient decoder would read then nothing more is redacted and the scan completes`, async () => {
+      const { runtime, children } = harness();
+      const { id } = await runtime.start(config({ auth: decodedHeaders(encoded) }));
+      complete(children[0], result({ isolation: `echoed ${echo} end` }));
+      const scan = runtime.get(id);
+      assert.equal(scan.status, 'complete');
+      assert.equal(scan.coverage.isolation, `echoed ${echo} end`);
+    });
+  }
+
+  it('Scenario: Given a basic profile when the result echoes its decoded pair then only the password is redacted, as before', async () => {
+    const { runtime, children } = harness();
+    const auth = { type: 'basic', username: 'dev', password: 's3cret-basic-distinct' };
+    const { id } = await runtime.start(config({ auth }));
+    complete(children[0], result({ isolation: 'echoed dev:s3cret-basic-distinct end' }));
+    assert.equal(runtime.get(id).coverage.isolation, 'echoed dev:<redacted credential> end');
+  });
+});
