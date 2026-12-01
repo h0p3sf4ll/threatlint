@@ -1078,6 +1078,26 @@ describe('Feature: a viewer never opens the runner socket or starts a review', (
       assert.equal(f.node('pipeline-count').textContent, '1');
     },
   );
+
+  it(
+    'Scenario: Given configure-review details without known specialists, when they arrive, ' +
+      'then each is refused and the pipeline is unchanged',
+    async () => {
+      const f = await bootShell({ profile: {} });
+      for (const detail of [
+        undefined,
+        { agents: 'appsec-code-reviewer' },
+        { agents: [] },
+        { agents: ['appsec-code-reviewer', 'not-an-agent'] },
+        { agents: ['__proto__'] },
+      ]) {
+        f.node('toast').textContent = '';
+        f.emit('threatlint:configure-review', detail);
+        assert.equal(f.toast(), 'Choose an available specialist.', JSON.stringify(detail));
+      }
+      assert.equal(f.node('pipeline-count').textContent, '3');
+    },
+  );
 });
 
 describe('Feature: the runner socket protocol around page exit and reconnects', () => {
