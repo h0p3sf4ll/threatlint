@@ -497,7 +497,7 @@ describe('Feature: the origin guard refuses look-alike hosts and origins', () =>
   });
 });
 
-describe('Feature: the worker proxy rewrites request headers exactly as today', () => {
+describe('Feature: the worker proxy drops forwarding, Threatlint, proxy, client-address and URL-override request headers', () => {
   it("Scenario: Given a signed-in request with forwarding variants, look-alike Threatlint headers, proxy credentials, client-address and URL-override headers and hop-by-hop headers, when it is proxied, then forwarded*, x-threatlint-* (except the gateway's worker token), the proxy, client-address and URL-override headers are removed and the hop-by-hop headers reach the worker unchanged", async t => {
     const gateway = await startGateway(t);
     const alice = await gateway.login('github|alice');
@@ -559,7 +559,7 @@ describe('Feature: the worker proxy rewrites request headers exactly as today', 
   });
 });
 
-describe('Feature: the worker proxy rewrites response headers exactly as today', () => {
+describe("Feature: the worker proxy relays a worker's reply without its cookies or site-data headers, under the gateway's security headers, and only the handshake headers on an upgrade", () => {
   it("Scenario: Given a worker reply with several cookies, a report-only CSP, its own framing, sniffing and referrer headers, public caching and CORS, when it is relayed over HTTP, then Set-Cookie and the report-only CSP are dropped, every security header is the gateway's and the other worker headers are relayed", async t => {
     const gateway = await startGateway(t, {
       workerHeaders: {
