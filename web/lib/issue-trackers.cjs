@@ -11,7 +11,13 @@ const { PROVIDERS } = registry;
  * Providers whose operations run through their adapter in ./trackers/ (registry.adapterFor, which fails
  * closed and re-checks the stored row); the others still use the branches below, behind supported().
  */
-const MIGRATED = Object.freeze(['jira', 'github-issues', 'azure-boards', 'servicenow-avit']);
+const MIGRATED = Object.freeze([
+  'jira',
+  'github-issues',
+  'azure-boards',
+  'servicenow-avit',
+  'github',
+]);
 function migrated(connection, operation) {
   return typeof connection?.provider === 'string' && MIGRATED.includes(connection.provider)
     ? registry.adapterFor(connection, operation)
@@ -24,7 +30,6 @@ function migrated(connection, operation) {
  */
 function hostAllowed(provider, url) {
   if (url.protocol !== 'https:' || url.port || url.username || url.password) return false;
-  if (provider === 'github') return url.hostname === 'api.github.com';
   if (provider === 'azure-devops') return url.hostname === 'dev.azure.com';
   return false;
 }
@@ -97,17 +102,13 @@ function validateConnection(raw, previous = null) {
   return value;
 }
 function endpoint(connection, suffix) {
-  if (connection.provider === 'github') return 'https://api.github.com' + suffix;
   return 'https://dev.azure.com/' + segment(connection.organization) + suffix;
 }
 function headers(connection) {
   return {
     Accept: 'application/json',
     'User-Agent': 'ThreatLint',
-    Authorization: connection.provider.startsWith('azure-')
-      ? `Basic ${Buffer.from(`:${connection.token}`).toString('base64')}`
-      : `Bearer ${connection.token}`,
-    ...(connection.provider.startsWith('github') ? { 'X-GitHub-Api-Version': '2022-11-28' } : {}),
+    Authorization: `Basic ${Buffer.from(`:${connection.token}`).toString('base64')}`,
   };
 }
 function request(connection, suffix, options = {}, fetchImpl = fetch) {
@@ -152,9 +153,7 @@ async function testConnection(connection, { fetchImpl } = {}) {
   }
   supported(connection);
   let suffix;
-  if (connection.provider === 'github') suffix = '/user';
-  else if (connection.provider === 'azure-devops')
-    suffix = '/_apis/projects?$top=1&api-version=7.1';
+  if (connection.provider === 'azure-devops') suffix = '/_apis/projects?$top=1&api-version=7.1';
   else throw new HttpError('Choose a supported connection type and provider');
   await request(connection, suffix, {}, fetchImpl);
   return { ok: true };
