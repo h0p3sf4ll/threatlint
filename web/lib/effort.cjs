@@ -2,7 +2,8 @@
 
 /**
  * Reasoning effort levels each provider accepts. An empty or missing effort means "use the provider or model default",
- * so nothing is sent. Keep this list in sync with EFFORT_LEVELS in public/app.js (tests/effort.test.cjs checks it).
+ * so nothing is sent. Each provider's levels are the efforts of its descriptor in model-providers.cjs; keep
+ * EFFORT_LEVELS in public/app.js in sync with them (tests/effort.test.cjs checks it).
  *
  * - Claude API / Bedrock: output_config.effort (with adaptive thinking so the higher levels take effect)
  * - Claude Code: --effort
@@ -10,21 +11,11 @@
  * - Gemini (OpenAI-compatible Chat Completions): reasoning_effort
  * - OpenAI Responses (Daybreak): reasoning.effort; Chat Completions (OpenAI, Copilot, LM Studio): reasoning_effort
  */
-const CLAUDE = ['low', 'medium', 'high', 'xhigh', 'max'];
-const OPENAI = ['low', 'medium', 'high', 'xhigh'];
-const BASIC = ['low', 'medium', 'high'];
-const EFFORT_LEVELS = Object.freeze({
-  claude: CLAUDE,
-  bedrock: CLAUDE,
-  'claude-code': CLAUDE,
-  openai: OPENAI,
-  codex: OPENAI,
-  daybreak: OPENAI,
-  'daybreak-bedrock': OPENAI,
-  gemini: BASIC,
-  copilot: BASIC,
-  lmstudio: BASIC,
-});
+const { MODEL_PROVIDERS, modelProvider } = require('./model-providers.cjs');
+
+const EFFORT_LEVELS = Object.freeze(
+  Object.fromEntries(MODEL_PROVIDERS.map(provider => [provider, modelProvider(provider).efforts])),
+);
 
 /** Returns a valid effort for the provider, '' for the default, or null when the value is not accepted. */
 function normalizeEffort(provider, value) {

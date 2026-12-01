@@ -20,6 +20,8 @@ const { createMcpServer } = require('../lib/mcp.cjs');
 const { SOURCE_MANAGER_CAPABILITIES } = require('../lib/scm.cjs');
 const { MODEL_PROVIDERS } = require('../lib/model-discovery.cjs');
 const { MODEL_PROVIDERS: REGISTRY_PROVIDERS } = require('../lib/model-providers.cjs');
+const { normalizePreferences } = require('../lib/model-preferences.cjs');
+const { EFFORT_LEVELS } = require('../lib/effort.cjs');
 const {
   loadCatalog,
   sourceProviderIds,
@@ -193,24 +195,19 @@ describe('Feature: Workbench model provider copies match the integration catalog
     assert.deepEqual([...MODEL_PROVIDERS], modelProviderIds(catalog));
   });
 
-  it('Scenario: Given the model-preferences PROVIDERS set, when compared with the catalog, then it holds exactly the model providers', () => {
-    const relative = 'lib/model-preferences.cjs';
-    const body = declaration(
-      relative,
-      /const PROVIDERS = new Set\(\[([^\]]*)\]\)/,
-      'PROVIDERS set',
-    );
-    const ids = strings(body);
-    assert.equal(new Set(ids).size, ids.length, `${relative}: duplicate provider`);
-    assert.deepEqual([...ids].sort(), modelProviderIds(catalog).sort());
+  it('Scenario: Given the model-preferences provider gate, when each catalog provider and unknown ones are saved, then exactly the catalog model providers are accepted', () => {
+    for (const id of modelProviderIds(catalog))
+      assert.doesNotThrow(() => normalizePreferences({ provider: id, models: { [id]: 'm' } }), id);
+    for (const id of ['gitlab', 'constructor', 'toString'])
+      assert.throws(
+        () => normalizePreferences({ provider: id, models: {} }),
+        /Choose a valid model provider/,
+        id,
+      );
   });
 
   it('Scenario: Given effort.cjs EFFORT_LEVELS and its app.js mirror, when compared with the catalog, then both are keyed by exactly the model providers', () => {
-    assertModelProviderKeys(
-      'lib/effort.cjs',
-      /const EFFORT_LEVELS = Object\.freeze\(\{([^}]*)\}\)/,
-      'EFFORT_LEVELS',
-    );
+    assert.deepEqual(Object.keys(EFFORT_LEVELS).sort(), modelProviderIds(catalog).sort());
     assertModelProviderKeys('public/app.js', /const EFFORT_LEVELS = \{([^}]*)\}/, 'EFFORT_LEVELS');
   });
 

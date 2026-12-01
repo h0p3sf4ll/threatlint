@@ -7,19 +7,10 @@ const crypto = require('node:crypto');
 const { HttpError } = require('./http.cjs');
 const { validateBaseUrl } = require('./providers.cjs');
 const { normalizeEffort } = require('./effort.cjs');
+const { MODEL_PROVIDERS } = require('./model-providers.cjs');
 
-const PROVIDERS = new Set([
-  'lmstudio',
-  'claude',
-  'claude-code',
-  'bedrock',
-  'daybreak',
-  'daybreak-bedrock',
-  'openai',
-  'gemini',
-  'codex',
-  'copilot',
-]);
+// The frozen route registry is the literal gate: exactly its ids are accepted.
+const PROVIDERS = new Set(MODEL_PROVIDERS);
 // Accept the obsolete authorization field from saved files and older clients, but
 // discard it: choosing a provider no longer requires a separate sharing flag.
 const FIELDS = new Set([
