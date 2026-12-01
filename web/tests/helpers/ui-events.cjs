@@ -474,4 +474,34 @@ function checkCatalogue(catalogue, { scans, ipc = [], tests = { names: {}, text:
   return problems;
 }
 
-module.exports = { CATALOGUE, checkCatalogue, scanIpc, scanScript, scanTestNames };
+/**
+ * Holds the names that tests and scripts write to the catalogue, so a misspelled event that
+ * nothing hears cannot make an assertion pass. reads: [{ file, names, problems, desktop }],
+ * where names come from scanTestNames and desktop marks a test of the desktop IPC code, whose
+ * names must be IPC channels instead of events.
+ */
+function checkTestNames(catalogue, reads) {
+  const problems = [];
+  const events = catalogue.events || {};
+  const channels = catalogue.ipcChannels || {};
+  for (const read of reads) {
+    problems.push(...read.problems);
+    for (const { name, line } of read.names) {
+      if (read.desktop ? Object.hasOwn(channels, name) : Object.hasOwn(events, name)) continue;
+      problems.push(
+        `${read.file}:${line} names ${name}, which is not ${read.desktop ? 'a desktop IPC channel' : 'a catalogued event'}: ` +
+          `fix the name, or add it under "${read.desktop ? 'ipcChannels' : 'events'}" in ${CATALOGUE}`,
+      );
+    }
+  }
+  return problems;
+}
+
+module.exports = {
+  CATALOGUE,
+  checkCatalogue,
+  checkTestNames,
+  scanIpc,
+  scanScript,
+  scanTestNames,
+};

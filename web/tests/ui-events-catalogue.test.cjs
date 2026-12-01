@@ -8,7 +8,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { checkCatalogue, scanIpc, scanScript, scanTestNames } = require('./helpers/ui-events.cjs');
+const {
+  checkCatalogue,
+  checkTestNames,
+  scanIpc,
+  scanScript,
+  scanTestNames,
+} = require('./helpers/ui-events.cjs');
 
 const only = (source, options) => scanScript(source, 'page.js', options);
 
@@ -507,6 +513,76 @@ describe('Feature: web/tests/ui-events.json documents every front-end event as i
       assert.match(problems, /^app\.js:\d+ listens for threatlint:open-reports, which is not/m);
       assert.match(problems, /^threatlint:open-report is never heard/m);
       assert.match(problems, /^threatlint:open-report: "listeners" is \["app\.js"\]/m);
+    },
+  );
+});
+
+describe('Feature: tests and scripts name only catalogued events', () => {
+  const small = {
+    events: { 'threatlint:view': {} },
+    ipcChannels: { 'threatlint:select-findings': '' },
+  };
+  const reading = (file, source, desktop = false) => ({
+    file,
+    desktop,
+    ...scanTestNames(source, file),
+  });
+
+  it(
+    'Scenario: Given a front-end test naming a misspelled event or an IPC channel, when ' +
+      'checked, then each is reported with its line and what to edit',
+    () => {
+      const source = [
+        "emit('threatlint:view');",
+        "emit('threatlint:veiw');",
+        "emit('threatlint:select-findings');",
+      ].join('\n');
+      const problems = checkTestNames(small, [reading('x.test.cjs', source)]);
+      assert.equal(problems.length, 2);
+      assert.match(problems[0], /^x\.test\.cjs:2 names threatlint:veiw, which is not a catalogued/);
+      assert.match(problems[0], /add it under "events" in web\/tests\/ui-events\.json/);
+      assert.match(problems[1], /^x\.test\.cjs:3 names threatlint:select-findings/);
+    },
+  );
+
+  it(
+    'Scenario: Given a desktop test, when it names an IPC channel and an event, then only ' +
+      'the event is reported',
+    () => {
+      const source = "send('threatlint:select-findings'); send('threatlint:view');";
+      const problems = checkTestNames(small, [reading('desktop-x.test.cjs', source, true)]);
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /threatlint:view, which is not a desktop IPC channel/);
+    },
+  );
+
+  it(
+    'Scenario: Given a threatlint:${name} loop over a misspelled short name, when checked, ' +
+      'then the built name is reported',
+    () => {
+      const source = "for (const name of ['veiw']) on(`threatlint:${name}`);";
+      const problems = checkTestNames(small, [reading('x.test.cjs', source)]);
+      assert.match(problems.join('\n'), /x\.test\.cjs:1 names threatlint:veiw/);
+    },
+  );
+
+  it(
+    'Scenario: Given the files in web/tests and web/scripts, when their names are checked, ' +
+      'then every one is a catalogued event, or an IPC channel in a desktop test',
+    () => {
+      const reads = [
+        ...listed(__dirname, '.cjs')
+          .filter(file => file !== path.basename(__filename))
+          .map(file =>
+            reading(file, read(path.join(__dirname, file)), file.startsWith('desktop-')),
+          ),
+        ...listed(path.join(WEB, 'scripts'), '.cjs').map(file =>
+          reading(`scripts/${file}`, read(path.join(WEB, 'scripts', file))),
+        ),
+      ];
+      assert.ok(reads.some(item => item.names.length > 0));
+      const problems = checkTestNames(catalogue, reads);
+      assert.deepEqual(problems, [], disagree(problems));
     },
   );
 });
