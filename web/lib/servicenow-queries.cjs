@@ -9,7 +9,12 @@
 const { HttpError } = require('./http.cjs');
 const { AVIT_TABLE, AVIT_PATTERN, METRICS_PAGE_SIZE } = require('./servicenow.cjs');
 const { requestJson, accessToken } = require('./servicenow-client.cjs');
-const { METRICS_PAGE_MAX_BYTES, SYS_ID_PATTERN, fieldValue } = require('./servicenow-records.cjs');
+const {
+  METRICS_PAGE_MAX_BYTES,
+  SYS_ID_PATTERN,
+  fieldValue,
+  falsePositiveCodes,
+} = require('./servicenow-records.cjs');
 
 // AVIT source-control context, resolved by ServiceNow form label (sys_documentation) because the underlying
 // column names are instance-specific. Mirrors src/threatlint/servicenow_records.py CONTEXT_FIELDS. The candidate
@@ -359,8 +364,7 @@ async function fetchAvitAggregate(credentials, { filters = {}, fetchImpl = fetch
     }
   }
   async function falsePositiveCount() {
-    const fpState = process.env.THREATLINT_SNOW_FP_STATE || '3',
-      fpSubstate = process.env.THREATLINT_SNOW_FP_SUBSTATE || '3';
+    const { state: fpState, substate: fpSubstate } = falsePositiveCodes();
     if (
       (selected.state && selected.state !== fpState) ||
       (selected.substate && selected.substate !== fpSubstate)

@@ -19,6 +19,15 @@ const MAX_FIELD_CHARS = 4000;
 const KEPT_SYSTEM_FIELDS = new Set(['sys_id', 'sys_created_on', 'sys_updated_on']);
 const SCM_FIELDS = { tool: ['u_scm_tool', 'scm_tool'], repository: ['u_repository', 'repository'] };
 
+// AVR Closed state / substate for a false positive. The OAuth client cannot read sys_choice, so the values are
+// fixed; THREATLINT_SNOW_FP_STATE / _SUBSTATE override them. Read on every call, never cached.
+function falsePositiveCodes(env = process.env) {
+  return {
+    state: env.THREATLINT_SNOW_FP_STATE || '3',
+    substate: env.THREATLINT_SNOW_FP_SUBSTATE || '3',
+  };
+}
+
 function parseAvitNumbers(value) {
   const text = Array.isArray(value) ? value.join(' ') : String(value ?? '');
   // No count limit; the request body limit is the only size bound.
@@ -86,6 +95,7 @@ function reportFamily(number) {
 }
 
 module.exports = {
+  falsePositiveCodes,
   METRICS_PAGE_MAX_BYTES,
   SYS_ID_PATTERN,
   chunked,

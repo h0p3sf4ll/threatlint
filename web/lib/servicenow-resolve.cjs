@@ -21,17 +21,14 @@ const {
   flatten,
   parseAvitNumbers,
   isCodeSecurity,
+  falsePositiveCodes,
 } = require('./servicenow-records.cjs');
 const { viewMembers } = require('./servicenow-avit-import.cjs');
 const { replaceReports } = require('./servicenow-attachments.cjs');
 
-// AVR Closed state / substate for a false positive. The OAuth client cannot read sys_choice, so the values are
-// fixed; THREATLINT_SNOW_FP_STATE / _SUBSTATE override them.
+// The false-positive codes, read when a closure is about to be sent (see falsePositiveCodes).
 async function falsePositiveChoices() {
-  return {
-    state: process.env.THREATLINT_SNOW_FP_STATE || '3',
-    substate: process.env.THREATLINT_SNOW_FP_SUBSTATE || '3',
-  };
+  return falsePositiveCodes();
 }
 
 /**
