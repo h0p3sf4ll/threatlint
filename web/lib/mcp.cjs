@@ -23,6 +23,7 @@ function loadMcpSdk() {
 /** Protocol instances are transport-local; jobs and authorization scope live in profile services. */
 function createMcpServer(dependencies) {
   const { McpServer, z } = loadMcpSdk();
+  const { findingInWorkspace } = require('./finding-intelligence-scope.cjs');
   const { store, intelligence, reports, workspaces, reviews, sources } = dependencies;
   const activity = dependencies.mcpActivity || { active: 0 };
   const server = new McpServer(
@@ -266,9 +267,6 @@ function createMcpServer(dependencies) {
       ...paging,
     },
     ({ sessionId, findingId, section, ...input }) => {
-      // Required here, not at the top of mcp.cjs, so requiring mcp.cjs alone stays light. By the time a tool
-      // runs it is already cached: registerFindingTools (mcp-findings.cjs) requires it when the server is built.
-      const { findingInWorkspace } = require('./finding-intelligence-scope.cjs');
       const finding = findingInWorkspace(
         intelligence,
         findingId,
