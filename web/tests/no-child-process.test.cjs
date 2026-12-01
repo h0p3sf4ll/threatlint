@@ -19,7 +19,9 @@ function childEnv(extra = {}) {
   delete env.NODE_TEST_CONTEXT; // a nested node --test would otherwise report to this runner
   delete env.NODE_OPTIONS;
   delete env.THREATLINT_TEST_PROCESS_LOG;
-  delete env.THREATLINT_TEST_PROCESS_REFUSALS;
+  delete env.THREATLINT_TEST_PROCESS_ALLOW;
+  // A run of its own: a guard preloaded around this test does not follow the scenario's child.
+  env.THREATLINT_TEST_PROCESS_REFUSALS = 'own-run';
   return Object.assign(env, extra);
 }
 
@@ -84,7 +86,12 @@ describe('Feature: the child-process guard refuses programs that are not on the 
     assert.match(run.result.error.message, /'semgrep'/);
     assert.match(run.result.error.message, /semgrep --version/);
     assert.deepEqual(run.result.refusals, [
-      { api: 'spawn', command: 'semgrep --version', programs: ['semgrep'] },
+      {
+        api: 'spawn',
+        command: 'semgrep --version',
+        programs: ['semgrep'],
+        reasons: ['semgrep, which no Workbench test may start'],
+      },
     ]);
     assert.notEqual(run.status, 0);
     assert.match(run.stderr, new RegExp(`${CODE}: .*1 program`));
@@ -164,13 +171,13 @@ describe('Feature: the child-process guard refuses programs that are not on the 
     assert.match(run.result.errors[0].message, /[(]spawn: .*gh auth token/);
   });
 
-  it('Scenario: Given the default allow-list when node starts then it runs and is recorded, and git is refused until a caller allows it', () => {
+  it('Scenario: Given the default allow-list when node and git start then both run and are recorded, and git is refused once restrict leaves it out', () => {
     const run = runGuarded([
       "const node = cp.spawnSync(process.execPath, ['-e', 'process.stdout.write(String(1 + 1))'], { encoding: 'utf8' });",
-      "out.gitByDefault = attempt(() => cp.spawnSync('git', ['--version']));",
-      'guard.takeRefusals();',
-      "guard.restrict(['git', process.execPath]);",
       "const git = cp.spawnSync('git', ['--version'], { encoding: 'utf8' });",
+      'guard.restrict([process.execPath]);',
+      "out.gitAfterRestrict = attempt(() => cp.spawnSync('git', ['--version']));",
+      'guard.takeRefusals();',
       'out.git = git.status; out.node = node.stdout;',
       'out.calls = guard.calls.map(call => ({ programs: call.programs, refused: call.refused }));',
       'out.allow = guard.DEFAULT_ALLOW;',
@@ -178,14 +185,14 @@ describe('Feature: the child-process guard refuses programs that are not on the 
     ]);
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.result.node, '2');
-    assert.deepEqual(run.result.allow, ['node']);
-    assert.equal(run.result.gitByDefault?.code, CODE);
-    assert.deepEqual(run.result.gitByDefault.programs, ['git']);
+    assert.deepEqual(run.result.allow, ['node', 'git']);
     assert.equal(run.result.git, 0);
+    assert.equal(run.result.gitAfterRestrict?.code, CODE);
+    assert.deepEqual(run.result.gitAfterRestrict.programs, ['git']);
     assert.deepEqual(run.result.calls, [
       { programs: ['node'], refused: false },
-      { programs: ['git'], refused: true },
       { programs: ['git'], refused: false },
+      { programs: ['git'], refused: true },
     ]);
   });
 
@@ -281,7 +288,7 @@ describe('Feature: the child-process guard refuses programs that are not on the 
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.result.error?.message ?? '', /restrict\(allow\) needs an array/);
     assert.match(run.result.empty?.message ?? '', /restrict\(allow\) needs an array/);
-    assert.deepEqual(run.result.allow, ['node', run.result.execPath]);
+    assert.deepEqual(run.result.allow, ['node', 'git', run.result.execPath]);
   });
 });
 
@@ -736,5 +743,152 @@ describe('Feature: the guard lets a test signal only its own children, itself, o
     assert.deepEqual(run.result.sent, []);
     assert.match(run.stderr, new RegExp(`${CODE}: .*1 program`));
     assert.match(run.stderr, /process 4242 \(process\.kill: process\.kill\(4242, 'SIGTERM'\)\)/);
+  });
+});
+
+describe('Feature: the suite policy names what a test may start and how it declares the rest', () => {
+  const NEVER = [
+    'semgrep',
+    'docker',
+    'gh',
+    'aws',
+    'az',
+    'claude',
+    'codex',
+    'copilot',
+    'trivy',
+    'taskkill',
+    'wmic',
+    'kill',
+    'pkill',
+    'killall',
+    'powershell',
+    'pwsh',
+  ];
+
+  it('Scenario: Given every never-allowed program on the allow-list when each is judged then each is refused by name, and permit refuses it and every shell', () => {
+    const run = runGuarded([
+      `const never = ${JSON.stringify(NEVER)};`,
+      "guard.restrict([process.execPath, ...never, 'C:\\\\Tools\\\\Semgrep.EXE']);",
+      "out.verdicts = never.map(name => guard.verdict(name, ['--version'], false));",
+      "out.byPath = guard.verdict('C:\\\\Tools\\\\Semgrep.EXE', ['--version'], false).refused;",
+      "out.permits = [...never, 'cmd', 'sh', 'bash', '/usr/bin/semgrep'].map(name => attempt(() => guard.permit([name])));",
+      'out.allow = guard.allow.length;',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    for (const [index, verdict] of run.result.verdicts.entries()) {
+      assert.deepEqual(verdict.refused, [NEVER[index]], NEVER[index]);
+      assert.ok(
+        verdict.reasons.some(reason => reason.startsWith(NEVER[index])),
+        NEVER[index],
+      );
+    }
+    assert.deepEqual(run.result.byPath, ['semgrep']);
+    for (const error of run.result.permits) assert.match(error?.message ?? '', /never allowed/);
+    assert.equal(run.result.allow, NEVER.length + 2);
+  });
+
+  it('Scenario: Given permit with a name and an absolute path when the test and a node child it starts judge them then both allow them, and a call without permit is refused', () => {
+    const run = runGuarded([
+      "const made = require('node:path').join(require('node:os').tmpdir(), 'made-up-tool.exe');",
+      'out.before = guard.verdict(made, [], false).refused;',
+      "guard.permit(['python', made]);",
+      'out.after = guard.verdict(made, [], false).refused;',
+      'out.inherited = process.env.THREATLINT_TEST_PROCESS_ALLOW;',
+      "const childFile = require('node:path').join(__dirname, 'child.cjs');",
+      `require('node:fs').writeFileSync(childFile, ${JSON.stringify(
+        `const g = require(${JSON.stringify(GUARD)}); ` +
+          'process.stdout.write(JSON.stringify(g.verdict(process.argv[2], [], false).refused));',
+      )});`,
+      "out.child = JSON.parse(cp.spawnSync(process.execPath, [childFile, made], { encoding: 'utf8', env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot || '' } }).stdout);",
+      'out.other = guard.verdict(made + "x", [], false).refused;',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result.before, ['made-up-tool']);
+    assert.deepEqual(run.result.after, []);
+    assert.equal(run.result.child.length, 0, 'the followed node child inherits the permit');
+    assert.match(run.result.inherited, /made-up-tool/);
+    assert.deepEqual(run.result.other, ['made-up-tool.exex']);
+  });
+
+  it('Scenario: Given python permitted when an interpreter runs md_to_pdf.py, the one-pager command, the CLI otherwise, an inline probe or another script then only the first two are allowed', () => {
+    const repo = path.resolve(__dirname, '..', '..');
+    const md = path.join(repo, 'src', 'threatlint', 'data', 'scripts', 'md_to_pdf.py');
+    const code = 'from threatlint.cli import main; main()';
+    const cases = [
+      ['py', [md, 'in.md', 'out.pdf']],
+      ['C:\\Python312\\python.exe', ['-c', code, 'one-pager', 'r.md', 'o.pdf', '--avit', 'AVIT1']],
+      ['python3', ['-c', code, 'aws', 'login']],
+      ['python', ['-m', 'threatlint', 'one-pager']],
+      ['py', ['-c', 'import importlib.util as u;print(1)']],
+      ['python3', [path.join(repo, 'src', 'threatlint', 'data', 'scripts', 'gate_report.py')]],
+    ];
+    const run = runGuarded([
+      `out.unpermitted = guard.verdict('python3', ${JSON.stringify([md])}, false).refused;`,
+      "guard.permit(['python']);",
+      `out.refused = ${JSON.stringify(cases)}.map(([file, args]) => guard.verdict(file, args, false));`,
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result.unpermitted, ['python3']);
+    assert.deepEqual(
+      run.result.refused.map(verdict => verdict.refused),
+      [[], [], ['python3'], ['python'], ['py'], ['python3']],
+    );
+    assert.match(
+      run.result.refused[2].reasons.join(' '),
+      /md_to_pdf\.py or the threatlint one-pager/,
+    );
+  });
+
+  it('Scenario: Given git with -c core.fsmonitor=false or core.pager=cat when it is judged then it is allowed, and any other -c is still refused', () => {
+    const run = runGuarded([
+      'out.refused = [',
+      "  ['--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.pager=cat', 'grep', '-n', 'x'],",
+      "  ['-c', 'core.fsmonitor=false', 'status'],",
+      "  ['-c', 'core.fsmonitor=true', 'status'],",
+      "  ['-c', 'core.pager=less', 'log'],",
+      "  ['-c', 'core.fsmonitor=false', '-c', 'alias.x=!semgrep', 'x'],",
+      "].map(args => guard.verdict('git', args, false).refused);",
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result.refused, [[], [], ['git'], ['git'], ['git']]);
+  });
+
+  it('Scenario: Given process.env names a global git configuration and a hooks path when an allowed git starts with or without its own env then it reads no global configuration and its hooks path is the null device', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-git-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const config = path.join(dir, 'global.gitconfig');
+    fs.writeFileSync(
+      config,
+      '[user]\n\tname = developer-global\n[core]\n\thooksPath = /somewhere\n',
+    );
+    const run = runGuarded(
+      [
+        "const read = (args, options) => cp.execFileSync('git', args, { encoding: 'utf8', cwd: require('node:os').tmpdir(), ...options }).trim();",
+        "out.global = read(['config', '--global', '--list']);",
+        "out.hooks = read(['config', '--get', 'core.hooksPath']);",
+        "out.ownEnv = read(['config', '--global', '--list'], { env: { ...process.env } });",
+        "out.async = await new Promise(resolve => cp.execFile('git', ['config', '--get', 'core.hooksPath'], (error, stdout) => resolve(String(stdout).trim())));",
+        'console.log(JSON.stringify(out));',
+      ].map((line, index, lines) =>
+        index === 0
+          ? `(async () => {\n${line}`
+          : index === lines.length - 1
+            ? `${line}\n})();`
+            : line,
+      ),
+      { GIT_CONFIG_GLOBAL: config },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result, {
+      global: '',
+      hooks: '/dev/null',
+      ownEnv: '',
+      async: '/dev/null',
+    });
   });
 });

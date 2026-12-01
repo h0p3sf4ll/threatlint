@@ -27,14 +27,29 @@
  *
  * A call is allowed only when every program it would run is on the allow-list. An entry is a base
  * name ('git') or an absolute path, which matches only that file (the render proof allows its
- * browser this way). The default list is node and this process's own executable; git is not on it,
- * and a caller that needs git (the render proof reading a commit) opts in with restrict(allow),
- * which replaces the list for the rest of the process. Even then an allowed git is refused when it
- * could start another program or reach the network: a global -c or --config-env, -p or
- * --exec-path, a subcommand that is not a local one (fetch, clone, pull, push, ls-remote,
- * submodule, remote, an alias), and --upload-pack, --receive-pack, --exec, --remote, ext::, grep
- * -O or rebase -x anywhere. verdict(file, args, shell) gives the decision without recording or
- * starting anything.
+ * browser this way). The default list is node, git and this process's own executable. A test
+ * declares anything else it needs with permit(entries), which adds to the list for this process and
+ * the node processes the guard follows from it: 'python' (an interpreter, for md_to_pdf.py and the
+ * one-pager command only) or the absolute path of a made-up executable in the test's own temp
+ * folder. restrict(allow) replaces the list for the rest of the process (the render proof allows
+ * git only while it reads a commit, then only its browser).
+ *
+ * An allowed git is refused when it could start another program or reach the network: a global -c
+ * (other than core.fsmonitor=false and core.pager=cat, which only turn programs off) or
+ * --config-env, -p or --exec-path, a subcommand that is not a local one (fetch, clone, pull, push,
+ * ls-remote, submodule, remote, an alias), and --upload-pack, --receive-pack, --exec, --remote,
+ * ext::, grep -O or rebase -x anywhere. An allowed git always starts with no system or global
+ * configuration and no hooks (GIT_CONFIG_NOSYSTEM=1, GIT_CONFIG_GLOBAL=/dev/null and
+ * core.hooksPath=/dev/null through GIT_CONFIG_COUNT, added to its env), so the developer's hooks,
+ * signing, fsmonitor and credential helpers never run in a test. An allowed Python interpreter runs
+ * only src/threatlint/data/scripts/md_to_pdf.py or -c "from threatlint.cli import main; main()"
+ * one-pager, which start no program and open no connection. verdict(file, args, shell) gives the
+ * decision without recording or starting anything.
+ *
+ * Never allowed, whatever the list says, each refused by name: semgrep, docker, gh, aws, az,
+ * claude, codex, copilot, trivy, taskkill, wmic, kill, pkill, killall, powershell and pwsh.
+ * permit() also refuses those and the shells (cmd, sh, bash and the like), which only launch
+ * something else; a shell string is judged by the programs it runs.
  *
  * taskkill is refused always, even when a caller puts it on the list: it ends processes by id and,
  * with /T, every process whose recorded parent id matches, so a stale id can end an unrelated
@@ -72,7 +87,10 @@
  * another cwd finds its preloads. A guarded child hands the refusals it still holds at exit to the
  * root of the run through the file named in THREATLINT_TEST_PROCESS_REFUSALS, and the root reports
  * them with its own and exits non-zero, even when the code under test ignored the child's exit code;
- * takeRefusals() in the root takes them too.
+ * takeRefusals() in the root takes them too. The one exception is a call whose own env sets
+ * THREATLINT_TEST_PROCESS_REFUSALS to 'own-run': that node child is not followed, must load the
+ * guard itself and is the root of a run of its own, judged by its exit code. Only the guard's own
+ * tests use it, to see how a fresh run behaves.
  *
  * Not covered:
  * - non-node grandchildren: an allowed program that starts another one (git running a hook, a
@@ -103,11 +121,79 @@ const CODE = 'ERR_TEST_PROCESS_BLOCKED';
 const ADVICE =
   'tests must fake the process seam (the spawn, execFile or CLI runner the code really uses), ' +
   'never start a real tool';
-const DEFAULT_ALLOW = Object.freeze(['node']);
+const DEFAULT_ALLOW = Object.freeze(['node', 'git']);
 // Programs refused whatever the allow-list says, each with the reason the refusal names.
 const NEVER = new Map([
   ['taskkill', 'taskkill, which ends processes by id and walks their children'],
+  ...[
+    'semgrep',
+    'docker',
+    'gh',
+    'aws',
+    'az',
+    'claude',
+    'codex',
+    'copilot',
+    'trivy',
+    'wmic',
+    'kill',
+    'pkill',
+    'killall',
+    'powershell',
+    'pwsh',
+  ].map(name => [name, `${name}, which no Workbench test may start`]),
 ]);
+// Names permit() refuses as entries: the never list, and shells, which only launch something else.
+const NOT_PERMITTED = new Set([...NEVER.keys(), 'cmd', 'sh', 'bash', 'dash', 'zsh', 'ksh']);
+// The environment variable that carries permit() entries to the node children the guard follows.
+const PERMIT_ENV = 'THREATLINT_TEST_PROCESS_ALLOW';
+// A call's env with this value for the refusals variable starts a node child the guard does not
+// follow: it must load the guard itself and is the root of a run of its own (the guard's tests).
+const OWN_RUN = 'own-run';
+
+// git: -c settings an allowed git may take, because they only turn a program off.
+const GIT_SAFE_CONFIG = new Set(['core.fsmonitor=false', 'core.pager=cat']);
+// The configuration an allowed git always starts with: no system or global configuration and no
+// hooks, so the developer's hooks, signing, fsmonitor or credential helpers never run in a test.
+// Git for Windows reads /dev/null as the null device and refuses os.devNull.
+const GIT_NEUTRAL = Object.freeze({ GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' });
+
+// Python: an interpreter permitted with permit(['python']) may run only these, which start no
+// program and open no connection (read in the commit that added this rule).
+const REPOSITORY = path.resolve(__dirname, '..', '..', '..');
+const MD_TO_PDF = path.join(REPOSITORY, 'src', 'threatlint', 'data', 'scripts', 'md_to_pdf.py');
+const CLI_CODE = 'from threatlint.cli import main; main()';
+const PYTHON = /^(python(\d+(\.\d+)*)?|py)$/;
+
+/** Why a permitted Python interpreter may not run these arguments, or null. */
+function pythonProblem(args) {
+  if (args[0] && isAbsoluteEntry(args[0]) && samePath(args[0], MD_TO_PDF)) return null;
+  if (args[0] === '-c' && args[1] === CLI_CODE && args[2] === 'one-pager') return null;
+  return (
+    `python ${args.slice(0, 3).join(' ')}, which is not the bundled md_to_pdf.py or the ` +
+    'threatlint one-pager command, the only Python a test may run'
+  );
+}
+
+/** Why permit() refuses an entry, or null: names and absolute paths, never a never-list program or a shell. */
+function permitProblem(entry) {
+  if (typeof entry !== 'string' || !entry) return 'an entry is not a program name or absolute path';
+  if (NOT_PERMITTED.has(programName(entry))) {
+    return `${programName(entry)} is never allowed in a test`;
+  }
+  return null;
+}
+
+/** The permit() entries a parent handed down in THREATLINT_TEST_PROCESS_ALLOW (a JSON array). */
+function acceptedPermits(text) {
+  if (!text) return [];
+  try {
+    const entries = JSON.parse(text);
+    return Array.isArray(entries) ? entries.filter(entry => permitProblem(entry) === null) : [];
+  } catch {
+    return [];
+  }
+}
 
 // The git subcommands an allowed git may run: they read or write the local repository. Anything
 // else (fetch, clone, push, ls-remote, submodule, remote, credential, difftool, maintenance, an
@@ -141,6 +227,10 @@ function gitProblem(args) {
   let at = 0;
   for (; at < args.length && args[at].startsWith('-'); at++) {
     const option = args[at];
+    if (option === '-c' && GIT_SAFE_CONFIG.has(args[at + 1])) {
+      at++;
+      continue;
+    }
     if (option === '-c' || option.startsWith('--config-env')) {
       return `git ${option}, which can make git run any program`;
     }
@@ -402,7 +492,7 @@ function allowedBy(allow, program, file) {
   return allow.some(entry =>
     isAbsoluteEntry(entry)
       ? isAbsoluteEntry(String(file)) && samePath(entry, String(file))
-      : programName(entry) === program,
+      : programName(entry) === program || (programName(entry) === 'python' && PYTHON.test(program)),
   );
 }
 
@@ -442,6 +532,8 @@ function install() {
   // first guarded process, the root, through a file named in the environment. A test file that
   // only requires the guard guards its own process and changes nothing else.
   const preloaded = require.main === undefined;
+  // A parent that started this process as a run of its own (OWN_RUN) did not follow it.
+  if (process.env[REFUSALS_ENV] === OWN_RUN) delete process.env[REFUSALS_ENV];
   const inherited = process.env[REFUSALS_ENV];
   const ownsRefusalsFile = preloaded && !inherited;
   const refusalsFile =
@@ -455,25 +547,63 @@ function install() {
     process.env.NODE_OPTIONS = withGuardOption(process.env.NODE_OPTIONS);
     process.env[REFUSALS_ENV] = refusalsFile;
   }
-  const followEnv = env => ({
-    ...env,
-    NODE_OPTIONS: withGuardOption(env.NODE_OPTIONS),
-    [REFUSALS_ENV]: refusalsFile,
-  });
-  function followPairs(pairs) {
-    const set = (name, value) => {
+  // Entries permit() added here or, for a node process the guard followed, in its parent.
+  const permitted = acceptedPermits(process.env[PERMIT_ENV]);
+  allow.push(...permitted);
+  const permitText = () => JSON.stringify(permitted);
+
+  const followEnv = env =>
+    env[REFUSALS_ENV] === OWN_RUN
+      ? env
+      : {
+          ...env,
+          NODE_OPTIONS: withGuardOption(env.NODE_OPTIONS),
+          [REFUSALS_ENV]: refusalsFile,
+          ...(permitted.length ? { [PERMIT_ENV]: permitText() } : {}),
+        };
+  /** Node's envPairs ('NAME=value' strings): read, or set through value(current). */
+  function pairsAccess(pairs) {
+    const find = name => {
       const prefix = `${name}=`;
-      const at = pairs.findIndex(pair =>
+      return pairs.findIndex(pair =>
         process.platform === 'win32'
           ? pair.toUpperCase().startsWith(prefix)
           : pair.startsWith(prefix),
       );
-      const next = `${prefix}${value(at === -1 ? undefined : pairs[at].slice(prefix.length))}`;
+    };
+    const get = name => {
+      const at = find(name);
+      return at === -1 ? undefined : pairs[at].slice(name.length + 1);
+    };
+    const set = (name, value) => {
+      const at = find(name);
+      const next = `${name}=${value(get(name))}`;
       if (at === -1) pairs.push(next);
       else pairs[at] = next;
     };
+    return { get, set };
+  }
+  function followPairs(pairs) {
+    const { get, set } = pairsAccess(pairs);
+    if (get(REFUSALS_ENV) === OWN_RUN) return;
     set('NODE_OPTIONS', withGuardOption);
     set(REFUSALS_ENV, () => refusalsFile);
+    if (permitted.length) set(PERMIT_ENV, permitText);
+  }
+  /** The variables that give an allowed git the neutral configuration (GIT_NEUTRAL, no hooks). */
+  function neutralGit(get) {
+    const count = Number(get('GIT_CONFIG_COUNT'));
+    const next = Number.isInteger(count) && count > 0 ? count : 0;
+    return {
+      ...GIT_NEUTRAL,
+      GIT_CONFIG_COUNT: String(next + 1),
+      [`GIT_CONFIG_KEY_${next}`]: 'core.hooksPath',
+      [`GIT_CONFIG_VALUE_${next}`]: GIT_NEUTRAL.GIT_CONFIG_GLOBAL,
+    };
+  }
+  function neutralGitPairs(pairs) {
+    const { get, set } = pairsAccess(pairs);
+    for (const [name, value] of Object.entries(neutralGit(get))) set(name, () => value);
   }
 
   /** What the guard would decide for a call, without recording or starting anything. */
@@ -494,7 +624,22 @@ function install() {
           return true;
         }
         if (!allowedBy(allow, command.name, command.direct ? file : command.name)) return true;
-        const problem = command.name === 'git' ? gitProblem(command.args) : null;
+        // A file a test permitted by its absolute path (a made-up interpreter in its own temp
+        // folder) is its own; the Python rule is for an interpreter permitted by name.
+        const byPath =
+          command.direct &&
+          allow.some(
+            entry =>
+              isAbsoluteEntry(entry) &&
+              isAbsoluteEntry(String(file)) &&
+              samePath(entry, String(file)),
+          );
+        const problem =
+          command.name === 'git'
+            ? gitProblem(command.args)
+            : PYTHON.test(command.name) && !byPath
+              ? pythonProblem(command.args)
+              : null;
         if (problem) reasons.push(problem);
         return Boolean(problem);
       })
@@ -517,7 +662,7 @@ function install() {
         // The log is a convenience; the record and the exit report still hold every call.
       }
     }
-    if (refused.length === 0) return;
+    if (refused.length === 0) return programs;
     const refusal = { api, command, programs: refused, ...(reasons.length ? { reasons } : {}) };
     refusals.push(refusal);
     // An exit listener added after the guard's own (Playwright's, for one) runs after the exit
@@ -595,9 +740,12 @@ function install() {
   childProcess.ChildProcess.prototype.spawn = function spawnAllowedOnly(options) {
     if (options && typeof options.file === 'string') {
       const args = Array.isArray(options.args) ? options.args.slice(1) : [];
-      check('spawn', options.file, args, false);
+      const programs = check('spawn', options.file, args, false);
       // Node has already turned env (or process.env) into envPairs.
       if (follow && Array.isArray(options.envPairs)) followPairs(options.envPairs);
+      if (programs.includes('git') && Array.isArray(options.envPairs)) {
+        neutralGitPairs(options.envPairs);
+      }
     }
     const result = prototypeSpawn.call(this, options);
     // Remember the processes the guard let start until they close (see open).
@@ -618,31 +766,41 @@ function install() {
   const shellOption = options =>
     typeof options?.shell === 'string' ? options.shell : Boolean(options?.shell);
   // A call that passes its own env gets the guard's variables added to a copy of it; a call that
-  // passes none inherits process.env, which already has them.
-  const followed = options =>
-    follow && options?.env && typeof options.env === 'object'
-      ? { ...options, env: followEnv(options.env) }
-      : null;
+  // passes none inherits process.env, which already has them. A call that runs git gets the
+  // neutral git configuration in a copy of its env (or of process.env).
+  const prepared = (options, programs) => {
+    const own = options?.env && typeof options.env === 'object' ? options.env : null;
+    const git = programs.includes('git');
+    if (!git && !(follow && own)) return null;
+    const env = own ? (follow ? followEnv(own) : { ...own }) : { ...process.env };
+    if (git)
+      Object.assign(
+        env,
+        neutralGit(name => env[name]),
+      );
+    return { ...options, env };
+  };
   const { spawnSync, execFileSync, execSync } = childProcess;
   childProcess.spawnSync = function spawnSyncAllowedOnly(file, args, options) {
     const call = syncArguments(args, options);
-    check('spawnSync', file, call.args, shellOption(call.options));
-    const changed = followed(call.options);
+    const programs = check('spawnSync', file, call.args, shellOption(call.options));
+    const changed = prepared(call.options, programs);
     return changed
       ? spawnSync.call(this, file, call.args, changed)
       : spawnSync.apply(this, arguments);
   };
   childProcess.execFileSync = function execFileSyncAllowedOnly(file, args, options) {
     const call = syncArguments(args, options);
-    check('execFileSync', file, call.args, shellOption(call.options));
-    const changed = followed(call.options);
+    const programs = check('execFileSync', file, call.args, shellOption(call.options));
+    const changed = prepared(call.options, programs);
     return changed
       ? execFileSync.call(this, file, call.args, changed)
       : execFileSync.apply(this, arguments);
   };
   childProcess.execSync = function execSyncAllowedOnly(command, options) {
-    check('execSync', command, [], typeof options?.shell === 'string' ? options.shell : true);
-    const changed = followed(options);
+    const shell = typeof options?.shell === 'string' ? options.shell : true;
+    const programs = check('execSync', command, [], shell);
+    const changed = prepared(options, programs);
     return changed ? execSync.call(this, command, changed) : execSync.apply(this, arguments);
   };
 
@@ -754,6 +912,25 @@ function install() {
         );
       }
       allow = [...entries];
+    },
+    /**
+     * How a test declares a process it needs: adds names or absolute paths to the allow-list for
+     * this process and every node process the guard follows from it (through
+     * THREATLINT_TEST_PROCESS_ALLOW). 'python' permits a Python interpreter (python, python3, py)
+     * for md_to_pdf.py and the one-pager command only; an absolute path permits that file alone,
+     * for a made-up executable in the test's own temp folder. The never list and shells are
+     * refused with a TypeError.
+     */
+    permit(entries) {
+      const problem = Array.isArray(entries)
+        ? entries.map(permitProblem).find(Boolean)
+        : 'permit(entries) needs an array';
+      if (problem) throw new TypeError(`permit(entries): ${problem}`);
+      for (const entry of entries) {
+        if (!permitted.includes(entry)) permitted.push(entry);
+        if (!allow.includes(entry)) allow.push(entry);
+      }
+      if (follow) process.env[PERMIT_ENV] = permitText();
     },
     /**
      * The ChildProcess objects the guard let start that have not closed, in start order: a new

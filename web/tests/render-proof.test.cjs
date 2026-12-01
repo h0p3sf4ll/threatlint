@@ -500,6 +500,26 @@ describe('Feature: the rendering proof allows only the processes each stage need
     const exe = path.join(os.tmpdir(), 'chrome-headless-shell');
     assert.deepEqual(browserAllowance(exe), { allow: [exe] });
   });
+
+  it('Scenario: Given a test that requires cli.cjs when it loads then the child-process guard is not installed in that process', () => {
+    const cli = path.join(__dirname, 'helpers', 'render-proof', 'cli.cjs');
+    const env = { ...process.env };
+    for (const name of ['NODE_OPTIONS', 'NODE_TEST_CONTEXT', 'THREATLINT_TEST_PROCESS_ALLOW']) {
+      delete env[name];
+    }
+    // A run of its own: a guard preloaded around this test does not follow this child.
+    env.THREATLINT_TEST_PROCESS_REFUSALS = 'own-run';
+    const out = execFileSync(
+      process.execPath,
+      [
+        '-e',
+        "require(process.argv[1]); process.stdout.write(String(Boolean(globalThis[Symbol.for('threatlint.tests.no-child-process')])))",
+        cli,
+      ],
+      { env, encoding: 'utf8' },
+    );
+    assert.equal(out, 'false');
+  });
 });
 
 describe('Feature: the rendering proof ends its own browser through the handle, never a tree kill', () => {
@@ -602,21 +622,5 @@ describe('Feature: the rendering proof ends its own browser through the handle, 
       'chrome-headless-shell (pid 8)',
     ]);
     assert.deepEqual(calls, [[7, 'SIGKILL']]);
-  });
-
-  it('Scenario: Given a test that requires cli.cjs when it loads then the child-process guard is not installed in that process', () => {
-    const cli = path.join(__dirname, 'helpers', 'render-proof', 'cli.cjs');
-    const env = { ...process.env };
-    for (const name of ['NODE_OPTIONS', 'NODE_TEST_CONTEXT']) delete env[name];
-    const out = execFileSync(
-      process.execPath,
-      [
-        '-e',
-        "require(process.argv[1]); process.stdout.write(String(Boolean(globalThis[Symbol.for('threatlint.tests.no-child-process')])))",
-        cli,
-      ],
-      { env, encoding: 'utf8' },
-    );
-    assert.equal(out, 'false');
   });
 });
