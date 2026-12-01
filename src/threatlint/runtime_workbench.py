@@ -12,6 +12,11 @@ import sys
 from threatlint.runtime_env import DockerProvider, Limits, detect, scratch_dir
 
 
+def basic_pair(auth: dict) -> str:
+    """The Base64 of username:password that a Basic Authorization header carries after 'Basic '."""
+    return base64.b64encode(f"{auth['username']}:{auth['password']}".encode()).decode()
+
+
 def auth_headers(auth: dict) -> dict:
     kind = auth.get("type", "none")
     if kind == "none":
@@ -19,8 +24,7 @@ def auth_headers(auth: dict) -> dict:
     if kind == "bearer":
         return {"Authorization": f"Bearer {auth['token']}"}
     if kind == "basic":
-        token = base64.b64encode(f"{auth['username']}:{auth['password']}".encode()).decode()
-        return {"Authorization": f"Basic {token}"}
+        return {"Authorization": f"Basic {basic_pair(auth)}"}
     if kind == "cookie":
         return {"Cookie": auth["cookie"]}
     if kind == "api-key":
@@ -124,6 +128,12 @@ def run(config: dict, *, provider=None, progress=lambda stage: None) -> dict:
             for profile in profiles
             for key, value in profile["auth"].items()
             if key in ("token", "password", "value", "cookie") and value
+        ]
+        # An application may echo only the encoded pair of a Basic profile, not the whole header value.
+        secrets += [
+            basic_pair(profile["auth"])
+            for profile in profiles
+            if profile["auth"].get("type") == "basic"
         ]
         result = {
             "responses": redact(json.loads(json.dumps(responses)), secrets),

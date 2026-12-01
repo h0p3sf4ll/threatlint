@@ -4,6 +4,7 @@ The Workbench sandbox (web/lib/runtime-sandbox.cjs) redacts the same credential 
 Node; these scenarios pin the Python side of that pair with a fake provider and no Docker.
 """
 
+import base64
 import json
 
 import pytest
@@ -193,3 +194,29 @@ def test_given_a_response_id_that_contains_the_credential_when_the_bridge_runs_t
     auth = {"type": "bearer", "token": "token-synthetic"}
     result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
     assert [response["id"] for response in result["responses"]] == [f"id-{REDACTED}-0"]
+
+
+@pytest.mark.parametrize("where", ["primary", "role"])
+def test_given_an_application_that_echoes_only_the_encoded_basic_pair_when_the_bridge_runs_then_it_is_redacted(
+    tmp_path, where
+):
+    basic = {"type": "basic", "username": "dev-user", "password": "pair-password-synthetic"}
+    pair = base64.b64encode(b"dev-user:pair-password-synthetic").decode()
+    auth, roles = (
+        (basic, [])
+        if where == "primary"
+        else ({"type": "bearer", "token": "token-synthetic"}, [{"label": "reader", "auth": basic}])
+    )
+    responses = [{"id": "0", "status": 200, "headers": [["X-Seen", pair]], "body": f"seen {pair}"}]
+    result = bridge.run(scan_config(tmp_path, auth, roles), provider=ScriptedProvider(responses))
+    for response in result["responses"]:
+        assert response["headers"] == [["X-Seen", REDACTED]]
+        assert response["body"] == f"seen {REDACTED}"
+    assert pair not in json.dumps(result)
+    # The whole header value is still one redaction, not 'Basic <redacted credential>'.
+    (tmp_path / "header").mkdir()
+    echoed = bridge.run(
+        scan_config(tmp_path / "header", basic),
+        provider=ScriptedProvider([{"id": "0", "status": 200, "body": f"Basic {pair}"}]),
+    )
+    assert bodies(echoed) == [REDACTED]
