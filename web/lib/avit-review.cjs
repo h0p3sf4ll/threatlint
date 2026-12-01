@@ -22,6 +22,9 @@ const {
   tuningPlan,
   readPreparation,
   nextPreparationAction,
+  readTuning,
+  tuningFailureAction,
+  nextTuningAction,
   reviewGuidance,
   reviewAttachment,
   tuningRepairPrompt,
@@ -265,29 +268,40 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
         } catch (error) {
           if (signal.aborted) throw error;
           // Tuning problems never fail the review: a false positive closes without tuning and is logged for repair.
-          if (!confirmedDraft && reportDisposition(markdown) !== 'FALSE POSITIVE') break;
-          confirmedDraft ??= { markdown, count };
-          tuningReason = `Semgrep could not check the proposal. ${error.message || ''}`.trim();
+          const failure = tuningFailureAction({
+            hasConfirmedDraft: !!confirmedDraft,
+            draftDisposition: reportDisposition(markdown),
+            reason: `Semgrep could not check the proposal. ${error.message || ''}`.trim(),
+          });
+          if (failure.action === 'untuned') {
+            confirmedDraft ??= { markdown, count };
+            tuningReason = failure.reason;
+          }
           break;
         }
         if (signal.aborted) throw new Error('Cancelled');
-        try {
-          tuning = JSON.parse(lastLine(checked.stdout));
-        } catch {
-          tuning = null;
-        }
-        if (
-          checked.code !== 0 ||
-          !['ready', 'refine', 'skipped', 'blocked'].includes(tuning?.status) ||
-          !['TRUE POSITIVE', 'FALSE POSITIVE'].includes(tuning.disposition)
-        ) {
-          if (!confirmedDraft && reportDisposition(markdown) !== 'FALSE POSITIVE') break;
-          confirmedDraft ??= { markdown, count };
-          tuningReason = `Semgrep could not validate the proposal. ${errorOf(checked)}`.trim();
+        const read = readTuning(checked);
+        // Kept even when invalid: a status or disposition it names still reaches the saved-report check.
+        tuning = read.tuning;
+        if (!read.valid) {
+          const failure = tuningFailureAction({
+            hasConfirmedDraft: !!confirmedDraft,
+            draftDisposition: reportDisposition(markdown),
+            reason: read.reason,
+          });
+          if (failure.action === 'untuned') {
+            confirmedDraft ??= { markdown, count };
+            tuningReason = failure.reason;
+          }
           break;
         }
-        const { status, disposition } = tuning;
-        if (followups.tuning && disposition === 'TRUE POSITIVE') {
+        const next = nextTuningAction({
+          tuning,
+          followups,
+          unavailable,
+          branchDeleted: target.branch_deleted,
+        });
+        if (next.action === 'overturn') {
           // Re-examining the code to repair the rule established a vulnerability. Reporting it keeps the AVIT open, the
           // safe direction, so continue as a true positive with the revised report and its own evidence and fix checks.
           overturned = true;
@@ -300,19 +314,16 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
           );
           continue;
         }
-        if (status === 'ready' || status === 'skipped') break;
-        const reason =
-          unavailable ||
-          (typeof tuning.reason === 'string' && tuning.reason.trim()) ||
-          'The tuned rule and its fixtures did not pass preflight.';
-        if (disposition !== 'FALSE POSITIVE' || target.branch_deleted)
-          return step('blocked', reason, { disposition, done: true });
+        if (next.action === 'proceed') break;
+        if (next.action === 'blocked')
+          return step('blocked', next.reason, { disposition: next.disposition, done: true });
         confirmedDraft ??= { markdown, count };
-        if (status === 'blocked' || followups.tuning >= 2) {
-          tuningReason = reason;
+        if (next.action === 'give-up') {
+          tuningReason = next.reason;
           break;
         }
-        const attempt = ++followups.tuning;
+        const { reason, attempt } = next;
+        followups.tuning = attempt;
         step('triage', `Repairing Semgrep tuning (follow-up ${attempt}/2)`, {
           attempt,
           phase: 'tuning',

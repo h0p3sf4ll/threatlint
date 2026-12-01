@@ -214,6 +214,53 @@ function nextPreparationAction(preparation, followups) {
   };
 }
 
+/** prepare-tuning output. An invalid line keeps its parsed value: the review still reads its status and disposition. */
+function readTuning(result) {
+  let tuning;
+  try {
+    tuning = JSON.parse(lastLine(result.stdout));
+  } catch {
+    tuning = null;
+  }
+  const valid =
+    result.code === 0 &&
+    ['ready', 'refine', 'skipped', 'blocked'].includes(tuning?.status) &&
+    ['TRUE POSITIVE', 'FALSE POSITIVE'].includes(tuning.disposition);
+  return {
+    tuning,
+    valid,
+    reason: valid ? '' : `Semgrep could not validate the proposal. ${errorOf(result)}`.trim(),
+  };
+}
+
+/**
+ * A tuning check that threw or printed invalid output never fails the review: a false-positive draft (or one
+ * already confirmed by an earlier check) closes untuned with the reason; any other draft proceeds untouched.
+ */
+function tuningFailureAction({ hasConfirmedDraft, draftDisposition, reason }) {
+  if (!hasConfirmedDraft && draftDisposition !== 'FALSE POSITIVE') return { action: 'proceed' };
+  return { action: 'untuned', reason };
+}
+
+/**
+ * After a valid tuning check, in this order: a true positive found by a repair overturns the false positive;
+ * ready or skipped proceeds; a true positive or a deleted branch is blocked; a blocked proposal or a third
+ * refinement gives up on tuning; otherwise the next repair. The reason prefers an unavailable token or CLI.
+ */
+function nextTuningAction({ tuning, followups, unavailable, branchDeleted }) {
+  const { status, disposition } = tuning;
+  if (followups.tuning && disposition === 'TRUE POSITIVE') return { action: 'overturn' };
+  if (status === 'ready' || status === 'skipped') return { action: 'proceed' };
+  const reason =
+    unavailable ||
+    (typeof tuning.reason === 'string' && tuning.reason.trim()) ||
+    'The tuned rule and its fixtures did not pass preflight.';
+  if (disposition !== 'FALSE POSITIVE' || branchDeleted)
+    return { action: 'blocked', reason, disposition };
+  if (status === 'blocked' || followups.tuning >= 2) return { action: 'give-up', reason };
+  return { action: 'repair', reason, attempt: followups.tuning + 1 };
+}
+
 /** The review guidance for one AVIT; prepareFix adds the true-positive evidence and fix instruction. */
 function reviewGuidance(avit, prepareFix) {
   return [
@@ -259,6 +306,9 @@ function tuningRepairPrompt(reason, markdown) {
 }
 
 module.exports = {
+  readTuning,
+  tuningFailureAction,
+  nextTuningAction,
   readPreparation,
   nextPreparationAction,
   checkoutOutcome,

@@ -273,3 +273,138 @@ describe('Feature: the next step after an evidence or patch check', () => {
       assert.deepEqual(policy.nextPreparationAction(preparation, followups), { action: 'proceed' });
     });
 });
+
+describe('Feature: reading prepare-tuning output', () => {
+  const run = (code, value, stderr = '') => ({
+    code,
+    stdout: typeof value === 'string' ? value : JSON.stringify(value),
+    stderr,
+  });
+  it('Scenario: Given exit code 0 and a refine false positive, when it is read, then it is valid', () => {
+    const tuning = { status: 'refine', disposition: 'FALSE POSITIVE' };
+    assert.deepEqual(policy.readTuning(run(0, tuning)), { tuning, valid: true, reason: '' });
+  });
+  for (const [name, result, kept] of [
+    [
+      'a non-zero exit with a ready true positive',
+      run(1, { status: 'ready', disposition: 'TRUE POSITIVE' }, 'ERROR: late failure'),
+      { status: 'ready', disposition: 'TRUE POSITIVE' },
+    ],
+    [
+      'an unknown status',
+      run(0, { status: 'odd', disposition: 'FALSE POSITIVE' }),
+      { status: 'odd', disposition: 'FALSE POSITIVE' },
+    ],
+    [
+      'a disposition outside both values',
+      run(0, { status: 'ready', disposition: 'MAYBE' }),
+      { status: 'ready', disposition: 'MAYBE' },
+    ],
+    ['a line that is not JSON', run(2, 'not json', 'ERROR: crashed'), null],
+  ])
+    it(`Scenario: Given ${name}, when it is read, then it is invalid, the parsed value is kept and the reason names the diagnostic`, () => {
+      const { errorOf } = require('../lib/python-cli.cjs');
+      assert.deepEqual(policy.readTuning(result), {
+        tuning: kept,
+        valid: false,
+        reason: `Semgrep could not validate the proposal. ${errorOf(result)}`.trim(),
+      });
+    });
+});
+
+describe('Feature: what a failed tuning check does to the review', () => {
+  it('Scenario: Given no confirmed draft and a draft that is not a false positive, when the check fails, then the review proceeds untouched', () => {
+    for (const draftDisposition of ['TRUE POSITIVE', ''])
+      assert.deepEqual(
+        policy.tuningFailureAction({ hasConfirmedDraft: false, draftDisposition, reason: 'r' }),
+        { action: 'proceed' },
+      );
+  });
+  it('Scenario: Given a false-positive draft or an already confirmed draft, when the check fails, then the review closes untuned with the reason', () => {
+    assert.deepEqual(
+      policy.tuningFailureAction({
+        hasConfirmedDraft: false,
+        draftDisposition: 'FALSE POSITIVE',
+        reason: 'r',
+      }),
+      { action: 'untuned', reason: 'r' },
+    );
+    assert.deepEqual(
+      policy.tuningFailureAction({
+        hasConfirmedDraft: true,
+        draftDisposition: 'TRUE POSITIVE',
+        reason: 'r',
+      }),
+      { action: 'untuned', reason: 'r' },
+    );
+  });
+});
+
+describe('Feature: the next step after a valid tuning check, in order', () => {
+  const next = (tuning, { tuning: done = 0, unavailable = '', branchDeleted = false } = {}) =>
+    policy.nextTuningAction({
+      tuning,
+      followups: { evidence: 0, patch: 0, tuning: done },
+      unavailable,
+      branchDeleted,
+    });
+  const FP = 'FALSE POSITIVE',
+    TP = 'TRUE POSITIVE';
+  const DEFAULT = 'The tuned rule and its fixtures did not pass preflight.';
+  it('Scenario: Given a true positive after a repair, when the next step is chosen, then it is the overturn, whatever the status', () => {
+    for (const status of ['ready', 'refine', 'blocked', 'skipped'])
+      assert.deepEqual(next({ status, disposition: TP }, { tuning: 1 }), { action: 'overturn' });
+  });
+  it('Scenario: Given status ready or skipped before any repair, when the next step is chosen, then the review proceeds, on a deleted branch too', () => {
+    for (const status of ['ready', 'skipped'])
+      for (const disposition of [TP, FP])
+        assert.deepEqual(next({ status, disposition }, { branchDeleted: true }), {
+          action: 'proceed',
+        });
+    assert.deepEqual(next({ status: 'ready', disposition: FP }, { tuning: 2 }), {
+      action: 'proceed',
+    });
+  });
+  it('Scenario: Given a refine or blocked true positive, when the next step is chosen, then it is blocked as a true positive', () => {
+    for (const status of ['refine', 'blocked'])
+      assert.deepEqual(next({ status, disposition: TP, reason: ' Why ' }), {
+        action: 'blocked',
+        reason: 'Why',
+        disposition: TP,
+      });
+  });
+  it('Scenario: Given a refine or blocked false positive on a deleted branch, when the next step is chosen, then it is blocked before any give-up or repair', () => {
+    for (const status of ['refine', 'blocked'])
+      assert.deepEqual(next({ status, disposition: FP }, { branchDeleted: true, tuning: 2 }), {
+        action: 'blocked',
+        reason: DEFAULT,
+        disposition: FP,
+      });
+  });
+  it('Scenario: Given a blocked false positive, or a refinement after two repairs, when the next step is chosen, then the review gives up on tuning', () => {
+    assert.deepEqual(next({ status: 'blocked', disposition: FP }), {
+      action: 'give-up',
+      reason: DEFAULT,
+    });
+    assert.deepEqual(next({ status: 'refine', disposition: FP }, { tuning: 2 }), {
+      action: 'give-up',
+      reason: DEFAULT,
+    });
+  });
+  it('Scenario: Given a refine false positive before any repair, when the next step is chosen, then it is repair attempt 1', () => {
+    assert.deepEqual(next({ status: 'refine', disposition: FP, reason: 'Line 2' }), {
+      action: 'repair',
+      reason: 'Line 2',
+      attempt: 1,
+    });
+    assert.equal(next({ status: 'refine', disposition: FP }, { tuning: 1 }).attempt, 2);
+  });
+  it('Scenario: Given an unavailable token or CLI, when a reason is needed, then it wins over the proposal’s reason; a blank or non-text reason falls back to the default', () => {
+    assert.equal(
+      next({ status: 'blocked', disposition: FP, reason: 'own' }, { unavailable: 'U' }).reason,
+      'U',
+    );
+    assert.equal(next({ status: 'blocked', disposition: FP, reason: '  ' }).reason, DEFAULT);
+    assert.equal(next({ status: 'blocked', disposition: FP, reason: 5 }).reason, DEFAULT);
+  });
+});
