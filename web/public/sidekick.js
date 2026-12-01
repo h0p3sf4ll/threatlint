@@ -687,11 +687,15 @@
         ),
       );
       const chart = el('div', 'sk-chart');
+      // Its own tooltip, drawn with each chart: #chart-tooltip sits in the hidden Metrics view.
+      const tooltip = el('div', 'chart-tooltip');
+      tooltip.setAttribute('role', 'tooltip');
+      tooltip.hidden = true;
       Charts()?.render(
         chart,
         'line',
         { rows: t.series.map(p => ({ key: p.date, label: p.date, value: p[measure.value] })) },
-        { metric: measure.value },
+        { metric: measure.value, tooltip },
       );
       const scope = t.likeForLike
         ? note(
@@ -702,6 +706,7 @@
         headline,
         ...[scope].filter(Boolean),
         chart,
+        tooltip,
         el('h2', '', 'Notable changes by repository'),
         t.movers.length
           ? table(['Repository', 'Measure', 'Before', 'After', 'Change'], t.movers, m => [

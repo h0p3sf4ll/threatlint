@@ -754,36 +754,68 @@ describe('Feature: the Sidekick trend chart', () => {
     ],
   };
 
-  // Defect, pinned as it is today: sidekick.js passes no tooltip, and line() dereferences
-  // options.tooltip on every pointer move, so hovering the chart throws.
+  const trendsPage = () =>
+    sidekick({ withCharts: true, routes: { 'GET /api/sidekick/trends*': () => trends } });
+  const drawn = root => Boolean(root.querySelector('.chart-hit'));
+
   it(
-    'Scenario: Given the trend chart when the pointer moves over it then it throws a ' +
-      'TypeError',
+    'Scenario: Given the trend chart when the pointer moves over it and leaves then its own ' +
+      'tooltip shows the value and the date as text and hides again',
     async () => {
-      const page = sidekick({
-        withCharts: true,
-        routes: { 'GET /api/sidekick/trends*': () => trends },
-      });
-      await page.show('sk-trends', root => Boolean(root.querySelector('.chart-hit')));
-      const hit = page.body('sk-trends').querySelector('.chart-hit');
-      // The error comes from the script's own realm, so it is matched by name, not prototype;
-      // the message is matched loosely because its wording belongs to the JavaScript engine.
-      const missingTooltip = { name: 'TypeError', message: /replaceChildren|hidden/ };
-      assert.throws(() => hit.listeners.pointermove({ clientX: 100, clientY: 50 }), missingTooltip);
-      assert.throws(() => hit.listeners.pointerleave({}), missingTooltip);
-      const svg = page.body('sk-trends').querySelector('.chart-svg');
-      assert.equal(svg.getAttribute('aria-label'), 'totalVulns over time');
+      const page = trendsPage();
+      await page.show('sk-trends', drawn);
+      const body = page.body('sk-trends');
+      const tooltips = body.querySelectorAll('.chart-tooltip');
+      assert.equal(tooltips.length, 1, 'one tooltip, inside the trends view');
+      const [tooltip] = tooltips;
+      assert.equal(tooltip.id, '', 'no id: #chart-tooltip belongs to the Metrics view');
+      assert.equal(tooltip.getAttribute('role'), 'tooltip');
+      assert.equal(tooltip.hidden, true);
+      const hit = body.querySelector('.chart-hit');
+      hit.listeners.pointermove({ clientX: 100, clientY: 50 });
+      assert.equal(tooltip.hidden, false);
+      assert.deepEqual(
+        tooltip.children.map(child => [child.tagName, child.textContent]),
+        [
+          ['STRONG', '5'],
+          ['SPAN', '2026-01-01'],
+        ],
+      );
+      assert.equal(tooltip.getAttribute('style'), null, 'positioned through CSSOM only');
+      hit.listeners.pointerleave({});
+      assert.equal(tooltip.hidden, true);
     },
   );
 
-  // Defect, pinned as it is today: the trends view draws no tooltip of its own, and the shared
-  // #chart-tooltip sits inside the Metrics view, which is hidden while Sidekick shows.
-  it('Scenario: Given the trends view when it renders then its body holds no tooltip', async () => {
-    const page = sidekick({
-      withCharts: true,
-      routes: { 'GET /api/sidekick/trends*': () => trends },
-    });
-    await page.show('sk-trends', root => Boolean(root.querySelector('.chart-hit')));
-    assert.equal(page.body('sk-trends').querySelector('.chart-tooltip'), null);
+  // Defect, pinned as it is today: the chart is named by its raw measure key.
+  it('Scenario: Given the trend chart when it renders then its label is the raw key', async () => {
+    const page = trendsPage();
+    await page.show('sk-trends', drawn);
+    const svg = page.body('sk-trends').querySelector('.chart-svg');
+    assert.equal(svg.getAttribute('aria-label'), 'totalVulns over time');
   });
+
+  it(
+    'Scenario: Given the trends view when the measure changes then the tooltip in the current ' +
+      'body is the one the redrawn chart fills',
+    async () => {
+      const page = trendsPage();
+      await page.show('sk-trends', drawn);
+      const body = page.body('sk-trends');
+      const first = body.querySelector('.chart-tooltip');
+      const measure = body.querySelectorAll('select')[2];
+      measure.value = 'totalVulns';
+      measure.dispatchEvent(new Event('change'));
+      await until(() => {
+        const now = body.querySelector('.chart-tooltip');
+        return Boolean(now && now !== first && body.querySelector('.chart-hit'));
+      });
+      const tooltip = body.querySelector('.chart-tooltip');
+      assert.equal(tooltip.hidden, true);
+      body.querySelector('.chart-hit').listeners.pointermove({ clientX: 500, clientY: 50 });
+      assert.equal(tooltip.hidden, false);
+      assert.equal(tooltip.children[0].textContent, '3');
+      assert.equal(body.contains(first), false, 'the first tooltip left with its chart');
+    },
+  );
 });
