@@ -418,7 +418,7 @@ def _messages_stream() -> bytes:
 
 
 def _scripted_reply(url: str) -> bytes:
-    """One complete final answer in the wire format the endpoint's transport expects."""
+    """One complete final answer in the wire format the endpoint's transport expects (url: its path)."""
     if url.endswith("/chat/completions"):
         chunk = {"choices": [{"delta": {"content": "# Report"}, "finish_reason": "stop"}]}
         return f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
@@ -432,7 +432,8 @@ def _scripted_reply(url: str) -> bytes:
 
 @pytest.fixture
 def wire(monkeypatch, tmp_path):
-    """The real transports with a scripted fake opener: (host, key, every header value) per request."""
+    """The real transports with a scripted fake opener. Per request: (host, key, everything sent), where
+    everything sent is the full URL with its query string, the body and every header value, as text."""
     sent = []
 
     class Opener:
@@ -441,15 +442,21 @@ def wire(monkeypatch, tmp_path):
             key = headers.get("authorization", "").removeprefix("Bearer ") or headers.get(
                 "x-api-key", ""
             )
-            sent.append((urlsplit(request.full_url).hostname, key, tuple(headers.values())))
-            return _Response(_scripted_reply(request.full_url))
+            body = request.data or b""
+            body = body.decode("utf-8", "replace") if isinstance(body, bytes) else str(body)
+            everything = (request.full_url, body, *map(str, headers.values()))
+            sent.append((urlsplit(request.full_url).hostname, key, everything))
+            return _Response(_scripted_reply(urlsplit(request.full_url).path))
 
     monkeypatch.setattr(transport, "no_redirect_opener", lambda *a, **k: Opener())
     for module in (claude_code, codex_cli, copilot_cli):
         monkeypatch.setattr(
             module,
             "run_agent",
-            lambda *a, **k: sent.append((None, k.get("api_key", ""), ())) or "# R",
+            lambda *a, **k: (
+                sent.append((None, k.get("api_key", ""), tuple(map(str, (*a, *k.values())))))
+                or "# R"
+            ),
         )
     monkeypatch.setattr(cli, "_git_output", lambda *a: str(tmp_path))
     monkeypatch.setattr(cli, "_save_report", lambda *a: tmp_path / "report.md")
@@ -474,10 +481,12 @@ def test_given_every_key_variable_set_when_a_row_runs_end_to_end_then_only_its_o
     assert wire, "no model request was made"
     own = SENTINEL[envs[0]] if envs else ""
     others = set(SENTINEL.values()) - {own}
-    for request_host, key, header_values in wire:
+    for request_host, key, everything in wire:
         assert request_host == host
         assert key == own
-        assert not others & set(header_values)
+        # No other provider's key anywhere: not in the query string, the body or inside a longer header.
+        leaked = sorted(other for other in others if any(other in text for text in everything))
+        assert leaked == []
 
 
 @pytest.mark.parametrize("name", [name for name, (envs, _) in EXPECTED.items() if envs])
