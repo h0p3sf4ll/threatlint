@@ -60,13 +60,18 @@ def _unseen_in(text: str) -> list[tuple[int, str, str]]:
     return found
 
 
-def _tracked_files() -> list[str]:
-    try:
-        listing = subprocess.run(
-            ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True
-        ).stdout
-    except (OSError, subprocess.CalledProcessError):
+def _tracked_files(root: Path = ROOT, run=subprocess.run) -> list[str]:
+    """The tracked file names. Skips only outside a git checkout (a source distribution); in a
+    checkout, a git that fails or cannot start fails the test with its message."""
+    if not (root / ".git").exists():
         pytest.skip("the tracked files can only be listed in a git checkout")
+    try:
+        listing = run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True).stdout
+    except subprocess.CalledProcessError as exc:
+        message = (exc.stderr or b"").decode("utf-8", "replace").strip()
+        pytest.fail(f"git ls-files failed in a git checkout: {message or exc}")
+    except OSError as exc:
+        pytest.fail(f"git ls-files could not start in a git checkout: {exc}")
     return [name.decode("utf-8", "surrogateescape") for name in listing.split(b"\0") if name]
 
 
@@ -220,3 +225,54 @@ def test_given_the_files_exempt_from_utf8_when_read_then_each_is_tracked_and_not
         assert name in tracked
         with pytest.raises(ValueError, match=NOT_UTF8_PROBLEM):
             _read_text((ROOT / name).read_bytes())
+
+
+def _git_must_not_run(*_args, **_kwargs):
+    raise AssertionError("git must not run outside a git checkout")
+
+
+def test_given_a_folder_without_git_metadata_when_files_are_listed_then_the_check_is_skipped(
+    tmp_path,
+):
+    with pytest.raises(pytest.skip.Exception):
+        _tracked_files(tmp_path, run=_git_must_not_run)
+
+
+def test_given_a_checkout_where_git_ls_files_fails_when_files_are_listed_then_it_fails_with_gits_message(
+    tmp_path,
+):
+    (tmp_path / ".git").mkdir()
+
+    def failing(command, **_kwargs):
+        raise subprocess.CalledProcessError(
+            128, command, output=b"", stderr=b"fatal: synthetic index file is corrupt\n"
+        )
+
+    with pytest.raises(pytest.fail.Exception) as caught:
+        _tracked_files(tmp_path, run=failing)
+    assert "fatal: synthetic index file is corrupt" in str(caught.value)
+
+
+def test_given_a_checkout_where_git_cannot_start_when_files_are_listed_then_it_fails_with_the_reason(
+    tmp_path,
+):
+    (tmp_path / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+
+    def missing(_command, **_kwargs):
+        raise FileNotFoundError("synthetic: git is not installed")
+
+    with pytest.raises(pytest.fail.Exception) as caught:
+        _tracked_files(tmp_path, run=missing)
+    assert "synthetic: git is not installed" in str(caught.value)
+
+
+def test_given_a_checkout_when_files_are_listed_then_each_tracked_name_is_returned(tmp_path):
+    (tmp_path / ".git").mkdir()
+    seen = []
+
+    def listing(command, **kwargs):
+        seen.append((command, kwargs["cwd"]))
+        return subprocess.CompletedProcess(command, 0, stdout=b"a.py\0docs/b.md\0", stderr=b"")
+
+    assert _tracked_files(tmp_path, run=listing) == ["a.py", "docs/b.md"]
+    assert seen == [(["git", "ls-files", "-z"], tmp_path)]
