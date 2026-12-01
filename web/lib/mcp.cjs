@@ -266,9 +266,13 @@ function createMcpServer(dependencies) {
       ...paging,
     },
     ({ sessionId, findingId, section, ...input }) => {
-      const finding = intelligence.getFinding(findingId);
-      if (!finding || finding.provenance.repo.id !== workspace(sessionId).repoPath)
-        throw new Error('Finding not found in this workspace');
+      // Loaded on first use, like the other finding tools, so requiring mcp.cjs stays light.
+      const { findingInWorkspace } = require('./finding-intelligence-scope.cjs');
+      const finding = findingInWorkspace(
+        intelligence,
+        findingId,
+        () => workspace(sessionId).repoPath,
+      );
       return section ? { findingId, section, ...page(finding[section] || [], input) } : finding;
     },
   );
