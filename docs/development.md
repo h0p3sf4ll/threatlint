@@ -128,8 +128,8 @@ Strict rules, with no exceptions:
   relative require names a scanned file, extension included.
 - Domain modules never require `express`, `ws`, `zod`,
   `@modelcontextprotocol/*` or `@auth0/*`.
-- No file under `lib/` requires a file outside `lib/` (an entry file or
-  `desktop/*.cjs`).
+- No module under `lib/` requires a module outside `lib/` (an entry file or
+  `desktop/*.cjs`). JSON data such as `../package.json` is not an edge.
 
 Ratcheted rules, each with an allowlist in the test:
 
@@ -164,12 +164,13 @@ Strict rules, with no exceptions:
   `pkgutil.resolve_name` or `runpy`, no `exec_module` or `load_module` call
   on a loader, no `getattr` on `importlib`, `builtins`, `__builtins__` or
   `runpy`, and no subscript on their namespace (`vars(builtins)[...]`,
-  `importlib.__dict__[...]`, `__builtins__[...]`); `sys.modules["importlib"]`
-  with a written-out key counts as `importlib`. Importing
+  `importlib.__dict__[...]`, `__builtins__[...]`); `sys.modules["m"]`
+  with a written-out key counts as the module `m`. Importing
   `importlib.metadata` is not one. The rule is a syntactic guard against
   hidden imports, not a sandbox: it reads names as written, so code built to
-  evade it can still load a module, and review remains the defence against
-  that. The one sanctioned dynamic loader is the
+  evade it can still load a module (a known gap: a namespace lookup spelled
+  with `.get(...)` instead of a subscript), and review remains the defence
+  against that. The one sanctioned dynamic loader is the
   integrations entry-point loading in `integrations/__init__.py`
   (`_plugins` calls `.load()` on the `threatlint.integrations` entry
   points, once); no other function reaches entry points. That means

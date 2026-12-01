@@ -15,11 +15,12 @@ __import__ (also as builtins.__import__ or __builtins__.__import__),
 importlib.util.spec_from_file_location and module_from_spec, pkgutil.resolve_name and runpy, a
 call of exec_module or load_module on a loader, getattr on importlib, builtins, __builtins__ or
 runpy, and a subscript on their namespace (vars(builtins)[...],
-importlib.__dict__[...], __builtins__[...]); sys.modules["importlib"] with a written-out key
-counts as importlib. They hide an edge from every rule here, so none is allowed. Importing
+importlib.__dict__[...], __builtins__[...]); sys.modules["m"] with a written-out key counts as
+the module m. They hide an edge from every rule here, so none is allowed. Importing
 importlib.metadata is not one.
 The rule is a syntactic guard against hidden imports, not a sandbox: it reads names as written,
-so code built to evade it (eval, a loader reached through a variable) can still load a module,
+so code built to evade it (eval, a loader reached through a variable, a namespace lookup spelled
+with .get(...) instead of a subscript, which the rule is known not to see) can still load a module,
 and review stays the defence against that. The one sanctioned dynamic loader is the integrations
 entry-point loading in threatlint.integrations._plugins, which calls .load() on the
 "threatlint.integrations" entry points to load community plugins. A test pins that no other
