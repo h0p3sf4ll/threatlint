@@ -335,38 +335,29 @@ describe('Feature: every false-positive close path enforces the Semgrep review g
   ];
   for (const [label, fields] of gated) {
     it(
-      `Scenario: Given ${label}, when each close path runs without a review executor, then both ` +
-        'refuse with 409 and nothing is attached or changed',
+      `Scenario: Given ${label}, when resolveAvit closes it as a false positive without a review ` +
+        'executor, then it refuses with 409 and nothing is attached or changed',
       async () => {
-        for (const close of [
-          fetchImpl =>
-            sn.closeAvitAsFalsePositive(
-              CREDS,
-              AVIT,
-              { note: 'fixture', files: report },
-              { fetchImpl },
-            ),
-          fetchImpl =>
-            sn.resolveAvit(
-              CREDS,
-              AVIT,
-              { disposition: 'FALSE POSITIVE', files: report },
-              { fetchImpl },
-            ),
-        ]) {
-          const calls = [];
-          await assert.rejects(close(fakeRecord(calls, { fields })), error => {
+        const calls = [];
+        await assert.rejects(
+          sn.resolveAvit(
+            CREDS,
+            AVIT,
+            { disposition: 'FALSE POSITIVE', files: report },
+            { fetchImpl: fakeRecord(calls, { fields }) },
+          ),
+          error => {
             assert.equal(error.status, 409);
             assert.match(error.message, /requires the shared Finding Review workflow/);
             return true;
-          });
-          assert.equal(wrote(calls), false);
-        }
+          },
+        );
+        assert.equal(wrote(calls), false);
       },
     );
 
     it(
-      `Scenario: Given ${label}, when closeAvitAsFalsePositive runs with a review executor, ` +
+      `Scenario: Given ${label}, when resolveAvit closes it as a false positive with a review executor, ` +
         'then the executor decides and nothing is attached or changed',
       async () => {
         const calls = [];
@@ -375,10 +366,10 @@ describe('Feature: every false-positive close path enforces the Semgrep review g
           seen.push([avit, record.number]);
           return { action: 'reviewed' };
         };
-        const result = await sn.closeAvitAsFalsePositive(
+        const result = await sn.resolveAvit(
           CREDS,
           AVIT,
-          { note: 'fixture', files: report },
+          { disposition: 'FALSE POSITIVE', files: report },
           { fetchImpl: fakeRecord(calls, { fields }), reviewSemgrep },
         );
         assert.deepEqual(result, { action: 'reviewed' });
@@ -389,14 +380,14 @@ describe('Feature: every false-positive close path enforces the Semgrep review g
   }
 
   it(
-    'Scenario: Given a non-code-scanner AVIT, when closeAvitAsFalsePositive runs without a ' +
-      'review executor, then it attaches the report and closes it',
+    'Scenario: Given a non-code-scanner AVIT, when resolveAvit closes it as a false positive ' +
+      'without a review executor, then it attaches the report and closes it',
     async () => {
       const calls = [];
-      const closed = await sn.closeAvitAsFalsePositive(
+      const closed = await sn.resolveAvit(
         CREDS,
         AVIT,
-        { note: 'fixture', files: report },
+        { disposition: 'FALSE POSITIVE', files: report },
         { fetchImpl: fakeRecord(calls, { fields: OTHER_TOOL }) },
       );
       assert.equal(closed.closed, true);

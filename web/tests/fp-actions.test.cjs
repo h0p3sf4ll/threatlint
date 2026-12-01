@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { WebSocket } = require('ws');
 const { createWorkbench } = require('../server.js');
-const { closeAvitAsFalsePositive } = require('../lib/servicenow.cjs');
+const { resolveAvit } = require('../lib/servicenow.cjs');
 const {
   matchFindings,
   ignoreAsFalsePositive,
@@ -118,11 +118,11 @@ function fakeSemgrep(calls) {
 describe('Closing an AVIT as a false positive', () => {
   it('attaches the report before closing, adds the Threatlint note, and uses the Closed / False Positive choices', async () => {
     const calls = [];
-    const result = await closeAvitAsFalsePositive(
+    const result = await resolveAvit(
       CREDENTIALS,
       'avit000000000010001',
       {
-        note: 'Closed by Threatlint as a false positive.',
+        disposition: 'FALSE POSITIVE',
         files: [
           {
             name: 'AVIT000000000010001-threatlint-fp-review.docx',
@@ -171,11 +171,11 @@ describe('Closing an AVIT as a false positive', () => {
       otherAvit,
     ];
     const name = 'AVIT000000000010001-threatlint-fp-review.docx';
-    const result = await closeAvitAsFalsePositive(
+    const result = await resolveAvit(
       CREDENTIALS,
       'AVIT000000000010001',
       {
-        note: 'n',
+        disposition: 'FALSE POSITIVE',
         files: [{ name, content: Buffer.from('PK-new'), type: 'application/octet-stream' }],
       },
       { fetchImpl: fakeServiceNow(calls, { attachments }) },
@@ -209,11 +209,11 @@ describe('Closing an AVIT as a false positive', () => {
         ? (calls.push({ url, options }), { ok: false, status: 403, json: async () => ({}) })
         : base(url, options);
     await assert.rejects(
-      closeAvitAsFalsePositive(
+      resolveAvit(
         CREDENTIALS,
         'AVIT000000000010001',
         {
-          note: 'n',
+          disposition: 'FALSE POSITIVE',
           files: [
             {
               name: 'AVIT000000000010001-threatlint-fp-review.docx',
@@ -248,11 +248,11 @@ describe('Closing an AVIT as a false positive', () => {
       throw Object.assign(new Error('The read operation timed out'), { name: 'TimeoutError' });
     };
     const name = 'AVIT000000000010001-threatlint-fp-review.docx';
-    const result = await closeAvitAsFalsePositive(
+    const result = await resolveAvit(
       CREDENTIALS,
       'AVIT000000000010001',
       {
-        note: 'n',
+        disposition: 'FALSE POSITIVE',
         files: [{ name, content: Buffer.from('PK'), type: 'application/octet-stream' }],
       },
       { fetchImpl: lostReply },
@@ -264,35 +264,35 @@ describe('Closing an AVIT as a false positive', () => {
     );
   });
   it('reports a closure ServiceNow did not apply instead of claiming success', async () => {
-    const result = await closeAvitAsFalsePositive(
+    const result = await resolveAvit(
       CREDENTIALS,
       'AVIT000000000010001',
-      { note: 'n', files: [] },
+      { disposition: 'FALSE POSITIVE', files: [] },
       { fetchImpl: fakeServiceNow([], { storedState: '1' }) },
     );
     assert.equal(result.closed, false);
     assert.equal(result.state, '1');
   });
   it('closes AVITs outside the AVR CodeSecurity view too (no Semgrep step there)', async () => {
-    const result = await closeAvitAsFalsePositive(
+    const result = await resolveAvit(
       CREDENTIALS,
       'AVIT000000000010001',
       {
-        note: 'n',
+        disposition: 'FALSE POSITIVE',
         files: [{ name: 'f.docx', content: Buffer.from('x'), type: 'application/octet-stream' }],
       },
       { fetchImpl: fakeServiceNow([], { inView: false }) },
     );
     assert.equal(result.closed, true);
   });
-  it('refuses a code-scanner AVIT without the Semgrep review, as resolveAvit does, attaching nothing', async () => {
+  it('refuses a code-scanner AVIT without the Semgrep review, attaching nothing', async () => {
     const calls = [];
     await assert.rejects(
-      closeAvitAsFalsePositive(
+      resolveAvit(
         CREDENTIALS,
         'AVIT000000000010001',
         {
-          note: 'n',
+          disposition: 'FALSE POSITIVE',
           files: [{ name: 'f.docx', content: Buffer.from('x'), type: 'application/octet-stream' }],
         },
         { fetchImpl: fakeServiceNow(calls, { scm: true }) },
