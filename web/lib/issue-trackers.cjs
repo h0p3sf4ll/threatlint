@@ -13,12 +13,12 @@ const { contextFor } = require('./trackers/transport.cjs');
 const { ORGANIZATION, text, input } = require('./trackers/shared.cjs');
 const registry = require('./trackers/registry.cjs');
 
-const { PROVIDERS, adapterFor, isPullOnly } = registry;
+const { PROVIDERS, adapterFor, isPullOnly, descriptorFor } = registry;
 
 function validateConnection(raw, previous = null) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     throw new HttpError('Enter connection settings');
-  const provider = registry.descriptorFor(raw.provider);
+  const provider = descriptorFor(raw.provider);
   if (!provider || raw.kind !== provider.kind)
     throw new HttpError('Choose a supported connection type and provider');
   if (provider.credentialSource)
@@ -148,6 +148,7 @@ function reviewReference(connection, externalId) {
 module.exports = {
   PROVIDERS,
   isPullOnly,
+  descriptorFor,
   validateConnection,
   externalId,
   testConnection,

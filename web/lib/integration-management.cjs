@@ -6,7 +6,12 @@ const { writeFileAtomic } = require('./atomic-file.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { HttpError } = require('./http.cjs');
-const { validateConnection, PROVIDERS, text, reviewReference } = require('./issue-trackers.cjs');
+const {
+  validateConnection,
+  descriptorFor,
+  text,
+  reviewReference,
+} = require('./issue-trackers.cjs');
 
 const MAX_CONNECTIONS = 100,
   MAX_FINDINGS = 10000;
@@ -29,7 +34,8 @@ const CURSOR_SCOPE_FIELDS = Object.freeze([
   'closeState',
 ]);
 function publicConnection(connection) {
-  const provider = PROVIDERS.find(item => item.id === connection.provider);
+  // descriptorFor never throws, so an unknown saved row is still listed (without field keys).
+  const provider = descriptorFor(connection.provider);
   return {
     id: connection.id,
     name: connection.name,
