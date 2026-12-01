@@ -22,6 +22,10 @@ const scan = require('../lib/scan-import.cjs');
 const { filterArgs } = require('../lib/scanner-batch.cjs');
 const servicenow = require('../lib/servicenow.cjs');
 const { convertToPdf } = require('./helpers/pdf.cjs');
+const { usePython } = require('./helpers/test-python.cjs');
+
+// The real one-page PDF is rendered here (the one-pager command); Python may run nothing else.
+usePython();
 
 const DOJO = 'https://dojo.example.test',
   SONAR = 'https://sonar.example.test';
