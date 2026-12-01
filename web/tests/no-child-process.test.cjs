@@ -354,6 +354,40 @@ describe('Feature: a preloaded guard follows the node processes the run starts',
     assert.deepEqual(run.result.taken, [[ABSENT]]);
   });
 
+  it('Scenario: Given the guard in a folder whose path has spaces (and backslashes on Windows) when it is preloaded and starts a node child then the NODE_OPTIONS it builds loads the guard in that child', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no child process '));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const helpers = path.join(dir, 'guard copy');
+    fs.mkdirSync(helpers);
+    for (const name of ['no-child-process.cjs', 'program-name.cjs']) {
+      fs.copyFileSync(path.join(path.dirname(GUARD), name), path.join(helpers, name));
+    }
+    const copy = path.join(helpers, 'no-child-process.cjs');
+    const parent = path.join(dir, 'parent.cjs');
+    const report =
+      "process.stdout.write(String(Boolean(globalThis[Symbol.for('threatlint.tests.no-child-process')])) + '|' + process.env.NODE_OPTIONS)";
+    fs.writeFileSync(
+      parent,
+      [
+        "const cp = require('node:child_process');",
+        `const out = cp.spawnSync(process.execPath, ['-e', ${JSON.stringify(report)}], { encoding: 'utf8' });`,
+        'process.stdout.write(JSON.stringify({ status: out.status, stdout: out.stdout, stderr: out.stderr }));',
+      ].join('\n'),
+    );
+    const run = spawnSync(process.execPath, ['--require', copy, parent], {
+      encoding: 'utf8',
+      env: childEnv(),
+      timeout: 60_000,
+      windowsHide: true,
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const child = JSON.parse(run.stdout);
+    assert.equal(child.status, 0, child.stderr);
+    const [installed, nodeOptions] = child.stdout.split('|');
+    assert.equal(installed, 'true');
+    assert.ok(nodeOptions.includes(`--require ${JSON.stringify(copy)}`), nodeOptions);
+  });
+
   it('Scenario: Given a test file that requires the guard instead of preloading it when it loads then NODE_OPTIONS and execArgv are left alone', () => {
     const run = runGuarded(
       [
