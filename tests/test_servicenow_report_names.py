@@ -89,7 +89,8 @@ def test_given_the_fp_review_stem_when_report_family_inserts_its_rest_unescaped_
     assert names.FP_REVIEW_STEM.startswith("-threatlint-")
     inserted = names.FP_REVIEW_STEM.removeprefix("-threatlint-")
     assert inserted and re.escape(inserted.replace("-", "")) == inserted.replace("-", "")
-    assert re.fullmatch(inserted, inserted) and not re.fullmatch(inserted, inserted.upper())
+    # The pattern holds that rest verbatim, so the escape check above is about the text it really matches.
+    assert f"-threatlint-(?:{inserted}(?:-" in names.report_family(AVIT).pattern
 
 
 def test_given_a_number_and_extension_when_a_name_is_produced_then_it_is_the_fixed_name():
