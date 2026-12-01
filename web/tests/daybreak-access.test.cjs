@@ -5,6 +5,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { EventEmitter } = require('node:events');
+const { PassThrough } = require('node:stream');
 const { providerRequest, runModel } = require('../lib/pipeline.cjs');
 const { credentialSources } = require('../lib/model-catalog.cjs');
 const { registerWorkspaceRoutes } = require('../lib/routes/workspace.cjs');
@@ -59,41 +61,78 @@ test('Daybreak with no API key uses Codex login and preserves its selected provi
   assert.equal(observed.key, null);
 });
 
-test(
-  'Daybreak fallback executes Codex with Blue enabled and never calls the API',
-  { skip: process.platform === 'win32' },
-  async t => {
-    const directory = isolatedCodex(t);
-    const executable = path.join(directory, 'codex');
-    fs.writeFileSync(
-      executable,
-      `#!/usr/bin/env node
-'use strict';
-const args = process.argv.slice(2);
-if (!args.includes('daybreak=true') || !args.includes('read-only') ||
-    args[args.indexOf('--model') + 1] !== 'gpt-6-sol' || process.env.OPENAI_API_KEY) process.exit(2);
-process.stdin.resume();
-process.stdin.on('end', () => {
-  console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: '# Codex Daybreak report' } }));
-  console.log(JSON.stringify({ type: 'turn.completed', turn: { status: 'completed' } }));
+/**
+ * pipeline.cjs and codex.cjs loaded again as a pair whose Codex runs on spawnImpl, a stand-in.
+ * codex.cjs takes node:child_process's spawn when it loads and runModel passes no spawn seam to
+ * it, so both are loaded with spawn replaced; the cached copies come back after the test. The
+ * child-process guard refuses a real codex, a stub one included, and this starts nothing.
+ */
+function pipelineWithSpawn(t, spawnImpl) {
+  const names = ['../lib/pipeline.cjs', '../lib/codex.cjs'].map(name => require.resolve(name));
+  const cached = names.map(name => require.cache[name]);
+  t.after(() => {
+    names.forEach((name, index) => {
+      if (cached[index]) require.cache[name] = cached[index];
+      else delete require.cache[name];
+    });
+  });
+  t.mock.method(require('node:child_process'), 'spawn', spawnImpl);
+  for (const name of names) delete require.cache[name];
+  return require('../lib/pipeline.cjs');
+}
+
+/** A stand-in Codex process: once its prompt has been written, it reports one finished report. */
+function codexStandIn(events) {
+  const child = new EventEmitter();
+  child.stdin = new PassThrough();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.kill = () => true;
+  child.stdin.resume();
+  child.stdin.on('finish', () => {
+    child.stdout.end(events.map(event => `${JSON.stringify(event)}\n`).join(''));
+    child.stderr.end();
+    setImmediate(() => child.emit('close', 0));
+  });
+  return child;
+}
+
+test('Daybreak fallback executes Codex with Blue enabled and never calls the API', async t => {
+  const directory = isolatedCodex(t);
+  // Only found on PATH, never started: Codex's executable() looks for codex.exe on Windows.
+  const executable = path.join(directory, process.platform === 'win32' ? 'codex.exe' : 'codex');
+  fs.writeFileSync(executable, '', { mode: 0o700 });
+  process.env.PATH = `${directory}${path.delimiter}${process.env.PATH}`;
+  t.mock.method(global, 'fetch', () => {
+    throw new Error('No API request is allowed for a Codex login');
+  });
+  const calls = [];
+  const fresh = pipelineWithSpawn(t, (file, args, options) => {
+    calls.push({ file, args, env: options.env });
+    return codexStandIn([
+      {
+        type: 'item.completed',
+        item: { type: 'agent_message', text: '# Codex Daybreak report' },
+      },
+      { type: 'turn.completed', turn: { status: 'completed' } },
+    ]);
+  });
+  const result = await fresh.runModel({
+    settings: fresh.providerRequest({ provider: 'daybreak' }),
+    systemPrompt: 'Rules',
+    userMessage: 'Review',
+    repoPath: directory,
+    onEvent: () => {},
+  });
+  assert.equal(result, '# Codex Daybreak report');
+  assert.equal(calls.length, 1);
+  const [{ file, args, env }] = calls;
+  assert.equal(file, executable);
+  assert.ok(args.includes('daybreak=true'), JSON.stringify(args));
+  assert.ok(args.includes('read-only'), JSON.stringify(args));
+  assert.equal(args[args.indexOf('--model') + 1], 'gpt-6-sol');
+  assert.equal(env.OPENAI_API_KEY, undefined);
 });
-`,
-      { mode: 0o700 },
-    );
-    process.env.PATH = `${directory}${path.delimiter}${process.env.PATH}`;
-    t.mock.method(global, 'fetch', () => {
-      throw new Error('No API request is allowed for a Codex login');
-    });
-    const result = await runModel({
-      settings: providerRequest({ provider: 'daybreak' }),
-      systemPrompt: 'Rules',
-      userMessage: 'Review',
-      repoPath: directory,
-      onEvent: () => {},
-    });
-    assert.equal(result, '# Codex Daybreak report');
-  },
-);
 
 test('Daybreak API credentials take priority over the Codex fallback', t => {
   const directory = isolatedCodex(t);
