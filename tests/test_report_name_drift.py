@@ -3,7 +3,7 @@
 The Python grammar decides which attachments a new report deletes (report_family) and which names
 `threatlint avit resolve --attachment-name` accepts. The Workbench keeps its own copies: reportFamily in
 web/lib/servicenow-records.cjs decides what the Workbench deletes, and reviewAttachmentName in
-web/lib/avit-batch.cjs produces the timestamped name it passes to `avit resolve`. This read-only test
+web/lib/avit-review.cjs produces the timestamped name it passes to `avit resolve`. This read-only test
 evaluates the JavaScript pattern in Python over one shared table of names and names the file that
 disagrees. When one of those files is restructured, update its extraction here in the same commit.
 """
@@ -21,7 +21,7 @@ from threatlint import isst, one_pager
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDS = "web/lib/servicenow-records.cjs"
-BATCH = "web/lib/avit-batch.cjs"
+BATCH = "web/lib/avit-review.cjs"
 AVIT = "AVIT0000001"
 STAMPED = f"{AVIT}-threatlint-fp-review-20261104T190000123456Z"
 NAMES = (
