@@ -368,6 +368,57 @@ describe('Feature: a preloaded guard follows the node processes the run starts',
   });
 });
 
+describe("Feature: the guard allows Playwright's Windows tree kill of a browser it let start, and nothing more", () => {
+  it('Scenario: Given restrict with treeKill and a running child the guard let start when taskkill /pid <its pid> /T /F is judged then only that exact command is allowed, and only while the child runs', () => {
+    const run = runGuarded([
+      'guard.restrict([process.execPath], { treeKill: true });',
+      "const child = cp.spawn(process.execPath, ['-e', 'process.stdin.resume(); process.stdin.on(\"end\", () => process.exit(0))'], { stdio: ['pipe', 'ignore', 'ignore'] });",
+      'const pid = child.pid;',
+      "const exact = 'taskkill /pid ' + pid + ' /T /F';",
+      'const judge = command => guard.verdict(command, [], true).refused;',
+      'out.running = {',
+      '  exact: judge(exact),',
+      "  direct: guard.verdict('taskkill', ['/pid', String(pid), '/T', '/F'], false).refused,",
+      "  otherPid: judge('taskkill /pid ' + (pid + 100000) + ' /T /F'),",
+      "  noTree: judge('taskkill /pid ' + pid + ' /F'),",
+      "  byImage: judge('taskkill /im chrome-headless-shell.exe /T /F'),",
+      "  chained: judge(exact + ' & semgrep --version'),",
+      '};',
+      'guard.restrict([process.execPath]);',
+      'out.withoutOption = judge(exact);',
+      'guard.restrict([process.execPath], { treeKill: true });',
+      "out.badOption = attempt(() => guard.restrict([], { treeKill: 'yes' }));",
+      "child.on('close', () => {",
+      '  out.afterClose = judge(exact);',
+      '  console.log(JSON.stringify(out));',
+      '});',
+      'child.stdin.end();',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result.running, {
+      exact: [],
+      direct: [],
+      otherPid: ['taskkill'],
+      noTree: ['taskkill'],
+      byImage: ['taskkill'],
+      chained: ['taskkill', 'semgrep'],
+    });
+    assert.deepEqual(run.result.withoutOption, ['taskkill']);
+    assert.match(run.result.badOption?.message ?? '', /treeKill/);
+    assert.deepEqual(run.result.afterClose, ['taskkill']);
+  });
+
+  it('Scenario: Given an exit listener added after the guard when it starts a refused program then the refusal is still reported and the process exits non-zero', () => {
+    const run = runGuarded([
+      "process.on('exit', () => { try { cp.spawnSync('threatlint-guard-test-absent-tool', ['--version']); } catch {} });",
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, new RegExp(`${CODE}: .*while the process was exiting`));
+    assert.match(run.stderr, /threatlint-guard-test-absent-tool/);
+  });
+});
+
 describe('Feature: an allowed git cannot start other programs or reach the network', () => {
   const REFUSED = [
     ['-c', 'alias.x=!semgrep', 'x'],

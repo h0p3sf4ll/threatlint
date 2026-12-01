@@ -317,10 +317,19 @@ What the rendering proof cannot see: the Electron preload's real IPC (it uses
 an inert stand-in), the Auth0 redirect and silent sign-in, the gateway's worker
 proxy, live events from a run, and any state that needs a click other than the
 one skill detail it opens. `marked`, DOMPurify and the Auth0 SDK come from this
-checkout for both revisions, so a dependency bump does not show. The
-child-process guard (`web/tests/helpers/no-child-process.cjs`) limits the run
-to the browser and Playwright's own host check, and the report lists every
-process it started.
+checkout for both revisions, so a dependency bump does not show.
+
+The child-process guard (`web/tests/helpers/no-child-process.cjs`) limits the
+run to git while it reads a `--base` commit (`rev-parse`, `ls-tree`,
+`cat-file`) and then to the browser executable, and the report lists every
+process it started. Given an explicit browser path, Playwright starts nothing
+else on Windows, macOS or Linux; its host check (`winldd`, `ldd`, `ldconfig`)
+does not run. On Windows only, if the browser does not close gracefully,
+Playwright runs `taskkill /pid <browser pid> /T /F` through `cmd`. The guard
+allows exactly that command, for the browser's own process id, so a failed
+close still ends the browser. On macOS and Linux that fallback is a signal,
+not a process. One `render:check` takes about 95 seconds on a Windows laptop
+and starts only `chrome-headless-shell`.
 
 `index.html`, `login.html` and the stylesheets are shared files. Re-read the
 file from disk immediately before you edit it, change only your own lines,

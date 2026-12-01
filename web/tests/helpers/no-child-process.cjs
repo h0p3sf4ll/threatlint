@@ -36,6 +36,10 @@
  * -O or rebase -x anywhere. verdict(file, args, shell) gives the decision without recording or
  * starting anything.
  *
+ * restrict(allow, { treeKill: true }) also allows exactly 'taskkill /pid <pid> /T /F' (started
+ * through cmd /d /s /c) for a process this guard let start and that has not closed: Playwright's
+ * Windows force-kill of a browser that did not close gracefully. Nothing else ends a process.
+ *
  * A refused call throws ProcessStartBlocked (code ERR_TEST_PROCESS_BLOCKED) before anything starts,
  * synchronously from the call; the promise versions of exec and execFile (util.promisify) reject
  * with it. The message names every program the call would run and the whole command, so docker,
@@ -43,7 +47,9 @@
  * recorded (calls; the four asynchronous functions as 'spawn', with the command Node built from
  * them), and when the process exits with refusals on record it writes them to stderr
  * and exits non-zero, so a refusal the code under test caught still fails the run. A test that
- * provokes one on purpose takes it off the record with takeRefusals(). When the environment names
+ * provokes one on purpose takes it off the record with takeRefusals(). A refusal made after the exit
+ * report, by an exit listener added later (Playwright's own), is reported on the spot and still
+ * makes the exit code non-zero. When the environment names
  * a file in THREATLINT_TEST_PROCESS_LOG, every call is also appended to it as one JSON line.
  *
  * Node children. When it is preloaded (not when a test file merely requires it), the guard follows
@@ -402,6 +408,9 @@ function install() {
   const refusals = [];
   const calls = [];
   let allow = [...DEFAULT_ALLOW, process.execPath];
+  let treeKill = false;
+  let exiting = false;
+  const running = new Set();
 
   // Preloaded, the guard is the run's policy: every node process the run starts loads it too
   // (through NODE_OPTIONS, added to an env a call passes itself), and hands its refusals to the
@@ -442,11 +451,33 @@ function install() {
     set(REFUSALS_ENV, () => refusalsFile);
   }
 
+  /**
+   * Playwright's force-kill on Windows (killProcessTree in playwright-core 1.65.1) runs
+   * spawnSync('taskkill /pid <pid> /T /F', { shell: true }) when the browser does not close
+   * gracefully. With treeKill on, exactly that command is allowed, and only for a process this
+   * guard let start that has not closed yet: it ends the browser the run started and its own
+   * children, nothing found by name.
+   */
+  function isTreeKill(commands, problems) {
+    if (!treeKill || problems.length || commands.length !== 1) return false;
+    const [{ name, args }] = commands;
+    return (
+      name === 'taskkill' &&
+      args.length === 4 &&
+      args[0] === '/pid' &&
+      /^\d+$/.test(args[1]) &&
+      running.has(Number(args[1])) &&
+      args[2] === '/T' &&
+      args[3] === '/F'
+    );
+  }
+
   /** What the guard would decide for a call, without recording or starting anything. */
   function verdict(file, args = [], shell = false) {
     const list = Array.isArray(args) ? args.map(String) : [];
     const { commands, problems } = analyse(file, list, shell);
     const programs = commands.map(command => command.name);
+    if (isTreeKill(commands, problems)) return { programs, refused: [], reasons: [] };
     const reasons = [...problems];
     // Only a file started directly can match an absolute entry; a program named inside a shell
     // string matches by name. A script the guard cannot vouch for refuses every program it names,
@@ -479,8 +510,32 @@ function install() {
       }
     }
     if (refused.length === 0) return;
-    refusals.push({ api, command, programs: refused, ...(reasons.length ? { reasons } : {}) });
+    const refusal = { api, command, programs: refused, ...(reasons.length ? { reasons } : {}) };
+    refusals.push(refusal);
+    // An exit listener added after the guard's own (Playwright's, for one) runs after the exit
+    // report, so a refusal made there is reported on the spot.
+    if (exiting) reportLate(refusal);
     throw new ProcessStartBlocked(refused, command, api, reasons);
+  }
+
+  function reportLate(refusal) {
+    try {
+      fs.writeSync(
+        2,
+        `\n${CODE}: this test process tried to start ${refusal.programs.join(', ')} ` +
+          `while the process was exiting (${refusal.api}: ${refusal.command}); ${ADVICE}\n`,
+      );
+    } catch {
+      // stderr is gone; the exit code still reports the refusal.
+    }
+    if (refusalsFile && !ownsRefusalsFile) {
+      try {
+        fs.appendFileSync(refusalsFile, `${JSON.stringify({ pid: process.pid, ...refusal })}\n`);
+      } catch {
+        // The exit code still reports it.
+      }
+    }
+    process.exitCode = process.exitCode || 1;
   }
 
   // spawn, exec, execFile and fork all end in ChildProcess.prototype.spawn with options Node has
@@ -493,7 +548,14 @@ function install() {
       // Node has already turned env (or process.env) into envPairs.
       if (follow && Array.isArray(options.envPairs)) followPairs(options.envPairs);
     }
-    return prototypeSpawn.call(this, options);
+    const result = prototypeSpawn.call(this, options);
+    // Remember the processes the guard let start until they close (see isTreeKill).
+    const pid = this.pid;
+    if (Number.isInteger(pid)) {
+      running.add(pid);
+      this.once('close', () => running.delete(pid));
+    }
+    return result;
   };
 
   // The synchronous functions reach the spawn_sync binding without the prototype.
@@ -582,6 +644,7 @@ function install() {
   }
 
   process.on('exit', () => {
+    exiting = true;
     // A node child hands its refusals to the root of the run, which reports them with its own.
     if (refusals.length && refusalsFile && !ownsRefusalsFile) {
       try {
@@ -627,12 +690,23 @@ function install() {
     get allow() {
       return [...allow];
     },
-    /** Replaces the allow-list for the rest of the process: names or absolute paths. */
-    restrict(entries) {
+    /**
+     * Replaces the allow-list for the rest of the process: names or absolute paths. treeKill: true
+     * also allows Playwright's Windows force-kill of a process the guard let start (isTreeKill).
+     */
+    restrict(entries, options = {}) {
       if (!Array.isArray(entries) || entries.some(entry => typeof entry !== 'string' || !entry)) {
         throw new TypeError('restrict(allow) needs an array of program names or absolute paths');
       }
+      if (
+        !options ||
+        typeof options !== 'object' ||
+        !['undefined', 'boolean'].includes(typeof options.treeKill)
+      ) {
+        throw new TypeError('restrict(allow, options) takes { treeKill: true | false }');
+      }
       allow = [...entries];
+      treeKill = options.treeKill === true;
     },
     get calls() {
       return calls.map(entry => ({ ...entry, programs: [...entry.programs] }));

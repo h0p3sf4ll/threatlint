@@ -14,7 +14,7 @@ const compare = require('./helpers/render-proof/compare.cjs');
 const fixtures = require('./helpers/render-proof/fixtures.cjs');
 const mutations = require('./helpers/render-proof/mutations.cjs');
 const pages = require('./helpers/render-proof/pages.cjs');
-const { parseArgs, readingAllowList } = require('./helpers/render-proof/cli.cjs');
+const { parseArgs, readingAllowList, browserAllowance } = require('./helpers/render-proof/cli.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 
 const ORIGIN = site.ORIGIN;
@@ -463,6 +463,13 @@ describe('Feature: the rendering proof allows only the processes each stage need
     assert.deepEqual(readingAllowList(parseArgs(['--base', 'abc123'])), ['git']);
     assert.deepEqual(readingAllowList(parseArgs(['--base-dir', 'x'])), []);
     assert.deepEqual(readingAllowList(parseArgs(['--check'])), []);
+  });
+
+  it("Scenario: Given the browser executable when the browser stage's allow-list is made then it holds only that file, with Playwright's tree kill on Windows alone", () => {
+    const exe = path.join(os.tmpdir(), 'chrome-headless-shell');
+    assert.deepEqual(browserAllowance(exe, 'win32'), { allow: [exe], treeKill: true });
+    assert.deepEqual(browserAllowance(exe, 'linux'), { allow: [exe], treeKill: false });
+    assert.deepEqual(browserAllowance(exe, 'darwin'), { allow: [exe], treeKill: false });
   });
 
   it('Scenario: Given a test that requires cli.cjs when it loads then the child-process guard is not installed in that process', () => {

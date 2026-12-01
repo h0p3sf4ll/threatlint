@@ -23,10 +23,16 @@
  *
  * Processes: the child-process guard is loaded first, and allows git only when the baseline is a
  * commit (reading one runs git rev-parse, ls-tree and cat-file, never fetch or a remote); then
- * the guard is restricted to the browser executable and Playwright's own host check (winldd on
- * Windows, ldd on Linux, none on macOS) before Playwright starts, and the summary lists every
- * process the run started. The browser is closed through Playwright's handle in a finally block;
- * nothing is ever ended by name or process id.
+ * the guard is restricted to the browser executable before Playwright starts, and the summary
+ * lists every process the run started. Playwright 1.65.1, given an explicit executablePath, starts
+ * nothing else on Windows, macOS or Linux (its host check, winldd or ldd and ldconfig, runs only
+ * for a browser it locates itself), with one exception on Windows: if the browser does not close
+ * gracefully, or is still running when node exits, Playwright's killProcessTree runs
+ * 'taskkill /pid <browser pid> /T /F' through cmd /d /s /c. The guard allows exactly that
+ * command for the pid it saw the browser start (browserAllowance), so a failed close still ends
+ * the browser; on macOS and Linux the fallback is process.kill(-pid, 'SIGKILL'), no process. The
+ * browser is closed through Playwright's handle in a finally block; this script never ends a
+ * process by name or by a process id it found.
  */
 
 const fs = require('node:fs');
@@ -102,8 +108,8 @@ function parseArgs(argv) {
   return options;
 }
 
-/** The browser executable and the helpers Playwright itself may start on this platform. */
-function browserPlan() {
+/** The browser executable: the headless shell Playwright installed, or the one the env names. */
+function browserExecutable() {
   const { registry } = require('playwright-core/lib/coreBundle').registry;
   const executablePath =
     process.env.THREATLINT_BROWSER_EXECUTABLE ||
@@ -114,19 +120,25 @@ function browserPlan() {
         'or set THREATLINT_BROWSER_EXECUTABLE',
     );
   }
-  const helpers = [];
-  // Playwright validates the host's libraries at most once a month (DEPENDENCIES_VALIDATED).
-  if (process.platform === 'win32') {
-    const winldd = registry.findExecutable('winldd')?.executablePath('javascript');
-    if (winldd) helpers.push(winldd);
-  }
-  if (process.platform === 'linux') helpers.push('ldd');
-  return { executablePath, helpers };
+  return executablePath;
+}
+
+/**
+ * What the browser stage may start. Launched with an explicit executablePath, Playwright 1.65.1
+ * skips its host check (winldd, ldd, ldconfig), so it starts the browser alone. Its one other
+ * process is on Windows: when the browser does not close gracefully, or is still running when
+ * node exits, killProcessTree runs 'taskkill /pid <browser pid> /T /F' through cmd /d /s /c.
+ * That is allowed for the browser's own pid only; on macOS and Linux the fallback is
+ * process.kill(-pid, 'SIGKILL'), which starts no process.
+ */
+function browserAllowance(executablePath, platform = process.platform) {
+  return { allow: [executablePath], treeKill: platform === 'win32' };
 }
 
 async function withBrowser(work) {
-  const { executablePath, helpers } = browserPlan();
-  guard().restrict([executablePath, ...helpers]);
+  const executablePath = browserExecutable();
+  const { allow, treeKill } = browserAllowance(executablePath);
+  guard().restrict(allow, { treeKill });
   const { chromium } = require('playwright');
   const browser = await chromium.launch({
     headless: true,
@@ -486,7 +498,7 @@ async function main(argv = process.argv.slice(2)) {
   }
 }
 
-module.exports = { parseArgs, readingAllowList, main };
+module.exports = { parseArgs, readingAllowList, browserAllowance, main };
 
 if (require.main === module) {
   main().then(code => {
