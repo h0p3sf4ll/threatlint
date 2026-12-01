@@ -458,8 +458,9 @@ describe('Feature: runModel cleans what util.inspect prints of a rejected run wh
 });
 
 // Scenarios named 'Defect, pinned as it is today:' record what runModel's comment says it leaves in place: a
-// string entry of an AggregateError's errors and a string field of a plain-object cause are not cleaned, so
-// util.inspect still prints the key. They pin today's behaviour and are expected to change when it is fixed.
+// string entry of an AggregateError's errors is not cleaned, and a plain-object cause has its message, stack and
+// cause strings cleaned but any other property (a response body) left as it is, so util.inspect still prints the
+// key. They pin today's behaviour and are expected to change when it is fixed.
 describe('Feature: what runModel leaves in a rejected run that util.inspect still prints', () => {
   it('Scenario: Defect, pinned as it is today: Given an AggregateError rejection whose errors hold a string that echoes the key when the run rejects then its message is clean but util.inspect still shows the key', async () => {
     const rejection = new AggregateError([`upstream said ${ENV_KEY}`], 'x');
