@@ -1,0 +1,300 @@
+'use strict';
+
+/**
+ * Feature: the scan-import job lifecycle, pinned as it is today.
+ *
+ * What createScanImports does with the job index it finds after a restart, the exact keys of a job it
+ * persists in scan-imports.json (a public file format), and the order and wording of the refusals
+ * create() gives before any job exists. Every scenario uses a private store directory and a fake
+ * report store; no model, network or Python is used.
+ */
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const SANDBOX = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-scan-jobs-'));
+process.env.THREATLINT_HOME = path.join(SANDBOX, 'home');
+
+const { describe, it, after } = require('node:test');
+const assert = require('node:assert/strict');
+const scan = require('../lib/scan-import.cjs');
+const { createStore } = require('../lib/store.cjs');
+
+after(() => {
+  fs.rmSync(SANDBOX, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+});
+
+const INVICTI = fs.readFileSync(path.join(__dirname, 'fixtures', 'scan-import', 'invicti.json'));
+const INTERRUPTED =
+  'Interrupted: the Workbench restarted before this import finished; upload it again.';
+const UNRECOGNISED =
+  'Threatlint could not recognize this scan report. Upload a PDF with selectable text or a supported XML or JSON findings export. Use Finding Review for SARIF or rule-based scan results.';
+
+/** A private store directory, optionally seeded with a scan-imports.json text. */
+function storeDirectory(t, indexText) {
+  const root = fs.mkdtempSync(path.join(SANDBOX, 'store-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
+  if (indexText !== undefined) fs.writeFileSync(path.join(root, 'scan-imports.json'), indexText);
+  return root;
+}
+
+const fakeReports = () => ({
+  save: async () => ({ id: 'report-1', pdfPath: null }),
+  find: () => null,
+  metadata: () => null,
+});
+
+function imports(t, root, integrations = {}) {
+  const store = createStore(root);
+  const created = scan.createScanImports({ store, reports: fakeReports(), integrations });
+  t.after(() => created.close());
+  return { store, imports: created };
+}
+
+/** The status and message of a rejection, so a scenario can compare both at once. */
+const refusal = promise =>
+  promise.then(
+    () => null,
+    error => ({ status: error.status, message: error.message }),
+  );
+
+describe('Feature: the job index after a Workbench restart', () => {
+  it('Scenario: Given queued, parsing and triaging jobs in scan-imports.json, when the imports are created, then each becomes an error saying the import was interrupted', t => {
+    const rows = ['queued', 'parsing', 'triaging'].map((status, index) => ({
+      id: `job-${status}`,
+      status,
+      detail: 'Working',
+      createdAt: index + 1,
+    }));
+    const root = storeDirectory(t, JSON.stringify(rows));
+    const { imports: loaded } = imports(t, root);
+    for (const row of rows) {
+      const job = loaded.get(row.id);
+      assert.equal(job.status, 'error');
+      assert.equal(job.error, INTERRUPTED);
+      assert.equal(job.detail, 'Working');
+    }
+  });
+
+  it('Scenario: Given done and error jobs in scan-imports.json, when the imports are created, then they are kept exactly as they were', t => {
+    const rows = [
+      { id: 'job-done', status: 'done', detail: 'Report saved', createdAt: 1 },
+      { id: 'job-error', status: 'error', error: 'boom', detail: '', createdAt: 2 },
+    ];
+    const root = storeDirectory(t, JSON.stringify(rows));
+    const { imports: loaded } = imports(t, root);
+    assert.equal(loaded.get('job-done').status, 'done');
+    assert.equal(loaded.get('job-done').error, undefined);
+    assert.equal(loaded.get('job-error').status, 'error');
+    assert.equal(loaded.get('job-error').error, 'boom');
+  });
+
+  it('Scenario: Given rows without an id in scan-imports.json, when the imports are created, then those rows are dropped', t => {
+    const rows = [
+      null,
+      { status: 'done' },
+      { id: '', status: 'done' },
+      { id: 'kept', status: 'done' },
+    ];
+    const root = storeDirectory(t, JSON.stringify(rows));
+    const { imports: loaded } = imports(t, root);
+    assert.deepEqual(
+      loaded.list().map(job => job.id),
+      ['kept'],
+    );
+  });
+
+  it('Scenario: Given an unreadable scan-imports.json, when the imports are created, then the list starts empty', t => {
+    for (const text of ['not json', '{"id":"not-a-list"}']) {
+      const root = storeDirectory(t, text);
+      const { imports: loaded } = imports(t, root);
+      assert.deepEqual(loaded.list(), [], text);
+    }
+  });
+});
+
+describe('Feature: the persisted job format in scan-imports.json', () => {
+  const JOB_KEYS = [
+    'id',
+    'execution',
+    'status',
+    'source',
+    'format',
+    'filename',
+    'title',
+    'target',
+    'counts',
+    'findings',
+    'reportId',
+    'sessionId',
+    'workspaceId',
+    'avit',
+    'model',
+    'warning',
+    'detail',
+    'servicenow',
+    'scanners',
+    'createdAt',
+    'updatedAt',
+    'reviewedCount',
+  ];
+  const FINDING_KEYS = [
+    'id',
+    'originalId',
+    'title',
+    'severity',
+    'disposition',
+    'unverified',
+    'confidence',
+    'location',
+  ];
+
+  async function persistedAfter(t, fields) {
+    const root = storeDirectory(t);
+    const { imports: running } = imports(t, root);
+    const created = await running.create({ filename: 'invicti.json', content: INVICTI, fields });
+    await created.done;
+    return JSON.parse(fs.readFileSync(path.join(root, 'scan-imports.json'), 'utf8'));
+  }
+
+  it('Scenario: Given a finished import without a ticket, when scan-imports.json is read, then the job has exactly the recorded keys in the recorded order', async t => {
+    const [job] = await persistedAfter(t, {});
+    assert.equal(job.status, 'done');
+    assert.deepEqual(Object.keys(job), JOB_KEYS);
+    assert.deepEqual(Object.keys(job.findings[0]), FINDING_KEYS);
+    assert.deepEqual(Object.keys(job.counts), ['total', 'tp', 'fp', 'unverified']);
+  });
+
+  it('Scenario: Given a finished import with an ISST ticket number, when scan-imports.json is read, then number follows avit and every other key is unchanged', async t => {
+    const [job] = await persistedAfter(t, { number: 'ISST0012345' });
+    assert.equal(job.number, 'ISST0012345');
+    assert.equal(job.avit, null);
+    const expected = [...JOB_KEYS];
+    expected.splice(expected.indexOf('avit') + 1, 0, 'number');
+    assert.deepEqual(Object.keys(job), expected);
+  });
+});
+
+describe('Feature: create() refuses a bad upload before any job exists', () => {
+  async function refused(t, { fields = {}, content = INVICTI, close = false, workspace = false }) {
+    const root = storeDirectory(t);
+    const { store, imports: running } = imports(t, root);
+    if (workspace) {
+      const repo = fs.mkdtempSync(path.join(SANDBOX, 'repo-'));
+      fields = { ...fields, workspaceId: store.create(repo) };
+    }
+    if (close) await running.close();
+    const outcome = await refusal(running.create({ filename: 'scan.json', content, fields }));
+    assert.deepEqual(running.list(), [], 'no job is recorded for a refused upload');
+    assert.equal(fs.existsSync(path.join(root, 'scan-imports.json')), false);
+    return outcome;
+  }
+
+  const SHUTTING_DOWN = { status: 503, message: 'The import runner is shutting down' };
+  const BAD_EXECUTION = { status: 400, message: 'Batch execution must be a JSON object' };
+  const BAD_EVIDENCE = {
+    status: 400,
+    message: 'Supporting evidence must be text of at most 16,000 characters',
+  };
+  const BOTH_TICKETS = {
+    status: 400,
+    message: 'Supply either a ServiceNow ticket number or an AVIT mapping',
+  };
+  const NO_WORKSPACE = {
+    status: 404,
+    message: 'Workspace not found; open the repository in the Workbench first',
+  };
+  const BOTH_SOURCES = {
+    status: 400,
+    message: 'Choose either a workspace or a source link, so the reviewed revision is unambiguous',
+  };
+  const NO_CHECKOUT = { status: 503, message: 'Source checkout is unavailable' };
+  const LINK = 'https://github.com/example/repository';
+
+  for (const [name, options, expected] of [
+    ['a closed runner', { close: true }, SHUTTING_DOWN],
+    ['an execution that is not JSON', { fields: { execution: 'not json' } }, BAD_EXECUTION],
+    ['supporting evidence that is not text', { fields: { supportingEvidence: 7 } }, BAD_EVIDENCE],
+    [
+      'supporting evidence one character over 16,000',
+      { fields: { supportingEvidence: 'x'.repeat(16_001) } },
+      BAD_EVIDENCE,
+    ],
+    [
+      'content that is no scan report',
+      { content: Buffer.from('garbage') },
+      { status: 400, message: UNRECOGNISED },
+    ],
+    [
+      'both a ticket number and an AVIT mapping',
+      { fields: { number: 'ISST0012345', avit: 'AVIT0042599' } },
+      BOTH_TICKETS,
+    ],
+    ['an unknown workspace', { fields: { workspaceId: 'missing' } }, NO_WORKSPACE],
+    [
+      'a workspace and a source link',
+      { workspace: true, fields: { sourceUrl: LINK } },
+      BOTH_SOURCES,
+    ],
+    ['a source link and no checkout integration', { fields: { sourceUrl: LINK } }, NO_CHECKOUT],
+  ])
+    it(`Scenario: Given ${name}, when the upload is created, then it is refused with ${expected.status} and the recorded message`, async t => {
+      assert.deepEqual(await refused(t, options), expected);
+    });
+
+  for (const [name, options, expected] of [
+    [
+      'a closed runner and an execution that is not JSON',
+      { close: true, fields: { execution: 'not json' } },
+      SHUTTING_DOWN,
+    ],
+    [
+      'an execution that is not JSON and evidence that is not text',
+      { fields: { execution: 'not json', supportingEvidence: 7 } },
+      BAD_EXECUTION,
+    ],
+    [
+      'evidence that is not text and content that is no scan report',
+      { content: Buffer.from('garbage'), fields: { supportingEvidence: 7 } },
+      BAD_EVIDENCE,
+    ],
+    [
+      'content that is no scan report and both a ticket number and an AVIT mapping',
+      { content: Buffer.from('garbage'), fields: { number: 'ISST0012345', avit: 'AVIT0042599' } },
+      { status: 400, message: UNRECOGNISED },
+    ],
+    [
+      'both a ticket number and an AVIT mapping and an unknown workspace',
+      { fields: { number: 'ISST0012345', avit: 'AVIT0042599', workspaceId: 'missing' } },
+      BOTH_TICKETS,
+    ],
+    [
+      'an unknown workspace and a source link',
+      { fields: { workspaceId: 'missing', sourceUrl: LINK } },
+      NO_WORKSPACE,
+    ],
+    [
+      'a workspace and a plain-HTTP source link',
+      { workspace: true, fields: { sourceUrl: 'http://github.com/example/repository' } },
+      {
+        status: 400,
+        message: 'Source links must use HTTPS without credentials, queries, or fragments',
+      },
+    ],
+  ])
+    it(`Scenario: Given ${name}, when the upload is created, then the first refusal in create() order wins`, async t => {
+      assert.deepEqual(await refused(t, options), expected);
+    });
+
+  it('Scenario: Given supporting evidence of exactly 16,000 characters, when the upload is created, then it is accepted', async t => {
+    const root = storeDirectory(t);
+    const { imports: running } = imports(t, root);
+    const created = await running.create({
+      filename: 'scan.json',
+      content: INVICTI,
+      fields: { supportingEvidence: 'x'.repeat(16_000) },
+    });
+    await created.done;
+    assert.equal(running.get(created.job.id).status, 'done');
+  });
+});
