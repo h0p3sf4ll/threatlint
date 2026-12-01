@@ -298,7 +298,7 @@ def test_given_string_user_messages_when_marked_then_each_is_one_text_block_and_
 def test_given_a_user_message_with_a_non_empty_string_when_made_a_text_block_then_a_copy_holds_it():
     message = {"role": "user", "content": "first request\r\n  ", "extra": 1}
     snapshot = copy.deepcopy(message)
-    block = claude_api._as_text_block(message)
+    block = claude_api._as_text_block_message(message)
     assert message == snapshot and block is not message
     assert block == {
         "role": "user",
@@ -319,7 +319,7 @@ def test_given_a_user_message_with_a_non_empty_string_when_made_a_text_block_the
 def test_given_a_message_that_is_not_a_non_empty_user_string_when_made_a_text_block_then_it_is_returned(
     message,
 ):
-    assert claude_api._as_text_block(message) is message
+    assert claude_api._as_text_block_message(message) is message
 
 
 def test_given_messages_that_need_no_text_block_when_marked_then_each_is_the_same_object():

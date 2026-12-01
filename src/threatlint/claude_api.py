@@ -246,13 +246,13 @@ class _Turn:
 
 
 # Prompt-cache breakpoints, the twins of web/lib/prompt-cache.cjs (_cached_system is cachedSystem,
-# _has_content hasContent, _as_text_block asTextBlockMessage, _cached_messages cachedMessages, and
-# _cache_fallback_allowed cacheFallbackAllowed). The cache prefix renders tools, then system, then
-# messages: one marker on the system block caches the tools with it, and one on the last
-# non-empty block of the newest user message caches the conversation so far. That is two
-# of the four markers a request may carry, block-level only (Bedrock's legacy Messages endpoint
-# rejects top-level automatic caching), with the default 5-minute TTL. The helpers never mutate
-# their input: the loop's history stays exactly what the model returned and never gathers markers.
+# _has_content hasContent, _as_text_block_message asTextBlockMessage, _cached_messages
+# cachedMessages, and _cache_fallback_allowed cacheFallbackAllowed). The cache prefix renders tools,
+# then system, then messages: one marker on the system block caches the tools with it, and one on
+# the last non-empty block of the newest user message caches the conversation so far. That is two of
+# the four markers a request may carry, block-level only (Bedrock's legacy Messages endpoint rejects
+# top-level automatic caching), with the default 5-minute TTL. The helpers never mutate their input:
+# the loop's history stays exactly what the model returned and never gathers markers.
 # Never use them on the OpenAI-compatible (agent_runner) or Responses (responses_api) requests.
 
 
@@ -284,7 +284,7 @@ def _has_content(block) -> bool:
     return isinstance(content, list) and any(_has_content(item) for item in content)
 
 
-def _as_text_block(message: dict) -> dict:
+def _as_text_block_message(message: dict) -> dict:
     """A user message whose content is a non-empty string, as a copy holding one text block; any
     other message as is."""
     content = message.get("content")
@@ -299,7 +299,7 @@ def _cached_messages(messages: list[dict]) -> list[dict]:
     begin with the previous request's; the newest user message is copied with cache_control on its
     last non-empty block. Every other message and block is the same object. Without a non-empty
     block, or when the newest message is not a user message, the list carries no marker."""
-    result = [_as_text_block(message) for message in messages]
+    result = [_as_text_block_message(message) for message in messages]
     if not result or result[-1].get("role") != "user":
         return result
     content = result[-1].get("content")
@@ -437,14 +437,14 @@ def run_agent(
     cache = True
     fallback = _cache_fallback_allowed(endpoint)
 
-    def send() -> _Turn:
+    def send(cache: bool) -> _Turn:
         body = _request_body(model, system_prompt, messages, tools, cache=cache)
         return _stream_turn(endpoint, body, api_key, progress, opener)
 
     for _iteration in range(_MAX_AGENT_ITERATIONS):
         retry = False
         try:
-            turn = send()
+            turn = send(cache)
         except _HttpStatusError as error:
             if not (fallback and error.status in _CACHE_REJECTED):
                 raise
@@ -452,7 +452,7 @@ def run_agent(
         # Retried outside the except block, so a failed retry never chains the first rejection.
         if retry:
             cache = False
-            turn = send()
+            turn = send(cache)
         fallback = False
         if turn.stop_reason != "tool_use":
             return turn.text
