@@ -954,8 +954,11 @@
       scm.connecting = false;
       selectConnection(item.id, true);
     } catch (error) {
-      // Source-manager errors carry fixed, credential-free messages (for example a private Data Center or GitLab address).
-      const detail = /^[A-Z][^<>]{10,240}\.$/.test(error?.message || '') ? ` ${error.message}` : '';
+      // Only a catalogued, fixed client sentence is appended (for example a private Data Center or
+      // GitLab address); server text, the generic transport sentence and local errors are not.
+      const detail = Object.hasOwn(SOURCE_ERRORS, error?.code)
+        ? ` ${SOURCE_ERRORS[error.code]}`
+        : '';
       status(
         'scm-status',
         `The source connection was not accepted. Check the provider, organization, workspace or group, token permissions, and runner availability before retrying.${detail}`,

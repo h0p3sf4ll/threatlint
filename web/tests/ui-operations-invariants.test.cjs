@@ -339,11 +339,9 @@ describe('Feature: Sources page error catalogue and checkout handoff', () => {
       assert.equal(sent.tokenField, '', 'the field is cleared before the request leaves');
       assert.equal(sent.body.token, 'synthetic-token');
       assert.equal(page.node('scm-token').value, '');
-      // The generic transport sentence matches the "fixed message" pattern, so it is appended.
-      assert.deepEqual(statusOf(page, 'scm-status'), {
-        text: `${CONNECT_REFUSED} ${GENERIC_SOURCE_ERROR}`,
-        error: true,
-      });
+      // Only catalogued sentences are appended; the generic transport sentence is not.
+      assert.deepEqual(statusOf(page, 'scm-status'), { text: CONNECT_REFUSED, error: true });
+      assert.equal(page.node('scm-status').textContent.includes(GENERIC_SOURCE_ERROR), false);
     },
   );
 
@@ -401,7 +399,7 @@ describe('Feature: Sources page error catalogue and checkout handoff', () => {
 
   it(
     'Scenario: Given a connect answer that is not a connection, when it arrives, ' +
-      'then the refusal is followed by " Invalid connection."',
+      'then only the refusal sentence is shown',
     async () => {
       const reply = response({ unexpected: true });
       const page = operationsPage({ route: router([['/api/scm/connections', reply]]) });
@@ -410,7 +408,7 @@ describe('Feature: Sources page error catalogue and checkout handoff', () => {
       page.node('scm-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
       await settle(4);
       assert.deepEqual(statusOf(page, 'scm-status'), {
-        text: `${CONNECT_REFUSED} Invalid connection.`,
+        text: CONNECT_REFUSED,
         error: true,
       });
     },
