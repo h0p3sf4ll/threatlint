@@ -1,6 +1,7 @@
 'use strict';
 
 const { AGENTS } = require('./agents.cjs');
+const { MODEL_PROVIDERS } = require('./model-providers.cjs');
 
 function registerWorkflowTools({
   tool,
@@ -21,18 +22,7 @@ function registerWorkflowTools({
   const mutate = { readOnly: false };
   const external = { readOnly: false, openWorld: true };
   const confirm = { confirm: z.literal(true) };
-  const provider = z.enum([
-    'claude',
-    'claude-code',
-    'bedrock',
-    'daybreak',
-    'daybreak-bedrock',
-    'openai',
-    'gemini',
-    'copilot',
-    'codex',
-    'lmstudio',
-  ]);
+  const provider = z.enum([...MODEL_PROVIDERS]);
   const options = z
     .record(z.unknown())
     .optional()

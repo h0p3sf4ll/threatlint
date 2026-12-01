@@ -1,5 +1,7 @@
 'use strict';
 
+const { MODEL_PROVIDERS } = require('./model-providers.cjs');
+
 /** Headless *-Shell fleet reviews over the same validated service as the Workbench page. */
 function registerTwoShellTools({ tool, z, id, twoShellFleet }) {
   const repositoryName = z.string().min(3).max(300);
@@ -7,18 +9,7 @@ function registerTwoShellTools({ tool, z, id, twoShellFleet }) {
     z.enum(['default', 'all']),
     z.array(z.string().min(1).max(200)).min(1).max(20),
   ]);
-  const provider = z.enum([
-    'claude',
-    'claude-code',
-    'bedrock',
-    'daybreak',
-    'daybreak-bedrock',
-    'openai',
-    'gemini',
-    'copilot',
-    'codex',
-    'lmstudio',
-  ]);
+  const provider = z.enum([...MODEL_PROVIDERS]);
   const options = z
     .record(z.unknown())
     .optional()
