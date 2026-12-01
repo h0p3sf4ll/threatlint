@@ -146,6 +146,13 @@ function runModel({
     accessProgram: settings.provider === 'daybreak-bedrock' ? '' : 'daybreak_blue',
     execute: (name, input) => executeTool(name, input, repoPath),
   };
+  // The resolved credential may come from the server environment, so no caller can strip it by value.
+  // Only values of 8 or more characters are replaced: a shorter value would shred ordinary text.
+  const credentials = [settings.key, settings.bearer]
+    .filter(value => typeof value === 'string' && value.length >= 8)
+    .sort((a, b) => b.length - a.length);
+  const withoutCredentials = text =>
+    credentials.reduce((value, credential) => value.split(credential).join('[REDACTED]'), text);
   return admitModel(
     () => {
       if (override)
@@ -174,7 +181,18 @@ function runModel({
       return runner(args);
     },
     { signal },
-  );
+  ).catch(error => {
+    // A rejected run keeps its error object, name, status and code; only the message text changes. It is
+    // defined rather than assigned, since some errors (DOMException) inherit a getter-only message.
+    const message = typeof error?.message === 'string' ? withoutCredentials(error.message) : null;
+    if (message !== null && message !== error.message)
+      Object.defineProperty(error, 'message', {
+        value: message,
+        writable: true,
+        configurable: true,
+      });
+    throw error;
+  });
 }
 
 /** ServiceNow AVIT request: FP review only, with session credentials; null when no AVITs were entered. */

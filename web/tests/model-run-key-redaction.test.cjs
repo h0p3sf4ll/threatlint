@@ -5,15 +5,19 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createPipeline } = require('../lib/pipeline.cjs');
+const { createPipeline, runModel } = require('../lib/pipeline.cjs');
 const { createConversations } = require('../lib/chat.cjs');
 const { createTwoShellFleet, COLLECTION_SCHEMA } = require('../lib/two-shell-fleet.cjs');
 const { createStore } = require('../lib/store.cjs');
+const { loadPatched } = require('./helpers/patched-module.cjs');
+
+const LIB = path.join(__dirname, '..', 'lib');
 
 // A synthetic Gemini-shaped key: it matches none of the sk-, ghp_ or github_pat_ patterns, and it reaches the run
 // from the server environment (GEMINI_API_KEY), never from the session, so no session-value redaction knows it.
 const ENV_KEY = ['AIzaSyntheticGeminiKey', 'env', '0000000000000001'].join('-');
 const REQUEST = { provider: 'gemini', model: 'gemini-synthetic-model' };
+const REDACTED = '400 API key not valid: [REDACTED]';
 const saved = {};
 let root;
 
@@ -54,7 +58,7 @@ const reports = {
 };
 
 describe('Feature: a failed model run never shows the key it was given', () => {
-  it('Scenario: Given an environment key the pattern does not match when the review run is rejected with it then the agent_error event carries it', async () => {
+  it('Scenario: Given an environment key the pattern does not match when the review run is rejected with it then the agent_error event shows it redacted', async () => {
     const calls = [];
     const session = { id: 'session', repoPath: repository('pipeline') };
     const pipeline = createPipeline({
@@ -72,12 +76,10 @@ describe('Feature: a failed model run never shows the key it was given', () => {
     assert.equal(status, 'error');
     assert.deepEqual(calls[0], { provider: 'gemini', key: ENV_KEY });
     const failure = events.find(event => event.type === 'agent_error');
-    // Defect, pinned as it is today: redact() replaces only sk-, ghp_ and github_pat_ shapes, so the
-    // environment key the provider echoed reaches the event unredacted.
-    assert.equal(failure.message, `400 API key not valid: ${ENV_KEY}`);
+    assert.equal(failure.message, REDACTED);
   });
 
-  it('Scenario: Given an environment key the pattern does not match when the chat run is rejected with it then the chat_error event carries it', async () => {
+  it('Scenario: Given an environment key the pattern does not match when the chat run is rejected with it then the chat_error event shows it redacted', async () => {
     const calls = [];
     const session = { id: 'session', repoPath: repository('chat') };
     const chat = createConversations({
@@ -95,11 +97,10 @@ describe('Feature: a failed model run never shows the key it was given', () => {
     assert.deepEqual(calls[0], { provider: 'gemini', key: ENV_KEY });
     const failure = events.at(-1);
     assert.equal(failure.type, 'chat_error');
-    // Defect, pinned as it is today: the chat error goes through the same pattern-only redact().
-    assert.equal(failure.message, `400 API key not valid: ${ENV_KEY}`);
+    assert.equal(failure.message, REDACTED);
   });
 
-  it('Scenario: Given an environment key the pattern does not match when the fleet review run is rejected with it then job.analysis.error carries it', async t => {
+  it('Scenario: Given an environment key the pattern does not match when the fleet review run is rejected with it then job.analysis.error shows it redacted', async t => {
     const calls = [];
     const store = createStore(null);
     const pipeline = createPipeline({
@@ -143,9 +144,109 @@ describe('Feature: a failed model run never shows the key it was given', () => {
     }
     assert.equal(job.status, 'failed');
     assert.deepEqual(calls[0], { provider: 'gemini', key: ENV_KEY });
-    // Defect, pinned as it is today: the fleet strips keys typed into the session by value, but this key
-    // came from the environment, so job.analysis.error and job.error both show it.
-    assert.equal(job.analysis.error, `400 API key not valid: ${ENV_KEY}`);
-    assert.equal(job.error, `400 API key not valid: ${ENV_KEY}`);
+    assert.equal(job.analysis.error, REDACTED);
+    assert.equal(job.error, REDACTED);
+    assert.equal(JSON.stringify(job).includes(ENV_KEY), false);
+  });
+});
+
+/** A provider-shaped failure: a named error with a status and a code whose body echoes the key. */
+function providerError(key) {
+  return Object.assign(new Error(`401 from gateway: ${key} rejected`), {
+    name: 'ProviderError',
+    status: 401,
+    code: 'invalid_api_key',
+  });
+}
+
+/** The real runModel with the HTTP adapters replaced, so the adapter path runs with no network. */
+function adapterRunModel(rejection) {
+  const fake = async () => {
+    throw rejection;
+  };
+  const providers = require('../lib/providers.cjs');
+  return loadPatched(path.join(LIB, 'pipeline.cjs'), [], {
+    requires: {
+      [path.join(LIB, 'providers.cjs')]: {
+        ...providers,
+        runClaude: fake,
+        runOpenAi: fake,
+        runResponses: fake,
+      },
+    },
+  }).runModel;
+}
+
+const settings = key => ({
+  provider: 'gemini',
+  key,
+  bearer: false,
+  model: 'gemini-synthetic-model',
+  baseUrl: 'https://gateway.example.test/v1',
+});
+
+describe('Feature: runModel replaces the resolved credential in a rejected run message', () => {
+  for (const [route, run] of [
+    [
+      'the adapter path',
+      (rejection, key) => adapterRunModel(rejection)({ settings: settings(key) }),
+    ],
+    [
+      'the override path',
+      (rejection, key) =>
+        runModel({
+          settings: settings(key),
+          override: async () => {
+            throw rejection;
+          },
+        }),
+    ],
+  ]) {
+    it(`Scenario: Given ${route} when the run rejects with the key in its message then the same error keeps name, status and code and the message has [REDACTED]`, async () => {
+      const rejection = providerError(ENV_KEY);
+      const error = await run(rejection, ENV_KEY).then(
+        () => assert.fail('the run should reject'),
+        value => value,
+      );
+      assert.equal(error, rejection);
+      assert.deepEqual(
+        { name: error.name, status: error.status, code: error.code, message: error.message },
+        {
+          name: 'ProviderError',
+          status: 401,
+          code: 'invalid_api_key',
+          message: '401 from gateway: [REDACTED] rejected',
+        },
+      );
+    });
+  }
+
+  it('Scenario: Given a resolved key shorter than 8 characters when the run rejects with it then the message is unchanged', async () => {
+    const rejection = providerError('k3y-abc');
+    await assert.rejects(
+      runModel({
+        settings: settings('k3y-abc'),
+        override: async () => {
+          throw rejection;
+        },
+      }),
+      error => error === rejection && error.message === '401 from gateway: k3y-abc rejected',
+    );
+  });
+
+  it('Scenario: Given an error whose message is an inherited getter when the run rejects with the key then it is redacted', async () => {
+    const rejection = new DOMException(`aborted with ${ENV_KEY}`, 'AbortError');
+    await assert.rejects(
+      runModel({
+        settings: settings(ENV_KEY),
+        override: async () => {
+          throw rejection;
+        },
+      }),
+      error =>
+        error === rejection &&
+        error.name === 'AbortError' &&
+        error.message === 'aborted with [REDACTED]',
+    );
   });
 });
