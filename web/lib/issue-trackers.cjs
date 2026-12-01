@@ -2,50 +2,40 @@
 
 const { HttpError } = require('./http.cjs');
 const transport = require('./trackers/transport.cjs');
+const { contextFor } = transport;
 const { PAGE_SIZE, ORGANIZATION, text, input, segment } = require('./trackers/shared.cjs');
-const { PROVIDERS } = require('./trackers/registry.cjs');
+const registry = require('./trackers/registry.cjs');
 
-const JIRA_HOST = /^[a-z0-9][a-z0-9-]*\.atlassian\.net$/;
-const JIRA_PROJECT = /^[A-Z][A-Z0-9_]{1,39}$/;
+const { PROVIDERS } = registry;
+/**
+ * Providers whose operations run through their adapter in ./trackers/ (registry.adapterFor, which fails
+ * closed and re-checks the stored row); the others still use the branches below, behind supported().
+ */
+const MIGRATED = Object.freeze(['jira']);
+function migrated(connection, operation) {
+  return typeof connection?.provider === 'string' && MIGRATED.includes(connection.provider)
+    ? registry.adapterFor(connection, operation)
+    : null;
+}
 const GITHUB_REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/;
 /**
- * The static host policy: the only hosts a request carrying each provider's credential may reach, as
- * literals. Jira Cloud sites are any HTTPS *.atlassian.net origin without a port or userinfo, which is
- * exactly what saving a Jira connection accepts; the token is then bound to that row's saved site by
- * storedScope below, which runs the save-time rules again on every use.
+ * The static host policy of the providers not yet migrated: the only hosts a request carrying each
+ * provider's credential may reach, as literals. storedScope below runs the save-time rules again on
+ * every use.
  */
 function hostAllowed(provider, url) {
   if (url.protocol !== 'https:' || url.port || url.username || url.password) return false;
-  if (provider === 'jira') return JIRA_HOST.test(url.hostname);
   if (provider === 'github-issues' || provider === 'github')
     return url.hostname === 'api.github.com';
   if (provider === 'azure-boards' || provider === 'azure-devops')
     return url.hostname === 'dev.azure.com';
   return false;
 }
-function jiraSite(value) {
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    return null;
-  }
-  return !hostAllowed('jira', url) || url.search || url.hash || url.pathname !== '/' ? null : url;
-}
 /**
  * A saved row is plain text beside its encrypted token and the store does not validate it again on
  * load, so each use re-runs the save-time scope and host rules before the token is sent anywhere.
  */
 function storedScope(connection) {
-  if (connection.provider === 'jira') {
-    if (
-      typeof connection.baseUrl !== 'string' ||
-      jiraSite(connection.baseUrl)?.origin !== connection.baseUrl
-    )
-      throw new HttpError('Use a Jira Cloud site origin such as https://company.atlassian.net');
-    if (typeof connection.project !== 'string' || !JIRA_PROJECT.test(connection.project))
-      throw new HttpError('Use the Jira project key');
-  }
   if (
     connection.provider === 'github-issues' &&
     (typeof connection.repository !== 'string' || !GITHUB_REPOSITORY.test(connection.repository))
@@ -111,21 +101,7 @@ function validateConnection(raw, previous = null) {
   value.token = token;
   if (value.organization && !ORGANIZATION.test(value.organization))
     throw new HttpError('Use an organization slug, not a URL');
-  if (provider.id === 'jira') {
-    let url;
-    try {
-      url = new URL(value.baseUrl);
-    } catch {
-      throw new HttpError('Enter the Jira Cloud HTTPS site URL');
-    }
-    if (!jiraSite(value.baseUrl))
-      throw new HttpError('Use a Jira Cloud site origin such as https://company.atlassian.net');
-    value.baseUrl = url.origin;
-    if (!JIRA_PROJECT.test(value.project)) throw new HttpError('Use the Jira project key');
-    if (value.closeTransitionId && !/^\d{1,10}$/.test(value.closeTransitionId))
-      throw new HttpError('Use a numeric Jira close transition ID');
-    value.issueType ||= 'Task';
-  }
+  if (MIGRATED.includes(provider.id)) registry.ADAPTERS[provider.id].validate(value);
   if (provider.id === 'azure-boards') {
     value.issueType ||= 'Bug';
     value.closeState ||= 'Closed';
@@ -135,7 +111,6 @@ function validateConnection(raw, previous = null) {
   return value;
 }
 function endpoint(connection, suffix) {
-  if (connection.provider === 'jira') return connection.baseUrl + '/rest/api/3' + suffix;
   if (connection.provider === 'github-issues')
     return (
       'https://api.github.com/repos/' +
@@ -149,12 +124,9 @@ function headers(connection) {
   return {
     Accept: 'application/json',
     'User-Agent': 'ThreatLint',
-    Authorization:
-      connection.provider === 'jira'
-        ? `Basic ${Buffer.from(`${connection.username}:${connection.token}`).toString('base64')}`
-        : connection.provider.startsWith('azure-')
-          ? `Basic ${Buffer.from(`:${connection.token}`).toString('base64')}`
-          : `Bearer ${connection.token}`,
+    Authorization: connection.provider.startsWith('azure-')
+      ? `Basic ${Buffer.from(`:${connection.token}`).toString('base64')}`
+      : `Bearer ${connection.token}`,
     ...(connection.provider.startsWith('github') ? { 'X-GitHub-Api-Version': '2022-11-28' } : {}),
   };
 }
@@ -169,64 +141,23 @@ function request(connection, suffix, options = {}, fetchImpl = fetch) {
     fetchImpl,
   );
 }
-function adf(body) {
-  return {
-    version: 1,
-    type: 'doc',
-    content: [
-      {
-        type: 'paragraph',
-        content: [{ type: 'text', text: text(body, 100_000) || 'ThreatLint finding' }],
-      },
-    ],
-  };
-}
-function adfText(value) {
-  if (!value || typeof value !== 'object') return text(value || '', 100_000);
-  const parts = [];
-  const visit = (node, depth) => {
-    if (!node || depth > 20 || parts.length > 10000) return;
-    if (node.type === 'text') parts.push(text(node.text, 10000));
-    for (const child of Array.isArray(node.content) ? node.content.slice(0, 10000) : [])
-      visit(child, depth + 1);
-  };
-  visit(value, 0);
-  return parts.join('\n').slice(0, 100_000);
-}
 function externalId(connection, value) {
+  const adapter = migrated(connection, 'externalId');
+  if (adapter) return adapter.externalId(connection, value);
   ticketSource(connection);
   const id = String(value ?? '').trim();
-  if (connection.provider === 'jira') {
-    if (!new RegExp(`^${connection.project}-[1-9][0-9]{0,14}$`).test(id))
-      throw new HttpError('Use Jira issue keys in this connection’s project');
-  } else if (!/^[1-9][0-9]{0,14}$/.test(id))
+  if (!/^[1-9][0-9]{0,14}$/.test(id))
     throw new HttpError('Use positive issue or work item numbers');
   return id;
 }
 function issueSuffix(connection, id) {
   externalId(connection, id);
-  if (connection.provider === 'jira')
-    return `/issue/${segment(id)}?fields=summary,status,description,priority,labels,issuetype`;
   if (connection.provider === 'github-issues') return `/issues/${id}`;
   return `/${segment(connection.project)}/_apis/wit/workitems/${id}?api-version=7.1`;
 }
 function normalized(connection, row) {
   if (!row || typeof row !== 'object')
     throw new HttpError('Provider returned an invalid ticket', 502);
-  if (connection.provider === 'jira') {
-    const id = externalId(connection, row.key);
-    const fields = row.fields || {};
-    return {
-      externalId: id,
-      title: text(fields.summary),
-      state: text(fields.status?.name, 100),
-      closed: fields.status?.statusCategory?.key === 'done',
-      url: `${connection.baseUrl}/browse/${segment(id)}`,
-      body: adfText(fields.description),
-      severity: text(fields.priority?.name, 50) || 'UNSPECIFIED',
-      issueType: text(fields.issuetype?.name, 200),
-    };
-  }
   if (connection.provider === 'github-issues') {
     if (row.pull_request)
       throw new HttpError('A pull request cannot be imported as a finding', 400);
@@ -271,25 +202,39 @@ function normalized(connection, row) {
   };
 }
 async function getIssue(connection, id, { fetchImpl } = {}) {
-  ticketSource(connection);
-  if (connection.provider === 'servicenow-avit')
-    throw new HttpError('Use Pull issues to refresh ServiceNow AVIT records', 409);
-  const expected = externalId(connection, id),
-    issue = normalized(
-      connection,
-      await request(connection, issueSuffix(connection, expected), {}, fetchImpl),
-    );
+  const adapter = migrated(connection, 'getIssue');
+  if (!adapter) {
+    ticketSource(connection);
+    if (connection.provider === 'servicenow-avit')
+      throw new HttpError('Use Pull issues to refresh ServiceNow AVIT records', 409);
+  }
+  const expected = adapter ? adapter.externalId(connection, id) : externalId(connection, id),
+    issue = adapter
+      ? adapter.normalize(
+          connection,
+          await contextFor(adapter, connection, fetchImpl).request(
+            adapter.issueSuffix(connection, expected),
+          ),
+        )
+      : normalized(
+          connection,
+          await request(connection, issueSuffix(connection, expected), {}, fetchImpl),
+        );
   if (issue.externalId !== expected)
     throw new HttpError('Provider returned an unexpected ticket identity', 502);
   return issue;
 }
 async function testConnection(connection, { fetchImpl } = {}) {
+  const adapter = migrated(connection, 'testConnection');
+  if (adapter) {
+    await contextFor(adapter, connection, fetchImpl).request(adapter.probeSuffix(connection));
+    return { ok: true };
+  }
   supported(connection);
   if (connection.provider === 'servicenow-avit')
     throw new HttpError('Check the current profile’s ServiceNow connection in Settings', 409);
   let suffix;
-  if (connection.provider === 'jira') suffix = `/project/${segment(connection.project)}`;
-  else if (connection.provider === 'github-issues') suffix = '';
+  if (connection.provider === 'github-issues') suffix = '';
   else if (connection.provider === 'github') suffix = '/user';
   else
     suffix =
@@ -300,35 +245,23 @@ async function testConnection(connection, { fetchImpl } = {}) {
   return { ok: true };
 }
 async function createIssue(connection, finding, { fetchImpl, onCreated } = {}) {
-  ticketSource(connection);
-  if (connection.provider === 'servicenow-avit')
-    throw new HttpError(
-      'ServiceNow AVIT is a read-only issue source; use the dedicated AVIT workflow',
-      409,
-    );
+  const adapter = migrated(connection, 'createIssue');
+  if (!adapter) {
+    ticketSource(connection);
+    if (connection.provider === 'servicenow-avit')
+      throw new HttpError(
+        'ServiceNow AVIT is a read-only issue source; use the dedicated AVIT workflow',
+        409,
+      );
+  }
   const title = text(`[ThreatLint] ${finding.title}`, 250),
     body = finding.body;
   let response;
   try {
-    if (connection.provider === 'jira')
-      response = await request(
-        connection,
-        '/issue',
-        {
-          method: 'POST',
-          body: {
-            fields: {
-              project: { key: connection.project },
-              summary: title,
-              description: adf(body),
-              issuetype: { name: connection.issueType },
-              labels: ['threatlint'],
-            },
-          },
-        },
-        fetchImpl,
-      );
-    else if (connection.provider === 'github-issues')
+    if (adapter) {
+      const { suffix, options } = adapter.createRequest(connection, title, body);
+      response = await contextFor(adapter, connection, fetchImpl).request(suffix, options);
+    } else if (connection.provider === 'github-issues')
       response = await request(
         connection,
         '/issues',
@@ -360,14 +293,12 @@ async function createIssue(connection, finding, { fetchImpl, onCreated } = {}) {
       error.safeToRetry = true;
     throw error;
   }
-  const id = externalId(
-    connection,
-    connection.provider === 'jira'
-      ? response.key
-      : connection.provider === 'github-issues'
-        ? response.number
-        : response.id,
-  );
+  const id = adapter
+    ? adapter.externalId(connection, adapter.createdId(response))
+    : externalId(
+        connection,
+        connection.provider === 'github-issues' ? response.number : response.id,
+      );
   if (onCreated) await onCreated(id);
   return getIssue(connection, id, { fetchImpl });
 }
@@ -378,44 +309,17 @@ function escapeHtml(value) {
   );
 }
 async function closeIssue(connection, id, note, { fetchImpl, onClosed } = {}) {
-  ticketSource(connection);
-  if (connection.provider === 'servicenow-avit')
-    throw new HttpError('Use the dedicated AVIT review workflow to update ServiceNow', 409);
+  const adapter = migrated(connection, 'closeIssue');
+  if (!adapter) {
+    ticketSource(connection);
+    if (connection.provider === 'servicenow-avit')
+      throw new HttpError('Use the dedicated AVIT review workflow to update ServiceNow', 409);
+  }
   const before = await getIssue(connection, id, { fetchImpl });
   if (before.closed) return { ...before, alreadyClosed: true };
-  if (connection.provider === 'jira') {
-    if (!connection.closeTransitionId)
-      throw new HttpError(
-        'Configure the Jira false-positive close transition ID before closing tickets',
-        409,
-      );
-    const transitions = await request(
-      connection,
-      `/issue/${segment(id)}/transitions`,
-      {},
-      fetchImpl,
-    );
-    const transition =
-      Array.isArray(transitions.transitions) &&
-      transitions.transitions.find(item => String(item.id) === connection.closeTransitionId);
-    if (!transition || transition.to?.statusCategory?.key !== 'done')
-      throw new HttpError(
-        'The configured Jira transition must be available and lead to a Done status',
-        409,
-      );
-    await request(
-      connection,
-      `/issue/${segment(id)}/transitions`,
-      {
-        method: 'POST',
-        body: {
-          transition: { id: connection.closeTransitionId },
-          update: { comment: [{ add: { body: adf(note) } }] },
-        },
-      },
-      fetchImpl,
-    );
-  } else if (connection.provider === 'github-issues') {
+  if (adapter)
+    await adapter.close(contextFor(adapter, connection, fetchImpl), connection, id, note, before);
+  else if (connection.provider === 'github-issues') {
     await request(
       connection,
       `/issues/${id}/comments`,
@@ -459,7 +363,8 @@ async function closeIssue(connection, id, note, { fetchImpl, onClosed } = {}) {
 }
 
 function pullFilters(connection, raw = {}) {
-  ticketSource(connection);
+  const adapter = migrated(connection, 'pullFilters');
+  if (!adapter) ticketSource(connection);
   if (
     !raw ||
     typeof raw !== 'object' ||
@@ -470,11 +375,12 @@ function pullFilters(connection, raw = {}) {
   const state = raw.state === undefined ? 'all' : raw.state;
   if (!['all', 'open', 'closed'].includes(state))
     throw new HttpError('Choose all, open or closed issues');
+  if (adapter) return { state, ...adapter.pullScope(connection, raw) };
   if (connection.provider === 'github-issues' && raw.issueType !== undefined)
     throw new HttpError('GitHub Issues does not use a work item type filter');
   return {
     state,
-    ...(['jira', 'azure-boards'].includes(connection.provider)
+    ...(connection.provider === 'azure-boards'
       ? { issueType: input(raw.issueType ?? connection.issueType, 'issue type', 200) }
       : {}),
   };
@@ -509,6 +415,15 @@ async function pullIssues(
   connection,
   { filters, position = null, fetchImpl, signal, serviceNowPage } = {},
 ) {
+  const adapter = migrated(connection, 'pullIssues');
+  if (adapter)
+    return adapter.pullPage(contextFor(adapter, connection, fetchImpl), connection, {
+      filters,
+      selected: adapter.ownFilters ? undefined : pullFilters(connection, filters),
+      position,
+      signal,
+      serviceNowPage,
+    });
   ticketSource(connection);
   if (connection.provider === 'servicenow-avit') {
     if (typeof serviceNowPage !== 'function')
@@ -537,68 +452,6 @@ async function pullIssues(
     };
   }
   const selected = pullFilters(connection, filters);
-  if (connection.provider === 'jira') {
-    if (
-      position !== null &&
-      (typeof position !== 'string' ||
-        !position ||
-        position.length > 2048 ||
-        /[\p{Cc}\p{Cf}]/u.test(position))
-    )
-      throw new HttpError('Invalid Jira issue cursor');
-    const quote = value => '"' + value.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
-    const state =
-      selected.state === 'all'
-        ? ''
-        : selected.state === 'closed'
-          ? ' AND statusCategory = Done'
-          : ' AND statusCategory != Done';
-    const page = await request(
-      connection,
-      '/search/jql',
-      {
-        method: 'POST',
-        signal,
-        body: {
-          jql: `project = ${quote(connection.project)} AND issuetype = ${quote(selected.issueType)}${state} ORDER BY key ASC`,
-          maxResults: PAGE_SIZE,
-          fields: ['summary', 'status', 'description', 'priority', 'issuetype'],
-          ...(position ? { nextPageToken: position } : {}),
-        },
-      },
-      fetchImpl,
-    );
-    if (
-      !Array.isArray(page.issues) ||
-      page.issues.length > PAGE_SIZE ||
-      typeof page.isLast !== 'boolean' ||
-      (page.isLast === false && !page.nextPageToken)
-    )
-      throw new HttpError('Jira returned an invalid issue page', 502);
-    for (const row of page.issues)
-      if (
-        ![row.fields?.issuetype?.name, row.fields?.issuetype?.id].some(
-          value =>
-            typeof value === 'string' && value.toLowerCase() === selected.issueType.toLowerCase(),
-        )
-      )
-        throw new HttpError('Jira returned an issue outside the selected issue type', 502);
-    const next = page.isLast === true ? null : (page.nextPageToken ?? null);
-    if (
-      next !== null &&
-      (typeof next !== 'string' ||
-        !next ||
-        next.length > 2048 ||
-        next === position ||
-        /[\p{Cc}\p{Cf}]/u.test(next))
-    )
-      throw new HttpError('Jira returned an invalid next-page token', 502);
-    return {
-      issues: page.issues.map(row => normalized(connection, row)),
-      nextPosition: next,
-      filters: selected,
-    };
-  }
   if (connection.provider === 'github-issues') {
     const pageNumber = position === null ? 1 : position;
     if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || pageNumber > 100000)
@@ -708,6 +561,20 @@ async function pullIssues(
   };
 }
 
+/** The closure proof a tracked row stores; only a provider with its own scoped reference has one. */
+function reviewReference(connection, externalId) {
+  if (connection.kind !== 'tracker')
+    throw new HttpError('Choose a supported connection type and provider');
+  if (typeof connection.provider === 'string' && MIGRATED.includes(connection.provider))
+    return registry.resolve(connection, 'reviewReference').reviewReference(connection, externalId);
+  if (connection.provider === 'servicenow-avit') return `${connection.instance}#${externalId}`;
+  if (connection.provider === 'github-issues') return `${connection.repository}#${externalId}`;
+  if (connection.provider === 'azure-boards')
+    return `${connection.organization}/${connection.project}#${externalId}`;
+  // A provider without its own closure proof never gets one: an unscoped reference would authorize closure.
+  throw new HttpError('Choose a supported connection type and provider');
+}
+
 module.exports = {
   PROVIDERS,
   validateConnection,
@@ -719,4 +586,5 @@ module.exports = {
   text,
   pullFilters,
   pullIssues,
+  reviewReference,
 };

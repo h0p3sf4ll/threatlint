@@ -6,7 +6,7 @@ const { writeFileAtomic } = require('./atomic-file.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { HttpError } = require('./http.cjs');
-const { validateConnection, PROVIDERS, text } = require('./issue-trackers.cjs');
+const { validateConnection, PROVIDERS, text, reviewReference } = require('./issue-trackers.cjs');
 
 const MAX_CONNECTIONS = 100,
   MAX_FINDINGS = 10000;
@@ -50,17 +50,6 @@ function publicConnection(connection) {
       (provider?.fields || []).map(field => [field.name, connection[field.name] || '']),
     ),
   };
-}
-function reviewReference(connection, externalId) {
-  if (connection.kind !== 'tracker')
-    throw new HttpError('Choose a supported connection type and provider');
-  if (connection.provider === 'servicenow-avit') return `${connection.instance}#${externalId}`;
-  if (connection.provider === 'jira') return `${connection.baseUrl}/browse/${externalId}`;
-  if (connection.provider === 'github-issues') return `${connection.repository}#${externalId}`;
-  if (connection.provider === 'azure-boards')
-    return `${connection.organization}/${connection.project}#${externalId}`;
-  // A provider without its own closure proof never gets one: an unscoped reference would authorize closure.
-  throw new HttpError('Choose a supported connection type and provider');
 }
 function publicFinding(finding) {
   const { body, revision, closed, closureAcknowledgement, ...safe } = finding;
