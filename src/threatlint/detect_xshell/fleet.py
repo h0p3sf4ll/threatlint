@@ -26,6 +26,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Callable, Iterator
 
 from .lockfiles import MAX_FILE_BYTES, excluded, is_lockfile, is_manifest
@@ -909,13 +910,23 @@ def _q(value: str, safe: str = "") -> str:
     return urllib.parse.quote(value, safe=safe)
 
 
-def client(connection: Connection, opener=None, sleep=time.sleep):
-    kind = {
+# Each provider's client owns its API host. A provider outside the five is refused, never routed to another
+# provider's client with this connection's credential.
+_CLIENTS = MappingProxyType(
+    {
         "github": GitHub,
+        "azure-devops": AzureDevOps,
         "bitbucket": BitbucketCloud,
         "bitbucket-server": BitbucketServer,
         "gitlab": GitLab,
-    }.get(connection.provider, AzureDevOps)
+    }
+)
+
+
+def client(connection: Connection, opener=None, sleep=time.sleep):
+    kind = _CLIENTS.get(connection.provider)
+    if kind is None:
+        raise FleetError(f"Unsupported source provider: {str(connection.provider)[:40]!r}")
     return kind(connection, opener, sleep)
 
 

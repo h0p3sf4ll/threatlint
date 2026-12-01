@@ -307,7 +307,7 @@ def test_given_any_provider_when_a_tree_and_a_file_are_read_then_each_body_is_ca
     assert opener.replies[-1].read_sizes == [fleet.MAX_FILE_BYTES + 1]
 
 
-def test_given_a_connection_when_its_client_is_chosen_then_each_provider_maps_to_its_class_and_an_unknown_one_to_azure():
+def test_given_a_connection_when_its_client_is_chosen_then_each_provider_maps_to_its_class_and_an_unknown_one_is_refused():
     expected = {
         "github": fleet.GitHub,
         "azure-devops": fleet.AzureDevOps,
@@ -323,10 +323,17 @@ def test_given_a_connection_when_its_client_is_chosen_then_each_provider_maps_to
         assert (
             type(fleet.client(connection_for(provider), Opener(no_request), sleep=no_sleep)) is kind
         )
-    # Defect, pinned as it is today: a provider outside the five falls back to the Azure DevOps client.
+    # A provider outside the five is refused before any request, never sent to another provider's client.
     # load_connections refuses such a provider first; this gate must stay a literal, never catalog data.
-    unknown = fleet.Connection("p4", "perforce", "tok-synthetic", "contoso", ADO)
-    assert type(fleet.client(unknown, Opener(no_request), sleep=no_sleep)) is fleet.AzureDevOps
+    for provider in ("perforce", "GitHub", "azure-devops ", ""):
+        unknown = fleet.Connection("p4", provider, "tok-synthetic", "contoso", ADO)
+        with pytest.raises(fleet.FleetError) as raised:
+            fleet.client(unknown, Opener(no_request), sleep=no_sleep)
+        assert str(raised.value) == f"Unsupported source provider: {provider!r}"
+        assert "tok-synthetic" not in str(raised.value)
+    long = fleet.Connection("p4", "x" * 200, "tok-synthetic", "contoso", ADO)
+    with pytest.raises(fleet.FleetError, match="^Unsupported source provider: 'x{40}'$"):
+        fleet.client(long, Opener(no_request), sleep=no_sleep)
 
 
 def test_given_more_than_ten_thousand_github_pages_when_listing_then_every_page_is_followed():
