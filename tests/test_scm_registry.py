@@ -4,9 +4,11 @@ Specifications for src/threatlint/scm/registry.py and spec.py. No network, keyri
 """
 
 import dataclasses
+import json
 import os
 import subprocess
 import sys
+from importlib import resources
 from pathlib import Path
 
 import pytest
@@ -41,6 +43,23 @@ def spec(scm_id, *aliases):
         auth_failure_hint="Repository authentication or read access was rejected.",
         login_hint=lambda organization: "threatlint example login",
     )
+
+
+def test_given_the_registry_when_its_ids_are_listed_then_they_equal_the_catalog_source_providers():
+    catalog = json.loads(
+        (resources.files("threatlint") / "data" / "integrations.json").read_text(encoding="utf-8")
+    )
+    assert list(registry.SCMS) == [item["id"] for item in catalog["sourceProviders"]]
+
+
+def test_given_the_registry_when_its_ids_are_listed_then_they_are_the_fix_pr_gate_providers():
+    assert list(registry.SCMS) == [
+        "github",
+        "azure-devops",
+        "bitbucket",
+        "bitbucket-server",
+        "gitlab",
+    ]
 
 
 def test_given_the_registry_when_an_entry_is_assigned_then_type_error_is_raised():
@@ -126,3 +145,38 @@ def test_given_a_fresh_interpreter_when_the_registry_is_imported_then_no_login_p
     loaded = fresh(code)
     # Adapters read shared name patterns from servicenow_checkout, which the CLI already loads.
     assert loaded in ("[]", "['threatlint.servicenow_checkout']")
+
+
+DAST_URLS = [
+    "https://dev.azure.com/contoso/Platform/_git/api",
+    "https://bitbucket.org/acme/store.git",
+    "https://gitlab.com/acme/platform/api.git",
+    "https://github.com/acme/app.git",
+    "https://git.example.test/acme/app.git",
+]
+
+
+def test_given_the_dast_url_parser_when_it_names_an_scm_then_it_is_registered_or_generic_git():
+    from threatlint import dast
+
+    found = {dast.repository_target(url, "main")["scm"] for url in DAST_URLS}
+    # 'git' is dast's generic https Git (GitHub credential scoped to the configured GitHub host).
+    assert found - set(registry.SCMS) == {"git"}
+
+
+REPOSITORY_URLS = [
+    "https://dev.azure.com/contoso/Platform/_git/api",
+    "https://contoso.visualstudio.com/Platform/_git/api",
+    "https://github.com/acme/app",
+]
+
+
+def test_given_the_isst_and_integration_url_parsers_when_they_name_an_scm_tool_then_the_registry_resolves_it():
+    from threatlint import isst
+    from threatlint.integrations.common import context_from_repository_url
+
+    tools = {isst._repo_url(url)["scm_tool"] for url in REPOSITORY_URLS}
+    tools |= {context_from_repository_url(url)["scm_tool"] for url in REPOSITORY_URLS}
+    tools |= {isst._scm_kind(tool) for tool in tools}
+    assert tools == {"ADO", "GitHub"}
+    assert all(registry.for_tool(tool) is not None for tool in tools)

@@ -107,7 +107,45 @@ def _server_other_instance(monkeypatch):
     bl.save("bitbucket-server", SECRET, base_url=DC_OTHER)
 
 
+GITLAB_BASE = "https://gitlab.corp.example"
+GITLAB_OTHER = "https://gitlab.other.example"
+
+
+def _gitlab_env(monkeypatch):
+    monkeypatch.setenv(gl.ENV_TOKEN, SECRET)
+    monkeypatch.setenv(gl.ENV_URL, GITLAB_BASE)
+
+
+def _gitlab_store(monkeypatch):
+    gl.save(SECRET, base_url=GITLAB_BASE)
+
+
+def _gitlab_other_instance(monkeypatch):
+    monkeypatch.setenv(gl.ENV_TOKEN, SECRET)
+    monkeypatch.setenv(gl.ENV_URL, GITLAB_OTHER)
+    gl.save(SECRET, base_url=GITLAB_OTHER)
+
+
 FIXTURES: dict[str, Fixture] = {
+    "gitlab": Fixture(
+        alias_context={"organization": "acme/platform", "repository": "api"},
+        alias_env={gl.ENV_URL: GITLAB_BASE},
+        context={"organization": GITLAB_BASE, "project": "acme/platform", "repository": "api"},
+        target={
+            "scm": "gitlab",
+            "clone_url": f"{GITLAB_BASE}/acme/platform/api.git",
+            "web_url": f"{GITLAB_BASE}/acme/platform/api",
+            "branch": "main",
+            "name": "api",
+            "organization": GITLAB_BASE,
+            "project": "acme/platform",
+        },
+        own_env=_gitlab_env,
+        own_store=_gitlab_store,
+        other_instance=GITLAB_OTHER,
+        same_kind=_gitlab_other_instance,
+        multi_host=True,
+    ),
     "bitbucket": Fixture(
         alias_context={"organization": "acme", "repository": "store"},
         alias_env={},
