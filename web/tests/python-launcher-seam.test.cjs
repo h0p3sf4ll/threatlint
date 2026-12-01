@@ -16,7 +16,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { PassThrough } = require('node:stream');
 
-const launcher = require('../lib/avit-batch.cjs');
+const launcher = require('../lib/python-cli.cjs');
 
 function fakeChild() {
   const child = new EventEmitter();

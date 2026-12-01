@@ -64,7 +64,7 @@ function createAwsParameters({
   pythonPath,
   readParameters,
 } = {}) {
-  const workflow = () => require('./avit-batch.cjs');
+  const workflow = () => require('./python-cli.cjs');
   cli ||= (...args) => workflow().runCli(...args);
   readParameters ||= (...args) => require('./parameter-store.cjs').readParameters(...args);
   const file = path.join(

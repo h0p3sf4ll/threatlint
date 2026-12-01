@@ -213,7 +213,7 @@ function redactor(tokens, credentials = []) {
 function spawnCli(args, { env, signal, onStderrLine, command, spawnImpl = spawn }) {
   if (signal?.aborted)
     return Promise.reject(Object.assign(new Error('Run cancelled'), { name: 'AbortError' }));
-  const batch = require('./avit-batch.cjs');
+  const batch = require('./python-cli.cjs');
   const [executable, ...prefix] = command || [
     batch.python(),
     '-c',

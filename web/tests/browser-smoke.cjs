@@ -1309,15 +1309,15 @@ async function fpReviewRun(page) {
   fs.mkdirSync(repo);
   const reportFixture = fs.readFileSync(path.join(__dirname, '../examples/fp-review.md'), 'utf8');
   // Word export for the false positive review flow is deterministic; every other python call is unchanged.
-  const avitBatch = require('../lib/avit-batch.cjs');
-  const realPython = avitBatch.python();
+  const pythonCli = require('../lib/python-cli.cjs');
+  const realPython = pythonCli.python();
   const wrapper = path.join(temporary, 'python-wrapper.sh');
   fs.writeFileSync(
     wrapper,
     `#!/bin/sh\ncase "$1" in *md_to_pdf.py) printf %PDF-test > "$3"; exit 0;; esac\nexec "${realPython}" "$@"\n`,
     { mode: 0o755 },
   );
-  if (process.platform !== 'win32') avitBatch.python = () => wrapper;
+  if (process.platform !== 'win32') pythonCli.python = () => wrapper;
   const workbench = createWorkbench({
     storageDir: path.join(temporary, 'history'),
     integrations: {

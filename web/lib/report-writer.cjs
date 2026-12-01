@@ -19,7 +19,7 @@ const { UNAVAILABLE: PDF_UNAVAILABLE } = require('./report-document.cjs');
 /** The bundled converter needs only the Python standard library. */
 async function convertMarkdownToPdf(mdPath, pdfPath) {
   await execFileAsync(
-    require('./avit-batch.cjs').python(),
+    require('./python-cli.cjs').python(),
     [path.join(DATA_DIR, 'scripts/md_to_pdf.py'), mdPath, pdfPath],
     { timeout: CONVERSION_TIMEOUT_MS, windowsHide: true },
   );

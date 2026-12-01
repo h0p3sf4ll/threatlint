@@ -21,19 +21,19 @@ const JOB_KINDS = new Set(['report', 'find', 'powered', 'avit-close', 'avit-reve
 const MAX_JOBS_KEPT = 30;
 
 function registerSidekickRoutes(app, { integrations = {} } = {}) {
-  const avitBatch = require('../avit-batch.cjs');
+  const pythonCli = require('../python-cli.cjs');
   const run = integrations.sidekickCli || ((args, input) => cli(args, input));
   const jobs = new Map();
   let runningJobs = 0;
 
   /** Run `threatlint sidekick <args>`; resolve {code, json, error}. */
   function cli(args, input, onLine) {
-    const pythonpath = [avitBatch.pythonPath(), process.env.PYTHONPATH]
+    const pythonpath = [pythonCli.pythonPath(), process.env.PYTHONPATH]
       .filter(Boolean)
       .join(path.delimiter);
     return new Promise((resolve, reject) => {
       const child = spawn(
-        avitBatch.python(),
+        pythonCli.python(),
         ['-c', 'from threatlint.cli import main; main()', 'sidekick', ...args],
         {
           env: { ...process.env, PYTHONPATH: pythonpath, PYTHONIOENCODING: 'utf-8' },

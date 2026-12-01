@@ -625,7 +625,7 @@ describe('Feature: Sidekick jobs cancel through a polled file, never by signal o
       'then the interpreter is spawned without a timeout, gets its input exactly on stdin, ' +
       'and is never killed',
     async t => {
-      t.mock.method(avitBatch, 'python', () => 'stub-python');
+      t.mock.method(pythonCli, 'python', () => 'stub-python');
       const child = fakeChild();
       const kills = [];
       child.kill = signal => {
@@ -683,7 +683,7 @@ describe('Feature: Sidekick jobs cancel through a polled file, never by signal o
     'Scenario: Given no Python interpreter can start, when a quick sidekick read runs ' +
       'through the real CLI runner, then it answers 503 naming THREATLINT_PYTHON',
     async t => {
-      t.mock.method(avitBatch, 'python', () => 'missing-python');
+      t.mock.method(pythonCli, 'python', () => 'missing-python');
       const register = loadRoutesWithSpawn(() => {
         const child = fakeChild();
         setImmediate(() =>
