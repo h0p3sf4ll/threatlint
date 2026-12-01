@@ -48,34 +48,46 @@ const ADAPTERS = Object.freeze(
 );
 const PROVIDERS = Object.freeze(Object.values(ADAPTERS).map(adapter => adapter.descriptor));
 
-function known(provider) {
+/** The adapter registered under exactly this provider id, or undefined. Never throws. */
+function adapterById(provider) {
   return typeof provider === 'string' && Object.hasOwn(ADAPTERS, provider)
     ? ADAPTERS[provider]
     : undefined;
 }
 /** The published descriptor, or undefined. Never throws, so listing an unknown saved row still works. */
 function descriptorFor(provider) {
-  return known(provider)?.descriptor;
+  return adapterById(provider)?.descriptor;
 }
 function isPullOnly(provider) {
   return descriptorFor(provider)?.pullOnly === true;
 }
-/** The adapter for a saved connection and operation, without the stored-row check. */
-function resolve(connection, operation) {
-  const adapter = known(connection?.provider);
+/** The adapter for a saved connection and operation, without the stored-row check or refusals. */
+function adapterWithoutStoredCheck(connection, operation) {
+  const adapter = adapterById(connection?.provider);
   if (!adapter || connection.kind !== adapter.kind)
     throw new HttpError('Choose a supported connection type and provider');
   if (!adapter.operations.includes(operation))
     throw new HttpError('Choose a supported issue source');
   return adapter;
 }
-/** resolve(), then the stored-row scope and host check and the adapter's refusals, before any request. */
+/**
+ * adapterWithoutStoredCheck(), then the stored-row scope and host check and the adapter's refusals, before
+ * any request.
+ */
 function adapterFor(connection, operation) {
-  const adapter = resolve(connection, operation);
+  const adapter = adapterWithoutStoredCheck(connection, operation);
   adapter.checkStored(connection);
   const refusal = adapter.refusals?.[operation];
   if (refusal) throw new HttpError(refusal, 409);
   return adapter;
 }
 
-module.exports = { ADAPTERS, PROVIDERS, descriptorFor, isPullOnly, resolve, adapterFor };
+module.exports = {
+  ADAPTERS,
+  PROVIDERS,
+  adapterById,
+  descriptorFor,
+  isPullOnly,
+  adapterWithoutStoredCheck,
+  adapterFor,
+};

@@ -42,14 +42,18 @@ function ticketRow(row) {
   if (!row || typeof row !== 'object')
     throw new HttpError('Provider returned an invalid ticket', 502);
 }
-/** An HTTPS URL on exactly this host, with no port and no userinfo. */
-function exactHost(hostname) {
+/** An HTTPS URL with no port and no userinfo whose hostname passes accepts(hostname). */
+function httpsHost(accepts) {
   return url =>
     url.protocol === 'https:' &&
     !url.port &&
     !url.username &&
     !url.password &&
-    url.hostname === hostname;
+    accepts(url.hostname);
+}
+/** An HTTPS URL on exactly this host, with no port and no userinfo. */
+function exactHost(hostname) {
+  return httpsHost(name => name === hostname);
 }
 /**
  * The static host policies of the two credential families that two adapters each share: GitHub
@@ -83,6 +87,7 @@ module.exports = {
   AZURE_HOSTS,
   githubAuthorization,
   azureAuthorization,
+  httpsHost,
   text,
   input,
   segment,

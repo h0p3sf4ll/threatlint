@@ -9,21 +9,13 @@
  * as associated data (tokenBinding in ../integration-management.cjs).
  */
 const { HttpError } = require('../http.cjs');
-const { PAGE_SIZE, text, input, segment, ticketRow, frozen } = require('./shared.cjs');
+const { PAGE_SIZE, httpsHost, text, input, segment, ticketRow, frozen } = require('./shared.cjs');
 
 const JIRA_HOST = /^[a-z0-9][a-z0-9-]*\.atlassian\.net$/;
 const JIRA_PROJECT = /^[A-Z][A-Z0-9_]{1,39}$/;
 const SITE_MESSAGE = 'Use a Jira Cloud site origin such as https://company.atlassian.net';
 
-function allows(url) {
-  return (
-    url.protocol === 'https:' &&
-    !url.port &&
-    !url.username &&
-    !url.password &&
-    JIRA_HOST.test(url.hostname)
-  );
-}
+const allows = httpsHost(hostname => JIRA_HOST.test(hostname));
 /** The URL when value is a bare Jira Cloud site origin under the host policy, else null. */
 function site(value) {
   let url;

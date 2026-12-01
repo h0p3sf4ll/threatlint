@@ -18,7 +18,8 @@ const { PROVIDERS, adapterFor, isPullOnly, descriptorFor } = registry;
 function validateConnection(raw, previous = null) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     throw new HttpError('Enter connection settings');
-  const provider = descriptorFor(raw.provider);
+  const adapter = registry.adapterById(raw.provider);
+  const provider = adapter?.descriptor;
   if (!provider || raw.kind !== provider.kind)
     throw new HttpError('Choose a supported connection type and provider');
   if (provider.credentialSource)
@@ -50,7 +51,7 @@ function validateConnection(raw, previous = null) {
   value.token = token;
   if (value.organization && !ORGANIZATION.test(value.organization))
     throw new HttpError('Use an organization slug, not a URL');
-  registry.ADAPTERS[provider.id].validate(value);
+  adapter.validate(value);
   return value;
 }
 function externalId(connection, value) {
@@ -142,7 +143,9 @@ async function pullIssues(
 function reviewReference(connection, externalId) {
   if (connection.kind !== 'tracker')
     throw new HttpError('Choose a supported connection type and provider');
-  return registry.resolve(connection, 'reviewReference').reviewReference(connection, externalId);
+  return registry
+    .adapterWithoutStoredCheck(connection, 'reviewReference')
+    .reviewReference(connection, externalId);
 }
 
 module.exports = {
