@@ -62,28 +62,47 @@ describe('Feature: Every source provider is run through the conformance suite', 
   );
 });
 
-async function rejectsWith(action, code, status) {
-  await assert.rejects(action, error => {
-    assert.deepEqual(Object.keys(error).sort(), ['code', 'name', 'status', 'statusCode']);
-    assert.equal(error.code, code);
-    if (status !== undefined) assert.equal(error.status, status);
-    assert.equal(String(error.message).includes('provider says'), false);
-    return true;
-  });
+async function rejectsWith(action, code, status, message) {
+  await assert.rejects(
+    action,
+    error => {
+      assert.deepEqual(Object.keys(error).sort(), ['code', 'name', 'status', 'statusCode']);
+      assert.equal(error.code, code);
+      if (status !== undefined) assert.equal(error.status, status);
+      assert.equal(String(error.message).includes('provider says'), false);
+      return true;
+    },
+    message,
+  );
 }
 
-const LISTS =
-  /(?:\/user\/repos|\/installation\/repositories|\/_apis\/git\/repositories|\/2\.0\/repositories\/acme|\/rest\/api\/1\.0\/repos|\/api\/v4\/projects)$/;
-/** A world handler that answers the setup's repository listing with every record passed through map. */
-const forgedListing = (item, map) => async url => {
-  if (!LISTS.test(url.pathname)) return undefined;
-  const response = respond(url, item);
-  const nextPage = response.headers.get('x-next-page');
-  const body = await response.json();
-  const field = ['repositories', 'value', 'values'].find(key => Array.isArray(body[key]));
-  const forgedBody = field ? { ...body, [field]: body[field].map(map) } : body.map(map);
-  return json(forgedBody, nextPage === null ? {} : { 'x-next-page': nextPage });
+/**
+ * A world handler that answers the setup's repository listing (expect.listPath) with every record passed through
+ * map. handler.served counts the listings it forged, so a setup whose listPath is wrong is named, not passed.
+ */
+const forgedListing = (item, map) => {
+  const handler = async url => {
+    if (url.pathname !== item.expect.listPath) return undefined;
+    const response = respond(url, item);
+    const nextPage = response.headers.get('x-next-page');
+    const body = await response.json();
+    const field = ['repositories', 'value', 'values'].find(key => Array.isArray(body[key]));
+    if (!field && !Array.isArray(body))
+      throw new Error(`${item.name}: no record array in the listing at ${item.expect.listPath}`);
+    handler.served++;
+    const forgedBody = field ? { ...body, [field]: body[field].map(map) } : body.map(map);
+    return json(forgedBody, nextPage === null ? {} : { 'x-next-page': nextPage });
+  };
+  handler.served = 0;
+  return handler;
 };
+/** Assert that the setup's listing was forged at least once. */
+const assertServed = (item, handler) =>
+  assert.ok(
+    handler.served > 0,
+    `${item.name}: no repository listing at expect.listPath ${item.expect.listPath} in ` +
+      'helpers/scm-fixture.cjs',
+  );
 /** Connect and list the first repository page; a refusal from either step rejects. */
 async function listWith(t, item, handle, createSourceManagers) {
   const { manager } = world(t, { installation: item.installation, handle, createSourceManagers });
@@ -273,15 +292,14 @@ for (const item of SETUPS) {
             : 'slug' in record
               ? { ...record, slug: 'acme/svc' }
               : { ...record, name: '..' };
-        const { manager } = world(t, {
-          installation: item.installation,
-          handle: forgedListing(item, forge),
-        });
-        const connecting = manager.connect(item.input);
-        if (item.name === 'github-user') {
-          const { id } = await connecting;
-          await rejectsWith(manager.repositories(id), 'SCM_INVALID_RESPONSE', 502);
-        } else await rejectsWith(connecting, 'SCM_INVALID_RESPONSE', 502);
+        const handler = forgedListing(item, forge);
+        await rejectsWith(
+          listWith(t, item, handler),
+          'SCM_INVALID_RESPONSE',
+          502,
+          `${item.name}: a traversal record in its listing at ${item.expect.listPath} was listed`,
+        );
+        assertServed(item, handler);
       },
     );
 
@@ -292,12 +310,19 @@ for (const item of SETUPS) {
       async t => {
         const control = `x${harmless(item)}`;
         const listed = await listWith(t, item, forgedListing(item, carrying(control)));
-        assert.equal(JSON.stringify(listed.repositories).includes(control), true, item.name);
+        assert.equal(
+          JSON.stringify(listed.repositories).includes(control),
+          true,
+          `${item.name}: the harmless value was not listed from ${item.expect.listPath}`,
+        );
+        const handler = forgedListing(item, carrying(`x${gitCredential(item)}`));
         await rejectsWith(
-          listWith(t, item, forgedListing(item, carrying(`x${gitCredential(item)}`))),
+          listWith(t, item, handler),
           'SCM_INVALID_RESPONSE',
           502,
+          `${item.name}: a kept repository carrying its Git credential was listed`,
         );
+        assertServed(item, handler);
       },
     );
 
@@ -355,7 +380,11 @@ describe('Feature: The core refuses an echo of any adapter own credential', () =
         forgedListing(alice, carrying(control)),
         createSourceManagers,
       );
-      assert.equal(JSON.stringify(listed.repositories).includes(control), true);
+      assert.equal(
+        JSON.stringify(listed.repositories).includes(control),
+        true,
+        `alice on ${alice.name}: the harmless value was not listed from ${alice.expect.listPath}`,
+      );
       await rejectsWith(
         listWith(
           t,

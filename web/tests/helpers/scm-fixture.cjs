@@ -25,7 +25,10 @@ const FOREIGN = 'https://evil.example';
 const SERVER = 'https://bb.corp.example/bitbucket';
 const SELF_MANAGED = 'https://git.corp.example:8443/gitlab';
 
-/** One entry per way a user can connect; `expect` is written from the providers' documentation, not the code. */
+/**
+ * One entry per way a user can connect; `expect` is written from the providers' documentation, not the code.
+ * listPath is the API path of the setup's repository listing.
+ */
 const SETUPS = Object.freeze([
   {
     name: 'github-user',
@@ -38,6 +41,7 @@ const SETUPS = Object.freeze([
       gitOrigin: 'https://github.com',
       apiAuthorization: `Bearer ${TOKEN}`,
       gitUser: 'x-access-token',
+      listPath: '/user/repos',
       branchPaging: 'direct',
       fullName: 'octocat/svc',
       webUrl: 'https://github.com/octocat/svc',
@@ -56,6 +60,7 @@ const SETUPS = Object.freeze([
       gitOrigin: 'https://github.com',
       apiAuthorization: `Bearer ${TOKEN}`,
       gitUser: 'x-access-token',
+      listPath: '/installation/repositories',
       branchPaging: 'direct',
       fullName: 'octocat/svc',
       webUrl: 'https://github.com/octocat/svc',
@@ -74,6 +79,7 @@ const SETUPS = Object.freeze([
       gitOrigin: 'https://dev.azure.com',
       apiAuthorization: `Basic ${Buffer.from(`:${TOKEN}`).toString('base64')}`,
       gitUser: '',
+      listPath: '/contoso/_apis/git/repositories',
       branchPaging: 'chained',
       fullName: 'contoso/Platform/svc',
       webUrl: 'https://dev.azure.com/contoso/proj-1/_git/repo-1',
@@ -92,6 +98,7 @@ const SETUPS = Object.freeze([
       gitOrigin: 'https://bitbucket.org',
       apiAuthorization: `Basic ${Buffer.from(`${EMAIL}:${TOKEN}`).toString('base64')}`,
       gitUser: 'x-bitbucket-api-token-auth',
+      listPath: '/2.0/repositories/acme',
       branchPaging: 'direct',
       fullName: 'acme/svc',
       webUrl: 'https://bitbucket.org/acme/svc',
@@ -110,6 +117,7 @@ const SETUPS = Object.freeze([
       gitOrigin: 'https://bitbucket.org',
       apiAuthorization: `Bearer ${TOKEN}`,
       gitUser: 'x-token-auth',
+      listPath: '/2.0/repositories/acme',
       branchPaging: 'direct',
       fullName: 'acme/svc',
       webUrl: 'https://bitbucket.org/acme/svc',
@@ -128,6 +136,7 @@ const SETUPS = Object.freeze([
       gitOrigin: 'https://bb.corp.example',
       apiAuthorization: `Bearer ${TOKEN}`,
       gitAuthorization: `Bearer ${TOKEN}`,
+      listPath: '/bitbucket/rest/api/1.0/repos',
       branchPaging: 'chained',
       customHost: true,
       fullName: 'PRJ/svc',
@@ -147,6 +156,7 @@ const SETUPS = Object.freeze([
       gitOrigin: 'https://gitlab.com',
       apiAuthorization: `Bearer ${TOKEN}`,
       gitUser: 'oauth2',
+      listPath: '/api/v4/projects',
       branchPaging: 'direct',
       fullName: 'acme/svc',
       webUrl: 'https://gitlab.com/acme/svc',
@@ -165,6 +175,7 @@ const SETUPS = Object.freeze([
       gitOrigin: 'https://git.corp.example:8443',
       apiAuthorization: `Bearer ${TOKEN}`,
       gitUser: 'oauth2',
+      listPath: '/gitlab/api/v4/projects',
       branchPaging: 'direct',
       customHost: true,
       fullName: 'acme/svc',
