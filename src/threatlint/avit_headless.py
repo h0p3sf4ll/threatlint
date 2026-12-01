@@ -447,6 +447,66 @@ def _write_back(
     return WriteBack(completed, triage_reason, scanner_error, resolve_args.attachment_name)
 
 
+def _fix_pr(
+    plan: ReviewPlan, state: ReviewState, wb: WriteBack, args, instance: str
+) -> tuple[bool, dict | None]:
+    """Open a draft fix PR for a written-back TRUE POSITIVE: (completed, pull request or None).
+
+    It runs only after write-back completed and only when prepare_fix holds; a blocked fix without unverified
+    evidence, or a failed one, clears completion although the report stays attached.
+    """
+    completed = wb.resolved
+    pull_request = None
+    if completed and state.verdict["disposition"] == "TRUE POSITIVE" and plan.prepare_fix:
+        from .avit_pr import create_fix_pr  # noqa: PLC0415
+
+        try:
+            if state.readiness["status"] == "refine":
+                reason = "; ".join(state.readiness["issues"])
+                pull_request = {"status": "blocked", "reason": reason}
+                if state.readiness.get("unverified"):
+                    print(
+                        f"  INFO: Report attached. Fix PR blocked pending evidence: {reason}",
+                        flush=True,
+                    )
+                else:
+                    completed = False
+                    print(
+                        f"  ! Report attached, but evidence investigation could not produce a validated fix: {reason}",
+                        flush=True,
+                    )
+            elif state.readiness["status"] == "skipped":
+                pull_request = {
+                    "status": "skipped",
+                    "reason": "; ".join(state.readiness["issues"]),
+                }
+                print(f"  INFO: Fix PR: {pull_request['reason']}", flush=True)
+            else:
+                pull_request = create_fix_pr(
+                    plan.avit,
+                    state.output,
+                    str(plan.repo),
+                    plan.evidence_target,
+                    profile=args.aws_profile,
+                    instance=instance,
+                )
+                print(
+                    f"  INFO: Fix PR: {' · '.join(filter(None, (pull_request.get('url'), pull_request.get('reason'))))}",
+                    flush=True,
+                )
+        except (
+            ResolveError,
+            sn.ServiceNowError,
+            OSError,
+            ValueError,
+            subprocess.SubprocessError,
+        ) as exc:
+            completed = False
+            pull_request = {"status": "error", "reason": _safe_error(exc)}
+            print(f"  ! Report attached, but the fix PR failed: {_safe_error(exc)}", flush=True)
+    return completed, pull_request
+
+
 def _review_one(
     args,
     item: dict,
@@ -564,55 +624,7 @@ def _review_one(
             print(f"  ! Rule not tuned: {state.tuning_reason}", flush=True)
         markdown, document = _render(plan, state)
         wb = _write_back(plan, state, args, markdown, document)
-        completed = wb.resolved
-        pull_request = None
-        if completed and state.verdict["disposition"] == "TRUE POSITIVE" and plan.prepare_fix:
-            from .avit_pr import create_fix_pr  # noqa: PLC0415
-
-            try:
-                if state.readiness["status"] == "refine":
-                    reason = "; ".join(state.readiness["issues"])
-                    pull_request = {"status": "blocked", "reason": reason}
-                    if state.readiness.get("unverified"):
-                        print(
-                            f"  INFO: Report attached. Fix PR blocked pending evidence: {reason}",
-                            flush=True,
-                        )
-                    else:
-                        completed = False
-                        print(
-                            f"  ! Report attached, but evidence investigation could not produce a validated fix: {reason}",
-                            flush=True,
-                        )
-                elif state.readiness["status"] == "skipped":
-                    pull_request = {
-                        "status": "skipped",
-                        "reason": "; ".join(state.readiness["issues"]),
-                    }
-                    print(f"  INFO: Fix PR: {pull_request['reason']}", flush=True)
-                else:
-                    pull_request = create_fix_pr(
-                        plan.avit,
-                        state.output,
-                        str(plan.repo),
-                        plan.evidence_target,
-                        profile=args.aws_profile,
-                        instance=instance,
-                    )
-                    print(
-                        f"  INFO: Fix PR: {' · '.join(filter(None, (pull_request.get('url'), pull_request.get('reason'))))}",
-                        flush=True,
-                    )
-            except (
-                ResolveError,
-                sn.ServiceNowError,
-                OSError,
-                ValueError,
-                subprocess.SubprocessError,
-            ) as exc:
-                completed = False
-                pull_request = {"status": "error", "reason": _safe_error(exc)}
-                print(f"  ! Report attached, but the fix PR failed: {_safe_error(exc)}", flush=True)
+        completed, pull_request = _fix_pr(plan, state, wb, args, instance)
         true_positive = state.verdict["disposition"] == "TRUE POSITIVE"
         report_bytes = document.read_bytes() if true_positive else b""
         summary_bytes = (
