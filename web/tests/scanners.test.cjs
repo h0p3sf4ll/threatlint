@@ -605,4 +605,33 @@ describe('Scanner Workbench routes', () => {
       /Full report: Threatlint Workbench report/,
     );
   });
+  it('Scenario: Given a finished SonarQube import, when it is posted to SonarQube without references, then only the SonarQube host is called with its own issue keys, and DefectDojo refuses it without a request', async () => {
+    const created = await api('/api/scan-import', {
+      filename: 'sonar.json',
+      content: fixture('sonarqube-issues.json').toString('base64'),
+      provider: 'lmstudio',
+      model: 'fixture',
+    });
+    assert.equal(created.status, 201);
+    await instance.scanImports.idle();
+    const job = (await api(`/api/scan-import/${created.body.id}`)).body;
+    assert.equal(job.status, 'done');
+    assert.equal(job.source, 'sonarqube');
+    calls.length = 0;
+    const dojo = await api(`/api/scan-import/${job.id}/scanner`, { tool: 'dojo', confirm: true });
+    assert.equal(dojo.status, 400);
+    assert.match(dojo.body.error, /did not come from DefectDojo/);
+    assert.deepEqual(calls, [], 'no DefectDojo request carries SonarQube keys');
+    const posted = await api(`/api/scan-import/${job.id}/scanner`, {
+      tool: 'sonar',
+      confirm: true,
+    });
+    assert.equal(posted.status, 200, JSON.stringify(posted.body));
+    assert.deepEqual(
+      posted.body.actions.map(action => action.reference),
+      ['SONAR-AYxExampleKey01', 'SONAR-AYxExampleKey03'],
+    );
+    assert.ok(calls.length > 0);
+    assert.ok(calls.every(call => call.host === 'sonar.example.test'));
+  });
 });
