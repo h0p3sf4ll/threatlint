@@ -10,8 +10,6 @@
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const { HttpError } = require('./http.cjs');
-const { readServiceNow } = require('./threatlint-config.cjs');
-const { ENV: ORG_ENV, orgValue } = require('./org-config.cjs');
 
 const { dispositionState, CONSERVATIVE_NOTE } = require('./finding-disposition.cjs');
 // Loaded on first use: semgrep-preflight.cjs runs the Semgrep CLI and is not needed at start-up.
@@ -34,7 +32,6 @@ const SCTASK_PATTERN = /^SCTASK\d{7,10}$/;
 const ISST_PATTERN = /^ISST\d{7,15}$/;
 const SYS_ID_PATTERN = /^[0-9a-f]{32}$/;
 const TABLE_PATTERN = /^[a-z][a-z0-9_]{1,79}$/;
-const SERVICENOW_DOMAINS = ['.service-now.com', '.servicenowservices.com'];
 const HTTP_TIMEOUT_MS = 30_000;
 const MAX_FIELD_CHARS = 4000;
 const INLINE_LIMIT = 160;
@@ -143,24 +140,11 @@ const SEMGREP_AGENTS = new Set(['appsec-fp-reviewer']);
 const SEMGREP_INSTALL =
   'Install Semgrep CLI before running the Finding Review agent: `python3 -m pip install semgrep` (or `brew install semgrep`), confirm with `semgrep --version`, then retry.';
 
-// Organization-specific values come from the environment or ~/.threatlint/org.json (see org-config.cjs); none are built in.
-// parameter-store.cjs runs the AWS CLI and loads on the first AWS read.
+// Loaded on first use: parameter-store.cjs runs the AWS CLI, servicenow-credentials.cjs reads saved settings.
 let parameterStoreModule;
 const parameterStore = () => (parameterStoreModule ??= require('./parameter-store.cjs'));
-const awsRegion = (...args) => parameterStore().awsRegion(...args);
-const readParameters = (...args) => parameterStore().readParameters(...args);
-
-function access() {
-  const region = awsRegion();
-  return {
-    ssoUrl: orgValue('ssoUrl'),
-    parameterStoreUrl: `https://${region}.console.aws.amazon.com/systems-manager/parameters/?region=${region}&tab=Table`,
-    region,
-    clientIdParameter: orgValue('snowClientIdParameter'),
-    clientSecretParameter: orgValue('snowClientSecretParameter'),
-    semgrepTokenParameter: orgValue('semgrepTokenParameter'),
-  };
-}
+let credentialsModule;
+const fromCredentials = () => (credentialsModule ??= require('./servicenow-credentials.cjs'));
 
 function parseAvitNumbers(value) {
   const text = Array.isArray(value) ? value.join(' ') : String(value ?? '');
@@ -187,88 +171,6 @@ function parseReviewTicket(value) {
     );
   }
   return number;
-}
-
-/** HTTPS origin of a ServiceNow-hosted (or explicitly allowed) instance; the client secret is sent there. */
-function validateInstanceUrl(value) {
-  let url;
-  try {
-    url = new URL(String(value || '').trim());
-  } catch {
-    throw new HttpError('Enter the HTTPS ServiceNow instance URL in Settings');
-  }
-  if (
-    url.protocol !== 'https:' ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    !['', '/'].includes(url.pathname)
-  ) {
-    throw new HttpError(
-      'Use the HTTPS ServiceNow instance URL, e.g. https://<instance>.service-now.com',
-    );
-  }
-  const host = url.hostname.toLowerCase();
-  const extra = new Set(
-    (process.env.THREATLINT_SNOW_ALLOWED_HOSTS || '')
-      .split(',')
-      .map(item => item.trim().toLowerCase())
-      .filter(Boolean),
-  );
-  if (!extra.has(host) && !SERVICENOW_DOMAINS.some(domain => host.endsWith(domain))) {
-    throw new HttpError(
-      `${host} is not a ServiceNow host. Add custom instance domains to THREATLINT_SNOW_ALLOWED_HOSTS.`,
-    );
-  }
-  return url.origin;
-}
-
-/** Credentials from the request, with any field left empty taken from the saved Threatlint config. */
-function validateCredentials(value) {
-  const sent = value && typeof value === 'object' ? value : {};
-  const saved = readServiceNow();
-  const pick = name => (typeof sent[name] === 'string' && sent[name].trim()) || saved[name];
-  const credentials = {
-    instance: pick('instance') || orgValue('snowInstance'),
-    clientId: pick('clientId'),
-    clientSecret: pick('clientSecret'),
-  };
-  const { clientId, clientSecret } = credentials;
-  if (
-    typeof clientId !== 'string' ||
-    !clientId.trim() ||
-    typeof clientSecret !== 'string' ||
-    !clientSecret.trim() ||
-    clientId.length > 500 ||
-    clientSecret.length > 2000
-  ) {
-    throw new HttpError(
-      'Add the ServiceNow client ID and secret in Settings. They are in AWS Parameter Store; sign in through SSO to request access.',
-    );
-  }
-  return {
-    instance: validateInstanceUrl(credentials.instance),
-    clientId: clientId.trim(),
-    clientSecret: clientSecret.trim(),
-  };
-}
-
-/** Client ID and secret via the local AWS CLI and the user's own SSO-derived credentials. */
-async function readParameterStore({ profile } = {}) {
-  const { clientIdParameter: idName, clientSecretParameter: secretName } = access();
-  if (!idName || !secretName)
-    throw new HttpError(
-      `No ServiceNow Parameter Store names are configured. Set ${ORG_ENV.snowClientIdParameter} and ${ORG_ENV.snowClientSecretParameter} (or ~/.threatlint/org.json), or enter the client ID and secret here.`,
-      412,
-    );
-  const values = await readParameters([idName, secretName], { profile });
-  if (!values[idName] || !values[secretName])
-    throw new HttpError(
-      'Your AWS identity cannot read both ServiceNow parameters. Request access through SSO.',
-      403,
-    );
-  return { clientId: values[idName], clientSecret: values[secretName] };
 }
 
 async function requestJson(
@@ -1742,7 +1644,7 @@ async function resolveAvit(
 }
 
 module.exports = {
-  access,
+  access: (...args) => fromCredentials().access(...args),
   AVIT_TABLE,
   reportFamily,
   AVIT_PATTERN,
@@ -1751,11 +1653,11 @@ module.exports = {
   SEMGREP_INSTALL,
   parseAvitNumbers,
   parseReviewTicket,
-  validateInstanceUrl,
-  validateCredentials,
+  validateInstanceUrl: (...args) => fromCredentials().validateInstanceUrl(...args),
+  validateCredentials: (...args) => fromCredentials().validateCredentials(...args),
   attachReview,
-  readParameters,
-  readParameterStore,
+  readParameters: (...args) => parameterStore().readParameters(...args),
+  readParameterStore: (...args) => fromCredentials().readParameterStore(...args),
   fetchAvits,
   closeAvitAsFalsePositive,
   resolveAvit,
