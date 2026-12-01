@@ -74,3 +74,34 @@ describe('Feature: a Table API page says whether another page follows', () => {
     assert.deepEqual(paginationState(undefined, 0), { link: '', total: null, hasNext: false });
   });
 });
+
+describe('Feature: a context filter needs its instance column', () => {
+  const { requireContextColumns } = require('../lib/servicenow-queries.cjs');
+  const refusal = label => error => {
+    assert.equal(
+      error.message,
+      `This ServiceNow instance did not expose a column for "${label}"; that filter is unavailable here`,
+    );
+    assert.equal(error.status, 422);
+    return true;
+  };
+
+  it('Scenario: Given a DAST finding type and no finding-source column, when the columns are checked, then nothing is refused', () => {
+    assert.equal(requireContextColumns({ findingType: 'dast' }, {}), undefined);
+  });
+
+  it('Scenario: Given a repository or SCM filter without its column, when the columns are checked, then it is refused with 422 naming the label', () => {
+    assert.throws(() => requireContextColumns({ repository: 'r' }, {}), refusal('Repository'));
+    assert.throws(() => requireContextColumns({ scm: 'github' }, {}), refusal('SCM Tool'));
+    assert.throws(
+      () => requireContextColumns({ findingType: 'sast' }, {}),
+      refusal('Security Finding Source'),
+    );
+  });
+
+  it('Scenario: Given filters whose columns all resolve, when the columns are checked, then nothing is refused', () => {
+    const columns = { scm_tool: 'u_scm_tool', repository: 'u_repository', branch: 'u_branch' };
+    const selected = { scm: 'ado', repository: 'r', branch: 'main', state: '3' };
+    assert.equal(requireContextColumns(selected, columns), undefined);
+  });
+});

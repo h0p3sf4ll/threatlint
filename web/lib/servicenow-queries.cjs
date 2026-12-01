@@ -203,6 +203,18 @@ const CONTEXT_FILTER_COLUMN = {
   findingType: 'finding_source',
 };
 
+/** Refuses, with 422, a selected context filter whose instance column was not resolved. */
+function requireContextColumns(selected, columns) {
+  for (const [key, column] of Object.entries(CONTEXT_FILTER_COLUMN)) {
+    if (key === 'findingType' && selected.findingType === 'dast') continue; // matched on the standard source column
+    if (selected[key] && !columns[column])
+      throw new HttpError(
+        `This ServiceNow instance did not expose a column for "${CONTEXT_LABELS[column].label}"; that filter is unavailable here`,
+        422,
+      );
+  }
+}
+
 function statsCount(result) {
   const count = Number(result?.stats?.count);
   if (!Number.isSafeInteger(count) || count < 0)
@@ -235,14 +247,7 @@ async function fetchAvitPage(
   if (!Number.isSafeInteger(offset) || offset < 0) throw new HttpError('Invalid AVIT page offset');
   const token = await accessToken(credentials, fetchImpl, signal);
   const columns = await aggregateColumns(credentials, fetchImpl, signal, token);
-  for (const [key, column] of Object.entries(CONTEXT_FILTER_COLUMN)) {
-    if (key === 'findingType' && selected.findingType === 'dast') continue;
-    if (selected[key] && !columns[column])
-      throw new HttpError(
-        `This ServiceNow instance did not expose a column for "${CONTEXT_LABELS[column].label}"; that filter is unavailable here`,
-        422,
-      );
-  }
+  requireContextColumns(selected, columns);
   const fields = [
     ...new Set([
       'sys_id',
@@ -320,15 +325,7 @@ async function fetchAvitAggregate(credentials, { filters = {}, fetchImpl = fetch
   const headers = { Authorization: `Bearer ${await accessToken(credentials, fetchImpl, signal)}` };
   const needsContext = Object.keys(CONTEXT_FILTER_COLUMN).some(key => selected[key]);
   const columns = needsContext ? await aggregateColumns(credentials, fetchImpl, signal) : {};
-  for (const [key, contextKey] of Object.entries(CONTEXT_FILTER_COLUMN)) {
-    if (key === 'findingType' && selected.findingType === 'dast') continue; // matched on the standard source column
-    if (selected[key] && !columns[contextKey]) {
-      throw new HttpError(
-        `This ServiceNow instance did not expose a column for "${CONTEXT_LABELS[contextKey].label}"; that filter is unavailable here`,
-        422,
-      );
-    }
-  }
+  requireContextColumns(selected, columns);
   const baseQuery = aggregateQuery(selected, columns);
   async function stats(groupBy = '', extra = '') {
     const query = new URLSearchParams({ sysparm_count: 'true', sysparm_display_value: 'all' });
@@ -505,6 +502,7 @@ module.exports = {
   aggregateColumns,
   validateAggregateFilters,
   aggregateQuery,
+  requireContextColumns,
   fetchAvitPage,
   fetchAvitAggregate,
   fetchAvitContextValues,
