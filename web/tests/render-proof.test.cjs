@@ -23,6 +23,7 @@ const {
   endByHandle,
 } = require('./helpers/render-proof/cli.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
+const { git } = require('./helpers/test-git.cjs');
 
 const ORIGIN = site.ORIGIN;
 
@@ -30,14 +31,6 @@ function temporary(t, prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
-}
-
-function git(cwd, args) {
-  return execFileSync(
-    'git',
-    ['-c', 'user.name=render-proof', '-c', 'user.email=render-proof@example.invalid', ...args],
-    { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-  );
 }
 
 function write(root, files) {
