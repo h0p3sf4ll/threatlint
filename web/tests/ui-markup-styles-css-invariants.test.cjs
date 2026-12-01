@@ -346,6 +346,404 @@ describe('Feature: hidden elements stay hidden whatever their component display 
   });
 });
 
+// ── The cascade against the hidden class, element by element ─────────────────────────────────
+// A small HTML reader and selector matcher, enough for index.html and the stylesheets: tags,
+// ids, classes, attribute selectors, the four combinators, :not/:is/:where, :first-child and
+// :last-child. Any other pseudo-class depends on state and is assumed to match, and is named in
+// the result; a pseudo-element never matches the element itself.
+
+const VOID_TAGS = new Set(
+  'area base br col embed hr img input link meta source track wbr'.split(' '),
+);
+
+/** index.html as a tree of { tag, attributes, parent, children }. It has no inline script. */
+function parseHtml(html) {
+  const root = { tag: '#root', attributes: {}, parent: null, children: [] };
+  let current = root;
+  const markup = html.replace(/<!--[\s\S]*?-->/g, '');
+  for (const [, closing, name, rest] of markup.matchAll(
+    /<(\/?)([a-zA-Z][\w-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g,
+  )) {
+    const tag = name.toLowerCase();
+    if (closing) {
+      for (let node = current; node !== root; node = node.parent) {
+        if (node.tag === tag) {
+          current = node.parent;
+          break;
+        }
+      }
+      continue;
+    }
+    const attributes = {};
+    for (const [, key, , double, single, bare] of rest.matchAll(
+      /([^\s=/]+)(\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g,
+    )) {
+      attributes[key.toLowerCase()] = double ?? single ?? bare ?? '';
+    }
+    const node = { tag, attributes, parent: current, children: [] };
+    current.children.push(node);
+    if (!VOID_TAGS.has(tag) && !/\/\s*$/.test(rest)) current = node;
+  }
+  return root;
+}
+
+const classesOf = node => (node.attributes.class || '').split(/\s+/).filter(Boolean);
+
+function* walk(node) {
+  for (const child of node.children) {
+    yield child;
+    yield* walk(child);
+  }
+}
+
+/** Splits at a separator outside parentheses and brackets. */
+function splitTop(text, separator) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (char === '(' || char === '[') depth += 1;
+    else if (char === ')' || char === ']') depth -= 1;
+    else if (depth === 0 && separator.test(char)) {
+      parts.push(text.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts.map(part => part.trim()).filter(Boolean);
+}
+
+/** One complex selector as [{ combinator, compound }], the subject last. */
+function parseComplexSelector(text) {
+  const steps = [];
+  let depth = 0;
+  let buffer = '';
+  let combinator = null;
+  const flush = () => {
+    if (buffer) steps.push({ combinator: steps.length ? combinator || ' ' : null, buffer });
+    buffer = '';
+    combinator = null;
+  };
+  for (const char of text) {
+    if (char === '(' || char === '[') depth += 1;
+    if (char === ')' || char === ']') depth -= 1;
+    if (depth === 0 && /[>+~\s]/.test(char)) {
+      if (buffer) flush();
+      if (char !== ' ') combinator = char;
+      continue;
+    }
+    buffer += char;
+  }
+  flush();
+  return steps.map(({ combinator: joined, buffer: compound }) => ({
+    combinator: joined,
+    simples: [
+      ...compound.matchAll(
+        /(::?[\w-]+(?:\((?:[^()]|\([^()]*\))*\))?)|(\[[^\]]*\])|([#.][\w-]+)|(\*|[a-zA-Z][\w-]*)/g,
+      ),
+    ].map(match => match[0]),
+  }));
+}
+
+function specificityOf(complex) {
+  const total = [0, 0, 0];
+  const add = part => part.forEach((count, index) => (total[index] += count));
+  for (const { simples } of parseComplexSelector(complex)) {
+    for (const simple of simples) {
+      const args = /^:(?:not|is|has)\((.*)\)$/.exec(simple)?.[1];
+      if (args !== undefined) {
+        const each = splitTop(args, /,/).map(specificityOf);
+        add(each.reduce((best, item) => (compareTuples(item, best) > 0 ? item : best)));
+      } else if (simple.startsWith(':where(') || simple === '*') continue;
+      else if (simple.startsWith('#')) add([1, 0, 0]);
+      else if (simple.startsWith('::')) add([0, 0, 1]);
+      else if (/^[.:[]/.test(simple)) add([0, 1, 0]);
+      else add([0, 0, 1]);
+    }
+  }
+  return total;
+}
+
+function compareTuples(left, right) {
+  for (let index = 0; index < left.length; index++) {
+    if (left[index] !== right[index]) return left[index] - right[index];
+  }
+  return 0;
+}
+
+const STRUCTURAL = {
+  'first-child': node => node.parent.children[0] === node,
+  'last-child': node => node.parent.children.at(-1) === node,
+};
+
+function matchesSimple(node, simple, assumed) {
+  if (simple === '*') return true;
+  if (simple.startsWith('::')) return false;
+  if (simple.startsWith('#')) return node.attributes.id === simple.slice(1);
+  if (simple.startsWith('.')) return classesOf(node).includes(simple.slice(1));
+  if (simple.startsWith('[')) {
+    const [, name, operator, raw] =
+      /^\[\s*([\w-]+)\s*(?:([~^$*|]?=)\s*(.*?))?\s*\]$/.exec(simple) ?? [];
+    const actual = node.attributes[name?.toLowerCase()];
+    if (actual === undefined) return false;
+    if (!operator) return true;
+    const expected = raw.replace(/^["']|["']$/g, '');
+    if (operator === '=') return actual === expected;
+    if (operator === '~=') return actual.split(/\s+/).includes(expected);
+    if (operator === '^=') return actual.startsWith(expected);
+    if (operator === '$=') return actual.endsWith(expected);
+    if (operator === '*=') return actual.includes(expected);
+    return actual === expected || actual.startsWith(`${expected}-`);
+  }
+  if (simple.startsWith(':')) {
+    const [, name, args] = /^:([\w-]+)(?:\((.*)\))?$/.exec(simple);
+    if (name === 'not') {
+      const inner = new Set();
+      if (!matchesList(node, args, inner)) return true;
+      if (!inner.size) return false;
+      assumed.add(`not ${[...inner].join(' ')}`);
+      return true;
+    }
+    if (name === 'is' || name === 'where') return matchesList(node, args, assumed);
+    if (name === 'root') return node.tag === 'html';
+    if (STRUCTURAL[name]) return STRUCTURAL[name](node);
+    assumed.add(`:${name}`);
+    return true;
+  }
+  return node.tag === simple.toLowerCase();
+}
+
+function matchesSteps(node, steps, index, assumed) {
+  if (!node || node.tag === '#root') return false;
+  if (!steps[index].simples.every(simple => matchesSimple(node, simple, assumed))) return false;
+  if (index === 0) return true;
+  const { combinator } = steps[index];
+  const siblings = node.parent.children;
+  const before = siblings.slice(0, siblings.indexOf(node));
+  if (combinator === '>') return matchesSteps(node.parent, steps, index - 1, assumed);
+  if (combinator === '+') return matchesSteps(before.at(-1), steps, index - 1, assumed);
+  if (combinator === '~') {
+    return before.some(sibling => matchesSteps(sibling, steps, index - 1, assumed));
+  }
+  for (let ancestor = node.parent; ancestor; ancestor = ancestor.parent) {
+    if (matchesSteps(ancestor, steps, index - 1, assumed)) return true;
+  }
+  return false;
+}
+
+/** The highest specificity among the selectors in `list` that match, or null. */
+function matchesList(node, list, assumed = new Set()) {
+  let best = null;
+  for (const complex of splitTop(list, /,/)) {
+    const steps = parseComplexSelector(complex);
+    const local = new Set();
+    if (!matchesSteps(node, steps, steps.length - 1, local)) continue;
+    local.forEach(item => assumed.add(item));
+    const specificity = specificityOf(complex);
+    if (!best || compareTuples(specificity, best) > 0) best = specificity;
+  }
+  return best;
+}
+
+/** Cascade rank of a declaration: importance and layer first, then specificity, then order. */
+function rankOf(rule, declaration, specificity, order) {
+  const tier = declaration.important ? (layered(rule) ? 4 : 3) : layered(rule) ? 1 : 2;
+  return [tier, ...specificity, order];
+}
+
+/** Every unlayered and layered display rule that beats .hidden on `node` without hiding it. */
+function outranksHidden(node) {
+  const ordered = ['styles.css', 'login.css', 'platform.css', 'controls.css'].flatMap(file =>
+    SHEETS.get(file).rules.map(rule => ({ file, ...rule })),
+  );
+  const utility = ordered.findIndex(
+    rule => rule.file === 'styles.css' && rule.selector === '.hidden,[hidden]',
+  );
+  const hiding = ordered[utility].declarations.findLast(item => item.property === 'display');
+  const floor = rankOf(ordered[utility], hiding, [0, 1, 0], utility);
+  const winners = [];
+  ordered.forEach((rule, order) => {
+    if (order === utility || inKeyframes(rule)) return;
+    const display = rule.declarations.findLast(item => item.property === 'display');
+    if (!display || display.value === 'none') return;
+    const assumed = new Set();
+    const specificity = matchesList(node, rule.selector, assumed);
+    if (!specificity) return;
+    if (compareTuples(rankOf(rule, display, specificity, order), floor) <= 0) return;
+    const where = [rule.file, ...rule.context.filter(at => !at.startsWith('@layer'))];
+    const state = assumed.size ? ` (assumes ${[...assumed].sort().join(', ')})` : '';
+    winners.push(`${where.join(' ')} ${rule.selector} {display:${display.value}}${state}`);
+  });
+  return winners;
+}
+
+/** Where the scripts add, remove or toggle the hidden class, or create an element with it. */
+function hiddenClassSites() {
+  const sites = [];
+  for (const name of fs
+    .readdirSync(PUBLIC)
+    .filter(file => file.endsWith('.js'))
+    .sort()) {
+    const source = readPublic(name);
+    for (const [, target] of source.matchAll(
+      /([\w$.]+(?:\([^()]*(?:\([^()]*\))?[^()]*\))?)\.classList\.(?:add|remove|toggle)\(\s*'hidden'/g,
+    )) {
+      sites.push(`${name}: ${target}`);
+    }
+    for (const [literal] of source.matchAll(
+      /'(?:[\w-]+ )+hidden(?: [\w-]+)*'|'hidden(?: [\w-]+)+'/g,
+    )) {
+      sites.push(`${name}: ${literal}`);
+    }
+  }
+  return [...new Set(sites)].sort();
+}
+
+describe('Feature: what outranks the hidden class, element by element', () => {
+  it('Scenario: Given the HTML reader and matcher when tried on a fixture then they agree with CSS', () => {
+    const tree = parseHtml(
+      '<main id="m"><form class="settings-card"><label id="a">A</label>' +
+        '<label class="checkbox-label" id="b"><input type="checkbox"></label></form></main>',
+    );
+    const [label, box] = [...walk(tree)].filter(node => node.tag === 'label');
+    const selector = '.settings-card label:not(.checkbox-label)';
+    assert.deepEqual(matchesList(label, selector), [0, 2, 1]);
+    assert.equal(matchesList(box, selector), null);
+    assert.deepEqual(matchesList(label, '#m>form>label:first-child'), [1, 1, 2]);
+    assert.deepEqual(matchesList(box, 'label+label'), [0, 0, 2]);
+    assert.equal(matchesList(label, 'label+label'), null);
+    assert.equal(matchesList(box, 'label~input'), null);
+    assert.deepEqual(specificityOf(':where(.a) b::before'), [0, 0, 2]);
+    const assumed = new Set();
+    assert.deepEqual(matchesList(label, 'label:hover', assumed), [0, 1, 1]);
+    assert.deepEqual([...assumed], [':hover']);
+  });
+
+  it('Scenario: Given the scripts when read then these are every place the hidden class is set', () => {
+    // A new place must be added to the element table below, so its cascade is checked too.
+    assert.deepEqual(hiddenClassSites(), [
+      "app.js: $('activity-empty')",
+      "app.js: $('activity-log')",
+      "app.js: $('api-key')",
+      "app.js: $('api-key-label')",
+      "app.js: $('bedrock-settings')",
+      "app.js: $('cancel-run')",
+      "app.js: $('cloud-settings')",
+      "app.js: $('codex-daybreak-label')",
+      "app.js: $('directory-browser')",
+      "app.js: $('effort-picker')",
+      "app.js: $('finding-filters')",
+      "app.js: $('fpreview-cancel')",
+      "app.js: $('local-settings')",
+      "app.js: $('model-picker')",
+      "app.js: $('remove-attachment')",
+      "app.js: $('report-findings')",
+      "app.js: $('report-markdown')",
+      "app.js: $('toast')",
+      'app.js: $(id)',
+      'app.js: container',
+      "app.js: document.querySelector('.model-manual')",
+      "fpreview-run.js: 'fp-run hidden'",
+      'fpreview-run.js: section',
+      "scan-import.js: $('scanimport-remove')",
+      'scanners.js: $(ids.cancel(name))',
+      "scanners.js: 'button secondary hidden'",
+    ]);
+  });
+
+  it(
+    'Scenario: Given every element that carries the hidden class when the stylesheets are ' +
+      'ranked then only the API-key label and the false-positive run card outrank it',
+    () => {
+      const tree = parseHtml(readPublic('index.html'));
+      const nodes = [...walk(tree)];
+      const byId = id => nodes.find(node => node.attributes.id === id);
+      const append = (parent, tag, attributes) => {
+        const node = { tag, attributes, parent, children: [] };
+        parent.children.push(node);
+        return node;
+      };
+      // fpreview-run.js: root.replaceChildren(section, tasks, avits) inside #fpreview-results.
+      const results = byId('fpreview-results');
+      results.children = [];
+      const run = append(results, 'section', { class: 'fp-run hidden', id: 'fpreview-run' });
+      // scanners.js buildReview(container): form > .settings-actions > .input-row > Stop, Start.
+      const container = nodes.find(node => node.attributes['data-scanner-tool'] === 'dojo');
+      const form = append(container, 'form', {
+        class: 'settings-card fpreview-form scanner-review-form',
+        id: 'dojoreview-form',
+      });
+      const actions = append(form, 'div', { class: 'settings-actions' });
+      append(actions, 'span', { class: 'small subtle' });
+      const row = append(actions, 'div', { class: 'input-row' });
+      const stop = append(row, 'button', {
+        class: 'button secondary hidden',
+        id: 'dojoreview-cancel',
+        type: 'button',
+      });
+      append(row, 'button', { class: 'button primary', id: 'dojoreview-start', type: 'submit' });
+      // Each script site's element; the markup's own hidden elements are found below.
+      const scripted = [
+        ...[
+          'activity-empty',
+          'activity-log',
+          'api-key',
+          'api-key-label',
+          'bedrock-settings',
+          'cancel-run',
+          'cloud-settings',
+          'codex-daybreak-label',
+          'directory-browser',
+          'effort-picker',
+          'finding-filters',
+          'fpreview-cancel',
+          'local-settings',
+          'model-picker',
+          'remove-attachment',
+          'report-findings',
+          'report-markdown',
+          'toast',
+          'download-md',
+          'download-pdf',
+          'download-onepager',
+          'scanimport-remove',
+        ].map(byId),
+        nodes.find(node => classesOf(node).includes('model-manual')),
+        run,
+        stop,
+      ];
+      assert.equal(scripted.includes(undefined), false, 'every scripted element is found');
+      const marked = nodes.filter(node => classesOf(node).includes('hidden'));
+      const elements = [...new Set([...marked, ...scripted])];
+      const label = node =>
+        node.attributes.id ? `#${node.attributes.id}` : `${node.tag}.${classesOf(node)[0]}`;
+      const table = elements
+        .map(node => {
+          if (!classesOf(node).includes('hidden')) {
+            node.attributes.class = [...classesOf(node), 'hidden'].join(' ');
+          }
+          return [label(node), outranksHidden(node)];
+        })
+        .sort(([left], [right]) => left.localeCompare(right));
+      assert.equal(table.length, 25);
+      // Defect, pinned as it is today: .hidden is not forced, so two later, unlayered display
+      // rules show a "hidden" element. The API-key label stays visible for Claude Code and
+      // Codex, and the run card relies on the .fp-run.hidden patch in controls.css.
+      assert.deepEqual(
+        table.filter(([, winners]) => winners.length),
+        [
+          [
+            '#api-key-label',
+            ['styles.css .settings-card label:not(.checkbox-label) {display:block}'],
+          ],
+          ['#fpreview-run', ['styles.css .fp-run {display:flex}']],
+        ],
+      );
+    },
+  );
+});
+
 /** Any animation or transition property, shorthand or longhand, that does not switch it off. */
 function moves(declaration) {
   return (
