@@ -130,6 +130,18 @@ def test_given_a_one_character_credential_when_the_bridge_runs_then_numbers_and_
     ]
 
 
+def test_defect_pinned_as_it_is_today_given_a_password_that_is_a_digit_when_the_bridge_runs_then_a_response_id_is_redacted(
+    tmp_path,
+):
+    """Defect, pinned as it is today: the bridge numbers its requests itself, and a credential that is a digit string
+    rewrites the id a response carries back, so the Workbench cannot join that response to its identity."""
+    config = scan_config(tmp_path, {"type": "basic", "username": "dev", "password": "1"})
+    config["paths"] = ["/a", "/b", "/c"]
+    result = bridge.run(config, provider=EchoProvider("ok"))
+    assert list(result["identities"]) == ["0", "1", "2"]
+    assert [response["id"] for response in result["responses"]] == ["0", REDACTED, "2"]
+
+
 @pytest.mark.parametrize("password", ["status", "body", "id", "error", "test"])
 def test_given_a_credential_equal_to_a_response_key_when_the_bridge_runs_then_every_key_is_kept(
     tmp_path, password
