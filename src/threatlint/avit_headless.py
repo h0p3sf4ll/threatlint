@@ -27,7 +27,7 @@ from .avit_report import (
     safe_error as _safe_error,
     verdict_for,
 )
-from .avit_review_state import ReviewState
+from .avit_review_state import ReviewPlan, ReviewState
 from .avit_semgrep import TriageScopeBlocked
 from .avit_tuning import (
     guard_fp_rule as _guard_fp_rule,
@@ -232,6 +232,73 @@ OVERTURNED_NOTE = (
 )
 
 
+def _prepare(args, item: dict, instance: str, work: str) -> ReviewPlan:
+    """Check out the AVIT branch, gather its evidence and rule source, and build the review prompt."""
+    avit = item["fields"]["number"]
+    repo = Path(work) / "repo"
+    target = _checkout(item, args, repo)
+    item = {
+        **item,
+        "context": {
+            **item["context"],
+            **avit_repositories.scanner_snippet_location(item, repo, target),
+        },
+    }
+    kind = sn.finding_kind(item)
+    source = sn.avits_markdown(instance, [item], [avit], [], [])
+    rule_base = _rule_base(item, target, args)
+    source += rule_base
+    prompt = _build_run_message(args, str(repo), (f"ServiceNow AVIT {avit}", source))
+    prompt += "\n" + _checkout_revision(repo, target) + "\n"
+    if target.get("branch_deleted"):
+        prompt += (
+            f"\nThe AVIT branch {target['branch_deleted']} no longer exists. The checkout uses the "
+            "repository default branch; treat this revision difference as a review limitation.\n"
+        )
+    if target.get("renamed_to"):
+        prompt += f"\nThe repository is now named {target['renamed_to']}; the AVIT retains its original repository name.\n"
+    prompt += (
+        f"\nUse finding ID FP-001 and write its Original finding line exactly as: "
+        f"**Original finding**: {avit}; <rule or vulnerability>; <scanner>; <path:line>. "
+        "Never reproduce a secret, key, token, password, or connection-string value; "
+        "use [REDACTED] in excerpts. " + _RULE_GUIDANCE
+    )
+    prepare_fix = not getattr(args, "no_fix_pr", False) and target.get("scm") in (
+        "azure-devops",
+        "github",
+        "bitbucket",
+        "bitbucket-server",
+        "gitlab",
+    )
+    if prepare_fix:
+        prompt += (
+            "\nFor a supported true positive, include quoted Evidence with checkout file:line references "
+            "and a source-to-sink or exposure assessment. If the evidence is inconclusive, name the exact "
+            "Blocking Evidence and Resolution Plan. Wait for Threatlint to explicitly request a unified diff "
+            "in a follow-up after checking the evidence. Until then, still put concrete fix code under **Proposed Fix**: "
+            "fenced before/after code blocks for every affected line, never only a description."
+        )
+    file_path = item["context"].get("file_path", "")
+    return ReviewPlan(
+        avit=avit,
+        item=item,
+        kind=kind,
+        work=work,
+        repo=repo,
+        target=target,
+        source=source,
+        rule_base=rule_base,
+        prompt=prompt,
+        prepare_fix=prepare_fix,
+        file_path=file_path,
+        evidence_target={
+            **target,
+            "file_path": file_path,
+            "line": item["context"].get("line", ""),
+        },
+    )
+
+
 def _review_one(
     args,
     item: dict,
@@ -251,83 +318,35 @@ def _review_one(
     avit = item["fields"]["number"]
     print(f"\n{avit}: fetching evidence and checking out the AVIT branch", flush=True)
     with rt.temporary_repo(prefix="threatlint-avit-") as work:
-        repo = Path(work) / "repo"
-        target = _checkout(item, args, repo)
-        item = {
-            **item,
-            "context": {
-                **item["context"],
-                **avit_repositories.scanner_snippet_location(item, repo, target),
-            },
-        }
-        kind = sn.finding_kind(item)
-        source = sn.avits_markdown(instance, [item], [avit], [], [])
-        rule_base = _rule_base(item, target, args)
-        source += rule_base
-        prompt = _build_run_message(args, str(repo), (f"ServiceNow AVIT {avit}", source))
-        prompt += "\n" + _checkout_revision(repo, target) + "\n"
-        if target.get("branch_deleted"):
-            prompt += (
-                f"\nThe AVIT branch {target['branch_deleted']} no longer exists. The checkout uses the "
-                "repository default branch; treat this revision difference as a review limitation.\n"
-            )
-        if target.get("renamed_to"):
-            prompt += f"\nThe repository is now named {target['renamed_to']}; the AVIT retains its original repository name.\n"
-        prompt += (
-            f"\nUse finding ID FP-001 and write its Original finding line exactly as: "
-            f"**Original finding**: {avit}; <rule or vulnerability>; <scanner>; <path:line>. "
-            "Never reproduce a secret, key, token, password, or connection-string value; "
-            "use [REDACTED] in excerpts. " + _RULE_GUIDANCE
-        )
-        prepare_fix = not getattr(args, "no_fix_pr", False) and target.get("scm") in (
-            "azure-devops",
-            "github",
-            "bitbucket",
-            "bitbucket-server",
-            "gitlab",
-        )
-        if prepare_fix:
-            prompt += (
-                "\nFor a supported true positive, include quoted Evidence with checkout file:line references "
-                "and a source-to-sink or exposure assessment. If the evidence is inconclusive, name the exact "
-                "Blocking Evidence and Resolution Plan. Wait for Threatlint to explicitly request a unified diff "
-                "in a follow-up after checking the evidence. Until then, still put concrete fix code under **Proposed Fix**: "
-                "fenced before/after code blocks for every affected line, never only a description."
-            )
-        print(f"  Reviewing {kind.upper()} with {provider}", flush=True)
+        plan = _prepare(args, item, instance, work)
+        print(f"  Reviewing {plan.kind.upper()} with {provider}", flush=True)
         state = ReviewState()
-        state.output = _ask(call, prompt, repo)
-        file_path = item["context"].get("file_path", "")
-        if kind == "secrets" and sn.in_code_security_view(item):
-            root = repo.resolve()
-            flagged = (root / file_path.lstrip("/")).resolve() if file_path else root
-            if not file_path or not flagged.is_relative_to(root) or not flagged.is_file():
+        state.output = _ask(call, plan.prompt, plan.repo)
+        if plan.kind == "secrets" and sn.in_code_security_view(plan.item):
+            root = plan.repo.resolve()
+            flagged = (root / plan.file_path.lstrip("/")).resolve() if plan.file_path else root
+            if not plan.file_path or not flagged.is_relative_to(root) or not flagged.is_file():
                 raise ResolveError(
                     "The flagged Secrets file is unavailable; no report was uploaded"
                 )
         followups = state.followups
-        evidence_target = {
-            **target,
-            "file_path": file_path,
-            "line": item["context"].get("line", ""),
-        }
 
         def sanitized_draft(draft):
             try:
                 draft = normalize_report(draft)
             except FindingReviewError:
-                if not prepare_fix:
+                if not plan.prepare_fix:
                     raise
                 # The assessor asks the reviewer to repair malformed declarations;
                 # the final verdict still must parse before any tracker write.
-            return redact_secrets(draft, repo, file_path, source)
+            return redact_secrets(draft, plan.repo, plan.file_path, plan.source)
 
         def investigate(draft):
             """Evidence and fix readiness with up to two follow-ups per phase: (draft, readiness, redacted count)."""
             from .avit_evidence import assess_review  # noqa: PLC0415
 
             found = 0
-            state = assess_review(avit, draft, str(repo), evidence_target)
+            state = assess_review(plan.avit, draft, str(plan.repo), plan.evidence_target)
             while state["status"] == "refine":
                 phase = "patch" if state.get("phase") == "patch" else "evidence"
                 if followups[phase] >= 2:
@@ -339,19 +358,19 @@ def _review_one(
                     else "Investigating the finding evidence"
                 )
                 print(f"  {action} (follow-up {followups[phase]}/2)", flush=True)
-                draft = _ask(call, prompt + "\n\n" + state["prompt"], repo)
+                draft = _ask(call, plan.prompt + "\n\n" + state["prompt"], plan.repo)
                 draft, count = sanitized_draft(draft)
                 found += count
-                state = assess_review(avit, draft, str(repo), evidence_target)
+                state = assess_review(plan.avit, draft, str(plan.repo), plan.evidence_target)
             return draft, state, found
 
         state.output, state.redacted = sanitized_draft(state.output)
-        if prepare_fix:
+        if plan.prepare_fix:
             state.output, state.readiness, count = investigate(state.output)
             state.redacted += count
-        state.verdict = verdict_for(state.output, avit)
+        state.verdict = verdict_for(state.output, plan.avit)
         if state.verdict["disposition"] == "FALSE POSITIVE":
-            if target.get("branch_deleted"):
+            if plan.target.get("branch_deleted"):
                 raise ResolveError(
                     "The AVIT branch was deleted; a default-branch review cannot close it as false positive"
                 )
@@ -360,12 +379,12 @@ def _review_one(
                 try:
                     if (
                         not semgrep_version
-                        and sn.in_code_security_view(item)
-                        and kind in ("sast", "secrets")
+                        and sn.in_code_security_view(plan.item)
+                        and plan.kind in ("sast", "secrets")
                     ):
                         raise ResolveError("The Semgrep CLI is unavailable for fixture validation")
-                    _guard_fp_rule(item, repo, rule_base, state.output, avit)
-                    _prove_tuned_rule(item, repo, state.output, avit, args)
+                    _guard_fp_rule(plan.item, plan.repo, plan.rule_base, state.output, plan.avit)
+                    _prove_tuned_rule(plan.item, plan.repo, state.output, plan.avit, args)
                 except (ResolveError, sp.SemgrepError, sn.ServiceNowError, OSError) as exc:
                     if attempt == 2 or not _repairable_rule_error(exc):
                         state.tuning_reason = _safe_error(exc)
@@ -375,7 +394,7 @@ def _review_one(
                         flush=True,
                     )
                     repair_prompt = (
-                        prompt
+                        plan.prompt
                         + "\n\nRevise the complete prior report below using the repository evidence and the "
                         "original Semgrep rule. Its proposed tuning did not pass a required proof: "
                         f"{_safe_error(exc)}. Keep all true-positive shapes and existing exclusions; "
@@ -386,9 +405,9 @@ def _review_one(
                         + state.output[:60_000]
                     )
                     try:
-                        revised = _ask(call, repair_prompt, repo)
+                        revised = _ask(call, repair_prompt, plan.repo)
                         revision, count = sanitized_draft(revised)
-                        revised_verdict = verdict_for(revision, avit)
+                        revised_verdict = verdict_for(revision, plan.avit)
                     except (FindingReviewError, ResolveError) as invalid:
                         state.tuning_reason = (
                             f"The revision lost the reviewed AVIT verdict. {_safe_error(invalid)}"
@@ -413,10 +432,10 @@ def _review_one(
                             revised_verdict,
                             True,
                         )
-                        if prepare_fix:
+                        if plan.prepare_fix:
                             state.output, state.readiness, count = investigate(state.output)
                             state.redacted += count
-                            state.verdict = verdict_for(state.output, avit)
+                            state.verdict = verdict_for(state.output, plan.avit)
                         break
                     if revised_verdict["disposition"] != state.verdict["disposition"]:
                         raise ResolveError(
@@ -442,8 +461,8 @@ def _review_one(
                 + f"\n\n**Rule tuning status**: Rule not tuned. {state.tuning_reason}\n"
             )
             print(f"  ! Rule not tuned: {state.tuning_reason}", flush=True)
-        markdown = Path(work) / f"{avit}-review.md"
-        document = Path(work) / f"{avit}-review.pdf"
+        markdown = Path(work) / f"{plan.avit}-review.md"
+        document = Path(work) / f"{plan.avit}-review.pdf"
         markdown.write_text(state.output, encoding="utf-8")
         dast.to_pdf(str(markdown), str(document))
         if not document.is_file() or not document.stat().st_size:
@@ -454,11 +473,11 @@ def _review_one(
             flush=True,
         )
         resolve_args = SimpleNamespace(
-            number=avit,
+            number=plan.avit,
             report=str(markdown),
             document=str(document),
-            checkout=str(repo) if target else None,
-            attachment_name=f"{avit}-threatlint-fp-review-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}.pdf",
+            checkout=str(plan.repo) if plan.target else None,
+            attachment_name=f"{plan.avit}-threatlint-fp-review-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}.pdf",
             snow_instance=args.snow_instance,
             aws_profile=args.aws_profile,
             semgrep_deployment=getattr(args, "semgrep_deployment", None),
@@ -486,13 +505,13 @@ def _review_one(
             # The AVIT is closed with its report; the Semgrep step was logged for repair later, so the review completed.
             completed, scanner_error = True, _safe_error(exc)
             print(
-                f"  ! {avit} closed with its report. Semgrep follow-up logged for repair later: {scanner_error}",
+                f"  ! {plan.avit} closed with its report. Semgrep follow-up logged for repair later: {scanner_error}",
                 flush=True,
             )
         if triage_reason:
             print(f"  ! {triage_reason}", flush=True)
         pull_request = None
-        if completed and state.verdict["disposition"] == "TRUE POSITIVE" and prepare_fix:
+        if completed and state.verdict["disposition"] == "TRUE POSITIVE" and plan.prepare_fix:
             from .avit_pr import create_fix_pr  # noqa: PLC0415
 
             try:
@@ -518,10 +537,10 @@ def _review_one(
                     print(f"  INFO: Fix PR: {pull_request['reason']}", flush=True)
                 else:
                     pull_request = create_fix_pr(
-                        avit,
+                        plan.avit,
                         state.output,
-                        str(repo),
-                        evidence_target,
+                        str(plan.repo),
+                        plan.evidence_target,
                         profile=args.aws_profile,
                         instance=instance,
                     )
@@ -547,10 +566,10 @@ def _review_one(
         elif triage_reason:
             scanner_status = {"status": "triage_blocked", "reason": triage_reason}
         return {
-            "avit": avit,
+            "avit": plan.avit,
             "disposition": state.verdict["disposition"],
             "completed": completed,
-            "kind": kind,
+            "kind": plan.kind,
             **scanner_status,
             **({"pull_request": pull_request} if pull_request else {}),
             **(
@@ -569,7 +588,9 @@ def _review_one(
             if state.verdict["disposition"] == "TRUE POSITIVE"
             else b"",
             "summary_bytes": (
-                one_pager.build(markdown.read_text(encoding="utf-8"), avit, state.verdict["id"])
+                one_pager.build(
+                    markdown.read_text(encoding="utf-8"), plan.avit, state.verdict["id"]
+                )
                 if state.verdict["disposition"] == "TRUE POSITIVE"
                 else b""
             ),

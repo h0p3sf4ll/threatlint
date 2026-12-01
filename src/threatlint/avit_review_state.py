@@ -7,6 +7,29 @@ ReviewState, so the text that is rendered, attached and written back has exactly
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewPlan:
+    """What the prepare stage settles before the first model call; no later stage changes it.
+
+    item carries the scanner snippet location found in the checkout. source is the AVIT evidence plus the rule
+    source, which redaction also reads. The ticket text, prompt and repository target are left out of repr.
+    """
+
+    avit: str
+    item: dict = field(repr=False)
+    kind: str
+    work: str
+    repo: Path
+    target: dict = field(repr=False)
+    source: str = field(repr=False)
+    rule_base: str = field(repr=False)
+    prompt: str = field(repr=False)
+    prepare_fix: bool
+    file_path: str
+    evidence_target: dict = field(repr=False)
 
 
 def _no_followups() -> dict[str, int]:

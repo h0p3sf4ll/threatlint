@@ -7,11 +7,46 @@ Threatlint module, so these specs need no fakes.
 from __future__ import annotations
 
 import ast
+import dataclasses
 from pathlib import Path
 
-from threatlint.avit_review_state import ReviewState
+import pytest
+
+from threatlint.avit_review_state import ReviewPlan, ReviewState
 
 MODULE = Path(__file__).resolve().parents[1] / "src" / "threatlint" / "avit_review_state.py"
+
+
+def _plan(**overrides) -> ReviewPlan:
+    values = {
+        "avit": "AVIT0000001",
+        "item": {"fields": {"number": "AVIT0000001"}, "context": {"file_path": "src/app.js"}},
+        "kind": "sast",
+        "work": "/synthetic/work",
+        "repo": Path("/synthetic/work/repo"),
+        "target": {"scm": "github"},
+        "source": "AVIT evidence with ticket-secret-123",
+        "rule_base": "rules: []",
+        "prompt": "the review prompt with ticket-secret-123",
+        "prepare_fix": True,
+        "file_path": "src/app.js",
+        "evidence_target": {"scm": "github", "file_path": "src/app.js", "line": "2"},
+    }
+    return ReviewPlan(**{**values, **overrides})
+
+
+def test_given_a_constructed_plan_when_a_field_is_assigned_then_it_is_refused():
+    plan = _plan()
+
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        plan.prepare_fix = False
+
+
+def test_given_a_plan_carrying_ticket_text_when_repr_is_called_then_the_ticket_text_is_not_shown():
+    shown = repr(_plan())
+
+    assert "ticket-secret-123" not in shown
+    assert "AVIT0000001" in shown and "sast" in shown
 
 
 def test_given_two_new_review_states_when_compared_then_each_has_its_own_follow_up_budget():
