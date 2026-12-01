@@ -2,12 +2,10 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { createRequire } = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
 const { describe, it, beforeEach, after } = require('node:test');
-const { promisify } = require('node:util');
-const vm = require('node:vm');
+const { installExecFileFake } = require('./helpers/exec-file-fake.cjs');
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-snow-org-'));
 const environmentKeys = [
@@ -20,33 +18,21 @@ const environmentKeys = [
 const originalEnvironment = Object.fromEntries(environmentKeys.map(key => [key, process.env[key]]));
 const saveOrg = values => fs.writeFileSync(path.join(home, 'org.json'), JSON.stringify(values));
 
-// Load the real module with only its AWS subprocess transport replaced. No AWS executable is run.
+// The real module, with only its AWS subprocess transport replaced. No AWS executable is run.
 const calls = [];
-const execFile = () => assert.fail('Unexpected callback-based subprocess');
-execFile[promisify.custom] = async (command, args, options) => {
+installExecFileFake(async (command, args, options) => {
   calls.push({ command, args: Array.from(args), options });
   const names = args.slice(args.indexOf('--names') + 1, args.indexOf('--with-decryption'));
   return {
     stdout: JSON.stringify({ Parameters: names.map(Name => ({ Name, Value: `value:${Name}` })) }),
   };
-};
-const filename = require.resolve('../lib/servicenow.cjs');
-const localRequire = createRequire(filename);
-const loaded = { exports: {} };
-vm.runInNewContext(
-  fs.readFileSync(filename, 'utf8'),
-  {
-    require: name => (name === 'node:child_process' ? { execFile } : localRequire(name)),
-    module: loaded,
-    process,
-    URL,
-    URLSearchParams,
-    AbortSignal,
-    Buffer,
-  },
-  { filename },
-);
-const { access, readParameters, readParameterStore, validateCredentials } = loaded.exports;
+});
+const {
+  access,
+  readParameters,
+  readParameterStore,
+  validateCredentials,
+} = require('../lib/servicenow.cjs');
 
 describe('ServiceNow organization defaults', () => {
   beforeEach(() => {

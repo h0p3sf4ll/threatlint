@@ -3,10 +3,9 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const util = require('node:util');
-const childProcess = require('node:child_process');
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { installExecFileFake } = require('./helpers/exec-file-fake.cjs');
 
 // Never read the developer's saved ~/.threatlint config or org.json.
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-snow-trackers-home-'));
@@ -22,21 +21,15 @@ const previousEnv = Object.fromEntries(ENV_NAMES.map(name => [name, process.env[
 for (const name of ENV_NAMES) delete process.env[name];
 process.env.THREATLINT_HOME = home;
 
-// servicenow.cjs promisifies execFile when it loads and offers no seam for it. A fake with
-// util.promisify.custom is captured there; the real export is restored straight after.
+// The ServiceNow modules promisify execFile when they load and offer no seam for it. The fake
+// records each call and stays in place until this file ends (see helpers/exec-file-fake.cjs).
 const awsCalls = [];
 let awsReply = async () => ({ stdout: JSON.stringify({ Parameters: [] }), stderr: '' });
-const fakeExecFile = () => {
-  throw new Error('callback form is not used');
-};
-fakeExecFile[util.promisify.custom] = async (file, args, options) => {
+installExecFileFake(async (file, args, options) => {
   awsCalls.push({ file, args, options });
   return awsReply(file, args, options);
-};
-const realExecFile = childProcess.execFile;
-childProcess.execFile = fakeExecFile;
+});
 const sn = require('../lib/servicenow.cjs');
-childProcess.execFile = realExecFile;
 const trackers = require('../lib/issue-trackers.cjs');
 const { createAwsParameters, FIELDS } = require('../lib/aws-parameters.cjs');
 
