@@ -185,6 +185,28 @@ draw(cmd)
 **Proposed Fix**: Escape every parenthesis and backslash before drawing.
 """
 
+
+def _long_disposition(extra: int) -> str:
+    """CONSERVATIVE with a disposition of TRUE POSITIVE and `extra` characters in parentheses."""
+    line = "**Disposition**: TRUE POSITIVE\n"
+    assert line in CONSERVATIVE
+    return CONSERVATIVE.replace(line, f"**Disposition**: TRUE POSITIVE ({'x' * extra})\n")
+
+
+def _chip_room(report: str) -> float:
+    """The width beside this page's verdict badge that _header gave the chips before a long disposition
+    moved them to the next row."""
+    badge = one_pager._encode(one_pager.summary(report)["disposition"])
+    badge_width = one_pager._spaced_width(badge, "B", 9.4, 0.6) + 22
+    return one_pager._PAGE_W - one_pager._RIGHT - (one_pager._LEFT + badge_width + 9) - 16
+
+
+def _first_extra_leaving_no_room() -> int:
+    """The fewest extra characters for which the badge leaves the chips a negative width: the shortest
+    disposition that made build divide by zero before the chips moved to the next row."""
+    return next(extra for extra in range(400) if _chip_room(_long_disposition(extra)) < 0)
+
+
 # Case name -> (report, avit, finding id).
 CASES = {
     "fp-review-fp-001": (EXAMPLE, "", "FP-001"),
@@ -195,6 +217,7 @@ CASES = {
     "false-positive-without-safe-text": (FALSE_POSITIVE_WITHOUT_SAFE_TEXT, "", ""),
     "ambiguous": (AMBIGUOUS, "", ""),
     "hostile": (HOSTILE, "", ""),
+    "long-disposition": (_long_disposition(_first_extra_leaving_no_room()), "", ""),
 }
 
 COMMON_KEYS = [
@@ -429,43 +452,35 @@ def test_given_a_hostile_disposition_when_drawn_then_the_pdf_title_escapes_it():
     )
 
 
-# -- A long disposition: the verdict badge grows with it and leaves the chips less room -------------
+# -- A long disposition: the chips start on the next row when the badge leaves them no room ---------
+
+_CHIP_AT_MARGIN = rb"BT /F1 7\.80 Tf [\d.]+ [\d.]+ [\d.]+ rg 0\.00 Tc 48\.00 [\d.]+ Td \(%s\) Tj ET"
 
 
-def _long_disposition(extra: int) -> str:
-    """CONSERVATIVE with a disposition of TRUE POSITIVE and `extra` characters in parentheses."""
-    return _with_disposition("TRUE POSITIVE (" + "x" * extra + ")")
+def test_given_the_disposition_that_divided_by_zero_when_built_then_the_chips_start_on_the_next_row():
+    report = CASES["long-disposition"][0]
+    assert _chip_room(report) < 0
+    stream = _content_stream(one_pager.build(report))
+    # Each chip's text starts 8 points inside the left margin, on the row below the badge.
+    chip = [line for line in stream.split(b"\n") if b"(Severity \xb7 MEDIUM)" in line]
+    assert len(chip) == 1
+    assert re.fullmatch(
+        _CHIP_AT_MARGIN % re.escape("Severity \xb7 MEDIUM".encode("cp1252")), chip[0]
+    )
 
 
-def _chip_room(report: str) -> float:
-    """The width _header gives the chips beside the verdict badge of this report's page."""
-    badge = one_pager._encode(one_pager.summary(report)["disposition"])
-    badge_width = one_pager._spaced_width(badge, "B", 9.4, 0.6) + 22
-    return one_pager._PAGE_W - one_pager._RIGHT - (one_pager._LEFT + badge_width + 9) - 16
+_NO_ROOM = _first_extra_leaving_no_room()
 
 
-def _first_extra_leaving_no_room() -> int:
-    """The fewest extra characters for which the badge leaves the chips a negative width."""
-    return next(extra for extra in range(400) if _chip_room(_long_disposition(extra)) < 0)
+@pytest.mark.parametrize("extra", [0, _NO_ROOM - 1, _NO_ROOM, _NO_ROOM + 1, 2 * _NO_ROOM, 300])
+def test_given_a_disposition_of_any_length_when_built_then_the_page_renders(extra):
+    assert one_pager.build(_long_disposition(extra)).startswith(b"%PDF-")
 
 
-def _shortest_crashing_extra() -> int | None:
-    for extra in range(400):
-        try:
-            one_pager.build(_long_disposition(extra))
-        except ZeroDivisionError:
-            return extra
-    return None
-
-
-# Defect, pinned as it is today: once the badge leaves the chips a negative width, _wrap divides by the
-# zero width of an emptied word, so the shortest such disposition makes build raise; one shorter renders.
-def test_given_the_shortest_disposition_that_leaves_the_chips_no_room_when_built_then_it_divides_by_zero():
-    extra = _shortest_crashing_extra()
-    assert extra is not None and extra == _first_extra_leaving_no_room()
-    assert one_pager.build(_long_disposition(extra - 1)).startswith(b"%PDF-")
-    with pytest.raises(ZeroDivisionError):
-        one_pager.build(_long_disposition(extra))
+def test_given_a_badge_that_leaves_room_for_the_first_chip_when_built_then_it_stays_beside_the_badge():
+    stream = _content_stream(one_pager.build(_long_disposition(0)))
+    chip = [line for line in stream.split(b"\n") if b"(Severity \xb7 MEDIUM)" in line]
+    assert len(chip) == 1 and b" 48.00 " not in chip[0]
 
 
 # -- Command line: exit 3 for no finding, 1 for an unknown one, with the message on stderr ---------

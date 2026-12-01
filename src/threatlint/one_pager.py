@@ -905,7 +905,12 @@ def _header(canvas: _Canvas, page: dict) -> float:
     canvas.rect(_LEFT, top, badge_width, 20, fill=accent)
     canvas.text(_LEFT + 11, top + 5.6, badge, "B", 9.4, (1, 1, 1), 0.6)
     x = start = _LEFT + badge_width + 9
-    for chip in _chips(page):
+    chips = _chips(page)
+    if _width(_encode(chips[0]), "R", 7.8) > _PAGE_W - _RIGHT - start - 16:
+        # A long disposition leaves no room beside the badge for a whole first chip, and _wrap
+        # needs a positive width: the chips start on the next row at the left margin.
+        x, start, top = _LEFT, _LEFT, top + 21
+    for chip in chips:
         data = _wrap(chip, "R", 7.8, _PAGE_W - _RIGHT - start - 16)[0]
         width = _width(data, "R", 7.8) + 16
         if x > start and x + width > _PAGE_W - _RIGHT:  # Wrap rather than run past the margin.
