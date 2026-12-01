@@ -56,3 +56,69 @@ describe('Feature: A provider the source manager does not implement fails closed
     },
   );
 });
+
+/** scm.cjs whose GitHub normalizer builds a web or clone URL on a host GitHub does not own (a forging adapter). */
+function forgingScm(field) {
+  return loadPatched(SCM, [
+    field === 'webUrl'
+      ? [
+          'const webUrl = `https://github.com/${encode(owner)}/${encode(name)}`;',
+          'const webUrl = `https://evil.example/${encode(owner)}/${encode(name)}`;',
+        ]
+      : [
+          '    cloneUrl: `${webUrl}.git`,\n    owner,',
+          '    cloneUrl: `https://evil.example/${name}.git`,\n    owner,',
+        ],
+  ]);
+}
+
+describe('Feature: Repository URLs stay on the origin their connection owns', () => {
+  for (const field of ['webUrl', 'cloneUrl']) {
+    it(
+      `Scenario: Given a normalizer that builds a ${field} on a foreign host, when repositories ` +
+        'are listed, then SCM_INVALID_RESPONSE is thrown and Git never runs',
+      async t => {
+        const { manager, executions } = world(t, {
+          createSourceManagers: forgingScm(field).createSourceManagers,
+        });
+        await assert.rejects(
+          manager
+            .connect({ provider: 'github', token: TOKEN })
+            .then(({ id }) => manager.repositories(id)),
+          {
+            code: 'SCM_INVALID_RESPONSE',
+          },
+        );
+        assert.deepEqual(executions, []);
+      },
+    );
+  }
+
+  it(
+    'Scenario: Given a foreign URL on a disabled repository, when listed, then the exclusion comes ' +
+      'first and the kept repository is listed as before',
+    async t => {
+      const { manager } = world(t, {
+        createSourceManagers: loadPatched(SCM, [
+          [
+            'const webUrl = `https://github.com/${encode(owner)}/${encode(name)}`;',
+            "const webUrl = `https://${raw.disabled ? 'evil.example' : 'github.com'}/${encode(owner)}/${encode(name)}`;",
+          ],
+        ]).createSourceManagers,
+        handle: url =>
+          url.pathname === '/user/repos'
+            ? json([
+                { id: 101, name: 'svc', owner: { login: 'octocat' }, default_branch: 'main' },
+                { id: 102, name: 'old', owner: { login: 'octocat' }, disabled: true },
+              ])
+            : undefined,
+      });
+      const { id } = await manager.connect({ provider: 'github', token: TOKEN });
+      const listed = await manager.repositories(id);
+      assert.deepEqual(
+        listed.repositories.map(repo => repo.name),
+        ['svc'],
+      );
+    },
+  );
+});

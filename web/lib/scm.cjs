@@ -653,6 +653,31 @@ function gitlabRepository(connection, raw) {
   };
   return raw.archived === true ? null : repo;
 }
+/**
+ * A repository's web and clone URLs must sit under the origin its connection owns: the custom host's base URL, or
+ * the provider's fixed Git origin. Git receives the credential only for a clone URL that passed this check.
+ */
+function assertOwned(connection, value) {
+  const owned =
+    connection.apiBase || SOURCE_MANAGER_CAPABILITIES.providers[connection.provider]?.gitOrigin;
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw failure('SCM_INVALID_RESPONSE');
+  }
+  if (
+    !owned ||
+    url.origin !== new URL(owned).origin ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    !value.startsWith(`${owned}/`)
+  )
+    throw failure('SCM_INVALID_RESPONSE');
+  return value;
+}
 /** A provider this module does not implement never borrows another provider's host, URL or credential form. */
 function unsupported() {
   throw failure('SCM_PROVIDER_FAILED');
@@ -674,6 +699,8 @@ function normalizeRepository(connection, raw) {
               : unsupported();
   if (!repo) return null;
   for (const value of Object.values(repo)) assertNonsecret(connection, value);
+  assertOwned(connection, repo.webUrl);
+  assertOwned(connection, repo.cloneUrl);
   return Object.freeze(repo);
 }
 function remember(connection, repositories) {
@@ -1711,6 +1738,7 @@ function createSourceManagers(options = {}) {
         throw failure('SCM_STORAGE_UNAVAILABLE');
       }
       const repoPath = path.join(tempDir, 'repository');
+      assertOwned(connection, repo.cloneUrl);
       const authorization = gitAuthorization(connection);
       const env = gitEnvironment(tempDir, resolve, repo.cloneUrl, authorization);
       await runGit(
