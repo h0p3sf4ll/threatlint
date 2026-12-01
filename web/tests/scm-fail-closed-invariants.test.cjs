@@ -148,6 +148,13 @@ describe('Feature: A custom host clone URL stays under the base URL and its cont
       "`${base.replace('bb.corp.example', 'BB.CORP.EXAMPLE')}/scm/prj/x.git`",
     'with an explicit default port':
       "`${base.replace('bb.corp.example', 'bb.corp.example:443')}/scm/prj/x.git`",
+    // The raw text starts with the base URL, but the URL parser, like Git's own URL matching, resolves the path
+    // to /other/x.git, outside the context path, where the scoped Authorization header must never go.
+    'whose dot segments leave the context path': '`${base}/scm/../../other/x.git`',
+    'whose encoded dot segments leave the context path': '`${base}/scm/%2e%2e/%2E%2e/other/x.git`',
+    'whose backslashes and dots leave the context path': '`${base}/scm\\\\..\\\\..\\\\other/x.git`',
+    // A path the parser had to change is refused even when it would still resolve under the context path.
+    'with a dot segment that stays under the context path': '`${base}/scm/./prj/x.git`',
   };
   for (const [name, expression] of Object.entries(refused)) {
     it(

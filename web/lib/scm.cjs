@@ -393,24 +393,28 @@ function apiUrl(connection, pathname, query = {}) {
 /**
  * A repository's web and clone URLs must sit under the origin its connection owns: the custom host's base URL, or
  * the provider's fixed Git origin. Git receives the credential only for a clone URL that passed this check.
+ * The decision is made on the parsed URL: its origin is the owned origin and its resolved path starts with the owned
+ * path. A value the parser had to rewrite (dot segments, encoded dots, backslashes, letter case, a default port) is
+ * refused, because Git's own URL matching resolves it too and the scoped header would reach the rewritten path.
  */
 function assertOwned(connection, value) {
   const owned =
     connection.apiBase || SOURCE_MANAGER_CAPABILITIES.providers[connection.provider]?.gitOrigin;
-  let url;
+  let url, base;
   try {
     url = new URL(value);
+    base = new URL(owned);
   } catch {
     throw failure('SCM_INVALID_RESPONSE');
   }
   if (
-    !owned ||
-    url.origin !== new URL(owned).origin ||
+    url.href !== value ||
+    url.origin !== base.origin ||
     url.username ||
     url.password ||
     url.search ||
     url.hash ||
-    !value.startsWith(`${owned}/`)
+    !url.pathname.startsWith(`${base.pathname.replace(/\/$/, '')}/`)
   )
     throw failure('SCM_INVALID_RESPONSE');
   return value;
