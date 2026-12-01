@@ -27,7 +27,13 @@ from .avit_report import (
     safe_error as _safe_error,
     verdict_for,
 )
-from .avit_review_state import ReviewPlan, ReviewState
+from .avit_review_state import (
+    ReviewPlan,
+    ReviewState,
+    WriteBack,
+    public_outcome,
+    review_outcome,
+)
 from .avit_semgrep import TriageScopeBlocked
 from .avit_tuning import (
     guard_fp_rule as _guard_fp_rule,
@@ -570,43 +576,23 @@ def _review_one(
                 completed = False
                 pull_request = {"status": "error", "reason": _safe_error(exc)}
                 print(f"  ! Report attached, but the fix PR failed: {_safe_error(exc)}", flush=True)
-        scanner_status = {}
-        if scanner_error:
-            scanner_status = {"status": "semgrep_followup", "reason": scanner_error}
-        elif completed and state.tuning_reason:
-            scanner_status = {"status": "rule_not_tuned", "reason": state.tuning_reason}
-        elif triage_reason:
-            scanner_status = {"status": "triage_blocked", "reason": triage_reason}
-        return {
-            "avit": plan.avit,
-            "disposition": state.verdict["disposition"],
-            "completed": completed,
-            "kind": plan.kind,
-            **scanner_status,
-            **({"pull_request": pull_request} if pull_request else {}),
-            **(
-                {"closed": True}
-                if state.verdict["disposition"] == "FALSE POSITIVE" and (completed or scanner_error)
-                else {}
-            ),
-            **({"triage_reason": triage_reason} if triage_reason else {}),
-            "unverified": bool(
-                state.verdict.get("unverified")
-                or (state.readiness and state.readiness.get("unverified"))
-            ),
-            "decision_basis": state.verdict.get("decision_basis", ""),
-            "attachment_name": resolve_args.attachment_name,
-            "report_bytes": document.read_bytes()
-            if state.verdict["disposition"] == "TRUE POSITIVE"
-            else b"",
-            "summary_bytes": (
-                one_pager.build(
-                    markdown.read_text(encoding="utf-8"), plan.avit, state.verdict["id"]
-                )
-                if state.verdict["disposition"] == "TRUE POSITIVE"
-                else b""
-            ),
-        }
+        wb = WriteBack(triage_reason, scanner_error, resolve_args.attachment_name)
+        true_positive = state.verdict["disposition"] == "TRUE POSITIVE"
+        report_bytes = document.read_bytes() if true_positive else b""
+        summary_bytes = (
+            one_pager.build(markdown.read_text(encoding="utf-8"), plan.avit, state.verdict["id"])
+            if true_positive
+            else b""
+        )
+        return review_outcome(
+            plan,
+            state,
+            wb,
+            completed,
+            pull_request,
+            report_bytes=report_bytes,
+            summary_bytes=summary_bytes,
+        )
 
 
 def run(
@@ -737,27 +723,9 @@ def _run(
     print(
         f"\nAVIT reviews: {completed} completed, {blocked} blocked, {failures} failed", flush=True
     )
-    # Explicit allowlist: never serialize report contents, source excerpts, tokens, or binary attachments.
-    public = [
-        {
-            key: item[key]
-            for key in (
-                "avit",
-                "disposition",
-                "completed",
-                "status",
-                "closed",
-                "reason",
-                "triage_reason",
-                "kind",
-                "unverified",
-                "decision_basis",
-                "pull_request",
-            )
-            if key in item
-        }
-        for item in outcomes
-    ]
+    # Explicit allowlist (PUBLIC_OUTCOME_KEYS): never serialize report contents, source excerpts, tokens, or binary
+    # attachments.
+    public = [public_outcome(item) for item in outcomes]
     print(
         json.dumps(
             {

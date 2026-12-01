@@ -52,3 +52,80 @@ class ReviewState:
     overturned: bool = False
     tuning_reason: str = ""
     followups: dict[str, int] = field(default_factory=_no_followups)
+
+
+@dataclass(frozen=True, slots=True)
+class WriteBack:
+    """What ServiceNow write-back reported besides completion: a blocked triage, a Semgrep follow-up, the name."""
+
+    triage_reason: str
+    scanner_error: str
+    attachment_name: str
+
+
+def scanner_status(completed: bool, tuning_reason: str, wb: WriteBack) -> dict[str, str]:
+    """The Semgrep status of a review, from completion as it stands after the fix-PR stage."""
+    if wb.scanner_error:
+        return {"status": "semgrep_followup", "reason": wb.scanner_error}
+    if completed and tuning_reason:
+        return {"status": "rule_not_tuned", "reason": tuning_reason}
+    if wb.triage_reason:
+        return {"status": "triage_blocked", "reason": wb.triage_reason}
+    return {}
+
+
+def review_outcome(
+    plan: ReviewPlan,
+    state: ReviewState,
+    wb: WriteBack,
+    completed: bool,
+    pull_request: dict | None,
+    *,
+    report_bytes: bytes,
+    summary_bytes: bytes,
+) -> dict:
+    """One review's outcome; only PUBLIC_OUTCOME_KEYS of it are ever printed."""
+    verdict = state.verdict
+    readiness = state.readiness
+    return {
+        "avit": plan.avit,
+        "disposition": verdict["disposition"],
+        "completed": completed,
+        "kind": plan.kind,
+        **scanner_status(completed, state.tuning_reason, wb),
+        **({"pull_request": pull_request} if pull_request else {}),
+        **(
+            {"closed": True}
+            if verdict["disposition"] == "FALSE POSITIVE" and (completed or wb.scanner_error)
+            else {}
+        ),
+        **({"triage_reason": wb.triage_reason} if wb.triage_reason else {}),
+        "unverified": bool(
+            verdict.get("unverified") or (readiness and readiness.get("unverified"))
+        ),
+        "decision_basis": verdict.get("decision_basis", ""),
+        "attachment_name": wb.attachment_name,
+        "report_bytes": report_bytes,
+        "summary_bytes": summary_bytes,
+    }
+
+
+# Explicit allowlist: never serialize report contents, source excerpts, tokens, or binary attachments.
+PUBLIC_OUTCOME_KEYS = (
+    "avit",
+    "disposition",
+    "completed",
+    "status",
+    "closed",
+    "reason",
+    "triage_reason",
+    "kind",
+    "unverified",
+    "decision_basis",
+    "pull_request",
+)
+
+
+def public_outcome(outcome: dict) -> dict:
+    """The printable part of one outcome: its PUBLIC_OUTCOME_KEYS, in that order, absent keys omitted."""
+    return {key: outcome[key] for key in PUBLIC_OUTCOME_KEYS if key in outcome}
