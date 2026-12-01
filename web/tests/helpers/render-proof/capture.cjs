@@ -50,10 +50,90 @@ function assets() {
 
 /**
  * The DOM after load: each element as [tag, sorted attributes, control state, children], text
- * nodes as their text with whitespace runs folded (whitespace-only nodes kept as ' ', because a
- * space between inline elements renders). Comments are left out.
+ * nodes as their text with whitespace runs folded to one space. Whitespace the browser laid out
+ * (a space between inline elements renders) is kept; whitespace it did not lay out (no client rect
+ * with a width: between blocks, at the start or end of a line, or in content not laid out) is left
+ * out, so whitespace a reformat adds at a block boundary is not a difference while a rendered one
+ * is. In an element whose white-space preserves spaces or line breaks, text is kept exactly.
+ * Comments are left out.
+ *
+ * reveal: first lay out what the page hides: open every details and dialog, remove every hidden
+ * attribute and hidden class, then give each element still not displayed (outside head, select and
+ * the elements that never render) its default display back (display: revert, set through the
+ * CSSOM, which the CSP allows). The result then also lists notLaidOut: each element holding
+ * whitespace text that still has no box, as a path.
  */
-function rendered() {
+function rendered(options = {}) {
+  const COLLAPSIBLE = /[ \t\n\r\f]+/g;
+  const NEVER_RENDERED = new Set([
+    'head',
+    'script',
+    'style',
+    'template',
+    'link',
+    'meta',
+    'title',
+    'noscript',
+    'datalist',
+    'option',
+    'optgroup',
+    'source',
+    'track',
+    'param',
+    'area',
+    'base',
+  ]);
+  const skipped = element =>
+    NEVER_RENDERED.has(element.localName) || element.closest('head, select, template, datalist');
+  if (options.reveal) {
+    for (const element of document.querySelectorAll('details:not([open]), dialog:not([open])'))
+      element.setAttribute('open', '');
+    for (const element of document.querySelectorAll('[hidden]')) element.removeAttribute('hidden');
+    for (const element of document.querySelectorAll('.hidden')) element.classList.remove('hidden');
+    // Read every display first and write afterwards: display is not inherited, so one pass finds
+    // every undisplayed element, and no style is recomputed between two reads.
+    const undisplayed = [...document.body.querySelectorAll('*')].filter(
+      element => !skipped(element) && getComputedStyle(element).display === 'none',
+    );
+    for (const element of undisplayed) element.style.setProperty('display', 'revert', 'important');
+  }
+  function painted(range) {
+    return [...range.getClientRects()].some(rect => rect.width > 0);
+  }
+  function preserves(element) {
+    return (
+      element && /^(pre|pre-wrap|pre-line|break-spaces)$/.test(getComputedStyle(element).whiteSpace)
+    );
+  }
+  function text(node) {
+    if (!/[ \t\n\r\f]/.test(node.data)) return node.data;
+    // Whitespace between the options of a select (white-space: pre there) is never rendered.
+    const listParent = /^(select|optgroup|datalist)$/.test(node.parentElement?.localName);
+    if (listParent && !/[^ \t\n\r\f]/.test(node.data)) return null;
+    if (preserves(node.parentElement)) return node.data;
+    const folded = node.data.replace(COLLAPSIBLE, ' ');
+    if (folded === ' ') {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return painted(range) ? ' ' : null;
+    }
+    const lead = /^[ \t\n\r\f]+/.exec(node.data);
+    const trail = /[ \t\n\r\f]+$/.exec(node.data);
+    let value = folded;
+    if (lead) {
+      const range = document.createRange();
+      range.setStart(node, 0);
+      range.setEnd(node, lead[0].length);
+      if (!painted(range)) value = value.replace(/^ /, '');
+    }
+    if (trail) {
+      const range = document.createRange();
+      range.setStart(node, node.data.length - trail[0].length);
+      range.setEnd(node, node.data.length);
+      if (!painted(range)) value = value.replace(/ $/, '');
+    }
+    return value;
+  }
   const PROPERTIES = [
     'value',
     'checked',
@@ -64,7 +144,7 @@ function rendered() {
     'indeterminate',
   ];
   function walk(node) {
-    if (node.nodeType === Node.TEXT_NODE) return node.data.replace(/\s+/g, ' ');
+    if (node.nodeType === Node.TEXT_NODE) return text(node);
     if (node.nodeType !== Node.ELEMENT_NODE) return null;
     const attributes = [...node.attributes]
       .map(attribute => [attribute.name, attribute.value])
@@ -83,7 +163,32 @@ function rendered() {
     }
     return [node.localName, attributes, state, children];
   }
-  return { tree: walk(document.documentElement), text: document.body.innerText };
+  function pathOf(element) {
+    const parts = [];
+    for (let node = element; node && node !== document.documentElement; node = node.parentElement) {
+      if (node.id) {
+        parts.unshift(`${node.localName}#${node.id}`);
+        break;
+      }
+      const position = [...node.parentElement.children].indexOf(node) + 1;
+      parts.unshift(node === document.body ? 'body' : `${node.localName}:nth-child(${position})`);
+    }
+    return parts.join(' > ');
+  }
+  const result = { tree: walk(document.documentElement), text: document.body.innerText };
+  if (options.reveal) {
+    result.notLaidOut = [];
+    for (const element of document.body.querySelectorAll('*')) {
+      if (skipped(element) || element.getClientRects().length) continue;
+      // display: contents has no box of its own; its text is laid out in its parent's.
+      if (getComputedStyle(element).display === 'contents') continue;
+      const holdsWhitespace = [...element.childNodes].some(
+        child => child.nodeType === Node.TEXT_NODE && /[ \t\n\r\f]/.test(child.data),
+      );
+      if (holdsWhitespace) result.notLaidOut.push(pathOf(element));
+    }
+  }
+  return result;
 }
 
 /**

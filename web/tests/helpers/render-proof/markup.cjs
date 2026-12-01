@@ -20,7 +20,8 @@
  * meter and progress, and replaced elements whose children are fallback). There CSS with the default
  * white-space never renders the whitespace, because a line box starts or ends at that boundary.
  * Each such gap is reported as a site. Everything else is a difference: whitespace between two
- * inline neighbours, any change inside option, pre, textarea, title, script or style (EXACT), and an
+ * inline neighbours, any change inside option, output, pre, textarea, title, script or style (EXACT,
+ * because the whitespace is kept or a script reads the text as a value), and an
  * element that gains or loses all its child nodes (:empty would change). What author CSS changes
  * (an element made inline-block, white-space: pre-wrap) is for the rendering passes to prove.
  */
@@ -136,8 +137,11 @@ const CONTAINER = new Set([
   'object',
   'video',
 ]);
+// Whitespace kept as written (pre and the like), or text a script reads as a value: option.text,
+// textarea.value, output.value (its text content) and document.title.
 const EXACT = new Set([
   'option',
+  'output',
   'pre',
   'textarea',
   'title',

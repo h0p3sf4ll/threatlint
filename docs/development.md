@@ -306,23 +306,35 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   headless Chromium from routed static files and frozen fixtures. For each
   page and width it compares the scripts and stylesheets, the requests, the
   socket messages, the DOM after load, the visible text, the computed styles and
-  boxes of a fixed list of elements, and a full-page screenshot. It also fails
-  on any CSP violation, any request that leaves the page's origin, untrusted
-  fixture markup that keeps a script, frame, `on*` handler or `javascript:`
-  URL, or an animation still running. The baseline is never guessed: without
+  boxes of a fixed list of elements, and a full-page screenshot. A second pass
+  then lays out what the page hides (closed `details` and dialogs, `hidden`
+  attributes and classes, anything else not displayed) and compares the DOM and
+  the visible text again. In both passes whitespace counts only where the
+  browser renders it. When `index.html` or `login.html` differ, it also
+  compares the two files as trees: the same elements, attributes, text and
+  comments, with whitespace allowed to differ only at a block boundary, never
+  in an inline run or inside `option`, `output`, `pre`, `textarea` or `title`.
+  It lists every element holding whitespace that had no box even in the second
+  pass. It also fails
+  on any CSP violation, any request that leaves the page's origin, an element
+  that runs or embeds content (script, frame, object, embed) the page's own
+  HTML does not declare, an `on*` handler or `javascript:` URL from the
+  fixtures, a payload that ran, or an animation still running. The baseline is never guessed: without
   `--base` or `--base-dir`, or when git cannot read the commit (a shallow CI
   checkout), it stops with exit 2. `--list` prints its 41 pages, `--widths all`
   uses one width per stylesheet breakpoint band, and `--out <folder>` keeps
   the report and the screenshots that differ.
 - `npm --prefix web run render:check` needs no baseline: it runs the proof's
-  self-test, then renders every page twice. The CI smoke job runs it.
+  self-test, then renders every page twice (without the second pass). The CI
+  smoke job runs it. CI never runs `render:proof` against a base, because an
+  intended change to a page would fail it.
 
 Which proof a change needs:
 
 | Change | Proof |
 | --- | --- |
 | JavaScript reformatted | `npm --prefix web run format:proof` |
-| CSS or HTML reformatted | `render:proof` must report `SAME` |
+| CSS or HTML reformatted, or Prettier upgraded | `render:proof --base <commit>` must report `SAME`, and the commit names any element not laid out |
 | A script split or moved | the fake-DOM suites, then `render:proof --allow-assets "+/new.js"` |
 | A `[behaviour]` commit | quote the difference `render:proof` reports |
 
@@ -352,8 +364,9 @@ failed graceful close waits for the refused tree kill forever), if the browser
 process is still open afterwards, or when node exits, it calls `kill()` on
 that exact child process, which ends that one
 process through its handle. A browser ended that way is named in the report
-and the run exits 1. One `render:check` takes about 95 seconds on a Windows
-laptop and starts only `chrome-headless-shell`.
+and the run exits 1. One `render:check` takes two to three minutes on a Windows
+laptop, and a `render:proof` at the default widths about six minutes; both
+start only `chrome-headless-shell`.
 
 `index.html`, `login.html` and the stylesheets are shared files. Re-read the
 file from disk immediately before you edit it, change only your own lines,

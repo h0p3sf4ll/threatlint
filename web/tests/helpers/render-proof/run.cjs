@@ -14,7 +14,9 @@
  * are fulfilled one at a time in the order the page asked for them; after load the page must be
  * quiet (no new request) for QUIET_MS, then capture.settle() waits for fonts and images, finishes
  * or cancels every animation, and screenshots are taken with animations disabled and the caret
- * hidden.
+ * hidden. After every capture, one more pass lays out what the page hides (closed details and
+ * dialogs, hidden attributes and classes, other undisplayed elements) and captures the DOM and the
+ * visible text again (revealed), with the elements that still have no box (notLaidOut).
  *
  * The browser is launched by the caller and closed through Playwright's own handle (see cli.cjs).
  */
@@ -77,12 +79,22 @@ async function waitForQuiet(state) {
 }
 
 /**
- * render(browser, { revision, vendor, fixtures, csp, page, width, motion, screenshot }) -> report.
+ * render(browser, { revision, vendor, fixtures, csp, page, width, motion, screenshot, reveal })
+ * -> report (reveal: false leaves out the revealed pass).
  * page: { name, profile, path, desktop?, actions? ([{ click } | { bodyClass }]), media?, styles,
  * textMarkers }; fixtures and csp are the ones for page.profile.
  */
 async function render(browser, options) {
-  const { revision, vendor, fixtures, csp, page: spec, width, motion = 'reduce' } = options;
+  const {
+    revision,
+    vendor,
+    fixtures,
+    csp,
+    page: spec,
+    width,
+    motion = 'reduce',
+    reveal = true,
+  } = options;
   const site = createSite({ files: revision.files, vendor, fixtures, profile: spec.profile, csp });
   // The page's own HTML, as the site answers it: what it declares is not an injection.
   const served = site.answer({ method: 'GET', url: `${ORIGIN}${spec.path}` });
@@ -149,10 +161,16 @@ async function render(browser, options) {
       socket: [...state.socket],
       foreign: site.foreign,
       unrouted: site.unrouted,
-      pageErrors,
+      pageErrors: [...pageErrors],
       running,
       screenshot: shot ? crypto.createHash('sha256').update(shot).digest('hex') : null,
     };
+    // Last, because it changes the page: everything hidden laid out, for the whitespace there.
+    if (reveal) {
+      const revealed = await page.evaluate(capture.rendered, { reveal: true });
+      report.revealed = { tree: revealed.tree, text: revealed.text };
+      report.notLaidOut = revealed.notLaidOut;
+    }
     Object.defineProperty(report, 'png', { value: shot, enumerable: false });
     return report;
   } finally {

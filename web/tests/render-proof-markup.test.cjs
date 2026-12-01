@@ -105,12 +105,13 @@ describe('Feature: the markup comparison accepts only whitespace no default disp
     }
   });
 
-  it('Scenario: Given any whitespace change inside option, pre, textarea, title, script or style when compared then it is a difference', () => {
+  it('Scenario: Given any whitespace change inside option, output, pre, textarea, title, script or style when compared then it is a difference', () => {
     const cases = [
       [
         '<select><option value="a">A b</option></select>',
         '<select><option value="a">\n  A b\n</option></select>',
       ],
+      ['<output id="o">Not run yet.</output>', '<output id="o">Not run\n  yet.</output>'],
       ['<pre>a\n b</pre>', '<pre>a\n  b</pre>'],
       ['<textarea id="t">a</textarea>', '<textarea id="t"> a</textarea>'],
       ['<script src="/a.js"></script>', '<script src="/a.js"> </script>'],

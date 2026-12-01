@@ -9,7 +9,12 @@
  *
  * render:check renders no baseline: it runs the self-test (each mutation in mutations.cjs must be
  * reported as stated, on four pages at 1280 px), then renders every page twice at 1280 px, which
- * must match and break no invariant. It takes about a minute and a half.
+ * must match and break no invariant (without the revealed pass, which the self-test covers). It
+ * takes two to three minutes.
+ *
+ * With a baseline, index.html and login.html are also compared as trees when their bytes differ
+ * (markup.cjs: whitespace may differ only at a block boundary), and the summary lists the
+ * elements holding whitespace that had no box even in the revealed pass (notLaidOut).
  *
  * Options: --head-dir <folder> (default web/public), --pages "<name>,<name>", --widths
  * default|all|<w>,<w> (default 1280,740,375; all = one per stylesheet breakpoint band), --motion
@@ -276,7 +281,7 @@ function createRenderer(browser, budget) {
   const vendor = site.readVendor();
   let count = 0;
 
-  async function renderOne(revision, page, width, motion) {
+  async function renderOne(revision, page, width, motion, reveal) {
     if ((Date.now() - started) / 1000 > budget) {
       throw new Error(`the matrix exceeded its time budget of ${budget} s after ${count} renders`);
     }
@@ -288,11 +293,12 @@ function createRenderer(browser, budget) {
       page,
       width,
       motion,
+      reveal,
     });
     count++;
     // How to render this page again, for a screenshot that may be raster noise.
     Object.defineProperty(report, 'again', {
-      value: () => renderOne(revision, page, width, motion),
+      value: () => renderOne(revision, page, width, motion, reveal),
       enumerable: false,
     });
     return report;
@@ -336,13 +342,14 @@ function createRenderer(browser, budget) {
         .map(difference => shots.get(difference.key));
       return judged;
     },
-    async renderAll(revision, list, widths, { motion = false } = {}) {
+    /** reveal: false leaves out the revealed pass (render:check's full matrix, for time). */
+    async renderAll(revision, list, widths, { motion = false, reveal = true } = {}) {
       const reports = [];
       for (const page of list) {
         const runs = widths.map(width => ({ width, motion: 'reduce' }));
         if (motion) runs.push({ width: widths[0], motion: 'no-preference' });
         for (const run of runs)
-          reports.push(await renderOne(revision, page, run.width, run.motion));
+          reports.push(await renderOne(revision, page, run.width, run.motion, reveal));
       }
       return reports;
     },
@@ -397,6 +404,8 @@ async function proof(options) {
       allowAssets: options.allowAssets,
     });
     const problems = compare.invariantProblems(headReports);
+    const markupResult = compare.markupComparison(base.files, head.files);
+    const markupSame = Object.values(markupResult).every(page => page.differences.length === 0);
     const summary = {
       base: base.label,
       head: head.label,
@@ -404,7 +413,9 @@ async function proof(options) {
       renders: renderer.count,
       seconds: Math.round(renderer.seconds),
       widths,
-      same: result.same,
+      same: result.same && markupSame,
+      markup: markupResult,
+      notLaidOut: compare.notLaidOut(headReports),
       differences: result.differences,
       rasterNoise: result.rasterNoise,
       invariantProblems: problems,
@@ -476,6 +487,19 @@ async function selfTest(renderer, head) {
     ({ sections: s }) => has(s, ['dom', 'screenshot']),
   );
   await mutated(
+    'line breaks at every section boundary: the same, revealed too',
+    mutations.indentSections,
+    ['local #workbench'],
+    ({ sections: s, problems }) => s.length === 0 && problems.length === 0,
+  );
+  await mutated(
+    'a space removed inside a closed dialog: only the revealed pass differs',
+    mutations.joinHiddenRun,
+    ['local #workbench'],
+    ({ sections: s }) =>
+      s.includes('revealed text') && !s.includes('dom') && !s.includes('screenshot'),
+  );
+  await mutated(
     'a script moved to a new file, allowed: the same',
     mutations.moveScript,
     ['local #workbench'],
@@ -544,8 +568,9 @@ async function check(options) {
     const renderer = createRenderer(browser, options.budget);
     const test = await selfTest(renderer, head);
     // Every page twice: settling is deterministic only if the whole matrix renders the same again.
-    const reports = await renderer.renderAll(head, list, [CHECK_WIDTH]);
-    const again = await renderer.renderAll(head, list, [CHECK_WIDTH]);
+    // Without the revealed pass, for time: the self-test above renders it twice on four pages.
+    const reports = await renderer.renderAll(head, list, [CHECK_WIDTH], { reveal: false });
+    const again = await renderer.renderAll(head, list, [CHECK_WIDTH], { reveal: false });
     const twice = await renderer.judge(reports, again);
     test.cases.push({
       name: `every page (${list.length}) renders the same twice`,
@@ -585,6 +610,20 @@ function print(summary) {
     lines.push(
       `  differs: ${difference.key} [${difference.section}] ${JSON.stringify(difference.detail).slice(0, 400)}`,
     );
+  }
+  for (const [file, page] of Object.entries(summary.markup || {})) {
+    lines.push(
+      `  markup ${file}: ${page.differences.length} differences, ${page.sites} whitespace gaps at block boundaries`,
+    );
+    for (const difference of page.differences) {
+      lines.push(`  markup differs: ${file} ${JSON.stringify(difference).slice(0, 400)}`);
+    }
+  }
+  if (summary.notLaidOut) {
+    lines.push(
+      `  not laid out even when revealed (${summary.notLaidOut.length}; whitespace there is proven by the markup comparison alone):`,
+    );
+    for (const element of summary.notLaidOut) lines.push(`    ${element}`);
   }
   for (const noise of summary.rasterNoise || []) {
     lines.push(`  raster noise (set aside): ${noise.key} ${JSON.stringify(noise.pixels)}`);

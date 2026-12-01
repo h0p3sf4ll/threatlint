@@ -64,13 +64,45 @@ function splitAttributesOfPages(files) {
   return copy;
 }
 
+/** Like replaced(), for a pattern: so an anchor survives a markup formatter's layout. */
+function replacedPattern(files, file, pattern, to) {
+  const before = text(files, file);
+  if (!pattern.test(before))
+    throw new Error(`the self-test anchor is gone from ${file}: ${pattern}`);
+  const copy = new Map(files);
+  copy.set(file, Buffer.from(before.replace(pattern, to)));
+  return copy;
+}
+
 /** One space removed from the visible page heading: a rendered whitespace change. */
 function removeRenderedSpace(files) {
-  return replaced(
+  return replacedPattern(
     files,
     'index.html',
-    'Find it before it ships.<br>',
+    /Find it before it ships\.<br\s*\/?>/,
     'Find it beforeit ships.<br>',
+  );
+}
+
+/**
+ * A line break and indentation before every section start tag and every section end tag: what a
+ * markup formatter adds at block boundaries, which never renders.
+ */
+function indentSections(files) {
+  const copy = replacedPattern(files, 'index.html', /<section\b/g, '\n    <section');
+  return replacedPattern(copy, 'index.html', /<\/section>/g, '\n  </section>');
+}
+
+/**
+ * The space removed between "See" and a code element inside a dialog that is closed at load: a
+ * rendered whitespace change only the revealed pass can see.
+ */
+function joinHiddenRun(files) {
+  return replacedPattern(
+    files,
+    'index.html',
+    /See\s+<code>docs\/narration\.md<\/code>/,
+    'See<code>docs/narration.md</code>',
   );
 }
 
@@ -149,6 +181,8 @@ module.exports = {
   splitAttributes,
   splitAttributesOfPages,
   removeRenderedSpace,
+  indentSections,
+  joinHiddenRun,
   moveScript,
   addInlineStyle,
   bypassSanitizer,

@@ -6,6 +6,8 @@
  * render-proof.test.cjs.
  */
 
+const markup = require('./markup.cjs');
+
 const SECTIONS = Object.freeze([
   'assets',
   'requests',
@@ -15,6 +17,8 @@ const SECTIONS = Object.freeze([
   'styles',
   'screenshot',
   'pageErrors',
+  'revealed dom',
+  'revealed text',
 ]);
 
 /** '+/x.js' allows head to add /x.js; '-/x.js' allows head to drop it. */
@@ -194,8 +198,50 @@ function compareReports(base, head, { allowAssets = [] } = {}) {
     if (a.screenshot !== b.screenshot)
       push('screenshot', { base: a.screenshot, head: b.screenshot });
     push('pageErrors', firstDifference(a.pageErrors, b.pageErrors));
+    // The pass with everything hidden laid out (run.cjs): whitespace in content not shown at load.
+    if (a.revealed || b.revealed) {
+      push(
+        'revealed dom',
+        treeDifference(pruneTree(a.revealed?.tree, removed), pruneTree(b.revealed?.tree, added)),
+      );
+      push('revealed text', textDifference(a.revealed?.text ?? '', b.revealed?.text ?? ''));
+    }
   }
   return { same: differences.length === 0, differences };
+}
+
+const MARKUP_PAGES = Object.freeze(['index.html', 'login.html']);
+
+/**
+ * The markup comparison (markup.cjs) of each page whose bytes differ between two revisions' files
+ * (Map<path, Buffer>): { 'index.html': { differences, sites } }, sites being the count of accepted
+ * whitespace gaps. A page that does not parse is one difference that says why.
+ */
+function markupComparison(baseFiles, headFiles) {
+  const result = {};
+  for (const file of MARKUP_PAGES) {
+    const before = baseFiles.get(file);
+    const after = headFiles.get(file);
+    if (!before || !after || before.equals(after)) continue;
+    try {
+      const compared = markup.compareMarkup(before.toString('utf8'), after.toString('utf8'));
+      result[file] = { differences: compared.differences, sites: compared.sites.length };
+    } catch (error) {
+      result[file] = {
+        differences: [{ what: 'parse', path: file, before: null, after: error.message }],
+        sites: 0,
+      };
+    }
+  }
+  return result;
+}
+
+/**
+ * Every element that holds whitespace text and had no box even in the revealed pass, over all
+ * reports, sorted: whitespace there is proven by the markup comparison alone, so the proof lists it.
+ */
+function notLaidOut(reports) {
+  return [...new Set(reports.flatMap(report => report.notLaidOut || []))].sort();
 }
 
 /**
@@ -289,6 +335,8 @@ module.exports = {
   setAsideRasterNoise,
   parseAllowAssets,
   compareReports,
+  markupComparison,
+  notLaidOut,
   invariantProblems,
   widthsFromStylesheets,
   colourSchemeProblem,

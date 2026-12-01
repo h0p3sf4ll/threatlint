@@ -340,6 +340,61 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
+  it('Scenario: Given renders with a revealed pass when only the revealed tree or text differs then exactly those sections are listed, and renders without one compare as before', () => {
+    const revealed = (tree, text) => report('a', { revealed: { tree, text } });
+    const tree = ['html', [], {}, [['body', [], {}, [['p', [], {}, ['See docs']]]]]];
+    const joined = ['html', [], {}, [['body', [], {}, [['p', [], {}, ['Seedocs']]]]]];
+    assert.equal(
+      compare.compareReports([revealed(tree, 'See docs')], [revealed(tree, 'See docs')]).same,
+      true,
+    );
+    assert.deepEqual(
+      compare
+        .compareReports([revealed(tree, 'See docs')], [revealed(joined, 'Seedocs')])
+        .differences.map(entry => entry.section),
+      ['revealed dom', 'revealed text'],
+    );
+    assert.equal(compare.compareReports([report('a')], [report('a')]).same, true);
+  });
+
+  it('Scenario: Given reports that list elements never laid out when they are gathered then each path is listed once, sorted', () => {
+    assert.deepEqual(
+      compare.notLaidOut([
+        report('a', { notLaidOut: ['body > p:nth-child(2)', 'div#x'] }),
+        report('b', { notLaidOut: ['div#x'] }),
+        report('c'),
+      ]),
+      ['body > p:nth-child(2)', 'div#x'],
+    );
+  });
+
+  it('Scenario: Given two revisions whose pages differ when their markup is compared then a block-boundary reformat is gaps only, an inline-run space is a difference, an unparsable page says why, and an unchanged page is left out', () => {
+    const files = entries => new Map(Object.entries(entries).map(([k, v]) => [k, Buffer.from(v)]));
+    const base = files({
+      'index.html': '<html><head></head><body><div>a</div><div>b</div></body></html>',
+      'login.html': '<p>same</p>',
+    });
+    const reformatted = files({
+      'index.html': '<html>\n<head></head>\n<body>\n<div>a</div>\n<div>b</div>\n</body>\n</html>\n',
+      'login.html': '<p>same</p>',
+    });
+    assert.deepEqual(compare.markupComparison(base, reformatted), {
+      // after </html>; before, between and after head and body; the same around the two divs
+      'index.html': { differences: [], sites: 7 },
+    });
+    const spaced = files({
+      'index.html': '<html><head></head><body><div>a <b>b</b> </div><div>b</div></body></html>',
+      'login.html': '<p>same',
+    });
+    const result = compare.markupComparison(base, spaced);
+    assert.deepEqual(
+      result['index.html'].differences.map(entry => entry.what),
+      ['children'],
+    );
+    assert.equal(result['login.html'].differences[0].what, 'parse');
+    assert.match(result['login.html'].differences[0].after, /<p> is never closed/);
+  });
+
   it('Scenario: Given a render only one revision has when they are compared then it is listed as a render difference', () => {
     const result = compare.compareReports([report('a'), report('b')], [report('a')]);
     assert.deepEqual(result.differences, [{ key: 'b', section: 'render', detail: 'only in base' }]);
@@ -453,6 +508,24 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
     );
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);
+    const formatted = new Map([
+      ['index.html', Buffer.from('<h1>\n  Find it before it ships.<br />x')],
+    ]);
+    assert.match(mutations.removeRenderedSpace(formatted).get('index.html').toString(), /beforeit/);
+    assert.throws(() => mutations.joinHiddenRun(files), /anchor is gone from index\.html/);
+    assert.throws(() => mutations.indentSections(files), /anchor is gone from index\.html/);
+    const sections = new Map([['index.html', Buffer.from('<main><section>a</section></main>')]]);
+    assert.equal(
+      mutations.indentSections(sections).get('index.html').toString(),
+      '<main>\n    <section>a\n  </section></main>',
+    );
+    const dialog = new Map([
+      ['index.html', Buffer.from('<p>See\n  <code>docs/narration.md</code></p>')],
+    ]);
+    assert.equal(
+      mutations.joinHiddenRun(dialog).get('index.html').toString(),
+      '<p>See<code>docs/narration.md</code></p>',
+    );
     assert.equal(
       files.get('index.html').toString().includes('before it'),
       true,
