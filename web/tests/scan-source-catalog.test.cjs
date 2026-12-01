@@ -42,7 +42,6 @@ const FIELDS = [
   'subject',
   'scannerNeutral',
   'reportsScannerConfirmation',
-  'codeLevel',
   'selectable',
   'sarifChoice',
   'promptDescription',
@@ -86,7 +85,6 @@ describe('Feature: the scan-source catalog is a frozen literal', () => {
       for (const field of [
         'scannerNeutral',
         'reportsScannerConfirmation',
-        'codeLevel',
         'selectable',
         'sarifChoice',
       ])
@@ -94,7 +92,6 @@ describe('Feature: the scan-source catalog is a frozen literal', () => {
       for (const field of ['residualRisk', 'sarifTarget'])
         assert.ok(item[field] === null || (typeof item[field] === 'string' && item[field]), field);
       assert.ok(item.writeBack === null || ['dojo', 'sonar'].includes(item.writeBack));
-      if (item.codeLevel) assert.equal(item.subject, 'target', 'code-level findings have a target');
       if (item.sarifTarget) assert.ok(item.sarifChoice, 'only SARIF-choice sources have one');
     });
 
@@ -143,6 +140,23 @@ describe('Feature: every catalog field is data that something routes on', () => 
         modules.some(([, source]) => new RegExp(`\\.${field}\\b`).test(source)),
         `${field} is read outside the catalog`,
       );
+  });
+
+  it('Scenario: Given a constant scan-import.cjs derives from SCAN_SOURCES, when the Workbench is read, then something other than its declaration and export reads it', () => {
+    const source = read('lib/scan-import.cjs');
+    const derived = [...source.matchAll(/^const ([A-Z_]+) = [^\n]*\bSCAN_SOURCES\b/gm)].map(
+      match => match[1],
+    );
+    assert.ok(derived.length > 0, 'scan-import.cjs derives at least one constant from the catalog');
+    const exported = /\nmodule\.exports = \{\n([\s\S]*?)\n\};/.exec(source)?.[1] ?? '';
+    const others = libModules()
+      .filter(([file]) => file !== path.join('lib', 'scan-import.cjs'))
+      .map(([, text]) => text);
+    for (const name of derived) {
+      const word = new RegExp(`\\b${name}\\b`, 'g');
+      const ownReads = (source.match(word) ?? []).length - 1 - (exported.match(word) ?? []).length;
+      assert.ok(ownReads > 0 || others.some(text => text.match(word)), `${name} has a reader`);
+    }
   });
 });
 

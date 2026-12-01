@@ -48,8 +48,6 @@ const REQUEST_LIMIT = 3000;
 const RESPONSE_LIMIT = 4000;
 const TEXT_LIMIT = 4000;
 const MAX_JOBS = 200;
-// Code-level sources: findings carry a file and line, and post back to the tool they came from.
-const CODE_SOURCES = new Set(SCAN_SOURCES.filter(item => item.codeLevel).map(item => item.id));
 const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
 const CONFIDENCES = ['CONFIRMED', 'PLAUSIBLE', 'THEORETICAL'];
 const NOT_TRIAGED = 'not triaged: no model configured';
@@ -3142,7 +3140,6 @@ module.exports = {
   avitTargets,
   parseReferenceMapping,
   groupTargets,
-  CODE_SOURCES,
   MAX_UPLOAD,
   NOT_TRIAGED,
   ScanImportError,

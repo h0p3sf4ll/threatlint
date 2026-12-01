@@ -16,7 +16,6 @@
  *                (parsed.host) or 'target' (parsed.target).
  *   scannerNeutral  the upload is a scanner-neutral document: the Input line names the label without a format.
  *   reportsScannerConfirmation  every finding says whether the scanner confirmed it, even without a URL.
- *   codeLevel    findings carry a file and line (CODE_SOURCES).
  *   selectable   listed in the Workbench "Report format" select (public/index.html #scanimport-source).
  *   sarifChoice  the SARIF hint accepts this source: exactly the ids sarifSource() and the ABAP XLSX can return.
  *   promptDescription  "from a <promptDescription> the user uploaded" in the triage prompt.
@@ -40,7 +39,6 @@ const SCAN_SOURCES = Object.freeze([
     subject: 'host',
     scannerNeutral: false,
     reportsScannerConfirmation: true,
-    codeLevel: false,
     selectable: true,
     sarifChoice: false,
     promptDescription: 'Invicti DAST report',
@@ -57,7 +55,6 @@ const SCAN_SOURCES = Object.freeze([
     subject: 'app',
     scannerNeutral: false,
     reportsScannerConfirmation: false,
-    codeLevel: false,
     selectable: true,
     sarifChoice: false,
     promptDescription: 'MobSF mobile static analysis report',
@@ -74,7 +71,6 @@ const SCAN_SOURCES = Object.freeze([
     subject: 'target',
     scannerNeutral: false,
     reportsScannerConfirmation: false,
-    codeLevel: true,
     selectable: true,
     sarifChoice: false,
     promptDescription: 'DefectDojo findings export report',
@@ -90,7 +86,6 @@ const SCAN_SOURCES = Object.freeze([
     subject: 'target',
     scannerNeutral: false,
     reportsScannerConfirmation: false,
-    codeLevel: true,
     selectable: true,
     sarifChoice: false,
     promptDescription: 'SonarQube issues/hotspots export report',
@@ -106,7 +101,6 @@ const SCAN_SOURCES = Object.freeze([
     subject: 'target',
     scannerNeutral: true,
     reportsScannerConfirmation: false,
-    codeLevel: false,
     selectable: false,
     sarifChoice: false,
     promptDescription: 'scanner PDF',
@@ -123,7 +117,6 @@ const SCAN_SOURCES = Object.freeze([
     subject: 'target',
     scannerNeutral: false,
     reportsScannerConfirmation: false,
-    codeLevel: true,
     selectable: true,
     sarifChoice: false,
     promptDescription: 'Semgrep static analysis',
@@ -139,7 +132,6 @@ const SCAN_SOURCES = Object.freeze([
     subject: 'target',
     scannerNeutral: false,
     reportsScannerConfirmation: false,
-    codeLevel: true,
     selectable: true,
     sarifChoice: false,
     promptDescription: 'Trivy scan',
@@ -155,7 +147,6 @@ const SCAN_SOURCES = Object.freeze([
     subject: 'target',
     scannerNeutral: false,
     reportsScannerConfirmation: false,
-    codeLevel: true,
     selectable: true,
     sarifChoice: true,
     promptDescription: 'SARIF scanner results',
@@ -171,7 +162,6 @@ const SCAN_SOURCES = Object.freeze([
     subject: 'target',
     scannerNeutral: false,
     reportsScannerConfirmation: false,
-    codeLevel: true,
     selectable: true,
     sarifChoice: true,
     promptDescription: 'CodeSonar static analysis (SARIF)',
@@ -187,7 +177,6 @@ const SCAN_SOURCES = Object.freeze([
     subject: 'target',
     scannerNeutral: false,
     reportsScannerConfirmation: false,
-    codeLevel: true,
     selectable: true,
     sarifChoice: true,
     promptDescription: 'Datadog SAIST AI-native SAST (SARIF)',
@@ -204,7 +193,6 @@ const SCAN_SOURCES = Object.freeze([
     subject: 'target',
     scannerNeutral: false,
     reportsScannerConfirmation: false,
-    codeLevel: true,
     selectable: true,
     sarifChoice: true,
     promptDescription: 'OWASP ABAP Code Scanner (SAP ABAP static analysis)',
@@ -220,7 +208,6 @@ const SCAN_SOURCES = Object.freeze([
     subject: 'target',
     scannerNeutral: false,
     reportsScannerConfirmation: false,
-    codeLevel: true,
     selectable: false,
     sarifChoice: false,
     promptDescription: 'issue tracker tickets',
