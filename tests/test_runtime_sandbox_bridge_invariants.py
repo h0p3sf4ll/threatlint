@@ -116,8 +116,8 @@ class ScriptedProvider(EchoProvider):
 def test_given_a_one_character_credential_when_the_bridge_runs_then_numbers_and_ids_keep_their_shape(
     tmp_path,
 ):
-    # Only string values are redacted: the credential '1' leaves the status 201 a number. The id "1" equals the
-    # credential, so it is redacted as any string value is.
+    # Only string values are redacted: the credential '1' leaves the status 201 a number, and the response id "1",
+    # the bridge's own request index, is never touched.
     responses = [
         {"id": "0", "status": 201, "headers": [], "body": "created 1"},
         {"id": "1", "status": 404, "elapsed_ms": 1, "body": "missing"},
@@ -126,20 +126,37 @@ def test_given_a_one_character_credential_when_the_bridge_runs_then_numbers_and_
     result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
     assert result["responses"] == [
         {"id": "0", "status": 201, "headers": [], "body": f"created {REDACTED}"},
-        {"id": REDACTED, "status": 404, "elapsed_ms": 1, "body": "missing"},
+        {"id": "1", "status": 404, "elapsed_ms": 1, "body": "missing"},
     ]
 
 
-def test_defect_pinned_as_it_is_today_given_a_password_that_is_a_digit_when_the_bridge_runs_then_a_response_id_is_redacted(
+def test_given_a_password_that_is_a_digit_when_the_bridge_runs_then_every_response_id_is_kept(
     tmp_path,
 ):
-    """Defect, pinned as it is today: the bridge numbers its requests itself, and a credential that is a digit string
-    rewrites the id a response carries back, so the Workbench cannot join that response to its identity."""
+    # The bridge numbers its requests itself and the Workbench joins a response to its identity by the raw id, so a
+    # credential that is a digit string never rewrites an id; it is still redacted inside the body.
     config = scan_config(tmp_path, {"type": "basic", "username": "dev", "password": "1"})
     config["paths"] = ["/a", "/b", "/c"]
-    result = bridge.run(config, provider=EchoProvider("ok"))
+    result = bridge.run(config, provider=EchoProvider("saw 1"))
     assert list(result["identities"]) == ["0", "1", "2"]
-    assert [response["id"] for response in result["responses"]] == ["0", REDACTED, "2"]
+    assert [response["id"] for response in result["responses"]] == ["0", "1", "2"]
+    assert bodies(result) == [f"saw {REDACTED}"] * 3
+
+
+def test_given_an_id_nested_inside_a_response_when_the_bridge_runs_then_only_the_top_level_id_is_kept(
+    tmp_path,
+):
+    # Only the response's own top-level id is the bridge's request index: an id inside a body is data.
+    responses = [{"id": "1", "status": 200, "body": {"id": "1", "items": [{"id": "x1"}]}}]
+    auth = {"type": "api-key", "name": "X-Key", "value": "1", "location": "header"}
+    result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
+    assert result["responses"] == [
+        {
+            "id": "1",
+            "status": 200,
+            "body": {"id": REDACTED, "items": [{"id": f"x{REDACTED}"}]},
+        }
+    ]
 
 
 @pytest.mark.parametrize("password", ["status", "body", "id", "error", "test"])
@@ -199,13 +216,13 @@ def test_given_a_credential_that_needs_json_escaping_when_echoed_then_the_body_a
     assert secret not in json.dumps(result, ensure_ascii=False)
 
 
-def test_given_a_response_id_that_contains_the_credential_when_the_bridge_runs_then_the_id_is_redacted(
+def test_given_a_response_id_that_contains_the_credential_when_the_bridge_runs_then_the_id_is_kept(
     tmp_path,
 ):
     responses = [{"id": "id-token-synthetic-0", "status": 200, "headers": [], "body": "ok"}]
     auth = {"type": "bearer", "token": "token-synthetic"}
     result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
-    assert [response["id"] for response in result["responses"]] == [f"id-{REDACTED}-0"]
+    assert [response["id"] for response in result["responses"]] == ["id-token-synthetic-0"]
 
 
 @pytest.mark.parametrize("where", ["primary", "role"])
