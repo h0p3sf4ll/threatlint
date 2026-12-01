@@ -331,9 +331,9 @@ def _investigate(
     from .avit_evidence import assess_review  # noqa: PLC0415 - loaded on use, not with the module
 
     found = 0
-    state = assess_review(plan.avit, draft, str(plan.repo), plan.evidence_target)
-    while state["status"] == "refine":
-        phase = "patch" if state.get("phase") == "patch" else "evidence"
+    readiness = assess_review(plan.avit, draft, str(plan.repo), plan.evidence_target)
+    while readiness["status"] == "refine":
+        phase = "patch" if readiness.get("phase") == "patch" else "evidence"
         if followups[phase] >= 2:
             break
         followups[phase] += 1
@@ -343,11 +343,11 @@ def _investigate(
             else "Investigating the finding evidence"
         )
         print(f"  {action} (follow-up {followups[phase]}/2)", flush=True)
-        draft = _ask(call, plan.prompt + "\n\n" + state["prompt"], plan.repo)
+        draft = _ask(call, plan.prompt + "\n\n" + readiness["prompt"], plan.repo)
         draft, count = _sanitize(plan, draft)
         found += count
-        state = assess_review(plan.avit, draft, str(plan.repo), plan.evidence_target)
-    return draft, state, found
+        readiness = assess_review(plan.avit, draft, str(plan.repo), plan.evidence_target)
+    return draft, readiness, found
 
 
 def _draft(plan: ReviewPlan, call: ModelCall) -> ReviewState:
