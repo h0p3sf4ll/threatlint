@@ -14,8 +14,11 @@ that differs from the finding's rule id ("r").
 
 from __future__ import annotations
 
+import errno
 import io
 import json
+import os
+import shutil
 import tempfile
 from copy import deepcopy
 from pathlib import Path
@@ -1322,6 +1325,57 @@ def test_given_a_gate_that_fails_inside_the_workspace_when_tuned_then_the_direct
     assert work.name.startswith("threatlint-rule-")
     assert not work.exists()
     assert list(temp.iterdir()) == []
+
+
+def _workspace_held_open(real_rmtree):
+    """shutil.rmtree as it behaves while Semgrep still holds a handle on the proof workspace (Windows)."""
+
+    def rmtree(path, *args, **options):
+        if not Path(path).name.startswith("threatlint-rule-"):
+            return real_rmtree(path, *args, **options)
+        busy = OSError(errno.EBUSY, "synthetic: the proof workspace is in use", str(path))
+        if options.get("onexc"):
+            return options["onexc"](os.rmdir, path, busy)
+        if options.get("ignore_errors"):
+            return None
+        raise busy
+
+    return rmtree
+
+
+@pytest.mark.parametrize("cleanup", ["succeeds", "fails"])
+def test_given_a_proof_workspace_cleanup_that_fails_when_tuned_then_the_output_and_return_are_unchanged(
+    monkeypatch, tmp_path, cleanup
+):
+    world = legacy(monkeypatch, tmp_path)
+    world.publish_result = "org.js.rule.tuned"
+    temp = tmp_path / "system-temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    if cleanup == "fails":
+        monkeypatch.setattr(shutil, "rmtree", _workspace_held_open(shutil.rmtree))
+
+    result, out = world.tune(LEGACY_REPORT)
+
+    assert out == (
+        PROVEN_LEGACY
+        + "  ✓ Published org-private rule org.js.rule.tuned\n"
+        + LEGACY_CHANGE
+        + "  ✓ Rule tuning verified: org.js.rule.tuned selected in the detection policy\n"
+    )
+    assert result == [
+        {
+            "policy": "Global Policy",
+            "policy_id": "5",
+            "original": "js.rule",
+            "tuned": "org.js.rule.tuned",
+            "mode": "MODE_MONITOR",
+            "original_mode": "MODE_BLOCK",
+        }
+    ]
+    # A failed cleanup leaves the workspace behind rather than failing the tuning.
+    left = [entry.name.startswith("threatlint-rule-") for entry in temp.iterdir()]
+    assert left == ([True] if cleanup == "fails" else [])
 
 
 def test_given_positional_seam_doubles_when_proved_then_only_the_workspace_is_a_keyword(
