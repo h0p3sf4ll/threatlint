@@ -25,8 +25,10 @@
  *   credentials;
  * - removes every *_proxy variable (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY, in any letter case)
  *   from process.env when it loads, so no test inherits a proxy. A test that needs one sets it again.
- *   Under NODE_USE_ENV_PROXY or --use-env-proxy, Node has already built its proxy agent from
- *   HTTP(S)_PROXY before any preload runs, so a process started that way with such a variable is
+ *   Loaded by --require, as the npm scripts do, the guard runs before Node sets up the proxy that
+ *   NODE_USE_ENV_PROXY or --use-env-proxy asks for, so none is built. As defence in depth for a
+ *   startup where Node builds it first (the guard loaded by --import, or another Node startup order),
+ *   the guard then inspects what Node built, and a process with an environment proxy in place is
  *   refused as the guard loads ('use the environment proxy', naming the proxy host).
  *
  * A refusal throws a NetworkAccessBlocked error with code ERR_TEST_NETWORK_BLOCKED (synchronously from
@@ -143,27 +145,36 @@ function isLoopbackName(host) {
   return bare(host).replace(/\.$/, '') === 'localhost' || isLoopbackAddress(host);
 }
 
+const UNDICI_DISPATCHER = Symbol.for('undici.globalDispatcher.1');
+
 /**
- * The proxy Node set up from the environment before this module loaded, or null. With
- * NODE_USE_ENV_PROXY or --use-env-proxy, Node builds its proxy agent before preload modules run and
- * keeps the HTTP(S)_PROXY value it read, so removing the variable later does not stop fetch from
- * sending CONNECT through it, and no lookup is made for the guard to refuse. Names the proxy's host
- * (never its credentials), or the variable when the value is not a URL.
+ * The host of the first http_proxy or https_proxy value (never its credentials), its variable when
+ * the value is not a URL, or null.
  */
-function proxyCapturedAtStartup(env, execArgv) {
-  const flags = [...execArgv, ...(env.NODE_OPTIONS || '').split(/\s+/)];
-  const enabled =
-    Boolean(env.NODE_USE_ENV_PROXY) || flags.some(flag => /^--use-env-proxy(=|$)/.test(flag));
-  if (!enabled) return null;
-  const name = Object.keys(env).find(
-    key => ['http_proxy', 'https_proxy'].includes(key.toLowerCase()) && env[key],
+function proxyHost(variables) {
+  const name = Object.keys(variables).find(
+    key => ['http_proxy', 'https_proxy'].includes(key.toLowerCase()) && variables[key],
   );
   if (name === undefined) return null;
   try {
-    return new URL(env[name]).host || name;
+    return new URL(variables[name]).host || name;
   } catch {
     return name;
   }
+}
+
+/**
+ * The proxy Node built from the environment that removing the variables no longer stops, or null:
+ * undici's global dispatcher (what fetch uses) is an EnvHttpProxyAgent, or an http or https global
+ * agent kept an http(s)_proxy value. Node builds these only for NODE_USE_ENV_PROXY or --use-env-proxy
+ * with a proxy variable set, in whatever spelling it accepts, so the state is read rather than the
+ * settings. Named by the value an agent kept or the variable saved before removal, else the dispatcher.
+ */
+function proxyNodeBuilt({ saved, dispatcher, agents }) {
+  const kept = agents.map(agent => proxyHost(agent?.options?.proxyEnv ?? {})).find(Boolean);
+  if (kept) return kept;
+  if (dispatcher?.constructor?.name !== 'EnvHttpProxyAgent') return null;
+  return proxyHost(saved) ?? 'EnvHttpProxyAgent';
 }
 
 /** True when dns.lookup would ask a resolver: not localhost and not a spelled-out address. */
@@ -180,12 +191,21 @@ function install() {
     return error;
   }
 
-  // Read before the variables go: the refusal for it is raised once the exit report is in place.
-  const capturedProxy = proxyCapturedAtStartup(process.env, process.execArgv);
   // No test inherits a proxy: one on loopback would carry a request past the address check.
+  const saved = {};
   for (const name of Object.keys(process.env)) {
-    if (name.toLowerCase().endsWith('_proxy')) delete process.env[name];
+    if (!name.toLowerCase().endsWith('_proxy')) continue;
+    saved[name] = process.env[name];
+    delete process.env[name];
   }
+  // Read once the variables are gone, and http and https are required only now: an agent built from
+  // here on keeps no proxy. The refusal for one Node built earlier is raised once the exit report is
+  // in place.
+  const builtProxy = proxyNodeBuilt({
+    saved,
+    dispatcher: globalThis[UNDICI_DISPATCHER],
+    agents: [require('node:http').globalAgent, require('node:https').globalAgent],
+  });
 
   /** Wrap the lookup net will use so that every address it answers is checked before net connects. */
   function checkedLookup(lookup) {
@@ -281,10 +301,10 @@ function install() {
     if (!process.exitCode) process.exitCode = 1;
   });
 
-  if (capturedProxy !== null) {
+  if (builtProxy !== null) {
     throw refuse(
       'use the environment proxy',
-      capturedProxy,
+      builtProxy,
       undefined,
       'which Node set up before the guard loaded (unset NODE_USE_ENV_PROXY or --use-env-proxy)',
     );
@@ -295,7 +315,7 @@ function install() {
     NetworkAccessBlocked,
     isLoopbackAddress,
     notLocalPipe,
-    proxyCapturedAtStartup,
+    proxyNodeBuilt,
     // Loaded by --require before any main module: the npm test scripts preload it.
     preloaded: require.main === undefined,
     get refusals() {
