@@ -6,7 +6,9 @@ import argparse
 import os
 import shutil
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
+from types import MappingProxyType
 from typing import Callable
 
 from . import model_providers, models as _models
@@ -67,7 +69,10 @@ def _default_run_model(provider: str, explicit: str | None = "") -> str:
         from .bedrock import DAYBREAK_BLUE_MODEL  # noqa: PLC0415
 
         return DAYBREAK_BLUE_MODEL
-    return spec.default_model
+    if spec.default_model_source == "row":
+        return spec.default_model
+    # No default source, as cli._run_model has no default transport (the registry refuses such a row at import).
+    raise RuntimeError(f"Unknown default model source for {spec.name}: {spec.default_model_source}")
 
 
 def _resolve_agent_file(mode: str) -> tuple[str, Path] | None:
@@ -350,18 +355,20 @@ def _resolve_lmstudio(
 
 # One resolver per registry row, keyed by name (tests/test_model_provider_conformance.py checks the keys).
 # Read only with _RESOLVERS[name] after the registry lookup: there is no default resolver.
-_RESOLVERS: dict[str, _Resolver] = {
-    "lmstudio": _resolve_lmstudio,
-    "openai": _resolve_api_key,
-    "gemini": _resolve_api_key,
-    "claude": _resolve_api_key,
-    "claude-code": _resolve_claude_code,
-    "codex": _resolve_codex,
-    "copilot": _resolve_copilot,
-    "bedrock": _resolve_bedrock,
-    "daybreak": _resolve_daybreak,
-    "daybreak-bedrock": _resolve_daybreak_bedrock,
-}
+_RESOLVERS: Mapping[str, _Resolver] = MappingProxyType(
+    {
+        "lmstudio": _resolve_lmstudio,
+        "openai": _resolve_api_key,
+        "gemini": _resolve_api_key,
+        "claude": _resolve_api_key,
+        "claude-code": _resolve_claude_code,
+        "codex": _resolve_codex,
+        "copilot": _resolve_copilot,
+        "bedrock": _resolve_bedrock,
+        "daybreak": _resolve_daybreak,
+        "daybreak-bedrock": _resolve_daybreak_bedrock,
+    }
+)
 
 
 def _resolve_provider(

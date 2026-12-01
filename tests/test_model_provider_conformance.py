@@ -209,6 +209,14 @@ def test_given_the_resolver_table_when_compared_then_it_has_one_resolver_per_row
     assert run_context._RESOLVERS["daybreak"] is run_context._resolve_daybreak
 
 
+def test_given_the_resolver_table_when_an_entry_is_assigned_then_type_error_is_raised():
+    with pytest.raises(TypeError):
+        run_context._RESOLVERS["openai"] = run_context._resolve_lmstudio
+    with pytest.raises(TypeError):
+        run_context._RESOLVERS["perforce"] = run_context._resolve_api_key
+    assert run_context._RESOLVERS["openai"] is run_context._resolve_api_key
+
+
 # Blocks that can catch the KeyError of a missing resolver and fall through to a default.
 GUARDS = (ast.Try, ast.TryStar, ast.With, ast.AsyncWith)
 
@@ -372,16 +380,17 @@ def test_given_a_fresh_interpreter_when_the_registry_is_imported_then_no_runner_
     assert result.stdout.strip() == "['threatlint', 'threatlint.model_providers']"
 
 
-def test_given_a_row_whose_default_model_source_has_no_branch_when_the_run_model_is_chosen_then_the_row_default_is_returned(
+def test_given_a_row_whose_default_model_source_has_no_branch_when_the_run_model_is_chosen_then_it_raises(
     monkeypatch,
 ):
-    # Defect, pinned as it is today: cli._run_model raises for an unknown transport, but this returns the row
-    # default for an unknown source. The registry refuses such a row at import, so only a synthetic row reaches it.
+    # Like cli._run_model for an unknown transport: no default branch. The registry refuses such a row at import,
+    # so only a synthetic row reaches it; an explicit --model still wins before the source is read.
     spec = model_providers.ModelProvider(
         "synthetic", "Synthetic", "chat", default_model="row-model", default_model_source="weather"
     )
     monkeypatch.setattr(model_providers, "find", lambda name: spec if name == "synthetic" else None)
-    assert run_context._default_run_model("synthetic") == "row-model"
+    with pytest.raises(RuntimeError, match="^Unknown default model source for synthetic: weather$"):
+        run_context._default_run_model("synthetic")
     assert run_context._default_run_model("synthetic", "explicit") == "explicit"
 
 
