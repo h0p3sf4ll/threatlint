@@ -17,6 +17,7 @@
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { builtinModules } = require('node:module');
 const acorn = require('acorn');
@@ -728,5 +729,173 @@ describe('Feature: the layer rules over a synthetic graph', () => {
       unresolvedEdges(graph).map(edge => edge.target),
       ['lib/missing.cjs'],
     );
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The rules applied to the real tree, and today's allowlists. Entries only shrink: a stale entry
+// fails until it is removed. A module produced by a verbatim split or rename of a member replaces
+// it in the same commit. See docs/development.md, "Layers and the architecture tests".
+// ---------------------------------------------------------------------------------------------
+
+const WEB = path.resolve(__dirname, '..');
+const ENTRY_FILES = Object.freeze(['server.js', 'web-server.cjs', 'profile-worker.cjs']);
+
+// Each allowed cycle (lazy requires included): the modules sorted, one per line, and its reason.
+// prettier-ignore
+const ALLOWED_CYCLES = [
+  {
+    reason: 'servicenow.cjs forwards lazily to its family, which reads the exported constants back from the facade',
+    modules: [
+      'lib/servicenow-attachments.cjs',
+      'lib/servicenow-avit-import.cjs',
+      'lib/servicenow-metrics.cjs',
+      'lib/servicenow-queries.cjs',
+      'lib/servicenow-records.cjs',
+      'lib/servicenow-resolve.cjs',
+      'lib/servicenow.cjs',
+    ],
+  },
+];
+
+/** Requires of a route module from outside an entry file or a route mounter. */
+const ALLOWED_ROUTE_EDGES = Object.freeze([
+  {
+    from: 'lib/mcp-workflows.cjs',
+    target: 'lib/routes/design-inputs.cjs',
+    reason:
+      'upload_design_inputs reuses the HTTP parser parseFiles (lazy); moving it was judged of marginal value',
+  },
+  {
+    from: 'lib/mcp-workflows.cjs',
+    target: 'lib/routes/scan-import.cjs',
+    reason:
+      'import_scan_report reuses the HTTP parser parseJsonUpload (lazy); owned by scan-import',
+  },
+]);
+
+/** lib/** plus the entry files and desktop/*.cjs, keyed by forward-slash paths relative to web/. */
+function readWorkbench(web = WEB) {
+  const sources = {};
+  const add = relative => {
+    sources[toPosix(relative)] = fs.readFileSync(path.join(web, relative), 'utf8');
+  };
+  for (const entry of fs.readdirSync(path.join(web, 'lib'), { recursive: true })) {
+    const relative = path.join('lib', String(entry));
+    if (/\.(?:c?js|mjs)$/.test(relative) && fs.statSync(path.join(web, relative)).isFile())
+      add(relative);
+  }
+  for (const file of ENTRY_FILES) add(file);
+  for (const name of fs.readdirSync(path.join(web, 'desktop')))
+    if (name.endsWith('.cjs')) add(path.join('desktop', name));
+  return sources;
+}
+
+function listed(edges) {
+  return edges.map(edge => `  ${describeEdge(edge)}`).join('\n');
+}
+
+describe('Feature: the Workbench layer rules over web/', () => {
+  let cached;
+  const workbench = () => (cached ??= buildGraph(readWorkbench()));
+
+  it('Scenario: Given the scanned tree when only eager edges are followed then there is no cycle', () => {
+    const graph = workbench();
+    const cycles = stronglyConnected(graph, { eagerOnly: true });
+    const edges = cycles.map(cycle =>
+      graph.edges.filter(
+        edge => edge.eager && cycle.includes(edge.from) && cycle.includes(edge.target),
+      ),
+    );
+    assert.deepEqual(
+      cycles,
+      [],
+      `A module that loads must not need itself while loading. Make one of these lazy or move the shared part:\n${edges.map(listed).join('\n\n')}`,
+    );
+  });
+
+  it('Scenario: Given the kernel leaves when their requires are read then each requires only Node built-ins', () => {
+    const violations = kernelViolations(workbench());
+    assert.deepEqual(
+      violations,
+      [],
+      `Kernel leaves (${KERNEL_LEAVES.join(', ')}) require only Node built-ins:\n${listed(violations)}`,
+    );
+  });
+
+  it('Scenario: Given every scanned file when require() and import() are read then each names a literal module', () => {
+    const { computed } = workbench();
+    assert.deepEqual(
+      computed,
+      [],
+      `Computed module names hide edges from review and from this test:\n${computed.map(c => `  ${c.from}:${c.line} (${c.kind})`).join('\n')}`,
+    );
+  });
+
+  it('Scenario: Given every relative require when it is resolved then it names a scanned file', () => {
+    const unresolved = unresolvedEdges(workbench());
+    assert.deepEqual(
+      unresolved,
+      [],
+      `Each relative require names a file, extension included, under the scanned roots:\n${listed(unresolved)}`,
+    );
+  });
+
+  it('Scenario: Given the domain modules when their requires are read then none requires express, ws, zod, the MCP SDK or Auth0', () => {
+    const violations = transportPackageViolations(workbench());
+    assert.deepEqual(
+      violations,
+      [],
+      `Transport packages belong in entry or transport modules (see layerOf); take the value through a parameter instead:\n${listed(violations)}`,
+    );
+  });
+
+  it('Scenario: Given the whole graph, lazy edges included, when cycles are computed then they match ALLOWED_CYCLES exactly', () => {
+    const graph = workbench();
+    const drift = cycleDrift(stronglyConnected(graph), ALLOWED_CYCLES, graph.edges);
+    assert.ok(drift.ok, drift.message());
+  });
+
+  it('Scenario: Given the requires of route modules when checked then only entry files, management-gateway and ALLOWED_ROUTE_EDGES require them', () => {
+    const drift = edgeDrift(routeEdges(workbench()), ALLOWED_ROUTE_EDGES);
+    assert.ok(
+      drift.ok,
+      `Route modules are mounted by entry files and ${ROUTE_MOUNTERS.join(', ')}; domain code takes what it needs from a domain module:\n${drift.message()}`,
+    );
+  });
+
+  it('Scenario: Given the scanned tree when edges are read then the known lazy import() and default-parameter require are seen', () => {
+    const { edges } = workbench();
+    const find = (from, target) => edges.find(edge => edge.from === from && edge.target === target);
+    const pdfjs = find('lib/pdf-text.cjs', 'pdfjs-dist/legacy/build/pdf.mjs');
+    assert.equal(pdfjs?.kind, 'import');
+    assert.equal(pdfjs?.eager, false);
+    const runCli = find('lib/one-pager.cjs', 'lib/python-cli.cjs');
+    assert.equal(runCli?.eager, false);
+    assert.equal(runCli?.internal, true);
+  });
+
+  it('Scenario: Given ALLOWED_CYCLES when it is formatted as a replacement block then the block is the declaration in this file, so a printed block pastes cleanly', () => {
+    assert.ok(fs.readFileSync(__filename, 'utf8').includes(formatCyclesBlock(ALLOWED_CYCLES)));
+  });
+
+  it('Scenario: Given the named exemptions when the tree is scanned then every file they name exists, so a rename cannot leave one behind', () => {
+    const { files } = workbench();
+    const named = [
+      ...KERNEL_LEAVES,
+      ...ROUTE_MOUNTERS,
+      ...ENTRY_FILES,
+      ...ALLOWED_CYCLES.flatMap(entry => entry.modules),
+      ...ALLOWED_ROUTE_EDGES.flatMap(edge => [edge.from, edge.target]),
+    ];
+    assert.deepEqual(
+      named.filter(file => !files.includes(file)),
+      [],
+    );
+    for (const entry of [...ALLOWED_CYCLES, ...ALLOWED_ROUTE_EDGES])
+      assert.ok(
+        entry.reason?.trim(),
+        `every allowlist entry states its reason: ${JSON.stringify(entry)}`,
+      );
   });
 });
