@@ -26,7 +26,8 @@ const {
 const { viewMembers } = require('./servicenow-avit-import.cjs');
 const { replaceReports } = require('./servicenow-attachments.cjs');
 
-// The false-positive codes, read when a closure is about to be sent (see falsePositiveCodes).
+// The false-positive codes from the environment, read when a closure is about to be sent (see
+// falsePositiveCodes). Nothing is fetched from ServiceNow; it stays async so callers await it as before.
 async function falsePositiveChoices() {
   return falsePositiveCodes();
 }
@@ -71,7 +72,7 @@ async function closeAvitAsFalsePositive(
   }
   const members = await viewMembers(instance, headers, [avit], fetchImpl, signal);
   record.inView = members ? members.has(avit) : null;
-  const choices = await falsePositiveChoices(instance, headers, fetchImpl, signal);
+  const choices = await falsePositiveChoices();
   const { attachments } = files.length
     ? await replaceReports(
         instance,
