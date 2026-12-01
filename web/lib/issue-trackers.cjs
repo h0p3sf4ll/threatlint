@@ -1,72 +1,24 @@
 'use strict';
 
+/**
+ * The Issue-management tracker facade. Each operation first asks registry.adapterFor for the adapter of
+ * the saved connection, which refuses an unknown, misspelled, prototype-named or kind-mismatched
+ * provider and re-runs the stored row's save-time scope and host rules, before any URL, header or token
+ * is touched; nothing falls through to another provider's host. The adapters live in ./trackers/ and
+ * their contract is documented in ./trackers/registry.cjs. What stays here is shared by every provider:
+ * the connection save rules, the ticket identity re-check, create retry safety and the closure readback.
+ */
 const { HttpError } = require('./http.cjs');
-const transport = require('./trackers/transport.cjs');
-const { contextFor } = transport;
-const { ORGANIZATION, text, input, segment } = require('./trackers/shared.cjs');
+const { contextFor } = require('./trackers/transport.cjs');
+const { ORGANIZATION, text, input } = require('./trackers/shared.cjs');
 const registry = require('./trackers/registry.cjs');
 
-const { PROVIDERS } = registry;
-/**
- * Providers whose operations run through their adapter in ./trackers/ (registry.adapterFor, which fails
- * closed and re-checks the stored row); the others still use the branches below, behind supported().
- */
-const MIGRATED = Object.freeze([
-  'jira',
-  'github-issues',
-  'azure-boards',
-  'servicenow-avit',
-  'github',
-]);
-function migrated(connection, operation) {
-  return typeof connection?.provider === 'string' && MIGRATED.includes(connection.provider)
-    ? registry.adapterFor(connection, operation)
-    : null;
-}
-/**
- * The static host policy of the providers not yet migrated: the only hosts a request carrying each
- * provider's credential may reach, as literals. storedScope below runs the save-time rules again on
- * every use.
- */
-function hostAllowed(provider, url) {
-  if (url.protocol !== 'https:' || url.port || url.username || url.password) return false;
-  if (provider === 'azure-devops') return url.hostname === 'dev.azure.com';
-  return false;
-}
-/**
- * A saved row is plain text beside its encrypted token and the store does not validate it again on
- * load, so each use re-runs the save-time scope and host rules before the token is sent anywhere.
- */
-function storedScope(connection) {
-  if (
-    connection.provider === 'azure-devops' &&
-    (typeof connection.organization !== 'string' || !ORGANIZATION.test(connection.organization))
-  )
-    throw new HttpError('Use an organization slug, not a URL');
-}
-/**
- * Every exported operation starts here, before any URL, header or token is touched: an unknown,
- * misspelled or prototype-named provider, or one saved with another kind, is refused and never falls
- * through to another provider's host.
- */
-function supported(connection) {
-  const provider =
-    typeof connection?.provider === 'string' &&
-    PROVIDERS.find(item => item.id === connection.provider);
-  if (!provider || connection.kind !== provider.kind)
-    throw new HttpError('Choose a supported connection type and provider');
-  storedScope(connection);
-  return provider;
-}
-/** Ticket operations also refuse the source-control probe entries, which only test a token. */
-function ticketSource(connection) {
-  if (supported(connection).kind !== 'tracker')
-    throw new HttpError('Choose a supported issue source');
-}
+const { PROVIDERS, adapterFor } = registry;
+
 function validateConnection(raw, previous = null) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     throw new HttpError('Enter connection settings');
-  const provider = PROVIDERS.find(item => item.id === raw.provider);
+  const provider = registry.descriptorFor(raw.provider);
   if (!provider || raw.kind !== provider.kind)
     throw new HttpError('Choose a supported connection type and provider');
   if (provider.credentialSource)
@@ -98,42 +50,14 @@ function validateConnection(raw, previous = null) {
   value.token = token;
   if (value.organization && !ORGANIZATION.test(value.organization))
     throw new HttpError('Use an organization slug, not a URL');
-  if (MIGRATED.includes(provider.id)) registry.ADAPTERS[provider.id].validate(value);
+  registry.ADAPTERS[provider.id].validate(value);
   return value;
 }
-function endpoint(connection, suffix) {
-  return 'https://dev.azure.com/' + segment(connection.organization) + suffix;
-}
-function headers(connection) {
-  return {
-    Accept: 'application/json',
-    'User-Agent': 'ThreatLint',
-    Authorization: `Basic ${Buffer.from(`:${connection.token}`).toString('base64')}`,
-  };
-}
-function request(connection, suffix, options = {}, fetchImpl = fetch) {
-  return transport.request(
-    () => ({
-      url: endpoint(connection, suffix),
-      headers: headers(connection),
-      allows: url => hostAllowed(connection.provider, url),
-    }),
-    options,
-    fetchImpl,
-  );
-}
 function externalId(connection, value) {
-  const adapter = migrated(connection, 'externalId');
-  if (adapter) return adapter.externalId(connection, value);
-  ticketSource(connection);
-  throw new HttpError('Choose a supported issue source');
+  return adapterFor(connection, 'externalId').externalId(connection, value);
 }
 async function getIssue(connection, id, { fetchImpl } = {}) {
-  const adapter = migrated(connection, 'getIssue');
-  if (!adapter) {
-    ticketSource(connection);
-    throw new HttpError('Choose a supported issue source');
-  }
+  const adapter = adapterFor(connection, 'getIssue');
   const expected = adapter.externalId(connection, id),
     issue = adapter.normalize(
       connection,
@@ -146,24 +70,12 @@ async function getIssue(connection, id, { fetchImpl } = {}) {
   return issue;
 }
 async function testConnection(connection, { fetchImpl } = {}) {
-  const adapter = migrated(connection, 'testConnection');
-  if (adapter) {
-    await contextFor(adapter, connection, fetchImpl).request(adapter.probeSuffix(connection));
-    return { ok: true };
-  }
-  supported(connection);
-  let suffix;
-  if (connection.provider === 'azure-devops') suffix = '/_apis/projects?$top=1&api-version=7.1';
-  else throw new HttpError('Choose a supported connection type and provider');
-  await request(connection, suffix, {}, fetchImpl);
+  const adapter = adapterFor(connection, 'testConnection');
+  await contextFor(adapter, connection, fetchImpl).request(adapter.probeSuffix(connection));
   return { ok: true };
 }
 async function createIssue(connection, finding, { fetchImpl, onCreated } = {}) {
-  const adapter = migrated(connection, 'createIssue');
-  if (!adapter) {
-    ticketSource(connection);
-    throw new HttpError('Choose a supported issue source');
-  }
+  const adapter = adapterFor(connection, 'createIssue');
   const title = text(`[ThreatLint] ${finding.title}`, 250),
     body = finding.body;
   let response;
@@ -181,11 +93,7 @@ async function createIssue(connection, finding, { fetchImpl, onCreated } = {}) {
   return getIssue(connection, id, { fetchImpl });
 }
 async function closeIssue(connection, id, note, { fetchImpl, onClosed } = {}) {
-  const adapter = migrated(connection, 'closeIssue');
-  if (!adapter) {
-    ticketSource(connection);
-    throw new HttpError('Choose a supported issue source');
-  }
+  const adapter = adapterFor(connection, 'closeIssue');
   const before = await getIssue(connection, id, { fetchImpl });
   if (before.closed) return { ...before, alreadyClosed: true };
   await adapter.close(contextFor(adapter, connection, fetchImpl), connection, id, note, before);
@@ -202,11 +110,7 @@ async function closeIssue(connection, id, note, { fetchImpl, onClosed } = {}) {
 }
 
 function pullFilters(connection, raw = {}) {
-  const adapter = migrated(connection, 'pullFilters');
-  if (!adapter) {
-    ticketSource(connection);
-    throw new HttpError('Choose a supported issue source');
-  }
+  const adapter = adapterFor(connection, 'pullFilters');
   if (
     !raw ||
     typeof raw !== 'object' ||
@@ -224,27 +128,21 @@ async function pullIssues(
   connection,
   { filters, position = null, fetchImpl, signal, serviceNowPage } = {},
 ) {
-  const adapter = migrated(connection, 'pullIssues');
-  if (adapter)
-    return adapter.pullPage(contextFor(adapter, connection, fetchImpl), connection, {
-      filters,
-      selected: adapter.ownFilters ? undefined : pullFilters(connection, filters),
-      position,
-      signal,
-      serviceNowPage,
-    });
-  ticketSource(connection);
-  throw new HttpError('Choose a supported issue source');
+  const adapter = adapterFor(connection, 'pullIssues');
+  return adapter.pullPage(contextFor(adapter, connection, fetchImpl), connection, {
+    filters,
+    selected: adapter.ownFilters ? undefined : pullFilters(connection, filters),
+    position,
+    signal,
+    serviceNowPage,
+  });
 }
 
 /** The closure proof a tracked row stores; only a provider with its own scoped reference has one. */
 function reviewReference(connection, externalId) {
   if (connection.kind !== 'tracker')
     throw new HttpError('Choose a supported connection type and provider');
-  if (typeof connection.provider === 'string' && MIGRATED.includes(connection.provider))
-    return registry.resolve(connection, 'reviewReference').reviewReference(connection, externalId);
-  // A provider without its own closure proof never gets one: an unscoped reference would authorize closure.
-  throw new HttpError('Choose a supported connection type and provider');
+  return registry.resolve(connection, 'reviewReference').reviewReference(connection, externalId);
 }
 
 module.exports = {
