@@ -170,8 +170,21 @@ const AUTH_CONFIG = {
  * - hosted: a signed-in analyst of a company with a hostile display name;
  * - login: signed out (/auth/session 401);
  * - login-chooser: signed in without a company, two organizations to choose from (one hostile).
+ * Any other name throws: a misspelt profile must not quietly render signed out.
  */
+const PROFILES = Object.freeze([
+  'local',
+  'desktop',
+  'hosted',
+  'login',
+  'login-company',
+  'login-chooser',
+]);
+
 function forProfile(name) {
+  if (!PROFILES.includes(name)) {
+    throw new TypeError(`unknown fixture profile '${name}'; profiles are: ${PROFILES.join(', ')}`);
+  }
   const api = { ...API };
   if (name === 'desktop') api['GET /api/config'] = { ...CONFIG, desktop: true };
   if (name === 'local' || name === 'desktop') return { api, auth: {} };
@@ -218,4 +231,4 @@ function forProfile(name) {
   return { api, auth };
 }
 
-module.exports = { PAYLOAD, TEXT_MARKER, API, AGENTS, SKILLS, forProfile };
+module.exports = { PAYLOAD, TEXT_MARKER, API, AGENTS, SKILLS, PROFILES, forProfile };

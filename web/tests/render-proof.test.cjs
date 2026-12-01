@@ -199,6 +199,22 @@ describe('Feature: the rendering proof answers each request the way the servers 
   });
 });
 
+describe('Feature: the proof fixtures answer only the profiles they know', () => {
+  it('Scenario: Given every profile a page names when its fixtures are read then each is known, and an unknown or misspelt name throws and lists the known ones', () => {
+    const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    for (const page of pages.allPages(html)) {
+      assert.ok(fixtures.PROFILES.includes(page.fixtures), page.name);
+      assert.ok(fixtures.forProfile(page.fixtures).api['GET /api/config'], page.name);
+    }
+    for (const name of ['hostd', 'Local', '', undefined]) {
+      assert.throws(
+        () => fixtures.forProfile(name),
+        /unknown fixture profile .*; profiles are: local, desktop, hosted, login, login-company, login-chooser/,
+      );
+    }
+  });
+});
+
 describe('Feature: the proof fixtures keep the shape of the offline harness answers', () => {
   const keys = value =>
     Array.isArray(value) ? keys(value[0] ?? {}) : Object.keys(value ?? {}).sort();
