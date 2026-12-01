@@ -159,10 +159,20 @@ function summary(connection) {
 function assertActive(connection) {
   if (connection.closed) throw failure('SCM_CONNECTION_NOT_FOUND');
 }
+/**
+ * Refuse a provider value that echoes the connection's token: the raw token, its URI encoding, the Base64
+ * 'user:token' pair for the fixed Git Basic usernames below (kept as defence in depth, so another provider's form
+ * is refused too), and the connection's own credentials, its adapter's apiAuthorization and gitAuthorization
+ * values without the scheme word. The forms are derived on each call, so none outlives the token.
+ */
 function assertNonsecret(connection, value) {
   const token = connection.token;
+  if (!token) return value;
+  const adapter = adapterFor(connection.provider);
+  const own = [adapter.apiAuthorization(connection), adapter.gitAuthorization(connection)]
+    .map(authorization => String(authorization).replace(/^\S+ /, ''))
+    .filter(Boolean);
   if (
-    token &&
     [
       token,
       encode(token),
@@ -172,6 +182,7 @@ function assertNonsecret(connection, value) {
       Buffer.from(`x-bitbucket-api-token-auth:${token}`).toString('base64'),
       Buffer.from(`oauth2:${token}`).toString('base64'),
       ...(connection.email ? [Buffer.from(`${connection.email}:${token}`).toString('base64')] : []),
+      ...own,
     ].some(secret => value.includes(secret))
   )
     throw failure('SCM_INVALID_RESPONSE');
@@ -462,8 +473,10 @@ function remember(connection, repositories) {
  *   apiScope(connection, basePath) -> the path every API request must start with, or null for the base path
  *   accept, extraHeaders    the API Accept value and any further API headers
  *   apiAuthorization(connection), gitAuthorization(connection) -> Authorization values
- *   normalize(connection, raw) -> a repository with cloneUrl, or null when excluded. The core then refuses token
- *                           echoes and URLs outside the connection's own origin, for kept repositories only.
+ *   normalize(connection, raw) -> a repository with cloneUrl, or null when excluded. For kept repositories only,
+ *                           the core then refuses any field holding the raw token, its URI encoding, a fixed Git
+ *                           Basic username's pair or this adapter's own apiAuthorization or gitAuthorization
+ *                           credential (assertNonsecret), and a web or clone URL outside the connection's origin.
  *   connect(ctx, connection) loads what proves the token, then sets account and label
  *   repositoryPaging        'pages': the core advances connection.nextPage after each page, capped at MAX_PAGE;
  *                           'traversal': the adapter walks its own state and is exempt from the page cap

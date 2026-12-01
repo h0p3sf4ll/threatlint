@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { SOURCE_MANAGER_CAPABILITIES } = require('../lib/scm.cjs');
+const { loadPatched } = require('./helpers/patched-module.cjs');
 const {
   TOKEN,
   FOREIGN,
@@ -323,6 +324,51 @@ for (const item of SETUPS) {
       );
   });
 }
+
+describe('Feature: The core refuses an echo of any adapter own credential', () => {
+  it(
+    'Scenario: Given a test-only adapter whose Git Basic username is alice, when a kept repository ' +
+      'name embeds its Git credential, then SCM_INVALID_RESPONSE, while the same shape without ' +
+      'the token is listed',
+    async t => {
+      const gitlab = path.join(__dirname, '..', 'lib', 'scm-providers', 'gitlab.cjs');
+      const { createSourceManagers } = loadPatched(
+        path.join(__dirname, '..', 'lib', 'scm.cjs'),
+        [],
+        {
+          requires: {
+            [gitlab]: loadPatched(gitlab, [
+              [
+                "basicAuthorization('oauth2', connection.token)",
+                "basicAuthorization('alice', connection.token)",
+              ],
+            ]),
+          },
+        },
+      );
+      const item = SETUPS.find(entry => entry.name === 'gitlab-com');
+      const alice = { ...item, expect: { ...item.expect, gitUser: 'alice' } };
+      const control = `x${harmless(alice)}`;
+      const listed = await listWith(
+        t,
+        alice,
+        forgedListing(alice, carrying(control)),
+        createSourceManagers,
+      );
+      assert.equal(JSON.stringify(listed.repositories).includes(control), true);
+      await rejectsWith(
+        listWith(
+          t,
+          alice,
+          forgedListing(alice, carrying(`x${gitCredential(alice)}`)),
+          createSourceManagers,
+        ),
+        'SCM_INVALID_RESPONSE',
+        502,
+      );
+    },
+  );
+});
 
 describe('Feature: No source provider reaches another provider origin or credential form', () => {
   it(
