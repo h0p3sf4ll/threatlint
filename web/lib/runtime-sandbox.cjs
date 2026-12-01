@@ -11,6 +11,27 @@ const { redactText } = require('./scan-import.cjs');
 const { HttpError } = require('./http.cjs');
 
 const AUTH = new Set(['none', 'basic', 'bearer', 'cookie', 'api-key', 'headers']);
+const REDACTED = '<redacted credential>';
+
+/** The scope's own credential values, longest first, so a secret that prefixes another leaves no tail. */
+function scopeSecrets(scope) {
+  return [scope.auth, ...scope.roles.map(role => role.auth)]
+    .flatMap(auth =>
+      Object.entries(auth).flatMap(([key, value]) =>
+        key === 'headers'
+          ? Object.values(value)
+          : ['token', 'password', 'cookie', 'value'].includes(key)
+            ? [value]
+            : [],
+      ),
+    )
+    .filter(value => typeof value === 'string' && value)
+    .sort((a, b) => b.length - a.length);
+}
+
+const withoutSecrets = (text, secrets) =>
+  secrets.reduce((value, secret) => value.split(secret).join(REDACTED), String(text ?? ''));
+
 function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn }) {
   const scans = new Map(),
     children = new Map();
@@ -18,22 +39,9 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
   const publicScan = scan => structuredClone(scan);
   const event = (scan, message) => scan.events.push({ at: Date.now(), message });
   function finish(scan, result, scope) {
-    const secrets = [scope.auth, ...scope.roles.map(role => role.auth)]
-      .flatMap(auth =>
-        Object.entries(auth).flatMap(([key, value]) =>
-          key === 'headers'
-            ? Object.values(value)
-            : ['token', 'password', 'cookie', 'value'].includes(key)
-              ? [value]
-              : [],
-        ),
-      )
-      .filter(value => typeof value === 'string' && value);
     let serialized = JSON.stringify(result);
-    for (const value of secrets.sort((a, b) => b.length - a.length))
-      serialized = serialized
-        .split(JSON.stringify(value).slice(1, -1))
-        .join('<redacted credential>');
+    for (const value of scopeSecrets(scope))
+      serialized = serialized.split(JSON.stringify(value).slice(1, -1)).join(REDACTED);
     result = JSON.parse(serialized);
     scan.coverage.cleanup = result.cleanup;
     scan.coverage.isolation = result.isolation;
@@ -234,6 +242,7 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
         });
         scans.set(scan.id, scan);
         children.set(scan.id, child);
+        const secrets = scopeSecrets(scope);
         let pending = '',
           failure = false,
           received = false;
@@ -253,7 +262,7 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
               if (data.stage) event(scan, redactText(data.stage).slice(0, 200));
               if (data.error) {
                 failure = true;
-                event(scan, data.error);
+                event(scan, redactText(withoutSecrets(data.error, secrets)).slice(0, 200));
               }
               if (data.result) {
                 finish(scan, data.result, scope);

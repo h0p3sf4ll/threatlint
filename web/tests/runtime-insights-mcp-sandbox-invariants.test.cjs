@@ -687,20 +687,6 @@ describe('Feature: sandbox redaction hazards, characterized as they are today', 
     assert.equal(scan.nodes[0].status, 'failed');
   });
 
-  it('Scenario: Given a child error line that echoes a scope secret when streamed then the event carries it unredacted', async () => {
-    const { runtime, children } = harness();
-    const auth = SECRET_ROWS.bearer.auth;
-    const { id } = await runtime.start(config({ auth }));
-    const message = `docker build failed with ${auth.token} ${'e'.repeat(300)}`;
-    children[0].stdout.emit('data', line({ error: message }));
-    children[0].emit('close', 1);
-    const scan = runtime.get(id);
-    assert.equal(scan.status, 'failed');
-    // Defect, pinned as it is today: error lines skip the secret redaction, the pattern redaction
-    // and the 200-character bound that stage lines get.
-    assert.equal(scan.events[0].message, message);
-  });
-
   it('Scenario: Given a stage line that echoes a scope secret when streamed then only pattern redaction applies and the secret survives', async () => {
     const { runtime, children } = harness();
     const auth = SECRET_ROWS['api-key'].auth;
@@ -711,5 +697,27 @@ describe('Feature: sandbox redaction hazards, characterized as they are today', 
     // Defect, pinned as it is today: stage lines go through redactText, which matches credential
     // patterns, not the scope's own secret values.
     assert.equal(scan.events[0].message, `probing with ${auth.value}`);
+  });
+});
+
+describe('Feature: sandbox events carry no credential', () => {
+  it('Scenario: Given a child error line that echoes a scope secret and a bearer credential when streamed then both are redacted and the event is bounded', async () => {
+    const { runtime, children } = harness();
+    const auth = SECRET_ROWS.bearer.auth;
+    const { id } = await runtime.start(config({ auth }));
+    const credential = ['error', 'credential', 'synthetic'].join('-');
+    const message = `docker build failed with ${auth.token} as Bearer ${credential} ${'e'.repeat(300)}`;
+    children[0].stdout.emit('data', line({ error: message }));
+    children[0].emit('close', 1);
+    const scan = runtime.get(id);
+    assert.equal(scan.status, 'failed');
+    const event = scan.events[0].message;
+    assert.equal(event.length, 200);
+    assert.equal(event.includes(auth.token), false);
+    assert.equal(event.includes(credential), false);
+    assert.match(
+      event,
+      /^docker build failed with <redacted credential> as Bearer <redacted: \d+ chars, [a-z0-9 -]+> e+$/i,
+    );
   });
 });
