@@ -15,6 +15,13 @@ const SAVED_TOKEN_NAMES = {
   'bitbucket-server': 'Bitbucket Data Center',
   gitlab: 'GitLab',
 };
+// The providers each saved-token CLI command may report. A command missing here owns nothing, so its rows are
+// never read and never borrow another command's token.
+const SAVED_TOKEN_OWNERS = Object.freeze({
+  __proto__: null,
+  bitbucket: Object.freeze(['bitbucket', 'bitbucket-server']),
+  gitlab: Object.freeze(['gitlab']),
+});
 
 function registerSourceRoutes(app, { store, scm, integrations = {} }) {
   const cli = (...args) =>
@@ -295,7 +302,7 @@ function registerSourceRoutes(app, { store, scm, integrations = {} }) {
     } catch {
       status = null;
     }
-    const owned = command === 'gitlab' ? ['gitlab'] : ['bitbucket', 'bitbucket-server'];
+    const owned = SAVED_TOKEN_OWNERS[command] || [];
     return status?.code === 0
       ? savedTargets(status.stdout).filter(target => owned.includes(target.provider))
       : [];

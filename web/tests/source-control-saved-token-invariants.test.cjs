@@ -2,6 +2,8 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
+const { loadPatched } = require('./helpers/patched-module.cjs');
 const { savedTokenRoutes } = require('./helpers/saved-token-routes.cjs');
 
 // Saved logins, CLI output and tokens below are synthetic.
@@ -132,6 +134,51 @@ describe('Feature: Saved-token CLI commands own their providers', () => {
       });
       const rows = await routes.facade.list();
       assert.deepEqual(tokenCommands(routes.commands), []);
+      assert.deepEqual(savedRows(rows), []);
+    },
+  );
+});
+
+const SOURCES = path.join(__dirname, '..', 'lib', 'routes', 'sources.cjs');
+/** sources.cjs with a `gitea` saved-token CLI half added: its status is read and its rows parse, nothing else. */
+function halfAddedCommand(edits = []) {
+  return loadPatched(SOURCES, [
+    [
+      "return ['bitbucket-server', 'gitlab'].includes(item?.provider)",
+      "return ['bitbucket-server', 'gitlab', 'gitea'].includes(item?.provider)",
+    ],
+    [
+      "...(await savedStatus('gitlab'))]",
+      "...(await savedStatus('gitlab')), ...(await savedStatus('gitea'))]",
+    ],
+    ...edits,
+  ]).registerSourceRoutes;
+}
+
+describe('Feature: A saved-token command or provider sources.cjs does not know fails closed', () => {
+  it(
+    'Scenario: Given a status command with no ownership entry that lists gitea, Bitbucket Cloud ' +
+      'and Data Center targets, when listing, then none of its rows is used and no token is read',
+    async t => {
+      const routes = savedTokenRoutes(t, {
+        registerSourceRoutes: halfAddedCommand(),
+        status: {
+          gitea: [
+            { provider: 'gitea', baseUrl: 'https://gitea.example' },
+            { provider: 'bitbucket', workspace: 'acme' },
+            { provider: 'bitbucket-server', baseUrl: 'https://bb.example' },
+          ],
+        },
+        tokens: {
+          'bitbucket token --workspace acme': 'a'.repeat(40),
+          'bitbucket token --base-url https://bb.example': 'b'.repeat(40),
+          'bitbucket token --base-url https://gitea.example': 'c'.repeat(40),
+        },
+      });
+      const rows = await routes.facade.list();
+      assert.equal(routes.commands.includes('gitea status --json'), true);
+      assert.deepEqual(tokenCommands(routes.commands), []);
+      assert.deepEqual(routes.connects, []);
       assert.deepEqual(savedRows(rows), []);
     },
   );
