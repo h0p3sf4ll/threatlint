@@ -1399,6 +1399,13 @@ describe('Feature: the decoded Basic pair of a headers profile is a secret', () 
       ),
       `dev:${String.fromCharCode(0xfffd)}x and ${String.fromCharCode(0xfffd)}x`,
     ],
+    // As in the bridge's b64decode(validate=True): '=' only at the end, and never one character past a quartet.
+    ["Base64 with '=' before its last character", 'ZGV2Og==ZGV2', 'dev:'],
+    [
+      'Base64 one character longer than a multiple of four',
+      `${Buffer.from('dev:s3cre').toString('base64')}A`,
+      'dev:s3cre and s3cre',
+    ],
   ]) {
     it(`Scenario: Given a headers profile whose Authorization value is 'Basic' and ${label} when the result echoes what a lenient decoder would read then nothing more is redacted and the scan completes`, async () => {
       const { runtime, children } = harness();
