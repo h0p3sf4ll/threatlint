@@ -15,11 +15,12 @@ import urllib.parse
 
 from threatlint import one_pager, report_document, servicenow as sn
 from threatlint.avit_report import ResolveError
+from threatlint.servicenow_report_names import fp_review_pattern
 from threatlint.servicenow_table import TABLE_NAME as _TABLE, is_sys_id, record_url
 
 
 _ISST = re.compile(r"ISST\d{7,15}")
-_REPORT = re.compile(r"(AVIT\d{7,15})-threatlint-fp-review(?:-\d{8}T\d{12}Z)?\.(?:pdf|docx)")
+_REPORT = fp_review_pattern()
 _PAGE = 200
 _MAX_PAGES = 20
 _FIELD_NAMES = {
@@ -411,7 +412,7 @@ def summarize(instance: str, token: str, record: dict, outcomes: list[dict]) -> 
         match = _REPORT.fullmatch(name)
         if (
             not match
-            or match.group(1) != item["avit"]
+            or match["number"] != item["avit"]
             or not isinstance(content, bytes)
             or not report_document.matches(name, content)
         ):
