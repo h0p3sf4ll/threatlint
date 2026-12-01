@@ -1,8 +1,10 @@
-"""Keep every test away from the developer's real ~/.threatlint settings, GitHub credentials and the network."""
+"""Keep every test away from the developer's real ~/.threatlint settings, GitHub credentials, OS keyring and the
+network."""
 
 import ipaddress
 import os
 import socket
+import sys
 import urllib.request
 
 import pytest
@@ -162,6 +164,33 @@ def network_guard(monkeypatch):
         pytest.fail(
             f"the test tried to reach the network and must fake the transport: {guard.blocked}"
         )
+
+
+class _KeyringGuard:
+    """Hides the real `keyring` package: `import keyring` raises ImportError, so every store takes its no-keyring path.
+
+    A credential store reads the optional `keyring` package when its own kill switch is not set, and the switches
+    differ by store (THREATLINT_NO_KEYRING, THREATLINT_PROFILE_WORKER). Where the package is installed with a working
+    backend, a test that saved a synthetic credential would write it into the developer's Credential Manager,
+    Keychain or Secret Service, overwriting a real entry of that name.
+    """
+
+    def install(self, monkeypatch):
+        # A None entry in sys.modules makes the import fail without searching sys.path. A test that installs its own
+        # fake with monkeypatch.setitem(sys.modules, "keyring", fake) replaces this entry for its own run.
+        monkeypatch.setitem(sys.modules, "keyring", None)
+
+
+@pytest.fixture(autouse=True)
+def keyring_guard(monkeypatch):
+    """No test reaches the OS keyring: the real `keyring` package cannot be imported while a test runs.
+
+    A test that installs its own fake `keyring` module in sys.modules still reaches its fake, and sys.modules is
+    restored when the test ends. Not covered: child processes, which import whatever their own sys.path offers.
+    """
+    guard = _KeyringGuard()
+    guard.install(monkeypatch)
+    return guard
 
 
 @pytest.fixture
