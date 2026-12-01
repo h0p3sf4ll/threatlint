@@ -4,11 +4,58 @@
 // web/tests/ui-events.json. These scenarios specify the static scanner that reads the scripts
 // and the check that holds the catalogue to the code.
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { checkCatalogue, scanScript, scanTestNames } = require('./helpers/ui-events.cjs');
+const { checkCatalogue, scanIpc, scanScript, scanTestNames } = require('./helpers/ui-events.cjs');
 
 const only = (source, options) => scanScript(source, 'page.js', options);
+
+const WEB = path.join(__dirname, '..');
+const PUBLIC = path.join(WEB, 'public');
+const catalogue = JSON.parse(fs.readFileSync(path.join(__dirname, 'ui-events.json'), 'utf8'));
+const read = file => fs.readFileSync(file, 'utf8');
+const listed = (dir, extension) =>
+  fs
+    .readdirSync(dir)
+    .filter(name => name.endsWith(extension))
+    .sort();
+
+/** Scans every script in web/public; edit(file, source) may change a source in memory. */
+function publicScans(edit = (_file, source) => source) {
+  return listed(PUBLIC, '.js').map(file =>
+    scanScript(edit(file, read(path.join(PUBLIC, file))), file, {
+      relays: catalogue.relays[file] || [],
+    }),
+  );
+}
+
+const desktopIpc = () =>
+  ['main.cjs', 'preload.cjs'].flatMap(file => scanIpc(read(path.join(WEB, 'desktop', file)), file));
+
+/** Event names and text of the web/tests files, keyed by file name, for pinnedBy. */
+function testFiles() {
+  const names = {};
+  const text = {};
+  const problems = [];
+  for (const file of listed(__dirname, '.cjs')) {
+    if (file === path.basename(__filename)) continue;
+    text[file] = read(path.join(__dirname, file));
+    const found = scanTestNames(text[file], file);
+    names[file] = [...new Set(found.names.map(item => item.name))];
+    problems.push(...found.problems);
+  }
+  return { names, text, problems };
+}
+
+const realCheck = (scans = publicScans()) =>
+  checkCatalogue(catalogue, { scans, ipc: desktopIpc(), tests: testFiles() });
+
+const disagree = problems =>
+  'The front-end events and web/tests/ui-events.json disagree. Each line names the file:line ' +
+  'or the entry and what to edit; a commit that moves, adds or removes a dispatch or listen ' +
+  `site edits the entry in the same commit:\n${problems.join('\n')}`;
 
 describe('Feature: the scanner finds threatlint dispatch and listen sites on document', () => {
   it(
@@ -424,6 +471,42 @@ describe('Feature: the name reader sees the event names tests write and build', 
         read.problems.map(problem => problem.split(' ')[0]),
         ['x.test.cjs:1', 'x.test.cjs:2'],
       );
+    },
+  );
+});
+
+describe('Feature: web/tests/ui-events.json documents every front-end event as it is today', () => {
+  it(
+    'Scenario: Given the scripts in web/public, the desktop IPC code and the tests, when ' +
+      'checked against the catalogue, then there is no problem',
+    () => {
+      const problems = realCheck();
+      assert.deepEqual(problems, [], disagree(problems));
+    },
+  );
+
+  it('Scenario: Given the pages in web/public, when read, then none names a threatlint: event', () => {
+    for (const file of listed(PUBLIC, '.html')) {
+      assert.equal(read(path.join(PUBLIC, file)).includes('threatlint:'), false, file);
+    }
+  });
+
+  it(
+    'Scenario: Given the real app.js with one listened name renamed in memory, when checked, ' +
+      'then the unknown name and the entry nobody hears any more are both reported',
+    () => {
+      const scans = publicScans((file, source) =>
+        file === 'app.js'
+          ? source.replace(
+              "addEventListener('threatlint:open-report'",
+              "addEventListener('threatlint:open-reports'",
+            )
+          : source,
+      );
+      const problems = realCheck(scans).join('\n');
+      assert.match(problems, /^app\.js:\d+ listens for threatlint:open-reports, which is not/m);
+      assert.match(problems, /^threatlint:open-report is never heard/m);
+      assert.match(problems, /^threatlint:open-report: "listeners" is \["app\.js"\]/m);
     },
   );
 });

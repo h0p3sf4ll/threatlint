@@ -1,0 +1,515 @@
+{
+  "description": "The Workbench front end's threatlint:* events: CustomEvents that the classic scripts in web/public dispatch on document and hear on document, delivered synchronously in dispatch order. One entry per event says who dispatches it, who listens and the shape of its detail. Any script on the page can dispatch any of these events, so each listener checks what it receives, and the server enforces roles, permissions and workspaces. A check in the page is input validation or a UI hint, never a security control.",
+  "checkedBy": "web/tests/ui-events-catalogue.test.cjs, which scans web/public/*.js, web/desktop/main.cjs and preload.cjs, and the web/tests and web/scripts files.",
+  "checked": [
+    "the set of event names equals the names dispatched and heard in web/public",
+    "dispatchers and listeners: the exact, sorted file lists",
+    "detail: null, the top-level keys sent at every dispatch site, or $passThrough for an object passed whole",
+    "bubbles",
+    "relays: helpers that dispatch their first argument as the name",
+    "ipcChannels: the desktop IPC channel names, and an ipc note on an event that shares one",
+    "pinnedBy: each test file exists and names the event, by literal or by a threatlint:${name} loop over short names",
+    "listenerChecks: each kind is input-validation or ui-hint, each input-validation names a scenario found in its file, each ui-hint names the server route that enforces it",
+    "every threatlint:name a test or script writes is catalogued (desktop tests: an IPC channel)",
+    "entries in alphabetical order"
+  ],
+  "proseOnly": [
+    "kind",
+    "summary",
+    "the descriptions of detail keys and of nested fields",
+    "repeats",
+    "sensitive",
+    "untrusted (a reviewer's aid that lists fields holding text from repositories, scanners, models or servers; not a guarantee that the list is complete)",
+    "ipc",
+    "note",
+    "listenerChecks[].check and server"
+  ],
+  "relays": {
+    "review-source.js": ["emit"]
+  },
+  "ipcChannels": {
+    "threatlint:choose-repository": "Desktop File menu to renderer: main.cjs sends it and preload.cjs hands it to the shell's onChooseRepository callback. Also the name of a DOM event (see its entry).",
+    "threatlint:select-findings": "Renderer to main: preload.cjs invokes the native findings-file picker.",
+    "threatlint:select-repository": "Renderer to main: preload.cjs invokes the native repository picker."
+  },
+  "events": {
+    "threatlint:ask": {
+      "kind": "handoff",
+      "summary": "Opens a question in the Ask Threatlint view about a report, a finding or a runtime scan. Both dispatchers show the chat view first.",
+      "dispatchers": ["app.js", "operations.js"],
+      "listeners": ["chat.js"],
+      "detail": {
+        "context": "What the question is about: { type: 'report' | 'finding' | 'scan', reportId, findingId or scanId, label }.",
+        "question": "The prefilled question text."
+      },
+      "bubbles": false,
+      "untrusted": ["context.label"],
+      "pinnedBy": ["ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:asked": {
+      "kind": "notice",
+      "summary": "chat.js sent a question. The shell stores threatlint.asked in preferences storage and republishes context, so onboarding marks its last step.",
+      "dispatchers": ["chat.js"],
+      "listeners": ["app.js"],
+      "detail": null,
+      "bubbles": false,
+      "pinnedBy": ["ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:attach-review-servicenow": {
+      "kind": "handoff",
+      "summary": "The report reader's attach button hands the open report to the ServiceNow attachment flow in scan-import.js.",
+      "dispatchers": ["app.js"],
+      "listeners": ["scan-import.js"],
+      "detail": {
+        "$passThrough": "The whole open report (the shell's state.report) as the server returned it."
+      },
+      "bubbles": false,
+      "untrusted": ["the whole report"],
+      "pinnedBy": ["ui-operations-satellites-invariants.test.cjs"]
+    },
+    "threatlint:chat-event": {
+      "kind": "relay",
+      "summary": "The shell relays the runner's chat_start, chat_chunk, chat_tool, chat_complete and chat_error events to chat.js. Runner events of other types never reach it.",
+      "dispatchers": ["app.js"],
+      "listeners": ["chat.js"],
+      "detail": {
+        "$passThrough": "The runner event as parsed from the socket message: { type, ... }."
+      },
+      "bubbles": false,
+      "untrusted": ["the whole event (model output)"],
+      "pinnedBy": ["ui-shell-invariants.test.cjs", "ui-shell-pages-invariants.test.cjs"]
+    },
+    "threatlint:choose-repository": {
+      "kind": "command",
+      "summary": "The repository picker asks the shell to open a repository: the repository dialog in the web build, the native picker on desktop.",
+      "dispatchers": ["review-source.js"],
+      "listeners": ["app.js"],
+      "detail": {
+        "add": "true adds the repository to the selection; anything else replaces it."
+      },
+      "bubbles": false,
+      "ipc": "A desktop IPC channel has the same name. The File menu sends it, and preload.cjs calls the shell's chooseRepository directly through onChooseRepository, never through this document event. Renaming one does not rename the other.",
+      "pinnedBy": ["review-source-ui.test.cjs", "ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:configure-review": {
+      "kind": "command",
+      "summary": "Specialist workflows set the review pipeline to these specialists, and the shell shows the Workbench.",
+      "dispatchers": ["specialist-workflows.js"],
+      "listeners": ["app.js"],
+      "detail": {
+        "agents": "Specialist ids."
+      },
+      "bubbles": false,
+      "listenerChecks": [
+        {
+          "kind": "input-validation",
+          "check": "agents must be a non-empty array of known specialist ids",
+          "pinnedBy": {
+            "file": "ui-shell-invariants.test.cjs",
+            "scenario": "Given configure-review details without known specialists"
+          }
+        },
+        {
+          "kind": "ui-hint",
+          "check": "refused when profile.permissions.review is false",
+          "server": "The hosted gateway refuses the runner WebSocket upgrade without review permission (web/lib/gateway/worker-proxy.cjs)."
+        },
+        {
+          "kind": "ui-hint",
+          "check": "refused while a review runs, so the page's selection stays steady",
+          "server": "The runner refuses a second run_pipeline on the same connection (web/lib/socket.cjs)."
+        }
+      ],
+      "pinnedBy": ["ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:context": {
+      "kind": "state",
+      "summary": "The shell's snapshot of the workspace, the selection, the run state and the model settings, broadcast to every listener at once.",
+      "dispatchers": ["app.js"],
+      "listeners": [
+        "chat.js",
+        "finding-intelligence.js",
+        "management.js",
+        "operations.js",
+        "review-source.js",
+        "scan-import.js",
+        "scanners.js",
+        "security-platform.js",
+        "specialist-workflows.js",
+        "two-shell.js",
+        "unified-workflows.js"
+      ],
+      "detail": {
+        "connected": "Whether the runner socket is open.",
+        "initialized": "true once the shell has finished loading.",
+        "models": "Display only: { review, chat } model labels.",
+        "ran": "Whether the open workspace has saved reports.",
+        "ready": "Whether the chosen model is ready to run.",
+        "reports": "The number of saved reports for the open workspace.",
+        "running": "Whether a review is running.",
+        "session": "{ id, repoPath, provenance } of the open workspace, or null.",
+        "settings": "provider, model, lmstudioUrl and lmstudioModel, plus the selected provider's session key fields (for example openaiApiKey).",
+        "socket": "The live runner WebSocket, or null. Consumers send on it.",
+        "targets": "The selected workspaces, each { id, repoPath, provenance }.",
+        "workspaces": "Every known workspace, each { id, repoPath, provenance }."
+      },
+      "bubbles": false,
+      "repeats": "Published on every renderPipeline and updateRunControls call, after each reports refresh, on asked and on every request-context, which is answered with a broadcast to all listeners, not a reply to the requester. Two requests with nothing changed give two distinct snapshots with equal content. agent_start, agent_skipped and agent_error publish one context each, synchronously; agent_complete publishes one at once and a second after its reports request resolves; text_chunk publishes none. Listeners must stay cheap and idempotent.",
+      "sensitive": [
+        "settings: the selected provider's session API key",
+        "socket: the live runner connection"
+      ],
+      "untrusted": ["session.repoPath", "session.provenance", "targets[].repoPath", "workspaces[].repoPath"],
+      "note": "Frozen at the top level only. The comment above publishContext in app.js says credentials go only to the runner socket, but settings carries the selected provider's session key to every listener.",
+      "pinnedBy": [
+        "review-source-ui.test.cjs",
+        "ui-shell-consumers-invariants.test.cjs",
+        "ui-shell-invariants.test.cjs",
+        "ui-shell-pages-invariants.test.cjs"
+      ]
+    },
+    "threatlint:credentials-loaded": {
+      "kind": "notice",
+      "summary": "AWS Parameter Store loading finished. The shell forgets the session credentials those variables replace and reloads its config and the saved ServiceNow settings.",
+      "dispatchers": ["aws-parameters.js"],
+      "listeners": ["app.js"],
+      "detail": {
+        "keys": "The names of the environment variables that were loaded, for example OPENAI_API_KEY. Names only, never values."
+      },
+      "bubbles": false,
+      "pinnedBy": ["ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:design-inputs": {
+      "kind": "notice",
+      "summary": "The design inputs changed (an upload started, finished or was removed). The shell re-evaluates its run controls and republishes context.",
+      "dispatchers": ["design-inputs.js"],
+      "listeners": ["app.js"],
+      "detail": null,
+      "bubbles": false,
+      "pinnedBy": ["design-inputs-ui.test.cjs"]
+    },
+    "threatlint:intelligence-updated": {
+      "kind": "notice",
+      "summary": "The security platform page recorded new evidence. Finding intelligence reloads its overview when a workspace is open and its view is showing.",
+      "dispatchers": ["security-platform.js"],
+      "listeners": ["finding-intelligence.js"],
+      "detail": null,
+      "bubbles": false,
+      "pinnedBy": ["finding-intelligence-ui.test.cjs"]
+    },
+    "threatlint:navigate": {
+      "kind": "command",
+      "summary": "Asks the shell to show a view. The sonarreview and dojoreview aliases also dispatch triage-source before the view event.",
+      "dispatchers": ["insights.js", "management.js", "operations.js", "scanners.js", "unified-workflows.js"],
+      "listeners": ["app.js"],
+      "detail": {
+        "view": "A view name from the shell's title table."
+      },
+      "bubbles": false,
+      "listenerChecks": [
+        {
+          "kind": "input-validation",
+          "check": "names outside the title table, prototype keys included, are ignored",
+          "pinnedBy": {
+            "file": "ui-shell-invariants.test.cjs",
+            "scenario": "Given view names that are not in the title table"
+          }
+        }
+      ],
+      "pinnedBy": ["ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:open-report": {
+      "kind": "command",
+      "summary": "Opens a saved report in the Findings reader, switching to its workspace first when no review runs.",
+      "dispatchers": ["scan-import.js", "scanners.js", "two-shell.js"],
+      "listeners": ["app.js"],
+      "detail": {
+        "previewUrl": "The report's /api/report/... URL.",
+        "sessionId": "The workspace that holds the report; optional."
+      },
+      "bubbles": false,
+      "untrusted": ["previewUrl", "sessionId"],
+      "listenerChecks": [
+        {
+          "kind": "input-validation",
+          "check": "previewUrl must be a string that starts with /api/report/ (a string prefix: dot segments after it pass, as pinned)",
+          "pinnedBy": {
+            "file": "ui-shell-invariants.test.cjs",
+            "scenario": "Given previewUrls outside /api/report/"
+          }
+        }
+      ],
+      "pinnedBy": ["ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:report-deleted": {
+      "kind": "notice",
+      "summary": "A saved report was deleted. scan-import.js drops it from its import job when the job points at it.",
+      "dispatchers": ["app.js"],
+      "listeners": ["scan-import.js"],
+      "detail": {
+        "reportId": "The deleted report's id."
+      },
+      "bubbles": false,
+      "pinnedBy": ["ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:request-context": {
+      "kind": "request",
+      "summary": "Asks the shell to publish threatlint:context now. Each consumer sends one when it wires. One sent before the shell has wired its listeners, while /api/model-preferences is pending, gets no answer; the shell's first render publishes context right after that request settles, whether it succeeds or fails.",
+      "dispatchers": [
+        "chat.js",
+        "finding-intelligence.js",
+        "operations.js",
+        "review-source.js",
+        "scan-import.js",
+        "scanners.js",
+        "security-platform.js",
+        "specialist-workflows.js",
+        "two-shell.js",
+        "unified-workflows.js"
+      ],
+      "listeners": ["app.js"],
+      "detail": null,
+      "bubbles": false,
+      "repeats": "Every request is answered with a broadcast to all context listeners.",
+      "pinnedBy": ["ui-operations-invariants.test.cjs", "ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:resolve-selection": {
+      "kind": "handoff",
+      "summary": "The report reader's resolve button hands the selected, imported findings to the evidence view for a bulk resolution.",
+      "dispatchers": ["app.js"],
+      "listeners": ["finding-intelligence.js"],
+      "detail": {
+        "findings": "The selected revision findings.",
+        "overview": "The evidence overview that the sync returned.",
+        "session": "The full session record of the report's workspace, wider than context's session."
+      },
+      "bubbles": false,
+      "untrusted": ["findings", "overview", "session.repoPath"],
+      "listenerChecks": [
+        {
+          "kind": "input-validation",
+          "check": "ignored unless session.id, overview and a non-empty findings array are present",
+          "pinnedBy": {
+            "file": "finding-intelligence-ui.test.cjs",
+            "scenario": "Given incomplete resolve-selection details"
+          }
+        }
+      ],
+      "note": "The dispatch side (the report-resolve-selected button) is not pinned.",
+      "pinnedBy": ["finding-intelligence-ui.test.cjs"]
+    },
+    "threatlint:review-targets": {
+      "kind": "command",
+      "summary": "The repository picker sets the review selection, and the shell opens the first target.",
+      "dispatchers": ["review-source.js"],
+      "listeners": ["app.js"],
+      "detail": {
+        "replace": "Always sent. The shell ignores it and always replaces the selection.",
+        "sessionIds": "Workspace ids."
+      },
+      "bubbles": false,
+      "listenerChecks": [
+        {
+          "kind": "input-validation",
+          "check": "ids that are not strings are dropped",
+          "pinnedBy": {
+            "file": "ui-shell-invariants.test.cjs",
+            "scenario": "review-targets arrives with non-string ids"
+          }
+        },
+        {
+          "kind": "ui-hint",
+          "check": "refused while a review runs, so the page's selection stays steady",
+          "server": "The runner refuses a second run_pipeline on the same connection (web/lib/socket.cjs)."
+        }
+      ],
+      "pinnedBy": ["review-source-ui.test.cjs", "ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:runtime-evidence": {
+      "kind": "handoff",
+      "summary": "The Runtime page hands a finished scan's evidence snapshot to the shell as the runtime reviewer's attachment.",
+      "dispatchers": ["operations.js"],
+      "listeners": ["app.js"],
+      "detail": {
+        "content": "The redacted, allowlisted snapshot as JSON text, under 5 MB in UTF-8.",
+        "name": "Always runtime-evidence.json."
+      },
+      "bubbles": true,
+      "untrusted": ["content"],
+      "listenerChecks": [
+        {
+          "kind": "input-validation",
+          "check": "the attachment's type, emptiness and encoded size are checked before it is attached",
+          "pinnedBy": {
+            "file": "ui-shell-invariants.test.cjs",
+            "scenario": "Given attachments the shell must refuse"
+          }
+        }
+      ],
+      "note": "Dispatched with bubbles true, although no window listener exists. With no open workspace, a refused attachment's toast is overwritten and the pipeline still changes (pinned as a defect).",
+      "pinnedBy": ["ui-operations-invariants.test.cjs", "ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:scanimport-job": {
+      "kind": "notice",
+      "summary": "scan-import.js publishes its import job each time it renders an import result. The shell refreshes sessions and reports when the job is done, and scanners.js offers posting the finished import.",
+      "dispatchers": ["scan-import.js"],
+      "listeners": ["app.js", "scanners.js"],
+      "detail": {
+        "$passThrough": "The import job as the server returned it: { id, status, sessionId, reportId, ... }."
+      },
+      "bubbles": false,
+      "repeats": "Once per rendered import result.",
+      "untrusted": ["the whole job"],
+      "pinnedBy": ["ui-operations-satellites-invariants.test.cjs"]
+    },
+    "threatlint:settings-open": {
+      "kind": "command",
+      "summary": "Asks the shell to open Settings at a section. The shell then announces the section with settings-section.",
+      "dispatchers": ["management.js", "operations.js", "review-source.js", "two-shell.js"],
+      "listeners": ["app.js"],
+      "detail": {
+        "section": "A settings section name."
+      },
+      "bubbles": false,
+      "listenerChecks": [
+        {
+          "kind": "input-validation",
+          "check": "a section outside the shell's list scrolls to the model card; its raw name is still announced",
+          "pinnedBy": {
+            "file": "ui-shell-invariants.test.cjs",
+            "scenario": "when settings-open arrives, then an unknown section"
+          }
+        }
+      ],
+      "pinnedBy": ["review-source-ui.test.cjs", "ui-operations-invariants.test.cjs", "ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:settings-section": {
+      "kind": "command",
+      "summary": "Picks the Settings category in management.js. The shell dispatches it with the raw, unmapped section it opened; insights.js and unified-workflows.js dispatch it directly, without the shell's section list in front.",
+      "dispatchers": ["app.js", "insights.js", "unified-workflows.js"],
+      "listeners": ["management.js"],
+      "detail": {
+        "section": "A settings section name, for example integrations or tracker-github."
+      },
+      "bubbles": false,
+      "listenerChecks": [
+        {
+          "kind": "input-validation",
+          "check": "a section outside management.js's lists picks the general category",
+          "pinnedBy": {
+            "file": "ui-management-insights-management-invariants.test.cjs",
+            "scenario": "Given settings-section sent directly"
+          }
+        }
+      ],
+      "pinnedBy": ["ui-management-insights-management-invariants.test.cjs", "ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:source-activated": {
+      "kind": "notice",
+      "summary": "Management activated a saved connection. The Sources page lists and activates its connections again.",
+      "dispatchers": ["management.js"],
+      "listeners": ["operations.js"],
+      "detail": {
+        "connectionId": "The activated live connection's id."
+      },
+      "bubbles": false,
+      "note": "The dispatch side is not pinned.",
+      "pinnedBy": ["ui-operations-invariants.test.cjs"]
+    },
+    "threatlint:ticket-create": {
+      "kind": "handoff",
+      "summary": "The report reader's ticket button hands a finding to management.js, which loads connections and opens the create-ticket dialog.",
+      "dispatchers": ["app.js"],
+      "listeners": ["management.js"],
+      "detail": {
+        "findingId": "The finding's id in the report.",
+        "reportId": "The report's id.",
+        "sessionId": "The report's workspace, else the open one."
+      },
+      "bubbles": false,
+      "pinnedBy": ["ui-management-insights-management-invariants.test.cjs", "ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:toast": {
+      "kind": "command",
+      "summary": "Shows a toast in the shell, as text. Five scripts have their own one-line helper that dispatches it.",
+      "dispatchers": ["design-inputs.js", "management.js", "scan-import.js", "scanners.js", "sidekick.js"],
+      "listeners": ["app.js"],
+      "detail": {
+        "error": "true for an error toast.",
+        "message": "The text to show."
+      },
+      "bubbles": false,
+      "untrusted": ["message"],
+      "pinnedBy": ["design-inputs-ui.test.cjs", "ui-management-insights-sidekick-invariants.test.cjs"]
+    },
+    "threatlint:triage-accepted": {
+      "kind": "handoff",
+      "summary": "Unified workflows hand an accepted scan-report import to scan-import.js, which follows the job.",
+      "dispatchers": ["unified-workflows.js"],
+      "listeners": ["scan-import.js"],
+      "detail": {
+        "$passThrough": "The import job the server accepted."
+      },
+      "bubbles": false,
+      "untrusted": ["the whole job"],
+      "pinnedBy": ["ui-operations-satellites-invariants.test.cjs"]
+    },
+    "threatlint:triage-source": {
+      "kind": "command",
+      "summary": "The shell's sonarreview and dojoreview aliases choose the triage source in unified-workflows.js, before the view event.",
+      "dispatchers": ["app.js"],
+      "listeners": ["unified-workflows.js"],
+      "detail": {
+        "source": "sonar or dojo."
+      },
+      "bubbles": false,
+      "pinnedBy": ["ui-markup-styles-runtime-invariants.test.cjs", "ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:view": {
+      "kind": "state",
+      "summary": "The shell announces the view it showed. app.js also hears its own event.",
+      "dispatchers": ["app.js"],
+      "listeners": [
+        "app.js",
+        "aws-parameters.js",
+        "chat.js",
+        "finding-intelligence.js",
+        "insights.js",
+        "management.js",
+        "scan-import.js",
+        "scanners.js",
+        "security-platform.js",
+        "sidekick.js",
+        "two-shell.js",
+        "unified-workflows.js"
+      ],
+      "detail": {
+        "view": "The view name that is now showing."
+      },
+      "bubbles": false,
+      "repeats": "Fires on every showView, also for the view that is already showing.",
+      "pinnedBy": ["ui-markup-styles-runtime-invariants.test.cjs", "ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:workspace": {
+      "kind": "handoff",
+      "summary": "The Sources page hands a finished checkout to the shell, which refreshes sessions, opens the workspace, shows the Workbench and names the handed-off path in a toast.",
+      "dispatchers": ["operations.js"],
+      "listeners": ["app.js"],
+      "detail": {
+        "repoPath": "The checkout's path, as the server returned it.",
+        "sessionId": "The checkout's workspace id."
+      },
+      "bubbles": true,
+      "untrusted": ["repoPath"],
+      "listenerChecks": [
+        {
+          "kind": "ui-hint",
+          "check": "refused while a review runs, so the page's selection stays steady",
+          "server": "The runner refuses a second run_pipeline on the same connection (web/lib/socket.cjs)."
+        }
+      ],
+      "note": "Dispatched with bubbles true, although no window listener exists.",
+      "pinnedBy": ["ui-operations-invariants.test.cjs", "ui-shell-invariants.test.cjs"]
+    }
+  }
+}
