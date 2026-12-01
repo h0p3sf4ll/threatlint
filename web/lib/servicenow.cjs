@@ -7,24 +7,17 @@
  * Credentials arrive per run from the UI (session memory) or the local AWS CLI and are never stored.
  */
 
-const { execFile } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
-const { promisify } = require('node:util');
 const { HttpError } = require('./http.cjs');
 const { readServiceNow } = require('./threatlint-config.cjs');
 const { ENV: ORG_ENV, orgValue } = require('./org-config.cjs');
 
-const execFileAsync = promisify(execFile);
 const { dispositionState, CONSERVATIVE_NOTE } = require('./finding-disposition.cjs');
 // Loaded on first use: semgrep-preflight.cjs runs the Semgrep CLI and is not needed at start-up.
 let semgrepPreflight;
 const preflight = () => (semgrepPreflight ??= require('./semgrep-preflight.cjs'));
 
-const DEFAULT_AWS_REGION = 'us-west-2';
-// Keep accepted references in step with src/threatlint/parameter_store.py.
-const PARAMETER_NAME =
-  /^(?:[A-Za-z0-9_./][A-Za-z0-9_./-]*|arn:aws(?:-[a-z]+)*:ssm:[a-z0-9-]+:\d{12}:parameter\/[A-Za-z0-9_./-]+)$/;
 const AVIT_TABLE = 'sn_vul_app_vulnerable_item';
 // AVIT numbers per ServiceNow numberIN query. Not a review limit: longer lists are fetched in several queries.
 const AVIT_QUERY_CHUNK = 50;
@@ -43,7 +36,6 @@ const SYS_ID_PATTERN = /^[0-9a-f]{32}$/;
 const TABLE_PATTERN = /^[a-z][a-z0-9_]{1,79}$/;
 const SERVICENOW_DOMAINS = ['.service-now.com', '.servicenowservices.com'];
 const HTTP_TIMEOUT_MS = 30_000;
-const AWS_TIMEOUT_MS = 60_000;
 const MAX_FIELD_CHARS = 4000;
 const INLINE_LIMIT = 160;
 const FOLLOW_REFERENCES = ['vulnerability'];
@@ -152,12 +144,11 @@ const SEMGREP_INSTALL =
   'Install Semgrep CLI before running the Finding Review agent: `python3 -m pip install semgrep` (or `brew install semgrep`), confirm with `semgrep --version`, then retry.';
 
 // Organization-specific values come from the environment or ~/.threatlint/org.json (see org-config.cjs); none are built in.
-function awsRegion() {
-  const region = orgValue('awsRegion') || DEFAULT_AWS_REGION;
-  if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+-\d+$/.test(region))
-    throw new HttpError(`Invalid AWS region. Set ${ORG_ENV.awsRegion} to a valid region.`, 412);
-  return region;
-}
+// parameter-store.cjs runs the AWS CLI and loads on the first AWS read.
+let parameterStoreModule;
+const parameterStore = () => (parameterStoreModule ??= require('./parameter-store.cjs'));
+const awsRegion = (...args) => parameterStore().awsRegion(...args);
+const readParameters = (...args) => parameterStore().readParameters(...args);
 
 function access() {
   const region = awsRegion();
@@ -261,73 +252,6 @@ function validateCredentials(value) {
     clientId: clientId.trim(),
     clientSecret: clientSecret.trim(),
   };
-}
-
-/** Decrypted Parameter Store values by name, via the local AWS CLI and the user's own SSO-derived credentials. */
-async function readParameters(
-  names,
-  { profile = orgValue('awsProfile') || undefined, region = awsRegion() } = {},
-) {
-  if (typeof region !== 'string' || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+-\d+$/.test(region))
-    throw new HttpError('Invalid AWS region');
-  if (
-    !Array.isArray(names) ||
-    !names.length ||
-    names.some(
-      name =>
-        typeof name !== 'string' ||
-        name.length > 2048 ||
-        name !== name.trim() ||
-        !PARAMETER_NAME.test(name),
-    )
-  ) {
-    throw new HttpError(
-      'Invalid Parameter Store name. Supply a parameter name, path, or SSM parameter ARN.',
-    );
-  }
-  if (profile != null && (typeof profile !== 'string' || !/^[\w.@+][\w.@+-]{0,127}$/.test(profile)))
-    throw new HttpError('Invalid AWS profile name');
-  const args = [
-    'ssm',
-    'get-parameters',
-    '--names',
-    ...names,
-    '--with-decryption',
-    '--region',
-    region,
-    '--output',
-    'json',
-    ...(profile ? ['--profile', profile] : []),
-  ];
-  let stdout;
-  try {
-    ({ stdout } = await execFileAsync('aws', args, {
-      timeout: AWS_TIMEOUT_MS,
-      maxBuffer: 1024 * 1024,
-      windowsHide: true,
-    }));
-  } catch (error) {
-    if (error.code === 'ENOENT')
-      throw new HttpError(
-        'The AWS CLI is not installed. Sign in through SSO and copy the values from the Parameter Store console instead.',
-        503,
-      );
-    throw new HttpError(
-      'Parameter Store access failed. Sign in through AWS SSO, check the profile and region, and request SSM/KMS read access if needed.',
-      403,
-    );
-  }
-  try {
-    const items = JSON.parse(stdout).Parameters || [];
-    return Object.fromEntries(
-      names.flatMap(name => {
-        const item = items.find(value => value.Name === name || value.ARN === name);
-        return item ? [[name, item.Value]] : [];
-      }),
-    );
-  } catch {
-    throw new HttpError('Unexpected AWS CLI response from Parameter Store', 502);
-  }
 }
 
 /** Client ID and secret via the local AWS CLI and the user's own SSO-derived credentials. */
