@@ -368,22 +368,90 @@ describe('Feature: the ServiceNow family loads on first use', () => {
     });
   });
 
+  /**
+   * For each family module that reads constants from servicenow.cjs: child code whose value needs one of
+   * them, and that value. A module handed a partial facade reads undefined and fails it. The other four
+   * family modules read nothing from servicenow.cjs. The child code sees `loaded`, `credentials` and
+   * `fakeFetch`, a synthetic instance that answers every request without sending one.
+   */
+  const FACADE_PROBES = {
+    // AVIT_QUERY_CHUNK: with an undefined size, chunked([1]) is [].
+    'lib/servicenow-records.cjs': { code: 'loaded.chunked([1])', expected: [[1]] },
+    // AVIT_PATTERN.
+    'lib/servicenow-attachments.cjs': {
+      code: "loaded.parseReviewTicket(' avit0000001 ')",
+      expected: 'AVIT0000001',
+    },
+    // AVIT_TABLE.
+    'lib/servicenow-avit-import.cjs': {
+      code: "loaded.avitsMarkdown(credentials.instance, [], [], [], new Date(0)).split('\\n')[2]",
+      expected: '- Source: https://example.service-now.com table `sn_vul_app_vulnerable_item`',
+    },
+    // METRICS_CREATION_LAG_MS and AVIT_PATTERN.
+    'lib/servicenow-metrics.cjs': {
+      code: "[loaded.metricsCutoff(60000).cutoff.toISOString(), loaded.validateMetricsScope({ type: 'avits', avits: 'avit0000001' }).avits]",
+      expected: ['1970-01-01T00:00:00.000Z', ['AVIT0000001']],
+    },
+    // AVIT_TABLE, AVIT_PATTERN and METRICS_PAGE_SIZE.
+    'lib/servicenow-queries.cjs': {
+      code: '(await loaded.fetchAvitPage(credentials, { fetchImpl: fakeFetch })).items.map(item => item.url)',
+      expected: [
+        `https://example.service-now.com/nav_to.do?uri=sn_vul_app_vulnerable_item.do%3Fsys_id%3D${'a'.repeat(32)}`,
+      ],
+    },
+    // AVIT_TABLE and TRUE_POSITIVE_COMMENT.
+    'lib/servicenow-resolve.cjs': {
+      code: "(({ note, url }) => [note, url])(await loaded.resolveAvit(credentials, 'AVIT0000001', { disposition: 'TRUE POSITIVE' }, { fetchImpl: fakeFetch }))",
+      expected: [
+        'True positive, see attached report.',
+        `https://example.service-now.com/nav_to.do?uri=sn_vul_app_vulnerable_item.do?sys_id=${'a'.repeat(32)}`,
+      ],
+    },
+  };
+  const FAKE_INSTANCE = `
+    const credentials = { instance: 'https://example.service-now.com', clientId: 'id', clientSecret: 'secret' };
+    const fakeFetch = async (url, options = {}) => {
+      const { pathname } = new URL(url);
+      const body =
+        pathname === '/oauth_token.do'
+          ? { access_token: 'fixture-token' }
+          : options.method === 'PATCH'
+            ? { result: { state: '1', substate: '' } }
+            : pathname === '/api/now/table/sn_vul_app_vulnerable_item'
+              ? { result: [{ sys_id: 'a'.repeat(32), number: 'AVIT0000001' }] }
+              : { result: [] };
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'x-total-count': '1' }),
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+      };
+    };
+  `;
+
   for (const name of SERVICENOW_FAMILY) {
-    it(`Scenario: Given a fresh process, when ${name} is required before servicenow.cjs, then it loads and exports functions`, t => {
+    const probe = FACADE_PROBES[name];
+    it(`Scenario: Given a fresh process, when ${name} is required before servicenow.cjs, then it loads and exports functions${probe ? ' and reads the constants it needs from the facade' : ''}`, t => {
       const { seen } = runChild(
         t,
-        `
-          const loaded = require(${JSON.stringify(`./${name}`)});
-          console.log(JSON.stringify(Object.entries(loaded).map(([key, value]) => [key, typeof value])));
-          process.exit(0);
+        `${FAKE_INSTANCE}
+          (async () => {
+            const loaded = require(${JSON.stringify(`./${name}`)});
+            const exported = Object.entries(loaded).map(([key, value]) => [key, typeof value]);
+            const probe = ${probe ? probe.code : 'null'};
+            console.log(JSON.stringify({ exported, probe }));
+            process.exit(0);
+          })();
         `,
         inMemory,
       );
-      assert.ok(seen.length > 0, `${name} exports something`);
+      assert.ok(seen.exported.length > 0, `${name} exports something`);
       assert.ok(
-        seen.some(([, type]) => type === 'function'),
+        seen.exported.some(([, type]) => type === 'function'),
         `${name} exports a function`,
       );
+      assert.deepEqual(seen.probe, probe ? probe.expected : null);
     });
   }
 });
