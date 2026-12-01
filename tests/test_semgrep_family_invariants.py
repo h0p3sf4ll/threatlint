@@ -598,7 +598,7 @@ def test_given_strictly_positional_doubles_when_a_live_rule_is_extended_then_tun
     flagged = tmp_path / "a.js"
     flagged.write_text("eval(x)\n", encoding="utf-8")
     live = [{"policy": "Global", "tuned": "org.js.rule.tuned", "mode": "MODE_MONITOR"}]
-    seen = {"download": [], "proof": [], "publish": []}
+    seen = {"download": [], "proof": [], "options": [], "publish": []}
     monkeypatch.setattr(sp, "existing_tuning", lambda *_a, **_k: live)
     monkeypatch.setattr(sp, "_matches", lambda *_a, **_k: [10])
     monkeypatch.setattr(
@@ -607,7 +607,9 @@ def test_given_strictly_positional_doubles_when_a_live_rule_is_extended_then_tun
     monkeypatch.setattr(
         sp,
         "validate_tuned_rule",
-        lambda *args, **_kwargs: seen["proof"].append(args) or dict(VALIDATED),
+        lambda *args, **kwargs: (
+            seen["proof"].append(args) or seen["options"].append(kwargs) or dict(VALIDATED)
+        ),
     )
     monkeypatch.setattr(
         sp, "publish", lambda *args: seen["publish"].append(args) or "org.js.rule.tuned"
@@ -631,6 +633,8 @@ def test_given_strictly_positional_doubles_when_a_live_rule_is_extended_then_tun
     assert len(proof) == 6
     assert proof[1:4] == ("js.rule", str(flagged), 10)
     assert proof[5] == TOKEN
+    # Only the proof workspace is passed by keyword (as avit_tuning does); tune_rule owns it.
+    assert list(seen["options"][0]) == ["work"]
     assert seen["publish"] == [("validated.yaml", TOKEN)]
 
 

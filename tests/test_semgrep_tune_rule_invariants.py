@@ -1273,22 +1273,71 @@ def _proved_by_the_engine(monkeypatch, tmp_path):
     return world, temp, seen
 
 
-def test_given_a_proved_tuning_when_tune_rule_returns_then_its_rule_work_directory_is_left_behind(
+def test_given_a_proved_tuning_when_tune_rule_returns_then_its_rule_work_directory_is_removed(
     monkeypatch, tmp_path
 ):
     world, temp, seen = _proved_by_the_engine(monkeypatch, tmp_path)
+    real = tempfile.TemporaryDirectory
+    created = []
+
+    def temporary_directory(*args, **options):
+        directory = real(*args, **options)
+        created.append(options)
+        return directory
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", temporary_directory)
 
     _, out = world.tune(LEGACY_REPORT)
 
     assert out.endswith("selected in the detection policy\n")
+    # The proved rule file is still there when publish copies it.
     assert seen == [("js.rule.tuned.yaml", True)]
-    # Defect, pinned as it is today: tune_rule never passes work= to the proof, so the engine's
-    # threatlint-rule-* directory stays in the temp folder with the tuned rule and the downloaded
-    # original rule source.
-    left = [path.name for path in temp.glob("threatlint-rule-*")]
-    assert len(left) == 1
-    work = temp / left[0]
-    assert (work / "js.rule.tuned.yaml").is_file()
-    assert (work / "original" / "original.yaml").read_text(encoding="utf-8") == (
-        world.downloads["js.rule"]
-    )
+    # It held the tuned rule and the original rule source; nothing of it is left.
+    assert list(temp.glob("threatlint-rule-*")) == []
+    # Semgrep can still hold handles on Windows; a failed cleanup must not fail the tuning.
+    assert {"prefix": "threatlint-rule-", "ignore_cleanup_errors": True} in created
+
+
+@pytest.mark.parametrize("gate", ["proof", "legacy selection", "publication"])
+def test_given_a_gate_that_fails_inside_the_workspace_when_tuned_then_the_directory_is_removed_and_the_error_is_unchanged(
+    monkeypatch, tmp_path, gate
+):
+    world = legacy(monkeypatch, tmp_path)
+    temp = tmp_path / "system-temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    if gate == "proof":
+        world.proof = sp.SemgrepError("Tuned rule fixtures did not pass: synthetic diagnostic")
+    elif gate == "legacy selection":
+        world.legacy_rules = []
+    else:
+        world.publish_result = sp.SemgrepError("semgrep publish failed (exit status 1)")
+
+    error, _ = world.tune(LEGACY_REPORT)
+
+    expected = {
+        "proof": ("Tuned rule fixtures did not pass: synthetic diagnostic", False),
+        "legacy selection": (
+            "No directly selected rule runs js.rule; the rule was not published",
+            False,
+        ),
+        "publication": ("semgrep publish failed (exit status 1)", True),
+    }[gate]
+    assert (str(error), error.tuning_write_uncertain) == expected
+    work = world.proof_options[0]["work"]
+    assert isinstance(work, Path) and work.parent == temp
+    assert work.name.startswith("threatlint-rule-")
+    assert not work.exists()
+    assert list(temp.iterdir()) == []
+
+
+def test_given_positional_seam_doubles_when_proved_then_only_the_workspace_is_a_keyword(
+    monkeypatch, tmp_path
+):
+    world = legacy(monkeypatch, tmp_path)
+    world.publish_result = "org.js.rule.tuned"
+
+    world.tune(LEGACY_REPORT)
+
+    assert len(world.proofs[0]) == 6
+    assert list(world.proof_options[0]) == ["work"]

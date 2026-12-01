@@ -834,19 +834,23 @@ def tune_rule(
                 file=out,
             )
     rule_yaml, fixtures, expected_path = _prepare_proposal(t, report, live_yaml)
-    checked = validate_tuned_rule(rule_yaml, original_rule, target_file, line, fixtures, token)
-    if not already and not unified:
-        _require_legacy_selection(token, dep, kind, original_rule)
-    where = (
-        "and no longer reports the flagged line"
-        if checked["dropped"]
-        else "(the flagged line needs interfile analysis, so the fixtures are the proof)"
-    )
-    print(
-        f"  ✓ Tuned rule {checked['id']} is valid, keeps every true-positive fixture, drops the false-positive shape{', matches the original rule,' if checked['original_checked'] else ''} {where}",
-        file=out,
-    )
-    tuned_path = _publish_proven(checked["path"], original_rule, token, dep, expected_path)
+    # The proved rule and the downloaded original live here until publish has copied the rule.
+    with tempfile.TemporaryDirectory(prefix="threatlint-rule-", ignore_cleanup_errors=True) as work:
+        checked = validate_tuned_rule(
+            rule_yaml, original_rule, target_file, line, fixtures, token, work=Path(work)
+        )
+        if not already and not unified:
+            _require_legacy_selection(token, dep, kind, original_rule)
+        where = (
+            "and no longer reports the flagged line"
+            if checked["dropped"]
+            else "(the flagged line needs interfile analysis, so the fixtures are the proof)"
+        )
+        print(
+            f"  ✓ Tuned rule {checked['id']} is valid, keeps every true-positive fixture, drops the false-positive shape{', matches the original rule,' if checked['original_checked'] else ''} {where}",
+            file=out,
+        )
+        tuned_path = _publish_proven(checked["path"], original_rule, token, dep, expected_path)
     print(
         f"  ✓ Published org-private rule {tuned_path}{' (new version of the live tuned rule)' if live_yaml else ''}",
         file=out,
