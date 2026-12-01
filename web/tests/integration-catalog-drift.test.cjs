@@ -224,7 +224,7 @@ describe('Feature: Workbench model provider copies match the integration catalog
   it('Scenario: Given the index.html Settings provider radios, when compared with the catalog, then their values are exactly the model providers', () => {
     const relative = 'public/index.html';
     const values = [
-      ...read(relative).matchAll(/<input type="radio" name="provider" value="([^"]*)">/g),
+      ...read(relative).matchAll(/<input type="radio" name="provider" value="([^"]*)"/g),
     ].map(match => match[1]);
     assert.equal(new Set(values).size, values.length, `${relative}: duplicate provider radio`);
     assert.deepEqual(
