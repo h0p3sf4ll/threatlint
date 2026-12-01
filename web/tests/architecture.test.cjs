@@ -6,6 +6,8 @@
  * The graph is read statically: each file is parsed with acorn and every require() and import()
  * becomes an edge. An edge is eager when it runs while the module loads, and lazy when it sits
  * inside a function (a default parameter included). A JSON require is data, not an edge.
+ * "Lazy" is lexical: a require inside a function expression that runs while the module loads (an
+ * IIFE, say) still counts as lazy.
  *
  * Layers: entry is every scanned file outside lib/; transport is lib/routes/**, lib/gateway/**,
  * lib/mcp.cjs and lib/mcp-*.cjs, http, socket and management-gateway; everything else in lib/
@@ -438,6 +440,21 @@ describe('Feature: reading the require and import() edges of one file', () => {
         ['b', false],
         ['c', false],
         ['d', true],
+      ],
+    );
+  });
+
+  it('Scenario: Given a require inside a function expression that is called at once while the module loads when edges are read then the edge is lazy, because lazy means lexically inside a function', () => {
+    const { edges } = only(
+      "const value = (() => require('./a.cjs'))();\n(function () { require('b'); })();",
+      'lib/sample.cjs',
+      new Set(['lib/a.cjs']),
+    );
+    assert.deepEqual(
+      edges.map(edge => [edge.target, edge.eager]),
+      [
+        ['lib/a.cjs', false],
+        ['b', false],
       ],
     );
   });
@@ -932,7 +949,11 @@ describe('Feature: the Workbench layer rules over web/', () => {
   });
 
   it('Scenario: Given ALLOWED_CYCLES when it is formatted as a replacement block then the block is the declaration in this file, so a printed block pastes cleanly', () => {
-    assert.ok(fs.readFileSync(__filename, 'utf8').includes(formatCyclesBlock(ALLOWED_CYCLES)));
+    const block = formatCyclesBlock(ALLOWED_CYCLES);
+    assert.ok(
+      fs.readFileSync(__filename, 'utf8').includes(block),
+      `The ALLOWED_CYCLES declaration is not in its printed form. Paste this block in place of the declaration:\n${block}`,
+    );
   });
 
   it('Scenario: Given the named exemptions when the tree is scanned then every file they name exists and every allowlist entry states a real reason', () => {

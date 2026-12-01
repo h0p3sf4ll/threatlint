@@ -544,7 +544,11 @@ describe('Feature: uploading design inputs through MCP', () => {
   it('Scenario: Given valid base64 content without confirm when upload_design_inputs is called then it is rejected and nothing is created', async t => {
     const created = [];
     const { rejected } = await fixture(t, designInputsStub(created));
-    await rejected('upload_design_inputs', { files: [{ name: 'a.md', content: 'YQ==' }] });
+    await rejected(
+      'upload_design_inputs',
+      { files: [{ name: 'a.md', content: 'YQ==' }] },
+      /Input validation error[\s\S]*\bconfirm\b/,
+    );
     assert.equal(created.length, 0);
   });
 
