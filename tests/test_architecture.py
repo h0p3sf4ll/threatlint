@@ -12,8 +12,11 @@ pathlib, never git, so they pass on Windows, macOS and Linux and in an export wi
 
 Computed imports are calls to importlib.import_module, importlib.__import__, the builtin
 __import__, importlib.util.spec_from_file_location and module_from_spec, pkgutil.resolve_name
-and runpy, a call of exec_module on a loader, and getattr on importlib, builtins or runpy; they
-hide an edge from every rule here, so none is allowed. Importing importlib.metadata is not one.
+and runpy, a call of exec_module or load_module on a loader, getattr on importlib, builtins,
+__builtins__ or runpy, and a subscript on their namespace (vars(builtins)[...],
+importlib.__dict__[...], __builtins__[...]); sys.modules["importlib"] with a written-out key
+counts as importlib. They hide an edge from every rule here, so none is allowed. Importing
+importlib.metadata is not one.
 The rule is a syntactic guard against hidden imports, not a sandbox: it reads names as written,
 so code built to evade it (eval, a loader reached through a variable) can still load a module,
 and review stays the defence against that. The one sanctioned dynamic loader is the integrations
@@ -357,8 +360,11 @@ COMPUTED = frozenset(
 )
 # Every function of these modules runs a module named at run time, so any call into them counts.
 RUNNER_MODULES = ("runpy",)
-# getattr on these modules, or one under them, reaches a loader by a name read at run time.
-LOADER_MODULES = ("importlib", "builtins", "runpy")
+# getattr on these modules, or one under them, reaches a loader by a name read at run time; so does a
+# subscript on their namespace (vars(m)[...], m.__dict__[...]). __builtins__ is the builtins module or its dict.
+LOADER_MODULES = ("importlib", "builtins", "runpy", "__builtins__")
+# A loader method that runs the module its loader was handed or finds.
+LOADER_METHODS = ("exec_module", "load_module")
 
 
 def _aliases(tree: ast.AST) -> dict[str, str]:
@@ -376,13 +382,28 @@ def _aliases(tree: ast.AST) -> dict[str, str]:
 
 
 def _dotted(node: ast.expr, bound: Mapping[str, str]) -> str:
+    """The dotted origin of a name or attribute chain, read through import aliases; a chain that
+    starts at sys.modules["m"] (a written-out key) starts at the module m."""
     parts = []
     while isinstance(node, ast.Attribute):
         parts.append(node.attr)
         node = node.value
-    if not isinstance(node, ast.Name):
+    if isinstance(node, ast.Name):
+        base = bound.get(node.id, node.id)
+    elif (
+        isinstance(node, ast.Subscript)
+        and isinstance(node.slice, ast.Constant)
+        and isinstance(node.slice.value, str)
+        and _dotted(node.value, bound) == "sys.modules"
+    ):
+        base = node.slice.value
+    else:
         return ""
-    return ".".join([bound.get(node.id, node.id), *reversed(parts)])
+    return ".".join([base, *reversed(parts)])
+
+
+def _is_loader_module(name: str) -> bool:
+    return any(name == m or name.startswith(f"{m}.") for m in LOADER_MODULES)
 
 
 def _computed(node: ast.Call, bound: Mapping[str, str]) -> str:
@@ -390,22 +411,47 @@ def _computed(node: ast.Call, bound: Mapping[str, str]) -> str:
     name = _dotted(node.func, bound)
     if name in COMPUTED or any(name.startswith(f"{m}.") for m in RUNNER_MODULES):
         return name
-    if isinstance(node.func, ast.Attribute) and node.func.attr == "exec_module":
-        return name or "exec_module"  # A loader runs a module it was handed.
+    if isinstance(node.func, ast.Attribute) and node.func.attr in LOADER_METHODS:
+        return name or node.func.attr  # A loader runs a module it was handed or found.
     if name in ("getattr", "builtins.getattr") and node.args:
         target = _dotted(node.args[0], bound)
-        if any(target == m or target.startswith(f"{m}.") for m in LOADER_MODULES):
+        if _is_loader_module(target):
             return f"getattr({target})"
     return ""
 
 
+def _namespace_lookup(node: ast.Subscript, bound: Mapping[str, str]) -> str:
+    """The name to report when this subscript reads a loader module's namespace, else ""."""
+    value = node.value
+    if (
+        isinstance(value, ast.Call)
+        and _dotted(value.func, bound) in ("vars", "builtins.vars")
+        and value.args
+    ):
+        target = _dotted(value.args[0], bound)
+        label = f"vars({target})"
+    elif isinstance(value, ast.Attribute) and value.attr == "__dict__":
+        target = _dotted(value.value, bound)
+        label = f"{target}.__dict__"
+    elif isinstance(value, ast.Name) and value.id == "__builtins__":
+        target = label = "__builtins__"
+    else:
+        return ""
+    return f"{label}[...]" if _is_loader_module(target) else ""
+
+
 def computed_imports(tree: ast.AST) -> list[tuple[int, str]]:
-    """Each call that imports or runs a module named at run time, with its line: a call named in
-    COMPUTED or into a module in RUNNER_MODULES, a call of a method named exec_module, or getattr on
-    a module in LOADER_MODULES."""
+    """Each call or lookup that imports or runs a module named at run time, with its line: a call
+    named in COMPUTED or into a module in RUNNER_MODULES, a call of a method in LOADER_METHODS,
+    getattr on a module in LOADER_MODULES, or a subscript on such a module's namespace (vars(m),
+    m.__dict__, or __builtins__ itself). sys.modules["m"] with a written-out key counts as m."""
     bound = _aliases(tree)
-    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
-    named = [(node.lineno, _computed(node, bound)) for node in calls]
+    named = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            named.append((node.lineno, _computed(node, bound)))
+        elif isinstance(node, ast.Subscript):
+            named.append((node.lineno, _namespace_lookup(node, bound)))
     return sorted((line, name) for line, name in named if name)
 
 
@@ -739,6 +785,27 @@ def test_given_a_computed_import_call_when_read_then_it_is_reported_with_its_lin
         ),
         ("import builtins\ngetattr(builtins, '__import__')(name)\n", "getattr(builtins)"),
         ("import runpy as r\ngetattr(r, name)(path)\n", "getattr(runpy)"),
+        (
+            "from importlib.machinery import SourceFileLoader\n"
+            "SourceFileLoader(name, path).load_module()\n",
+            "load_module",
+        ),
+        ("import zipimport\nzipimport.zipimporter(path).load_module(name)\n", "load_module"),
+        ("getattr(__builtins__, '__import__')(name)\n", "getattr(__builtins__)"),
+        ("__builtins__['__import__'](name)\n", "__builtins__[...]"),
+        ("import builtins\nvars(builtins)['__import__'](name)\n", "vars(builtins)[...]"),
+        (
+            "import importlib\nimportlib.__dict__['import_module'](name)\n",
+            "importlib.__dict__[...]",
+        ),
+        (
+            "import sys\ngetattr(sys.modules['importlib'], 'import_module')(name)\n",
+            "getattr(importlib)",
+        ),
+        (
+            "from sys import modules\nmodules['importlib'].import_module(name)\n",
+            "importlib.import_module",
+        ),
     ],
     ids=[
         "spec_from_file_location",
@@ -750,6 +817,14 @@ def test_given_a_computed_import_call_when_read_then_it_is_reported_with_its_lin
         "getattr on importlib.util",
         "getattr on builtins",
         "getattr on runpy",
+        "load_module on a source loader",
+        "load_module on a zipimporter",
+        "getattr on __builtins__",
+        "subscript on __builtins__",
+        "subscript on vars of builtins",
+        "subscript on importlib.__dict__",
+        "getattr on sys.modules of importlib",
+        "a call through sys.modules of importlib",
     ],
 )
 def test_given_another_way_to_load_a_module_by_name_when_read_then_it_is_a_computed_import(
@@ -765,6 +840,12 @@ def test_given_another_way_to_load_a_module_by_name_when_read_then_it_is_a_compu
         "import json\ngetattr(json, 'loads')(text)\n",
         "import importlib.util\nimportlib.util.cache_from_source(path)\n",
         "loader.exec_module_later(module)\n",
+        "loader.load_module_later(module)\n",
+        "vars(settings)['importlib']\n",
+        "import json\njson.__dict__['loads'](text)\n",
+        "def f(self):\n    return {key: value for key, value in self.__dict__.items()}\n",
+        "import sys\nsys.modules['json'].loads(text)\n",
+        "import sys\ngetattr(sys.modules[name], 'run')()\n",
     ],
 )
 def test_given_a_getattr_or_loader_call_that_loads_nothing_when_read_then_it_is_no_computed_import(
