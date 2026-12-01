@@ -60,6 +60,19 @@ const githubRow = (number, overrides = {}) => ({
   ...overrides,
 });
 
+const azureRow = (id, type = 'Security finding', overrides = {}) => ({
+  id: Number(id),
+  rev: 3,
+  fields: {
+    'System.TeamProject': 'Application',
+    'System.Title': 'A finding',
+    'System.State': 'New',
+    'System.WorkItemType': type,
+    ...overrides,
+  },
+});
+const range = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
+
 /** One fixture per ticket adapter. Values are synthetic. A page is an answer body or a Response factory. */
 const TICKET_FIXTURES = {
   jira: {
@@ -161,6 +174,52 @@ const TICKET_FIXTURES = {
       [githubRow('2')],
     ],
     outOfScopePage: [githubRow('3', { repository_url: 'https://api.github.com/repos/other/app' })],
+    closeAnswer: () => json({}),
+  },
+  'azure-boards': {
+    connection: {
+      id: 'c-azure',
+      provider: 'azure-boards',
+      kind: 'tracker',
+      name: 'Azure',
+      organization: 'example',
+      project: 'Application',
+      issueType: 'Security finding',
+      closeState: 'Closed',
+      token: 'azure-token',
+    },
+    authorization: basic(':azure-token'),
+    extraHeaders: {},
+    probeUrl: 'https://dev.azure.com/example/_apis/projects/Application?api-version=7.1',
+    save: { organization: 'example', project: 'Application', issueType: '', closeState: '' },
+    // The organization slug rule is the facade's, shared by every provider with an organization.
+    saveRefusals: [],
+    storedRefusals: [
+      { organization: 'evil.example' },
+      { organization: 'example/x' },
+      { organization: undefined },
+    ],
+    goodId: '9',
+    badIds: ['0', '-1', '1e3', '', 'SEC-4', '007', 'ADO-9'],
+    row: id => azureRow(id),
+    rowUrl: 'https://dev.azure.com/example/Application/_workitems/edit/9',
+    clipRow: (id, title, body) =>
+      azureRow(id, 'Security finding', { 'System.Title': title, 'System.Description': body }),
+    foreignRow: () => azureRow('9', 'Security finding', { 'System.TeamProject': 'Other' }),
+    createdResponse: { id: 9 },
+    reviewReference: 'example/Application#9',
+    selected: { state: 'all', issueType: 'Security finding' },
+    firstPosition: null,
+    pages: [
+      { workItems: range(1, 101).map(id => ({ id })) },
+      { value: range(1, 100).map(id => azureRow(id)) },
+      { workItems: [{ id: 101 }] },
+      { value: [azureRow(101)] },
+    ],
+    outOfScopePage: url =>
+      url.includes('/wiql')
+        ? json({ workItems: [{ id: 3 }] })
+        : json({ value: [azureRow(3, 'Epic')] }),
     closeAnswer: () => json({}),
   },
 };
@@ -328,7 +387,11 @@ for (const [id, fixture] of Object.entries(TICKET_FIXTURES)) {
     });
 
     it('Scenario: Given a page holding a row outside the selected scope, when pullPage runs, then it throws an HttpError and returns no issues', async () => {
-      const { fetchImpl } = recorder(() => json(fixture.outOfScopePage));
+      const { fetchImpl } = recorder((url, options) =>
+        typeof fixture.outOfScopePage === 'function'
+          ? fixture.outOfScopePage(url, options)
+          : json(fixture.outOfScopePage),
+      );
       await assert.rejects(
         adapter.pullPage(contextFor(adapter, connection, fetchImpl), connection, {
           selected: fixture.selected,

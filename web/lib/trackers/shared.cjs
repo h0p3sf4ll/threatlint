@@ -57,6 +57,10 @@ function exactHost(hostname) {
  */
 const GITHUB_HOSTS = Object.freeze({ family: 'github', allows: exactHost('api.github.com') });
 const AZURE_HOSTS = Object.freeze({ family: 'azure', allows: exactHost('dev.azure.com') });
+/** Azure DevOps takes a personal access token as Basic ':<token>' (azure-boards and the probe). */
+function azureAuthorization(connection) {
+  return `Basic ${Buffer.from(`:${connection.token}`).toString('base64')}`;
+}
 /** Freezes an adapter and every plain object and array inside it, so no caller can re-point one. */
 function frozen(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -71,6 +75,7 @@ module.exports = {
   ORGANIZATION,
   GITHUB_HOSTS,
   AZURE_HOSTS,
+  azureAuthorization,
   text,
   input,
   segment,
