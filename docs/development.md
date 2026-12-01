@@ -255,6 +255,22 @@ Edit agent customizations deliberately: update their canonical definitions and
 check client mirrors and skill registration together. The
 [agent guide](agents.md) explains the user-facing contracts.
 
+## Workbench front-end events
+
+The scripts in `web/public` talk to each other through `threatlint:*`
+CustomEvents on `document`. [ui-events.json](../web/tests/ui-events.json)
+lists each event: who dispatches it, who listens, the shape of its detail,
+the fields it marks sensitive or untrusted, and the tests that pin it. Its
+`checked` and `proseOnly` lists say which fields
+`web/tests/ui-events-catalogue.test.cjs` enforces.
+
+- A commit that adds, moves or removes a dispatch or listen site edits the
+  entry in the same commit. The test's failure names the file and line or the
+  entry, and what to change.
+- These events are not a security control. Any script on the page can
+  dispatch them, so each listener validates what it receives, and the server
+  enforces roles, permissions and workspaces.
+
 ## Validate workflow contracts and scheduling
 
 The [execution contracts](../src/threatlint/data/agent-contracts.json) define each specialist's
