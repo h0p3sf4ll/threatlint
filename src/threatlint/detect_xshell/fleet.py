@@ -931,7 +931,8 @@ _CLIENTS = MappingProxyType(
 
 
 def client(connection: Connection, opener=None, sleep=time.sleep):
-    kind = _CLIENTS.get(connection.provider)
+    # Only a string names a client: a list or dict would raise TypeError from the lookup, not FleetError.
+    kind = _CLIENTS.get(connection.provider) if isinstance(connection.provider, str) else None
     if kind is None:
         raise FleetError(f"Unsupported source provider: {str(connection.provider)[:40]!r}")
     return kind(connection, opener, sleep)

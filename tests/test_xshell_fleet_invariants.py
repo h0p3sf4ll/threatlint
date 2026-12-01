@@ -352,6 +352,22 @@ def test_given_a_connection_when_its_client_is_chosen_then_each_provider_maps_to
         fleet.client(long, Opener(no_request), sleep=no_sleep)
 
 
+@pytest.mark.parametrize(
+    "provider", [["github"], {"github": "x"}, {"gitlab"}, None, ("github",)], ids=repr
+)
+def test_given_a_provider_that_is_not_a_string_when_its_client_is_chosen_then_fleet_error_is_raised(
+    provider,
+):
+    def no_request(url):
+        pytest.fail(f"no request may be made: {url}")
+
+    unknown = fleet.Connection("p4", provider, "tok-synthetic", "contoso", ADO)
+    with pytest.raises(fleet.FleetError) as raised:
+        fleet.client(unknown, Opener(no_request), sleep=no_sleep)
+    assert str(raised.value) == f"Unsupported source provider: {str(provider)[:40]!r}"
+    assert "tok-synthetic" not in str(raised.value)
+
+
 def test_given_more_than_ten_thousand_github_pages_when_listing_then_every_page_is_followed():
     total = 10_050
 
