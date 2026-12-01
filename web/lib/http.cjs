@@ -85,12 +85,32 @@ class HttpError extends Error {
   }
 }
 
+/**
+ * A loader that requires a module on its first call and returns the same exports after that. A failed
+ * load carries absolute paths and a require stack, so the loader throws `unavailable()` instead, the
+ * caller's fixed error, and the next call tries the load again. Callers pass a string-literal require,
+ * so it resolves from the caller's folder and the packaged require closure still sees it.
+ */
+function loadOnFirstUse(load, unavailable) {
+  let loaded;
+  return () => {
+    if (loaded) return loaded;
+    try {
+      loaded = load();
+    } catch {
+      throw unavailable();
+    }
+    return loaded;
+  };
+}
+
 module.exports = {
   localRequest,
   securityHeaders,
   sendError,
   handle,
   HttpError,
+  loadOnFirstUse,
   LOOPBACK_HOSTS,
   activeRequestCount: () => activeHandlers,
 };
