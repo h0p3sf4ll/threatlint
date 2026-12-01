@@ -3,7 +3,8 @@
 The engine registry (security_scanner.engines.ENGINE_IDS) is the gate in Python. The Workbench keeps
 its own literal copies: the HTTP validator, the published MCP schema enum, the browser's engine list
 and the scan form's checkboxes. This read-only test names each copy that disagrees. When one of
-those files is restructured, update its pattern here in the same commit.
+those files is restructured, update its pattern here in the same commit. The Python gate itself is
+checked by behaviour: scan_repository refuses an unknown name and accepts every registered id.
 """
 
 import re
@@ -12,6 +13,8 @@ from pathlib import Path
 import pytest
 
 from threatlint.security_scanner import engines
+from threatlint.security_scanner.scan import scan_repository
+from threatlint.security_scanner.snapshot import ScannerError
 
 ROOT = Path(__file__).resolve().parents[1]
 QUOTED = re.compile(r"'([a-z0-9-]+)'")
@@ -43,8 +46,34 @@ def test_given_a_workbench_copy_of_the_engine_ids_when_read_then_it_matches_the_
     assert _ids(relative) == engines.ENGINE_IDS, f"{relative} disagrees with ENGINE_IDS"
 
 
-def test_given_the_python_gates_when_read_then_they_come_from_the_registry():
-    scan = (ROOT / "src/threatlint/security_scanner/scan.py").read_text(encoding="utf-8")
-    cli = (ROOT / "src/threatlint/security_scanner/cli.py").read_text(encoding="utf-8")
-    assert "item not in ENGINES" in scan
-    assert "choices=ENGINE_IDS" in cli
+GATE = "Choose semgrep, trivy and/or mobsf; the baseline always runs"
+
+
+class _Reached(Exception):
+    """Raised by the fake external scan: the engine list got past scan_repository's gate."""
+
+
+@pytest.mark.parametrize("requested", [["bogus"], ["trivy", "trivyy"], ["Semgrep"]])
+def test_given_an_unknown_engine_name_when_scanning_then_the_registry_gate_refuses_it(
+    requested, tmp_path
+):
+    def external(*_args):
+        pytest.fail("no engine may run")
+
+    with pytest.raises(ScannerError) as raised:
+        scan_repository(str(tmp_path), engines=requested, external=external)
+    assert str(raised.value) == GATE
+
+
+@pytest.mark.parametrize("engine", engines.ENGINE_IDS)
+def test_given_a_registered_engine_id_when_scanning_then_the_gate_accepts_it(engine, tmp_path):
+    (tmp_path / "app.py").write_bytes(b"x = 1\n")
+    seen = []
+
+    def external(_files, requested):
+        seen.append(list(requested))
+        raise _Reached
+
+    with pytest.raises(_Reached):
+        scan_repository(str(tmp_path), engines=[engine], external=external)
+    assert seen == [[engine]]
