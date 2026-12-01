@@ -1266,21 +1266,31 @@ describe('Feature: every form of a Basic pair is redacted', () => {
     });
   }
 
-  // A headers profile's own Basic pair, typed padded; the application echoes one form of it.
+  // A headers profile's own Basic pair; the application echoes one form of it.
   const headerPair = Buffer.from(`${PADDED_BASIC.username}:${PADDED_BASIC.password}`);
   const headerPadded = headerPair.toString('base64');
-  for (const [label, value, form] of [
-    ['echoes the pair unpadded', `Basic ${headerPadded}`, headerPadded.replace(/=+$/, '')],
-    ['echoes the pair in base64url', `Basic ${headerPadded}`, headerPair.toString('base64url')],
-    ["starts with a space before 'Basic'", ` Basic ${headerPadded}`, headerPadded],
-    ["separates 'Basic' from the pair with a tab", `Basic\t${headerPadded}`, headerPadded],
+  const headerUnpadded = headerPadded.replace(/=+$/, '');
+  const headerUrl = headerPair.toString('base64url');
+  for (const [typed, value, echoed, form] of [
+    ["'Basic' and the padded pair", `Basic ${headerPadded}`, 'the pair unpadded', headerUnpadded],
+    ["'Basic' and the padded pair", `Basic ${headerPadded}`, 'the pair in base64url', headerUrl],
+    [
+      "'Basic' and the unpadded pair",
+      `Basic ${headerUnpadded}`,
+      'the pair in base64url',
+      headerUrl,
+    ],
+    ["a space before 'Basic'", ` Basic ${headerPadded}`, 'the bare pair', headerPadded],
+    ["a tab between 'Basic' and the pair", `Basic\t${headerPadded}`, 'the bare pair', headerPadded],
   ]) {
-    it(`Scenario: Defect, pinned as it is today: Given a headers profile whose Authorization value ${label} when the result arrives then that form is left in clear text`, async () => {
+    it(`Scenario: Given a headers profile whose Authorization value is ${typed} when the result echoes ${echoed} then it is redacted`, async () => {
       const { runtime, children } = harness();
       const auth = { type: 'headers', headers: { Authorization: value } };
       const { id } = await runtime.start(config({ auth }));
       complete(children[0], result({ isolation: `echoed ${form} end` }));
-      assert.equal(runtime.get(id).coverage.isolation, `echoed ${form} end`);
+      const scan = runtime.get(id);
+      assert.equal(scan.coverage.isolation, 'echoed <redacted credential> end');
+      assert.equal(JSON.stringify(scan).includes(form), false);
     });
   }
 });

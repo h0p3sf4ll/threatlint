@@ -13,6 +13,27 @@ const { HttpError } = require('./http.cjs');
 const AUTH = new Set(['none', 'basic', 'bearer', 'cookie', 'api-key', 'headers']);
 const REDACTED = '<redacted credential>';
 
+/**
+ * The Base64 pairs a profile's Basic Authorization carries, in every form an application may echo. A basic profile's
+ * pair is built from username:password. A 'headers' profile's pair is its own Authorization value, trimmed, after a
+ * scheme that is 'basic' in any letter case and the first run of whitespace. Each pair is listed as given, without
+ * its '=' padding and in base64url ('+/' as '-_'); the padded form is the longest, so it is still replaced whole.
+ */
+function basicPairs(auth) {
+  const pairs = [];
+  if (typeof auth.username === 'string' && typeof auth.password === 'string')
+    pairs.push(Buffer.from(`${auth.username}:${auth.password}`).toString('base64'));
+  for (const [name, value] of Object.entries(auth.type === 'headers' ? auth.headers : {})) {
+    if (name.toLowerCase() !== 'authorization' || typeof value !== 'string') continue;
+    const match = /^(\S+)\s+(.*)$/s.exec(value.trim());
+    if (match && match[1].toLowerCase() === 'basic') pairs.push(match[2].trim());
+  }
+  return pairs.flatMap(pair => {
+    const unpadded = pair.replace(/=+$/, '');
+    return [pair, unpadded, unpadded.replace(/\+/g, '-').replace(/\//g, '_')];
+  });
+}
+
 /** The scope's own credential values, longest first, so a secret that prefixes another leaves no tail. */
 function scopeSecrets(scope) {
   const auths = [scope.auth, ...scope.roles.map(role => role.auth)];
@@ -26,28 +47,7 @@ function scopeSecrets(scope) {
             : [],
       ),
     )
-    .concat(
-      // An application may echo only the encoded pair that a Basic Authorization header carries, padded,
-      // unpadded or in base64url. The padded form is the longest, so it is still replaced whole.
-      auths
-        .filter(auth => typeof auth.username === 'string' && typeof auth.password === 'string')
-        .flatMap(auth => {
-          const pair = Buffer.from(`${auth.username}:${auth.password}`);
-          const padded = pair.toString('base64');
-          return [padded, padded.replace(/=+$/, ''), pair.toString('base64url')];
-        }),
-      // The same for a 'headers' profile's own Basic Authorization header: the text after 'Basic '.
-      auths.flatMap(auth =>
-        Object.entries(auth.type === 'headers' ? auth.headers : {})
-          .filter(
-            ([name, value]) =>
-              name.toLowerCase() === 'authorization' &&
-              typeof value === 'string' &&
-              /^basic /i.test(value),
-          )
-          .map(([, value]) => value.slice('basic '.length).trim()),
-      ),
-    )
+    .concat(auths.flatMap(basicPairs))
     .filter(
       (value, index, all) => typeof value === 'string' && value && all.indexOf(value) === index,
     )
