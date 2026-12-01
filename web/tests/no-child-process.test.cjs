@@ -763,6 +763,37 @@ describe('Feature: the guard lets a test signal only its own children, itself, o
     assert.match(run.result.afterClose.message, new RegExp(`send SIGTERM to process ${child}`));
   });
 
+  it('Scenario: Given a child the guard let start that has exited but not yet closed when a test signals its id or its group then each is refused, because the id may already belong to another program', () => {
+    const run = runGuarded(
+      [
+        // stdout is a pipe, so the child emits exit before close: its id is freed while the guard
+        // still holds the ChildProcess.
+        "const child = cp.spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: ['ignore', 'pipe', 'ignore'] });",
+        'out.child = child.pid;',
+        "out.whileRunning = guard.signalVerdict(child.pid, 'SIGTERM').refused;",
+        "child.once('exit', () => {",
+        '  out.stillOpen = guard.open.includes(child);',
+        "  out.verdicts = [guard.signalVerdict(child.pid, 'SIGTERM').refused, guard.signalVerdict(-child.pid, 'SIGKILL').refused];",
+        "  out.attempt = attempt(() => process.kill(child.pid, 'SIGKILL'));",
+        '  out.sent = sent;',
+        '  out.refusals = guard.takeRefusals().map(refusal => refusal.command);',
+        '  console.log(JSON.stringify(out));',
+        '});',
+        'child.stdout.resume();',
+      ],
+      {},
+      { preload: false, before: STAND_IN_KILL },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    const { child } = run.result;
+    assert.equal(run.result.whileRunning, false);
+    assert.equal(run.result.stillOpen, true, 'the guard still holds it for kill() by handle');
+    assert.deepEqual(run.result.verdicts, [true, true]);
+    assert.equal(run.result.attempt?.code, CODE);
+    assert.deepEqual(run.result.sent, []);
+    assert.deepEqual(run.result.refusals, [`process.kill(${child}, 'SIGKILL')`]);
+  });
+
   it('Scenario: Given a refused signal left on the record when the process exits then it exits non-zero and the report names the id and the signal', () => {
     const run = runGuarded(
       [

@@ -61,9 +61,11 @@
  *
  * Signals. Ending a process needs no new process, so the guard also wraps process.kill. A test may
  * send signal 0 (a probe that ends nothing) to any id; any signal to a child this guard let start
- * that has not closed (its id, or minus its id for its group: Playwright ends its browser's group
- * that way on macOS and Linux); and any signal to this process itself (no test does today, but a
- * library re-raising Ctrl+C does, and it can end only this test process). Everything else (another
+ * that has not exited (its id, or minus its id for its group: Playwright ends its browser's group
+ * that way on macOS and Linux; once the child has exited its id may belong to another program,
+ * even while open still lists it because its pipes have not closed); and any signal to this
+ * process itself (no test does today, but a library re-raising Ctrl+C does, and it can end only
+ * this test process). Everything else (another
  * id, a stale one, 0 or -1, which mean the whole group or every process, minus this process's own
  * id) is refused before the signal is sent, recorded like a refused start and named by id and
  * signal. signalVerdict(pid, signal) gives the decision without recording or signalling.
@@ -713,12 +715,17 @@ function install() {
   function signalVerdict(pid, signal = 'SIGTERM') {
     const id = Number(pid);
     if (signal === 0) return { refused: false, reason: 'signal 0 is a probe that ends nothing' };
+    // Only a child that has not exited: Node reaps its id at exit, before close (which waits for
+    // its pipes), and from then on the id may belong to another program. kill() through the
+    // handle stays safe after exit, because Node drops the handle then.
     if (
       Number.isInteger(id) &&
       id !== 0 &&
-      [...running].some(child => child.pid === Math.abs(id))
+      [...running].some(
+        child => child.pid === Math.abs(id) && child.exitCode === null && child.signalCode === null,
+      )
     ) {
-      return { refused: false, reason: 'a child the guard let start that has not closed' };
+      return { refused: false, reason: 'a child the guard let start that is still running' };
     }
     if (id === process.pid) return { refused: false, reason: 'this process itself' };
     return {
