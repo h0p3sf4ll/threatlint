@@ -859,3 +859,36 @@ describe('Feature: Parameter Store reads run the AWS CLI without a shell', () =>
     },
   );
 });
+
+describe('Feature: the Semgrep preflight asks the installed CLI for its version', () => {
+  it(
+    'Scenario: Given semgrep prints a version, when semgrepVersion runs, then it calls ' +
+      'semgrep --version without metrics and returns the first line',
+    async () => {
+      awsCalls.length = 0;
+      awsReply = async () => ({ stdout: '1.99.0\nsecond line\n', stderr: '' });
+      assert.equal(await sn.semgrepVersion(), '1.99.0');
+      assert.equal(awsCalls.length, 1);
+      const [{ file, args, options }] = awsCalls;
+      assert.equal(file, 'semgrep');
+      assert.deepEqual(args, ['--version']);
+      const { env, ...rest } = options;
+      assert.deepEqual(rest, { timeout: 30_000, maxBuffer: 64 * 1024, windowsHide: true });
+      assert.equal(env.SEMGREP_SEND_METRICS, 'off');
+      assert.equal(env.THREATLINT_HOME, process.env.THREATLINT_HOME);
+    },
+  );
+
+  it(
+    'Scenario: Given semgrep fails or prints nothing, when semgrepVersion runs, ' +
+      'then it returns null',
+    async () => {
+      awsReply = async () => {
+        throw Object.assign(new Error('spawn semgrep ENOENT'), { code: 'ENOENT' });
+      };
+      assert.equal(await sn.semgrepVersion(), null);
+      awsReply = async () => ({ stdout: '\n', stderr: '' });
+      assert.equal(await sn.semgrepVersion(), null);
+    },
+  );
+});
