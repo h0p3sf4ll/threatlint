@@ -419,10 +419,6 @@ function assertOwned(connection, value) {
     throw failure('SCM_INVALID_RESPONSE');
   return value;
 }
-/** A provider this module does not implement never borrows another provider's host, URL or credential form. */
-function unsupported() {
-  throw failure('SCM_PROVIDER_FAILED');
-}
 // Validation errors are raised before the disabled/filtered check, as in a single combined pass.
 function normalizeRepository(connection, raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw failure('SCM_INVALID_RESPONSE');
@@ -802,7 +798,8 @@ function createSourceManagers(options = {}) {
       throw failure('SCM_INVALID_EMAIL');
     const { apiBase, customHost } = adapter.endpoint(baseUrl);
     const host = apiBase ? new URL(apiBase).host : adapter.host;
-    if (!host) unsupported();
+    // Fires only for an adapter whose host is null and whose endpoint() returned no apiBase (a broken adapter).
+    if (!host) throw failure('SCM_PROVIDER_FAILED');
     if (connections.size + pendingConnections >= MAX_CONNECTIONS) throw failure('SCM_LIMIT');
     pendingConnections++;
     const connection = {

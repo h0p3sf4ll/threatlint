@@ -210,7 +210,6 @@ module.exports = {
   bearer,
   serverBase,
   BITBUCKET_SLUG,
-  ORGANIZATION_SLUG,
   slugOrganization,
   fixedEndpoint,
 };
