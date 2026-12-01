@@ -5,8 +5,9 @@ The Python grammar decides which attachments a new report deletes (report_family
 web/lib/servicenow-records.cjs decides what the Workbench deletes, and reviewAttachmentName in
 web/lib/avit-review.cjs produces the timestamped name it passes to `avit resolve`. This read-only test
 compares the JavaScript pattern with the Python one as written, evaluates it in Python over one shared
-table of names, and names the file that disagrees. The table escapes with the Workbench's own escapeRegExp,
-rebuilt from its source, so a weaker escaper changes what the rebuilt pattern matches. When one of those files is restructured, update its extraction here in the same commit.
+table of names, and names the file that disagrees. The table escapes with the Workbench's own
+escapeRegExp, rebuilt from its source, so a weaker escaper changes what the rebuilt pattern matches.
+When one of those files is restructured, update its extraction here in the same commit.
 """
 
 from __future__ import annotations
