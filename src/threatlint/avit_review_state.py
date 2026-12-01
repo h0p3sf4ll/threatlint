@@ -42,13 +42,14 @@ class ReviewState:
 
     output is the sanitized report that will be rendered and written back. redacted counts the credential values
     removed from every sanitized draft, discarded revisions included. followups is the evidence and patch follow-up
-    budget, shared by every investigation in one review.
+    budget, shared by every investigation in one review. output and readiness (whose prompt quotes the draft and
+    cited checkout source) are left out of repr.
     """
 
     output: str = field(default="", repr=False)
     redacted: int = 0
     verdict: dict = field(default_factory=dict)
-    readiness: dict | None = None
+    readiness: dict | None = field(default=None, repr=False)
     overturned: bool = False
     tuning_reason: str = ""
     followups: dict[str, int] = field(default_factory=_no_followups)

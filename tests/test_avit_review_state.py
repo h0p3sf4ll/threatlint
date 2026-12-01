@@ -73,10 +73,17 @@ def test_given_a_new_review_state_when_read_then_it_starts_with_no_draft_verdict
     assert (state.overturned, state.tuning_reason) == (False, "")
 
 
-def test_given_a_review_state_holding_a_draft_when_repr_is_called_then_the_draft_text_is_not_shown():
-    state = ReviewState(output="report text with a synthetic-value-123")
+def test_given_a_review_state_holding_a_draft_and_a_readiness_prompt_when_repr_is_called_then_neither_is_shown():
+    # The readiness prompt quotes the draft and cited checkout source back to the model.
+    state = ReviewState(
+        output="report text with a synthetic-value-123",
+        readiness={"status": "refine", "prompt": "Cite src/app.js: synthetic-value-456"},
+    )
 
-    assert "synthetic-value-123" not in repr(state)
+    shown = repr(state)
+
+    assert "synthetic-value-123" not in shown
+    assert "synthetic-value-456" not in shown
 
 
 def test_given_a_review_state_when_an_unknown_field_is_assigned_then_it_is_refused():
