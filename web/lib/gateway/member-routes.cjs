@@ -1,0 +1,178 @@
+'use strict';
+
+const express = require('express');
+const { clearCookie } = require('../web-auth.cjs');
+const { permittedSubject } = require('../auth0-config.cjs');
+const { unavailable } = require('../auth0-management.cjs');
+
+/**
+ * The company member routes behind the gateway's session and RBAC gate: GET /api/access,
+ * GET /api/access/candidates, POST /api/access/members and DELETE /api/access/members/:subject.
+ * createWebApp registers them right after that gate and before the management routes.
+ */
+function registerMemberRoutes(
+  app,
+  { access, auth, organizations, limit, expireTunnels, forgetMemberships, tenantOrigin, secure },
+) {
+  async function memberAccess(actor) {
+    if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
+      return access.access(actor);
+    if (!organizations.available) throw unavailable();
+    const members = await organizations.management.listMembers(actor.company.organizationId);
+    const actorIdentity = auth.identity(actor.id);
+    if (!actorIdentity || !members.some(member => member.user_id === actorIdentity.subject)) {
+      if (actorIdentity)
+        auth.revoke({ ...actorIdentity, organizationId: actor.company.organizationId });
+      await expireTunnels();
+      throw Object.assign(new Error('Your company membership changed. Sign in again.'), {
+        status: 401,
+      });
+    }
+    return access.mergeMembers(actor, members, {
+      issuer: `${tenantOrigin}/`,
+      profileForIdentity: identity => auth.profile(identity),
+    });
+  }
+  app.get('/api/access', async (req, res, next) => {
+    try {
+      res.json(await memberAccess(req.threatlintSession.user));
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.get('/api/access/candidates', async (req, res, next) => {
+    try {
+      const actor = req.threatlintSession.user;
+      if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
+        return res
+          .status(403)
+          .json({ error: 'Only company administrators can find existing users' });
+      if (!organizations.available) throw unavailable();
+      const email = req.query.email;
+      if (
+        Object.keys(req.query).some(key => key !== 'email') ||
+        typeof email !== 'string' ||
+        email.length > 254 ||
+        !/^[^\s@\x00-\x1f\x7f]+@[^\s@\x00-\x1f\x7f]+\.[^\s@\x00-\x1f\x7f]+$/.test(email)
+      )
+        return res.status(400).json({ error: 'Enter an exact email address' });
+      if (!limit(req, 'member-search', actor.id))
+        return res
+          .set('Retry-After', '900')
+          .status(429)
+          .json({ error: 'Too many member searches. Try again later.' });
+      const values = await organizations.management.usersByEmail(email);
+      if (!Array.isArray(values) || values.length > 100) throw unavailable();
+      const users = values
+        .filter(
+          value =>
+            permittedSubject(value?.user_id) &&
+            typeof value.email === 'string' &&
+            value.email.toLowerCase() === email.toLowerCase(),
+        )
+        .map(value => ({
+          subject: value.user_id,
+          email: value.email,
+          displayName: String(value.name || value.nickname || value.user_id)
+            .replace(/[\x00-\x1f\x7f]/g, ' ')
+            .slice(0, 80),
+          provider: value.user_id.split('|')[0],
+        }));
+      res.json({ users });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.post('/api/access/members', express.json({ limit: '8kb' }), async (req, res, next) => {
+    try {
+      const actor = req.threatlintSession.user;
+      // Legacy observed-profile updates remain available when Management has not been configured.
+      if (!organizations.available && req.body?.userId) {
+        const current = access.update(actor, req.body);
+        await expireTunnels();
+        return res.json(current);
+      }
+      if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
+        return res.status(403).json({ error: 'Only company administrators can manage members' });
+      if (!organizations.available) throw unavailable();
+      await organizations.serialize(async () => {
+        const current = await memberAccess(actor);
+        if (req.body?.userId) access.update(actor, req.body);
+        else {
+          if (
+            !req.body ||
+            Object.keys(req.body).some(key => !['subject', 'role'].includes(key)) ||
+            !permittedSubject(req.body.subject)
+          )
+            throw Object.assign(
+              new Error('Choose an existing federated user ID and a valid role'),
+              { status: 400 },
+            );
+          const remote = await organizations.management.getUser(req.body.subject);
+          if (!remote || remote.user_id !== req.body.subject)
+            throw Object.assign(new Error('Existing user not found'), { status: 404 });
+          // Validate the local assignment before the external membership change.
+          if (!['administrator', 'analyst', 'viewer'].includes(req.body.role))
+            throw Object.assign(new Error('Choose a valid role'), { status: 400 });
+          if (current.members.some(member => member.subject === req.body.subject))
+            access.updateIdentity(actor, {
+              issuer: `${tenantOrigin}/`,
+              subject: req.body.subject,
+              role: req.body.role,
+            });
+          else {
+            access.assignIdentity(actor, {
+              issuer: `${tenantOrigin}/`,
+              subject: req.body.subject,
+              role: req.body.role,
+              displayName: String(remote.name || remote.nickname || remote.user_id).slice(0, 80),
+              email: typeof remote.email === 'string' ? remote.email.slice(0, 254) : '',
+            });
+            // Persist the intended least-privilege assignment before membership can become effective.
+            await organizations.management.addMember(
+              actor.company.organizationId,
+              req.body.subject,
+            );
+          }
+        }
+        forgetMemberships();
+        await expireTunnels();
+        res.json(await memberAccess(actor));
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.delete('/api/access/members/:subject', async (req, res, next) => {
+    try {
+      const actor = req.threatlintSession.user;
+      if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
+        return res.status(403).json({ error: 'Only company administrators can manage members' });
+      if (!organizations.available) throw unavailable();
+      if (!permittedSubject(req.params.subject))
+        return res.status(400).json({ error: 'Choose an existing federated user ID' });
+      await organizations.serialize(async () => {
+        const current = await memberAccess(actor),
+          target = { issuer: `${tenantOrigin}/`, subject: req.params.subject };
+        if (!current.members.some(member => member.subject === target.subject))
+          return res.status(404).json({ error: 'Company member not found' });
+        access.assertRemovable(actor, target);
+        // Revoke locally before making the network request; an ambiguous removal can never retain a live cookie.
+        auth.revoke({ ...target, organizationId: actor.company.organizationId });
+        access.removeIdentity(actor, target);
+        await expireTunnels();
+        await organizations.management.removeMember(actor.company.organizationId, target.subject);
+        forgetMemberships();
+        if (auth.identity(actor.id)?.subject === target.subject)
+          return res
+            .set('Set-Cookie', clearCookie({ secure }))
+            .json({ removed: true, signedOut: true });
+        res.json(await memberAccess(actor));
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+}
+
+module.exports = { registerMemberRoutes };
