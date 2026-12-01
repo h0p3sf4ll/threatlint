@@ -23,17 +23,12 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { HttpError } = require('./http.cjs');
 const { bedrockCredential, daybreakBedrockCredential } = require('./bedrock.cjs');
+// The provider hosts and Copilot headers live with the route registry, so each has one copy.
+const { OPENAI_API, GEMINI_API, COPILOT_API, COPILOT_HEADERS } = require('./model-providers.cjs');
 
 const execFileAsync = promisify(execFile);
 const LIST_TIMEOUT_MS = 8000;
-const COPILOT_API = 'https://api.githubcopilot.com';
 const ANTHROPIC_API = 'https://api.anthropic.com';
-const OPENAI_API = 'https://api.openai.com/v1';
-// Copilot requires an editor identity on every request.
-const COPILOT_HEADERS = {
-  'Copilot-Integration-Id': 'vscode-chat',
-  'Editor-Version': 'Threatlint/1.0',
-};
 
 function claudeSettingsEnv(home = os.homedir()) {
   try {
@@ -315,8 +310,6 @@ async function listModels(provider, credential, { fetchImpl = fetch } = {}) {
   }
   throw new HttpError('Unknown model provider');
 }
-
-const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta/openai';
 
 module.exports = {
   GEMINI_API,
