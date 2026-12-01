@@ -320,6 +320,61 @@ async function reviewSemgrepAvit(avit, { job = {}, body = {}, credentials, integ
 }
 
 /**
+ * What a ServiceNow post of a finished import does, decided before anything is read or sent. It refuses,
+ * in this order: an unconfirmed body (400), an unfinished job (409), a body with both a ticket number and
+ * an AVIT mapping (400), and a post with neither a ticket nor a mapping (400). Otherwise number is the
+ * ticket (from the body, else the job's, null when the body maps AVITs), attachmentOnly says it is an
+ * ISST or SCTASK ticket that only gets the report attached, and mapping is the body's AVIT mapping, the
+ * AVIT number, or the job's mapping.
+ */
+function planServiceNowPost(job, body) {
+  if (body.confirm !== true)
+    fail(
+      'Posting to ServiceNow needs confirmation: send {"confirm": true} after the user confirms',
+    );
+  if (job.status !== 'done') fail(`The import is ${job.status}; post once triage is done`, 409);
+  if (body.number && body.avit) fail('Supply either a ServiceNow ticket number or an AVIT mapping');
+  const explicitAvit = body.avit != null && body.avit !== '';
+  const number =
+    body.number == null || body.number === ''
+      ? explicitAvit
+        ? null
+        : job.number
+      : servicenow.parseReviewTicket(body.number);
+  const attachmentOnly = Boolean(number && !servicenow.AVIT_PATTERN.test(number));
+  const mapping = explicitAvit
+    ? parseAvitMapping(body.avit)
+    : number && !attachmentOnly
+      ? number
+      : job.avit;
+  if (!attachmentOnly && !mapping)
+    fail(
+      'Posting to ServiceNow is disabled: enter an AVIT, ISST, or SCTASK number (or finding-id=AVIT pairs) to post.',
+    );
+  return { number, attachmentOnly, mapping };
+}
+
+/**
+ * Where a SonarQube comment says the full report lives. A given location must be an https:// URL
+ * without user or password (400 otherwise), so the comment never points at plain HTTP or carries a
+ * credential. A falsy location, the empty string included, names the Workbench report by the first 200
+ * characters of String(title) (sliced, not clipped) and the PDF's file name, or "unavailable".
+ */
+function sonarReportLocation(reportUrl, title, document) {
+  if (!reportUrl)
+    return `Threatlint Workbench report "${String(title).slice(0, 200)}" (Findings; PDF ${document ? path.basename(document.path) : 'unavailable'})`;
+  let url;
+  try {
+    url = new URL(String(reportUrl));
+  } catch {
+    fail('The report location must be an https:// URL');
+  }
+  if (url.protocol !== 'https:' || url.username || url.password)
+    fail('The report location must be an https:// URL');
+  return url.href;
+}
+
+/**
  * The explicit, confirmed posts of a finished import to ServiceNow, DefectDojo or SonarQube.
  * createScanImports builds them once, with the first post: jobFor(id) returns the job or refuses with
  * 404, update(job, changes) persists the job and tells its listeners, reports finds the saved report,
@@ -329,30 +384,7 @@ function createPosting({ jobFor, update, reports, integrations }) {
   /** Attach the report after confirmation. AVITs retain the reviewed verdict workflow. */
   async function post(id, body = {}) {
     const job = jobFor(id);
-    if (body.confirm !== true)
-      fail(
-        'Posting to ServiceNow needs confirmation: send {"confirm": true} after the user confirms',
-      );
-    if (job.status !== 'done') fail(`The import is ${job.status}; post once triage is done`, 409);
-    if (body.number && body.avit)
-      fail('Supply either a ServiceNow ticket number or an AVIT mapping');
-    const explicitAvit = body.avit != null && body.avit !== '';
-    const number =
-      body.number == null || body.number === ''
-        ? explicitAvit
-          ? null
-          : job.number
-        : servicenow.parseReviewTicket(body.number);
-    const attachmentOnly = number && !servicenow.AVIT_PATTERN.test(number);
-    const mapping = explicitAvit
-      ? parseAvitMapping(body.avit)
-      : number && !attachmentOnly
-        ? number
-        : job.avit;
-    if (!attachmentOnly && !mapping)
-      fail(
-        'Posting to ServiceNow is disabled: enter an AVIT, ISST, or SCTASK number (or finding-id=AVIT pairs) to post.',
-      );
+    const { number, attachmentOnly, mapping } = planServiceNowPost(job, body);
     const located = job.reportId && reports.find(job.reportId);
     if (!located) fail('The triage report is no longer available', 404);
     const { report } = located;
@@ -467,21 +499,8 @@ function createPosting({ jobFor, update, reports, integrations }) {
     const { report } = located;
     const document = reportDocument(report);
     if (spec.attachments && !document) fail(DOCUMENT_UNAVAILABLE, 409);
-    let where = '';
-    if (spec.id === 'sonar') {
-      if (body.reportUrl) {
-        let url;
-        try {
-          url = new URL(String(body.reportUrl));
-        } catch {
-          fail('The report location must be an https:// URL');
-        }
-        if (url.protocol !== 'https:' || url.username || url.password)
-          fail('The report location must be an https:// URL');
-        where = url.href;
-      } else
-        where = `Threatlint Workbench report "${String(job.title).slice(0, 200)}" (Findings; PDF ${document ? path.basename(document.path) : 'unavailable'})`;
-    }
+    const where =
+      spec.id === 'sonar' ? sonarReportLocation(body.reportUrl, job.title, document) : '';
     const targets = groupTargets(mapping, job.findings);
     const connection = scanners.connection(spec.id);
     const content = spec.attachments ? fs.readFileSync(document.path) : null;
@@ -582,5 +601,7 @@ module.exports = {
   parseReferenceMapping,
   groupTargets,
   reviewSemgrepAvit,
+  planServiceNowPost,
+  sonarReportLocation,
   createPosting,
 };
