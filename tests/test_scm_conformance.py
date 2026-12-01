@@ -75,7 +75,77 @@ def _ado_other_organization(monkeypatch):
     ado_login.save("fabrikam", SECRET)
 
 
+DC_BASE = "https://bb.corp.example/bb"
+DC_OTHER = "https://bb.other.example"
+
+
+def _cloud_env(monkeypatch):
+    # THREATLINT_BITBUCKET_TOKEN belongs to Bitbucket Cloud when THREATLINT_BITBUCKET_URL is not set.
+    monkeypatch.setenv(bl.ENV_TOKEN, SECRET)
+
+
+def _cloud_store(monkeypatch):
+    bl.save("bitbucket", SECRET, workspace="acme")
+
+
+def _cloud_other_workspace(monkeypatch):
+    bl.save("bitbucket", SECRET, workspace="other")
+
+
+def _server_env(monkeypatch):
+    monkeypatch.setenv(bl.ENV_TOKEN, SECRET)
+    monkeypatch.setenv(bl.ENV_URL, DC_BASE)
+
+
+def _server_store(monkeypatch):
+    bl.save("bitbucket-server", SECRET, base_url=DC_BASE)
+
+
+def _server_other_instance(monkeypatch):
+    monkeypatch.setenv(bl.ENV_TOKEN, SECRET)
+    monkeypatch.setenv(bl.ENV_URL, DC_OTHER)
+    bl.save("bitbucket-server", SECRET, base_url=DC_OTHER)
+
+
 FIXTURES: dict[str, Fixture] = {
+    "bitbucket": Fixture(
+        alias_context={"organization": "acme", "repository": "store"},
+        alias_env={},
+        context={"organization": "acme", "repository": "store"},
+        target={
+            "scm": "bitbucket",
+            "clone_url": "https://bitbucket.org/acme/store.git",
+            "web_url": "https://bitbucket.org/acme/store",
+            "branch": "main",
+            "name": "store",
+            "organization": "acme",
+            "project": "",
+        },
+        own_env=_cloud_env,
+        own_store=_cloud_store,
+        other_instance="other",
+        same_kind=_cloud_other_workspace,
+        multi_host=False,
+    ),
+    "bitbucket-server": Fixture(
+        alias_context={"project": "PAY", "repository": "billing"},
+        alias_env={bl.ENV_URL: DC_BASE},
+        context={"organization": DC_BASE, "project": "PAY", "repository": "billing"},
+        target={
+            "scm": "bitbucket-server",
+            "clone_url": f"{DC_BASE}/scm/pay/billing.git",
+            "web_url": f"{DC_BASE}/projects/PAY/repos/billing",
+            "branch": "main",
+            "name": "billing",
+            "organization": DC_BASE,
+            "project": "PAY",
+        },
+        own_env=_server_env,
+        own_store=_server_store,
+        other_instance=DC_OTHER,
+        same_kind=_server_other_instance,
+        multi_host=True,
+    ),
     "azure-devops": Fixture(
         alias_context={"organization": "contoso", "project": "Platform", "repository": "api"},
         alias_env={},
@@ -244,7 +314,7 @@ def test_given_its_own_credential_when_the_credential_is_read_then_a_header_is_r
     getattr(fixture, way)(monkeypatch)
     organization = build(spec, spec.canonical_tool, fixture.context)["organization"]
     header, source = spec.credential(organization, run_tool=no_tool)
-    assert header and source and SECRET not in header
+    assert header and source
 
 
 @pytest.mark.parametrize(

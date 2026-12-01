@@ -1,0 +1,134 @@
+"""Bitbucket Cloud (bitbucket.org) and Bitbucket Data Center (a self-hosted base URL): two adapters, two specs."""
+
+from __future__ import annotations
+
+import re
+import urllib.parse
+
+from threatlint.scm.spec import ScmSpec
+
+CLOUD_ALIASES = ("bitbucket", "bitbucket cloud", "bitbucket.org", "bb")
+SERVER_ALIASES = (
+    "bitbucket server",
+    "bitbucket data center",
+    "bitbucket dc",
+    "bitbucket datacenter",
+    "stash",
+)
+CLOUD_HOST = "https://bitbucket.org/"
+_WORKSPACE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?")
+_SLUG = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+_PROJECT = re.compile(r"~?[A-Za-z0-9_.-]{1,128}")
+
+
+def build_cloud_target(
+    tool: str, org: str, project: str, repo: str, branch: str, *, error_type
+) -> dict[str, str]:
+    workspace = org or project
+    if not (_WORKSPACE.fullmatch(workspace) and _SLUG.fullmatch(repo)):
+        raise error_type(
+            "The AVIT needs a valid workspace (Organization Name) and Repository for Bitbucket Cloud"
+        )
+    web = f"{CLOUD_HOST}{workspace}/{repo}"
+    return {
+        "scm": "bitbucket",
+        "clone_url": f"{web}.git",
+        "web_url": web,
+        "branch": branch,
+        "name": repo,
+        "organization": workspace,
+        "project": "",
+    }
+
+
+def build_server_target(
+    tool: str, org: str, project: str, repo: str, branch: str, *, error_type
+) -> dict[str, str]:
+    from threatlint import bitbucket_login  # noqa: PLC0415
+
+    explicit = org.lower().startswith("https://")
+    try:
+        # The Organization Name may carry the server URL; otherwise the one configured server is used.
+        base = bitbucket_login.normalize_base(org) if explicit else bitbucket_login.server_base()
+    except bitbucket_login.BitbucketLoginError as exc:
+        raise error_type(str(exc)) from None
+    key = project or ("" if explicit else org)
+    if not (_PROJECT.fullmatch(key) and _SLUG.fullmatch(repo)):
+        raise error_type(
+            "The AVIT needs a valid Project Name (project key) and Repository for Bitbucket Data Center"
+        )
+    quote = lambda value: urllib.parse.quote(value, safe="")  # noqa: E731
+    return {
+        "scm": "bitbucket-server",
+        "clone_url": f"{base}/scm/{quote(key.lower())}/{quote(repo)}.git",
+        "web_url": f"{base}/projects/{quote(key)}/repos/{quote(repo)}",
+        "branch": branch,
+        "name": repo,
+        "organization": base,
+        "project": key,
+    }
+
+
+def cloud_credential(organization: str = "", *, run_tool) -> tuple[str, str]:
+    """The workspace's saved token, or THREATLINT_BITBUCKET_TOKEN when it belongs to Bitbucket Cloud."""
+    from threatlint import bitbucket_login  # noqa: PLC0415
+
+    token, email, source = bitbucket_login.load("bitbucket", workspace=organization)
+    if not token:
+        return "", ""
+    return bitbucket_login.authorization("bitbucket", token, email, git=True), source
+
+
+def server_credential(organization: str = "", *, run_tool) -> tuple[str, str]:
+    """The server's saved token, or THREATLINT_BITBUCKET_TOKEN when THREATLINT_BITBUCKET_URL names this server."""
+    from threatlint import bitbucket_login  # noqa: PLC0415
+
+    token, email, source = bitbucket_login.load("bitbucket-server", base_url=organization)
+    if not token:
+        return "", ""
+    return bitbucket_login.authorization("bitbucket-server", token, email, git=True), source
+
+
+def cloud_git_host(organization: str = "") -> str:
+    return CLOUD_HOST
+
+
+def server_git_host(organization: str = "") -> str:
+    """The target's normalized Data Center base URL."""
+    return organization.rstrip("/") + "/"
+
+
+def cloud_login_hint(organization: str = "") -> str:
+    return f"threatlint bitbucket login --workspace {organization}"
+
+
+def server_login_hint(organization: str = "") -> str:
+    return f"threatlint bitbucket login --base-url {organization}"
+
+
+CLOUD = ScmSpec(
+    id="bitbucket",
+    aliases=CLOUD_ALIASES,
+    canonical_tool="bitbucket",
+    build_target=build_cloud_target,
+    credential=cloud_credential,
+    git_host=cloud_git_host,
+    auth_failure_hint=(
+        "Repository authentication or read access was rejected. Check the saved Bitbucket token "
+        "(`threatlint bitbucket status`) and its read:repository:bitbucket scope."
+    ),
+    login_hint=cloud_login_hint,
+)
+SERVER = ScmSpec(
+    id="bitbucket-server",
+    aliases=SERVER_ALIASES,
+    canonical_tool="bitbucket data center",
+    build_target=build_server_target,
+    credential=server_credential,
+    git_host=server_git_host,
+    auth_failure_hint=(
+        "Repository authentication or read access was rejected. Check the saved Bitbucket Data "
+        "Center HTTP access token and its Repository read permission."
+    ),
+    login_hint=server_login_hint,
+)

@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from types import MappingProxyType
 
-from threatlint.scm import azure_devops, github
+from threatlint.scm import azure_devops, bitbucket, github
 from threatlint.scm.spec import ScmSpec
 
 
@@ -33,7 +33,7 @@ def _index(specs: Iterable[ScmSpec]) -> tuple[Mapping[str, ScmSpec], Mapping[str
     return MappingProxyType(by_id), MappingProxyType(by_alias)
 
 
-SCMS, _TOOLS = _index((github.SPEC, azure_devops.SPEC))
+SCMS, _TOOLS = _index((github.SPEC, azure_devops.SPEC, bitbucket.CLOUD, bitbucket.SERVER))
 
 
 def find(scm_id: object) -> ScmSpec | None:
