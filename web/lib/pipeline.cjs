@@ -578,7 +578,6 @@ function createPipeline({
 
 module.exports = {
   createPipeline,
-  PROTOCOL_RUNNERS,
   runModel,
   providerRequest,
   validateAttachment,

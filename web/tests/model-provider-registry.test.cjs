@@ -16,6 +16,7 @@ const { spawnSync } = require('node:child_process');
 const registry = require('../lib/model-providers.cjs');
 const { HttpError } = require('../lib/http.cjs');
 const { loadCatalog, modelProviderIds } = require('./helpers/integration-catalog.cjs');
+const { loadPatched } = require('./helpers/patched-module.cjs');
 
 const { MODEL_PROVIDERS, PROTOCOLS, HTTP_PROTOCOLS, SESSION_KEY_FIELDS, modelProvider, modelRule } =
   registry;
@@ -124,7 +125,10 @@ describe('Feature: each descriptor holds only the fields every provider has', ()
 
 describe('Feature: every protocol has exactly one runner', () => {
   it('Scenario: Given PROTOCOLS and the PROTOCOL_RUNNERS table when compared then every protocol has a runner and HTTP_PROTOCOLS are exactly the protocols whose runner sends HTTP itself', () => {
-    const { PROTOCOL_RUNNERS } = require('../lib/pipeline.cjs');
+    // pipeline.cjs keeps its pinned exports (lazy-loading-invariants), so a private copy hands the table out.
+    const { PROTOCOL_RUNNERS } = loadPatched(path.join(WEB, 'lib', 'pipeline.cjs'), [
+      ['module.exports = {', 'module.exports = {\n  PROTOCOL_RUNNERS,'],
+    ]);
     // The HTTP adapters live in providers.cjs; the CLI runners (claude-code.cjs, codex.cjs) start a process instead.
     const httpRunners = Object.values(require('../lib/providers.cjs')).filter(
       value => typeof value === 'function',
