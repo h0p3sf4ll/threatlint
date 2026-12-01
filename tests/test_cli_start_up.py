@@ -89,3 +89,15 @@ def test_given_a_fresh_process_when_threatlint_runs_bare_then_every_registrar_mo
 ):
     modules = _modules_after(tmp_path)
     assert [name for name in REGISTRAR_MODULES if name not in modules] == []
+
+
+# Top-level help lists the fast commands from literal help lines, so it imports none of their parser
+# modules; only the integration registry (plugin discovery and its warnings) is built in full.
+def test_given_a_fresh_process_when_top_level_help_prints_then_only_the_registry_parser_module_loads(
+    tmp_path,
+):
+    for flag in ("--help", "-h"):
+        modules = _modules_after(tmp_path, flag)
+        assert [name for name in REGISTRAR_MODULES if name in modules] == [
+            "threatlint.integrations.cli"
+        ], flag

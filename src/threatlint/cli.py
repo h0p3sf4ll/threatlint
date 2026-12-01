@@ -692,6 +692,8 @@ _RESERVED = frozenset(
 _FAST = frozenset(
     name for command in _COMMANDS if command.fast for names in command.names for name in names
 )
+# Top-level help flags: only exact spellings (an abbreviation such as --he keeps the full parser).
+_HELP_FLAGS = frozenset({"-h", "--help"})
 _HANDLERS = {
     name: command.handler
     for command in _COMMANDS
@@ -704,12 +706,17 @@ _HANDLERS = {
 def _in_full(command: _Command, argv: Sequence[str]) -> bool:
     """Whether this command line builds the row in full rather than as a stub.
 
-    A built-in fast command builds only the row naming it; anything else builds every row. argv[0] is only
-    ever a key into a fixed set: this never imports, looks up or calls anything named by argv.
+    A built-in fast command builds only the row naming it. Top-level help (-h or --help first, which
+    argparse acts on before any later token) lists fast rows from their literal help lines and builds only
+    the integration registry in full, so plugin commands and their skip warnings still show. Anything else
+    builds every row. argv[0] is only ever a key into a fixed set: this never imports, looks up or calls
+    anything named by argv.
     """
     first = argv[0] if argv else None
     if first in _FAST:
         return any(first in names for names in command.names)
+    if first in _HELP_FLAGS:
+        return not command.fast
     return True
 
 

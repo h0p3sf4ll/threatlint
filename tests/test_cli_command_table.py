@@ -148,7 +148,7 @@ def test_given_each_fast_command_when_a_minimal_command_line_is_parsed_then_the_
 
 @pytest.mark.parametrize(
     "argv",
-    [[], ["-h"], ["--version"], ["dojo"], ["sonar", "login"], ["integrations"], ["bogus"]],
+    [[], ["--version"], ["--he"], ["dojo"], ["sonar", "login"], ["integrations"], ["bogus"]],
 )
 def test_given_a_command_line_outside_the_fast_set_when_the_parser_is_chosen_then_it_is_full(
     cli, argv
@@ -406,9 +406,71 @@ def test_given_a_command_line_outside_the_fast_set_when_each_row_is_decided_then
     assert _full_rows(cli, argv) == [row.register for row in cli._COMMANDS]
 
 
-@pytest.mark.parametrize("argv", [["-h"], ["--help"], ["--help", "gitlab"]])
-def test_given_a_help_flag_when_each_row_is_decided_then_today_every_row_is_full(cli, argv):
-    assert _full_rows(cli, argv) == [row.register for row in cli._COMMANDS]
+@pytest.mark.parametrize(
+    "argv", [["-h"], ["--help"], ["--help", "gitlab"], ["-h", "list", "--bogus"]]
+)
+def test_given_a_help_flag_when_each_row_is_decided_then_only_the_registry_row_is_full(cli, argv):
+    assert _full_rows(cli, argv) == [row.register for row in cli._COMMANDS if not row.fast]
+
+
+REGISTRY_COMMANDS = ("dojo", "sonar", "integrations")
+
+
+@pytest.mark.parametrize("flag", ["-h", "--help"])
+def test_given_a_help_flag_when_the_parser_is_chosen_then_its_help_usage_and_registry_match_the_full_one(
+    cli, monkeypatch, flag
+):
+    monkeypatch.setenv("COLUMNS", "100")
+    full = cli.build_parser()
+    parser = cli._parser_for([flag])
+    assert parser.format_help() == full.format_help()
+    assert parser.format_usage() == full.format_usage()
+    assert _top_level(parser) == _top_level(full)
+    assert _listing(parser) == _listing(full)
+    for name in REGISTRY_COMMANDS:
+        assert describe(_subparser(parser, name)) == describe(_subparser(full, name)), name
+
+
+@pytest.mark.parametrize("flag", ["-h", "--help"])
+def test_given_a_synthetic_plugin_when_the_help_parser_is_chosen_then_discovery_runs_once_and_lists_it(
+    cli, monkeypatch, flag
+):
+    import importlib.metadata as metadata
+
+    from threatlint import integrations as registry
+    from threatlint.integrations.findings_management import FindingsManagementPlatform
+
+    class Plugin(FindingsManagementPlatform):
+        name, label, command = "synthetic-findings", "Synthetic", "synthetic"
+        summary = "Synthetic plugin command"
+        reference_example = "SYN-1"
+
+    class Entry:
+        name, value = "synthetic", "threatlint-synthetic:Plugin"
+        dist = types.SimpleNamespace(name="threatlint-synthetic")
+
+        def load(self):
+            return Plugin
+
+    reads = []
+
+    def entry_points():
+        reads.append(1)
+        return types.SimpleNamespace(
+            select=lambda *, group: [Entry()] if group == registry.ENTRY_POINT_GROUP else []
+        )
+
+    monkeypatch.setenv("COLUMNS", "100")
+    monkeypatch.setattr(metadata, "entry_points", entry_points)
+    monkeypatch.delenv("THREATLINT_DISABLE_PLUGINS", raising=False)
+    registry.reload()
+    parser = cli._parser_for([flag])
+    assert reads == [1]
+    full = cli.build_parser()
+    assert "synthetic" in _top_level(parser)
+    assert parser.format_help() == full.format_help()
+    for name in (*REGISTRY_COMMANDS, "synthetic"):
+        assert describe(_subparser(parser, name)) == describe(_subparser(full, name)), name
 
 
 def test_given_discovery_and_imports_that_raise_when_rows_are_decided_then_the_decision_still_returns(
