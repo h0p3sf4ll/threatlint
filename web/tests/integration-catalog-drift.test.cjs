@@ -49,6 +49,25 @@ function declaration(relative, pattern, what) {
   return matches[0][1];
 }
 
+/**
+ * The [value, text] pairs of the #scm-provider options in index.html. The select is found by its id
+ * whatever its attribute order and line breaks, and option text is trimmed with whitespace runs
+ * collapsed, so a markup formatter's layout does not matter.
+ */
+function scmProviderOptions(html) {
+  const selects = [
+    ...html.matchAll(/<select\b[^>]*\bid="scm-provider"[^>]*>([\s\S]*?)<\/select>/g),
+  ];
+  assert.equal(
+    selects.length,
+    1,
+    `index.html: expected exactly one #scm-provider select, found ${selects.length}`,
+  );
+  return [...selects[0][1].matchAll(/<option\b[^>]*\bvalue="([^"]*)"[^>]*>([^<]*)<\/option>/g)].map(
+    match => [match[1], match[2].replace(/\s+/g, ' ').trim()],
+  );
+}
+
 /** Quoted strings of an array literal body, in order. */
 const strings = body => [...body.matchAll(/'([^']*)'/g)].map(match => match[1]);
 
@@ -147,17 +166,29 @@ describe('Feature: Workbench source provider copies match the integration catalo
   });
 
   it('Scenario: Given the index.html #scm-provider options, when compared with the catalog, then values are the ids and texts the labels, in catalog order', () => {
-    const relative = 'public/index.html';
-    const select = declaration(
-      relative,
-      /<select id="scm-provider"[^>]*>(.*?)<\/select>/,
-      '#scm-provider select',
-    );
-    const options = [...select.matchAll(/<option value="([^"]*)">([^<]*)<\/option>/g)];
     assert.deepEqual(
-      options.map(match => [match[1], match[2]]),
+      scmProviderOptions(read('public/index.html')),
       catalog.sourceProviders.map(provider => [provider.id, provider.label]),
     );
+  });
+
+  it('Scenario: Given the #scm-provider select with its attributes reordered and every tag and text on a line of its own, when its options are read, then they are the same, and a removed option is caught', () => {
+    const html = read('public/index.html');
+    const select = /<select\b[^>]*\bid="scm-provider"[^>]*>[\s\S]*?<\/select>/.exec(html)[0];
+    const reflowed = select
+      .replace(
+        /<select\b([^>]*)>/,
+        (_tag, inside) => `<select\n  ${inside.trim().split(/\s+/).reverse().join('\n  ')}\n>`,
+      )
+      .replace(
+        /<option\b([^>]*)>([^<]*)<\/option>/g,
+        '\n  <option\n    $1\n  >\n    $2\n  </option>\n',
+      );
+    const copy = html.replace(select, reflowed);
+    assert.notEqual(copy, html);
+    assert.deepEqual(scmProviderOptions(copy), scmProviderOptions(html));
+    const fewer = copy.replace(reflowed, reflowed.replace(/<option\b[^>]*>[^<]*<\/option>/, ''));
+    assert.notDeepEqual(scmProviderOptions(fewer), scmProviderOptions(html));
   });
 
   it('Scenario: Given review-source.js PROVIDERS, when compared with the catalog, then it names every source provider and each label is a catalog label of that provider', () => {

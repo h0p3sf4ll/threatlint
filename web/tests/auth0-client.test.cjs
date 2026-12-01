@@ -299,10 +299,55 @@ test('the SDK never redirects to an unavailable provider even if its connection 
   );
 });
 
+/**
+ * The attributes of every <button> start tag that carries data-identity, by provider: read one tag
+ * at a time, so attribute order, spacing and line breaks (what a markup formatter changes) do not
+ * matter. A provider with two buttons is reported as such.
+ */
+function identityButtons(html) {
+  const buttons = new Map();
+  for (const [, inside] of html.matchAll(/<button\b([^>]*)>/g)) {
+    const attributes = new Map();
+    for (const match of inside.matchAll(
+      /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g,
+    )) {
+      attributes.set(match[1].toLowerCase(), match[2] ?? match[3] ?? match[4] ?? '');
+    }
+    const provider = attributes.get('data-identity');
+    if (provider === undefined) continue;
+    if (buttons.has(provider)) throw new Error(`two data-identity="${provider}" buttons`);
+    buttons.set(provider, attributes);
+  }
+  return buttons;
+}
+
+function assertIdentityButtonsShipHiddenAndDisabled(html) {
+  const buttons = identityButtons(html);
+  assert.deepEqual([...buttons.keys()].sort(), ['apple', 'github', 'google', 'sso']);
+  for (const [provider, attributes] of buttons) {
+    assert.ok(attributes.has('hidden'), `${provider} ships hidden`);
+    assert.ok(attributes.has('disabled'), `${provider} ships disabled`);
+  }
+}
+
+test('Scenario: Given the identity buttons with their attributes reordered and on lines of their own when they are read then each still ships hidden and disabled, and one without disabled is caught', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../public/login.html'), 'utf8');
+  const reflowed = html.replace(/<button\b([^>]*)>/g, (_tag, inside) => {
+    const parts = inside.trim().split(/\s+(?=[^\s"'>/=]+(?:=|\s|$))/);
+    return `<button\n          ${parts.reverse().join('\n          ')}\n        >`;
+  });
+  assert.notEqual(reflowed, html);
+  assertIdentityButtonsShipHiddenAndDisabled(reflowed);
+  const enabled = reflowed.replace(/<button\b[^>]*data-identity="sso"[^>]*>/, tag =>
+    tag.replace(/\n\s*disabled(?=\s)/, ''),
+  );
+  assert.notEqual(enabled, reflowed);
+  assert.throws(() => assertIdentityButtonsShipHiddenAndDisabled(enabled), /sso ships disabled/);
+});
+
 test('login options remain hidden until configuration resolves and Google-only deployments hide unavailable buttons and SSO divider', async () => {
   const html = fs.readFileSync(path.join(__dirname, '../public/login.html'), 'utf8');
-  for (const provider of ['google', 'apple', 'github', 'sso'])
-    assert.match(html, new RegExp(`data-identity="${provider}" hidden disabled`));
+  assertIdentityButtonsShipHiddenAndDisabled(html);
   const nodes = Object.fromEntries(
     ['identity-options', 'login-status', 'login-error', 'company-form', 'identity-sso-divider'].map(
       id => [
