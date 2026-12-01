@@ -62,7 +62,7 @@ def _resolve_provider(args: argparse.Namespace) -> tuple[str, str, str] | None:
 
 def _run_model(
     spec: model_providers.ModelProvider,
-    base_url: str,
+    base_url: str | None,
     model: str,
     system_prompt: str,
     user_msg: str,
@@ -73,8 +73,8 @@ def _run_model(
     daybreak_blue: bool = False,
 ) -> str:
     """Run the row's transport. Runners are looked up by name at call time, so test patches apply; the CLI
-    runners are imported lazily. The endpoint is the resolved base URL plus the row's endpoint path, and the base
-    URL untouched for a row with none (as main passed it, None included)."""
+    runners are imported lazily. For a row with no endpoint path the resolved base URL is passed as it is, None
+    included; otherwise the endpoint is the base URL followed by the path. Only a resolver double returns None."""
     endpoint = f"{base_url}{spec.endpoint_path}" if spec.endpoint_path else base_url
     if spec.transport == "chat":
         return _run_agent(

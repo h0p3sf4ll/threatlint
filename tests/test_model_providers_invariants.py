@@ -437,8 +437,8 @@ def test_given_a_resolver_double_naming_no_registered_provider_when_cmd_run_disp
     assert "sk-synthetic" not in out and "opneai" not in out
 
 
-# A resolved base URL of None (only a resolver double gives one): main passed it to a row with no endpoint path
-# as it is, and formatted it into the endpoint of a row with one ('None/messages'), as these rows keep.
+# A resolved base URL of None (only a resolver double gives one) reaches a row with no endpoint path as it is,
+# and is formatted into the endpoint of a row with one ('None/messages').
 NONE_BASE_ENDPOINTS = {
     "lmstudio": None,
     "openai": None,
@@ -451,7 +451,7 @@ NONE_BASE_ENDPOINTS = {
 
 
 @pytest.mark.parametrize("provider", list(NONE_BASE_ENDPOINTS))
-def test_given_a_resolved_base_url_of_none_when_cmd_run_dispatches_then_the_endpoint_is_what_main_passed(
+def test_given_a_resolved_base_url_of_none_when_cmd_run_dispatches_then_a_row_with_no_path_gets_none_as_it_is(
     provider, runners, monkeypatch, tmp_path
 ):
     monkeypatch.setattr(cli, "_resolve_provider", lambda args: (provider, None, "sk-synthetic"))
