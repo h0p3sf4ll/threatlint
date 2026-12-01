@@ -259,7 +259,8 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
           for (const line of lines) {
             try {
               const data = JSON.parse(line);
-              if (data.stage) event(scan, redactText(data.stage).slice(0, 200));
+              if (data.stage)
+                event(scan, redactText(withoutSecrets(data.stage, secrets)).slice(0, 200));
               if (data.error) {
                 failure = true;
                 event(scan, redactText(withoutSecrets(data.error, secrets)).slice(0, 200));

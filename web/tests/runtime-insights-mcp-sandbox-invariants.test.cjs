@@ -686,18 +686,6 @@ describe('Feature: sandbox redaction hazards, characterized as they are today', 
     assert.equal(scan.requests[0].statusCode, null);
     assert.equal(scan.nodes[0].status, 'failed');
   });
-
-  it('Scenario: Given a stage line that echoes a scope secret when streamed then only pattern redaction applies and the secret survives', async () => {
-    const { runtime, children } = harness();
-    const auth = SECRET_ROWS['api-key'].auth;
-    const { id } = await runtime.start(config({ auth }));
-    children[0].stdout.emit('data', line({ stage: `probing with ${auth.value}` }));
-    complete(children[0]);
-    const scan = runtime.get(id);
-    // Defect, pinned as it is today: stage lines go through redactText, which matches credential
-    // patterns, not the scope's own secret values.
-    assert.equal(scan.events[0].message, `probing with ${auth.value}`);
-  });
 });
 
 describe('Feature: sandbox events carry no credential', () => {
@@ -718,6 +706,21 @@ describe('Feature: sandbox events carry no credential', () => {
     assert.match(
       event,
       /^docker build failed with <redacted credential> as Bearer <redacted: \d+ chars, [a-z0-9 -]+> e+$/i,
+    );
+  });
+
+  it('Scenario: Given a stage line that echoes a scope secret when streamed then the secret is redacted before the pattern redaction', async () => {
+    const { runtime, children } = harness();
+    const auth = SECRET_ROWS['api-key'].auth;
+    const roles = [{ label: 'reader', auth: SECRET_ROWS.cookie.auth }];
+    const { id } = await runtime.start(config({ auth, roles }));
+    const stage = `probing with ${auth.value} and ${roles[0].auth.cookie}`;
+    children[0].stdout.emit('data', line({ stage }));
+    complete(children[0]);
+    const scan = runtime.get(id);
+    assert.equal(
+      scan.events[0].message,
+      'probing with <redacted credential> and <redacted credential>',
     );
   });
 });
