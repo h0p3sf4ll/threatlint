@@ -8,7 +8,7 @@
  * Every Auth0, Management and profile-worker transport is a fake on loopback. No real worker process,
  * browser, scanner or network is used.
  */
-const { describe, it } = require('node:test');
+const { describe, it, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -944,5 +944,98 @@ describe('Feature: each gateway has its own sign-in rate limiter', () => {
       gate.resolve();
     }
     for (const result of await pending) assert.equal(result.value.status, 200);
+  });
+});
+
+describe('Feature: verified sessions reuse a 5 s membership check', () => {
+  /** A managed gateway with boss and member in org_Acme, both signed in, and Date mocked from now. */
+  async function managedMembers(t) {
+    const gateway = await startGateway(t, { managed: true });
+    for (const subject of ['github|boss', 'github|member', 'github|other'])
+      gateway.management.user(subject);
+    gateway.management.organization('org_Acme', 'acme', [
+      'github|boss',
+      'github|member',
+      'github|other',
+    ]);
+    const admin = await gateway.login('github|boss', { organizationId: 'org_Acme' }),
+      member = await gateway.login('github|member', { organizationId: 'org_Acme' });
+    // Date only, after sign-in, so token iat/exp stay valid; setInterval and setTimeout stay real.
+    mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    t.after(() => mock.timers.reset());
+    const lookups = () =>
+      gateway.management.calls.filter(
+        call => call.path === `/api/v2/users/${encodeURIComponent('github|member')}/organizations`,
+      ).length;
+    const session = () => gateway.call('/auth/session', { cookie: member.cookie });
+    return { gateway, admin, member, lookups, session };
+  }
+
+  it('Scenario: Given a verified company member, when the session is checked twice within 5 s and again at 5 s, then Management is asked once and then once more', async t => {
+    const { lookups, session } = await managedMembers(t);
+    const before = lookups();
+    assert.equal((await session()).status, 200);
+    assert.equal(lookups(), before + 1);
+    assert.equal((await session()).status, 200);
+    mock.timers.tick(4999);
+    assert.equal((await session()).status, 200);
+    assert.equal(lookups(), before + 1, 'checks within 5 s reuse the cached membership');
+    mock.timers.tick(1);
+    assert.equal((await session()).status, 200);
+    assert.equal(lookups(), before + 2, 'the check expires at 5 s');
+  });
+
+  it('Scenario: Given a cached membership, when an administrator changes or removes a member, then the next check asks Management again', async t => {
+    const { gateway, admin, lookups, session } = await managedMembers(t);
+    assert.equal((await session()).status, 200);
+    const cached = lookups();
+    const changed = await gateway.call('/api/access/members', {
+      cookie: admin.cookie,
+      method: 'POST',
+      json: { subject: 'github|member', role: 'viewer' },
+    });
+    assert.equal(changed.status, 200);
+    assert.equal((await session()).status, 200);
+    assert.equal(lookups(), cached + 1, 'a member change clears the cache');
+    const removed = await gateway.call(
+      `/api/access/members/${encodeURIComponent('github|other')}`,
+      {
+        cookie: admin.cookie,
+        method: 'DELETE',
+      },
+    );
+    assert.equal(removed.status, 200);
+    assert.equal((await session()).status, 200);
+    assert.equal(lookups(), cached + 2, 'a member removal clears the cache');
+  });
+
+  it('Scenario: Given a cached membership, when a new organization is created, then the next check asks Management again', async t => {
+    const { gateway, lookups, session } = await managedMembers(t);
+    assert.equal((await session()).status, 200);
+    const cached = lookups();
+    const founder = await gateway.login('github|founder');
+    gateway.management.user('github|founder');
+    const created = await gateway.call('/auth/organizations', {
+      cookie: founder.cookie,
+      method: 'POST',
+      json: { name: 'Founder Team', idempotencyKey: '7f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b' },
+    });
+    assert.equal(created.status, 201);
+    assert.equal((await session()).status, 200);
+    assert.equal(lookups(), cached + 1, 'creating an organization clears the cache');
+  });
+
+  it('Scenario: Given a member removed from the organization in Auth0, when the cached check expires, then the session is revoked with 401 and stays revoked after the membership returns', async t => {
+    const { gateway, session } = await managedMembers(t);
+    assert.equal((await session()).status, 200);
+    gateway.management.memberships.get('org_Acme').delete('github|member');
+    assert.equal((await session()).status, 200, 'the cached membership is still used');
+    mock.timers.tick(5000);
+    const revoked = await session();
+    assert.equal(revoked.status, 401);
+    assert.deepEqual(revoked.body, { error: 'Sign in to continue' });
+    gateway.management.memberships.get('org_Acme').add('github|member');
+    mock.timers.tick(5000);
+    assert.equal((await session()).status, 401);
   });
 });
