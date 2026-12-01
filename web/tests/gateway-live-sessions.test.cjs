@@ -294,6 +294,23 @@ describe('Feature: the tunnel sweep closes sockets that lost their session or ro
     assert.equal(removed.socket.destroyed, true);
   });
 
+  it('Scenario: Given a tunnel tracked with trackTunnel when its session is revoked then the sweep closes it, and once untracked a sweep leaves it alone', async t => {
+    const world = fakes();
+    const sessions = live(t, world.deps);
+    const swept = tunnel(world.signIn('bob')),
+      left = tunnel(world.signIn('carol'));
+    const untrackSwept = sessions.trackTunnel(swept);
+    const untrackLeft = sessions.trackTunnel(left);
+    untrackLeft();
+    world.signOut('bob');
+    world.signOut('carol');
+    await sessions.expireTunnels();
+    assert.equal(swept.socket.destroyed, true);
+    assert.equal(left.socket.destroyed, false, 'an untracked tunnel is not swept');
+    untrackSwept();
+    assert.equal(sessions.tunnels.size, 0, 'untracking a swept tunnel is harmless');
+  });
+
   it('Scenario: Given an injected 20 ms sweep when a tracked session is revoked then the interval closes its tunnel without an explicit sweep', async t => {
     const world = fakes();
     const sessions = live(t, { ...world.deps, sweepMs: 20 });

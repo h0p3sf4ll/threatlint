@@ -120,8 +120,15 @@ function createWebApp(options = {}) {
   let closing = false;
   // Code that may move out of createWebApp reads the flag through this function, never a copy.
   const isClosing = () => closing;
-  const { activeSession, verifiedSession, forgetMemberships, tunnels, expireTunnels, sweep } =
-    createLiveSessions({ auth, companies, organizations, access, isClosing });
+  const {
+    activeSession,
+    verifiedSession,
+    forgetMemberships,
+    trackTunnel,
+    tunnels,
+    expireTunnels,
+    sweep,
+  } = createLiveSessions({ auth, companies, organizations, access, isClosing });
 
   function allowed(req, mutation = false) {
     // Universal Login and logout return by cross-site top-level navigation. The SPA SDK validates callback state.
@@ -724,11 +731,12 @@ function createWebApp(options = {}) {
     )
       return reject('403 Forbidden');
     const tunnel = { req, socket, upstream: null, release: null };
-    tunnels.add(tunnel);
+    // Tracked before workers.acquire, so the sweep can close a revoked member's socket during a slow start.
+    const untrack = trackTunnel(tunnel);
     socket.once('close', () => {
       tunnel.upstream?.destroy();
       tunnel.release?.();
-      tunnels.delete(tunnel);
+      untrack();
     });
     try {
       const lease = await workers.acquire(session.user);

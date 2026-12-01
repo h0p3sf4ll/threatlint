@@ -106,7 +106,22 @@ function createLiveSessions({
   sweep.unref();
   /** The next verification of every identity asks Management again (after a membership change). */
   const forgetMemberships = () => membershipChecks.clear();
-  return { activeSession, verifiedSession, forgetMemberships, tunnels, expireTunnels, sweep };
+  /** Tracks a WebSocket tunnel for the sweep; the returned function stops tracking it. */
+  function trackTunnel(tunnel) {
+    tunnels.add(tunnel);
+    return () => {
+      tunnels.delete(tunnel);
+    };
+  }
+  return {
+    activeSession,
+    verifiedSession,
+    forgetMemberships,
+    trackTunnel,
+    tunnels,
+    expireTunnels,
+    sweep,
+  };
 }
 
 module.exports = { createLiveSessions };
