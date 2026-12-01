@@ -533,3 +533,74 @@ describe('Feature: Fleet redaction of every credential form a source sends', () 
     },
   );
 });
+
+describe('Feature: Fleet repository names follow each provider naming rule', () => {
+  const { normalizeRepositories } = fleetModule;
+  const source = provider => ({ provider, account: 'contoso' });
+  const hints = {
+    github: 'Name GitHub repositories as owner/name',
+    'azure-devops': 'Name Azure DevOps repositories as project/repository',
+    bitbucket: 'Name Bitbucket Cloud repositories as workspace/repository',
+    'bitbucket-server': 'Name Bitbucket Data Center repositories as PROJECT/repository',
+    gitlab:
+      'Name GitLab repositories by their full path, as group/project or group/subgroup/project',
+  };
+  const BAD = {
+    'azure-devops': ['one', 'a/b/c/d', 'a/..', 'a /b'],
+    gitlab: ['one', 'a/../b', 'a//b', '-a/b'],
+  };
+  for (const [provider, hint] of Object.entries(hints)) {
+    it(
+      `Scenario: Given a malformed ${provider} repository name, when normalized, then the error ` +
+        'is that provider hint',
+      () => {
+        for (const bad of BAD[provider] || ['one', 'a/b/c', 'a/..', 'a /b', '-a/b'])
+          assert.throws(() => normalizeRepositories([bad], source(provider)), {
+            message: hint,
+            status: 400,
+          });
+      },
+    );
+  }
+
+  it(
+    'Scenario: Given two-part names with spaces and parentheses, when normalized for GitHub, ' +
+      'Bitbucket Cloud and Data Center, then they are kept sorted and deduplicated',
+    () => {
+      for (const provider of ['github', 'bitbucket', 'bitbucket-server'])
+        assert.deepEqual(normalizeRepositories(['b/Repo (2)', 'a/x', 'a/x'], source(provider)), [
+          'a/x',
+          'b/Repo (2)',
+        ]);
+    },
+  );
+
+  it(
+    'Scenario: Given Azure DevOps names, when normalized, then project/repository is kept and ' +
+      'organization/project/repository drops its organization only when it is the source one',
+    () => {
+      assert.deepEqual(
+        normalizeRepositories(['Contoso/Platform/web', 'Platform/api'], source('azure-devops')),
+        ['Platform/api', 'Platform/web'],
+      );
+      assert.throws(() => normalizeRepositories(['fabrikam/p/web'], source('azure-devops')), {
+        message: 'An Azure DevOps repository belongs to a different organization than its source',
+      });
+    },
+  );
+
+  it(
+    'Scenario: Given GitLab paths of 2, 21 and 22 segments, when normalized, then 2 and 21 are ' +
+      'kept and 22 is refused with the GitLab hint',
+    () => {
+      const path = count => Array.from({ length: count }, (_, index) => `g${index}`).join('/');
+      assert.deepEqual(normalizeRepositories([path(21), path(2)], source('gitlab')), [
+        path(2),
+        path(21),
+      ]);
+      assert.throws(() => normalizeRepositories([path(22)], source('gitlab')), {
+        message: hints.gitlab,
+      });
+    },
+  );
+});
