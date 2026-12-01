@@ -179,13 +179,18 @@ function fakeApp() {
 
 const WINDOWS = process.platform === 'win32';
 
-/** A temp PATH directory holding the named files. */
+/**
+ * A temp PATH directory holding the named files. They are this test's own made-up interpreters,
+ * so the child-process guard allows starting exactly these files (in a node child too).
+ */
 function pathFixture(t, files) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-python-path-'));
   t.after(() => rm(dir));
   for (const [name, content] of Object.entries(files)) {
     fs.writeFileSync(path.join(dir, name), content);
   }
+  const made = Object.keys(files).map(name => path.join(dir, name));
+  if (made.length) require('./helpers/no-child-process.cjs').permit(made);
   return dir;
 }
 
