@@ -344,10 +344,10 @@ COMPUTED = frozenset(
         "__import__",
         "builtins.__import__",
         "pkgutil.resolve_name",
-        "runpy.run_module",
-        "runpy.run_path",
     }
 )
+# Every function of these modules runs a module named at run time, so any call into them counts.
+RUNNER_MODULES = ("runpy",)
 # getattr on these modules, or one under them, reaches a loader by a name read at run time.
 LOADER_MODULES = ("importlib", "builtins", "runpy")
 
@@ -379,7 +379,7 @@ def _dotted(node: ast.expr, bound: Mapping[str, str]) -> str:
 def _computed(node: ast.Call, bound: Mapping[str, str]) -> str:
     """The name to report when this call imports or runs a module named at run time, else ""."""
     name = _dotted(node.func, bound)
-    if name in COMPUTED or name.startswith("runpy."):
+    if name in COMPUTED or any(name.startswith(f"{m}.") for m in RUNNER_MODULES):
         return name
     if isinstance(node.func, ast.Attribute) and node.func.attr == "exec_module":
         return name or "exec_module"  # A loader runs a module it was handed.
@@ -392,7 +392,8 @@ def _computed(node: ast.Call, bound: Mapping[str, str]) -> str:
 
 def computed_imports(tree: ast.AST) -> list[tuple[int, str]]:
     """Each call that imports or runs a module named at run time, with its line: a call named in
-    COMPUTED, a call of a method named exec_module, or getattr on a module in LOADER_MODULES."""
+    COMPUTED or into a module in RUNNER_MODULES, a call of a method named exec_module, or getattr on
+    a module in LOADER_MODULES."""
     bound = _aliases(tree)
     calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
     named = [(node.lineno, _computed(node, bound)) for node in calls]
@@ -674,6 +675,7 @@ def test_given_an_allowed_edge_and_a_new_one_when_drift_is_computed_then_new_and
         "import builtins\nbuiltins.__import__(name)\n",
         "import runpy\nrunpy.run_path(path)\n",
         "from runpy import run_module\nrun_module(name)\n",
+        "from runpy import _run_module_as_main as main\nmain(name)\n",
     ],
 )
 def test_given_a_computed_import_call_when_read_then_it_is_reported_with_its_line(text):
