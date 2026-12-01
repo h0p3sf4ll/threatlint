@@ -38,6 +38,16 @@ CREDENTIALS_ENV = "THREATLINT_XSHELL_CREDENTIALS"
 LEGACY_CREDENTIALS_ENV = "THREATLINT_2SHELL_CREDENTIALS"
 PROVIDERS = ("github", "azure-devops", "bitbucket", "bitbucket-server", "gitlab")
 BITBUCKET_API = "https://api.bitbucket.org"
+# The API base a credential without apiBase gets; every provider is listed (GitLab has its own loader), with
+# no fall-through. Bitbucket Data Center has no default: it must name its own server.
+_DEFAULT_API = MappingProxyType(
+    {
+        "github": "https://api.github.com",
+        "azure-devops": "https://dev.azure.com/{organization}",
+        "bitbucket": BITBUCKET_API,
+        "bitbucket-server": "",
+    }
+)
 GITLAB_URL = "https://gitlab.com"  # GitLab connections name the instance base URL; the API root is <base>/api/v4.
 MAX_TREE_PAGES = (
     200  # Bitbucket and GitLab file listings are paged; stop and mark the tree truncated past this.
@@ -192,11 +202,7 @@ def load_connections(environ=os.environ) -> list[Connection]:
             if provider == "gitlab":
                 connections.append(_gitlab_connection(item, index, org))
                 continue
-            default = {
-                "github": "https://api.github.com",
-                "bitbucket": BITBUCKET_API,
-                "bitbucket-server": "",
-            }.get(provider, f"https://dev.azure.com/{org}")
+            default = _DEFAULT_API[provider].format(organization=org)
             connections.append(
                 Connection(
                     str(item.get("id") or f"{provider}-{index + 1}"),
