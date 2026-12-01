@@ -302,6 +302,35 @@ def test_pack_original_is_excluded_only_for_project_when_tuning_is_known(platfor
     assert platform.state["code"]["bundle"]["exceptions"][-2]["rule"] == "r"
 
 
+def test_given_a_pack_original_excluded_only_for_another_project_when_disabled_then_it_is_excluded_for_this_one(
+    platform,
+):
+    # Another project's exclude exception does not make the original safe for the project under change.
+    data = platform.state["code"]["bundle"]
+    data["rules"] = ["org.r.tuned"]
+    data["rulesets"] = ["p/x"]
+    elsewhere = {
+        "project": "elsewhere/repo",
+        "rule": "r",
+        "rule_type": "rule",
+        "exception_type": "exclude",
+    }
+    data["exceptions"].append(elsewhere)
+
+    changes = sp.disable_originals("synthetic", {"id": 7}, "sast", "r", project="org/repo")
+
+    assert len(platform.writes) == 1
+    written = platform.writes[0][2]["bundle"]["exceptions"]
+    excludes = [
+        item.get("project")
+        for item in written
+        if item.get("rule") == "r" and item.get("exception_type") == "exclude"
+    ]
+    assert sorted(excludes) == ["elsewhere/repo", "org/repo"]
+    assert elsewhere in written
+    assert [(change["original"], change["project"]) for change in changes] == [("r", "org/repo")]
+
+
 def test_globally_disabled_pack_original_is_already_safe(platform):
     data = platform.state["code"]["bundle"]
     data["rules"] = ["org.r.tuned"]
