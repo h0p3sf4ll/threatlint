@@ -12,7 +12,8 @@
  * Layers: entry is every scanned file outside lib/; transport is lib/routes/**, lib/gateway/**,
  * lib/mcp.cjs and lib/mcp-*.cjs, http, socket and management-gateway; everything else in lib/
  * is domain. Kernel leaves are the shared building blocks that may require only Node built-ins.
- * No lib/ file requires a file outside lib/ (an entry file or desktop/*.cjs).
+ * No lib/ module requires a module outside lib/ (an entry file or desktop/*.cjs). JSON data such as
+ * ../package.json is not an edge, so lib/mcp.cjs reading it does not count.
  *
  * The functions below are pure and specified over synthetic sources; the rules that apply them to
  * the real tree read files with fs, never git, so they pass on Windows, macOS and Linux and in an

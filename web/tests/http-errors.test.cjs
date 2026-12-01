@@ -3,8 +3,10 @@
 /**
  * Feature: the HTTP plumbing's error helpers in web/lib/http.cjs.
  *
- * loadOnFirstUse is the loader every first-use module load in the Workbench goes through. A failed
- * load carries absolute paths and a require stack, so the loader throws the caller's own fixed error.
+ * loadOnFirstUse is the first-use loader of the scan-import stages, the ServiceNow facade,
+ * semgrep-cloud's Parameter Store forwarder and the report attachment path (other first-use requires
+ * do not go through it; sendError is their net). A failed load carries absolute paths and a require
+ * stack, so the loader throws the caller's own fixed error.
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');

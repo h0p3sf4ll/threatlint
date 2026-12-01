@@ -1,6 +1,9 @@
 'use strict';
 
-/** HTTP plumbing shared by every route module: loopback guard, headers, and error mapping. */
+/**
+ * HTTP plumbing shared by every route module: loopback guard, headers, error mapping, and the
+ * first-use module loader (loadOnFirstUse).
+ */
 
 const CSP =
   "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data:; media-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
