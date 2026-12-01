@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shutil
 import signal
 import sys
@@ -60,17 +61,19 @@ def encoded_pairs(auth: dict) -> list[str]:
 
 
 def redact(value, secrets):
-    """value with every secret (longest first) replaced inside its string values, response ids included.
+    """value with every secret replaced by REDACTED: one pass, longest secret first, inside string values only.
 
-    Keys, numbers, booleans and None are never touched, so a short credential or one that equals a key
-    ('1', 'status', 'body') cannot rewrite the structure the Workbench reads."""
+    One pass: each string is scanned once from the start, and at each position the longest secret that occurs
+    there is replaced and scanning resumes after it, so a marker is never rewritten by a later, shorter secret.
+    Inside string values only: response ids are redacted like any string, but keys, numbers, booleans and None
+    are never touched, so a short credential or one that equals a key ('1', 'status', 'body') cannot rewrite
+    the structure the Workbench reads. web/lib/runtime-sandbox.cjs follows the same rule."""
     ordered = sorted({secret for secret in secrets if secret}, key=len, reverse=True)
+    pattern = re.compile("|".join(re.escape(secret) for secret in ordered)) if ordered else None
 
     def walk(item):
         if isinstance(item, str):
-            for secret in ordered:
-                item = item.replace(secret, REDACTED)
-            return item
+            return pattern.sub(REDACTED, item) if pattern else item
         if isinstance(item, list):
             return [walk(element) for element in item]
         if isinstance(item, dict):

@@ -268,10 +268,17 @@ def test_given_a_headers_profile_with_its_own_basic_authorization_when_the_pair_
     assert pair.rstrip("=") not in json.dumps(result)
 
 
-def test_given_a_short_secret_that_occurs_in_the_marker_when_redacted_then_the_marker_is_rewritten():
-    # Defect, pinned as it is today: the secrets are replaced one after another, so 'e', applied after the
-    # longer secret, rewrites inside its '<redacted credential>' marker. Nothing leaks, but the output is damaged.
+def test_given_a_short_secret_that_occurs_in_the_marker_when_redacted_then_the_marker_is_kept_whole():
+    # One pass, longest secret first, inside string values only: a marker is never rewritten by a later secret.
     value = {"id": "0", "body": "saw Basic synthetic-pair here"}
     redacted = bridge.redact(value, ["Basic synthetic-pair", "e"])
-    damaged = REDACTED.replace("e", REDACTED)
-    assert redacted == {"id": "0", "body": f"saw {damaged} h{REDACTED}r{REDACTED}"}
+    assert redacted == {"id": "0", "body": f"saw {REDACTED} h{REDACTED}r{REDACTED}"}
+
+
+def test_given_secrets_in_any_order_when_redacted_then_each_occurrence_is_one_marker():
+    secrets = ["e", "token-synthetic", "token-synthetic-long", "d"]
+    text = "token-synthetic-long, token-synthetic, red, end"
+    expected = f"{REDACTED}, {REDACTED}, r{REDACTED}{REDACTED}, {REDACTED}n{REDACTED}"
+    assert bridge.redact(text, secrets) == expected
+    assert bridge.redact(text, list(reversed(secrets))) == expected
+    assert bridge.redact(text, []) == text
