@@ -59,7 +59,7 @@ def for_checkout(scm_id: object) -> ScmSpec | None:
 def for_hint(scm_id: object) -> ScmSpec:
     """The adapter whose hint text a message for this scm id shows: its own, or the GitHub adapter's for any other
     value (dast's generic 'git' among them). Text only: read auth_failure_hint, login_hint and withheld_hint from
-    it, never credential or git_host, which come from for_checkout and find nothing for an unknown id."""
+    it, never credential or git_host. Those come from for_checkout, which finds no adapter for an unknown id."""
     return find(scm_id) or SCMS["github"]
 
 

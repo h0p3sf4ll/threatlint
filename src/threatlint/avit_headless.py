@@ -175,7 +175,8 @@ def _checkout(item: dict, args, repo: Path) -> dict[str, str]:
         from .scm import registry  # noqa: PLC0415
         from .scm.spec import setup_instruction  # noqa: PLC0415
 
-        # repository_target builds only targets an adapter owns; for_hint's GitHub text is unchanged but unreachable.
+        # repository_target builds a target only for a registered adapter, so for_hint returns that adapter here and
+        # its GitHub fallback never applies on this path.
         spec = registry.for_hint(target["scm"])
         setup = spec.login_hint(target.get("organization", ""))
         hint = spec.withheld_hint(target.get("organization", ""))
