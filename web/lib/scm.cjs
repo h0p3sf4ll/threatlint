@@ -408,7 +408,7 @@ function apiUrl(connection, pathname, query = {}) {
  * path. A value the parser had to rewrite (dot segments, encoded dots, backslashes, letter case, a default port) is
  * refused, because Git's own URL matching resolves it too and the scoped header would reach the rewritten path.
  * A value that contains '?' or '#' is refused even when nothing follows it, since the parser then reports an empty
- * search and hash.
+ * search and hash; that raw-text check also covers every URL with a query or fragment.
  */
 function assertOwned(connection, value) {
   const owned =
@@ -427,8 +427,6 @@ function assertOwned(connection, value) {
     url.origin !== base.origin ||
     url.username ||
     url.password ||
-    url.search ||
-    url.hash ||
     !url.pathname.startsWith(`${base.pathname.replace(/\/$/, '')}/`)
   )
     throw failure('SCM_INVALID_RESPONSE');
