@@ -1,0 +1,94 @@
+'use strict';
+
+/**
+ * ServiceNow record vocabulary: pure helpers that read AVIT numbers, field values, reference links
+ * and report file names. No request is sent from here. servicenow.cjs owns the exported constants
+ * (it loads at start-up) and loads this file on first use.
+ */
+
+const { HttpError } = require('./http.cjs');
+const { AVIT_PATTERN, AVIT_QUERY_CHUNK } = require('./servicenow.cjs');
+
+const chunked = (values, size = AVIT_QUERY_CHUNK) =>
+  Array.from({ length: Math.ceil(values.length / size) }, (_, index) =>
+    values.slice(index * size, (index + 1) * size),
+  );
+const MAX_FIELD_CHARS = 4000;
+const KEPT_SYSTEM_FIELDS = new Set(['sys_id', 'sys_created_on', 'sys_updated_on']);
+const SCM_FIELDS = { tool: ['u_scm_tool', 'scm_tool'], repository: ['u_repository', 'repository'] };
+
+function parseAvitNumbers(value) {
+  const text = Array.isArray(value) ? value.join(' ') : String(value ?? '');
+  // No count limit; the request body limit is the only size bound.
+  const tokens = text
+    .toUpperCase()
+    .split(/[\s,;]+/)
+    .filter(Boolean);
+  const invalid = tokens.filter(token => !AVIT_PATTERN.test(token));
+  if (invalid.length)
+    throw new HttpError(
+      `Not an AVIT number: ${invalid.slice(0, 5).join(', ')} (expected AVIT followed by 7 to 15 digits, e.g. AVIT000000095938462 or AVIT0042599)`,
+    );
+  const numbers = [...new Set(tokens)];
+  if (!numbers.length) throw new HttpError('Enter at least one AVIT number');
+  return numbers;
+}
+
+function fieldValue(raw) {
+  const value = raw && typeof raw === 'object' ? raw.display_value || raw.value || '' : (raw ?? '');
+  return String(value).trim().slice(0, MAX_FIELD_CHARS);
+}
+
+function flatten(record) {
+  const fields = {};
+  for (const [name, raw] of Object.entries(record || {})) {
+    if (name.startsWith('sys_') && !KEPT_SYSTEM_FIELDS.has(name)) continue;
+    const value = fieldValue(raw);
+    if (value) fields[name] = value;
+  }
+  return fields;
+}
+
+function referenceUrl(instance, raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.link !== 'string') return null;
+  let url;
+  try {
+    url = new URL(raw.link);
+  } catch {
+    return null;
+  }
+  if (url.origin !== instance || !url.pathname.startsWith('/api/now/table/')) return null;
+  return `${instance}${url.pathname}?sysparm_display_value=true&sysparm_exclude_reference_link=true`;
+}
+
+/** True when the AVIT is in the AVR CodeSecurity view (SAST, SCA, and Secrets sources all qualify). */
+function isCodeSecurity(item) {
+  if (item.inView != null) return item.inView;
+  const has = names => names.some(name => item.fields?.[name]);
+  return has(SCM_FIELDS.tool) && has(SCM_FIELDS.repository);
+}
+
+const ONE_PAGER_PREFIX = '[ONE PAGER SUMMARY] ';
+const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Every Threatlint report file for one AVIT or ticket number: AVIT reports ({AVIT}-threatlint-fp-review[-<timestamp>].pdf|.docx),
+ * Workbench reviews ({number}-threatlint-review-<fingerprint>.pdf|.docx|.md), and the one-page summary of either.
+ * Matches src/threatlint/avit_resolve.py report_family.
+ */
+function reportFamily(number) {
+  const stem = `${escapeRegExp(number)}-threatlint-(?:fp-review(?:-\\d{8}T\\d{12}Z)?|review-[0-9a-f]{20})`;
+  return new RegExp(
+    `^(?:${stem}\\.(?:pdf|docx|md)|${escapeRegExp(ONE_PAGER_PREFIX)}${stem}\\.pdf)$`,
+  );
+}
+
+module.exports = {
+  chunked,
+  fieldValue,
+  flatten,
+  referenceUrl,
+  parseAvitNumbers,
+  isCodeSecurity,
+  reportFamily,
+};

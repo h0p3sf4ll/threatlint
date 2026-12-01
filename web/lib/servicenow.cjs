@@ -19,10 +19,6 @@ const preflight = () => (semgrepPreflight ??= require('./semgrep-preflight.cjs')
 const AVIT_TABLE = 'sn_vul_app_vulnerable_item';
 // AVIT numbers per ServiceNow numberIN query. Not a review limit: longer lists are fetched in several queries.
 const AVIT_QUERY_CHUNK = 50;
-const chunked = (values, size = AVIT_QUERY_CHUNK) =>
-  Array.from({ length: Math.ceil(values.length / size) }, (_, index) =>
-    values.slice(index * size, (index + 1) * size),
-  );
 const METRICS_PAGE_SIZE = 100;
 const METRICS_PAGE_MAX_BYTES = 8 * 1024 * 1024;
 const METRICS_CREATION_LAG_MS = 60_000;
@@ -33,7 +29,6 @@ const ISST_PATTERN = /^ISST\d{7,15}$/;
 const SYS_ID_PATTERN = /^[0-9a-f]{32}$/;
 const TABLE_PATTERN = /^[a-z][a-z0-9_]{1,79}$/;
 const HTTP_TIMEOUT_MS = 30_000;
-const MAX_FIELD_CHARS = 4000;
 const INLINE_LIMIT = 160;
 const FOLLOW_REFERENCES = ['vulnerability'];
 const LEADING_FIELDS = [
@@ -60,12 +55,10 @@ const LEADING_FIELDS = [
   'assigned_to',
   'assignment_group',
 ];
-const KEPT_SYSTEM_FIELDS = new Set(['sys_id', 'sys_created_on', 'sys_updated_on']);
 // Only AVITs in AVR's CodeSecurity form view are triaged or closed, whatever their Security Finding Source
 // (SAST, SCA, or Secrets). Membership is the view rule's condition evaluated by ServiceNow; when the rule is
 // unreadable, the view's SCM fields (SCM Tool and Repository) identify CodeSecurity AVITs.
 const VIEW = () => process.env.THREATLINT_SNOW_VIEW || 'CodeSecurity';
-const SCM_FIELDS = { tool: ['u_scm_tool', 'scm_tool'], repository: ['u_repository', 'repository'] };
 
 // AVIT source-control context, resolved by ServiceNow form label (sys_documentation) because the underlying
 // column names are instance-specific. Mirrors src/threatlint/servicenow_records.py CONTEXT_FIELDS. The candidate
@@ -144,24 +137,16 @@ const SEMGREP_INSTALL =
 let parameterStoreModule;
 const parameterStore = () => (parameterStoreModule ??= require('./parameter-store.cjs'));
 let credentialsModule;
+let recordsModule;
+const fromRecords = () => (recordsModule ??= require('./servicenow-records.cjs'));
+const chunked = (...args) => fromRecords().chunked(...args);
+const fieldValue = (...args) => fromRecords().fieldValue(...args);
+const flatten = (...args) => fromRecords().flatten(...args);
+const referenceUrl = (...args) => fromRecords().referenceUrl(...args);
+const parseAvitNumbers = (...args) => fromRecords().parseAvitNumbers(...args);
+const isCodeSecurity = (...args) => fromRecords().isCodeSecurity(...args);
+const reportFamily = (...args) => fromRecords().reportFamily(...args);
 const fromCredentials = () => (credentialsModule ??= require('./servicenow-credentials.cjs'));
-
-function parseAvitNumbers(value) {
-  const text = Array.isArray(value) ? value.join(' ') : String(value ?? '');
-  // No count limit; the request body limit is the only size bound.
-  const tokens = text
-    .toUpperCase()
-    .split(/[\s,;]+/)
-    .filter(Boolean);
-  const invalid = tokens.filter(token => !AVIT_PATTERN.test(token));
-  if (invalid.length)
-    throw new HttpError(
-      `Not an AVIT number: ${invalid.slice(0, 5).join(', ')} (expected AVIT followed by 7 to 15 digits, e.g. AVIT000000095938462 or AVIT0042599)`,
-    );
-  const numbers = [...new Set(tokens)];
-  if (!numbers.length) throw new HttpError('Enter at least one AVIT number');
-  return numbers;
-}
 
 function parseReviewTicket(value) {
   const number = typeof value === 'string' ? value.trim().toUpperCase() : '';
@@ -236,33 +221,6 @@ async function requestJson(
     if (error instanceof HttpError) throw error;
     throw new HttpError('ServiceNow returned a non-JSON response', 502);
   }
-}
-
-function fieldValue(raw) {
-  const value = raw && typeof raw === 'object' ? raw.display_value || raw.value || '' : (raw ?? '');
-  return String(value).trim().slice(0, MAX_FIELD_CHARS);
-}
-
-function flatten(record) {
-  const fields = {};
-  for (const [name, raw] of Object.entries(record || {})) {
-    if (name.startsWith('sys_') && !KEPT_SYSTEM_FIELDS.has(name)) continue;
-    const value = fieldValue(raw);
-    if (value) fields[name] = value;
-  }
-  return fields;
-}
-
-function referenceUrl(instance, raw) {
-  if (!raw || typeof raw !== 'object' || typeof raw.link !== 'string') return null;
-  let url;
-  try {
-    url = new URL(raw.link);
-  } catch {
-    return null;
-  }
-  if (url.origin !== instance || !url.pathname.startsWith('/api/now/table/')) return null;
-  return `${instance}${url.pathname}?sysparm_display_value=true&sysparm_exclude_reference_link=true`;
 }
 
 async function accessToken({ instance, clientId, clientSecret }, fetchImpl, signal) {
@@ -1029,13 +987,6 @@ async function viewMembers(instance, headers, numbers, fetchImpl, signal) {
   return members;
 }
 
-/** True when the AVIT is in the AVR CodeSecurity view (SAST, SCA, and Secrets sources all qualify). */
-function isCodeSecurity(item) {
-  if (item.inView != null) return item.inView;
-  const has = names => names.some(name => item.fields?.[name]);
-  return has(SCM_FIELDS.tool) && has(SCM_FIELDS.repository);
-}
-
 function fieldLines(fields) {
   const leading = LEADING_FIELDS.filter(name => Object.hasOwn(fields, name)).map(name => [
     name,
@@ -1247,21 +1198,6 @@ async function attachFile(instance, headers, sysId, file, fetchImpl, signal, tab
         signal,
       )
     ).result || {}
-  );
-}
-
-const ONE_PAGER_PREFIX = '[ONE PAGER SUMMARY] ';
-const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/**
- * Every Threatlint report file for one AVIT or ticket number: AVIT reports ({AVIT}-threatlint-fp-review[-<timestamp>].pdf|.docx),
- * Workbench reviews ({number}-threatlint-review-<fingerprint>.pdf|.docx|.md), and the one-page summary of either.
- * Matches src/threatlint/avit_resolve.py report_family.
- */
-function reportFamily(number) {
-  const stem = `${escapeRegExp(number)}-threatlint-(?:fp-review(?:-\\d{8}T\\d{12}Z)?|review-[0-9a-f]{20})`;
-  return new RegExp(
-    `^(?:${stem}\\.(?:pdf|docx|md)|${escapeRegExp(ONE_PAGER_PREFIX)}${stem}\\.pdf)$`,
   );
 }
 
