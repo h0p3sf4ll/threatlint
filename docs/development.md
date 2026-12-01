@@ -63,6 +63,7 @@ Split by responsibility—not by an arbitrary line-count target.
 | Read-only inspection tools | `agent_tools.py` |
 | Model transport/tool-use loop | `agent_runner.py` |
 | Mode, provider, and prompt configuration | `run_context.py` |
+| Model provider rows (labels, key variables, hosts, transports) | `model_providers.py` |
 | Report naming/export | `report_output.py` |
 | Bundle installation/removal | `installation.py` |
 | Terminal presentation | `terminal.py` |
