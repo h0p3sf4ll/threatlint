@@ -284,6 +284,20 @@ def test_missing_git_checkout_and_dirty_checkout_are_skipped(checkout, tmp_path)
     assert "not clean" in assess(checkout, confirmed())["issues"][0]
 
 
+@pytest.mark.parametrize("scm", ["unsupported", "", "git"])
+def test_given_a_target_outside_the_fix_pr_providers_when_evidence_is_assessed_then_the_fixed_reason_names_them(
+    checkout, scm
+):
+    # The prose list is not derived from the registry: adding a provider changes this user-facing text.
+    assert assess(checkout, confirmed(), scm=scm) == {
+        "status": "skipped",
+        "issues": [
+            "Automatic source-fix preparation requires an Azure DevOps, GitHub, Bitbucket or GitLab repository"
+        ],
+        "prompt": "",
+    }
+
+
 def test_protocol_aliases_are_accepted(checkout):
     text = (
         confirmed()

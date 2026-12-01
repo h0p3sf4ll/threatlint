@@ -917,7 +917,7 @@ def _q(value: str, safe: str = "") -> str:
     return urllib.parse.quote(value, safe=safe)
 
 
-# Each provider's client owns its API host. A provider outside the five is refused, never routed to another
+# Each provider's client owns its API host. A provider without a client here is refused, never routed to another
 # provider's client with this connection's credential.
 _CLIENTS = MappingProxyType(
     {

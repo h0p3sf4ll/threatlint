@@ -518,7 +518,7 @@ def create_fix_pr(
         return _skip("A fix PR requires a complete Git checkout")
     from .scm import registry
 
-    # The gate above admits only the five registered providers; canonical_tool rebuilds the same origin.
+    # The gate above admits only registered providers; canonical_tool rebuilds the same origin.
     tool = registry.spec_for(target["scm"]).canonical_tool
     canonical = sn.repository_target(
         {

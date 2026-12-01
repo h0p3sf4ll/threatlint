@@ -188,7 +188,7 @@ def test_given_a_servicenow_scm_tool_alias_when_targeting_then_the_golden_target
 
 
 @pytest.mark.parametrize("tool,shown", [("Perforce", "Perforce"), ("", "not set")])
-def test_given_an_unknown_or_missing_scm_tool_when_targeting_then_the_fixed_refusal_names_the_five(
+def test_given_an_unknown_or_missing_scm_tool_when_targeting_then_the_fixed_refusal_names_the_supported_providers(
     tool, shown
 ):
     with pytest.raises(sn.ServiceNowError) as raised:

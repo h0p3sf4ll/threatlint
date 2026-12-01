@@ -386,7 +386,7 @@ def _context_lines(item: dict) -> list[str]:
 
 
 def repository_target(context: dict[str, str]) -> dict[str, str]:
-    """Clone/web URL and branch for the AVIT's SCM tool (Azure DevOps, GitHub, Bitbucket Cloud or Data Center, GitLab)."""
+    """Clone/web URL and branch for the AVIT's SCM tool (the adapters in threatlint.scm.registry)."""
     return servicenow_checkout.repository_target(context, error_type=ServiceNowError)
 
 

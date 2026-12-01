@@ -336,7 +336,7 @@ def test_direct_fix_pr_command_checks_source_evidence(checkout, tmp_path, monkey
 
 
 @pytest.mark.parametrize("scm", ["unsupported", ""])
-def test_given_a_target_outside_the_five_providers_when_a_fix_pr_is_requested_then_the_fixed_reason_names_them(
+def test_given_a_target_outside_the_fix_pr_providers_when_a_fix_pr_is_requested_then_the_fixed_reason_names_them(
     checkout, monkeypatch, scm
 ):
     monkeypatch.setattr(

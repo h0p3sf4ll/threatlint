@@ -339,7 +339,7 @@ def test_given_a_connection_when_its_client_is_chosen_then_each_provider_maps_to
         assert (
             type(fleet.client(connection_for(provider), Opener(no_request), sleep=no_sleep)) is kind
         )
-    # A provider outside the five is refused before any request, never sent to another provider's client.
+    # A provider without a client is refused before any request, never sent to another provider's client.
     # load_connections refuses such a provider first; this gate must stay a literal, never catalog data.
     for provider in ("perforce", "GitHub", "azure-devops ", ""):
         unknown = fleet.Connection("p4", provider, "tok-synthetic", "contoso", ADO)
