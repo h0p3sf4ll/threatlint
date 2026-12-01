@@ -32,6 +32,22 @@ npm --prefix web ci
 npm --prefix web test
 ```
 
+Every Workbench test script preloads the child-process guard
+(`web/tests/helpers/no-child-process.cjs`), which follows every node process
+the run starts. A test may start node and git: local git subcommands only,
+always run with no system or global configuration and no hooks. It may send a
+signal only to a process it started that is still running, to itself, or
+signal 0 as a probe. It never starts `taskkill` or any other tree kill, and it
+never starts semgrep, docker, gh, aws, az, claude, codex, copilot, trivy,
+wmic, kill, pkill, killall, PowerShell or pwsh. Anything else a test needs it
+declares with `permit()`: `usePython()` in `web/tests/helpers/test-python.cjs`
+allows Python to run only the bundled `md_to_pdf.py` and the `one-pager`
+command, and a made-up executable in the test's own temporary folder is
+permitted by its absolute path. Fake the process seam for everything else. A
+refused start or signal fails the run, even when the code under test catches
+the error. The guard cannot see what a non-node child starts: what git,
+Python or a browser starts in turn is invisible to it.
+
 Desktop and browser smoke checks are separate:
 
 ```bash
