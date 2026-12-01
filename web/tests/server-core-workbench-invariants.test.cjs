@@ -537,3 +537,113 @@ describe('Feature: tests never spawn a login shell to extend PATH', () => {
     },
   );
 });
+
+describe('Feature: /api/config reports credentials and Semgrep from injected probes', () => {
+  const KEYS = [
+    'desktop',
+    'persistent',
+    'build',
+    'providers',
+    'modelPolicy',
+    'semgrep',
+    'semgrepAgents',
+    'servicenow',
+  ];
+
+  /** The unhandled rejections reported while work runs and for one turn of the event loop after it. */
+  async function unhandledRejectionsDuring(work) {
+    const seen = [];
+    const listener = reason => seen.push(reason);
+    process.on('unhandledRejection', listener);
+    try {
+      await work();
+      await new Promise(resolve => setImmediate(resolve));
+    } finally {
+      process.off('unhandledRejection', listener);
+    }
+    return seen;
+  }
+
+  it(
+    'Scenario: Given injected credential and Semgrep probes, when /api/config is requested ' +
+      'twice, then each probe runs once per request and the body keys keep their order',
+    async t => {
+      const calls = { credentialSources: 0, semgrepVersion: 0 };
+      const providers = { claude: null, 'claude-code': 'claude auth status', codex: null };
+      const { api } = await startWorkbench(t, {
+        integrations: {
+          credentialSources: async () => {
+            calls.credentialSources += 1;
+            return providers;
+          },
+          semgrepVersion: async () => {
+            calls.semgrepVersion += 1;
+            return '1.2.3';
+          },
+        },
+      });
+      const first = await api('/api/config');
+      assert.equal(first.status, 200);
+      assert.deepEqual(Object.keys(first.body), KEYS);
+      assert.deepEqual(first.body.providers, providers);
+      assert.equal(first.body.semgrep, '1.2.3');
+      assert.deepEqual(calls, { credentialSources: 1, semgrepVersion: 1 });
+      await api('/api/config');
+      assert.deepEqual(calls, { credentialSources: 2, semgrepVersion: 2 });
+    },
+  );
+
+  it(
+    'Scenario: Given credentialSources rejects, when /api/config is requested, then it answers ' +
+      '400 with that error, semgrepVersion is not called (as today), and nothing is left unhandled',
+    async t => {
+      let semgrepCalls = 0;
+      const { api } = await startWorkbench(t, {
+        integrations: {
+          credentialSources: async () => {
+            throw new Error('credential probe failed');
+          },
+          semgrepVersion: async () => {
+            semgrepCalls += 1;
+            return '1.2.3';
+          },
+        },
+      });
+      let response;
+      const unhandled = await unhandledRejectionsDuring(async () => {
+        response = await api('/api/config');
+      });
+      assert.equal(response.status, 400);
+      assert.deepEqual(response.body, { error: 'credential probe failed' });
+      assert.equal(semgrepCalls, 0);
+      assert.deepEqual(unhandled, []);
+    },
+  );
+
+  it(
+    'Scenario: Given semgrepVersion throws synchronously, when /api/config is requested, then ' +
+      'it answers 400 with that error and nothing is left unhandled',
+    async t => {
+      let credentialCalls = 0;
+      const { api } = await startWorkbench(t, {
+        integrations: {
+          credentialSources: async () => {
+            credentialCalls += 1;
+            return {};
+          },
+          semgrepVersion: () => {
+            throw new Error('semgrep probe failed');
+          },
+        },
+      });
+      let response;
+      const unhandled = await unhandledRejectionsDuring(async () => {
+        response = await api('/api/config');
+      });
+      assert.equal(response.status, 400);
+      assert.deepEqual(response.body, { error: 'semgrep probe failed' });
+      assert.equal(credentialCalls, 1);
+      assert.deepEqual(unhandled, []);
+    },
+  );
+});

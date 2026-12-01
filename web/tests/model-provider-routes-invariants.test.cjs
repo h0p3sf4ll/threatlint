@@ -81,6 +81,20 @@ function useHome(settingsEnv = null) {
   return dir;
 }
 
+/** The unhandled rejections reported while work runs and for one turn of the event loop after it. */
+async function unhandledRejectionsDuring(work) {
+  const seen = [];
+  const listener = reason => seen.push(reason);
+  process.on('unhandledRejection', listener);
+  try {
+    await work();
+    await new Promise(resolve => setImmediate(resolve));
+  } finally {
+    process.off('unhandledRejection', listener);
+  }
+  return seen;
+}
+
 /** Runs work with the given variables set (and a fresh decoy home), then clears them again. */
 function withEnv(values, work, settingsEnv = null) {
   useHome(settingsEnv);
@@ -888,6 +902,58 @@ describe('Feature: the settings providers list and effort lookups', () => {
       'claude-code',
       'codex',
     ]);
+  });
+
+  it('Scenario: Given no Copilot token anywhere when credential sources are listed twice then gh, Claude Code and Codex are each probed once per listing', async () => {
+    const calls = { run: [], claudeCode: 0, codex: 0 };
+    const options = {
+      env: {},
+      home: useHome(),
+      run: async (command, args) => {
+        calls.run.push([command, ...args]);
+        return { stdout: '' };
+      },
+      claudeCodeStatus: async () => {
+        calls.claudeCode += 1;
+        return { source: 'claude auth status' };
+      },
+      codexStatus: async () => {
+        calls.codex += 1;
+        return { installed: true, loggedIn: false, source: null };
+      },
+    };
+    const first = await credentialSources(options);
+    assert.deepEqual(calls, { run: [['gh', 'auth', 'token']], claudeCode: 1, codex: 1 });
+    assert.equal(first['claude-code'], 'claude auth status');
+    assert.equal(first.copilot, null);
+    await credentialSources(options);
+    assert.equal(calls.run.length, 2);
+    assert.equal(calls.claudeCode, 2);
+    assert.equal(calls.codex, 2);
+  });
+
+  it('Scenario: Given the Claude Code probe throws synchronously when credential sources are listed then it rejects with that error, Codex is not probed, as today, and no rejection is left unhandled', async () => {
+    const failure = new Error('claude executable is not readable');
+    let codexCalls = 0;
+    const unhandled = await unhandledRejectionsDuring(async () => {
+      await assert.rejects(
+        credentialSources({
+          env: {},
+          home: useHome(),
+          run: async () => ({ stdout: '' }),
+          claudeCodeStatus: () => {
+            throw failure;
+          },
+          codexStatus: async () => {
+            codexCalls += 1;
+            return { installed: false, loggedIn: false, source: null };
+          },
+        }),
+        error => error === failure,
+      );
+    });
+    assert.equal(codexCalls, 0);
+    assert.deepEqual(unhandled, []);
   });
 
   it('Scenario: Given an inherited property name as the provider when an effort is normalised then it is refused like any unknown provider', () => {
