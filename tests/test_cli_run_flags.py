@@ -2,7 +2,9 @@
 
 Characterization pins for the flag checks at the top of cmd_run: each refusal's exact text on stdout, exit 1, the
 order in which the checks run when several apply, and that a refused line never reaches the provider resolver or
-the agent-file lookup. Every scenario parses a real command line; nothing is read from disk and nothing runs.
+the agent-file lookup. The same table is then asked of _run_flag_error, the pure decision cmd_run prints: it
+returns the refusal text without the ERROR prefix, or None, and neither prints nor changes the parsed arguments.
+Every scenario parses a real command line; nothing is read from disk and nothing runs.
 """
 
 import pytest
@@ -129,3 +131,53 @@ def test_given_an_accepted_flag_combination_when_cmd_run_starts_then_it_reaches_
     assert cli.cmd_run(_args(cli, argv)) == 1
     assert capsys.readouterr().out == ""
     assert reached == ["provider"]
+
+
+# ── _run_flag_error: the same table, asked of the pure decision ──────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"), [row[1:] for row in REFUSALS], ids=[row[0] for row in REFUSALS]
+)
+def test_given_a_refused_flag_combination_when_run_flag_error_decides_then_it_returns_that_message(
+    cli, argv, message
+):
+    assert cli._run_flag_error(_args(cli, argv)) == message
+
+
+@pytest.mark.parametrize("argv", [row[1] for row in ACCEPTED], ids=[row[0] for row in ACCEPTED])
+def test_given_an_accepted_flag_combination_when_run_flag_error_decides_then_it_returns_none(
+    cli, argv
+):
+    assert cli._run_flag_error(_args(cli, argv)) is None
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"mode": "threat-model"}, None),
+        ({}, None),
+        ({"mode": "fp-review", "resolve_avits": True, "provider": "codex"}, CONSENT),
+        ({"mode": "fp-review", "isst": ["ISST0000001"]}, ISST_ALONE),
+    ],
+    ids=["mode only", "empty", "resolve without yes", "isst without resolve"],
+)
+def test_given_a_partial_namespace_when_run_flag_error_decides_then_absent_flags_take_their_defaults(
+    cli, fields, message
+):
+    import types
+
+    assert cli._run_flag_error(types.SimpleNamespace(**fields)) == message
+
+
+@pytest.mark.parametrize(
+    "argv", [row[1] for row in REFUSALS + ACCEPTED], ids=[row[0] for row in REFUSALS + ACCEPTED]
+)
+def test_given_any_flags_when_run_flag_error_decides_then_it_changes_nothing_and_prints_nothing(
+    cli, capsys, argv
+):
+    args = _args(cli, argv)
+    before = dict(vars(args))
+    cli._run_flag_error(args)
+    assert vars(args) == before
+    assert capsys.readouterr() == ("", "")

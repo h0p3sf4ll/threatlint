@@ -113,6 +113,41 @@ def _run_model(
     raise RuntimeError(f"No runner for model protocol {spec.protocol!r}.")
 
 
+def _run_flag_error(args: argparse.Namespace) -> str | None:
+    """The first refusal for a conflicting set of `run` flags, without its ERROR prefix, or None to go on.
+
+    The checks run in a fixed order and the first that applies wins. A flag absent from args takes the parser's
+    default; mode and provider are read only for --resolve-avits. It only reads: printing the refusal and the exit
+    code stay with cmd_run, after the batch key and --targets-file are handled.
+    """
+    if getattr(args, "workers", 1) != 1 or getattr(args, "max_model_runs", 24) != 24:
+        return "--workers and --max-model-runs require --targets-file."
+    if getattr(args, "resolve_avits", False):
+        # The mode first, then the registry's headless rows; an unknown or absent provider is not headless.
+        row = model_providers.find(args.provider) if args.mode == "fp-review" else None
+        if row is None or not row.headless:
+            return "--resolve-avits requires `run fp-review` with --provider claude, claude-code, codex, or copilot."
+        if not getattr(args, "yes", False):
+            return "--resolve-avits requires --yes for headless ServiceNow and Semgrep updates."
+        if getattr(args, "isst", None) and (
+            getattr(args, "avit", None) or getattr(args, "avit_file", None)
+        ):
+            return "--isst discovers associated AVITs; omit --avit and --avit-file."
+        if (
+            getattr(args, "findings", None)
+            or getattr(args, "design", None)
+            or getattr(args, "output_dir", None)
+        ):
+            return "--resolve-avits uses ServiceNow AVITs and temporary reports; omit --findings, --design, and --output-dir."
+    elif getattr(args, "isst", None):
+        return "--isst requires --resolve-avits --yes."
+    elif getattr(args, "yes", False):
+        return "--yes is only used with --resolve-avits on this command."
+    elif getattr(args, "semgrep_deployment", None) or getattr(args, "semgrep_rule_hash_id", None):
+        return "--semgrep-deployment and --semgrep-rule-hash-id require --resolve-avits."
+    return None
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     """Run an AppSec analysis via a local or cloud LLM."""
     inherited_key = os.environ.pop("_THREATLINT_BATCH_API_KEY", "")
@@ -126,54 +161,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         except (OSError, ValueError) as exc:
             print(_red(f"ERROR: {exc}"))
             return 1
-    if getattr(args, "workers", 1) != 1 or getattr(args, "max_model_runs", 24) != 24:
-        print(_red("ERROR: --workers and --max-model-runs require --targets-file."))
+    flag_error = _run_flag_error(args)
+    if flag_error is not None:
+        print(_red(f"ERROR: {flag_error}"))
         return 1
     mode = args.mode
-    if getattr(args, "resolve_avits", False):
-        # The mode first, then the registry's headless rows; an unknown or absent provider is not headless.
-        row = model_providers.find(args.provider) if mode == "fp-review" else None
-        if row is None or not row.headless:
-            print(
-                _red(
-                    "ERROR: --resolve-avits requires `run fp-review` with --provider claude, claude-code, codex, or copilot."
-                )
-            )
-            return 1
-        if not getattr(args, "yes", False):
-            print(
-                _red(
-                    "ERROR: --resolve-avits requires --yes for headless ServiceNow and Semgrep updates."
-                )
-            )
-            return 1
-        if getattr(args, "isst", None) and (
-            getattr(args, "avit", None) or getattr(args, "avit_file", None)
-        ):
-            print(_red("ERROR: --isst discovers associated AVITs; omit --avit and --avit-file."))
-            return 1
-        if (
-            getattr(args, "findings", None)
-            or getattr(args, "design", None)
-            or getattr(args, "output_dir", None)
-        ):
-            print(
-                _red(
-                    "ERROR: --resolve-avits uses ServiceNow AVITs and temporary reports; omit --findings, --design, and --output-dir."
-                )
-            )
-            return 1
-    elif getattr(args, "isst", None):
-        print(_red("ERROR: --isst requires --resolve-avits --yes."))
-        return 1
-    elif getattr(args, "yes", False):
-        print(_red("ERROR: --yes is only used with --resolve-avits on this command."))
-        return 1
-    elif getattr(args, "semgrep_deployment", None) or getattr(args, "semgrep_rule_hash_id", None):
-        print(
-            _red("ERROR: --semgrep-deployment and --semgrep-rule-hash-id require --resolve-avits.")
-        )
-        return 1
     resolved_provider = _resolve_provider(args)
     if resolved_provider is None:
         return 1
