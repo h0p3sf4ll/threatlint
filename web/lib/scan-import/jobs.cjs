@@ -63,11 +63,18 @@ const fromWriteBack = onFirstUse(() => require('./write-back.cjs'));
  * @property {object[]} findings
  * @property {number} total
  * @property {number} omitted
+ * @property {string} [target]
+ * @property {string} [host]
+ * @property {{name: string, version: string, identifier: string, platform: string}} [app]
+ * @property {string} [scanDate]
  */
 
 /**
- * One import, as kept in memory and persisted in scan-imports.json, in this key order. number is
- * present only for an ISST or SCTASK ticket; error only once the import failed or was interrupted.
+ * One import, as kept in memory and persisted in scan-imports.json. create() builds it in this key
+ * order, and there number is present only for an ISST or SCTASK ticket; runJob keeps that order and
+ * appends reviewedCount, and error is appended only once the import failed or was interrupted. A
+ * later post() may set number (the record the report was attached to, or null after an AVIT post)
+ * and appends any key the job did not have yet.
  * @typedef {object} ScanImportJob
  * @property {string} id
  * @property {object} execution
@@ -83,7 +90,7 @@ const fromWriteBack = onFirstUse(() => require('./write-back.cjs'));
  * @property {string|null} sessionId
  * @property {string|null} workspaceId
  * @property {string|Object<string, string>|null} avit
- * @property {string} [number]
+ * @property {string|null} [number]
  * @property {{provider: string, model: string, effort?: string}|null} model
  * @property {string|null} warning
  * @property {string} detail
