@@ -988,6 +988,43 @@ describe('Feature: the settings providers list and effort lookups', () => {
     assert.deepEqual(unhandled, []);
   });
 
+  for (const [baseUrl, message] of [
+    ['not a url', 'ANTHROPIC_BASE_URL is not a valid URL'],
+    [
+      'http://gateway.example',
+      'ANTHROPIC_BASE_URL must be HTTPS (or loopback HTTP) without credentials',
+    ],
+  ]) {
+    it(`Scenario: Given ANTHROPIC_BASE_URL is ${JSON.stringify(baseUrl)} when credential sources are listed then it rejects with the HttpError (500, same message), no rejection is left unhandled, and Claude Code and Codex are each probed once (they were not probed before the probes ran at the same time)`, async () => {
+      const calls = { claudeCode: 0, codex: 0 };
+      const unhandled = await unhandledRejectionsDuring(async () => {
+        await assert.rejects(
+          credentialSources({
+            env: { ANTHROPIC_BASE_URL: baseUrl },
+            home: useHome(),
+            run: async () => ({ stdout: '' }),
+            claudeCodeStatus: async () => {
+              calls.claudeCode += 1;
+              return { source: 'claude auth status' };
+            },
+            codexStatus: async () => {
+              calls.codex += 1;
+              return { installed: true, loggedIn: false, source: null };
+            },
+          }),
+          error => {
+            assert.ok(error instanceof HttpError);
+            assert.equal(error.status, 500);
+            assert.equal(error.message, message);
+            return true;
+          },
+        );
+      });
+      assert.deepEqual(calls, { claudeCode: 1, codex: 1 });
+      assert.deepEqual(unhandled, []);
+    });
+  }
+
   it('Scenario: Given the gh, Claude Code and Codex probes each wait for the other two when credential sources are listed then all three run at the same time and their sources are reported', async () => {
     const together = barrier(3);
     try {
