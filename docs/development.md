@@ -160,7 +160,11 @@ Strict rules, with no exceptions:
   `importlib.metadata` is not one. The one sanctioned dynamic loader is the
   integrations entry-point loading in `integrations/__init__.py`
   (`_plugins` calls `.load()` on the `threatlint.integrations` entry
-  points); no other function reads entry points.
+  points, once); no other function reaches entry points. That means
+  importing `importlib.metadata` in any form (`from importlib import
+  metadata` included), its `importlib_metadata` backport or
+  `pkg_resources`, naming anything reached through them, or naming
+  `entry_points`.
 - No third-party module loads at import. The standard library is
   `sys.stdlib_module_names`, so platform modules such as `winreg` count.
 
