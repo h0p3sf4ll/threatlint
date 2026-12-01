@@ -476,12 +476,12 @@ def _publish_in_private_temp(monkeypatch, tmp_path, outcome):
 
 
 @pytest.mark.parametrize("outcome", list(PUBLISH_OUTCOMES))
-def test_given_a_publish_when_it_returns_or_raises_then_its_staging_directory_is_left_behind(
+def test_given_a_publish_when_it_returns_or_raises_then_its_staging_directory_is_removed(
     monkeypatch, tmp_path, outcome
 ):
-    # Defect, pinned as it is today: publish stages the tuned rule (which can carry exclusions merged from
-    # the live rule and patterns taken from a Pro rule) in mkdtemp(prefix="threatlint-publish-") and never
-    # removes it, whether Semgrep publishes it, refuses it, gives no receipt or the process fails.
+    # The staged rule can carry exclusions merged from the live rule and patterns taken from a Pro rule,
+    # so nothing of it may stay in the temp folder, whether Semgrep publishes it, refuses it, gives no
+    # receipt or the process fails.
     result, staged, temp = _publish_in_private_temp(monkeypatch, tmp_path, outcome)
 
     if outcome == "published":
@@ -490,9 +490,36 @@ def test_given_a_publish_when_it_returns_or_raises_then_its_staging_directory_is
         assert isinstance(result, (sp.SemgrepError, subprocess.TimeoutExpired))
     # The rule file is staged while semgrep publish runs.
     assert staged == [("threatlint-publish-", ["js.rule.tuned.yaml"])]
-    left = sorted(temp.glob("threatlint-publish-*"))
-    assert len(left) == 1
-    assert [p.name for p in left[0].iterdir()] == ["js.rule.tuned.yaml"]
+    assert list(temp.iterdir()) == []
+
+
+@pytest.mark.parametrize("outcome", list(PUBLISH_OUTCOMES))
+def test_given_a_staging_directory_that_cannot_be_removed_when_published_then_the_outcome_is_unchanged(
+    monkeypatch, tmp_path, outcome
+):
+    real_rmtree = engine.shutil.rmtree
+
+    def held_open(path, *args, **options):
+        if not Path(path).name.startswith("threatlint-publish-"):
+            return real_rmtree(path, *args, **options)
+        # As when Semgrep still holds a handle on Windows: the directory stays.
+        if options.get("ignore_errors"):
+            return None
+        raise PermissionError(13, "synthetic: the staging directory is in use", str(path))
+
+    monkeypatch.setattr(engine.shutil, "rmtree", held_open)
+
+    result, staged, temp = _publish_in_private_temp(monkeypatch, tmp_path, outcome)
+
+    expected = {
+        "published": "org.js.rule.tuned",
+        "refused": "semgrep publish failed (exit status 1)",
+        "no receipt": "semgrep publish did not report the rule path (exit status 0)",
+        "raised": "Command '['semgrep', 'publish']' timed out after 180 seconds",
+    }[outcome]
+    assert (result if isinstance(result, str) else str(result)) == expected
+    assert staged == [("threatlint-publish-", ["js.rule.tuned.yaml"])]
+    assert [p.name.startswith("threatlint-publish-") for p in temp.iterdir()] == [True]
 
 
 def _repair_setup(monkeypatch, failure):

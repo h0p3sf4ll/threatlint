@@ -522,9 +522,18 @@ def validate_tuned_rule(
 
 
 def publish(rule_path, token, *, run, error_type):
+    """Publish one rule file as an org-private rule; returns its registry path.
+
+    The rule is staged in a directory of its own for `semgrep publish`, which is removed on every way out once
+    Semgrep has run: the staged copy can carry exclusions merged from the live rule and patterns taken from a Pro
+    rule. A failed removal (a handle Semgrep still holds on Windows) is ignored.
+    """
     directory = Path(tempfile.mkdtemp(prefix="threatlint-publish-"))
-    shutil.copy(rule_path, directory / Path(rule_path).name)
-    result = run(["publish", "--visibility=org_private", str(directory)], token=token)
+    try:
+        shutil.copy(rule_path, directory / Path(rule_path).name)
+        result = run(["publish", "--visibility=org_private", str(directory)], token=token)
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
     output = f"{result.stdout}\n{result.stderr}"
     # Diagnostics give the step and exit status only: raw publish output can carry paths or rule text.
     if result.returncode != 0:
