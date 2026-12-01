@@ -508,7 +508,10 @@ function loadForClaude(load) {
 
 const loadAnthropic = () => loadForClaude(() => require('@anthropic-ai/sdk'));
 
-/** The statuses with which a gateway or Bedrock may reject cache_control on a run's first request. */
+/**
+ * The statuses with which a gateway or Bedrock may reject cache_control on a run's first request.
+ * Its twin is _CACHE_REJECTED in src/threatlint/claude_api.py; change both together.
+ */
 const CACHE_REJECTED = new Set([400, 422]);
 
 let promptCacheModule;

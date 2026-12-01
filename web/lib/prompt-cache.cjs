@@ -11,6 +11,9 @@
  * cache_control removed each request's messages start with the previous request's messages, unchanged.
  * Only block-level markers are used: Bedrock's legacy Messages endpoint rejects top-level automatic caching.
  * Never use these on OpenAI-compatible, Codex, Copilot or LM Studio requests.
+ *
+ * src/threatlint/claude_api.py holds the Python twins of these helpers: _cached_system, _has_content,
+ * _as_text_block_message, _cached_messages and _cache_fallback_allowed. Change both sides together.
  */
 
 /** What model-catalog's anthropicBaseUrl returns when no gateway (ANTHROPIC_BASE_URL) is configured. */
