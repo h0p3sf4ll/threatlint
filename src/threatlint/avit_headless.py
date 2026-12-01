@@ -518,8 +518,9 @@ def _repair_tuning(
 
     A revision that passes replaces the draft. A revision that finds a TRUE POSITIVE overturns the review and is
     investigated again. When tuning cannot be proven, the reviewed draft (never an unproven revision) is kept
-    with its Rule not tuned status, so write-back skips rule tuning. Only the guard and the proof sit inside
-    the broad except, so the disagreement refusals always propagate and nothing is written.
+    with its Rule not tuned status, so write-back skips rule tuning. The try covers the CLI check, the guard and
+    the proof; the changed-disposition refusal is raised from its handler and the disagreement refusal after the
+    loop, so neither is swallowed and nothing is written.
     """
     from . import semgrep_platform as sp  # noqa: PLC0415 - loaded with the review, not with the module
 
