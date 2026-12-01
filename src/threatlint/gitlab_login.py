@@ -310,7 +310,7 @@ def login_hint(base_url: str = "") -> str:
         configured = ""
     if key and key == configured:
         return f"threatlint gitlab login --base-url {key}"
-    from threatlint.scm.gitlab import SERVER_PLACEHOLDER  # noqa: PLC0415 - the CLI loads no SCM adapter
+    from threatlint.scm.gitlab import SERVER_PLACEHOLDER  # noqa: PLC0415 - loading gitlab_login loads no SCM adapter
 
     return f"threatlint gitlab login --base-url {SERVER_PLACEHOLDER}"
 
