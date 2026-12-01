@@ -264,12 +264,9 @@ function setAsideRasterNoise(result, hashes) {
   const differences = [];
   const rasterNoise = [];
   for (const difference of result.differences) {
-    const alone = result.differences.every(
-      other => other.key !== difference.key || other === difference,
-    );
     const seen = hashes.get(difference.key);
     const common = seen ? [...seen.base].filter(hash => seen.head.has(hash)) : [];
-    if (difference.section === 'screenshot' && alone && common.length) {
+    if (loneScreenshot(result, difference) && common.length) {
       rasterNoise.push({ key: difference.key, pixels: difference.detail.pixels, common });
     } else {
       differences.push(difference);
