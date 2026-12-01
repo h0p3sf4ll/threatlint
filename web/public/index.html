@@ -7,18 +7,25 @@
   <meta name="description" content="An evidence-led security workbench. Specialist agents. Connected source. Authorized runtime observations. Your choice of model.">
   <title>Threatlint · Security Workbench</title>
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <!-- Stylesheets in cascade order (a later sheet wins a tie), all before the first script. -->
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/login.css">
+  <link rel="stylesheet" href="/platform.css">
+  <link rel="stylesheet" href="/controls.css">
+  <!-- Scripts are deferred: they run in this order once the page is parsed. The whole order is pinned by ui-markup-styles-invariants, and parts of it by ui-shell-pages-invariants, ui-operations-satellites-invariants and ui-management-insights-invariants. -->
+  <!-- 1. Identity: the sign-in helper and the profile, before anything that calls the server. -->
   <script src="/auth0-client.js" defer></script>
   <script src="/web-profile.js" defer></script>
+  <!-- 2. Vendor: Markdown and the sanitizer every Markdown view goes through. -->
   <script src="/vendor/marked.js" defer></script>
   <script src="/vendor/purify.js" defer></script>
+  <!-- 3. Shell helpers app.js relies on. A kernel script added later goes first here, after the vendor scripts. -->
   <script src="/fpreview-run.js" defer></script>
   <script src="/activity-log.js" defer></script>
   <script src="/platform-controls.js" defer></script>
-  <link rel="stylesheet" href="/platform.css">
-  <link rel="stylesheet" href="/controls.css">
+  <!-- 4. The shell. -->
   <script src="/app.js" defer></script>
+  <!-- 5. Feature modules, each after the shell and the helpers it uses. -->
   <script src="/operations.js" defer></script>
   <script src="/review-source.js" defer></script>
   <script src="/management.js" defer></script>

@@ -126,38 +126,54 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
     ]);
   });
 
-  it('Scenario: Given index.html when its head is read then scripts and styles keep order', () => {
-    // Deferred scripts run in document order and later stylesheets win ties in the cascade.
-    assert.deepEqual(headOrder(INDEX.elements), [
-      '/styles.css',
-      '/login.css',
-      '/auth0-client.js',
-      '/web-profile.js',
-      '/vendor/marked.js',
-      '/vendor/purify.js',
-      '/fpreview-run.js',
-      '/activity-log.js',
-      '/platform-controls.js',
-      '/platform.css',
-      '/controls.css',
-      '/app.js',
-      '/operations.js',
-      '/review-source.js',
-      '/management.js',
-      '/aws-parameters.js',
-      '/scan-import.js',
-      '/charts.js',
-      '/insights.js',
-      '/chat.js',
-      '/sidekick.js',
-      '/scanners.js',
-      '/design-inputs.js',
-      '/security-platform.js',
-      '/two-shell.js',
-      '/finding-intelligence.js',
-      '/unified-workflows.js',
-      '/specialist-workflows.js',
-    ]);
+  it('Scenario: Given index.html when its head is read then the stylesheets keep their cascade order and come before every script', () => {
+    // Later stylesheets win ties in the cascade; a deferred script waits for the sheets above it.
+    const order = headOrder(INDEX.elements);
+    const stylesheets = order.filter(url => url.endsWith('.css'));
+    assert.deepEqual(stylesheets, ['/styles.css', '/login.css', '/platform.css', '/controls.css']);
+    assert.deepEqual(order.slice(0, stylesheets.length), stylesheets);
+  });
+
+  it('Scenario: Given index.html when its head comments are read then none holds < or id=, which the regex-based pins would read as a tag or an id', () => {
+    const head = readPublic('index.html').split('</head>')[0];
+    const comments = [...head.matchAll(/<!--([\s\S]*?)-->/g)].map(match => match[1]);
+    assert.ok(comments.length >= 6, `head comments: ${comments.length}`);
+    for (const comment of comments) {
+      assert.doesNotMatch(comment, /<|id=|--/, comment);
+    }
+  });
+
+  it('Scenario: Given index.html when its head is read then the scripts keep their order', () => {
+    // Deferred scripts run in document order.
+    assert.deepEqual(
+      headOrder(INDEX.elements).filter(url => url.endsWith('.js')),
+      [
+        '/auth0-client.js',
+        '/web-profile.js',
+        '/vendor/marked.js',
+        '/vendor/purify.js',
+        '/fpreview-run.js',
+        '/activity-log.js',
+        '/platform-controls.js',
+        '/app.js',
+        '/operations.js',
+        '/review-source.js',
+        '/management.js',
+        '/aws-parameters.js',
+        '/scan-import.js',
+        '/charts.js',
+        '/insights.js',
+        '/chat.js',
+        '/sidekick.js',
+        '/scanners.js',
+        '/design-inputs.js',
+        '/security-platform.js',
+        '/two-shell.js',
+        '/finding-intelligence.js',
+        '/unified-workflows.js',
+        '/specialist-workflows.js',
+      ],
+    );
   });
 
   for (const name of ['index.html', 'login.html']) {
