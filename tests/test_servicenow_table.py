@@ -178,6 +178,24 @@ def test_given_a_malformed_sys_id_when_updating_an_avit_then_no_patch_is_sent(no
     assert no_requests.calls == []
 
 
+# A declared refusal since 6965739: no command line reaches _download with an id sctask has not checked,
+# and the builder's refusal is the safer behaviour, so it stays.
+@pytest.mark.parametrize("attachment_id", ["a" * 31 + "^", "../" + "a" * 29, "A" * 32, "", None])
+def test_given_a_malformed_attachment_id_when_sctask_downloads_then_nothing_is_opened(
+    monkeypatch, attachment_id
+):
+    from types import SimpleNamespace
+
+    from threatlint import sctask
+    from threatlint import servicenow as sn
+
+    opened = []
+    monkeypatch.setattr(sn, "_OPENER", SimpleNamespace(open=lambda *a, **k: opened.append(a)))
+    with pytest.raises(ValueError, match="^unexpected ServiceNow identifier$"):
+        sctask._download(INSTANCE, "token", attachment_id)
+    assert opened == []
+
+
 @pytest.mark.parametrize(
     ("sys_id", "table"),
     [("a" * 31 + "^", "u_isst_task"), (SYS_ID, "u_isst_task/../sys_user"), ("", "u_isst_task")],
