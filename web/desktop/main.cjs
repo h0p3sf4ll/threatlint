@@ -137,8 +137,8 @@ function lockDownDefaultSession() {
   // Renderer code and external report content cannot make outbound requests.
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
     const local =
-      details.url.startsWith(`${origin}/`) ||
-      details.url.startsWith(origin.replace('http:', 'ws:') + '/');
+      withinOrigin(details.url, origin) ||
+      withinOrigin(details.url, origin.replace('http:', 'ws:'));
     callback({ cancel: !local });
   });
 }
