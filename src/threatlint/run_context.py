@@ -71,7 +71,7 @@ def _default_run_model(provider: str, explicit: str | None = "") -> str:
         return DAYBREAK_BLUE_MODEL
     if spec.default_model_source == "row":
         return spec.default_model
-    # No default source, as cli._run_model has no default transport (the registry refuses such a row at import).
+    # No default source, as cli._run_model has no default protocol (the registry refuses such a row at import).
     raise RuntimeError(f"Unknown default model source for {spec.name}: {spec.default_model_source}")
 
 

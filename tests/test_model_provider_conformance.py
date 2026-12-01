@@ -4,7 +4,7 @@ One conformance suite over threatlint.model_providers.REGISTRY. EXPECTED below i
 provider, the environment variables its key may come from and the one host that may receive it. Its keys must
 equal the registry's, so a new row fails here until someone writes down where its key may go, and a row that
 pairs one provider's key with another provider's host fails. The end-to-end scenarios drive `threatlint run`
-through the real resolvers and transports with a scripted fake opener, so the chat transport (which has no
+through the real resolvers and runners with a scripted fake opener, so the chat protocol (which has no
 host pin of its own, because LM Studio may live anywhere) is checked too. Keys are synthetic sentinels, the
 home is private and the signed-in CLIs are faked: no network, no model call.
 """
@@ -166,7 +166,7 @@ def test_given_the_registry_when_a_row_is_added_replaced_or_changed_then_it_refu
     ("change", "message"),
     [
         ({"name": "openai"}, "Duplicate model provider: openai"),
-        ({"transport": "smtp"}, "Unknown transport for synthetic: smtp"),
+        ({"protocol": "smtp"}, "Unknown transport for synthetic: smtp"),
         ({"default_model_source": "guess"}, "Unknown default model source for synthetic: guess"),
         ({"key_envs": ("SYNTHETIC_KEY",)}, "synthetic: key_envs and api_base_url go together"),
         ({"api_base_url": "http://plain.example/v1"}, "synthetic: api_base_url must be https"),
@@ -178,7 +178,7 @@ def test_given_a_malformed_row_when_the_registry_is_built_then_it_raises_naming_
     row = model_providers.ModelProvider(
         name="synthetic",
         label="Synthetic",
-        transport="chat",
+        protocol="chat",
         api_base_url="https://synthetic.example/v1",
         key_envs=("SYNTHETIC_KEY",),
     )
@@ -190,9 +190,9 @@ def test_given_a_malformed_row_when_the_registry_is_built_then_it_raises_naming_
         )
 
 
-def test_given_the_registry_when_its_transports_are_collected_then_they_are_exactly_the_closed_set():
-    assert {spec.transport for spec in model_providers.REGISTRY.values()} == set(
-        model_providers.TRANSPORTS
+def test_given_the_registry_when_its_protocols_are_collected_then_they_are_exactly_the_closed_set():
+    assert {spec.protocol for spec in model_providers.REGISTRY.values()} == set(
+        model_providers.PROTOCOLS
     )
 
 
@@ -336,17 +336,17 @@ def recorded_runners(monkeypatch):
     return calls
 
 
-@pytest.mark.parametrize("transport_name", model_providers.TRANSPORTS)
-def test_given_a_row_of_each_transport_when_run_model_dispatches_then_only_that_transports_runner_runs(
-    transport_name, recorded_runners
+@pytest.mark.parametrize("protocol_name", model_providers.PROTOCOLS)
+def test_given_a_row_of_each_protocol_when_run_model_dispatches_then_only_that_protocols_runner_runs(
+    protocol_name, recorded_runners
 ):
     spec = model_providers.ModelProvider(
-        "synthetic", "Synthetic", transport_name, endpoint_path="/path"
+        "synthetic", "Synthetic", protocol_name, endpoint_path="/path"
     )
     cli._run_model(spec, "https://synthetic.example/v1", "m", "s", "u", "/repo", "k", ())
-    assert [call[0] for call in recorded_runners] == [transport_name]
+    assert [call[0] for call in recorded_runners] == [protocol_name]
     kind, positional, kwargs = recorded_runners[0]
-    if kind in model_providers.CLI_TRANSPORTS:
+    if kind in model_providers.CLI_PROTOCOLS:
         assert "api_key" not in kwargs
     else:
         assert positional[0] == "https://synthetic.example/v1/path"
@@ -354,7 +354,7 @@ def test_given_a_row_of_each_transport_when_run_model_dispatches_then_only_that_
         assert "access_program" not in kwargs
 
 
-def test_given_a_row_whose_transport_has_no_branch_when_run_model_dispatches_then_it_raises_and_no_runner_runs(
+def test_given_a_row_whose_protocol_has_no_branch_when_run_model_dispatches_then_it_raises_and_no_runner_runs(
     recorded_runners,
 ):
     spec = model_providers.ModelProvider("synthetic", "Synthetic", "smtp")
@@ -368,7 +368,7 @@ def test_given_a_row_when_its_label_and_images_flag_are_read_then_only_lmstudio_
     spec = model_providers.get(name)
     assert (spec.label is None) == (name == "lmstudio")
     assert spec.label is None or spec.label.strip() == spec.label != ""
-    assert spec.images_as_files is (spec.transport in ("claude-code", "codex", "copilot"))
+    assert spec.images_as_files is (spec.protocol in ("claude-code", "codex", "copilot"))
 
 
 def test_given_a_fresh_interpreter_when_the_registry_is_imported_then_no_runner_bedrock_or_catalog_loads():
@@ -387,7 +387,7 @@ def test_given_a_fresh_interpreter_when_the_registry_is_imported_then_no_runner_
 def test_given_a_row_whose_default_model_source_has_no_branch_when_the_run_model_is_chosen_then_it_raises(
     monkeypatch,
 ):
-    # Like cli._run_model for an unknown transport: no default branch. The registry refuses such a row at import,
+    # Like cli._run_model for an unknown protocol: no default branch. The registry refuses such a row at import,
     # so only a synthetic row reaches it; an explicit --model still wins before the source is read.
     spec = model_providers.ModelProvider(
         "synthetic", "Synthetic", "chat", default_model="row-model", default_model_source="weather"
@@ -482,7 +482,7 @@ def test_given_the_dast_review_choices_when_compared_then_each_is_a_chat_or_mess
     choices = re.findall(r'"([^"]+)"', found[0])
     assert choices == ["lmstudio", "openai", "claude"]
     for name in choices:
-        assert model_providers.get(name).transport in ("chat", "messages")
+        assert model_providers.get(name).protocol in ("chat", "messages")
 
 
 # ── End to end: each key reaches only its own host ──────────────────────────
@@ -515,7 +515,7 @@ def _messages_stream() -> bytes:
 
 
 def _scripted_reply(url: str) -> bytes:
-    """One complete final answer in the wire format the endpoint's transport expects (url: its path)."""
+    """One complete final answer in the wire format the endpoint's protocol expects (url: its path)."""
     if url.endswith("/chat/completions"):
         chunk = {"choices": [{"delta": {"content": "# Report"}, "finish_reason": "stop"}]}
         return f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
@@ -529,7 +529,7 @@ def _scripted_reply(url: str) -> bytes:
 
 @pytest.fixture
 def wire(monkeypatch, tmp_path):
-    """The real transports with a scripted fake opener. Per request: (host, key, everything sent), where
+    """The real runners with a scripted fake opener. Per request: (host, key, everything sent), where
     everything sent is the full URL with its query string, the body and every header value, as text."""
     sent = []
 

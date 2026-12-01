@@ -21,10 +21,11 @@ GEMINI_DEFAULT_MODEL = "gemini-3.8-flash"
 ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
 DAYBREAK_OPENAI_MODEL = "gpt-6-sol"
 
-TRANSPORTS = ("chat", "messages", "responses", "claude-code", "codex", "copilot")
+PROTOCOLS = ("chat", "messages", "responses", "claude-code", "codex", "copilot")
 """The wire protocols cli._run_model knows: OpenAI-compatible chat, Anthropic Messages, OpenAI Responses, and
-the three signed-in CLIs. A new transport needs a branch there; there is no default."""
-CLI_TRANSPORTS = ("claude-code", "codex", "copilot")
+the three signed-in CLIs. A new protocol needs a branch there; there is no default. (HTTP plumbing is
+threatlint.kernel.transport, an unrelated module.)"""
+CLI_PROTOCOLS = ("claude-code", "codex", "copilot")
 DEFAULT_MODEL_SOURCES = ("row", "scan-policy", "bedrock")
 """Where a run's model comes from when --model is not given: the row's default_model (possibly empty), the
 Claude scanning policy (threatlint.models.scan_model), or bedrock.DAYBREAK_BLUE_MODEL, looked up at call time
@@ -44,8 +45,8 @@ class ModelProvider:
     label: str | None
     """The run header's provider line and the missing-key message; None only for lmstudio, whose header shows
     "LM Studio (<base URL>)"."""
-    transport: str
-    """One of TRANSPORTS."""
+    protocol: str
+    """One of PROTOCOLS."""
     api_base_url: str | None = None
     """Set only on the rows the shared keyed resolver serves: the fixed https origin their key is sent to.
     None for lmstudio (--base-url), bedrock and daybreak-bedrock (bedrock builds a regional URL) and the CLIs.
@@ -66,7 +67,7 @@ class ModelProvider:
     @property
     def images_as_files(self) -> bool:
         """Design images are handed over as files (the CLI runners) rather than inline in the request."""
-        return self.transport in CLI_TRANSPORTS
+        return self.protocol in CLI_PROTOCOLS
 
 
 def _index(rows: Iterable[ModelProvider]) -> Mapping[str, ModelProvider]:
@@ -75,8 +76,8 @@ def _index(rows: Iterable[ModelProvider]) -> Mapping[str, ModelProvider]:
     for row in rows:
         if row.name in by_name:
             raise ValueError(f"Duplicate model provider: {row.name}")
-        if row.transport not in TRANSPORTS:
-            raise ValueError(f"Unknown transport for {row.name}: {row.transport}")
+        if row.protocol not in PROTOCOLS:
+            raise ValueError(f"Unknown transport for {row.name}: {row.protocol}")
         if row.default_model_source not in DEFAULT_MODEL_SOURCES:
             raise ValueError(
                 f"Unknown default model source for {row.name}: {row.default_model_source}"

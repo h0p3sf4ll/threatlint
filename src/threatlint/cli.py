@@ -72,19 +72,19 @@ def _run_model(
     *,
     daybreak_blue: bool = False,
 ) -> str:
-    """Run the row's transport. Runners are looked up by name at call time, so test patches apply; the CLI
+    """Run the row's protocol. Runners are looked up by name at call time, so test patches apply; the CLI
     runners are imported lazily. For a row with no endpoint path the resolved base URL is passed as it is, None
     included; otherwise the endpoint is the base URL followed by the path. Only a resolver double returns None."""
     endpoint = f"{base_url}{spec.endpoint_path}" if spec.endpoint_path else base_url
-    if spec.transport == "chat":
+    if spec.protocol == "chat":
         return _run_agent(
             endpoint, model, system_prompt, user_msg, repo_root, api_key=api_key, images=images
         )
-    if spec.transport == "messages":
+    if spec.protocol == "messages":
         return _run_claude_api(
             endpoint, model, system_prompt, user_msg, repo_root, api_key=api_key, images=images
         )
-    if spec.transport == "responses":
+    if spec.protocol == "responses":
         return _run_responses_agent(
             endpoint,
             model,
@@ -95,22 +95,22 @@ def _run_model(
             images=images,
             **({"access_program": spec.access_program} if spec.access_program else {}),
         )
-    if spec.transport == "claude-code":
+    if spec.protocol == "claude-code":
         from threatlint.claude_code import run_agent as run_claude_code  # noqa: PLC0415
 
         return run_claude_code(system_prompt, user_msg, repo_root, model, images=images)
-    if spec.transport == "codex":
+    if spec.protocol == "codex":
         from threatlint.codex_cli import run_agent as run_codex  # noqa: PLC0415
 
         return run_codex(
             system_prompt, user_msg, repo_root, model, images=images, daybreak_blue=daybreak_blue
         )
-    if spec.transport == "copilot":
+    if spec.protocol == "copilot":
         from threatlint.copilot_cli import run_agent as run_copilot  # noqa: PLC0415
 
         return run_copilot(system_prompt, user_msg, repo_root, model, images=images)
-    # No default transport: a row this function does not know reaches no runner.
-    raise RuntimeError(f"No runner for model transport {spec.transport!r}.")
+    # No default protocol: a row this function does not know reaches no runner.
+    raise RuntimeError(f"No runner for model transport {spec.protocol!r}.")
 
 
 def cmd_run(args: argparse.Namespace) -> int:
