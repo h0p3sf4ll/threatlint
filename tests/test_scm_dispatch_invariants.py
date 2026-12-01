@@ -557,8 +557,8 @@ def test_given_a_withheld_bitbucket_env_token_when_a_user_message_is_shown_then_
     )
     for produced in produced_hints:
         assert host not in produced and "unset" not in produced.lower()
-    # Neither message carries the token or a ready-to-run command for the ticket's server (its web_url names the
-    # host, which is right: it is the repository the AVIT gave).
+    # None of the three messages carries the token or a ready-to-run command for the ticket's server (its web_url
+    # names the host, which is right: it is the repository the AVIT gave).
     for message in (checkout_message, failure_message, publish_message):
         assert "bitbucket-synthetic-token" not in message
         assert f"--base-url {target['organization']}" not in message
