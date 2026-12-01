@@ -1024,3 +1024,75 @@ describe('Feature: each credential is replaced in one pass, longest first', () =
     assert.equal(runtime.get(id).coverage.isolation, 'plain words then <redacted credential> end');
   });
 });
+
+// Two digit credentials, as development passwords often are: the bridge numbers its requests '0', '1', '2', so a
+// bridge that redacts response ids turns ids '1' and '2' into the same marker.
+const DIGIT_SCOPE = {
+  paths: ['/admin/users'],
+  auth: { type: 'basic', username: 'synthetic-user', password: '1' },
+  roles: [
+    { label: 'reader', auth: { type: 'basic', username: 'synthetic-reader', password: '2' } },
+  ],
+  checks: { compareAnonymous: true },
+};
+const digitResult = ids =>
+  result({
+    responses: [
+      { id: ids[0], status: 200, headers: [], body: 'user list', elapsed_ms: 12 },
+      { id: ids[1], status: 200, headers: [], body: 'user list', elapsed_ms: 12 },
+      { id: ids[2], status: 403, headers: [], body: 'denied', elapsed_ms: 12 },
+    ],
+    identities: {
+      0: { path: '/admin/users', identity: 'primary' },
+      1: { path: '/admin/users', identity: 'reader' },
+      2: { path: '/admin/users', identity: 'anonymous' },
+    },
+  });
+const UNMATCHED = /could not be matched to a request/;
+
+describe('Feature: a sandbox response is joined to its identity by its raw request id', () => {
+  it('Scenario: Given two digit credentials and a bridge that has not redacted the request ids when the result arrives then each response keeps its own identity and the role comparison runs', async () => {
+    const { runtime, children } = harness();
+    const { id } = await runtime.start(config(DIGIT_SCOPE));
+    complete(children[0], digitResult(['0', '1', '2']));
+    const scan = runtime.get(id);
+    assert.equal(scan.status, 'complete');
+    assert.deepEqual(
+      scan.requests.map(request => request.identity),
+      ['primary', 'reader', 'anonymous'],
+    );
+    const role = scan.findings.find(finding => finding.rule === 'RT-AUTHZ-ROLE-EQUAL');
+    assert.deepEqual(
+      { path: role?.path, identity: role?.identity },
+      { path: '/admin/users', identity: 'reader' },
+    );
+    assert.equal(
+      scan.events.some(item => UNMATCHED.test(item.message)),
+      false,
+    );
+  });
+
+  // Defect, pinned as it is today: finish() falls back to matching an identity key in its redacted form, so ids
+  // '1' and '2', both redacted to the marker, resolve to one identity. The reader's observation is overwritten by
+  // the anonymous one and the role comparison is skipped, silently.
+  it('Scenario: Given two digit credentials and a bridge that has redacted the request ids when the result arrives then two responses resolve to one identity and the role comparison is lost', async () => {
+    const { runtime, children } = harness();
+    const { id } = await runtime.start(config(DIGIT_SCOPE));
+    const marker = '<redacted credential>';
+    complete(children[0], digitResult(['0', marker, marker]));
+    const scan = runtime.get(id);
+    assert.equal(scan.status, 'complete');
+    assert.deepEqual(
+      scan.requests.map(request => request.identity),
+      ['primary', 'anonymous', 'anonymous'],
+    );
+    assert.equal(
+      scan.findings.some(finding => finding.rule.startsWith('RT-AUTHZ')),
+      false,
+    );
+    assert.equal(
+      scan.events.some(item => UNMATCHED.test(item.message)),
+      false,
+    );
+  });
+});
