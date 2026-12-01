@@ -102,6 +102,43 @@ const EXPORTS = {
     ['buildUserMessage', 'function'],
     ['redact', 'function'],
   ],
+  './lib/servicenow.cjs': [
+    ['access', 'function'],
+    ['AVIT_TABLE', 'string'],
+    ['reportFamily', 'function'],
+    ['AVIT_PATTERN', 'object'],
+    ['isCodeSecurity', 'function'],
+    ['SEMGREP_AGENTS', 'object'],
+    ['SEMGREP_INSTALL', 'string'],
+    ['parseAvitNumbers', 'function'],
+    ['parseReviewTicket', 'function'],
+    ['validateInstanceUrl', 'function'],
+    ['validateCredentials', 'function'],
+    ['attachReview', 'function'],
+    ['readParameters', 'function'],
+    ['readParameterStore', 'function'],
+    ['fetchAvits', 'function'],
+    ['closeAvitAsFalsePositive', 'function'],
+    ['resolveAvit', 'function'],
+    ['avitsMarkdown', 'function'],
+    ['loadAvitAttachment', 'function'],
+    ['semgrepVersion', 'function'],
+    ['fetchAvitMetrics', 'function'],
+    ['validateMetricsScope', 'function'],
+    ['fetchAvitAggregate', 'function'],
+    ['fetchAvitPage', 'function'],
+    ['fetchAvitContextValues', 'function'],
+    ['validateAggregateFilters', 'function'],
+    ['aggregateQuery', 'function'],
+    ['aggregateColumns', 'function'],
+    ['METRICS_PAGE_SIZE', 'number'],
+    ['AVIT_QUERY_CHUNK', 'number'],
+    ['METRICS_CREATION_LAG_MS', 'number'],
+    ['CLOSING_COMMENT', 'string'],
+    ['TRUE_POSITIVE_COMMENT', 'string'],
+    ['AMBIGUOUS_COMMENT', 'string'],
+    ['UNREADABLE', 'string'],
+  ],
 };
 
 describe('Feature: Workbench modules keep their exports', () => {
@@ -149,6 +186,7 @@ const LOADS = {
   './lib/mcp.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/agents.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/tools.cjs': { anthropic: false, mcp: false, zod: false },
+  './lib/servicenow.cjs': { anthropic: false, mcp: false, zod: false },
 };
 
 describe('Feature: which SDKs loading a Workbench module pulls in', () => {
@@ -200,6 +238,41 @@ const COUNT_READS = `
     return readFileSync(file, ...rest);
   };
 `;
+
+/** The Workbench modules that requiring servicenow.cjs loads today. It loads at start-up, so it may load fewer, never more. */
+const SERVICENOW_LOADS = [
+  'lib/atomic-file.cjs',
+  'lib/finding-disposition.cjs',
+  'lib/http.cjs',
+  'lib/org-config.cjs',
+  'lib/servicenow.cjs',
+  'lib/threatlint-config.cjs',
+];
+
+describe('Feature: servicenow.cjs adds no module to Workbench start-up', () => {
+  it('Scenario: Given a fresh process, when servicenow.cjs is required, then every Workbench module it loads is one it loaded before the split', t => {
+    const { seen } = runChild(
+      t,
+      `
+        require('./lib/servicenow.cjs');
+        const web = process.cwd().split(String.fromCharCode(92)).join('/') + '/';
+        const files = Object.keys(require.cache)
+          .map(file => file.split(String.fromCharCode(92)).join('/'))
+          .filter(file => file.startsWith(web) && !file.includes('/node_modules/'))
+          .map(file => file.slice(web.length))
+          .sort();
+        console.log(JSON.stringify(files));
+        process.exit(0);
+      `,
+      inMemory,
+    );
+    assert.deepEqual(
+      seen.filter(file => !SERVICENOW_LOADS.includes(file)),
+      [],
+    );
+    assert.ok(seen.includes('lib/servicenow.cjs'));
+  });
+});
 
 describe('Feature: requiring server.js builds the default Workbench (pinned as it is today)', () => {
   it('Scenario: Given a script outside node --test, when it only requires server.js, then the state directory is created', t => {
