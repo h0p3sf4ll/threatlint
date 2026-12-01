@@ -24,6 +24,7 @@ const { defaultModel } = require('../lib/model-policy.cjs');
 const { normalizeEffort } = require('../lib/effort.cjs');
 const { credentialSources } = require('../lib/model-catalog.cjs');
 const { loadPatched } = require('./helpers/patched-module.cjs');
+const { unhandledRejectionsDuring, barrier } = require('./helpers/concurrent-probes.cjs');
 const { HttpError } = require('../lib/http.cjs');
 
 const WEB = path.resolve(__dirname, '..');
@@ -79,51 +80,6 @@ function useHome(settingsEnv = null) {
   process.env.HOME = dir;
   process.env.USERPROFILE = dir;
   return dir;
-}
-
-/** The unhandled rejections reported while work runs and for one turn of the event loop after it. */
-async function unhandledRejectionsDuring(work) {
-  const seen = [];
-  const listener = reason => seen.push(reason);
-  process.on('unhandledRejection', listener);
-  try {
-    await work();
-    await new Promise(resolve => setImmediate(resolve));
-  } finally {
-    process.off('unhandledRejection', listener);
-  }
-  return seen;
-}
-
-/**
- * A meeting point for count callers: arrive(value) resolves with value once all of them have
- * arrived, and rejects after the guard if they never do, which is what serial calls do.
- */
-function barrier(count, guardMs = 2000) {
-  let arrived = 0;
-  let open;
-  let refuse;
-  const gate = new Promise((resolve, reject) => {
-    open = resolve;
-    refuse = reject;
-  });
-  const guard = setTimeout(
-    () => refuse(new Error(`only ${arrived} of ${count} probes started together`)),
-    guardMs,
-  );
-  const release = () => {
-    clearTimeout(guard);
-    open();
-  };
-  return {
-    arrive: async value => {
-      arrived += 1;
-      if (arrived === count) release();
-      await gate;
-      return value;
-    },
-    release,
-  };
 }
 
 /** Runs work with the given variables set (and a fresh decoy home), then clears them again. */
