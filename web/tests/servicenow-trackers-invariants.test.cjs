@@ -945,3 +945,51 @@ describe('Feature: the AWS parameters manager reads Parameter Store through the 
     },
   );
 });
+
+describe('Feature: the Semgrep token falls back to Parameter Store through the real reader', () => {
+  it(
+    'Scenario: Given no environment, native or saved Semgrep token and a configured parameter, ' +
+      'when semgrepToken runs, then aws get-parameters reads that parameter with the profile',
+    async t => {
+      const names = [
+        'SEMGREP_APP_TOKEN',
+        'SEMGREP_SETTINGS_FILE',
+        'XDG_CONFIG_HOME',
+        'THREATLINT_SEMGREP_TOKEN_PARAMETER',
+      ];
+      const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
+      t.after(() => {
+        for (const name of names)
+          if (saved[name] === undefined) delete process.env[name];
+          else process.env[name] = saved[name];
+      });
+      delete process.env.SEMGREP_APP_TOKEN;
+      delete process.env.XDG_CONFIG_HOME;
+      process.env.SEMGREP_SETTINGS_FILE = path.join(home, 'no-semgrep-settings.yml');
+      const reference = '/threatlint/fixture/semgrep-token';
+      process.env.THREATLINT_SEMGREP_TOKEN_PARAMETER = reference;
+      awsCalls.length = 0;
+      awsReply = async () => ({
+        stdout: JSON.stringify({
+          Parameters: [{ Name: reference, Value: 'fixture-semgrep-token' }],
+        }),
+        stderr: '',
+      });
+      const { semgrepToken } = require('../lib/semgrep-cloud.cjs');
+
+      assert.equal(await semgrepToken({ profile: 'work-sso' }), 'fixture-semgrep-token');
+
+      assert.equal(awsCalls.length, 1);
+      assert.equal(awsCalls[0].file, 'aws');
+      const { args } = awsCalls[0];
+      assert.deepEqual(args.slice(0, 5), [
+        'ssm',
+        'get-parameters',
+        '--names',
+        reference,
+        '--with-decryption',
+      ]);
+      assert.deepEqual(args.slice(-2), ['--profile', 'work-sso']);
+    },
+  );
+});
