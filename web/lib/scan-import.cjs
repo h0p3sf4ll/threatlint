@@ -2148,14 +2148,14 @@ function reportMarkdown(
   verdicts,
   { filename, workspace, model, warning, uploadedAt = new Date() },
 ) {
-  entryFor(parsed.source);
+  const entry = entryFor(parsed.source);
   verdicts = new Map(
     parsed.findings.map(finding => [
       finding.id,
       verdicts.get(finding.id) || fallbackVerdict(finding, 'No review result was supplied.'),
     ]),
   );
-  const scanner = SOURCES[parsed.source];
+  const scanner = entry.label;
   const summary = counts(parsed.findings, verdicts);
   const reviewed = [...verdicts.values()].filter(verdict => verdict.triaged).length;
   const untriaged = parsed.findings.length - reviewed;
@@ -2175,13 +2175,13 @@ function reportMarkdown(
     )
     .slice(0, 15);
   const target =
-    parsed.source === 'mobsf'
+    entry.subject === 'app'
       ? `${parsed.app.name}${parsed.app.version ? ` ${parsed.app.version}` : ''} (${parsed.app.identifier || 'identifier not recorded'}, ${parsed.app.platform})`
       : parsed.target || 'not recorded';
   const scope =
-    parsed.source === 'mobsf'
+    entry.subject === 'app'
       ? `scan of ${parsed.app.name}`
-      : parsed.source === 'invicti'
+      : entry.subject === 'host'
         ? `scan of ${parsed.host || 'unknown target'}`
         : `findings for ${parsed.target || 'unknown target'}`;
   const lines = [
@@ -2189,8 +2189,8 @@ function reportMarkdown(
     '',
     `**Status**: ${status.replace(/\s+/g, ' ')}`,
     `**Date**: ${uploadedAt.toISOString().slice(0, 10)}`,
-    `**Input**: ${filename.replace(/[\n|]/g, ' ')} (${parsed.source === 'generic' ? scanner : `${scanner} ${parsed.format.toUpperCase()}`} report, uploaded to the Workbench)`,
-    `**Scanner**: ${{ mobsf: 'MobSF (mobile static analysis)', invicti: 'Invicti DAST', defectdojo: 'DefectDojo (aggregated scanner findings)', sonarqube: 'SonarQube (static analysis)', generic: 'Generic scanner PDF', semgrep: 'Semgrep', trivy: 'Trivy', sarif: 'SARIF', codesonar: 'CodeSonar (static analysis)', 'datadog-saist': 'Datadog SAIST (AI-native SAST; its AI validation is a scanner opinion, not a verdict)', 'owasp-abap': 'OWASP ABAP Code Scanner (pattern-based; matched lines need data-flow review)', tickets: 'Tracker tickets (scanner origin per finding)' }[parsed.source]}`,
+    `**Input**: ${filename.replace(/[\n|]/g, ' ')} (${entry.scannerNeutral ? scanner : `${scanner} ${parsed.format.toUpperCase()}`} report, uploaded to the Workbench)`,
+    `**Scanner**: ${entry.scannerLine}`,
     `**Target**: ${target}`,
     `**Scan date**: ${parsed.scanDate || 'not recorded'}`,
     `**Source context**: ${workspace ? workspace.repoPath : 'no repository selected'}`,
@@ -2240,18 +2240,10 @@ function reportMarkdown(
       findingSection({ ...finding, source: parsed.source }, verdicts.get(finding.id), scanner),
       '',
     );
-  const limits = {
-    invicti:
-      'DAST results reflect the scanned deployment at scan time; proxies, WAF and production configuration may differ from source.',
-    mobsf:
-      'MobSF results are static; runtime behaviour, server-side controls, and obfuscated code were not observed.',
-    generic:
-      'PDF extraction depends on the report layout and text layer. Compare the extracted findings with the original report before relying on their completeness.',
-  };
   lines.push(
     '## Residual Risk',
     '',
-    `${limits[parsed.source] || `${scanner} results are static findings as exported; the reviewed source may differ from the scanned revision, and runtime behaviour was not observed.`} Verdicts are advisory and need human confirmation before closing tickets.`,
+    `${entry.residualRisk || `${scanner} results are static findings as exported; the reviewed source may differ from the scanned revision, and runtime behaviour was not observed.`} Verdicts are advisory and need human confirmation before closing tickets.`,
   );
   return `${lines.join('\n')}\n`;
 }
