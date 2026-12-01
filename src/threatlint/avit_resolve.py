@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -689,14 +688,12 @@ def cmd_resolve(args) -> int:
     kind = sn.finding_kind(record)
     false_positive = verdict["disposition"] == "FALSE POSITIVE"
     document = args.document
-    name = (
-        getattr(args, "attachment_name", None)
-        or f"{avit}-threatlint-fp-review.{report_document.extension(document)}"
+    from threatlint.servicenow_report_names import fp_review_name, fp_review_pattern  # noqa: PLC0415 - loaded on use, not with --help
+
+    name = getattr(args, "attachment_name", None) or fp_review_name(
+        avit, report_document.extension(document)
     )
-    report_name = re.compile(
-        rf"{re.escape(avit)}-threatlint-fp-review(?:-\d{{8}}T\d{{12}}Z)?\.{report_document.EXTENSIONS}"
-    )
-    if not report_name.fullmatch(name):
+    if not fp_review_pattern(avit).fullmatch(name):
         raise ResolveError("The AVIT report attachment name is invalid")
     with open(os.path.expanduser(document), "rb") as handle:
         content = handle.read()
