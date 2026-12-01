@@ -210,3 +210,45 @@ describe('Feature: A saved-token provider without its own token wiring fails clo
     },
   );
 });
+
+describe('Feature: Managed source activation forwards only provider, token and organization', () => {
+  it(
+    'Scenario: Given the managed integration catalog, when its scm kinds are listed, then they ' +
+      'are github and azure-devops only, the providers whose connect needs no base URL',
+    () => {
+      const { PROVIDERS } = require('../lib/issue-trackers.cjs');
+      assert.deepEqual(
+        PROVIDERS.filter(item => item.kind === 'scm').map(item => item.id),
+        ['github', 'azure-devops'],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a managed connection carrying extra fields, when activated, then the source ' +
+      'manager receives exactly provider, token and organization',
+    async () => {
+      const { createSavedSourceActivator } = require('../lib/saved-sources.cjs');
+      const inputs = [];
+      const activate = createSavedSourceActivator({
+        list: () => [],
+        connect: async input => {
+          inputs.push(input);
+          return { id: `c${inputs.length}` };
+        },
+      });
+      const extra = { baseUrl: 'https://elsewhere.example', email: 'dev@example.test' };
+      await activate({ provider: 'github', token: 'g'.repeat(40), ...extra });
+      await activate({
+        provider: 'azure-devops',
+        token: 'a'.repeat(40),
+        organization: 'contoso',
+        ...extra,
+      });
+      assert.deepEqual(inputs, [
+        { provider: 'github', token: 'g'.repeat(40), organization: undefined },
+        { provider: 'azure-devops', token: 'a'.repeat(40), organization: 'contoso' },
+      ]);
+    },
+  );
+});
