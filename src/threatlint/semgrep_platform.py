@@ -714,6 +714,24 @@ def _confirm_live_coverage(t: _Tuning, live_path: str) -> list[dict]:
     return [change for change in repairs if "rollback" in change]
 
 
+def _prepare_proposal(t: _Tuning, report: str, live_yaml: str) -> tuple[str, str, str]:
+    """The rule and fixtures to prove (merged with the live rule's exclusions), and the registry path to expect."""
+    token, dep, original_rule, unified, out = t.token, t.dep, t.original_rule, t.unified, t.out
+    rule_yaml = _proposal_for_live_rule(report, live_yaml, original_rule, token, out)
+    fixtures = semgrep_rule_text.fixtures_from_report(report)
+    expected_path = ""
+    if unified:
+        policy, original, _ = unified
+        slug = dep.get("slug") or policy["snapshot"]["bundle"].get("deployment_slug")
+        if not slug:
+            raise SemgrepError(
+                "The Unified policy does not identify a deployment slug for private publication"
+            )
+        rule_yaml, fixtures, version = _versioned_proposal(rule_yaml, fixtures, original_rule, slug)
+        expected_path = f"{slug}.{version}"
+    return rule_yaml, fixtures, expected_path
+
+
 def tune_rule(
     report: str,
     kind: str,
@@ -762,18 +780,7 @@ def tune_rule(
                 f"  ! The live tuned rule {live_path} still reports this line; extending it",
                 file=out,
             )
-    rule_yaml = _proposal_for_live_rule(report, live_yaml, original_rule, token, out)
-    fixtures = semgrep_rule_text.fixtures_from_report(report)
-    expected_path = ""
-    if unified:
-        policy, original, _ = unified
-        slug = dep.get("slug") or policy["snapshot"]["bundle"].get("deployment_slug")
-        if not slug:
-            raise SemgrepError(
-                "The Unified policy does not identify a deployment slug for private publication"
-            )
-        rule_yaml, fixtures, version = _versioned_proposal(rule_yaml, fixtures, original_rule, slug)
-        expected_path = f"{slug}.{version}"
+    rule_yaml, fixtures, expected_path = _prepare_proposal(t, report, live_yaml)
     checked = validate_tuned_rule(rule_yaml, original_rule, target_file, line, fixtures, token)
     if not already and not unified:
         _require_legacy_selection(token, dep, kind, original_rule)
@@ -792,6 +799,7 @@ def tune_rule(
         file=out,
     )
     if unified:
+        policy, original, _ = unified
         if live_yaml and original_rule_yaml(already[0]["tuned"], token) != live_yaml:
             raise SemgrepError(
                 "The live tuned rule changed during proof; the new version was not selected"
