@@ -6,9 +6,12 @@ const { permittedSubject } = require('../auth0-config.cjs');
 const { unavailable } = require('../auth0-management.cjs');
 
 /**
- * The company member routes behind the gateway's session and RBAC gate: GET /api/access,
+ * The company member routes, registered after the gateway's session and RBAC gate: GET /api/access,
  * GET /api/access/candidates, POST /api/access/members and DELETE /api/access/members/:subject.
- * createWebApp registers them right after that gate and before the management routes.
+ * rbac.requiredPermission grants every GET "read", so an administrator-only GET must check
+ * permissions.manageMembers in its handler, as /api/access/candidates does; other methods under
+ * /api/access/ need manageMembers at the gate. createWebApp registers these routes right after that
+ * gate and before the management routes.
  */
 function registerMemberRoutes(
   app,
