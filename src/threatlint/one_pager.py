@@ -564,9 +564,8 @@ def _true_positive_part(page: dict, body: str, head: str, title: str) -> dict:
     subsection = _subsection(impact, "Impact") or _subsection(body, "Impact")
     exploit = _section(body, "Exploit path")
     consequences = _consequences(subsection, impact, exploit, _field(head, "Risk and decision"))
-    if not consequences and not _prose(
-        impact
-    ):  # No impact text at all: look anywhere in the finding.
+    # No impact text at all: look anywhere in the finding.
+    if not consequences and not _prose(impact):
         consequences = _consequences(body)
     risk = subsection or (
         "\n".join(f"- {sentence}" for sentence in consequences) if consequences else impact
