@@ -26,7 +26,10 @@ const COMPANIES = [{ slug: 'acme', name: 'Acme', auth0OrganizationId: 'org_Acme1
 const WORKER_TOKEN = 'fixture-boundary-worker-token';
 const WORKER_PORT = 3000;
 const REFUSED = JSON.stringify({ error: 'Use the configured same-origin web app' });
-/** Client headers that a worker never receives: a proxy credential, and headers a server may trust for the caller's address or the request's URL. */
+/**
+ * Client headers that a worker never receives: a proxy credential, and headers a server may trust
+ * for the caller's address or the request's URL.
+ */
 const WORKER_NEVER_RECEIVES = Object.freeze({
   'Proxy-Authorization': 'Basic Zml4dHVyZTpmaXh0dXJl',
   'Proxy-Connection': 'keep-alive',
@@ -111,15 +114,15 @@ function openSocket(origin, cookie, route = '/') {
  *
  * options.managed serves organizations from the Management fixture; options.workerHeaders and
  * options.upgradeHeaders add worker response headers; options.workerSocket adds WebSocketServer
- * options to the fake worker, whose 101 header lines are kept in seen.handshakes; options.lease(worker) replaces the leased
- * worker; options.workersClose runs inside workers.close; options.organizationsClose(real) replaces
- * organizations.close (the service is frozen, so the gateway is a private copy whose organization
- * service is wrapped); options.beforeUserInfo(init) runs before
- * each Auth0 userinfo response; options.managementGate(url) may return a promise that holds a
- * Management call.
- * options.now and options.sessionTtlMs are passed to createWebApp as the session clock and lifetime.
- * options.membershipCap makes the gateway a private copy whose live sessions hold at most that many
- * membership checks; the options createWebApp itself gives createLiveSessions are kept in seen.liveSessions.
+ * options to the fake worker, whose 101 header lines are kept in seen.handshakes;
+ * options.lease(worker) replaces the leased worker; options.workersClose runs inside workers.close;
+ * options.organizationsClose(real) replaces organizations.close (the service is frozen, so the
+ * gateway is a private copy whose organization service is wrapped); options.beforeUserInfo(init)
+ * runs before each Auth0 userinfo response; options.managementGate(url) may return a promise that
+ * holds a Management call; options.now and options.sessionTtlMs are passed to createWebApp as the
+ * session clock and lifetime; options.membershipCap makes the gateway a private copy whose live
+ * sessions hold at most that many membership checks, and the options createWebApp itself gives
+ * createLiveSessions are kept in seen.liveSessions.
  */
 async function startGateway(t, options = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-gateway-boundary-'));
