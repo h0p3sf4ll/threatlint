@@ -16,7 +16,7 @@ const path = require('node:path');
 const http = require('node:http');
 const net = require('node:net');
 const express = require('express');
-const { WebSocketServer } = require('ws');
+const { WebSocket, WebSocketServer } = require('ws');
 const { createWebApp } = require('../web-server.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
 const { createManagementFixture } = require('./helpers/auth0-management.cjs');
@@ -45,6 +45,32 @@ async function freePort() {
   const port = reserve.address().port;
   await new Promise(resolve => reserve.close(resolve));
   return port;
+}
+
+/** Waits until check() is true, polling on real timers, or fails with message after ms. */
+async function eventually(check, message, ms = 3000) {
+  const started = Date.now();
+  while (!check()) {
+    if (Date.now() - started > ms) assert.fail(message);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
+
+/** Opens a WebSocket; resolves with the socket and 101, or the refusal status, or 'error'. */
+function openSocket(origin, cookie, route = '/') {
+  return new Promise(resolve => {
+    const ws = new WebSocket(`${origin.replace('http:', 'ws:')}${route}`, {
+      origin,
+      headers: { Cookie: cookie },
+    });
+    ws.on('error', () => resolve({ ws, status: 'error' }));
+    ws.once('open', () => resolve({ ws, status: 101 }));
+    ws.once('unexpected-response', (_req, response) => {
+      response.resume();
+      ws.terminate();
+      resolve({ ws, status: response.statusCode });
+    });
+  });
 }
 
 /**
@@ -582,5 +608,341 @@ describe('Feature: the sign-in claim checks refuse tokens the SDK accepts', () =
       assert.deepEqual(result.body, ORGANIZATION, company);
       assert.equal(result.cookie, undefined, company);
     }
+  });
+});
+
+/** Removes an identity in the access store only: the cookie stays valid, as it would if revocation lagged. */
+function removeInStore(gateway, admin, subject) {
+  gateway.web.access.removeIdentity(admin.user, { issuer: gateway.provider.issuer, subject });
+}
+
+/** A loopback server that answers every upgrade with 426, so the gateway sees a non-101 reply. */
+async function refusingWorker(t) {
+  const server = http.createServer((_req, res) => res.end());
+  server.on('upgrade', (_req, socket) =>
+    socket.end('HTTP/1.1 426 Upgrade Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'),
+  );
+  await listen(server);
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  });
+  return server.address().port;
+}
+
+describe('Feature: the second check after the lease and the proxy failure paths', () => {
+  it('Scenario: Given a signed-in request whose session is logged out while workers.acquire is pending, when the second check runs, then it gets 401 "Sign in to continue", the lease is released and nothing reaches the worker', async t => {
+    const gateway = await startGateway(t);
+    const alice = await gateway.login('github|alice');
+    const held = gateway.hold(alice.user.id);
+    const pending = gateway.call('/api/agents', { cookie: alice.cookie });
+    await held.entered;
+    const logout = await gateway.call('/auth/logout', { method: 'POST', cookie: alice.cookie });
+    assert.equal(logout.status, 200);
+    held.release();
+    const response = await pending;
+    assert.equal(response.status, 401);
+    assert.deepEqual(response.body, { error: 'Sign in to continue' });
+    assert.equal(response.headers.get('x-threatlint-auth'), 'required');
+    assert.deepEqual(gateway.seen.released, [alice.user.id]);
+    assert.deepEqual(gateway.seen.http, []);
+  });
+
+  it('Scenario: Given a WebSocket upgrade waiting in a slow workers.acquire, when its member is removed from the access store, then the 1 s sweep closes the socket before the lease resolves, and the lease is released once acquire returns', async t => {
+    const gateway = await startGateway(t);
+    const admin = await gateway.login('github|boss', { organizationId: 'org_Acme123' }),
+      member = await gateway.login('github|member', { organizationId: 'org_Acme123' });
+    const held = gateway.hold(member.user.id);
+    const pending = openSocket(gateway.origin, member.cookie);
+    await held.entered;
+    removeInStore(gateway, admin, 'github|member');
+    let timer;
+    const outcome = await Promise.race([
+      pending,
+      new Promise(resolve => {
+        timer = setTimeout(() => resolve({ status: 'still open' }), 3000);
+      }),
+    ]);
+    clearTimeout(timer);
+    assert.equal(outcome.status, 'error', 'the sweep closed the pending socket');
+    assert.deepEqual(gateway.seen.released, [], 'acquire has not returned yet');
+    held.release();
+    await eventually(() => gateway.seen.released.length > 0, 'the lease was never released');
+    await new Promise(resolve => setTimeout(resolve, 50));
+    // The real lease is idempotent; the second-check path and the socket close path may both call it.
+    assert.deepEqual([...new Set(gateway.seen.released)], [member.user.id]);
+    assert.deepEqual(gateway.seen.upgrades, []);
+  });
+
+  it('Scenario: Given a worker that answers an upgrade with 426, when a signed-in socket is opened, then the browser gets 502 and the lease is released', async t => {
+    const refusing = await refusingWorker(t);
+    const gateway = await startGateway(t, { lease: worker => ({ ...worker, port: refusing }) });
+    const alice = await gateway.login('github|alice');
+    const response = await gateway.upgrade('/', { Cookie: alice.cookie, Origin: gateway.origin });
+    assert.equal(response.status, 502);
+    await eventually(() => gateway.seen.released.length >= 2, 'the lease was not released');
+    assert.deepEqual(gateway.seen.released, [alice.user.id, alice.user.id]);
+  });
+
+  it('Scenario: Given a worker port that refuses connections, when a signed-in socket is opened, then the browser gets 502 and the lease is released', async t => {
+    const closed = await freePort();
+    const gateway = await startGateway(t, { lease: worker => ({ ...worker, port: closed }) });
+    const alice = await gateway.login('github|alice');
+    const response = await gateway.upgrade('/', { Cookie: alice.cookie, Origin: gateway.origin });
+    assert.equal(response.status, 502);
+    await eventually(() => gateway.seen.released.length >= 2, 'the lease was not released');
+    assert.deepEqual(gateway.seen.released, [alice.user.id, alice.user.id]);
+  });
+
+  it('Scenario: Given a worker port that refuses connections, when a signed-in HTTP request is proxied, then it gets 502 "Your Workbench is unavailable. Try again." and the lease is released', async t => {
+    const closed = await freePort();
+    const gateway = await startGateway(t, { lease: worker => ({ ...worker, port: closed }) });
+    const alice = await gateway.login('github|alice');
+    const response = await gateway.call('/api/agents', { cookie: alice.cookie });
+    assert.equal(response.status, 502);
+    assert.deepEqual(response.body, { error: 'Your Workbench is unavailable. Try again.' });
+    await eventually(() => gateway.seen.released.length >= 3, 'the lease was not released');
+    // The real lease is idempotent; today the error, finish and close paths each call release.
+    assert.deepEqual(gateway.seen.released, [alice.user.id, alice.user.id, alice.user.id]);
+  });
+
+  it('Scenario: Given a client that disconnects while workers.acquire is pending, when acquire returns, then the lease is released and no request reaches the worker', async t => {
+    const gateway = await startGateway(t);
+    const alice = await gateway.login('github|alice');
+    const held = gateway.hold(alice.user.id);
+    const request = http.request({
+      hostname: '127.0.0.1',
+      port: gateway.port,
+      path: '/api/agents',
+      headers: { Cookie: alice.cookie, Connection: 'close' },
+    });
+    request.on('error', () => {});
+    request.end();
+    await held.entered;
+    request.destroy();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    held.release();
+    await eventually(() => gateway.seen.released.length > 0, 'the lease was never released');
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(gateway.seen.released, [alice.user.id]);
+    assert.deepEqual(gateway.seen.http, []);
+  });
+});
+
+describe('Feature: the gateway shuts down in a fixed order', () => {
+  it('Scenario: Given a gateway whose workers.close is still running, when a request arrives, then it gets 503 "The Workbench is restarting. Try again shortly."', async t => {
+    const gate = deferred();
+    const gateway = await startGateway(t, { workersClose: () => gate.promise });
+    const closing = gateway.web.close();
+    const response = await gateway.call('/healthz');
+    assert.equal(response.status, 503);
+    assert.deepEqual(response.body, { error: 'The Workbench is restarting. Try again shortly.' });
+    gate.resolve();
+    await closing;
+  });
+
+  it('Scenario: Given a sign-in waiting on Auth0 userinfo, when the gateway closes, then the SDK fetch signal is aborted at once and the sign-in fails as unavailable without a cookie', async t => {
+    const entered = deferred(),
+      userInfo = deferred(),
+      workersGate = deferred();
+    let signal;
+    const gateway = await startGateway(t, {
+      beforeUserInfo: async init => {
+        signal = init.signal;
+        entered.resolve();
+        await userInfo.promise;
+      },
+      workersClose: () => workersGate.promise,
+    });
+    const pending = gateway.signIn(gateway.provider.issue({ subject: 'github|alice' }));
+    await entered.promise;
+    assert.equal(signal.aborted, false);
+    const closing = gateway.web.close();
+    assert.equal(signal.aborted, true, 'authShutdown aborted the SDK fetch synchronously');
+    userInfo.resolve();
+    const result = await pending;
+    assert.equal(result.status, 503);
+    assert.deepEqual(result.body, {
+      error:
+        'Organization management is unavailable. Ask the administrator to check Auth0 configuration.',
+      code: 'organization_management_unavailable',
+    });
+    assert.equal(result.cookie, undefined);
+    workersGate.resolve();
+    await closing;
+  });
+
+  it('Scenario: Given an open WebSocket tunnel, when close() is called, then the tunnel socket is destroyed synchronously and workers.close runs only later', async t => {
+    const gateway = await startGateway(t);
+    const sockets = [];
+    gateway.web.server.on('upgrade', (_req, socket) => sockets.push(socket));
+    const alice = await gateway.login('github|alice');
+    const { ws, status } = await openSocket(gateway.origin, alice.cookie);
+    t.after(() => ws.terminate());
+    assert.equal(status, 101);
+    assert.equal(sockets.length, 1);
+    const closing = gateway.web.close();
+    assert.equal(sockets[0].destroyed, true);
+    assert.deepEqual(gateway.seen.events, []);
+    await closing;
+    assert.deepEqual(gateway.seen.events, ['workers.close']);
+  });
+
+  it('Scenario: Given an organization operation in flight, when close() is called, then workers.close waits for organizations.close', async t => {
+    const stalled = deferred(),
+      gate = deferred();
+    let stalling = false;
+    const target = `/api/v2/users/${encodeURIComponent('github|member')}`;
+    const gateway = await startGateway(t, {
+      managed: true,
+      managementGate: url => {
+        if (!stalling || url.pathname !== target) return undefined;
+        stalled.resolve();
+        return gate.promise;
+      },
+    });
+    gateway.management.user('github|boss');
+    gateway.management.user('github|member');
+    gateway.management.organization('org_Acme', 'acme', ['github|boss', 'github|member']);
+    const admin = await gateway.login('github|boss', { organizationId: 'org_Acme' });
+    stalling = true;
+    const change = gateway
+      .call('/api/access/members', {
+        cookie: admin.cookie,
+        method: 'POST',
+        json: { subject: 'github|member', role: 'viewer' },
+      })
+      .catch(() => null);
+    await stalled.promise;
+    const closing = gateway.web.close();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.deepEqual(gateway.seen.events, [], 'workers.close waited for the operation');
+    gate.resolve();
+    await closing;
+    assert.deepEqual(gateway.seen.events, ['workers.close']);
+    await change;
+  });
+
+  it('Scenario: Given workers.close that rejects, when close() is called, then it rejects and gateway.lock is still released, and (pinned as it is today) the HTTP server is left listening', async t => {
+    const gateway = await startGateway(t, {
+      workersClose: async () => {
+        throw new Error('synthetic workers.close failure');
+      },
+    });
+    await assert.rejects(gateway.web.close(), /synthetic workers.close failure/);
+    assert.equal(fs.existsSync(path.join(gateway.directory, 'gateway.lock')), false);
+    assert.equal(gateway.web.server.listening, true);
+    gateway.web.server.closeAllConnections();
+    await new Promise(resolve => gateway.web.server.close(resolve));
+  });
+});
+
+describe('Feature: account routes and the session gate keep their edge replies', () => {
+  it('Scenario: Given an unknown company, when /auth/config?company= and /c/:slug are requested, then both answer 404 "Company workspace not found", and a known company is returned with the configuration', async t => {
+    const gateway = await startGateway(t);
+    const unknown = await gateway.call('/auth/config?company=unknown');
+    assert.equal(unknown.status, 404);
+    assert.deepEqual(unknown.body, { error: 'Company workspace not found' });
+    const known = await gateway.call('/auth/config?company=acme');
+    assert.equal(known.status, 200);
+    assert.equal(known.body.company.slug, 'acme');
+    assert.equal(known.body.domain, 'tenant.auth0.test');
+    for (const route of ['/c/unknown', '/c/unknown/', '/c/unknown/login']) {
+      const page = await gateway.call(route);
+      assert.equal(page.status, 404, route);
+      assert.equal(page.body, 'Company workspace not found', route);
+    }
+  });
+
+  it('Scenario: Given a signed-in company member, when /c/<own slug>/login is opened, then it redirects to /c/<slug>/, and a signed-out visitor gets the sign-in page', async t => {
+    const gateway = await startGateway(t);
+    const member = await gateway.login('github|member', { organizationId: 'org_Acme123' });
+    const signedIn = await gateway.call('/c/acme/login', { cookie: member.cookie });
+    assert.equal(signedIn.status, 302);
+    assert.equal(signedIn.headers.get('location'), '/c/acme/');
+    const signedOut = await gateway.call('/c/acme/login');
+    assert.equal(signedOut.status, 200);
+    assert.match(signedOut.headers.get('content-type'), /text\/html/);
+  });
+
+  it('Scenario: Given an /api link whose _profile names another profile, when it is followed, then it gets 409 with exactly the reload message and no code; with its own profile the worker sees the URL without _profile', async t => {
+    const gateway = await startGateway(t);
+    const alice = await gateway.login('github|alice'),
+      bob = await gateway.login('github|bob');
+    const stale = await gateway.call(`/api/agents?_profile=${bob.user.id}`, {
+      cookie: alice.cookie,
+    });
+    assert.equal(stale.status, 409);
+    assert.deepEqual(stale.body, { error: 'Your active profile changed. Reload this page.' });
+    assert.deepEqual(gateway.seen.acquired, []);
+    const own = await gateway.call(`/api/agents?view=full&_profile=${alice.user.id}`, {
+      cookie: alice.cookie,
+    });
+    assert.equal(own.status, 200);
+    assert.deepEqual(
+      gateway.seen.http.map(request => request.url),
+      ['/api/agents?view=full'],
+    );
+  });
+
+  it('Scenario: Given a member change body over 8 KB, when it is posted to /api/access/members, then the route refuses it with 413 "Account request is too large"', async t => {
+    const gateway = await startGateway(t);
+    const alice = await gateway.login('github|alice');
+    const response = await gateway.call('/api/access/members', {
+      cookie: alice.cookie,
+      method: 'POST',
+      body: JSON.stringify({ pad: 'x'.repeat(8300) }),
+    });
+    assert.equal(response.status, 413);
+    assert.deepEqual(response.body, { error: 'Account request is too large' });
+    assert.deepEqual(gateway.seen.acquired, []);
+  });
+
+  it('Scenario: Given the packaged Auth0 SPA SDK, when /vendor/auth0-spa-js.js is requested, then it answers 200 with JavaScript', async t => {
+    const gateway = await startGateway(t);
+    const response = await gateway.call('/vendor/auth0-spa-js.js');
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /javascript/);
+    assert.ok(response.body.length > 1000);
+  });
+});
+
+describe('Feature: each gateway has its own sign-in rate limiter', () => {
+  it('Scenario: Given two gateways in one process, when one exhausts the 100-attempt sign-in budget, then it refuses the 101st with 429 and the other still answers', async t => {
+    const first = await startGateway(t),
+      second = await startGateway(t);
+    for (let index = 0; index < 100; index++)
+      assert.equal((await first.call('/auth/session', { method: 'POST' })).status, 401);
+    const refused = await first.call('/auth/session', { method: 'POST' });
+    assert.equal(refused.status, 429);
+    assert.equal(refused.headers.get('retry-after'), '900');
+    assert.deepEqual(refused.body, { error: 'Too many sign-in attempts. Try again later.' });
+    assert.equal((await second.call('/auth/session', { method: 'POST' })).status, 401);
+  });
+
+  it('Scenario: Given two gateways in one process, when one has four sign-ins pending, then its fifth is refused and the other gateway still signs in', async t => {
+    let entered = 0;
+    const four = deferred(),
+      gate = deferred();
+    const first = await startGateway(t, {
+        beforeUserInfo: async () => {
+          entered++;
+          if (entered === 4) four.resolve();
+          await gate.promise;
+        },
+      }),
+      second = await startGateway(t);
+    const token = subject => first.provider.issue({ subject });
+    const pending = Promise.allSettled(
+      [0, 1, 2, 3].map(index => first.signIn(token(`github|pending${index}`))),
+    );
+    try {
+      await four.promise;
+      assert.equal((await first.signIn(token('github|fifth'))).status, 429);
+      assert.equal((await second.login('github|elsewhere')).status, 200);
+    } finally {
+      gate.resolve();
+    }
+    for (const result of await pending) assert.equal(result.value.status, 200);
   });
 });
