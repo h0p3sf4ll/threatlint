@@ -331,6 +331,17 @@ function edgeDrift(found, allowed) {
   return { fresh, stale, ok, message };
 }
 
+/**
+ * Allowlist entries without a real reason: missing or blank, or still the TODO placeholder that a
+ * printed replacement block carries (pasted as is, or only partly edited).
+ */
+function unexplainedEntries(entries) {
+  return entries.filter(entry => {
+    const reason = String(entry.reason ?? '').trim();
+    return !reason || reason === REASON_PLACEHOLDER || /^todo\b/i.test(reason);
+  });
+}
+
 /** Kernel leaves that require anything but a Node built-in. */
 function kernelViolations(graph) {
   return graph.edges.filter(
@@ -685,6 +696,51 @@ describe('Feature: the shrink-only edge allowlist', () => {
   });
 });
 
+describe('Feature: every allowlist entry explains itself', () => {
+  it('Scenario: Given entries with a real reason when checked then none is unexplained', () => {
+    assert.deepEqual(
+      unexplainedEntries([
+        { reason: 'a real reason', modules: ['a', 'b'] },
+        { from: 'a', target: 'b', reason: 'r' },
+      ]),
+      [],
+    );
+  });
+
+  it('Scenario: Given a missing, blank or whitespace reason when checked then each entry is unexplained', () => {
+    const entries = [
+      { modules: ['a', 'b'] },
+      { reason: '', modules: ['c', 'd'] },
+      { reason: '  \n', from: 'e', target: 'f' },
+    ];
+    assert.deepEqual(unexplainedEntries(entries), entries);
+  });
+
+  it('Scenario: Given the printed block pasted with its placeholder reason when checked then the entry is unexplained', () => {
+    const pasted = cycleDrift([['x', 'y']], []).replacement;
+    assert.equal(pasted[0].reason, REASON_PLACEHOLDER);
+    assert.deepEqual(unexplainedEntries(pasted), pasted);
+  });
+
+  it('Scenario: Given a placeholder with padding or a half-edited TODO when checked then the entry is unexplained', () => {
+    const entries = [
+      { reason: `  ${REASON_PLACEHOLDER} `, modules: ['a', 'b'] },
+      { reason: 'TODO: explain later', modules: ['c', 'd'] },
+      { reason: 'todo', from: 'e', target: 'f' },
+    ];
+    assert.deepEqual(unexplainedEntries(entries), entries);
+  });
+
+  it('Scenario: Given a real reason that mentions a TODO later on when checked then it is explained', () => {
+    assert.deepEqual(
+      unexplainedEntries([
+        { reason: 'facade reads constants back; see TODO in issue', modules: ['a'] },
+      ]),
+      [],
+    );
+  });
+});
+
 describe('Feature: the layer rules over a synthetic graph', () => {
   const graph = buildGraph({
     'server.js': "require('express'); require('./lib/routes/x.cjs');",
@@ -879,7 +935,7 @@ describe('Feature: the Workbench layer rules over web/', () => {
     assert.ok(fs.readFileSync(__filename, 'utf8').includes(formatCyclesBlock(ALLOWED_CYCLES)));
   });
 
-  it('Scenario: Given the named exemptions when the tree is scanned then every file they name exists, so a rename cannot leave one behind', () => {
+  it('Scenario: Given the named exemptions when the tree is scanned then every file they name exists and every allowlist entry states a real reason', () => {
     const { files } = workbench();
     const named = [
       ...KERNEL_LEAVES,
@@ -892,10 +948,11 @@ describe('Feature: the Workbench layer rules over web/', () => {
       named.filter(file => !files.includes(file)),
       [],
     );
-    for (const entry of [...ALLOWED_CYCLES, ...ALLOWED_ROUTE_EDGES])
-      assert.ok(
-        entry.reason?.trim(),
-        `every allowlist entry states its reason: ${JSON.stringify(entry)}`,
-      );
+    const unexplained = unexplainedEntries([...ALLOWED_CYCLES, ...ALLOWED_ROUTE_EDGES]);
+    assert.deepEqual(
+      unexplained,
+      [],
+      `Every allowlist entry states its real reason. Replace the TODO placeholder (or the blank) with why the entry is acceptable and which change removes it:\n${unexplained.map(entry => `  ${JSON.stringify(entry)}`).join('\n')}`,
+    );
   });
 });
