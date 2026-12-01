@@ -859,6 +859,15 @@ def _fact_lines(name: str, value: str, width: float) -> list[bytes]:
     return lines[: limit - 1] + [last.rstrip() + _encode("\u2026")]
 
 
+def _chips(page: dict) -> list[str]:
+    """The chips beside the verdict badge: severity, then confidence and the decision basis when present."""
+    chips = [f"Severity · {page['severity']}"] + (
+        [f"Confidence · {page['confidence']}"] if page["confidence"] else []
+    )
+    chips += [_basis_chip(page["basis"])] if page["basis"] else []
+    return chips
+
+
 def _header(canvas: _Canvas, page: dict) -> float:
     """Draws everything above the two columns and returns the top of the column area."""
     accent, tint = (_GREEN, _GREEN_TINT) if page["false_positive"] else (_RED, _RED_TINT)
@@ -883,11 +892,7 @@ def _header(canvas: _Canvas, page: dict) -> float:
     canvas.rect(_LEFT, top, badge_width, 20, fill=accent)
     canvas.text(_LEFT + 11, top + 5.6, badge, "B", 9.4, (1, 1, 1), 0.6)
     x = start = _LEFT + badge_width + 9
-    chips = [f"Severity · {page['severity']}"] + (
-        [f"Confidence · {page['confidence']}"] if page["confidence"] else []
-    )
-    chips += [_basis_chip(page["basis"])] if page["basis"] else []
-    for chip in chips:
+    for chip in _chips(page):
         data = _wrap(chip, "R", 7.8, _PAGE_W - _RIGHT - start - 16)[0]
         width = _width(data, "R", 7.8) + 16
         if x > start and x + width > _PAGE_W - _RIGHT:  # Wrap rather than run past the margin.

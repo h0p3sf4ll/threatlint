@@ -633,3 +633,31 @@ def test_given_no_finding_heading_when_summarised_then_no_findings_is_raised_wit
         one_pager.NoFindings, match="^The report has no structured finding to summarize$"
     ):
         one_pager.summary("# Finding Review: Empty\n\nNo findings.\n")
+
+
+# -- Specs: the header's decisions -----------------------------------------------------------------
+
+DOT = chr(0xB7)
+
+
+def test_given_only_a_severity_when_chips_are_chosen_then_there_is_one_chip():
+    page = {"severity": "HIGH", "confidence": "", "basis": ""}
+    assert one_pager._chips(page) == [f"Severity {DOT} HIGH"]
+
+
+def test_given_confidence_and_an_evidence_basis_when_chips_are_chosen_then_all_three_show():
+    page = {
+        "severity": "HIGH",
+        "confidence": "CONFIRMED",
+        "basis": "SUPPORTED BY INSPECTED EVIDENCE (NOT A CONSERVATIVE DEFAULT)",
+    }
+    assert one_pager._chips(page) == [
+        f"Severity {DOT} HIGH",
+        f"Confidence {DOT} CONFIRMED",
+        "Evidence-supported",
+    ]
+
+
+def test_given_a_conservative_default_when_chips_are_chosen_then_the_last_chip_says_so():
+    page = {"severity": "MEDIUM", "confidence": "", "basis": "CONSERVATIVE DEFAULT"}
+    assert one_pager._chips(page)[-1] == "Conservative default"
