@@ -351,6 +351,17 @@ proxy, live events from a run, and any state that needs a click other than the
 one skill detail it opens. `marked`, DOMPurify and the Auth0 SDK come from this
 checkout for both revisions, so a dependency bump does not show.
 
+For a state reached only by a click, the tree comparison checks whitespace at
+block boundaries of the page as written. It does not see what a script inserts
+later: inline content appended after whitespace at the edge of a container
+renders that whitespace as a space. `web/tests/render-proof-script-inserts.test.cjs`
+covers that case. It finds every insertion the page's scripts make into a static
+element (`helpers/render-proof/script-inserts.cjs`, without a browser), lists each
+container whose edge holds whitespace next to inline content where a script
+inserts, says why each is safe, and fails on a new one until its reason is
+recorded. It follows lookups by id, selector, `document.body` and `head`, but
+not elements that reach a script as a parameter or an event target.
+
 The child-process guard (`web/tests/helpers/no-child-process.cjs`) limits the
 run to git while it reads a `--base` commit (`rev-parse`, `ls-tree`,
 `cat-file`) and then to the browser executable, and the report lists every
