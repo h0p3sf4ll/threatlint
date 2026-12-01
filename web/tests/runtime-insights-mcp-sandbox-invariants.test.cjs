@@ -1406,6 +1406,18 @@ describe('Feature: the decoded Basic pair of a headers profile is a secret', () 
     });
   }
 
+  // ':' alone (empty user and password) carries no credential and would replace every colon.
+  it("Scenario: Given a headers profile whose Authorization value is 'Basic Og==' when a stage line and the result hold colons then they stay", async () => {
+    const { runtime, children } = harness();
+    const { id } = await runtime.start(config({ auth: decodedHeaders('Og==') }));
+    const echo = 'at 12:30 status:ok';
+    children[0].stdout.emit('data', line({ stage: echo }));
+    complete(children[0], result({ isolation: echo }));
+    const scan = runtime.get(id);
+    assert.equal(scan.events[0].message, echo);
+    assert.equal(scan.coverage.isolation, echo);
+  });
+
   // Buffer.from(text, 'base64') would drop the '*', or read '-_' as '+/', and still decode the pair.
   const lenient = Buffer.from(DECODED_PAIR).toString('base64').replace(/=+$/, '');
   for (const [label, encoded, echo] of [

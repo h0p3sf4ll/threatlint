@@ -18,10 +18,11 @@ const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /**
  * The decoded user:password of a Basic pair and its password (everything after the first ':'), the nonempty ones,
- * or none when the pair is not standard Base64 (padding optional), its bytes are not valid UTF-8 or the text holds
- * no ':'. Buffer.from(text, 'base64') never throws and drops characters outside the alphabet, so the pair counts as
- * Base64 only when, without its trailing '=', it is all 'A-Za-z0-9+/' and its length is not one more than a multiple
- * of four. Nonzero bits after the last byte are ignored, as common server decoders ignore them.
+ * or none when the pair is not standard Base64 (padding optional), its bytes are not valid UTF-8, the text holds
+ * no ':' or its user and password are both empty. Buffer.from(text, 'base64') never throws and drops characters
+ * outside the alphabet, so the pair counts as Base64 only when, without its trailing '=', it is all 'A-Za-z0-9+/'
+ * and its length is not one more than a multiple of four. Nonzero bits after the last byte are ignored, as common
+ * server decoders ignore them.
  */
 function decodedPair(pair) {
   const unpadded = pair.replace(/=+$/, '');
@@ -33,7 +34,8 @@ function decodedPair(pair) {
     return [];
   }
   const colon = text.indexOf(':');
-  return colon === -1 ? [] : [text, text.slice(colon + 1)].filter(Boolean);
+  // ':' alone (empty user and password) would match every colon in every response string.
+  return colon === -1 || text === ':' ? [] : [text, text.slice(colon + 1)].filter(Boolean);
 }
 
 /**
