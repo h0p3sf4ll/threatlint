@@ -70,12 +70,14 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
     findingInWorkspace(intelligence, findingId, repoPathOf(sessionId));
   // get_composite and the ServiceNow preview both read a chain here, so neither can skip the contributor
   // check that keeps a hand-edited chain from exporting another workspace's findings.
-  const selectedComposite = (sessionId, compositeId) =>
-    contributorsInWorkspace(
+  const selectedComposite = (sessionId, compositeId) => {
+    const workspaceRepo = repoPathOf(sessionId);
+    return contributorsInWorkspace(
       intelligence,
-      compositeInWorkspace(intelligence, compositeId, repoPathOf(sessionId)),
-      repoPathOf(sessionId),
+      compositeInWorkspace(intelligence, compositeId, workspaceRepo),
+      workspaceRepo,
     );
+  };
   const write = { readOnly: false };
   // Mutations may touch records with long evidence histories. Return stable handles rather
   // than failing the response-size limit after the decision has already been committed.
