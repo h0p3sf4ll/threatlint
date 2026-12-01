@@ -24,6 +24,8 @@ describe('Conversations', () => {
     calls = [];
     workbench = createWorkbench({
       storageDir: path.join(temporary, 'state'),
+      // GET /api/config asks for the Semgrep version; never run the developer's real CLI.
+      integrations: { semgrepVersion: async () => null },
       runProvider: async args => {
         calls.push(args);
         if (args.purpose === 'review') return REPORT;
