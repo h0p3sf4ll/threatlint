@@ -20,6 +20,11 @@ def test_avits_are_parsed_from_the_description_in_order_without_duplicates():
     assert sctask.parse_sctask_numbers("sctask14120565") == ["SCTASK14120565"]
 
 
+def test_given_the_sctask_module_when_its_report_suffix_is_read_then_it_is_the_fp_review_pdf_suffix():
+    # The name sctask looks for when a resolution does not carry one: {AVIT}-threatlint-fp-review.pdf.
+    assert sctask.REPORT_SUFFIX == "-threatlint-fp-review.pdf"
+
+
 class FakeServiceNow:
     def __init__(self, notes):
         self.notes, self.calls = notes, []
