@@ -98,6 +98,20 @@ def server_git_host(organization: str = "") -> str:
     return organization.rstrip("/") + "/"
 
 
+def cloud_withheld_hint(organization: str = "") -> str:
+    """Why THREATLINT_BITBUCKET_TOKEN is withheld from Bitbucket Cloud; '' when it is not."""
+    from threatlint import bitbucket_login  # noqa: PLC0415
+
+    return bitbucket_login.environment_hint("bitbucket", base_url=organization)
+
+
+def server_withheld_hint(organization: str = "") -> str:
+    """Why THREATLINT_BITBUCKET_TOKEN is withheld from this Data Center server; '' when it is not."""
+    from threatlint import bitbucket_login  # noqa: PLC0415
+
+    return bitbucket_login.environment_hint("bitbucket-server", base_url=organization)
+
+
 def cloud_login_hint(organization: str = "") -> str:
     return f"threatlint bitbucket login --workspace {organization}"
 
@@ -118,6 +132,7 @@ CLOUD = ScmSpec(
         "(`threatlint bitbucket status`) and its read:repository:bitbucket scope."
     ),
     login_hint=cloud_login_hint,
+    withheld_hint=cloud_withheld_hint,
 )
 SERVER = ScmSpec(
     id="bitbucket-server",
@@ -131,4 +146,5 @@ SERVER = ScmSpec(
         "Center HTTP access token and its Repository read permission."
     ),
     login_hint=server_login_hint,
+    withheld_hint=server_withheld_hint,
 )

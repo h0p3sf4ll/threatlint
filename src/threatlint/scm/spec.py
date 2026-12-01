@@ -11,6 +11,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 
+def no_withheld_hint(organization: str = "") -> str:
+    """The default withheld_hint: this provider withholds no environment credential from a target."""
+    return ""
+
+
 @dataclass(frozen=True, slots=True)
 class ScmSpec:
     """One SCM provider as an AVIT checkout sees it."""
@@ -31,3 +36,6 @@ class ScmSpec:
     """What a rejected clone tells the user to check."""
     login_hint: Callable[[str], str]
     """(organization) -> the threatlint command that sets up a credential."""
+    withheld_hint: Callable[[str], str] = no_withheld_hint
+    """(organization) -> why an environment credential is withheld from this target and how to give it one; ''
+    when none is withheld. It never repeats the token or a URL taken from the target."""

@@ -393,6 +393,57 @@ def test_given_the_auth_failure_hint_when_read_then_it_starts_with_the_shared_se
     assert hint.startswith(REJECTED + " ") and SECRET not in hint
 
 
+BITBUCKET_IDS = ("bitbucket", "bitbucket-server")
+TOKEN_SETUPS = {
+    "no-token": {},
+    "token-for-cloud": {bl.ENV_TOKEN: SECRET},
+    "token-for-this-server": {bl.ENV_TOKEN: SECRET, bl.ENV_URL: DC_BASE},
+    "token-for-another-server": {bl.ENV_TOKEN: SECRET, bl.ENV_URL: DC_OTHER},
+}
+
+
+@pytest.mark.parametrize("setup", list(TOKEN_SETUPS))
+@pytest.mark.parametrize("scm_id", IDS)
+def test_given_each_adapter_when_its_withheld_hint_is_asked_then_it_answers_a_string_without_the_token(
+    scm_id, setup, monkeypatch
+):
+    spec, fixture = registry.SCMS[scm_id], FIXTURES[scm_id]
+    for name, value in TOKEN_SETUPS[setup].items():
+        monkeypatch.setenv(name, value)
+    organization = build(spec, spec.canonical_tool, fixture.context)["organization"]
+    hint = spec.withheld_hint(organization)
+    assert isinstance(hint, str) and SECRET not in hint
+
+
+@pytest.mark.parametrize("setup", list(TOKEN_SETUPS))
+@pytest.mark.parametrize("scm_id", [one for one in IDS if one not in BITBUCKET_IDS])
+def test_given_a_bitbucket_env_token_when_a_non_bitbucket_adapter_is_asked_then_its_withheld_hint_is_empty(
+    scm_id, setup, monkeypatch
+):
+    spec, fixture = registry.SCMS[scm_id], FIXTURES[scm_id]
+    for name, value in TOKEN_SETUPS[setup].items():
+        monkeypatch.setenv(name, value)
+    organization = build(spec, spec.canonical_tool, fixture.context)["organization"]
+    assert spec.withheld_hint(organization) == ""
+    assert spec.withheld_hint(DC_OTHER) == ""
+
+
+@pytest.mark.parametrize("setup", list(TOKEN_SETUPS))
+@pytest.mark.parametrize("scm_id", BITBUCKET_IDS)
+def test_given_a_bitbucket_adapter_when_its_withheld_hint_is_asked_then_it_is_the_login_modules_hint(
+    scm_id, setup, monkeypatch
+):
+    spec, fixture = registry.SCMS[scm_id], FIXTURES[scm_id]
+    for name, value in TOKEN_SETUPS[setup].items():
+        monkeypatch.setenv(name, value)
+    organization = build(spec, spec.canonical_tool, fixture.context)["organization"]
+    expected = bl.environment_hint(scm_id, base_url=organization)
+    assert spec.withheld_hint(organization) == expected
+    # The hint is given exactly when this adapter's own credential lookup withholds the env token.
+    own_env = spec.credential(organization, run_tool=no_tool)[1] == bl.ENV_TOKEN
+    assert bool(expected) is (setup != "no-token" and not own_env)
+
+
 @pytest.mark.parametrize("scm_id", IDS)
 def test_given_the_login_hint_when_read_then_it_names_a_registered_threatlint_command(scm_id):
     from threatlint import cli

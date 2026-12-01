@@ -177,11 +177,7 @@ def _checkout(item: dict, args, repo: Path) -> dict[str, str]:
         # repository_target builds only targets an adapter owns; the GitHub default is unchanged but unreachable.
         spec = registry.find(target["scm"]) or registry.spec_for("github")
         setup = spec.login_hint(target.get("organization", ""))
-        hint = ""
-        if target["scm"] in ("bitbucket", "bitbucket-server"):
-            from .bitbucket_login import environment_hint  # noqa: PLC0415
-
-            hint = environment_hint(target["scm"], base_url=target.get("organization", ""))
+        hint = spec.withheld_hint(target.get("organization", ""))
         raise ResolveError(
             f"No noninteractive read credential for {target['web_url']}; run `{setup}` first"
             + (f". {hint}" if hint else "")

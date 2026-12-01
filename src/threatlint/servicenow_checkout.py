@@ -120,15 +120,9 @@ def checkout_failure(stderr, target):
         from threatlint.scm import registry  # noqa: PLC0415 - kept off the CLI start-up path
 
         # dast's generic 'git' arrives from a GitHub Enterprise Server host, so the GitHub text is the right one.
-        text = (registry.find(target["scm"]) or registry.spec_for("github")).auth_failure_hint
-        if target["scm"] in ("bitbucket", "bitbucket-server"):
-            from threatlint import bitbucket_login  # noqa: PLC0415
-
-            hint = bitbucket_login.environment_hint(
-                target["scm"], base_url=target.get("organization", "")
-            )
-            text += f" {hint}" if hint else ""
-        return text
+        spec = registry.find(target["scm"]) or registry.spec_for("github")
+        hint = spec.withheld_hint(target.get("organization", ""))
+        return spec.auth_failure_hint + (f" {hint}" if hint else "")
     if re.search(
         r"filename too long|invalid path|unable to (?:create|checkout)|cannot create|checkout failed|working tree",
         text,
