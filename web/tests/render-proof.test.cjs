@@ -532,6 +532,20 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       'the input is not changed',
     );
   });
+
+  it('Scenario: Given styles.css compact or laid out by Prettier when the colour mutations run then each changes its colour', async () => {
+    const compact = ':root{--bg:#101617;--x:1px}\nbody.sk-printing{background:#fff;color:#000}\n';
+    const pretty = await require('prettier').format(compact, { parser: 'css' });
+    assert.notEqual(pretty, compact);
+    for (const css of [compact, pretty]) {
+      const sheet = new Map([['styles.css', Buffer.from(css)]]);
+      assert.match(mutations.changeColour(sheet).get('styles.css').toString(), /#101618/);
+      assert.match(mutations.changePrintRule(sheet).get('styles.css').toString(), /#fef/);
+    }
+    const other = new Map([['styles.css', Buffer.from('body{background:#fff}')]]);
+    assert.throws(() => mutations.changeColour(other), /anchor is gone from styles\.css/);
+    assert.throws(() => mutations.changePrintRule(other), /anchor is gone from styles\.css/);
+  });
 });
 
 describe('Feature: the rendering proof pages and options', () => {

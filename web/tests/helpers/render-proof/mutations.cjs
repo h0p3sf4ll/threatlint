@@ -20,17 +20,20 @@ function replaced(files, file, from, to) {
   return copy;
 }
 
-/** One colour token changed: the canonical page background. */
+/**
+ * One colour token changed: the canonical page background. The anchors of this and the next
+ * mutation are patterns, so they survive Prettier's layout of the stylesheet (spaces and lines).
+ */
 function changeColour(files) {
-  return replaced(files, 'styles.css', '--bg:#101617', '--bg:#101618');
+  return replacedPattern(files, 'styles.css', /--bg:\s*#101617/, '--bg:#101618');
 }
 
 /** A colour inside the print-only rules changed. */
 function changePrintRule(files) {
-  return replaced(
+  return replacedPattern(
     files,
     'styles.css',
-    'body.sk-printing{background:#fff',
+    /body\.sk-printing\s*\{\s*background:\s*#fff/,
     'body.sk-printing{background:#fef',
   );
 }

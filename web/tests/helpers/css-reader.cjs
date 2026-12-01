@@ -3,7 +3,8 @@
 /**
  * A small CSS reader for the stylesheet pins: it turns a stylesheet into rules with their
  * at-rule context. It knows comments, strings and nested at-rule blocks, which is all the
- * Workbench stylesheets use. Moved verbatim from ui-markup-styles-css-invariants.test.cjs.
+ * Workbench stylesheets use. It reads the compact form the sheets were written in and the form
+ * Prettier writes as the same rules, so the pins hold before and after a reformat.
  */
 
 function endOfString(css, start) {
@@ -16,10 +17,22 @@ function endOfString(css, start) {
   return index + 1;
 }
 
-/** Applies `edit` to the text outside quoted strings, so string contents are never rewritten. */
-function outsideStrings(text, edit) {
+/**
+ * Applies `edit` to the text outside quoted strings, so string contents are never rewritten.
+ * `quoted`, when given, may change the delimiters of each string (never its content).
+ */
+function outsideStrings(text, edit, quoted = part => part) {
   const parts = text.split(/("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/);
-  return parts.map((part, index) => (index % 2 ? part : edit(part))).join('');
+  return parts.map((part, index) => (index % 2 ? quoted(part) : edit(part))).join('');
+}
+
+/**
+ * A single-quoted string written with double quotes, as Prettier writes CSS strings: only when
+ * its content holds no quote and no escape, so the content stays byte for byte the same.
+ */
+function doubleQuoted(string) {
+  const content = string.slice(1, -1);
+  return string[0] === "'" && !/["'\\]/.test(content) ? `"${content}"` : string;
 }
 
 // Whitespace a formatter may add or remove without changing meaning. A space before ':' is kept
@@ -28,19 +41,33 @@ const INSIDE_PARENS = [
   [/\(\s+/g, '('],
   [/\s+\)/g, ')'],
 ];
+// Prettier's other forms, read as the same: an unquoted attribute value is quoted
+// ([type=radio] is [type="radio"]), and a fraction gets its leading zero (.35 is 0.35, -.5px is
+// -0.5px). Nothing else is rewritten: hex case, units, trailing zeros and url() stay as written.
+const QUOTED_ATTRIBUTE = [/\[([\w-]+)([~^$*|]?=)([^\]"'\s]+)\]/g, '[$1$2"$3"]'];
+const LEADING_ZERO = [
+  /(^|[^\w.#])(-?)\.(\d)/g,
+  (_match, before, sign, digit) => `${before}${sign}0.${digit}`,
+];
 const LOOSE = {
-  selector: [[/\s*([,>+~])\s*/g, '$1'], ...INSIDE_PARENS],
+  selector: [[/\s*([,>+~])\s*/g, '$1'], ...INSIDE_PARENS, QUOTED_ATTRIBUTE],
   prelude: [[/\s*([,:])\s*/g, '$1'], [/^(@[\w-]+)\s+\(/, '$1('], ...INSIDE_PARENS],
-  value: [[/\s*,\s*/g, ','], ...INSIDE_PARENS],
+  value: [[/\s*,\s*/g, ','], ...INSIDE_PARENS, LEADING_ZERO],
 };
 
-/** Collapses whitespace and drops the spaces a formatter such as Prettier changes. */
+/**
+ * Collapses whitespace and drops the spaces a formatter such as Prettier changes, and reads
+ * Prettier's quoting and leading zeros as the same (see QUOTED_ATTRIBUTE and LEADING_ZERO).
+ */
 function normalise(text, kind) {
-  return outsideStrings(text.trim(), part =>
-    LOOSE[kind].reduce(
-      (edited, [pattern, replacement]) => edited.replace(pattern, replacement),
-      part.replace(/\s+/g, ' '),
-    ),
+  return outsideStrings(
+    text.trim(),
+    part =>
+      LOOSE[kind].reduce(
+        (edited, [pattern, replacement]) => edited.replace(pattern, replacement),
+        part.replace(/\s+/g, ' '),
+      ),
+    doubleQuoted,
   );
 }
 
@@ -131,6 +158,7 @@ function parseCss(css) {
 module.exports = {
   endOfString,
   outsideStrings,
+  doubleQuoted,
   INSIDE_PARENS,
   LOOSE,
   normalise,

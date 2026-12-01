@@ -24,7 +24,7 @@ function readPublic(name) {
   return fs.readFileSync(path.join(PUBLIC, name), 'utf8');
 }
 
-const { parseCss } = require('./helpers/css-reader.cjs');
+const { parseCss, normalise } = require('./helpers/css-reader.cjs');
 
 const SHEETS = new Map(STYLESHEETS.map(name => [name, parseCss(readPublic(name))]));
 const layered = rule => rule.context.some(at => at.startsWith('@layer'));
@@ -35,8 +35,10 @@ function allRules() {
   return [...SHEETS].flatMap(([file, { rules }]) => rules.map(rule => ({ file, ...rule })));
 }
 
+/** The rule for `selector`, written in either form the reader treats as the same. */
 function ruleWith(file, selector) {
-  const rule = SHEETS.get(file).rules.find(candidate => candidate.selector === selector);
+  const wanted = normalise(selector, 'selector');
+  const rule = SHEETS.get(file).rules.find(candidate => candidate.selector === wanted);
   assert.ok(rule, `${file} has a rule for ${selector}`);
   return rule;
 }
@@ -104,6 +106,58 @@ describe('Feature: a CSS reader the cascade pins can rely on', () => {
     assert.equal(hover.selector, '.a :hover');
     assert.equal(value(hover, 'content'), '"a , b"');
   });
+
+  it("Scenario: Given Prettier's quoting and leading zeros when read then rules equal the compact form", () => {
+    const compact = [
+      ".a [aria-disabled=true],a[type='radio']{opacity:.35;margin:-.5px 0 1.25em;content:'!'}",
+      ".b{content:'a\"b';background:url(\"data:x,'y'\") #ABC .5em}",
+    ].join('\n');
+    const pretty = [
+      '.a [aria-disabled="true"],',
+      'a[type="radio"] {',
+      '  opacity: 0.35;',
+      '  margin: -0.5px 0 1.25em;',
+      '  content: "!";',
+      '}',
+      '.b {',
+      "  content: 'a\"b';",
+      '  background: url("data:x,\'y\'") #ABC 0.5em;',
+      '}',
+    ].join('\n');
+    const shape = css => parseCss(css).rules.map(({ line, ...rule }) => rule);
+    assert.deepEqual(shape(pretty), shape(compact));
+    const [a, b] = shape(compact);
+    assert.equal(a.selector, '.a [aria-disabled="true"],a[type="radio"]');
+    assert.deepEqual(
+      a.declarations.map(declaration => declaration.value),
+      ['0.35', '-0.5px 0 1.25em', '"!"'],
+    );
+    // A string holding a quote keeps its delimiters, and hex case and url() text stay as written.
+    assert.deepEqual(
+      b.declarations.map(declaration => declaration.value),
+      ["'a\"b'", 'url("data:x,\'y\'") #ABC 0.5em'],
+    );
+    // What Prettier does not do is still a difference: a space before a pseudo-class, a changed
+    // number, a changed attribute value.
+    assert.notEqual(normalise('.a :hover', 'selector'), normalise('.a:hover', 'selector'));
+    assert.notEqual(normalise('1.5px', 'value'), normalise('1.05px', 'value'));
+    assert.notEqual(normalise('[a=b]', 'selector'), normalise('[a="c"]', 'selector'));
+    assert.equal(ruleWith('styles.css', '.runtime-export-bar [aria-disabled=true]').line > 0, true);
+  });
+
+  for (const name of STYLESHEETS) {
+    it(`Scenario: Given ${name} laid out by Prettier in memory when read then its rules and statements are unchanged`, async () => {
+      const prettier = require('prettier');
+      const file = path.join(PUBLIC, name);
+      const options = { ...(await prettier.resolveConfig(file)), filepath: file };
+      const formatted = await prettier.format(readPublic(name), options);
+      const shape = css => {
+        const { rules, statements } = parseCss(css);
+        return { rules: rules.map(({ line, ...rule }) => rule), statements };
+      };
+      assert.deepEqual(shape(formatted), shape(readPublic(name)));
+    });
+  }
 
   it('Scenario: Given a longhand transition when listed then it counts as motion', () => {
     assert.equal(moves({ property: 'transition-duration', value: '.2s' }), true);
@@ -750,9 +804,13 @@ describe('Feature: selectors only scripts can match are still styled', () => {
 describe('Feature: disabled export links look disabled', () => {
   it('Scenario: Given aria-disabled export links when styled then they read as unavailable', () => {
     const runtime = ruleWith('styles.css', '.runtime-export-bar [aria-disabled=true]');
-    assert.deepEqual([value(runtime, 'opacity'), value(runtime, 'cursor')], ['.35', 'not-allowed']);
+    // The reader writes fractions with their leading zero (styles.css may say .35 or 0.35).
+    assert.deepEqual(
+      [value(runtime, 'opacity'), value(runtime, 'cursor')],
+      ['0.35', 'not-allowed'],
+    );
     const imports = ruleWith('styles.css', '.scanimport-actions a[aria-disabled=true]');
-    assert.deepEqual([value(imports, 'opacity'), value(imports, 'cursor')], ['.4', 'not-allowed']);
+    assert.deepEqual([value(imports, 'opacity'), value(imports, 'cursor')], ['0.4', 'not-allowed']);
   });
 });
 
