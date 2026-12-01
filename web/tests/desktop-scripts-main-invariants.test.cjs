@@ -23,6 +23,8 @@ function temporary(t) {
 
 function fakeWindow(state, options) {
   const handlers = {};
+  // Records whether each window handler was registered with once or on.
+  const kinds = {};
   const webContents = {
     mainFrame: { url: `${ORIGIN}/` },
     setWindowOpenHandler: handler => {
@@ -37,18 +39,21 @@ function fakeWindow(state, options) {
   const window = {
     options,
     handlers,
+    kinds,
     webContents,
     once: (name, handler) => {
       handlers[name] = handler;
+      kinds[name] = 'once';
     },
     on: (name, handler) => {
       handlers[name] = handler;
+      kinds[name] = 'on';
     },
     loadURL: async url => {
       state.events.push('loadURL');
       state.loaded.push(url);
     },
-    show: () => {},
+    show: () => state.events.push('show'),
     isMinimized: () => false,
     restore: () => {},
     focus: () => {},
@@ -59,7 +64,10 @@ function fakeWindow(state, options) {
 }
 
 /** Runs the real main.cjs in a vm with a recording Electron and a fake Workbench. */
-async function startMain(t, { packaged = false, env = {}, updateError = null } = {}) {
+async function startMain(
+  t,
+  { packaged = false, env = {}, updateError = null, platform = 'linux', listenError = null } = {},
+) {
   const root = temporary(t);
   const userData = path.join(root, 'userData');
   const resources = path.join(root, 'resources');
@@ -90,6 +98,10 @@ async function startMain(t, { packaged = false, env = {}, updateError = null } =
     cachesCleared: null,
     startup: null,
     updateError,
+    listenError,
+    menus: [],
+    serverOnce: [],
+    splashCloses: 0,
   };
   const defaultSession = {
     setPermissionRequestHandler: handler => {
@@ -143,27 +155,39 @@ async function startMain(t, { packaged = false, env = {}, updateError = null } =
         state.ipc[channel] = handler;
       },
     },
-    Menu: { setApplicationMenu: () => {}, buildFromTemplate: template => template },
+    Menu: {
+      setApplicationMenu: menu => {
+        state.events.push('menu');
+        state.menus.push(menu);
+      },
+      buildFromTemplate: template => template,
+    },
     shell: { openExternal: url => state.external.push(url) },
     session: { defaultSession },
   };
   const fakeProcess = {
-    platform: 'linux',
+    platform,
     env: { PATH: ['bin-a', 'bin-b'].join(path.delimiter), ...env },
     resourcesPath: resources,
     argv: ['threatlint'],
   };
   const workbench = {
     server: {
-      once: () => {},
+      once: (name, handler) => state.serverOnce.push([name, handler]),
       listen: (port, host, done) => {
         state.events.push('listen');
         state.listen.push([port, host]);
-        queueMicrotask(done);
+        // A failed listen emits 'error' and never calls the listen callback.
+        if (state.listenError) {
+          const errorHandlers = state.serverOnce.filter(([name]) => name === 'error');
+          queueMicrotask(() => errorHandlers.forEach(([, handler]) => handler(state.listenError)));
+        } else queueMicrotask(done);
       },
       address: () => ({ port: PORT }),
     },
-    close: async () => {},
+    close: async () => {
+      state.events.push('workbench:close');
+    },
   };
   const stubs = {
     electron,
@@ -188,7 +212,12 @@ async function startMain(t, { packaged = false, env = {}, updateError = null } =
     './updater.cjs': {
       createSplash: () => {
         state.events.push('splash');
-        return { status: () => {}, close: () => {} };
+        return {
+          status: () => {},
+          close: () => {
+            state.splashCloses += 1;
+          },
+        };
       },
       updateOnLaunch: async info => {
         state.events.push('update');
@@ -521,6 +550,230 @@ describe('Feature: desktop Workbench boot order', () => {
   );
 });
 
+describe('Feature: desktop Workbench start-up and quit', () => {
+  const channels = ['ipc:threatlint:select-repository', 'ipc:threatlint:select-findings'];
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+
+  it(
+    'Scenario: Given a dev or packaged start when it boots' +
+      ' then the security-relevant stages keep their order',
+    async t => {
+      for (const packaged of [false, true]) {
+        const { state } = await started(t, { packaged });
+        const at = name => {
+          const index = state.events.indexOf(name);
+          assert.ok(index >= 0, `${name} is missing: ${state.events.join(', ')}`);
+          return index;
+        };
+        const before = (first, second) =>
+          assert.ok(
+            at(first) < at(second),
+            `${first} must precede ${second}: ${state.events.join(', ')}`,
+          );
+        const lockdown = ['permissionRequest', 'permissionCheck', 'beforeRequest'];
+        before('splash', 'permissionRequest');
+        before('splash', 'beforeRequest');
+        before('clearCaches', 'require:server');
+        before('require:server', 'listen');
+        for (const step of lockdown) {
+          before('listen', step);
+          for (const channel of channels) before(step, channel);
+        }
+        for (const channel of channels) before(channel, 'window');
+        before('window', 'loadURL');
+        assert.equal(state.events.includes('update'), packaged);
+        if (packaged) before('update', 'clearCaches');
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given the server cannot listen when it starts' +
+      ' then the start error is shown and the app quits without a window',
+    async t => {
+      const listenError = new Error('listen EADDRINUSE: address already in use 127.0.0.1');
+      const { state } = await startMain(t, { listenError });
+      await state.startup.catch(() => {});
+      await settle();
+      assert.deepEqual(
+        state.serverOnce.map(([name]) => name),
+        ['error'],
+      );
+      assert.deepEqual(plain(state.errors), [
+        { title: 'Threatlint could not start', message: listenError.message },
+      ]);
+      assert.ok(state.events.includes('quit'));
+      assert.deepEqual(state.windows, []);
+      assert.deepEqual(state.loaded, []);
+    },
+  );
+
+  it(
+    'Scenario: Given a started Workbench when the app quits' +
+      ' then the server closes first and a second quit passes through',
+    async t => {
+      const { state } = await started(t);
+      const mark = state.events.length;
+      let prevented = 0;
+      const event = {
+        preventDefault: () => {
+          prevented += 1;
+        },
+      };
+      state.appHandlers['before-quit'](event);
+      await settle();
+      assert.equal(prevented, 1);
+      assert.deepEqual(state.events.slice(mark), ['workbench:close', 'quit']);
+      state.appHandlers['before-quit'](event);
+      await settle();
+      assert.equal(prevented, 1);
+      assert.deepEqual(state.events.slice(mark), ['workbench:close', 'quit']);
+    },
+  );
+
+  it(
+    'Scenario: Given the window is ready to show when it fires' +
+      ' then the window shows and the splash closes once',
+    async t => {
+      const { state } = await started(t);
+      const window = state.windows[0];
+      assert.equal(window.kinds['ready-to-show'], 'once');
+      assert.equal(state.splashCloses, 0);
+      window.handlers['ready-to-show']();
+      assert.equal(state.splashCloses, 1);
+      assert.equal(state.events.filter(name => name === 'show').length, 1);
+      window.handlers['ready-to-show']();
+      assert.equal(state.splashCloses, 1);
+    },
+  );
+
+  it(
+    'Scenario: Given the application menu when it is installed' +
+      ' then File offers Choose Repository and appMenu leads only on macOS',
+    async t => {
+      const choose = { label: `Choose Repository${String.fromCharCode(0x2026)}` };
+      const file = {
+        label: 'File',
+        submenu: [{ ...choose, accelerator: 'CmdOrCtrl+O' }, { role: 'close' }],
+      };
+      const rest = [{ role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }];
+      const linux = await started(t);
+      assert.deepEqual(plain(linux.state.menus), [[file, ...rest]]);
+      const darwin = await started(t, { platform: 'darwin' });
+      assert.deepEqual(plain(darwin.state.menus), [[{ role: 'appMenu' }, file, ...rest]]);
+      darwin.state.windows[0].handlers.closed();
+      darwin.state.appHandlers.activate();
+      await settle();
+      assert.equal(darwin.state.menus.length, 1, 'the menu is installed once');
+    },
+  );
+
+  it(
+    'Scenario: Given Choose Repository when it is clicked' +
+      ' then the window is asked to choose, and nothing happens once it is closed',
+    async t => {
+      const { state } = await started(t);
+      const item = state.menus[0].find(entry => entry.label === 'File').submenu[0];
+      item.click();
+      assert.deepEqual(state.sent, ['threatlint:choose-repository']);
+      state.windows[0].handlers.closed();
+      item.click();
+      assert.deepEqual(state.sent, ['threatlint:choose-repository']);
+    },
+  );
+});
+
+describe('Feature: desktop policy against hostile URLs', () => {
+  // Look-alike hosts, userinfo, another port or scheme, and data:, file: and javascript: URLs.
+  const hostile = [
+    `http://127.0.0.1:${PORT}.evil.test/`,
+    `http://user@127.0.0.1:${PORT}/`,
+    `http://127.0.0.1:${PORT}@evil.test/`,
+    `http://127.0.0.1:${PORT + 1}/`,
+    `http://127.0.0.1:${PORT}0/`,
+    `https://127.0.0.1:${PORT}/`,
+    `http://[::1]:${PORT}/`,
+    'data:text/html,<script>alert(1)</script>',
+    'file:///etc/passwd',
+    'file:///C:/Windows/win.ini',
+    'javascript:alert(1)',
+  ];
+
+  it('Scenario: Given a hostile URL when the page navigates then it is prevented', async t => {
+    const { state } = await started(t);
+    for (const url of hostile) {
+      let blocked = false;
+      const event = {
+        preventDefault: () => {
+          blocked = true;
+        },
+      };
+      state.windows[0].handlers['will-navigate'](event, url);
+      assert.equal(blocked, true, url);
+    }
+  });
+
+  it(
+    'Scenario: Given a hostile report link when window.open is called' +
+      ' then nothing downloads and only https leaves via the OS browser',
+    async t => {
+      const { state } = await started(t);
+      const open = state.windows[0].handlers.windowOpen;
+      const links = hostile.map(url => (url.endsWith('/') ? `${url}api/report/abc/download` : url));
+      for (const url of links) {
+        assert.deepEqual(plain(open({ url })), { action: 'deny' }, url);
+      }
+      assert.deepEqual(state.downloads, []);
+      assert.deepEqual(
+        state.external,
+        links.filter(url => url.startsWith('https://')),
+      );
+    },
+  );
+
+  it('Scenario: Given a hostile URL when the session sees the request then it is cancelled', async t => {
+    const { state } = await started(t);
+    const sockets = [
+      `ws://127.0.0.1:${PORT}.evil.test/socket`,
+      `ws://user@127.0.0.1:${PORT}/socket`,
+      `ws://127.0.0.1:${PORT}@evil.test/socket`,
+      `ws://127.0.0.1:${PORT + 1}/socket`,
+      `ws://127.0.0.1:${PORT}`,
+    ];
+    for (const url of [...hostile, ...sockets]) {
+      const answers = [];
+      state.beforeRequest[0]({ url }, answer => answers.push(answer));
+      assert.deepEqual(plain(answers), [{ cancel: true }], url);
+    }
+  });
+
+  it('Scenario: Given a hostile origin when a permission is requested or checked then it is denied', async t => {
+    const { state } = await started(t);
+    for (const requestingOrigin of [...hostile, ORIGIN, `${ORIGIN}/`]) {
+      const answers = [];
+      const details = { requestingUrl: requestingOrigin };
+      state.permissionRequest[0]({}, 'media', granted => answers.push(granted), details);
+      assert.deepEqual(answers, [false], requestingOrigin);
+      assert.equal(state.permissionCheck[0]({}, 'media', requestingOrigin, {}), false);
+    }
+  });
+
+  it(
+    'Scenario: Given a main frame on a hostile URL when it invokes IPC' +
+      ' then it is refused before any dialog',
+    async t => {
+      const { state } = await started(t);
+      for (const channel of ['threatlint:select-repository', 'threatlint:select-findings']) {
+        for (const url of hostile) {
+          const event = trustedEvent(state.windows[0], url);
+          await assert.rejects(state.ipc[channel](event), { message: 'Untrusted desktop request' });
+        }
+      }
+      assert.deepEqual(state.dialogCalls, []);
+    },
+  );
+});
+
 describe('Feature: desktop IPC trust', () => {
   const channels = ['threatlint:select-repository', 'threatlint:select-findings'];
 
@@ -557,6 +810,27 @@ describe('Feature: desktop IPC trust', () => {
       ];
       for (const channel of channels) {
         for (const event of untrusted) {
+          await assert.rejects(state.ipc[channel](event), { message: 'Untrusted desktop request' });
+        }
+      }
+      assert.deepEqual(state.dialogCalls, []);
+    },
+  );
+
+  it(
+    'Scenario: Given an IPC event without a sender frame when it arrives' +
+      ' then it is refused before any dialog',
+    async t => {
+      const { state } = await started(t);
+      const window = state.windows[0];
+      trustedEvent(window);
+      const otherContents = { mainFrame: { url: `${ORIGIN}/` } };
+      const frameless = [
+        { sender: window.webContents, senderFrame: null },
+        { sender: otherContents, senderFrame: null },
+      ];
+      for (const channel of channels) {
+        for (const event of frameless) {
           await assert.rejects(state.ipc[channel](event), { message: 'Untrusted desktop request' });
         }
       }
