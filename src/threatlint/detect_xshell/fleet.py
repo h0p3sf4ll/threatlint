@@ -38,8 +38,9 @@ CREDENTIALS_ENV = "THREATLINT_XSHELL_CREDENTIALS"
 LEGACY_CREDENTIALS_ENV = "THREATLINT_2SHELL_CREDENTIALS"
 PROVIDERS = ("github", "azure-devops", "bitbucket", "bitbucket-server", "gitlab")
 BITBUCKET_API = "https://api.bitbucket.org"
-# The API base a credential without apiBase gets; every provider is listed (GitLab has its own loader), with
-# no fall-through. Bitbucket Data Center has no default: it must name its own server.
+# The API base a credential without apiBase gets, for each provider this loader handles (GitLab connections go
+# through _gitlab_connection instead), with no fall-through. Bitbucket Data Center has no default: it must name
+# its own server.
 _DEFAULT_API = MappingProxyType(
     {
         "github": "https://api.github.com",
