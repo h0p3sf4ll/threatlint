@@ -7,7 +7,7 @@
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createWorkerProxy } = require('../lib/gateway/worker-proxy.cjs');
+const { createWorkerProxy, relayedHeaders } = require('../lib/gateway/worker-proxy.cjs');
 
 const ORIGIN = new URL('http://127.0.0.1:4100');
 
@@ -31,7 +31,7 @@ function deps(overrides = {}) {
     },
     allowed: () => true,
     origin: ORIGIN,
-    csp: "default-src 'self'",
+    securityHeaders: { 'Content-Security-Policy': "default-src 'self'" },
   };
   return { calls, deps: { ...base, ...overrides } };
 }
@@ -148,5 +148,60 @@ describe('Feature: the worker proxy checks the session again after the lease', (
     );
     assert.equal(passed, failure);
     assert.equal(calls.released, 0);
+  });
+});
+
+describe('Feature: the headers the worker proxy relays from a worker reply', () => {
+  const gateway = Object.freeze({
+    'Cache-Control': 'no-store',
+    'X-Frame-Options': 'DENY',
+    'Strict-Transport-Security': 'max-age=31536000',
+  });
+
+  it("Scenario: Given a worker reply that sets the gateway's security headers, cookies and a report-only policy when it is relayed then the gateway's values win, the cookies and the report-only policy are dropped and the other headers are kept", () => {
+    const relayed = relayedHeaders(
+      {
+        'cache-control': 'public, max-age=60',
+        'x-frame-options': 'ALLOWALL',
+        'strict-transport-security': 'max-age=0',
+        'set-cookie': ['a=1', 'b=2'],
+        'content-security-policy-report-only': 'default-src *',
+        'content-type': 'application/json',
+        'x-worker-marker': 'kept',
+      },
+      gateway,
+    );
+    assert.deepEqual(relayed, {
+      'content-type': 'application/json',
+      'x-worker-marker': 'kept',
+      'cache-control': 'no-store',
+      'x-frame-options': 'DENY',
+      'strict-transport-security': 'max-age=31536000',
+    });
+  });
+
+  it('Scenario: Given a reply whose names are mixed-case when it is relayed then the names are compared case-insensitively and no second spelling survives', () => {
+    const relayed = relayedHeaders(
+      {
+        'X-Frame-Options': 'ALLOWALL',
+        'Set-Cookie': 'a=1',
+        'Content-Security-Policy-Report-Only': 'x',
+      },
+      gateway,
+    );
+    assert.deepEqual(Object.keys(relayed).sort(), [
+      'cache-control',
+      'strict-transport-security',
+      'x-frame-options',
+    ]);
+    assert.equal(relayed['x-frame-options'], 'DENY');
+  });
+
+  it('Scenario: Given a gateway without a value for a header (no HSTS on plain http) when a worker sends it then the worker value is relayed', () => {
+    const relayed = relayedHeaders(
+      { 'strict-transport-security': 'max-age=0' },
+      { 'X-Frame-Options': 'DENY' },
+    );
+    assert.equal(relayed['strict-transport-security'], 'max-age=0');
   });
 });

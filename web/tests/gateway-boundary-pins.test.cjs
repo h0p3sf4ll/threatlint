@@ -125,7 +125,9 @@ async function startGateway(t, options = {}) {
     },
   };
   const port = await freePort();
-  const origin = `http://127.0.0.1:${port}`;
+  // options.https gives the gateway an https origin (HSTS on); requests still go to plain loopback.
+  const base = `http://127.0.0.1:${port}`;
+  const origin = options.https ? `https://127.0.0.1:${port}` : base;
   const managed = !!options.managed;
   let web;
   // Registered before the gateway is built, so a failed build still closes the fake worker.
@@ -161,7 +163,7 @@ async function startGateway(t, options = {}) {
 
   async function call(route, { cookie, method = 'GET', json, body, headers = {} } = {}) {
     const payload = json === undefined ? body : JSON.stringify(json);
-    const response = await fetch(`${origin}${route}`, {
+    const response = await fetch(`${base}${route}`, {
       method,
       redirect: 'manual',
       headers: {
@@ -461,7 +463,7 @@ describe('Feature: the worker proxy rewrites request headers exactly as today', 
 });
 
 describe('Feature: the worker proxy rewrites response headers exactly as today', () => {
-  it("Scenario: Given a worker reply with several cookies, a report-only CSP, a framing header, public caching and CORS, when it is relayed over HTTP, then Set-Cookie is dropped, CSP and Cache-Control are the gateway's and the other worker headers are relayed", async t => {
+  it("Scenario: Given a worker reply with several cookies, a report-only CSP, its own framing, sniffing and referrer headers, public caching and CORS, when it is relayed over HTTP, then Set-Cookie and the report-only CSP are dropped, every security header is the gateway's and the other worker headers are relayed", async t => {
     const gateway = await startGateway(t, {
       workerHeaders: {
         'Set-Cookie': ['worker_a=1; Path=/', 'worker_b=2; Path=/'],
@@ -469,20 +471,42 @@ describe('Feature: the worker proxy rewrites response headers exactly as today',
         'Content-Security-Policy-Report-Only': 'default-src *',
         'Cache-Control': 'public, max-age=60',
         'X-Frame-Options': 'ALLOWALL',
+        'X-Content-Type-Options': 'sniff',
+        'Referrer-Policy': 'unsafe-url',
         'Access-Control-Allow-Origin': '*',
       },
     });
     const alice = await gateway.login('github|alice');
-    const gatewayCsp = (await gateway.call('/healthz')).headers.get('content-security-policy');
+    const own = (await gateway.call('/healthz')).headers;
     const response = await gateway.raw('GET', '/api/agents', { Cookie: alice.cookie });
     assert.equal(response.status, 200);
     assert.equal(response.headers['set-cookie'], undefined);
-    assert.equal(response.headers['content-security-policy'], gatewayCsp);
+    assert.equal(response.headers['content-security-policy-report-only'], undefined);
+    for (const name of [
+      'content-security-policy',
+      'cache-control',
+      'x-frame-options',
+      'x-content-type-options',
+      'referrer-policy',
+    ])
+      assert.equal(response.headers[name], own.get(name), name);
     assert.equal(response.headers['cache-control'], 'no-store');
-    assert.equal(response.headers['content-security-policy-report-only'], 'default-src *');
-    assert.equal(response.headers['x-frame-options'], 'ALLOWALL');
+    assert.equal(response.headers['x-frame-options'], 'DENY');
     assert.equal(response.headers['access-control-allow-origin'], '*');
-    assert.equal(response.headers['x-content-type-options'], 'nosniff');
+  });
+
+  it("Scenario: Given an https gateway and a worker reply with Strict-Transport-Security max-age=0, when it is relayed, then the browser gets the gateway's Strict-Transport-Security", async t => {
+    const gateway = await startGateway(t, {
+      https: true,
+      workerHeaders: { 'Strict-Transport-Security': 'max-age=0' },
+    });
+    const alice = await gateway.login('github|alice');
+    const own = (await gateway.call('/healthz')).headers.get('strict-transport-security');
+    assert.equal(own, 'max-age=31536000');
+    const response = await gateway.raw('GET', '/api/agents', { Cookie: alice.cookie });
+    assert.equal(response.status, 200);
+    assert.equal(gateway.seen.http.length, 1);
+    assert.equal(response.headers['strict-transport-security'], own);
   });
 
   it('Scenario: Given a worker 101 reply that adds Set-Cookie (one and several), Set-Cookie2, Clear-Site-Data, Strict-Transport-Security, Content-Security-Policy, Location and an unknown header, in several spellings, when the WebSocket upgrade is relayed, then the browser gets only the handshake headers', async t => {

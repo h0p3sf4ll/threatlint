@@ -14,6 +14,24 @@ const HANDSHAKE_HEADERS = Object.freeze([
   'sec-websocket-protocol',
   'sec-websocket-extensions',
 ]);
+/** Worker reply headers the browser never receives over HTTP: cookies and a report-only policy. */
+const DROPPED_REPLY_HEADERS = Object.freeze(['set-cookie', 'content-security-policy-report-only']);
+
+/**
+ * A worker's HTTP reply headers as the gateway relays them: names in lower case, without
+ * DROPPED_REPLY_HEADERS, and with the gateway's own securityHeaders over the worker's (compared
+ * case-insensitively). A name the gateway sets no value for is relayed as the worker sent it.
+ */
+function relayedHeaders(reply, securityHeaders) {
+  const owned = new Set(Object.keys(securityHeaders).map(name => name.toLowerCase()));
+  const headers = {};
+  for (const [name, value] of Object.entries(reply)) {
+    const key = name.toLowerCase();
+    if (!DROPPED_REPLY_HEADERS.includes(key) && !owned.has(key)) headers[key] = value;
+  }
+  for (const [name, value] of Object.entries(securityHeaders)) headers[name.toLowerCase()] = value;
+  return headers;
+}
 
 /**
  * The gateway's two proxies to a signed-in profile's worker: forward (HTTP, the last middleware before
@@ -25,7 +43,8 @@ const HANDSHAKE_HEADERS = Object.freeze([
  * through to the worker as it does today (pinned in web/tests/gateway-boundary-pins.test.cjs).
  * A WebSocket is tracked for the tunnel sweep before the worker is leased, and its 101 reply carries
  * only the worker's HANDSHAKE_HEADERS.
- * allowed(req) is the gateway's origin guard and origin its own URL.
+ * An HTTP reply is relayed through relayedHeaders. allowed(req) is the gateway's origin guard, origin
+ * its own URL, and securityHeaders the headers its first middleware sets ({ name: value }).
  */
 function createWorkerProxy({
   workers,
@@ -34,7 +53,7 @@ function createWorkerProxy({
   trackTunnel,
   allowed,
   origin,
-  csp,
+  securityHeaders,
 }) {
   function workerHeaders(req, worker) {
     const headers = {
@@ -87,13 +106,7 @@ function createWorkerProxy({
           headers: workerHeaders(req, worker),
         },
         response => {
-          const headers = {
-            ...response.headers,
-            'cache-control': 'no-store',
-            'content-security-policy': csp,
-          };
-          delete headers['set-cookie'];
-          res.writeHead(response.statusCode, headers);
+          res.writeHead(response.statusCode, relayedHeaders(response.headers, securityHeaders));
           response.pipe(res);
         },
       );
@@ -214,4 +227,4 @@ function createWorkerProxy({
   return { forward, upgrade };
 }
 
-module.exports = { createWorkerProxy };
+module.exports = { createWorkerProxy, relayedHeaders };

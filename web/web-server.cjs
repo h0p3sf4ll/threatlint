@@ -98,6 +98,18 @@ function createWebApp(options = {}) {
     throw error;
   }
   const secure = origin.protocol === 'https:';
+  // The gateway's own security headers. The first middleware sets them on every reply, and the worker
+  // proxy writes them over a worker's, so the gateway's value always wins.
+  const securityHeaders = Object.freeze({
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': csp,
+  });
+  const transportSecurity = Object.freeze(
+    secure ? { 'Strict-Transport-Security': 'max-age=31536000' } : {},
+  );
   const app = express();
   app.disable('x-powered-by');
   const server = http.createServer(app);
@@ -118,16 +130,10 @@ function createWebApp(options = {}) {
 
   const allowed = (req, mutation) => originAllowed(origin, req, mutation);
   app.use((req, res, next) => {
-    res.set({
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'no-referrer',
-      'X-Frame-Options': 'DENY',
-      'Content-Security-Policy': csp,
-    });
+    res.set(securityHeaders);
     if (closing)
       return res.status(503).json({ error: 'The Workbench is restarting. Try again shortly.' });
-    if (secure) res.set('Strict-Transport-Security', 'max-age=31536000');
+    res.set(transportSecurity);
     if (!allowed(req, !['GET', 'HEAD', 'OPTIONS'].includes(req.method)))
       return res.status(403).json({ error: 'Use the configured same-origin web app' });
     next();
@@ -220,7 +226,7 @@ function createWebApp(options = {}) {
     trackTunnel,
     allowed,
     origin,
-    csp,
+    securityHeaders: { ...securityHeaders, ...transportSecurity },
   });
   app.use(forward);
   app.use((error, _req, res, _next) => {
