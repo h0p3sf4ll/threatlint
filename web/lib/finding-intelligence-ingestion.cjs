@@ -12,9 +12,8 @@ const {
   observedSeverity,
 } = require('./finding-intelligence-model.cjs');
 
-function normalizeIngestion(input) {
-  if (!input || typeof input !== 'object' || Array.isArray(input))
-    throw new Error('An ingestion object is required');
+/** The repository, revision, source and origin an ingestion is bound to, in a fixed key order. */
+function normalizeProvenance(input) {
   const repo = {
     id: text(
       typeof input.repo === 'string' ? input.repo : input.repo?.id,
@@ -25,7 +24,7 @@ function normalizeIngestion(input) {
     name: text(input.repo?.name, 'repository name', 200),
   };
   repo.name ||= path.basename(repo.id) || repo.id;
-  const provenance = {
+  return {
     repo,
     branch: text(input.branch, 'branch', 500) || 'unknown',
     commit: text(input.commit, 'commit', 200) || 'unknown',
@@ -40,6 +39,61 @@ function normalizeIngestion(input) {
           ? 'saved-report'
           : 'imported',
   };
+}
+/** One raw finding as a revision-bound ledger finding; its id and lineage hash inputs are fixed. */
+function normalizeFinding(raw, provenance, observedAt) {
+  if (!raw || typeof raw !== 'object') throw new Error('Invalid finding');
+  const title = text(raw.title, 'finding title', 1000, true);
+  const ruleId = text(raw.ruleId || raw.rule || raw.id, 'rule id', 300, true);
+  const source = text(raw.source || provenance.source, 'finding source', 200, true);
+  const items =
+    raw.evidence || (raw.path ? [{ path: raw.path, line: raw.line, quote: raw.snippet }] : []);
+  if (!Array.isArray(items) || items.length > 100)
+    throw new Error('A finding accepts at most 100 evidence references');
+  const evidence = items.map(item => normalizeEvidence(item, provenance));
+  // A provider fingerprint is namespaced, not a global cross-tool or cross-repository identity.
+  const identity =
+    text(raw.fingerprint, 'fingerprint', 1000) ||
+    hash({
+      ruleId,
+      title,
+      locations: evidence.map(item => `${item.path || item.reference}:${item.line || ''}`).sort(),
+    });
+  const lineageId = `fl_${hash([provenance.repo.id, source, ruleId, identity])}`;
+  // Unknown revisions are source-bound: an old report cannot inherit today's checkout identity.
+  const revision =
+    provenance.commit === 'unknown' || provenance.contentDigest === 'unknown'
+      ? [provenance.commit, provenance.contentDigest, provenance.sourceId]
+      : [provenance.commit, provenance.contentDigest];
+  const id = `fi_${hash([lineageId, provenance.branch, revision])}`;
+  const severity = String(raw.severity || 'UNSPECIFIED')
+    .toUpperCase()
+    .replace('INFORMATIONAL', 'INFO');
+  if (!Object.hasOwn(WEIGHTS, severity)) throw new Error('Invalid finding severity');
+  return {
+    id,
+    lineageId,
+    sourceFindingId: text(raw.id, 'source finding id', 300),
+    ruleId,
+    source,
+    title,
+    severity,
+    confidence: text(raw.confidence || 'UNSPECIFIED', 'confidence', 100),
+    category: text(raw.category || 'analysis', 'category', 100),
+    reportedDisposition: text(raw.disposition || raw.status, 'reported disposition', 100) || 'OPEN',
+    provenance,
+    evidence,
+    recommendation: text(raw.recommendation || raw.remediation, 'recommendation', 12000),
+    firstObservedAt: observedAt,
+    lastObservedAt: observedAt,
+    observationIds: [],
+    reviewHistory: [],
+  };
+}
+function normalizeIngestion(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    throw new Error('An ingestion object is required');
+  const provenance = normalizeProvenance(input);
   const observedAt = timestamp(input.observedAt);
   if (!Array.isArray(input.findings) || input.findings.length > 10000)
     throw new Error('An ingestion accepts at most 10000 findings');
@@ -52,57 +106,8 @@ function normalizeIngestion(input) {
       ? input.coverage.limitations.slice(0, 50).map(item => text(item, 'coverage limitation', 2000))
       : [],
   };
-  const findings = input.findings.map(raw => {
-    if (!raw || typeof raw !== 'object') throw new Error('Invalid finding');
-    const title = text(raw.title, 'finding title', 1000, true);
-    const ruleId = text(raw.ruleId || raw.rule || raw.id, 'rule id', 300, true);
-    const source = text(raw.source || provenance.source, 'finding source', 200, true);
-    const items =
-      raw.evidence || (raw.path ? [{ path: raw.path, line: raw.line, quote: raw.snippet }] : []);
-    if (!Array.isArray(items) || items.length > 100)
-      throw new Error('A finding accepts at most 100 evidence references');
-    const evidence = items.map(item => normalizeEvidence(item, provenance));
-    // A provider fingerprint is namespaced, not a global cross-tool or cross-repository identity.
-    const identity =
-      text(raw.fingerprint, 'fingerprint', 1000) ||
-      hash({
-        ruleId,
-        title,
-        locations: evidence.map(item => `${item.path || item.reference}:${item.line || ''}`).sort(),
-      });
-    const lineageId = `fl_${hash([repo.id, source, ruleId, identity])}`;
-    // Unknown revisions are source-bound: an old report cannot inherit today's checkout identity.
-    const revision =
-      provenance.commit === 'unknown' || provenance.contentDigest === 'unknown'
-        ? [provenance.commit, provenance.contentDigest, provenance.sourceId]
-        : [provenance.commit, provenance.contentDigest];
-    const id = `fi_${hash([lineageId, provenance.branch, revision])}`;
-    const severity = String(raw.severity || 'UNSPECIFIED')
-      .toUpperCase()
-      .replace('INFORMATIONAL', 'INFO');
-    if (!Object.hasOwn(WEIGHTS, severity)) throw new Error('Invalid finding severity');
-    return {
-      id,
-      lineageId,
-      sourceFindingId: text(raw.id, 'source finding id', 300),
-      ruleId,
-      source,
-      title,
-      severity,
-      confidence: text(raw.confidence || 'UNSPECIFIED', 'confidence', 100),
-      category: text(raw.category || 'analysis', 'category', 100),
-      reportedDisposition:
-        text(raw.disposition || raw.status, 'reported disposition', 100) || 'OPEN',
-      provenance,
-      evidence,
-      recommendation: text(raw.recommendation || raw.remediation, 'recommendation', 12000),
-      firstObservedAt: observedAt,
-      lastObservedAt: observedAt,
-      observationIds: [],
-      reviewHistory: [],
-    };
-  });
-  const id = `in_${hash([repo.id, provenance.branch, provenance.commit, provenance.contentDigest, provenance.source, provenance.sourceId])}`;
+  const findings = input.findings.map(raw => normalizeFinding(raw, provenance, observedAt));
+  const id = `in_${hash([provenance.repo.id, provenance.branch, provenance.commit, provenance.contentDigest, provenance.source, provenance.sourceId])}`;
   const payloadDigest = hash({
     provenance,
     coverage,
@@ -227,4 +232,11 @@ function applyIngestion(state, record) {
   next.ingestions.push(saved);
   return next;
 }
-module.exports = { normalizeIngestion, applyIngestion, ingestionFromScan, ingestionFromReport };
+module.exports = {
+  normalizeProvenance,
+  normalizeFinding,
+  normalizeIngestion,
+  applyIngestion,
+  ingestionFromScan,
+  ingestionFromReport,
+};

@@ -3,11 +3,17 @@
 /*
  * Feature: the finding-intelligence ledger is built from named, pure stages.
  *
- * Each stage is specified on synthetic records: applying an ingestion to the ledger state.
+ * Each stage is specified on synthetic records: normalising provenance and findings, and applying an
+ * ingestion to the ledger state.
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { applyIngestion, normalizeIngestion } = require('../lib/finding-intelligence-ingestion.cjs');
+const {
+  applyIngestion,
+  normalizeIngestion,
+  normalizeProvenance,
+  normalizeFinding,
+} = require('../lib/finding-intelligence-ingestion.cjs');
 
 const empty = () => ({ version: 1, ingestions: [], findings: [], composites: [] });
 function ingestion(overrides = {}) {
@@ -120,5 +126,85 @@ describe('Feature: applyIngestion merges one normalised record into the ledger s
         [earlier.id, 500],
       ],
     );
+  });
+});
+
+describe('Feature: normalizeProvenance binds an ingestion to its repository and revision', () => {
+  it('Scenario: Given each origin when normalised then only local-scan and saved-report are kept and anything else is imported', () => {
+    const origin = value => normalizeProvenance(ingestion({ origin: value })).origin;
+    assert.equal(origin('local-scan'), 'local-scan');
+    assert.equal(origin('saved-report'), 'saved-report');
+    assert.equal(origin('verified'), 'imported');
+    assert.equal(origin(undefined), 'imported');
+  });
+
+  it('Scenario: Given no branch, commit, digest or repository name when normalised then each is unknown and the name is the folder', () => {
+    const provenance = normalizeProvenance({
+      repo: '/a/shop',
+      source: 'guard',
+      sourceId: 'scan-1',
+    });
+    assert.deepEqual(provenance, {
+      repo: { id: '/a/shop', name: 'shop' },
+      branch: 'unknown',
+      commit: 'unknown',
+      contentDigest: 'unknown',
+      source: 'guard',
+      sourceId: 'scan-1',
+      sessionId: '',
+      origin: 'imported',
+    });
+    assert.deepEqual(Object.keys(provenance), [
+      'repo',
+      'branch',
+      'commit',
+      'contentDigest',
+      'source',
+      'sourceId',
+      'sessionId',
+      'origin',
+    ]);
+  });
+});
+
+describe('Feature: normalizeFinding keys a raw finding by lineage, branch and revision', () => {
+  const raw = { ...ingestion().findings[0], snippet: 'readObject(id)' };
+  const provenanceOf = overrides => normalizeProvenance(ingestion(overrides));
+
+  it('Scenario: Given the recorded raw finding when normalised then its ids equal the recorded literals', () => {
+    const finding = normalizeFinding(raw, provenanceOf(), 1000);
+    assert.equal(finding.id, 'fi_701d271ac400f168c82e9587ac0f07af');
+    assert.equal(finding.lineageId, 'fl_03f029321a1dc6b54a0c9f3ae3abf3d0');
+    assert.deepEqual(
+      finding.evidence.map(item => item.id),
+      ['ev_853f47ee68ebdc682a9f8702fceb560e'],
+    );
+    assert.equal(finding.firstObservedAt, 1000);
+    const record = normalizeIngestion(ingestion({ findings: [raw] }));
+    assert.equal(record.id, 'in_9b30591e75e05766cb72bdf4b4114be7');
+    assert.equal(record.payloadDigest, '2513c68c0014cda60b5b806f0f02bfcf');
+    assert.deepEqual(record.findings[0], finding);
+  });
+
+  it('Scenario: Given an unknown commit when normalised then the id changes with the source id', () => {
+    const one = normalizeFinding(raw, provenanceOf({ commit: undefined }), 1000);
+    const two = normalizeFinding(raw, provenanceOf({ commit: undefined, sourceId: 's2' }), 1000);
+    assert.notEqual(one.id, two.id);
+    assert.equal(one.lineageId, two.lineageId);
+  });
+
+  it('Scenario: Given an informational, invalid or over-evidenced finding when normalised then it is INFO or refused', () => {
+    const provenance = provenanceOf();
+    assert.equal(
+      normalizeFinding({ ...raw, severity: 'informational' }, provenance, 1000).severity,
+      'INFO',
+    );
+    assert.throws(() => normalizeFinding({ ...raw, severity: 'severe' }, provenance, 1000), {
+      message: 'Invalid finding severity',
+    });
+    const evidence = Array.from({ length: 101 }, (_, index) => `api.js:${index + 1}`);
+    assert.throws(() => normalizeFinding({ ...raw, evidence }, provenance, 1000), {
+      message: 'A finding accepts at most 100 evidence references',
+    });
   });
 });
