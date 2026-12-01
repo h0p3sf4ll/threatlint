@@ -1,0 +1,165 @@
+'use strict';
+
+/*
+ * The Issue-management tracker registry (web/lib/trackers/registry.cjs): one literal entry per adapter,
+ * the published PROVIDERS list derived from it, lookups that fail closed, and the static host policies
+ * and scope fields each adapter declares.
+ */
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const registry = require('../lib/trackers/registry.cjs');
+const trackers = require('../lib/issue-trackers.cjs');
+const { DESTINATION_FIELDS, CURSOR_SCOPE_FIELDS } = require('../lib/integration-management.cjs');
+
+const IDS = ['servicenow-avit', 'jira', 'azure-boards', 'github-issues', 'github', 'azure-devops'];
+const REFUSED = { status: 400, message: 'Choose a supported connection type and provider' };
+/** One URL each credential family really calls; each family's policy must refuse the others'. */
+const FAMILY_SAMPLES = {
+  atlassian: 'https://example.atlassian.net/rest/api/3/myself',
+  github: 'https://api.github.com/user',
+  azure: 'https://dev.azure.com/example/_apis/projects',
+};
+const OUTSIDE_EVERY_POLICY = [
+  'https://evil.example/',
+  'http://example.atlassian.net/rest',
+  'http://api.github.com/user',
+  'http://dev.azure.com/example',
+  'https://api.github.com:8443/user',
+  'https://user:pass@dev.azure.com/example',
+  'https://example.atlassian.net.evil.example/',
+  'https://github.com/example',
+  'https://example.service-now.com/api',
+];
+
+function frozenDeep(value, seen = new Set()) {
+  if (value === null || typeof value !== 'object' || seen.has(value)) return true;
+  seen.add(value);
+  return Object.isFrozen(value) && Object.values(value).every(item => frozenDeep(item, seen));
+}
+
+describe('Feature: Tracker registry', () => {
+  it('Scenario: Given the registry, when its ids are listed, then they are exactly the six adapters in published order and PROVIDERS is derived from them', () => {
+    assert.deepEqual(Object.keys(registry.ADAPTERS), IDS);
+    assert.deepEqual(
+      registry.PROVIDERS.map(item => item.id),
+      IDS,
+    );
+    assert.equal(trackers.PROVIDERS, registry.PROVIDERS);
+    for (const id of IDS) {
+      const adapter = registry.ADAPTERS[id];
+      assert.equal(adapter.id, id);
+      assert.equal(adapter.descriptor.id, id);
+      assert.equal(adapter.kind, adapter.descriptor.kind);
+      assert.equal(registry.PROVIDERS[IDS.indexOf(id)], adapter.descriptor);
+    }
+  });
+
+  it('Scenario: Given the registry table and every adapter, when a property is assigned or added, then strict mode throws because everything is frozen', () => {
+    assert.equal(Object.getPrototypeOf(registry.ADAPTERS), null);
+    assert.equal(Object.isFrozen(registry.ADAPTERS), true);
+    assert.equal(Object.isFrozen(registry.PROVIDERS), true);
+    for (const id of IDS) {
+      const adapter = registry.ADAPTERS[id];
+      assert.equal(frozenDeep(adapter), true, id);
+      assert.throws(() => {
+        adapter.id = 'other';
+      }, TypeError);
+      assert.throws(() => {
+        adapter.descriptor.fields.push({});
+      }, TypeError);
+    }
+  });
+
+  it('Scenario: Given a connection whose provider is unknown, misspelled, a prototype key or not a string, when adapterFor runs, then it throws 400 Choose a supported connection type and provider', () => {
+    for (const provider of [
+      'gitlab-issues',
+      'Jira',
+      'github-issue',
+      '__proto__',
+      'constructor',
+      'toString',
+      'hasOwnProperty',
+      7,
+      null,
+      undefined,
+    ])
+      assert.throws(
+        () => registry.adapterFor({ provider, kind: 'tracker' }, 'getIssue'),
+        REFUSED,
+        String(provider),
+      );
+    assert.throws(() => registry.adapterFor(null, 'getIssue'), REFUSED);
+    assert.throws(() => registry.adapterFor(undefined, 'getIssue'), REFUSED);
+  });
+
+  it('Scenario: Given provider jira with kind scm or github with kind tracker, when adapterFor runs, then it throws the same refusal', () => {
+    assert.throws(
+      () => registry.adapterFor({ provider: 'jira', kind: 'scm' }, 'testConnection'),
+      REFUSED,
+    );
+    assert.throws(
+      () => registry.adapterFor({ provider: 'github', kind: 'tracker' }, 'testConnection'),
+      REFUSED,
+    );
+  });
+
+  it('Scenario: Given isPullOnly and descriptorFor, when asked for known, unknown and prototype ids, then they answer without throwing', () => {
+    assert.equal(registry.isPullOnly('servicenow-avit'), true);
+    for (const id of ['jira', 'azure-boards', 'github-issues', 'github', 'azure-devops'])
+      assert.equal(registry.isPullOnly(id), false, id);
+    for (const id of ['unknown', '__proto__', 'constructor', 7, undefined]) {
+      assert.equal(registry.isPullOnly(id), false, String(id));
+      assert.equal(registry.descriptorFor(id), undefined, String(id));
+    }
+    assert.equal(registry.descriptorFor('jira'), registry.ADAPTERS.jira.descriptor);
+  });
+});
+
+describe('Feature: Scope fields stay inside the literal lists', () => {
+  it('Scenario: Given every adapter, when its scopeFields are compared, then each is bound into the pull-cursor scope and locked on connections with ticket history', () => {
+    for (const id of IDS) {
+      const adapter = registry.ADAPTERS[id];
+      assert.ok(Array.isArray(adapter.scopeFields), id);
+      for (const field of adapter.scopeFields) {
+        assert.ok(CURSOR_SCOPE_FIELDS.includes(field), `${id}.${field} is not in cursorScope`);
+        // ServiceNow rows are never edited by upsert: their id is a hash of the instance.
+        if (!adapter.descriptor.credentialSource)
+          assert.ok(DESTINATION_FIELDS.includes(field), `${id}.${field} is not destination-locked`);
+      }
+    }
+  });
+});
+
+describe('Feature: Static host policy per credential family', () => {
+  it('Scenario: Given the host policies, when each family sample is checked, then only adapters of that family accept it and families never overlap', () => {
+    for (const id of IDS) {
+      const { hosts } = registry.ADAPTERS[id];
+      assert.equal(typeof hosts.family, 'string', id);
+      assert.equal(typeof hosts.allows, 'function', id);
+      for (const [family, sample] of Object.entries(FAMILY_SAMPLES))
+        assert.equal(
+          hosts.allows(new URL(sample)),
+          family === hosts.family,
+          `${id} (${hosts.family}) on ${family}`,
+        );
+    }
+    const families = new Map();
+    for (const id of IDS) {
+      const { family } = registry.ADAPTERS[id].hosts;
+      families.set(family, [...(families.get(family) || []), id]);
+    }
+    assert.deepEqual(Object.fromEntries(families), {
+      servicenow: ['servicenow-avit'],
+      atlassian: ['jira'],
+      azure: ['azure-boards', 'azure-devops'],
+      github: ['github-issues', 'github'],
+    });
+  });
+
+  it('Scenario: Given every host policy, when a URL with plain HTTP, a port, userinfo or a look-alike host is checked, then it is refused', () => {
+    for (const id of IDS)
+      for (const url of OUTSIDE_EVERY_POLICY)
+        assert.equal(registry.ADAPTERS[id].hosts.allows(new URL(url)), false, `${id} on ${url}`);
+  });
+});

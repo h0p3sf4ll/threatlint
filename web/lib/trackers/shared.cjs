@@ -30,5 +30,37 @@ function input(value, label, max = 200, optional = false) {
 function segment(value) {
   return encodeURIComponent(value);
 }
+/** An HTTPS URL on exactly this host, with no port and no userinfo. */
+function exactHost(hostname) {
+  return url =>
+    url.protocol === 'https:' &&
+    !url.port &&
+    !url.username &&
+    !url.password &&
+    url.hostname === hostname;
+}
+/**
+ * The static host policies of the two credential families that two adapters each share: GitHub
+ * (github-issues and the github probe) and Azure DevOps (azure-boards and the azure-devops probe).
+ */
+const GITHUB_HOSTS = Object.freeze({ family: 'github', allows: exactHost('api.github.com') });
+const AZURE_HOSTS = Object.freeze({ family: 'azure', allows: exactHost('dev.azure.com') });
+/** Freezes an adapter and every plain object and array inside it, so no caller can re-point one. */
+function frozen(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const item of Object.values(value)) frozen(item);
+  }
+  return value;
+}
 
-module.exports = { PAGE_SIZE, ORGANIZATION, text, input, segment };
+module.exports = {
+  PAGE_SIZE,
+  ORGANIZATION,
+  GITHUB_HOSTS,
+  AZURE_HOSTS,
+  text,
+  input,
+  segment,
+  frozen,
+};

@@ -10,6 +10,24 @@ const { validateConnection, PROVIDERS, text } = require('./issue-trackers.cjs');
 
 const MAX_CONNECTIONS = 100,
   MAX_FINDINGS = 10000;
+/**
+ * The saved fields that name a connection's ticket destination: a connection with ticket history may not
+ * change them. Literal on purpose; every tracker adapter's scopeFields must be listed here.
+ */
+const DESTINATION_FIELDS = Object.freeze(['baseUrl', 'project', 'repository', 'organization']);
+/**
+ * The saved fields bound into a pull cursor's scope hash, in this order. Literal on purpose: changing it
+ * invalidates every outstanding cursor. Every tracker adapter's scopeFields must be listed here.
+ */
+const CURSOR_SCOPE_FIELDS = Object.freeze([
+  'instance',
+  'baseUrl',
+  'organization',
+  'project',
+  'repository',
+  'issueType',
+  'closeState',
+]);
 function publicConnection(connection) {
   const provider = PROVIDERS.find(item => item.id === connection.provider);
   return {
@@ -151,7 +169,7 @@ function createManagementStore(directory = null) {
       (state.findings.some(item => item.connectionId === previous.id) ||
         state.operations.some(item => item.connectionId === previous.id))
     ) {
-      for (const field of ['baseUrl', 'project', 'repository', 'organization']) {
+      for (const field of DESTINATION_FIELDS) {
         if ((candidate[field] || '') !== (previous[field] || ''))
           throw new HttpError(
             'This connection has ticket history. Add a new named connection to change its destination.',
@@ -279,13 +297,7 @@ function createManagementStore(directory = null) {
         JSON.stringify([
           connection.id,
           connection.provider,
-          connection.instance,
-          connection.baseUrl,
-          connection.organization,
-          connection.project,
-          connection.repository,
-          connection.issueType,
-          connection.closeState,
+          ...CURSOR_SCOPE_FIELDS.map(field => connection[field]),
           filters,
         ]),
       )
@@ -352,6 +364,8 @@ module.exports = {
   publicConnection,
   publicFinding,
   reviewReference,
+  DESTINATION_FIELDS,
+  CURSOR_SCOPE_FIELDS,
   MAX_CONNECTIONS,
   MAX_FINDINGS,
 };

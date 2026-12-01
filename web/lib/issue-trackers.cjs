@@ -3,70 +3,7 @@
 const { HttpError } = require('./http.cjs');
 const transport = require('./trackers/transport.cjs');
 const { PAGE_SIZE, ORGANIZATION, text, input, segment } = require('./trackers/shared.cjs');
-
-const PROVIDERS = Object.freeze([
-  {
-    id: 'servicenow-avit',
-    label: 'ServiceNow AVIT',
-    kind: 'tracker',
-    credentialSource: 'servicenow-settings',
-    pullOnly: true,
-    fields: [],
-  },
-  {
-    id: 'jira',
-    label: 'Jira Cloud',
-    kind: 'tracker',
-    fields: [
-      {
-        name: 'baseUrl',
-        label: 'Jira site URL',
-        type: 'url',
-        required: true,
-        placeholder: 'https://company.atlassian.net',
-      },
-      { name: 'username', label: 'Account email', required: true },
-      { name: 'project', label: 'Project key', required: true },
-      { name: 'issueType', label: 'Issue type', placeholder: 'Task' },
-      {
-        name: 'closeTransitionId',
-        label: 'False-positive close transition ID',
-        placeholder: 'Workflow transition to a Done status',
-      },
-    ],
-  },
-  {
-    id: 'azure-boards',
-    label: 'Azure Boards',
-    kind: 'tracker',
-    fields: [
-      { name: 'organization', label: 'Organization slug', required: true },
-      { name: 'project', label: 'Project', required: true },
-      { name: 'issueType', label: 'Work item type', placeholder: 'Bug' },
-      { name: 'closeState', label: 'Closed state', placeholder: 'Closed' },
-    ],
-  },
-  {
-    id: 'github-issues',
-    label: 'GitHub Issues',
-    kind: 'tracker',
-    fields: [
-      { name: 'repository', label: 'Repository', required: true, placeholder: 'owner/repository' },
-    ],
-  },
-  {
-    id: 'github',
-    label: 'GitHub',
-    kind: 'scm',
-    fields: [{ name: 'organization', label: 'Organization filter (optional)' }],
-  },
-  {
-    id: 'azure-devops',
-    label: 'Azure DevOps',
-    kind: 'scm',
-    fields: [{ name: 'organization', label: 'Organization slug', required: true }],
-  },
-]);
+const { PROVIDERS } = require('./trackers/registry.cjs');
 
 const JIRA_HOST = /^[a-z0-9][a-z0-9-]*\.atlassian\.net$/;
 const JIRA_PROJECT = /^[A-Z][A-Z0-9_]{1,39}$/;
