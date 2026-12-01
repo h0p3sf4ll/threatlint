@@ -63,7 +63,9 @@ def for_hint(scm_id: object) -> ScmSpec:
     return find(scm_id) or SCMS["github"]
 
 
-def spec_for(scm_id: object) -> ScmSpec:
+def get(scm_id: object) -> ScmSpec:
+    """Raises UnknownScm for an id no adapter owns, whose message echoes at most 80 characters of the id; otherwise
+    the adapter find(scm_id) returns. Unlike Mapping.get, it never returns None."""
     spec = find(scm_id)
     if spec is None:
         raise UnknownScm(f"Unknown SCM: {str(scm_id)[:80]}")

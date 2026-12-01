@@ -519,7 +519,7 @@ def create_fix_pr(
     from .scm import registry
 
     # The gate above admits only registered providers; canonical_tool rebuilds the same origin.
-    tool = registry.spec_for(target["scm"]).canonical_tool
+    tool = registry.get(target["scm"]).canonical_tool
     canonical = sn.repository_target(
         {
             "scm_tool": tool,
