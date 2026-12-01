@@ -5,12 +5,14 @@ The Python grammar decides which attachments a new report deletes (report_family
 web/lib/servicenow-records.cjs decides what the Workbench deletes, and reviewAttachmentName in
 web/lib/avit-review.cjs produces the timestamped name it passes to `avit resolve`. This read-only test
 compares the JavaScript pattern with the Python one as written, evaluates it in Python over one shared
-table of names, and names the file that disagrees. When one of those files is restructured, update its extraction here in the same commit.
+table of names, and names the file that disagrees. The table escapes with the Workbench's own escapeRegExp,
+rebuilt from its source, so a weaker escaper changes what the rebuilt pattern matches. When one of those files is restructured, update its extraction here in the same commit.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -46,6 +48,8 @@ NAMES = (
     f"{AVIT}-threatlint-review-0123456789ABCDEF0123.pdf",
     f"{AVIT}-threatlint-fp-review.exe",
     f"x{AVIT}-threatlint-fp-review.pdf",
+    # What "[ONE PAGER SUMMARY] " would match as a character class if escapeRegExp stopped escaping [ and ].
+    f"S {AVIT}-threatlint-fp-review.pdf",
 )
 
 
@@ -59,8 +63,30 @@ def _one(pattern: str, text: str, relative: str, what: str) -> str:
     return found[0]
 
 
-def _js_report_family(number: str) -> re.Pattern[str]:
-    """reportFamily(number) from the Workbench, rebuilt as a Python pattern from its source text."""
+# The Workbench's escapeRegExp as written: reportFamily escapes the one-pager prefix and the number with it, so a
+# weaker escaper turns "[ONE PAGER SUMMARY] " into a character class that matches unrelated attachment names.
+ESCAPE_REGEXP = r"const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');"
+
+
+def _js_escape_regexp() -> Callable[[str], str]:
+    """escapeRegExp from the Workbench, rebuilt in Python from the character class in its source text."""
+    text = _source(RECORDS)
+    characters = _one(
+        r"\nconst escapeRegExp = value => value\.replace\(/\[((?:\\.|[^\]\\])*)\]/g, '\\\\\$&'\);\n",
+        text,
+        RECORDS,
+        "escapeRegExp",
+    )
+    special = set(re.sub(r"\\(.)", r"\1", characters))
+    return lambda value: "".join("\\" + char if char in special else char for char in value)
+
+
+def _js_report_family(number: str, escape: Callable[[str], str] = re.escape) -> re.Pattern[str]:
+    """reportFamily(number) from the Workbench, rebuilt as a Python pattern from its source text.
+
+    escape stands for the Workbench's escapeRegExp: re.escape to compare the pattern as written with the
+    Python one, which escapes with re.escape, or _js_escape_regexp() to evaluate it as the Workbench does.
+    """
     text = _source(RECORDS)
     prefix = _one(r"const ONE_PAGER_PREFIX = '([^'\\]*)';", text, RECORDS, "ONE_PAGER_PREFIX")
     body = _one(r"\nfunction reportFamily\(number\) \{\n(.*?)\n\}\n", text, RECORDS, "reportFamily")
@@ -77,9 +103,17 @@ def _js_report_family(number: str) -> re.Pattern[str]:
         )
         return expanded
 
-    stem_pattern = expand(stem, {"escapeRegExp(number)": re.escape(number)})
-    values = {"stem": stem_pattern, "escapeRegExp(ONE_PAGER_PREFIX)": re.escape(prefix)}
+    stem_pattern = expand(stem, {"escapeRegExp(number)": escape(number)})
+    values = {"stem": stem_pattern, "escapeRegExp(ONE_PAGER_PREFIX)": escape(prefix)}
     return re.compile(expand(whole, values))
+
+
+def test_given_the_workbench_escaper_when_read_then_it_is_written_as_today():
+    written = ESCAPE_REGEXP in _source(RECORDS).splitlines()
+    assert written, (
+        f"{RECORDS} escapeRegExp changed; reportFamily escapes the one-pager prefix with it and decides "
+        "which attachments the Workbench deletes, so check every NAMES row and update this test"
+    )
 
 
 def test_given_the_workbench_report_family_when_read_then_it_is_the_python_pattern_anchored():
@@ -93,7 +127,8 @@ def test_given_the_workbench_report_family_when_read_then_it_is_the_python_patte
 @pytest.mark.parametrize("name", NAMES)
 def test_given_a_report_name_when_both_report_families_read_it_then_they_agree(name):
     python = bool(ar.report_family(AVIT).fullmatch(name))
-    workbench = bool(_js_report_family(AVIT).search(name))
+    # Escaped with the Workbench's own escapeRegExp, so a weaker escaper changes what this pattern matches.
+    workbench = bool(_js_report_family(AVIT, _js_escape_regexp()).search(name))
     assert workbench is python, (
         f"{RECORDS} reportFamily and the Python report_family disagree about {name!r}"
     )
