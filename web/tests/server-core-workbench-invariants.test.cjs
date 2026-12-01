@@ -434,4 +434,106 @@ describe('Feature: tests never spawn a login shell to extend PATH', () => {
       assert.ok(outsideTests.PATH.split(path.delimiter).includes('/probe/bin'));
     },
   );
+
+  /** Runs work as a Workbench started outside node --test would: NODE_TEST_CONTEXT unset. */
+  function outsideTestContext(work) {
+    const context = process.env.NODE_TEST_CONTEXT;
+    delete process.env.NODE_TEST_CONTEXT;
+    try {
+      return work();
+    } finally {
+      if (context === undefined) delete process.env.NODE_TEST_CONTEXT;
+      else process.env.NODE_TEST_CONTEXT = context;
+    }
+  }
+
+  function recordingShell(stdout) {
+    const probes = [];
+    const spawnSync = (command, args, options) => {
+      probes.push({ command, args, timeout: options?.timeout });
+      return { stdout };
+    };
+    return { probes, spawnSync };
+  }
+
+  // Fixtures use the host's delimiter, because extendPath splits with path.delimiter, not the platform's.
+  const joined = (...entries) => entries.join(path.delimiter);
+  const existingExtras = (systemEnv, env, platform) =>
+    systemEnv.extraDirectories(env, platform).filter(dir => fs.existsSync(dir));
+
+  it(
+    'Scenario: Given a linux start outside tests, when PATH is extended, then the login-shell ' +
+      'entries come first, then the inherited ones, then the extra directories that exist, deduplicated',
+    t => {
+      privateHome(t);
+      const shell = recordingShell(`motd\n__PATH__${joined('/login/bin', '/shared/bin')}\n`);
+      const systemEnv = loadSystemEnv(t, shell.spawnSync);
+      const env = {
+        PATH: joined('/shared/bin', '/existing/bin', '/existing/bin'),
+        SHELL: '/bin/sh',
+      };
+      const returned = outsideTestContext(() => systemEnv.extendPath(env, 'linux'));
+      const expected = [
+        ...new Set([
+          '/login/bin',
+          '/shared/bin',
+          '/existing/bin',
+          ...existingExtras(systemEnv, env, 'linux'),
+        ]),
+      ].join(path.delimiter);
+      assert.equal(env.PATH, expected);
+      assert.equal(returned, expected);
+      assert.deepEqual(shell.probes, [
+        { command: '/bin/sh', args: ['-ilc', 'printf "__PATH__%s" "$PATH"'], timeout: 5000 },
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given PATH was already extended once, when extendPath runs again, then no probe ' +
+      'runs and the passed environment keeps its PATH',
+    t => {
+      privateHome(t);
+      const shell = recordingShell('__PATH__/login/bin');
+      const systemEnv = loadSystemEnv(t, shell.spawnSync);
+      outsideTestContext(() =>
+        systemEnv.extendPath({ PATH: '/first/bin', SHELL: '/bin/sh' }, 'linux'),
+      );
+      const later = { PATH: joined('/later/bin', '/other/bin'), SHELL: '/bin/zsh' };
+      const returned = outsideTestContext(() => systemEnv.extendPath(later, 'linux'));
+      assert.equal(shell.probes.length, 1);
+      assert.equal(returned, joined('/later/bin', '/other/bin'));
+      assert.equal(later.PATH, joined('/later/bin', '/other/bin'));
+    },
+  );
+
+  it('Scenario: Given win32 outside tests, when PATH is extended, then no login-shell probe runs', t => {
+    privateHome(t);
+    const shell = recordingShell('__PATH__/login/bin');
+    const systemEnv = loadSystemEnv(t, shell.spawnSync);
+    const env = { PATH: joined('win-a', 'win-b'), SHELL: '/bin/sh' };
+    outsideTestContext(() => systemEnv.extendPath(env, 'win32'));
+    assert.deepEqual(shell.probes, []);
+    assert.equal(env.PATH, joined('win-a', 'win-b', ...existingExtras(systemEnv, env, 'win32')));
+  });
+
+  it(
+    'Scenario: Defect, pinned as it is today: Given the login shell prints after the PATH (for ' +
+      'example from .zlogout), when PATH is extended, then that output becomes part of PATH',
+    t => {
+      privateHome(t);
+      const shell = recordingShell(
+        `__PATH__${joined('/login/bin', '/last/bin')}\nGoodbye from zlogout`,
+      );
+      const systemEnv = loadSystemEnv(t, shell.spawnSync);
+      const env = { PATH: '/existing/bin', SHELL: '/bin/zsh' };
+      outsideTestContext(() => systemEnv.extendPath(env, 'linux'));
+      const entries = env.PATH.split(path.delimiter);
+      assert.deepEqual(entries.slice(0, 3), [
+        '/login/bin',
+        '/last/bin\nGoodbye from zlogout',
+        '/existing/bin',
+      ]);
+    },
+  );
 });
