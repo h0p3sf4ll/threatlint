@@ -149,16 +149,22 @@ edge. The test reads files as UTF-8, not git.
 | Python layer | Modules (relative to `src/threatlint/`) | May import |
 | --- | --- | --- |
 | CLI | `cli.py`, `__main__.py`, and every `cli.py` or `*_cli.py`, except the model runners `codex_cli.py` and `copilot_cli.py` | anything; only `__main__.py` imports `threatlint.cli` |
-| Domain | every other module, including new ones | domain and kernel modules and the standard library, but no CLI module |
-| Kernel leaf | `kernel/*`, `tls.py` | the standard library only |
+| Domain | every other module, including new ones | domain and kernel modules and the standard library, but no CLI module; an optional third-party package only lazily and only when listed in `OPTIONAL_THIRD_PARTY` |
+| Kernel leaf | `kernel/*`, `tls.py` | nothing from threatlint, not even lazily; the standard library, and an optional third-party package only lazily and only when listed in `OPTIONAL_THIRD_PARTY` (`kernel/secret_store` loads `keyring`) |
 
 Strict rules, with no exceptions:
 
 - The graph of eager imports has no cycle.
 - Kernel leaves import nothing from threatlint, not even lazily.
 - No computed import: no call to `importlib.import_module`,
-  `importlib.__import__`, the builtin `__import__` or `runpy`. Importing
-  `importlib.metadata` is not one. The one sanctioned dynamic loader is the
+  `importlib.__import__`, the builtin `__import__`,
+  `importlib.util.spec_from_file_location` or `module_from_spec`,
+  `pkgutil.resolve_name` or `runpy`, no `exec_module` call on a loader, and
+  no `getattr` on `importlib`, `builtins` or `runpy`. Importing
+  `importlib.metadata` is not one. The rule is a syntactic guard against
+  hidden imports, not a sandbox: it reads names as written, so code built to
+  evade it can still load a module, and review remains the defence against
+  that. The one sanctioned dynamic loader is the
   integrations entry-point loading in `integrations/__init__.py`
   (`_plugins` calls `.load()` on the `threatlint.integrations` entry
   points, once); no other function reaches entry points. That means
