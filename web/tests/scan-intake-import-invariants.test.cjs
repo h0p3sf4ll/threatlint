@@ -518,3 +518,46 @@ describe('Feature: one redaction for scan evidence, the sandbox and ticket inges
     assert.equal(scan.describeSecret, redaction.describeSecret);
   });
 });
+
+describe('Feature: scan-import.cjs is a facade over the modules under lib/scan-import/', () => {
+  const OWNERS = {
+    createScanImports: 'jobs.cjs',
+    reviewSemgrepAvit: 'write-back.cjs',
+    parseScanReport: 'intake.cjs',
+    readReport: 'intake.cjs',
+    detect: 'intake.cjs',
+    decodeUpload: 'intake.cjs',
+    extract: 'intake.cjs',
+    redactHttp: 'redaction.cjs',
+    redactText: 'redaction.cjs',
+    describeSecret: 'redaction.cjs',
+    parseVerdicts: 'model-triage.cjs',
+    triage: 'model-triage.cjs',
+    reportMarkdown: 'report-markdown.cjs',
+    reportTitle: 'report-markdown.cjs',
+    parseAvitMapping: 'write-back.cjs',
+    avitTargets: 'write-back.cjs',
+    parseReferenceMapping: 'write-back.cjs',
+    groupTargets: 'write-back.cjs',
+    MAX_UPLOAD: 'vocabulary.cjs',
+    NOT_TRIAGED: 'vocabulary.cjs',
+    ScanImportError: 'vocabulary.cjs',
+  };
+
+  it('Scenario: Given scan-import.cjs, when each export is compared with its owning module, then it is the same value', () => {
+    for (const [name, owner] of Object.entries(OWNERS))
+      assert.equal(scan[name], require(`../lib/scan-import/${owner}`)[name], name);
+    assert.equal(scan.parseXml, require('../lib/xml.cjs').parseXml);
+  });
+
+  it('Scenario: Given the modules under lib/scan-import/, when their requires are read, then none requires scan-import.cjs', () => {
+    const folder = path.join(__dirname, '..', 'lib', 'scan-import');
+    const modules = fs.readdirSync(folder).filter(name => name.endsWith('.cjs'));
+    assert.ok(modules.length > 0);
+    for (const name of modules) {
+      const source = fs.readFileSync(path.join(folder, name), 'utf8');
+      const specifiers = [...source.matchAll(/require\(\s*'([^']+)'\s*\)/g)].map(match => match[1]);
+      assert.ok(!specifiers.includes('../scan-import.cjs'), name);
+    }
+  });
+});
