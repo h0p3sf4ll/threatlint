@@ -363,3 +363,162 @@ describe('Feature: Response byte budgets per request', () => {
     },
   );
 });
+
+describe('Feature: Request and listing time budgets', () => {
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  // Each simulated second drains this many macrotask turns first, so pending awaits register their timers.
+  const FLUSH_ROUNDS = 25;
+  const stall = () => new Promise(() => {});
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  /** Tracks a promise without awaiting it, so fake time can advance while it is pending. */
+  function track(promise) {
+    const state = { outcome: 'pending' };
+    promise.then(
+      value => {
+        state.outcome = value;
+      },
+      error => {
+        state.outcome = error;
+      },
+    );
+    return state;
+  }
+  async function advance(t, seconds) {
+    for (let second = 0; second < seconds; second++) {
+      for (let round = 0; round < FLUSH_ROUNDS; round++) await flush();
+      t.mock.timers.tick(1000);
+    }
+    for (let round = 0; round < FLUSH_ROUNDS; round++) await flush();
+  }
+  async function timedOutBetween(t, state, before, after) {
+    await advance(t, before);
+    assert.equal(state.outcome, 'pending', `still pending at ${before} s`);
+    await advance(t, after - before);
+    assert.equal(state.outcome?.code, 'SCM_TIMEOUT', `timed out by ${after} s`);
+    assert.deepEqual(Object.keys(state.outcome).sort(), ['code', 'name', 'status', 'statusCode']);
+    assert.equal(state.outcome.status, 504);
+  }
+  const API = 4 * 1024 * 1024;
+  /** Azure DevOps whose organization list is over the API budget, so connect walks project pages. */
+  const azurePaged =
+    ({ projects = ['proj-1'], projectsList, projectRepositories }) =>
+    async url => {
+      if (url.pathname === '/contoso/_apis/git/repositories')
+        return json({ value: [] }, { 'content-length': String(API + 1) });
+      if (url.pathname === '/contoso/_apis/projects') {
+        if (projectsList) return projectsList();
+        return json({ value: projects.map(id => ({ id })) });
+      }
+      const project = /^\/contoso\/([^/]+)\/_apis\/git\/repositories$/.exec(url.pathname);
+      if (project) {
+        if (projectRepositories) await projectRepositories(project[1]);
+        return json({
+          value: [
+            {
+              id: `repo-${project[1]}`,
+              name: 'svc',
+              project: { id: project[1], name: 'Platform' },
+            },
+          ],
+        });
+      }
+      return undefined;
+    };
+
+  it(
+    'Scenario: Given an Azure DevOps project list that never answers, when connecting in paged ' +
+      'mode, then it is still pending at 14 s and fails with SCM_TIMEOUT by 16 s (the api budget)',
+    async t => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const { manager } = world(t, { handle: azurePaged({ projectsList: stall }) });
+      const state = track(manager.connect(setup('azure-devops').input));
+      await timedOutBetween(t, state, 14, 16);
+      assert.deepEqual(manager.list(), []);
+    },
+  );
+
+  it(
+    'Scenario: Given an Azure DevOps project repository list that never answers, when connecting ' +
+      'in paged mode, then it is still pending at 119 s and fails with SCM_TIMEOUT by 121 s ' +
+      '(the inventory budget)',
+    async t => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const { manager, requests } = world(t, {
+        handle: azurePaged({ projectRepositories: stall }),
+      });
+      const state = track(manager.connect(setup('azure-devops').input));
+      await timedOutBetween(t, state, 119, 121);
+      assert.equal(requests.at(-1).url.includes('/contoso/proj-1/_apis/git/repositories'), true);
+      assert.deepEqual(manager.list(), []);
+    },
+  );
+
+  it(
+    'Scenario: Given an Azure DevOps paged listing whose project batches take 50 s each, when a ' +
+      'search must walk three batches, then it survives past 30 s, is pending at 119 s and fails ' +
+      'with SCM_TIMEOUT by 121 s',
+    async t => {
+      let slow = false;
+      const projects = Array.from({ length: 16 }, (_, index) => `p${index}`);
+      const { manager } = world(t, {
+        handle: azurePaged({
+          projects,
+          projectRepositories: () => (slow ? wait(50_000) : undefined),
+        }),
+      });
+      const { id } = await manager.connect(setup('azure-devops').input);
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      slow = true;
+      const state = track(manager.repositories(id, { search: 'no-such-repository' }));
+      await advance(t, 31);
+      assert.equal(state.outcome, 'pending', 'still pending past the 30 s listing budget');
+      await timedOutBetween(t, state, 119 - 31, 121 - 31);
+    },
+  );
+
+  it(
+    'Scenario: Given a Data Center default branch that fails after 10 s and a fallback that never ' +
+      'answers, when checking out without a branch, then it is pending at 14 s and fails with ' +
+      'SCM_TIMEOUT by 16 s, before the fallback request reaches its own 15 s, and Git never runs',
+    async t => {
+      let slow = false;
+      const { manager, requests, executions } = world(t, {
+        handle: async url => {
+          if (!slow) return undefined;
+          if (url.pathname.endsWith('/svc/default-branch')) {
+            await wait(10_000);
+            return json({}, {}, 500);
+          }
+          if (url.pathname.endsWith('/svc/branches/default')) return stall();
+          return undefined;
+        },
+      });
+      const { id } = await manager.connect(setup('bitbucket-server').input);
+      const [repo] = (await manager.repositories(id)).repositories;
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      slow = true;
+      const state = track(manager.checkout(id, { repositoryId: repo.id }));
+      await timedOutBetween(t, state, 14, 16);
+      assert.equal(requests.at(-1).url.endsWith('/svc/branches/default'), true);
+      assert.deepEqual(executions, []);
+    },
+  );
+
+  it(
+    'Scenario: Given a Data Center default-branch request that never answers, when checking out ' +
+      'without a branch, then it is pending at 14 s and fails with SCM_TIMEOUT by 16 s',
+    async t => {
+      let slow = false;
+      const { manager, executions } = world(t, {
+        handle: url => (slow && url.pathname.endsWith('/svc/default-branch') ? stall() : undefined),
+      });
+      const { id } = await manager.connect(setup('bitbucket-server').input);
+      const [repo] = (await manager.repositories(id)).repositories;
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      slow = true;
+      const state = track(manager.checkout(id, { repositoryId: repo.id }));
+      await timedOutBetween(t, state, 14, 16);
+      assert.deepEqual(executions, []);
+    },
+  );
+});
