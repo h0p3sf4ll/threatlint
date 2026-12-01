@@ -353,10 +353,19 @@ def test_given_a_connection_when_its_client_is_chosen_then_each_provider_maps_to
 
 
 @pytest.mark.parametrize(
-    "provider", [["github"], {"github": "x"}, {"gitlab"}, None, ("github",)], ids=repr
+    "provider,kind",
+    [
+        (["github"], "list"),
+        ({"github": "x"}, "dict"),
+        ({"gitlab"}, "set"),
+        (None, "NoneType"),
+        (("github",), "tuple"),
+        ({"token": "ghp-synthetic-token-0123"}, "dict"),
+    ],
+    ids=repr,
 )
-def test_given_a_provider_that_is_not_a_string_when_its_client_is_chosen_then_fleet_error_is_raised(
-    provider,
+def test_given_a_provider_that_is_not_a_string_when_its_client_is_chosen_then_the_message_names_only_its_type(
+    provider, kind
 ):
     def no_request(url):
         pytest.fail(f"no request may be made: {url}")
@@ -364,8 +373,10 @@ def test_given_a_provider_that_is_not_a_string_when_its_client_is_chosen_then_fl
     unknown = fleet.Connection("p4", provider, "tok-synthetic", "contoso", ADO)
     with pytest.raises(fleet.FleetError) as raised:
         fleet.client(unknown, Opener(no_request), sleep=no_sleep)
-    assert str(raised.value) == f"Unsupported source provider: {str(provider)[:40]!r}"
+    # A container's repr could carry part of a credential, so only a string provider is shown.
+    assert str(raised.value) == f"Unsupported source provider of type {kind}"
     assert "tok-synthetic" not in str(raised.value)
+    assert "ghp-synthetic" not in str(raised.value) and "github" not in str(raised.value)
 
 
 def test_given_the_fleet_providers_when_the_client_and_default_api_tables_are_read_then_each_names_them():
