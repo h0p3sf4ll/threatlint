@@ -47,71 +47,30 @@ _MODE_TO_AGENT: dict[str, str] = {
 }
 
 
-_OPENAI_BASE_URL = model_providers.OPENAI_BASE_URL
-
-
 _OPENAI_DEFAULT_MODEL = model_providers.OPENAI_DEFAULT_MODEL
-
-
-_GEMINI_BASE_URL = model_providers.GEMINI_BASE_URL
 
 
 _GEMINI_DEFAULT_MODEL = model_providers.GEMINI_DEFAULT_MODEL
 
 
-_ANTHROPIC_BASE_URL = model_providers.ANTHROPIC_BASE_URL
-
-
-_RUN_PROVIDERS = (
-    "lmstudio",
-    "openai",
-    "gemini",
-    "claude",
-    "claude-code",
-    "codex",
-    "copilot",
-    "bedrock",
-    "daybreak",
-    "daybreak-bedrock",
-)
-
-
-_API_KEY_ENV = {
-    "openai": "OPENAI_API_KEY",
-    "gemini": "GEMINI_API_KEY",
-    "claude": "ANTHROPIC_API_KEY",
-    "daybreak": "OPENAI_API_KEY",
-}
-
-
-_PROVIDER_LABEL = {
-    "openai": "OpenAI",
-    "gemini": "Google Gemini",
-    "claude": "Anthropic (Claude)",
-    "claude-code": "Claude Code (your login)",
-    "codex": "Codex (your login)",
-    "copilot": "GitHub Copilot CLI (your login)",
-    "bedrock": "Amazon Bedrock (Claude API key)",
-    "daybreak": "Daybreak Blue (OpenAI API)",
-    "daybreak-bedrock": "Daybreak Blue (Amazon Bedrock API key)",
-}
+# The model-provider gate: the registry's names in --provider order. An unknown name fails closed.
+_RUN_PROVIDERS = tuple(model_providers.REGISTRY)
 
 
 def _default_run_model(provider: str, explicit: str | None = "") -> str:
     """Model for an analysis run: an explicit --model wins; Claude follows the scanning policy (threatlint.models)."""
     if explicit:
         return explicit
-    if provider in ("claude", "claude-code"):
+    spec = model_providers.find(provider)
+    if spec is None:
+        return ""
+    if spec.default_model_source == "scan-policy":
         return _models.scan_model()
-    if provider == "daybreak":
-        return "gpt-6-sol"
-    if provider == "daybreak-bedrock":
+    if spec.default_model_source == "bedrock":
         from .bedrock import DAYBREAK_BLUE_MODEL  # noqa: PLC0415
 
         return DAYBREAK_BLUE_MODEL
-    if provider == "gemini":
-        return _GEMINI_DEFAULT_MODEL
-    return _OPENAI_DEFAULT_MODEL if provider == "openai" else ""
+    return spec.default_model
 
 
 def _resolve_agent_file(mode: str) -> tuple[str, Path] | None:
@@ -233,7 +192,8 @@ def _resolve_provider(
         return provider, base_url, selected.api_key
     if (
         provider == "daybreak"
-        and _default_run_model(provider, getattr(args, "model", "")) != "gpt-6-sol"
+        and _default_run_model(provider, getattr(args, "model", ""))
+        != model_providers.DAYBREAK_OPENAI_MODEL
     ):
         print(
             _red(
@@ -324,26 +284,19 @@ def _resolve_provider(
             )
             return None
         return provider, "", ""
-    if provider in _API_KEY_ENV:
-        api_key = (
-            api_key
-            or os.environ.get(_API_KEY_ENV[provider], "")
-            or (os.environ.get("GOOGLE_API_KEY", "") if provider == "gemini" else "")
+    spec = model_providers.get(provider)
+    if spec.api_base_url is not None:
+        api_key = api_key or next(
+            (value for name in spec.key_envs if (value := os.environ.get(name, ""))), ""
         )
         if not api_key:
             print(
                 _red(
-                    f"ERROR: {_PROVIDER_LABEL[provider]} API key required. Pass --api-key or set {_API_KEY_ENV[provider]}."
+                    f"ERROR: {spec.label} API key required. Pass --api-key or set {spec.key_envs[0]}."
                 )
             )
             return None
-        if provider == "gemini":
-            return provider, _GEMINI_BASE_URL, api_key
-        return (
-            provider,
-            _OPENAI_BASE_URL if provider in ("openai", "daybreak") else _ANTHROPIC_BASE_URL,
-            api_key,
-        )
+        return provider, spec.api_base_url, api_key
     base_url = args.base_url.rstrip("/")
     if not (list_models or _lmstudio_models)(base_url):
         print(_red("ERROR: LM Studio (Bionic) is not running or no model is loaded."))
@@ -355,7 +308,9 @@ def _resolve_provider(
 
 def _print_run_header(mode: str, provider: str, base_url: str, model: str, target: str) -> None:
     print(_bold(f"\nthreatlint run {mode}"))
-    print(f"  Provider  : {_PROVIDER_LABEL.get(provider) or f'LM Studio ({base_url})'}")
+    spec = model_providers.find(provider)
+    label = spec.label if spec is not None else None
+    print(f"  Provider  : {label or f'LM Studio ({base_url})'}")
     if model:
         print(f"  Model     : {model}")
     if target:
