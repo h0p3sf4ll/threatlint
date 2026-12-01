@@ -309,15 +309,25 @@ MALFORMED = [
 @pytest.mark.parametrize(
     "engine,payload", MALFORMED, ids=[f"{row[0]}-{json.dumps(row[1])}" for row in MALFORMED]
 )
-def test_given_engine_output_whose_findings_are_not_objects_when_scanned_then_the_error_escapes(
+def test_given_engine_output_whose_findings_are_not_objects_when_scanned_then_that_engine_failed_and_the_others_completed(
     engine, payload
 ):
-    # Defect, pinned as it is today: the normaliser calls .get or .items on a str or list, and the
-    # AttributeError escapes external_scans, so the other engines' results are lost too. Scanner output is
-    # untrusted; the process boundary is faked and no scanner runs.
+    # Scanner output is untrusted: findings that are not objects make that engine failed, exactly like any
+    # other invalid output, and the other engines keep their results. The process boundary is faked.
     payloads = {**PAYLOADS, engine: payload}
-    with pytest.raises(AttributeError):
-        engines.external_scans(MIXED, ALL, which=_present, runner=_runner(payloads))
+    findings, statuses = engines.external_scans(
+        MIXED, ALL, which=_present, runner=_runner(payloads)
+    )
+    others = [one for one in ALL if one != engine]
+    assert [item["source"] for item in findings] == others
+    by_id = {status["id"]: status for status in statuses}
+    assert (by_id[engine]["status"], by_id[engine]["findings"], by_id[engine]["detail"]) == (
+        "failed",
+        0,
+        FAILED,
+    )
+    assert "provenance" not in by_id[engine]
+    assert [by_id[one]["status"] for one in others] == ["completed", "completed"]
 
 
 def test_given_a_non_zero_exit_with_secret_output_when_scanned_then_failed_shows_neither_text():

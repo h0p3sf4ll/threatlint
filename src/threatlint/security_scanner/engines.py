@@ -568,7 +568,12 @@ def external_scans(
                     payload = json.loads(completed.stdout)
                     if not isinstance(payload, dict):
                         raise ScannerError("Engine returned an invalid object")
-                    normalized, excepted = spec.normalize(payload, directory, files)
+                    try:
+                        normalized, excepted = spec.normalize(payload, directory, files)
+                    except AttributeError:
+                        # Untrusted output whose findings are not the objects the normaliser reads (a str
+                        # or list where an object belongs) fails like any other invalid output.
+                        raise ScannerError("Engine returned invalid findings") from None
                     findings.extend(normalized)
                     partial = (spec.reports_errors and bool(payload.get("errors"))) or len(
                         normalized
