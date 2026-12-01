@@ -635,10 +635,15 @@ SETUP_HINTS = [
     (DC_TARGET, DC_PLACEHOLDER, f". {SERVER_NOTE}"),
     (gitlab_target(GITLAB_BASE), GITLAB_PLACEHOLDER, f". {SERVER_NOTE}"),
     (gitlab_target(gl.DEFAULT_BASE), "threatlint gitlab login", ""),
+    # repository_target builds only targets an adapter owns; any other scm gets the GitHub hint text (text only).
+    ({**GITHUB_TARGET, "scm": "git"}, "threatlint github login", ""),
+    ({**GITHUB_TARGET, "scm": "perforce"}, "threatlint github login", ""),
 ]
 
 
-@pytest.mark.parametrize("target,hint,note", SETUP_HINTS, ids=[row[1] for row in SETUP_HINTS])
+@pytest.mark.parametrize(
+    "target,hint,note", SETUP_HINTS, ids=[f"{row[0]['scm']}:{row[1]}" for row in SETUP_HINTS]
+)
 def test_given_no_noninteractive_credential_when_checking_out_then_the_hint_names_the_scm_login(
     target, hint, note, monkeypatch, tmp_path
 ):
