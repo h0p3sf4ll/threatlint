@@ -3,8 +3,8 @@
 /**
  * Layout parsers for PDF scan reports, with dedicated adapters for Invicti and MobSF.
  *
- * Input is the positioned lines from pdf-text.cjs. Output is *raw* fields only: scan-import.cjs feeds them through
- * the same invictiFinding / mobsfFinding builders as XML and JSON exports, so PDF findings get identical
+ * Input is the positioned lines from pdf-text.cjs. Output is *raw* fields only: the parsers under scan-import/ feed them
+ * through the same invictiFinding / mobsfFinding builders as XML and JSON exports, so PDF findings get identical
  * normalisation, redaction, and size limits. PDFs carry less structure than exports (no lookup ids, no exact
  * certainty percentages), so the JSON/XML export stays the better source when it is available.
  */

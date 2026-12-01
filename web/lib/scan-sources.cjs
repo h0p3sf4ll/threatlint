@@ -3,8 +3,8 @@
 /**
  * The scan-report sources the Workbench imports, as one frozen literal: what each source is called and what the
  * report renderers decide from it. This module requires nothing, does no I/O and holds no parsers, hosts or
- * credentials. Parsing stays in scan-import.cjs: PARSERS is the only list of source:format pairs and detect() keeps
- * the detection order.
+ * credentials. Parsing stays in the modules under scan-import/: PARSERS (in scan-import/intake.cjs) is the only list
+ * of source:format pairs and detect() keeps the detection order.
  *
  * label and writeBack are routing data: something downstream chooses a path from them. The other fields are copied
  * verbatim into reports and prompts, or choose their wording, and the goldens (tests/scan-source-golden.test.cjs)
