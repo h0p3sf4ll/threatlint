@@ -518,6 +518,42 @@ def _facts(report: str, finding: dict, avit: str) -> dict:
     }
 
 
+def _false_positive_part(body: str, location: str) -> dict:
+    """bottom_line, left, fix, right and footer for a false positive: why it is safe and what a scanner change needs."""
+    part: dict = {}
+    safe = _section(body, "Verified Safe Behavior")
+    where = f" at {Path(location).name}" if location else ""
+    reason = _plain_sentence(safe, 6, 230)
+    part["bottom_line"] = (
+        f"False positive{where}: {_lower_first(reason)} No code change is needed."
+        if reason
+        else _first_sentence(safe) or "The inspected code does not support the scanner's claim."
+    )
+    part["left"] = [
+        ("Why it is not exploitable", _prose(safe, 520)),
+        (
+            "Decisive evidence",
+            _prose(_section(body, "Assessment and alternative interpretation"), 360),
+        ),
+    ]
+    part["fix"] = []
+    part["right"] = [
+        (
+            "Scanner follow-up",
+            _prose(_section(body, "Tuning Status") or _section(body, "Proposed Tuning"), 360),
+        ),
+        (
+            "Blast radius of any suppression",
+            _prose(_section(body, "Coverage and Blast Radius"), 320),
+        ),
+        ("Before a rule change", _prose(_section(body, "Approval and Rollback"), 260)),
+    ]
+    part["footer"] = (
+        "No vulnerability was confirmed. Any scanner suppression requires validated fixtures and scanner-owner approval."
+    )
+    return part
+
+
 def summary(report: str, avit: str = "", finding_id: str = "") -> dict:
     """The page model for one finding: what the one-pager says, independent of layout."""
     findings = _findings(report)
@@ -529,36 +565,7 @@ def summary(report: str, avit: str = "", finding_id: str = "") -> dict:
     page = _facts(report, finding, avit)
     false_positive, location = page["false_positive"], page["location"]
     if false_positive:
-        safe = _section(body, "Verified Safe Behavior")
-        where = f" at {Path(location).name}" if location else ""
-        reason = _plain_sentence(safe, 6, 230)
-        page["bottom_line"] = (
-            f"False positive{where}: {_lower_first(reason)} No code change is needed."
-            if reason
-            else _first_sentence(safe) or "The inspected code does not support the scanner's claim."
-        )
-        page["left"] = [
-            ("Why it is not exploitable", _prose(safe, 520)),
-            (
-                "Decisive evidence",
-                _prose(_section(body, "Assessment and alternative interpretation"), 360),
-            ),
-        ]
-        page["fix"] = []
-        page["right"] = [
-            (
-                "Scanner follow-up",
-                _prose(_section(body, "Tuning Status") or _section(body, "Proposed Tuning"), 360),
-            ),
-            (
-                "Blast radius of any suppression",
-                _prose(_section(body, "Coverage and Blast Radius"), 320),
-            ),
-            ("Before a rule change", _prose(_section(body, "Approval and Rollback"), 260)),
-        ]
-        page["footer"] = (
-            "No vulnerability was confirmed. Any scanner suppression requires validated fixtures and scanner-owner approval."
-        )
+        page.update(_false_positive_part(body, location))
     else:
         impact = _section(body, "Finding and impact")
         # **Impact.** may be its own line, which ends the Finding and impact section, so search the whole finding.

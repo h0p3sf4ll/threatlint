@@ -523,3 +523,53 @@ def test_given_sparse_labels_when_its_facts_are_taken_then_defaults_fill_severit
     facts = _facts_of(_finding_report("**Owner**: Platform"))
     assert facts["severity"] == "UNSPECIFIED"
     assert (facts["disposition"], facts["false_positive"]) == ("REPORTED FINDING", False)
+
+
+# -- Specs: what a false-positive page says --------------------------------------------------------
+
+_SAFE = (
+    "**Verified Safe Behavior**: The query binds the identifier as a parameter before execution.\n"
+)
+
+
+def test_given_a_safe_behaviour_sentence_when_the_false_positive_part_is_built_then_it_leads_the_page():
+    part = one_pager._false_positive_part(_SAFE, "x/y/z.py:3")
+    assert list(part) == ["bottom_line", "left", "fix", "right", "footer"]
+    assert part["bottom_line"] == (
+        "False positive at z.py:3: the query binds the identifier as a parameter before execution. "
+        "No code change is needed."
+    )
+    assert part["fix"] == [] and part["footer"] == _FALSE_FOOTER
+
+
+def test_given_no_safe_behaviour_when_the_false_positive_part_is_built_then_a_generic_line_is_used():
+    part = one_pager._false_positive_part("**Severity**: LOW\n", "")
+    assert part["bottom_line"] == "The inspected code does not support the scanner's claim."
+    assert [body for _heading, body in part["left"]] == ["", ""]
+
+
+def test_given_tuning_text_when_the_false_positive_part_is_built_then_follow_up_prefers_tuning_status():
+    part = one_pager._false_positive_part("**Proposed Tuning**: Narrow the rule.\n", "")
+    assert [heading for heading, _body in part["left"]] == [
+        "Why it is not exploitable",
+        "Decisive evidence",
+    ]
+    assert part["right"][0] == ("Scanner follow-up", "Narrow the rule.")
+    assert [heading for heading, _body in part["right"]] == [
+        "Scanner follow-up",
+        "Blast radius of any suppression",
+        "Before a rule change",
+    ]
+    both = "**Tuning Status**: Not proposed yet.\n\n**Proposed Tuning**: Narrow the rule.\n"
+    assert one_pager._false_positive_part(both, "")["right"][0][1] == "Not proposed yet."
+
+
+@pytest.mark.parametrize("case", ["fp-review-fp-002", "false-positive-without-safe-text"])
+def test_given_a_golden_false_positive_when_its_part_is_built_then_it_is_the_goldens_tail(case):
+    report, avit, finding_id = CASES[case]
+    finding = one_pager._select(report, one_pager._findings(report), avit, finding_id)
+    location = one_pager._facts(report, finding, avit)["location"]
+    part = one_pager._false_positive_part(finding["body"], location)
+    expected = _golden(case)["page"]
+    assert json.loads(json.dumps(part)) == {key: expected[key] for key in part}
+    assert list(part) == _golden(case)["keys"][len(COMMON_KEYS) :]
