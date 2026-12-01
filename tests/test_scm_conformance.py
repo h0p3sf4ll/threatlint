@@ -7,6 +7,7 @@ no keyring, gh login, az call or network is used.
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import os
 import subprocess
@@ -343,9 +344,20 @@ def test_given_no_credential_anywhere_when_the_credential_is_read_then_it_is_emp
     assert spec.credential(organization, run_tool=no_tool) == ("", "")
 
 
+def carried_secret(header: str) -> str:
+    """The secret an Authorization header value carries: Basic is decoded (the part after the user), Bearer
+    is stripped. Any other scheme fails the suite."""
+    scheme, _, value = header.partition(" ")
+    if scheme == "Basic":
+        return base64.b64decode(value, validate=True).decode().partition(":")[2]
+    if scheme == "Bearer":
+        return value
+    raise AssertionError(f"unexpected Authorization scheme {scheme!r}")
+
+
 @pytest.mark.parametrize("way", ["own_env", "own_store"])
 @pytest.mark.parametrize("scm_id", IDS)
-def test_given_its_own_credential_when_the_credential_is_read_then_a_header_is_returned(
+def test_given_its_own_credential_when_the_credential_is_read_then_the_header_carries_its_own_secret(
     scm_id, way, monkeypatch
 ):
     spec, fixture = registry.SCMS[scm_id], FIXTURES[scm_id]
@@ -353,6 +365,7 @@ def test_given_its_own_credential_when_the_credential_is_read_then_a_header_is_r
     organization = build(spec, spec.canonical_tool, fixture.context)["organization"]
     header, source = spec.credential(organization, run_tool=no_tool)
     assert header and source
+    assert carried_secret(header) == SECRET, "the header must carry this fixture's own secret"
 
 
 @pytest.mark.parametrize(
