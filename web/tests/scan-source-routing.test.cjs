@@ -173,49 +173,70 @@ describe('Feature: extraction refuses a source:format with no parser', () => {
       message: 'checkmarx json reports are not supported',
     });
   });
-  it('Scenario: Given a prototype-key source, when it is extracted, then it fails 400 (Defect, pinned as it is today: the message names the inherited object)', () => {
-    assert.throws(() => scan.extract({ source: '__proto__', format: 'json', document: {} }), {
-      status: 400,
-      message: '[object Object] json reports are not supported',
-    });
+  it('Scenario: Given a prototype-key source, when it is extracted, then it fails 400 naming the raw source', () => {
+    for (const source of ['__proto__', 'constructor', 'toString'])
+      assert.throws(() => scan.extract({ source, format: 'json', document: {} }), {
+        status: 400,
+        message: `${source} json reports are not supported`,
+      });
   });
 });
 
-describe('Feature: a source the importer does not list, passed straight to the renderers', () => {
+describe('Feature: a source the catalog does not list is refused by the renderers and triage', () => {
   const parsedInvicti = async () =>
     scan.extract(
       await scan.readReport(fs.readFileSync(path.join(FIXTURES, 'invicti.json')), 'auto'),
     );
-  it('Scenario: Given an uncatalogued source, when the report is titled, then it falls to the Invicti DAST title (Defect, pinned as it is today)', async () => {
-    const parsed = { ...(await parsedInvicti()), source: 'checkmarx' };
-    assert.equal(
-      scan.reportTitle(parsed, null, new Date('2026-11-01T00:00:00Z')),
-      'Finding Review: Invicti DAST — api.example.test — 2026-10-21 (2 findings)',
-    );
+  const UNCATALOGUED = ['checkmarx', 'sonarqub', '__proto__', 'constructor', undefined];
+  const refused = source => ({ status: 400, message: `${source} reports are not supported` });
+  it('Scenario: Given an uncatalogued source, when the report is titled, then it throws a 400 instead of falling to the Invicti DAST title', async () => {
+    const base = await parsedInvicti();
+    for (const source of UNCATALOGUED)
+      assert.throws(
+        () => scan.reportTitle({ ...base, source }, null, new Date('2026-11-01T00:00:00Z')),
+        refused(source),
+      );
   });
-  it('Scenario: Given an uncatalogued source, when the report Markdown is rendered, then it names an undefined scanner (Defect, pinned as it is today)', async () => {
-    const parsed = { ...(await parsedInvicti()), source: 'checkmarx' };
-    const markdown = scan.reportMarkdown(parsed, new Map(), {
-      filename: 'x.json',
-      uploadedAt: new Date('2026-11-01T00:00:00Z'),
-    });
-    assert.match(markdown, /^# Finding Review: undefined findings for /);
-    assert.match(markdown, /\n\*\*Scanner\*\*: undefined\n/);
+  it('Scenario: Given an uncatalogued source, when the report Markdown is rendered, then it throws a 400 instead of naming an undefined scanner', async () => {
+    const base = await parsedInvicti();
+    for (const source of UNCATALOGUED)
+      assert.throws(
+        () =>
+          scan.reportMarkdown({ ...base, source }, new Map(), {
+            filename: 'x.json',
+            uploadedAt: new Date('2026-11-01T00:00:00Z'),
+          }),
+        refused(source),
+      );
   });
-  it('Scenario: Given an uncatalogued source and model settings, when triage runs, then the model is called with a prompt from "a undefined" (Defect, pinned as it is today)', async () => {
-    const parsed = { ...(await parsedInvicti()), source: 'checkmarx' };
-    const prompts = [];
-    await scan.triage(parsed, {
-      settings: { provider: 'lmstudio', model: 'stub' },
-      emptyRepo: os.tmpdir(),
-      filename: 'x.json',
-      override: async args => {
-        prompts.push(args.userMessage);
-        return '{"verdicts":[]}';
-      },
+  it('Scenario: Given an uncatalogued source and model settings, when triage runs, then it throws a 400 and the model is never called', async () => {
+    const base = await parsedInvicti();
+    for (const source of UNCATALOGUED) {
+      const prompts = [];
+      await assert.rejects(
+        scan.triage(
+          { ...base, source },
+          {
+            settings: { provider: 'lmstudio', model: 'stub' },
+            emptyRepo: os.tmpdir(),
+            filename: 'x.json',
+            override: async args => {
+              prompts.push(args.userMessage);
+              return '{"verdicts":[]}';
+            },
+          },
+        ),
+        refused(source),
+      );
+      assert.deepEqual(prompts, []);
+    }
+  });
+  it('Scenario: Given an uncatalogued source and no model, when triage runs, then it throws a 400 instead of returning fallback verdicts', async () => {
+    const base = await parsedInvicti();
+    await assert.rejects(scan.triage({ ...base, source: 'checkmarx' }, { settings: null }), {
+      status: 400,
+      message: 'checkmarx reports are not supported',
     });
-    assert.equal(prompts.length, 1);
-    assert.match(prompts[0], /^Triage 2 finding\(s\) from a undefined the user uploaded manually/);
   });
 });
 

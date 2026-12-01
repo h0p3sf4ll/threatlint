@@ -28,6 +28,7 @@ const {
   parseGenericPdf,
 } = require('./scan-import-pdf.cjs');
 const { dispositionState } = require('./finding-disposition.cjs');
+const { sourceEntry } = require('./scan-sources.cjs');
 const { evidenceLocations } = require('./reports.cjs');
 const { runCli, errorOf, resolveOutcome } = require('./avit-batch.cjs');
 const {
@@ -83,6 +84,8 @@ class ScanImportError extends HttpError {}
 const fail = (message, status = 400) => {
   throw new ScanImportError(message, status);
 };
+/** The catalog entry for a parsed report's source; a source the catalog does not list is refused, never defaulted. */
+const entryFor = source => sourceEntry(source) || fail(`${source} reports are not supported`);
 const clip = (value, limit = TEXT_LIMIT) => {
   const text = String(value ?? '').trim();
   return text.length > limit
@@ -1627,7 +1630,7 @@ function extract(detected) {
   const parse = PARSERS[`${detected.source}:${detected.format}`];
   if (!parse)
     fail(
-      `${SOURCES[detected.source] || detected.source} ${detected.format} reports are not supported`,
+      `${sourceEntry(detected.source)?.label || detected.source} ${detected.format} reports are not supported`,
     );
   const parsed = parse(detected.document);
   const ordered = parsed.findings
@@ -1912,6 +1915,8 @@ async function triage(
     onProgress = () => {},
   },
 ) {
+  // Checked before any batch or model call: the per-batch catch below would turn a refusal into a fallback verdict.
+  entryFor(parsed.source);
   const controls = batchExecution(
     execution,
     settings ? Math.ceil(parsed.findings.length / BATCH_SIZE) : 0,
@@ -2021,6 +2026,7 @@ function counts(findings, verdicts) {
 }
 
 function reportTitle(parsed, summary, uploadedAt = new Date()) {
+  entryFor(parsed.source);
   const date = parsed.scanDate || uploadedAt.toISOString().slice(0, 10);
   const tally = summary
     ? `(${summary.total} finding${summary.total === 1 ? '' : 's'}: ${summary.tp} TP / ${summary.fp} FP; ${summary.unverified || 0} unverified TP)`
@@ -2178,6 +2184,7 @@ function reportMarkdown(
   verdicts,
   { filename, workspace, model, warning, uploadedAt = new Date() },
 ) {
+  entryFor(parsed.source);
   verdicts = new Map(
     parsed.findings.map(finding => [
       finding.id,
