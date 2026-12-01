@@ -6,6 +6,7 @@ const {
   runClaude,
   runOpenAi,
   runResponses,
+  responsesTurn,
   validateBaseUrl,
   TOOL_SCHEMAS,
 } = require('../lib/providers.cjs');
@@ -1304,4 +1305,44 @@ describe('Feature: OpenAI-compatible request bodies never carry cache_control', 
       );
     }
   }
+});
+
+describe('Feature: the Daybreak access program is sent only when a caller asks for it', () => {
+  it(
+    'Scenario: Given runResponses called without accessProgram against a stubbed fetch when it ' +
+      'calls the provider then no request body carries access_programs',
+    async t => {
+      const requests = stubFetch(t, (_request, index) =>
+        index === 0
+          ? completed([{ type: 'reasoning', id: 'rs_1' }])
+          : completed([{ type: 'message', content: [{ type: 'output_text', text: '# Final' }] }]),
+      );
+      const report = await runResponses({
+        ...base,
+        baseUrl: 'https://openai.example/v1',
+        execute: async () => '',
+      });
+      assert.equal(report, '# Final');
+      assert.equal(requests.length, 2);
+      for (const request of requests)
+        assert.equal(Object.hasOwn(request.body, 'access_programs'), false);
+    },
+  );
+
+  it(
+    'Scenario: Given responsesTurn called without accessProgram against a stubbed fetch when it ' +
+      'calls the provider then its body carries no access_programs',
+    async t => {
+      const requests = stubFetch(t, () =>
+        completed([{ type: 'message', content: [{ type: 'output_text', text: 'r' }] }]),
+      );
+      await responsesTurn({
+        ...base,
+        baseUrl: 'https://openai.example/v1',
+        input: [{ role: 'user', content: 'inspect' }],
+      });
+      assert.equal(requests.length, 1);
+      assert.equal(Object.hasOwn(requests[0].body, 'access_programs'), false);
+    },
+  );
 });

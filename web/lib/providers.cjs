@@ -312,7 +312,8 @@ async function runOpenAi({
 }
 
 /** OpenAI's Daybreak access selector is a Responses API field, not a Chat Completions field.
- * Bedrock Daybreak uses the same API shape but must omit the OpenAI selector. */
+ * Bedrock Daybreak uses the same API shape but must omit the OpenAI selector. The selector is sent only when
+ * accessProgram is given (runModel passes it for daybreak alone); leaving it out sends none. */
 async function responsesTurn({
   baseUrl,
   model,
@@ -322,7 +323,7 @@ async function responsesTurn({
   key,
   signal,
   onEvent,
-  accessProgram = 'daybreak_blue',
+  accessProgram = '',
 }) {
   checkAbort(signal);
   const response = await fetch(`${baseUrl}/responses`, {
@@ -427,7 +428,8 @@ async function runResponses({
   signal,
   execute,
   maxIterations = DEFAULT_ITERATIONS,
-  accessProgram = 'daybreak_blue',
+  // Fails closed: a caller that leaves it out sends no access program (see responsesTurn).
+  accessProgram = '',
 }) {
   const content = images.length
     ? [
