@@ -1161,3 +1161,63 @@ def test_given_a_live_tuned_rule_and_an_excluded_original_when_targeted_then_the
     target = sp._unified_target([policy], "sast", "r", "org/repo", [known], False)
 
     assert (target.original, target.enabled) == (BUNDLE_RULE, False)
+
+
+# ── _Tuning: the state the tuning phases share ───────────────────────────────
+
+
+def _state(project=None, already=(), unified=None):
+    return sp._Tuning(
+        kind="sast",
+        original_rule="js.rule",
+        target_file="a.js",
+        line=10,
+        token=TOKEN,
+        dep={"id": 1},
+        project=project,
+        out=io.StringIO(),
+        already=list(already),
+        unified=unified,
+    )
+
+
+@pytest.mark.parametrize(
+    ("project", "scope"),
+    [(None, {}), ("", {"project": ""}), ("org/repo", {"project": "org/repo"})],
+)
+def test_given_a_project_when_the_state_gives_its_scope_then_none_means_no_project_keyword(
+    project, scope
+):
+    assert _state(project).scope == scope
+
+
+def test_given_a_tuning_state_when_it_is_printed_then_repr_and_str_hold_no_token():
+    state = _state("org/repo", [{"tuned": "org.js.rule.tuned"}])
+
+    assert state.token == TOKEN
+    assert TOKEN not in repr(state)
+    assert TOKEN not in str(state)
+    assert "token" not in repr(state)
+
+
+def test_given_tuning_inputs_when_tuning_starts_then_the_reads_and_target_are_recorded(
+    monkeypatch, tmp_path
+):
+    world = unified_world(monkeypatch, tmp_path, live=True)
+    out = io.StringIO()
+
+    state = sp._start_tuning(
+        "sast", "r", "a.py", 3, TOKEN, {"id": 7}, out, project="org/repo", verified_finding=False
+    )
+
+    assert world.trace.steps == UNIFIED_START
+    assert (state.kind, state.original_rule, state.target_file, state.line) == (
+        "sast",
+        "r",
+        "a.py",
+        3,
+    )
+    assert (state.token, state.dep, state.project, state.out) == (TOKEN, {"id": 7}, "org/repo", out)
+    assert [item["tuned"] for item in state.already] == ["synthetic.r.tuned"]
+    assert (state.unified.original, state.unified.enabled) == (BUNDLE_RULE, True)
+    assert out.getvalue() == ""

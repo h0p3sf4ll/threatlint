@@ -38,6 +38,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
@@ -636,6 +637,47 @@ def _publish_proven(path, original_rule, token, dep, expected_path):
     return tuned_path
 
 
+@dataclass(frozen=True)
+class _Tuning:
+    """What the tuning phases share. The token never appears in repr() or str()."""
+
+    kind: str
+    original_rule: str
+    target_file: str
+    line: int | None
+    token: str = field(repr=False)
+    dep: dict
+    project: str | None
+    out: object
+    already: list[dict]
+    unified: _UnifiedTarget | None
+
+    @property
+    def scope(self) -> dict:
+        """{} without a project, so positional-only seam doubles keep working; else {'project': project}."""
+        return {"project": self.project} if self.project is not None else {}
+
+
+def _start_tuning(
+    kind, original_rule, target_file, line, token, dep, out, *, project, verified_finding
+) -> _Tuning:
+    """Read the live tuning and, for Unified policies, choose the exact snapshot and original to switch."""
+    scope = {"project": project} if project is not None else {}
+    already = existing_tuning(token, dep, kind, original_rule, **scope)
+    unified = None
+    if project or any(item.get("unified") for item in already):
+        policies = [policy for policy in policy_reads(token, dep) if policy.get("unified")]
+        if policies:
+            unified = _unified_target(
+                policies, kind, original_rule, project, already, verified_finding
+            )
+        elif any(item.get("unified") for item in already):
+            raise SemgrepError("Unified policies changed during tuning; prepare a new proposal")
+    return _Tuning(
+        kind, original_rule, target_file, line, token, dep, project, out, already, unified
+    )
+
+
 def tune_rule(
     report: str,
     kind: str,
@@ -655,17 +697,18 @@ def tune_rule(
     Legacy policies use a stable tuned rule and monitor mode. Unified policies select
     a fresh private version in one project's detection policy after the exact version passes proof."""
     out = sys.stdout if out is None else out
-    scope = {"project": project} if project is not None else {}
-    already = existing_tuning(token, dep, kind, original_rule, **scope)
-    unified = None
-    if project or any(item.get("unified") for item in already):
-        policies = [policy for policy in policy_reads(token, dep) if policy.get("unified")]
-        if policies:
-            unified = _unified_target(
-                policies, kind, original_rule, project, already, verified_finding
-            )
-        elif any(item.get("unified") for item in already):
-            raise SemgrepError("Unified policies changed during tuning; prepare a new proposal")
+    t = _start_tuning(
+        kind,
+        original_rule,
+        target_file,
+        line,
+        token,
+        dep,
+        out,
+        project=project,
+        verified_finding=verified_finding,
+    )
+    scope, already, unified = t.scope, t.already, t.unified
     live_yaml = ""
     if already:
         live_path = already[0]["tuned"]
