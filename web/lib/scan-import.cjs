@@ -1661,22 +1661,8 @@ const evidenceFor = finding => ({
   passiveObservations: finding.passive.length ? finding.passive : undefined,
 });
 
-const SCANNER_DESCRIPTION = {
-  mobsf: 'MobSF mobile static analysis report',
-  invicti: 'Invicti DAST report',
-  defectdojo: 'DefectDojo findings export report',
-  sonarqube: 'SonarQube issues/hotspots export report',
-  generic: 'scanner PDF',
-  semgrep: 'Semgrep static analysis',
-  trivy: 'Trivy scan',
-  sarif: 'SARIF scanner results',
-  codesonar: 'CodeSonar static analysis (SARIF)',
-  'datadog-saist': 'Datadog SAIST AI-native SAST (SARIF)',
-  'owasp-abap': 'OWASP ABAP Code Scanner (SAP ABAP static analysis)',
-  tickets: 'issue tracker tickets',
-};
 function triagePrompt(parsed, batch, { workspace, filename, supportingEvidence }) {
-  const scanner = SCANNER_DESCRIPTION[parsed.source];
+  const scanner = entryFor(parsed.source).promptDescription;
   return [
     `Triage ${batch.length} finding(s) from a ${scanner} the user uploaded manually (${JSON.stringify(filename)}; target ${JSON.stringify(parsed.target || 'not recorded')}).`,
     workspace
