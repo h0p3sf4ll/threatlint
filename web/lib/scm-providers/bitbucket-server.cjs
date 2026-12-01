@@ -30,9 +30,10 @@ function bitbucketServerRepository(connection, raw) {
   if (!BITBUCKET_SLUG.test(slug) || !/^~?[A-Za-z0-9_.-]{1,128}$/.test(projectKey))
     throw failure('SCM_INVALID_RESPONSE');
   const base = connection.apiBase;
-  // Personal repositories live under ~USER; both paths are built here, never taken from response links.
+  // Personal repositories live under ~USER; both paths are built here, never taken from response links. The user
+  // slug is a path segment of its own, so '.' and '..' (project keys '~.' and '~..') are refused like any other.
   const projectPath = projectKey.startsWith('~')
-    ? `users/${encode(projectKey.slice(1))}`
+    ? `users/${encode(segment(projectKey.slice(1)))}`
     : `projects/${encode(projectKey)}`;
   const webUrl = `${base}/${projectPath}/repos/${encode(slug)}/browse`;
   const cloneUrl = `${base}/scm/${encode(projectKey.toLowerCase())}/${encode(slug)}.git`;

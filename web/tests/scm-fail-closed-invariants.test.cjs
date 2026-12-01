@@ -205,6 +205,24 @@ describe('Feature: A Data Center personal project key that is a dot segment is r
       },
     );
   }
+
+  it(
+    'Scenario: Given the Data Center adapter, when it normalizes a record whose personal project ' +
+      'key is ~. or ~.., then the adapter itself throws SCM_INVALID_RESPONSE, while ~alice is kept',
+    () => {
+      const adapter = require(SERVER_ADAPTER);
+      const record = key => ({ id: 5, slug: 'svc', name: 'svc', project: { key } });
+      const connection = { apiBase: SERVER };
+      for (const key of ['~.', '~..'])
+        assert.throws(() => adapter.normalize(connection, record(key)), {
+          code: 'SCM_INVALID_RESPONSE',
+        });
+      assert.equal(
+        adapter.normalize(connection, record('~alice')).webUrl,
+        `${SERVER}/users/alice/repos/svc/browse`,
+      );
+    },
+  );
 });
 
 /**
