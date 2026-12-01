@@ -481,7 +481,10 @@ def test_given_the_login_hint_when_read_then_it_names_a_registered_threatlint_co
     spec, fixture = registry.SCMS[scm_id], FIXTURES[scm_id]
     organization = build(spec, spec.canonical_tool, fixture.context)["organization"]
     words = spec.login_hint(organization).split()
-    assert words[0] == "threatlint" and words[1] in names
+    assert words[:1] == ["threatlint"] and words[1:2] and words[1] in names, (
+        f"{scm_id}: login_hint gives {' '.join(words)!r}; register its login command in _COMMANDS in "
+        "src/threatlint/cli.py (with its _add_<name>_parser and _cmd_<name> functions)"
+    )
 
 
 @pytest.mark.parametrize("configured", ["nothing", "another-instance"])
