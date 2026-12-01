@@ -13,25 +13,56 @@ const { HttpError } = require('./http.cjs');
 const AUTH = new Set(['none', 'basic', 'bearer', 'cookie', 'api-key', 'headers']);
 const REDACTED = '<redacted credential>';
 
+// Fatal, so invalid UTF-8 throws instead of becoming U+FFFD; ignoreBOM keeps a leading BOM as part of the text.
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+/**
+ * The decoded user:password of a Basic pair and its password (everything after the first ':'), the nonempty ones,
+ * or none when the pair is not standard Base64 (padding optional), its bytes are not valid UTF-8 or the text holds
+ * no ':'. Buffer.from(text, 'base64') never throws and drops characters outside the alphabet, so the pair counts as
+ * Base64 only when re-encoding its bytes gives it back, padding aside.
+ */
+function decodedPair(pair) {
+  const bytes = Buffer.from(pair, 'base64');
+  if (bytes.toString('base64').replace(/=+$/, '') !== pair.replace(/=+$/, '')) return [];
+  let text;
+  try {
+    text = strictUtf8.decode(bytes);
+  } catch {
+    return [];
+  }
+  const colon = text.indexOf(':');
+  return colon === -1 ? [] : [text, text.slice(colon + 1)].filter(Boolean);
+}
+
 /**
  * The Base64 pairs a profile's Basic Authorization carries, in every form an application may echo. A basic profile's
  * pair is built from username:password. A 'headers' profile's pair is its own Authorization value, trimmed, after a
  * scheme that is 'basic' in any letter case and the first run of whitespace. Each pair is listed as given, without
  * its '=' padding and in base64url ('+/' as '-_'); the padded form is the longest, so it is still replaced whole.
+ * For a headers profile the decoded pair and its password are secrets too, when the pair decodes as decodedPair
+ * says; a basic profile's password is already a secret of its own.
  */
 function basicPairs(auth) {
-  const pairs = [];
+  const pairs = [],
+    decoded = [];
   if (typeof auth.username === 'string' && typeof auth.password === 'string')
     pairs.push(Buffer.from(`${auth.username}:${auth.password}`).toString('base64'));
   for (const [name, value] of Object.entries(auth.type === 'headers' ? auth.headers : {})) {
     if (name.toLowerCase() !== 'authorization' || typeof value !== 'string') continue;
     const match = /^(\S+)\s+(.*)$/s.exec(value.trim());
-    if (match && match[1].toLowerCase() === 'basic') pairs.push(match[2].trim());
+    if (match && match[1].toLowerCase() === 'basic') {
+      const pair = match[2].trim();
+      pairs.push(pair);
+      decoded.push(...decodedPair(pair));
+    }
   }
-  return pairs.flatMap(pair => {
-    const unpadded = pair.replace(/=+$/, '');
-    return [pair, unpadded, unpadded.replace(/\+/g, '-').replace(/\//g, '_')];
-  });
+  return pairs
+    .flatMap(pair => {
+      const unpadded = pair.replace(/=+$/, '');
+      return [pair, unpadded, unpadded.replace(/\+/g, '-').replace(/\//g, '_')];
+    })
+    .concat(decoded);
 }
 
 /**

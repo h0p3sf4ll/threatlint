@@ -1321,6 +1321,59 @@ const decodedHeaders = encoded => ({
 });
 
 describe('Feature: the decoded Basic pair of a headers profile is a secret', () => {
+  const padded = Buffer.from(DECODED_PAIR).toString('base64');
+
+  it("Scenario: Given a headers profile whose Authorization value is 'Basic' and the padded pair when an error line and the primary body echo the decoded pair then both are redacted and the bodies compare equal", async () => {
+    const { runtime, children } = harness();
+    const reader = 'reader-token-distinct-5a1f';
+    const { id } = await runtime.start(
+      config({
+        paths: ['/api/account'],
+        auth: decodedHeaders(padded),
+        roles: [{ label: 'reader', auth: { type: 'bearer', token: reader } }],
+      }),
+    );
+    children[0].stdout.emit('data', line({ error: `login failed for ${DECODED_PAIR}` }));
+    const response = (rid, echo) => ({
+      id: rid,
+      status: 200,
+      headers: [],
+      body: `account for ${echo}`,
+      elapsed_ms: 12,
+    });
+    complete(
+      children[0],
+      result({
+        responses: [response('0', DECODED_PAIR), response('1', reader)],
+        identities: {
+          0: { path: '/api/account', identity: 'primary' },
+          1: { path: '/api/account', identity: 'reader' },
+        },
+      }),
+    );
+    const scan = runtime.get(id);
+    assert.equal(scan.events[0].message, 'login failed for <redacted credential>');
+    assert.equal(JSON.stringify(scan).includes(DECODED_PASSWORD), false);
+    // The bodies match only once the decoded pair and the reader's token are replaced by the same marker.
+    assert.ok(scan.findings.some(finding => finding.rule === 'RT-AUTHZ-ROLE-EQUAL'));
+  });
+
+  for (const [typed, encoded] of [
+    ['the padded pair', padded],
+    ['the unpadded pair', padded.replace(/=+$/, '')],
+  ]) {
+    it(`Scenario: Given a headers profile whose Authorization value is 'Basic' and ${typed} when a stage line and the result echo only the password then it is redacted`, async () => {
+      const { runtime, children } = harness();
+      const { id } = await runtime.start(config({ auth: decodedHeaders(encoded) }));
+      const echo = `password was ${DECODED_PASSWORD} end`;
+      children[0].stdout.emit('data', line({ stage: echo }));
+      complete(children[0], result({ isolation: echo }));
+      const scan = runtime.get(id);
+      assert.equal(scan.events[0].message, 'password was <redacted credential> end');
+      assert.equal(scan.coverage.isolation, 'password was <redacted credential> end');
+    });
+  }
+
   // Buffer.from(text, 'base64') would drop the '*', or read '-_' as '+/', and still decode the pair.
   const lenient = Buffer.from(DECODED_PAIR).toString('base64').replace(/=+$/, '');
   for (const [label, encoded, echo] of [
