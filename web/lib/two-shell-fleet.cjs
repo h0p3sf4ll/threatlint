@@ -23,6 +23,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { HttpError } = require('./http.cjs');
+const { SESSION_KEY_FIELDS } = require('./model-providers.cjs');
 const { superviseChild } = require('./child-lifecycle.cjs');
 const { createRepositoryDirectory } = require('./repo-store.cjs');
 
@@ -51,19 +52,16 @@ const REPOSITORY_SEGMENT = /^[A-Za-z0-9_.][A-Za-z0-9 _.()-]{0,99}$/;
 // GitLab projects are named by their full path: group[/subgroup...]/project, 2 to 21 segments.
 const GITLAB_SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$/;
 const BRANCH_PATTERN = /^[A-Za-z0-9._/*+-]{1,200}$/;
-// Request fields the review pipeline reads to reach the user's provider. Never stored on a job.
+// Request fields the review pipeline reads to reach the user's provider. Never stored on a job. The key fields
+// come from the model registry (SESSION_KEY_FIELDS), so a provider's new key field is forwarded and redacted.
 const MODEL_FIELDS = [
   'provider',
   'model',
   'effort',
   'lmstudioUrl',
   'lmstudioModel',
-  'apiKey',
-  'bedrockApiKey',
+  ...SESSION_KEY_FIELDS,
   'bedrockRegion',
-  'openaiApiKey',
-  'geminiApiKey',
-  'copilotToken',
   'codexDaybreak',
 ];
 const copy = value => structuredClone(value);
@@ -549,9 +547,9 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
     // Provider errors may echo the user's key; strip it as well as the SCM tokens.
     const scmRedact = job.redact;
     const keyRedact = redactor(
-      ['apiKey', 'bedrockApiKey', 'openaiApiKey', 'geminiApiKey', 'copilotToken']
-        .map(key => settings.model.request[key])
-        .filter(value => typeof value === 'string'),
+      SESSION_KEY_FIELDS.map(key => settings.model.request[key]).filter(
+        value => typeof value === 'string',
+      ),
     );
     job.redact = text => keyRedact(scmRedact(text));
     const send = event => {
