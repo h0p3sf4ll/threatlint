@@ -79,6 +79,29 @@ The server hot paths run in one process and do not depend on where the tree live
 
 `guard-tree` was measured when its change was made, also in one sitting: 656 ms before the pruned walk and 414 ms after (the walk alone 218 ms and 24 ms). The later fixes that keep the walk inside its root did not slow it: the walk alone took 18.5 ms before them and 17.6 ms after, again in one sitting.
 
+## Result of the integration adapters phase, 2026-12-01
+
+`main` at `5570d10` against the phase's branch at `61cf448`, in one sitting on the machine above. Both commits were fresh worktrees side by side. Each number is the median of 9 runs; the two numbers are two alternating rounds. The phase turned per-provider branches into adapters and registries and was not meant to change speed, so this table is a check that it did not.
+
+| Benchmark | Before | After | Change | Notes |
+| --- | --- | --- | --- | --- |
+| `interpreter-start` | 32, 32 ms | 32, 30 ms | none | reference |
+| `cli-help` | 348, 334 ms | 356, 344 ms | +3% | about the spread between two rounds; one new module, the model provider registry |
+| `cli-import` | 147, 140 ms | 142, 140 ms | none | the source-control adapters load on first use |
+| `cli-gitlab-status` | 193, 181 ms | 190, 185 ms | none | within the spread between rounds |
+| `pdf-long-token` | 112, 110 ms | 112, 117 ms | none | unchanged code, as a control |
+| `pdf-typical` | 111, 108 ms | 110, 110 ms | none | unchanged code, as a control |
+| `workbench-load` | 292, 287 ms | 305, 299 ms | +4% | 255 modules became 272: every source-control and tracker adapter is its own file |
+| `workbench-create` | 290, 287 ms | 304, 299 ms | +4% | desktop launch |
+| `agents-load` | 24, 25 ms | 25, 23 ms | none | unchanged code, as a control |
+| `providers-load` | 4, 4 ms | 4, 4 ms | none | |
+| `scan-import-load` | 82, 79 ms | 81, 81 ms | none | 47 modules became 50 |
+| `mcp-load` | 38, 39 ms | 38, 38 ms | none | |
+| `claude-first-call` | 364, 364 ms | 368, 361 ms | none | |
+| `mcp-first-post` | 308, 305 ms | 307, 310 ms | none | 431 modules became 432 |
+
+The one measured cost is the Workbench's start-up: seventeen more small modules, about 12 ms in all. The numbers are lower than in the table above only because the machine was quieter; compare within a table, never across two.
+
 ## Add a benchmark
 
 Add one entry to `BENCHES` in `web/scripts/bench.cjs` or `scripts/bench.py`; the server hot-path entries (`rbac-*`, `intel-overview*`, `agent-tools-*`) live in `web/scripts/bench-hot-paths.cjs`. Each entry has a name, a unit, a one-line description and a run function that returns `summarize(...)`. Benchmarks must not call a model, a scanner or the network, and must use the private home they are given.
