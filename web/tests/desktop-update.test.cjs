@@ -9,6 +9,7 @@ const { EventEmitter } = require('node:events');
 const { spawnSync } = require('node:child_process');
 const { it } = require('node:test');
 const { REPOSITORY, prepareSource, clearAssetCaches } = require('../desktop/update-source.cjs');
+const { gitEnvironment } = require('./helpers/test-git.cjs');
 
 function temporary(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-update-'));
@@ -21,7 +22,8 @@ it('fetches upstream every launch, advances an existing checkout, and refreshes 
     upstream = path.join(root, 'upstream'),
     checkout = path.join(root, 'managed');
   fs.mkdirSync(path.join(upstream, 'web'), { recursive: true });
-  const git = (cwd, args, env = process.env) => {
+  // The fixture's own git runs with the developer's configuration out of reach (no hooks).
+  const git = (cwd, args, env = gitEnvironment()) => {
     const result = spawnSync('git', args, { cwd, env, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
   };
@@ -31,7 +33,7 @@ it('fetches upstream every launch, advances an existing checkout, and refreshes 
   const write = (file, value) => fs.writeFileSync(path.join(upstream, 'web', file), value);
   const commit = () => {
     git(upstream, ['add', '.']);
-    git(upstream, ['-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'fixture']);
+    git(upstream, ['commit', '--no-verify', '-qm', 'fixture']);
   };
   write('package.json', '{"version":"1.0.0"}');
   write('package-lock.json', '{}');
