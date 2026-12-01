@@ -41,11 +41,11 @@ const CREDENTIALS = {
   'gitlab-1': { provider: 'gitlab', apiBase: 'https://gl.example', organization: 'acme/platform' },
 };
 
-function sourcesFacade() {
+function sourcesFacade(credentials = CREDENTIALS, tokens = TOKENS) {
   const facade = { list: async () => SOURCES.map(item => ({ ...item, connected: true })) };
   Object.defineProperty(facade, 'credentialFor', {
     enumerable: false,
-    value: async id => ({ ...CREDENTIALS[id], token: TOKENS[id] }),
+    value: async id => ({ ...credentials[id], token: tokens[id] }),
   });
   return facade;
 }
@@ -57,7 +57,7 @@ function index(results, collected = 0, notes = []) {
 }
 
 /** A fleet whose collector is a recording fake; everything it creates lives under one temp root. */
-function fleetFixture(t, collector, { pipeline } = {}) {
+function fleetFixture(t, collector, { pipeline, sources } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-fleet-invariants-'));
   const runs = [];
   const store = createStore(null);
@@ -77,7 +77,7 @@ function fleetFixture(t, collector, { pipeline } = {}) {
     return outcome || { code: 0, stdout: '', stderr: '' };
   };
   const fleet = createTwoShellFleet({
-    sources: sourcesFacade(),
+    sources: sources || sourcesFacade(),
     store,
     pipeline: pipeline || { run: async () => 'done' },
     integrations: { twoShellCli: runner, tmpdir: root },
@@ -453,6 +453,77 @@ describe('Feature: The default collector process', () => {
       assert.equal(options.env.THREATLINT_XSHELL_CREDENTIALS, '{"connections":[]}');
       assert.equal(options.windowsHide, true);
       assert.deepEqual(options.stdio, ['ignore', 'pipe', 'pipe']);
+    },
+  );
+});
+
+describe('Feature: Fleet redaction of every credential form a source sends', () => {
+  // RFC 3986 percent-encodes !'()*, which encodeURIComponent leaves as they are.
+  const token = "bitbucket!synthetic(fleet)token*'06";
+  const email = 'dev@example.test';
+  const rfc3986 = encodeURIComponent(token).replace(
+    /[!'()*]/g,
+    char => `%${char.codePointAt(0).toString(16).toUpperCase()}`,
+  );
+  const basic = user => Buffer.from(`${user}:${token}`).toString('base64');
+  const forms = {
+    rfc3986,
+    'x-bitbucket-api-token-auth': basic('x-bitbucket-api-token-auth'),
+    'email:token': basic(email),
+  };
+  const sources = () =>
+    sourcesFacade({ 'bitbucket-1': CREDENTIALS['bitbucket-1'] }, { 'bitbucket-1': token });
+
+  it(
+    'Scenario: Defect, pinned as it is today: given a Bitbucket Cloud credential with an email, ' +
+      'when the collector echoes its RFC 3986, x-bitbucket-api-token-auth or email:token Basic ' +
+      'form into the index, a note or stderr, then that form reaches the job unredacted',
+    async t => {
+      const results = Object.entries(forms).map(([name, form]) => ({
+        provider: 'bitbucket',
+        organization: 'acme',
+        repository: `acme/${name.replace(/[^a-z0-9]/g, '')}`,
+        branch: 'main',
+        commit: '',
+        status: 'error',
+        files: [],
+        error: `denied ${form}`,
+      }));
+      const notes = Object.values(forms).map(form => `note ${form}`);
+      const { fleet } = fleetFixture(
+        t,
+        ({ value }) => {
+          writeIndex(value, index(results, 0, notes));
+        },
+        { sources: sources() },
+      );
+      const { id } = await start(fleet, [{ connectionId: 'bitbucket-1' }]);
+      const job = await settle(fleet, id);
+      assert.equal(job.status, 'completed', job.error);
+      assert.deepEqual(
+        job.results.map(item => item.error),
+        Object.values(forms).map(form => `denied ${form}`),
+      );
+      assert.deepEqual(job.notes, notes);
+
+      const failing = fleetFixture(
+        t,
+        ({ options }) => {
+          options.onStderrLine(
+            JSON.stringify({ event: 'error', error: `rejected ${forms.rfc3986}` }),
+          );
+          return { code: 1, stdout: '', stderr: '' };
+        },
+        { sources: sources() },
+      ).fleet;
+      const failed = await settle(
+        failing,
+        (await start(failing, [{ connectionId: 'bitbucket-1' }])).id,
+      );
+      assert.equal(
+        failed.error,
+        `Collecting review inputs failed: rejected ${forms.rfc3986}; no result is claimed`,
+      );
     },
   );
 });
