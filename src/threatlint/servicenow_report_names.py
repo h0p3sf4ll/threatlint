@@ -4,8 +4,8 @@ An AVIT review is attached as {AVIT}-threatlint-fp-review[-<UTC stamp>].pdf|.doc
 produces it and fp_review_pattern accepts it. report_family is every name a new report replaces by
 deletion; it is deliberately wider than the names a new review may have.
 
-The Workbench keeps its own copies (reportFamily in web/lib/servicenow-records.cjs, reviewAttachmentName
-in web/lib/avit-batch.cjs); tests/test_report_name_drift.py fails when they disagree with these.
+The Workbench keeps its own copies of report_family and of the stamped review name;
+tests/test_report_name_drift.py names the files that hold them and fails when they disagree with these.
 """
 
 from __future__ import annotations

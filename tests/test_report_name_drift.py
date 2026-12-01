@@ -21,7 +21,7 @@ from threatlint import isst, one_pager
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDS = "web/lib/servicenow-records.cjs"
-BATCH = "web/lib/avit-review.cjs"
+REVIEW = "web/lib/avit-review.cjs"
 AVIT = "AVIT0000001"
 STAMPED = f"{AVIT}-threatlint-fp-review-20261104T190000123456Z"
 NAMES = (
@@ -93,11 +93,11 @@ def test_given_a_report_name_when_both_report_families_read_it_then_they_agree(n
 
 def _workbench_review_name(avit: str, micros: int) -> str:
     """reviewAttachmentName(avit) at one microsecond, following the lines the test reads from its source."""
-    text = _source(BATCH)
+    text = _source(REVIEW)
     body = _one(
         r"\nfunction reviewAttachmentName\(avit\) \{\n(.*?)\n\}\n",
         text,
-        BATCH,
+        REVIEW,
         "reviewAttachmentName",
     )
     for line in (
@@ -108,7 +108,7 @@ def _workbench_review_name(avit: str, micros: int) -> str:
         "return `${avit}-threatlint-fp-review-${milliseconds}${remainder}Z.pdf`;",
     ):
         assert line in body, (
-            f"{BATCH} reviewAttachmentName no longer has {line!r}; check that the names it "
+            f"{REVIEW} reviewAttachmentName no longer has {line!r}; check that the names it "
             "produces are still accepted by the Python grammar, then update this test"
         )
     moment = datetime.fromtimestamp(micros // 1000 / 1000, tz=timezone.utc)
@@ -122,7 +122,7 @@ def test_given_a_workbench_review_name_when_python_reads_it_then_it_is_an_accept
     name = _workbench_review_name(AVIT, micros)
     assert re.fullmatch(rf"{AVIT}-threatlint-fp-review-\d{{8}}T\d{{12}}Z\.pdf", name)
     match = isst._REPORT.fullmatch(name)
-    assert match and match.group(1) == AVIT, f"{BATCH} produces {name!r}, which isst refuses"
+    assert match and match.group(1) == AVIT, f"{REVIEW} produces {name!r}, which isst refuses"
     assert ar.report_family(AVIT).fullmatch(name), (
-        f"{BATCH} produces {name!r} outside report_family"
+        f"{REVIEW} produces {name!r} outside report_family"
     )
