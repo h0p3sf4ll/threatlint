@@ -288,6 +288,38 @@ def test_given_a_non_object_or_invalid_payload_when_scanned_then_every_engine_fa
     )
 
 
+# Engine JSON that is an object but whose findings container or items are not the objects the normaliser reads.
+MALFORMED = [
+    ("semgrep", {"results": "x"}),
+    ("semgrep", {"results": ["finding"]}),
+    ("semgrep", {"results": [{"check_id": "r", "extra": "x"}]}),
+    ("semgrep", {"results": [{"check_id": "r", "start": 5}]}),
+    ("trivy", {"Results": "x"}),
+    ("trivy", {"Results": ["target"]}),
+    ("trivy", {"Results": [{"Target": "a.py", "Vulnerabilities": ["v"]}]}),
+    ("trivy", {"Results": [{"Target": "a.py", "Secrets": "ab"}]}),
+    ("trivy", {"Results": [{"Misconfigurations": [{"ID": "m", "CauseMetadata": "x"}]}]}),
+    ("mobsf", {"results": "x"}),
+    ("mobsf", {"results": ["rule"]}),
+    ("mobsf", {"results": {"rule": {"metadata": "x"}}}),
+    ("mobsf", {"results": {"rule": {"files": ["app/Main.java"]}}}),
+]
+
+
+@pytest.mark.parametrize(
+    "engine,payload", MALFORMED, ids=[f"{row[0]}-{json.dumps(row[1])}" for row in MALFORMED]
+)
+def test_given_engine_output_whose_findings_are_not_objects_when_scanned_then_the_error_escapes(
+    engine, payload
+):
+    # Defect, pinned as it is today: the normaliser calls .get or .items on a str or list, and the
+    # AttributeError escapes external_scans, so the other engines' results are lost too. Scanner output is
+    # untrusted; the process boundary is faked and no scanner runs.
+    payloads = {**PAYLOADS, engine: payload}
+    with pytest.raises(AttributeError):
+        engines.external_scans(MIXED, ALL, which=_present, runner=_runner(payloads))
+
+
 def test_given_a_non_zero_exit_with_secret_output_when_scanned_then_failed_shows_neither_text():
     def runner(engine, directory, profile=None):
         return subprocess.CompletedProcess([], 2, "stdout-credential", "stderr-credential")
