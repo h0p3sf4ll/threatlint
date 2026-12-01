@@ -15,6 +15,10 @@ const {
 } = require('@modelcontextprotocol/sdk/client/stdio.js');
 const { createWorkbench } = require('../server.js');
 const { convertToPdf } = require('./helpers/pdf.cjs');
+const { usePython } = require('./helpers/test-python.cjs');
+
+// The real one-page PDF is rendered here (the one-pager command); Python may run nothing else.
+usePython();
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => {
