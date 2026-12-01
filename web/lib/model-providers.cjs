@@ -6,7 +6,7 @@
  * A descriptor is data only, and holds just the fields every provider has:
  *   id               the provider id clients send
  *   protocol         which adapter runs it (see PROTOCOLS; pipeline.cjs maps each to one runner, with no default).
- *                    The Python registry calls this selector the transport; on this side settings.transport means
+ *                    The Python registry calls this selector protocol too; on this side settings.transport means
  *                    only the Daybreak Codex fallback (model-route.cjs)
  *   sessionKeyField  the one request field its session key is read from, or null for a provider that
  *                    authenticates itself (no key passes through Threatlint)
