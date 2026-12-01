@@ -715,7 +715,7 @@ def _prepare_proposal(t: _Tuning, report: str, live_yaml: str) -> tuple[str, str
     fixtures = semgrep_rule_text.fixtures_from_report(report)
     expected_path = ""
     if unified:
-        policy, original, _ = unified
+        policy = unified.policy
         slug = dep.get("slug") or policy["snapshot"]["bundle"].get("deployment_slug")
         if not slug:
             raise SemgrepError(
