@@ -355,7 +355,9 @@ describe('Feature: a preloaded guard follows the node processes the run starts',
   });
 
   it('Scenario: Given the guard in a folder whose path has spaces (and backslashes on Windows) when it is preloaded and starts a node child then the NODE_OPTIONS it builds loads the guard in that child', t => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no child process '));
+    // Under the real path of the temporary folder: Node loads a preloaded module by its real path,
+    // which the guard puts in NODE_OPTIONS, and on macOS /var (os.tmpdir()) links to /private/var.
+    const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'no child process '));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const helpers = path.join(dir, 'guard copy');
     fs.mkdirSync(helpers);
