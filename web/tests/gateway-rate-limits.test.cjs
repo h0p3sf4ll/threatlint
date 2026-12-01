@@ -95,6 +95,27 @@ describe('Feature: the gateway rate limiter', () => {
     assert.equal(admit(limiter).admitted, false, 'finish and close freed only one slot');
   });
 
+  it('Scenario: Given an injected clock when 15 minutes pass after a budget is exhausted then its bucket expires and the budget resets', () => {
+    let time = 1_000_000;
+    const limiter = createRateLimiter({ now: () => time });
+    for (let index = 0; index < 100; index++) limiter.limit(request());
+    assert.equal(limiter.limit(request()), false);
+    time += 15 * 60_000 - 1;
+    assert.equal(limiter.limit(request()), false, 'one millisecond early it is still refused');
+    time += 1;
+    assert.equal(limiter.limit(request()), true);
+  });
+
+  it('Scenario: Given an injected clock when 10000 keys have expired then a new key is allowed again', () => {
+    let time = 0;
+    const limiter = createRateLimiter({ now: () => time });
+    for (let index = 0; index < 10000; index++)
+      limiter.limit(request(), 'member-search', `profile-${index}`);
+    assert.equal(limiter.limit(request(), 'member-search', 'profile-new'), false);
+    time += 15 * 60_000;
+    assert.equal(limiter.limit(request(), 'member-search', 'profile-new'), true);
+  });
+
   it('Scenario: Given two limiters when one is exhausted then the other keeps its own budget and pending count', () => {
     const first = createRateLimiter(),
       second = createRateLimiter();
