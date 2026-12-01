@@ -4,6 +4,7 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -69,5 +70,35 @@ describe('Feature: tests run git with the developer configuration out of reach',
       git(repo, ['log', '-1', '--format=%an <%ae> %cn <%ce>']).trim(),
       `${IDENTITY.name} <${IDENTITY.email}> ${IDENTITY.name} <${IDENTITY.email}>`,
     );
+  });
+
+  it('Scenario: Given the helper when a caller requires it then it exports exactly these names', () => {
+    assert.deepEqual(Object.keys(require('./helpers/test-git.cjs')), [
+      'git',
+      'gitEnvironment',
+      'withNoVerify',
+      'NULL_CONFIG',
+      'IDENTITY',
+    ]);
+  });
+
+  it('Scenario: Given a test file run on its own without the preload when it requires the helper then the child-process guard is not installed', () => {
+    const env = { ...process.env };
+    for (const name of ['NODE_OPTIONS', 'NODE_TEST_CONTEXT', 'THREATLINT_TEST_PROCESS_ALLOW']) {
+      delete env[name];
+    }
+    // A run of its own: a guard preloaded around this test does not follow this child.
+    env.THREATLINT_TEST_PROCESS_REFUSALS = 'own-run';
+    const helper = path.join(__dirname, 'helpers', 'test-git.cjs');
+    const out = execFileSync(
+      process.execPath,
+      [
+        '-e',
+        "require(process.argv[1]); process.stdout.write(String(Boolean(globalThis[Symbol.for('threatlint.tests.no-child-process')])))",
+        helper,
+      ],
+      { env, encoding: 'utf8', windowsHide: true },
+    );
+    assert.equal(out, 'false');
   });
 });

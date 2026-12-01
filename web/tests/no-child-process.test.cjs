@@ -1291,3 +1291,136 @@ describe('Feature: the suite policy names what a test may start and how it decla
     });
   });
 });
+
+describe('Feature: the environment an allowed git starts with', () => {
+  // spawnSync and ChildProcess.prototype.spawn are recording stand-ins installed before the guard
+  // loads, so the guard wraps the stand-ins: no git starts in these scenarios. The stand-ins record
+  // the GIT_* variables of the env the guard hands on, by name. Every inherited GIT_* variable is
+  // dropped first, except the names a scenario keeps, so the developer's own cannot leak in.
+  function standInSpawn(keep = []) {
+    return [
+      `const keep = new Set(${JSON.stringify(keep)});`,
+      'for (const name of Object.keys(process.env)) if (/^GIT_/i.test(name) && !keep.has(name)) delete process.env[name];',
+      "const standIn = require('node:child_process');",
+      'const gitVariables = env => Object.fromEntries(Object.entries(env).filter(([name]) => /^GIT_/i.test(name)).sort(([a], [b]) => (a < b ? -1 : 1)));',
+      'const recorded = [];',
+      "standIn.spawnSync = (file, args, options) => { recorded.push(gitVariables((options && options.env) || {})); return { status: 0, stdout: '', stderr: '' }; };",
+      "standIn.ChildProcess.prototype.spawn = function (options) { recorded.push(gitVariables(Object.fromEntries(options.envPairs.map(pair => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)])))); throw Object.assign(new Error('stand-in'), { code: 'STAND_IN' }); };",
+      // Each call is made through spawnSync (the synchronous path) and spawn (Node's envPairs).
+      "const both = options => { recorded.length = 0; cp.spawnSync('git', ['status'], options); attempt(() => cp.spawn('git', ['status'], options)); return [...recorded]; };",
+    ];
+  }
+  const NEUTRAL = {
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_EDITOR: ':',
+    GIT_PAGER: 'cat',
+    GIT_SEQUENCE_EDITOR: ':',
+    GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS: '1',
+  };
+  /** The neutral configuration pairs, numbered from first. */
+  const neutralConfig = first =>
+    Object.fromEntries(
+      [
+        ['core.hooksPath', '/dev/null'],
+        ['core.fsmonitor', 'false'],
+        ['commit.gpgSign', 'false'],
+        ['tag.gpgSign', 'false'],
+      ].flatMap(([key, value], index) => [
+        [`GIT_CONFIG_KEY_${first + index}`, key],
+        [`GIT_CONFIG_VALUE_${first + index}`, value],
+      ]),
+    );
+  const sorted = table =>
+    Object.fromEntries(Object.entries(table).sort(([a], [b]) => (a < b ? -1 : 1)));
+
+  it('Scenario: Given a git call with no env, with its own env, or with its own GIT_CONFIG_COUNT entries when the guard lets it start then git starts with exactly these GIT_* variables', () => {
+    const run = runGuarded(
+      [
+        'out.noEnv = both(undefined);',
+        "out.ownEnv = both({ env: { PATH: process.env.PATH || '', GIT_TERMINAL_PROMPT: '0' } });",
+        "out.counted = both({ env: { PATH: process.env.PATH || '', GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'user.name', GIT_CONFIG_VALUE_0: 'fixture', GIT_CONFIG_KEY_1: 'core.autocrlf', GIT_CONFIG_VALUE_1: 'false' } });",
+        'out.refusals = guard.takeRefusals().length;',
+        'console.log(JSON.stringify(out));',
+      ],
+      {},
+      { preload: false, before: standInSpawn() },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.result.refusals, 0);
+    const noEnv = sorted({ ...NEUTRAL, GIT_CONFIG_COUNT: '4', ...neutralConfig(0) });
+    const ownEnv = sorted({ ...noEnv, GIT_TERMINAL_PROMPT: '0' });
+    const counted = sorted({
+      ...NEUTRAL,
+      GIT_CONFIG_COUNT: '6',
+      GIT_CONFIG_KEY_0: 'user.name',
+      GIT_CONFIG_VALUE_0: 'fixture',
+      GIT_CONFIG_KEY_1: 'core.autocrlf',
+      GIT_CONFIG_VALUE_1: 'false',
+      ...neutralConfig(2),
+    });
+    assert.deepEqual(run.result.noEnv, [noEnv, noEnv]);
+    assert.deepEqual(run.result.ownEnv, [ownEnv, ownEnv]);
+    assert.deepEqual(run.result.counted, [counted, counted]);
+  });
+
+  it('Scenario: Given repository-location variables inherited from the environment the run started in when an allowed git starts with no env or a copy of process.env then (Defect, pinned as it is today:) each reaches git unchanged, and a value the call sets itself reaches git too', () => {
+    const location = {
+      GIT_DIR: '/stand-in/inherited/.git',
+      GIT_WORK_TREE: '/stand-in/inherited',
+      GIT_INDEX_FILE: '/stand-in/inherited/.git/index',
+      GIT_OBJECT_DIRECTORY: '/stand-in/inherited/.git/objects',
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: '/stand-in/inherited/alternates',
+      GIT_COMMON_DIR: '/stand-in/inherited/.git',
+      GIT_NAMESPACE: 'inherited',
+      GIT_PREFIX: 'inherited/',
+    };
+    const run = runGuarded(
+      [
+        `const location = ${JSON.stringify(location)};`,
+        'const pick = tables => tables.map(table => Object.fromEntries(Object.keys(location).filter(name => name in table).map(name => [name, table[name]])));',
+        'out.noEnv = pick(both(undefined));',
+        'out.copy = pick(both({ env: { ...process.env } }));',
+        "out.own = pick(both({ env: { ...process.env, GIT_DIR: '/stand-in/own/.git' } }));",
+        'console.log(JSON.stringify(out));',
+      ],
+      location,
+      { preload: false, before: standInSpawn(Object.keys(location)) },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result.noEnv, [location, location]);
+    assert.deepEqual(run.result.copy, [location, location]);
+    const own = { ...location, GIT_DIR: '/stand-in/own/.git' };
+    assert.deepEqual(run.result.own, [own, own]);
+  });
+});
+
+describe('Feature: the guard module exports the names a test may use', () => {
+  it('Scenario: Given the guard when a test requires it then it exports exactly these names', () => {
+    const run = runGuarded([
+      'out.names = Object.keys(guard);',
+      'out.frozen = Object.isFrozen(guard);',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result.names, [
+      'code',
+      'DEFAULT_ALLOW',
+      'ProcessStartBlocked',
+      'ProcessSignalBlocked',
+      'programName',
+      'programsOf',
+      'verdict',
+      'signalVerdict',
+      'preloaded',
+      'allow',
+      'restrict',
+      'permit',
+      'open',
+      'calls',
+      'refusals',
+      'takeRefusals',
+    ]);
+    assert.equal(run.result.frozen, true);
+  });
+});
