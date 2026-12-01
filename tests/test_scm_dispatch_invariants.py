@@ -339,17 +339,20 @@ def github_basic(token):
     return "Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
 
 
-def test_given_an_unknown_scm_and_a_github_token_when_resolving_then_the_github_credential_is_used(
-    monkeypatch,
+@pytest.mark.parametrize("scm", ["perforce", "Github", "github ", "gitlab.com", "local", ""])
+def test_given_an_unknown_or_misspelled_scm_and_saved_credentials_when_resolving_then_none_is_read(
+    scm, monkeypatch
 ):
-    # Defect, pinned as it is today: a value outside the five and 'git' reads the GitHub credential.
     monkeypatch.setenv("GH_TOKEN", "github-synthetic-token")
-    assert sn.git_credential("perforce", "acme") == (
-        github_basic("github-synthetic-token"),
-        "GH_TOKEN",
-    )
-    env = sn._git_auth_env("perforce", "acme")
-    assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraHeader"
+    monkeypatch.setenv(bl.ENV_TOKEN, "bitbucket-synthetic-token")
+    monkeypatch.setenv(gl.ENV_TOKEN, "gitlab-synthetic-token")
+    monkeypatch.setenv("THREATLINT_ADO_PAT", "ado-synthetic-pat")
+    monkeypatch.setattr(gh, "token", lambda: pytest.fail("the GitHub credential must not be read"))
+    tools = []
+    assert sn.git_credential(scm, "acme") == ("", "")
+    assert sn._git_auth_env(scm, "acme") == {}
+    monkeypatch.setattr(sn, "_run_tool", lambda *a, **k: tools.append(a) or "az-token")
+    assert sn.git_credential(scm, "acme") == ("", "") and tools == []
 
 
 def test_given_an_unknown_scm_and_no_github_token_when_the_git_env_is_built_then_it_is_empty():

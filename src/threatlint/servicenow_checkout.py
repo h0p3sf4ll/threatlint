@@ -229,6 +229,10 @@ def git_credential(scm: str, organization: str = "", *, run_tool) -> tuple[str, 
             organization
         )  # The target's normalized instance base URL.
         return (gitlab_login.authorization(token, git=True), source) if token else ("", "")
+    if scm not in ("github", "git"):
+        # Unknown or misspelled: no provider's credential is read for it. 'git' is dast's generic https Git,
+        # which uses the GitHub credential with a header scoped to the configured GitHub host.
+        return "", ""
     from threatlint.github_repository import token as github_token
 
     token, source = github_token()
