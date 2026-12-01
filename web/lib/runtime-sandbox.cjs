@@ -95,16 +95,17 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
     // booleans are never touched, and neither is a request id: ids are the bridge's own request indexes.
     const secrets = scopeSecrets(scope);
     const redact = value => redactValues(value, secrets);
-    // A response is joined to its identity by its raw id only, read before redaction. The raw identity keys the
-    // observed responses by the scope's own path and label, which the lookups below read; a credential that also
-    // appears in a path or label would otherwise make every lookup miss.
-    const identities = result.identities;
-    const responseIds = (result.responses || []).map(response => response?.id);
+    // A response is joined to its identity by its raw id only, so the redacted copy keeps every response's raw id.
+    // The raw identity keys the observed responses by the scope's own path and label, which the lookups below read;
+    // a credential that also appears in a path or label would otherwise make every lookup miss.
+    const { identities, responses: rawResponses } = result;
     result = redact(result);
-    const identityAt = index =>
-      Object.hasOwn(identities, String(responseIds[index]))
-        ? identities[responseIds[index]] || null
-        : null;
+    if (Array.isArray(result.responses))
+      result.responses = result.responses.map((response, index) =>
+        response && typeof response === 'object'
+          ? { ...response, id: rawResponses[index].id }
+          : response,
+      );
     scan.coverage.cleanup = result.cleanup;
     scan.coverage.isolation = result.isolation;
     scan.coverage.tests = result.tests;
@@ -117,7 +118,9 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
     let unmatched = 0;
     for (const [index, response] of (result.responses || []).entries()) {
       // A response whose id finds no identity is attributed to no one: no identity, no path, no comparison.
-      const raw = identityAt(index);
+      const raw = Object.hasOwn(identities, String(response.id))
+        ? identities[response.id] || null
+        : null;
       if (!raw) unmatched++;
       const identity = raw ? redact(raw) : {};
       const headers = Object.fromEntries(
