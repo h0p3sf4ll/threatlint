@@ -21,14 +21,14 @@
  * stops and says so (exit 2). Exit 0: same, and no invariant broken. Exit 1: a difference, a
  * broken invariant, a failed self-test or the time budget exceeded.
  *
- * Processes: the child-process guard is loaded first. Reading a commit runs git three times; then
+ * Processes: the child-process guard is loaded first, and allows git only when the baseline is a
+ * commit (reading one runs git rev-parse, ls-tree and cat-file, never fetch or a remote); then
  * the guard is restricted to the browser executable and Playwright's own host check (winldd on
  * Windows, ldd on Linux, none on macOS) before Playwright starts, and the summary lists every
  * process the run started. The browser is closed through Playwright's handle in a finally block;
  * nothing is ever ended by name or process id.
  */
 
-const guard = require('../no-child-process.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const site = require('./site.cjs');
@@ -39,6 +39,19 @@ const mutations = require('./mutations.cjs');
 const { render, differingPixels } = require('./run.cjs');
 
 const WEB = path.resolve(__dirname, '..', '..', '..');
+
+// The guard is preloaded by render:proof and render:check; main() loads it before anything else
+// when cli.cjs is run directly. A test that only requires cli.cjs (for parseArgs) does not get it.
+let processGuard;
+function guard() {
+  processGuard ??= require('../no-child-process.cjs');
+  return processGuard;
+}
+
+/** The programs reading the baseline may start: git only when the baseline is a commit. */
+function readingAllowList(options) {
+  return options.base !== undefined ? ['git'] : [];
+}
 const DEFAULT_WIDTHS = [1280, 740, 375];
 const CHECK_WIDTH = 1280;
 
@@ -113,7 +126,7 @@ function browserPlan() {
 
 async function withBrowser(work) {
   const { executablePath, helpers } = browserPlan();
-  guard.restrict([executablePath, ...helpers]);
+  guard().restrict([executablePath, ...helpers]);
   const { chromium } = require('playwright');
   const browser = await chromium.launch({
     headless: true,
@@ -230,7 +243,7 @@ function chooseWidths(spec, revision) {
 }
 
 function summarizeProcesses() {
-  return guard.calls.map(
+  return guard().calls.map(
     call => `${call.refused ? 'REFUSED ' : ''}${call.programs.join(', ')} (${call.api})`,
   );
 }
@@ -449,9 +462,11 @@ function print(summary) {
 }
 
 async function main(argv = process.argv.slice(2)) {
+  guard();
   let options;
   try {
     options = parseArgs(argv);
+    guard().restrict(readingAllowList(options));
     if (options.list) {
       const head = headRevision(options);
       for (const page of pages.allPages(head.files.get('index.html')))
@@ -471,7 +486,7 @@ async function main(argv = process.argv.slice(2)) {
   }
 }
 
-module.exports = { parseArgs, main };
+module.exports = { parseArgs, readingAllowList, main };
 
 if (require.main === module) {
   main().then(code => {

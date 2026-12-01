@@ -135,6 +135,7 @@ describe('Feature: the child-process guard refuses programs that are not on the 
 
   it('Scenario: Given the guard when a shell string runs gh, codex, docker, semgrep or aws then the first word of each command is refused, not the shell', () => {
     const run = runGuarded([
+      "guard.restrict(['git']);",
       'out.errors = [',
       "  attempt(() => cp.exec('gh auth token', () => {})),",
       "  attempt(() => cp.spawn('codex', ['login', 'status'], { shell: true })),",
@@ -154,22 +155,28 @@ describe('Feature: the child-process guard refuses programs that are not on the 
     assert.match(run.result.errors[0].message, /[(]spawn: .*gh auth token/);
   });
 
-  it('Scenario: Given the default allow-list when git and node start then they run and are recorded, not refused', () => {
+  it('Scenario: Given the default allow-list when node starts then it runs and is recorded, and git is refused until a caller allows it', () => {
     const run = runGuarded([
-      "const git = cp.spawnSync('git', ['--version'], { encoding: 'utf8' });",
       "const node = cp.spawnSync(process.execPath, ['-e', 'process.stdout.write(String(1 + 1))'], { encoding: 'utf8' });",
+      "out.gitByDefault = attempt(() => cp.spawnSync('git', ['--version']));",
+      'guard.takeRefusals();',
+      "guard.restrict(['git', process.execPath]);",
+      "const git = cp.spawnSync('git', ['--version'], { encoding: 'utf8' });",
       'out.git = git.status; out.node = node.stdout;',
       'out.calls = guard.calls.map(call => ({ programs: call.programs, refused: call.refused }));',
       'out.allow = guard.DEFAULT_ALLOW;',
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
-    assert.equal(run.result.git, 0);
     assert.equal(run.result.node, '2');
-    assert.deepEqual(run.result.allow, ['node', 'git']);
+    assert.deepEqual(run.result.allow, ['node']);
+    assert.equal(run.result.gitByDefault?.code, CODE);
+    assert.deepEqual(run.result.gitByDefault.programs, ['git']);
+    assert.equal(run.result.git, 0);
     assert.deepEqual(run.result.calls, [
-      { programs: ['git'], refused: false },
       { programs: ['node'], refused: false },
+      { programs: ['git'], refused: true },
+      { programs: ['git'], refused: false },
     ]);
   });
 
@@ -230,6 +237,7 @@ describe('Feature: the child-process guard refuses programs that are not on the 
     const log = path.join(dir, 'calls.jsonl');
     const run = runGuarded(
       [
+        "guard.restrict(['git']);",
         "cp.spawnSync('git', ['--version']);",
         "attempt(() => cp.spawnSync('docker', ['ps']));",
         'guard.takeRefusals();',
@@ -257,13 +265,80 @@ describe('Feature: the child-process guard refuses programs that are not on the 
     const run = runGuarded([
       "out.error = attempt(() => guard.restrict('git'));",
       "out.empty = attempt(() => guard.restrict(['']));",
-      'out.allow = guard.allow.slice(0, 2);',
+      'out.allow = guard.allow;',
+      'out.execPath = process.execPath;',
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.result.error?.message ?? '', /restrict\(allow\) needs an array/);
     assert.match(run.result.empty?.message ?? '', /restrict\(allow\) needs an array/);
-    assert.deepEqual(run.result.allow, ['node', 'git']);
+    assert.deepEqual(run.result.allow, ['node', run.result.execPath]);
+  });
+});
+
+describe('Feature: an allowed git cannot start other programs or reach the network', () => {
+  const REFUSED = [
+    ['-c', 'alias.x=!semgrep', 'x'],
+    ['-c', 'core.sshCommand=docker run x', 'status'],
+    ['--config-env=core.pager=PAGER', 'log'],
+    ['-p', 'log'],
+    ['--exec-path=/tmp/tools', 'status'],
+    ['fetch', 'origin'],
+    ['clone', 'https://example.invalid/repo.git'],
+    ['pull'],
+    ['push', 'origin', 'main'],
+    ['ls-remote', 'https://example.invalid/repo.git'],
+    ['submodule', 'update', '--init'],
+    ['remote', 'update'],
+    ['archive', '--remote=https://example.invalid/repo.git', 'HEAD'],
+    ['grep', '-O', 'needle'],
+    ['rebase', '-x', 'semgrep', 'main'],
+    ['log', '--upload-pack=semgrep'],
+    ['status', 'ext::sh -c semgrep'],
+    ['an-alias-from-config'],
+  ];
+  const ALLOWED = [
+    ['--version'],
+    ['-C', 'repo', 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'],
+    ['-C', 'repo', 'ls-tree', '-r', '-z', '--full-tree', 'HEAD', '--', 'web/public'],
+    ['-C', 'repo', 'cat-file', '--batch'],
+    ['init', '-q'],
+    ['commit', '-q', '-m', 'first'],
+    ['status', '--porcelain'],
+    ['--no-pager', 'log', '--oneline', '-1'],
+  ];
+
+  it('Scenario: Given git on the allow-list when it is given -c, --config-env, a pager, a remote subcommand, ext:: or an unknown subcommand then the call is refused naming git and the reason', () => {
+    const run = runGuarded([
+      "guard.restrict(['git']);",
+      `out.verdicts = ${JSON.stringify(REFUSED)}.map(args => guard.verdict('git', args, false));`,
+      "const first = guard.verdict('git', ['-c', 'alias.x=!semgrep', 'x'], false);",
+      "out.error = ifRefused(first, () => cp.spawnSync('git', ['-c', 'alias.x=!semgrep', 'x']));",
+      "out.shell = guard.verdict('git -c alias.x=!semgrep x', [], true);",
+      'guard.takeRefusals();',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    for (const [index, verdict] of run.result.verdicts.entries()) {
+      assert.deepEqual(verdict.refused, ['git'], JSON.stringify(REFUSED[index]));
+      assert.match(verdict.reasons.join(' '), /git/, JSON.stringify(REFUSED[index]));
+    }
+    assert.equal(run.result.error?.code, CODE);
+    assert.match(run.result.error.message, /'git'.*-c/);
+    assert.deepEqual(run.result.shell.refused, ['git']);
+  });
+
+  it('Scenario: Given git on the allow-list when it reads or writes the local repository then the call is allowed', () => {
+    const run = runGuarded([
+      "guard.restrict(['git']);",
+      `out.refused = ${JSON.stringify(ALLOWED)}.map(args => guard.verdict('git', args, false).refused);`,
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(
+      run.result.refused,
+      ALLOWED.map(() => []),
+    );
   });
 });
 

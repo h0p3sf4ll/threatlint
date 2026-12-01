@@ -27,8 +27,14 @@
  *
  * A call is allowed only when every program it would run is on the allow-list. An entry is a base
  * name ('git') or an absolute path, which matches only that file (the render proof allows its
- * browser this way). The default list, used by npm test, is node (and this process's own
- * executable) and git. restrict(allow) replaces the list for the rest of the process.
+ * browser this way). The default list is node and this process's own executable; git is not on it,
+ * and a caller that needs git (the render proof reading a commit) opts in with restrict(allow),
+ * which replaces the list for the rest of the process. Even then an allowed git is refused when it
+ * could start another program or reach the network: a global -c or --config-env, -p or
+ * --exec-path, a subcommand that is not a local one (fetch, clone, pull, push, ls-remote,
+ * submodule, remote, an alias), and --upload-pack, --receive-pack, --exec, --remote, ext::, grep
+ * -O or rebase -x anywhere. verdict(file, args, shell) gives the decision without recording or
+ * starting anything.
  *
  * A refused call throws ProcessStartBlocked (code ERR_TEST_PROCESS_BLOCKED) before anything starts,
  * synchronously from the call; the promise versions of exec and execFile (util.promisify) reject
@@ -49,7 +55,9 @@
  *   started by hand without --require;
  * - a test that replaces ChildProcess.prototype.spawn or a child_process function itself, and
  *   process.binding('spawn_sync') or other internals reached directly;
- * - the program a shell resolves by PATH or alias: the guard checks the name the call spells.
+ * - the program a shell resolves by PATH or alias: the guard checks the name the call spells;
+ * - what git's own configuration and environment make it run: hooks, core.fsmonitor, core.pager,
+ *   diff and filter drivers, credential helpers, GIT_SSH_COMMAND, GIT_EXTERNAL_DIFF and the like.
  */
 
 const childProcess = require('node:child_process');
@@ -62,7 +70,63 @@ const CODE = 'ERR_TEST_PROCESS_BLOCKED';
 const ADVICE =
   'tests must fake the process seam (the spawn, execFile or CLI runner the code really uses), ' +
   'never start a real tool';
-const DEFAULT_ALLOW = Object.freeze(['node', 'git']);
+const DEFAULT_ALLOW = Object.freeze(['node']);
+
+// The git subcommands an allowed git may run: they read or write the local repository. Anything
+// else (fetch, clone, push, ls-remote, submodule, remote, credential, difftool, maintenance, an
+// alias from the user's configuration) is refused, because it can reach the network or start a
+// program of its own.
+const GIT_LOCAL = new Set(
+  (
+    'add am annotate apply blame branch bundle cat-file check-attr check-ignore check-mailmap ' +
+    'check-ref-format checkout cherry cherry-pick clean column commit commit-graph commit-tree ' +
+    'config count-objects describe diff diff-files diff-index diff-tree fast-export fast-import ' +
+    'for-each-ref format-patch fsck gc grep hash-object help index-pack init init-db ' +
+    'interpret-trailers log ls-files ls-tree mailinfo mailsplit merge merge-base merge-file ' +
+    'merge-tree mktag mktree multi-pack-index mv name-rev notes pack-objects pack-refs patch-id ' +
+    'prune range-diff read-tree rebase reflog repack replace rerere reset restore rev-list ' +
+    'rev-parse revert rm shortlog show show-branch show-ref sparse-checkout stash status ' +
+    'stripspace switch symbolic-ref tag unpack-objects update-index update-ref var verify-commit ' +
+    'verify-pack verify-tag version whatchanged worktree write-tree'
+  ).split(' '),
+);
+// Global options that take the next word as their value.
+const GIT_VALUE_OPTIONS = new Set([
+  '-C',
+  '--git-dir',
+  '--work-tree',
+  '--namespace',
+  '--super-prefix',
+]);
+
+/** Why an allowed git call could start another program or reach the network, or null. */
+function gitProblem(args) {
+  let at = 0;
+  for (; at < args.length && args[at].startsWith('-'); at++) {
+    const option = args[at];
+    if (option === '-c' || option.startsWith('--config-env')) {
+      return `git ${option}, which can make git run any program`;
+    }
+    if (option === '-p' || option === '--paginate' || option.startsWith('--exec-path')) {
+      return `git ${option}, which starts a pager or helper program`;
+    }
+    if (GIT_VALUE_OPTIONS.has(option)) at++;
+  }
+  const subcommand = args[at];
+  if (subcommand === undefined) return null;
+  if (!GIT_LOCAL.has(subcommand)) {
+    return `git ${subcommand}, which is not a local git subcommand the guard allows`;
+  }
+  const rest = args.slice(at + 1);
+  const risky = rest.find(
+    arg =>
+      /^--(upload-pack|receive-pack|exec|remote)(=|$)/.test(arg) ||
+      arg.includes('ext::') ||
+      (subcommand === 'grep' && /^(-O|--open-files-in-pager)/.test(arg)) ||
+      (subcommand === 'rebase' && arg === '-x'),
+  );
+  return risky ? `git ${subcommand} ${risky}, which can make git run any program` : null;
+}
 const SHELLS = new Map([
   ['sh', 'posix'],
   ['bash', 'posix'],
@@ -311,16 +375,21 @@ function install() {
     const list = Array.isArray(args) ? args.map(String) : [];
     const { commands, problems } = analyse(file, list, shell);
     const programs = commands.map(command => command.name);
+    const reasons = [...problems];
     // Only a file started directly can match an absolute entry; a program named inside a shell
-    // string matches by name. A script the guard cannot vouch for refuses every program it names.
+    // string matches by name. A script the guard cannot vouch for refuses every program it names,
+    // and an allowed git is refused when its arguments could start another program.
     const refused = commands
-      .filter(
-        command =>
-          problems.length || !allowedBy(allow, command.name, command.direct ? file : command.name),
-      )
+      .filter(command => {
+        if (problems.length) return true;
+        if (!allowedBy(allow, command.name, command.direct ? file : command.name)) return true;
+        const problem = command.name === 'git' ? gitProblem(command.args) : null;
+        if (problem) reasons.push(problem);
+        return Boolean(problem);
+      })
       .map(command => command.name);
     if (problems.length && refused.length === 0) refused.push(shell ? 'shell' : programName(file));
-    return { programs, refused: [...new Set(refused)], reasons: problems };
+    return { programs, refused: [...new Set(refused)], reasons };
   }
 
   function check(api, file, args, shell) {

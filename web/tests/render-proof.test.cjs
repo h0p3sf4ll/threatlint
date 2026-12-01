@@ -14,7 +14,7 @@ const compare = require('./helpers/render-proof/compare.cjs');
 const fixtures = require('./helpers/render-proof/fixtures.cjs');
 const mutations = require('./helpers/render-proof/mutations.cjs');
 const pages = require('./helpers/render-proof/pages.cjs');
-const { parseArgs } = require('./helpers/render-proof/cli.cjs');
+const { parseArgs, readingAllowList } = require('./helpers/render-proof/cli.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 
 const ORIGIN = site.ORIGIN;
@@ -455,5 +455,29 @@ describe('Feature: the rendering proof pages and options', () => {
     );
     assert.throws(() => parseArgs(['--check', '--allow-assets', 'x.js']), /look like \+\/new\.js/);
     assert.throws(() => parseArgs(['--check', '--budget', '0']), /--budget is seconds/);
+  });
+});
+
+describe('Feature: the rendering proof allows only the processes each stage needs', () => {
+  it('Scenario: Given a baseline commit, a baseline folder or --check when the baseline is read then only a commit allows git', () => {
+    assert.deepEqual(readingAllowList(parseArgs(['--base', 'abc123'])), ['git']);
+    assert.deepEqual(readingAllowList(parseArgs(['--base-dir', 'x'])), []);
+    assert.deepEqual(readingAllowList(parseArgs(['--check'])), []);
+  });
+
+  it('Scenario: Given a test that requires cli.cjs when it loads then the child-process guard is not installed in that process', () => {
+    const cli = path.join(__dirname, 'helpers', 'render-proof', 'cli.cjs');
+    const env = { ...process.env };
+    for (const name of ['NODE_OPTIONS', 'NODE_TEST_CONTEXT']) delete env[name];
+    const out = execFileSync(
+      process.execPath,
+      [
+        '-e',
+        "require(process.argv[1]); process.stdout.write(String(Boolean(globalThis[Symbol.for('threatlint.tests.no-child-process')])))",
+        cli,
+      ],
+      { env, encoding: 'utf8' },
+    );
+    assert.equal(out, 'false');
   });
 });
