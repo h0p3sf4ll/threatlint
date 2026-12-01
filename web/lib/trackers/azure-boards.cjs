@@ -58,6 +58,9 @@ const azureBoardsAdapter = {
     'externalId',
     'reviewReference',
   ],
+  // Re-checks only the organization, although scopeFields lists the project too: the project is bound into the
+  // saved token (TOKEN_BINDING_FIELDS in ../integration-management.cjs), so an on-disk edit of it already makes the
+  // token unreadable and the load fails; requests encode it with segment() or quote it with wiqlString().
   checkStored(connection) {
     if (typeof connection.organization !== 'string' || !ORGANIZATION.test(connection.organization))
       throw new HttpError('Use an organization slug, not a URL');
