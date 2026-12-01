@@ -347,8 +347,10 @@ else on Windows, macOS or Linux; its host check (`winldd`, `ldd`, `ldconfig`)
 does not run. The guard never allows a tree kill: `taskkill` is refused and
 named, because `/T` ends every process whose recorded parent id matches, and a
 stale id can end an unrelated program. The proof closes the browser through
-Playwright, and if the browser process is still open afterwards, or when node
-exits, it calls `kill()` on that exact child process, which ends that one
+Playwright, and if that close has not finished within 15 seconds (on Windows a
+failed graceful close waits for the refused tree kill forever), if the browser
+process is still open afterwards, or when node exits, it calls `kill()` on
+that exact child process, which ends that one
 process through its handle. A browser ended that way is named in the report
 and the run exits 1. One `render:check` takes about 95 seconds on a Windows
 laptop and starts only `chrome-headless-shell`.

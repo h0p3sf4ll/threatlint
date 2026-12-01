@@ -29,11 +29,13 @@
  * nothing else on Windows, macOS or Linux (its host check, winldd or ldd and ldconfig, runs only
  * for a browser it locates itself). The guard refuses a tree kill always, so Playwright's own
  * Windows fallback (killProcessTree: 'taskkill /pid <browser pid> /T /F' through cmd, when a
- * graceful close fails) is refused and named, and fails the run. Instead withBrowser closes the
- * browser through Playwright first and then, if the browser process is still open (a failed
- * close, an error path, node exiting), calls kill() on that exact ChildProcess, which the guard
- * hands out (open): it ends that one process through its handle, with no id lookup and no walk
- * over parent ids. Its exit listener is added before the launch, so at exit it runs before
+ * graceful close fails) is refused and named, and fails the run. Playwright's close then waits for
+ * the browser process to close and never settles, so withBrowser gives it 15 seconds. It closes the
+ * browser through Playwright first and then, if that close has not settled in time or the browser
+ * process is still open afterwards (an error path, node exiting), calls kill() on that exact
+ * ChildProcess, which the guard hands out (open): it ends that one process through its handle,
+ * with no id lookup and no walk over parent ids, and its close lets Playwright's close finish.
+ * Its exit listener is added before the launch, so at exit it runs before
  * Playwright's own, which then sees the child's killed flag and skips its force kill. This script
  * never ends a process by name or by a process id it found.
  */
@@ -166,21 +168,67 @@ function endByHandle(children) {
   });
 }
 
+// How long Playwright's close may take before the browser is ended through its handle. A graceful
+// close takes about a second; Playwright's close never settles when it fails on Windows, because
+// its fallback tree kill is refused and it waits for the browser process to close.
+const CLOSE_TIMEOUT_MS = 15_000;
+
+/** Resolves to late after ms, unless stopped first. */
+function lateAfter(ms, late) {
+  let timer;
+  const promise = new Promise(resolve => {
+    timer = setTimeout(resolve, ms, late);
+  });
+  return { promise, stop: () => clearTimeout(timer) };
+}
+
+/**
+ * Closes the browser through Playwright, waiting at most timeoutMs. When the time is up, end()
+ * ends the browser through its handle; its process then closes, which lets Playwright's pending
+ * close finish, and that close is awaited for at most timeoutMs again (then left behind). An
+ * error from Playwright's close reaches the caller.
+ */
+async function closeOrEnd(browser, end, timeoutMs) {
+  const late = Symbol('late');
+  const closing = Promise.resolve().then(() => browser.close());
+  // A close left behind may still fail; its error is not for anyone.
+  closing.catch(() => {});
+  for (const step of ['graceful', 'after end']) {
+    const timer = lateAfter(timeoutMs, late);
+    try {
+      if ((await Promise.race([closing, timer.promise])) !== late) return;
+    } finally {
+      timer.stop();
+    }
+    if (step === 'graceful') end();
+  }
+}
+
 /**
  * Starts the browser, runs work(browser) and always ends the browser again. Seams for tests:
- * executablePath, processGuard (restrict and open) and launch (Playwright's chromium.launch).
- * The browser process is the one the guard saw open after the launch and not before it. A browser
- * still open after Playwright's close is ended through its handle and named on the result
- * (endedByHandle, and in processes when the result has them); one still open when node exits is
- * ended the same way by an exit listener added before the launch, which also makes the exit code 1.
+ * executablePath, processGuard (restrict and open), launch (Playwright's chromium.launch) and
+ * closeTimeoutMs. The browser process is the one the guard saw open after the launch and not
+ * before it. A browser still open after Playwright's close, or whose close has not settled within
+ * closeTimeoutMs, is ended through its handle and named on the result (endedByHandle, and in
+ * processes when the result has them); one still open when node exits is ended the same way by an
+ * exit listener added before the launch, which also makes the exit code 1.
  */
 async function withBrowser(work, seams = {}) {
   const executablePath = seams.executablePath ?? browserExecutable();
   const processes = seams.processGuard ?? guard();
   const launch = seams.launch ?? (options => require('playwright').chromium.launch(options));
+  const closeTimeoutMs = seams.closeTimeoutMs ?? CLOSE_TIMEOUT_MS;
   processes.restrict(browserAllowance(executablePath).allow);
   const before = new Set(processes.open);
   const opened = () => processes.open.filter(child => !before.has(child));
+  // Each browser process is ended and named once, however many steps find it still open.
+  const ended = [];
+  const endedChildren = new Set();
+  const endOpen = () => {
+    const children = opened().filter(child => !endedChildren.has(child));
+    for (const child of children) endedChildren.add(child);
+    ended.push(...endByHandle(children));
+  };
   const atExit = () => {
     const ended = endByHandle(opened());
     if (!ended.length) return;
@@ -199,10 +247,10 @@ async function withBrowser(work, seams = {}) {
     try {
       result = await work(browser);
     } finally {
-      await browser.close();
+      await closeOrEnd(browser, endOpen, closeTimeoutMs);
     }
   } finally {
-    const ended = endByHandle(opened());
+    endOpen();
     process.off('exit', atExit);
     if (ended.length && result && typeof result === 'object') {
       result.endedByHandle = ended;

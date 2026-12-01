@@ -570,10 +570,18 @@ describe('Feature: the rendering proof ends its own browser through the handle, 
    * A stand-in for the guard and a stand-in browser child: launch adds the child to open, close()
    * removes it unless closeLeavesItOpen. Nothing here starts or signals a real process.
    */
-  function standIns({ closeLeavesItOpen = false, closeFails = false } = {}) {
+  function standIns({
+    closeLeavesItOpen = false,
+    closeFails = false,
+    closeWaitsForKill = false,
+    closeNeverSettles = false,
+  } = {}) {
     const events = [];
     const unrelated = { pid: 1, spawnfile: 'git', kill: () => events.push('unrelated killed') };
     const open = [unrelated];
+    // closeWaitsForKill: like Playwright after a failed graceful close whose own tree kill the
+    // guard refused, close() settles only once the browser process closes, here on kill().
+    let closedByKill = () => {};
     const child = {
       pid: 4242,
       spawnfile: EXE,
@@ -581,6 +589,10 @@ describe('Feature: the rendering proof ends its own browser through the handle, 
       kill(signal) {
         events.push(`kill ${signal}`);
         child.killed = true;
+        if (closeWaitsForKill) {
+          open.splice(open.indexOf(child), 1);
+          closedByKill();
+        }
         return true;
       },
     };
@@ -601,13 +613,48 @@ describe('Feature: the rendering proof ends its own browser through the handle, 
       return {
         close: async () => {
           events.push('close');
+          if (closeNeverSettles) return new Promise(() => {});
+          if (closeWaitsForKill) {
+            await new Promise(resolve => {
+              closedByKill = resolve;
+            });
+            events.push('closed');
+            return;
+          }
           if (closeFails) throw new Error('Browser.close failed');
           if (!closeLeavesItOpen) open.splice(open.indexOf(child), 1);
         },
       };
     };
-    return { events, child, seams: { executablePath: EXE, processGuard, launch }, exitListeners };
+    return {
+      events,
+      child,
+      seams: { executablePath: EXE, processGuard, launch, closeTimeoutMs: 20 },
+      exitListeners,
+    };
   }
+
+  it('Scenario: Given a stand-in browser whose close stays pending until its process is ended when the work finishes then after the time limit that exact child is killed through its handle, the close finishes, and the browser is named', async () => {
+    const { events, child, seams, exitListeners } = standIns({ closeWaitsForKill: true });
+    const result = await withBrowser(async () => ({ processes: [] }), seams);
+    assert.equal(child.killed, true);
+    assert.deepEqual(events.slice(-3), ['close', 'kill SIGKILL', 'closed']);
+    assert.equal(events.includes('unrelated killed'), false);
+    assert.deepEqual(result.endedByHandle, ['chrome-headless-shell (pid 4242)']);
+    assert.deepEqual(result.processes, ['ENDED BY HANDLE chrome-headless-shell (pid 4242)']);
+    assert.equal(process.listenerCount('exit'), exitListeners);
+  });
+
+  it('Scenario: Given a stand-in browser whose close never settles even after its process is ended when the work finishes then withBrowser still returns, naming the browser it ended once', async () => {
+    const { events, child, seams } = standIns({ closeNeverSettles: true });
+    const result = await withBrowser(async () => ({ processes: [] }), seams);
+    assert.equal(child.killed, true);
+    assert.deepEqual(
+      events.filter(event => event === 'kill SIGKILL'),
+      ['kill SIGKILL'],
+    );
+    assert.deepEqual(result.endedByHandle, ['chrome-headless-shell (pid 4242)']);
+  });
 
   it('Scenario: Given a browser that closes through Playwright when the work finishes then nothing is ended by handle and the result is unchanged', async () => {
     const { events, seams, exitListeners } = standIns();
