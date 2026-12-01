@@ -552,3 +552,154 @@ describe('Feature: sandbox snapshots and exports', () => {
     assert.equal(runtime.get(id).coverage.cleanup, 'complete');
   });
 });
+
+// Every secret below is distinctive, carries a quote where the type allows one, and appears nowhere
+// in the result structure, so a row tests redaction and nothing else.
+const SECRET_ROWS = {
+  bearer: {
+    auth: { type: 'bearer', token: 'tok"en-distinct-4f2a' },
+    secrets: ['tok"en-distinct-4f2a'],
+  },
+  basic: {
+    auth: { type: 'basic', username: 'synthetic-user', password: 'pa"ss-distinct-81c7' },
+    secrets: ['pa"ss-distinct-81c7'],
+  },
+  'api-key': {
+    auth: { type: 'api-key', name: 'X-Key', value: 'key"value-distinct-5e90', location: 'header' },
+    secrets: ['key"value-distinct-5e90'],
+  },
+  headers: {
+    auth: {
+      type: 'headers',
+      headers: { 'X-One': 'hdr"one-distinct-3b11', 'X-Two': 'hdr-two-distinct-9d04' },
+    },
+    secrets: ['hdr"one-distinct-3b11', 'hdr-two-distinct-9d04'],
+  },
+  cookie: {
+    auth: { type: 'cookie', cookie: 'sid=cookie-distinct-77aa' },
+    secrets: ['sid=cookie-distinct-77aa'],
+  },
+};
+const ANONYMOUS_SOURCE = { workspaceId: 'ws', confirmBuild: true, anonymousConfirmed: true };
+
+describe('Feature: sandbox redaction covers every accepted auth type', () => {
+  it('Scenario: Given the auth types isolated scans accept when compared with the rows then each one with a secret has a row', async () => {
+    const { runtime, children } = harness();
+    const accepted = [];
+    for (const type of AUTH_TYPES) {
+      try {
+        await runtime.start(config({ source: ANONYMOUS_SOURCE, auth: VALID_AUTH[type] }));
+        accepted.push(type);
+        complete(children.at(-1));
+      } catch {
+        // Refused types are covered by the admission scenarios above.
+      }
+    }
+    const withSecrets = accepted.filter(type => type !== 'none').sort();
+    assert.deepEqual(Object.keys(SECRET_ROWS).sort(), withSecrets);
+  });
+
+  for (const [type, row] of Object.entries(SECRET_ROWS)) {
+    for (const [where, auth, roles] of [
+      ['the primary identity', row.auth, []],
+      ['a role', { type: 'none' }, [{ label: 'reader', auth: row.auth }]],
+    ]) {
+      it(`Scenario: Given ${type} as ${where} when the result echoes each secret raw and JSON-escaped then every occurrence is redacted`, async () => {
+        const { runtime, children } = harness();
+        const { id } = await runtime.start(config({ source: ANONYMOUS_SOURCE, auth, roles }));
+        const echo = row.secrets.join(' ');
+        complete(
+          children[0],
+          result({
+            responses: [
+              {
+                id: '0',
+                status: 200,
+                headers: [['server', `app/1.0 ${echo}`]],
+                body: `echo ${echo}`,
+                elapsed_ms: 12,
+              },
+            ],
+            isolation: `observed ${echo}`,
+            tests: { status: `passed ${echo}` },
+          }),
+        );
+        const scan = runtime.get(id);
+        assert.equal(scan.status, 'complete');
+        const serialized = JSON.stringify(scan);
+        for (const secret of row.secrets) {
+          assert.equal(serialized.includes(secret), false, secret);
+          assert.equal(serialized.includes(JSON.stringify(secret).slice(1, -1)), false, secret);
+        }
+        const redacted = row.secrets.map(() => '<redacted credential>').join(' ');
+        assert.equal(scan.coverage.isolation, `observed ${redacted}`);
+        assert.equal(scan.coverage.tests.status, `passed ${redacted}`);
+      });
+    }
+  }
+});
+
+describe('Feature: sandbox redaction hazards, characterized as they are today', () => {
+  it('Scenario: Given basic auth when the result echoes the encoded Authorization value then it survives in the coverage text', async () => {
+    const { runtime, children } = harness();
+    const auth = SECRET_ROWS.basic.auth;
+    const encoded = Buffer.from(`${auth.username}:${auth.password}`).toString('base64');
+    const { id } = await runtime.start(config({ auth }));
+    complete(children[0], result({ isolation: `sent Authorization: Basic ${encoded}` }));
+    const scan = runtime.get(id);
+    // Defect, pinned as it is today: finish() redacts the password but not its Basic encoding, and
+    // coverage text gets no pattern redaction, so the encoded username:password reaches the scan.
+    assert.equal(scan.coverage.isolation, `sent Authorization: Basic ${encoded}`);
+  });
+
+  it('Scenario: Given a one-character header secret when the result arrives then the result JSON breaks and the scan is failed', async () => {
+    const { runtime, children } = harness();
+    const { id } = await runtime.start(config({ auth: VALID_AUTH.headers }));
+    complete(children[0]);
+    const scan = runtime.get(id);
+    // Defect, pinned as it is today: '1' also matches elapsed_ms 12, so splitting the serialized
+    // result on it leaves invalid JSON; the parse error marks the scan failed and drops the result.
+    assert.equal(scan.status, 'failed');
+    assert.equal(scan.coverage.cleanup, 'unverified');
+    assert.deepEqual(scan.requests, []);
+    assert.match(scan.events.at(-1).message, /^Scan incomplete\./);
+  });
+
+  it('Scenario: Given a secret equal to a result key when the result arrives then the key is replaced and the response is misread', async () => {
+    const { runtime, children } = harness();
+    const { id } = await runtime.start(config({ auth: { type: 'bearer', token: 'status' } }));
+    complete(children[0]);
+    const scan = runtime.get(id);
+    // Defect, pinned as it is today: the "status" key becomes "<redacted credential>", the JSON stays
+    // valid, and the scan completes with the 200 response recorded as a failed request.
+    assert.equal(scan.status, 'complete');
+    assert.equal(scan.requests[0].statusCode, null);
+    assert.equal(scan.nodes[0].status, 'failed');
+  });
+
+  it('Scenario: Given a child error line that echoes a scope secret when streamed then the event carries it unredacted', async () => {
+    const { runtime, children } = harness();
+    const auth = SECRET_ROWS.bearer.auth;
+    const { id } = await runtime.start(config({ auth }));
+    const message = `docker build failed with ${auth.token} ${'e'.repeat(300)}`;
+    children[0].stdout.emit('data', line({ error: message }));
+    children[0].emit('close', 1);
+    const scan = runtime.get(id);
+    assert.equal(scan.status, 'failed');
+    // Defect, pinned as it is today: error lines skip the secret redaction, the pattern redaction
+    // and the 200-character bound that stage lines get.
+    assert.equal(scan.events[0].message, message);
+  });
+
+  it('Scenario: Given a stage line that echoes a scope secret when streamed then only pattern redaction applies and the secret survives', async () => {
+    const { runtime, children } = harness();
+    const auth = SECRET_ROWS['api-key'].auth;
+    const { id } = await runtime.start(config({ auth }));
+    children[0].stdout.emit('data', line({ stage: `probing with ${auth.value}` }));
+    complete(children[0]);
+    const scan = runtime.get(id);
+    // Defect, pinned as it is today: stage lines go through redactText, which matches credential
+    // patterns, not the scope's own secret values.
+    assert.equal(scan.events[0].message, `probing with ${auth.value}`);
+  });
+});
