@@ -84,7 +84,7 @@ describe('Feature: Workbench source provider copies match the integration catalo
   it('Scenario: Given two-shell-fleet.cjs SCAN_PROVIDERS, when compared with the catalog, then it lists the xshellFleet providers in order', () => {
     const body = declaration(
       'lib/two-shell-fleet.cjs',
-      /const SCAN_PROVIDERS = \[([^\]]*)\]/,
+      /const SCAN_PROVIDERS = Object\.freeze\(\[([^\]]*)\]\)/,
       'SCAN_PROVIDERS',
     );
     assert.deepEqual(strings(body), sourceProviderIds(catalog, 'xshellFleet'));

@@ -27,7 +27,13 @@ const { superviseChild } = require('./child-lifecycle.cjs');
 const { createRepositoryDirectory } = require('./repo-store.cjs');
 
 const AGENT_ID = 'appsec-xshell-detector';
-const SCAN_PROVIDERS = ['github', 'azure-devops', 'bitbucket', 'bitbucket-server', 'gitlab'];
+const SCAN_PROVIDERS = Object.freeze([
+  'github',
+  'azure-devops',
+  'bitbucket',
+  'bitbucket-server',
+  'gitlab',
+]);
 const UNSUPPORTED_SOURCE =
   '*-Shell reviews support GitHub, Azure DevOps, Bitbucket Cloud, Bitbucket Data Center and GitLab sources';
 const COLLECTION_SCHEMA = 'threatlint.detect-xshell.collection/v1';
@@ -761,7 +767,7 @@ module.exports = {
   spawnCli,
   AGENT_ID,
   COLLECTION_SCHEMA,
-  // Frozen copies for the drift test: the providers a fleet scan accepts and the providers with a naming rule.
-  SCAN_PROVIDERS: Object.freeze([...SCAN_PROVIDERS]),
+  // For the drift test, both frozen: the providers a fleet scan accepts and the providers with a naming rule.
+  SCAN_PROVIDERS,
   NAMED_PROVIDERS: Object.freeze(Object.keys(FLEET_NAMING)),
 };

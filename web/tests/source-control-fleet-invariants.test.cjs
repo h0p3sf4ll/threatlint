@@ -631,7 +631,7 @@ describe('Feature: Fleet naming covers exactly the scan providers', () => {
         path.join(__dirname, '..', 'lib', 'two-shell-fleet.cjs'),
         'utf8',
       );
-      const listed = /const SCAN_PROVIDERS = \[([^\]]*)\]/
+      const listed = /const SCAN_PROVIDERS = Object\.freeze\(\[([^\]]*)\]\)/
         .exec(source)[1]
         .split(',')
         .map(item => item.trim().replace(/^'|'$/g, ''))
