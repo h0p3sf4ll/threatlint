@@ -179,6 +179,34 @@ describe('Feature: A custom host clone URL stays under the base URL and its cont
   }
 });
 
+describe('Feature: A Data Center personal project key that is a dot segment is refused', () => {
+  // A personal repository lives under ~USER, and its web URL is built as users/USER/repos/...
+  for (const key of ['~.', '~..']) {
+    it(
+      `Scenario: Given a Data Center listing whose repository has the personal project key ${key}, ` +
+        'when the connection is made, then SCM_INVALID_RESPONSE is thrown, nothing is listed and ' +
+        'Git never runs',
+      async t => {
+        const { manager, executions } = world(t, {
+          handle: url =>
+            url.pathname === '/bitbucket/rest/api/1.0/repos'
+              ? json({
+                  values: [{ id: 5, slug: 'svc', name: 'svc', project: { key } }],
+                  isLastPage: true,
+                })
+              : undefined,
+        });
+        await assert.rejects(
+          manager.connect({ provider: 'bitbucket-server', token: TOKEN, baseUrl: SERVER }),
+          { code: 'SCM_INVALID_RESPONSE' },
+        );
+        assert.deepEqual(executions, []);
+        assert.deepEqual(manager.list(), []);
+      },
+    );
+  }
+});
+
 /**
  * scm.cjs whose listing skips the clone URL check and whose GitHub normalizer builds its clone URL on a foreign host,
  * so only the check repeated in checkout stands between that URL and Git. allocations counts repository directories.
