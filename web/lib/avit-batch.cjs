@@ -11,6 +11,12 @@
  * ServiceNow, Git, and Semgrep work goes through the Python CLI so the Workbench and `/fp-review` behave
  * identically. Each AVIT gets its own report and its own closure; one AVIT failing does not stop the rest.
  * The report is not kept locally: it is attached to the AVIT, then its files and history entry are deleted.
+ *
+ * Production code imports only createAvitBatch (server.js) and parseBatchInput and avitExecution
+ * (avit-runs.cjs) from here. The re-exports redactSecrets (checkout-redaction.cjs), resolveOutcome,
+ * outcomeActions, terminalResult and avitRecordUrl (avit-review-policy.cjs), and errorOf, runCli, setupStatus,
+ * pythonPath and python (python-cli.cjs) are kept for tests and old imports; production code imports them from
+ * those modules. planBatch is used here and exported only for tests.
  */
 
 const { providerRequest } = require('./pipeline.cjs');

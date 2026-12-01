@@ -8,7 +8,18 @@
  * prompts. The upload itself is not kept; only redacted, bounded evidence reaches the report.
  *
  * This module only re-exports the import's public names, in their historical order, from the modules under
- * scan-import/ that own them. No module in that folder requires this one.
+ * scan-import/ that own them. No module in that folder requires this one:
+ * - vocabulary.cjs: the error type and refusal, shared limits, clipping and the first-use stage loader
+ * - redaction.cjs: secrets in text, credential headers in raw HTTP, supporting evidence
+ * - intake.cjs: detection by content and the full parse; PARSERS, its only source:format list, uses
+ *   parse-code-findings.cjs (code-level scanners, SARIF, ABAP, tickets, PDF) and parse-dast-mobile.cjs
+ *   (Invicti and MobSF)
+ * - model-triage.cjs: the batch prompt and the verdicts the model returns
+ * - report-markdown.cjs: the Finding Review report's title and Markdown
+ * - write-back.cjs: AVIT and reference mappings, the Semgrep shared-review bridge and the post planners
+ * - jobs.cjs: createScanImports, the job store that runs the stages and posts
+ * It is kept for tests, web/scripts/bench.cjs and old imports: no production module requires it, and
+ * production code imports each name from its own module (server.js takes createScanImports from jobs.cjs).
  */
 
 const { MAX_UPLOAD, NOT_TRIAGED, ScanImportError } = require('./scan-import/vocabulary.cjs');
