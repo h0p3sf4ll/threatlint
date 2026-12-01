@@ -34,7 +34,10 @@ function basicPairs(auth) {
   });
 }
 
-/** The scope's own credential values, longest first, so a secret that prefixes another leaves no tail. */
+/**
+ * The scope's own credential values, once each, sorted longest first. This is the one place they are sorted:
+ * withoutSecrets merges overlapping occurrences itself, so it takes them in any order.
+ */
 function scopeSecrets(scope) {
   const auths = [scope.auth, ...scope.roles.map(role => role.auth)];
   return auths
@@ -59,7 +62,8 @@ const secretNeedles = new WeakMap();
  * text with every secret replaced in one pass over the original text, so a marker already written is never rewritten.
  * Every occurrence of every secret is found, overlapping ones included, and each run of overlapping occurrences
  * becomes one marker: no credential keeps a visible head or tail when another one overlaps it. Occurrences that only
- * touch stay separate markers, as two separate echoes do.
+ * touch stay separate markers, as two separate echoes do. The secrets may come in any order and are not sorted
+ * here; scopeSecrets sorts them once, longest first.
  */
 function withoutSecrets(text, secrets) {
   const value = String(text ?? '');
@@ -118,8 +122,8 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
     const secrets = scopeSecrets(scope);
     const redact = value => redactValues(value, secrets);
     // A response is joined to its identity by its raw id only, so the redacted copy keeps every response's raw id.
-    // The raw identity keys the observed responses by the scope's own path and label, which the lookups below read;
-    // a credential that also appears in a path or label would otherwise make every lookup miss.
+    // The observed map is keyed by the raw identity's scope label and path, which the lookups below read; a
+    // credential that also appears in a path or label would otherwise make every lookup miss.
     const { identities, responses: rawResponses } = result;
     result = redact(result);
     if (Array.isArray(result.responses))
