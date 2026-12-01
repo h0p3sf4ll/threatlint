@@ -389,14 +389,7 @@ describe('Feature: copies of source facts in the Workbench client are tied to th
         differences.push(`${item.id}: ${client[item.id] ?? 'missing'}`);
     for (const id of Object.keys(client))
       if (!sourceEntry(id) && id !== 'auto') differences.push(`${id}: not catalogued`);
-    // Defect, pinned as it is today: the client shows "PDF report" for the scanner-neutral source and the raw id
-    // for CodeSonar, Datadog SAIST and OWASP ABAP. Correcting the client labels is a separate [behaviour] change.
-    assert.deepEqual(differences, [
-      'generic: PDF report',
-      'codesonar: missing',
-      'datadog-saist: missing',
-      'owasp-abap: missing',
-    ]);
+    assert.deepEqual(differences, []);
   });
   it('Scenario: Given the client job monogram table, when its keys are read, then each is a catalog id', () => {
     const table =

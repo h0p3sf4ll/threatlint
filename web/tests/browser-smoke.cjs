@@ -563,7 +563,7 @@ async function scanImport(page) {
     await page.locator('#scanimport-status').innerText(),
     /One finding has no completed model review/,
   );
-  assert.equal(await page.locator('#scanimport-job-eyebrow').innerText(), 'PDF REPORT IMPORT');
+  assert.equal(await page.locator('#scanimport-job-eyebrow').innerText(), 'SCANNER PDF IMPORT');
   assert.deepEqual(await page.locator('.scanimport-stats .stat-value').allInnerTexts(), [
     '3',
     '2',

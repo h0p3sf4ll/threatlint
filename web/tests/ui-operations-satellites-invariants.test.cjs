@@ -1094,24 +1094,22 @@ describe('Feature: scan-import jobs are labelled by their source', () => {
       .querySelectorAll('button')
       .find(item => item.getAttribute('aria-label') === `View import ${title}`);
 
-  // Defect, pinned as it is today: the scanner-neutral source is called "PDF report" where the
-  // catalogue says "Scanner PDF", and CodeSonar has no client label, so its raw id is shown.
   it(
     'Scenario: Given imports from generic and codesonar, when the history and each job are ' +
-      'shown, then they read "PDF report" and the raw id "codesonar"',
+      'shown, then they read the catalogue labels "Scanner PDF" and "CodeSonar"',
     async () => {
       const page = await labelsPage();
       const meta = page
         .node('scanimport-history')
         .querySelectorAll('p')
         .map(item => item.textContent.split(' · ')[0]);
-      assert.deepEqual(meta, ['PDF report', 'codesonar']);
+      assert.deepEqual(meta, ['Scanner PDF', 'CodeSonar']);
       const eyebrows = [];
       for (const job of jobs) {
         viewButton(page, job.title).click();
         eyebrows.push(page.node('scanimport-job-eyebrow').textContent);
       }
-      assert.deepEqual(eyebrows, ['PDF REPORT IMPORT', 'CODESONAR IMPORT']);
+      assert.deepEqual(eyebrows, ['SCANNER PDF IMPORT', 'CODESONAR IMPORT']);
     },
   );
 });
