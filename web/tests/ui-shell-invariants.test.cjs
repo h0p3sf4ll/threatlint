@@ -924,6 +924,25 @@ describe('Feature: session keys reach the shared context but no global and no st
   }
 
   it(
+    'Scenario: Given Claude Code or Codex is chosen in Settings, when the fields update, then ' +
+      'the API key field and its label carry the hidden class, and for Claude they do not',
+    async () => {
+      const f = await openSettings({ preferences: openai });
+      const hidden = () =>
+        ['api-key', 'api-key-label'].map(id => f.node(id).classList.contains('hidden'));
+      for (const [provider, expected] of [
+        ['claude-code', [true, true]],
+        ['claude', [false, false]],
+        ['codex', [true, true]],
+        ['openai', [false, false]],
+      ]) {
+        await chooseProvider(f, provider);
+        assert.deepEqual(hidden(), expected, provider);
+      }
+    },
+  );
+
+  it(
     'Scenario: Given a session API key, when context is requested, then the snapshot is ' +
       'frozen only at the top and carries the selected provider key and the socket',
     async () => {
