@@ -59,10 +59,16 @@ function extraDirectories(env = process.env, platform = process.platform) {
   return ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', path.join(os.homedir(), '.local/bin')];
 }
 
-function extendPath(env = process.env, platform = process.platform) {
+/**
+ * Merges the login shell's PATH, the inherited PATH and the usual install locations, once per process.
+ * { loginShell: false } skips the login-shell probe: the desktop passes it when desktop/user-path.cjs has
+ * already adopted the login shell's PATH, so createWorkbench's prepareProcess does not start the shell a
+ * second time. The two probes are separate because lib never imports desktop.
+ */
+function extendPath(env = process.env, platform = process.platform, { loginShell = true } = {}) {
   if (extended) return env.PATH;
   const parts = [];
-  if (platform !== 'win32' && !process.env.NODE_TEST_CONTEXT) {
+  if (loginShell && platform !== 'win32' && !process.env.NODE_TEST_CONTEXT) {
     const probe = spawnSync(env.SHELL || '/bin/zsh', ['-ilc', 'printf "__PATH__%s" "$PATH"'], {
       encoding: 'utf8',
       timeout: 5000,

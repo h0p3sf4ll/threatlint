@@ -536,6 +536,63 @@ describe('Feature: tests never spawn a login shell to extend PATH', () => {
       ]);
     },
   );
+
+  it(
+    'Scenario: Given loginShell false on linux outside tests, when PATH is extended, then no ' +
+      'probe runs and PATH keeps the inherited entries, then the extra directories that exist',
+    t => {
+      privateHome(t);
+      const shell = recordingShell('__PATH__/login/bin');
+      const systemEnv = loadSystemEnv(t, shell.spawnSync);
+      const env = {
+        PATH: joined('/existing/bin', '/other/bin', '/existing/bin'),
+        SHELL: '/bin/sh',
+      };
+      const returned = outsideTestContext(() =>
+        systemEnv.extendPath(env, 'linux', { loginShell: false }),
+      );
+      const expected = [
+        ...new Set(['/existing/bin', '/other/bin', ...existingExtras(systemEnv, env, 'linux')]),
+      ].join(path.delimiter);
+      assert.deepEqual(shell.probes, []);
+      assert.equal(env.PATH, expected);
+      assert.equal(returned, expected);
+    },
+  );
+
+  it(
+    'Scenario: Given PATH was extended with loginShell false, when the Workbench extends it ' +
+      'with the default options, then no probe runs and the passed environment keeps its PATH',
+    t => {
+      privateHome(t);
+      const shell = recordingShell('__PATH__/login/bin');
+      const systemEnv = loadSystemEnv(t, shell.spawnSync);
+      outsideTestContext(() => {
+        systemEnv.extendPath({ PATH: '/first/bin', SHELL: '/bin/sh' }, 'linux', {
+          loginShell: false,
+        });
+        const later = { PATH: '/later/bin', SHELL: '/bin/sh' };
+        assert.equal(systemEnv.extendPath(later, 'linux'), '/later/bin');
+        assert.equal(later.PATH, '/later/bin');
+      });
+      assert.deepEqual(shell.probes, []);
+    },
+  );
+
+  it(
+    'Scenario: Given win32 outside tests, when PATH is extended with loginShell true or false, ' +
+      'then no probe runs',
+    t => {
+      privateHome(t);
+      for (const loginShell of [true, false]) {
+        const shell = recordingShell('__PATH__/login/bin');
+        const systemEnv = loadSystemEnv(t, shell.spawnSync);
+        const env = { PATH: joined('win-a', 'win-b'), SHELL: '/bin/sh' };
+        outsideTestContext(() => systemEnv.extendPath(env, 'win32', { loginShell }));
+        assert.deepEqual(shell.probes, [], `loginShell ${loginShell}`);
+      }
+    },
+  );
 });
 
 describe('Feature: /api/config reports credentials and Semgrep from injected probes', () => {
