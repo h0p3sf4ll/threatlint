@@ -7,7 +7,7 @@
  */
 
 const { HttpError } = require('./http.cjs');
-const { AVIT_PATTERN, AVIT_QUERY_CHUNK } = require('./servicenow.cjs');
+const { AVIT_PATTERN, AVIT_QUERY_CHUNK, METRICS_PAGE_SIZE } = require('./servicenow.cjs');
 
 const chunked = (values, size = AVIT_QUERY_CHUNK) =>
   Array.from({ length: Math.ceil(values.length / size) }, (_, index) =>
@@ -26,6 +26,20 @@ function falsePositiveCodes(env = process.env) {
     state: env.THREATLINT_SNOW_FP_STATE || '3',
     substate: env.THREATLINT_SNOW_FP_SUBSTATE || '3',
   };
+}
+
+/**
+ * What a Table API page's headers say about the next one: the link header, the x-total-count total
+ * (null unless a whole number), and whether another page follows. The Table API applies page limits
+ * before ACL filtering, so a short visible page is not the end.
+ */
+function paginationState(headers, offset, pageSize = METRICS_PAGE_SIZE) {
+  const link = headers?.get?.('link') || '';
+  const totalHeader = headers?.get?.('x-total-count') || '';
+  const total = /^\d+$/.test(totalHeader) ? Number(totalHeader) : null;
+  const hasNext =
+    /<[^>]+>\s*;\s*rel="?next"?/i.test(link) || (total !== null && offset + pageSize < total);
+  return { link, total, hasNext };
 }
 
 function parseAvitNumbers(value) {
@@ -95,6 +109,7 @@ function reportFamily(number) {
 }
 
 module.exports = {
+  paginationState,
   falsePositiveCodes,
   METRICS_PAGE_MAX_BYTES,
   SYS_ID_PATTERN,

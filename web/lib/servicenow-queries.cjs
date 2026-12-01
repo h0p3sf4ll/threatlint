@@ -14,6 +14,7 @@ const {
   SYS_ID_PATTERN,
   fieldValue,
   falsePositiveCodes,
+  paginationState,
 } = require('./servicenow-records.cjs');
 
 // AVIT source-control context, resolved by ServiceNow form label (sys_documentation) because the underlying
@@ -299,17 +300,12 @@ async function fetchAvitPage(
       ),
     };
   });
-  const totalHeader = headers?.get?.('x-total-count') || '',
-    link = headers?.get?.('link') || '';
-  const total = /^\d+$/.test(totalHeader) ? Number(totalHeader) : null;
+  const { link, total, hasNext: hasMore } = paginationState(headers, offset);
   if (total === null && !link)
     throw new HttpError(
       'ServiceNow did not return AVIT pagination headers; retry after checking table access.',
       502,
     );
-  const hasMore =
-    /<[^>]+>\s*;\s*rel="?next"?/i.test(link) ||
-    (total !== null && offset + METRICS_PAGE_SIZE < total);
   return {
     items,
     filters: selected,

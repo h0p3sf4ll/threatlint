@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const { installExecFileFake } = require('./helpers/exec-file-fake.cjs');
 
 installExecFileFake(async file => assert.fail(`no CLI runs in this file (${file})`));
-const { falsePositiveCodes } = require('../lib/servicenow-records.cjs');
+const { falsePositiveCodes, paginationState } = require('../lib/servicenow-records.cjs');
 
 describe('Feature: the false-positive codes come from the environment at call time', () => {
   it('Scenario: Given no configured codes, when falsePositiveCodes runs, then state and substate are 3', () => {
@@ -40,5 +40,37 @@ describe('Feature: the false-positive codes come from the environment at call ti
     assert.equal(falsePositiveCodes().substate, '5');
     process.env.THREATLINT_SNOW_FP_SUBSTATE = '6';
     assert.equal(falsePositiveCodes().substate, '6');
+  });
+});
+
+const headers = values => ({ get: name => values[name] ?? null });
+const NEXT = '<https://fixture.service-now.com/api/now/table/x?sysparm_offset=100>;rel="next"';
+
+describe('Feature: a Table API page says whether another page follows', () => {
+  it('Scenario: Given a quoted or unquoted next link, when paginationState runs, then another page follows and the total is unknown', () => {
+    assert.deepEqual(paginationState(headers({ link: NEXT }), 0), {
+      link: NEXT,
+      total: null,
+      hasNext: true,
+    });
+    const unquoted = NEXT.replace('"next"', 'next');
+    assert.equal(paginationState(headers({ link: unquoted }), 0).hasNext, true);
+  });
+
+  it('Scenario: Given a total of 250 and pages of 100, when paginationState runs, then a page follows offset 100 and none follows offset 200', () => {
+    const page = headers({ 'x-total-count': '250' });
+    assert.deepEqual(paginationState(page, 100), { link: '', total: 250, hasNext: true });
+    assert.deepEqual(paginationState(page, 200), { link: '', total: 250, hasNext: false });
+    assert.equal(paginationState(page, 200, 25).hasNext, true);
+  });
+
+  it('Scenario: Given a total that is not a whole number, or headers without get, when paginationState runs, then nothing is known', () => {
+    assert.deepEqual(paginationState(headers({ 'x-total-count': 'abc' }), 0), {
+      link: '',
+      total: null,
+      hasNext: false,
+    });
+    assert.deepEqual(paginationState({}, 0), { link: '', total: null, hasNext: false });
+    assert.deepEqual(paginationState(undefined, 0), { link: '', total: null, hasNext: false });
   });
 });

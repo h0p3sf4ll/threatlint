@@ -14,7 +14,12 @@ const {
   METRICS_CREATION_LAG_MS,
 } = require('./servicenow.cjs');
 const { requestJson, accessToken } = require('./servicenow-client.cjs');
-const { METRICS_PAGE_MAX_BYTES, chunked, fieldValue } = require('./servicenow-records.cjs');
+const {
+  METRICS_PAGE_MAX_BYTES,
+  chunked,
+  fieldValue,
+  paginationState,
+} = require('./servicenow-records.cjs');
 
 const METRICS_QUERY_FIELDS = new Set([
   'number',
@@ -211,9 +216,7 @@ async function fetchAvitMetrics(
         });
       }
       // The Table API applies page limits before ACL filtering. A short visible page is not the end.
-      const link = responseHeaders?.get?.('link') || '';
-      const totalHeader = responseHeaders?.get?.('x-total-count') || '';
-      const total = /^\d+$/.test(totalHeader) ? Number(totalHeader) : null;
+      const { link, total, hasNext } = paginationState(responseHeaders, offset);
       if (!link && total === null)
         throw new HttpError(
           'ServiceNow did not return AVIT pagination headers; metrics were not updated.',
@@ -222,9 +225,6 @@ async function fetchAvitMetrics(
       if (total !== null && firstTotal !== null && total !== firstTotal)
         throw new HttpError('ServiceNow AVIT count changed during metrics sync; retry', 409);
       if (total !== null) firstTotal = total;
-      const hasNext =
-        /<[^>]+>\s*;\s*rel="?next"?/i.test(link) ||
-        (total !== null && offset + METRICS_PAGE_SIZE < total);
       if (!hasNext) break;
     }
   }
