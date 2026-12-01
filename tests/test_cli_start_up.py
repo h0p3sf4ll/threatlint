@@ -7,6 +7,7 @@ run in a child process with plugins disabled and a private home, and the child r
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import subprocess
@@ -14,30 +15,39 @@ import sys
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src"
+CLI_SOURCE = SRC / "threatlint" / "cli.py"
 
-# The module each command row's cli-level registration function imports when it runs.
-REGISTRAR_MODULES = (
-    "threatlint.guard",
-    "threatlint.ide",
-    "threatlint.avit_orchestrator",
-    "threatlint.aws_login",
-    "threatlint.ado_login",
-    "threatlint.bitbucket_login",
-    "threatlint.gitlab_login",
-    "threatlint.github_app",
-    "threatlint.semgrep_platform",
-    "threatlint.abap_scanner",
-    "threatlint.mobsf_ruleset",
-    "threatlint.setup_wizard",
-    "threatlint.sctask",
-    "threatlint.isst_cli",
-    "threatlint.sidekick.cli",
-    "threatlint.integrations.cli",
-    "threatlint.redteam.cli",
-    "threatlint.assurance.cli",
-    "threatlint.security_scanner.cli",
-    "threatlint.detect_xshell.cli",
-)
+
+def _imported_modules(function: ast.FunctionDef) -> list[str]:
+    """The threatlint modules a function imports in its body, absolute or relative to the threatlint package."""
+    modules = []
+    for node in ast.walk(function):
+        if isinstance(node, ast.Import):
+            modules += [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            modules.append(f"threatlint.{node.module}" if node.level else node.module)
+    return [name for name in modules if name.split(".")[0] == "threatlint"]
+
+
+def _registrar_modules() -> tuple[str, ...]:
+    """The module each command row's cli-level registration function imports when it runs, in table order.
+
+    Derived from cli._COMMANDS and the registrars cli.py defines, so a new row whose parser lives in a module of
+    its own joins both start-up pins below without an edit here. A registrar cli.py does not define is one it
+    imports at module level, so its module is loaded with cli and has nothing to pin.
+    """
+    from threatlint import cli
+
+    tree = ast.parse(CLI_SOURCE.read_text(encoding="utf-8"))
+    defined = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    modules = [
+        name
+        for row in cli._COMMANDS
+        if row.register in defined
+        for name in _imported_modules(defined[row.register])
+    ]
+    return tuple(dict.fromkeys(modules))
+
 
 _REPORT_MODULES = """
 import json, sys
@@ -84,11 +94,30 @@ def _modules_after(tmp_path: Path, *argv: str) -> set[str]:
     return set(json.loads(out.read_text(encoding="utf-8")))
 
 
+def test_given_the_command_table_when_registrar_modules_are_derived_then_no_row_escapes_the_derivation():
+    from threatlint import cli
+
+    tree = ast.parse(CLI_SOURCE.read_text(encoding="utf-8"))
+    defined = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+    imported = {
+        alias.asname or alias.name
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+    # A registrar cli.py does not define must be one it imports at module level, loaded with cli itself.
+    elsewhere = [row.register for row in cli._COMMANDS if row.register not in defined]
+    assert [name for name in elsewhere if name not in imported] == []
+    modules = _registrar_modules()
+    assert "threatlint.integrations.cli" in modules
+    assert all(module != "threatlint.cli" for module in modules)
+
+
 def test_given_a_fresh_process_when_threatlint_runs_bare_then_every_registrar_module_is_imported(
     tmp_path,
 ):
     modules = _modules_after(tmp_path)
-    assert [name for name in REGISTRAR_MODULES if name not in modules] == []
+    assert [name for name in _registrar_modules() if name not in modules] == []
 
 
 # Top-level help lists the fast commands from literal help lines, so it imports none of their parser
@@ -98,7 +127,7 @@ def test_given_a_fresh_process_when_top_level_help_prints_then_only_the_registry
 ):
     for flag in ("--help", "-h"):
         modules = _modules_after(tmp_path, flag)
-        assert [name for name in REGISTRAR_MODULES if name in modules] == [
+        assert [name for name in _registrar_modules() if name in modules] == [
             "threatlint.integrations.cli"
         ], flag
 
