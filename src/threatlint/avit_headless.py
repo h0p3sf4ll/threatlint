@@ -172,14 +172,11 @@ def _checkout(item: dict, args, repo: Path) -> dict[str, str]:
         return {}
     header, _source = sn.git_credential(target["scm"], target.get("organization", ""))
     if not header:
-        from .gitlab_login import login_hint  # noqa: PLC0415
+        from .scm import registry  # noqa: PLC0415
 
-        setup = {
-            "azure-devops": "threatlint ado login",
-            "bitbucket": f"threatlint bitbucket login --workspace {target.get('organization', '')}",
-            "bitbucket-server": f"threatlint bitbucket login --base-url {target.get('organization', '')}",
-            "gitlab": login_hint(target.get("organization", "")),
-        }.get(target["scm"], "threatlint github login")
+        # repository_target builds only targets an adapter owns; the GitHub default is unchanged but unreachable.
+        spec = registry.find(target["scm"]) or registry.spec_for("github")
+        setup = spec.login_hint(target.get("organization", ""))
         hint = ""
         if target["scm"] in ("bitbucket", "bitbucket-server"):
             from .bitbucket_login import environment_hint  # noqa: PLC0415
