@@ -1,10 +1,12 @@
-"""HTTPS openers that never send a credential on to another origin.
+"""HTTPS openers that keep the Authorization header from following a redirect to another origin.
 
 urllib's redirect handler copies every request header, Authorization included, to the redirect target.
 A request that carries a credential should go through an opener built here: no_redirect_opener, so a
 3xx surfaces as an HTTPError for the caller to explain instead of resending the credential elsewhere,
 or, for a download that a service may redirect to storage on another host,
-same_origin_authorization_opener, which follows the redirect without Authorization.
+same_origin_authorization_opener, which follows the redirect without Authorization. It removes only
+Authorization; any other credential header (x-api-key, PRIVATE-TOKEN, Cookie) is copied as urllib
+copies it, so such requests use no_redirect_opener.
 servicenow_checkout.ado_folder_download uses both: its folder listing refuses a redirect, and a file
 download follows one, carrying Authorization only within the same scheme and host.
 

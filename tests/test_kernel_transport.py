@@ -1,4 +1,5 @@
-"""Feature: threatlint.kernel.transport builds HTTPS openers that never send a credential elsewhere.
+"""Feature: threatlint.kernel.transport builds HTTPS openers that keep the Authorization header from
+following a redirect to another origin.
 
 Specification for the shared redirect refusal: one NoRedirect handler for every module that sends a
 credential, and no_redirect_opener(context) to build an opener from it. urllib copies Authorization to
