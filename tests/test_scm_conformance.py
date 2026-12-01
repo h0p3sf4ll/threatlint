@@ -1,0 +1,247 @@
+"""Feature: every SCM adapter keeps its targets, credentials and Git header on its own provider's hosts.
+
+One conformance suite, parametrized over threatlint.scm.registry.SCMS, with one fixture per adapter. A
+registered adapter without a fixture fails the suite. Credentials are synthetic and live in a private home;
+no keyring, gh login, az call or network is used.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from threatlint import ado_login, bitbucket_login as bl, github_app, github_repository as gh
+from threatlint import gitlab_login as gl, org_config
+from threatlint.scm import registry
+
+SRC = str(Path(__file__).resolve().parents[1] / "src")
+SECRET = "conformance-synthetic-secret-0123456789"
+REJECTED = "Repository authentication or read access was rejected."
+
+
+@dataclasses.dataclass(frozen=True)
+class Fixture:
+    alias_context: dict
+    """Fields every alias builds a target from, with alias_env set (no explicit instance URL)."""
+    alias_env: dict
+    context: dict
+    """Organization, project and repository for the canonical target."""
+    target: dict
+    own_env: Callable
+    """Configures this adapter's credential for the fixture instance through its environment variables."""
+    own_store: Callable
+    """Configures it through the adapter's saved-login store."""
+    other_instance: str
+    """An organization naming another instance or tenant of the same provider."""
+    same_kind: Callable
+    """Configures a credential (environment and store) only for other_instance."""
+    multi_host: bool
+    """True when a target can name another host of this provider (a self-hosted base URL)."""
+    same_kind_defect: str = ""
+    """Set when another tenant's credential is used today: 'Defect, pinned as it is today'."""
+
+
+FIXTURES: dict[str, Fixture] = {}
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    home = tmp_path / "profile"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("THREATLINT_HOME", str(tmp_path / "threatlint-home"))
+    monkeypatch.setenv("THREATLINT_NO_KEYRING", "1")
+    names = (
+        *ado_login.ENV_NAMES,
+        *org_config.ENV.values(),
+        *gh._TOKEN_ENV,
+        gl.ENV_TOKEN,
+        gl.ENV_URL,
+        bl.ENV_TOKEN,
+        bl.ENV_EMAIL,
+        bl.ENV_URL,
+        "THREATLINT_GITHUB_API_URL",
+    )
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(gh, "_gh_cli_token", lambda _hostname: "")
+    github_app.clear_cache()
+
+
+def no_tool(*_args, **_kwargs):
+    return ""
+
+
+def build(spec, tool, fields, *, organization=None):
+    return spec.build_target(
+        tool,
+        fields.get("organization", "") if organization is None else organization,
+        fields.get("project", ""),
+        fields.get("repository", ""),
+        "main",
+        error_type=ValueError,
+    )
+
+
+def check_owns_hosts(spec, fixture):
+    """git_host is https, ends in '/', and prefixes the clone and web URLs the adapter builds."""
+    target = build(spec, spec.canonical_tool, fixture.context)
+    host = spec.git_host(target["organization"])
+    assert host.startswith("https://") and host.endswith("/"), host
+    assert target["clone_url"].startswith(host), (host, target["clone_url"])
+    assert target["web_url"].startswith(host), (host, target["web_url"])
+
+
+IDS = list(registry.SCMS)
+
+
+def test_given_the_registry_when_the_suite_is_collected_then_every_adapter_has_exactly_one_fixture():
+    assert sorted(FIXTURES) == sorted(registry.SCMS)
+
+
+@pytest.mark.parametrize("scm_id", IDS)
+def test_given_each_alias_when_a_target_is_built_then_it_carries_the_adapter_id(
+    scm_id, monkeypatch
+):
+    spec, fixture = registry.SCMS[scm_id], FIXTURES[scm_id]
+    for name, value in fixture.alias_env.items():
+        monkeypatch.setenv(name, value)
+    assert spec.canonical_tool in spec.aliases
+    for alias in spec.aliases:
+        assert alias == alias.strip().lower()
+        assert registry.for_tool(alias.upper()) is spec
+        assert build(spec, alias, fixture.alias_context)["scm"] == scm_id
+
+
+@pytest.mark.parametrize("scm_id", IDS)
+def test_given_a_target_when_rebuilt_from_its_own_fields_with_the_canonical_tool_then_it_is_identical(
+    scm_id,
+):
+    spec, fixture = registry.SCMS[scm_id], FIXTURES[scm_id]
+    target = build(spec, spec.canonical_tool, fixture.context)
+    assert target == fixture.target
+    again = spec.build_target(
+        spec.canonical_tool,
+        target["organization"],
+        target["project"],
+        target["name"],
+        target["branch"],
+        error_type=ValueError,
+    )
+    assert again == target
+
+
+@pytest.mark.parametrize("scm_id", IDS)
+def test_given_a_target_when_its_git_host_is_asked_then_the_adapter_owns_every_url_it_built(scm_id):
+    check_owns_hosts(registry.SCMS[scm_id], FIXTURES[scm_id])
+
+
+@pytest.mark.parametrize("scm_id", IDS)
+def test_given_an_adapter_whose_git_host_is_another_adapters_when_checked_then_the_suite_fails(
+    scm_id,
+):
+    spec, fixture = registry.SCMS[scm_id], FIXTURES[scm_id]
+    organization = build(spec, spec.canonical_tool, fixture.context)["organization"]
+    own = spec.git_host(organization)
+    for other in registry.SCMS.values():
+        if other is spec or other.git_host(organization) == own:
+            continue
+        with pytest.raises(AssertionError):
+            check_owns_hosts(dataclasses.replace(spec, git_host=other.git_host), fixture)
+
+
+@pytest.mark.parametrize("scm_id", IDS)
+def test_given_no_credential_anywhere_when_the_credential_is_read_then_it_is_empty(scm_id):
+    spec, fixture = registry.SCMS[scm_id], FIXTURES[scm_id]
+    organization = build(spec, spec.canonical_tool, fixture.context)["organization"]
+    assert spec.credential(organization, run_tool=no_tool) == ("", "")
+
+
+@pytest.mark.parametrize("way", ["own_env", "own_store"])
+@pytest.mark.parametrize("scm_id", IDS)
+def test_given_its_own_credential_when_the_credential_is_read_then_a_header_is_returned(
+    scm_id, way, monkeypatch
+):
+    spec, fixture = registry.SCMS[scm_id], FIXTURES[scm_id]
+    getattr(fixture, way)(monkeypatch)
+    organization = build(spec, spec.canonical_tool, fixture.context)["organization"]
+    header, source = spec.credential(organization, run_tool=no_tool)
+    assert header and source and SECRET not in header
+
+
+@pytest.mark.parametrize(
+    "scm_id,other_id", [(one, other) for one in IDS for other in IDS if one != other]
+)
+def test_given_credentials_for_another_adapter_only_when_this_one_reads_then_it_is_empty(
+    scm_id, other_id, monkeypatch
+):
+    spec, fixture, other = registry.SCMS[scm_id], FIXTURES[scm_id], FIXTURES[other_id]
+    other.own_env(monkeypatch)
+    other.own_store(monkeypatch)
+    organization = build(spec, spec.canonical_tool, fixture.context)["organization"]
+    assert spec.credential(organization, run_tool=no_tool) == ("", "")
+
+
+@pytest.mark.parametrize("scm_id", IDS)
+def test_given_a_credential_for_another_instance_only_when_this_one_reads_then_it_is_empty(
+    scm_id, monkeypatch
+):
+    spec, fixture = registry.SCMS[scm_id], FIXTURES[scm_id]
+    fixture.same_kind(monkeypatch)
+    organization = build(spec, spec.canonical_tool, fixture.context)["organization"]
+    header, _source = spec.credential(organization, run_tool=no_tool)
+    if fixture.same_kind_defect:
+        assert header, fixture.same_kind_defect
+    else:
+        assert header == ""
+    if fixture.multi_host:
+        other_clone = build(
+            spec, spec.canonical_tool, fixture.context, organization=fixture.other_instance
+        )["clone_url"]
+        assert not other_clone.startswith(spec.git_host(organization))
+
+
+@pytest.mark.parametrize("scm_id", IDS)
+def test_given_the_auth_failure_hint_when_read_then_it_starts_with_the_shared_sentence(scm_id):
+    hint = registry.SCMS[scm_id].auth_failure_hint
+    assert hint.startswith(REJECTED + " ") and SECRET not in hint
+
+
+@pytest.mark.parametrize("scm_id", IDS)
+def test_given_the_login_hint_when_read_then_it_names_a_registered_threatlint_command(scm_id):
+    from threatlint import cli
+
+    names = {name for command in cli._COMMANDS for group in command.names for name in group}
+    spec, fixture = registry.SCMS[scm_id], FIXTURES[scm_id]
+    organization = build(spec, spec.canonical_tool, fixture.context)["organization"]
+    words = spec.login_hint(organization).split()
+    assert words[0] == "threatlint" and words[1] in names
+
+
+@pytest.mark.parametrize("scm_id", IDS)
+def test_given_a_fresh_interpreter_when_the_adapter_module_is_imported_then_no_login_or_caller_loads(
+    scm_id,
+):
+    module = registry.SCMS[scm_id].build_target.__module__
+    code = (
+        "import re, sys\n"
+        "pattern = re.compile(r'threatlint\\.(\\w+_login|github_repository|github_app|avit_\\w+|servicenow)$')\n"
+        f"import {module}\n"
+        "print(sorted(m for m in sys.modules if pattern.match(m)))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "PYTHONPATH": SRC},
+        timeout=120,
+    )
+    assert result.stdout.strip() == "[]"
