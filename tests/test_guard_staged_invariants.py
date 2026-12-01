@@ -49,7 +49,8 @@ def repo(tmp_path, monkeypatch):
     return work
 
 
-def _guard(capsys, **overrides):
+def _guard_and_warnings(capsys, **overrides):
+    """The exit code, each finding's path and rule, and what the command wrote to standard error."""
     options = {
         "hook": False,
         "list_rules": False,
@@ -61,8 +62,14 @@ def _guard(capsys, **overrides):
     }
     options.update(overrides)
     code = guard.cmd_guard(SimpleNamespace(**options))
-    findings = json.loads(capsys.readouterr().out)["findings"]
-    return code, [(finding["path"], finding["rule_id"]) for finding in findings]
+    captured = capsys.readouterr()
+    findings = json.loads(captured.out)["findings"]
+    return code, [(finding["path"], finding["rule_id"]) for finding in findings], captured.err
+
+
+def _guard(capsys, **overrides):
+    code, findings, _warnings = _guard_and_warnings(capsys, **overrides)
+    return code, findings
 
 
 def test_given_a_staged_file_with_a_finding_when_guarded_then_it_is_reported(repo, capsys):
@@ -189,6 +196,42 @@ def test_given_a_staged_entry_larger_than_the_limit_behind_a_link_outside_when_g
     assert _guard(capsys) == (0, [(os.path.join("conf", "small.env"), "TL-SECRET-AWS")])
 
 
+def test_given_a_staged_secret_whose_path_now_leads_to_a_folder_outside_when_guarded_then_the_staged_content_is_scanned(
+    repo, capsys, symlink
+):
+    _write(repo / "conf" / "app.env", AWS_LINE)
+    _git("add", "conf/app.env")
+    (repo.parent / "home" / "app.env").mkdir(parents=True)
+    _swap_for_link(repo / "conf", repo.parent / "home", symlink)
+
+    assert _guard(capsys) == (0, [(os.path.join("conf", "app.env"), "TL-SECRET-AWS")])
+
+
+def test_given_git_cannot_read_a_staged_entry_behind_a_link_outside_when_guarded_then_the_unread_path_is_named(
+    repo, capsys, symlink, monkeypatch
+):
+    _write(repo / "conf" / "app.env", AWS_LINE)
+    _write(repo / "app.py")
+    _git("add", "conf/app.env", "app.py")
+    _swap_for_link(repo / "conf", repo.parent / "home", symlink)
+    real_git = cli._git
+
+    def failing_size(arguments, cwd):
+        if arguments[:2] == ["cat-file", "-s"]:
+            raise subprocess.CalledProcessError(128, ["git", *arguments])
+        return real_git(arguments, cwd)
+
+    monkeypatch.setattr(cli, "_git", failing_size)
+
+    assert _guard_and_warnings(capsys) == (
+        0,
+        [("app.py", "TL-PY-EVAL")],
+        "threatlint guard: could not read the staged content of "
+        + os.path.join("conf", "app.env")
+        + "; it was not scanned\n",
+    )
+
+
 def _junction(link, target):
     """A Windows directory junction, which Git for Windows treats as an ordinary folder."""
     import _winapi
@@ -290,6 +333,21 @@ def test_given_a_top_level_that_is_not_a_folder_here_and_no_way_up_when_the_root
     _git_answers(monkeypatch, OTHER_STYLE_TOP, "")
 
     assert cli._repository_root() == os.getcwd()
+
+
+@pytest.mark.skipif(
+    os.name != "nt", reason="only Windows takes a path without a drive from the current drive"
+)
+def test_given_a_top_level_without_a_drive_that_happens_to_exist_when_the_root_is_found_then_it_is_not_trusted(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "work" / "sub").mkdir(parents=True)
+    decoy = tmp_path / "decoy"
+    decoy.mkdir()
+    monkeypatch.chdir(tmp_path / "work" / "sub")
+    _git_answers(monkeypatch, os.path.splitdrive(decoy.as_posix())[1], "../")
+
+    assert cli._repository_root() == os.path.dirname(os.getcwd())
 
 
 def test_given_a_usable_top_level_when_the_root_is_found_then_it_is_returned_as_printed(

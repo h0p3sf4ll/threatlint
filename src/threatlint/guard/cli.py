@@ -56,10 +56,11 @@ def _repository_root(cwd: str | None = None) -> str:
 
     A git built for another path style (MSYS2 or Cygwin git under a native Windows Python) prints a top level such
     as /c/Users/... that cannot be opened here. The relative way up from the working folder means the same in every
-    git build, so it is used whenever the printed top level is not a folder here.
+    git build, so it is used whenever the printed top level is not a full path to a folder here.
     """
     top = _git(["rev-parse", "--show-toplevel"], cwd).rstrip("\r\n")
-    if os.path.isdir(top):
+    # Windows takes a path without a drive or share from the current drive, where it may name some other folder.
+    if os.path.isdir(top) and (os.name != "nt" or os.path.splitdrive(top)[0]):
         return top
     up = _git(["rev-parse", "--show-cdup"], cwd).rstrip("\r\n")
     return os.path.abspath(os.path.join(cwd or os.curdir, up))
@@ -78,36 +79,39 @@ def _staged_paths(names: list[str], root: str) -> list[str]:
 def _staged_blob(name: str, root: str) -> bytes | None:
     """The content git staged for ``name`` when it is a regular file of a scannable size, else None.
 
-    A staged link (mode 120000) or embedded repository (160000) has no content to scan, and an entry git cannot
-    read is skipped as an unreadable file is.
+    A staged link (mode 120000) or embedded repository (160000) has no content to scan. An answer from git that
+    cannot be read raises OSError, ValueError or CalledProcessError.
     """
-    try:
-        listing = _git(["ls-files", "--stage", "-z", "--", f":(top,literal){name}"], root)
-        for entry in listing.split("\0"):
-            fields, _, listed = entry.partition("\t")
-            mode, object_id, stage = (fields.split(" ") + ["", "", ""])[:3]
-            if listed == name and stage == "0" and mode in ("100644", "100755"):
-                if int(_git(["cat-file", "-s", object_id], root)) > scanning.MAX_FILE_BYTES:
-                    return None
-                return subprocess.run(
-                    ["git", "cat-file", "blob", object_id],
-                    cwd=root,
-                    capture_output=True,
-                    check=True,
-                ).stdout
-    except (OSError, ValueError, subprocess.CalledProcessError):
-        pass
+    listing = _git(["ls-files", "--stage", "-z", "--", f":(top,literal){name}"], root)
+    for entry in filter(None, listing.split("\0")):
+        fields, _, listed = entry.partition("\t")
+        mode, object_id, stage = fields.split(" ")
+        if listed == name and stage == "0" and mode in ("100644", "100755"):
+            if int(_git(["cat-file", "-s", object_id], root)) > scanning.MAX_FILE_BYTES:
+                return None
+            # Bytes, not _git's text: the caller decodes them as a working-tree file is decoded.
+            return subprocess.run(
+                ["git", "cat-file", "blob", object_id], cwd=root, capture_output=True, check=True
+            ).stdout
     return None
 
 
-def _scan_staged_content(entries: list[tuple[str, str]], root: str) -> list[Finding]:
+def _scan_staged_blobs(entries: list[tuple[str, str]], root: str) -> list[Finding]:
     """Findings in the content git staged for each (name, path) pair, reported under the path."""
     findings: list[Finding] = []
     for name, path in entries:
         shown = Path(path)
         if not scanning._scannable(shown):
             continue
-        blob = _staged_blob(name, root)
+        try:
+            blob = _staged_blob(name, root)
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            # This file is certainly part of the commit, so say that it went unread.
+            print(
+                f"threatlint guard: could not read the staged content of {shown}; it was not scanned",
+                file=sys.stderr,
+            )
+            continue
         if blob is not None:
             findings.extend(scanning.scan_text(blob.decode("utf-8", errors="replace"), str(shown)))
     return findings
@@ -118,9 +122,11 @@ def _scan_staged() -> list[Finding] | None:
 
     - Names come from git with diff.relative off, so each one is relative to the repository root.
     - Away from the root each name is joined to it, so the staged file is read and not a namesake here.
-    - A name that is a folder here (a link to one, or an embedded repository) is left out: git stages no folders.
     - A path that leads outside the repository is never read: when git staged a regular file there (through a
-      Windows junction, or in a folder since swapped for a link), its staged content is scanned under that path.
+      Windows junction, or in a folder since swapped for a link), its staged content is scanned under that path,
+      and if git cannot produce that content the path is named on standard error.
+    - A name inside the repository that is a folder here (a link to one, or an embedded repository) is left out:
+      git stages no folders.
     - Nothing staged falls back to scanning the current directory (docs/ide.md).
     """
     try:
@@ -135,13 +141,12 @@ def _scan_staged() -> list[Finding] | None:
     inside: list[str] = []
     outside: list[tuple[str, str]] = []
     for name, path in zip(names, staged):
-        if os.path.isdir(path):
-            continue
-        if bounds.contains(path):
-            inside.append(path)
-        else:
+        if not bounds.contains(path):
             outside.append((name, path))
-    return scan_paths(inside, root=root) + _scan_staged_content(outside, root)
+        elif not os.path.isdir(path):
+            inside.append(path)
+    # The inside paths were bounded just above, so they are scanned as named.
+    return scan_paths(inside) + _scan_staged_blobs(outside, root)
 
 
 def run_hook(stdin_text: str) -> int:
