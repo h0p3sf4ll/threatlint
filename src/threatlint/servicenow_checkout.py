@@ -483,7 +483,7 @@ def ado_folder_download(target, directory, file_path, *, git_credential, error_t
                 {"scopePath": folder, "recursionLevel": "OneLevel"}, "application/json", refusing
             )
         except urllib.error.HTTPError as exc:
-            if exc.code not in transport.REDIRECT_STATUSES:
+            if not transport.refused_redirect(exc):
                 raise
             exc.close()
             raise _ListingRedirected(exc.code) from None

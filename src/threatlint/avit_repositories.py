@@ -231,10 +231,10 @@ def repository_removed(target: dict[str, str]) -> bool:
             f"https://dev.azure.com/{quote(target['organization'])}/_apis/git/repositories?api-version=7.1"
         ).get("value", [])
     except urllib.error.URLError as exc:
-        if isinstance(exc, urllib.error.HTTPError) and exc.code in transport.REDIRECT_STATUSES:
+        if status := transport.refused_redirect(exc):
             raise ResolveError(
                 f"Azure DevOps redirected the repository listing for {target['organization']} "
-                f"(HTTP {exc.code}) and the credential was not sent on; cannot confirm removal"
+                f"(HTTP {status}) and the credential was not sent on; cannot confirm removal"
             ) from exc
         raise ResolveError(f"Could not list {target['organization']} repositories: {exc}") from exc
     if len(repos) == 0:

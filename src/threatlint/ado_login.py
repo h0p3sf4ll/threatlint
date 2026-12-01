@@ -74,7 +74,7 @@ def validate(organization: str, pat: str, opener=_urlopen) -> None:
                     f"Azure DevOps did not accept the PAT for {organization}. {PAT_HELP}"
                 )
     except urllib.error.HTTPError as exc:
-        if exc.code in transport.REDIRECT_STATUSES:
+        if transport.refused_redirect(exc):
             raise AdoLoginError(
                 f"Azure DevOps redirected the PAT check (HTTP {exc.code}) and the PAT was not sent on"
             ) from exc

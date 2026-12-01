@@ -106,7 +106,6 @@ def _open(request, timeout):
 
 
 def _stream_turn(base_url: str, model: str, messages: list[dict], api_key: str) -> _StreamTurn:
-    import urllib.error
     import urllib.request as _req
 
     from threatlint.kernel import transport
@@ -135,9 +134,9 @@ def _stream_turn(base_url: str, model: str, messages: list[dict], api_key: str) 
                 for line in lines:
                     turn.feed_line(line)
     except (OSError, http.client.HTTPException) as exc:
-        if isinstance(exc, urllib.error.HTTPError) and exc.code in transport.REDIRECT_STATUSES:
+        if status := transport.refused_redirect(exc):
             raise RuntimeError(
-                f"Model request failed: the model server answered with a redirect (HTTP {exc.code}), "
+                f"Model request failed: the model server answered with a redirect (HTTP {status}), "
                 "which is not followed"
             ) from exc
         raise RuntimeError(f"Model request failed: {exc}") from exc

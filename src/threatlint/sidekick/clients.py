@@ -64,7 +64,7 @@ def _http(
             with opener.open(request, timeout=timeout) as response:
                 return response.status, dict(response.headers), response.read()
         except urllib.error.HTTPError as exc:
-            if exc.code in transport.REDIRECT_STATUSES:
+            if transport.refused_redirect(exc):
                 exc.close()
                 raise _Redirected(
                     f"HTTP {exc.code} from {urllib.parse.urlsplit(url).netloc}: "
