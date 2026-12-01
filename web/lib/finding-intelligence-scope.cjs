@@ -9,6 +9,10 @@
  * routes and MCP tools always have, and repoPathOf runs only once the record exists. Refusals are HttpError
  * 404; the HTTP routes send that status and the MCP envelope reports only the message, so both transports
  * keep their wording. Only the store's existing reads are used: getFinding, getComposite and snapshot.
+ *
+ * The overview applies the same rule without these helpers: finding-intelligence-overview.cjs lists a
+ * finding, a scan or a chain only when matchesScope finds its recorded repository is the selected one, and
+ * a chain only when all its contributors are listed too.
  */
 const { HttpError } = require('./http.cjs');
 
