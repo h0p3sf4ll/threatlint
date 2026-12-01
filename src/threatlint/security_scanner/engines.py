@@ -53,8 +53,9 @@ class EngineSpec:
     # applies(files) returns (profile, status fields, not-applicable detail). When it is set, the
     # engine runs only for a snapshot it applies to, and its runner also receives the profile.
     applies: Callable[[dict], tuple[dict | None, dict, str]] | None = None
-    # finish(provenance, reviewed exceptions, profile) returns status fields merged after a run.
-    finish: Callable[[dict, int | None, dict | None], dict] | None = None
+    # finish(provenance, profile) returns status fields merged after a run. The reviewed-exception
+    # count is already in the provenance (reviewedExceptions) when the engine applied any.
+    finish: Callable[[dict, dict | None], dict] | None = None
     # The credentials this adapter itself resolves and adds to its environment. Nothing enforces
     # this at run time; only the conformance suite (tests/test_scanner_engine_conformance.py)
     # checks it. tool_env() still passes on every exported variable, credentials included, to
@@ -422,14 +423,14 @@ def _applies_mobsf(files: dict) -> tuple[dict | None, dict, str]:
     return profile, {"platforms": profile["platforms"]}, ""
 
 
-def _finish_semgrep(provenance: dict, _excepted: int | None, _profile: dict | None) -> dict:
+def _finish_semgrep(provenance: dict, _profile: dict | None) -> dict:
     return {
         "mode": provenance.get("engineMode", "unrecorded"),
         "descriptor": provenance.get("descriptor", "Semgrep engine mode not recorded"),
     }
 
 
-def _finish_mobsf(_provenance: dict, _excepted: int | None, profile: dict | None) -> dict:
+def _finish_mobsf(_provenance: dict, profile: dict | None) -> dict:
     platforms = ", ".join(profile["platforms"])
     return {
         "detail": f"Scanned {platforms} source with Threatlint's reviewed ruleset; matches require review."
@@ -606,7 +607,9 @@ def external_scans(
                     )
                     # The fallback serves only injected runners: every adapter sets provenance.
                     # Semgrep's version is in its scan output; the others' comes from a version
-                    # call the runner did not make, so it is recorded as unknown.
+                    # call the runner did not make, so it is recorded as unknown. A new engine
+                    # whose scan output carries its version adds its name to this comparison
+                    # (CONTRIBUTING, "Add a scanner engine"); it is not a spec flag on purpose.
                     status["provenance"] = getattr(
                         completed,
                         "provenance",
@@ -617,7 +620,7 @@ def external_scans(
                     if excepted is not None:
                         status["provenance"]["reviewedExceptions"] = excepted
                     if spec.finish is not None:
-                        status.update(spec.finish(status["provenance"], excepted, profile))
+                        status.update(spec.finish(status["provenance"], profile))
             except EngineUnavailable as exc:
                 status.update(status="unavailable", detail=str(exc))
             except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):

@@ -6,6 +6,7 @@ default engine, and the shared conformance every adapter must pass. No scanner i
 """
 
 import dataclasses
+import inspect
 import json
 import os
 import subprocess
@@ -439,6 +440,16 @@ def test_given_a_cancelled_runner_when_each_engine_scans_then_cancellation_propa
 
     with pytest.raises(ScannerCancelled):
         engines.external_scans(SNAPSHOT, [name], runner=runner, which=lambda n: "/synthetic/" + n)
+
+
+@pytest.mark.parametrize(
+    "name", [name for name in engines.ENGINE_IDS if engines.ENGINES[name].finish]
+)
+def test_given_an_engine_with_finish_when_its_parameters_are_read_then_they_are_provenance_and_profile(
+    name,
+):
+    parameters = inspect.signature(engines.ENGINES[name].finish).parameters
+    assert len(parameters) == 2, list(parameters)
 
 
 @pytest.mark.parametrize("name", engines.ENGINE_IDS)
