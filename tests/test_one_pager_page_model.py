@@ -429,6 +429,45 @@ def test_given_a_hostile_disposition_when_drawn_then_the_pdf_title_escapes_it():
     )
 
 
+# -- A long disposition: the verdict badge grows with it and leaves the chips less room -------------
+
+
+def _long_disposition(extra: int) -> str:
+    """CONSERVATIVE with a disposition of TRUE POSITIVE and `extra` characters in parentheses."""
+    return _with_disposition("TRUE POSITIVE (" + "x" * extra + ")")
+
+
+def _chip_room(report: str) -> float:
+    """The width _header gives the chips beside the verdict badge of this report's page."""
+    badge = one_pager._encode(one_pager.summary(report)["disposition"])
+    badge_width = one_pager._spaced_width(badge, "B", 9.4, 0.6) + 22
+    return one_pager._PAGE_W - one_pager._RIGHT - (one_pager._LEFT + badge_width + 9) - 16
+
+
+def _first_extra_leaving_no_room() -> int:
+    """The fewest extra characters for which the badge leaves the chips a negative width."""
+    return next(extra for extra in range(400) if _chip_room(_long_disposition(extra)) < 0)
+
+
+def _shortest_crashing_extra() -> int | None:
+    for extra in range(400):
+        try:
+            one_pager.build(_long_disposition(extra))
+        except ZeroDivisionError:
+            return extra
+    return None
+
+
+# Defect, pinned as it is today: once the badge leaves the chips a negative width, _wrap divides by the
+# zero width of an emptied word, so the shortest such disposition makes build raise; one shorter renders.
+def test_given_the_shortest_disposition_that_leaves_the_chips_no_room_when_built_then_it_divides_by_zero():
+    extra = _shortest_crashing_extra()
+    assert extra is not None and extra == _first_extra_leaving_no_room()
+    assert one_pager.build(_long_disposition(extra - 1)).startswith(b"%PDF-")
+    with pytest.raises(ZeroDivisionError):
+        one_pager.build(_long_disposition(extra))
+
+
 # -- Command line: exit 3 for no finding, 1 for an unknown one, with the message on stderr ---------
 
 
