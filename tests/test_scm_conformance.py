@@ -44,6 +44,9 @@ class Fixture:
     """Configures a credential (environment and store) only for other_instance."""
     multi_host: bool
     """True when a target can name another host of this provider (a self-hosted base URL)."""
+    env_names: tuple[str, ...]
+    """Every environment variable this adapter's credential, host or hints read. The isolated fixture clears
+    them for every scenario, so a real credential on the machine never reaches the suite."""
     same_kind_defect: str = ""
     """Set when another tenant's credential is used today: 'Defect, pinned as it is today'."""
 
@@ -146,6 +149,7 @@ FIXTURES: dict[str, Fixture] = {
         other_instance=GITLAB_OTHER,
         same_kind=_gitlab_other_instance,
         multi_host=True,
+        env_names=(gl.ENV_TOKEN, gl.ENV_URL),
     ),
     "bitbucket": Fixture(
         alias_context={"organization": "acme", "repository": "store"},
@@ -165,6 +169,7 @@ FIXTURES: dict[str, Fixture] = {
         other_instance="other",
         same_kind=_cloud_other_workspace,
         multi_host=False,
+        env_names=(bl.ENV_TOKEN, bl.ENV_EMAIL, bl.ENV_URL),
     ),
     "bitbucket-server": Fixture(
         alias_context={"project": "PAY", "repository": "billing"},
@@ -184,6 +189,7 @@ FIXTURES: dict[str, Fixture] = {
         other_instance=DC_OTHER,
         same_kind=_server_other_instance,
         multi_host=True,
+        env_names=(bl.ENV_TOKEN, bl.ENV_EMAIL, bl.ENV_URL),
     ),
     "azure-devops": Fixture(
         alias_context={"organization": "contoso", "project": "Platform", "repository": "api"},
@@ -203,6 +209,7 @@ FIXTURES: dict[str, Fixture] = {
         other_instance="fabrikam",
         same_kind=_ado_other_organization,
         multi_host=False,
+        env_names=ado_login.ENV_NAMES,
         same_kind_defect=(
             "Defect, pinned as it is today: with no az login, the PAT saved for fabrikam is sent "
             "for contoso. Every organization shares the dev.azure.com header host."
@@ -226,8 +233,16 @@ FIXTURES: dict[str, Fixture] = {
         other_instance="acme",
         same_kind=_github_other_host,
         multi_host=False,
+        env_names=(*gh._TOKEN_ENV, "THREATLINT_GITHUB_API_URL"),
     ),
 }
+
+
+# Read by every adapter's login module (the AWS Parameter Store settings), so cleared for all of them.
+SHARED_ENV = tuple(org_config.ENV.values())
+ISOLATED_ENV = tuple(
+    dict.fromkeys((*SHARED_ENV, *(name for row in FIXTURES.values() for name in row.env_names)))
+)
 
 
 @pytest.fixture(autouse=True)
@@ -238,18 +253,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("THREATLINT_HOME", str(tmp_path / "threatlint-home"))
     monkeypatch.setenv("THREATLINT_NO_KEYRING", "1")
-    names = (
-        *ado_login.ENV_NAMES,
-        *org_config.ENV.values(),
-        *gh._TOKEN_ENV,
-        gl.ENV_TOKEN,
-        gl.ENV_URL,
-        bl.ENV_TOKEN,
-        bl.ENV_EMAIL,
-        bl.ENV_URL,
-        "THREATLINT_GITHUB_API_URL",
-    )
-    for name in names:
+    for name in ISOLATED_ENV:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(gh, "_gh_cli_token", lambda _hostname: "")
     github_app.clear_cache()
@@ -284,6 +288,18 @@ IDS = list(registry.SCMS)
 
 def test_given_the_registry_when_the_suite_is_collected_then_every_adapter_has_exactly_one_fixture():
     assert sorted(FIXTURES) == sorted(registry.SCMS)
+
+
+@pytest.mark.parametrize("scm_id", IDS)
+def test_given_each_fixture_when_its_environment_is_listed_then_it_names_variables_the_suite_clears(
+    scm_id,
+):
+    names = FIXTURES[scm_id].env_names
+    assert names, (
+        f"{scm_id}: list the environment variables the adapter reads in its fixture's env_names"
+    )
+    assert all(isinstance(name, str) and name for name in names)
+    assert set(names) <= set(ISOLATED_ENV)
 
 
 @pytest.mark.parametrize("scm_id", IDS)
