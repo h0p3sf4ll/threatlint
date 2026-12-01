@@ -467,3 +467,18 @@ def test_given_a_symlink_to_a_file_outside_named_on_the_command_line_when_guarde
         0,
         [("config.env", "TL-SECRET-AWS")],
     )
+
+
+def test_given_a_committed_link_replaced_by_a_staged_file_when_guarded_then_the_file_is_read(
+    repo, capsys, symlink
+):
+    _write(repo / "real.txt", "x=1\n")
+    symlink(repo / "app.env", repo / "real.txt")
+    _git("add", "app.env", "real.txt")
+    _git(*IDENTITY, "commit", "-q", "-m", "a link")
+    (repo / "app.env").unlink()
+    _write(repo / "app.env", AWS_LINE)
+    _write(repo / "other.py", "x = 1\n")
+    _git("add", "app.env", "other.py")
+
+    assert _guard(capsys) == (0, [("app.env", "TL-SECRET-AWS")])
