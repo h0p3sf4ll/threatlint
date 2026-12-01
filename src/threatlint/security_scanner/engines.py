@@ -338,19 +338,11 @@ def _run_semgrep(root: str, profile: dict | None = None):
     return completed
 
 
-def run_engine(engine: str, root: str, profile: dict | None = None):
+def _run_trivy(root: str, profile: dict | None = None):
+    """Trivy adapter: one environment copy serves its scan and its version call."""
     from threatlint.tls import tool_env
 
-    engine_spec(engine)
-    if engine == "semgrep":
-        return _run_semgrep(root, profile)
     environment = tool_env()
-    if engine == "mobsf":
-        from . import mobile
-
-        completed, provenance = mobile.run(root, profile or {"platforms": []}, _run)
-        completed.provenance = provenance
-        return completed
     # Do not interpret a scanned repository's trivy.yaml or .trivyignore as trusted scanner policy.
     with tempfile.TemporaryDirectory(prefix="threatlint-trivy-policy-") as directory:
         config = Path(directory) / "config.yaml"
@@ -385,11 +377,24 @@ def run_engine(engine: str, root: str, profile: dict | None = None):
                 version = metadata.stdout
         except (OSError, ValueError, subprocess.SubprocessError):
             pass  # Missing provenance is explicit, never fabricated from the current time.
-        completed.provenance = engine_provenance(engine, version)
+        completed.provenance = engine_provenance("trivy", version)
         completed.provenance["reviewedExceptions"] = sum(
             len(entries) for entries in policy.values()
         )
         return completed
+
+
+def run_engine(engine: str, root: str, profile: dict | None = None):
+    engine_spec(engine)
+    if engine == "semgrep":
+        return _run_semgrep(root, profile)
+    if engine == "mobsf":
+        from . import mobile
+
+        completed, provenance = mobile.run(root, profile or {"platforms": []}, _run)
+        completed.provenance = provenance
+        return completed
+    return _run_trivy(root, profile)
 
 
 def engine_provenance(engine: str, output: str) -> dict:
