@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from threatlint import bounded_work
 from threatlint.inspection_batch import run_inspections
 from threatlint.skills import agent_contracts, agent_prompt, skill_map
 
@@ -60,7 +61,19 @@ def test_failure_drains_inflight_work_before_returning(monkeypatch):
     release = threading.Event()
     started = threading.Event()
     finished = threading.Event()
+    failure_seen = threading.Event()
     observed = []
+    real_wait = bounded_work.wait
+
+    def wait(futures, **kwargs):
+        # The peer may finish only once the batch has seen the failure: if it finished first, its success would
+        # admit the third call before the failure stops admission, an ordering the test must not leave to chance.
+        done = real_wait(futures, **kwargs)
+        if any(future.exception() for future in done.done):
+            failure_seen.set()
+        return done
+
+    monkeypatch.setattr(bounded_work, "wait", wait)
 
     def execute(_root, _name, args):
         observed.append(args["index"])
@@ -75,6 +88,7 @@ def test_failure_drains_inflight_work_before_returning(monkeypatch):
         pending = pool.submit(run_inspections, calls(3), ".", execute, lambda _: None)
         assert started.wait(5)
         assert not pending.done()
+        assert failure_seen.wait(5)
         release.set()
         with pytest.raises(RuntimeError, match="fixture failure"):
             pending.result(timeout=5)
