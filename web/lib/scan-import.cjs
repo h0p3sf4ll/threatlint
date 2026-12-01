@@ -48,8 +48,6 @@ const REQUEST_LIMIT = 3000;
 const RESPONSE_LIMIT = 4000;
 const TEXT_LIMIT = 4000;
 const MAX_JOBS = 200;
-// Labels by source id, in catalog order (web/lib/scan-sources.cjs).
-const SOURCES = Object.fromEntries(SCAN_SOURCES.map(item => [item.id, item.label]));
 // Code-level sources: findings carry a file and line, and post back to the tool they came from.
 const CODE_SOURCES = new Set(SCAN_SOURCES.filter(item => item.codeLevel).map(item => item.id));
 const SOURCE_TOOL = { defectdojo: 'dojo', sonarqube: 'sonar' };
@@ -1990,24 +1988,27 @@ function counts(findings, verdicts) {
 }
 
 function reportTitle(parsed, summary, uploadedAt = new Date()) {
-  entryFor(parsed.source);
+  const entry = entryFor(parsed.source);
   const date = parsed.scanDate || uploadedAt.toISOString().slice(0, 10);
   const tally = summary
     ? `(${summary.total} finding${summary.total === 1 ? '' : 's'}: ${summary.tp} TP / ${summary.fp} FP; ${summary.unverified || 0} unverified TP)`
     : `(${parsed.findings.length} finding${parsed.findings.length === 1 ? '' : 's'})`;
-  if (parsed.source === 'mobsf')
-    return `Finding Review: MobSF — ${parsed.app.name}${parsed.app.version ? ` ${parsed.app.version}` : ''} (${parsed.app.platform}) — ${date} ${tally}`;
-  if (CODE_SOURCES.has(parsed.source) || parsed.source === 'generic')
-    return `Finding Review: ${SOURCES[parsed.source]} — ${parsed.target || 'unknown target'} — ${date} ${tally}`;
-  return `Finding Review: Invicti DAST — ${parsed.host || 'unknown target'} — ${date} ${tally}`;
+  const subject =
+    entry.subject === 'app'
+      ? `${parsed.app.name}${parsed.app.version ? ` ${parsed.app.version}` : ''} (${parsed.app.platform})`
+      : entry.subject === 'host'
+        ? parsed.host || 'unknown target'
+        : parsed.target || 'unknown target';
+  return `Finding Review: ${entry.titleLabel} — ${subject} — ${date} ${tally}`;
 }
 
-function findingSection(finding, verdict, scanner) {
+function findingSection(finding, verdict, entry) {
+  const scanner = entry.label;
   verdict = { ...verdict, ...dispositionState(verdict.disposition, verdict.unverified) };
   const scannerLine = [
     finding.scannerSeverity,
     finding.certainty && `certainty ${finding.certainty}`,
-    finding.source === 'invicti' || finding.url
+    entry.reportsScannerConfirmation || finding.url
       ? finding.confirmed
         ? 'confirmed by the scanner'
         : 'not confirmed by the scanner'
@@ -2236,10 +2237,7 @@ function reportMarkdown(
   if (!parsed.findings.length)
     lines.push('The report contains no findings to triage (no findings).');
   for (const finding of parsed.findings)
-    lines.push(
-      findingSection({ ...finding, source: parsed.source }, verdicts.get(finding.id), scanner),
-      '',
-    );
+    lines.push(findingSection(finding, verdicts.get(finding.id), entry), '');
   lines.push(
     '## Residual Risk',
     '',
