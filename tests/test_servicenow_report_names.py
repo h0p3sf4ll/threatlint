@@ -7,6 +7,7 @@ each rule accepts; this file specifies where the rules live and how they relate.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 
 import pytest
@@ -79,6 +80,16 @@ FAMILY_PATTERN = (
 
 def test_given_an_avit_when_its_report_family_is_built_then_the_pattern_is_the_recorded_literal():
     assert names.report_family(AVIT).pattern == FAMILY_PATTERN
+
+
+def test_given_the_fp_review_stem_when_report_family_inserts_its_rest_unescaped_then_it_is_literal():
+    # report_family puts the rest of FP_REVIEW_STEM into its pattern without re.escape, to keep the pinned
+    # text above; this holds its comment that the rest holds no regex syntax. re.escape also escapes a
+    # hyphen, which is literal outside a character class, so the rest may hold hyphens and nothing else.
+    assert names.FP_REVIEW_STEM.startswith("-threatlint-")
+    inserted = names.FP_REVIEW_STEM.removeprefix("-threatlint-")
+    assert inserted and re.escape(inserted.replace("-", "")) == inserted.replace("-", "")
+    assert re.fullmatch(inserted, inserted) and not re.fullmatch(inserted, inserted.upper())
 
 
 def test_given_a_number_and_extension_when_a_name_is_produced_then_it_is_the_fixed_name():
