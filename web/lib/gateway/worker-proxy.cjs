@@ -14,6 +14,22 @@ const HANDSHAKE_HEADERS = Object.freeze([
   'sec-websocket-protocol',
   'sec-websocket-extensions',
 ]);
+/**
+ * Client headers a worker never receives: a proxy credential and Proxy-Connection, and headers a server
+ * may trust for the caller's address or for the request's URL. Hop-by-hop and framing headers (Connection,
+ * Upgrade, Sec-WebSocket-*, Content-Length, Transfer-Encoding, TE, Keep-Alive, Expect, Trailer) still pass.
+ */
+const DROPPED_CLIENT_HEADERS = Object.freeze([
+  'proxy-authorization',
+  'proxy-connection',
+  'x-real-ip',
+  'x-client-ip',
+  'true-client-ip',
+  'cf-connecting-ip',
+  'x-original-url',
+  'x-rewrite-url',
+  'x-original-host',
+]);
 /** Worker reply headers the browser never receives over HTTP: cookies and a report-only policy. */
 const DROPPED_REPLY_HEADERS = Object.freeze(['set-cookie', 'content-security-policy-report-only']);
 
@@ -37,10 +53,10 @@ function relayedHeaders(reply, securityHeaders) {
  * The gateway's two proxies to a signed-in profile's worker: forward (HTTP, the last middleware before
  * the error handler) and upgrade (the server's WebSocket upgrade listener). Both lease the worker,
  * check the session and role again after the lease. workerHeaders strips Cookie, Authorization,
- * Forwarded/X-Forwarded-* and the client's X-Threatlint-* headers, adds the worker's own token as
- * X-Threatlint-Worker, and rewrites Host (and Origin, when the client sent one) to the worker's
- * loopback address. Every other client header, hop-by-hop and proxy headers included, passes
- * through to the worker as it does today (pinned in web/tests/gateway-boundary-pins.test.cjs).
+ * Forwarded/X-Forwarded-*, the client's X-Threatlint-* headers and DROPPED_CLIENT_HEADERS, adds the
+ * worker's own token as X-Threatlint-Worker, and rewrites Host (and Origin, when the client sent one)
+ * to the worker's loopback address. Every other client header, hop-by-hop headers included, passes
+ * through to the worker (pinned in web/tests/gateway-boundary-pins.test.cjs).
  * A WebSocket is tracked for the tunnel sweep before the worker is leased, and its 101 reply carries
  * only the worker's HANDSHAKE_HEADERS.
  * An HTTP reply is relayed through relayedHeaders. allowed(req) is the gateway's origin guard, origin
@@ -63,6 +79,7 @@ function createWorkerProxy({
     };
     delete headers.cookie;
     delete headers.authorization;
+    for (const key of DROPPED_CLIENT_HEADERS) delete headers[key];
     for (const key of Object.keys(headers))
       if (/^(forwarded|x-forwarded-|x-threatlint-(?!worker$))/.test(key)) delete headers[key];
     if (headers.origin) headers.origin = `http://127.0.0.1:${worker.workerPort}`;

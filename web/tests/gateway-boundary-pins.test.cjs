@@ -25,6 +25,18 @@ const COMPANIES = [{ slug: 'acme', name: 'Acme', auth0OrganizationId: 'org_Acme1
 const WORKER_TOKEN = 'fixture-boundary-worker-token';
 const WORKER_PORT = 3000;
 const REFUSED = JSON.stringify({ error: 'Use the configured same-origin web app' });
+/** Client headers that a worker never receives: a proxy credential, and headers a server may trust for the caller's address or the request's URL. */
+const WORKER_NEVER_RECEIVES = Object.freeze({
+  'Proxy-Authorization': 'Basic Zml4dHVyZTpmaXh0dXJl',
+  'Proxy-Connection': 'keep-alive',
+  'X-Real-IP': '203.0.113.9',
+  'X-Client-IP': '203.0.113.10',
+  'True-Client-IP': '203.0.113.11',
+  'CF-Connecting-IP': '203.0.113.12',
+  'X-Original-URL': '/internal/activity',
+  'X-Rewrite-URL': '/internal/activity',
+  'X-Original-Host': 'evil.example',
+});
 
 function deferred() {
   let resolve, reject;
@@ -416,7 +428,7 @@ describe('Feature: the origin guard refuses look-alike hosts and origins', () =>
 });
 
 describe('Feature: the worker proxy rewrites request headers exactly as today', () => {
-  it("Scenario: Given a signed-in request with forwarding variants, look-alike Threatlint headers and hop-by-hop headers, when it is proxied, then forwarded* and x-threatlint-* (except the gateway's worker token) are removed and the other headers reach the worker unchanged", async t => {
+  it("Scenario: Given a signed-in request with forwarding variants, look-alike Threatlint headers, proxy credentials, client-address and URL-override headers and hop-by-hop headers, when it is proxied, then forwarded*, x-threatlint-* (except the gateway's worker token), the proxy, client-address and URL-override headers are removed and the hop-by-hop headers reach the worker unchanged", async t => {
     const gateway = await startGateway(t);
     const alice = await gateway.login('github|alice');
     const response = await gateway.raw('GET', '/api/agents', {
@@ -428,12 +440,9 @@ describe('Feature: the worker proxy rewrites request headers exactly as today', 
       'X-Threatlint-Worker-Token': 'look-alike',
       'X-THREATLINT-WORKER': 'forged-worker-token',
       'X-Threatlint-User': 'github|boss',
-      'X-Real-IP': '203.0.113.9',
-      'Proxy-Authorization': 'Basic Zml4dHVyZTpmaXh0dXJl',
-      'Proxy-Connection': 'keep-alive',
+      ...WORKER_NEVER_RECEIVES,
       'Keep-Alive': 'timeout=5',
       TE: 'trailers',
-      'X-Original-URL': '/internal/activity',
     });
     assert.equal(response.status, 200);
     assert.equal(gateway.seen.http.length, 1);
@@ -446,19 +455,37 @@ describe('Feature: the worker proxy rewrites request headers exactly as today', 
       'x-threatlint-workerx',
       'x-threatlint-worker-token',
       'x-threatlint-user',
+      ...Object.keys(WORKER_NEVER_RECEIVES).map(header => header.toLowerCase()),
     ])
       assert.equal(received[name], undefined, `${name} reached the worker`);
     assert.equal(received['x-threatlint-worker'], WORKER_TOKEN);
     assert.equal(received.host, `127.0.0.1:${WORKER_PORT}`);
     assert.equal(received.origin, undefined, 'no Origin is added when the browser sent none');
-    // Today these pass through to the worker unchanged; the gateway strips only the names above.
-    assert.equal(received['x-real-ip'], '203.0.113.9');
-    assert.equal(received['proxy-authorization'], 'Basic Zml4dHVyZTpmaXh0dXJl');
-    assert.equal(received['proxy-connection'], 'keep-alive');
+    // Pinned as it is today: hop-by-hop and framing headers pass through; the handshake and the body
+    // framing depend on them, so stripping them needs a real browser to prove.
     assert.equal(received['keep-alive'], 'timeout=5');
     assert.equal(received.te, 'trailers');
-    assert.equal(received['x-original-url'], '/internal/activity');
     assert.equal(received.connection, 'close');
+  });
+
+  it('Scenario: Given a signed-in WebSocket upgrade with proxy credentials, client-address and URL-override headers, when it is relayed, then the worker receives none of them and still gets the handshake headers', async t => {
+    const gateway = await startGateway(t);
+    const alice = await gateway.login('github|alice');
+    const response = await gateway.upgrade('/', {
+      Cookie: alice.cookie,
+      Origin: gateway.origin,
+      ...WORKER_NEVER_RECEIVES,
+    });
+    assert.equal(response.status, 101);
+    assert.equal(gateway.seen.upgrades.length, 1);
+    const received = gateway.seen.upgrades[0];
+    for (const name of Object.keys(WORKER_NEVER_RECEIVES).map(header => header.toLowerCase()))
+      assert.equal(received[name], undefined, `${name} reached the worker`);
+    assert.equal(received.upgrade, 'websocket');
+    assert.match(received.connection, /upgrade/i);
+    assert.equal(received['sec-websocket-version'], '13');
+    assert.equal(received['sec-websocket-key'], Buffer.from('fixture-ws-key16').toString('base64'));
+    assert.equal(received['x-threatlint-worker'], WORKER_TOKEN);
   });
 });
 
