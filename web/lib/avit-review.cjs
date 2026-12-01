@@ -239,7 +239,6 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
           ? 'Attaching the report and adding the true-positive work note'
           : 'No change for this disposition',
     );
-    // Not cancellable: once ServiceNow writes start, they finish so an AVIT is never left half-updated.
     const createFixPr =
       prepareFix && preparation?.status === 'ready' && disposition === 'TRUE POSITIVE';
     const resolved = await cli(
