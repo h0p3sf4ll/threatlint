@@ -288,9 +288,6 @@ def default_base() -> str:
     return saved[0] if len(saved) == 1 else DEFAULT_BASE
 
 
-PLACEHOLDER = "<your GitLab instance URL>"
-
-
 def login_hint(base_url: str = "") -> str:
     """The setup command for an instance: `threatlint gitlab login` for GitLab.com (or no base), whose host is fixed.
 
@@ -298,7 +295,8 @@ def login_hint(base_url: str = "") -> str:
     be sent there. So `--base-url` names an instance only when the operator configured it, which is server_base():
     THREATLINT_GITLAB_URL, or else the one saved Self-Managed or Dedicated instance. Only the operator sets either;
     default_base adds nothing but GitLab.com, and _environment_instance nothing but THREATLINT_GITLAB_URL. Any other
-    instance, and every instance when none is configured, gets PLACEHOLDER."""
+    instance, and every instance when none is configured, gets the adapter's SERVER_PLACEHOLDER, read from
+    threatlint.scm.gitlab when needed so that loading this module loads no SCM adapter."""
     text = str(base_url or "").strip()
     try:
         key = normalize_base(text) if text else DEFAULT_BASE
@@ -310,7 +308,11 @@ def login_hint(base_url: str = "") -> str:
         configured = server_base()
     except GitLabLoginError:
         configured = ""
-    return f"threatlint gitlab login --base-url {key if key and key == configured else PLACEHOLDER}"
+    if key and key == configured:
+        return f"threatlint gitlab login --base-url {key}"
+    from threatlint.scm.gitlab import SERVER_PLACEHOLDER  # noqa: PLC0415 - the CLI loads no SCM adapter
+
+    return f"threatlint gitlab login --base-url {SERVER_PLACEHOLDER}"
 
 
 def logout(*, base_url: str = "") -> int:

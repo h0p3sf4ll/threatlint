@@ -237,8 +237,7 @@ NOTE = "The AVIT named this server: check that it is yours before you save a tok
 
 
 def test_given_the_self_hosted_adapters_when_their_placeholders_are_read_then_each_declares_its_own():
-    from threatlint import gitlab_login
-    from threatlint.scm import bitbucket
+    from threatlint.scm import bitbucket, gitlab
 
     declared = {scm_id: one.server_placeholder for scm_id, one in registry.SCMS.items()}
     assert declared == {
@@ -246,7 +245,7 @@ def test_given_the_self_hosted_adapters_when_their_placeholders_are_read_then_ea
         "azure-devops": "",
         "bitbucket": "",
         "bitbucket-server": bitbucket.SERVER_PLACEHOLDER,
-        "gitlab": gitlab_login.PLACEHOLDER,
+        "gitlab": gitlab.SERVER_PLACEHOLDER,
     }
 
 
