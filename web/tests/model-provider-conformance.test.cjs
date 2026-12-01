@@ -386,7 +386,7 @@ describe('Feature: protocol dispatch', () => {
 });
 
 describe('Feature: prompt-cache markers stay on the Messages protocol', () => {
-  it('Scenario: Given each HTTP provider and a stubbed fetch when runModel runs then only a messages provider sends cache_control, as one marker on the system block', async t => {
+  it('Scenario: Given each HTTP provider and a stubbed fetch when runModel runs then only a messages provider sends cache_control, as one marker on the system block, and only daybreak sends access_programs', async t => {
     const original = global.fetch;
     t.after(() => {
       global.fetch = original;
@@ -405,6 +405,12 @@ describe('Feature: prompt-cache markers stay on the Messages protocol', () => {
       };
       await runModel(runArgs(resolve(provider))).catch(() => {});
       assert.ok(bodies.length >= 1, provider);
+      // The Daybreak access program is opt-in: no other provider, whatever its protocol, sends it to its host.
+      assert.deepEqual(
+        bodies[0].access_programs,
+        provider === 'daybreak' ? { cyber: 'daybreak_blue' } : undefined,
+        `${provider} access_programs`,
+      );
       if (protocol === 'messages') {
         assert.equal(countMarkers(bodies[0].system), 1, provider);
         assert.match(
