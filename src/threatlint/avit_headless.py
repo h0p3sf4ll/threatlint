@@ -324,7 +324,9 @@ def _sanitize(plan: ReviewPlan, draft: str) -> tuple[str, int]:
     return redact_secrets(draft, plan.repo, plan.file_path, plan.source)
 
 
-def _investigate(plan: ReviewPlan, call: ModelCall, followups: dict[str, int], draft: str):
+def _investigate(
+    plan: ReviewPlan, call: ModelCall, followups: dict[str, int], draft: str
+) -> tuple[str, dict, int]:
     """Evidence and fix readiness with up to two follow-ups per phase: (draft, readiness, redacted count)."""
     from .avit_evidence import assess_review  # noqa: PLC0415
 
