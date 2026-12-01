@@ -6,6 +6,7 @@ default engine, and the shared conformance every adapter must pass. No scanner i
 """
 
 import dataclasses
+import json
 
 import pytest
 
@@ -53,3 +54,20 @@ def test_given_each_spec_when_checked_then_its_categories_are_a_known_non_empty_
     assert isinstance(spec.categories, tuple) and spec.categories
     assert set(spec.categories) <= CATEGORIES
     assert spec.executable and isinstance(spec.install_hint, str)
+
+
+@pytest.mark.parametrize("name", IDS)
+def test_given_each_spec_when_provenance_is_read_then_its_own_rule_pack_and_version_key_apply(
+    name,
+):
+    spec = engines.ENGINES[name]
+    output = json.dumps({spec.version_key: "1.2.3", "other": "4.5.6", "token": "never-display"})
+    provenance = engines.engine_provenance(name, output)
+    assert provenance["engineVersion"] == "1.2.3"
+    assert provenance["rulePack"] == {
+        "source": spec.rule_pack,
+        "revision": "unrecorded",
+        "pinned": False,
+    }
+    assert ("databases" in provenance) is bool(spec.databases)
+    assert "never-display" not in json.dumps(provenance)

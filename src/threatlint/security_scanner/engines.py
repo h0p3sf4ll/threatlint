@@ -33,15 +33,35 @@ class EngineSpec:
     id: str
     categories: tuple[str, ...]
     executable: str
+    rule_pack: str
+    # The key holding the engine version in the JSON engine_provenance reads.
+    version_key: str
     install_hint: str = ""
+    # Database records that engine_provenance keeps from that JSON (non-secret fields only).
+    databases: tuple[str, ...] = ()
 
 
-SEMGREP = EngineSpec(id="semgrep", categories=("sast",), executable="semgrep")
-TRIVY = EngineSpec(id="trivy", categories=("sca", "secrets", "iac"), executable="trivy")
+SEMGREP = EngineSpec(
+    id="semgrep",
+    categories=("sast",),
+    executable="semgrep",
+    rule_pack="p/security-audit",
+    version_key="version",
+)
+TRIVY = EngineSpec(
+    id="trivy",
+    categories=("sca", "secrets", "iac"),
+    executable="trivy",
+    rule_pack="Trivy built-in checks",
+    version_key="Version",
+    databases=("VulnerabilityDB", "JavaDB", "CheckBundle"),
+)
 MOBSF = EngineSpec(
     id="mobsf",
     categories=("sast",),
     executable="mobsfscan",
+    rule_pack="Trivy built-in checks",
+    version_key="Version",
     install_hint=" Install it with `pip install mobsfscan`.",
 )
 # Read-only, in status order. There is no register() and no default engine.
@@ -370,11 +390,11 @@ def run_engine(engine: str, root: str, profile: dict | None = None):
 
 def engine_provenance(engine: str, output: str) -> dict:
     """Retain only non-secret version/database fields from engine-owned output."""
-    engine_spec(engine)
+    spec = engine_spec(engine)
     provenance = {
         "engineVersion": "unrecorded",
         "rulePack": {
-            "source": "p/security-audit" if engine == "semgrep" else "Trivy built-in checks",
+            "source": spec.rule_pack,
             "revision": "unrecorded",
             "pinned": False,
         },
@@ -383,14 +403,14 @@ def engine_provenance(engine: str, output: str) -> dict:
         payload = json.loads(output)
         if not isinstance(payload, dict):
             return provenance
-        version = payload.get("version" if engine == "semgrep" else "Version")
+        version = payload.get(spec.version_key)
         if isinstance(version, str) and re.fullmatch(
             r"[vV]?\d+(?:\.\d+){1,3}(?:[-+][A-Za-z0-9.-]+)?", version
         ):
             provenance["engineVersion"] = version
-        if engine == "trivy":
+        if spec.databases:
             provenance["databases"] = {}
-            for name in ("VulnerabilityDB", "JavaDB", "CheckBundle"):
+            for name in spec.databases:
                 database = payload.get(name)
                 if not isinstance(database, dict):
                     continue
