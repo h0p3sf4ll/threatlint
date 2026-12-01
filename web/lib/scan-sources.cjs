@@ -6,7 +6,10 @@
  * credentials. Parsing stays in scan-import.cjs: PARSERS is the only list of source:format pairs and detect() keeps
  * the detection order.
  *
- * Every field is data that something routes on, so none is display text only:
+ * label and writeBack are routing data: something downstream chooses a path from them. The other fields are copied
+ * verbatim into reports and prompts, or choose their wording, and the goldens (tests/scan-source-golden.test.cjs)
+ * pin the result; selectable and sarifChoice decide only which sources the Report format select and the SARIF hint
+ * offer:
  *   label        report.source.scanner, the job title, the "Original finding" scanner and, when a finding has no
  *                scanner of its own, its "**Scanner origin**". routes/triage.cjs and public/app.js choose the
  *                false-positive tuning path (and the SonarQube credential) from that origin by pattern, so a label
