@@ -48,6 +48,26 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
+/**
+ * Awaits a deferred that a scenario waits on, or fails after ms with a message that names what was awaited.
+ * A gate registered in the wrong order or a limiter shared between gateways can stop the awaited step from
+ * ever happening; the scenario then fails by name instead of hanging the file.
+ */
+async function within(promise, awaited, ms = 10_000) {
+  let timer;
+  const deadline = new Promise((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`Gave up after ${ms} ms waiting for ${awaited}`)),
+      ms,
+    );
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function listen(server, port = 0) {
   return new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
 }
@@ -785,7 +805,7 @@ describe('Feature: the second check after the lease and the proxy failure paths'
     const alice = await gateway.login('github|alice');
     const held = gateway.hold(alice.user.id);
     const pending = gateway.call('/api/agents', { cookie: alice.cookie });
-    await held.entered;
+    await within(held.entered, 'workers.acquire to start for the request');
     const logout = await gateway.call('/auth/logout', { method: 'POST', cookie: alice.cookie });
     assert.equal(logout.status, 200);
     held.release();
@@ -806,7 +826,7 @@ describe('Feature: the second check after the lease and the proxy failure paths'
     const alice = await gateway.login('github|alice');
     const held = gateway.hold(alice.user.id);
     const pending = gateway.upgrade('/', { Cookie: alice.cookie, Origin: gateway.origin });
-    await held.entered;
+    await within(held.entered, 'workers.acquire to start for the upgrade');
     clock.offset = 120_000;
     held.release();
     const response = await pending;
@@ -823,7 +843,7 @@ describe('Feature: the second check after the lease and the proxy failure paths'
       member = await gateway.login('github|member', { organizationId: 'org_Acme123' });
     const held = gateway.hold(member.user.id);
     const pending = openSocket(gateway.origin, member.cookie);
-    await held.entered;
+    await within(held.entered, 'workers.acquire to start for the upgrade');
     removeInStore(gateway, admin, 'github|member');
     let timer;
     const outcome = await Promise.race([
@@ -887,7 +907,7 @@ describe('Feature: the second check after the lease and the proxy failure paths'
     });
     request.on('error', () => {});
     request.end();
-    await held.entered;
+    await within(held.entered, 'workers.acquire to start for the request');
     request.destroy();
     await new Promise(resolve => setTimeout(resolve, 50));
     held.release();
@@ -924,7 +944,7 @@ describe('Feature: the gateway shuts down in a fixed order', () => {
       workersClose: () => workersGate.promise,
     });
     const pending = gateway.signIn(gateway.provider.issue({ subject: 'github|alice' }));
-    await entered.promise;
+    await within(entered.promise, 'the sign-in to reach Auth0 userinfo');
     assert.equal(signal.aborted, false);
     const closing = gateway.web.close();
     assert.equal(signal.aborted, true, 'authShutdown aborted the SDK fetch synchronously');
@@ -982,7 +1002,7 @@ describe('Feature: the gateway shuts down in a fixed order', () => {
         json: { subject: 'github|member', role: 'viewer' },
       })
       .catch(() => null);
-    await stalled.promise;
+    await within(stalled.promise, 'the member change to reach Management');
     const closing = gateway.web.close();
     await new Promise(resolve => setTimeout(resolve, 100));
     assert.deepEqual(gateway.seen.events, [], 'workers.close waited for the operation');
@@ -1141,7 +1161,7 @@ describe('Feature: each gateway has its own sign-in rate limiter', () => {
       [0, 1, 2, 3].map(index => first.signIn(token(`github|pending${index}`))),
     );
     try {
-      await four.promise;
+      await within(four.promise, 'four sign-ins to reach Auth0 userinfo');
       assert.equal((await first.signIn(token('github|fifth'))).status, 429);
       assert.equal((await second.login('github|elsewhere')).status, 200);
     } finally {
