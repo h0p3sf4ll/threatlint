@@ -112,8 +112,8 @@ function validateMetricsScope(input) {
   throw new HttpError('Choose AVIT numbers or a scoped ServiceNow filter before syncing metrics');
 }
 
-/** The AVIT fields a metrics snapshot keeps. */
-const METRICS_FIELDS = [
+/** The AVIT fields a metrics snapshot keeps. Frozen: every sync shares this one array. */
+const METRICS_FIELDS = Object.freeze([
   'sys_id',
   'number',
   'short_description',
@@ -137,13 +137,13 @@ const METRICS_FIELDS = [
   'u_repository',
   'repository',
   'u_security_finding_source',
-];
+]);
 
 /**
  * The state of one metrics sync, shared by every scope query.
  * @typedef {object} MetricsSync
  * @property {Date} cutoff Records created after this are refused.
- * @property {string[]} fields The fields requested and kept.
+ * @property {readonly string[]} fields The fields requested and kept: the frozen METRICS_FIELDS.
  * @property {Map<string, { id: string, sysId: string, fields: object }>} items AVITs by sys_id.
  * @property {Set<string>} numbers The AVIT numbers already kept.
  */
@@ -272,6 +272,7 @@ async function fetchAvitMetrics(
 }
 
 module.exports = {
+  METRICS_FIELDS,
   validateMetricsScope,
   metricsCutoff,
   scopeQueries,

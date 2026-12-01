@@ -213,4 +213,39 @@ describe('Feature: the metrics sync is named stages over its state', () => {
     assert.equal(metrics.nextMetricsPage(single, page({ 'x-total-count': '100' }), 0), false);
     assert.equal(single.firstTotal, 100);
   });
+
+  it('Scenario: Given one sync whose state tries to change the shared field list, when the next sync runs, then the change was refused and it requests the same fields', async () => {
+    const requested = [];
+    const fetchImpl = async url => {
+      const body = url.endsWith('/oauth_token.do')
+        ? { access_token: 'fixture-token' }
+        : { result: [row('AVIT0000001', SYS_ID)] };
+      if (!url.endsWith('/oauth_token.do'))
+        requested.push(new URL(url).searchParams.get('sysparm_fields'));
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: name => (name === 'x-total-count' ? '1' : null) },
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+      };
+    };
+    const syncOnce = () =>
+      metrics.fetchAvitMetrics(
+        { instance: 'https://example.service-now.com', clientId: 'id', clientSecret: 'secret' },
+        {
+          scope: { type: 'avits', avits: ['AVIT0000001'] },
+          fetchImpl,
+          now: Date.parse('2026-01-02T00:00:00Z'),
+        },
+      );
+    const original = [...metrics.METRICS_FIELDS];
+    await syncOnce();
+    const state = { ...sync(), fields: metrics.METRICS_FIELDS };
+    assert.throws(() => state.fields.push('password'), TypeError);
+    assert.throws(() => state.fields.splice(0, 1), TypeError);
+    await syncOnce();
+    assert.deepEqual(metrics.METRICS_FIELDS, original);
+    assert.deepEqual(requested, [original.join(','), original.join(',')]);
+  });
 });
