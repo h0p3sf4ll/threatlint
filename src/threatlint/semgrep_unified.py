@@ -323,6 +323,10 @@ def apply(
 def replace_original(
     token, dep, policy, original_rule, tuned_path, project, mode, *, call, same_rule, error_type
 ):
+    """Switch `project` from the one directly selected original to `tuned_path`; [] when none is selected here.
+
+    Before any I/O it refuses a missing project or unresolvable precedence, then a legacy mode, then an ambiguous
+    original."""
     changes = []
     bundle = policy["snapshot"]["bundle"]
     check_scope(
@@ -361,6 +365,11 @@ def replace_original(
 def disable_original(
     token, dep, policy, original_rule, project, *, call, same_rule, tunes, error_type
 ):
+    """Exclude the original for `project` where its one Threatlint tuning is enabled in this policy, including an
+    original that a ruleset supplies; [] when no tuning is enabled here.
+
+    Before any I/O it refuses a missing project, unresolvable precedence for the original and then for the tuning,
+    and an ambiguous original or tuning."""
     changes = []
     bundle = policy["snapshot"]["bundle"]
     check_scope(bundle, project, [original_rule], same_rule=same_rule, error_type=error_type)
@@ -376,6 +385,9 @@ def disable_original(
         raise error_type(
             "Several Unified rules match this tuning; resolve the ambiguity before mutation"
         )
+    # Matched with same_rule on purpose: semgrep_platform._unified_target resolves the bundle's exact path first
+    # and then compares disabled entries and exclude exceptions by equality. Sharing one predicate between the two
+    # would change which ruleset originals are excluded, which is a [behaviour] change.
     if (
         not originals
         and bundle["rulesets"]
@@ -405,6 +417,8 @@ def disable_original(
 
 
 def find_tuning(policy, original_rule, project, *, same_rule, tunes, error_type):
+    """Records of the enabled Threatlint tunings of `original_rule` in this policy, sorted by rule path. With a
+    project it refuses a tuning whose precedence cannot be resolved; without one it only reports."""
     found = []
     bundle = policy["snapshot"]["bundle"]
     active = enabled(bundle, project, same_rule=same_rule)
