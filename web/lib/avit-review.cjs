@@ -18,6 +18,8 @@ const {
   STALLED,
   reportDisposition,
   OVERTURNED_NOTE,
+  checkoutOutcome,
+  tuningPlan,
   reviewGuidance,
   reviewAttachment,
   tuningRepairPrompt,
@@ -92,14 +94,10 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
         env,
         signal,
       });
+      const cloned = checkoutOutcome(checkout);
       // AVITs from other tools often name no repository; review them from the AVIT evidence alone.
-      const noRepository =
-        checkout.code !== 0 && /names no repository/.test(`${checkout.stdout}${checkout.stderr}`);
-      if (
-        checkout.code !== 0 &&
-        !noRepository &&
-        /repository .* not found|not found/i.test(errorOf(checkout))
-      ) {
+      const noRepository = cloned.kind === 'no-repository';
+      if (cloned.kind === 'repository-missing') {
         // A deleted repository: verified with Azure DevOps by the CLI, then closed with no report.
         step('resolving', 'Repository not found; confirming it was deleted');
         const removed = await writeback(
@@ -110,12 +108,11 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
           removed.code === 0 ? 'done' : 'error',
           removed.code === 0
             ? 'Closed: repository removed (no report)'
-            : `${errorOf(checkout)} (${errorOf(removed)})`,
+            : `${cloned.reason} (${errorOf(removed)})`,
           { disposition: removed.code === 0 ? 'REPO REMOVED' : undefined, done: true },
         );
       }
-      if (checkout.code !== 0 && !noRepository)
-        return step('error', errorOf(checkout), { done: true });
+      if (cloned.kind === 'failed') return step('error', cloned.reason, { done: true });
       if (noRepository) fs.mkdirSync(repo, { recursive: true });
       let target = {};
       try {
@@ -144,22 +141,14 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
         webUrl: target.web_url || null,
         avit,
       };
-      const tuningCandidate =
-        target.code_security !== false && ['sast', 'secrets'].includes(target.kind);
-      const preflightTuning = tuningCandidate || target.branch_deleted;
+      const { tuningCandidate, preflightTuning, prepareFix, unavailable, project } = tuningPlan(
+        target,
+        { missingSemgrepToken, semgrep, createFixPr: message.createFixPr },
+      );
       const basePath = path.join(work, 'rule-base.yaml');
       // The reviewer tunes from the live scoped rule when available.
       let ruleBase = '';
-      const unavailable = missingSemgrepToken
-        ? 'The Semgrep API token is unavailable.'
-        : !semgrep
-          ? 'The Semgrep CLI is unavailable for fixture validation.'
-          : '';
       if (tuningCandidate && target.rule && !unavailable) {
-        const project =
-          target.organization && target.name
-            ? [target.organization, target.project, target.name].filter(Boolean).join('/')
-            : '';
         const based = await cli(
           [
             'semgrep',
@@ -183,8 +172,6 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
         target,
         ruleBase,
       );
-      const prepareFix =
-        message.createFixPr !== false && ['azure-devops', 'github'].includes(target.scm);
       const guidance = reviewGuidance(avit, prepareFix);
       const userMessage = buildUserMessage(
         repo,

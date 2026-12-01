@@ -102,3 +102,86 @@ describe('Feature: the Semgrep tuning repair prompt', () => {
     assert.equal(prompt.match(/<\/prior_report-escaped>/g).length, 1);
   });
 });
+
+describe('Feature: what a checkout result means', () => {
+  const result = (code, stdout = '', stderr = '') => ({ code, stdout, stderr });
+  it('Scenario: Given exit code 0, when the checkout is read, then it is ok', () => {
+    assert.deepEqual(policy.checkoutOutcome(result(0, '{}')), { kind: 'ok', reason: '' });
+  });
+  it('Scenario: Given an AVIT that names no repository and an error saying not found, when the checkout is read, then it has no repository', () => {
+    assert.deepEqual(
+      policy.checkoutOutcome(result(1, 'AVIT names no repository', 'ERROR: repository not found')),
+      { kind: 'no-repository', reason: '' },
+    );
+  });
+  it('Scenario: Given a diagnostic saying not found in any case, when the checkout is read, then the repository is missing with that diagnostic', () => {
+    assert.deepEqual(policy.checkoutOutcome(result(1, '', 'ERROR: Repository svc was NOT FOUND')), {
+      kind: 'repository-missing',
+      reason: 'Repository svc was NOT FOUND',
+    });
+  });
+  it('Scenario: Given any other failure, when the checkout is read, then it failed with the diagnostic', () => {
+    assert.deepEqual(policy.checkoutOutcome(result(2, '', 'ERROR: access denied')), {
+      kind: 'failed',
+      reason: 'access denied',
+    });
+  });
+});
+
+describe('Feature: which tuning and fix work a target allows', () => {
+  const ready = { missingSemgrepToken: false, semgrep: '1.186.0', createFixPr: true };
+  it('Scenario: Given a SAST finding with a token, the CLI and a full repository name, when the plan is made, then tuning is a candidate, nothing is unavailable and the project path joins the parts', () => {
+    assert.deepEqual(
+      policy.tuningPlan(
+        { kind: 'sast', organization: 'org', project: 'proj', name: 'svc', scm: 'github' },
+        ready,
+      ),
+      {
+        tuningCandidate: true,
+        preflightTuning: true,
+        prepareFix: true,
+        unavailable: '',
+        project: 'org/proj/svc',
+      },
+    );
+  });
+  it('Scenario: Given an SCA finding on a deleted branch, when the plan is made, then tuning is preflighted but not a candidate', () => {
+    const plan = policy.tuningPlan({ kind: 'sca', branch_deleted: true }, ready);
+    assert.equal(plan.tuningCandidate, false);
+    assert.equal(plan.preflightTuning, true);
+    assert.equal(plan.project, '');
+  });
+  it('Scenario: Given a secrets finding outside Code Security, when the plan is made, then it is not a tuning candidate', () => {
+    assert.equal(
+      policy.tuningPlan({ kind: 'secrets', code_security: false }, ready).tuningCandidate,
+      false,
+    );
+    assert.equal(policy.tuningPlan({ kind: 'secrets' }, ready).tuningCandidate, true);
+  });
+  it('Scenario: Given a missing token and no Semgrep CLI, when the plan is made, then the token message wins', () => {
+    assert.equal(
+      policy.tuningPlan({ kind: 'sast' }, { ...ready, missingSemgrepToken: true, semgrep: null })
+        .unavailable,
+      'The Semgrep API token is unavailable.',
+    );
+    assert.equal(
+      policy.tuningPlan({ kind: 'sast' }, { ...ready, semgrep: '' }).unavailable,
+      'The Semgrep CLI is unavailable for fixture validation.',
+    );
+  });
+  it('Scenario: Given fix PRs turned off, an unsupported provider or an unset choice, when the plan is made, then only a supported provider without an explicit false prepares a fix', () => {
+    assert.equal(
+      policy.tuningPlan({ scm: 'github' }, { ...ready, createFixPr: false }).prepareFix,
+      false,
+    );
+    assert.equal(policy.tuningPlan({ scm: 'gitlab' }, ready).prepareFix, false);
+    assert.equal(
+      policy.tuningPlan({ scm: 'azure-devops' }, { ...ready, createFixPr: undefined }).prepareFix,
+      true,
+    );
+  });
+  it('Scenario: Given an organization and name without a project, when the plan is made, then the project path skips the blank part', () => {
+    assert.equal(policy.tuningPlan({ organization: 'org', name: 'svc' }, ready).project, 'org/svc');
+    assert.equal(policy.tuningPlan({ name: 'svc' }, ready).project, '');
+  });
+});

@@ -7,6 +7,7 @@
  */
 
 const servicenow = require('./servicenow.cjs');
+const { errorOf } = require('./python-cli.cjs');
 
 // A model error that marks a stalled or overlong review; the review retries such an error once.
 const STALLED = /^(?:Claude Code (?:stalled|did not finish)|.* did not finish within \d+ minutes)/;
@@ -133,6 +134,41 @@ function terminalResult(stage, { disposition, outcome } = {}) {
   return 'noted';
 }
 
+/** What `avit checkout` reported: ok, an AVIT that names no repository, a removed repository, or a failure. */
+function checkoutOutcome(checkout) {
+  if (checkout.code === 0) return { kind: 'ok', reason: '' };
+  if (/names no repository/.test(`${checkout.stdout}${checkout.stderr}`))
+    return { kind: 'no-repository', reason: '' };
+  const reason = errorOf(checkout);
+  return {
+    kind: /repository .* not found|not found/i.test(reason) ? 'repository-missing' : 'failed',
+    reason,
+  };
+}
+
+/**
+ * Which Semgrep tuning and fix work a checked-out target allows. A SAST or Secrets finding under Code Security is
+ * a tuning candidate; a deleted branch is preflighted too. `unavailable` names a missing token or CLI.
+ */
+function tuningPlan(target, { missingSemgrepToken, semgrep, createFixPr }) {
+  const tuningCandidate =
+    target.code_security !== false && ['sast', 'secrets'].includes(target.kind);
+  return {
+    tuningCandidate,
+    preflightTuning: tuningCandidate || target.branch_deleted,
+    prepareFix: createFixPr !== false && ['azure-devops', 'github'].includes(target.scm),
+    unavailable: missingSemgrepToken
+      ? 'The Semgrep API token is unavailable.'
+      : !semgrep
+        ? 'The Semgrep CLI is unavailable for fixture validation.'
+        : '',
+    project:
+      target.organization && target.name
+        ? [target.organization, target.project, target.name].filter(Boolean).join('/')
+        : '',
+  };
+}
+
 /** The review guidance for one AVIT; prepareFix adds the true-positive evidence and fix instruction. */
 function reviewGuidance(avit, prepareFix) {
   return [
@@ -178,6 +214,8 @@ function tuningRepairPrompt(reason, markdown) {
 }
 
 module.exports = {
+  checkoutOutcome,
+  tuningPlan,
   reviewGuidance,
   reviewAttachment,
   tuningRepairPrompt,
