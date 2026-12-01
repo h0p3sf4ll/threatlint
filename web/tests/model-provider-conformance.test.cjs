@@ -117,13 +117,13 @@ const PROTOCOL_ADAPTER = {
   'claude-code': 'runClaudeCode',
   codex: 'runCodex',
 };
-const SENTINELS = {
-  apiKey: 'sentinel-apiKey',
-  bedrockApiKey: 'sentinel-bedrockApiKey',
-  openaiApiKey: 'sentinel-openaiApiKey',
-  geminiApiKey: 'sentinel-geminiApiKey',
-  copilotToken: 'sentinel-copilotToken',
-};
+/** A distinct sentinel per session key field, derived from EXPECTED, so a new provider needs only its row. */
+const SENTINELS = Object.fromEntries(
+  Object.values(EXPECTED)
+    .map(row => row.sessionKeyField)
+    .filter(field => field !== null)
+    .map(field => [field, `sentinel-${field}`]),
+);
 
 const CLEARED = [
   'ANTHROPIC_API_KEY',
@@ -194,7 +194,11 @@ function assertHostsOwned(hostByProvider) {
 
 describe('Feature: every registered provider has a reviewed contract row', () => {
   it('Scenario: Given the registry when its ids are compared with the literal contract table then they are the same providers in the same order', () => {
-    assert.deepEqual([...MODEL_PROVIDERS], Object.keys(EXPECTED));
+    assert.deepEqual(
+      [...MODEL_PROVIDERS],
+      Object.keys(EXPECTED),
+      "Add the provider's row to EXPECTED in web/tests/model-provider-conformance.test.cjs, in registry order",
+    );
   });
 
   it('Scenario: Given each descriptor when compared with its row then its session key field, protocol and efforts match', () => {

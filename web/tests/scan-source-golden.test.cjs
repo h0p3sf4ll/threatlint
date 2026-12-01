@@ -20,8 +20,8 @@ const GOLDEN = JSON.parse(fs.readFileSync(GOLDEN_FILE).toString('utf8'));
 
 describe('Feature: every scan-report source renders exactly as recorded', () => {
   it('Scenario: Given the goldens, when they are listed, then there is exactly one per supported source:format pair', () => {
+    // PAIRS itself is pinned to the parsers by scan-source-catalog.test.cjs (one fixture per parser), so no count.
     assert.deepEqual(Object.keys(GOLDEN.pairs), PAIRS.map(pairKey));
-    assert.equal(PAIRS.length, 16);
   });
 
   for (const pair of PAIRS) {

@@ -83,12 +83,23 @@ describe('Feature: scan-report hints accept only their own source', () => {
     }
   });
 
+  it('Scenario: Given the synthetic uploads, when their keys are compared with the hint matrix, then every upload has a row in ACCEPTED and every row has an upload', () => {
+    assert.deepEqual(
+      PAIRS.map(pairKey).sort(),
+      Object.keys(ACCEPTED).sort(),
+      'Add a row to ACCEPTED in web/tests/scan-source-routing.test.cjs for each PAIRS fixture',
+    );
+  });
+
   for (const pair of PAIRS) {
     const key = pairKey(pair);
-    it(`Scenario: Given the ${key} upload, when it is read under each of the 13 hints, then exactly ${ACCEPTED[key].join(', ')} accept it under its own source and the rest refuse it as a mismatch`, async () => {
+    // A pair with no row is reported by the scenario above, not by a TypeError while the suite is built.
+    const accepted = ACCEPTED[key] || [];
+    it(`Scenario: Given the ${key} upload, when it is read under each of the 13 hints, then exactly ${accepted.join(', ')} accept it under its own source and the rest refuse it as a mismatch`, async () => {
+      assert.ok(Object.hasOwn(ACCEPTED, key), `Add ${key} to ACCEPTED`);
       const content = await pair.build();
       for (const hint of HINTS) {
-        if (ACCEPTED[key].includes(hint)) {
+        if (accepted.includes(hint)) {
           const detected = await scan.readReport(content, hint);
           assert.deepEqual([detected.source, detected.format], [pair.source, pair.format], hint);
         } else
