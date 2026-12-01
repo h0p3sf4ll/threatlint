@@ -500,6 +500,8 @@ def test_given_a_headers_profile_with_its_own_basic_authorization_when_the_decod
         ),
         (headers_basic(base64.b64encode(b"dev:").decode()), ["dev:"]),
         (headers_basic(base64.b64encode(b":s3cret").decode()), [":s3cret", "s3cret"]),
+        # ':' alone would replace every colon in every response string.
+        (headers_basic("Og=="), []),
         # 'B' leaves nonzero bits after the last byte; b64decode ignores them, as server decoders do.
         (headers_basic("ZGV2OnMzY3JldB"), ["dev:s3cret", "s3cret"]),
         (headers_basic("ZGV2Og==ZGV2"), []),
@@ -520,6 +522,7 @@ def test_given_a_headers_profile_with_its_own_basic_authorization_when_the_decod
         "colon-in-password",
         "empty-password",
         "empty-user",
+        "empty-user-and-password",
         "nonzero-trailing-bits",
         "padding-before-the-end",
         "one-past-a-quartet",
@@ -536,6 +539,15 @@ def test_given_a_profile_when_its_decoded_basic_credentials_are_listed_then_only
     auth, secrets
 ):
     assert bridge.decoded_pairs(auth) == secrets
+
+
+def test_given_a_headers_profile_whose_basic_pair_decodes_to_a_lone_colon_when_a_body_has_colons_then_they_stay(
+    tmp_path,
+):
+    result = bridge.run(
+        scan_config(tmp_path, headers_basic("Og==")), provider=EchoProvider("at 12:30 status:ok")
+    )
+    assert bodies(result) == ["at 12:30 status:ok"]
 
 
 def test_given_a_headers_profile_whose_basic_value_is_not_base64_when_the_bridge_runs_then_nothing_changes(

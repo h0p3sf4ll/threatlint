@@ -77,9 +77,9 @@ def decoded_pairs(auth: dict) -> list[str]:
     A basic profile's password is already a secret, but a headers profile carries only the encoded pair, so an
     application that echoes the decoded pair ('dev:s3cret') or the password alone would leak it. Each pair that
     encoded_pairs reads from a headers profile is decoded as standard Base64; padding is optional and extra padding
-    is ignored. One that does not decode, is not valid UTF-8 or holds no ':' is skipped silently. The decoded
-    'user:password' and the password (everything after the first ':') are listed when nonempty, each once. Other
-    profile types list nothing."""
+    is ignored. One that does not decode, is not valid UTF-8, holds no ':' or whose user and password are both
+    empty is skipped silently. The decoded 'user:password' and the password (everything after the first ':') are
+    listed when nonempty, each once. Other profile types list nothing."""
     if auth.get("type") != "headers":
         return []
     secrets = []
@@ -91,7 +91,8 @@ def decoded_pairs(auth: dict) -> list[str]:
             text = base64.b64decode(padded, validate=True).decode("utf-8")
         except ValueError:
             continue
-        if ":" in text:
+        # ':' alone (empty user and password) would match every colon in every response string.
+        if ":" in text and text != ":":
             secrets += [text, text.split(":", 1)[1]]
     return [secret for secret in dict.fromkeys(secrets) if secret]
 
