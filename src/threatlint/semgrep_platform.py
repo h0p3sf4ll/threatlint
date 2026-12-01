@@ -798,7 +798,7 @@ def tune_rule(
 
     The gates run in this order and each one stops the tuning: proof, legacy selection, publication
     (deployment check and receipt), a fresh re-read of the live rule, then activation. The Workbench
-    reads the progress lines into its history (web/lib/avit-batch.cjs);
+    reads the progress lines into its history (web/lib/avit-review-policy.cjs);
     tests/test_semgrep_tune_rule_invariants.py pins their text and order."""
     out = sys.stdout if out is None else out
     t = _start_tuning(

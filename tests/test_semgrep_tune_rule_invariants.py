@@ -1,11 +1,11 @@
 """Feature: tune_rule's progress output, gate order, return values and errors stay exactly as they are.
 
 These are characterization scenarios for semgrep_platform.tune_rule. The Workbench reads the printed
-lines into its history (web/lib/avit-batch.cjs picks out the lines that start with a check mark or a
-"!" and treats "Rule tuning verified:" as success), so every branch pins its exact output. Each
-scenario also records an ordered trace of the seams tune_rule reaches at its own level, so the gate
-order (proof, legacy selection, deployment check, publish, fresh re-read of the live rule, apply) is
-pinned, and every error pins the output already printed when it is raised.
+lines into its history (web/lib/avit-review-policy.cjs picks out the lines that start with a check
+mark or a "!" and treats "Rule tuning verified:" as success), so every branch pins its exact
+output. Each scenario also records an ordered trace of the seams tune_rule reaches at its own level,
+so the gate order (proof, legacy selection, deployment check, publish, fresh re-read of the live
+rule, apply) is pinned, and every error pins the output already printed when it is raised.
 
 Nothing here runs Semgrep or opens a socket: the API, the rule download, the proof and the publish
 step are synthetic fakes, and the Unified fixtures use a bundle registry path ("javascript.app.r")
