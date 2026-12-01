@@ -41,6 +41,7 @@ ENV_URL = "THREATLINT_BITBUCKET_URL"  # Data Center base URL for AVITs that name
 _WORKSPACE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$")
 _EMAIL = re.compile(r"^[^\s@:]{1,64}@[A-Za-z0-9.-]{1,189}\.[A-Za-z]{2,24}$")
 _TOKEN = re.compile(r"^[\x21-\x7e]{8,4096}$")
+_INVALID_BASE = "Use the https:// base URL of your Bitbucket Data Center server, without credentials, query or fragment"
 TOKEN_HELP = (
     "Bitbucket Cloud: create an API token with scopes (Atlassian account settings > Security) and enter your "
     "Atlassian account email, or use a workspace/project/repository access token. Bitbucket Data Center: create "
@@ -83,9 +84,6 @@ def normalize_base(value: str) -> str:
     ):
         raise BitbucketLoginError(_INVALID_BASE)
     return f"https://{url.netloc.lower()}{path}"
-
-
-_INVALID_BASE = "Use the https:// base URL of your Bitbucket Data Center server, without credentials, query or fragment"
 
 
 def _key(provider: str, workspace: str = "", base_url: str = "") -> str:
