@@ -121,16 +121,13 @@ def attach(
     return attachment_id
 
 
-def report_family(number: str) -> re.Pattern[str]:
-    """Every Threatlint report file for one AVIT or ticket number: the PDF (or earlier Word) or Markdown report and its
-    one-page summary.
+def __getattr__(name: str):
+    """report_family lives in servicenow_report_names, loaded on first use rather than with --help."""
+    if name == "report_family":
+        from threatlint.servicenow_report_names import report_family  # noqa: PLC0415
 
-    Covers AVIT reports ({AVIT}-threatlint-fp-review[-<timestamp>].pdf|.docx) and Workbench reviews
-    ({number}-threatlint-review-<fingerprint>.pdf|.docx|.md). ServiceNow cannot overwrite an attachment,
-    so a new report replaces this whole family by deletion before upload.
-    """
-    stem = rf"{re.escape(number)}-threatlint-(?:fp-review(?:-\d{{8}}T\d{{12}}Z)?|review-[0-9a-f]{{20}})"
-    return re.compile(rf"{stem}\.(?:pdf|docx|md)|{re.escape(one_pager.PREFIX)}{stem}\.pdf")
+        return report_family
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _report_attachments(
@@ -138,6 +135,7 @@ def _report_attachments(
 ) -> set[str]:
     """The IDs of earlier Threatlint reports for this number on this record; unrelated attachments are never listed."""
     from threatlint.servicenow_table import attachments_query, is_sys_id  # noqa: PLC0415 - loaded on use, not with --help
+    from threatlint.servicenow_report_names import report_family  # noqa: PLC0415 - loaded on use, not with --help
 
     family = report_family(number)
     reports: set[str] = set()
