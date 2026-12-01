@@ -50,7 +50,6 @@ const TEXT_LIMIT = 4000;
 const MAX_JOBS = 200;
 // Code-level sources: findings carry a file and line, and post back to the tool they came from.
 const CODE_SOURCES = new Set(SCAN_SOURCES.filter(item => item.codeLevel).map(item => item.id));
-const SOURCE_TOOL = { defectdojo: 'dojo', sonarqube: 'sonar' };
 const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
 const CONFIDENCES = ['CONFIRMED', 'PLAUSIBLE', 'THEORETICAL'];
 const NOT_TRIAGED = 'not triaged: no model configured';
@@ -2978,7 +2977,8 @@ function createScanImports({ store, reports, override, integrations = {} }) {
       body.references != null && body.references !== ''
         ? parseReferenceMapping(spec.id, body.references)
         : null;
-    if (!mapping && SOURCE_TOOL[job.source] === spec.id)
+    // job.source comes from the persisted index: an unknown, old or prototype-key source has no write-back tool.
+    if (!mapping && sourceEntry(job.source)?.writeBack === spec.id)
       mapping = Object.fromEntries(job.findings.map(finding => [finding.id, finding.originalId]));
     if (!mapping)
       fail(
