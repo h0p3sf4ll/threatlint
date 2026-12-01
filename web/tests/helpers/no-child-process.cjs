@@ -82,6 +82,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const util = require('node:util');
+const { programName } = require('./program-name.cjs');
 
 const REFUSALS_ENV = 'THREATLINT_TEST_PROCESS_REFUSALS';
 // Quoted as NODE_OPTIONS reads it: double quotes, with backslashes escaped.
@@ -185,15 +186,6 @@ class ProcessStartBlocked extends Error {
     this.api = api;
     this.reasons = reasons;
   }
-}
-
-/** 'C:\\Tools\\GH.EXE' -> 'gh'; '"/usr/bin/python3"' -> 'python3'. */
-function programName(file) {
-  const text = String(file)
-    .trim()
-    .replace(/^["']+|["']+$/g, '');
-  const base = text.split(/[\\/]/).pop() || text;
-  return base.toLowerCase().replace(/\.(exe|cmd|bat|com)$/, '');
 }
 
 /**
