@@ -56,7 +56,7 @@
       >
       <nav aria-label="Main navigation">
         <div class="sidebar-label">1 · TEST</div>
-        <button class="nav-item active" data-view="workbench">
+        <button class="nav-item active" data-view="workbench" aria-controls="view-workbench">
           <span class="nav-icon" aria-hidden="true">◫</span>Review code
         </button>
         <button class="nav-item" data-view="designreviews" aria-controls="view-designreviews">
@@ -85,7 +85,7 @@
           <span class="nav-icon" aria-hidden="true">✓</span>Finding triage
         </button>
         <div class="sidebar-label">2 · FIX</div>
-        <button class="nav-item" data-view="reports">
+        <button class="nav-item" data-view="reports" aria-controls="view-reports">
           <span class="nav-icon" aria-hidden="true">▤</span>Findings<span
             class="nav-count"
             id="report-nav-count"
@@ -106,14 +106,14 @@
           <span class="nav-icon" aria-hidden="true">◆</span>Sidekick
         </button>
         <div class="sidebar-label">REFERENCE</div>
-        <button class="nav-item" data-view="agents">
+        <button class="nav-item" data-view="agents" aria-controls="view-agents">
           <span class="nav-icon" aria-hidden="true">⌘</span>Agents<span
             class="nav-count"
             id="agent-nav-count"
             >—</span
           >
         </button>
-        <button class="nav-item" data-view="skills">
+        <button class="nav-item" data-view="skills" aria-controls="view-skills">
           <span class="nav-icon" aria-hidden="true">◇</span>Skills<span
             class="nav-count"
             id="skill-nav-count"
@@ -129,7 +129,7 @@
           data-view="settings"
           aria-controls="view-settings"
         >
-          <span class="nav-icon">⚙</span>Settings
+          <span class="nav-icon" aria-hidden="true">⚙</span>Settings
         </button>
       </nav>
       <div class="sidebar-label recent-heading">

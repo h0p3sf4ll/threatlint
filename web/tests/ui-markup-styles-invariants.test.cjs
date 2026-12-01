@@ -516,21 +516,16 @@ describe('Feature: navigation buttons and their icons', () => {
       element => classes(element).includes('nav-item') && has(element, 'data-view'),
     );
 
-  it('Scenario: Defect, pinned as it is today: Given the sidebar when the nav icons are read then every one is aria-hidden except the Settings icon, whose glyph is announced', () => {
-    const announced = navIcons().filter(icon => attr(icon, 'aria-hidden') !== 'true');
+  it('Scenario: Given the sidebar when the nav icons are read then every one is aria-hidden, so a button is announced by its label alone', () => {
     assert.equal(navIcons().length, 15);
-    assert.deepEqual(
-      announced.map(icon => attr(icon.parent, 'data-view')),
-      ['settings'],
-    );
+    for (const icon of navIcons()) {
+      assert.equal(attr(icon, 'aria-hidden'), 'true', attr(icon.parent, 'data-view'));
+    }
   });
 
-  it('Scenario: Defect, pinned as it is today: Given the sidebar when the nav buttons are read then workbench, reports, agents and skills have no aria-controls and every other one controls its view', () => {
-    const without = navItems()
-      .filter(item => !has(item, 'aria-controls'))
-      .map(item => attr(item, 'data-view'));
-    assert.deepEqual(without, ['workbench', 'reports', 'agents', 'skills']);
-    for (const item of navItems().filter(candidate => has(candidate, 'aria-controls'))) {
+  it('Scenario: Given the sidebar when the nav buttons are read then every one controls the view it opens, and that view exists', () => {
+    assert.equal(navItems().length, 15);
+    for (const item of navItems()) {
       assert.equal(attr(item, 'aria-controls'), `view-${attr(item, 'data-view')}`);
       INDEX.byId(attr(item, 'aria-controls'));
     }
