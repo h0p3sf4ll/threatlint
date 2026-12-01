@@ -182,15 +182,18 @@ function runModel({
     },
     { signal },
   ).catch(error => {
-    // A rejected run keeps its error object, name, status and code; only the message text changes. It is
-    // defined rather than assigned, since some errors (DOMException) inherit a getter-only message.
-    const message = typeof error?.message === 'string' ? withoutCredentials(error.message) : null;
-    if (message !== null && message !== error.message)
-      Object.defineProperty(error, 'message', {
-        value: message,
-        writable: true,
-        configurable: true,
-      });
+    // A rejected run keeps its error object, name, status and code; only the message and stack text change.
+    // Each is defined rather than assigned, since some errors (DOMException) inherit a getter-only message. The
+    // stack was captured when the error was built, so it still holds the original message.
+    for (const field of ['message', 'stack']) {
+      const text = typeof error?.[field] === 'string' ? withoutCredentials(error[field]) : null;
+      if (text !== null && text !== error[field])
+        Object.defineProperty(error, field, {
+          value: text,
+          writable: true,
+          configurable: true,
+        });
+    }
     throw error;
   });
 }

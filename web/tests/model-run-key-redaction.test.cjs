@@ -221,6 +221,67 @@ describe('Feature: runModel replaces the resolved credential in a rejected run m
     });
   }
 
+  for (const [route, run] of [
+    [
+      'the adapter path',
+      (rejection, key) => adapterRunModel(rejection)({ settings: settings(key) }),
+    ],
+    [
+      'the override path',
+      (rejection, key) =>
+        runModel({
+          settings: settings(key),
+          override: async () => {
+            throw rejection;
+          },
+        }),
+    ],
+  ]) {
+    it(`Scenario: Given ${route} and an error whose stack was captured with the key in its message when the run rejects then the stack has [REDACTED] and no key`, async () => {
+      const rejection = providerError(ENV_KEY);
+      assert.equal(rejection.stack.includes(ENV_KEY), true);
+      const error = await run(rejection, ENV_KEY).then(
+        () => assert.fail('the run should reject'),
+        value => value,
+      );
+      assert.equal(error, rejection);
+      assert.equal(typeof error.stack, 'string');
+      assert.equal(error.stack.includes(ENV_KEY), false);
+      assert.equal(error.stack.includes('401 from gateway: [REDACTED] rejected'), true);
+    });
+  }
+
+  it('Scenario: Given a resolved key shorter than 8 characters when the run rejects with it in its stack then the stack is unchanged', async () => {
+    const rejection = providerError('k3y-abc');
+    const stack = rejection.stack;
+    await assert.rejects(
+      runModel({
+        settings: settings('k3y-abc'),
+        override: async () => {
+          throw rejection;
+        },
+      }),
+      error => error === rejection && error.stack === stack,
+    );
+  });
+
+  it('Scenario: Given an error whose stack is not a string when the run rejects with the key then the stack is left as it is', async () => {
+    const rejection = providerError(ENV_KEY);
+    Object.defineProperty(rejection, 'stack', { value: 42, writable: true, configurable: true });
+    await assert.rejects(
+      runModel({
+        settings: settings(ENV_KEY),
+        override: async () => {
+          throw rejection;
+        },
+      }),
+      error =>
+        error === rejection &&
+        error.stack === 42 &&
+        error.message === '401 from gateway: [REDACTED] rejected',
+    );
+  });
+
   it('Scenario: Given a resolved key shorter than 8 characters when the run rejects with it then the message is unchanged', async () => {
     const rejection = providerError('k3y-abc');
     await assert.rejects(
