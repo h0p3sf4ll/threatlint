@@ -32,6 +32,7 @@ from threatlint.avit_resolve import (
     _session,
 )
 from threatlint.sctask_text import _SCTASK, closing_comment, parse_sctask_numbers
+from threatlint.servicenow_table import attachment_url, attachments_query, is_sys_id, record_url
 from threatlint.sctask_cli import add_sctask_parser
 
 TABLE = "sc_task"
@@ -69,7 +70,7 @@ def fetch(instance: str, token: str, number: str) -> dict:
     if not rows:
         raise ResolveError(f"{number} was not found or is not readable. {ACCESS_HELP}")
     row = sn._flatten(rows[0])
-    if not re.fullmatch(r"[0-9a-f]{32}", row.get("sys_id", "")):
+    if not is_sys_id(row.get("sys_id", "")):
         raise ResolveError(f"{number} returned an unexpected sys_id")
     return row
 
@@ -90,7 +91,7 @@ def avit_outcome(instance: str, token: str, avit: str) -> dict:
     if not rows:
         return {"avit": avit, "disposition": "NOT FOUND", "state": "", "report": None}
     row = sn._flatten(rows[0])
-    if not re.fullmatch(r"[0-9a-f]{32}", str(row.get("sys_id", ""))):
+    if not is_sys_id(row.get("sys_id", "")):
         raise ResolveError(f"{avit} returned an unexpected sys_id")
     notes = row.get("work_notes", "")
     disposition = sctask_text.journal_disposition(
@@ -104,7 +105,9 @@ def avit_outcome(instance: str, token: str, avit: str) -> dict:
     # Read the newest matching report, including the original fixed name and legacy duplicates.
     query = urllib.parse.urlencode(
         {
-            "sysparm_query": f"table_name={sn.AVIT_TABLE}^table_sys_id={row['sys_id']}^ORDERBYDESCsys_created_on",
+            "sysparm_query": attachments_query(
+                sn.AVIT_TABLE, row["sys_id"], "ORDERBYDESCsys_created_on"
+            ),
             "sysparm_fields": "sys_id,file_name,sys_created_on",
             "sysparm_limit": "200",
         }
@@ -124,7 +127,7 @@ def avit_outcome(instance: str, token: str, avit: str) -> dict:
         for item in attachments
         if isinstance(item, dict)
         if (match := valid_name.fullmatch(str(item.get("file_name", ""))))
-        and re.fullmatch(r"[0-9a-f]{32}", str(item.get("sys_id", "")))
+        and is_sys_id(item.get("sys_id", ""))
     ]
     latest = max(reports, key=lambda pair: pair[0])[1] if reports else None
     # The one-page summary attached with that report, when the AVIT has one (reviews before it existed do not).
@@ -137,7 +140,7 @@ def avit_outcome(instance: str, token: str, avit: str) -> dict:
             if isinstance(item, dict)
             and latest
             and str(item.get("file_name", "")) == summary_name(latest["file_name"])
-            and re.fullmatch(r"[0-9a-f]{32}", str(item.get("sys_id", "")))
+            and is_sys_id(item.get("sys_id", ""))
         ),
         None,
     )
@@ -173,7 +176,7 @@ def _download(instance: str, token: str, attachment_id: str) -> bytes:
     import urllib.request  # noqa: PLC0415
 
     request = urllib.request.Request(
-        f"{instance}/api/now/attachment/{attachment_id}/file",
+        attachment_url(instance, attachment_id, file=True),
         headers={**_auth(token), "Accept": "*/*"},
     )
     with sn._OPENER.open(request, timeout=sn._HTTP_TIMEOUT_S) as response:  # noqa: S310 - HTTPS origin validated
@@ -266,7 +269,7 @@ def close(
         values.update({"state": CLOSED_STATE, "close_notes": comment})
     stored = (
         sn._request_json(
-            f"{instance}/api/now/table/{TABLE}/{task['sys_id']}?sysparm_fields=number,state",
+            record_url(instance, TABLE, task["sys_id"], {"sysparm_fields": "number,state"}),
             method="PATCH",
             data=json.dumps(values).encode(),
             headers={**_auth(token), "Content-Type": "application/json"},
