@@ -768,31 +768,112 @@ describe('Feature: sandbox redaction keeps escaped credentials out and request i
   }
 });
 
-describe('Feature: sandbox redaction hazards, characterized as they are today', () => {
-  it('Scenario: Given a one-character header secret when the result arrives then the result JSON breaks and the scan is failed', async () => {
-    const { runtime, children } = harness();
-    const { id } = await runtime.start(config({ auth: VALID_AUTH.headers }));
-    complete(children[0]);
-    const scan = runtime.get(id);
-    // Defect, pinned as it is today: '1' also matches elapsed_ms 12, so splitting the serialized
-    // result on it leaves invalid JSON; the parse error marks the scan failed and drops the result.
-    assert.equal(scan.status, 'failed');
-    assert.equal(scan.coverage.cleanup, 'unverified');
-    assert.deepEqual(scan.requests, []);
-    assert.match(scan.events.at(-1).message, /^Scan incomplete\./);
-  });
+describe('Feature: a short credential or one equal to a key never changes the result structure', () => {
+  const twoPaths = (ids, extra = {}) =>
+    result({
+      responses: ids.map(rid => ({
+        id: rid,
+        status: 200,
+        headers: [['content-type', 'text/plain']],
+        body: 'ok 1',
+        elapsed_ms: 12,
+      })),
+      identities: {
+        0: { path: '/a', identity: 'primary' },
+        1: { path: '/b', identity: 'primary' },
+      },
+      isolation: 'observed 1 container',
+      ...extra,
+    });
+  for (const [label, ids] of [
+    ['has not redacted it', ['0', '1']],
+    ['already redacted the response id', ['0', '<redacted credential>']],
+  ]) {
+    it(`Scenario: Given a one-character header secret and a bridge that ${label} when the result arrives then numbers, keys and ids keep their shape`, async () => {
+      const { runtime, children } = harness();
+      const { id } = await runtime.start(config({ auth: VALID_AUTH.headers, paths: ['/a', '/b'] }));
+      complete(children[0], twoPaths(ids));
+      const scan = runtime.get(id);
+      assert.equal(scan.status, 'complete');
+      assert.equal(scan.coverage.cleanup, 'complete');
+      assert.equal(scan.coverage.isolation, 'observed <redacted credential> container');
+      assert.deepEqual(
+        scan.requests.map(({ path: route, identity, statusCode, elapsedMs }) => ({
+          route,
+          identity,
+          statusCode,
+          elapsedMs,
+        })),
+        [
+          { route: '/a', identity: 'primary', statusCode: 200, elapsedMs: 12 },
+          { route: '/b', identity: 'primary', statusCode: 200, elapsedMs: 12 },
+        ],
+      );
+    });
+  }
 
-  it('Scenario: Given a secret equal to a result key when the result arrives then the key is replaced and the response is misread', async () => {
-    const { runtime, children } = harness();
-    const { id } = await runtime.start(config({ auth: { type: 'bearer', token: 'status' } }));
-    complete(children[0]);
-    const scan = runtime.get(id);
-    // Defect, pinned as it is today: the "status" key becomes "<redacted credential>", the JSON stays
-    // valid, and the scan completes with the 200 response recorded as a failed request.
-    assert.equal(scan.status, 'complete');
-    assert.equal(scan.requests[0].statusCode, null);
-    assert.equal(scan.nodes[0].status, 'failed');
-  });
+  for (const secret of ['status', 'test', 'id', 'path', 'body', 'error']) {
+    it(`Scenario: Given the credential '${secret}' when the result arrives then every key is kept and each response is read as it was`, async () => {
+      const { runtime, children } = harness();
+      const { id } = await runtime.start(
+        config({
+          auth: { type: 'bearer', token: secret },
+          paths: ['/api/account', '/down'],
+          checks: { compareAnonymous: true },
+        }),
+      );
+      const observed = rid => ({ id: rid, status: 200, headers: [], body: 'account data' });
+      const failed = rid => ({ id: rid, status: 0, headers: [], error: 'connection refused' });
+      complete(
+        children[0],
+        result({
+          responses: [observed('0'), observed('1'), failed('2'), failed('3')],
+          identities: {
+            0: { path: '/api/account', identity: 'primary' },
+            1: { path: '/api/account', identity: 'anonymous' },
+            2: { path: '/down', identity: 'primary' },
+            3: { path: '/down', identity: 'anonymous' },
+          },
+          isolation: `observed ${secret}`,
+          tests: { status: 'passed' },
+        }),
+      );
+      const scan = runtime.get(id);
+      assert.equal(scan.status, 'complete');
+      assert.deepEqual(
+        scan.requests.map(({ path: route, identity, statusCode, error }) => ({
+          route,
+          identity,
+          statusCode,
+          error,
+        })),
+        [
+          { route: '/api/account', identity: 'primary', statusCode: 200, error: null },
+          { route: '/api/account', identity: 'anonymous', statusCode: 200, error: null },
+          {
+            route: '/down',
+            identity: 'primary',
+            statusCode: null,
+            error: 'Sandbox request failed',
+          },
+          {
+            route: '/down',
+            identity: 'anonymous',
+            statusCode: null,
+            error: 'Sandbox request failed',
+          },
+        ],
+      );
+      assert.deepEqual(
+        scan.nodes.map(node => node.status),
+        ['observed', 'observed', 'failed', 'failed'],
+      );
+      // The identical bodies are still compared, so a body key that survived is proven read.
+      assert.ok(scan.findings.some(finding => finding.rule === 'RT-AUTHZ-ANON-EQUAL'));
+      assert.deepEqual(scan.coverage.tests, { status: 'passed' });
+      assert.equal(scan.coverage.isolation, 'observed <redacted credential>');
+    });
+  }
 });
 
 describe('Feature: sandbox events carry no credential', () => {

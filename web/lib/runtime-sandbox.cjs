@@ -46,10 +46,27 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
   const publicScan = scan => structuredClone(scan);
   const event = (scan, message) => scan.events.push({ at: Date.now(), message });
   function finish(scan, result, scope) {
-    let serialized = JSON.stringify(result);
-    for (const value of scopeSecrets(scope))
-      serialized = serialized.split(JSON.stringify(value).slice(1, -1)).join(REDACTED);
-    result = JSON.parse(serialized);
+    // Secrets are replaced inside string values only, so a short credential or one equal to a key ('1',
+    // 'status') cannot rewrite numbers, booleans or the keys this function reads.
+    const secrets = scopeSecrets(scope);
+    const redact = value =>
+      typeof value === 'string'
+        ? withoutSecrets(value, secrets)
+        : Array.isArray(value)
+          ? value.map(redact)
+          : value && typeof value === 'object'
+            ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redact(item)]))
+            : value;
+    result = redact(result);
+    // The one exception: result.identities is keyed by request ids, which are data, and response.id (a
+    // string value, redacted above) must still find its identity, so the keys get the same replacement.
+    if (result.identities && typeof result.identities === 'object')
+      result.identities = Object.fromEntries(
+        Object.entries(result.identities).map(([key, item]) => [
+          withoutSecrets(key, secrets),
+          item,
+        ]),
+      );
     scan.coverage.cleanup = result.cleanup;
     scan.coverage.isolation = result.isolation;
     scan.coverage.tests = result.tests;
