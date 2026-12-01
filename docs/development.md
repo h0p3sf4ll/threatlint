@@ -64,6 +64,8 @@ Split by responsibility—not by an arbitrary line-count target.
 | Model transport/tool-use loop | `agent_runner.py` |
 | Mode, provider, and prompt configuration | `run_context.py` |
 | Model provider rows (labels, key variables, hosts, transports) | `model_providers.py` |
+| Source-control adapters (SCM Tool aliases, targets, credentials, Git header hosts, hints) | `scm/` (listed in `scm/registry.py`) |
+| Scanner engine registry (`security-scanner --engine`) | `ENGINES` in `security_scanner/engines.py` |
 | Report naming/export | `report_output.py` |
 | Bundle installation/removal | `installation.py` |
 | Terminal presentation | `terminal.py` |

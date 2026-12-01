@@ -11,7 +11,7 @@ import signal
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -71,7 +71,7 @@ def engine_spec(engine: object) -> EngineSpec:
     another engine and is refused with the same ScannerError."""
     spec = ENGINES.get(engine) if isinstance(engine, str) else None
     if spec is None:
-        raise ScannerError("Unknown scanner engine") from None
+        raise ScannerError("Unknown scanner engine")
     return spec
 
 
@@ -474,8 +474,20 @@ MOBSF = EngineSpec(
     reports_errors=True,
     install_hint=" Install it with `pip install mobsfscan`.",
 )
+
+
+def _index(specs: Iterable[EngineSpec]) -> Mapping[str, EngineSpec]:
+    """id -> spec, read-only and in the given order; raises ValueError naming a duplicate id."""
+    by_id: dict[str, EngineSpec] = {}
+    for spec in specs:
+        if spec.id in by_id:
+            raise ValueError(f"Duplicate scanner engine: {spec.id}")
+        by_id[spec.id] = spec
+    return MappingProxyType(by_id)
+
+
 # Read-only, in status order. There is no register() and no default engine.
-ENGINES = MappingProxyType({spec.id: spec for spec in (SEMGREP, TRIVY, MOBSF)})
+ENGINES = _index((SEMGREP, TRIVY, MOBSF))
 ENGINE_IDS = tuple(ENGINES)
 
 

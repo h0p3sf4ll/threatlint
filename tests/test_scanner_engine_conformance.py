@@ -53,6 +53,21 @@ def test_given_the_spec_contract_when_read_then_every_engine_decides_its_version
     assert {"version_key", "reports_errors"} <= required
 
 
+def test_given_two_specs_sharing_an_id_when_indexed_then_the_duplicate_is_named():
+    # A copied spec that keeps id='trivy' is refused, never silently put in Trivy's place.
+    copy = dataclasses.replace(engines.SEMGREP, id="trivy")
+    with pytest.raises(ValueError, match="^Duplicate scanner engine: trivy$"):
+        engines._index((engines.TRIVY, copy))
+
+
+def test_given_distinct_specs_when_indexed_then_they_keep_their_order_in_a_read_only_mapping():
+    indexed = engines._index((engines.MOBSF, engines.SEMGREP))
+    assert list(indexed) == ["mobsf", "semgrep"]
+    assert indexed["semgrep"] is engines.SEMGREP
+    with pytest.raises(TypeError):
+        indexed["trivy"] = engines.TRIVY
+
+
 @pytest.mark.parametrize("name", engines.ENGINE_IDS)
 def test_given_a_registered_name_when_looked_up_then_its_own_spec_is_returned(name):
     assert engines.engine_spec(name) is engines.ENGINES[name]
