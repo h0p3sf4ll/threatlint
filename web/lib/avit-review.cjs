@@ -52,6 +52,164 @@ function reviewAttachmentName(avit) {
 }
 
 function createAvitReview({ cli, store, reports, override, cleanup }) {
+  /**
+   * The model review and its follow-ups: evidence and patch checks (prepare-fix), then the Semgrep tuning check
+   * (prepare-tuning) and its repairs. Returns the final redacted draft, the last preparation and tuning (an invalid
+   * tuning line is kept), the reason tuning was given up, and whether a repair overturned the false positive; or
+   * { terminal, result } after the blocked step. Throws on a cancel or a failed check; the caller cleans up.
+   */
+  async function reviewWithFollowUps({
+    avit,
+    review,
+    step,
+    signal,
+    env,
+    profile,
+    repo,
+    target,
+    prepareFix,
+    preflightTuning,
+    unavailable,
+    ruleBase,
+    basePath,
+    draftPath,
+    targetPath,
+  }) {
+    let output = await review(),
+      markdown,
+      count = 0,
+      preparation = null,
+      tuning = null;
+    let confirmedDraft,
+      tuningReason = '',
+      overturned = false;
+    const followups = { evidence: 0, patch: 0, tuning: 0 };
+    for (;;) {
+      if (signal.aborted) throw new Error('Cancelled');
+      ({ markdown, count } = redactSecrets(
+        normalizeReviewMarkdown(output),
+        repo,
+        target.file_path,
+      ));
+      if (!prepareFix && !preflightTuning) break;
+      fs.writeFileSync(draftPath, markdown, { mode: 0o600 });
+      const draftArgs = [avit, '--report', draftPath, '--checkout', repo, '--target', targetPath];
+      if (prepareFix && (!followups.tuning || overturned)) {
+        const assessed = await cli(['avit', 'prepare-fix', ...draftArgs, ...profile], {
+          env,
+          signal,
+        });
+        if (signal.aborted) throw new Error('Cancelled');
+        const read = readPreparation(assessed);
+        preparation = read.preparation;
+        if (!read.ok) throw new Error(read.message);
+        const next = nextPreparationAction(preparation, followups);
+        if (next.action === 'fail') throw new Error(next.message);
+        if (next.action === 'follow-up') {
+          const { phase, attempt } = next;
+          followups[phase] = attempt;
+          step('triage', next.detail, { attempt, phase, issues: next.issues });
+          output = await review(next.prompt);
+          continue;
+        }
+      }
+      if (!preflightTuning || overturned) break;
+      let checked;
+      try {
+        checked = await cli(
+          [
+            'avit',
+            'prepare-tuning',
+            ...draftArgs,
+            ...(ruleBase ? ['--rule-base', basePath] : []),
+            ...profile,
+          ],
+          { env, signal },
+        );
+      } catch (error) {
+        if (signal.aborted) throw error;
+        // Tuning problems never fail the review: a false positive closes without tuning and is logged for repair.
+        const failure = tuningFailureAction({
+          hasConfirmedDraft: !!confirmedDraft,
+          draftDisposition: reportDisposition(markdown),
+          reason: `Semgrep could not check the proposal. ${error.message || ''}`.trim(),
+        });
+        if (failure.action === 'untuned') {
+          confirmedDraft ??= { markdown, count };
+          tuningReason = failure.reason;
+        }
+        break;
+      }
+      if (signal.aborted) throw new Error('Cancelled');
+      const read = readTuning(checked);
+      // Kept even when invalid: a status or disposition it names still reaches the saved-report check.
+      tuning = read.tuning;
+      if (!read.valid) {
+        const failure = tuningFailureAction({
+          hasConfirmedDraft: !!confirmedDraft,
+          draftDisposition: reportDisposition(markdown),
+          reason: read.reason,
+        });
+        if (failure.action === 'untuned') {
+          confirmedDraft ??= { markdown, count };
+          tuningReason = failure.reason;
+        }
+        break;
+      }
+      const next = nextTuningAction({
+        tuning,
+        followups,
+        unavailable,
+        branchDeleted: target.branch_deleted,
+      });
+      if (next.action === 'overturn') {
+        // Re-examining the code to repair the rule established a vulnerability. Reporting it keeps the AVIT open, the
+        // safe direction, so continue as a true positive with the revised report and its own evidence and fix checks.
+        overturned = true;
+        tuning = null;
+        output += OVERTURNED_NOTE;
+        step(
+          'triage',
+          'The Semgrep tuning revision re-examined the evidence and found a TRUE POSITIVE; continuing as a true positive (the AVIT stays open)',
+          { phase: 'tuning' },
+        );
+        continue;
+      }
+      if (next.action === 'proceed') break;
+      if (next.action === 'blocked')
+        return {
+          terminal: true,
+          result: step('blocked', next.reason, { disposition: next.disposition, done: true }),
+        };
+      confirmedDraft ??= { markdown, count };
+      if (next.action === 'give-up') {
+        tuningReason = next.reason;
+        break;
+      }
+      const { reason, attempt } = next;
+      followups.tuning = attempt;
+      step('triage', `Repairing Semgrep tuning (follow-up ${attempt}/2)`, {
+        attempt,
+        phase: 'tuning',
+        issues: [reason],
+      });
+      try {
+        output = await review(tuningRepairPrompt(reason, markdown));
+      } catch (error) {
+        if (signal.aborted) throw error;
+        tuningReason = `${reason} The configured reviewer could not finish the repair.`;
+        break;
+      }
+    }
+    if (tuningReason) {
+      ({ markdown, count } = confirmedDraft);
+      markdown +=
+        '\n\n**Rule tuning status**: Rule not tuned. The proposed scanner change did not pass local validation.\n';
+      tuning = { disposition: 'FALSE POSITIVE', status: 'unproved' };
+    }
+    return { markdown, count, preparation, tuning, tuningReason, overturned };
+  }
+
   async function reviewOne(
     avit,
     {
@@ -217,135 +375,25 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
       const draftPath = path.join(work, 'review-draft.md');
       if (prepareFix || preflightTuning)
         fs.writeFileSync(targetPath, JSON.stringify({ ...target, avit }), { mode: 0o600 });
-      let output = await review(),
-        markdown,
-        count = 0,
-        preparation = null,
-        tuning = null;
-      let confirmedDraft,
-        tuningReason = '',
-        overturned = false;
-      const followups = { evidence: 0, patch: 0, tuning: 0 };
-      for (;;) {
-        if (signal.aborted) throw new Error('Cancelled');
-        ({ markdown, count } = redactSecrets(
-          normalizeReviewMarkdown(output),
-          repo,
-          target.file_path,
-        ));
-        if (!prepareFix && !preflightTuning) break;
-        fs.writeFileSync(draftPath, markdown, { mode: 0o600 });
-        const draftArgs = [avit, '--report', draftPath, '--checkout', repo, '--target', targetPath];
-        if (prepareFix && (!followups.tuning || overturned)) {
-          const assessed = await cli(['avit', 'prepare-fix', ...draftArgs, ...profile], {
-            env,
-            signal,
-          });
-          if (signal.aborted) throw new Error('Cancelled');
-          const read = readPreparation(assessed);
-          preparation = read.preparation;
-          if (!read.ok) throw new Error(read.message);
-          const next = nextPreparationAction(preparation, followups);
-          if (next.action === 'fail') throw new Error(next.message);
-          if (next.action === 'follow-up') {
-            const { phase, attempt } = next;
-            followups[phase] = attempt;
-            step('triage', next.detail, { attempt, phase, issues: next.issues });
-            output = await review(next.prompt);
-            continue;
-          }
-        }
-        if (!preflightTuning || overturned) break;
-        let checked;
-        try {
-          checked = await cli(
-            [
-              'avit',
-              'prepare-tuning',
-              ...draftArgs,
-              ...(ruleBase ? ['--rule-base', basePath] : []),
-              ...profile,
-            ],
-            { env, signal },
-          );
-        } catch (error) {
-          if (signal.aborted) throw error;
-          // Tuning problems never fail the review: a false positive closes without tuning and is logged for repair.
-          const failure = tuningFailureAction({
-            hasConfirmedDraft: !!confirmedDraft,
-            draftDisposition: reportDisposition(markdown),
-            reason: `Semgrep could not check the proposal. ${error.message || ''}`.trim(),
-          });
-          if (failure.action === 'untuned') {
-            confirmedDraft ??= { markdown, count };
-            tuningReason = failure.reason;
-          }
-          break;
-        }
-        if (signal.aborted) throw new Error('Cancelled');
-        const read = readTuning(checked);
-        // Kept even when invalid: a status or disposition it names still reaches the saved-report check.
-        tuning = read.tuning;
-        if (!read.valid) {
-          const failure = tuningFailureAction({
-            hasConfirmedDraft: !!confirmedDraft,
-            draftDisposition: reportDisposition(markdown),
-            reason: read.reason,
-          });
-          if (failure.action === 'untuned') {
-            confirmedDraft ??= { markdown, count };
-            tuningReason = failure.reason;
-          }
-          break;
-        }
-        const next = nextTuningAction({
-          tuning,
-          followups,
-          unavailable,
-          branchDeleted: target.branch_deleted,
-        });
-        if (next.action === 'overturn') {
-          // Re-examining the code to repair the rule established a vulnerability. Reporting it keeps the AVIT open, the
-          // safe direction, so continue as a true positive with the revised report and its own evidence and fix checks.
-          overturned = true;
-          tuning = null;
-          output += OVERTURNED_NOTE;
-          step(
-            'triage',
-            'The Semgrep tuning revision re-examined the evidence and found a TRUE POSITIVE; continuing as a true positive (the AVIT stays open)',
-            { phase: 'tuning' },
-          );
-          continue;
-        }
-        if (next.action === 'proceed') break;
-        if (next.action === 'blocked')
-          return step('blocked', next.reason, { disposition: next.disposition, done: true });
-        confirmedDraft ??= { markdown, count };
-        if (next.action === 'give-up') {
-          tuningReason = next.reason;
-          break;
-        }
-        const { reason, attempt } = next;
-        followups.tuning = attempt;
-        step('triage', `Repairing Semgrep tuning (follow-up ${attempt}/2)`, {
-          attempt,
-          phase: 'tuning',
-          issues: [reason],
-        });
-        try {
-          output = await review(tuningRepairPrompt(reason, markdown));
-        } catch (error) {
-          if (signal.aborted) throw error;
-          tuningReason = `${reason} The configured reviewer could not finish the repair.`;
-          break;
-        }
-      }
-      if (tuningReason) {
-        ({ markdown, count } = confirmedDraft);
-        markdown +=
-          '\n\n**Rule tuning status**: Rule not tuned. The proposed scanner change did not pass local validation.\n';
-        tuning = { disposition: 'FALSE POSITIVE', status: 'unproved' };
-      }
+      const followed = await reviewWithFollowUps({
+        avit,
+        review,
+        step,
+        signal,
+        env,
+        profile,
+        repo,
+        target,
+        prepareFix,
+        preflightTuning,
+        unavailable,
+        ruleBase,
+        basePath,
+        draftPath,
+        targetPath,
+      });
+      if (followed.terminal) return followed.result;
+      const { markdown, count, preparation, tuning, tuningReason, overturned } = followed;
       const report = await reports.save(AGENT_ID, markdown, sessionId);
       const finding =
         report.findings.find(item =>
