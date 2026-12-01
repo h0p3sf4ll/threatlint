@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import tempfile
 from pathlib import Path
 
 from . import semgrep_rule_text
@@ -197,9 +198,20 @@ def tune_report(report: str, repo: Path, output: Path, *, profile: str | None = 
                     raise sp.SemgrepError(
                         "The false-positive location is outside the checkout or unavailable"
                     )
-                checked = sp.validate_tuned_rule(
-                    rule_yaml, rule, str(target), int(number), row["fixtures"], token
-                )
+                # The tuned rule, fixtures that can quote checkout source and the downloaded original rule
+                # live here only while this location is proved.
+                with tempfile.TemporaryDirectory(
+                    prefix="threatlint-rule-", ignore_cleanup_errors=True
+                ) as work:
+                    checked = sp.validate_tuned_rule(
+                        rule_yaml,
+                        rule,
+                        str(target),
+                        int(number),
+                        row["fixtures"],
+                        token,
+                        work=Path(work),
+                    )
                 if (
                     not checked.get("original_checked")
                     or not checked.get("reproduced")

@@ -55,7 +55,7 @@ def setup(tmp_path, monkeypatch):
     )
     calls = []
 
-    def validate(*args):
+    def validate(*args, work):
         calls.append(args)
         return {"fixtures": True, "original_checked": True, "reproduced": True, "dropped": True}
 
@@ -110,21 +110,43 @@ def engine_proof(setup, tmp_path, monkeypatch):
     return repo, output, temp
 
 
-# Defect, pinned as it is today: tune_report passes no work folder, so the engine's fallback mkdtemp folder,
-# with the tuned rule, the fixtures and the downloaded original rule, stays in the temp folder.
-def test_given_a_proved_row_when_tune_report_returns_then_its_rule_folder_is_left_in_temp(
+def test_given_a_proved_row_when_tune_report_returns_then_its_rule_folder_is_removed(
+    engine_proof, monkeypatch
+):
+    repo, output, temp = engine_proof
+    real = tempfile.TemporaryDirectory
+    created, seen = [], []
+
+    def temporary_directory(*args, **options):
+        created.append(options)
+        return real(*args, **options)
+
+    def validate(*args, work):
+        checked = REAL_VALIDATE(*args, work=work)
+        seen.append(sorted(path.relative_to(work).as_posix() for path in work.rglob("*.*")))
+        return checked
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", temporary_directory)
+    monkeypatch.setattr(sp, "validate_tuned_rule", validate)
+    result = review.tune_report(report(), repo, output)
+    assert result["complete"]
+    # The proof ran in the folder the review owns, and that folder held the rule, fixtures and original.
+    assert seen == [
+        ["original/original.yaml", "python.synthetic.tuned.py", "python.synthetic.tuned.yaml"]
+    ]
+    assert list(temp.glob("threatlint-rule-*")) == []
+    # Semgrep can still hold handles on Windows; a failed cleanup must not fail the review.
+    assert created == [{"prefix": "threatlint-rule-", "ignore_cleanup_errors": True}]
+
+
+def test_given_two_locations_when_tune_report_proves_them_then_each_gets_a_folder_and_none_is_left(
     engine_proof,
 ):
     repo, output, temp = engine_proof
-    result = review.tune_report(report(), repo, output)
-    assert result["complete"]
-    left = list(temp.glob("threatlint-rule-*"))
-    assert len(left) == 1
-    assert sorted(path.relative_to(left[0]).as_posix() for path in left[0].rglob("*.*")) == [
-        "original/original.yaml",
-        "python.synthetic.tuned.py",
-        "python.synthetic.tuned.yaml",
-    ]
+    markdown = report() + report().replace("FP-001", "FP-002")
+    result = review.tune_report(markdown, repo, output)
+    assert result["complete"] and len(result["findings"]) == 2
+    assert list(temp.glob("threatlint-rule-*")) == []
 
 
 @pytest.mark.parametrize(
@@ -142,7 +164,7 @@ def test_missing_proof_does_not_become_success_or_publish(setup, monkeypatch):
     monkeypatch.setattr(
         sp,
         "validate_tuned_rule",
-        lambda *args: {
+        lambda *args, work: {
             "fixtures": True,
             "original_checked": True,
             "reproduced": False,
@@ -194,7 +216,7 @@ def test_runner_records_blocked_tuning_and_returns_incomplete(setup, monkeypatch
     monkeypatch.setattr(
         sp,
         "validate_tuned_rule",
-        lambda *args: (_ for _ in ()).throw(sp.SemgrepError("TP fixture was lost")),
+        lambda *args, work: (_ for _ in ()).throw(sp.SemgrepError("TP fixture was lost")),
     )
     text, complete = review.finish_review(report(), repo, output)
     assert complete is False
