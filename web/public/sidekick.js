@@ -1019,7 +1019,8 @@
     }
     function reverse(action) {
       const reason = prompt(`Reopen the ${action.succeeded} AVITs this closure closed. Reason:`);
-      if (!reason) return;
+      // As the AVIT close actions do: a reason of only spaces is no reason. It is sent as typed.
+      if (!reason?.trim()) return;
       const panel = el('div');
       out.prepend(panel);
       runJob(panel, { kind: 'avit-reverse', actionId: action.id, reason }, r => {

@@ -463,20 +463,17 @@ describe('Feature: destructive Sidekick actions ask first', () => {
     );
   }
 
-  // Defect, pinned as it is today: unlike the AVIT close actions, the Reverse prompt does not
-  // trim its answer, so a whitespace-only reason still starts the reversal job.
   it(
-    'Scenario: Given a whitespace-only prompt answer when a closure is reversed then the job ' +
-      'still starts with it',
+    'Scenario: Given a whitespace-only prompt answer when a closure is reversed then no job ' +
+      'starts and no panel is added',
     async () => {
       const page = sidekick({ promptAnswer: '   ', routes: history });
       await page.show('sk-actions', hasButton('Reverse'));
       page.buttonIn('sk-actions', 'Reverse').click();
       await settle(3);
-      assert.deepEqual(
-        page.jobs().map(job => job.body),
-        [{ kind: 'avit-reverse', actionId: 'action-1', reason: '   ' }],
-      );
+      assert.equal(page.prompts.length, 1);
+      assert.equal(page.jobs().length, 0);
+      assert.equal(page.buttonIn('sk-actions', 'Stop'), undefined);
     },
   );
 
