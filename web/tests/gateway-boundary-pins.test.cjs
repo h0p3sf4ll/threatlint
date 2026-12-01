@@ -77,7 +77,8 @@ function openSocket(origin, cookie, route = '/') {
  * A gateway on loopback with a fake profile runtime that records what reaches it.
  *
  * options.managed serves organizations from the Management fixture; options.workerHeaders and
- * options.upgradeHeaders add worker response headers; options.lease(worker) replaces the leased
+ * options.upgradeHeaders add worker response headers; options.workerSocket adds WebSocketServer
+ * options to the fake worker, whose 101 header lines are kept in seen.handshakes; options.lease(worker) replaces the leased
  * worker; options.workersClose runs inside workers.close; options.beforeUserInfo(init) runs before
  * each Auth0 userinfo response; options.managementGate(url) may return a promise that holds a
  * Management call.
@@ -86,7 +87,7 @@ async function startGateway(t, options = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-gateway-boundary-'));
   const provider = createAuth0Fixture(),
     management = createManagementFixture();
-  const seen = { http: [], upgrades: [], acquired: [], released: [], events: [] };
+  const seen = { http: [], upgrades: [], handshakes: [], acquired: [], released: [], events: [] };
   const upstream = http.createServer((req, res) => {
     req.resume();
     req.on('end', () => {
@@ -95,8 +96,11 @@ async function startGateway(t, options = {}) {
       res.end('{"ok":true}');
     });
   });
-  const wss = new WebSocketServer({ server: upstream });
-  wss.on('headers', headers => headers.push(...(options.upgradeHeaders || [])));
+  const wss = new WebSocketServer({ server: upstream, ...(options.workerSocket || {}) });
+  wss.on('headers', headers => {
+    headers.push(...(options.upgradeHeaders || []));
+    seen.handshakes.push([...headers]);
+  });
   wss.on('connection', (_socket, req) => seen.upgrades.push(req.headers));
   await listen(upstream);
   const worker = { port: upstream.address().port, workerPort: WORKER_PORT, token: WORKER_TOKEN };
@@ -491,6 +495,39 @@ describe('Feature: the worker proxy rewrites response headers exactly as today',
     assert.deepEqual(response.headers['set-cookie'], ['worker_socket=leak; Path=/']);
     assert.equal(response.headers['x-worker-upgrade'], 'kept');
     assert.equal(response.headers['content-security-policy'], undefined);
+  });
+
+  it("Scenario: Given a browser that offers a subprotocol and per-message deflate, and a worker that negotiates both, when the socket opens through the gateway, then it opens and the worker's Sec-WebSocket-Protocol and Sec-WebSocket-Extensions reach the browser unchanged", async t => {
+    const gateway = await startGateway(t, {
+      workerSocket: { perMessageDeflate: true, handleProtocols: () => 'threatlint.v1' },
+    });
+    const alice = await gateway.login('github|alice');
+    const ws = new WebSocket(gateway.origin.replace('http:', 'ws:'), ['threatlint.v1', 'other'], {
+      origin: gateway.origin,
+      headers: { Cookie: alice.cookie },
+      perMessageDeflate: true,
+    });
+    t.after(() => ws.terminate());
+    const relayed = await new Promise((resolve, reject) => {
+      ws.once('upgrade', response => resolve(response.headers));
+      ws.once('error', reject);
+    });
+    await new Promise((resolve, reject) => {
+      if (ws.readyState === WebSocket.OPEN) return resolve();
+      ws.once('open', resolve);
+      ws.once('error', reject);
+    });
+    assert.equal(ws.protocol, 'threatlint.v1');
+    assert.match(ws.extensions, /^permessage-deflate/);
+    const sent = Object.fromEntries(
+      gateway.seen.handshakes[0].slice(1).map(line => {
+        const at = line.indexOf(': ');
+        return [line.slice(0, at).toLowerCase(), line.slice(at + 2)];
+      }),
+    );
+    assert.equal(relayed['sec-websocket-protocol'], sent['sec-websocket-protocol']);
+    assert.equal(relayed['sec-websocket-extensions'], sent['sec-websocket-extensions']);
+    assert.match(sent['sec-websocket-extensions'], /^permessage-deflate/);
   });
 });
 
