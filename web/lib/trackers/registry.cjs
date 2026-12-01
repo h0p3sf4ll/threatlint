@@ -12,6 +12,7 @@
  *                         fields), deep-frozen.
  *   scopeFields           The saved fields that name where tickets live. Each must be in the literal
  *                         CURSOR_SCOPE_FIELDS and DESTINATION_FIELDS lists of integration-management.cjs
+ *                         and, when the adapter's rows hold a saved token, in TOKEN_BINDING_FIELDS too
  *                         (tests/tracker-registry.test.cjs checks it).
  *   hosts                 { family, allows(url) }: the static, literal host policy. The transport checks
  *                         every request URL against it. Families (atlassian, github, azure, servicenow)

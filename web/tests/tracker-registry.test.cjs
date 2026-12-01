@@ -44,7 +44,11 @@ function frozenDeep(value, seen = new Set()) {
 
 describe('Feature: Tracker registry', () => {
   it('Scenario: Given the registry, when its ids are listed, then they are exactly the six adapters in published order and PROVIDERS is derived from them', () => {
-    assert.deepEqual(Object.keys(registry.ADAPTERS), IDS);
+    assert.deepEqual(
+      Object.keys(registry.ADAPTERS),
+      IDS,
+      'A new tracker adds its id to IDS in this file, in ADAPTERS order',
+    );
     assert.deepEqual(
       registry.PROVIDERS.map(item => item.id),
       IDS,
@@ -126,10 +130,16 @@ describe('Feature: Scope fields stay inside the literal lists', () => {
       const adapter = registry.ADAPTERS[id];
       assert.ok(Array.isArray(adapter.scopeFields), id);
       for (const field of adapter.scopeFields) {
-        assert.ok(CURSOR_SCOPE_FIELDS.includes(field), `${id}.${field} is not in cursorScope`);
+        assert.ok(
+          CURSOR_SCOPE_FIELDS.includes(field),
+          `${id}.${field}: add it to CURSOR_SCOPE_FIELDS in web/lib/integration-management.cjs`,
+        );
         // ServiceNow rows are never edited by upsert: their id is a hash of the instance.
         if (!adapter.descriptor.credentialSource)
-          assert.ok(DESTINATION_FIELDS.includes(field), `${id}.${field} is not destination-locked`);
+          assert.ok(
+            DESTINATION_FIELDS.includes(field),
+            `${id}.${field}: add it to DESTINATION_FIELDS in web/lib/integration-management.cjs`,
+          );
       }
     }
   });
@@ -141,7 +151,10 @@ describe('Feature: Scope fields stay inside the literal lists', () => {
       const adapter = registry.ADAPTERS[id];
       if (adapter.descriptor.credentialSource) continue;
       for (const field of adapter.scopeFields)
-        assert.ok(TOKEN_BINDING_FIELDS.includes(field), `${id}.${field} is not token-bound`);
+        assert.ok(
+          TOKEN_BINDING_FIELDS.includes(field),
+          `${id}.${field}: add it to TOKEN_BINDING_FIELDS in web/lib/integration-management.cjs`,
+        );
     }
   });
 });
@@ -164,12 +177,16 @@ describe('Feature: Static host policy per credential family', () => {
       const { family } = registry.ADAPTERS[id].hosts;
       families.set(family, [...(families.get(family) || []), id]);
     }
-    assert.deepEqual(Object.fromEntries(families), {
-      servicenow: ['servicenow-avit'],
-      atlassian: ['jira'],
-      azure: ['azure-boards', 'azure-devops'],
-      github: ['github-issues', 'github'],
-    });
+    assert.deepEqual(
+      Object.fromEntries(families),
+      {
+        servicenow: ['servicenow-avit'],
+        atlassian: ['jira'],
+        azure: ['azure-boards', 'azure-devops'],
+        github: ['github-issues', 'github'],
+      },
+      'A new tracker adds itself to its family in this map',
+    );
   });
 
   it('Scenario: Given every host policy, when a URL with plain HTTP, a port, userinfo or a look-alike host is checked, then it is refused', () => {
