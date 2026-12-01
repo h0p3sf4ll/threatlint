@@ -830,7 +830,7 @@ describe('Feature: desktop policy against hostile URLs', () => {
     }
   });
 
-  it('Scenario: Given a hostile origin when a permission is requested or checked then it is denied', async t => {
+  it('Scenario: Given a hostile origin or the Workbench origin itself when a permission is requested or checked then it is denied', async t => {
     const { state } = await started(t);
     for (const requestingOrigin of [...hostile, ORIGIN, `${ORIGIN}/`]) {
       const answers = [];
@@ -906,7 +906,8 @@ describe('Feature: desktop IPC trust', () => {
     async t => {
       const { state } = await started(t);
       const window = state.windows[0];
-      trustedEvent(window);
+      // The window's main frame is on the trusted page, so only the missing sender frame can refuse.
+      window.webContents.mainFrame.url = `${ORIGIN}/index.html`;
       const otherContents = { mainFrame: { url: `${ORIGIN}/` } };
       const frameless = [
         { sender: window.webContents, senderFrame: null },
