@@ -90,7 +90,7 @@ From the branch checkout, install the development prerequisites normally, then r
 
 ```bash
 PYTHONPATH=src python3 -m pytest -q
-node --test web/tests/*.test.cjs
+npm --prefix web test
 node web/tests/threat-model-browser-smoke.cjs
 node web/tests/security-platform-browser-smoke.cjs
 node web/tests/finding-intelligence-browser-smoke.cjs
