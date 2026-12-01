@@ -28,6 +28,8 @@ const { createRepositoryDirectory } = require('./repo-store.cjs');
 
 const AGENT_ID = 'appsec-xshell-detector';
 const SCAN_PROVIDERS = ['github', 'azure-devops', 'bitbucket', 'bitbucket-server', 'gitlab'];
+const UNSUPPORTED_SOURCE =
+  '*-Shell reviews support GitHub, Azure DevOps, Bitbucket Cloud, Bitbucket Data Center and GitLab sources';
 const COLLECTION_SCHEMA = 'threatlint.detect-xshell.collection/v1';
 const RETAINED = 25;
 const CONCURRENT = 2;
@@ -67,29 +69,25 @@ function integer(value, fallback, min, max, label) {
   return value;
 }
 
-function normalizeRepositories(value, connection) {
-  if (value === undefined || value === 'all') return 'all';
-  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_REPOSITORIES)
-    throw new HttpError(`Choose "all" or 1 to ${MAX_REPOSITORIES} repositories for each source`);
-  const names = new Set();
-  for (const raw of value) {
-    if (typeof raw !== 'string') throw new HttpError('Repository names must be text');
+/** Two-part names (owner/name, workspace/repository, PROJECT/repository) with the provider's own hint. */
+function twoPartName(parts, hint) {
+  if (
+    parts.length !== 2 ||
+    !parts.every(
+      part => REPOSITORY_SEGMENT.test(part) && part.trim() === part && !part.includes('..'),
+    )
+  )
+    throw new HttpError(hint);
+  return parts.join('/');
+}
+// One naming rule per provider in SCAN_PROVIDERS: (raw, connection) -> the name the collector receives. A provider
+// without a rule gets the fixed refusal, never another provider's rule or hint.
+const FLEET_NAMING = Object.freeze({
+  __proto__: null,
+  github: raw => twoPartName(raw.trim().split('/'), 'Name GitHub repositories as owner/name'),
+  'azure-devops': (raw, connection) => {
     let parts = raw.trim().split('/');
-    if (connection.provider === 'gitlab') {
-      if (
-        parts.length < 2 ||
-        parts.length > 21 ||
-        raw.includes('..') ||
-        !parts.every(part => GITLAB_SEGMENT.test(part))
-      ) {
-        throw new HttpError(
-          'Name GitLab repositories by their full path, as group/project or group/subgroup/project',
-        );
-      }
-      names.add(parts.join('/'));
-      continue;
-    }
-    if (parts.length === 3 && connection.provider === 'azure-devops') {
+    if (parts.length === 3) {
       // The Workbench lists Azure DevOps repositories as organization/project/repository.
       if (parts[0].toLowerCase() !== String(connection.account || '').toLowerCase())
         throw new HttpError(
@@ -97,21 +95,41 @@ function normalizeRepositories(value, connection) {
         );
       parts = parts.slice(1);
     }
+    return twoPartName(parts, 'Name Azure DevOps repositories as project/repository');
+  },
+  bitbucket: raw =>
+    twoPartName(raw.trim().split('/'), 'Name Bitbucket Cloud repositories as workspace/repository'),
+  'bitbucket-server': raw =>
+    twoPartName(
+      raw.trim().split('/'),
+      'Name Bitbucket Data Center repositories as PROJECT/repository',
+    ),
+  gitlab: raw => {
+    const parts = raw.trim().split('/');
     if (
-      parts.length !== 2 ||
-      !parts.every(
-        part => REPOSITORY_SEGMENT.test(part) && part.trim() === part && !part.includes('..'),
-      )
+      parts.length < 2 ||
+      parts.length > 21 ||
+      raw.includes('..') ||
+      !parts.every(part => GITLAB_SEGMENT.test(part))
     ) {
       throw new HttpError(
-        {
-          github: 'Name GitHub repositories as owner/name',
-          bitbucket: 'Name Bitbucket Cloud repositories as workspace/repository',
-          'bitbucket-server': 'Name Bitbucket Data Center repositories as PROJECT/repository',
-        }[connection.provider] || 'Name Azure DevOps repositories as project/repository',
+        'Name GitLab repositories by their full path, as group/project or group/subgroup/project',
       );
     }
-    names.add(parts.join('/'));
+    return parts.join('/');
+  },
+});
+
+function normalizeRepositories(value, connection) {
+  const rule = FLEET_NAMING[connection?.provider];
+  if (!rule) throw new HttpError(UNSUPPORTED_SOURCE);
+  if (value === undefined || value === 'all') return 'all';
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_REPOSITORIES)
+    throw new HttpError(`Choose "all" or 1 to ${MAX_REPOSITORIES} repositories for each source`);
+  const names = new Set();
+  for (const raw of value) {
+    if (typeof raw !== 'string') throw new HttpError('Repository names must be text');
+    names.add(rule(raw, connection));
   }
   return [...names].sort();
 }
@@ -325,10 +343,7 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
         );
       if (seen.has(item.connectionId)) throw new HttpError('Each source can be selected once');
       seen.add(item.connectionId);
-      if (!SCAN_PROVIDERS.includes(connection.provider))
-        throw new HttpError(
-          '*-Shell reviews support GitHub, Azure DevOps, Bitbucket Cloud, Bitbucket Data Center and GitLab sources',
-        );
+      if (!SCAN_PROVIDERS.includes(connection.provider)) throw new HttpError(UNSUPPORTED_SOURCE);
       return {
         connectionId: connection.id,
         provider: connection.provider,

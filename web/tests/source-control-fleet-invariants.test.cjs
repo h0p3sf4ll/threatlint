@@ -604,3 +604,47 @@ describe('Feature: Fleet repository names follow each provider naming rule', () 
     },
   );
 });
+
+describe('Feature: Fleet naming has no default provider rule', () => {
+  it(
+    'Scenario: Given a provider outside the five, when its repositories are normalized, then the ' +
+      'fixed refusal is thrown instead of the Azure DevOps rule and hint',
+    () => {
+      const refusal =
+        '*-Shell reviews support GitHub, Azure DevOps, Bitbucket Cloud, Bitbucket Data Center and GitLab sources';
+      for (const provider of ['gitea', 'GitHub', '__proto__', 'constructor', undefined])
+        for (const value of [['acme/web'], ['contoso/acme/web'], ['bad'], 'all', undefined])
+          assert.throws(
+            () => fleetModule.normalizeRepositories(value, { provider, account: 'contoso' }),
+            { message: refusal, status: 400 },
+          );
+    },
+  );
+});
+
+describe('Feature: Fleet naming covers exactly the scan providers', () => {
+  it(
+    'Scenario: Given SCAN_PROVIDERS in two-shell-fleet.cjs, when each is normalized with "all", ' +
+      'then every one has a naming rule',
+    () => {
+      const source = fs.readFileSync(
+        path.join(__dirname, '..', 'lib', 'two-shell-fleet.cjs'),
+        'utf8',
+      );
+      const listed = /const SCAN_PROVIDERS = \[([^\]]*)\]/
+        .exec(source)[1]
+        .split(',')
+        .map(item => item.trim().replace(/^'|'$/g, ''))
+        .filter(Boolean);
+      assert.deepEqual(listed, [
+        'github',
+        'azure-devops',
+        'bitbucket',
+        'bitbucket-server',
+        'gitlab',
+      ]);
+      for (const provider of listed)
+        assert.equal(fleetModule.normalizeRepositories('all', { provider }), 'all');
+    },
+  );
+});
