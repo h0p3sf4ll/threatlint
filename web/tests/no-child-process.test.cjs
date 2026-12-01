@@ -978,6 +978,73 @@ describe('Feature: the suite policy names what a test may start and how it decla
     assert.deepEqual(run.result.refused, [[], ['git'], ['git'], ['git'], ['git'], ['git']]);
   });
 
+  it('Scenario: Given git with an abbreviated long option, a bundled short option or a fetch option that reaches another repository when each is judged then each is refused, and the plain local spellings are still allowed', () => {
+    // verdict() only: nothing here starts git, so calc and origin are never run or reached.
+    const refused = [
+      ['fetch', '--upload-pac=calc', '<local>'],
+      ['fetch', '--multiple', '<local>', 'origin'],
+      ['fetch', '--mult', '<local>', 'origin'],
+      ['fetch', '--all'],
+      ['fetch', '--recurse-submodules=yes', '<local>'],
+      ['fetch', '--recurse-submodules', '<local>'],
+      ['fetch', '--negotiation-tip', '<local>', 'origin'],
+      ['fetch', '-o', '<local>', 'origin'],
+      ['rebase', '-xcalc', 'HEAD~1'],
+      ['rebase', '-qx', 'calc', 'HEAD~1'],
+      ['rebase', '--exe=calc', 'HEAD~1'],
+      ['grep', '--open-files=calc', 'x'],
+      ['grep', '-nOcalc', 'x'],
+      ['log', '--upload-pa=calc'],
+      ['archive', '--rem=https://example.invalid/repo.git', 'HEAD'],
+    ];
+    const allowed = [
+      ['fetch', '<local>'],
+      ['fetch', '--no-tags', '--depth=1', '<local>', 'HEAD'],
+      ['fetch', '-q', '--recurse-submodules=no', '--', '<local>', 'main:refs/heads/copy'],
+      ['rebase', '-q', 'main'],
+      ['rebase', '-sours', 'main'],
+      ['grep', '-n', '-e', 'Oops'],
+      ['grep', '-ne', 'O'],
+      ['rev-parse', '--verify', 'HEAD'],
+      ['log', '--reverse'],
+      ['branch', '--remotes'],
+      ['commit', '--no-verify', '-qm', 'fixture'],
+    ];
+    const run = runGuarded([
+      "const local = require('node:os').tmpdir();",
+      "const judge = list => list.map(args => guard.verdict('git', args.map(arg => (arg === '<local>' ? local : arg)), false));",
+      `out.refused = judge(${JSON.stringify(refused)});`,
+      `out.allowed = judge(${JSON.stringify(allowed)}).map(verdict => verdict.refused);`,
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    for (const [index, verdict] of run.result.refused.entries()) {
+      assert.deepEqual(verdict.refused, ['git'], JSON.stringify(refused[index]));
+      assert.match(verdict.reasons.join(' '), /git/, JSON.stringify(refused[index]));
+    }
+    assert.deepEqual(
+      run.result.allowed,
+      allowed.map(() => []),
+    );
+  });
+
+  it('Scenario: Given an allowed git started with an abbreviated long option when it runs then git itself refuses the abbreviation', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-abbreviated-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const run = runGuarded([
+      `const target = require('node:path').join(${JSON.stringify(dir)}, 'repository');`,
+      "const result = cp.spawnSync('git', ['init', '--quie', target], { encoding: 'utf8' });",
+      'out.status = result.status;',
+      'out.stderr = result.stderr;',
+      "out.created = require('node:fs').existsSync(target);",
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.notEqual(run.result.status, 0);
+    assert.match(run.result.stderr, /disallowed abbreviated or ambiguous option 'quie'/);
+    assert.equal(run.result.created, false);
+  });
+
   it('Scenario: Given git with -c core.fsmonitor=false or core.pager=cat when it is judged then it is allowed, and any other -c is still refused', () => {
     const run = runGuarded([
       'out.refused = [',

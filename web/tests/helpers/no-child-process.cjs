@@ -41,9 +41,12 @@
  * (other than core.fsmonitor=false and core.pager=cat, which only turn programs off) or
  * --config-env, -p or --exec-path, a subcommand that is not a local one (clone, pull, push,
  * ls-remote, submodule, remote, an alias, and fetch unless it fetches from the absolute path of a
- * local directory), and --upload-pack, --receive-pack, --exec, --remote, ext::, grep -O or
- * rebase -x anywhere. An allowed git always starts with no system or global
- * configuration and no hooks (GIT_CONFIG_NOSYSTEM=1, GIT_CONFIG_GLOBAL=/dev/null and
+ * local directory with only the flags and name=value options the guard lists), and --upload-pack,
+ * --receive-pack, --exec, --remote (or any prefix of them, which git accepts as the option), ext::,
+ * grep -O or rebase -x (also inside a bundle such as -qx) anywhere. Git itself is told to refuse
+ * an abbreviated long option (GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS=1). An allowed git always
+ * starts with no system or global configuration and no hooks (GIT_CONFIG_NOSYSTEM=1,
+ * GIT_CONFIG_GLOBAL=/dev/null and
  * core.hooksPath=/dev/null through GIT_CONFIG_COUNT, added to its env), so the developer's hooks,
  * signing, fsmonitor and credential helpers never run in a test. An allowed Python interpreter runs
  * only src/threatlint/data/scripts/md_to_pdf.py or -c "from threatlint.cli import main; main()"
@@ -161,8 +164,13 @@ const OWN_RUN = 'own-run';
 const GIT_SAFE_CONFIG = new Set(['core.fsmonitor=false', 'core.pager=cat']);
 // The configuration an allowed git always starts with: no system or global configuration and no
 // hooks, so the developer's hooks, signing, fsmonitor or credential helpers never run in a test.
-// Git for Windows reads /dev/null as the null device and refuses os.devNull.
-const GIT_NEUTRAL = Object.freeze({ GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' });
+// Git for Windows reads /dev/null as the null device and refuses os.devNull. Git itself also
+// refuses an abbreviated long option, so a prefix the argument rule missed fails instead of running.
+const GIT_NEUTRAL = Object.freeze({
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS: '1',
+});
 
 // Python: an interpreter permitted with permit(['python']) may run only these, which start no
 // program and open no connection (read in the commit that added this rule).
@@ -291,6 +299,70 @@ function isLocalDirectory(source) {
   }
 }
 
+// Long options that make git run a program or reach another repository: everywhere, and for one
+// subcommand. git accepts any unique prefix of a long option (--upload-pac=x is --upload-pack=x),
+// so an option is risky when its name, the text before '=', is the whole name or a prefix of it.
+const GIT_RISKY_LONG = ['upload-pack', 'receive-pack', 'exec', 'remote'];
+const GIT_RISKY_LONG_FOR = { grep: ['open-files-in-pager'] };
+// Short options that make git run a program, found anywhere in a bundle (-qx calc, -xcalc): risky
+// letters, and the letters that take the rest of the bundle as their value, after which a letter
+// is that value, not an option (-sours is the strategy ours).
+const GIT_RISKY_SHORT = {
+  rebase: { risky: 'x', value: 'sXC' },
+  grep: { risky: 'O', value: 'efABCm' },
+};
+// The only options an allowed fetch may take: flags, and values joined by '='. Anything else may
+// reach another repository (--multiple, --all, submodules) or take the next word as its value,
+// which would make the repository the guard checks a value and the next word the real source.
+const GIT_FETCH_FLAGS = new Set(
+  (
+    '-q --quiet -v --verbose -n --no-tags -t --tags -p --prune -P --prune-tags -f --force -k ' +
+    '--keep -u --update-head-ok -a --append --dry-run --atomic --write-fetch-head ' +
+    '--no-write-fetch-head --progress --no-progress --no-recurse-submodules ' +
+    '--recurse-submodules=no --unshallow --update-shallow --refetch --no-auto-gc ' +
+    '--no-auto-maintenance --show-forced-updates --no-show-forced-updates --porcelain'
+  ).split(' '),
+);
+const GIT_FETCH_VALUE = /^--(depth|deepen|shallow-since|shallow-exclude|filter)=./;
+
+/** The risky long option arg spells, by any prefix, or null. */
+function riskyLong(arg, names) {
+  if (!arg.startsWith('--') || arg === '--') return null;
+  const name = arg.slice(2).split('=')[0];
+  return name ? (names.find(risky => risky.startsWith(name)) ?? null) : null;
+}
+
+/** True when a short-option bundle (-qx) holds a risky letter before any letter that takes a value. */
+function riskyShort(arg, { risky, value }) {
+  if (!/^-[^-]/.test(arg)) return false;
+  for (const letter of arg.slice(1)) {
+    if (risky.includes(letter)) return true;
+    if (value.includes(letter)) return false;
+  }
+  return false;
+}
+
+/** Why a fetch could reach anything but a repository in a local directory, or null. */
+function fetchProblem(args) {
+  let source;
+  let ended = false;
+  for (const arg of args) {
+    if (!ended && arg === '--') {
+      ended = true;
+    } else if (!ended && arg.startsWith('-')) {
+      if (!GIT_FETCH_FLAGS.has(arg) && !GIT_FETCH_VALUE.test(arg)) {
+        return `git fetch ${arg}, which is not a fetch option the guard allows`;
+      }
+    } else if (source === undefined) {
+      // The repository; every later word is a refspec.
+      source = arg;
+    }
+  }
+  return isLocalDirectory(source)
+    ? null
+    : `git fetch ${source ?? ''}, which is not a fetch from a local directory`.trim();
+}
+
 /** Why an allowed git call could start another program or reach the network, or null. */
 function gitProblem(args) {
   let at = 0;
@@ -310,22 +382,21 @@ function gitProblem(args) {
   }
   const subcommand = args[at];
   if (subcommand === undefined) return null;
+  const rest = args.slice(at + 1);
   if (subcommand === 'fetch') {
     // A fetch is allowed only from a repository in a local directory, named by absolute path.
-    const source = args.slice(at + 1).find(arg => !arg.startsWith('-'));
-    if (!isLocalDirectory(source)) {
-      return `git fetch ${source ?? ''}, which is not a fetch from a local directory`.trim();
-    }
+    const problem = fetchProblem(rest);
+    if (problem) return problem;
   } else if (!GIT_LOCAL.has(subcommand)) {
     return `git ${subcommand}, which is not a local git subcommand the guard allows`;
   }
-  const rest = args.slice(at + 1);
+  const longNames = [...GIT_RISKY_LONG, ...(GIT_RISKY_LONG_FOR[subcommand] ?? [])];
+  const short = GIT_RISKY_SHORT[subcommand];
   const risky = rest.find(
     arg =>
-      /^--(upload-pack|receive-pack|exec|remote)(=|$)/.test(arg) ||
+      riskyLong(arg, longNames) !== null ||
       arg.includes('ext::') ||
-      (subcommand === 'grep' && /^(-O|--open-files-in-pager)/.test(arg)) ||
-      (subcommand === 'rebase' && arg === '-x'),
+      (short !== undefined && riskyShort(arg, short)),
   );
   return risky ? `git ${subcommand} ${risky}, which can make git run any program` : null;
 }
