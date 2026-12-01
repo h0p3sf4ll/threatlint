@@ -401,10 +401,22 @@ async function observe(scan, pair) {
   };
 }
 
+/**
+ * A pair's whole extract() output as fixtures/scan-import/extract-goldens.json records it under
+ * pairs[pairKey(pair)]: the parsed report through JSON, so undefined fields drop out. To record a new
+ * pair, add the printed value of JSON.stringify(await extractGolden(scan, pair), null, 2) to that file.
+ */
+async function extractGolden(scan, pair) {
+  return JSON.parse(
+    JSON.stringify(scan.extract(await scan.readReport(await pair.build(), 'auto'))),
+  );
+}
+
 module.exports = {
   PAIRS,
   pairKey,
   observe,
+  extractGolden,
   capturePrompt,
   UPLOADED_AT,
   GOLDEN_FILE,
