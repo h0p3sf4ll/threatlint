@@ -253,7 +253,7 @@ def test_given_a_plugin_whose_load_raises_when_main_runs_list_then_no_plugin_war
     assert capsys.readouterr().err == ""
 
 
-@pytest.mark.parametrize("argv", [[], ["integrations", "list"]])
+@pytest.mark.parametrize("argv", [[], ["integrations", "list"], ["--help"], ["-h"]])
 def test_given_a_plugin_claiming_gitlab_when_the_full_parser_runs_then_the_skip_warning_is_printed(
     cli, plugin, monkeypatch, capsys, argv
 ):
@@ -265,7 +265,7 @@ def test_given_a_plugin_claiming_gitlab_when_the_full_parser_runs_then_the_skip_
     assert GITLAB_SKIPPED in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("argv", [[], ["integrations", "list"]])
+@pytest.mark.parametrize("argv", [[], ["integrations", "list"], ["--help"], ["-h"]])
 def test_given_a_plugin_whose_load_raises_when_the_full_parser_runs_then_the_load_warning_is_printed(
     cli, plugin, monkeypatch, capsys, argv
 ):
@@ -321,3 +321,73 @@ def test_given_cli_run_as_main_when_security_scanner_help_runs_then_it_prints_th
     result = _child(tmp_path, "security-scanner", "--help")
     assert result.returncode == 0, result.stderr
     assert result.stdout.startswith("usage: threatlint security-scanner ")
+
+
+# Top-level help: --help and -h print exactly what the full parser prints, whatever follows them, and
+# plugin discovery still runs on them, so plugin commands and the name-squatting warnings stay visible.
+@pytest.mark.parametrize("argv", [["--help"], ["-h"]])
+def test_given_a_synthetic_plugin_when_main_prints_top_level_help_then_it_is_the_full_help_with_the_plugin(
+    cli, plugin, monkeypatch, capsys, argv
+):
+    monkeypatch.setenv("COLUMNS", "100")
+    plugin(command="synthetic")
+    expected = cli.build_parser().format_help()
+    capsys.readouterr()
+    assert _main(cli, monkeypatch, argv) == 0
+    captured = capsys.readouterr()
+    assert captured.out == expected
+    assert "\n    synthetic " in captured.out
+    assert captured.err == ""
+
+
+def _child_help(tmp_path: Path, home: Path, *argv: str) -> subprocess.CompletedProcess:
+    env = {key: value for key, value in os.environ.items() if key != "SSL_CERT_FILE"}
+    env.update(
+        PYTHONPATH=str(SRC),
+        THREATLINT_HOME=str(home),
+        HOME=str(tmp_path),
+        USERPROFILE=str(tmp_path),
+        THREATLINT_DISABLE_PLUGINS="1",
+        COLUMNS="100",
+    )
+    return subprocess.run(
+        [sys.executable, "-m", "threatlint", *argv],
+        env=env,
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [[], ["--help"], ["-h"], ["-h", "list", "--bogus"], ["--help", "--version"], ["--he"]],
+)
+def test_given_a_fresh_process_when_top_level_help_is_asked_for_then_it_is_the_full_parsers_help(
+    cli, monkeypatch, tmp_path, argv
+):
+    monkeypatch.setenv("COLUMNS", "100")
+    expected = cli.build_parser().format_help()
+    result = _child_help(tmp_path, tmp_path / "home", *argv)
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert result.stdout == expected
+
+
+def test_given_unreadable_saved_settings_when_a_fresh_process_prints_help_then_stderr_stays_empty(
+    cli, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("COLUMNS", "100")
+    expected = cli.build_parser().format_help()
+    home = tmp_path / "home"
+    home.mkdir()
+    for name in ("servicenow.json", "org.json"):
+        (home / name).write_text("{not json", encoding="utf-8")
+    for argv in (["--help"], []):
+        result = _child_help(tmp_path, home, *argv)
+        assert result.returncode == 0, result.stderr
+        assert result.stderr == ""
+        assert result.stdout == expected

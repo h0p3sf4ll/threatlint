@@ -495,3 +495,29 @@ def test_given_a_name_callers_read_from_runtime_env_when_read_then_it_is_the_ori
     original = importlib.import_module(module or name)
     expected = original if module is None else getattr(original, name)
     assert getattr(runtime_env, name) is expected
+
+
+# On top-level help, a plugin claiming a built-in name (one registered before the integration commands or
+# one reserved after them) is skipped with one warning, and the listing shows the built-in's line once.
+@pytest.mark.parametrize("command", ["gitlab", *LATE_BUILT_INS])
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_given_a_plugin_claiming_a_built_in_when_top_level_help_prints_then_it_warns_once(
+    cli, plugin_with_command, monkeypatch, capsys, command, flag
+):
+    from threatlint import integrations as registry
+
+    monkeypatch.setenv("COLUMNS", "100")
+    monkeypatch.setenv("THREATLINT_DISABLE_PLUGINS", "1")
+    registry.reload()
+    expected = cli.build_parser().format_help()
+    plugin_with_command(command)
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", ["threatlint", flag])
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main()
+    assert exit_info.value.code == 0
+    captured = capsys.readouterr()
+    assert captured.out == expected
+    assert captured.err.count(f"command {command!r} is already a Threatlint command") == 1
+    # The help is the plugin-free listing: the built-in's line once, nothing of the claimant.
+    assert "Claimant" not in captured.out
