@@ -591,8 +591,18 @@ describe('Feature: sandbox redaction covers every accepted auth type', () => {
         await runtime.start(config({ source: ANONYMOUS_SOURCE, auth: VALID_AUTH[type] }));
         accepted.push(type);
         complete(children.at(-1));
-      } catch {
-        // Refused types are covered by the admission scenarios above.
+      } catch (error) {
+        // Only the sandbox's admission refusal counts a type as refused (those types are covered by the admission
+        // scenarios above); any other error fails here instead of hiding a type that needs a row.
+        assert.deepEqual(
+          { message: error.message, status: error.status },
+          {
+            message:
+              'For isolated scans, use sandbox test credentials: bearer, basic, cookie, API key, or custom headers',
+            status: 400,
+          },
+          type,
+        );
       }
     }
     const withSecrets = accepted.filter(type => type !== 'none').sort();
