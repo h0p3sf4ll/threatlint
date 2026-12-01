@@ -64,6 +64,8 @@ _DOCX = report_document.DOCX_TYPE  # Reports attached before PDF export.
 
 
 def _record(instance: str, token: str, avit: str) -> dict:
+    from threatlint.servicenow_table import is_sys_id  # noqa: PLC0415 - loaded on use, not with --help
+
     query = urllib.parse.urlencode(
         {"sysparm_query": f"number={avit}", "sysparm_display_value": "all", "sysparm_limit": "1"}
     )
@@ -75,7 +77,7 @@ def _record(instance: str, token: str, avit: str) -> dict:
         raise ResolveError(f"{avit} was not found or is not readable by the OAuth client")
     row = rows[0]
     sys_id = sn._field_value(row.get("sys_id"))
-    if not re.fullmatch(r"[0-9a-f]{32}", sys_id):
+    if not is_sys_id(sys_id):
         raise ResolveError(f"{avit} returned an unexpected sys_id")
     fields = sn._flatten(row)
     members = sn.view_members(instance, token, [avit])
@@ -104,6 +106,8 @@ def attach(
     content_type: str,
     table: str = sn.AVIT_TABLE,
 ) -> str:
+    from threatlint.servicenow_table import is_sys_id  # noqa: PLC0415 - loaded on use, not with --help
+
     query = urllib.parse.urlencode({"table_name": table, "table_sys_id": sys_id, "file_name": name})
     response = sn._request_json(
         f"{instance}/api/now/attachment/file?{query}",
@@ -112,7 +116,7 @@ def attach(
     )
     result = response.get("result") if isinstance(response, dict) else None
     attachment_id = sn._field_value(result.get("sys_id")) if isinstance(result, dict) else ""
-    if not re.fullmatch(r"[0-9a-f]{32}", attachment_id):
+    if not is_sys_id(attachment_id):
         raise ResolveError("ServiceNow did not confirm the new report attachment")
     return attachment_id
 
@@ -133,13 +137,17 @@ def _report_attachments(
     instance: str, token: str, sys_id: str, number: str, table: str = sn.AVIT_TABLE
 ) -> set[str]:
     """The IDs of earlier Threatlint reports for this number on this record; unrelated attachments are never listed."""
+    from threatlint.servicenow_table import attachments_query, is_sys_id  # noqa: PLC0415 - loaded on use, not with --help
+
     family = report_family(number)
     reports: set[str] = set()
     limit = 200
     for offset in range(0, 2000, limit):
         query = urllib.parse.urlencode(
             {
-                "sysparm_query": f"table_name={table}^table_sys_id={sys_id}^file_nameLIKE{number}-threatlint-^ORDERBYsys_id",
+                "sysparm_query": attachments_query(
+                    table, sys_id, f"file_nameLIKE{number}-threatlint-", "ORDERBYsys_id"
+                ),
                 "sysparm_fields": "sys_id,file_name,table_name,table_sys_id",
                 "sysparm_limit": str(limit),
                 "sysparm_offset": str(offset),
@@ -158,7 +166,7 @@ def _report_attachments(
                 continue
             attachment_id = sn._field_value(row.get("sys_id"))
             if (
-                not re.fullmatch(r"[0-9a-f]{32}", attachment_id)
+                not is_sys_id(attachment_id)
                 or attachment_id in reports
                 or sn._field_value(row.get("table_name")) != table
                 or sn._field_value(row.get("table_sys_id")) != sys_id
@@ -188,6 +196,8 @@ def replace_reports(
 
     Nothing is uploaded unless the deletion is confirmed. Returns {file name: new attachment sys_id}.
     """
+    from threatlint.servicenow_table import attachment_url  # noqa: PLC0415 - loaded on use, not with --help
+
     label = label or number
     previous = _report_attachments(instance, token, sys_id, number, table)
     if previous:
@@ -195,7 +205,7 @@ def replace_reports(
         for attachment_id in sorted(previous):
             try:
                 sn._request_json(
-                    f"{instance}/api/now/attachment/{attachment_id}",
+                    attachment_url(instance, attachment_id),
                     method="DELETE",
                     headers={"Authorization": f"Bearer {token}"},
                 )
@@ -266,8 +276,11 @@ def _replace_report(
 
 
 def update(instance: str, token: str, sys_id: str, values: dict[str, str]) -> dict:
+    from threatlint.servicenow_table import record_url  # noqa: PLC0415 - loaded on use, not with --help
+
+    fields = {"sysparm_fields": "number,state,substate"}
     result = sn._request_json(
-        f"{instance}/api/now/table/{sn.AVIT_TABLE}/{sys_id}?sysparm_fields=number,state,substate",
+        record_url(instance, sn.AVIT_TABLE, sys_id, fields),
         method="PATCH",
         data=json.dumps(values).encode(),
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},

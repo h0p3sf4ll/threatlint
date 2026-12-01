@@ -129,3 +129,50 @@ def test_given_a_condition_with_query_syntax_when_the_query_is_built_then_it_is_
 def test_given_the_table_name_rule_when_read_then_it_matches_the_tables_threatlint_writes():
     for table in ("sn_vul_app_vulnerable_item", "sc_task", "x_inpe_information_scan_assessments"):
         assert st.TABLE_NAME.fullmatch(table)
+
+
+# ── callers: the guard fires before any request ──────────────────────────────
+
+
+class _NoRequests:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, url, **kwargs):
+        self.calls.append((kwargs.get("method"), url))
+        return {"result": []}
+
+
+@pytest.fixture
+def no_requests(monkeypatch):
+    from threatlint import servicenow as sn
+
+    fake = _NoRequests()
+    monkeypatch.setattr(sn, "_request_json", fake)
+    return fake
+
+
+FILES = [("AVIT0000001-threatlint-fp-review.pdf", b"%PDF-1.4", "application/pdf")]
+
+
+@pytest.mark.parametrize(
+    ("sys_id", "table"),
+    [("a" * 31 + "^", "sc_task"), ("../" + "a" * 29, "sc_task"), (SYS_ID, "sc_task^ORactive=true")],
+)
+def test_given_a_malformed_record_when_replacing_reports_then_nothing_is_listed_deleted_or_uploaded(
+    no_requests, sys_id, table
+):
+    from threatlint import avit_resolve as ar
+
+    with pytest.raises(ValueError, match="^unexpected ServiceNow identifier$"):
+        ar.replace_reports(INSTANCE, "token", sys_id, "AVIT0000001", FILES, table=table)
+    assert no_requests.calls == []
+
+
+@pytest.mark.parametrize("sys_id", ["a" * 31 + "^", "a" * 32 + "\n", ""])
+def test_given_a_malformed_sys_id_when_updating_an_avit_then_no_patch_is_sent(no_requests, sys_id):
+    from threatlint import avit_resolve as ar
+
+    with pytest.raises(ValueError, match="^unexpected ServiceNow identifier$"):
+        ar.update(INSTANCE, "token", sys_id, {"work_notes": "note"})
+    assert no_requests.calls == []
