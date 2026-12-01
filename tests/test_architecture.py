@@ -11,9 +11,10 @@ Nothing here imports threatlint to build the graph, and the rules read files as 
 pathlib, never git, so they pass on Windows, macOS and Linux and in an export without .git.
 
 Computed imports are calls to importlib.import_module, importlib.__import__, the builtin
-__import__, importlib.util.spec_from_file_location and module_from_spec, pkgutil.resolve_name
-and runpy, a call of exec_module or load_module on a loader, getattr on importlib, builtins,
-__builtins__ or runpy, and a subscript on their namespace (vars(builtins)[...],
+__import__ (also as builtins.__import__ or __builtins__.__import__),
+importlib.util.spec_from_file_location and module_from_spec, pkgutil.resolve_name and runpy, a
+call of exec_module or load_module on a loader, getattr on importlib, builtins, __builtins__ or
+runpy, and a subscript on their namespace (vars(builtins)[...],
 importlib.__dict__[...], __builtins__[...]); sys.modules["importlib"] with a written-out key
 counts as importlib. They hide an edge from every rule here, so none is allowed. Importing
 importlib.metadata is not one.
@@ -355,6 +356,7 @@ COMPUTED = frozenset(
         "importlib.util.module_from_spec",
         "__import__",
         "builtins.__import__",
+        "__builtins__.__import__",
         "pkgutil.resolve_name",
     }
 )
@@ -792,6 +794,7 @@ def test_given_a_computed_import_call_when_read_then_it_is_reported_with_its_lin
         ),
         ("import zipimport\nzipimport.zipimporter(path).load_module(name)\n", "load_module"),
         ("getattr(__builtins__, '__import__')(name)\n", "getattr(__builtins__)"),
+        ("__builtins__.__import__(name)\n", "__builtins__.__import__"),
         ("__builtins__['__import__'](name)\n", "__builtins__[...]"),
         ("import builtins\nvars(builtins)['__import__'](name)\n", "vars(builtins)[...]"),
         (
@@ -820,6 +823,7 @@ def test_given_a_computed_import_call_when_read_then_it_is_reported_with_its_lin
         "load_module on a source loader",
         "load_module on a zipimporter",
         "getattr on __builtins__",
+        "__import__ through __builtins__",
         "subscript on __builtins__",
         "subscript on vars of builtins",
         "subscript on importlib.__dict__",
