@@ -187,37 +187,50 @@ function runModel({
     },
     { signal },
   ).catch(error => {
-    // A rejected run keeps its error object, name, status and code; only the message and stack text change.
-    // Each is defined rather than assigned, since some errors (DOMException) inherit a getter-only message. The
-    // stack was captured when the error was built, so it still holds the original message.
+    // A rejected run keeps its error object, name, status and code, and always rejects with that same error: no
+    // error raised while cleaning replaces it. Only text changes. util.inspect and most loggers print an error's
+    // cause chain and an AggregateError's errors, where an SDK keeps the provider's response.
+    // Cleaned: the message and stack of the rejection and of every error reachable from it through cause and
+    // errors, down to MAX_CAUSE_DEPTH levels below it, and each of those whose cause is a string, that string.
+    // Each is defined rather than assigned, since some errors (DOMException) inherit a getter-only message; the
+    // stack was captured when the error was built, so it still holds the original message. A seen-set visits
+    // each object once, so a cause chain that loops ends.
+    // Not cleaned, left as it is: any other property (a response body, headers, custom fields), a string entry of
+    // errors, an error deeper than MAX_CAUSE_DEPTH, a rejection that is not an object, a field that refuses the
+    // change (a frozen or non-configurable error, at any level) and whatever sits behind a getter that throws.
+    const MAX_CAUSE_DEPTH = 4;
     const clean = target => {
-      for (const field of ['message', 'stack']) {
-        const text = typeof target?.[field] === 'string' ? withoutCredentials(target[field]) : null;
-        if (text !== null && text !== target[field])
-          Object.defineProperty(target, field, {
-            value: text,
-            writable: true,
-            configurable: true,
-          });
-      }
-    };
-    clean(error);
-    // util.inspect and most loggers also print an error's cause and an AggregateError's errors, where an SDK keeps
-    // the provider's response, so each is cleaned the same way, one level down. One that refuses the change (a
-    // frozen cause) is left as it is: the rejection is never replaced by an error raised here.
-    try {
-      const nested = [error?.cause, ...(Array.isArray(error?.errors) ? error.errors : [])];
-      for (const inner of nested) {
-        if (!inner || typeof inner !== 'object' || inner === error) continue;
+      for (const field of ['message', 'stack', 'cause']) {
         try {
-          clean(inner);
+          const value = target[field];
+          if (typeof value !== 'string') continue;
+          const text = withoutCredentials(value);
+          if (text !== value)
+            Object.defineProperty(target, field, {
+              value: text,
+              writable: true,
+              configurable: true,
+            });
         } catch {
-          // Left as it is.
+          // A getter that throws or a field that refuses the change is left as it is.
         }
       }
-    } catch {
-      // A cause or errors getter that throws is left as it is.
-    }
+    };
+    const seen = new Set();
+    const visit = (target, depth) => {
+      if (!target || typeof target !== 'object' || seen.has(target)) return;
+      seen.add(target);
+      clean(target);
+      if (depth >= MAX_CAUSE_DEPTH) return;
+      let nested;
+      try {
+        nested = [target.cause, ...(Array.isArray(target.errors) ? target.errors : [])];
+      } catch {
+        return; // A cause or errors getter that throws is left as it is.
+      }
+      for (const inner of nested) visit(inner, depth + 1);
+    };
+    visit(error, 0);
     throw error;
   });
 }

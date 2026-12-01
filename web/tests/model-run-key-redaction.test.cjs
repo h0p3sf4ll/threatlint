@@ -367,3 +367,76 @@ describe('Feature: runModel also cleans the errors a rejected run carries one le
     assert.equal(cause.message, `401 from gateway: ${ENV_KEY} rejected`);
   });
 });
+
+const { inspect } = require('node:util');
+/** An error whose cause chain is depth errors long: the outermost wraps the next, the innermost echoes the key. */
+function chain(depth) {
+  let error = providerError(ENV_KEY);
+  for (let level = depth - 1; level >= 0; level--)
+    error = new Error(`wrapper at level ${level}`, { cause: error });
+  return error;
+}
+const causeAt = (error, depth) => {
+  for (let level = 0; level < depth; level++) error = error.cause;
+  return error;
+};
+
+describe('Feature: runModel cleans what util.inspect prints of a rejected run where it can be changed', () => {
+  it('Scenario: Given a frozen rejection that echoes the key and whose cause echoes it too when the run rejects then it rejects with that same error, left as it is, and the cause is cleaned', async () => {
+    const cause = providerError(ENV_KEY);
+    const rejection = Object.freeze(new Error(`request failed for ${ENV_KEY}`, { cause }));
+    const error = await rejectedWith(rejection);
+    assert.equal(error, rejection);
+    assert.equal(error.message, `request failed for ${ENV_KEY}`);
+    assert.equal(cause.message, '401 from gateway: [REDACTED] rejected');
+    assert.equal(inspect(cause).includes(ENV_KEY), false);
+  });
+
+  it('Scenario: Given a rejection whose cause is a string that echoes the key when the run rejects then the cause reads [REDACTED], stays non-enumerable, and util.inspect shows no key', async () => {
+    const rejection = new Error('request failed', { cause: `gateway said ${ENV_KEY}` });
+    const error = await rejectedWith(rejection);
+    assert.equal(error, rejection);
+    assert.equal(error.cause, 'gateway said [REDACTED]');
+    assert.equal(Object.getOwnPropertyDescriptor(error, 'cause').enumerable, false);
+    assert.equal(inspect(error).includes(ENV_KEY), false);
+  });
+
+  it('Scenario: Given a rejection whose cause two levels down echoes the key when the run rejects then that cause has message and stack redacted and util.inspect shows no key', async () => {
+    const rejection = chain(2);
+    const error = await rejectedWith(rejection);
+    assert.equal(error, rejection);
+    const deep = causeAt(error, 2);
+    assert.equal(deep.message, '401 from gateway: [REDACTED] rejected');
+    assert.equal(deep.stack.includes(ENV_KEY), false);
+    assert.equal(inspect(error).includes(ENV_KEY), false);
+  });
+
+  it('Scenario: Given an AggregateError whose first error is frozen and whose second echoes the key when the run rejects then the first is left as it is and the second is cleaned', async () => {
+    const frozen = Object.freeze(providerError(ENV_KEY));
+    const second = new TypeError(`bad header ${ENV_KEY}`);
+    const rejection = new AggregateError([frozen, second], 'every gateway failed');
+    const error = await rejectedWith(rejection);
+    assert.equal(error, rejection);
+    assert.equal(frozen.message, `401 from gateway: ${ENV_KEY} rejected`);
+    assert.equal(second.message, 'bad header [REDACTED]');
+    assert.equal(second.stack.includes(ENV_KEY), false);
+    assert.equal(inspect(second).includes(ENV_KEY), false);
+  });
+
+  it('Scenario: Given a cause four levels down and another five levels down that echo the key when the run rejects then the fourth is cleaned and the fifth is left as it is', async () => {
+    const four = await rejectedWith(chain(4));
+    assert.equal(causeAt(four, 4).message, '401 from gateway: [REDACTED] rejected');
+    assert.equal(inspect(four).includes(ENV_KEY), false);
+    const five = await rejectedWith(chain(5));
+    assert.equal(causeAt(five, 5).message, `401 from gateway: ${ENV_KEY} rejected`);
+  });
+
+  it('Scenario: Given a cause chain that loops back to the rejection when the run rejects then the run rejects with its own error and both are cleaned', async () => {
+    const rejection = new Error(`outer ${ENV_KEY}`);
+    const inner = new Error(`inner ${ENV_KEY}`, { cause: rejection });
+    rejection.cause = inner;
+    const error = await rejectedWith(rejection);
+    assert.equal(error, rejection);
+    assert.deepEqual([error.message, inner.message], ['outer [REDACTED]', 'inner [REDACTED]']);
+  });
+});
