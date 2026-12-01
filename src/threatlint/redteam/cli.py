@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 
 from threatlint import runtime_env as rt
-from threatlint.avit_resolve import ResolveError
+from threatlint.avit_report import ResolveError
 
 
 def add_redteam_parser(sub) -> None:

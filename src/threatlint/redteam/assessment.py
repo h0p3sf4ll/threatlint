@@ -15,7 +15,7 @@ import os
 from threatlint import avit_resolve as ar
 from threatlint import dast
 from threatlint import runtime_env as rt
-from threatlint.avit_resolve import ResolveError
+from threatlint.avit_report import ResolveError
 from threatlint.redteam import credentials as creds
 from threatlint.redteam import discovery, engine, report, servicenow_stub
 from threatlint.redteam.engine import Budget

@@ -11,6 +11,9 @@ from __future__ import annotations
 
 import ast
 import importlib
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -53,3 +56,38 @@ def test_given_a_module_that_imports_resolve_error_when_loaded_then_it_is_the_av
     name,
 ):
     assert importlib.import_module(name).ResolveError is avit_report.ResolveError
+
+
+# The Workbench spawns python -m threatlint.runtime_workbench for each runtime sandbox
+# operation; these modules take ResolveError from its home, not through avit_resolve, which
+# would load the ServiceNow, one-pager and AVIT CLI modules with it.
+LIGHT = (
+    "threatlint.runtime_workbench",
+    "threatlint.runtime_env",
+    "threatlint.runtime_models",
+    "threatlint.dast_requests",
+    "threatlint.redteam.credentials",
+)
+
+
+@pytest.mark.parametrize("name", LIGHT)
+def test_given_a_fresh_interpreter_when_a_runtime_module_is_imported_then_avit_resolve_and_servicenow_stay_unloaded(
+    tmp_path, name
+):
+    code = (
+        "import importlib, sys\n"
+        "importlib.import_module(sys.argv[1])\n"
+        "print(sorted(m for m in ('threatlint.avit_resolve', 'threatlint.servicenow') "
+        "if m in sys.modules))\n"
+    )
+    env = {**os.environ, "PYTHONPATH": str(SRC), "THREATLINT_HOME": str(tmp_path)}
+    result = subprocess.run(
+        [sys.executable, "-c", code, name],
+        env=env,
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    assert result.stdout.strip() == "[]"

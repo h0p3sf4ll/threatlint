@@ -29,7 +29,7 @@ from typing import Callable
 from threatlint import avit_resolve as ar
 from threatlint import runtime_env as rt
 from threatlint import servicenow as sn
-from threatlint.avit_resolve import ResolveError
+from threatlint.avit_report import ResolveError
 from threatlint.dast_evidence import (
     _SECRET_VALUES,
     _SENSITIVE_HEADERS,

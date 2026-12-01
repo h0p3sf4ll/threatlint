@@ -8,7 +8,7 @@ import re
 import urllib.parse
 
 from threatlint import servicenow as sn
-from threatlint.avit_resolve import ResolveError
+from threatlint.avit_report import ResolveError
 
 _INVICTI = re.compile(r"invicti|netsparker", re.I)
 _FIELDS = {

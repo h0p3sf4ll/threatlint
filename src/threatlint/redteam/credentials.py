@@ -20,7 +20,7 @@ import json
 import re
 from urllib.parse import quote, quote_plus
 
-from threatlint.avit_resolve import ResolveError
+from threatlint.avit_report import ResolveError
 
 SUPPORTED_STORES = ("aws-parameter-store",)
 

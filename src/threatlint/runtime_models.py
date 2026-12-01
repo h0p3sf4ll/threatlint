@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import asdict, dataclass, field
 
-from threatlint.avit_resolve import ResolveError
+from threatlint.avit_report import ResolveError
 
 
 class EnvError(ResolveError):

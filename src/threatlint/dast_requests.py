@@ -5,7 +5,7 @@ from __future__ import annotations
 import secrets
 import urllib.parse
 
-from threatlint.avit_resolve import ResolveError
+from threatlint.avit_report import ResolveError
 
 PROBE_ORIGIN = "https://threatlint-cors-probe.invalid"
 REDIRECT_PROBE = "https://threatlint-redirect-probe.invalid/tl"

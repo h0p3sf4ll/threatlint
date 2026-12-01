@@ -25,7 +25,7 @@ import tempfile
 import sys
 from typing import Protocol
 
-from threatlint.avit_resolve import ResolveError
+from threatlint.avit_report import ResolveError
 from threatlint.runtime_config import _SENSITIVE, _read, example_env, scrub_env, synthetic
 from threatlint.runtime_compose import _inside, parse_services
 from threatlint.runtime_models import EnvError, Limits, Plan, Service, plan_dict, plan_from
