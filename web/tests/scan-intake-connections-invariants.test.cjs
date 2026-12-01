@@ -537,23 +537,18 @@ describe('Feature: tracker requests', () => {
   );
 
   it(
-    'Scenario: Defect, pinned as it is today: Given an unknown tracker id with an injected ' +
-      'connection, when tickets are fetched, then the token is sent to dev.azure.com',
+    'Scenario: Given an unknown tracker id with an injected connection, when tickets are ' +
+      'fetched, then it is refused before any request carries the token',
     async () => {
       const calls = [];
-      await tickets.fetchItems('bogus', {
-        connection: { token: 'bogus-token-0123' },
-        fetchImpl: recordingFetch(calls, () => reply({ workItems: [] })),
-      });
-      assert.deepEqual(
-        calls.map(call => [call.url, call.options.headers.Authorization]),
-        [
-          [
-            'https://dev.azure.com/undefined/undefined/_apis/wit/wiql?api-version=7.1&$top=10001',
-            `Basic ${Buffer.from(':bogus-token-0123').toString('base64')}`,
-          ],
-        ],
+      await assert.rejects(
+        tickets.fetchItems('bogus', {
+          connection: { token: 'bogus-token-0123' },
+          fetchImpl: recordingFetch(calls, () => reply({ workItems: [] })),
+        }),
+        error => error.status === 400 && error.message === 'Unknown issue tracker',
       );
+      assert.deepEqual(calls, []);
     },
   );
 

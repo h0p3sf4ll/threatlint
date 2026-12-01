@@ -225,6 +225,9 @@ function references(id, value) {
   return refs;
 }
 async function fetchItems(id, { refs = '', connection, ...options } = {}) {
+  // An unknown id never reaches request(), whose last arm is Azure. `connection` is a test-only seam:
+  // no production caller injects one, so it is used as given without validate().
+  spec(id);
   let conn = connection || readConfig(id);
   if (!conn.token) throw new HttpError(`Configure ${spec(id)} in Settings first`, 412);
   // A saved file may have been edited since it was checked: validate it again before the token is sent.
