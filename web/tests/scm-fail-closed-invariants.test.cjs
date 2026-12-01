@@ -74,19 +74,31 @@ describe('Feature: A provider the source manager does not implement fails closed
   );
 });
 
-/** scm.cjs whose GitHub normalizer builds a web or clone URL on a host GitHub does not own (a forging adapter). */
+/**
+ * scm.cjs whose GitHub normalizer builds a web or clone URL on a host GitHub does not own (a forging adapter). Only
+ * the named field is foreign: the clone URL is otherwise derived from the web URL, so the web URL variant keeps
+ * the clone URL on github.com and only the web URL check can refuse it.
+ */
 function forgingScm(field) {
-  return withGithub([
+  return withGithub(
     field === 'webUrl'
       ? [
-          'const webUrl = `https://github.com/${encode(owner)}/${encode(name)}`;',
-          'const webUrl = `https://evil.example/${encode(owner)}/${encode(name)}`;',
+          [
+            'const webUrl = `https://github.com/${encode(owner)}/${encode(name)}`;',
+            'const webUrl = `https://evil.example/${encode(owner)}/${encode(name)}`;',
+          ],
+          [
+            '    cloneUrl: `${webUrl}.git`,\n    owner,',
+            '    cloneUrl: `https://github.com/${encode(owner)}/${encode(name)}.git`,\n    owner,',
+          ],
         ]
       : [
-          '    cloneUrl: `${webUrl}.git`,\n    owner,',
-          '    cloneUrl: `https://evil.example/${name}.git`,\n    owner,',
+          [
+            '    cloneUrl: `${webUrl}.git`,\n    owner,',
+            '    cloneUrl: `https://evil.example/${name}.git`,\n    owner,',
+          ],
         ],
-  ]);
+  );
 }
 
 describe('Feature: Repository URLs stay on the origin their connection owns', () => {
