@@ -8,7 +8,7 @@
 
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
-const { HttpError } = require('./http.cjs');
+const { HttpError, loadOnFirstUse } = require('./http.cjs');
 const { AVIT_TABLE, AVIT_PATTERN } = require('./servicenow.cjs');
 const { requestJson, accessToken } = require('./servicenow-client.cjs');
 const { SYS_ID_PATTERN, fieldValue, reportFamily } = require('./servicenow-records.cjs');
@@ -274,10 +274,21 @@ async function reviewTicketTarget(instance, headers, number, fetchImpl, signal) 
 
 const pendingReviewAttachments = new Set();
 
+// The report file and its one-page summary load with the first attachment. A failed load names install
+// paths, so it answers this fixed 500 instead, before any ServiceNow request, and the next attach tries again.
+const REPORT_ATTACHMENT_UNAVAILABLE =
+  'Report attachment support could not be loaded. Restart the Workbench; if it persists, reinstall Threatlint.';
+const reportAttachmentUnavailable = () => new HttpError(REPORT_ATTACHMENT_UNAVAILABLE, 500);
+const reportDocuments = loadOnFirstUse(
+  () => require('./report-document.cjs'),
+  reportAttachmentUnavailable,
+);
+const onePagers = loadOnFirstUse(() => require('./one-pager.cjs'), reportAttachmentUnavailable);
+
 /** Attaches a saved review to a verified ticket. Never writes its state, work notes, or other fields. */
 async function attachReview(credentials, value, report, { fetchImpl = fetch, signal } = {}) {
   const number = parseReviewTicket(value);
-  const document = require('./report-document.cjs').reportDocument(report);
+  const document = reportDocuments().reportDocument(report);
   const filePath = document ? document.path : report.mdPath;
   if (!filePath || !fs.existsSync(filePath))
     throw new HttpError('No downloadable copy of this review is available', 409);
@@ -288,7 +299,7 @@ async function attachReview(credentials, value, report, { fetchImpl = fetch, sig
   // A PDF review always travels with its one-page summary; render it before any write.
   // A narrative-only review (no structured finding) has nothing to summarize and goes alone.
   const summary = document
-    ? await require('./one-pager.cjs').optionalAttachment(report.mdPath, name, { signal })
+    ? await onePagers().optionalAttachment(report.mdPath, name, { signal })
     : null;
   const files = [{ name, content, type }, ...(summary ? [summary] : [])];
   const { instance } = credentials;

@@ -455,6 +455,191 @@ describe('Feature: the ServiceNow family loads on first use', () => {
   }
 });
 
+/**
+ * Child code: a resolver hook that makes `globalThis.brokenModule` unresolvable with an error that
+ * carries a drive or root path, node_modules and a require stack, as a real one does; `answer(work)`,
+ * which sends `work` through handle() from http.cjs to a recording response; and `fakeFetch`, a
+ * synthetic ServiceNow instance that answers every request without sending one.
+ */
+const BROKEN_LOAD_CHILD = `
+  const Module = require('node:module');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const NL = String.fromCharCode(10);
+  const resolveFilename = Module._resolveFilename;
+  Module._resolveFilename = function (request, ...rest) {
+    if (request === globalThis.brokenModule) {
+      const error = new Error(
+        "Cannot find module '" + request + "'" + NL + 'Require stack:' + NL +
+          '- ' + path.join(process.cwd(), 'lib', 'servicenow.cjs') + NL +
+          '- ' + path.join(process.cwd(), 'node_modules', 'express', 'lib', 'router', 'index.js'),
+      );
+      error.code = 'MODULE_NOT_FOUND';
+      throw error;
+    }
+    return resolveFilename.call(this, request, ...rest);
+  };
+  const { handle } = require('./lib/http.cjs');
+  const answer = async work => {
+    const res = {
+      headersSent: false,
+      statusCode: 0,
+      text: '',
+      status(code) { this.statusCode = code; return this; },
+      json(body) { this.text = JSON.stringify(body); this.headersSent = true; return this; },
+      end() { this.headersSent = true; return this; },
+    };
+    await handle(work)({}, res);
+    return { status: res.statusCode, text: res.text };
+  };
+  const credentials = { instance: 'https://example.service-now.com', clientId: 'id', clientSecret: 'secret' };
+  const fakeFetch = async (url, options = {}) => {
+    const { pathname } = new URL(url);
+    const body =
+      pathname === '/oauth_token.do'
+        ? { access_token: 'fixture-token' }
+        : { result: [{ sys_id: 'a'.repeat(32), number: 'AVIT0000001' }] };
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'x-total-count': '1' }),
+      json: async () => body,
+      text: async () => JSON.stringify(body),
+    };
+  };
+`;
+
+const SERVICENOW_UNAVAILABLE =
+  'ServiceNow support could not be loaded. Restart the Workbench; if it persists, reinstall Threatlint.';
+const PARAMETER_STORE_UNAVAILABLE =
+  'Parameter Store support could not be loaded. Restart the Workbench; if it persists, reinstall Threatlint.';
+const REPORT_ATTACHMENT_UNAVAILABLE =
+  'Report attachment support could not be loaded. Restart the Workbench; if it persists, reinstall Threatlint.';
+
+/** The answer is a 500 with exactly `message`, no code, and no path, package folder or require stack. */
+function refusedWith(answer, message, cwd) {
+  assert.equal(answer.status, 500);
+  assert.deepEqual(JSON.parse(answer.text), { error: message });
+  assert.doesNotMatch(answer.text, /Require stack|[A-Za-z]:[\\/]|\/web\/lib\/|node_modules/);
+  assert.equal(answer.text.includes(cwd), false);
+  assert.equal(answer.text.includes(JSON.stringify(cwd).slice(1, -1)), false);
+}
+
+describe('Feature: a ServiceNow module that cannot be loaded answers a fixed 500 that names no path', () => {
+  it('Scenario: Given servicenow-records.cjs cannot be loaded, when the synchronous forwarder parseAvitNumbers is sent through handle() twice, then each answers 500 with the fixed sentence, and a call after the repair succeeds', t => {
+    const { seen } = runChild(
+      t,
+      `${BROKEN_LOAD_CHILD}
+        (async () => {
+          globalThis.brokenModule = './servicenow-records.cjs';
+          const servicenow = require('./lib/servicenow.cjs');
+          const parse = () => servicenow.parseAvitNumbers('avit0000001');
+          const failures = [await answer(parse), await answer(parse)];
+          globalThis.brokenModule = null;
+          const repaired = await answer(parse);
+          console.log(JSON.stringify({ failures, repaired, cwd: process.cwd() }));
+          process.exit(0);
+        })();
+      `,
+      inMemory,
+    );
+    for (const failure of seen.failures) refusedWith(failure, SERVICENOW_UNAVAILABLE, seen.cwd);
+    assert.deepEqual(seen.repaired, { status: 200, text: '["AVIT0000001"]' });
+  });
+
+  it('Scenario: Given servicenow-queries.cjs cannot be loaded, when the asynchronous forwarder fetchAvitPage is sent through handle() twice, then each answers 500 with the fixed sentence, and a call after the repair succeeds', t => {
+    const { seen } = runChild(
+      t,
+      `${BROKEN_LOAD_CHILD}
+        (async () => {
+          globalThis.brokenModule = './servicenow-queries.cjs';
+          const servicenow = require('./lib/servicenow.cjs');
+          const page = () => servicenow.fetchAvitPage(credentials, { fetchImpl: fakeFetch });
+          const failures = [await answer(page), await answer(page)];
+          globalThis.brokenModule = null;
+          const repaired = await answer(page);
+          console.log(JSON.stringify({
+            failures,
+            repaired: [repaired.status, JSON.parse(repaired.text).items.map(item => item.number)],
+            cwd: process.cwd(),
+          }));
+          process.exit(0);
+        })();
+      `,
+      inMemory,
+    );
+    for (const failure of seen.failures) refusedWith(failure, SERVICENOW_UNAVAILABLE, seen.cwd);
+    assert.deepEqual(seen.repaired, [200, ['AVIT0000001']]);
+  });
+
+  it('Scenario: Given parameter-store.cjs cannot be loaded and a configured Semgrep token parameter, when semgrepToken is sent through handle(), then it answers 500 with the fixed Parameter Store sentence, and a read after the repair reaches the reader', t => {
+    const { seen } = runChild(
+      t,
+      `${BROKEN_LOAD_CHILD}
+        (async () => {
+          globalThis.brokenModule = './parameter-store.cjs';
+          const { semgrepToken } = require('./lib/semgrep-cloud.cjs');
+          const failure = await answer(() => semgrepToken());
+          globalThis.brokenModule = null;
+          require('./lib/parameter-store.cjs').readParameters = async names => ({ [names[0]]: 'fixture-token' });
+          const repaired = await answer(() => semgrepToken());
+          console.log(JSON.stringify({ failure, repaired, cwd: process.cwd() }));
+          process.exit(0);
+        })();
+      `,
+      decoy => ({
+        ...inMemory(decoy),
+        THREATLINT_SEMGREP_TOKEN_PARAMETER: '/fixture/semgrep-token',
+        SEMGREP_APP_TOKEN: undefined,
+        SEMGREP_SETTINGS_FILE: undefined,
+        XDG_CONFIG_HOME: undefined,
+      }),
+    );
+    refusedWith(seen.failure, PARAMETER_STORE_UNAVAILABLE, seen.cwd);
+    assert.deepEqual(seen.repaired, { status: 200, text: '"fixture-token"' });
+  });
+
+  for (const broken of ['./report-document.cjs', './one-pager.cjs'])
+    it(`Scenario: Given ${broken} cannot be loaded, when a PDF review is attached through the facade, then it answers 500 with the fixed attachment sentence before any ServiceNow request, and an attach after the repair gets past the load`, t => {
+      const { seen } = runChild(
+        t,
+        `${BROKEN_LOAD_CHILD}
+          (async () => {
+            const directory = fs.mkdtempSync(path.join(process.env.THREATLINT_STATE_DIR + '-attach'));
+            const report = { pdfPath: path.join(directory, 'review.pdf'), mdPath: path.join(directory, 'review.md') };
+            fs.writeFileSync(report.pdfPath, '%PDF-fixture');
+            fs.writeFileSync(report.mdPath, '# Review');
+            const requests = [];
+            const recordingFetch = async (url, options) => {
+              requests.push(String(url));
+              return fakeFetch(url, options);
+            };
+            globalThis.brokenModule = ${JSON.stringify(broken)};
+            const servicenow = require('./lib/servicenow.cjs');
+            const attach = () => servicenow.attachReview(credentials, 'AVIT0000001', report, { fetchImpl: recordingFetch });
+            const failures = [await answer(attach), await answer(attach)];
+            globalThis.brokenModule = null;
+            const { HttpError } = require('./lib/http.cjs');
+            require('./lib/one-pager.cjs').optionalAttachment = async () => {
+              throw new HttpError('fixture: past the load', 418);
+            };
+            const repaired = await answer(attach);
+            console.log(JSON.stringify({ failures, requests, repaired, cwd: process.cwd() }));
+            process.exit(0);
+          })();
+        `,
+        inMemory,
+      );
+      for (const failure of seen.failures)
+        refusedWith(failure, REPORT_ATTACHMENT_UNAVAILABLE, seen.cwd);
+      assert.deepEqual(seen.requests, []);
+      assert.deepEqual(seen.repaired, {
+        status: 418,
+        text: JSON.stringify({ error: 'fixture: past the load' }),
+      });
+    });
+});
+
 describe('Feature: requiring server.js builds the default Workbench (pinned as it is today)', () => {
   it('Scenario: Given a script outside node --test, when it only requires server.js, then the state directory is created', t => {
     const { decoy, seen } = runChild(

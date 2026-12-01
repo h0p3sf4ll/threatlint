@@ -9,13 +9,20 @@
  * scanner-owner task, proposed in the FP report.
  */
 
-const { HttpError } = require('./http.cjs');
+const { HttpError, loadOnFirstUse } = require('./http.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { readSemgrep } = require('./threatlint-config.cjs');
 // parameter-store.cjs runs the AWS CLI, so it loads on the first Parameter Store read, not at start-up.
-const readParameters = (...args) => require('./parameter-store.cjs').readParameters(...args);
+// A failed load names install paths, so it answers this fixed 500 instead and the next read tries again.
+const PARAMETER_STORE_UNAVAILABLE =
+  'Parameter Store support could not be loaded. Restart the Workbench; if it persists, reinstall Threatlint.';
+const parameterStore = loadOnFirstUse(
+  () => require('./parameter-store.cjs'),
+  () => new HttpError(PARAMETER_STORE_UNAVAILABLE, 500),
+);
+const readParameters = (...args) => parameterStore().readParameters(...args);
 const { orgValue } = require('./org-config.cjs');
 
 // semgrep.dev serves the same API and resolves on networks that block semgrep.app.

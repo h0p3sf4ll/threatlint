@@ -19,7 +19,10 @@
  * - servicenow-resolve.cjs: resolveAvit, the only flow that changes an AVIT
  * - parameter-store.cjs and semgrep-preflight.cjs: the AWS and Semgrep CLIs
  * The family reads the exported constants from here; this file requires none of it while loading.
+ * It requires only http.cjs, which start-up has already loaded.
  */
+
+const { HttpError, loadOnFirstUse } = require('./http.cjs');
 
 const AVIT_TABLE = 'sn_vul_app_vulnerable_item';
 // AVIT numbers per ServiceNow numberIN query. Not a review limit: longer lists are fetched in several queries.
@@ -41,11 +44,16 @@ const AMBIGUOUS_COMMENT =
   'Ambiguous, see attached report. Left open pending the evidence the report names.';
 const UNREADABLE = 'AVIT not readable by the integration account';
 
-/** A loader that requires its module on the first call and returns the same exports after that. */
-function once(load) {
-  let loaded;
-  return () => (loaded ??= load());
-}
+/** What every forwarder throws (status 500) when the module behind it cannot be loaded. */
+const SERVICENOW_UNAVAILABLE =
+  'ServiceNow support could not be loaded. Restart the Workbench; if it persists, reinstall Threatlint.';
+
+/**
+ * A loader that requires its module on the first call and returns the same exports after that. A
+ * failed load carries absolute paths and a require stack, so it throws SERVICENOW_UNAVAILABLE instead,
+ * and the next call tries again.
+ */
+const once = load => loadOnFirstUse(load, () => new HttpError(SERVICENOW_UNAVAILABLE, 500));
 const fromRecords = once(() => require('./servicenow-records.cjs'));
 const fromCredentials = once(() => require('./servicenow-credentials.cjs'));
 const fromAvitImport = once(() => require('./servicenow-avit-import.cjs'));
