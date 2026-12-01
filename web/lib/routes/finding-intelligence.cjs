@@ -3,7 +3,11 @@
 const { handle, HttpError } = require('../http.cjs');
 const { ingestionFromReport, ingestionFromImport, text } = require('../finding-intelligence.cjs');
 const { serviceNowPreview, developerRiskPreview } = require('../finding-intelligence-previews.cjs');
-const { findingInWorkspace, compositeInWorkspace } = require('../finding-intelligence-scope.cjs');
+const {
+  findingInWorkspace,
+  compositeInWorkspace,
+  workspaceFindings,
+} = require('../finding-intelligence-scope.cjs');
 
 function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
   function session(req) {
@@ -112,12 +116,7 @@ function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
     '/api/intelligence/developer-risk-preview',
     handle(req => {
       const selected = session(req);
-      return developerRiskPreview(
-        intelligence
-          .snapshot()
-          .findings.filter(item => item.provenance.repo.id === selected.repoPath),
-        req.body,
-      );
+      return developerRiskPreview(workspaceFindings(intelligence, selected.repoPath), req.body);
     }),
   );
 }
