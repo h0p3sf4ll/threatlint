@@ -1045,6 +1045,132 @@ describe('Feature: the suite policy names what a test may start and how it decla
     assert.equal(run.result.created, false);
   });
 
+  it('Scenario: Given git arguments that start a browser, man, gpg or a configured program when each is judged then each is refused, and the same subcommands without them are allowed', () => {
+    // verdict() only: nothing here starts git.
+    const refused = [
+      ['help', '--web', 'log'],
+      ['help', 'log'],
+      ['verify-commit', 'HEAD'],
+      ['verify-tag', 'v1'],
+      ['commit', '-S', '-m', 'x'],
+      ['commit', '-qSm', 'x'],
+      ['commit', '--gpg-sign=KEY', '-m', 'x'],
+      ['log', '--show-signature'],
+      ['merge', '--verify-signatures', 'topic'],
+      ['tag', '-s', '-m', 'x', 'v1'],
+      ['tag', '-u', 'KEY', 'v1'],
+      ['tag', '-v', 'v1'],
+      ['tag', '--sign', 'v1'],
+      ['rebase', '-S', 'main'],
+      ['cherry-pick', '-S', 'HEAD'],
+      ['config', 'core.fsmonitor', 'calc'],
+      ['config', 'alias.x', '!calc'],
+      ['config', 'set', 'filter.x.clean', 'calc'],
+      ['config', 'core.pager', 'less'],
+    ];
+    const allowed = [
+      ['commit', '--no-gpg-sign', '-qm', 'x'],
+      ['commit', '-qmSigned', '--allow-empty'],
+      ['tag', '-a', '-m', 'x', 'v1'],
+      ['tag', '-n5'],
+      ['log', '--show-notes'],
+      ['config', 'user.email', 'fixture@example.invalid'],
+      ['config', 'core.fsmonitor', 'false'],
+      ['config', '--get', 'core.pager'],
+      ['config', 'credential.helper', ''],
+    ];
+    const run = runGuarded([
+      `out.refused = ${JSON.stringify(refused)}.map(args => guard.verdict('git', args, false));`,
+      `out.allowed = ${JSON.stringify(allowed)}.map(args => guard.verdict('git', args, false).refused);`,
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    for (const [index, verdict] of run.result.refused.entries()) {
+      assert.deepEqual(verdict.refused, ['git'], JSON.stringify(refused[index]));
+    }
+    assert.deepEqual(
+      run.result.allowed,
+      allowed.map(() => []),
+    );
+  });
+
+  it('Scenario: Given a git call whose env or shell prefix names a program for git to run when it is judged then it is refused, an empty value is allowed, and the same variable inherited unchanged is removed from git instead', () => {
+    const inherited = "'user.name'='inherited-name'";
+    const run = runGuarded(
+      [
+        "const judge = env => guard.verdict('git', ['status'], false, env).refused;",
+        'out.refused = [',
+        `  { GIT_CONFIG_PARAMETERS: ${JSON.stringify("'core.fsmonitor'='calc'")} },`,
+        "  { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.sshCommand', GIT_CONFIG_VALUE_0: 'calc' },",
+        "  { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'alias.st', GIT_CONFIG_VALUE_0: '!calc' },",
+        "  { GIT_EXEC_PATH: '/tmp/tools' },",
+        "  { GIT_SSH: 'calc' },",
+        "  { GIT_SSH_COMMAND: 'calc' },",
+        "  { GIT_EXTERNAL_DIFF: 'calc' },",
+        "  { GIT_ASKPASS: 'calc' },",
+        '].map(judge);',
+        'out.allowed = [',
+        "  { GIT_ASKPASS: '', GIT_TERMINAL_PROMPT: '0' },",
+        "  { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'credential.helper', GIT_CONFIG_VALUE_0: '', GIT_CONFIG_KEY_1: 'core.hooksPath', GIT_CONFIG_VALUE_1: '/dev/null' },",
+        '  process.env,',
+        '].map(judge);',
+        'out.shell = [',
+        "  'GIT_EXTERNAL_DIFF=calc git diff',",
+        "  'GIT_PAGER=less git log',",
+        "  'GIT_TERMINAL_PROMPT=0 git status',",
+        '].map(script => guard.verdict(script, [], true).refused);',
+        `out.changed = judge({ ...process.env, GIT_CONFIG_PARAMETERS: ${JSON.stringify("'user.name'='other'")} });`,
+        // The inherited value is removed from the git that starts: its user.name is not set.
+        "const config = cp.spawnSync('git', ['config', '--get', 'user.name'], { encoding: 'utf8', cwd: require('node:os').tmpdir() });",
+        'out.userName = config.stdout.trim();',
+        'console.log(JSON.stringify(out));',
+      ],
+      { GIT_CONFIG_PARAMETERS: inherited },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(
+      run.result.refused,
+      run.result.refused.map(() => ['git']),
+    );
+    assert.equal(run.result.refused.length, 8);
+    assert.deepEqual(run.result.allowed, [[], [], []]);
+    assert.deepEqual(run.result.shell, [['git'], ['git'], []]);
+    assert.deepEqual(run.result.changed, ['git']);
+    assert.equal(run.result.userName, '');
+  });
+
+  it('Scenario: Given a repository that turns on signing and fsmonitor when an allowed git starts there then its editor is the no-op, its pager is cat, and signing and fsmonitor are off', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-neutral-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const run = runGuarded([
+      "const read = args => cp.execFileSync('git', args, { encoding: 'utf8', cwd: " +
+        `${JSON.stringify(dir)} }).trim();`,
+      "read(['init', '-q']);",
+      "read(['config', 'commit.gpgSign', 'true']);",
+      "read(['config', 'tag.gpgSign', 'true']);",
+      // Written as a file, because the guard refuses git config core.fsmonitor true. Only
+      // git config --get runs below, which never starts an fsmonitor.
+      "require('node:fs').appendFileSync(require('node:path').join(" +
+        `${JSON.stringify(dir)}, '.git', 'config'), '[core]\\n\\tfsmonitor = true\\n');`,
+      "out.editor = read(['var', 'GIT_EDITOR']);",
+      "out.sequenceEditor = read(['var', 'GIT_SEQUENCE_EDITOR']);",
+      "out.pager = read(['var', 'GIT_PAGER']);",
+      "out.commitSign = read(['config', '--get', 'commit.gpgSign']);",
+      "out.tagSign = read(['config', '--get', 'tag.gpgSign']);",
+      "out.fsmonitor = read(['config', '--get', 'core.fsmonitor']);",
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result, {
+      editor: ':',
+      sequenceEditor: ':',
+      pager: 'cat',
+      commitSign: 'false',
+      tagSign: 'false',
+      fsmonitor: 'false',
+    });
+  });
+
   it('Scenario: Given git with -c core.fsmonitor=false or core.pager=cat when it is judged then it is allowed, and any other -c is still refused', () => {
     const run = runGuarded([
       'out.refused = [',

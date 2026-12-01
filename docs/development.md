@@ -35,7 +35,11 @@ npm --prefix web test
 Every Workbench test script preloads the child-process guard
 (`web/tests/helpers/no-child-process.cjs`), which follows every node process
 the run starts. A test may start node and git: local git subcommands only,
-always run with no system or global configuration and no hooks. It may send a
+run with no system or global configuration, no hooks, editor, pager or commit
+signing, and refused when an option, a configuration key or an environment
+variable would make git start another program; a program named in a
+repository's own configuration file that a test writes by hand is beyond the
+guard. This applies to the code under test's own git as well. It may send a
 signal only to a process it started that is still running, to itself, or
 signal 0 as a probe. It never starts `taskkill` or any other tree kill, and it
 never starts semgrep, docker, gh, aws, az, claude, codex, copilot, trivy,

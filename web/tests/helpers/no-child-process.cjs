@@ -40,18 +40,32 @@
  * An allowed git is refused when it could start another program or reach the network: a global -c
  * (other than core.fsmonitor=false and core.pager=cat, which only turn programs off) or
  * --config-env, -p or --exec-path, a subcommand that is not a local one (clone, pull, push,
- * ls-remote, submodule, remote, an alias, and fetch unless it fetches from the absolute path of a
- * local directory with only the flags and name=value options the guard lists), and --upload-pack,
- * --receive-pack, --exec, --remote (or any prefix of them, which git accepts as the option), ext::,
- * grep -O or rebase -x (also inside a bundle such as -qx) anywhere. Git itself is told to refuse
- * an abbreviated long option (GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS=1). An allowed git always
- * starts with no system or global configuration and no hooks (GIT_CONFIG_NOSYSTEM=1,
- * GIT_CONFIG_GLOBAL=/dev/null and
- * core.hooksPath=/dev/null through GIT_CONFIG_COUNT, added to its env), so the developer's hooks,
- * signing, fsmonitor and credential helpers never run in a test. An allowed Python interpreter runs
- * only src/threatlint/data/scripts/md_to_pdf.py or -c "from threatlint.cli import main; main()"
- * one-pager, which start no program and open no connection. verdict(file, args, shell) gives the
- * decision without recording or starting anything.
+ * ls-remote, submodule, remote, an alias, help (a browser or man), verify-commit and verify-tag
+ * (gpg), and fetch unless it fetches from the absolute path of a local directory with only the
+ * flags and name=value options the guard lists), --upload-pack, --receive-pack, --exec, --remote,
+ * --gpg-sign or --show-signature (or any prefix of them, which git accepts as the option), ext::,
+ * grep -O, rebase -x, -S (signing) and tag -s, -u or -v (also inside a bundle such as -qx), merge
+ * --verify-signatures, and git config <key> <value> that names a program for git to run (an
+ * alias, core.fsmonitor, core.pager, an editor, a filter or diff driver, a credential helper,
+ * gpg.program, any *.command), unless the value turns it off. Its environment is judged too: one
+ * that sets GIT_CONFIG_PARAMETERS, GIT_EXEC_PATH, GIT_SSH, GIT_SSH_COMMAND, GIT_EXTERNAL_DIFF or
+ * GIT_ASKPASS (not empty) is refused, unless the value is inherited unchanged from the environment
+ * the guard started in (an editor's GIT_ASKPASS in a developer's terminal), which is removed from
+ * the git's env instead; so is a GIT_CONFIG_KEY_n that names such a key, and a shell string that
+ * sets one of these or the guard's own variables in front of git (GIT_PAGER=less git log).
+ *
+ * An allowed git always starts with GIT_CONFIG_NOSYSTEM=1, GIT_CONFIG_GLOBAL=/dev/null, the no-op
+ * editor (GIT_EDITOR and GIT_SEQUENCE_EDITOR ':'), GIT_PAGER=cat, and, through GIT_CONFIG_COUNT after
+ * the call's own entries, core.hooksPath=/dev/null, core.fsmonitor=false, commit.gpgSign=false and
+ * tag.gpgSign=false, all added to its env; git itself refuses an abbreviated long option
+ * (GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS=1), so a prefix the argument rule missed fails. So the
+ * developer's hooks, signing, fsmonitor, editor and credential helpers never run in a test. This
+ * reaches the code under test's own git too, so a guarded run differs from an unguarded one: the
+ * desktop updater's git or render:proof --base reads no global setting (safe.directory among
+ * them). An allowed Python interpreter runs only src/threatlint/data/scripts/md_to_pdf.py or -c
+ * "from threatlint.cli import main; main()" one-pager, which start no program and open no
+ * connection. verdict(file, args, shell, env) gives the decision without recording or starting
+ * anything.
  *
  * Never allowed, whatever the list says, each refused by name: semgrep, docker, gh, aws, az,
  * claude, codex, copilot, trivy, taskkill, wmic, kill, pkill, killall, powershell and pwsh.
@@ -109,8 +123,9 @@
  * - a test that replaces ChildProcess.prototype.spawn, a child_process function or process.kill
  *   itself, and process.binding('spawn_sync'), process._kill or other internals reached directly;
  * - the program a shell resolves by PATH or alias: the guard checks the name the call spells;
- * - what git's own configuration and environment make it run: hooks, core.fsmonitor, core.pager,
- *   diff and filter drivers, credential helpers, GIT_SSH_COMMAND, GIT_EXTERNAL_DIFF and the like.
+ * - a program a repository's own configuration names when a test writes that configuration as a
+ *   file (a filter or diff driver in .git/config with a .gitattributes that uses it), and a
+ *   submodule fetch from a local repository that has submodules.
  */
 
 const childProcess = require('node:child_process');
@@ -162,15 +177,73 @@ const OWN_RUN = 'own-run';
 
 // git: -c settings an allowed git may take, because they only turn a program off.
 const GIT_SAFE_CONFIG = new Set(['core.fsmonitor=false', 'core.pager=cat']);
-// The configuration an allowed git always starts with: no system or global configuration and no
-// hooks, so the developer's hooks, signing, fsmonitor or credential helpers never run in a test.
-// Git for Windows reads /dev/null as the null device and refuses os.devNull. Git itself also
-// refuses an abbreviated long option, so a prefix the argument rule missed fails instead of running.
+// The configuration an allowed git always starts with: no system or global configuration, so the
+// developer's hooks, signing, fsmonitor or credential helpers never run in a test; the no-op editor
+// (git runs nothing for ':') and cat as the pager (git runs no pager for cat). Git for Windows reads
+// /dev/null as the null device and refuses os.devNull. Git itself also refuses an abbreviated long
+// option, so a prefix the argument rule missed fails instead of running.
 const GIT_NEUTRAL = Object.freeze({
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS: '1',
+  GIT_EDITOR: ':',
+  GIT_SEQUENCE_EDITOR: ':',
+  GIT_PAGER: 'cat',
 });
+// Settings added through GIT_CONFIG_COUNT, after any the call sets, so they win over the call's and
+// the repository's own: no hooks, no fsmonitor, no signing (which starts gpg).
+const GIT_NEUTRAL_CONFIG = Object.freeze([
+  ['core.hooksPath', '/dev/null'],
+  ['core.fsmonitor', 'false'],
+  ['commit.gpgSign', 'false'],
+  ['tag.gpgSign', 'false'],
+]);
+// Variables that make git run a program. A git whose env sets one (not empty) is refused; the same
+// value inherited unchanged from the environment the guard started in (a developer's terminal, such
+// as an editor's GIT_ASKPASS) is removed from the git's env instead.
+const GIT_RUNNER_ENV = [
+  'GIT_CONFIG_PARAMETERS',
+  'GIT_EXEC_PATH',
+  'GIT_SSH',
+  'GIT_SSH_COMMAND',
+  'GIT_EXTERNAL_DIFF',
+  'GIT_ASKPASS',
+];
+// Variables a shell string may not set in front of git (GIT_PAGER=less git log), because they
+// would replace the neutral ones the guard gives the shell.
+const GIT_NEUTRAL_NAMES =
+  /^(GIT_CONFIG(_\w+)?|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_PAGER|GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS)$/i;
+// Configuration keys (compared in lower case) that name a program for git to run, and the values
+// that turn one off. An empty value turns every one of them off.
+const GIT_LAUNCHER_KEYS = [
+  /^core\.(fsmonitor|pager|editor|sshcommand|askpass)$/,
+  /^sequence\.editor$/,
+  /^diff\.external$/,
+  /^credential\.(.+\.)?helper$/,
+  /^gpg\.(.+\.)?program$/,
+  /^alias\./,
+  /^pager\./,
+  /^filter\..+\.(clean|smudge|process)$/,
+  /^(diff|merge)\..+\.(textconv|driver)$/,
+  /^uploadpack\.packobjectshook$/,
+  /\.(command|cmd)$/,
+];
+const GIT_OFF_VALUES = {
+  'core.fsmonitor': ['false'],
+  'core.pager': ['cat'],
+  'core.editor': [':'],
+  'sequence.editor': [':'],
+};
+
+/** Why a configuration key and value make git run a program, or null. */
+function configProblem(key, value) {
+  const name = String(key ?? '').toLowerCase();
+  if (!GIT_LAUNCHER_KEYS.some(pattern => pattern.test(name))) return null;
+  const text = String(value ?? '');
+  const off = GIT_OFF_VALUES[name] ?? (name.startsWith('pager.') ? ['false', 'cat'] : []);
+  if (text === '' || off.includes(text.toLowerCase())) return null;
+  return `git configuration ${key}=${text}, which makes git run a program`;
+}
 
 // Python: an interpreter permitted with permit(['python']) may run only these, which start no
 // program and open no connection (read in the commit that added this rule).
@@ -263,20 +336,21 @@ function acceptedPermits(text) {
 
 // The git subcommands an allowed git may run: they read or write the local repository. Anything
 // else (fetch, clone, push, ls-remote, submodule, remote, credential, difftool, maintenance, an
-// alias from the user's configuration) is refused, because it can reach the network or start a
-// program of its own.
+// alias from the user's configuration, help, which starts a browser or man, and verify-commit and
+// verify-tag, which start gpg) is refused, because it can reach the network or start a program of
+// its own.
 const GIT_LOCAL = new Set(
   (
     'add am annotate apply blame branch bundle cat-file check-attr check-ignore check-mailmap ' +
     'check-ref-format checkout cherry cherry-pick clean column commit commit-graph commit-tree ' +
     'config count-objects describe diff diff-files diff-index diff-tree fast-export fast-import ' +
-    'for-each-ref format-patch fsck gc grep hash-object help index-pack init init-db ' +
+    'for-each-ref format-patch fsck gc grep hash-object index-pack init init-db ' +
     'interpret-trailers log ls-files ls-tree mailinfo mailsplit merge merge-base merge-file ' +
     'merge-tree mktag mktree multi-pack-index mv name-rev notes pack-objects pack-refs patch-id ' +
     'prune range-diff read-tree rebase reflog repack replace rerere reset restore rev-list ' +
     'rev-parse revert rm shortlog show show-branch show-ref sparse-checkout stash status ' +
-    'stripspace switch symbolic-ref tag unpack-objects update-index update-ref var verify-commit ' +
-    'verify-pack verify-tag version whatchanged worktree write-tree'
+    'stripspace switch symbolic-ref tag unpack-objects update-index update-ref var ' +
+    'verify-pack version whatchanged worktree write-tree'
   ).split(' '),
 );
 // Global options that take the next word as their value.
@@ -302,14 +376,34 @@ function isLocalDirectory(source) {
 // Long options that make git run a program or reach another repository: everywhere, and for one
 // subcommand. git accepts any unique prefix of a long option (--upload-pac=x is --upload-pack=x),
 // so an option is risky when its name, the text before '=', is the whole name or a prefix of it.
-const GIT_RISKY_LONG = ['upload-pack', 'receive-pack', 'exec', 'remote'];
-const GIT_RISKY_LONG_FOR = { grep: ['open-files-in-pager'] };
+// gpg-sign and show-signature start gpg.
+const GIT_RISKY_LONG = [
+  'upload-pack',
+  'receive-pack',
+  'exec',
+  'remote',
+  'gpg-sign',
+  'show-signature',
+];
+const GIT_RISKY_LONG_FOR = {
+  grep: ['open-files-in-pager'],
+  merge: ['verify-signatures'],
+  tag: ['sign', 'local-user', 'verify'],
+};
 // Short options that make git run a program, found anywhere in a bundle (-qx calc, -xcalc): risky
 // letters, and the letters that take the rest of the bundle as their value, after which a letter
 // is that value, not an option (-sours is the strategy ours).
+// -S signs (gpg); tag -s, -u and -v sign or verify.
 const GIT_RISKY_SHORT = {
-  rebase: { risky: 'x', value: 'sXC' },
+  rebase: { risky: 'xS', value: 'sXC' },
   grep: { risky: 'O', value: 'efABCm' },
+  commit: { risky: 'S', value: 'mFcCtu' },
+  merge: { risky: 'S', value: 'mFsX' },
+  'cherry-pick': { risky: 'S', value: 'mXs' },
+  revert: { risky: 'S', value: 'mXs' },
+  'commit-tree': { risky: 'S', value: 'pmF' },
+  am: { risky: 'S', value: 'Cp' },
+  tag: { risky: 'suv', value: 'mFn' },
 };
 // The only options an allowed fetch may take: flags, and values joined by '='. Anything else may
 // reach another repository (--multiple, --all, submodules) or take the next word as its value,
@@ -389,6 +483,14 @@ function gitProblem(args) {
     if (problem) return problem;
   } else if (!GIT_LOCAL.has(subcommand)) {
     return `git ${subcommand}, which is not a local git subcommand the guard allows`;
+  }
+  if (subcommand === 'config') {
+    // git config <key> <value> (also set, --add) writes a key a later git would run.
+    for (let index = 0; index < rest.length; index++) {
+      if (rest[index].startsWith('-') || rest[index + 1] === undefined) continue;
+      const problem = configProblem(rest[index], rest[index + 1]);
+      if (problem) return problem;
+    }
   }
   const longNames = [...GIT_RISKY_LONG, ...(GIT_RISKY_LONG_FOR[subcommand] ?? [])];
   const short = GIT_RISKY_SHORT[subcommand];
@@ -534,10 +636,16 @@ const BARE_REDIRECTION = /^\d*(>>?|<|&>|>&)$/;
 /** The program a command's words run and its arguments, or null: skips NAME=value and redirections. */
 function commandOf(words) {
   let at = 0;
+  // The NAME=value words in front of the program: variables the shell sets for it alone.
+  const env = {};
   while (at < words.length) {
     const word = words[at];
     if (BARE_REDIRECTION.test(word)) at += 2;
-    else if (ASSIGNMENT.test(word) || /^\d*[<>]/.test(word) || /^[@!{}$]+$/.test(word)) at += 1;
+    else if (ASSIGNMENT.test(word)) {
+      const equals = word.indexOf('=');
+      env[word.slice(0, equals)] = word.slice(equals + 1);
+      at += 1;
+    } else if (/^\d*[<>]/.test(word) || /^[@!{}$]+$/.test(word)) at += 1;
     else break;
   }
   if (at >= words.length) return null;
@@ -545,6 +653,7 @@ function commandOf(words) {
     name: programName(words[at].replace(/^@+/, '')),
     args: words.slice(at + 1),
     direct: false,
+    env,
   };
 }
 
@@ -621,6 +730,23 @@ function analyse(file, args = [], shell = false) {
 /** Every program a call would run, by name. */
 function programsOf(file, args = [], shell = false) {
   return analyse(file, args, shell).commands.map(command => command.name);
+}
+
+/** A read-only view of an env object or Node's envPairs; names compare case-insensitively on Windows. */
+function envView(source) {
+  const entries = Array.isArray(source)
+    ? source.map(pair => {
+        const text = String(pair);
+        const at = text.indexOf('=');
+        return at <= 0 ? [text, ''] : [text.slice(0, at), text.slice(at + 1)];
+      })
+    : Object.entries(source && typeof source === 'object' ? source : {});
+  const same = (a, b) =>
+    process.platform === 'win32' ? a.toUpperCase() === b.toUpperCase() : a === b;
+  return {
+    names: () => entries.map(([name]) => name),
+    get: name => entries.find(([key]) => same(key, name))?.[1],
+  };
 }
 
 function samePath(a, b) {
@@ -727,7 +853,11 @@ function install() {
       if (at === -1) pairs.push(next);
       else pairs[at] = next;
     };
-    return { get, set };
+    const remove = name => {
+      const at = find(name);
+      if (at !== -1) pairs.splice(at, 1);
+    };
+    return { get, set, remove };
   }
   function followPairs(pairs) {
     const { get, set } = pairsAccess(pairs);
@@ -736,24 +866,65 @@ function install() {
     set(REFUSALS_ENV, () => refusalsFile);
     if (permitted.length) set(PERMIT_ENV, permitText);
   }
-  /** The variables that give an allowed git the neutral configuration (GIT_NEUTRAL, no hooks). */
+  /**
+   * The variables that give an allowed git the neutral configuration (GIT_NEUTRAL, and
+   * GIT_NEUTRAL_CONFIG after the call's own GIT_CONFIG_COUNT entries).
+   */
   function neutralGit(get) {
     const count = Number(get('GIT_CONFIG_COUNT'));
     const next = Number.isInteger(count) && count > 0 ? count : 0;
+    const config = {};
+    GIT_NEUTRAL_CONFIG.forEach(([key, value], index) => {
+      config[`GIT_CONFIG_KEY_${next + index}`] = key;
+      config[`GIT_CONFIG_VALUE_${next + index}`] = value;
+    });
     return {
       ...GIT_NEUTRAL,
-      GIT_CONFIG_COUNT: String(next + 1),
-      [`GIT_CONFIG_KEY_${next}`]: 'core.hooksPath',
-      [`GIT_CONFIG_VALUE_${next}`]: GIT_NEUTRAL.GIT_CONFIG_GLOBAL,
+      GIT_CONFIG_COUNT: String(next + GIT_NEUTRAL_CONFIG.length),
+      ...config,
     };
   }
+  /** The GIT_RUNNER_ENV variables to take out of an allowed git's env: those set and not empty. */
+  const runnersIn = get =>
+    GIT_RUNNER_ENV.filter(name => get(name) !== undefined && get(name) !== '');
   function neutralGitPairs(pairs) {
-    const { get, set } = pairsAccess(pairs);
+    const { get, set, remove } = pairsAccess(pairs);
+    for (const name of runnersIn(get)) remove(name);
     for (const [name, value] of Object.entries(neutralGit(get))) set(name, () => value);
   }
+  // The environment the guard started in: a runner variable inherited unchanged from it is the
+  // developer's terminal speaking, not the test, so it is removed rather than refused.
+  const startEnv = envView({ ...process.env });
 
-  /** What the guard would decide for a call, without recording or starting anything. */
-  function verdict(file, args = [], shell = false) {
+  /** Why an allowed git's env, or the NAME=value words a shell puts before it, could make it run a program. */
+  function gitEnvProblem(view, prefix = {}) {
+    for (const [name, value] of Object.entries(prefix)) {
+      if (GIT_NEUTRAL_NAMES.test(name)) {
+        return `${name}=${value} in front of git, which replaces the configuration the guard gives git`;
+      }
+      if (value !== '' && GIT_RUNNER_ENV.includes(name.toUpperCase())) {
+        return `${name}=${value} in front of git, which makes git run a program`;
+      }
+    }
+    for (const name of runnersIn(view.get)) {
+      if (view.get(name) !== startEnv.get(name)) {
+        return `${name} in git's environment, which makes git run a program`;
+      }
+    }
+    for (const name of view.names()) {
+      const index = /^GIT_CONFIG_KEY_(\d+)$/i.exec(name)?.[1];
+      if (index === undefined) continue;
+      const problem = configProblem(view.get(name), view.get(`GIT_CONFIG_VALUE_${index}`));
+      if (problem) return `${problem} (${name} in its environment)`;
+    }
+    return null;
+  }
+
+  /**
+   * What the guard would decide for a call, without recording or starting anything. env is the
+   * environment the call gives the program (an object or Node's envPairs; default process.env).
+   */
+  function verdict(file, args = [], shell = false, env = process.env) {
     const list = Array.isArray(args) ? args.map(String) : [];
     const { commands, problems } = analyse(file, list, shell);
     const programs = commands.map(command => command.name);
@@ -784,7 +955,7 @@ function install() {
           ownFileProblem(String(file)) === null;
         const problem =
           command.name === 'git'
-            ? gitProblem(command.args)
+            ? (gitProblem(command.args) ?? gitEnvProblem(envView(env), command.env))
             : PYTHON.test(command.name) && !byPath
               ? pythonProblem(command.args)
               : null;
@@ -796,9 +967,9 @@ function install() {
     return { programs, refused: [...new Set(refused)], reasons };
   }
 
-  function check(api, file, args, shell) {
+  function check(api, file, args, shell, env) {
     const list = Array.isArray(args) ? args.map(String) : [];
-    const { programs, refused, reasons } = verdict(file, list, shell);
+    const { programs, refused, reasons } = verdict(file, list, shell, env);
     const command = commandText(file, list);
     const entry = { api, command, programs, refused: refused.length > 0 };
     calls.push(entry);
@@ -893,7 +1064,7 @@ function install() {
   childProcess.ChildProcess.prototype.spawn = function spawnAllowedOnly(options) {
     if (options && typeof options.file === 'string') {
       const args = Array.isArray(options.args) ? options.args.slice(1) : [];
-      const programs = check('spawn', options.file, args, false);
+      const programs = check('spawn', options.file, args, false, options.envPairs ?? process.env);
       // Node has already turned env (or process.env) into envPairs.
       if (follow && Array.isArray(options.envPairs)) followPairs(options.envPairs);
       if (programs.includes('git') && Array.isArray(options.envPairs)) {
@@ -926,17 +1097,25 @@ function install() {
     const git = programs.includes('git');
     if (!git && !(follow && own)) return null;
     const env = own ? (follow ? followEnv(own) : { ...own }) : { ...process.env };
-    if (git)
-      Object.assign(
-        env,
-        neutralGit(name => env[name]),
-      );
+    if (git) {
+      const view = () => envView(env);
+      for (const name of runnersIn(view().get)) {
+        for (const key of Object.keys(env)) if (key.toUpperCase() === name) delete env[key];
+      }
+      Object.assign(env, neutralGit(view().get));
+    }
     return { ...options, env };
   };
   const { spawnSync, execFileSync, execSync } = childProcess;
   childProcess.spawnSync = function spawnSyncAllowedOnly(file, args, options) {
     const call = syncArguments(args, options);
-    const programs = check('spawnSync', file, call.args, shellOption(call.options));
+    const programs = check(
+      'spawnSync',
+      file,
+      call.args,
+      shellOption(call.options),
+      call.options.env ?? process.env,
+    );
     const changed = prepared(call.options, programs);
     return changed
       ? spawnSync.call(this, file, call.args, changed)
@@ -944,7 +1123,13 @@ function install() {
   };
   childProcess.execFileSync = function execFileSyncAllowedOnly(file, args, options) {
     const call = syncArguments(args, options);
-    const programs = check('execFileSync', file, call.args, shellOption(call.options));
+    const programs = check(
+      'execFileSync',
+      file,
+      call.args,
+      shellOption(call.options),
+      call.options.env ?? process.env,
+    );
     const changed = prepared(call.options, programs);
     return changed
       ? execFileSync.call(this, file, call.args, changed)
@@ -952,7 +1137,7 @@ function install() {
   };
   childProcess.execSync = function execSyncAllowedOnly(command, options) {
     const shell = typeof options?.shell === 'string' ? options.shell : true;
-    const programs = check('execSync', command, [], shell);
+    const programs = check('execSync', command, [], shell, options?.env ?? process.env);
     const changed = prepared(options, programs);
     return changed ? execSync.call(this, command, changed) : execSync.apply(this, arguments);
   };
