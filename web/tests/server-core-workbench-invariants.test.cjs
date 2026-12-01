@@ -564,6 +564,84 @@ describe('Feature: /api/config reports credentials and Semgrep from injected pro
     return seen;
   }
 
+  /**
+   * A meeting point for count callers: arrive(value) resolves with value once all of them have
+   * arrived, and rejects after the guard if they never do, which is what serial calls do.
+   */
+  function barrier(count, guardMs = 2000) {
+    let arrived = 0;
+    let open;
+    let refuse;
+    const gate = new Promise((resolve, reject) => {
+      open = resolve;
+      refuse = reject;
+    });
+    const guard = setTimeout(
+      () => refuse(new Error(`only ${arrived} of ${count} probes started together`)),
+      guardMs,
+    );
+    const release = () => {
+      clearTimeout(guard);
+      open();
+    };
+    return {
+      arrive: async value => {
+        arrived += 1;
+        if (arrived === count) release();
+        await gate;
+        return value;
+      },
+      release,
+    };
+  }
+
+  it(
+    'Scenario: Given the credential and Semgrep probes each wait for the other, when ' +
+      '/api/config is requested, then both run at the same time and the body reports both',
+    async t => {
+      const together = barrier(2);
+      t.after(together.release);
+      const providers = { claude: 'ANTHROPIC_API_KEY', codex: null };
+      const { api } = await startWorkbench(t, {
+        integrations: {
+          credentialSources: () => together.arrive(providers),
+          semgrepVersion: () => together.arrive('1.2.3'),
+        },
+      });
+      const response = await api('/api/config');
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      assert.deepEqual(Object.keys(response.body), KEYS);
+      assert.deepEqual(response.body.providers, providers);
+      assert.equal(response.body.semgrep, '1.2.3');
+    },
+  );
+
+  it(
+    'Scenario: Given credentialSources rejects later and semgrepVersion throws synchronously, ' +
+      'when /api/config is requested, then it answers 400 and nothing is left unhandled',
+    async t => {
+      const { api } = await startWorkbench(t, {
+        integrations: {
+          credentialSources: async () => {
+            await new Promise(resolve => setImmediate(resolve));
+            throw new Error('credential probe failed');
+          },
+          semgrepVersion: () => {
+            throw new Error('semgrep probe failed');
+          },
+        },
+      });
+      let response;
+      const unhandled = await unhandledRejectionsDuring(async () => {
+        response = await api('/api/config');
+        await new Promise(resolve => setTimeout(resolve, 20));
+      });
+      assert.equal(response.status, 400);
+      assert.equal(typeof response.body.error, 'string');
+      assert.deepEqual(unhandled, []);
+    },
+  );
+
   it(
     'Scenario: Given injected credential and Semgrep probes, when /api/config is requested ' +
       'twice, then each probe runs once per request and the body keys keep their order',
@@ -595,7 +673,8 @@ describe('Feature: /api/config reports credentials and Semgrep from injected pro
 
   it(
     'Scenario: Given credentialSources rejects, when /api/config is requested, then it answers ' +
-      '400 with that error, semgrepVersion is not called (as today), and nothing is left unhandled',
+      '400 with that error, semgrepVersion has run once and its result is discarded, and nothing is ' +
+      'left unhandled',
     async t => {
       let semgrepCalls = 0;
       const { api } = await startWorkbench(t, {
@@ -615,7 +694,7 @@ describe('Feature: /api/config reports credentials and Semgrep from injected pro
       });
       assert.equal(response.status, 400);
       assert.deepEqual(response.body, { error: 'credential probe failed' });
-      assert.equal(semgrepCalls, 0);
+      assert.equal(semgrepCalls, 1);
       assert.deepEqual(unhandled, []);
     },
   );

@@ -32,16 +32,27 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
 
   app.get(
     '/api/config',
-    handle(async () => ({
-      desktop: !!process.versions.electron,
-      persistent: !!store.directory,
-      build,
-      providers: await credentialSources(),
-      modelPolicy: modelPolicy(),
-      semgrep: await (integrations.semgrepVersion || servicenow.semgrepVersion)(),
-      semgrepAgents: [...servicenow.SEMGREP_AGENTS],
-      servicenow: { ...servicenow.access(), instance: process.env.THREATLINT_SNOW_INSTANCE || '' },
-    })),
+    handle(async () => {
+      // The UI's first render waits for this, so the independent probes run at the same time.
+      // Each starts inside an async function, so a synchronous throw becomes a handled rejection.
+      const [providers, semgrep] = await Promise.all([
+        (async () => credentialSources())(),
+        (async () => (integrations.semgrepVersion || servicenow.semgrepVersion)())(),
+      ]);
+      return {
+        desktop: !!process.versions.electron,
+        persistent: !!store.directory,
+        build,
+        providers,
+        modelPolicy: modelPolicy(),
+        semgrep,
+        semgrepAgents: [...servicenow.SEMGREP_AGENTS],
+        servicenow: {
+          ...servicenow.access(),
+          instance: process.env.THREATLINT_SNOW_INSTANCE || '',
+        },
+      };
+    }),
   );
   app.get(
     '/api/semgrep/engine',
