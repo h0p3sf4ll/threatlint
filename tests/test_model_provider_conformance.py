@@ -372,6 +372,19 @@ def test_given_a_fresh_interpreter_when_the_registry_is_imported_then_no_runner_
     assert result.stdout.strip() == "['threatlint', 'threatlint.model_providers']"
 
 
+def test_given_a_row_whose_default_model_source_has_no_branch_when_the_run_model_is_chosen_then_the_row_default_is_returned(
+    monkeypatch,
+):
+    # Defect, pinned as it is today: cli._run_model raises for an unknown transport, but this returns the row
+    # default for an unknown source. The registry refuses such a row at import, so only a synthetic row reaches it.
+    spec = model_providers.ModelProvider(
+        "synthetic", "Synthetic", "chat", default_model="row-model", default_model_source="weather"
+    )
+    monkeypatch.setattr(model_providers, "find", lambda name: spec if name == "synthetic" else None)
+    assert run_context._default_run_model("synthetic") == "row-model"
+    assert run_context._default_run_model("synthetic", "explicit") == "explicit"
+
+
 def test_given_the_default_model_constants_when_read_through_cli_and_run_context_then_each_is_one_object():
     assert cli._OPENAI_DEFAULT_MODEL is run_context._OPENAI_DEFAULT_MODEL
     assert run_context._OPENAI_DEFAULT_MODEL is model_providers.get("openai").default_model
