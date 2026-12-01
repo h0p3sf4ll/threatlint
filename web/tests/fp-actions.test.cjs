@@ -105,7 +105,17 @@ function fakeSemgrep(calls) {
 }
 
 describe('Closing an AVIT as a false positive', () => {
-  it('attaches the report before closing, adds the Threatlint note, and sets the false-positive state and substate codes', async () => {
+  it('attaches the report before closing, adds the Threatlint note, and sets the false-positive state and substate codes', async t => {
+    // falsePositiveCodes reads these on every call: unset them here, so the default codes apply whatever
+    // the developer's environment holds, and restore them afterwards.
+    for (const name of ['THREATLINT_SNOW_FP_STATE', 'THREATLINT_SNOW_FP_SUBSTATE']) {
+      const saved = process.env[name];
+      delete process.env[name];
+      t.after(() => {
+        if (saved === undefined) delete process.env[name];
+        else process.env[name] = saved;
+      });
+    }
     const calls = [];
     const result = await resolveAvit(
       CREDENTIALS,
