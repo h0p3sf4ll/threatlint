@@ -1,0 +1,374 @@
+'use strict';
+
+/**
+ * The Workbench test suite cannot reach the network: web/tests/helpers/no-network.cjs refuses every
+ * socket connect to, and every lookup of, a host that is not loopback, so a test whose fake misses the
+ * seam the code really uses fails at once instead of sending a real request. It is the twin of the
+ * network_guard fixture in tests/conftest.py.
+ *
+ * This file also requires the helper itself, so its scenarios stay guarded when it is run by hand. Hosts
+ * are reserved names (example.com, .example) and documentation addresses (192.0.2.0/24, 2001:db8::/32),
+ * and every scenario that would leave the machine through a broken guard first checks that the guard is
+ * installed.
+ */
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const { once } = require('node:events');
+const dns = require('node:dns');
+const fs = require('node:fs');
+const http = require('node:http');
+const https = require('node:https');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+
+const guard = require('./helpers/no-network.cjs');
+
+const HELPER = path.join(__dirname, 'helpers', 'no-network.cjs');
+const CODE = 'ERR_TEST_NETWORK_BLOCKED';
+const ADVICE = 'tests must fake the transport';
+const PUBLIC_NAME = 'threatlint-guard.example.com';
+const PUBLIC_ADDRESS = '192.0.2.10';
+const PUBLIC_V6 = '2001:db8::10';
+const PINNED_NAME = 'pinned.example';
+
+function assertGuardInstalled() {
+  assert.equal(net.Socket.prototype.connect.name, 'connectLoopbackOnly');
+  assert.equal(dns.lookup.name, 'lookupLoopbackOnly');
+}
+
+/** The refusals are on record; take them off so that this process exits cleanly. */
+function expectRefusals(expected) {
+  assert.deepEqual(guard.takeRefusals(), expected);
+}
+
+function isRefusal(host) {
+  return error => {
+    assert.ok(error instanceof guard.NetworkAccessBlocked, `not a refusal: ${error}`);
+    assert.equal(error.code, CODE);
+    assert.ok(error.message.includes(`'${host}'`), error.message);
+    assert.ok(error.message.includes(ADVICE), error.message);
+    return true;
+  };
+}
+
+/** An injected lookup that answers one address for every name, as the code under test's seams do. */
+function pinnedLookup(...addresses) {
+  return (hostname, options, callback) => {
+    const answers = addresses.map(address => ({ address, family: net.isIP(address) }));
+    process.nextTick(() => {
+      if (options && options.all) callback(null, answers);
+      else callback(null, answers[0].address, answers[0].family);
+    });
+  };
+}
+
+async function loopbackServer(t, host = '127.0.0.1') {
+  const server = http.createServer((request, response) => response.end('pong'));
+  server.listen(0, host);
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  return server.address().port;
+}
+
+function get(options) {
+  return new Promise((resolve, reject) => {
+    const request = http.get(options, response => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', chunk => (body += chunk));
+      response.on('end', () => resolve(body));
+    });
+    request.on('error', reject);
+  });
+}
+
+function childEnv(extra = {}) {
+  const env = { ...process.env, ...extra };
+  delete env.NODE_TEST_CONTEXT; // a nested node --test would otherwise report to this runner
+  delete env.NODE_OPTIONS;
+  return env;
+}
+
+function runNode(args, extraEnv) {
+  return spawnSync(process.execPath, args, {
+    encoding: 'utf8',
+    env: childEnv(extraEnv),
+    timeout: 60_000,
+    windowsHide: true,
+  });
+}
+
+describe('Feature: the network guard refuses every host that is not loopback', () => {
+  it('Scenario: Given the guard when a socket connects to a public address then it throws an error that names the host', () => {
+    assertGuardInstalled();
+    assert.throws(
+      () => net.connect({ host: PUBLIC_ADDRESS, port: 443 }),
+      isRefusal(PUBLIC_ADDRESS),
+    );
+    assert.throws(() => new net.Socket().connect(443, PUBLIC_V6), isRefusal(PUBLIC_V6));
+    assert.throws(
+      () => net.connect({ host: `::ffff:${PUBLIC_ADDRESS}`, port: 443 }),
+      isRefusal(`::ffff:${PUBLIC_ADDRESS}`),
+    );
+    expectRefusals([
+      { action: 'connect to', host: PUBLIC_ADDRESS },
+      { action: 'connect to', host: PUBLIC_V6 },
+      { action: 'connect to', host: `::ffff:${PUBLIC_ADDRESS}` },
+    ]);
+  });
+
+  it('Scenario: Given the guard when a refusal is raised then it is not a connection error that production code would soften', () => {
+    assertGuardInstalled();
+    let refusal;
+    try {
+      net.connect({ host: PUBLIC_ADDRESS, port: 443 });
+    } catch (error) {
+      refusal = error;
+    }
+    expectRefusals([{ action: 'connect to', host: PUBLIC_ADDRESS }]);
+    assert.equal(refusal.name, 'NetworkAccessBlocked');
+    assert.notEqual(refusal.code, 'ECONNREFUSED');
+    assert.equal('errno' in refusal, false);
+    assert.equal('syscall' in refusal, false);
+  });
+
+  it('Scenario: Given the guard when a public name is looked up through any dns seam then each lookup is refused naming the host', async () => {
+    assertGuardInstalled();
+    const never = () => assert.fail('the callback of a refused lookup must not run');
+    assert.throws(() => dns.lookup(PUBLIC_NAME, never), isRefusal(PUBLIC_NAME));
+    assert.throws(() => dns.resolve4(PUBLIC_NAME, never), isRefusal(PUBLIC_NAME));
+    assert.throws(() => new dns.Resolver().resolveTxt(PUBLIC_NAME, never), isRefusal(PUBLIC_NAME));
+    assert.throws(() => dns.reverse(PUBLIC_ADDRESS, never), isRefusal(PUBLIC_ADDRESS));
+    await assert.rejects(dns.promises.lookup(PUBLIC_NAME), isRefusal(PUBLIC_NAME));
+    await assert.rejects(require('node:dns/promises').resolve(PUBLIC_NAME), isRefusal(PUBLIC_NAME));
+    await assert.rejects(
+      new dns.promises.Resolver().resolveAny(PUBLIC_NAME),
+      isRefusal(PUBLIC_NAME),
+    );
+    await assert.rejects(
+      dns.promises.lookupService(PUBLIC_ADDRESS, 443),
+      isRefusal(PUBLIC_ADDRESS),
+    );
+    expectRefusals([
+      { action: 'resolve', host: PUBLIC_NAME },
+      { action: 'resolve', host: PUBLIC_NAME },
+      { action: 'resolve', host: PUBLIC_NAME },
+      { action: 'reverse-resolve', host: PUBLIC_ADDRESS },
+      { action: 'resolve', host: PUBLIC_NAME },
+      { action: 'resolve', host: PUBLIC_NAME },
+      { action: 'resolve', host: PUBLIC_NAME },
+      { action: 'reverse-resolve', host: PUBLIC_ADDRESS },
+    ]);
+  });
+
+  it('Scenario: Given the guard when localhost or a spelled-out address is looked up then the lookup answers without a refusal', async () => {
+    assertGuardInstalled();
+    const local = await dns.promises.lookup('localhost');
+    assert.ok(guard.isLoopbackAddress(local.address), local.address);
+    assert.deepEqual(await dns.promises.lookup('127.0.0.1'), { address: '127.0.0.1', family: 4 });
+    // Spelling an address resolves nothing; connect still checks where it leads.
+    assert.deepEqual(await dns.promises.lookup(PUBLIC_ADDRESS), {
+      address: PUBLIC_ADDRESS,
+      family: 4,
+    });
+    expectRefusals([]);
+  });
+
+  it('Scenario: Given the guard when fetch asks for a public https URL then it is refused before anything is sent', async () => {
+    assertGuardInstalled();
+    await assert.rejects(fetch(`https://${PUBLIC_NAME}/_apis/projects`), error => {
+      assert.equal(error.name, 'TypeError');
+      return isRefusal(PUBLIC_NAME)(error.cause);
+    });
+    await assert.rejects(fetch(`https://${PUBLIC_ADDRESS}/`), error =>
+      isRefusal(PUBLIC_ADDRESS)(error.cause),
+    );
+    expectRefusals([
+      { action: 'resolve', host: PUBLIC_NAME },
+      { action: 'connect to', host: PUBLIC_ADDRESS },
+    ]);
+  });
+
+  it('Scenario: Given the guard when https.request names a public host then the tls connect is refused', () => {
+    assertGuardInstalled();
+    assert.throws(() => https.get(`https://${PUBLIC_NAME}/`), isRefusal(PUBLIC_NAME));
+    assert.throws(() => https.get({ host: PUBLIC_ADDRESS, port: 443 }), isRefusal(PUBLIC_ADDRESS));
+    expectRefusals([
+      { action: 'resolve', host: PUBLIC_NAME },
+      { action: 'connect to', host: PUBLIC_ADDRESS },
+    ]);
+  });
+
+  it('Scenario: Given addresses spelled in every loopback form when they are checked then only loopback counts as loopback', () => {
+    for (const address of ['127.0.0.1', '127.255.255.254', '::1', '[::1]', '0:0:0:0:0:0:0:1']) {
+      assert.equal(guard.isLoopbackAddress(address), true, address);
+    }
+    for (const address of ['::ffff:127.0.0.1', '::ffff:7f00:1', '::FFFF:127.1.2.3']) {
+      assert.equal(guard.isLoopbackAddress(address), true, address);
+    }
+    for (const address of [
+      PUBLIC_ADDRESS,
+      PUBLIC_V6,
+      `::ffff:${PUBLIC_ADDRESS}`,
+      '0.0.0.0',
+      '::',
+    ]) {
+      assert.equal(guard.isLoopbackAddress(address), false, address);
+    }
+    assert.equal(guard.isLoopbackAddress('localhost'), false, 'a name is not an address');
+  });
+});
+
+describe('Feature: the network guard lets loopback, pipes and pinned names through', () => {
+  it('Scenario: Given a loopback HTTP server when http.request and fetch reach it then both answer', async t => {
+    const port = await loopbackServer(t);
+    assert.equal(await get({ host: '127.0.0.1', port, path: '/' }), 'pong');
+    assert.equal(await get({ host: 'localhost', port, path: '/' }), 'pong');
+    assert.equal(await (await fetch(`http://127.0.0.1:${port}/`)).text(), 'pong');
+    assert.equal(await (await fetch(`http://localhost:${port}/`)).text(), 'pong');
+    expectRefusals([]);
+  });
+
+  it('Scenario: Given an IPv6 loopback HTTP server when fetch reaches it then it answers', async t => {
+    let port;
+    try {
+      port = await loopbackServer(t, '::1');
+    } catch (error) {
+      t.skip(`::1 cannot be bound here (${error.code})`);
+      return;
+    }
+    assert.equal(await (await fetch(`http://[::1]:${port}/`)).text(), 'pong');
+    expectRefusals([]);
+  });
+
+  it('Scenario: Given a name pinned to loopback by an injected lookup when http.request and net.connect use it then both connect', async t => {
+    const port = await loopbackServer(t);
+    const lookup = pinnedLookup('127.0.0.1');
+    assert.equal(await get({ host: PINNED_NAME, port, path: '/', lookup }), 'pong');
+    const socket = net.connect({ host: PINNED_NAME, port, lookup, autoSelectFamily: true });
+    await once(socket, 'connect');
+    socket.destroy();
+    expectRefusals([]);
+  });
+
+  it('Scenario: Given a name pinned to a public address by an injected lookup when a socket connects then the socket fails with the refusal', async () => {
+    assertGuardInstalled();
+    const single = net.connect({
+      host: PINNED_NAME,
+      port: 443,
+      lookup: pinnedLookup(PUBLIC_ADDRESS),
+    });
+    const [singleError] = await once(single, 'error');
+    isRefusal(PINNED_NAME)(singleError);
+    assert.ok(singleError.message.includes(PUBLIC_ADDRESS), singleError.message);
+    const mixed = net.connect({
+      host: PINNED_NAME,
+      port: 443,
+      autoSelectFamily: true,
+      lookup: pinnedLookup('127.0.0.1', PUBLIC_V6),
+    });
+    const [mixedError] = await once(mixed, 'error');
+    isRefusal(PINNED_NAME)(mixedError);
+    expectRefusals([
+      { action: 'connect to', host: PINNED_NAME, address: PUBLIC_ADDRESS },
+      { action: 'connect to', host: PINNED_NAME, address: PUBLIC_V6 },
+    ]);
+  });
+
+  it('Scenario: Given a Unix socket or a Windows named pipe when net.connect and http.request use it then both connect', async t => {
+    let where;
+    if (process.platform === 'win32') {
+      where = `\\\\.\\pipe\\threatlint-no-network-${process.pid}-${Date.now()}`;
+    } else {
+      const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-nn-'));
+      t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+      where = path.join(folder, 'guard.sock');
+    }
+    const server = http.createServer((request, response) => response.end('pong'));
+    server.listen(where);
+    await once(server, 'listening');
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const socket = net.connect({ path: where });
+    await once(socket, 'connect');
+    socket.destroy();
+    assert.equal(await get({ socketPath: where, path: '/' }), 'pong');
+    expectRefusals([]);
+  });
+});
+
+describe('Feature: a refusal the code swallowed still fails the run', () => {
+  const swallow =
+    "const net = require('node:net');" +
+    `try { net.connect({ host: '${PUBLIC_ADDRESS}', port: 443 }); } catch {}` +
+    `require('node:dns').promises.lookup('${PUBLIC_NAME}').catch(() => {});`;
+
+  it('Scenario: Given a guarded child process when it catches and ignores two refusals then it exits non-zero and lists both', () => {
+    const run = runNode(['--require', HELPER, '-e', swallow]);
+    assert.equal(run.status, 1, run.stderr);
+    assert.ok(run.stderr.includes(CODE), run.stderr);
+    assert.ok(run.stderr.includes(ADVICE), run.stderr);
+    assert.ok(run.stderr.includes(`connect to '${PUBLIC_ADDRESS}'`), run.stderr);
+    assert.ok(run.stderr.includes(`resolve '${PUBLIC_NAME}'`), run.stderr);
+  });
+
+  it('Scenario: Given a guarded child process when it swallows a refusal and calls process.exit(0) then it still exits non-zero', () => {
+    const run = runNode([
+      '--require',
+      HELPER,
+      '-e',
+      `${swallow} setImmediate(() => process.exit(0));`,
+    ]);
+    assert.equal(run.status, 1, run.stderr);
+    assert.ok(run.stderr.includes(PUBLIC_ADDRESS), run.stderr);
+  });
+
+  it('Scenario: Given a guarded child process when it makes no refusal then it exits zero and writes nothing', () => {
+    const run = runNode(['--require', HELPER, '-e', "require('node:net').isIP('127.0.0.1')"]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stderr, '');
+  });
+
+  it('Scenario: Given node --test with the guard preloaded when a passing test swallows a refusal then the run fails naming the host', t => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-nn-'));
+    t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+    const fixture = path.join(folder, 'swallows.test.cjs');
+    fs.writeFileSync(
+      fixture,
+      "'use strict';\nconst { it } = require('node:test');\n" +
+        `it('passes while it swallows a refusal', () => { ${swallow} });\n`,
+    );
+    const run = runNode(['--require', HELPER, '--test', '--test-reporter=spec', fixture]);
+    const output = `${run.stdout}\n${run.stderr}`;
+    assert.equal(run.status, 1, output);
+    assert.ok(output.includes(CODE), output);
+    assert.ok(output.includes(PUBLIC_ADDRESS), output);
+  });
+});
+
+describe('Feature: no test inherits a proxy', () => {
+  const proxyNames =
+    "Object.keys(process.env).filter(name => name.toLowerCase().endsWith('_proxy'))";
+  const proxies = {
+    HTTP_PROXY: 'http://127.0.0.1:3128',
+    https_proxy: 'http://127.0.0.1:3128',
+    All_Proxy: 'socks5://127.0.0.1:1080',
+    no_proxy: '*',
+  };
+
+  it('Scenario: Given the guard is loaded when this test process reads its environment then no proxy variable remains', () => {
+    assert.deepEqual(
+      Object.keys(process.env).filter(name => name.toLowerCase().endsWith('_proxy')),
+      [],
+    );
+  });
+
+  it('Scenario: Given proxy variables in any letter case when a child loads the guard then none remains', () => {
+    const script = `process.stdout.write(JSON.stringify(${proxyNames}))`;
+    const unguarded = runNode(['-e', script], proxies);
+    assert.equal(JSON.parse(unguarded.stdout).length, 4, unguarded.stdout);
+    const guarded = runNode(['--require', HELPER, '-e', script], proxies);
+    assert.deepEqual(JSON.parse(guarded.stdout), [], guarded.stderr);
+  });
+});

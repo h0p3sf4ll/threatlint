@@ -1,0 +1,232 @@
+'use strict';
+
+/**
+ * No Workbench test reaches the network: the twin of the network_guard fixture in tests/conftest.py.
+ *
+ * Every test script in web/package.json preloads this module (node --require
+ * ./tests/helpers/no-network.cjs --test ...), and node --test hands that flag to the process it starts
+ * for each test file, so `npm --prefix web test`, `npm --prefix web run test:coverage` and the
+ * single-file test:* scripts all run guarded. Once loaded it:
+ *
+ * - refuses a socket connect to any address that is not loopback. The check is on the address the
+ *   socket really connects to: net.Socket.prototype.connect is what http, https, tls, ws and the fetch
+ *   Node builds on undici all end in, a literal address is checked at once, and for a name the lookup
+ *   that net will use (an injected lookup option, or dns.lookup) is wrapped so that every address it
+ *   answers is checked before net connects. A name an injected lookup pins to 127.0.0.1 therefore
+ *   still connects, and one pinned to a public address is refused;
+ * - refuses a lookup of a name that is not localhost: dns.lookup, dns.lookupService, the dns.resolve*
+ *   family and dns.reverse, their dns.promises twins and both Resolver classes. Spelling an IP address
+ *   to dns.lookup resolves nothing and is allowed (connect still checks where it leads);
+ * - allows loopback (127.0.0.0/8, ::1, IPv4-mapped loopback, the name localhost), Unix sockets and
+ *   Windows named pipes (child-process IPC and node:test itself use pipes);
+ * - removes every *_proxy variable (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY, in any letter case)
+ *   from process.env when it loads, so no test inherits a proxy. A test that needs one sets it again.
+ *
+ * A refusal throws a NetworkAccessBlocked error with code ERR_TEST_NETWORK_BLOCKED (synchronously from
+ * a callback API, as a rejection from a promise API, as the socket's error when an injected lookup
+ * answered a public address). It is not a connection error such as ECONNREFUSED, so code that turns
+ * those into a friendly message does not disguise it. Every refusal is also recorded, and when the
+ * process exits with refusals on record it writes them to stderr and exits non-zero, so one the code
+ * under test caught and ignored still fails the run. The 'exit' event is used because it fires
+ * synchronously in every process on Windows, macOS and Linux, needs no hook in each test file, and
+ * node --test reports a test file whose process exits non-zero as failed even when every test in it
+ * passed. A test that provokes a refusal on purpose takes it off the record with takeRefusals().
+ *
+ * Not covered:
+ * - a test file run by hand without the flag (node --test web/tests/x.test.cjs): add
+ *   --require ./web/tests/helpers/no-network.cjs, or run it through an npm script;
+ * - child processes the tests spawn with spawn, execFile or exec: they inherit only the proxy-free
+ *   environment, not the guard. A child started with child_process.fork inherits the flag through
+ *   process.execArgv and is guarded. Worker threads load the preload as well, but a refusal a worker
+ *   swallows sets only that worker's exit code;
+ * - UDP (dgram), raw handles reached without net.Socket, and a test that replaces
+ *   net.Socket.prototype.connect or a dns function itself (its own fake then answers);
+ * - the browser smoke scripts (test:browser, test:sources-browser, test:bedrock-browser, test:videos)
+ *   and the desktop smoke (test:desktop), which are separate scripts and out of scope.
+ */
+
+const dns = require('node:dns');
+const fs = require('node:fs');
+const net = require('node:net');
+
+const GUARD = Symbol.for('threatlint.tests.no-network');
+const CODE = 'ERR_TEST_NETWORK_BLOCKED';
+const ADVICE =
+  'tests must fake the transport (the fetch, lookup, client or socket the code really uses), ' +
+  'never reach the network';
+
+const RESOLVER_METHODS = [
+  'resolve',
+  'resolve4',
+  'resolve6',
+  'resolveAny',
+  'resolveCaa',
+  'resolveCname',
+  'resolveMx',
+  'resolveNaptr',
+  'resolveNs',
+  'resolvePtr',
+  'resolveSoa',
+  'resolveSrv',
+  'resolveTlsa',
+  'resolveTxt',
+];
+
+class NetworkAccessBlocked extends Error {
+  constructor(action, host, address) {
+    const where = address === undefined ? `'${host}'` : `'${host}' (${address})`;
+    super(`a test tried to ${action} ${where}, which is not loopback: ${ADVICE}`);
+    this.name = 'NetworkAccessBlocked';
+    this.code = CODE;
+    this.action = action;
+    this.host = host;
+    if (address !== undefined) this.address = address;
+  }
+}
+
+function hostText(host) {
+  return Buffer.isBuffer(host) ? host.toString('latin1') : String(host);
+}
+
+function bare(host) {
+  return hostText(host)
+    .replace(/^\[(.*)\]$/, '$1')
+    .split('%', 1)[0]
+    .toLowerCase();
+}
+
+/** True for an address in 127.0.0.0/8, ::1 or IPv4-mapped loopback; false for a name. */
+function isLoopbackAddress(host) {
+  const text = bare(host);
+  const family = net.isIP(text);
+  if (family === 4) return text.startsWith('127.');
+  if (family !== 6) return false;
+  // The URL parser writes every IPv6 spelling the same way: ::1, and ::ffff:7fXX:XXXX for ::ffff:127.x.y.z.
+  const canonical = new URL(`http://[${text}]/`).hostname;
+  return canonical === '[::1]' || /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(canonical);
+}
+
+/** A missing host means localhost to net and to dns.lookup. */
+function isLoopbackName(host) {
+  if (host === undefined || host === null || host === '') return true;
+  return bare(host).replace(/\.$/, '') === 'localhost' || isLoopbackAddress(host);
+}
+
+function install() {
+  const refusals = [];
+
+  function refuse(action, host, address) {
+    const error = new NetworkAccessBlocked(action, hostText(host), address);
+    refusals.push({ action, host: error.host, ...(address === undefined ? {} : { address }) });
+    return error;
+  }
+
+  // No test inherits a proxy: one on loopback would carry a request past the address check.
+  for (const name of Object.keys(process.env)) {
+    if (name.toLowerCase().endsWith('_proxy')) delete process.env[name];
+  }
+
+  /** Wrap the lookup net will use so that every address it answers is checked before net connects. */
+  function checkedLookup(lookup) {
+    return function lookupLoopbackOnly(hostname, options, callback) {
+      const done = typeof options === 'function' ? options : callback;
+      const settings = typeof options === 'function' ? {} : options;
+      return lookup.call(this, hostname, settings, (error, address, family) => {
+        if (error) return done(error, address, family);
+        const answers = Array.isArray(address) ? address.map(entry => entry.address) : [address];
+        const outside = answers.find(answer => !isLoopbackAddress(answer));
+        if (outside !== undefined) return done(refuse('connect to', hostname, outside));
+        return done(null, address, family);
+      });
+    };
+  }
+
+  const connect = net.Socket.prototype.connect;
+  net.Socket.prototype.connect = function connectLoopbackOnly(...args) {
+    // net.connect and tls.connect pass the array net normalized itself ([options, callback]).
+    const normalized = Array.isArray(args[0]) ? args[0] : net._normalizeArgs(args);
+    const options = normalized[0];
+    if (options.path) return connect.call(this, normalized); // a Unix socket or a named pipe
+    const host = options.host;
+    if (net.isIP(bare(host ?? ''))) {
+      if (!isLoopbackAddress(host)) throw refuse('connect to', host);
+    } else if (!(host === undefined || host === null || host === '')) {
+      normalized[0] = { ...options, lookup: checkedLookup(options.lookup || dns.lookup) };
+    }
+    return connect.call(this, normalized);
+  };
+
+  const lookup = dns.lookup;
+  dns.lookup = function lookupLoopbackOnly(hostname, ...rest) {
+    if (!isLoopbackName(hostname) && !net.isIP(hostText(hostname)))
+      throw refuse('resolve', hostname);
+    return lookup.call(this, hostname, ...rest);
+  };
+  const promisesLookup = dns.promises.lookup;
+  dns.promises.lookup = function lookupLoopbackOnly(hostname, ...rest) {
+    if (!isLoopbackName(hostname) && !net.isIP(hostText(hostname))) {
+      return Promise.reject(refuse('resolve', hostname));
+    }
+    return promisesLookup.call(this, hostname, ...rest);
+  };
+
+  // The resolvers ask a DNS server directly, so only localhost is let through (and only loopback to reverse).
+  function guardResolvers(target, promises) {
+    for (const name of [...RESOLVER_METHODS, 'reverse', 'lookupService']) {
+      const original = target[name];
+      if (typeof original !== 'function') continue;
+      const allowed =
+        name === 'reverse' || name === 'lookupService' ? isLoopbackAddress : isLoopbackName;
+      const action = name === 'reverse' || name === 'lookupService' ? 'reverse-resolve' : 'resolve';
+      target[name] = function resolveLoopbackOnly(hostname, ...rest) {
+        if (!allowed(hostname)) {
+          const error = refuse(action, hostname);
+          if (promises) return Promise.reject(error);
+          throw error;
+        }
+        return original.call(this, hostname, ...rest);
+      };
+    }
+  }
+  guardResolvers(dns, false);
+  guardResolvers(dns.Resolver.prototype, false);
+  guardResolvers(dns.promises, true);
+  guardResolvers(dns.promises.Resolver.prototype, true);
+
+  process.on('exit', () => {
+    if (refusals.length === 0) return;
+    const lines = refusals.map(({ action, host, address }) =>
+      address === undefined ? `  ${action} '${host}'` : `  ${action} '${host}' (${address})`,
+    );
+    const message =
+      `\n${CODE}: this test process tried to reach the network ${refusals.length} time(s); ` +
+      `${ADVICE}:\n${lines.join('\n')}\n`;
+    try {
+      fs.writeSync(2, message);
+    } catch {
+      // stderr is gone; the exit code still reports the refusals.
+    }
+    if (!process.exitCode) process.exitCode = 1;
+  });
+
+  return Object.freeze({
+    code: CODE,
+    NetworkAccessBlocked,
+    isLoopbackAddress,
+    // Loaded by --require before any main module: the npm test scripts preload it.
+    preloaded: require.main === undefined,
+    get refusals() {
+      return refusals.map(entry => ({ ...entry }));
+    },
+    /** Take the recorded refusals off the record (a test that provokes one on purpose). */
+    takeRefusals() {
+      return refusals.splice(0, refusals.length);
+    },
+  });
+}
+
+// One guard per process, even when a test file also requires this module by another spelling of its path.
+if (!globalThis[GUARD]) {
+  Object.defineProperty(globalThis, GUARD, { value: install() });
+}
+module.exports = globalThis[GUARD];
