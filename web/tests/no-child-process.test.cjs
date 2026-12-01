@@ -843,6 +843,24 @@ describe('Feature: the suite policy names what a test may start and how it decla
     );
   });
 
+  it('Scenario: Given git fetch from the absolute path of a local directory, a missing one, a remote name, a URL or a transport when each is judged then only the local directory is allowed', () => {
+    const run = runGuarded([
+      "const local = require('node:os').tmpdir();",
+      "const missing = require('node:path').join(local, 'no-such-repository-' + process.pid);",
+      'out.refused = [',
+      "  ['fetch', '--no-tags', '--depth=1', local, 'HEAD'],",
+      "  ['fetch', missing, 'HEAD'],",
+      "  ['fetch', 'origin'],",
+      "  ['fetch', 'https://example.invalid/repo.git'],",
+      "  ['fetch', 'ext::sh -c semgrep'],",
+      "  ['fetch', '--upload-pack=semgrep', local],",
+      "].map(args => guard.verdict('git', args, false).refused);",
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result.refused, [[], ['git'], ['git'], ['git'], ['git'], ['git']]);
+  });
+
   it('Scenario: Given git with -c core.fsmonitor=false or core.pager=cat when it is judged then it is allowed, and any other -c is still refused', () => {
     const run = runGuarded([
       'out.refused = [',

@@ -36,9 +36,10 @@
  *
  * An allowed git is refused when it could start another program or reach the network: a global -c
  * (other than core.fsmonitor=false and core.pager=cat, which only turn programs off) or
- * --config-env, -p or --exec-path, a subcommand that is not a local one (fetch, clone, pull, push,
- * ls-remote, submodule, remote, an alias), and --upload-pack, --receive-pack, --exec, --remote,
- * ext::, grep -O or rebase -x anywhere. An allowed git always starts with no system or global
+ * --config-env, -p or --exec-path, a subcommand that is not a local one (clone, pull, push,
+ * ls-remote, submodule, remote, an alias, and fetch unless it fetches from the absolute path of a
+ * local directory), and --upload-pack, --receive-pack, --exec, --remote, ext::, grep -O or
+ * rebase -x anywhere. An allowed git always starts with no system or global
  * configuration and no hooks (GIT_CONFIG_NOSYSTEM=1, GIT_CONFIG_GLOBAL=/dev/null and
  * core.hooksPath=/dev/null through GIT_CONFIG_COUNT, added to its env), so the developer's hooks,
  * signing, fsmonitor and credential helpers never run in a test. An allowed Python interpreter runs
@@ -222,6 +223,17 @@ const GIT_VALUE_OPTIONS = new Set([
   '--super-prefix',
 ]);
 
+/** True for the absolute path of an existing directory: no URL, no transport, no remote name. */
+function isLocalDirectory(source) {
+  if (typeof source !== 'string' || !isAbsoluteEntry(source)) return false;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(source) || source.includes('::')) return false;
+  try {
+    return fs.statSync(source).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /** Why an allowed git call could start another program or reach the network, or null. */
 function gitProblem(args) {
   let at = 0;
@@ -241,7 +253,13 @@ function gitProblem(args) {
   }
   const subcommand = args[at];
   if (subcommand === undefined) return null;
-  if (!GIT_LOCAL.has(subcommand)) {
+  if (subcommand === 'fetch') {
+    // A fetch is allowed only from a repository in a local directory, named by absolute path.
+    const source = args.slice(at + 1).find(arg => !arg.startsWith('-'));
+    if (!isLocalDirectory(source)) {
+      return `git fetch ${source ?? ''}, which is not a fetch from a local directory`.trim();
+    }
+  } else if (!GIT_LOCAL.has(subcommand)) {
     return `git ${subcommand}, which is not a local git subcommand the guard allows`;
   }
   const rest = args.slice(at + 1);
