@@ -45,6 +45,11 @@ class EngineSpec:
     # None for an engine that applies none after its scan). Paths outside the snapshot never leak.
     normalize: Callable[[dict, str, dict], tuple[list[dict], int | None]]
     install_hint: str = ""
+    # Static status fields while the engine has not run, as (key, value) pairs.
+    idle: tuple[tuple[str, str], ...] = ()
+    # applies(files) returns (profile, status fields, not-applicable detail). When it is set, the
+    # engine runs only for a snapshot it applies to, and its runner also receives the profile.
+    applies: Callable[[dict], tuple[dict | None, dict, str]] | None = None
     # Whether an "errors" entry in the engine's JSON means incomplete coverage.
     reports_errors: bool = False
     credential_env: tuple[str, ...] = ()
@@ -390,6 +395,19 @@ def _normalize_mobsf(payload: dict, root: str, files: dict) -> tuple[list[dict],
     return mobile.normalize(payload, root, files, _path, mobile.reviewed_exceptions(root))
 
 
+def _applies_mobsf(files: dict) -> tuple[dict | None, dict, str]:
+    from . import mobile
+
+    profile = mobile.mobile_profile(files)
+    if profile is None or not profile["platforms"]:
+        why = (
+            "; ".join((profile or {}).get("missing") or [])
+            or "No AndroidManifest.xml or Xcode project with mobile source was found"
+        )
+        return profile, {}, f"Not a mobile app: {why}."
+    return profile, {"platforms": profile["platforms"]}, ""
+
+
 SEMGREP = EngineSpec(
     id="semgrep",
     categories=("sast",),
@@ -398,6 +416,7 @@ SEMGREP = EngineSpec(
     version_key="version",
     run=_run_semgrep,
     normalize=_normalize_semgrep,
+    idle=(("mode", "auto"),),
     reports_errors=True,
     credential_env=("SEMGREP_APP_TOKEN",),
 )
@@ -419,6 +438,8 @@ MOBSF = EngineSpec(
     version_key="Version",
     run=_run_mobsf,
     normalize=_normalize_mobsf,
+    idle=(("detail", "Runs for Android and iOS apps; opt-in."),),
+    applies=_applies_mobsf,
     reports_errors=True,
     install_hint=" Install it with `pip install mobsfscan`.",
 )
@@ -485,23 +506,15 @@ def external_scans(
             "findings": 0,
             "detail": "Available but not requested; opt-in may download rules or vulnerability databases.",
         }
-        if engine == "semgrep":
-            status["mode"] = "auto"
+        status.update(spec.idle)
         profile = None
-        if engine == "mobsf":
-            from . import mobile
-
-            profile = mobile.mobile_profile(files)
-            status["detail"] = "Runs for Android and iOS apps; opt-in."
-            if profile is None or not profile["platforms"]:
-                why = (
-                    "; ".join((profile or {}).get("missing") or [])
-                    or "No AndroidManifest.xml or Xcode project with mobile source was found"
-                )
-                status.update(status="not_applicable", detail=f"Not a mobile app: {why}.")
+        if spec.applies is not None:
+            profile, fields, not_applicable = spec.applies(files)
+            if not_applicable:
+                status.update(status="not_applicable", detail=not_applicable)
                 statuses.append(status)
                 continue
-            status["platforms"] = profile["platforms"]
+            status.update(fields)
         if not which(spec.executable):
             status.update(
                 status="unavailable",
@@ -515,10 +528,11 @@ def external_scans(
                         target = Path(directory) / name
                         target.parent.mkdir(parents=True, exist_ok=True)
                         target.write_bytes(data)
+                    # Injected runners may take two arguments; only engines with applies get a profile.
                     completed = (
-                        runner(engine, directory, profile)
-                        if engine == "mobsf"
-                        else runner(engine, directory)
+                        runner(engine, directory)
+                        if spec.applies is None
+                        else runner(engine, directory, profile)
                     )
                     if completed.returncode != 0:
                         raise ScannerError("Engine exited unsuccessfully")

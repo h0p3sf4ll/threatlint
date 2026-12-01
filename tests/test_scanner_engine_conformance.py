@@ -286,3 +286,102 @@ def test_given_each_spec_when_it_normalizes_then_it_returns_findings_and_an_exce
     findings, excepted = spec.normalize(payload, "/snapshot", SNAPSHOT)
     assert [item["source"] for item in findings] == [name]
     assert excepted is None or isinstance(excepted, int)
+
+
+IDLE = "Available but not requested; opt-in may download rules or vulnerability databases."
+FAILED = "Engine failed or returned invalid output; no clean result is claimed."
+
+
+def _status_of(statuses, name):
+    return next(item for item in statuses if item["id"] == name)
+
+
+def _never(*_args):
+    pytest.fail("the engine must not run")
+
+
+@pytest.mark.parametrize("name", IDS)
+def test_given_an_installed_engine_not_requested_when_scanned_then_it_is_idle_and_never_runs(name):
+    spec = engines.ENGINES[name]
+    _findings, statuses = engines.external_scans(
+        SNAPSHOT, [], runner=_never, which=lambda n: "/synthetic/" + n
+    )
+    status = _status_of(statuses, name)
+    assert status["status"] == "not_requested"
+    assert {key: status[key] for key, _value in spec.idle} == dict(spec.idle)
+    assert status["detail"] == dict(spec.idle).get("detail", IDLE)
+
+
+@pytest.mark.parametrize("requested", [[], list(IDS)])
+@pytest.mark.parametrize("name", IDS)
+def test_given_a_missing_executable_when_scanned_then_it_is_unavailable_even_if_not_requested(
+    name, requested
+):
+    spec = engines.ENGINES[name]
+    _findings, statuses = engines.external_scans(
+        SNAPSHOT, requested, runner=_never, which=lambda _n: None
+    )
+    status = _status_of(statuses, name)
+    assert status["status"] == "unavailable"
+    assert status["detail"] == (
+        f"{spec.executable} is not installed; its detection coverage was not evaluated."
+        + spec.install_hint
+    )
+
+
+@pytest.mark.parametrize("name", [name for name in IDS if engines.ENGINES[name].applies])
+def test_given_an_engine_that_does_not_apply_when_scanned_then_not_applicable_comes_first(name):
+    spec = engines.ENGINES[name]
+    files = {"a.py": b"x = 1\n"}
+    _profile, _fields, detail = spec.applies(files)
+    assert detail
+    for which in (lambda _n: None, lambda n: "/synthetic/" + n):
+        _findings, statuses = engines.external_scans(
+            files,
+            [name],
+            runner=_never,
+            which=which,
+        )
+        status = _status_of(statuses, name)
+        assert (status["status"], status["detail"]) == ("not_applicable", detail)
+
+
+@pytest.mark.parametrize("name", IDS)
+def test_given_a_requested_engine_when_run_then_it_sees_only_the_snapshot_and_its_profile_rule(
+    name,
+):
+    spec = engines.ENGINES[name]
+    seen = []
+
+    def runner(engine, directory, *profile):
+        root = Path(directory)
+        seen.append(
+            (
+                engine,
+                sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()),
+                profile,
+            )
+        )
+        return subprocess.CompletedProcess([], 2, "stdout-credential", "stderr-credential")
+
+    _findings, statuses = engines.external_scans(
+        SNAPSHOT, [name], runner=runner, which=lambda n: "/synthetic/" + n
+    )
+    [(engine, listing, profile)] = seen
+    assert (engine, listing) == (name, sorted(SNAPSHOT))
+    # The runner receives a profile argument if and only if the spec decides applicability.
+    assert len(profile) == (1 if spec.applies else 0)
+    if spec.applies:
+        assert profile[0] == spec.applies(SNAPSHOT)[0]
+    status = _status_of(statuses, name)
+    assert (status["status"], status["detail"]) == ("failed", FAILED)
+    assert "credential" not in json.dumps(statuses)
+
+
+@pytest.mark.parametrize("name", IDS)
+def test_given_a_cancelled_runner_when_each_engine_scans_then_cancellation_propagates(name):
+    def runner(*_args):
+        raise ScannerCancelled("synthetic")
+
+    with pytest.raises(ScannerCancelled):
+        engines.external_scans(SNAPSHOT, [name], runner=runner, which=lambda n: "/synthetic/" + n)
