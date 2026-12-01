@@ -486,6 +486,33 @@ def test_given_a_badge_that_leaves_room_for_the_first_chip_when_built_then_it_st
     assert len(chip) == 1 and b" 48.00 " not in chip[0]
 
 
+def _first_chip_line(extra: int) -> bytes:
+    """The content-stream line that draws the first chip's text for a disposition of `extra` characters."""
+    stream = _content_stream(one_pager.build(_long_disposition(extra)))
+    lines = [line for line in stream.split(b"\n") if b"7.80 Tf" in line and b"(Severity" in line]
+    assert len(lines) == 1
+    return lines[0]
+
+
+def _first_extra_without_room_for_the_whole_first_chip() -> int:
+    """The fewest extra characters for which the first chip no longer fits whole beside the badge."""
+    report = _long_disposition(0)
+    chip = one_pager._chips(one_pager.summary(report))[0]
+    width = one_pager._width(one_pager._encode(chip), "R", 7.8)
+    return next(extra for extra in range(400) if width > _chip_room(_long_disposition(extra)))
+
+
+def test_given_the_shortest_disposition_whose_first_chip_no_longer_fits_beside_the_badge_when_built_then_the_chips_start_on_the_next_row():
+    boundary = _first_extra_without_room_for_the_whole_first_chip()
+    # The switch comes before the old crash point: from here up to it a disposition used to draw a
+    # first chip cut mid-word beside the badge, and now starts the chips on the next row.
+    assert 0 < boundary < _NO_ROOM
+    whole = re.escape("Severity \xb7 MEDIUM".encode("cp1252"))
+    assert re.fullmatch(_CHIP_AT_MARGIN % whole, _first_chip_line(boundary))
+    beside = _first_chip_line(boundary - 1)
+    assert b"(Severity \xb7 MEDIUM)" in beside and b" 48.00 " not in beside
+
+
 # -- Command line: exit 3 for no finding, 1 for an unknown one, with the message on stderr ---------
 
 
