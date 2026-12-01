@@ -1,0 +1,161 @@
+"""Feature: the test suite cannot reach the developer's OS keyring.
+
+An autouse fixture in conftest.py makes the real `keyring` package unimportable while a test runs, so a credential
+store that saves a synthetic token takes its no-keyring path instead of writing into Credential Manager, Keychain or
+Secret Service. The keyring below is a stand-in package written into the test's own folder that records every call
+in a file; nothing here touches a real keyring, with or without the guard.
+"""
+
+import json
+import sys
+import types
+
+import pytest
+
+from threatlint import ado_login, bitbucket_login as bl, gitlab_login as gl, org_config
+from threatlint import semgrep_platform as sp
+
+TOKEN = "keyring-guard-synthetic-token-0123456789"
+
+STAND_IN = """
+import json
+
+LOG = {log!r}
+
+
+def _record(*call):
+    with open(LOG, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(call) + "\\n")
+
+
+def get_keyring():
+    _record("get_keyring")
+    return "stand-in-backend"
+
+
+def set_password(service, user, secret):
+    _record("set_password", service, user)
+
+
+def get_password(service, user):
+    _record("get_password", service, user)
+
+
+def delete_password(service, user):
+    _record("delete_password", service, user)
+"""
+
+# Each store's own save, and the path it reports when it took the no-keyring path.
+STORES = {
+    "ado": (lambda: ado_login.save("contoso", TOKEN), ado_login.store_path),
+    "bitbucket": (lambda: bl.save("bitbucket", TOKEN, workspace="acme"), bl.store_path),
+    "gitlab": (lambda: gl.save(TOKEN), gl.store_path),
+    "semgrep": (lambda: sp.save_token(TOKEN), sp.store_path),
+}
+
+
+@pytest.fixture
+def stand_in(tmp_path, monkeypatch):
+    """A recording `keyring` package first on sys.path, every kill switch unset; answers the call log's path."""
+    package = tmp_path / "site" / "keyring"
+    package.mkdir(parents=True)
+    log = tmp_path / "keyring-calls.log"
+    (package / "__init__.py").write_text(STAND_IN.format(log=str(log)), encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path / "site"))
+    for name in (
+        "THREATLINT_NO_KEYRING",
+        "THREATLINT_PROFILE_WORKER",
+        "SEMGREP_APP_TOKEN",
+        *ado_login.ENV_NAMES,
+        *org_config.ENV.values(),
+        gl.ENV_TOKEN,
+        gl.ENV_URL,
+        bl.ENV_TOKEN,
+        bl.ENV_EMAIL,
+        bl.ENV_URL,
+    ):
+        monkeypatch.delenv(name, raising=False)
+    return log
+
+
+def _calls(log):
+    if not log.exists():
+        return []
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+
+@pytest.mark.parametrize("store", list(STORES))
+def test_given_a_recording_keyring_on_sys_path_when_each_store_saves_a_credential_then_no_call_is_recorded(
+    keyring_guard, stand_in, store
+):
+    save, store_path = STORES[store]
+
+    assert save() == str(store_path())
+
+    assert _calls(stand_in) == []
+    assert TOKEN in store_path().read_text(encoding="utf-8")
+
+
+def test_given_a_recording_keyring_on_sys_path_when_keyring_is_imported_then_the_import_fails(
+    keyring_guard, stand_in
+):
+    with pytest.raises(ImportError):
+        import keyring  # noqa: F401, PLC0415
+    assert _calls(stand_in) == []
+
+
+@pytest.mark.parametrize("store", list(STORES))
+def test_given_the_guard_is_lifted_when_each_store_saves_then_the_stand_in_records_the_call(
+    keyring_guard, stand_in, monkeypatch, store
+):
+    # The control for the scenario above: without the guard the same save reaches the stand-in, so its empty log
+    # proves the guard, not a broken stand-in or a kill switch.
+    monkeypatch.delitem(sys.modules, "keyring")
+    save, _store_path = STORES[store]
+
+    assert save() == "the OS credential store"
+
+    assert [call[0] for call in _calls(stand_in)] == ["get_keyring", "set_password"]
+
+
+def test_given_a_test_installs_its_own_fake_keyring_when_a_store_saves_then_its_fake_records_the_call(
+    keyring_guard, stand_in, monkeypatch
+):
+    stored = []
+    fake = types.SimpleNamespace(
+        get_keyring=lambda: "fake-backend",
+        set_password=lambda *values: stored.append(values),
+    )
+    monkeypatch.setitem(sys.modules, "keyring", fake)
+
+    assert ado_login.save("contoso", TOKEN) == "the OS credential store"
+
+    assert stored == [(ado_login.KEYRING_SERVICE, "pat:contoso", TOKEN)]
+    assert _calls(stand_in) == []
+
+
+@pytest.mark.parametrize("before", ["a module", "absent"])
+def test_given_the_guard_is_installed_when_its_patch_is_undone_then_sys_modules_is_restored(
+    keyring_guard, before
+):
+    outer, inner = pytest.MonkeyPatch(), pytest.MonkeyPatch()
+    previous = types.ModuleType("keyring")
+    try:
+        if before == "a module":
+            outer.setitem(sys.modules, "keyring", previous)
+        else:
+            outer.delitem(sys.modules, "keyring", raising=False)
+
+        keyring_guard.install(inner)
+        assert sys.modules["keyring"] is None
+        inner.undo()
+
+        if before == "a module":
+            assert sys.modules["keyring"] is previous
+        else:
+            assert "keyring" not in sys.modules
+    finally:
+        inner.undo()
+        outer.undo()
+    # The autouse guard is in place again for the rest of this test.
+    assert sys.modules["keyring"] is None
