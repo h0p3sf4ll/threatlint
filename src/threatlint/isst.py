@@ -15,11 +15,10 @@ import urllib.parse
 
 from threatlint import one_pager, report_document, servicenow as sn
 from threatlint.avit_report import ResolveError
+from threatlint.servicenow_table import TABLE_NAME as _TABLE, is_sys_id, record_url
 
 
 _ISST = re.compile(r"ISST\d{7,15}")
-_TABLE = re.compile(r"[a-z][a-z0-9_]{1,79}")
-_SYS_ID = re.compile(r"[0-9a-f]{32}")
 _REPORT = re.compile(r"(AVIT\d{7,15})-threatlint-fp-review(?:-\d{8}T\d{12}Z)?\.(?:pdf|docx)")
 _PAGE = 200
 _MAX_PAGES = 20
@@ -128,7 +127,7 @@ def _record(instance: str, token: str, number: str) -> dict:
         )
     row = rows[0]
     sys_id = _value(row.get("sys_id"))
-    if not _SYS_ID.fullmatch(sys_id) or sn._field_value(row.get("number")) != number:
+    if not is_sys_id(sys_id) or sn._field_value(row.get("number")) != number:
         raise ResolveError(f"{number} returned an unexpected record identity")
     if task and _value(task.get("sys_id")) != sys_id:
         raise ResolveError(f"The ISST subclass and task identity disagree for {number}")
@@ -146,13 +145,13 @@ def _assessment_fields(instance: str, token: str, reference) -> dict[str, str]:
     if not isinstance(reference, dict):
         return {}
     sys_id = _value(reference.get("value"))
-    if not _SYS_ID.fullmatch(sys_id):
+    if not is_sys_id(sys_id):
         return {}
     table = "x_inpe_information_scan_assessments"
     link = sn._reference_url(instance, reference)
     if link and f"/api/now/table/{table}/{sys_id}?" not in link:
         raise ResolveError("The ISST assessment reference points to an unexpected table or record")
-    url = link or f"{instance}/api/now/table/{table}/{sys_id}?sysparm_display_value=all"
+    url = link or record_url(instance, table, sys_id, {"sysparm_display_value": "all"})
     result = sn._request_json(url, headers=_auth(token)).get("result")
     if not isinstance(result, dict) or _value(result.get("sys_id")) != sys_id:
         raise ResolveError(
@@ -475,9 +474,10 @@ def summarize(instance: str, token: str, record: dict, outcomes: list[dict]) -> 
             lines.append(
                 "Review the true positives in their AVITs; keep this ISST and SCAN request open for remediation."
             )
+    fields = {"sysparm_fields": "number,sys_id,comments"}
     for comment in _comment_chunks(lines):
         response = sn._request_json(
-            f"{instance}/api/now/table/{record['table']}/{record['sys_id']}?sysparm_fields=number,sys_id,comments",
+            record_url(instance, record["table"], record["sys_id"], fields),
             method="PATCH",
             data=json.dumps({"comments": comment}).encode(),
             headers={**_auth(token), "Content-Type": "application/json"},

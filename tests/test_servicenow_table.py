@@ -176,3 +176,27 @@ def test_given_a_malformed_sys_id_when_updating_an_avit_then_no_patch_is_sent(no
     with pytest.raises(ValueError, match="^unexpected ServiceNow identifier$"):
         ar.update(INSTANCE, "token", sys_id, {"work_notes": "note"})
     assert no_requests.calls == []
+
+
+@pytest.mark.parametrize(
+    ("sys_id", "table"),
+    [("a" * 31 + "^", "u_isst_task"), (SYS_ID, "u_isst_task/../sys_user"), ("", "u_isst_task")],
+)
+@pytest.mark.parametrize("disposition", ["TRUE POSITIVE", "FALSE POSITIVE"])
+def test_given_a_malformed_isst_record_when_summarising_then_no_request_is_made(
+    no_requests, sys_id, table, disposition
+):
+    from threatlint import isst
+
+    avit = "AVIT0000001"
+    record = {"number": "ISST1234567", "sys_id": sys_id, "table": table, "avits": [avit]}
+    outcome = {
+        "avit": avit,
+        "disposition": disposition,
+        "completed": True,
+        "attachment_name": f"{avit}-threatlint-fp-review.pdf",
+        "report_bytes": b"%PDF-1.4 synthetic",
+    }
+    with pytest.raises(ValueError, match="^unexpected ServiceNow identifier$"):
+        isst.summarize(INSTANCE, "token", record, [outcome])
+    assert no_requests.calls == []
