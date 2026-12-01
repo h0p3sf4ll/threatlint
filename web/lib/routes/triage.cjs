@@ -15,7 +15,7 @@ const servicenow = require('../servicenow.cjs');
 const onePager = require('../one-pager.cjs');
 const semgrep = require('../semgrep-cloud.cjs');
 const scanners = require('../scanners.cjs');
-const { reviewSemgrepAvit } = require('../scan-import.cjs');
+const { reviewSemgrepAvit } = require('../scan-import/write-back.cjs');
 
 const FP_REVIEWER = 'appsec-fp-reviewer';
 const AVIT_TOKEN = /\bAVIT\d{7,15}\b/g;

@@ -35,7 +35,7 @@ const { createAvitRuns } = require('./lib/avit-runs.cjs');
 const { registerTriageRoutes } = require('./lib/routes/triage.cjs');
 const { registerSidekickRoutes } = require('./lib/routes/sidekick.cjs');
 const { registerScanImportRoutes, scanImportBodyParsers } = require('./lib/routes/scan-import.cjs');
-const { createScanImports } = require('./lib/scan-import.cjs');
+const { createScanImports } = require('./lib/scan-import/jobs.cjs');
 const { createDesignInputs } = require('./lib/design-inputs.cjs');
 const {
   registerDesignInputRoutes,

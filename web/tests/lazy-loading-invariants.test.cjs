@@ -201,6 +201,7 @@ const LOADS = {
   './lib/pipeline.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/chat.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/scan-import.cjs': { anthropic: false, mcp: false, zod: false },
+  './lib/scan-import/jobs.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/model-discovery.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/model-preferences.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/model-providers.cjs': { anthropic: false, mcp: false, zod: false },

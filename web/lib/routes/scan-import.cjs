@@ -7,7 +7,7 @@
 
 const express = require('express');
 const { handle, HttpError } = require('../http.cjs');
-const { MAX_UPLOAD } = require('../scan-import.cjs');
+const { MAX_UPLOAD } = require('../scan-import/vocabulary.cjs');
 
 const MAX_FIELD = 64 * 1024;
 const MAX_PARTS = 40;
