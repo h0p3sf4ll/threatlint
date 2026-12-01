@@ -612,6 +612,40 @@ def test_given_a_checkout_of_each_provider_when_a_fix_pr_is_requested_then_its_o
     assert module == PUBLISHERS[target["scm"]] and canonical == target
 
 
+def test_given_the_fix_pr_publishers_when_listed_then_they_are_frozen_and_keyed_by_the_registered_ids():
+    from threatlint import avit_pr
+    from threatlint.scm import registry
+
+    assert list(avit_pr._PUBLISHERS) == [
+        "azure-devops",
+        "github",
+        "bitbucket",
+        "bitbucket-server",
+        "gitlab",
+    ]
+    assert set(avit_pr._PUBLISHERS) == set(registry.SCMS)
+    with pytest.raises(TypeError):
+        avit_pr._PUBLISHERS["perforce"] = avit_pr._publish_github
+
+
+def test_given_a_canonical_scm_without_a_publisher_when_publishing_then_it_is_refused(
+    monkeypatch, tmp_path
+):
+    from threatlint import avit_pr
+
+    repo = checkout_for(tmp_path, GITHUB_TARGET["clone_url"])
+    monkeypatch.setattr(
+        sn, "repository_target", lambda _context: {**GITHUB_TARGET, "scm": "perforce"}
+    )
+    fields = {
+        key: GITHUB_TARGET[key] for key in ("scm", "organization", "project", "name", "branch")
+    }
+    with pytest.raises(
+        ResolveError, match="^No fix-PR publisher exists for this repository's SCM$"
+    ):
+        avit_pr.create_fix_pr(AVIT, REPORT, str(repo), fields)
+
+
 # ── Fix and checkout paths that reuse the scoped header ─────────────────────
 
 

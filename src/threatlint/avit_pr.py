@@ -20,6 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path, PurePosixPath
+from types import MappingProxyType
 
 from . import servicenow as sn, tls
 from .kernel import transport
@@ -558,25 +559,36 @@ def create_fix_pr(
         origin = sn.validate_instance_url(instance)
         uri = f"{sn.AVIT_TABLE}.do?sysparm_query=number={avit}"
         avit_label = f"[{avit}]({origin}/nav_to.do?uri={urllib.parse.quote(uri, safe='')})"
-    if canonical["scm"] == "github":
-        from .avit_github_pr import publish
-
-        return publish(avit, verdict, repo, canonical, patch, head, changes, tree, avit_label)
-    if canonical["scm"] in ("bitbucket", "bitbucket-server"):
-        from .avit_bitbucket_pr import publish as publish_bitbucket
-
-        return publish_bitbucket(
-            avit, verdict, repo, canonical, patch, head, changes, tree, avit_label
-        )
-    if canonical["scm"] == "gitlab":
-        from .avit_gitlab_mr import publish as publish_gitlab
-
-        return publish_gitlab(
-            avit, verdict, repo, canonical, patch, head, changes, tree, avit_label
-        )
-    return _publish_azure_devops(
+    publisher = _PUBLISHERS.get(canonical["scm"])
+    if publisher is None:  # The gate above admits only providers with a publisher.
+        raise ResolveError("No fix-PR publisher exists for this repository's SCM")
+    return publisher(
         avit, verdict, repo, canonical, patch, head, changes, tree, avit_label, profile=profile
     )
+
+
+def _publish_github(
+    avit, verdict, repo, canonical, patch, head, changes, tree, avit_label, *, profile
+) -> dict:
+    from .avit_github_pr import publish
+
+    return publish(avit, verdict, repo, canonical, patch, head, changes, tree, avit_label)
+
+
+def _publish_bitbucket(
+    avit, verdict, repo, canonical, patch, head, changes, tree, avit_label, *, profile
+) -> dict:
+    from .avit_bitbucket_pr import publish
+
+    return publish(avit, verdict, repo, canonical, patch, head, changes, tree, avit_label)
+
+
+def _publish_gitlab(
+    avit, verdict, repo, canonical, patch, head, changes, tree, avit_label, *, profile
+) -> dict:
+    from .avit_gitlab_mr import publish
+
+    return publish(avit, verdict, repo, canonical, patch, head, changes, tree, avit_label)
 
 
 def _publish_azure_devops(
@@ -752,3 +764,16 @@ def _publish_azure_devops(
     )
     result["reason"] = lead if pulls and not published else f"{lead}; {notice(result)}"
     return result
+
+
+# Fix-PR publishers by scm id, each importing its module at call time so test patches apply. The literal gate
+# in create_fix_pr admits exactly these providers; an id missing here is refused, never sent to another one.
+_PUBLISHERS = MappingProxyType(
+    {
+        "azure-devops": _publish_azure_devops,
+        "github": _publish_github,
+        "bitbucket": _publish_bitbucket,
+        "bitbucket-server": _publish_bitbucket,
+        "gitlab": _publish_gitlab,
+    }
+)
