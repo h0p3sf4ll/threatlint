@@ -129,12 +129,20 @@ def server_login_hint(organization: str = "") -> str:
     server), and SERVER_PLACEHOLDER otherwise, including when no server is configured."""
     from threatlint import bitbucket_login  # noqa: PLC0415
 
+    placeholder = f"threatlint bitbucket login --base-url {SERVER_PLACEHOLDER}"
     try:
         configured = bitbucket_login.server_base()
+    except bitbucket_login.BitbucketLoginError:
+        return placeholder
+    try:
         named = bitbucket_login.normalize_base(organization)
     except bitbucket_login.BitbucketLoginError:
-        configured, named = "", None
-    return f"threatlint bitbucket login --base-url {configured if named == configured else SERVER_PLACEHOLDER}"
+        return placeholder
+    return (
+        f"threatlint bitbucket login --base-url {configured}"
+        if named == configured
+        else placeholder
+    )
 
 
 CLOUD = ScmSpec(
