@@ -209,9 +209,14 @@ def test_given_the_resolver_table_when_compared_then_it_has_one_resolver_per_row
     assert run_context._RESOLVERS["daybreak"] is run_context._resolve_daybreak
 
 
+# Blocks that can catch the KeyError of a missing resolver and fall through to a default.
+GUARDS = (ast.Try, ast.TryStar, ast.With, ast.AsyncWith)
+
+
 def _resolver_table_reads(source: str) -> list[str]:
-    """How run_context reads _RESOLVERS: 'call' for a plain `_RESOLVERS[name](...)` in a function with no try
-    block, otherwise the unparsed expression around the read (a .get, an `in` test, a try, a copy)."""
+    """How run_context reads _RESOLVERS: 'call' for a plain `_RESOLVERS[name](...)` in a function with no try,
+    try/except* or with block (`with contextlib.suppress(KeyError):` turns a missing resolver into whatever follows
+    as surely as a try does), otherwise the unparsed expression around the read (a .get, an `in` test, a copy)."""
     tree = ast.parse(source)
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
 
@@ -235,8 +240,8 @@ def _resolver_table_reads(source: str) -> list[str]:
             and isinstance(parents[parent], ast.Call)
             and parents[parent].func is parent
         )
-        function = enclosing(node, ast.FunctionDef)
-        guarded = function is not None and any(isinstance(n, ast.Try) for n in ast.walk(function))
+        function = enclosing(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        guarded = function is not None and any(isinstance(n, GUARDS) for n in ast.walk(function))
         reads.append("call" if called and not guarded else ast.unparse(parents[parent]))
     return reads
 
