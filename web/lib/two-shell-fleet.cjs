@@ -184,6 +184,7 @@ function redactor(tokens, credentials = []) {
         /[!'()*]/g,
         char => `%${char.codePointAt(0).toString(16).toUpperCase()}`,
       ),
+      // Inert: 'x-token-auth' is 12 bytes, so this form ends with basic('', token), which is replaced first.
       basic('x-token-auth', token),
       basic('x-bitbucket-api-token-auth', token),
     ]),
@@ -427,7 +428,7 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
 
   async function collect(job, settings, controller, inputs) {
     const tokens = [];
-    const emails = [];
+    const tokenEmailPairs = [];
     let redact = redactor(tokens);
     const scratch = fs.mkdtempSync(
       path.join(integrations.tmpdir || os.tmpdir(), 'threatlint-xshell-run-'),
@@ -442,7 +443,8 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
             503,
           );
         tokens.push(credential.token);
-        if (credential.email) emails.push({ token: credential.token, email: credential.email });
+        if (credential.email)
+          tokenEmailPairs.push({ token: credential.token, email: credential.email });
         connections.push({
           id: item.connectionId,
           provider: credential.provider,
@@ -457,7 +459,7 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
           ...(credential.email ? { email: credential.email } : {}),
         });
       }
-      redact = redactor(tokens, emails);
+      redact = redactor(tokens, tokenEmailPairs);
       job.redact = redact;
       if (controller.signal.aborted)
         throw Object.assign(new Error('Run cancelled'), { name: 'AbortError' });
