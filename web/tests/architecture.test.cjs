@@ -12,6 +12,7 @@
  * Layers: entry is every scanned file outside lib/; transport is lib/routes/**, lib/gateway/**,
  * lib/mcp.cjs and lib/mcp-*.cjs, http, socket and management-gateway; everything else in lib/
  * is domain. Kernel leaves are the shared building blocks that may require only Node built-ins.
+ * No lib/ file requires a file outside lib/ (an entry file or desktop/*.cjs).
  *
  * The functions below are pure and specified over synthetic sources; the rules that apply them to
  * the real tree read files with fs, never git, so they pass on Windows, macOS and Linux and in an
@@ -372,6 +373,13 @@ function routeEdges(graph) {
 /** Relative requires that name no scanned file. */
 function unresolvedEdges(graph) {
   return graph.edges.filter(edge => edge.relative && !edge.internal);
+}
+
+/** Relative requires from a lib/ file of a file outside lib/ (an entry file, desktop/*.cjs or beyond). */
+function libEscapes(graph) {
+  return graph.edges.filter(
+    edge => edge.relative && edge.from.startsWith('lib/') && !edge.target.startsWith('lib/'),
+  );
 }
 
 function only(source, file = 'lib/sample.cjs', known) {
@@ -805,6 +813,36 @@ describe('Feature: the layer rules over a synthetic graph', () => {
   });
 });
 
+describe('Feature: lib never requires a file outside lib', () => {
+  const graph = buildGraph({
+    'server.js': "require('./lib/system-env.cjs'); require('./desktop/user-path.cjs');",
+    'desktop/main.cjs': "require('../lib/system-env.cjs'); require('./user-path.cjs');",
+    'desktop/user-path.cjs': "require('node:os');",
+    'lib/system-env.cjs': [
+      "require('./http.cjs'); require('../package.json');",
+      "module.exports.d = () => require('../desktop/user-path.cjs');",
+      "require('../server.js');",
+    ].join('\n'),
+    'lib/routes/x.cjs': "require('../http.cjs'); require('../../web-server.cjs');",
+    'lib/http.cjs': "require('node:http');",
+  });
+
+  it('Scenario: Given lib files that require a desktop file, an entry file lazily or eagerly, a sibling and a JSON file when checked then only the requires outside lib are reported, each with its file and line', () => {
+    assert.deepEqual(libEscapes(graph).map(describeEdge), [
+      'lib/system-env.cjs:2 -> desktop/user-path.cjs (lazy require)',
+      'lib/system-env.cjs:3 -> server.js (eager require)',
+      'lib/routes/x.cjs:1 -> web-server.cjs (eager require)',
+    ]);
+  });
+
+  it('Scenario: Given entry and desktop files that require lib and each other when checked then none is reported', () => {
+    assert.deepEqual(
+      libEscapes(graph).filter(edge => !edge.from.startsWith('lib/')),
+      [],
+    );
+  });
+});
+
 // ---------------------------------------------------------------------------------------------
 // The rules applied to the real tree, and today's allowlists. Entries only shrink: a stale entry
 // fails until it is removed. A module produced by a verbatim split or rename of a member replaces
@@ -920,6 +958,15 @@ describe('Feature: the Workbench layer rules over web/', () => {
       violations,
       [],
       `Transport packages belong in entry or transport modules (see layerOf); take the value through a parameter instead:\n${listed(violations)}`,
+    );
+  });
+
+  it('Scenario: Given the lib files when their relative requires are read then none names a file outside lib', () => {
+    const escapes = libEscapes(workbench());
+    assert.deepEqual(
+      escapes,
+      [],
+      `lib/ never requires an entry file or desktop/*.cjs; pass what it needs in as a parameter instead:\n${listed(escapes)}`,
     );
   });
 
