@@ -19,6 +19,8 @@
  * Options: --head-dir <folder> (default web/public), --pages "<name>,<name>", --widths
  * default|all|<w>,<w> (default 1280,740,375; all = one per stylesheet breakpoint band), --motion
  * (also render with reduced motion off at the first width), --allow-assets "+/new.js,-/old.css",
+ * --allow-custom-properties "+--new-token,---old-token" (a stylesheet step that adds or drops a
+ * custom property: its presence in the computed styles is excused, nothing else),
  * --out <folder> (report.json and the screenshots that differ), --budget <seconds> (default 600),
  * --list (print the page names).
  *
@@ -75,7 +77,13 @@ const CHECK_WIDTH = 1280;
 class UsageError extends Error {}
 
 function parseArgs(argv) {
-  const options = { widths: 'default', budget: 600, allowAssets: [], motion: false };
+  const options = {
+    widths: 'default',
+    budget: 600,
+    allowAssets: [],
+    allowCustomProperties: [],
+    motion: false,
+  };
   const value = (index, name) => {
     if (index + 1 >= argv.length) throw new UsageError(`${name} needs a value`);
     return argv[index + 1];
@@ -93,6 +101,8 @@ function parseArgs(argv) {
     else if (arg === '--pages') ((options.pages = list(arg)), index++);
     else if (arg === '--widths') ((options.widths = value(index, arg)), index++);
     else if (arg === '--allow-assets') ((options.allowAssets = list(arg)), index++);
+    else if (arg === '--allow-custom-properties')
+      ((options.allowCustomProperties = list(arg)), index++);
     else if (arg === '--out') options.out = value(index++, arg);
     else if (arg === '--budget') options.budget = Number(value(index++, arg));
     else if (arg === '--motion') options.motion = true;
@@ -113,6 +123,7 @@ function parseArgs(argv) {
     throw new UsageError('--budget is seconds');
   try {
     compare.parseAllowAssets(options.allowAssets);
+    compare.parseAllowCustomProperties(options.allowCustomProperties);
   } catch (error) {
     throw new UsageError(error.message);
   }
@@ -402,6 +413,7 @@ async function proof(options) {
     const headReports = await renderer.renderAll(head, list, widths, options);
     const result = await renderer.judge(baseReports, headReports, {
       allowAssets: options.allowAssets,
+      allowCustomProperties: options.allowCustomProperties,
     });
     const problems = compare.invariantProblems(headReports);
     const markupResult = compare.markupComparison(base.files, head.files);

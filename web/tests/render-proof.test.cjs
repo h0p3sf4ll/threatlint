@@ -340,6 +340,38 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
+  it('Scenario: Given a token added to :root and one dropped when allowCustomProperties names them then the styles pass, and a changed value or an unnamed token is still listed', () => {
+    const styled = self => ({ body: { box: [0, 0, 10, 10], self, before: {}, after: {} } });
+    const base = report('a', { styles: styled({ color: 'red', '--old': '#111' }) });
+    const head = report('a', { styles: styled({ color: 'red', '--tone': '#f5c2bb' }) });
+    const allowCustomProperties = ['+--tone', '---old'];
+    assert.equal(compare.compareReports([base], [head], { allowCustomProperties }).same, true);
+    const listed = (left, right, options) =>
+      compare
+        .compareReports([left], [right], options)
+        .differences.flatMap(entry => entry.detail.first.map(item => item.property));
+    assert.deepEqual(listed(base, head), ['--old', '--tone']);
+    // The allowance excuses presence on one side only: never a changed value or another property.
+    const changed = report('a', { styles: styled({ color: 'red', '--old': '#222' }) });
+    assert.deepEqual(listed(base, changed, { allowCustomProperties }), ['--old']);
+    const recoloured = report('a', { styles: styled({ color: 'blue', '--tone': '#f5c2bb' }) });
+    assert.deepEqual(listed(base, recoloured, { allowCustomProperties }), ['color']);
+    assert.deepEqual(listed(head, base, { allowCustomProperties }), ['--tone', '--old']);
+    assert.throws(
+      () => compare.parseAllowCustomProperties(['tone']),
+      /look like \+--new-token or ---old-token/,
+    );
+    assert.deepEqual(
+      parseArgs(['--base', 'abc123', '--allow-custom-properties', '+--tone, ---old'])
+        .allowCustomProperties,
+      ['+--tone', '---old'],
+    );
+    assert.throws(
+      () => parseArgs(['--check', '--allow-custom-properties', '--tone']),
+      /look like \+--new-token/,
+    );
+  });
+
   it('Scenario: Given renders with a revealed pass when only the revealed tree or text differs then exactly those sections are listed, and renders without one compare as before', () => {
     const revealed = (tree, text) => report('a', { revealed: { tree, text } });
     const tree = ['html', [], {}, [['body', [], {}, [['p', [], {}, ['See docs']]]]]];

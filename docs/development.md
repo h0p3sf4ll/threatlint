@@ -336,6 +336,7 @@ Which proof a change needs:
 | JavaScript reformatted | `npm --prefix web run format:proof` |
 | CSS or HTML reformatted, or Prettier upgraded | `render:proof --base <commit>` must report `SAME`, and the commit names any element not laid out |
 | A script split or moved | the fake-DOM suites, then `render:proof --allow-assets "+/new.js"` |
+| A stylesheet rule removed, or a value replaced by a custom property | `render:proof --base <commit>` must report `SAME`; a custom property added to or dropped from the sheets is named with `--allow-custom-properties "+--new,---old"`, because custom properties inherit and so appear in every element's computed style |
 | A `[behaviour]` commit | quote the difference `render:proof` reports |
 
 Adding a deferred script can reorder asynchronous work on the page, and the

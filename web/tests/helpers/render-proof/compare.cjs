@@ -34,6 +34,28 @@ function parseAllowAssets(entries = []) {
   return { added, removed };
 }
 
+/**
+ * '+--x' allows head to add the custom property --x, '---x' (a minus, then the name) allows head
+ * to drop it. A custom
+ * property inherits, so one token added to :root appears in the computed style of every element;
+ * the allowance excuses only its presence on one side. A value that changed where both sides have
+ * the property is still a difference, and so is every standard property that uses it.
+ */
+function parseAllowCustomProperties(entries = []) {
+  const added = new Set();
+  const removed = new Set();
+  for (const entry of entries) {
+    const match = /^([+-])(--[A-Za-z0-9_-]+)$/.exec(entry);
+    if (!match) {
+      throw new TypeError(
+        `--allow-custom-properties entries look like +--new-token or ---old-token: '${entry}'`,
+      );
+    }
+    (match[1] === '+' ? added : removed).add(match[2]);
+  }
+  return { added, removed };
+}
+
 function withoutAssets(list, assets) {
   return list.filter(item => !assets.has(item));
 }
@@ -122,8 +144,11 @@ function styleValue(name, value) {
     .trim();
 }
 
-/** Per selector, the box and the properties that differ (self, ::before, ::after). */
-function styleDifferences(left, right) {
+/**
+ * Per selector, the box and the properties that differ (self, ::before, ::after). allowed
+ * (parseAllowCustomProperties) excuses a custom property that only head adds or only base has.
+ */
+function styleDifferences(left, right, allowed = parseAllowCustomProperties()) {
   const differences = [];
   for (const selector of new Set([...Object.keys(left), ...Object.keys(right)])) {
     const a = left[selector] ?? null;
@@ -137,6 +162,10 @@ function styleDifferences(left, right) {
     }
     for (const part of ['self', 'before', 'after']) {
       for (const name of new Set([...Object.keys(a[part]), ...Object.keys(b[part])])) {
+        const inBase = Object.hasOwn(a[part], name);
+        const inHead = Object.hasOwn(b[part], name);
+        if (!inBase && inHead && allowed.added.has(name)) continue;
+        if (inBase && !inHead && allowed.removed.has(name)) continue;
         if (styleValue(name, a[part][name]) !== styleValue(name, b[part][name])) {
           differences.push({
             selector,
@@ -155,10 +184,13 @@ function styleDifferences(left, right) {
 /**
  * Compares the renders of base and head that share a key. allowAssets ('+/x.js', '-/y.css')
  * excuses scripts and stylesheets a step adds or removes on purpose, in the asset lists, the
- * request log and the rendered tree alike. Returns { same, differences: [{ key, section, detail }] }.
+ * request log and the rendered tree alike. allowCustomProperties ('+--x', '---y') excuses custom
+ * properties a step adds to or drops from the stylesheets on purpose, in the computed styles only.
+ * Returns { same, differences: [{ key, section, detail }] }.
  */
-function compareReports(base, head, { allowAssets = [] } = {}) {
+function compareReports(base, head, { allowAssets = [], allowCustomProperties = [] } = {}) {
   const { added, removed } = parseAllowAssets(allowAssets);
+  const customProperties = parseAllowCustomProperties(allowCustomProperties);
   const differences = [];
   const baseByKey = new Map(base.map(report => [report.key, report]));
   const headByKey = new Map(head.map(report => [report.key, report]));
@@ -193,7 +225,7 @@ function compareReports(base, head, { allowAssets = [] } = {}) {
     push('socket', firstDifference(a.socket, b.socket));
     push('dom', treeDifference(pruneTree(a.tree, removed), pruneTree(b.tree, added)));
     push('text', textDifference(a.text, b.text));
-    const styles = styleDifferences(a.styles, b.styles);
+    const styles = styleDifferences(a.styles, b.styles, customProperties);
     if (styles.length) push('styles', { count: styles.length, first: styles.slice(0, 5) });
     if (a.screenshot !== b.screenshot)
       push('screenshot', { base: a.screenshot, head: b.screenshot });
@@ -334,6 +366,7 @@ module.exports = {
   loneScreenshot,
   setAsideRasterNoise,
   parseAllowAssets,
+  parseAllowCustomProperties,
   compareReports,
   markupComparison,
   notLaidOut,
