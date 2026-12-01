@@ -11,13 +11,12 @@ const { PROVIDERS } = registry;
  * Providers whose operations run through their adapter in ./trackers/ (registry.adapterFor, which fails
  * closed and re-checks the stored row); the others still use the branches below, behind supported().
  */
-const MIGRATED = Object.freeze(['jira']);
+const MIGRATED = Object.freeze(['jira', 'github-issues']);
 function migrated(connection, operation) {
   return typeof connection?.provider === 'string' && MIGRATED.includes(connection.provider)
     ? registry.adapterFor(connection, operation)
     : null;
 }
-const GITHUB_REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/;
 /**
  * The static host policy of the providers not yet migrated: the only hosts a request carrying each
  * provider's credential may reach, as literals. storedScope below runs the save-time rules again on
@@ -25,8 +24,7 @@ const GITHUB_REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}
  */
 function hostAllowed(provider, url) {
   if (url.protocol !== 'https:' || url.port || url.username || url.password) return false;
-  if (provider === 'github-issues' || provider === 'github')
-    return url.hostname === 'api.github.com';
+  if (provider === 'github') return url.hostname === 'api.github.com';
   if (provider === 'azure-boards' || provider === 'azure-devops')
     return url.hostname === 'dev.azure.com';
   return false;
@@ -36,11 +34,6 @@ function hostAllowed(provider, url) {
  * load, so each use re-runs the save-time scope and host rules before the token is sent anywhere.
  */
 function storedScope(connection) {
-  if (
-    connection.provider === 'github-issues' &&
-    (typeof connection.repository !== 'string' || !GITHUB_REPOSITORY.test(connection.repository))
-  )
-    throw new HttpError('Use owner/repository for GitHub Issues');
   if (
     (connection.provider === 'azure-boards' || connection.provider === 'azure-devops') &&
     (typeof connection.organization !== 'string' || !ORGANIZATION.test(connection.organization))
@@ -106,17 +99,9 @@ function validateConnection(raw, previous = null) {
     value.issueType ||= 'Bug';
     value.closeState ||= 'Closed';
   }
-  if (provider.id === 'github-issues' && !GITHUB_REPOSITORY.test(value.repository))
-    throw new HttpError('Use owner/repository for GitHub Issues');
   return value;
 }
 function endpoint(connection, suffix) {
-  if (connection.provider === 'github-issues')
-    return (
-      'https://api.github.com/repos/' +
-      connection.repository.split('/').map(segment).join('/') +
-      suffix
-    );
   if (connection.provider === 'github') return 'https://api.github.com' + suffix;
   return 'https://dev.azure.com/' + segment(connection.organization) + suffix;
 }
@@ -152,35 +137,11 @@ function externalId(connection, value) {
 }
 function issueSuffix(connection, id) {
   externalId(connection, id);
-  if (connection.provider === 'github-issues') return `/issues/${id}`;
   return `/${segment(connection.project)}/_apis/wit/workitems/${id}?api-version=7.1`;
 }
 function normalized(connection, row) {
   if (!row || typeof row !== 'object')
     throw new HttpError('Provider returned an invalid ticket', 502);
-  if (connection.provider === 'github-issues') {
-    if (row.pull_request)
-      throw new HttpError('A pull request cannot be imported as a finding', 400);
-    const id = externalId(connection, row.number);
-    if (
-      row.repository_url !== undefined &&
-      (typeof row.repository_url !== 'string' ||
-        row.repository_url.toLowerCase() !==
-          ('https://api.github.com/repos/' + connection.repository).toLowerCase())
-    )
-      throw new HttpError('GitHub returned an issue outside this repository', 502);
-    if (!['open', 'closed'].includes(row.state))
-      throw new HttpError('GitHub returned an invalid issue state', 502);
-    return {
-      externalId: id,
-      title: text(row.title),
-      state: row.state,
-      closed: row.state === 'closed',
-      url: `https://github.com/${connection.repository}/issues/${id}`,
-      body: text(row.body, 100_000),
-      severity: 'UNSPECIFIED',
-    };
-  }
   const id = externalId(connection, row.id),
     fields = row.fields || {};
   // Item IDs are organization-wide. Verify the project before returning or updating one.
@@ -234,8 +195,7 @@ async function testConnection(connection, { fetchImpl } = {}) {
   if (connection.provider === 'servicenow-avit')
     throw new HttpError('Check the current profile’s ServiceNow connection in Settings', 409);
   let suffix;
-  if (connection.provider === 'github-issues') suffix = '';
-  else if (connection.provider === 'github') suffix = '/user';
+  if (connection.provider === 'github') suffix = '/user';
   else
     suffix =
       connection.provider === 'azure-boards'
@@ -261,14 +221,7 @@ async function createIssue(connection, finding, { fetchImpl, onCreated } = {}) {
     if (adapter) {
       const { suffix, options } = adapter.createRequest(connection, title, body);
       response = await contextFor(adapter, connection, fetchImpl).request(suffix, options);
-    } else if (connection.provider === 'github-issues')
-      response = await request(
-        connection,
-        '/issues',
-        { method: 'POST', body: { title, body } },
-        fetchImpl,
-      );
-    else
+    } else
       response = await request(
         connection,
         `/${segment(connection.project)}/_apis/wit/workitems/$${segment(connection.issueType)}?api-version=7.1`,
@@ -295,10 +248,7 @@ async function createIssue(connection, finding, { fetchImpl, onCreated } = {}) {
   }
   const id = adapter
     ? adapter.externalId(connection, adapter.createdId(response))
-    : externalId(
-        connection,
-        connection.provider === 'github-issues' ? response.number : response.id,
-      );
+    : externalId(connection, response.id);
   if (onCreated) await onCreated(id);
   return getIssue(connection, id, { fetchImpl });
 }
@@ -319,20 +269,7 @@ async function closeIssue(connection, id, note, { fetchImpl, onClosed } = {}) {
   if (before.closed) return { ...before, alreadyClosed: true };
   if (adapter)
     await adapter.close(contextFor(adapter, connection, fetchImpl), connection, id, note, before);
-  else if (connection.provider === 'github-issues') {
-    await request(
-      connection,
-      `/issues/${id}/comments`,
-      { method: 'POST', body: { body: note } },
-      fetchImpl,
-    );
-    await request(
-      connection,
-      `/issues/${id}`,
-      { method: 'PATCH', body: { state: 'closed', state_reason: 'not_planned' } },
-      fetchImpl,
-    );
-  } else {
+  else {
     if (!Number.isSafeInteger(before.revision))
       throw new HttpError('Azure Boards did not return the work item revision', 502);
     await request(
@@ -376,8 +313,6 @@ function pullFilters(connection, raw = {}) {
   if (!['all', 'open', 'closed'].includes(state))
     throw new HttpError('Choose all, open or closed issues');
   if (adapter) return { state, ...adapter.pullScope(connection, raw) };
-  if (connection.provider === 'github-issues' && raw.issueType !== undefined)
-    throw new HttpError('GitHub Issues does not use a work item type filter');
   return {
     state,
     ...(connection.provider === 'azure-boards'
@@ -452,34 +387,6 @@ async function pullIssues(
     };
   }
   const selected = pullFilters(connection, filters);
-  if (connection.provider === 'github-issues') {
-    const pageNumber = position === null ? 1 : position;
-    if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || pageNumber > 100000)
-      throw new HttpError('Invalid GitHub issue cursor');
-    const query = new URLSearchParams({
-      state: selected.state,
-      sort: 'created',
-      direction: 'asc',
-      per_page: String(PAGE_SIZE),
-      page: String(pageNumber),
-    });
-    const { data: rows, headers: responseHeaders } = await request(
-      connection,
-      '/issues?' + query,
-      { signal, includeHeaders: true },
-      fetchImpl,
-    );
-    if (!Array.isArray(rows) || rows.length > PAGE_SIZE)
-      throw new HttpError('GitHub returned an invalid issue page', 502);
-    const hasNext =
-      /<[^>]+>\s*;\s*rel="next"/.test(responseHeaders?.get?.('link') || '') ||
-      rows.length === PAGE_SIZE;
-    return {
-      issues: rows.filter(row => !row.pull_request).map(row => normalized(connection, row)),
-      nextPosition: hasNext ? pageNumber + 1 : null,
-      filters: selected,
-    };
-  }
   if (connection.provider !== 'azure-boards')
     throw new HttpError('Choose a supported issue source');
   if (
@@ -568,7 +475,6 @@ function reviewReference(connection, externalId) {
   if (typeof connection.provider === 'string' && MIGRATED.includes(connection.provider))
     return registry.resolve(connection, 'reviewReference').reviewReference(connection, externalId);
   if (connection.provider === 'servicenow-avit') return `${connection.instance}#${externalId}`;
-  if (connection.provider === 'github-issues') return `${connection.repository}#${externalId}`;
   if (connection.provider === 'azure-boards')
     return `${connection.organization}/${connection.project}#${externalId}`;
   // A provider without its own closure proof never gets one: an unscoped reference would authorize closure.
