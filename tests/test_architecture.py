@@ -494,13 +494,18 @@ def is_cli(name: str) -> bool:
     return name not in NOT_CLI and (last in {"cli", "__main__"} or last.endswith("_cli"))
 
 
-KERNEL_PACKAGE, KERNEL_MODULES = "threatlint.kernel", frozenset({"threatlint.tls"})
+KERNEL_PACKAGE = "threatlint.kernel"
+KERNEL_LEAVES_OUTSIDE_PACKAGE = frozenset({"threatlint.tls"})
 
 
 def is_kernel(name: str) -> bool:
     """Kernel leaf: threatlint.tls, the threatlint.kernel package and every module under it, by exact
     name, so a sibling such as threatlint.tls_pins or threatlint.kernels is not one."""
-    return name in KERNEL_MODULES or name == KERNEL_PACKAGE or name.startswith(f"{KERNEL_PACKAGE}.")
+    return (
+        name in KERNEL_LEAVES_OUTSIDE_PACKAGE
+        or name == KERNEL_PACKAGE
+        or name.startswith(f"{KERNEL_PACKAGE}.")
+    )
 
 
 # --------------------------------------------------------------------------- specs
