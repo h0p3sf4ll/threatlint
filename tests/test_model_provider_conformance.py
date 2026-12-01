@@ -315,9 +315,8 @@ def test_given_every_module_that_calls_the_resolver_read_when_scanned_then_no_ca
         if guarded:
             wrapped[path.relative_to(package).as_posix()] = guarded
     assert wrapped == {}
-    assert (
-        calls >= 3
-    )  # cli's wrapper calls run_context's; cmd_run and dast.step_review call the wrapper
+    # cli's wrapper calls run_context's; cmd_run and dast.step_review call the wrapper
+    assert calls >= 3
 
 
 @pytest.fixture
