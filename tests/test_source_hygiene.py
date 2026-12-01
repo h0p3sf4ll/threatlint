@@ -70,21 +70,50 @@ def _tracked_files() -> list[str]:
     return [name.decode("utf-8", "surrogateescape") for name in listing.split(b"\0") if name]
 
 
+# Tracked text files that are deliberately not UTF-8, and so are not checked, with the reason.
+NOT_UTF8 = {
+    "tests/fixtures/py-agent-runners-reports/one-pager-content.golden": (
+        "a PDF content stream: its text is WinAnsi bytes, compared byte for byte"
+    ),
+}
+_UTF16_BYTE_ORDER_MARKS = (bytes((0xFF, 0xFE)), bytes((0xFE, 0xFF)))
+
+
+def _read_text(data: bytes) -> str | None:
+    """The text of a tracked file, or None for a binary one, told apart as git does: a NUL byte in
+    the first 8,000 bytes means binary. Raises ValueError for text that cannot be checked."""
+    if data.startswith(_UTF16_BYTE_ORDER_MARKS):
+        raise ValueError("UTF-16: save it as UTF-8 so that it can be checked")
+    if 0 in data[:8000]:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("not UTF-8: save it as UTF-8 so that it can be checked") from None
+
+
 def test_given_the_tracked_files_when_read_then_none_holds_a_character_a_reviewer_cannot_see():
     found = []
     for name in _tracked_files():
+        if name in NOT_UTF8:
+            continue
         try:
-            text = (ROOT / name).read_bytes().decode("utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue  # Removed from the working tree, or not UTF-8 text (images, fonts, archives).
+            text = _read_text((ROOT / name).read_bytes())
+        except OSError:
+            continue  # Removed from the working tree.
+        except ValueError as problem:
+            found.append(f"{name}: {problem}")
+            continue
+        if text is None:
+            continue  # Binary: images, fonts, archives.
         found += [
             f"{name}:{line}: U+{ord(character):04X} {unicodedata.name(character, 'unnamed')} ({reason})"
             for line, character, reason in _unseen_in(text)
         ]
 
     assert not found, (
-        "write each of these as an escape, or build it in code (see this module's docstring):\n"
-        + "\n".join(found)
+        "write each character as an escape or build it in code, and save each file as UTF-8 (see "
+        "this module's docstring):\n" + "\n".join(found)
     )
 
 
@@ -147,3 +176,47 @@ def test_given_such_characters_on_several_lines_when_text_is_searched_then_each_
         (2, chr(0x200B), "format character"),
         (3, chr(0x202E), "format character"),
     ]
+
+
+NO_BREAK_SPACE_IN_LATIN_1 = b"a" + bytes((0xA0,)) + b"b"
+NOT_UTF8_PROBLEM = "^not UTF-8: save it as UTF-8 so that it can be checked$"
+
+
+def test_given_utf8_text_when_read_then_its_text_is_returned():
+    assert _read_text(("caf" + chr(0xE9) + "\n").encode("utf-8")) == "caf" + chr(0xE9) + "\n"
+
+
+def test_given_latin1_text_holding_a_no_break_space_when_read_then_it_is_reported_as_not_utf8():
+    with pytest.raises(ValueError, match=NOT_UTF8_PROBLEM):
+        _read_text(NO_BREAK_SPACE_IN_LATIN_1)
+
+
+@pytest.mark.parametrize(
+    ("bom", "codec"),
+    [
+        pytest.param(bytes((0xFF, 0xFE)), "utf-16-le", id="little-endian"),
+        pytest.param(bytes((0xFE, 0xFF)), "utf-16-be", id="big-endian"),
+    ],
+)
+def test_given_text_that_starts_with_a_utf16_byte_order_mark_when_read_then_it_is_reported(
+    bom, codec
+):
+    with pytest.raises(ValueError, match="^UTF-16: save it as UTF-8 so that it can be checked$"):
+        _read_text(bom + "ab".encode(codec))
+
+
+def test_given_a_nul_byte_in_the_first_8000_bytes_when_read_then_the_file_is_binary_and_skipped():
+    assert _read_text(b"x" * 7999 + bytes((0,)) + NO_BREAK_SPACE_IN_LATIN_1) is None
+
+
+def test_given_a_nul_byte_only_after_the_first_8000_bytes_when_read_then_the_file_is_text():
+    with pytest.raises(ValueError, match=NOT_UTF8_PROBLEM):
+        _read_text(b"x" * 8000 + bytes((0,)) + NO_BREAK_SPACE_IN_LATIN_1)
+
+
+def test_given_the_files_exempt_from_utf8_when_read_then_each_is_tracked_and_not_utf8():
+    tracked = set(_tracked_files())
+    for name in NOT_UTF8:
+        assert name in tracked
+        with pytest.raises(ValueError, match=NOT_UTF8_PROBLEM):
+            _read_text((ROOT / name).read_bytes())
