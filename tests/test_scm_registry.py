@@ -3,6 +3,7 @@
 Specifications for src/threatlint/scm/registry.py and spec.py. No network, keyring or real home is used.
 """
 
+import ast
 import dataclasses
 import json
 import os
@@ -52,14 +53,27 @@ def test_given_the_registry_when_its_ids_are_listed_then_they_equal_the_catalog_
     assert list(registry.SCMS) == [item["id"] for item in catalog["sourceProviders"]]
 
 
-def test_given_the_registry_when_its_ids_are_listed_then_they_are_the_fix_pr_gate_providers():
-    assert list(registry.SCMS) == [
-        "github",
-        "azure-devops",
-        "bitbucket",
-        "bitbucket-server",
-        "gitlab",
+def fix_pr_gate() -> list[str]:
+    """The providers in avit_pr.create_fix_pr's literal `target.get("scm") not in (...)` gate."""
+    tree = ast.parse((Path(SRC) / "threatlint" / "avit_pr.py").read_text(encoding="utf-8"))
+    function = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "create_fix_pr"
+    )
+    gates = [
+        ast.literal_eval(node.comparators[0])
+        for node in ast.walk(function)
+        if isinstance(node, ast.Compare)
+        and [type(op) for op in node.ops] == [ast.NotIn]
+        and ast.unparse(node.left) == "target.get('scm')"
     ]
+    assert len(gates) == 1, "avit_pr.create_fix_pr: expected one literal scm gate"
+    return list(gates[0])
+
+
+def test_given_the_registry_when_its_ids_are_listed_then_they_are_the_fix_pr_gate_providers():
+    assert sorted(registry.SCMS) == sorted(fix_pr_gate())
 
 
 def test_given_the_registry_when_an_entry_is_assigned_then_type_error_is_raised():
@@ -161,9 +175,8 @@ def test_given_a_fresh_interpreter_when_the_registry_is_imported_then_no_login_p
         "import threatlint.scm.registry\n"
         "print(sorted(m for m in sys.modules if pattern.match(m)))\n"
     )
-    loaded = fresh(code)
     # Adapters read shared name patterns from servicenow_checkout, which the CLI already loads.
-    assert loaded in ("[]", "['threatlint.servicenow_checkout']")
+    assert fresh(code) == "['threatlint.servicenow_checkout']"
 
 
 DAST_URLS = [
