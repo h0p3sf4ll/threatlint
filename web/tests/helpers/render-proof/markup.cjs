@@ -15,10 +15,13 @@
  * order, the same text and the same comments (whitespace runs inside text and comments are folded
  * to one space; a no-break space is not whitespace). Whitespace may differ only in a gap between two
  * pieces of content, and only when one side of that gap is a block boundary by default display:
- * a block-level or unrendered element (BLOCK), or the start or end of an element whose own box
- * holds its content as a block (CONTAINER: block-level elements and the inline-block button, select,
+ * a block-level element (BLOCK), or the start or end of an element whose own box holds its content
+ * as a block (CONTAINER: block-level and never-rendered elements, the inline-block button, select,
  * meter and progress, and replaced elements whose children are fallback). There CSS with the default
  * white-space never renders the whitespace, because a line box starts or ends at that boundary.
+ * Comments and never-rendered elements (UNRENDERED: script, template, datalist and the like) are no
+ * boundary: the side of a gap is the nearest content past them, so whitespace beside a datalist in
+ * a run of text is whitespace in that run.
  * Each such gap is reported as a site. Everything else is a difference: whitespace between two
  * inline neighbours, any change inside option, output, pre, textarea, title, script or style (EXACT,
  * because the whitespace is kept or a script reads the text as a value), and an
@@ -105,7 +108,11 @@ const BLOCK = new Set([
   'th',
   'ul',
   'xmp',
-  // not rendered
+]);
+// Never rendered (display: none by default). Whitespace inside one is never shown, so each holds
+// its content as a container would; but it is no line box boundary: whitespace on either side of
+// it collapses into the inline run around it, so neighbour() looks past it.
+const UNRENDERED = new Set([
   'head',
   'area',
   'base',
@@ -126,6 +133,7 @@ const BLOCK = new Set([
 ]);
 const CONTAINER = new Set([
   ...BLOCK,
+  ...UNRENDERED,
   '#document',
   'button',
   'select',
@@ -342,9 +350,13 @@ function layout(children) {
 
 const isBlock = item => item.type === 'element' && BLOCK.has(item.name);
 
+// The nearest content that takes part in layout: comments and never-rendered elements are skipped.
 function neighbour(contents, from, step) {
   for (let index = from; index >= 0 && index < contents.length; index += step) {
-    if (contents[index].type !== 'comment') return contents[index];
+    const item = contents[index];
+    if (item.type === 'comment') continue;
+    if (item.type === 'element' && UNRENDERED.has(item.name)) continue;
+    return item;
   }
   return null;
 }
@@ -433,4 +445,4 @@ function compareMarkup(before, after) {
   return compareTrees(parseMarkup(before), parseMarkup(after));
 }
 
-module.exports = { parseMarkup, compareTrees, compareMarkup, BLOCK, CONTAINER, EXACT };
+module.exports = { parseMarkup, compareTrees, compareMarkup, BLOCK, UNRENDERED, CONTAINER, EXACT };

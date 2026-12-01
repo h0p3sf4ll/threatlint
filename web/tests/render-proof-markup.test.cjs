@@ -63,6 +63,45 @@ describe('Feature: the markup comparison accepts only whitespace no default disp
     ]);
   });
 
+  // An element that is never rendered (display: none by default) is no line box boundary: the
+  // whitespace on either side of it collapses into the inline run around it.
+  it('Scenario: Given whitespace added next to a datalist, template or script that sits between inline neighbours when compared then each is a difference', () => {
+    const cases = [
+      [
+        '<p>See<datalist id="d"></datalist>this</p>',
+        '<p>See\n<datalist id="d"></datalist>this</p>',
+      ],
+      [
+        '<p>See<datalist id="d"></datalist>this</p>',
+        '<p>See<datalist id="d"></datalist>\nthis</p>',
+      ],
+      [
+        '<p><span>a</span><template></template><span>b</span></p>',
+        '<p><span>a</span>\n<template></template><span>b</span></p>',
+      ],
+      [
+        '<p>a<script src="/a.js"></script><b>b</b></p>',
+        '<p>a<script src="/a.js"></script>\n<b>b</b></p>',
+      ],
+      ['<p>a<!-- c --><style></style>b</p>', '<p>a<!-- c -->\n<style></style>b</p>'],
+    ];
+    for (const [before, after] of cases) {
+      assert.deepEqual(whats(compare(before, after)), ['whitespace in an inline run'], after);
+    }
+  });
+
+  it('Scenario: Given whitespace added next to a script or template that sits between a block and the container edge when compared then each gap is an edge site and nothing differs', () => {
+    const result = compare(
+      '<div id="d"><p>x</p><script src="/a.js"></script><template></template></div>',
+      '<div id="d"><p>x</p>\n<script src="/a.js"></script>\n<template></template>\n</div>',
+    );
+    assert.deepEqual(result.differences, []);
+    assert.deepEqual(
+      result.sites.map(site => `${site.path} ${site.gap} ${site.kind}`),
+      ['html > body > div#d 1 edge', 'html > body > div#d 2 edge', 'html > body > div#d 3 edge'],
+    );
+  });
+
   it('Scenario: Given a no-break space replaced by a space when compared then it is a difference, because a no-break space is not collapsible whitespace', () => {
     assert.deepEqual(whats(compare(`<p>a${NBSP}b</p>`, '<p>a b</p>')), ['text']);
   });
