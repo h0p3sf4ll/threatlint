@@ -535,4 +535,43 @@ describe('Feature: tracker requests', () => {
       assert.equal(calls[0].options.headers.Authorization, basic);
     },
   );
+
+  it(
+    'Scenario: Defect, pinned as it is today: Given an unknown tracker id with an injected ' +
+      'connection, when tickets are fetched, then the token is sent to dev.azure.com',
+    async () => {
+      const calls = [];
+      await tickets.fetchItems('bogus', {
+        connection: { token: 'bogus-token-0123' },
+        fetchImpl: recordingFetch(calls, () => reply({ workItems: [] })),
+      });
+      assert.deepEqual(
+        calls.map(call => [call.url, call.options.headers.Authorization]),
+        [
+          [
+            'https://dev.azure.com/undefined/undefined/_apis/wit/wiql?api-version=7.1&$top=10001',
+            `Basic ${Buffer.from(':bogus-token-0123').toString('base64')}`,
+          ],
+        ],
+      );
+    },
+  );
+
+  // The injected connection is a test-only seam: no production caller passes one.
+  it(
+    'Scenario: Given an injected Jira connection, when tickets are fetched, then it is used ' +
+      'as given without the saved-connection validation',
+    async () => {
+      const calls = [];
+      await tickets.fetchItems('jira', {
+        refs: 'SEC-1',
+        connection: { token: 'jira-token-0123', email: 'a@example.test', url: 'https://jira.test' },
+        fetchImpl: recordingFetch(calls, () => reply({ key: 'SEC-1', fields: {} })),
+      });
+      assert.deepEqual(
+        calls.map(call => call.url),
+        ['https://jira.test/rest/api/3/issue/SEC-1'],
+      );
+    },
+  );
 });
