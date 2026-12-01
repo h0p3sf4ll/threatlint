@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from threatlint import avit_headless
-from threatlint.avit_review_state import ReviewPlan
+from threatlint.avit_review_state import ReviewPlan, ReviewState
 
 AVIT = "AVIT0000001"
 NOW = datetime(2026, 12, 1, 10, 20, 30, 123456, tzinfo=timezone.utc)
@@ -171,3 +171,35 @@ def test_given_a_model_call_built_before_a_patch_when_asked_then_the_patched_mod
     monkeypatch.setattr(avit_headless, "_run_review_model", lambda *_values: "patched")
 
     assert avit_headless._ask(call, "prompt", Path(".")) == "patched"
+
+
+def _state_with_earlier_reason(disposition: str) -> ReviewState:
+    state = ReviewState(output="# The reviewed report", verdict={"disposition": disposition})
+    state.tuning_reason = "A reason an earlier stage recorded"
+    return state
+
+
+def test_given_a_true_positive_whose_tuning_reason_was_set_earlier_when_tuning_is_repaired_then_the_reason_is_dropped(
+    capsys,
+):
+    state = _state_with_earlier_reason("TRUE POSITIVE")
+
+    avit_headless._repair_tuning(_plan({}), _call(), state, "1.0.0", argparse.Namespace())
+
+    assert state.tuning_reason == ""
+    assert state.output == "# The reviewed report"
+    assert "Rule not tuned" not in capsys.readouterr().out
+
+
+def test_given_a_false_positive_whose_tuning_reason_was_set_earlier_when_its_rule_is_proven_then_the_reason_is_dropped(
+    monkeypatch, capsys
+):
+    state = _state_with_earlier_reason("FALSE POSITIVE")
+    monkeypatch.setattr(avit_headless, "_guard_fp_rule", lambda *_values: None)
+    monkeypatch.setattr(avit_headless, "_prove_tuned_rule", lambda *_values: None)
+
+    avit_headless._repair_tuning(_plan({}), _call(), state, "1.0.0", argparse.Namespace())
+
+    assert state.tuning_reason == ""
+    assert state.output == "# The reviewed report"
+    assert "Rule not tuned" not in capsys.readouterr().out

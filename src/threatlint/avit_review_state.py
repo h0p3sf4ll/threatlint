@@ -51,6 +51,7 @@ class ReviewState:
     verdict: dict = field(default_factory=dict)
     readiness: dict | None = field(default=None, repr=False)
     overturned: bool = False
+    # Owned by avit_headless._repair_tuning, which clears it first; _write_back may then replace it.
     tuning_reason: str = ""
     followups: dict[str, int] = field(default_factory=_no_followups)
 

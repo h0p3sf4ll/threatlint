@@ -523,7 +523,11 @@ def _repair_tuning(
     with its Rule not tuned status, so write-back skips rule tuning. The try covers the CLI check, the guard and
     the proof; the changed-disposition refusal is raised from its handler and the disagreement refusal after the
     loop, so neither is swallowed and nothing is written.
+
+    This stage owns state.tuning_reason: it clears it first, so a reason is reported only when this stage's own
+    FALSE POSITIVE proof failed, never because an earlier stage set one.
     """
+    state.tuning_reason = ""
     from . import semgrep_platform as sp  # noqa: PLC0415 - loaded on use, not with the module
 
     if state.verdict["disposition"] == "FALSE POSITIVE":
