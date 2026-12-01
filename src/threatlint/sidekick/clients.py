@@ -18,10 +18,12 @@ import urllib.request
 from threatlint import ado_login
 from threatlint import servicenow as sn
 from threatlint.kernel import transport
+from threatlint.servicenow_table import is_sys_id
 from threatlint.tls import ssl_context
 
 ADO_API = "7.1"
 RETRY_STATUS = (429, 500, 502, 503, 504)
+MALFORMED_SYS_ID = "not a ServiceNow sys_id; no request was sent"
 
 
 class SidekickError(RuntimeError):
@@ -269,6 +271,8 @@ class ServiceNow:
         return rows[0] if rows else None
 
     def user_by_id(self, sys_id: str) -> dict | None:
+        if not is_sys_id(sys_id):
+            return None  # Never put a malformed identifier into the record path; reported as no such user.
         try:
             data, _ = self.request(
                 f"/api/now/table/sys_user/{urllib.parse.quote(sys_id)}",
@@ -301,10 +305,14 @@ class ServiceNow:
         return flat, int(total) if str(total or "").isdigit() else None
 
     def batch_patch(self, sys_ids: list[str], body: dict, request_id: str) -> dict[str, str | None]:
-        """PATCH each record through the Batch API; {sys_id: error or None}. Unserviced ids are resubmitted twice."""
+        """PATCH each record through the Batch API; {sys_id: error or None}. Unserviced ids are resubmitted twice.
+
+        An identifier that is not a sys_id gets its own error and is never put into a request path."""
         encoded = base64.b64encode(json.dumps(body).encode()).decode()
-        outcome: dict[str, str | None] = {}
-        pending = list(sys_ids)
+        outcome: dict[str, str | None] = {
+            sys_id: MALFORMED_SYS_ID for sys_id in sys_ids if not is_sys_id(sys_id)
+        }
+        pending = [sys_id for sys_id in sys_ids if is_sys_id(sys_id)]
         for _attempt in range(3):
             if not pending:
                 break

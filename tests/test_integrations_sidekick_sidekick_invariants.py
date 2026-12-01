@@ -611,9 +611,7 @@ def test_given_a_valid_manager_sys_id_when_the_user_is_looked_up_then_the_reques
     ]
 
 
-# Defect, pinned as it is today: batch_patch puts an unchecked identifier into each Batch API request path,
-# so a record read from standard input aims the PATCH at another table's record.
-def test_given_a_record_with_a_path_in_its_sys_id_on_stdin_when_closed_then_its_path_reaches_the_batch(
+def test_given_a_record_with_a_path_in_its_sys_id_on_stdin_when_closed_then_only_valid_ids_reach_the_batch(
     monkeypatch, capsys, no_sigint
 ):
     snow = TableSnow([])
@@ -622,18 +620,42 @@ def test_given_a_record_with_a_path_in_its_sys_id_on_stdin_when_closed_then_its_
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(records)))
     assert sk_cli.cmd_sidekick(sidekick(["avit-close", "--reason", "r", "--yes"])) == 0
     result = json.loads(capsys.readouterr().out)
-    assert (result["closed"], result["failed"]) == (2, 0)
-    urls = [item["url"] for batch in snow.batches for item in batch["rest_requests"]]
-    assert urls == [f"{TABLE_PATH}/{TRAVERSAL_ID}", f"{TABLE_PATH}/{FIRST_ID}"]
+    assert (result["closed"], result["failed"]) == (1, 1)
+    requests = [item for batch in snow.batches for item in batch["rest_requests"]]
+    assert [(item["id"], item["url"]) for item in requests] == [("0", f"{TABLE_PATH}/{FIRST_ID}")]
+    with contextlib.closing(store.connect()) as db:
+        sql = "SELECT sys_id, error FROM action_targets WHERE run_id=? ORDER BY sys_id"
+        targets = [tuple(row) for row in db.execute(sql, (result["actionId"],))]
+    assert targets == [(FIRST_ID, None), (TRAVERSAL_ID, clients.MALFORMED_SYS_ID)]
 
 
-# Defect, pinned as it is today: user_by_id quotes the identifier, but quote leaves "/" alone.
-def test_given_a_manager_id_with_a_path_when_the_user_is_looked_up_then_the_path_is_requested():
+@pytest.mark.parametrize("sys_id", [TRAVERSAL_ID, "A" * 32, "a" * 31, "a" * 32 + "\n", ""])
+def test_given_only_malformed_ids_when_batch_patched_then_each_has_its_error_and_nothing_is_sent(
+    sys_id,
+):
     snow = TableSnow([])
-    sent = []
-    snow.request = lambda path, **_kwargs: sent.append(path) or ({"result": {}}, {})
-    assert snow.user_by_id(TRAVERSAL_ID) is None
-    assert sent == [f"/api/now/table/sys_user/{TRAVERSAL_ID}"]
+    snow.request = lambda *a, **k: pytest.fail("no ServiceNow call")
+    outcome = snow.batch_patch([sys_id], CLOSE_BODY, "threatlint_close_avits")
+    assert outcome == {sys_id: "not a ServiceNow sys_id; no request was sent"}
+
+
+@pytest.mark.parametrize("sys_id", [TRAVERSAL_ID, "A" * 32, "a" * 33, None, ""])
+def test_given_a_malformed_manager_id_when_the_user_is_looked_up_then_no_such_user_and_no_request(
+    sys_id,
+):
+    snow = TableSnow([])
+    snow.request = lambda *a, **k: pytest.fail("no ServiceNow call")
+    assert snow.user_by_id(sys_id) is None
+
+
+def test_given_a_manager_with_a_malformed_id_when_the_chain_is_walked_then_it_stops_at_that_user():
+    lead = {"sys_id": FIRST_ID, "name": "Lead", "title": "Engineer", "user_name": "l1"}
+    snow = TableSnow([])
+    snow.user = lambda email: {**lead, "email": email, "manager": {"value": TRAVERSAL_ID}}
+    snow.request = lambda *a, **k: pytest.fail("no ServiceNow call")
+    result = reports.ownership(snow, "l@example.com")
+    assert [person["name"] for person in result["chain"]] == ["Lead"]
+    assert (result["repoManager"], result["director"]) == ("", "")
 
 
 def test_given_a_condition_value_with_a_line_break_when_building_a_query_then_it_is_refused():
