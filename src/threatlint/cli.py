@@ -651,6 +651,37 @@ _COMMANDS: tuple[_Command, ...] = (
     _Command((("security-scanner",),), "_add_security_scanner_parser"),
     _Command((("detect-xshell", "detect-2shell", "detect-4shell"),), "_add_detect_xshell_parser"),
 )
+# The top-level help line of each fast row, keyed by its first name: a literal copy of the help= its
+# registration function passes, so top-level help lists these commands without importing their modules.
+# A changed help line is edited in the registrar, here and in tests/fixtures/cli-contract.json;
+# test_cli_command_table fails until all three agree.
+_TOP_LEVEL_HELP: dict[str, str] = {
+    "install": "Install agents and workflows for Claude Code, Codex, Copilot, or LM Studio",
+    "run": "Run an AppSec analysis with a local model or selected cloud provider",
+    "one-pager": "Write the one-page PDF summary of a Finding Review report",
+    "list": "List bundled agents and commands",
+    "uninstall": "Remove installed agents and commands",
+    "guard": "Fast local secure-coding checks for IDE, AI-assistant hooks, and pre-commit",
+    "ide": "Install secure-by-default AI coding instructions and guard hooks",
+    "avit": "Fetch ServiceNow application vulnerable items (AVITs) for FP review",
+    "orchestrator": "AVIT orchestrator: manage queue and batch processing",
+    "aws": "Sign in to AWS IAM Identity Center for Parameter Store access",
+    "ado": "Set up an Azure DevOps PAT for cloning AVIT repositories",
+    "bitbucket": "Set up Bitbucket Cloud or Data Center credentials",
+    "gitlab": "Set up GitLab.com or GitLab Self-Managed/Dedicated credentials",
+    "github": "Set up GitHub App authentication for clones, PR comments, issues, and API calls",
+    "semgrep": "Set up the Semgrep AppSec Platform API token",
+    "abap": "OWASP ABAP Code Scanner: run, convert to SARIF, and tune its ruleset",
+    "mobsf": "MobSF (mobsfscan) ruleset used by the security scanner for mobile apps",
+    "setup": "One-time setup: AWS SSO, ServiceNow, Azure DevOps PAT, Semgrep token, and (optional) GitHub App",
+    "sctask": "Review the AVITs named in a ServiceNow catalog task (SCTASK) and close it",
+    "isst": "Review the AVITs associated with a ServiceNow ISST and summarize the outcome on it",
+    "sidekick": "Portfolio reporting and bulk operations (vReports, loadouts, trends, ownership, AVIT closure, bulk triage)",
+    "redteam": "Runtime red-team assessment of an app built from its repo in an isolated ephemeral environment",
+    "assure": "Gated assurance run: SAST then DAST/MAST with fail-fast disqualification",
+    "security-scanner": "Scan SAST, dependency hygiene, secrets, and infrastructure",
+    "detect-xshell": "Find *-2Shell (React2Shell, Next.js) and *-4Shell (Log4Shell, Spring4Shell, Text4Shell) exposure in one repo or across every connected SCM",
+}
 # Built-in names a plugin may never claim, whether registered before or after the integration commands.
 # dojo and sonar are the registry's own built-in commands, so they are not reserved against it.
 _RESERVED = frozenset(

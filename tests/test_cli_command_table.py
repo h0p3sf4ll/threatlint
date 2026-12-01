@@ -319,3 +319,41 @@ def test_given_a_fresh_process_when_list_runs_then_no_plugin_entry_point_is_read
     assert result.returncode == 0, result.stderr
     assert "appsec-threat-modeler" in result.stdout
     assert result.stderr == ""
+
+
+# ── Literal top-level help lines: --help lists fast commands without importing them ──
+
+
+def _listing(parser) -> dict[str, tuple[str, str | None]]:
+    """Each top-level command's line in the help listing: (name and aliases as shown, help text)."""
+    subparsers = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    return {action.dest: (action.metavar, action.help) for action in subparsers._choices_actions}
+
+
+def _fast_rows(cli):
+    return [row for row in cli._COMMANDS if row.fast]
+
+
+def test_given_the_command_table_then_each_fast_row_has_one_name_group_and_a_literal_help_line(cli):
+    fast = _fast_rows(cli)
+    assert all(len(row.names) == 1 for row in fast)
+    assert list(cli._TOP_LEVEL_HELP) == [row.names[0][0] for row in fast]
+    assert all(isinstance(text, str) and text for text in cli._TOP_LEVEL_HELP.values())
+    registry = {
+        name for row in cli._COMMANDS if not row.fast for names in row.names for name in names
+    }
+    assert not registry & set(cli._TOP_LEVEL_HELP)
+
+
+def test_given_the_full_parser_when_each_fast_commands_line_is_read_then_it_is_the_literal_help_line(
+    cli,
+):
+    listing = _listing(cli.build_parser())
+    for row in _fast_rows(cli):
+        name = row.names[0][0]
+        assert listing[name][1] == cli._TOP_LEVEL_HELP[name], (
+            f"The top-level help line of {name!r} changed. It lives in three places: the help= its "
+            "registration function passes to sub.add_parser (the module cli imports for this row), "
+            "_TOP_LEVEL_HELP in src/threatlint/cli.py, and tests/fixtures/cli-contract.json. "
+            "Change all three together."
+        )
