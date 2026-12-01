@@ -214,7 +214,7 @@ describe('Feature: the metrics sync is named stages over its state', () => {
     assert.equal(single.firstTotal, 100);
   });
 
-  it('Scenario: Given one sync whose state tries to change the shared field list, when the next sync runs, then the change was refused and it requests the same fields', async () => {
+  it('Scenario: Given a sync state built like fetchAvitMetrics builds it, holding the frozen METRICS_FIELDS, when code pushes to or splices its field list, then each change throws, and the next real sync requests the same fields', async () => {
     const requested = [];
     const fetchImpl = async url => {
       const body = url.endsWith('/oauth_token.do')
