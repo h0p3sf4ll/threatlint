@@ -556,7 +556,9 @@ def _false_positive_part(body: str, location: str) -> dict:
 
 def _true_positive_part(page: dict, body: str, head: str, title: str) -> dict:
     """bottom_line, left, fix, fix_kind, right and footer for any page that is not a false positive: the risk,
-    the proposed fix and its acceptance criteria. `page` holds the facts from _facts."""
+    the proposed fix and its acceptance criteria. `page` holds the facts from _facts. It reads page["location"]
+    and page["basis"] here, and page["basis"], page["confidence"] and page["severity"] through _bottom_line;
+    `title` is the raw finding title, not page["title"]."""
     location = page["location"]
     part: dict = {}
     impact = _section(body, "Finding and impact")
