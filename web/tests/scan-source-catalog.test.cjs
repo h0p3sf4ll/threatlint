@@ -118,6 +118,34 @@ describe('Feature: the scan-source catalog is a frozen literal', () => {
   });
 });
 
+describe('Feature: every catalog field is data that something routes on', () => {
+  /** Every .cjs module under web/lib except the catalog itself, as [relative path, source]. */
+  const libModules = () => {
+    const out = [];
+    const walk = dir => {
+      for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, item.name);
+        if (item.isDirectory()) walk(full);
+        else if (item.name.endsWith('.cjs') && item.name !== 'scan-sources.cjs')
+          out.push([path.relative(WEB, full), fs.readFileSync(full, 'utf8')]);
+      }
+    };
+    walk(path.join(WEB, 'lib'));
+    return out;
+  };
+  // id is the lookup key; selectable is tied to the #scanimport-source select by the client drift scenario.
+  const NOT_READ_BY_LIB = new Set(['id', 'selectable']);
+
+  it('Scenario: Given each catalog field other than id and selectable, when web/lib outside the catalog is read, then some module reads that field', () => {
+    const modules = libModules();
+    for (const field of FIELDS.filter(name => !NOT_READ_BY_LIB.has(name)))
+      assert.ok(
+        modules.some(([, source]) => new RegExp(`\\.${field}\\b`).test(source)),
+        `${field} is read outside the catalog`,
+      );
+  });
+});
+
 describe('Feature: sourceEntry fails closed', () => {
   it('Scenario: Given a catalog id, when sourceEntry is called, then it returns that entry', () => {
     for (const id of IDS) assert.equal(sourceEntry(id).id, id);
