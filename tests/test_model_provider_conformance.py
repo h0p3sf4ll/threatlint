@@ -1,0 +1,396 @@
+"""Feature: every model provider row sends its own key to its own host, and nothing else gets a row.
+
+One conformance suite over threatlint.model_providers.REGISTRY. EXPECTED below is a reviewed literal: for each
+provider, the environment variables its key may come from and the one host that may receive it. Its keys must
+equal the registry's, so a new row fails here until someone writes down where its key may go, and a row that
+pairs one provider's key with another provider's host fails. The end-to-end scenarios drive `threatlint run`
+through the real resolvers and transports with a scripted fake opener, so the chat transport (which has no
+host pin of its own, because LM Studio may live anywhere) is checked too. Keys are synthetic sentinels, the
+home is private and the signed-in CLIs are faked: no network, no model call.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import types
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import pytest
+
+from threatlint import (
+    agent_runner,
+    avit_headless,
+    bedrock,
+    claude_code,
+    cli,
+    codex_cli,
+    copilot_cli,
+    models,
+    run_context,
+)
+from threatlint import model_providers
+from threatlint.kernel import transport
+
+ROOT = Path(__file__).resolve().parents[1]
+LMSTUDIO_URL = "http://127.0.0.1:9/v1"
+BEDROCK_MODEL = "anthropic.claude-synthetic-v1"
+BEDROCK_KEYS = ("AWS_BEARER_TOKEN_BEDROCK", "BEDROCK_API_KEY")
+
+# provider -> (environment variables its key may come from, in precedence order; the one host that may
+# receive it, None when the provider sends no key over HTTP). lmstudio reads no key variable; its host is
+# whatever --base-url names, here LMSTUDIO_URL.
+EXPECTED = {
+    "lmstudio": ((), "127.0.0.1"),
+    "openai": (("OPENAI_API_KEY",), "api.openai.com"),
+    "gemini": (("GEMINI_API_KEY", "GOOGLE_API_KEY"), "generativelanguage.googleapis.com"),
+    "claude": (("ANTHROPIC_API_KEY",), "api.anthropic.com"),
+    "claude-code": ((), None),
+    "codex": ((), None),
+    "copilot": ((), None),
+    "bedrock": (BEDROCK_KEYS, "bedrock-runtime.us-east-1.amazonaws.com"),
+    "daybreak": (("OPENAI_API_KEY",), "api.openai.com"),
+    "daybreak-bedrock": (BEDROCK_KEYS, "bedrock-mantle.us-east-2.api.aws"),
+}
+KEY_ENVS = sorted({name for envs, _ in EXPECTED.values() for name in envs})
+SENTINEL = {name: f"{name.lower()}-sentinel" for name in KEY_ENVS}
+
+
+@pytest.fixture(autouse=True)
+def isolated(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    for name in (
+        *KEY_ENVS,
+        "AWS_REGION",
+        "AWS_DEFAULT_REGION",
+        "THREATLINT_SCAN_MODEL",
+        "THREATLINT_GENERAL_MODEL",
+        "_THREATLINT_BATCH_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(claude_code, "login_status", lambda *a: claude_code.LoginStatus(True, True))
+    monkeypatch.setattr(codex_cli, "login_status", lambda *a: codex_cli.LoginStatus(True, True))
+    monkeypatch.setattr(copilot_cli, "login_status", lambda *a: copilot_cli.LoginStatus(True))
+    monkeypatch.setattr(cli, "_lmstudio_models", lambda url: ["local-model"])
+    monkeypatch.setattr(agent_runner, "_lmstudio_models", lambda url: ["local-model"])
+    return home
+
+
+# ── The registry ─────────────────────────────────────────────────────────────
+
+
+def test_given_the_reviewed_expectation_table_when_compared_then_its_keys_are_the_registry_in_order():
+    assert list(EXPECTED) == list(model_providers.REGISTRY)
+    assert list(model_providers.REGISTRY) == list(run_context._RUN_PROVIDERS)
+
+
+# host -> the provider that runs it. A Bedrock API key serves both the Messages runtime and Mantle on AWS.
+HOST_OWNER = {
+    "api.openai.com": "OpenAI",
+    "generativelanguage.googleapis.com": "Google",
+    "api.anthropic.com": "Anthropic",
+    "bedrock-runtime.us-east-1.amazonaws.com": "AWS",
+    "bedrock-mantle.us-east-2.api.aws": "AWS",
+}
+
+
+def test_given_the_expectation_table_when_each_key_variable_is_traced_then_it_reaches_one_owners_hosts():
+    owners: dict[str, set] = {}
+    for envs, host in EXPECTED.values():
+        for name in envs:
+            owners.setdefault(name, set()).add(HOST_OWNER[host])
+    assert owners == {
+        "OPENAI_API_KEY": {"OpenAI"},
+        "GEMINI_API_KEY": {"Google"},
+        "GOOGLE_API_KEY": {"Google"},
+        "ANTHROPIC_API_KEY": {"Anthropic"},
+        "AWS_BEARER_TOKEN_BEDROCK": {"AWS"},
+        "BEDROCK_API_KEY": {"AWS"},
+    }
+
+
+@pytest.mark.parametrize("name", list(EXPECTED))
+def test_given_a_row_when_compared_with_the_expectation_table_then_its_key_variables_and_host_agree(
+    name,
+):
+    spec = model_providers.get(name)
+    envs, host = EXPECTED[name]
+    if spec.api_base_url is not None:
+        assert spec.key_envs == envs
+        assert spec.api_base_url.startswith("https://")
+        assert urlsplit(spec.api_base_url).hostname == host
+    elif name in ("bedrock", "daybreak-bedrock"):
+        # bedrock.configuration owns these rows' key variables; the row declares none of its own.
+        assert spec.key_envs == ()
+        assert envs == bedrock.KEY_ENV_NAMES
+    else:
+        assert spec.key_envs == envs == ()
+
+
+@pytest.mark.parametrize("name", ["opneai", "OpenAI", " openai", "", None, 3, "default"])
+def test_given_a_name_no_row_owns_when_looked_up_then_nothing_is_returned_and_get_raises(name):
+    assert model_providers.find(name) is None
+    with pytest.raises(model_providers.UnknownModelProvider):
+        model_providers.get(name)
+
+
+def test_given_the_registry_when_a_row_is_added_replaced_or_changed_then_it_refuses():
+    with pytest.raises(TypeError):
+        model_providers.REGISTRY["opneai"] = model_providers.REGISTRY["openai"]
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        model_providers.REGISTRY["openai"].api_base_url = "https://evil.example/v1"
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"name": "openai"}, "Duplicate model provider: openai"),
+        ({"transport": "smtp"}, "Unknown transport for synthetic: smtp"),
+        ({"default_model_source": "guess"}, "Unknown default model source for synthetic: guess"),
+        ({"key_envs": ("SYNTHETIC_KEY",)}, "synthetic: key_envs and api_base_url go together"),
+        ({"api_base_url": "http://plain.example/v1"}, "synthetic: api_base_url must be https"),
+    ],
+)
+def test_given_a_malformed_row_when_the_registry_is_built_then_it_raises_naming_the_row(
+    change, message
+):
+    row = model_providers.ModelProvider(
+        name="synthetic",
+        label="Synthetic",
+        transport="chat",
+        api_base_url="https://synthetic.example/v1",
+        key_envs=("SYNTHETIC_KEY",),
+    )
+    if "key_envs" in change:
+        row = dataclasses.replace(row, api_base_url=None)
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        model_providers._index(
+            [*model_providers.REGISTRY.values(), dataclasses.replace(row, **change)]
+        )
+
+
+def test_given_the_registry_when_its_transports_are_collected_then_they_are_exactly_the_closed_set():
+    assert {spec.transport for spec in model_providers.REGISTRY.values()} == set(
+        model_providers.TRANSPORTS
+    )
+
+
+@pytest.mark.parametrize("name", list(EXPECTED))
+def test_given_a_row_when_its_label_and_images_flag_are_read_then_only_lmstudio_lacks_a_label(name):
+    spec = model_providers.get(name)
+    assert (spec.label is None) == (name == "lmstudio")
+    assert spec.label is None or spec.label.strip() == spec.label != ""
+    assert spec.images_as_files is (spec.transport in ("claude-code", "codex", "copilot"))
+
+
+def test_given_a_fresh_interpreter_when_the_registry_is_imported_then_no_runner_bedrock_or_catalog_loads():
+    code = (
+        "import sys; before = set(sys.modules); import threatlint.model_providers; "
+        "print(sorted(m for m in set(sys.modules) - before"
+        " if m.split('.')[0] in ('threatlint', 'json') or m.startswith('importlib.resources')))"
+    )
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True
+    )
+    assert result.stdout.strip() == "['threatlint', 'threatlint.model_providers']"
+
+
+def test_given_the_default_model_constants_when_read_through_cli_and_run_context_then_each_is_one_object():
+    assert cli._OPENAI_DEFAULT_MODEL is run_context._OPENAI_DEFAULT_MODEL
+    assert run_context._OPENAI_DEFAULT_MODEL is model_providers.get("openai").default_model
+    assert run_context._GEMINI_DEFAULT_MODEL is model_providers.get("gemini").default_model
+    assert run_context._default_run_model("daybreak-bedrock") == bedrock.DAYBREAK_BLUE_MODEL
+    assert (
+        run_context._default_run_model("daybreak") == model_providers.get("daybreak").default_model
+    )
+
+
+# ── Frozen help and refusal text that a new row must also edit ───────────────
+
+
+def _run_help(flag: str) -> str:
+    parser = cli.build_parser()
+    commands = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    return next(a.help for a in commands.choices["run"]._actions if flag in a.option_strings)
+
+
+@pytest.mark.parametrize("name", list(EXPECTED))
+def test_given_a_row_when_the_frozen_run_help_is_read_then_it_names_the_provider_its_key_and_its_default(
+    name,
+):
+    spec = model_providers.get(name)
+    assert re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", _run_help("--provider"))
+    if spec.key_envs:
+        assert spec.key_envs[0] in _run_help("--api-key")
+    elif EXPECTED[name][0]:
+        assert all(variable in _run_help("--api-key") for variable in bedrock.KEY_ENV_NAMES)
+    if spec.default_model:
+        assert f"{spec.default_model} for {name}" in _run_help("--model")
+    if spec.default_model_source == "scan-policy":
+        assert models.SCAN_MODEL in _run_help("--model")
+
+
+def test_given_the_headless_rows_when_compared_then_they_are_the_resolve_avits_message_and_the_headless_runner_set(
+    monkeypatch, tmp_path
+):
+    headless = [name for name, spec in model_providers.REGISTRY.items() if spec.headless]
+    source = (ROOT / "src" / "threatlint" / "cli.py").read_text(encoding="utf-8")
+    named = re.findall(r"`run fp-review` with --provider ([a-z, -]+)\.", source)
+    assert len(named) == 1
+    assert re.split(r", or |, ", named[0]) == headless
+    for module in (claude_code, codex_cli, copilot_cli):
+        monkeypatch.setattr(module, "run_agent", lambda *a, **k: "# Report\n")
+    monkeypatch.setattr(
+        sys.modules["threatlint.claude_api"], "run_agent", lambda *a, **k: "# Report\n"
+    )
+    accepted = []
+    for name in model_providers.REGISTRY:
+        try:
+            avit_headless._run_review_model(
+                name, "s", "p", tmp_path, "m", types.SimpleNamespace(), "https://x", "k"
+            )
+        except avit_headless.ResolveError:
+            continue
+        accepted.append(name)
+    assert accepted == headless
+
+
+@pytest.mark.parametrize("name", list(EXPECTED))
+def test_given_resolve_avits_when_cmd_run_gates_a_row_then_only_headless_rows_pass(
+    name, monkeypatch, capsys
+):
+    reached = []
+    monkeypatch.setattr(cli, "_resolve_provider", lambda args: reached.append(args.provider))
+    args = cli.build_parser().parse_args(
+        ["run", "fp-review", "--resolve-avits", "--yes", "--provider", name]
+    )
+    assert cli.cmd_run(args) == 1
+    refused = "--resolve-avits requires `run fp-review`" in capsys.readouterr().out
+    assert refused is not model_providers.get(name).headless
+    assert reached == ([] if refused else [name])
+
+
+def test_given_the_dast_review_choices_when_compared_then_each_is_a_chat_or_messages_row():
+    source = (ROOT / "src" / "threatlint" / "dast_cli.py").read_text(encoding="utf-8")
+    found = re.findall(r'"--review-provider",\s*choices=\[([^\]]*)\]', source)
+    assert len(found) == 1
+    choices = re.findall(r'"([^"]+)"', found[0])
+    assert choices == ["lmstudio", "openai", "claude"]
+    for name in choices:
+        assert model_providers.get(name).transport in ("chat", "messages")
+
+
+# ── End to end: each key reaches only its own host ──────────────────────────
+
+
+class _Response(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+
+def _messages_stream() -> bytes:
+    events = [
+        {"type": "message_start", "message": {"type": "message", "role": "assistant"}},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "text_delta", "text": "# Report"},
+        },
+        {"type": "content_block_stop", "index": 0},
+        {"type": "message_delta", "delta": {"stop_reason": "end_turn"}},
+        {"type": "message_stop"},
+    ]
+    return "".join(
+        f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events
+    ).encode()
+
+
+def _scripted_reply(url: str) -> bytes:
+    """One complete final answer in the wire format the endpoint's transport expects."""
+    if url.endswith("/chat/completions"):
+        chunk = {"choices": [{"delta": {"content": "# Report"}, "finish_reason": "stop"}]}
+        return f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
+    if url.endswith("/messages"):
+        return _messages_stream()
+    if url.endswith("/responses"):
+        output = [{"type": "message", "content": [{"type": "output_text", "text": "# Report"}]}]
+        return json.dumps({"status": "completed", "output": output}).encode()
+    raise AssertionError(f"unexpected model endpoint {url}")
+
+
+@pytest.fixture
+def wire(monkeypatch, tmp_path):
+    """The real transports with a scripted fake opener: (host, key, every header value) per request."""
+    sent = []
+
+    class Opener:
+        def open(self, request, timeout=None):
+            headers = {name.lower(): value for name, value in request.header_items()}
+            key = headers.get("authorization", "").removeprefix("Bearer ") or headers.get(
+                "x-api-key", ""
+            )
+            sent.append((urlsplit(request.full_url).hostname, key, tuple(headers.values())))
+            return _Response(_scripted_reply(request.full_url))
+
+    monkeypatch.setattr(transport, "no_redirect_opener", lambda *a, **k: Opener())
+    for module in (claude_code, codex_cli, copilot_cli):
+        monkeypatch.setattr(
+            module,
+            "run_agent",
+            lambda *a, **k: sent.append((None, k.get("api_key", ""), ())) or "# R",
+        )
+    monkeypatch.setattr(cli, "_git_output", lambda *a: str(tmp_path))
+    monkeypatch.setattr(cli, "_save_report", lambda *a: tmp_path / "report.md")
+    return sent
+
+
+def _cmd_run(name, tmp_path):
+    argv = ["run", "secrets-scan", "--provider", name, "--output-dir", str(tmp_path)]
+    argv += ["--base-url", LMSTUDIO_URL] if name == "lmstudio" else []
+    argv += ["--model", BEDROCK_MODEL] if name == "bedrock" else []
+    return cli.cmd_run(cli.build_parser().parse_args(argv))
+
+
+@pytest.mark.parametrize("name", list(EXPECTED))
+def test_given_every_key_variable_set_when_a_row_runs_end_to_end_then_only_its_own_key_reaches_only_its_host(
+    name, wire, monkeypatch, tmp_path
+):
+    for variable, value in SENTINEL.items():
+        monkeypatch.setenv(variable, value)
+    envs, host = EXPECTED[name]
+    assert _cmd_run(name, tmp_path) == 0
+    assert wire, "no model request was made"
+    own = SENTINEL[envs[0]] if envs else ""
+    others = set(SENTINEL.values()) - {own}
+    for request_host, key, header_values in wire:
+        assert request_host == host
+        assert key == own
+        assert not others & set(header_values)
+
+
+@pytest.mark.parametrize("name", [name for name, (envs, _) in EXPECTED.items() if envs])
+def test_given_only_other_rows_key_variables_when_a_keyed_row_runs_then_it_refuses_and_sends_nothing(
+    name, wire, monkeypatch, tmp_path, capsys
+):
+    for variable, value in SENTINEL.items():
+        if variable not in EXPECTED[name][0]:
+            monkeypatch.setenv(variable, value)
+    assert _cmd_run(name, tmp_path) == 1
+    assert wire == []
+    assert "API key required" in capsys.readouterr().out

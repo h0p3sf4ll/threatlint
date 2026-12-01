@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable
 
-from . import models as _models
+from . import model_providers, models as _models
 from .agent_tools import _TOOL_TIMEOUT_S
 from .agent_runner import _lmstudio_models
 from .installation import _AGENTS_SRC, _CLAUDE_DIR
@@ -47,20 +47,19 @@ _MODE_TO_AGENT: dict[str, str] = {
 }
 
 
-_OPENAI_BASE_URL = "https://api.openai.com/v1"
+_OPENAI_BASE_URL = model_providers.OPENAI_BASE_URL
 
 
-_OPENAI_DEFAULT_MODEL = "gpt-5.6"
+_OPENAI_DEFAULT_MODEL = model_providers.OPENAI_DEFAULT_MODEL
 
 
-# Gemini through its OpenAI-compatible Chat Completions endpoint (Google AI Studio API key).
-_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+_GEMINI_BASE_URL = model_providers.GEMINI_BASE_URL
 
 
-_GEMINI_DEFAULT_MODEL = "gemini-3.8-flash"
+_GEMINI_DEFAULT_MODEL = model_providers.GEMINI_DEFAULT_MODEL
 
 
-_ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
+_ANTHROPIC_BASE_URL = model_providers.ANTHROPIC_BASE_URL
 
 
 _RUN_PROVIDERS = (
