@@ -246,6 +246,13 @@ def test_given_a_tag_exception_names_only_the_tuning_when_disable_original_runs_
         disable(content)
 
 
+def test_given_two_enabled_tunings_and_a_tag_exception_when_disable_original_runs_then_precedence_is_refused_first():
+    tag = exception("org.r.tuned", "include", tag="t")
+
+    with pytest.raises(PolicyError, match="precedence"):
+        disable(bundle(["org.r.tuned", VERSION], exceptions=[tag]))
+
+
 def test_given_no_project_when_disable_original_runs_then_it_refuses_before_looking_for_a_tuning():
     with pytest.raises(PolicyError, match="explicit Semgrep project name"):
         disable(bundle(["unrelated"]), project=None)
