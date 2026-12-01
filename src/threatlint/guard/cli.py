@@ -34,7 +34,20 @@ def _git(arguments: list[str], cwd: str | None) -> str:
 
 def staged_files(cwd: str | None = None) -> list[str]:
     """The names git has staged (added, copied, modified or renamed), each from the repository root."""
-    listing = _git(["diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"], cwd)
+    # diff.relative=true would print names relative to the working folder, and only those beneath it. The option
+    # goes before the command so that every git version accepts it (--no-relative needs git 2.28).
+    listing = _git(
+        [
+            "-c",
+            "diff.relative=false",
+            "diff",
+            "--cached",
+            "--name-only",
+            "--diff-filter=ACMR",
+            "-z",
+        ],
+        cwd,
+    )
     return [name for name in listing.split("\0") if name]
 
 
