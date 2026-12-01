@@ -51,17 +51,45 @@ def encoded_pairs(auth: dict) -> list[str]:
     if auth.get("type") == "basic":
         pairs.append(basic_pair(auth))
     elif auth.get("type") == "headers":
-        for name, value in (auth.get("headers") or {}).items():
-            if str(name).lower() != "authorization" or not isinstance(value, str):
-                continue
-            parts = value.strip().split(None, 1)
-            if len(parts) == 2 and parts[0].lower() == "basic":
-                pairs.append(parts[1].strip())
+        pairs += _header_basic_pairs(auth)
     forms = []
     for pair in pairs:
         unpadded = pair.rstrip("=")
         forms += [pair, unpadded, unpadded.replace("+", "-").replace("/", "_")]
     return [form for form in dict.fromkeys(forms) if form]
+
+
+def _header_basic_pairs(auth: dict) -> list[str]:
+    """The pair after a 'basic' scheme in each Authorization value of a headers profile, as encoded_pairs reads it."""
+    pairs = []
+    for name, value in (auth.get("headers") or {}).items():
+        if str(name).lower() != "authorization" or not isinstance(value, str):
+            continue
+        parts = value.strip().split(None, 1)
+        if len(parts) == 2 and parts[0].lower() == "basic":
+            pairs.append(parts[1].strip())
+    return pairs
+
+
+def decoded_pairs(auth: dict) -> list[str]:
+    """The decoded credentials of a headers profile's own Basic Authorization: 'user:password' and the password.
+
+    A basic profile's password is already a secret, but a headers profile carries only the encoded pair, so an
+    application that echoes the decoded pair ('dev:s3cret') or the password alone would leak it. Each pair that
+    encoded_pairs reads from a headers profile is decoded as standard Base64, padding optional; one that does not
+    decode, is not valid UTF-8 or holds no ':' is skipped silently. The decoded 'user:password' and the password
+    (everything after the first ':') are listed when nonempty, each once. Other profile types list nothing."""
+    if auth.get("type") != "headers":
+        return []
+    secrets = []
+    for pair in _header_basic_pairs(auth):
+        try:
+            text = base64.b64decode(pair + "=" * (-len(pair) % 4), validate=True).decode("utf-8")
+        except ValueError:
+            continue
+        if ":" in text:
+            secrets += [text, text.split(":", 1)[1]]
+    return [secret for secret in dict.fromkeys(secrets) if secret]
 
 
 def _spans(text, secrets):
@@ -208,6 +236,8 @@ def run(config: dict, *, provider=None, progress=lambda stage: None) -> dict:
         ]
         # An application may echo only the encoded pair of a Basic Authorization, not the whole header value.
         secrets += [form for profile in profiles for form in encoded_pairs(profile["auth"])]
+        # It may also echo the decoded pair, or the password alone, of a headers profile's own Basic value.
+        secrets += [text for profile in profiles for text in decoded_pairs(profile["auth"])]
         result = {
             "responses": redact_responses(json.loads(json.dumps(responses)), secrets, identities),
             "identities": identities,

@@ -461,3 +461,73 @@ def test_given_two_authorization_names_in_different_letter_case_when_either_pair
     ]
     result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
     assert bodies(result) == [f"{REDACTED} then {REDACTED}"]
+
+
+DEV_PAIR = base64.b64encode(b"dev:s3cret").decode()
+
+
+def headers_basic(pair):
+    return {"type": "headers", "headers": {"Authorization": f"Basic {pair}"}}
+
+
+@pytest.mark.parametrize(
+    ("echo", "expected"),
+    [("user dev:s3cret here", f"user {REDACTED} here"), ("only s3cret", f"only {REDACTED}")],
+    ids=["decoded-pair", "password"],
+)
+def test_given_a_headers_profile_with_its_own_basic_authorization_when_the_decoded_credential_is_echoed_then_it_is_redacted(
+    tmp_path, echo, expected
+):
+    # The same password in a basic profile is redacted, so a headers profile's decoded pair must not leak it.
+    result = bridge.run(scan_config(tmp_path, headers_basic(DEV_PAIR)), provider=EchoProvider(echo))
+    assert bodies(result) == [expected]
+    assert "s3cret" not in json.dumps(result)
+
+
+@pytest.mark.parametrize(
+    ("auth", "secrets"),
+    [
+        (headers_basic(DEV_PAIR), ["dev:s3cret", "s3cret"]),
+        (headers_basic(DEV_PAIR.rstrip("=")), ["dev:s3cret", "s3cret"]),
+        (
+            {"type": "headers", "headers": {"authorization": f"  BASIC {DEV_PAIR} "}},
+            ["dev:s3cret", "s3cret"],
+        ),
+        (
+            headers_basic(base64.b64encode(b"dev:pass:word").decode()),
+            ["dev:pass:word", "pass:word"],
+        ),
+        (headers_basic(base64.b64encode(b"dev:").decode()), ["dev:"]),
+        (headers_basic("not*base64!"), []),
+        (headers_basic(base64.urlsafe_b64encode(b"dev:s3cret??>").decode()), []),
+        (headers_basic(base64.b64encode(b"no-colon-synthetic").decode()), []),
+        (headers_basic(base64.b64encode(bytes([0xFF, 0xFE, 0x3A, 0x41])).decode()), []),
+        ({"type": "basic", "username": "dev", "password": "s3cret"}, []),
+        ({"type": "bearer", "token": f"Basic {DEV_PAIR}"}, []),
+    ],
+    ids=[
+        "padded",
+        "unpadded",
+        "any-case",
+        "colon-in-password",
+        "empty-password",
+        "not-base64",
+        "base64url-alphabet",
+        "no-colon",
+        "not-utf8",
+        "basic-profile",
+        "bearer",
+    ],
+)
+def test_given_a_profile_when_its_decoded_basic_credentials_are_listed_then_only_a_headers_pair_that_decodes_is_listed(
+    auth, secrets
+):
+    assert bridge.decoded_pairs(auth) == secrets
+
+
+def test_given_a_headers_profile_whose_basic_value_is_not_base64_when_the_bridge_runs_then_nothing_changes(
+    tmp_path,
+):
+    auth = headers_basic("not*base64!")
+    result = bridge.run(scan_config(tmp_path, auth), provider=EchoProvider("saw not*base64! ok"))
+    assert bodies(result) == [f"saw {REDACTED} ok"]
