@@ -8,6 +8,10 @@ const { test } = require('node:test');
 const { parseReport } = require('../lib/reports.cjs');
 const { primaryFinding } = require('../lib/report-one-page.cjs');
 const { createWorkbench } = require('../server.js');
+const { usePython } = require('./helpers/test-python.cjs');
+
+// The real one-page PDF is rendered here (the one-pager command); Python may run nothing else.
+usePython();
 
 const REVIEW = [
   '# Finding Review: Example deployment',
