@@ -19,6 +19,8 @@ let workbench;
 let origin;
 let quitting = false;
 let splash;
+// True once adoptUserPath has read the login shell's PATH (macOS and Linux only).
+let loginShellAnswered = false;
 
 function log(line) {
   try {
@@ -125,6 +127,12 @@ async function startWorkbench() {
   // The factory below owns the desktop store; the default exported server stays unbound.
   process.env.THREATLINT_STATE_DIR = path.join(app.getPath('userData'), 'workbench');
   process.env.THREATLINT_BUILD_INFO = JSON.stringify(buildInfo());
+  // The login shell's PATH is already adopted, so createWorkbench must not start the shell a second
+  // time; when the desktop's probe failed or timed out, the Workbench still tries its own.
+  if (loginShellAnswered)
+    require('../lib/system-env.cjs').extendPath(process.env, process.platform, {
+      loginShell: false,
+    });
   const { createWorkbench } = require('../server.js');
   workbench = createWorkbench({ storageDir: process.env.THREATLINT_STATE_DIR });
   await new Promise((resolve, reject) => {
@@ -209,7 +217,11 @@ else {
     .then(async () => {
       splash = createSplash();
       // Launched from Finder or the Dock, the app has a bare PATH; take the user's so Python, Semgrep, git, and node resolve.
-      adoptUserPath();
+      adoptUserPath({
+        onLoginShell: found => {
+          loginShellAnswered = found !== '';
+        },
+      });
       log(`PATH adopted for tools (${process.env.PATH.split(path.delimiter).length} entries).`);
       if (app.isPackaged) {
         await updateOnLaunch(buildInfo(), splash, log).catch(error => {

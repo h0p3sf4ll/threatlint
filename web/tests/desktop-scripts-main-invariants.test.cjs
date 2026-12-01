@@ -66,7 +66,15 @@ function fakeWindow(state, options) {
 /** Runs the real main.cjs in a vm with a recording Electron and a fake Workbench. */
 async function startMain(
   t,
-  { packaged = false, env = {}, updateError = null, platform = 'linux', listenError = null } = {},
+  {
+    packaged = false,
+    env = {},
+    updateError = null,
+    platform = 'linux',
+    listenError = null,
+    // What the login shell answers adoptUserPath on macOS and Linux; '' is a failed or timed-out probe.
+    loginShell = '/home/me/bin',
+  } = {},
 ) {
   const root = temporary(t);
   const userData = path.join(root, 'userData');
@@ -102,6 +110,7 @@ async function startMain(
     menus: [],
     serverOnce: [],
     splashCloses: 0,
+    extendPath: [],
   };
   const defaultSession = {
     setPermissionRequestHandler: handler => {
@@ -226,7 +235,23 @@ async function startMain(
         return true;
       },
     },
-    './user-path.cjs': { adoptUserPath: () => state.events.push('adoptUserPath') },
+    './user-path.cjs': {
+      // Like the real one: onLoginShell hears from the login shell on macOS and Linux only.
+      adoptUserPath: options => {
+        state.events.push('adoptUserPath');
+        if (platform !== 'win32') options?.onLoginShell?.(loginShell);
+      },
+    },
+    '../lib/system-env.cjs': {
+      extendPath: (target, targetPlatform, options) => {
+        state.events.push('extendPath');
+        state.extendPath.push({
+          env: target === fakeProcess.env,
+          platform: targetPlatform,
+          options: plain(options),
+        });
+      },
+    },
     // The real policy, never a fake: these scenarios prove the rules main.cjs applies.
     './security-policy.cjs': require('../desktop/security-policy.cjs'),
     './update-source.cjs': {
@@ -537,6 +562,46 @@ describe('Feature: desktop Workbench boot order', () => {
         if (packaged) assert.ok(at('adoptUserPath') < at('update'));
         assert.ok(at('adoptUserPath') < at('clearCaches'));
         assert.ok(at('clearCaches') < at('require:server'));
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a dev or packaged start whose login shell answered when it boots' +
+      ' then PATH is extended once without a second login shell, before server.js',
+    async t => {
+      for (const [packaged, platform] of [
+        [false, 'linux'],
+        [true, 'linux'],
+        [true, 'darwin'],
+      ]) {
+        const { state } = await started(t, { packaged, platform });
+        const label = `packaged=${packaged} ${platform}: ${state.events.join(', ')}`;
+        assert.deepEqual(
+          state.extendPath,
+          [{ env: true, platform, options: { loginShell: false } }],
+          label,
+        );
+        const at = name => state.events.indexOf(name);
+        assert.ok(at('adoptUserPath') < at('extendPath'), label);
+        assert.ok(at('clearCaches') < at('extendPath'), label);
+        assert.ok(at('extendPath') < at('require:server'), label);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given the login shell failed or timed out, or Windows, when it boots' +
+      ' then main.cjs leaves PATH to the Workbench, which probes as before',
+    async t => {
+      for (const options of [
+        { loginShell: '' },
+        { loginShell: '', packaged: true, platform: 'darwin' },
+        { platform: 'win32' },
+      ]) {
+        const { state } = await started(t, options);
+        assert.deepEqual(state.extendPath, [], JSON.stringify(options));
+        assert.ok(state.events.includes('require:server'));
       }
     },
   );
