@@ -28,7 +28,7 @@ const {
   parseGenericPdf,
 } = require('./scan-import-pdf.cjs');
 const { dispositionState } = require('./finding-disposition.cjs');
-const { sourceEntry } = require('./scan-sources.cjs');
+const { SCAN_SOURCES, sourceEntry, sourceIds } = require('./scan-sources.cjs');
 const { evidenceLocations } = require('./reports.cjs');
 const { runCli, errorOf, resolveOutcome } = require('./avit-batch.cjs');
 const {
@@ -48,32 +48,10 @@ const REQUEST_LIMIT = 3000;
 const RESPONSE_LIMIT = 4000;
 const TEXT_LIMIT = 4000;
 const MAX_JOBS = 200;
-const SOURCES = {
-  invicti: 'Invicti',
-  mobsf: 'MobSF',
-  defectdojo: 'DefectDojo',
-  sonarqube: 'SonarQube',
-  generic: 'Scanner PDF',
-  semgrep: 'Semgrep',
-  trivy: 'Trivy',
-  sarif: 'SARIF',
-  codesonar: 'CodeSonar',
-  'datadog-saist': 'Datadog SAIST',
-  'owasp-abap': 'OWASP ABAP Code Scanner',
-  tickets: 'Tracker tickets',
-};
+// Labels by source id, in catalog order (web/lib/scan-sources.cjs).
+const SOURCES = Object.fromEntries(SCAN_SOURCES.map(item => [item.id, item.label]));
 // Code-level sources: findings carry a file and line, and post back to the tool they came from.
-const CODE_SOURCES = new Set([
-  'defectdojo',
-  'sonarqube',
-  'semgrep',
-  'trivy',
-  'sarif',
-  'codesonar',
-  'datadog-saist',
-  'owasp-abap',
-  'tickets',
-]);
+const CODE_SOURCES = new Set(SCAN_SOURCES.filter(item => item.codeLevel).map(item => item.id));
 const SOURCE_TOOL = { defectdojo: 'dojo', sonarqube: 'sonar' };
 const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
 const CONFIDENCES = ['CONFIRMED', 'PLAUSIBLE', 'THEORETICAL'];
@@ -430,11 +408,11 @@ const UNSUPPORTED =
 const MOBSF_WEB_PDF =
   'This PDF is a browser printout of a paginated results page and may be missing findings. Download the full PDF report or export the findings as JSON from the scanner.';
 const checkHint = hint => {
-  if (hint !== 'auto' && !Object.hasOwn(SOURCES, hint))
-    fail(`source must be one of: auto, ${Object.keys(SOURCES).join(', ')}`);
+  if (hint !== 'auto' && !sourceEntry(hint))
+    fail(`source must be one of: auto, ${sourceIds().join(', ')}`);
 };
 // SARIF from CodeSonar or Datadog SAIST is still SARIF: choosing "SARIF" accepts it.
-const SARIF_SOURCES = new Set(['sarif', 'codesonar', 'datadog-saist', 'owasp-abap']);
+const SARIF_SOURCES = new Set(SCAN_SOURCES.filter(item => item.sarifChoice).map(item => item.id));
 const checkMatch = (source, hint) => {
   if (hint !== 'auto' && hint !== source && !(hint === 'sarif' && SARIF_SOURCES.has(source)))
     fail('This report does not match the selected scanner. Choose Auto-detect and try again.');
@@ -2760,7 +2738,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
         title,
         source: {
           kind: 'scan-import',
-          scanner: SOURCES[parsed.source],
+          scanner: entryFor(parsed.source).label,
           importId: job.id,
           execution: job.execution,
         },
@@ -2856,7 +2834,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
       source: detected.source,
       format: detected.format,
       filename: name,
-      title: `${SOURCES[detected.source]} import — ${name}`,
+      title: `${entryFor(detected.source).label} import — ${name}`,
       target: '',
       counts: { total: 0, tp: 0, fp: 0, unverified: 0 },
       findings: [],
