@@ -143,6 +143,7 @@ const LOADS = {
   './lib/model-discovery.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/model-preferences.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/model-providers.cjs': { anthropic: false, mcp: false, zod: false },
+  './lib/model-route.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/model-catalog.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/effort.cjs': { anthropic: false, mcp: false, zod: false },
   './lib/mcp.cjs': { anthropic: false, mcp: false, zod: false },
