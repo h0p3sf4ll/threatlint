@@ -573,3 +573,63 @@ def test_given_a_golden_false_positive_when_its_part_is_built_then_it_is_the_gol
     expected = _golden(case)["page"]
     assert json.loads(json.dumps(part)) == {key: expected[key] for key in part}
     assert list(part) == _golden(case)["keys"][len(COMMON_KEYS) :]
+
+
+# -- Specs: what every other page says (true positive, AMBIGUOUS, or no disposition) ---------------
+
+_TRUE_KEYS = ["bottom_line", "left", "fix", "fix_kind", "right", "footer"]
+
+
+def _true_part(report: str, avit: str = "", finding_id: str = "") -> dict:
+    finding = one_pager._select(report, one_pager._findings(report), avit, finding_id)
+    page = one_pager._facts(report, finding, avit)
+    head = one_pager._report_head(report)
+    return one_pager._true_positive_part(page, finding["body"], head, finding["title"])
+
+
+def test_given_a_conservative_default_when_the_true_positive_part_is_built_then_evidence_comes_first():
+    part = _true_part(CONSERVATIVE)
+    assert list(part) == _TRUE_KEYS
+    assert part["right"][0] == (
+        "Evidence still needed",
+        "Whether an upstream gateway caps the amount was not inspected.",
+    )
+    assert part["bottom_line"].startswith("Unconfirmed medium-severity finding at refund.py:30")
+
+
+def test_given_a_fix_without_code_when_the_true_positive_part_is_built_then_it_is_prose_only():
+    part = _true_part(CONSERVATIVE)
+    assert (part["fix"], part["fix_kind"]) == ([], "")
+    assert part["right"][1] == (
+        "Proposed fix (not applied)",
+        "Read the refundable amount from the stored order and reject any request above it.",
+    )
+    assert not part["bottom_line"].endswith("(code below).")
+    assert part["footer"] == _TRUE_FOOTER
+
+
+def test_given_a_diff_when_the_true_positive_part_is_built_then_its_file_headers_are_dropped():
+    part = _true_part(AMBIGUOUS)
+    assert list(part) == _TRUE_KEYS
+    assert part["fix_kind"] == "diff"
+    assert part["fix"] == ["-path = root / name", "+path = safe_join(root, name)"]
+    assert part["right"][0][0] == "How to apply the fix"
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["fp-review-fp-001", "live-shape", "stress", "conservative-prose-fix", "ambiguous", "hostile"],
+)
+def test_given_a_golden_true_positive_when_its_part_is_built_then_it_is_the_goldens_tail(case):
+    report, avit, finding_id = CASES[case]
+    part = _true_part(report, avit, finding_id)
+    expected = _golden(case)
+    assert list(part) == expected["keys"][len(COMMON_KEYS) :] == _TRUE_KEYS
+    assert json.loads(json.dumps(part)) == {key: expected["page"][key] for key in part}
+
+
+def test_given_no_finding_heading_when_summarised_then_no_findings_is_raised_with_the_reason():
+    with pytest.raises(
+        one_pager.NoFindings, match="^The report has no structured finding to summarize$"
+    ):
+        one_pager.summary("# Finding Review: Empty\n\nNo findings.\n")

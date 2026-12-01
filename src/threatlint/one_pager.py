@@ -554,66 +554,79 @@ def _false_positive_part(body: str, location: str) -> dict:
     return part
 
 
+def _true_positive_part(page: dict, body: str, head: str, title: str) -> dict:
+    """bottom_line, left, fix, fix_kind, right and footer for any page that is not a false positive: the risk,
+    the proposed fix and its acceptance criteria. `page` holds the facts from _facts."""
+    location = page["location"]
+    part: dict = {}
+    impact = _section(body, "Finding and impact")
+    # **Impact.** may be its own line, which ends the Finding and impact section, so search the whole finding.
+    subsection = _subsection(impact, "Impact") or _subsection(body, "Impact")
+    exploit = _section(body, "Exploit path")
+    consequences = _consequences(subsection, impact, exploit, _field(head, "Risk and decision"))
+    if not consequences and not _prose(
+        impact
+    ):  # No impact text at all: look anywhere in the finding.
+        consequences = _consequences(body)
+    risk = subsection or (
+        "\n".join(f"- {sentence}" for sentence in consequences) if consequences else impact
+    )
+    fix = _section(body, "Proposed fix patch") + "\n" + _section(body, "Proposed Fix")
+    fix_kind, fix_lines = _fix_code(
+        fix, location.rsplit(":", 1)[-1].split("-")[0] if ":" in location else ""
+    )
+    fix_prose = re.sub(r"^\s*\([^()]*\)\.?\s*", "", _prose(fix, 600))
+    part["bottom_line"] = _bottom_line(
+        page,
+        title,
+        location,
+        consequences[0] if consequences else subsection or _unlabelled(impact),
+        fix_prose,
+        bool(fix_lines),
+    )
+    part["left"] = [
+        ("What is at risk", _prose(risk, 460)),
+        (
+            "Why this is a true positive",
+            _prose(_section(body, "Assessment and alternative interpretation"), 340),
+        ),
+    ]
+    part["fix"] = _clip_code("\n".join(fix_lines), 16) if fix_lines else []
+    part["fix_kind"] = fix_kind
+    part["right"] = [
+        (
+            "How to apply the fix" if fix_lines else "Proposed fix (not applied)",
+            _prose(fix_prose, 220 if fix_lines else 320),
+        ),
+        ("Done when", _prose(_section(body, "Acceptance Criteria"), 320)),
+        ("Tests to add (not run)", _prose(_section(body, "Regression Tests"), 260)),
+    ]
+    if page["basis"] == "CONSERVATIVE DEFAULT":
+        part["right"].insert(
+            0, ("Evidence still needed", _prose(_section(body, "Blocking Evidence"), 280))
+        )
+    part["footer"] = "Analysis only: no code was changed and the proposed tests were not run."
+    return part
+
+
 def summary(report: str, avit: str = "", finding_id: str = "") -> dict:
-    """The page model for one finding: what the one-pager says, independent of layout."""
+    """The page model for one finding: what the one-pager says, independent of layout.
+
+    Its keys, in this order, are the 15 facts from _facts (false_positive, disposition, id, title, avit,
+    severity, confidence, basis, owner, effort, repository, location, rule, reviewed, code), then
+    bottom_line, left, fix, fix_kind (only on a page that is not a false positive), right and footer.
+    render() draws it."""
     findings = _findings(report)
     if not findings:
         raise NoFindings("The report has no structured finding to summarize")
     finding = _select(report, findings, avit, finding_id)
-    body = finding["body"]
-    head = _report_head(report)
     page = _facts(report, finding, avit)
-    false_positive, location = page["false_positive"], page["location"]
-    if false_positive:
-        page.update(_false_positive_part(body, location))
+    if page["false_positive"]:
+        page.update(_false_positive_part(finding["body"], page["location"]))
     else:
-        impact = _section(body, "Finding and impact")
-        # **Impact.** may be its own line, which ends the Finding and impact section, so search the whole finding.
-        subsection = _subsection(impact, "Impact") or _subsection(body, "Impact")
-        exploit = _section(body, "Exploit path")
-        consequences = _consequences(subsection, impact, exploit, _field(head, "Risk and decision"))
-        if not consequences and not _prose(
-            impact
-        ):  # No impact text at all: look anywhere in the finding.
-            consequences = _consequences(body)
-        risk = subsection or (
-            "\n".join(f"- {sentence}" for sentence in consequences) if consequences else impact
+        page.update(
+            _true_positive_part(page, finding["body"], _report_head(report), finding["title"])
         )
-        fix = _section(body, "Proposed fix patch") + "\n" + _section(body, "Proposed Fix")
-        fix_kind, fix_lines = _fix_code(
-            fix, location.rsplit(":", 1)[-1].split("-")[0] if ":" in location else ""
-        )
-        fix_prose = re.sub(r"^\s*\([^()]*\)\.?\s*", "", _prose(fix, 600))
-        page["bottom_line"] = _bottom_line(
-            page,
-            finding["title"],
-            location,
-            consequences[0] if consequences else subsection or _unlabelled(impact),
-            fix_prose,
-            bool(fix_lines),
-        )
-        page["left"] = [
-            ("What is at risk", _prose(risk, 460)),
-            (
-                "Why this is a true positive",
-                _prose(_section(body, "Assessment and alternative interpretation"), 340),
-            ),
-        ]
-        page["fix"] = _clip_code("\n".join(fix_lines), 16) if fix_lines else []
-        page["fix_kind"] = fix_kind
-        page["right"] = [
-            (
-                "How to apply the fix" if fix_lines else "Proposed fix (not applied)",
-                _prose(fix_prose, 220 if fix_lines else 320),
-            ),
-            ("Done when", _prose(_section(body, "Acceptance Criteria"), 320)),
-            ("Tests to add (not run)", _prose(_section(body, "Regression Tests"), 260)),
-        ]
-        if page["basis"] == "CONSERVATIVE DEFAULT":
-            page["right"].insert(
-                0, ("Evidence still needed", _prose(_section(body, "Blocking Evidence"), 280))
-            )
-        page["footer"] = "Analysis only: no code was changed and the proposed tests were not run."
     return page
 
 
