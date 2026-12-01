@@ -73,24 +73,20 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
   const publicScan = scan => structuredClone(scan);
   const event = (scan, message) => scan.events.push({ at: Date.now(), message });
   function finish(scan, result, scope) {
-    // Secrets are replaced inside string values only, so a short credential or one equal to a key ('1',
-    // 'status') cannot rewrite numbers, booleans or the keys this function reads.
+    // Each credential value is replaced in one pass, longest first, inside string values only. Keys, numbers and
+    // booleans are never touched, and neither is a request id: ids are the bridge's own request indexes.
     const secrets = scopeSecrets(scope);
     const redact = value => redactValues(value, secrets);
-    // The raw identities key the observed responses by the scope's own path and label, which the lookups
-    // below read; a credential that also appears in a path or label would otherwise make every lookup miss.
+    // A response is joined to its identity by its raw id only, read before redaction. The raw identity keys the
+    // observed responses by the scope's own path and label, which the lookups below read; a credential that also
+    // appears in a path or label would otherwise make every lookup miss.
     const identities = result.identities;
     const responseIds = (result.responses || []).map(response => response?.id);
     result = redact(result);
-    // The one exception: result.identities is keyed by request ids, which are data, and response.id may
-    // arrive redacted by the bridge, so each key is also matched in its redacted form.
-    const byRedactedId = new Map(
-      Object.entries(identities ?? {}).map(([key, item]) => [withoutSecrets(key, secrets), item]),
-    );
-    const identityAt = (index, id) =>
-      (Object.hasOwn(identities, String(responseIds[index]))
-        ? identities[responseIds[index]]
-        : byRedactedId.get(id)) || {};
+    const identityAt = index =>
+      Object.hasOwn(identities, String(responseIds[index]))
+        ? identities[responseIds[index]] || null
+        : null;
     scan.coverage.cleanup = result.cleanup;
     scan.coverage.isolation = result.isolation;
     scan.coverage.tests = result.tests;
@@ -100,9 +96,12 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
         ...finding,
         id: `RT-${String(scan.findings.length + 1).padStart(3, '0')}`,
       });
+    let unmatched = 0;
     for (const [index, response] of (result.responses || []).entries()) {
-      const raw = identityAt(index, response.id);
-      const identity = redact(raw);
+      // A response whose id finds no identity is attributed to no one: no identity, no path, no comparison.
+      const raw = identityAt(index);
+      if (!raw) unmatched++;
+      const identity = raw ? redact(raw) : {};
       const headers = Object.fromEntries(
         (response.headers || []).map(([key, value]) => [key.toLowerCase(), redactText(value)]),
       );
@@ -117,10 +116,11 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
       // Bodies and auth headers never enter the public snapshot. Findings contain bounded, redacted observations.
       scan.requests.push(record);
       // Keyed by the raw scope label and path, never published; the body stored here is redacted.
-      observed.set(`${raw.identity}|${raw.path}`, {
-        status: response.status,
-        body: response.body || '',
-      });
+      if (raw)
+        observed.set(`${raw.identity}|${raw.path}`, {
+          status: response.status,
+          body: response.body || '',
+        });
       scan.nodes.push({
         id: record.id,
         kind: 'response',
@@ -137,6 +137,13 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
           findingFor(finding);
         }
     }
+    // One bounded line, so a gap in the comparisons is visible instead of silent.
+    if (unmatched)
+      event(
+        scan,
+        `${unmatched} of ${result.responses.length} sandbox responses could not be matched to a request; ` +
+          'their comparisons were skipped',
+      );
     for (const item of scope.assertions) {
       const anon = observed.get(`anonymous|${item.path}`);
       if (anon && !item.expected.includes(anon.status))

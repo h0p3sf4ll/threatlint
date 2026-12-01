@@ -742,30 +742,44 @@ describe('Feature: sandbox redaction keeps escaped credentials out and request i
     );
   });
 
-  for (const [label, responseId] of [
-    ['has not redacted it', `req-${ESCAPED.primary}`],
-    ['already redacted it', 'req-<redacted credential>'],
-  ]) {
-    it(`Scenario: Given a request id that contains the credential and a bridge that ${label} when the result arrives then the response finds its identity and path`, async () => {
-      const { runtime, children } = harness();
-      const { id } = await runtime.start(config({ ...ESCAPED_SCOPE, roles: [] }));
-      complete(
-        children[0],
-        result({
-          responses: [{ id: responseId, status: 200, headers: [], body: 'ok', elapsed_ms: 12 }],
-          identities: { [`req-${ESCAPED.primary}`]: { path: '/api/account', identity: 'primary' } },
-        }),
-      );
-      const scan = runtime.get(id);
-      assert.equal(scan.status, 'complete');
-      assert.deepEqual(
-        { path: scan.requests[0].path, identity: scan.requests[0].identity },
-        { path: '/api/account', identity: 'primary' },
-      );
-      assert.equal(scan.nodes[0].label, '/api/account · 200');
-      assert.equal(JSON.stringify(scan).includes(ESCAPED.primary), false);
+  const credentialId = responseId =>
+    result({
+      responses: [{ id: responseId, status: 200, headers: [], body: 'ok', elapsed_ms: 12 }],
+      identities: { [`req-${ESCAPED.primary}`]: { path: '/api/account', identity: 'primary' } },
     });
-  }
+
+  it('Scenario: Given a request id that contains the credential and a bridge that has not redacted it when the result arrives then the response finds its identity and path', async () => {
+    const { runtime, children } = harness();
+    const { id } = await runtime.start(config({ ...ESCAPED_SCOPE, roles: [] }));
+    complete(children[0], credentialId(`req-${ESCAPED.primary}`));
+    const scan = runtime.get(id);
+    assert.equal(scan.status, 'complete');
+    assert.deepEqual(
+      { path: scan.requests[0].path, identity: scan.requests[0].identity },
+      { path: '/api/account', identity: 'primary' },
+    );
+    assert.equal(scan.nodes[0].label, '/api/account · 200');
+    assert.equal(JSON.stringify(scan).includes(ESCAPED.primary), false);
+  });
+
+  it('Scenario: Given a request id the bridge has already redacted when the result arrives then the response is attributed to no identity and one event says it was not matched', async () => {
+    const { runtime, children } = harness();
+    const { id } = await runtime.start(config({ ...ESCAPED_SCOPE, roles: [] }));
+    complete(children[0], credentialId('req-<redacted credential>'));
+    const scan = runtime.get(id);
+    assert.equal(scan.status, 'complete');
+    assert.deepEqual(
+      [Object.hasOwn(scan.requests[0], 'path'), Object.hasOwn(scan.requests[0], 'identity')],
+      [false, false],
+    );
+    assert.deepEqual(
+      scan.events.map(item => item.message),
+      [
+        '1 of 1 sandbox responses could not be matched to a request; their comparisons were skipped',
+      ],
+    );
+    assert.equal(JSON.stringify(scan).includes(ESCAPED.primary), false);
+  });
 });
 
 describe('Feature: a short credential or one equal to a key never changes the result structure', () => {
@@ -785,11 +799,24 @@ describe('Feature: a short credential or one equal to a key never changes the re
       isolation: 'observed 1 container',
       ...extra,
     });
-  for (const [label, ids] of [
-    ['has not redacted it', ['0', '1']],
-    ['already redacted the response id', ['0', '<redacted credential>']],
+  for (const [label, ids, second, events] of [
+    [
+      'has not redacted it',
+      ['0', '1'],
+      { route: '/b', identity: 'primary', statusCode: 200, elapsedMs: 12 },
+      [],
+    ],
+    // Ids are the bridge's own request indexes: a redacted one matches no request and is reported, not guessed.
+    [
+      'already redacted the response id',
+      ['0', '<redacted credential>'],
+      { route: undefined, identity: undefined, statusCode: 200, elapsedMs: 12 },
+      [
+        '1 of 2 sandbox responses could not be matched to a request; their comparisons were skipped',
+      ],
+    ],
   ]) {
-    it(`Scenario: Given a one-character header secret and a bridge that ${label} when the result arrives then numbers, keys and ids keep their shape`, async () => {
+    it(`Scenario: Given a one-character header secret and a bridge that ${label} when the result arrives then numbers and keys keep their shape and each response is joined by its raw id`, async () => {
       const { runtime, children } = harness();
       const { id } = await runtime.start(config({ auth: VALID_AUTH.headers, paths: ['/a', '/b'] }));
       complete(children[0], twoPaths(ids));
@@ -804,10 +831,11 @@ describe('Feature: a short credential or one equal to a key never changes the re
           statusCode,
           elapsedMs,
         })),
-        [
-          { route: '/a', identity: 'primary', statusCode: 200, elapsedMs: 12 },
-          { route: '/b', identity: 'primary', statusCode: 200, elapsedMs: 12 },
-        ],
+        [{ route: '/a', identity: 'primary', statusCode: 200, elapsedMs: 12 }, second],
+      );
+      assert.deepEqual(
+        scan.events.map(item => item.message),
+        events,
       );
     });
   }
@@ -1072,10 +1100,8 @@ describe('Feature: a sandbox response is joined to its identity by its raw reque
     );
   });
 
-  // Defect, pinned as it is today: finish() falls back to matching an identity key in its redacted form, so ids
-  // '1' and '2', both redacted to the marker, resolve to one identity. The reader's observation is overwritten by
-  // the anonymous one and the role comparison is skipped, silently.
-  it('Scenario: Given two digit credentials and a bridge that has redacted the request ids when the result arrives then two responses resolve to one identity and the role comparison is lost', async () => {
+  // Until the bridge stops redacting ids, a redacted id is a response that matches no request.
+  it('Scenario: Given two digit credentials and a bridge that has redacted the request ids when the result arrives then those two responses are attributed to no one and one event says their comparisons were skipped', async () => {
     const { runtime, children } = harness();
     const { id } = await runtime.start(config(DIGIT_SCOPE));
     const marker = '<redacted credential>';
@@ -1083,16 +1109,22 @@ describe('Feature: a sandbox response is joined to its identity by its raw reque
     const scan = runtime.get(id);
     assert.equal(scan.status, 'complete');
     assert.deepEqual(
-      scan.requests.map(request => request.identity),
-      ['primary', 'anonymous', 'anonymous'],
+      scan.requests.map(request => [request.identity, request.path]),
+      [
+        ['primary', '/admin/users'],
+        [undefined, undefined],
+        [undefined, undefined],
+      ],
     );
     assert.equal(
       scan.findings.some(finding => finding.rule.startsWith('RT-AUTHZ')),
       false,
     );
-    assert.equal(
-      scan.events.some(item => UNMATCHED.test(item.message)),
-      false,
+    assert.deepEqual(
+      scan.events.map(item => item.message),
+      [
+        '2 of 3 sandbox responses could not be matched to a request; their comparisons were skipped',
+      ],
     );
   });
 });
