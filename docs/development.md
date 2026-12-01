@@ -102,6 +102,57 @@ Installation and uninstall own those shipped files while preserving custom scrip
 Small cohesive modules such as `models.py`, `skills.py`, `ide.py`, and
 `setup_wizard.py` need no artificial extra layers.
 
+## Layers and the architecture tests
+
+Tests read the import graph, so a cycle or a cross-layer import fails with
+the rule, the edge as `file:line`, and the allowlist entry to change.
+
+`web/tests/architecture.test.cjs` parses `web/lib/**`, `server.js`,
+`web-server.cjs`, `profile-worker.cjs` and `desktop/*.cjs` with acorn. Every
+`require()` and `import()` is an edge: eager when it runs while the module
+loads, lazy when it sits inside a function (a default parameter included).
+A JSON require is data, not an edge. The test reads files, not git.
+
+| Workbench layer | Files (relative to `web/`) | May require |
+| --- | --- | --- |
+| Entry | everything outside `lib/`: `server.js`, `web-server.cjs`, `profile-worker.cjs`, `desktop/*.cjs` | anything |
+| Transport | `lib/routes/**`, `lib/gateway/**`, `lib/mcp.cjs`, `lib/mcp-*.cjs`, `lib/http.cjs`, `lib/socket.cjs`, `lib/management-gateway.cjs` | domain modules, Express, ws, zod, the MCP SDK, Auth0 |
+| Domain | every other file under `lib/`, including new ones | domain modules and other packages, but no transport package and no route module |
+| Kernel leaf | `lib/atomic-file.cjs`, `lib/child-lifecycle.cjs`, `lib/concurrency.cjs`, `lib/http.cjs`, `lib/prompt-cache.cjs` | Node built-ins only |
+
+Strict rules, with no exceptions:
+
+- The graph of eager edges has no cycle.
+- Kernel leaves require only Node built-ins.
+- Every `require()` and `import()` names a string literal, and every
+  relative require names a scanned file, extension included.
+- Domain modules never require `express`, `ws`, `zod`,
+  `@modelcontextprotocol/*` or `@auth0/*`.
+
+Ratcheted rules, each with an allowlist in the test:
+
+- The cycles counted with lazy edges must equal `ALLOWED_CYCLES`. Today
+  there is one: `servicenow.cjs` and the six family modules that load on
+  first use and read its constants back.
+- Only entry files and `lib/management-gateway.cjs` require route modules.
+  `ALLOWED_ROUTE_EDGES` lists the two lazy requires in
+  `lib/mcp-workflows.cjs` that reuse the design-input and scan-import parsers.
+
+<!-- PYTHON LAYER TABLE: the Python half of layering-fitness adds it here, with tests/test_architecture.py. -->
+
+The allowlists only shrink:
+
+- Every entry states its reason. Adding one is a design change, and its
+  commit says why.
+- An entry whose cycle shrank or whose edge is gone fails as stale. The
+  failure prints the whole replacement block; paste it so the gain is kept.
+- A module produced by a verbatim split or rename of a member replaces that
+  member in the same commit.
+- A split's pieces import their siblings, not the facade they came from.
+- A new module is domain by default. A new transport module or kernel leaf
+  is added to `layerOf` or `KERNEL_LEAVES` in the commit that creates it,
+  because the test cannot tell a file's role from its name.
+
 ## Find the right source
 
 The new platform boundaries are documented in [Security platform](security-platform.md).
