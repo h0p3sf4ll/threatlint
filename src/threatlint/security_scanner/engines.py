@@ -284,7 +284,11 @@ def _run(args: list[str], root: str, env: dict):
 
 
 def _run_semgrep(root: str, profile: dict | None = None):
-    """Semgrep adapter: its own environment copy is the only one that receives its token."""
+    """Semgrep adapter: adds the resolved token and Semgrep settings to its own tool_env() copy.
+
+    An exported SEMGREP_APP_TOKEN still reaches every engine, because tool_env() copies the
+    whole environment; see the tool_env defect pin in tests/test_scanner_engine_run_pins.py.
+    """
     from threatlint import semgrep_engine, semgrep_platform
     from threatlint.tls import tool_env
 
