@@ -180,3 +180,57 @@ describe('desktop user PATH', () => {
     );
   });
 });
+
+describe('Feature: the desktop learns whether the login shell answered', () => {
+  it('Scenario: Given a POSIX desktop whose login shell answers, when the user PATH is adopted, then onLoginShell receives that PATH and the merge is unchanged', () => {
+    for (const platform of ['darwin', 'linux']) {
+      const reports = [];
+      const env = { PATH: '/usr/bin' };
+      const adopted = adoptUserPath({
+        env,
+        platform,
+        spawnSyncImpl: shellSays('noise\n__PATH__/opt/tools:/usr/bin__END__\nbye'),
+        onLoginShell: found => reports.push(found),
+      });
+      assert.deepEqual(reports, ['/opt/tools:/usr/bin'], platform);
+      assert.equal(adopted, '/opt/tools:/usr/bin:/opt/homebrew/bin:/usr/local/bin');
+      assert.equal(env.PATH, adopted);
+    }
+  });
+
+  it('Scenario: Given a POSIX login shell that fails or times out, when the user PATH is adopted, then onLoginShell receives an empty string', () => {
+    for (const result of [
+      {},
+      { stdout: null },
+      { stdout: '__PATH__/partial', error: new Error('ETIMEDOUT') },
+    ]) {
+      const reports = [];
+      adoptUserPath({
+        env: { PATH: '/usr/bin' },
+        platform: 'darwin',
+        spawnSyncImpl: () => result,
+        onLoginShell: found => reports.push(found),
+      });
+      assert.deepEqual(reports, ['']);
+    }
+  });
+
+  it('Scenario: Given Windows, when the user PATH is adopted, then no login shell starts and onLoginShell is never called', () => {
+    const reports = [];
+    const commands = [];
+    adoptUserPath({
+      env: { PATH: 'D:/Tools' },
+      platform: 'win32',
+      spawnSyncImpl: command => {
+        commands.push(command);
+        return { status: 0, stdout: '' };
+      },
+      onLoginShell: found => reports.push(found),
+    });
+    assert.deepEqual(reports, []);
+    assert.equal(
+      commands.some(command => /sh$/.test(command)),
+      false,
+    );
+  });
+});

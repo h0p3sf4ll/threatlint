@@ -113,12 +113,17 @@ function loginShellPath({
   return /__PATH__(.*?)__END__/s.exec(probe.stdout || '')?.[1]?.trim() || '';
 }
 
-/** The user's PATH: login shell entries first, then the inherited ones and common install dirs, without duplicates. */
-function userPath({ env = process.env, platform = process.platform, ...probe } = {}) {
+/**
+ * The user's PATH: login shell entries first, then the inherited ones and common install dirs, without duplicates.
+ * On macOS and Linux, onLoginShell(found) learns what the login shell answered ('' when it failed or timed out).
+ */
+function userPath({ env = process.env, platform = process.platform, onLoginShell, ...probe } = {}) {
   if (platform === 'win32') return windowsUserPath({ env, ...probe });
   // The supplied platform owns PATH syntax; it may differ from this process's host in tests.
   const delimiter = path.posix.delimiter;
-  const entries = [loginShellPath(probe), env.PATH, ...COMMON_DIRS]
+  const login = loginShellPath(probe);
+  onLoginShell?.(login);
+  const entries = [login, env.PATH, ...COMMON_DIRS]
     .filter(Boolean)
     .flatMap(value => value.split(delimiter));
   return [...new Set(entries.filter(Boolean))].join(delimiter);
