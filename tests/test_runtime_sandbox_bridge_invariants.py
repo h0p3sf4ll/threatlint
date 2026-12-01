@@ -123,7 +123,9 @@ def test_given_a_one_character_credential_when_the_bridge_runs_then_numbers_and_
         {"id": "1", "status": 404, "elapsed_ms": 1, "body": "missing"},
     ]
     auth = {"type": "api-key", "name": "X-Key", "value": "1", "location": "header"}
-    result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
+    config = scan_config(tmp_path, auth)
+    config["paths"] = ["/a", "/b"]  # the bridge issues ids "0" and "1"
+    result = bridge.run(config, provider=ScriptedProvider(responses))
     assert result["responses"] == [
         {"id": "0", "status": 201, "headers": [], "body": f"created {REDACTED}"},
         {"id": "1", "status": 404, "elapsed_ms": 1, "body": "missing"},
@@ -149,7 +151,9 @@ def test_given_an_id_nested_inside_a_response_when_the_bridge_runs_then_only_the
     # Only the response's own top-level id is the bridge's request index: an id inside a body is data.
     responses = [{"id": "1", "status": 200, "body": {"id": "1", "items": [{"id": "x1"}]}}]
     auth = {"type": "api-key", "name": "X-Key", "value": "1", "location": "header"}
-    result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
+    config = scan_config(tmp_path, auth)
+    config["paths"] = ["/a", "/b"]  # the bridge issues ids "0" and "1"
+    result = bridge.run(config, provider=ScriptedProvider(responses))
     assert result["responses"] == [
         {
             "id": "1",
@@ -216,13 +220,33 @@ def test_given_a_credential_that_needs_json_escaping_when_echoed_then_the_body_a
     assert secret not in json.dumps(result, ensure_ascii=False)
 
 
-def test_given_a_response_id_that_contains_the_credential_when_the_bridge_runs_then_the_id_is_kept(
+def test_given_a_foreign_response_id_that_contains_the_credential_when_the_bridge_runs_then_the_id_is_redacted(
     tmp_path,
 ):
+    # Only an id the bridge issued itself is kept raw; any other id the provider returns is redacted like data.
     responses = [{"id": "id-token-synthetic-0", "status": 200, "headers": [], "body": "ok"}]
     auth = {"type": "bearer", "token": "token-synthetic"}
     result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
-    assert [response["id"] for response in result["responses"]] == ["id-token-synthetic-0"]
+    assert [response["id"] for response in result["responses"]] == [f"id-{REDACTED}-0"]
+    assert "token-synthetic" not in json.dumps(result)
+
+
+@pytest.mark.parametrize(
+    ("foreign", "expected"),
+    [
+        (["token-synthetic"], [REDACTED]),
+        ({"token": "token-synthetic"}, {"token": REDACTED}),
+    ],
+    ids=["list", "object"],
+)
+def test_given_a_non_string_response_id_that_holds_the_credential_when_the_bridge_runs_then_it_is_redacted(
+    tmp_path, foreign, expected
+):
+    responses = [{"id": foreign, "status": 200, "headers": [], "body": "ok"}]
+    auth = {"type": "bearer", "token": "token-synthetic"}
+    result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
+    assert [response["id"] for response in result["responses"]] == [expected]
+    assert "token-synthetic" not in json.dumps(result)
 
 
 @pytest.mark.parametrize("where", ["primary", "role"])

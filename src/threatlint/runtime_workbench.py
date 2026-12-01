@@ -93,9 +93,9 @@ def redact(value, secrets):
     overlapping ones included, and each run of overlapping occurrences becomes one marker, so no secret keeps a
     visible head or tail when another one overlaps it; occurrences that only touch stay separate markers. Inside
     string values only: keys, numbers, booleans and None are never touched, so a short credential or one that
-    equals a key ('1', 'status', 'body') cannot rewrite the structure the Workbench reads. Neither is a request id:
-    ids are the bridge's own request indexes, and redact_responses keeps each response's top-level 'id' as it was.
-    web/lib/runtime-sandbox.cjs follows the same rule."""
+    equals a key ('1', 'status', 'body') cannot rewrite the structure the Workbench reads; web/lib/runtime-sandbox.cjs
+    follows the same rule. A response's top-level 'id' is a value like any other here: redact_responses keeps it as
+    the provider returned it only when it is one of the bridge's own request indexes."""
     # An empty secret would match everywhere, so only nonempty secrets are searched for.
     needles = {secret for secret in secrets if secret}
 
@@ -118,17 +118,21 @@ def redact(value, secrets):
     return walk(value)
 
 
-def redact_responses(responses, secrets):
-    """redact(responses, secrets), with each response's own top-level 'id' kept as the bridge numbered it.
+def redact_responses(responses, secrets, identities):
+    """redact(responses, secrets), with each response's own top-level 'id' kept as the provider returned it only when
+    it is one of the bridge's own request indexes (a string key of identities).
 
     The Workbench joins a response to its identity by that raw id, so a credential that is a digit string ('1')
-    must not rewrite it. Only that field is kept: an 'id' nested inside a body or a header is data and is redacted
-    like any string."""
+    must not rewrite it. Any other top-level id, of any type, stays as the redaction walk left it, so a credential
+    inside a foreign id is redacted. An 'id' nested inside a body or a header is data and is redacted like any
+    string."""
     redacted = redact(responses, secrets)
     if not isinstance(responses, list):
         return redacted
     return [
-        {**clean, "id": raw["id"]} if isinstance(raw, dict) and "id" in raw else clean
+        {**clean, "id": raw["id"]}
+        if isinstance(raw, dict) and isinstance(raw.get("id"), str) and raw["id"] in identities
+        else clean
         for raw, clean in zip(responses, redacted)
     ]
 
@@ -205,7 +209,7 @@ def run(config: dict, *, provider=None, progress=lambda stage: None) -> dict:
         # An application may echo only the encoded pair of a Basic Authorization, not the whole header value.
         secrets += [form for profile in profiles for form in encoded_pairs(profile["auth"])]
         result = {
-            "responses": redact_responses(json.loads(json.dumps(responses)), secrets),
+            "responses": redact_responses(json.loads(json.dumps(responses)), secrets, identities),
             "identities": identities,
             "tests": {"status": (tests or {}).get("tests", {}).get("status", "not recorded")},
             "isolation": "Docker internal network; bounded resources; no host mounts",
