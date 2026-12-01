@@ -249,8 +249,62 @@ def _resolver_table_reads(source: str) -> list[str]:
 def test_given_the_run_context_source_when_scanned_then_the_resolver_table_is_never_read_with_a_default():
     source = (ROOT / "src" / "threatlint" / "run_context.py").read_text(encoding="utf-8")
     # One read, `_RESOLVERS[spec.name](...)` after the registry lookup: no .get, no membership fallback such as
-    # `_RESOLVERS[x] if x in _RESOLVERS else _resolve_lmstudio`, and no try that turns a KeyError into a default.
+    # `_RESOLVERS[x] if x in _RESOLVERS else _resolve_lmstudio`, and no try, try/except* or with block that turns
+    # a KeyError into a default. Any with block anywhere in the function that reads the table counts as such a
+    # guard, on purpose: the gate cannot tell contextlib.suppress(KeyError) from a harmless context manager.
     assert _resolver_table_reads(source) == ["call"]
+
+
+def _holder(source: str) -> str:
+    """The name of the one function in run_context.py that reads _RESOLVERS."""
+    tree = ast.parse(source)
+    return next(
+        function.name
+        for function in ast.walk(tree)
+        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and any(isinstance(n, ast.Name) and n.id == "_RESOLVERS" for n in ast.walk(function))
+    )
+
+
+def _calls_to(name: str, source: str) -> tuple[int, list[str]]:
+    """(how many calls name `name`, the unparsed ones a try, try/except* or with block wraps).
+
+    A call counts as `name(...)` or `module.name(...)`. Unlike the read itself, a caller is refused only when the
+    call sits inside a guard block of its own function: cmd_run holds unrelated try blocks around other work."""
+    tree = ast.parse(source)
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    total, wrapped = 0, []
+    for node in ast.walk(tree):
+        func = node.func if isinstance(node, ast.Call) else None
+        if not (
+            (isinstance(func, ast.Name) and func.id == name)
+            or (isinstance(func, ast.Attribute) and func.attr == name)
+        ):
+            continue
+        total += 1
+        ancestor = parents.get(node)
+        while ancestor is not None and not isinstance(
+            ancestor, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+        ):
+            if isinstance(ancestor, GUARDS):
+                wrapped.append(ast.unparse(node))
+                break
+            ancestor = parents.get(ancestor)
+    return total, wrapped
+
+
+def test_given_the_run_context_and_cli_sources_when_scanned_then_no_caller_wraps_the_resolver_read_in_a_guard():
+    # A fallback in a caller (`try: return _resolve_provider(...) except KeyError: return _resolve_lmstudio(...)`)
+    # turns a missing resolver into a default as surely as one beside the read.
+    package = ROOT / "src" / "threatlint"
+    holder = _holder((package / "run_context.py").read_text(encoding="utf-8"))
+    assert holder == "_resolve_provider"
+    seen = 0
+    for module in ("run_context.py", "cli.py"):
+        total, wrapped = _calls_to(holder, (package / module).read_text(encoding="utf-8"))
+        assert wrapped == [], module
+        seen += total
+    assert seen >= 2  # cli's wrapper calls run_context's, and cmd_run calls the wrapper
 
 
 @pytest.fixture
