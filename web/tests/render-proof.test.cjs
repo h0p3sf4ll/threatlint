@@ -17,6 +17,7 @@ const pages = require('./helpers/render-proof/pages.cjs');
 const {
   parseArgs,
   readingAllowList,
+  browserExecutable,
   browserAllowance,
   withBrowser,
   endByHandle,
@@ -469,6 +470,37 @@ describe('Feature: the rendering proof allows only the processes each stage need
     assert.deepEqual(readingAllowList(parseArgs(['--base', 'abc123'])), ['git']);
     assert.deepEqual(readingAllowList(parseArgs(['--base-dir', 'x'])), []);
     assert.deepEqual(readingAllowList(parseArgs(['--check'])), []);
+  });
+
+  it('Scenario: Given THREATLINT_BROWSER_EXECUTABLE naming a program that is not chrome, chrome-headless-shell, headless_shell or chromium when the browser is chosen then it is a usage error that names the path', t => {
+    const dir = temporary(t, 'render-proof-browser-');
+    for (const name of ['semgrep', 'node.exe', 'chrome-sandbox', 'chromedriver', 'cmd.exe', 'sh']) {
+      const file = path.join(dir, name);
+      fs.writeFileSync(file, '');
+      assert.throws(
+        () => browserExecutable({ THREATLINT_BROWSER_EXECUTABLE: file }),
+        error =>
+          error.constructor.name === 'UsageError' &&
+          error.message.includes(file) &&
+          /not a Chromium browser/.test(error.message),
+        name,
+      );
+    }
+  });
+
+  it('Scenario: Given THREATLINT_BROWSER_EXECUTABLE naming chrome, chrome-headless-shell, headless_shell or chromium in any letter case or with .exe when the browser is chosen then that path is used', t => {
+    const dir = temporary(t, 'render-proof-browser-');
+    for (const name of [
+      'chrome',
+      'CHROME.EXE',
+      'chrome-headless-shell',
+      'headless_shell',
+      'Chromium',
+    ]) {
+      const file = path.join(dir, name);
+      fs.writeFileSync(file, '');
+      assert.equal(browserExecutable({ THREATLINT_BROWSER_EXECUTABLE: file }), file, name);
+    }
   });
 
   it("Scenario: Given the browser executable when the browser stage's allow-list is made then it holds only that file and no tree kill, on every platform", () => {

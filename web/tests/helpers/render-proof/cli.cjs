@@ -46,6 +46,7 @@ const pages = require('./pages.cjs');
 const fixtures = require('./fixtures.cjs');
 const mutations = require('./mutations.cjs');
 const { render, differingPixels } = require('./run.cjs');
+const { programName } = require('../program-name.cjs');
 
 const WEB = path.resolve(__dirname, '..', '..', '..');
 
@@ -111,12 +112,27 @@ function parseArgs(argv) {
   return options;
 }
 
-/** The browser executable: the headless shell Playwright installed, or the one the env names. */
-function browserExecutable() {
-  const { registry } = require('playwright-core/lib/coreBundle').registry;
+// The base names THREATLINT_BROWSER_EXECUTABLE may have, compared the way the guard names programs.
+const BROWSER_NAMES = ['chrome', 'chrome-headless-shell', 'headless_shell', 'chromium'];
+
+/**
+ * The browser executable: the headless shell Playwright installed, or the one the env names. The
+ * env's file goes on the guard's allow-list, so it must be a Chromium build by name; anything else
+ * is a usage error that names the path.
+ */
+function browserExecutable(env = process.env) {
+  const override = env.THREATLINT_BROWSER_EXECUTABLE;
+  if (override && !BROWSER_NAMES.includes(programName(override))) {
+    throw new UsageError(
+      `THREATLINT_BROWSER_EXECUTABLE names ${override}, which is not a Chromium browser: ` +
+        `its file must be named ${BROWSER_NAMES.join(', ')}`,
+    );
+  }
   const executablePath =
-    process.env.THREATLINT_BROWSER_EXECUTABLE ||
-    registry.findExecutable('chromium-headless-shell')?.executablePath('javascript');
+    override ||
+    require('playwright-core/lib/coreBundle')
+      .registry.registry.findExecutable('chromium-headless-shell')
+      ?.executablePath('javascript');
   if (!executablePath || !fs.existsSync(executablePath)) {
     throw new UsageError(
       'Chromium headless shell is not installed: run npx playwright install chromium (in web/), ' +
@@ -549,7 +565,15 @@ async function main(argv = process.argv.slice(2)) {
   }
 }
 
-module.exports = { parseArgs, readingAllowList, browserAllowance, withBrowser, endByHandle, main };
+module.exports = {
+  parseArgs,
+  readingAllowList,
+  browserExecutable,
+  browserAllowance,
+  withBrowser,
+  endByHandle,
+  main,
+};
 
 if (require.main === module) {
   main().then(code => {
