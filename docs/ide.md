@@ -105,12 +105,12 @@ line, whichever rule matched, and ends in `[redacted]`.
 **Limits:** line-oriented matching is not data-flow analysis. Files over 1,000,000 bytes, lines
 over 4,000 characters, unsupported types, and excluded build/vendor directories are skipped.
 `--staged` reads **working-tree contents** of staged filenames, not Git index blobs, with one
-exception: a file that Git staged through a path leading outside the repository (a Windows
-junction, or a folder since replaced by a link) is scanned from its staged content, and is named
-on standard error if Git cannot produce it. A staged link is never followed out of the
-repository, and a staged name that is a folder (a link to one, or a submodule) is not walked. An
-empty staged selection currently falls back to the current directory. A clean result is not
-approval.
+exception: a staged file that cannot be read where it is named is scanned from its staged content
+instead (it was deleted, its name is now a folder, or its path leads outside the repository
+through a Windows junction or a folder since replaced by a link), and is named on standard error
+if Git cannot produce that content. A staged link is never followed out of the repository, and a
+staged link to a folder or a submodule is not walked. An empty staged selection currently falls
+back to the current directory. A clean result is not approval.
 
 ## Suppression policy
 

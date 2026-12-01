@@ -238,6 +238,27 @@ def test_given_a_path_holding_control_characters_when_shown_in_a_message_then_ea
     assert cli._printable(name) == "conf/a?[2J?b?.env"
 
 
+def test_given_a_staged_secret_deleted_from_the_working_tree_when_guarded_then_the_staged_content_is_scanned(
+    repo, capsys
+):
+    _write(repo / "app.env", AWS_LINE)
+    _git("add", "app.env")
+    (repo / "app.env").unlink()
+
+    assert _guard(capsys) == (0, [("app.env", "TL-SECRET-AWS")])
+
+
+def test_given_a_staged_secret_whose_path_is_now_a_folder_when_guarded_then_the_staged_content_is_scanned(
+    repo, capsys
+):
+    _write(repo / "app.env", AWS_LINE)
+    _git("add", "app.env")
+    (repo / "app.env").unlink()
+    (repo / "app.env").mkdir()
+
+    assert _guard(capsys) == (0, [("app.env", "TL-SECRET-AWS")])
+
+
 def _junction(link, target):
     """A Windows directory junction, which Git for Windows treats as an ordinary folder."""
     import _winapi

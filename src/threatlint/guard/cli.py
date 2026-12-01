@@ -132,11 +132,12 @@ def _scan_staged() -> list[Finding] | None:
 
     - Names come from git with diff.relative off, so each one is relative to the repository root.
     - Away from the root each name is joined to it, so the staged file is read and not a namesake here.
-    - A path that leads outside the repository is never read: when git staged a regular file there (through a
-      Windows junction, or in a folder since swapped for a link), its staged content is scanned under that path,
-      and if git cannot produce that content the path is named on standard error.
-    - A name inside the repository that is a folder here (a link to one, or an embedded repository) is left out:
-      git stages no folders.
+    - A name that is a file inside the repository is read where it is: the working tree, not the index
+      (docs/ide.md).
+    - Any other name is not read from the working tree: the file is gone, the name is a folder now, or its path
+      leads outside the repository (through a Windows junction, or a folder since swapped for a link). When git
+      staged a regular file for it, that staged content is scanned under the same path; a staged link or
+      embedded repository has none. If git cannot produce the content, the path is named on standard error.
     - Nothing staged falls back to scanning the current directory (docs/ide.md).
     """
     try:
@@ -148,14 +149,14 @@ def _scan_staged() -> list[Finding] | None:
     if not staged:
         return scan_paths(["."], root=root)
     bounds = scanning._RootBounds(Path(root))
-    inside: list[str] = []
-    outside: list[tuple[str, str]] = []
+    readable: list[str] = []
+    staged_only: list[tuple[str, str]] = []
     for name, path in zip(names, staged):
-        if not bounds.contains(path):
-            outside.append((name, path))
-        elif not os.path.isdir(path):
-            inside.append(path)
-    return scan_paths(inside, root=root) + _scan_staged_blobs(outside, root)
+        if os.path.isfile(path) and bounds.contains(path):
+            readable.append(path)
+        else:
+            staged_only.append((name, path))
+    return scan_paths(readable, root=root) + _scan_staged_blobs(staged_only, root)
 
 
 def run_hook(stdin_text: str) -> int:
