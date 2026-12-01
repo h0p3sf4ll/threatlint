@@ -7,6 +7,7 @@
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const http = require('node:http');
 const { createWorkerProxy, relayedHeaders } = require('../lib/gateway/worker-proxy.cjs');
 
 const ORIGIN = new URL('http://127.0.0.1:4100');
@@ -118,6 +119,31 @@ describe('Feature: the worker proxy checks the session again after the lease', (
     assert.equal(res.headers['X-Threatlint-Auth'], 'required');
     assert.equal(calls.acquired, 1);
     assert.equal(calls.released, 1);
+  });
+
+  it('Scenario: Given an upgrade whose session is gone once the worker is leased when acquire returns then the socket gets 401, the lease is released once and no request reaches the worker', async t => {
+    // The first verification admits the upgrade; the second, after workers.acquire, finds no session.
+    let verified = 0;
+    const { calls, deps: options } = deps({
+      verifiedSession: async () => (++verified === 1 ? { user: { id: 'u1' } } : null),
+    });
+    const requests = [];
+    const request = http.request;
+    http.request = (...args) => {
+      requests.push(args);
+      return { on() {}, end() {} };
+    };
+    t.after(() => {
+      http.request = request;
+    });
+    const target = socket();
+    const req = { url: '/', headers: { origin: ORIGIN.origin } };
+    await createWorkerProxy(options).upgrade(req, target, Buffer.alloc(0));
+    assert.equal(target.written, refusal('401 Unauthorized'));
+    assert.equal(verified, 2);
+    assert.equal(calls.acquired, 1);
+    assert.equal(calls.released, 1);
+    assert.deepEqual(requests, []);
   });
 
   it('Scenario: Given a request whose client left while the worker was leased when acquire returns then the lease is released and nothing is answered', async () => {

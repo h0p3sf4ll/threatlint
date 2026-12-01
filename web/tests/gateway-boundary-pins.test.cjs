@@ -97,6 +97,7 @@ function openSocket(origin, cookie, route = '/') {
  * service is wrapped); options.beforeUserInfo(init) runs before
  * each Auth0 userinfo response; options.managementGate(url) may return a promise that holds a
  * Management call.
+ * options.now and options.sessionTtlMs are passed to createWebApp as the session clock and lifetime.
  */
 async function startGateway(t, options = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-gateway-boundary-'));
@@ -160,6 +161,8 @@ async function startGateway(t, options = {}) {
     directory,
     origin,
     mode: 'process',
+    ...(options.now ? { now: options.now } : {}),
+    ...(options.sessionTtlMs ? { sessionTtlMs: options.sessionTtlMs } : {}),
     companies: managed ? [] : COMPANIES,
     workers,
     adminSubjects: options.adminSubjects || ['github|boss'],
@@ -792,6 +795,26 @@ describe('Feature: the second check after the lease and the proxy failure paths'
     assert.equal(response.headers.get('x-threatlint-auth'), 'required');
     assert.deepEqual(gateway.seen.released, [alice.user.id]);
     assert.deepEqual(gateway.seen.http, []);
+  });
+
+  it('Scenario: Given a signed-in WebSocket upgrade whose session expires while workers.acquire is pending, when the second check runs, then the socket gets 401, the lease is released and the worker sees no upgrade', async t => {
+    const clock = { offset: 0 };
+    const gateway = await startGateway(t, {
+      sessionTtlMs: 60_000,
+      now: () => Date.now() + clock.offset,
+    });
+    const alice = await gateway.login('github|alice');
+    const held = gateway.hold(alice.user.id);
+    const pending = gateway.upgrade('/', { Cookie: alice.cookie, Origin: gateway.origin });
+    await held.entered;
+    clock.offset = 120_000;
+    held.release();
+    const response = await pending;
+    assert.equal(response.status, 401);
+    await eventually(() => gateway.seen.released.length > 0, 'the lease was never released');
+    // The real lease is idempotent; the second-check path and the socket close path may both call it.
+    assert.deepEqual([...new Set(gateway.seen.released)], [alice.user.id]);
+    assert.deepEqual(gateway.seen.upgrades, []);
   });
 
   it('Scenario: Given a WebSocket upgrade waiting in a slow workers.acquire, when its member is removed from the access store, then the 1 s sweep closes the socket before the lease resolves, and the lease is released once acquire returns', async t => {
