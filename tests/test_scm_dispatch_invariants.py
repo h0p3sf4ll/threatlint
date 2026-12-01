@@ -655,6 +655,35 @@ def test_given_the_server_the_operator_configured_when_checking_out_without_a_cr
     )
 
 
+DC_CONFIGURED = f"threatlint bitbucket login --base-url {DC_BASE}"
+DC_LOGIN_HINTS = [
+    ("nothing", DC_BASE, DC_PLACEHOLDER),
+    ("nothing", "", DC_PLACEHOLDER),
+    ("env", DC_BASE, DC_CONFIGURED),
+    ("env", "HTTPS://BB.CORP.EXAMPLE/bb/", DC_CONFIGURED),
+    ("env", "https://bb.other.example", DC_PLACEHOLDER),
+    ("env", "http://bb.corp.example/bb", DC_PLACEHOLDER),
+    ("env", "", DC_PLACEHOLDER),
+    ("saved", "https://bb.corp.example/bb/", DC_CONFIGURED),
+    ("saved", "https://user@bb.corp.example/bb", DC_PLACEHOLDER),
+]
+
+
+@pytest.mark.parametrize(
+    "way,organization,hint",
+    DC_LOGIN_HINTS,
+    ids=[f"{row[0]}-{row[1] or 'empty'}" for row in DC_LOGIN_HINTS],
+)
+def test_given_the_operators_configuration_when_the_data_center_login_hint_is_built_then_only_that_server_is_named(
+    way, organization, hint, monkeypatch
+):
+    from threatlint.scm import bitbucket as bitbucket_scm
+
+    if way != "nothing":
+        configure_server("bitbucket-server", way, monkeypatch)
+    assert bitbucket_scm.server_login_hint(organization) == hint
+
+
 PUBLISH_SETUP = [
     (
         BITBUCKET_TARGET,
