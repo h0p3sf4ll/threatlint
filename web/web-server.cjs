@@ -116,7 +116,7 @@ function createWebApp(options = {}) {
   server.headersTimeout = 15_000;
   const { limit, admitSignIn } = createRateLimiter();
   let closing = false;
-  // Code that may move out of createWebApp reads the flag through this function, never a copy.
+  // live-sessions.cjs and account-routes.cjs read the flag through this function, never a copy.
   const isClosing = () => closing;
   const {
     activeSession,
