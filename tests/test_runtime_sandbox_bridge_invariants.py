@@ -375,3 +375,65 @@ def test_given_a_profile_when_its_encoded_pairs_are_listed_then_each_basic_form_
 ):
     # A pair without '+' or '/' has the same base64url form, so only the padded and unpadded forms are listed.
     assert bridge.encoded_pairs(auth) == forms
+
+
+# A synthetic pair whose Base64 holds '/', so its base64url form ('_' for '/', no padding) differs from both others.
+URL_USER, URL_PASSWORD = "dev-user", "url-password-0?>"
+URL_PAIR = base64.b64encode(f"{URL_USER}:{URL_PASSWORD}".encode()).decode()
+URL_FORM = URL_PAIR.rstrip("=").replace("+", "-").replace("/", "_")
+TAB = chr(9)
+
+
+def test_given_a_pair_whose_base64url_form_differs_when_its_encoded_pairs_are_listed_then_all_three_forms_are_listed():
+    assert "/" in URL_PAIR and URL_PAIR.endswith("=")
+    basic = {"type": "basic", "username": URL_USER, "password": URL_PASSWORD}
+    headers = {"type": "headers", "headers": {"Authorization": f"Basic {URL_PAIR}"}}
+    expected = [URL_PAIR, URL_PAIR.rstrip("="), URL_FORM]
+    assert bridge.encoded_pairs(basic) == expected
+    assert bridge.encoded_pairs(headers) == expected
+
+
+@pytest.mark.parametrize("kind", ["basic", "headers"])
+def test_given_an_application_that_echoes_the_base64url_pair_when_the_bridge_runs_then_it_is_redacted(
+    tmp_path, kind
+):
+    auth = (
+        {"type": "basic", "username": URL_USER, "password": URL_PASSWORD}
+        if kind == "basic"
+        else {"type": "headers", "headers": {"Authorization": f"Basic {URL_PAIR}"}}
+    )
+    responses = [
+        {"id": "0", "status": 200, "headers": [["X-Seen", URL_FORM]], "body": f"seen {URL_FORM}."}
+    ]
+    result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
+    assert result["responses"] == [
+        {"id": "0", "status": 200, "headers": [["X-Seen", REDACTED]], "body": f"seen {REDACTED}."}
+    ]
+
+
+def test_given_a_headers_profile_with_a_tab_after_basic_when_the_pair_is_echoed_then_it_is_redacted(
+    tmp_path,
+):
+    auth = {"type": "headers", "headers": {"Authorization": f"Basic{TAB}{SPACED_PAIR}"}}
+    responses = [
+        {"id": "0", "status": 200, "body": f"seen {SPACED_PAIR} and {SPACED_PAIR.rstrip('=')}!"}
+    ]
+    result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
+    assert bodies(result) == [f"seen {REDACTED} and {REDACTED}!"]
+
+
+def test_given_two_authorization_names_in_different_letter_case_when_either_pair_is_echoed_then_both_are_redacted(
+    tmp_path,
+):
+    first = base64.b64encode(b"first-user:first-password-synthetic").decode()
+    second = base64.b64encode(b"second-user:second-password-synthetic").decode()
+    auth = {
+        "type": "headers",
+        "headers": {"Authorization": f"Basic {first}", "authorization": f"basic {second}"},
+    }
+    assert bridge.encoded_pairs(auth) == [first, first.rstrip("="), second, second.rstrip("=")]
+    responses = [
+        {"id": "0", "status": 200, "body": f"{first.rstrip('=')} then {second.rstrip('=')}"}
+    ]
+    result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
+    assert bodies(result) == [f"{REDACTED} then {REDACTED}"]

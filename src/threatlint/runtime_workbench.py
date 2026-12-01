@@ -40,23 +40,28 @@ REDACTED = "<redacted credential>"
 
 
 def encoded_pairs(auth: dict) -> list[str]:
-    """The Base64 pair a profile's Basic Authorization carries, padded and without its '=' padding.
+    """The Base64 pairs a profile's Basic Authorization carries, in every form an application may echo.
 
-    A basic profile's pair is built from username and password; a headers profile's is the text after 'Basic ' in
-    its own Authorization value. An application may echo the pair alone, with or without its padding."""
+    A basic profile's pair is built from username and password. A headers profile's pairs come from every one of its
+    Authorization values, whatever the letter case of the name: the value, trimmed, after a scheme that is 'basic' in
+    any letter case and the first run of whitespace. Each pair is listed as given, without its '=' padding and in
+    base64url ('+/' as '-_'), each form once; the padded form is the longest, so it is still replaced whole.
+    web/lib/runtime-sandbox.cjs lists the same forms."""
+    pairs = []
     if auth.get("type") == "basic":
-        pair = basic_pair(auth)
+        pairs.append(basic_pair(auth))
     elif auth.get("type") == "headers":
-        values = [
-            value
-            for name, value in (auth.get("headers") or {}).items()
-            if str(name).lower() == "authorization" and isinstance(value, str)
-        ]
-        scheme, _, pair = (values[0].strip() if values else "").partition(" ")
-        pair = pair.strip() if scheme.lower() == "basic" else ""
-    else:
-        pair = ""
-    return [form for form in dict.fromkeys((pair, pair.rstrip("="))) if form]
+        for name, value in (auth.get("headers") or {}).items():
+            if str(name).lower() != "authorization" or not isinstance(value, str):
+                continue
+            parts = value.strip().split(None, 1)
+            if len(parts) == 2 and parts[0].lower() == "basic":
+                pairs.append(parts[1].strip())
+    forms = []
+    for pair in pairs:
+        unpadded = pair.rstrip("=")
+        forms += [pair, unpadded, unpadded.replace("+", "-").replace("/", "_")]
+    return [form for form in dict.fromkeys(forms) if form]
 
 
 def _spans(text, secrets):
