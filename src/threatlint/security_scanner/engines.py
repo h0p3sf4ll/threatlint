@@ -11,6 +11,7 @@ import signal
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -36,37 +37,14 @@ class EngineSpec:
     rule_pack: str
     # The key holding the engine version in the JSON engine_provenance reads.
     version_key: str
+    # run(snapshot_root, profile) starts the engine through engines._run and returns its
+    # CompletedProcess with .provenance set. It builds its own tool_env() copy and adds only the
+    # credentials named in credential_env.
+    run: Callable[[str, dict | None], subprocess.CompletedProcess]
     install_hint: str = ""
+    credential_env: tuple[str, ...] = ()
     # Database records that engine_provenance keeps from that JSON (non-secret fields only).
     databases: tuple[str, ...] = ()
-
-
-SEMGREP = EngineSpec(
-    id="semgrep",
-    categories=("sast",),
-    executable="semgrep",
-    rule_pack="p/security-audit",
-    version_key="version",
-)
-TRIVY = EngineSpec(
-    id="trivy",
-    categories=("sca", "secrets", "iac"),
-    executable="trivy",
-    rule_pack="Trivy built-in checks",
-    version_key="Version",
-    databases=("VulnerabilityDB", "JavaDB", "CheckBundle"),
-)
-MOBSF = EngineSpec(
-    id="mobsf",
-    categories=("sast",),
-    executable="mobsfscan",
-    rule_pack="Trivy built-in checks",
-    version_key="Version",
-    install_hint=" Install it with `pip install mobsfscan`.",
-)
-# Read-only, in status order. There is no register() and no default engine.
-ENGINES = MappingProxyType({spec.id: spec for spec in (SEMGREP, TRIVY, MOBSF)})
-ENGINE_IDS = tuple(ENGINES)
 
 
 def engine_spec(engine: str) -> EngineSpec:
@@ -393,13 +371,40 @@ def _run_mobsf(root: str, profile: dict | None = None):
     return completed
 
 
+SEMGREP = EngineSpec(
+    id="semgrep",
+    categories=("sast",),
+    executable="semgrep",
+    rule_pack="p/security-audit",
+    version_key="version",
+    run=_run_semgrep,
+    credential_env=("SEMGREP_APP_TOKEN",),
+)
+TRIVY = EngineSpec(
+    id="trivy",
+    categories=("sca", "secrets", "iac"),
+    executable="trivy",
+    rule_pack="Trivy built-in checks",
+    version_key="Version",
+    run=_run_trivy,
+    databases=("VulnerabilityDB", "JavaDB", "CheckBundle"),
+)
+MOBSF = EngineSpec(
+    id="mobsf",
+    categories=("sast",),
+    executable="mobsfscan",
+    rule_pack="Trivy built-in checks",
+    version_key="Version",
+    run=_run_mobsf,
+    install_hint=" Install it with `pip install mobsfscan`.",
+)
+# Read-only, in status order. There is no register() and no default engine.
+ENGINES = MappingProxyType({spec.id: spec for spec in (SEMGREP, TRIVY, MOBSF)})
+ENGINE_IDS = tuple(ENGINES)
+
+
 def run_engine(engine: str, root: str, profile: dict | None = None):
-    engine_spec(engine)
-    if engine == "semgrep":
-        return _run_semgrep(root, profile)
-    if engine == "mobsf":
-        return _run_mobsf(root, profile)
-    return _run_trivy(root, profile)
+    return engine_spec(engine).run(root, profile)
 
 
 def engine_provenance(engine: str, output: str) -> dict:
