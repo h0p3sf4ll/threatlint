@@ -103,15 +103,35 @@ def _mobsf_payload(matches):
 
 # "payload" builds the engine's own JSON from (rule, path) matches; "outside" is what today's
 # normaliser keeps for a match outside the snapshot (Semgrep and Trivy keep it without a path).
+# "finished" holds status fields a completed run of one inside match ends with, given the provenance
+# FINISH_PROVENANCE: finish's fields, or the shared completed detail for an engine without finish.
+# "reviewed_exceptions" is the provenance's reviewedExceptions (None: absent, normalize counts none).
 ENGINE_FIXTURES = {
-    "semgrep": {"profile": None, "payload": _semgrep_payload, "outside": [""]},
-    "trivy": {"profile": None, "payload": _trivy_payload, "outside": [""]},
+    "semgrep": {
+        "profile": None,
+        "payload": _semgrep_payload,
+        "outside": [""],
+        "finished": {"mode": "oss", "descriptor": "d"},
+        "reviewed_exceptions": None,
+    },
+    "trivy": {
+        "profile": None,
+        "payload": _trivy_payload,
+        "outside": [""],
+        "finished": {"detail": "Scanned the bounded text snapshot; engine matches require review."},
+        "reviewed_exceptions": None,
+    },
     "mobsf": {
         "profile": {"platforms": ["android"]},
         "payload": _mobsf_payload,
         "outside": [],
+        "finished": {
+            "detail": "Scanned android source with Threatlint's reviewed ruleset; matches require review."
+        },
+        "reviewed_exceptions": 0,
     },
 }
+FINISH_PROVENANCE = {"engineVersion": "1.0.0", "engineMode": "oss", "descriptor": "d"}
 SNAPSHOT = {"AndroidManifest.xml": b"<manifest/>", "app/Main.java": b"class Main {}\n"}
 
 
@@ -397,12 +417,12 @@ def test_given_a_completed_engine_when_its_status_is_finished_then_shared_keys_l
     monkeypatch, name
 ):
     monkeypatch.delenv("THREATLINT_REVIEWED_TRIVY_POLICY", raising=False)
-    spec = engines.ENGINES[name]
-    payload = ENGINE_FIXTURES[name]["payload"]([("inside", "app/Main.java")])
+    fixture = ENGINE_FIXTURES[name]
+    payload = fixture["payload"]([("inside", "app/Main.java")])
 
     def runner(engine, directory, *profile):
         result = subprocess.CompletedProcess([], 0, json.dumps(payload), "")
-        result.provenance = {"engineVersion": "1.0.0", "engineMode": "oss", "descriptor": "d"}
+        result.provenance = dict(FINISH_PROVENANCE)
         return result
 
     _findings, statuses = engines.external_scans(
@@ -411,10 +431,10 @@ def test_given_a_completed_engine_when_its_status_is_finished_then_shared_keys_l
     status = _status_of(statuses, name)
     assert list(status)[:5] == ["id", "categories", "status", "findings", "detail"]
     assert status["status"] == "completed"
-    _findings, excepted = spec.normalize(payload, "/snapshot", SNAPSHOT)
+    expected = fixture["finished"]
+    assert {key: status.get(key) for key in expected} == expected
+    excepted = fixture["reviewed_exceptions"]
+    provenance = dict(FINISH_PROVENANCE)
     if excepted is not None:
-        assert status["provenance"]["reviewedExceptions"] == excepted
-    profile = spec.applies(SNAPSHOT)[0] if spec.applies else None
-    fields = spec.finish(status["provenance"], excepted, profile) if spec.finish else {}
-    for key, value in fields.items():
-        assert status[key] == value
+        provenance["reviewedExceptions"] = excepted
+    assert status["provenance"] == provenance
