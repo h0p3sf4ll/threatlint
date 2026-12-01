@@ -19,7 +19,8 @@ const { AGENTS } = require('./agents.cjs');
 const { runModel, providerRequest, buildUserMessage } = require('./pipeline.cjs');
 const { HttpError } = require('./http.cjs');
 const scanners = require('./scanners.cjs');
-const { runCli, redactSecrets } = require('./avit-batch.cjs');
+const { runCli } = require('./python-cli.cjs');
+const { redactSecrets } = require('./checkout-redaction.cjs');
 const { mapBounded, batchExecution, checkAbort } = require('./concurrency.cjs');
 
 const AGENT_ID = 'appsec-fp-reviewer';

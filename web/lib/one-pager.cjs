@@ -24,7 +24,7 @@ function attachmentName(reportName) {
  */
 async function render(
   mdPath,
-  { avit = '', findingId = '', signal, runCli = require('./avit-batch.cjs').runCli } = {},
+  { avit = '', findingId = '', signal, runCli = require('./python-cli.cjs').runCli } = {},
 ) {
   if (!mdPath || !fs.existsSync(mdPath))
     throw new HttpError('The Markdown report for the one-page summary is unavailable', 409);

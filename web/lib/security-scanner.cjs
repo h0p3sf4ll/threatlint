@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { HttpError } = require('./http.cjs');
-const { runCli } = require('./avit-batch.cjs');
+const { runCli } = require('./python-cli.cjs');
 
 const LIMIT = 25;
 const FIX_RULES = new Set(['TL-DEBUG-ENABLED', 'TL-PY-YAML', 'TL-TLS-VERIFY-OFF']);

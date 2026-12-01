@@ -17,7 +17,8 @@ const scanners = require('../scanners.cjs');
 const { sourceEntry } = require('../scan-sources.cjs');
 const { reportDocument, UNAVAILABLE: DOCUMENT_UNAVAILABLE } = require('../report-document.cjs');
 const { dispositionState } = require('../finding-disposition.cjs');
-const { runCli, errorOf, resolveOutcome } = require('../avit-batch.cjs');
+const { runCli, errorOf } = require('../python-cli.cjs');
+const { resolveOutcome } = require('../avit-review-policy.cjs');
 const { fail } = require('./vocabulary.cjs');
 
 // ── AVIT mapping ─────────────────────────────────────────────────────────────

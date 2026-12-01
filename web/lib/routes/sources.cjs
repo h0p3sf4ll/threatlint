@@ -85,7 +85,7 @@ const SAVED_TOKEN_COMMANDS = Object.freeze({
 
 function registerSourceRoutes(app, { store, scm, integrations = {} }) {
   const cli = (...args) =>
-    (integrations.threatlintCli || require('../avit-batch.cjs').runCli)(...args);
+    (integrations.threatlintCli || require('../python-cli.cjs').runCli)(...args);
   const failedAt = new Map();
   let connecting = null;
   // GitHub App (Settings → GitHub, or `threatlint github login`): installation tokens are minted here, held only by

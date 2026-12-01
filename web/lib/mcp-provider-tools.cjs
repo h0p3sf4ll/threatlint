@@ -28,7 +28,7 @@ function registerProviderTools({ tool, z, integrations = {} }) {
     'Read setup checks for ServiceNow, source control and scanner integrations using the existing CLI configuration. Returns credential availability and setup guidance, never secret values.',
     {},
     async () => {
-      const items = await require('./avit-batch.cjs').setupStatus(integrations.threatlintCli);
+      const items = await require('./python-cli.cjs').setupStatus(integrations.threatlintCli);
       return {
         items: (Array.isArray(items) ? items : []).slice(0, 100).map(item => ({
           name: typeof item.name === 'string' ? item.name.slice(0, 300) : '',

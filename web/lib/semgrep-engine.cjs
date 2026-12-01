@@ -2,7 +2,7 @@
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const path = require('node:path');
-const { python, pythonPath } = require('./avit-batch.cjs');
+const { python, pythonPath } = require('./python-cli.cjs');
 const { semgrepToken } = require('./semgrep-cloud.cjs');
 const execute = promisify(execFile);
 let cached, pending;

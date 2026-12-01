@@ -95,7 +95,7 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
       const saved = threatlintConfig.publicSemgrep();
       if (saved.hasToken && !saved.inKeyring) return saved;
       try {
-        const result = await (integrations.threatlintCli || require('../avit-batch.cjs').runCli)([
+        const result = await (integrations.threatlintCli || require('../python-cli.cjs').runCli)([
           'semgrep',
           'status',
         ]);
@@ -140,7 +140,7 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
   );
   // Azure DevOps credential-source metadata, shared with the CLI. PATs are never returned.
   const cli = (...args) =>
-    (integrations.threatlintCli || require('../avit-batch.cjs').runCli)(...args);
+    (integrations.threatlintCli || require('../python-cli.cjs').runCli)(...args);
   const adoStatus = async () => {
     const result = await cli(['ado', 'status', '--json']);
     if (result.code !== 0)
@@ -242,7 +242,7 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
   app.get(
     '/api/setup/status',
     handle(async () => ({
-      items: await require('../avit-batch.cjs').setupStatus(integrations.threatlintCli),
+      items: await require('../python-cli.cjs').setupStatus(integrations.threatlintCli),
     })),
   );
   app.get('/api/agents', (_req, res) => res.json(Object.values(AGENTS).map(publicAgent)));
