@@ -678,6 +678,42 @@ def _start_tuning(
     )
 
 
+def _confirm_live_coverage(t: _Tuning, live_path: str) -> list[dict]:
+    """The live tuned rule no longer reports the flagged line: repair only the original's selection."""
+    token, dep, kind, original_rule, project = t.token, t.dep, t.kind, t.original_rule, t.project
+    scope, already, unified, out = t.scope, t.already, t.unified, t.out
+    for item in already:
+        print(
+            f"  ✓ {item['policy']} already runs {item['tuned']} ({item['mode']}), which covers the flagged line",
+            file=out,
+        )
+    if unified:
+        policy, original, enabled = unified
+        repairs = []
+        if enabled and original != live_path:
+            repairs = semgrep_unified.apply(
+                token,
+                dep,
+                policy,
+                original,
+                live_path,
+                project,
+                call=call,
+                same_rule=_same_rule,
+                error_type=SemgrepError,
+            )
+        else:
+            endpoint = semgrep_unified.path(dep["id"], policy["id"])
+            current = semgrep_unified.snapshot(call(endpoint, token), policy["id"], SemgrepError)
+            if current != policy["snapshot"]:
+                raise SemgrepError("The active detection policy changed during the live rule check")
+    else:
+        repairs = _legacy_policy_writes(disable_originals, token, dep, kind, original_rule, **scope)
+    _report_disabled(repairs, out)
+    print(f"  ✓ Rule tuning verified: {live_path} covers the flagged line", file=out)
+    return [change for change in repairs if "rollback" in change]
+
+
 def tune_rule(
     report: str,
     kind: str,
@@ -715,42 +751,7 @@ def tune_rule(
         live_yaml = original_rule_yaml(live_path, token)
         still = live_rule_matches(live_yaml, target_file, line) if allow_live_shortcut else None
         if still == []:
-            for item in already:
-                print(
-                    f"  ✓ {item['policy']} already runs {item['tuned']} ({item['mode']}), which covers the flagged line",
-                    file=out,
-                )
-            if unified:
-                policy, original, enabled = unified
-                repairs = []
-                if enabled and original != live_path:
-                    repairs = semgrep_unified.apply(
-                        token,
-                        dep,
-                        policy,
-                        original,
-                        live_path,
-                        project,
-                        call=call,
-                        same_rule=_same_rule,
-                        error_type=SemgrepError,
-                    )
-                else:
-                    endpoint = semgrep_unified.path(dep["id"], policy["id"])
-                    current = semgrep_unified.snapshot(
-                        call(endpoint, token), policy["id"], SemgrepError
-                    )
-                    if current != policy["snapshot"]:
-                        raise SemgrepError(
-                            "The active detection policy changed during the live rule check"
-                        )
-            else:
-                repairs = _legacy_policy_writes(
-                    disable_originals, token, dep, kind, original_rule, **scope
-                )
-            _report_disabled(repairs, out)
-            print(f"  ✓ Rule tuning verified: {live_path} covers the flagged line", file=out)
-            return [change for change in repairs if "rollback" in change]
+            return _confirm_live_coverage(t, live_path)
         if still is None:
             print(
                 f"  ! The live tuned rule {live_path} cannot be checked against the flagged line; validating an extension",
