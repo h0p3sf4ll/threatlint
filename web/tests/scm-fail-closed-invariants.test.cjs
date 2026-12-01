@@ -8,6 +8,10 @@ const { TOKEN, json, world } = require('./helpers/scm-fixture.cjs');
 
 // Every credential, provider answer and Git run here is synthetic (see helpers/scm-fixture.cjs).
 const SCM = path.join(__dirname, '..', 'lib', 'scm.cjs');
+const GITHUB = path.join(__dirname, '..', 'lib', 'scm-providers', 'github.cjs');
+/** scm.cjs whose GitHub adapter is a copy of github.cjs with these edits. */
+const withGithub = edits =>
+  loadPatched(SCM, [], { requires: { [GITHUB]: loadPatched(GITHUB, edits) } });
 
 /** scm.cjs with a provider added to its capability table and nowhere else: a half-added provider. */
 function halfAddedScm() {
@@ -59,7 +63,7 @@ describe('Feature: A provider the source manager does not implement fails closed
 
 /** scm.cjs whose GitHub normalizer builds a web or clone URL on a host GitHub does not own (a forging adapter). */
 function forgingScm(field) {
-  return loadPatched(SCM, [
+  return withGithub([
     field === 'webUrl'
       ? [
           'const webUrl = `https://github.com/${encode(owner)}/${encode(name)}`;',
@@ -99,7 +103,7 @@ describe('Feature: Repository URLs stay on the origin their connection owns', ()
       'first and the kept repository is listed as before',
     async t => {
       const { manager } = world(t, {
-        createSourceManagers: loadPatched(SCM, [
+        createSourceManagers: withGithub([
           [
             'const webUrl = `https://github.com/${encode(owner)}/${encode(name)}`;',
             "const webUrl = `https://${raw.disabled ? 'evil.example' : 'github.com'}/${encode(owner)}/${encode(name)}`;",
