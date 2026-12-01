@@ -136,7 +136,11 @@ function trendPoints(entries, ingestions, selected) {
     };
   });
 }
-/** The chains whose contributors are all selected, each marked current, historical or needing reassessment. */
+/**
+ * The chains of the selected repository whose contributors are all selected, each marked current, historical
+ * or needing reassessment. A chain is shown only through its own repository, by the same scope rule as the
+ * findings and scans; one without a recorded repository is shown only when no repository is selected.
+ */
 function assessComposites(state, filters, selected, times) {
   const findingById = new Map();
   for (const finding of state.findings)
@@ -152,7 +156,11 @@ function assessComposites(state, filters, selected, times) {
     ).map(item => item.id),
   );
   return state.composites
-    .filter(item => item.contributors.every(node => ids.has(node.findingId)))
+    .filter(
+      item =>
+        (!filters.repoId || item.provenance?.repo?.id === filters.repoId) &&
+        item.contributors.every(node => ids.has(node.findingId)),
+    )
     .map(item => ({
       ...item,
       assessmentStatus: item.contributors.some(
