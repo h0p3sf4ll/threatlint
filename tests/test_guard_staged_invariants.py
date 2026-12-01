@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from threatlint import guard
-from threatlint.guard import scanning
+from threatlint.guard import cli, scanning
 
 AWS_LINE = "AWS_KEY=" + "AKIA" + "IOSFODNN7EXAMPLE" + "\n"
 EVAL_LINE = "result = eval(user_input)\n"
@@ -253,6 +253,77 @@ def test_given_diff_relative_set_when_guarded_from_a_subfolder_then_the_staged_f
     assert [(os.path.realpath(path), rule) for path, rule in findings] == [
         (os.path.realpath(repo / "app.py"), "TL-PY-EVAL"),
         (os.path.realpath(repo / "pkg" / "mod.py"), "TL-PY-EVAL"),
+    ]
+
+
+OTHER_STYLE_TOP = "/no/such/style/path"
+
+
+def _git_answers(monkeypatch, top, up):
+    """Replace the guard's git call with fixed answers for the top level and the way up; return what was asked."""
+    asked = []
+
+    def answer(arguments, cwd):
+        asked.append(arguments)
+        replies = {"--show-toplevel": top, "--show-cdup": up}
+        assert arguments[:1] == ["rev-parse"] and arguments[-1] in replies, arguments
+        return replies[arguments[-1]] + "\n"
+
+    monkeypatch.setattr(cli, "_git", answer)
+    return asked
+
+
+def test_given_a_top_level_that_is_not_a_folder_here_and_a_way_up_when_the_root_is_found_then_it_is_the_way_up(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "work" / "sub").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path / "work" / "sub")
+    _git_answers(monkeypatch, OTHER_STYLE_TOP, "../")
+
+    assert cli._repository_root() == os.path.dirname(os.getcwd())
+
+
+def test_given_a_top_level_that_is_not_a_folder_here_and_no_way_up_when_the_root_is_found_then_it_is_the_working_folder(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    _git_answers(monkeypatch, OTHER_STYLE_TOP, "")
+
+    assert cli._repository_root() == os.getcwd()
+
+
+def test_given_a_usable_top_level_when_the_root_is_found_then_it_is_returned_as_printed(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "sub").mkdir()
+    monkeypatch.chdir(tmp_path / "sub")
+    asked = _git_answers(monkeypatch, tmp_path.as_posix(), "../")
+
+    assert cli._repository_root() == tmp_path.as_posix()
+    assert asked == [["rev-parse", "--show-toplevel"]]
+
+
+def test_given_git_prints_a_top_level_in_another_path_style_when_guarded_then_the_staged_finding_is_reported(
+    repo, capsys, monkeypatch
+):
+    real_git = cli._git
+
+    def other_style(arguments, cwd):
+        printed = real_git(arguments, cwd)
+        return OTHER_STYLE_TOP + "\n" if arguments[-1:] == ["--show-toplevel"] else printed
+
+    monkeypatch.setattr(cli, "_git", other_style)
+    _write(repo / "pkg" / "mod.py")
+    _git("add", "pkg/mod.py")
+
+    assert _guard(capsys) == (0, [(os.path.join("pkg", "mod.py"), "TL-PY-EVAL")])
+
+    monkeypatch.chdir(repo / "pkg")
+    code, findings = _guard(capsys)
+
+    assert code == 0
+    assert [(os.path.realpath(path), rule) for path, rule in findings] == [
+        (os.path.realpath(repo / "pkg" / "mod.py"), "TL-PY-EVAL")
     ]
 
 

@@ -52,7 +52,17 @@ def staged_files(cwd: str | None = None) -> list[str]:
 
 
 def _repository_root(cwd: str | None = None) -> str:
-    return _git(["rev-parse", "--show-toplevel"], cwd).rstrip("\r\n")
+    """The repository's top-level folder, as a path this Python can open.
+
+    A git built for another path style (MSYS2 or Cygwin git under a native Windows Python) prints a top level such
+    as /c/Users/... that cannot be opened here. The relative way up from the working folder means the same in every
+    git build, so it is used whenever the printed top level is not a folder here.
+    """
+    top = _git(["rev-parse", "--show-toplevel"], cwd).rstrip("\r\n")
+    if os.path.isdir(top):
+        return top
+    up = _git(["rev-parse", "--show-cdup"], cwd).rstrip("\r\n")
+    return os.path.abspath(os.path.join(cwd or os.curdir, up))
 
 
 def _staged_paths(names: list[str], root: str) -> list[str]:
