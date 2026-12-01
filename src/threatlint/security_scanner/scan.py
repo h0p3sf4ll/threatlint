@@ -5,16 +5,15 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from .baseline import baseline
-from .engines import external_scans
+from .engines import ENGINES, external_scans
 from .normalize import SEVERITIES, sort_findings, MAX_FINDINGS
 from .snapshot import ScannerError, snapshot
 
 
 def scan_repository(repository: str, *, engines=None, external=external_scans) -> dict:
     engines = engines or []
-    if not isinstance(engines, list) or any(
-        item not in {"semgrep", "trivy", "mobsf"} for item in engines
-    ):
+    # The message is public (the Workbench relays it); a test checks it names every engine.
+    if not isinstance(engines, list) or any(item not in ENGINES for item in engines):
         raise ScannerError("Choose semgrep, trivy and/or mobsf; the baseline always runs")
     binding, files, coverage = snapshot(repository)
     findings = baseline(files)

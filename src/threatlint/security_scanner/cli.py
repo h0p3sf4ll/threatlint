@@ -6,6 +6,7 @@ import json
 import sys
 import signal
 
+from .engines import ENGINE_IDS
 from .fixes import apply_fix, propose_fix
 from .scan import scan_repository
 from .snapshot import ScannerError, ScannerCancelled
@@ -17,9 +18,7 @@ def add_security_scanner_parser(sub):
     )
     parser.add_argument("action", choices=("scan", "propose", "apply"))
     parser.add_argument("--repo", default=".")
-    parser.add_argument(
-        "--engine", action="append", choices=("semgrep", "trivy", "mobsf"), default=[]
-    )
+    parser.add_argument("--engine", action="append", choices=ENGINE_IDS, default=[])
     parser.add_argument(
         "--confirm", action="store_true", help="Apply a reviewed, snapshot-bound plan from stdin"
     )

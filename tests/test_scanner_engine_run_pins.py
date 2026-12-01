@@ -432,8 +432,9 @@ def test_given_an_unhashable_engine_item_when_scanning_then_type_error_is_raised
         scan_repository("/does/not/exist", engines=[["trivy"]])
 
 
-def test_given_the_gate_message_when_read_then_it_names_every_engine():
-    for engine in ("semgrep", "trivy", "mobsf"):
+def test_given_the_gate_message_when_read_then_it_names_every_registered_engine():
+    assert engines.ENGINE_IDS == ("semgrep", "trivy", "mobsf")
+    for engine in engines.ENGINE_IDS:
         assert engine in GATE
 
 
@@ -451,6 +452,8 @@ def _engine_action():
 def test_given_the_security_scanner_parser_when_read_then_engine_choices_are_exact():
     parser, action = _engine_action()
     assert action.choices == ("semgrep", "trivy", "mobsf")
+    # The choices are the registry's ids, not a second copy of them.
+    assert action.choices is engines.ENGINE_IDS
     args = parser.parse_args(["security-scanner", "scan", "--engine", "mobsf", "--engine", "trivy"])
     assert args.engine == ["mobsf", "trivy"]
 
