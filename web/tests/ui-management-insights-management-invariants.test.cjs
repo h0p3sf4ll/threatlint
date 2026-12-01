@@ -268,13 +268,28 @@ describe('Feature: the shared AVIT filter form is cloned clean', () => {
   );
 });
 
+/**
+ * A fetch result that also carries response headers. The shared response() in helpers/dom.cjs has
+ * none, and adding them there would change every suite.
+ */
+function withHeaders(data, init, headers) {
+  const lower = Object.fromEntries(
+    Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]),
+  );
+  return { ...response(data, init), headers: { get: name => lower[name.toLowerCase()] ?? null } };
+}
+
 async function pullWith(status, options = {}) {
   const sources = Array.from({ length: 11 }, (_, index) => tracker(`source-${index}`));
+  const failure = { error: 'Sign in again.' };
   const page = management({
     ...options,
     routes: {
       '/api/management/issue-sources': () => response({ sources, providers: [] }),
-      '/api/management/findings/pull': () => response({ error: 'Sign in again.' }, { status }),
+      '/api/management/findings/pull': () =>
+        options.headers
+          ? withHeaders(failure, { status }, options.headers)
+          : response(failure, { status }),
     },
   });
   await page.ready();
@@ -321,6 +336,65 @@ describe('Feature: an expired session stops an issue pull', () => {
       const company = { name: 'Acme', slug: 'acme' };
       // The company login page would be /c/acme/login; management.js never asks for it.
       const { page } = await pullWith(401, { web: true, company });
+      assert.deepEqual(page.replaced, ['/login']);
+    },
+  );
+
+  // Defect, pinned as it is today: even with X-Threatlint-Auth required, which app.js answers
+  // with profile.loginPath(), a company user is sent to the personal /login.
+  it(
+    'Scenario: Given a company web profile and the auth header when a pull gets 401 then the ' +
+      'page goes to the personal /login',
+    async () => {
+      const company = { name: 'Acme', slug: 'acme' };
+      const headers = { 'X-Threatlint-Auth': 'required' };
+      const { page } = await pullWith(401, { web: true, company, headers });
+      assert.deepEqual(page.replaced, ['/login']);
+    },
+  );
+
+  // Defect, pinned as it is today: the gateway's membership-revoked 401 carries no auth header;
+  // the first Management call that gets it sends a company user to the personal /login.
+  it(
+    'Scenario: Given a company web profile when the access request gets the membership-revoked ' +
+      '401 then the page goes to /login and the message is shown',
+    async () => {
+      const message = 'Your company membership changed. Sign in again.';
+      const page = management({
+        web: true,
+        company: { name: 'Acme', slug: 'acme' },
+        access: { status: 401, error: message },
+      });
+      await page.ready();
+      assert.deepEqual(page.replaced, ['/login']);
+      assert.equal(page.$('management-access-error').textContent, message);
+    },
+  );
+
+  it(
+    'Scenario: Given an administrator who removes their own access when the server answers ' +
+      'signedOut then the page goes to /login',
+    async () => {
+      const member = { subject: 'auth0|me', displayName: 'Me', role: 'administrator' };
+      const access = {
+        role: 'administrator',
+        permissions: ADMIN,
+        members: [member],
+        roles: ['administrator', 'analyst', 'viewer'],
+      };
+      const page = management({
+        web: true,
+        access,
+        company: { name: 'Acme', slug: 'acme' },
+        routes: { '/api/access/members/auth0%7Cme': () => response({ signedOut: true }) },
+      });
+      await page.ready();
+      page
+        .$('management-members')
+        .querySelectorAll('button')
+        .find(item => item.textContent === 'Remove access')
+        .click();
+      await until(() => page.replaced.length > 0);
       assert.deepEqual(page.replaced, ['/login']);
     },
   );
