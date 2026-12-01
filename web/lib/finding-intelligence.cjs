@@ -105,6 +105,7 @@ function createFindingIntelligenceStore({ directory } = {}) {
       save(next);
       return { ingestion: clone(saved), duplicate: false };
     },
+    // Reviews and chains load the graph on first use, which keeps it out of start-up.
     review(id, input) {
       const { reviewFinding } = require('./finding-intelligence-graph.cjs');
       const next = clone(state),

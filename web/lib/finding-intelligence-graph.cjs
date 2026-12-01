@@ -8,7 +8,7 @@ const {
   text,
   timestamp,
   WEIGHTS,
-} = require('./finding-intelligence.cjs');
+} = require('./finding-intelligence-model.cjs');
 
 function references(value, available, label, { verified = true } = {}) {
   if (

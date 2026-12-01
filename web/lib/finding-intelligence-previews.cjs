@@ -1,7 +1,7 @@
 'use strict';
 
 /** Deliberately offline integrations: no transport, credentials, employee roster, or write-back. */
-const { effectiveDisposition, hash, text, WEIGHTS } = require('./finding-intelligence.cjs');
+const { effectiveDisposition, hash, text, WEIGHTS } = require('./finding-intelligence-model.cjs');
 
 function serviceNowPreview(composite, findings) {
   if (!composite) throw new Error('Composite not found');
