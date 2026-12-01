@@ -102,6 +102,32 @@ The server hot paths run in one process and do not depend on where the tree live
 
 The one measured cost is the Workbench's start-up: seventeen more small modules, about 12 ms in all. The numbers are lower than in the table above only because the machine was quieter; compare within a table, never across two.
 
+## Result of the decomposition phase, 2026-12-01
+
+`main` at `ff5161f` against the phase's branch at `3f1f091`, in one sitting on the machine above. Both commits were fresh worktrees side by side. Each number is the median of 9 runs; the two numbers are two alternating rounds. The phase split the largest modules behind facades that keep their exports, loads what start-up does not need on first use, and builds top-level `--help` from one literal line per command.
+
+| Benchmark | Before | After | Change | Notes |
+| --- | --- | --- | --- | --- |
+| `interpreter-start` | 31, 34 ms | 34, 35 ms | none | reference: its own two rounds differ by as much as the two commits |
+| `cli-help` | 369, 376 ms | 241, 246 ms | -35% | top-level help no longer imports every command's module |
+| `cli-import` | 160, 153 ms | 134, 144 ms | -13% | inspection batching loads its thread pool on first use |
+| `cli-gitlab-status` | 203, 203 ms | 185, 190 ms | -9% | a fast command still builds its own parser in full |
+| `runtime-workbench-import` | 186, 191 ms | 115, 118 ms | -38% | new entry: the sandbox bridge loads 9 of the product's modules where it loaded 28 |
+| `pdf-long-token` | 120, 120 ms | 117, 121 ms | none | unchanged code, as a control |
+| `pdf-typical` | 119, 120 ms | 119, 120 ms | none | unchanged code, as a control |
+| `workbench-load` | 322, 323 ms | 324, 329 ms | +1% | 272 modules became 279; within the spread between rounds |
+| `workbench-create` | 328, 328 ms | 322, 325 ms | none | desktop launch |
+| `agents-load` | 26, 26 ms | 25, 26 ms | none | unchanged code, as a control |
+| `providers-load` | 4, 4 ms | 4, 4 ms | none | |
+| `scan-import-load` | 86, 89 ms | 98, 94 ms | +9% | 50 modules became 59: see below |
+| `mcp-load` | 41, 42 ms | 45, 41 ms | none | |
+| `claude-first-call` | 391, 394 ms | 401, 395 ms | none | |
+| `mcp-first-post` | 325, 330 ms | 327, 333 ms | none | 432 modules became 436 |
+
+Top-level `--help` is the gain: 369 ms became 241 ms, under the 250 ms goal of the first phase in this sitting. A command that needs its parser in full still pays for it, as `cli-gitlab-status` shows. At start-up the Workbench now loads ten of the phase's new modules (three for the AVIT review, four for finding intelligence, three pieces of scan import) and three fewer of the old ones: 279 where it loaded 272. It reads the same within the spread between rounds, so the 12 ms of the previous phase is not won back.
+
+`scan-import-load` requires `web/lib/scan-import.cjs`, which is now a facade that loads every stage of the import pipeline at once. No production module requires that facade any more: the Workbench loads the stages one by one on the first upload. So this entry now measures the whole pipeline's load, not something a user waits for at start-up. Compare within a table, never across two.
+
 ## Add a benchmark
 
 Add one entry to `BENCHES` in `web/scripts/bench.cjs` or `scripts/bench.py`; the server hot-path entries (`rbac-*`, `intel-overview*`, `agent-tools-*`) live in `web/scripts/bench-hot-paths.cjs`. Each entry has a name, a unit, a one-line description and a run function that returns `summarize(...)`. Benchmarks must not call a model, a scanner or the network, and must use the private home they are given.
