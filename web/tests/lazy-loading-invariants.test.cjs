@@ -163,6 +163,22 @@ const EXPORTS = {
     ['NOT_TRIAGED', 'string'],
     ['ScanImportError', 'function'],
   ],
+  './lib/avit-batch.cjs': [
+    ['createAvitBatch', 'function'],
+    ['avitExecution', 'function'],
+    ['redactSecrets', 'function'],
+    ['resolveOutcome', 'function'],
+    ['outcomeActions', 'function'],
+    ['terminalResult', 'function'],
+    ['parseBatchInput', 'function'],
+    ['planBatch', 'function'],
+    ['errorOf', 'function'],
+    ['avitRecordUrl', 'function'],
+    ['runCli', 'function'],
+    ['setupStatus', 'function'],
+    ['pythonPath', 'function'],
+    ['python', 'function'],
+  ],
 };
 
 describe('Feature: Workbench modules keep their exports', () => {
