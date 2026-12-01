@@ -2,8 +2,15 @@
 
 /**
  * One AVIT false-positive review, from fetching the AVIT to resolving it in ServiceNow and removing every local
- * copy (see avit-batch.cjs for the steps and the queue that runs reviews side by side). createAvitReview takes the
- * batch's CLI runner, store, report writer, model override and temporary-checkout cleanup, and returns reviewOne.
+ * copy; avit-batch.cjs holds the queue that runs reviews side by side. createAvitReview takes the batch's CLI
+ * runner, store, report writer, model override and temporary-checkout cleanup, and returns reviewOne.
+ * - reviewOne: fetches the AVIT, clones its repository, plans tuning and the fix (tuningAndFixPlan), reads the
+ *   Semgrep rule base, builds the prompt, runs reviewWithFollowUps, saves the report and checks that its PDF
+ *   exists before anything is written.
+ * - reviewWithFollowUps: the draft loop, with each draft sanitized (normalized and secrets redacted), and the
+ *   prepare-fix and prepare-tuning follow-ups with their repairs.
+ * - publishResolution: the only tracker and provider writes (resolve the AVIT, open the fix PR), run after the
+ *   PDF exists.
  */
 
 const fs = require('node:fs');
