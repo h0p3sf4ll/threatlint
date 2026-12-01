@@ -694,6 +694,80 @@ describe('Feature: the encoded Basic pair is redacted like the password', () => 
   });
 });
 
+// Each credential needs JSON escaping: a double quote, a backslash and a non-ASCII character (built in code).
+const ESCAPED = {
+  primary: `pri"me\\${String.fromCharCode(0xe9)}-distinct-01`,
+  reader: `rea"der\\${String.fromCharCode(0x2603)}-distinct-02`,
+};
+const ESCAPED_SCOPE = {
+  paths: ['/api/account'],
+  auth: { type: 'bearer', token: ESCAPED.primary },
+  roles: [{ label: 'reader', auth: { type: 'bearer', token: ESCAPED.reader } }],
+};
+
+describe('Feature: sandbox redaction keeps escaped credentials out and request ids matched', () => {
+  it('Scenario: Given credentials that need JSON escaping when two bodies differ only by them then both bodies are redacted and compared equal', async () => {
+    const { runtime, children } = harness();
+    const { id } = await runtime.start(config(ESCAPED_SCOPE));
+    const response = (rid, token) => ({
+      id: rid,
+      status: 200,
+      headers: [['server', `app/1.0 ${token}`]],
+      body: `account for ${token}`,
+      elapsed_ms: 12,
+    });
+    complete(
+      children[0],
+      result({
+        responses: [response('0', ESCAPED.primary), response('1', ESCAPED.reader)],
+        identities: {
+          0: { path: '/api/account', identity: 'primary' },
+          1: { path: '/api/account', identity: 'reader' },
+        },
+      }),
+    );
+    const scan = runtime.get(id);
+    assert.equal(scan.status, 'complete');
+    const serialized = JSON.stringify(scan);
+    for (const secret of Object.values(ESCAPED)) {
+      assert.equal(serialized.includes(secret), false);
+      assert.equal(serialized.includes(JSON.stringify(secret).slice(1, -1)), false);
+    }
+    // The bodies match only once each echoed credential is replaced by the same marker.
+    assert.ok(scan.findings.some(finding => finding.rule === 'RT-AUTHZ-ROLE-EQUAL'));
+    const versions = scan.findings.filter(finding => finding.rule === 'RT-DISCLOSE-VERSION');
+    assert.deepEqual(
+      versions.map(finding => finding.description),
+      ['server: app/1.0 <redacted credential>', 'server: app/1.0 <redacted credential>'],
+    );
+  });
+
+  for (const [label, responseId] of [
+    ['has not redacted it', `req-${ESCAPED.primary}`],
+    ['already redacted it', 'req-<redacted credential>'],
+  ]) {
+    it(`Scenario: Given a request id that contains the credential and a bridge that ${label} when the result arrives then the response finds its identity and path`, async () => {
+      const { runtime, children } = harness();
+      const { id } = await runtime.start(config({ ...ESCAPED_SCOPE, roles: [] }));
+      complete(
+        children[0],
+        result({
+          responses: [{ id: responseId, status: 200, headers: [], body: 'ok', elapsed_ms: 12 }],
+          identities: { [`req-${ESCAPED.primary}`]: { path: '/api/account', identity: 'primary' } },
+        }),
+      );
+      const scan = runtime.get(id);
+      assert.equal(scan.status, 'complete');
+      assert.deepEqual(
+        { path: scan.requests[0].path, identity: scan.requests[0].identity },
+        { path: '/api/account', identity: 'primary' },
+      );
+      assert.equal(scan.nodes[0].label, '/api/account · 200');
+      assert.equal(JSON.stringify(scan).includes(ESCAPED.primary), false);
+    });
+  }
+});
+
 describe('Feature: sandbox redaction hazards, characterized as they are today', () => {
   it('Scenario: Given a one-character header secret when the result arrives then the result JSON breaks and the scan is failed', async () => {
     const { runtime, children } = harness();
