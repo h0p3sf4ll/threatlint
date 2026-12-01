@@ -1,7 +1,7 @@
 'use strict';
 
 // Reviewed scanner policies (scanner-policies.cjs), DefectDojo and SonarQube review batches
-// (scanner-batch.cjs) and the Python CLI launcher they share (avit-batch.cjs runCli).
+// (scanner-batch.cjs) and the Python CLI launcher they share (python-cli.cjs runCli).
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -27,7 +27,7 @@ after(() => {
 
 const FOREVER = '9999-12-31';
 const WINDOWS_MODES = process.platform === 'win32' && 'file modes are not enforced on Windows';
-const AVIT_BATCH = require.resolve('../lib/avit-batch.cjs');
+const PYTHON_CLI = require.resolve('../lib/python-cli.cjs');
 
 function temporaryDirectory(t, prefix) {
   const root = fs.mkdtempSync(path.join(SANDBOX, prefix));
@@ -469,13 +469,13 @@ describe('Feature: the Python CLI launcher', () => {
       // Empty stand-ins: probing them fails, so each scores 0 and name order decides.
       fs.writeFileSync(path.join(bin, second), '');
       withEnvironment(t, { THREATLINT_PYTHON: undefined, PATH: bin });
-      const original = require.cache[AVIT_BATCH];
+      const original = require.cache[PYTHON_CLI];
       const load = () => {
-        delete require.cache[AVIT_BATCH];
-        return require(AVIT_BATCH);
+        delete require.cache[PYTHON_CLI];
+        return require(PYTHON_CLI);
       };
       t.after(() => {
-        require.cache[AVIT_BATCH] = original;
+        require.cache[PYTHON_CLI] = original;
       });
       assert.equal(load().python(), path.join(bin, second));
       fs.writeFileSync(path.join(bin, first), '');

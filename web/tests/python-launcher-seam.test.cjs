@@ -31,6 +31,23 @@ function fakeChild() {
   return child;
 }
 
+describe('Feature: avit-batch re-exports the launcher it no longer owns', () => {
+  it('Scenario: Given avit-batch and python-cli are loaded, when their exports are compared, then the launcher functions are the same objects', () => {
+    const avitBatch = require('../lib/avit-batch.cjs');
+    const pythonCli = require('../lib/python-cli.cjs');
+    for (const name of ['python', 'pythonPath', 'runCli', 'setupStatus', 'errorOf'])
+      assert.equal(avitBatch[name], pythonCli[name], name);
+    assert.deepEqual(Object.keys(pythonCli), [
+      'pythonPath',
+      'python',
+      'runCli',
+      'lastLine',
+      'errorOf',
+      'setupStatus',
+    ]);
+  });
+});
+
 describe('Feature: the interpreter stub reaches each call-time reader', () => {
   it('Scenario: Given python() is replaced, when the report writer exports a PDF with its default converter, then the replacement is asked for the interpreter', async t => {
     const missing = path.join(os.tmpdir(), 'threatlint-missing-python-stub');

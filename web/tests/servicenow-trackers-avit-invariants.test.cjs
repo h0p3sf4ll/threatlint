@@ -26,6 +26,7 @@ for (const name of ENV_NAMES) delete process.env[name];
 process.env.THREATLINT_HOME = home;
 
 const avitBatch = require('../lib/avit-batch.cjs');
+const pythonCli = require('../lib/python-cli.cjs');
 const { createAvitRuns } = require('../lib/avit-runs.cjs');
 const { createStore } = require('../lib/store.cjs');
 const { createReportWriter } = require('../lib/report-writer.cjs');
@@ -283,7 +284,7 @@ describe('Feature: Python workflow processes receive secrets through env and std
     'Scenario: Given runCli with a secret input, when the child starts, then the stubbed ' +
       'interpreter runs and the secret goes to stdin and env, never to argv',
     async t => {
-      t.mock.method(avitBatch, 'python', () => 'stub-python');
+      t.mock.method(pythonCli, 'python', () => 'stub-python');
       const child = fakeChild();
       let stdin = '';
       child.stdin.on('data', chunk => {
@@ -297,14 +298,14 @@ describe('Feature: Python workflow processes receive secrets through env and std
       };
       const env = { THREATLINT_SNOW_CLIENT_SECRET: RUN_SECRET };
       const args = ['ado', 'login', '--organization', 'fixture'];
-      const result = await avitBatch.runCli(args, { env, input: 'fixture-pat-0001', spawnImpl });
+      const result = await pythonCli.runCli(args, { env, input: 'fixture-pat-0001', spawnImpl });
       assert.equal(result.code, 0);
       assert.equal(spawned.file, 'stub-python');
       assert.deepEqual(spawned.args, ['-c', 'from threatlint.cli import main; main()', ...args]);
       assert.equal(stdin, 'fixture-pat-0001\n');
       assert.equal(spawned.options.env.THREATLINT_SNOW_CLIENT_SECRET, RUN_SECRET);
       assert.equal(spawned.options.env.PYTHONIOENCODING, 'utf-8');
-      assert.equal(spawned.options.env.PYTHONPATH.split(path.delimiter)[0], avitBatch.pythonPath());
+      assert.equal(spawned.options.env.PYTHONPATH.split(path.delimiter)[0], pythonCli.pythonPath());
       assert.equal(spawned.options.windowsHide, true);
       assert.equal(JSON.stringify(spawned.args).includes('fixture-pat-0001'), false);
     },

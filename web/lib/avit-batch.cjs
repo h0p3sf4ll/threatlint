@@ -16,7 +16,6 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
 const { AGENTS } = require('./agents.cjs');
 const { runModel, providerRequest, buildUserMessage } = require('./pipeline.cjs');
 const servicenow = require('./servicenow.cjs');
@@ -24,11 +23,10 @@ const { readServiceNow } = require('./threatlint-config.cjs');
 const { orgValue } = require('./org-config.cjs');
 const { HttpError } = require('./http.cjs');
 const { normalizeReviewMarkdown } = require('./finding-disposition.cjs');
-const { superviseChild } = require('./child-lifecycle.cjs');
 const { mapBounded, batchExecution, checkAbort, createLimiter } = require('./concurrency.cjs');
+const { pythonPath, python, runCli, lastLine, errorOf, setupStatus } = require('./python-cli.cjs');
 
 const AGENT_ID = 'appsec-fp-reviewer';
-const CLI_TIMEOUT_MS = 20 * 60_000;
 let lastAttachmentMicros = 0n;
 
 function avitExecution(value) {
@@ -60,76 +58,6 @@ function reviewAttachmentName(avit) {
   const remainder = String(lastAttachmentMicros % 1000n).padStart(3, '0');
   return `${avit}-threatlint-fp-review-${milliseconds}${remainder}Z.pdf`;
 }
-
-/** The Python package: bundled in the desktop app's resources, or the repository's src/ in development. */
-function pythonPath() {
-  const bundled = process.resourcesPath && path.join(process.resourcesPath, 'python');
-  if (bundled && fs.existsSync(path.join(bundled, 'threatlint', 'cli.py'))) return bundled;
-  return path.resolve(__dirname, '../../src');
-}
-
-// The OS keychain needs keyring; prefer an interpreter on PATH that has it (PDF export needs only the standard library).
-let chosenPython;
-function python() {
-  if (process.env.THREATLINT_PYTHON) return process.env.THREATLINT_PYTHON;
-  if (chosenPython) return chosenPython;
-  const { spawnSync } = require('node:child_process');
-  const names = process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'];
-  const candidates = String(process.env.PATH || '')
-    .split(path.delimiter)
-    .flatMap(dir =>
-      names.map(name => path.join(dir, process.platform === 'win32' ? `${name}.exe` : name)),
-    )
-    .filter(file => fs.existsSync(file));
-  const score = file => {
-    const probe = spawnSync(
-      file,
-      ['-c', 'import importlib.util as u;print(int(bool(u.find_spec("keyring"))))'],
-      { encoding: 'utf8', timeout: 10_000, windowsHide: true },
-    );
-    return Number(probe.stdout?.trim()) || 0;
-  };
-  chosenPython =
-    candidates.map(file => [file, score(file)]).sort((a, b) => b[1] - a[1])[0]?.[0] || names[0];
-  return chosenPython;
-}
-
-function runCli(args, { env = {}, signal, input, spawnImpl = spawn } = {}) {
-  if (signal?.aborted)
-    return Promise.reject(Object.assign(new Error('Run cancelled'), { name: 'AbortError' }));
-  const python = module.exports.python();
-  const pythonpath = [pythonPath(), process.env.PYTHONPATH].filter(Boolean).join(path.delimiter);
-  return new Promise((resolve, reject) => {
-    const child = spawnImpl(python, ['-c', 'from threatlint.cli import main; main()', ...args], {
-      env: { ...process.env, PYTHONPATH: pythonpath, PYTHONIOENCODING: 'utf-8', ...env },
-      windowsHide: true,
-    });
-    let stdout = '',
-      stderr = '';
-    const lifecycle = superviseChild(child, {
-      signal,
-      timeoutMs: CLI_TIMEOUT_MS,
-      timeoutMessage: 'The Python workflow exceeded its time limit',
-      startMessage: `Python could not start (${python}). Check THREATLINT_PYTHON.`,
-      resolve,
-      reject,
-      onClose: (code, finish) => finish(null, { code, stdout, stderr }),
-    });
-    child.stdout.on('data', chunk => {
-      stdout += chunk;
-    });
-    child.stderr.on('data', chunk => {
-      stderr += chunk;
-    });
-    child.stdin.on?.('error', () =>
-      lifecycle.stop(new Error('The Python workflow could not receive its input')),
-    );
-    // A secret such as a PAT goes to the CLI on stdin, never in argv.
-    if (input !== undefined) child.stdin.end(`${input}\n`);
-  });
-}
-
-const lastLine = text => String(text).trim().split(/\r?\n/).filter(Boolean).pop() || '';
 
 // Keep the fixture visible to the repair model even when a long YAML proposal fills the report excerpt.
 const STALLED = /^(?:Claude Code (?:stalled|did not finish)|.* did not finish within \d+ minutes)/;
@@ -166,25 +94,6 @@ function tuningRepairContext(markdown, reason) {
     })
     .join('\n');
   return `Line-numbered prior fixture (numbers are for reference only)\n${excerpt}\n\n${markdown.slice(0, 60_000)}`;
-}
-
-function errorOf(result) {
-  const lines = value =>
-    String(value || '')
-      .split(/\r?\n/)
-      .map(line => line.trim())
-      .filter(Boolean);
-  const stderr = lines(result.stderr);
-  // The Python CLI cleans up its temporary checkout in finally, even after a failed resolve.
-  // That successful cleanup line must not replace the failure reason in the Workbench.
-  const stdout = lines(result.stdout).filter(line => !/^✓ Deleted the local checkout\b/.test(line));
-  const all = [...stdout, ...stderr];
-  const diagnostic =
-    all.filter(line => /^ERROR:\s*|^!\s+/.test(line)).at(-1) ||
-    stderr.at(-1) ||
-    stdout.filter(line => !/^✓\s+/.test(line)).at(-1) ||
-    `Command failed (exit code ${result.code ?? 'unknown'})`;
-  return diagnostic.replace(/^(?:ERROR:|!)\s*/, '');
 }
 
 // A JS template can contain both a credential literal and a computed signature.
@@ -396,16 +305,6 @@ function planBatch(order, fromTasks, max = Infinity) {
     }
   }
   return { all, shared, kept: all.slice(0, max), skipped: all.slice(max) };
-}
-
-/** Required credentials that `threatlint setup --check` reports as missing (ServiceNow, Azure DevOps PAT, Semgrep token). */
-async function setupStatus(cli = runCli, env = {}) {
-  const result = await cli(['setup', '--check', '--json'], { env });
-  try {
-    return JSON.parse(lastLine(result.stdout));
-  } catch {
-    return [];
-  }
 }
 
 function createAvitBatch({ store, reports, override, integrations = {} }) {

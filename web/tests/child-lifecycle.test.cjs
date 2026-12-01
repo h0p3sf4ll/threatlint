@@ -8,7 +8,7 @@ const os = require('node:os');
 const { superviseChild, awakeTimer } = require('../lib/child-lifecycle.cjs');
 const { runCodex } = require('../lib/codex.cjs');
 const { runClaudeCode } = require('../lib/claude-code.cjs');
-const avit = require('../lib/avit-batch.cjs');
+const avit = require('../lib/python-cli.cjs');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function child() {
