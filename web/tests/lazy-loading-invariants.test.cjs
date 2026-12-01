@@ -26,14 +26,18 @@ const HEAVY = `
 
 /**
  * Runs `code` with `node -e` from web/ and returns the last JSON line it prints. The child gets a
- * decoy HOME and USERPROFILE, and SHELL=/bin/false so that outside node --test the Workbench never
- * starts the developer's login shell to read PATH. Test and state variables are removed unless the
- * scenario sets them through `env(decoy)`.
+ * decoy HOME and USERPROFILE, and a SHELL that names a file that does not exist in the decoy folder,
+ * so that outside node --test the Workbench never starts the developer's login shell to read PATH:
+ * the probe fails to start and no program runs. The child-process guard allows that one path for
+ * the child and no other. Test and state variables are removed unless the scenario sets them
+ * through `env(decoy)`.
  */
 function runChild(t, code, env = () => ({})) {
   const decoy = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-lazy-'));
   t.after(() => fs.rmSync(decoy, { recursive: true, force: true, maxRetries: 10 }));
-  const childEnv = { ...process.env, HOME: decoy, USERPROFILE: decoy, SHELL: '/bin/false' };
+  const shell = path.join(decoy, 'no-login-shell');
+  require('./helpers/no-child-process.cjs').permit([shell]);
+  const childEnv = { ...process.env, HOME: decoy, USERPROFILE: decoy, SHELL: shell };
   for (const name of ['NODE_TEST_CONTEXT', 'THREATLINT_HOME', 'THREATLINT_STATE_DIR']) {
     delete childEnv[name];
   }
