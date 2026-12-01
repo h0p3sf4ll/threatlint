@@ -395,7 +395,10 @@ def test_given_a_row_when_the_frozen_run_help_is_read_then_it_names_the_provider
     name,
 ):
     spec = model_providers.get(name)
-    assert re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", _run_help("--provider"))
+    assert re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", _run_help("--provider")), (
+        f"{name}: name the provider in the help string of `run --provider` in src/threatlint/cli.py "
+        "(and in tests/fixtures/cli-contract.json)"
+    )
     if spec.key_envs:
         assert spec.key_envs[0] in _run_help("--api-key")
     elif EXPECTED[name][0]:
