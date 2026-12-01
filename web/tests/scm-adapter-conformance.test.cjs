@@ -35,6 +35,32 @@ const COLLECTOR = JSON.parse(
 );
 const provider = item => item.input.provider;
 
+describe('Feature: Every source provider is run through the conformance suite', () => {
+  it(
+    'Scenario: Given the capability table and the fixtures, when compared, then every provider ' +
+      'has a setup and every setup has its recorded transcript and collector fields',
+    () => {
+      assert.deepEqual(
+        [...new Set(SETUPS.map(provider))].sort(),
+        Object.keys(SOURCE_MANAGER_CAPABILITIES.providers).sort(),
+        'Add a setup to SETUPS in helpers/scm-fixture.cjs for each provider in ' +
+          'SOURCE_MANAGER_CAPABILITIES (web/lib/scm.cjs), and no setup for any other provider',
+      );
+      const names = SETUPS.map(item => item.name).sort();
+      assert.deepEqual(
+        Object.keys(TRANSCRIPTS).sort(),
+        names,
+        'Record one entry per setup name in fixtures/js-source-control/scm-transcripts.json',
+      );
+      assert.deepEqual(
+        Object.keys(COLLECTOR).sort(),
+        names,
+        'Add one entry per setup name to fixtures/js-source-control/scm-collector-credentials.json',
+      );
+    },
+  );
+});
+
 async function rejectsWith(action, code, status) {
   await assert.rejects(action, error => {
     assert.deepEqual(Object.keys(error).sort(), ['code', 'name', 'status', 'statusCode']);
