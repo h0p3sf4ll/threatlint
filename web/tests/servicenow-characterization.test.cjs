@@ -175,3 +175,136 @@ describe('Feature: resolve and close report what ServiceNow stored', () => {
     assert.equal(result.substate, '');
   });
 });
+
+const ISST = 'ISST0000077';
+const TASK_ID = 'e'.repeat(32);
+const ISST_TABLE = 'sn_si_task';
+const review = (() => {
+  const dir = fs.mkdtempSync(path.join(home, 'review-'));
+  const mdPath = path.join(dir, 'review.md');
+  fs.writeFileSync(mdPath, '# Synthetic review\n');
+  return { mdPath };
+})();
+
+/** A ticket instance: `routes` answers single tables by name (a function of the URL), the rest are defaults. */
+function ticketInstance(calls, routes = {}) {
+  return async (url, options = {}) => {
+    const { pathname } = new URL(url);
+    calls.push({ url, pathname, method: options.method || 'GET' });
+    if (url.endsWith('/oauth_token.do')) return reply({ access_token: 'fixture-token' });
+    const table = pathname.startsWith('/api/now/table/') ? pathname.slice(15) : pathname;
+    if (routes[table]) return routes[table](url);
+    if (pathname === '/api/now/attachment/file') return reply({ result: { sys_id: UPLOADED } });
+    if (pathname === '/api/now/attachment') return reply({ result: [] });
+    throw new Error(`unexpected ${options.method || 'GET'} ${url}`);
+  };
+}
+
+const ticketRow = (number, sysId, concrete) =>
+  reply({
+    result: [
+      {
+        sys_id: { value: sysId },
+        number: { value: number, display_value: number },
+        ...(concrete ? { sys_class_name: { value: concrete, display_value: concrete } } : {}),
+      },
+    ],
+  });
+const forbidden = () => reply({}, { status: 403 });
+const attach = (calls, number = ISST) =>
+  sn.attachReview(CREDS, number, review, { fetchImpl: ticketInstance(calls.list, calls.routes) });
+
+describe('Feature: a review ticket is attached to its concrete ServiceNow table', () => {
+  it('Scenario: Given the task record names its concrete class, when a review is attached to an ISST, then that table is read and receives the file', async () => {
+    const calls = {
+      list: [],
+      routes: {
+        task: () => ticketRow(ISST, TASK_ID, ISST_TABLE),
+        [ISST_TABLE]: () => ticketRow(ISST, TASK_ID),
+      },
+    };
+    const result = await attach(calls);
+    assert.equal(result.action, 'attached');
+    assert.equal(result.url, `${INSTANCE}/nav_to.do?uri=${ISST_TABLE}.do?sys_id=${TASK_ID}`);
+    const upload = calls.list.find(call => call.pathname === '/api/now/attachment/file');
+    assert.equal(new URL(upload.url).searchParams.get('table_name'), ISST_TABLE);
+    assert.equal(
+      calls.list.some(call => call.pathname.endsWith('/sys_db_object')),
+      false,
+    );
+  });
+
+  for (const configured of ['task', 'Not-A-Table']) {
+    it(`Scenario: Given THREATLINT_SNOW_ISST_TABLE is ${configured}, when a review is attached to an ISST, then it is refused before any record is read`, async () => {
+      process.env.THREATLINT_SNOW_ISST_TABLE = configured;
+      try {
+        const calls = { list: [], routes: {} };
+        await assert.rejects(attach(calls), error => {
+          assert.equal(
+            error.message,
+            'THREATLINT_SNOW_ISST_TABLE must name the concrete ISST table',
+          );
+          assert.equal(error.status, 400);
+          return true;
+        });
+        assert.deepEqual(
+          calls.list.map(call => call.pathname),
+          ['/oauth_token.do'],
+        );
+      } finally {
+        delete process.env.THREATLINT_SNOW_ISST_TABLE;
+      }
+    });
+  }
+
+  it('Scenario: Given an unreadable task and two Information Security task tables, when a review is attached to an ISST, then it is refused with 409', async () => {
+    const tables = [
+      { name: { value: 'sn_si_task' }, label: { value: 'Information Security Task' } },
+      { name: { value: 'u_infosec_task' }, label: { value: 'Information Security Task (custom)' } },
+      { name: { value: 'sn_si_incident' }, label: { value: 'Information Security Incident' } },
+    ];
+    const calls = {
+      list: [],
+      routes: { task: forbidden, sys_db_object: () => reply({ result: tables }) },
+    };
+    await assert.rejects(attach(calls), error => {
+      assert.equal(
+        error.message,
+        'Several Information Security task tables are available. Set THREATLINT_SNOW_ISST_TABLE to the concrete ISST table.',
+      );
+      assert.equal(error.status, 409);
+      return true;
+    });
+  });
+
+  it('Scenario: Given the task and the table list are both forbidden, when a review is attached to an ISST, then the table could not be determined', async () => {
+    const calls = { list: [], routes: { task: forbidden, sys_db_object: forbidden } };
+    await assert.rejects(attach(calls), error => {
+      assert.equal(
+        error.message,
+        `The concrete table for ${ISST} could not be determined. Give the integration account read access to the task or set THREATLINT_SNOW_ISST_TABLE.`,
+      );
+      assert.equal(error.status, 404);
+      return true;
+    });
+  });
+
+  it('Scenario: Given the task and the ISST record disagree on the sys_id, when a review is attached, then it is refused with 502 and nothing is uploaded', async () => {
+    const calls = {
+      list: [],
+      routes: {
+        task: () => ticketRow(ISST, TASK_ID, ISST_TABLE),
+        [ISST_TABLE]: () => ticketRow(ISST, 'f'.repeat(32)),
+      },
+    };
+    await assert.rejects(attach(calls), error => {
+      assert.equal(error.message, `The task and ISST record identities for ${ISST} do not match`);
+      assert.equal(error.status, 502);
+      return true;
+    });
+    assert.equal(
+      calls.list.some(call => call.pathname.startsWith('/api/now/attachment')),
+      false,
+    );
+  });
+});
