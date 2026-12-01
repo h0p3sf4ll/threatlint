@@ -16,7 +16,7 @@ import urllib.parse
 from threatlint import one_pager, report_document, servicenow as sn
 from threatlint.avit_report import ResolveError
 from threatlint.servicenow_report_names import fp_review_pattern
-from threatlint.servicenow_table import TABLE_NAME as _TABLE, is_sys_id, record_url
+from threatlint.servicenow_table import TABLE_NAME, is_sys_id, record_url
 
 
 _ISST = re.compile(r"ISST\d{7,15}")
@@ -70,7 +70,7 @@ def _rows(
 
 def _configured_table() -> str:
     table = os.environ.get("THREATLINT_SNOW_ISST_TABLE", "").strip()
-    if table and not _TABLE.fullmatch(table):
+    if table and not TABLE_NAME.fullmatch(table):
         raise ResolveError("THREATLINT_SNOW_ISST_TABLE is not a valid table name")
     return table
 
@@ -86,7 +86,7 @@ def _metadata_table(instance: str, token: str) -> str:
         for row in rows
         if "security" in sn._field_value(row.get("label")).lower()
         and "task" in sn._field_value(row.get("label")).lower()
-        if (name := _value(row.get("name"))) and _TABLE.fullmatch(name)
+        if (name := _value(row.get("name"))) and TABLE_NAME.fullmatch(name)
     }
     if len(candidates) > 1:
         raise ResolveError(
@@ -114,7 +114,7 @@ def _record(instance: str, token: str, number: str) -> dict:
         if concrete and concrete != "task"
         else configured or (_metadata_table(instance, token) if not task else "") or "task"
     )
-    if not _TABLE.fullmatch(table):
+    if not TABLE_NAME.fullmatch(table):
         raise ResolveError(f"ServiceNow returned an invalid ISST table name for {number}")
     rows = (
         _rows(instance, token, table, f"number={number}", 2)
