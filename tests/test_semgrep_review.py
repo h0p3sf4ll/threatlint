@@ -140,12 +140,24 @@ def test_given_a_proved_row_when_tune_report_returns_then_its_rule_folder_is_rem
 
 
 def test_given_two_locations_when_tune_report_proves_them_then_each_gets_a_folder_and_none_is_left(
-    engine_proof,
+    engine_proof, monkeypatch
 ):
     repo, output, temp = engine_proof
+    folders = []
+
+    def validate(*args, work):
+        folders.append(Path(work))
+        return REAL_VALIDATE(*args, work=work)
+
+    monkeypatch.setattr(sp, "validate_tuned_rule", validate)
     markdown = report() + report().replace("FP-001", "FP-002")
     result = review.tune_report(markdown, repo, output)
     assert result["complete"] and len(result["findings"]) == 2
+    # Each proof ran in a folder of its own, made under the temp folder.
+    assert len(folders) == 2 and folders[0] != folders[1]
+    assert all(
+        folder.parent == temp and folder.name.startswith("threatlint-rule-") for folder in folders
+    )
     assert list(temp.glob("threatlint-rule-*")) == []
 
 
