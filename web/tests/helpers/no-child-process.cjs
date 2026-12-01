@@ -32,9 +32,11 @@
  * the node processes the guard follows from it: 'python' (an interpreter, for md_to_pdf.py and the
  * one-pager command only) or the absolute path of a made-up executable in the test's own temp
  * folder. permit() refuses any other name and any path whose real location is outside
- * os.tmpdir(); a Python-named file there larger than 4 KiB may be a copied interpreter, so it is
- * judged by the Python rule, as is a permitted path that has stopped being such a stub by the time
- * it starts. A permitted path also matches a call that spells only its base name when the call's
+ * os.tmpdir() (in a node process the guard follows, the root's: the root hands the real path of its
+ * temporary folder down with the permits, in THREATLINT_TEST_PROCESS_TEMP, so a child given another
+ * TMPDIR judges by the same folder and cannot widen it); a Python-named file there larger than 4
+ * KiB may be a copied interpreter, so it is judged by the Python rule, as is a permitted path that
+ * has stopped being such a stub by the time it starts. A permitted path also matches a call that spells only its base name when the call's
  * PATH finds that file first, as Node's spawn would (on Windows after the working folder): a stub
  * curl first on PATH for code that runs curl by name. restrict(allow) replaces the list for the
  * rest of the process (the render proof allows git only while it reads a commit, then only its
@@ -174,6 +176,9 @@ const NEVER = new Map([
 const NOT_PERMITTED = new Set([...NEVER.keys(), 'cmd', 'sh', 'bash', 'dash', 'zsh', 'ksh']);
 // The environment variable that carries permit() entries to the node children the guard follows.
 const PERMIT_ENV = 'THREATLINT_TEST_PROCESS_ALLOW';
+// The one that carries the real path of the root's temporary folder to them, always the guard's
+// own value, never a call's.
+const TEMP_ENV = 'THREATLINT_TEST_PROCESS_TEMP';
 // A call's env with this value for the refusals variable starts a node child the guard does not
 // follow: it must load the guard itself and is the root of a run of its own (the guard's tests).
 const OWN_RUN = 'own-run';
@@ -282,18 +287,30 @@ function realLocation(file) {
   }
 }
 
+// The real path of the run's temporary folder, set (in install) only in a node process the guard
+// follows, from what the root of the run handed down (null when that is not an absolute path:
+// nothing is inside it): such a child judges permitted paths by the root's folder, not by its own
+// os.tmpdir(), which another TMPDIR moves (macOS gives the MCP stdio child none, so its folder is
+// /tmp). Left undefined, the root and an unfollowed process judge by their own.
+let runTemporary;
+
+/** The real path of the temporary folder permitted paths are judged by, or null. */
+function temporaryFolder() {
+  if (runTemporary !== undefined) return runTemporary;
+  try {
+    return fs.realpathSync.native(os.tmpdir());
+  } catch {
+    return null; // No temporary folder: nothing is inside it.
+  }
+}
+
 /** Why an absolute path is not a test's own made-up executable, or null. */
 function ownFileProblem(file) {
   const real = realLocation(file);
-  let temporary = null;
-  try {
-    temporary = fs.realpathSync.native(os.tmpdir());
-  } catch {
-    // No temporary folder: nothing is inside it.
-  }
+  const temporary = temporaryFolder();
   const relative = real && temporary ? path.relative(temporary, real) : '';
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
-    return `${file} is not in this test's temporary folder (${os.tmpdir()})`;
+    return `${file} is not in this test's temporary folder (${runTemporary ?? os.tmpdir()})`;
   }
   if (PYTHON.test(programName(file))) {
     try {
@@ -843,6 +860,11 @@ function install() {
   // A parent that started this process as a run of its own (OWN_RUN) did not follow it.
   if (process.env[REFUSALS_ENV] === OWN_RUN) delete process.env[REFUSALS_ENV];
   const inherited = process.env[REFUSALS_ENV];
+  // Only the root decides the temporary folder: a process the guard follows takes the root's.
+  const handedDown = process.env[TEMP_ENV];
+  if (inherited && handedDown !== undefined) {
+    runTemporary = path.isAbsolute(handedDown) ? handedDown : null;
+  }
   const ownsRefusalsFile = preloaded && !inherited;
   const refusalsFile =
     inherited ||
@@ -854,6 +876,7 @@ function install() {
     absoluteRequires(process.execArgv);
     process.env.NODE_OPTIONS = withGuardOption(process.env.NODE_OPTIONS);
     process.env[REFUSALS_ENV] = refusalsFile;
+    process.env[TEMP_ENV] = temporaryFolder() ?? '';
   }
   // Entries permit() added here or, for a node process the guard followed, in its parent.
   const permitted = acceptedPermits(process.env[PERMIT_ENV]);
@@ -867,6 +890,7 @@ function install() {
           ...env,
           NODE_OPTIONS: withGuardOption(env.NODE_OPTIONS),
           [REFUSALS_ENV]: refusalsFile,
+          [TEMP_ENV]: temporaryFolder() ?? '',
           ...(permitted.length ? { [PERMIT_ENV]: permitText() } : {}),
         };
   /** Node's envPairs ('NAME=value' strings): read, or set through value(current). */
@@ -900,6 +924,7 @@ function install() {
     if (get(REFUSALS_ENV) === OWN_RUN) return;
     set('NODE_OPTIONS', withGuardOption);
     set(REFUSALS_ENV, () => refusalsFile);
+    set(TEMP_ENV, () => temporaryFolder() ?? '');
     if (permitted.length) set(PERMIT_ENV, permitText);
   }
   /**

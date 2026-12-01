@@ -878,6 +878,37 @@ describe('Feature: the suite policy names what a test may start and how it decla
     assert.deepEqual(run.result.other, ['made-up-tool.exex']);
   });
 
+  it("Scenario: Given a permit for a file in the run's temporary folder when a followed node child started with another TMPDIR, TEMP and TMP judges it then the child honours it, and still refuses a path outside that folder", () => {
+    // The child's own temporary folder is beside node, outside the run's; its env also names that
+    // folder as the run's, which the guard must not take from a call.
+    const run = runGuarded([
+      "const p = require('node:path');",
+      "const made = p.join(require('node:os').tmpdir(), 'made-up-tool.exe');",
+      'guard.permit([made]);',
+      'const other = p.dirname(process.execPath);',
+      "const outside = p.join(other, 'made-up-tool.exe');",
+      "const childFile = p.join(__dirname, 'child.cjs');",
+      `require('node:fs').writeFileSync(childFile, ${JSON.stringify(
+        `const g = require(${JSON.stringify(GUARD)}); ` +
+          'const [made, outside] = process.argv.slice(2); ' +
+          'let permitOutside = null; ' +
+          'try { g.permit([outside]); } catch (error) { permitOutside = error.message; } ' +
+          "process.stdout.write(JSON.stringify({ tmp: require('node:os').tmpdir(), made: g.verdict(made, [], false).refused, outside: g.verdict(outside, [], false).refused, permitOutside }));",
+      )});`,
+      "const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot || '', TMPDIR: other, TEMP: other, TMP: other, THREATLINT_TEST_PROCESS_TEMP: other };",
+      "const child = cp.spawnSync(process.execPath, [childFile, made, outside], { encoding: 'utf8', env });",
+      'out.other = other;',
+      'out.child = child.stdout ? JSON.parse(child.stdout) : child.stderr;',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    const { child, other } = run.result;
+    assert.equal(child.tmp, other, 'the child has a temporary folder of its own');
+    assert.deepEqual(child.made, [], "the child honours the permit for the run's folder");
+    assert.deepEqual(child.outside, ['made-up-tool']);
+    assert.match(child.permitOutside ?? '', /not in this test's temporary folder/);
+  });
+
   it('Scenario: Given permit with a program name other than python or an absolute path outside the temporary folder when it is called then it throws, and the interpreter it named still runs only the two Python scripts', () => {
     const run = runGuarded([
       "const p = require('node:path');",
