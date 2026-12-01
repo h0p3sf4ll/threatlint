@@ -138,7 +138,52 @@ Ratcheted rules, each with an allowlist in the test:
   `ALLOWED_ROUTE_EDGES` lists the two lazy requires in
   `lib/mcp-workflows.cjs` that reuse the design-input and scan-import parsers.
 
-<!-- PYTHON LAYER TABLE: the Python half of layering-fitness adds it here, with tests/test_architecture.py. -->
+`tests/test_architecture.py` parses every module under `src/threatlint`
+(except `data/`, the shipped scripts) with `ast`, without importing
+threatlint. Importing `a.b.c` also runs `a.b`, so implicit parent packages
+are edges; an edge to the module's own ancestor package is skipped. An
+import inside a function is lazy, and one under `if TYPE_CHECKING:` is no
+edge. The test reads files as UTF-8, not git.
+
+| Python layer | Modules (relative to `src/threatlint/`) | May import |
+| --- | --- | --- |
+| CLI | `cli.py`, `__main__.py`, and every `cli.py` or `*_cli.py`, except the model runners `codex_cli.py` and `copilot_cli.py` | anything; only `__main__.py` imports `threatlint.cli` |
+| Domain | every other module, including new ones | domain and kernel modules and the standard library, but no CLI module |
+| Kernel leaf | `kernel/*`, `tls.py` | the standard library only |
+
+Strict rules, with no exceptions:
+
+- The graph of eager imports has no cycle.
+- Kernel leaves import nothing from threatlint, not even lazily.
+- No computed import: no call to `importlib.import_module`,
+  `importlib.__import__`, the builtin `__import__` or `runpy`. Importing
+  `importlib.metadata` is not one. The one sanctioned dynamic loader is the
+  integrations entry-point loading in `integrations/__init__.py`
+  (`_plugins` calls `.load()` on the `threatlint.integrations` entry
+  points); no other function reads entry points.
+- No third-party module loads at import. The standard library is
+  `sys.stdlib_module_names`, so platform modules such as `winreg` count.
+
+Ratcheted rules, each with an allowlist in the test:
+
+- The cycles counted with lazy edges must equal `ALLOWED_CYCLES`, each a
+  sorted list with a one-line reason. Today there are five: 62 modules held
+  together by `cli` loading each command lazily and by `dast`, AVIT, ISST
+  and ServiceNow calling back into `cli` and the CLI facades; and four small
+  ones (GitLab login and adapter; org config and Parameter Store; scanner
+  scan and fixes; Semgrep CLI, platform and review).
+- `ALLOWED_CLI_IMPORTERS`: only `__main__` imports `threatlint.cli`, except
+  `dast`, whose `step_review` runs the model through `cli`'s seams.
+- `ALLOWED_FACADES`: no module outside the CLI layer imports a CLI module,
+  except eight facades that re-export commands: `avit_resolve`, `dast`,
+  `github_app`, `sctask`, `semgrep_platform`, `servicenow`, and the packages
+  `guard` and `avit_orchestrator`, which re-export their own `.cli`.
+- `OPTIONAL_THIRD_PARTY`: a third-party import is lazy and listed (PyYAML
+  in `abap_scanner`, `keyring` in `kernel/secret_store`).
+
+A new Python module is domain by default. A kernel leaf lives under
+`kernel/`; a module named `cli` or `*_cli` that is no CLI module is added to
+`NOT_CLI`, which fails when an entry names no module.
 
 The allowlists only shrink:
 
