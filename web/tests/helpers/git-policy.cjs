@@ -280,11 +280,53 @@ function gitProblem(args) {
   return risky ? `git ${subcommand} ${risky}, which can make git run any program` : null;
 }
 
-module.exports = {
-  GIT_NEUTRAL,
-  GIT_NEUTRAL_CONFIG,
-  GIT_RUNNER_ENV,
-  GIT_NEUTRAL_NAMES,
-  configProblem,
-  gitProblem,
-};
+/**
+ * The variables that give an allowed git the neutral configuration (GIT_NEUTRAL, and
+ * GIT_NEUTRAL_CONFIG after the call's own GIT_CONFIG_COUNT entries).
+ */
+function neutralGit(get) {
+  const count = Number(get('GIT_CONFIG_COUNT'));
+  const next = Number.isInteger(count) && count > 0 ? count : 0;
+  const config = {};
+  GIT_NEUTRAL_CONFIG.forEach(([key, value], index) => {
+    config[`GIT_CONFIG_KEY_${next + index}`] = key;
+    config[`GIT_CONFIG_VALUE_${next + index}`] = value;
+  });
+  return {
+    ...GIT_NEUTRAL,
+    GIT_CONFIG_COUNT: String(next + GIT_NEUTRAL_CONFIG.length),
+    ...config,
+  };
+}
+/** The GIT_RUNNER_ENV variables to take out of an allowed git's env: those set and not empty. */
+const runnersIn = get => GIT_RUNNER_ENV.filter(name => get(name) !== undefined && get(name) !== '');
+
+/**
+ * Why an allowed git's env, or the NAME=value words a shell puts before it, could make it run a
+ * program. view and startEnv read the call's env and the environment the guard started in (a
+ * runner variable inherited unchanged from it is removed from git's env instead of refused).
+ */
+function gitEnvProblem(view, startEnv, prefix = {}) {
+  for (const [name, value] of Object.entries(prefix)) {
+    if (GIT_NEUTRAL_NAMES.test(name)) {
+      return `${name}=${value} in front of git, which replaces the configuration the guard gives git`;
+    }
+    if (value !== '' && GIT_RUNNER_ENV.includes(name.toUpperCase())) {
+      return `${name}=${value} in front of git, which makes git run a program`;
+    }
+  }
+  for (const name of runnersIn(view.get)) {
+    if (view.get(name) !== startEnv.get(name)) {
+      return `${name} in git's environment, which makes git run a program`;
+    }
+  }
+  for (const name of view.names()) {
+    const index = /^GIT_CONFIG_KEY_(\d+)$/i.exec(name)?.[1];
+    if (index === undefined) continue;
+    const problem = configProblem(view.get(name), view.get(`GIT_CONFIG_VALUE_${index}`));
+    if (problem) return `${problem} (${name} in its environment)`;
+  }
+  return null;
+}
+
+module.exports = { gitProblem, gitEnvProblem, neutralGit, runnersIn };

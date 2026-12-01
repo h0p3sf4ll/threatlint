@@ -102,14 +102,7 @@ const path = require('node:path');
 const util = require('node:util');
 const { programName, isAbsoluteEntry } = require('./program-name.cjs');
 const { analyse, programsOf } = require('./shell-words.cjs');
-const {
-  GIT_NEUTRAL,
-  GIT_NEUTRAL_CONFIG,
-  GIT_RUNNER_ENV,
-  GIT_NEUTRAL_NAMES,
-  configProblem,
-  gitProblem,
-} = require('./git-policy.cjs');
+const { gitProblem, gitEnvProblem, neutralGit, runnersIn } = require('./git-policy.cjs');
 
 const REFUSALS_ENV = 'THREATLINT_TEST_PROCESS_REFUSALS';
 // Quoted as NODE_OPTIONS reads it: double quotes, with backslashes escaped.
@@ -465,27 +458,6 @@ function install() {
     set(TEMP_ENV, () => temporaryFolder() ?? '');
     if (permitted.length) set(PERMIT_ENV, permitText);
   }
-  /**
-   * The variables that give an allowed git the neutral configuration (GIT_NEUTRAL, and
-   * GIT_NEUTRAL_CONFIG after the call's own GIT_CONFIG_COUNT entries).
-   */
-  function neutralGit(get) {
-    const count = Number(get('GIT_CONFIG_COUNT'));
-    const next = Number.isInteger(count) && count > 0 ? count : 0;
-    const config = {};
-    GIT_NEUTRAL_CONFIG.forEach(([key, value], index) => {
-      config[`GIT_CONFIG_KEY_${next + index}`] = key;
-      config[`GIT_CONFIG_VALUE_${next + index}`] = value;
-    });
-    return {
-      ...GIT_NEUTRAL,
-      GIT_CONFIG_COUNT: String(next + GIT_NEUTRAL_CONFIG.length),
-      ...config,
-    };
-  }
-  /** The GIT_RUNNER_ENV variables to take out of an allowed git's env: those set and not empty. */
-  const runnersIn = get =>
-    GIT_RUNNER_ENV.filter(name => get(name) !== undefined && get(name) !== '');
   function neutralGitPairs(pairs) {
     const { get, set, remove } = pairsAccess(pairs);
     for (const name of runnersIn(get)) remove(name);
@@ -494,30 +466,6 @@ function install() {
   // The environment the guard started in: a runner variable inherited unchanged from it is the
   // developer's terminal speaking, not the test, so it is removed rather than refused.
   const startEnv = envView({ ...process.env });
-
-  /** Why an allowed git's env, or the NAME=value words a shell puts before it, could make it run a program. */
-  function gitEnvProblem(view, prefix = {}) {
-    for (const [name, value] of Object.entries(prefix)) {
-      if (GIT_NEUTRAL_NAMES.test(name)) {
-        return `${name}=${value} in front of git, which replaces the configuration the guard gives git`;
-      }
-      if (value !== '' && GIT_RUNNER_ENV.includes(name.toUpperCase())) {
-        return `${name}=${value} in front of git, which makes git run a program`;
-      }
-    }
-    for (const name of runnersIn(view.get)) {
-      if (view.get(name) !== startEnv.get(name)) {
-        return `${name} in git's environment, which makes git run a program`;
-      }
-    }
-    for (const name of view.names()) {
-      const index = /^GIT_CONFIG_KEY_(\d+)$/i.exec(name)?.[1];
-      if (index === undefined) continue;
-      const problem = configProblem(view.get(name), view.get(`GIT_CONFIG_VALUE_${index}`));
-      if (problem) return `${problem} (${name} in its environment)`;
-    }
-    return null;
-  }
 
   /**
    * What the guard would decide for a call, without recording or starting anything. env is the
@@ -561,7 +509,7 @@ function install() {
         }
         const problem =
           command.name === 'git'
-            ? (gitProblem(command.args) ?? gitEnvProblem(envView(env), command.env))
+            ? (gitProblem(command.args) ?? gitEnvProblem(envView(env), startEnv, command.env))
             : PYTHON.test(command.name) && !byPath
               ? pythonProblem(command.args)
               : null;
