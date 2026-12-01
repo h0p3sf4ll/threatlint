@@ -20,6 +20,7 @@ const { WebSocket, WebSocketServer } = require('ws');
 const { createWebApp } = require('../web-server.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
 const { createManagementFixture } = require('./helpers/auth0-management.cjs');
+const { loadPatched } = require('./helpers/patched-module.cjs');
 
 const COMPANIES = [{ slug: 'acme', name: 'Acme', auth0OrganizationId: 'org_Acme123' }];
 const WORKER_TOKEN = 'fixture-boundary-worker-token';
@@ -91,7 +92,9 @@ function openSocket(origin, cookie, route = '/') {
  * options.managed serves organizations from the Management fixture; options.workerHeaders and
  * options.upgradeHeaders add worker response headers; options.workerSocket adds WebSocketServer
  * options to the fake worker, whose 101 header lines are kept in seen.handshakes; options.lease(worker) replaces the leased
- * worker; options.workersClose runs inside workers.close; options.beforeUserInfo(init) runs before
+ * worker; options.workersClose runs inside workers.close; options.organizationsClose(real) replaces
+ * organizations.close (the service is frozen, so the gateway is a private copy whose organization
+ * service is wrapped); options.beforeUserInfo(init) runs before
  * each Auth0 userinfo response; options.managementGate(url) may return a promise that holds a
  * Management call.
  */
@@ -151,7 +154,9 @@ async function startGateway(t, options = {}) {
     await new Promise(resolve => upstream.close(resolve));
     fs.rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   });
-  web = createWebApp({
+  web = (
+    options.organizationsClose ? withOrganizationsClose(options.organizationsClose) : createWebApp
+  )({
     directory,
     origin,
     mode: 'process',
@@ -300,6 +305,22 @@ async function startGateway(t, options = {}) {
     upgrade,
     hold,
   };
+}
+
+/** A private createWebApp whose organization service's close() is close(real). */
+function withOrganizationsClose(close) {
+  const service = path.join(__dirname, '..', 'lib', 'organization-service.cjs');
+  const { createOrganizationService } = require(service);
+  return loadPatched(path.join(__dirname, '..', 'web-server.cjs'), [], {
+    requires: {
+      [service]: {
+        createOrganizationService: (...args) => {
+          const real = createOrganizationService(...args);
+          return Object.freeze({ ...real, close: () => close(real) });
+        },
+      },
+    },
+  }).createWebApp;
 }
 
 /** Records every app.use/get/post/delete call made while createWebApp runs, in order. */
@@ -939,6 +960,21 @@ describe('Feature: the gateway shuts down in a fixed order', () => {
     });
     await assert.rejects(gateway.web.close(), /synthetic workers.close failure/);
     assert.equal(fs.existsSync(path.join(gateway.directory, 'gateway.lock')), false);
+    assert.equal(gateway.web.server.listening, true);
+    gateway.web.server.closeAllConnections();
+    await new Promise(resolve => gateway.web.server.close(resolve));
+  });
+
+  it('Scenario: Defect, pinned as it is today: Given organizations.close that rejects, when close() is called, then it rejects with that error and gateway.lock is released, but workers.close never runs and the HTTP server is left listening', async t => {
+    const gateway = await startGateway(t, {
+      organizationsClose: async real => {
+        await real.close();
+        throw new Error('synthetic organizations.close failure');
+      },
+    });
+    await assert.rejects(gateway.web.close(), /synthetic organizations.close failure/);
+    assert.equal(fs.existsSync(path.join(gateway.directory, 'gateway.lock')), false);
+    assert.deepEqual(gateway.seen.events, []);
     assert.equal(gateway.web.server.listening, true);
     gateway.web.server.closeAllConnections();
     await new Promise(resolve => gateway.web.server.close(resolve));
