@@ -1453,8 +1453,10 @@ describe('Feature: the decoded Basic pair of a headers profile is a secret', () 
       `${lenient}*`,
       `${DECODED_PAIR} and ${DECODED_PASSWORD}`,
     ],
+    // An accepted gap, not the right outcome: a lenient server may decode a pair written in the URL-safe
+    // alphabet, so its password can stay visible; both sides skip it, as the shared rule says.
     [
-      "text after 'Basic ' in base64url",
+      "text after 'Basic ' in base64url (an accepted gap)",
       Buffer.from('dev:s3cret>?').toString('base64url'),
       'dev:s3cret>? and s3cret>?',
     ],

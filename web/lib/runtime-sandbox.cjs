@@ -13,7 +13,8 @@ const { HttpError } = require('./http.cjs');
 const AUTH = new Set(['none', 'basic', 'bearer', 'cookie', 'api-key', 'headers']);
 const REDACTED = '<redacted credential>';
 
-// Fatal, so invalid UTF-8 throws instead of becoming U+FFFD; ignoreBOM keeps a leading BOM as part of the text.
+// Fatal, so invalid UTF-8 throws instead of becoming U+FFFD; ignoreBOM keeps a leading BOM as part of the text, as
+// the Python bridge's utf-8 decode does.
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /**
@@ -52,8 +53,8 @@ function decodedPair(pair) {
  * says; a basic profile's password is already a secret of its own.
  */
 function basicPairs(auth) {
-  const pairs = [],
-    decoded = [];
+  const pairs = [];
+  const decoded = [];
   if (typeof auth.username === 'string' && typeof auth.password === 'string')
     pairs.push(Buffer.from(`${auth.username}:${auth.password}`).toString('base64'));
   for (const [name, value] of Object.entries(auth.type === 'headers' ? auth.headers : {})) {
