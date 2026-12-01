@@ -515,12 +515,10 @@ def create_fix_pr(
     repo = Path(checkout).resolve()
     if not (repo / ".git").is_dir() or (repo / ".git").is_symlink():
         return _skip("A fix PR requires a complete Git checkout")
-    tool = {
-        "azure-devops": "ado",
-        "bitbucket": "bitbucket",
-        "bitbucket-server": "bitbucket data center",
-        "gitlab": "gitlab",
-    }.get(target["scm"], "github")
+    from .scm import registry
+
+    # The gate above admits only the five registered providers; canonical_tool rebuilds the same origin.
+    tool = registry.spec_for(target["scm"]).canonical_tool
     canonical = sn.repository_target(
         {
             "scm_tool": tool,
