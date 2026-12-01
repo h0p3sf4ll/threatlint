@@ -881,3 +881,40 @@ describe('Feature: the settings providers list and effort lookups', () => {
     assert.equal(normalizeEffort('constructor', ''), '');
   });
 });
+
+describe('Feature: the Semgrep false-positive bridge passes only its own provider key', () => {
+  const CREDENTIALS = {
+    instance: 'https://example.service-now.com',
+    clientId: 'snow-client-id',
+    clientSecret: 'snow-client-secret-fixture',
+  };
+  const SNOW = [
+    'THREATLINT_SNOW_INSTANCE',
+    'THREATLINT_SNOW_CLIENT_ID',
+    'THREATLINT_SNOW_CLIENT_SECRET',
+  ];
+  const completed = JSON.stringify({
+    type: 'finding_review_result',
+    outcomes: [
+      { avit: 'AVIT0042599', completed: true, kind: 'sast', disposition: 'TRUE POSITIVE' },
+    ],
+  });
+
+  it('Scenario: Given every session key and a keyless provider (Claude Code or Codex) when the shared review runs then the CLI environment carries no provider key at all', async () => {
+    const { reviewSemgrepAvit } = require('../lib/scan-import.cjs');
+    for (const provider of ['claude-code', 'codex']) {
+      const calls = [];
+      await reviewSemgrepAvit('AVIT0042599', {
+        body: { ...SESSION, provider },
+        credentials: CREDENTIALS,
+        integrations: {
+          threatlintCli: async (args, options) => {
+            calls.push(options.env);
+            return { code: 0, stdout: completed, stderr: '' };
+          },
+        },
+      });
+      assert.deepEqual(Object.keys(calls[0]).sort(), [...SNOW].sort(), provider);
+    }
+  });
+});
