@@ -210,6 +210,156 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
     return { markdown, count, preparation, tuning, tuningReason, overturned };
   }
 
+  /**
+   * The write-back of one reviewed AVIT, run inside the batch's single write-back slot and without a signal: once
+   * ServiceNow writes start they finish, so an AVIT is never left half-updated. Resolves the AVIT, records each
+   * action, then opens the fix PR for a ready true positive. Returns the final step.
+   */
+  async function publishResolution({
+    avit,
+    step,
+    report,
+    disposition,
+    tuning,
+    tuningReason,
+    preparation,
+    prepareFix,
+    missingSemgrepToken,
+    target,
+    repo,
+    env,
+    profile,
+    targetPath,
+  }) {
+    const closing =
+      tuning?.status === 'ready'
+        ? 'Attaching the report, closing the AVIT, and tuning Semgrep'
+        : 'Attaching the report and closing the AVIT';
+    step(
+      'resolving',
+      disposition === 'FALSE POSITIVE'
+        ? closing
+        : disposition === 'TRUE POSITIVE'
+          ? 'Attaching the report and adding the true-positive work note'
+          : 'No change for this disposition',
+    );
+    // Not cancellable: once ServiceNow writes start, they finish so an AVIT is never left half-updated.
+    const createFixPr =
+      prepareFix && preparation?.status === 'ready' && disposition === 'TRUE POSITIVE';
+    const resolved = await cli(
+      resolveArgs({
+        avit,
+        report,
+        // Issued here, after the resolving step and inside write-back, so names rise in write-back order.
+        attachmentName: reviewAttachmentName(avit),
+        repo,
+        missingSemgrepToken,
+        tuningReason,
+        createFixPr,
+        profile,
+      }),
+      { env },
+    );
+    const outcome = resolveOutcome(`${resolved.stdout}\n${resolved.stderr}`);
+    if (tuningReason) outcome.tuningReason = tuningReason;
+    if (missingSemgrepToken && disposition === 'FALSE POSITIVE' && target.code_security !== false)
+      outcome.triageReason = 'Semgrep triage requires a configured API token.';
+    // Each ServiceNow / Semgrep action is its own history entry before the final status.
+    for (const action of outcomeActions(outcome, disposition))
+      step('resolving', action.detail, { action: action.kind });
+    if (disposition === 'FALSE POSITIVE' && resolved.code === 5) {
+      // Closed with its report; the Semgrep step was logged for repair later (threatlint avit tuning-backlog).
+      outcome.triageReason = `Semgrep follow-up logged for repair later: ${outcome.followUp || 'Semgrep did not confirm the scanner update.'}`;
+    }
+    if (disposition === 'FALSE POSITIVE') {
+      const verdict = falsePositiveResolution({ code: resolved.code, outcome, tuning });
+      if (verdict) return step(verdict.stage, verdict.detail, { disposition, outcome, done: true });
+    }
+    const pullRequest = truePositivePullRequest({
+      code: resolved.code,
+      disposition,
+      preparation,
+    });
+    if (pullRequest) {
+      outcome.pullRequest = pullRequest.pullRequest;
+      if (pullRequest.terminal)
+        return step(pullRequest.stage, pullRequest.detail, {
+          disposition,
+          outcome,
+          done: true,
+        });
+      step('info', pullRequest.detail, { pullRequest: outcome.pullRequest, disposition });
+    }
+    if (resolved.code === 0 && createFixPr) {
+      step('fix-pr', 'Opening a pull request for the proposed fix and notifying its reviewers', {
+        disposition,
+      });
+      let proposed;
+      try {
+        proposed = await cli(
+          [
+            'avit',
+            'fix-pr',
+            avit,
+            '--report',
+            report.mdPath,
+            '--checkout',
+            repo,
+            '--target',
+            targetPath,
+            '--yes',
+            ...profile,
+          ],
+          { env },
+        );
+      } catch {
+        return step(
+          'error',
+          'Report attached, but the fix PR command could not complete. Retry after checking the Workbench connection.',
+          { disposition, outcome, done: true },
+        );
+      }
+      let pullRequest;
+      try {
+        pullRequest = JSON.parse(lastLine(proposed.stdout));
+      } catch {
+        /* invalid output is reported below */
+      }
+      if (
+        proposed.code !== 0 ||
+        !['created', 'existing', 'skipped'].includes(pullRequest?.status)
+      ) {
+        return step(
+          'error',
+          `Report attached, but the fix PR could not be opened: ${errorOf(proposed)}`,
+          { disposition, outcome, done: true },
+        );
+      }
+      outcome.pullRequest = pullRequest;
+      step(
+        pullRequest.status === 'skipped' ? 'info' : 'fix-pr',
+        pullRequest.reason ||
+          (pullRequest.status === 'existing'
+            ? 'Existing fix PR found'
+            : 'Fix PR opened and reviewers notified'),
+        {
+          action: pullRequest.status === 'skipped' ? undefined : 'pull-request',
+          pullRequest,
+          disposition,
+        },
+      );
+    }
+    if (resolved.code === 0 && outcome.information)
+      return step('info', outcome.information, { disposition, outcome, done: true });
+    return step(
+      resolved.code === 0 ? 'done' : 'error',
+      resolved.code === 0
+        ? 'Report attached to the AVIT in ServiceNow (not kept locally)'
+        : errorOf(resolved),
+      { disposition, outcome, done: true },
+    );
+  }
+
   async function reviewOne(
     avit,
     {
@@ -430,142 +580,23 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
         );
 
       return await writeback(
-        async () => {
-          const closing =
-            tuning?.status === 'ready'
-              ? 'Attaching the report, closing the AVIT, and tuning Semgrep'
-              : 'Attaching the report and closing the AVIT';
-          step(
-            'resolving',
-            disposition === 'FALSE POSITIVE'
-              ? closing
-              : disposition === 'TRUE POSITIVE'
-                ? 'Attaching the report and adding the true-positive work note'
-                : 'No change for this disposition',
-          );
-          // Not cancellable: once ServiceNow writes start, they finish so an AVIT is never left half-updated.
-          const createFixPr =
-            prepareFix && preparation?.status === 'ready' && disposition === 'TRUE POSITIVE';
-          const resolved = await cli(
-            resolveArgs({
-              avit,
-              report,
-              // Issued here, after the resolving step and inside write-back, so names rise in write-back order.
-              attachmentName: reviewAttachmentName(avit),
-              repo,
-              missingSemgrepToken,
-              tuningReason,
-              createFixPr,
-              profile,
-            }),
-            { env },
-          );
-          const outcome = resolveOutcome(`${resolved.stdout}\n${resolved.stderr}`);
-          if (tuningReason) outcome.tuningReason = tuningReason;
-          if (
-            missingSemgrepToken &&
-            disposition === 'FALSE POSITIVE' &&
-            target.code_security !== false
-          )
-            outcome.triageReason = 'Semgrep triage requires a configured API token.';
-          // Each ServiceNow / Semgrep action is its own history entry before the final status.
-          for (const action of outcomeActions(outcome, disposition))
-            step('resolving', action.detail, { action: action.kind });
-          if (disposition === 'FALSE POSITIVE' && resolved.code === 5) {
-            // Closed with its report; the Semgrep step was logged for repair later (threatlint avit tuning-backlog).
-            outcome.triageReason = `Semgrep follow-up logged for repair later: ${outcome.followUp || 'Semgrep did not confirm the scanner update.'}`;
-          }
-          if (disposition === 'FALSE POSITIVE') {
-            const verdict = falsePositiveResolution({ code: resolved.code, outcome, tuning });
-            if (verdict)
-              return step(verdict.stage, verdict.detail, { disposition, outcome, done: true });
-          }
-          const pullRequest = truePositivePullRequest({
-            code: resolved.code,
+        () =>
+          publishResolution({
+            avit,
+            step,
+            report,
             disposition,
+            tuning,
+            tuningReason,
             preparation,
-          });
-          if (pullRequest) {
-            outcome.pullRequest = pullRequest.pullRequest;
-            if (pullRequest.terminal)
-              return step(pullRequest.stage, pullRequest.detail, {
-                disposition,
-                outcome,
-                done: true,
-              });
-            step('info', pullRequest.detail, { pullRequest: outcome.pullRequest, disposition });
-          }
-          if (resolved.code === 0 && createFixPr) {
-            step(
-              'fix-pr',
-              'Opening a pull request for the proposed fix and notifying its reviewers',
-              { disposition },
-            );
-            let proposed;
-            try {
-              proposed = await cli(
-                [
-                  'avit',
-                  'fix-pr',
-                  avit,
-                  '--report',
-                  report.mdPath,
-                  '--checkout',
-                  repo,
-                  '--target',
-                  targetPath,
-                  '--yes',
-                  ...profile,
-                ],
-                { env },
-              );
-            } catch {
-              return step(
-                'error',
-                'Report attached, but the fix PR command could not complete. Retry after checking the Workbench connection.',
-                { disposition, outcome, done: true },
-              );
-            }
-            let pullRequest;
-            try {
-              pullRequest = JSON.parse(lastLine(proposed.stdout));
-            } catch {
-              /* invalid output is reported below */
-            }
-            if (
-              proposed.code !== 0 ||
-              !['created', 'existing', 'skipped'].includes(pullRequest?.status)
-            ) {
-              return step(
-                'error',
-                `Report attached, but the fix PR could not be opened: ${errorOf(proposed)}`,
-                { disposition, outcome, done: true },
-              );
-            }
-            outcome.pullRequest = pullRequest;
-            step(
-              pullRequest.status === 'skipped' ? 'info' : 'fix-pr',
-              pullRequest.reason ||
-                (pullRequest.status === 'existing'
-                  ? 'Existing fix PR found'
-                  : 'Fix PR opened and reviewers notified'),
-              {
-                action: pullRequest.status === 'skipped' ? undefined : 'pull-request',
-                pullRequest,
-                disposition,
-              },
-            );
-          }
-          if (resolved.code === 0 && outcome.information)
-            return step('info', outcome.information, { disposition, outcome, done: true });
-          return step(
-            resolved.code === 0 ? 'done' : 'error',
-            resolved.code === 0
-              ? 'Report attached to the AVIT in ServiceNow (not kept locally)'
-              : errorOf(resolved),
-            { disposition, outcome, done: true },
-          );
-        },
+            prepareFix,
+            missingSemgrepToken,
+            target,
+            repo,
+            env,
+            profile,
+            targetPath,
+          }),
         { signal },
       );
     } catch (error) {
