@@ -470,18 +470,35 @@ SERVER_WITHHELD = (
     "If this server is yours, save its own token with `threatlint bitbucket login --base-url <its URL>`; "
     "set THREATLINT_BITBUCKET_URL only to a server you control."
 )
+# The set-up command for a self-hosted server a ticket names, which the operator has not configured: AVIT text is
+# untrusted, so the command carries a placeholder and the note, never the ticket's URL.
+SERVER_NOTE = "The AVIT named this server: check that it is yours before you save a token for it"
+DC_PLACEHOLDER = "threatlint bitbucket login --base-url <your Data Center server URL>"
+GITLAB_PLACEHOLDER = "threatlint gitlab login --base-url <your GitLab instance URL>"
 WITHHELD = [
-    (BITBUCKET_TARGET, {bl.ENV_URL: DC_BASE}, CLOUD_WITHHELD),
-    (DC_TARGET, {}, SERVER_WITHHELD),
-    (DC_TARGET, {bl.ENV_URL: "https://bb.other.example"}, SERVER_WITHHELD),
+    (
+        BITBUCKET_TARGET,
+        {bl.ENV_URL: DC_BASE},
+        CLOUD_WITHHELD,
+        "threatlint bitbucket login --workspace acme",
+        "",
+    ),
+    (DC_TARGET, {}, SERVER_WITHHELD, DC_PLACEHOLDER, f". {SERVER_NOTE}"),
+    (
+        DC_TARGET,
+        {bl.ENV_URL: "https://bb.other.example"},
+        SERVER_WITHHELD,
+        DC_PLACEHOLDER,
+        f". {SERVER_NOTE}",
+    ),
 ]
 
 
 @pytest.mark.parametrize(
-    "target,env,hint", WITHHELD, ids=["cloud", "data-center", "another-server"]
+    "target,env,hint,setup,note", WITHHELD, ids=["cloud", "data-center", "another-server"]
 )
 def test_given_a_withheld_bitbucket_env_token_when_a_user_message_is_shown_then_it_names_the_variable(
-    target, env, hint, monkeypatch, tmp_path
+    target, env, hint, setup, note, monkeypatch, tmp_path
 ):
     from threatlint import avit_bitbucket_pr
 
@@ -491,40 +508,112 @@ def test_given_a_withheld_bitbucket_env_token_when_a_user_message_is_shown_then_
     monkeypatch.setattr(sn, "repository_target", lambda _context: dict(target))
     with pytest.raises(ResolveError) as raised:
         avit_headless._checkout({"context": {}}, types.SimpleNamespace(), tmp_path / "repo")
-    assert str(raised.value).endswith(f"first. {hint}")
+    checkout_message = str(raised.value)
+    assert checkout_message == (
+        f"No noninteractive read credential for {target['web_url']}; run `{setup}` first{note}. {hint}"
+    )
     stderr = "fatal: Authentication failed for 'https://example.test/x.git/'"
     assert checkout_failure(stderr, target) == f"{AUTH_TEXTS[target['scm']]} {hint}"
     with pytest.raises(ResolveError) as raised:
         avit_bitbucket_pr.publish(AVIT, {}, tmp_path, dict(target), "", "", [], "", AVIT)
-    assert str(raised.value).endswith(f"with write access. {hint}")
-    assert "bitbucket-synthetic-token" not in str(raised.value)
+    publish_message = str(raised.value)
+    assert publish_message == (
+        f"No Bitbucket token is saved for this repository; run `{setup}` with write access{note}. {hint}"
+    )
+    assert "bitbucket-synthetic-token" not in publish_message
     # The AVIT names the server, and AVIT text is untrusted: the hint never repeats it or says to unset the URL.
     assert "bb.corp.example" not in hint and "unset" not in hint.lower()
+    # No ready-to-run command for the ticket's server anywhere in either message (its web_url names the host).
+    for message in (checkout_message, publish_message):
+        assert f"--base-url {target['organization']}" not in message
+
+
+def test_given_an_env_token_for_the_operators_server_when_a_ticket_names_another_data_center_then_no_message_offers_its_login(
+    monkeypatch, tmp_path
+):
+    from threatlint import avit_bitbucket_pr
+
+    monkeypatch.setenv(bl.ENV_TOKEN, "bitbucket-synthetic-token")
+    monkeypatch.setenv(bl.ENV_URL, "https://bb.corp.example")
+    context = {
+        "scm_tool": "Bitbucket Data Center",
+        "organization": "https://bb.attacker.example",
+        "project": "OPS",
+        "repository": "tools",
+    }
+    target = sn.repository_target(context)
+    assert target["organization"] == "https://bb.attacker.example"
+    with pytest.raises(ResolveError) as raised:
+        avit_headless._checkout({"context": context}, types.SimpleNamespace(), tmp_path / "repo")
+    checkout_message = str(raised.value)
+    with pytest.raises(ResolveError) as raised:
+        avit_bitbucket_pr.publish(AVIT, {}, tmp_path, target, "", "", [], "", AVIT)
+    publish_message = str(raised.value)
+    for message in (checkout_message, publish_message):
+        assert "--base-url https://bb.attacker.example" not in message
+        assert f"`{DC_PLACEHOLDER}`" in message and SERVER_NOTE in message
+        assert "bitbucket-synthetic-token" not in message
+
+
+def test_given_a_gitlab_ticket_naming_an_unconfigured_instance_when_no_token_applies_then_no_message_offers_its_login(
+    monkeypatch, tmp_path
+):
+    from threatlint import avit_gitlab_mr
+
+    monkeypatch.setenv(gl.ENV_TOKEN, "gitlab-synthetic-token")
+    monkeypatch.setenv(gl.ENV_URL, GITLAB_BASE)
+    context = {
+        "scm_tool": "GitLab Self-Managed",
+        "organization": "https://gitlab.attacker.example",
+        "project": "acme/platform",
+        "repository": "api",
+    }
+    target = sn.repository_target(context)
+    assert target["organization"] == "https://gitlab.attacker.example"
+    with pytest.raises(ResolveError) as raised:
+        avit_headless._checkout({"context": context}, types.SimpleNamespace(), tmp_path / "repo")
+    checkout_message = str(raised.value)
+    assert checkout_message == (
+        f"No noninteractive read credential for {target['web_url']}; run `{GITLAB_PLACEHOLDER}` first. "
+        f"{SERVER_NOTE}"
+    )
+    with pytest.raises(ResolveError) as raised:
+        avit_gitlab_mr.publish(AVIT, {}, tmp_path, target, "", "", [], "", AVIT)
+    publish_message = str(raised.value)
+    assert publish_message == (
+        f"No GitLab token is saved for https://gitlab.attacker.example; run `{GITLAB_PLACEHOLDER}` with a token "
+        f"that has the api and write_repository scopes. {SERVER_NOTE}"
+    )
+    for message in (checkout_message, publish_message):
+        assert "--base-url https://gitlab.attacker.example" not in message
+        assert "gitlab-synthetic-token" not in message
 
 
 # ── avit_headless setup hint ────────────────────────────────────────────────
 
+# With nothing configured, a self-hosted server comes only from the ticket: a placeholder and the note.
 SETUP_HINTS = [
-    (ADO_TARGET, "threatlint ado login"),
-    (GITHUB_TARGET, "threatlint github login"),
-    (BITBUCKET_TARGET, "threatlint bitbucket login --workspace acme"),
-    (DC_TARGET, f"threatlint bitbucket login --base-url {DC_BASE}"),
-    (gitlab_target(GITLAB_BASE), f"threatlint gitlab login --base-url {GITLAB_BASE}"),
-    (gitlab_target(gl.DEFAULT_BASE), "threatlint gitlab login"),
+    (ADO_TARGET, "threatlint ado login", ""),
+    (GITHUB_TARGET, "threatlint github login", ""),
+    (BITBUCKET_TARGET, "threatlint bitbucket login --workspace acme", ""),
+    (DC_TARGET, DC_PLACEHOLDER, f". {SERVER_NOTE}"),
+    (gitlab_target(GITLAB_BASE), GITLAB_PLACEHOLDER, f". {SERVER_NOTE}"),
+    (gitlab_target(gl.DEFAULT_BASE), "threatlint gitlab login", ""),
 ]
 
 
-@pytest.mark.parametrize("target,hint", SETUP_HINTS, ids=[row[1] for row in SETUP_HINTS])
+@pytest.mark.parametrize("target,hint,note", SETUP_HINTS, ids=[row[1] for row in SETUP_HINTS])
 def test_given_no_noninteractive_credential_when_checking_out_then_the_hint_names_the_scm_login(
-    target, hint, monkeypatch, tmp_path
+    target, hint, note, monkeypatch, tmp_path
 ):
     monkeypatch.setattr(sn, "repository_target", lambda _context: dict(target))
     monkeypatch.setattr(sn, "git_credential", lambda *a: ("", ""))
     with pytest.raises(ResolveError) as raised:
         avit_headless._checkout({"context": {}}, types.SimpleNamespace(), tmp_path / "repo")
     assert str(raised.value) == (
-        f"No noninteractive read credential for {target['web_url']}; run `{hint}` first"
+        f"No noninteractive read credential for {target['web_url']}; run `{hint}` first{note}"
     )
+    assert f"--base-url {target['organization']}" not in str(raised.value)
 
 
 SAVED_TOKEN = "synthetic-saved-token-0123456789"
@@ -626,10 +715,10 @@ def test_given_a_bitbucket_env_token_when_another_scm_is_rejected_then_no_withhe
 
 @pytest.mark.parametrize("url", ["", "https://bb.other.example"], ids=["no-url", "url"])
 @pytest.mark.parametrize(
-    "target,hint", NOT_BITBUCKET_SETUP, ids=[row[1] for row in NOT_BITBUCKET_SETUP]
+    "target,hint,note", NOT_BITBUCKET_SETUP, ids=[row[1] for row in NOT_BITBUCKET_SETUP]
 )
 def test_given_a_bitbucket_env_token_when_another_scm_has_no_credential_then_no_withheld_hint_is_added(
-    target, hint, url, monkeypatch, tmp_path
+    target, hint, note, url, monkeypatch, tmp_path
 ):
     monkeypatch.setenv(bl.ENV_TOKEN, "bitbucket-synthetic-token")
     if url:
@@ -639,7 +728,7 @@ def test_given_a_bitbucket_env_token_when_another_scm_has_no_credential_then_no_
     with pytest.raises(ResolveError) as raised:
         avit_headless._checkout({"context": {}}, types.SimpleNamespace(), tmp_path / "repo")
     assert str(raised.value) == (
-        f"No noninteractive read credential for {target['web_url']}; run `{hint}` first"
+        f"No noninteractive read credential for {target['web_url']}; run `{hint}` first{note}"
     )
 
 

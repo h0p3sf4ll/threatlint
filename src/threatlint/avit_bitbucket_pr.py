@@ -22,6 +22,8 @@ from pathlib import Path
 
 from . import bitbucket_login, tls
 from .kernel import transport
+from .scm import bitbucket as bitbucket_scm
+from .scm.spec import setup_instruction
 from .avit_pr import (
     _AUTOMATION,
     _MAX_REVIEWERS,
@@ -428,14 +430,13 @@ def publish(
         else bitbucket_login.load(provider, base_url=canonical["organization"])
     )
     if not token:
-        where = (
-            f"--workspace {canonical['organization']}"
-            if provider == "bitbucket"
-            else f"--base-url {canonical['organization']}"
-        )
+        # The adapters' own login hint, as the checkout shows it: never a ready-to-run command for a server that
+        # only the ticket names.
+        spec = bitbucket_scm.CLOUD if provider == "bitbucket" else bitbucket_scm.SERVER
+        setup = setup_instruction(spec.login_hint(canonical["organization"]), "with write access")
         hint = bitbucket_login.environment_hint(provider, base_url=canonical["organization"])
         raise ResolveError(
-            f"No Bitbucket token is saved for this repository; run `threatlint bitbucket login {where}` with write access"
+            f"No Bitbucket token is saved for this repository; {setup}"
             + (f". {hint}" if hint else "")
         )
     if token in patch or token in json.dumps(changes):

@@ -288,10 +288,29 @@ def default_base() -> str:
     return saved[0] if len(saved) == 1 else DEFAULT_BASE
 
 
+PLACEHOLDER = "<your GitLab instance URL>"
+
+
 def login_hint(base_url: str = "") -> str:
-    """The setup command for an instance."""
-    key = str(base_url or "").rstrip("/")
-    return "threatlint gitlab login" + (f" --base-url {key}" if key and key != DEFAULT_BASE else "")
+    """The setup command for an instance: `threatlint gitlab login` for GitLab.com (or no base), whose host is fixed.
+
+    base_url usually comes from an AVIT, which is untrusted, and the token pasted into a command that named it would
+    be sent there. So `--base-url` names an instance only when the operator configured it, which is server_base():
+    THREATLINT_GITLAB_URL, or else the one saved Self-Managed or Dedicated instance. Only the operator sets either;
+    default_base adds nothing but GitLab.com, and _environment_instance nothing but THREATLINT_GITLAB_URL. Any other
+    instance, and every instance when none is configured, gets PLACEHOLDER."""
+    text = str(base_url or "").strip()
+    try:
+        key = normalize_base(text) if text else DEFAULT_BASE
+    except GitLabLoginError:
+        key = ""
+    if key == DEFAULT_BASE:
+        return "threatlint gitlab login"
+    try:
+        configured = server_base()
+    except GitLabLoginError:
+        configured = ""
+    return f"threatlint gitlab login --base-url {key if key and key == configured else PLACEHOLDER}"
 
 
 def logout(*, base_url: str = "") -> int:

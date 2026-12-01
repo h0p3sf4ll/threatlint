@@ -119,8 +119,22 @@ def cloud_login_hint(organization: str = "") -> str:
     return f"threatlint bitbucket login --workspace {organization}"
 
 
+SERVER_PLACEHOLDER = "<your Data Center server URL>"
+
+
 def server_login_hint(organization: str = "") -> str:
-    return f"threatlint bitbucket login --base-url {organization}"
+    """The set-up command for a Data Center server. The organization usually comes from an AVIT, which is untrusted,
+    and the token pasted into a command that named it would be sent there; so the command names the server only when
+    it is the one the operator configured (bitbucket_login.server_base: THREATLINT_BITBUCKET_URL, or the one saved
+    server), and SERVER_PLACEHOLDER otherwise, including when no server is configured."""
+    from threatlint import bitbucket_login  # noqa: PLC0415
+
+    try:
+        configured = bitbucket_login.server_base()
+        named = bitbucket_login.normalize_base(organization)
+    except bitbucket_login.BitbucketLoginError:
+        configured, named = "", None
+    return f"threatlint bitbucket login --base-url {configured if named == configured else SERVER_PLACEHOLDER}"
 
 
 CLOUD = ScmSpec(

@@ -11,6 +11,20 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 
+UNCONFIGURED_SERVER_NOTE = (
+    "The AVIT named this server: check that it is yours before you save a token for it"
+)
+"""Follows a login_hint whose server is a <placeholder>: the ticket named a server the operator has not configured."""
+
+
+def setup_instruction(command: str, purpose: str) -> str:
+    """'run `<command>` <purpose>', followed by UNCONFIGURED_SERVER_NOTE when the command's server is a placeholder.
+
+    Every message that offers a login_hint is built here, so a placeholder never appears without the note."""
+    placeholder = any(word.startswith("<") for word in command.split())
+    return f"run `{command}` {purpose}" + (f". {UNCONFIGURED_SERVER_NOTE}" if placeholder else "")
+
+
 def no_withheld_hint(organization: str = "") -> str:
     """The default withheld_hint: this provider withholds no environment credential from a target."""
     return ""
@@ -35,7 +49,9 @@ class ScmSpec:
     auth_failure_hint: str
     """What a rejected clone tells the user to check."""
     login_hint: Callable[[str], str]
-    """(organization) -> the threatlint command that sets up a credential."""
+    """(organization) -> the threatlint command that sets up a credential. The organization comes from a ticket,
+    which is untrusted, so a self-hosted adapter names its server only when the operator configured that server;
+    for any other it gives a <placeholder>, never the ticket's URL. Messages show it through setup_instruction."""
     withheld_hint: Callable[[str], str] = no_withheld_hint
     """(organization) -> why an environment credential is withheld from this target and how to give it one; ''
     when none is withheld. It never repeats the token or a URL taken from the target."""

@@ -33,6 +33,7 @@ from .avit_pr import (
     recent_authors,
 )
 from .avit_report import ResolveError
+from .scm.spec import setup_instruction
 
 _NoRedirect = transport.NoRedirect  # the handler every opener here is built with
 
@@ -354,10 +355,11 @@ def publish(
     instance = canonical["organization"]
     token, _source = gitlab_login.load(instance)
     if not token:
-        raise ResolveError(
-            f"No GitLab token is saved for {instance}; run `{gitlab_login.login_hint(instance)}` with a token "
-            "that has the api and write_repository scopes"
+        setup = setup_instruction(
+            gitlab_login.login_hint(instance),
+            "with a token that has the api and write_repository scopes",
         )
+        raise ResolveError(f"No GitLab token is saved for {instance}; {setup}")
     if token in patch or token in json.dumps(changes):
         raise ResolveError("The proposed fix contains the GitLab credential")
     api = _Project(canonical, token)

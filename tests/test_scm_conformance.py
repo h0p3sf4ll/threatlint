@@ -468,6 +468,28 @@ def test_given_the_login_hint_when_read_then_it_names_a_registered_threatlint_co
     assert words[0] == "threatlint" and words[1] in names
 
 
+@pytest.mark.parametrize("configured", ["nothing", "another-instance"])
+@pytest.mark.parametrize("scm_id", IDS)
+def test_given_an_organization_the_operator_has_not_configured_when_the_login_hint_is_read_then_no_base_url_names_it(
+    scm_id, configured, monkeypatch
+):
+    # The organization comes from a ticket, which is untrusted: a ready-to-run login command for it would send
+    # the token the operator pastes to that server.
+    spec, fixture = registry.SCMS[scm_id], FIXTURES[scm_id]
+    organizations = [
+        build(spec, spec.canonical_tool, fixture.context)["organization"],
+        "https://unconfigured.example",
+    ]
+    if configured == "another-instance":
+        fixture.same_kind(monkeypatch)
+    else:
+        organizations.append(fixture.other_instance)
+    for organization in organizations:
+        words = spec.login_hint(organization).split()
+        named = [after for word, after in zip(words, words[1:]) if word == "--base-url"]
+        assert all(organization not in after for after in named), (organization, words)
+
+
 @pytest.mark.parametrize("scm_id", IDS)
 def test_given_a_fresh_interpreter_when_the_adapter_module_is_imported_then_no_login_or_caller_loads(
     scm_id,

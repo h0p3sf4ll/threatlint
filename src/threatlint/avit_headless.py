@@ -173,13 +173,14 @@ def _checkout(item: dict, args, repo: Path) -> dict[str, str]:
     header, _source = sn.git_credential(target["scm"], target.get("organization", ""))
     if not header:
         from .scm import registry  # noqa: PLC0415
+        from .scm.spec import setup_instruction  # noqa: PLC0415
 
         # repository_target builds only targets an adapter owns; the GitHub default is unchanged but unreachable.
         spec = registry.find(target["scm"]) or registry.spec_for("github")
         setup = spec.login_hint(target.get("organization", ""))
         hint = spec.withheld_hint(target.get("organization", ""))
         raise ResolveError(
-            f"No noninteractive read credential for {target['web_url']}; run `{setup}` first"
+            f"No noninteractive read credential for {target['web_url']}; {setup_instruction(setup, 'first')}"
             + (f". {hint}" if hint else "")
         )
     file_path = context.get("file_path", "")
