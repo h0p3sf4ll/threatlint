@@ -163,14 +163,16 @@ function assertActive(connection) {
  * Refuse a provider value that echoes the connection's token: the raw token, its URI encoding, the Base64
  * 'user:token' pair for the fixed Git Basic usernames below (kept as defence in depth, so another provider's form
  * is refused too), and the connection's own credentials, its adapter's apiAuthorization and gitAuthorization
- * values without the scheme word. The forms are derived on each call, so none outlives the token.
+ * values without the scheme word. The forms are derived on each call, so none outlives the token. Only a
+ * non-empty string is an own form: an adapter that returns no value adds nothing (never the text 'undefined').
  */
 function assertNonsecret(connection, value) {
   const token = connection.token;
   if (!token) return value;
   const adapter = adapterFor(connection.provider);
   const own = [adapter.apiAuthorization(connection), adapter.gitAuthorization(connection)]
-    .map(authorization => String(authorization).replace(/^\S+ /, ''))
+    .filter(authorization => typeof authorization === 'string' && authorization)
+    .map(authorization => authorization.replace(/^\S+ /, ''))
     .filter(Boolean);
   if (
     [

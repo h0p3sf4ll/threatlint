@@ -397,6 +397,37 @@ describe('Feature: The core refuses an echo of any adapter own credential', () =
       );
     },
   );
+
+  it(
+    'Scenario: Given a test-only adapter whose apiAuthorization returns undefined, when a ' +
+      'repository named undefined-service is listed, then it is kept',
+    async t => {
+      const gitlab = path.join(__dirname, '..', 'lib', 'scm-providers', 'gitlab.cjs');
+      const { createSourceManagers } = loadPatched(
+        path.join(__dirname, '..', 'lib', 'scm.cjs'),
+        [],
+        {
+          requires: {
+            [gitlab]: loadPatched(gitlab, [
+              ['  apiAuthorization: bearer,\n', '  apiAuthorization: () => undefined,\n'],
+            ]),
+          },
+        },
+      );
+      const item = SETUPS.find(entry => entry.name === 'gitlab-com');
+      const listed = await listWith(
+        t,
+        item,
+        forgedListing(item, carrying('undefined-service')),
+        createSourceManagers,
+      );
+      assert.deepEqual(
+        listed.repositories.map(repository => repository.name),
+        ['undefined-service'],
+        `${item.name}: a repository whose name holds the word undefined was refused`,
+      );
+    },
+  );
 });
 
 describe('Feature: No source provider reaches another provider origin or credential form', () => {
