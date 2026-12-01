@@ -232,6 +232,12 @@ def test_given_git_cannot_read_a_staged_entry_behind_a_link_outside_when_guarded
     )
 
 
+def test_given_a_path_holding_control_characters_when_shown_in_a_message_then_each_is_replaced():
+    name = "conf/a" + chr(27) + "[2J" + chr(10) + "b" + chr(0x9B) + ".env"
+
+    assert cli._printable(name) == "conf/a?[2J?b?.env"
+
+
 def _junction(link, target):
     """A Windows directory junction, which Git for Windows treats as an ordinary folder."""
     import _winapi
@@ -336,16 +342,17 @@ def test_given_a_top_level_that_is_not_a_folder_here_and_no_way_up_when_the_root
 
 
 @pytest.mark.skipif(
-    os.name != "nt", reason="only Windows takes a path without a drive from the current drive"
+    os.name != "nt", reason="only Windows completes a partial path from the current drive or folder"
 )
-def test_given_a_top_level_without_a_drive_that_happens_to_exist_when_the_root_is_found_then_it_is_not_trusted(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize("form", ["without-a-drive", "drive-relative"])
+def test_given_a_top_level_that_is_not_a_complete_path_yet_names_a_folder_when_the_root_is_found_then_it_is_not_trusted(
+    form, tmp_path, monkeypatch
 ):
-    (tmp_path / "work" / "sub").mkdir(parents=True)
-    decoy = tmp_path / "decoy"
-    decoy.mkdir()
-    monkeypatch.chdir(tmp_path / "work" / "sub")
-    _git_answers(monkeypatch, os.path.splitdrive(decoy.as_posix())[1], "../")
+    work = tmp_path / "work" / "sub"
+    (work / "decoy").mkdir(parents=True)
+    monkeypatch.chdir(work)
+    drive, rest = os.path.splitdrive((work / "decoy").as_posix())
+    _git_answers(monkeypatch, rest if form == "without-a-drive" else drive + "decoy", "../")
 
     assert cli._repository_root() == os.path.dirname(os.getcwd())
 

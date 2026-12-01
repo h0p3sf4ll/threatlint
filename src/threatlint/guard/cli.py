@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +17,7 @@ from .output import failing, to_json, to_sarif, to_text
 
 
 HOOK_BLOCKING_SEVERITY = "medium"
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 def _git(arguments: list[str], cwd: str | None) -> str:
@@ -59,8 +61,10 @@ def _repository_root(cwd: str | None = None) -> str:
     git build, so it is used whenever the printed top level is not a full path to a folder here.
     """
     top = _git(["rev-parse", "--show-toplevel"], cwd).rstrip("\r\n")
-    # Windows takes a path without a drive or share from the current drive, where it may name some other folder.
-    if os.path.isdir(top) and (os.name != "nt" or os.path.splitdrive(top)[0]):
+    # Trusted only as a complete path. Windows takes one without a drive or share (/c/Users/...) from the current
+    # drive and a drive-relative one (C:name) from the working folder, where either may name some other folder.
+    complete = os.path.isabs(top) and (os.name != "nt" or bool(os.path.splitdrive(top)[0]))
+    if complete and os.path.isdir(top):
         return top
     up = _git(["rev-parse", "--show-cdup"], cwd).rstrip("\r\n")
     return os.path.abspath(os.path.join(cwd or os.curdir, up))
@@ -74,6 +78,11 @@ def _staged_paths(names: list[str], root: str) -> list[str]:
     if os.path.samefile(root, os.curdir):
         return names
     return [os.path.join(root, name) for name in names]
+
+
+def _printable(path: object) -> str:
+    """A path as a message may show it: a control character in a file name is replaced, never sent to a terminal."""
+    return _CONTROL_CHARACTERS.sub("?", str(path))
 
 
 def _staged_blob(name: str, root: str) -> bytes | None:
@@ -108,7 +117,8 @@ def _scan_staged_blobs(entries: list[tuple[str, str]], root: str) -> list[Findin
         except (OSError, ValueError, subprocess.CalledProcessError):
             # This file is certainly part of the commit, so say that it went unread.
             print(
-                f"threatlint guard: could not read the staged content of {shown}; it was not scanned",
+                f"threatlint guard: could not read the staged content of {_printable(shown)}; "
+                "it was not scanned",
                 file=sys.stderr,
             )
             continue
@@ -145,8 +155,7 @@ def _scan_staged() -> list[Finding] | None:
             outside.append((name, path))
         elif not os.path.isdir(path):
             inside.append(path)
-    # The inside paths were bounded just above, so they are scanned as named.
-    return scan_paths(inside) + _scan_staged_blobs(outside, root)
+    return scan_paths(inside, root=root) + _scan_staged_blobs(outside, root)
 
 
 def run_hook(stdin_text: str) -> int:
