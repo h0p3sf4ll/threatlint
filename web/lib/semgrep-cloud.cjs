@@ -14,7 +14,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { readSemgrep } = require('./threatlint-config.cjs');
-const { readParameters } = require('./servicenow.cjs');
+// parameter-store.cjs runs the AWS CLI, so it loads on the first Parameter Store read, not at start-up.
+const readParameters = (...args) => require('./parameter-store.cjs').readParameters(...args);
 const { orgValue } = require('./org-config.cjs');
 
 // semgrep.dev serves the same API and resolves on networks that block semgrep.app.

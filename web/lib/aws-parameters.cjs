@@ -66,7 +66,7 @@ function createAwsParameters({
 } = {}) {
   const workflow = () => require('./avit-batch.cjs');
   cli ||= (...args) => workflow().runCli(...args);
-  readParameters ||= (...args) => require('./servicenow.cjs').readParameters(...args);
+  readParameters ||= (...args) => require('./parameter-store.cjs').readParameters(...args);
   const file = path.join(
     directory || env.THREATLINT_HOME || path.join(os.homedir(), '.threatlint'),
     'aws-parameters.json',
