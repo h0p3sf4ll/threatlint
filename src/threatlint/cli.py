@@ -130,12 +130,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         return 1
     mode = args.mode
     if getattr(args, "resolve_avits", False):
-        if mode != "fp-review" or args.provider not in (
-            "claude",
-            "claude-code",
-            "codex",
-            "copilot",
-        ):
+        # The registry's headless rows; an unknown or absent provider is not headless.
+        headless = model_providers.find(args.provider)
+        if mode != "fp-review" or headless is None or not headless.headless:
             print(
                 _red(
                     "ERROR: --resolve-avits requires `run fp-review` with --provider claude, claude-code, codex, or copilot."
