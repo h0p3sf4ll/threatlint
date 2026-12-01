@@ -31,7 +31,10 @@
  * declares anything else it needs with permit(entries), which adds to the list for this process and
  * the node processes the guard follows from it: 'python' (an interpreter, for md_to_pdf.py and the
  * one-pager command only) or the absolute path of a made-up executable in the test's own temp
- * folder. restrict(allow) replaces the list for the rest of the process (the render proof allows
+ * folder. permit() refuses any other name and any path whose real location is outside
+ * os.tmpdir(); a Python-named file there larger than 4 KiB may be a copied interpreter, so it is
+ * judged by the Python rule, as is a permitted path that has stopped being such a stub by the time
+ * it starts. restrict(allow) replaces the list for the rest of the process (the render proof allows
  * git only while it reads a commit, then only its browser).
  *
  * An allowed git is refused when it could start another program or reach the network: a global -c
@@ -178,11 +181,63 @@ function pythonProblem(args) {
   );
 }
 
-/** Why permit() refuses an entry, or null: names and absolute paths, never a never-list program or a shell. */
+// A made-up interpreter is a stub: an empty file or a short script. A Python-named file larger
+// than this may be a copy of a real interpreter, so the Python rule judges it.
+const STUB_LIMIT = 4096;
+
+/** The real path of a file, or of its folder when the file does not exist yet; null when neither does. */
+function realLocation(file) {
+  try {
+    return fs.realpathSync.native(file);
+  } catch {
+    try {
+      return path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file));
+    } catch {
+      return null;
+    }
+  }
+}
+
+/** Why an absolute path is not a test's own made-up executable, or null. */
+function ownFileProblem(file) {
+  const real = realLocation(file);
+  let temporary = null;
+  try {
+    temporary = fs.realpathSync.native(os.tmpdir());
+  } catch {
+    // No temporary folder: nothing is inside it.
+  }
+  const relative = real && temporary ? path.relative(temporary, real) : '';
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+    return `${file} is not in this test's temporary folder (${os.tmpdir()})`;
+  }
+  if (PYTHON.test(programName(file))) {
+    try {
+      if (fs.statSync(file).size > STUB_LIMIT) {
+        return `${file} is larger than a stub, so it may be a real Python interpreter`;
+      }
+    } catch {
+      // Not written yet: it is judged again when a call starts it.
+    }
+  }
+  return null;
+}
+
+/**
+ * Why permit() refuses an entry, or null: 'python' by name, or the absolute path of a made-up
+ * executable in the temporary folder; never a never-list program or a shell.
+ */
 function permitProblem(entry) {
   if (typeof entry !== 'string' || !entry) return 'an entry is not a program name or absolute path';
   if (NOT_PERMITTED.has(programName(entry))) {
     return `${programName(entry)} is never allowed in a test`;
+  }
+  if (isAbsoluteEntry(entry)) return ownFileProblem(entry);
+  if (entry !== 'python') {
+    return (
+      `${entry}: a test may permit only 'python' by name, or the absolute path of a made-up ` +
+      'executable in its own temporary folder'
+    );
   }
   return null;
 }
@@ -644,8 +699,9 @@ function install() {
           return true;
         }
         if (!allowedBy(allow, command.name, command.direct ? file : command.name)) return true;
-        // A file a test permitted by its absolute path (a made-up interpreter in its own temp
-        // folder) is its own; the Python rule is for an interpreter permitted by name.
+        // A file a test permitted by its absolute path is its own made-up interpreter while it is
+        // still a stub in the temporary folder (judged again now: it may have changed since
+        // permit); otherwise the Python rule judges it, as it does an interpreter named by name.
         const byPath =
           command.direct &&
           allow.some(
@@ -653,7 +709,8 @@ function install() {
               isAbsoluteEntry(entry) &&
               isAbsoluteEntry(String(file)) &&
               samePath(entry, String(file)),
-          );
+          ) &&
+          ownFileProblem(String(file)) === null;
         const problem =
           command.name === 'git'
             ? gitProblem(command.args)
@@ -943,8 +1000,9 @@ function install() {
      * this process and every node process the guard follows from it (through
      * THREATLINT_TEST_PROCESS_ALLOW). 'python' permits a Python interpreter (python, python3, py)
      * for md_to_pdf.py and the one-pager command only; an absolute path permits that file alone,
-     * for a made-up executable in the test's own temp folder. The never list and shells are
-     * refused with a TypeError.
+     * for a made-up executable in the test's own temp folder (os.tmpdir()). Any other name, a
+     * path outside that folder, a Python-named file there larger than a stub, the never list and
+     * shells are refused with a TypeError.
      */
     permit(entries) {
       const problem = Array.isArray(entries)

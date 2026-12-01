@@ -878,6 +878,58 @@ describe('Feature: the suite policy names what a test may start and how it decla
     assert.deepEqual(run.result.other, ['made-up-tool.exex']);
   });
 
+  it('Scenario: Given permit with a program name other than python or an absolute path outside the temporary folder when it is called then it throws, and the interpreter it named still runs only the two Python scripts', () => {
+    const run = runGuarded([
+      "const p = require('node:path');",
+      // An interpreter beside node: outside the temporary folder whether or not the file exists.
+      "const interpreter = p.join(p.dirname(process.execPath), process.platform === 'win32' ? 'python.exe' : 'python3');",
+      "out.permits = [[interpreter], ['/usr/bin/curl'], ['curl'], [p.join('relative', 'tool')]].map(entries => attempt(() => guard.permit(entries)));",
+      "out.allowed = guard.allow.some(entry => entry === interpreter || entry === 'curl');",
+      "guard.permit(['python']);",
+      "out.cli = guard.verdict(interpreter, ['-m', 'threatlint', 'scan', '.'], false);",
+      "out.inline = guard.verdict(interpreter, ['-c', 'import subprocess'], false).refused;",
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    for (const error of run.result.permits) {
+      assert.match(error?.message ?? '', /^permit\(entries\): /);
+    }
+    assert.match(run.result.permits[0].message, /not in this test's temporary folder/);
+    assert.match(run.result.permits[2].message, /only 'python' by name/);
+    assert.equal(run.result.allowed, false);
+    assert.equal(run.result.cli.refused.length, 1);
+    assert.match(run.result.cli.reasons.join(' '), /md_to_pdf\.py or the threatlint one-pager/);
+    assert.equal(run.result.inline.length, 1);
+  });
+
+  it('Scenario: Given a Python-named file in the temporary folder when it is a stub it is permitted by path, and when it is or becomes larger than a stub then the Python rule judges it', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-python-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const run = runGuarded([
+      "const fs = require('node:fs');",
+      "const p = require('node:path');",
+      `const dir = ${JSON.stringify(dir)};`,
+      "const stub = p.join(dir, 'python3');",
+      "const big = p.join(dir, 'python.exe');",
+      "const later = p.join(dir, 'py');",
+      "fs.writeFileSync(stub, '');",
+      'fs.writeFileSync(big, Buffer.alloc(5000));',
+      'out.big = attempt(() => guard.permit([big]));',
+      'guard.permit([stub, later]);',
+      "const probe = ['-c', 'import importlib.util as u;print(1)'];",
+      'out.stub = guard.verdict(stub, probe, false).refused;',
+      'out.missing = guard.verdict(later, probe, false).refused;',
+      'fs.writeFileSync(later, Buffer.alloc(5000));',
+      'out.grown = guard.verdict(later, probe, false).refused;',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.result.big?.message ?? '', /larger than a stub/);
+    assert.deepEqual(run.result.stub, []);
+    assert.deepEqual(run.result.missing, []);
+    assert.deepEqual(run.result.grown, ['py']);
+  });
+
   it('Scenario: Given python permitted when an interpreter runs md_to_pdf.py, the one-pager command, the CLI otherwise, an inline probe or another script then only the first two are allowed', () => {
     const repo = path.resolve(__dirname, '..', '..');
     const md = path.join(repo, 'src', 'threatlint', 'data', 'scripts', 'md_to_pdf.py');
