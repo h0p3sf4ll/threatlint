@@ -1086,6 +1086,171 @@ describe('Feature: the scan-import stages load on first use', () => {
 });
 
 /**
+ * Child code: a Workbench on a private store whose write-back.cjs cannot be loaded (jobs.cjs asks for
+ * './write-back.cjs', the triage routes for '../scan-import/write-back.cjs'). The refusal carries a drive
+ * or root path, node_modules and a require stack, as a real one does. scan-imports.json already holds a
+ * finished import, so no upload loads write-back first. The one-page summary CLI is replaced, and every
+ * ServiceNow request goes to a synthetic instance whose AVIT is a code-scanner finding.
+ */
+const WRITE_BACK_BROKEN_CHILD = `
+  const Module = require('node:module');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const NL = String.fromCharCode(10);
+  const resolveFilename = Module._resolveFilename;
+  Module._resolveFilename = function (request, ...rest) {
+    if (request.endsWith('/write-back.cjs')) {
+      const error = new Error(
+        "Cannot find module '" + request + "'" + NL + 'Require stack:' + NL +
+          '- ' + path.join(process.cwd(), 'lib', 'scan-import', 'jobs.cjs') + NL +
+          '- ' + path.join(process.cwd(), 'node_modules', 'express', 'lib', 'router', 'index.js'),
+      );
+      error.code = 'MODULE_NOT_FOUND';
+      throw error;
+    }
+    return resolveFilename.call(this, request, ...rest);
+  };
+  const storage = process.env.THREATLINT_STATE_DIR + '-write-back';
+  fs.mkdirSync(path.join(storage, 'repo'), { recursive: true });
+  fs.writeFileSync(
+    path.join(storage, 'scan-imports.json'),
+    JSON.stringify([{
+      id: 'import-1', execution: {}, status: 'done', source: 'invicti', format: 'json',
+      filename: 'invicti.json', title: 'Invicti import', target: '',
+      counts: { total: 0, tp: 0, fp: 0, unverified: 0 }, findings: [], reportId: null,
+      sessionId: null, workspaceId: null, avit: 'AVIT0042599', model: null, warning: null,
+      detail: 'Report saved', servicenow: null, scanners: {}, createdAt: 1, updatedAt: 1,
+    }]),
+  );
+  require('./lib/python-cli.cjs').runCli = async args => {
+    fs.writeFileSync(args[2], '%PDF-one-pager');
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const requests = [];
+  const fakeFetch = async (url, options = {}) => {
+    requests.push({ url: String(url), method: options.method || 'GET' });
+    const { pathname } = new URL(url);
+    const body =
+      pathname === '/oauth_token.do'
+        ? { access_token: 'fixture-token' }
+        : pathname === '/api/now/table/sn_vul_app_vulnerable_item' && !options.method
+          ? { result: [{
+              sys_id: { value: 'a'.repeat(32) },
+              number: { value: 'AVIT000000000010001' },
+              u_scm_tool: { display_value: 'ADO' },
+              u_repository: { display_value: 'web' },
+            }] }
+          : null;
+    if (!body) throw new Error('unexpected ' + (options.method || 'GET') + ' ' + url);
+    return { ok: true, status: 200, json: async () => body };
+  };
+  const { createWorkbench } = require('./server.js');
+  const { convertToPdf } = require('./tests/helpers/pdf.cjs');
+  const credentials = { instance: 'https://example.service-now.com', clientId: 'id', clientSecret: 'secret' };
+  const started = async () => {
+    const instance = createWorkbench({ storageDir: storage, integrations: { convertToPdf, fetchImpl: fakeFetch } });
+    await new Promise(resolve => instance.server.listen(0, '127.0.0.1', resolve));
+    const base = 'http://127.0.0.1:' + instance.server.address().port;
+    const post = async (route, body) => {
+      const response = await fetch(base + route, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, text: await response.text() };
+    };
+    return { instance, post };
+  };
+`;
+
+describe('Feature: a write-back that cannot be loaded refuses every post with the generic message', () => {
+  /** The answer is the generic 500, and its body names no path, package folder or require stack. */
+  function refusedGenerically(answer, cwd) {
+    assert.equal(answer.status, STAGE_UNAVAILABLE.status);
+    assert.deepEqual(JSON.parse(answer.text), { error: STAGE_UNAVAILABLE.message });
+    assert.doesNotMatch(answer.text, /[A-Za-z]:[\\/]|node_modules|Require stack/);
+    assert.equal(answer.text.includes(cwd), false);
+  }
+
+  it('Scenario: Given write-back.cjs cannot be loaded and a finished import, when a confirmed ServiceNow post is sent, then it answers 500 with the generic message and no path, node_modules or require stack', t => {
+    const { seen } = runChild(
+      t,
+      `${WRITE_BACK_BROKEN_CHILD}
+        (async () => {
+          const { post } = await started();
+          const answer = await post('/api/scan-import/import-1/servicenow', { confirm: true, servicenow: credentials });
+          console.log(JSON.stringify({ answer, requests, cwd: process.cwd() }));
+          process.exit(0);
+        })();
+      `,
+      inMemory,
+    );
+    refusedGenerically(seen.answer, seen.cwd);
+    assert.deepEqual(seen.requests, []);
+  });
+
+  it('Scenario: Given write-back.cjs cannot be loaded, when an unknown import id is posted, then the 500 for the missing stage answers before the 404 for the missing import', t => {
+    const { seen } = runChild(
+      t,
+      `${WRITE_BACK_BROKEN_CHILD}
+        (async () => {
+          const { post } = await started();
+          const answer = await post('/api/scan-import/no-such-import/servicenow', { confirm: true });
+          console.log(JSON.stringify({ answer, cwd: process.cwd() }));
+          process.exit(0);
+        })();
+      `,
+      inMemory,
+    );
+    refusedGenerically(seen.answer, seen.cwd);
+  });
+
+  it('Scenario: Given write-back.cjs cannot be loaded, when a code-scanner AVIT that needs the Semgrep review is closed as a false positive, then it answers 500 with the generic message and ServiceNow saw no PATCH and no attachment request', t => {
+    const report = [
+      '# FP Review',
+      '',
+      '## TIER 2 — DETAILED FINDINGS',
+      '',
+      '#### [FP-001] — Escaped template output flagged as XSS',
+      '**Original finding**: AVIT000000000010001; xss.direct-response-write; src/routes/view.js:42',
+      '**Disposition**: FALSE POSITIVE',
+      '**Severity**: LOW',
+      '**Confidence**: CONFIRMED',
+      '**Evidence**: src/routes/view.js:42 — escaped',
+      '**Verified Safe Behavior**: The template escapes this value for the HTML text context on every path.',
+      '',
+    ].join('\n');
+    const { seen } = runChild(
+      t,
+      `${WRITE_BACK_BROKEN_CHILD}
+        (async () => {
+          const { instance, post } = await started();
+          const sessionId = instance.store.create(path.join(storage, 'repo'));
+          const saved = await instance.generateReport('appsec-fp-reviewer', ${JSON.stringify(report)}, sessionId);
+          const answer = await post('/api/servicenow/close-false-positive', {
+            reportId: saved.id,
+            findingId: 'FP-001',
+            servicenow: credentials,
+          });
+          console.log(JSON.stringify({ answer, requests, cwd: process.cwd() }));
+          process.exit(0);
+        })();
+      `,
+      inMemory,
+    );
+    refusedGenerically(seen.answer, seen.cwd);
+    assert.deepEqual(
+      seen.requests.map(({ url, method }) => `${method} ${new URL(url).pathname}`),
+      ['POST /oauth_token.do', 'GET /api/now/table/sn_vul_app_vulnerable_item'],
+    );
+    assert.equal(
+      seen.requests.some(({ url, method }) => method === 'PATCH' || url.includes('/attachment')),
+      false,
+    );
+  });
+});
+
+/**
  * Child code: which AVIT modules are loaded, a batch on a private store whose CLI fails every fetch
  * (so a review ends before any model call), and the same resolver hook as the scan-import child.
  */

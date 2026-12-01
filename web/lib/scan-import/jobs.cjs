@@ -414,7 +414,9 @@ function createScanImports({ store, reports, override, integrations = {} }) {
     return jobs.get(id) || fail('Scan import not found', 404);
   }
 
-  // post and postScanner live in write-back.cjs, built once with the first post.
+  // post and postScanner live in write-back.cjs, built once with the first post. The stage loads
+  // before jobFor runs, so while write-back.cjs cannot be loaded even an unknown import id answers the
+  // generic 500 (STAGE_UNAVAILABLE), not 404.
   let posting;
   const postings = () =>
     (posting ??= fromWriteBack().createPosting({ jobFor, update, reports, integrations }));
