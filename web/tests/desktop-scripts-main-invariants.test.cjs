@@ -663,6 +663,8 @@ describe('Feature: desktop Workbench start-up and quit', () => {
           for (const channel of channels) before(step, channel);
         }
         for (const channel of channels) before(channel, 'window');
+        for (const channel of channels) before(channel, 'menu');
+        before('menu', 'window');
         before('window', 'loadURL');
         assert.equal(state.events.includes('update'), packaged);
         if (packaged) before('update', 'clearCaches');
