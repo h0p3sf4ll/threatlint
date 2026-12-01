@@ -12,7 +12,8 @@
  *   socket really connects to: net.Socket.prototype.connect is what http, https, tls, ws and the fetch
  *   Node builds on undici all end in, a literal address is checked at once, and for a name the lookup
  *   that net will use (an injected lookup option, or dns.lookup) is wrapped so that every address it
- *   answers is checked before net connects. A name an injected lookup pins to 127.0.0.1 therefore
+ *   answers is checked before net connects. That includes a missing or empty host, which net looks up
+ *   as localhost through the same lookup. A name an injected lookup pins to 127.0.0.1 therefore
  *   still connects, and one pinned to a public address is refused;
  * - refuses a lookup of a name that is not localhost: dns.lookup, dns.lookupService, the dns.resolve*
  *   family and dns.reverse, their dns.promises twins and both Resolver classes. Spelling an IP address
@@ -150,7 +151,9 @@ function install() {
     const host = options.host;
     if (net.isIP(bare(host ?? ''))) {
       if (!isLoopbackAddress(host)) throw refuse('connect to', host);
-    } else if (!(host === undefined || host === null || host === '')) {
+    } else {
+      // A missing or empty host is looked up as localhost, through an injected lookup too, so its
+      // answer is checked like any other name's.
       const { lookup } = options;
       // A lookup that is not a function is left to net, which rejects it with its own error.
       if (lookup === undefined || lookup === null || typeof lookup === 'function') {

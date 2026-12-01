@@ -84,6 +84,17 @@ function get(options) {
   });
 }
 
+/** The error a socket fails with; a socket that connects instead fails the scenario. */
+function socketFailure(socket) {
+  return new Promise((resolve, reject) => {
+    socket.once('error', resolve);
+    socket.once('connect', () => {
+      socket.destroy();
+      reject(new assert.AssertionError({ message: 'the socket connected instead of failing' }));
+    });
+  });
+}
+
 function childEnv(extra = {}) {
   const env = { ...process.env, ...extra };
   delete env.NODE_TEST_CONTEXT; // a nested node --test would otherwise report to this runner
@@ -275,6 +286,23 @@ describe('Feature: the network guard lets loopback, pipes and pinned names throu
       { action: 'connect to', host: PINNED_NAME, address: PUBLIC_ADDRESS },
       { action: 'connect to', host: PINNED_NAME, address: PUBLIC_V6 },
     ]);
+  });
+
+  it('Scenario: Given an injected lookup that answers a non-loopback address when a socket connects with no host or an empty host then the socket fails with the refusal', async () => {
+    assertGuardInstalled();
+    // net looks a missing host up as localhost through the injected lookup. 0.0.0.0 goes first: a
+    // guard that skipped the hostless connect would reach this machine with it, never the network.
+    const expected = [];
+    for (const address of ['0.0.0.0', PUBLIC_ADDRESS]) {
+      for (const host of [undefined, '']) {
+        const socket = net.connect({ host, port: 443, lookup: pinnedLookup(address) });
+        const error = await socketFailure(socket);
+        isRefusal('localhost')(error);
+        assert.ok(error.message.includes(address), error.message);
+        expected.push({ action: 'connect to', host: 'localhost', address });
+      }
+    }
+    expectRefusals(expected);
   });
 
   it('Scenario: Given a lookup option that is not a function when a socket connects then net rejects it with its own error', () => {
