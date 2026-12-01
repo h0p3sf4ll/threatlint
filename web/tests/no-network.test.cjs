@@ -526,6 +526,26 @@ describe('Feature: no test inherits a proxy', () => {
     assert.equal(run.stdout, '');
     assert.ok(run.stderr.includes(CODE), run.stderr);
     assert.ok(run.stderr.includes("use the environment proxy '127.0.0.1:3128'"), run.stderr);
+    // No test caused it, so neither the refusal nor the exit report blames a test or asks for a fake transport.
+    assert.ok(run.stderr.includes('unset NODE_USE_ENV_PROXY'), run.stderr);
+    assert.equal(run.stderr.includes('a test tried to'), false, run.stderr);
+    assert.equal(run.stderr.includes(ADVICE), false, run.stderr);
+  });
+
+  it('Scenario: Given the environment proxy refusal when its message is read then it says what Node did and what to unset, not that a test tried to reach the network', () => {
+    const error = new guard.NetworkAccessBlocked('use the environment proxy', '127.0.0.1:3128');
+    assert.equal(error.code, CODE);
+    assert.equal(
+      error.message,
+      'Node set up an environment proxy before the network guard loaded, so requests would use the ' +
+        "environment proxy '127.0.0.1:3128': unset NODE_USE_ENV_PROXY and drop --use-env-proxy (on " +
+        'the command line or in NODE_OPTIONS), or preload the guard with --require as the npm test ' +
+        'scripts do',
+    );
+    // Every other refusal keeps its wording.
+    const other = new guard.NetworkAccessBlocked('connect to', PUBLIC_NAME);
+    assert.ok(other.message.startsWith('a test tried to connect to'), other.message);
+    assert.ok(other.message.includes(ADVICE), other.message);
   });
 
   it('Scenario: Given NODE_USE_ENV_PROXY and a proxy variable with credentials when a child loads the guard with --import then it refuses naming the host and not the credentials', t => {

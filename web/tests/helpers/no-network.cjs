@@ -65,6 +65,11 @@ const CODE = 'ERR_TEST_NETWORK_BLOCKED';
 const ADVICE =
   'tests must fake the transport (the fetch, lookup, client or socket the code really uses), ' +
   'never reach the network';
+// The one refusal no test caused: Node built an environment proxy before the guard loaded.
+const PROXY_ACTION = 'use the environment proxy';
+const PROXY_ADVICE =
+  'unset NODE_USE_ENV_PROXY and drop --use-env-proxy (on the command line or in NODE_OPTIONS), ' +
+  'or preload the guard with --require as the npm test scripts do';
 
 const RESOLVER_METHODS = [
   'resolve',
@@ -86,7 +91,11 @@ const RESOLVER_METHODS = [
 class NetworkAccessBlocked extends Error {
   constructor(action, host, address, reason = 'which is not loopback') {
     const where = address === undefined ? `'${host}'` : `'${host}' (${address})`;
-    super(`a test tried to ${action} ${where}, ${reason}: ${ADVICE}`);
+    super(
+      action === PROXY_ACTION
+        ? `Node set up an environment proxy before the network guard loaded, so requests would ${action} ${where}: ${PROXY_ADVICE}`
+        : `a test tried to ${action} ${where}, ${reason}: ${ADVICE}`,
+    );
     this.name = 'NetworkAccessBlocked';
     this.code = CODE;
     this.action = action;
@@ -290,9 +299,10 @@ function install() {
     const lines = refusals.map(({ action, host, address }) =>
       address === undefined ? `  ${action} '${host}'` : `  ${action} '${host}' (${address})`,
     );
-    const message =
-      `\n${CODE}: this test process tried to reach the network ${refusals.length} time(s); ` +
-      `${ADVICE}:\n${lines.join('\n')}\n`;
+    const message = refusals.every(({ action }) => action === PROXY_ACTION)
+      ? `\n${CODE}: Node set up an environment proxy before the guard loaded; ${PROXY_ADVICE}:\n${lines.join('\n')}\n`
+      : `\n${CODE}: this test process tried to reach the network ${refusals.length} time(s); ` +
+        `${ADVICE}:\n${lines.join('\n')}\n`;
     try {
       fs.writeSync(2, message);
     } catch {
@@ -302,12 +312,7 @@ function install() {
   });
 
   if (builtProxy !== null) {
-    throw refuse(
-      'use the environment proxy',
-      builtProxy,
-      undefined,
-      'which Node set up before the guard loaded (unset NODE_USE_ENV_PROXY or --use-env-proxy)',
-    );
+    throw refuse(PROXY_ACTION, builtProxy);
   }
 
   return Object.freeze({
