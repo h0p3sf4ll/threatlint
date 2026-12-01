@@ -1,111 +1,77 @@
 'use strict';
 
 /**
- * No Workbench test starts a program that is not on a short allow-list: the process twin of
- * no-network.cjs.
+ * What the guard is for: accident prevention, not a sandbox. It stops what a test, the code under
+ * test, a library or the developer's own configuration would start or signal by mistake or by
+ * default (a scanner or cloud CLI, a tree kill, a signal to a stale process id, a git hook, an
+ * editor, gpg); it does not try to defeat a test written to get around it, which can reach Node's
+ * internals anyway. The process twin of no-network.cjs.
  *
- * Preload it (node --require ./tests/helpers/no-child-process.cjs ...). Once loaded it sees every
- * way Node starts a process: spawn, exec, execFile and fork through ChildProcess.prototype.spawn,
- * which all four end in, and spawnSync, execSync and execFileSync, which it wraps. For each call it
- * works out the programs the call would run:
+ * Preload it (node --require ./tests/helpers/no-child-process.cjs ...). This module intercepts and
+ * records; two siblings decide:
+ * - shell-words.cjs: the programs a call would run, the commands of a shell string included, and
+ *   the shell strings the guard cannot vouch for;
+ * - git-policy.cjs: what an allowed git may do and the environment it starts with.
  *
- * - the file itself, by its base name in lower case with .exe, .cmd, .bat or .com removed, so
- *   'C:\Tools\GH.EXE' is gh;
- * - for a shell string (exec, execSync, shell: true, or a shell such as sh -c, bash -c, cmd /c or
- *   powershell -Command started directly), the first word of every command in it, after any
- *   NAME=value prefixes and redirections. The string is read with that shell's own quoting (sh:
- *   single and double quotes and backslash; cmd: double quotes and ^; PowerShell: single and double
- *   quotes) and split, outside quotes, at &&, ||, |, & (not the & of 2>&1, >& or &>), ; (not in
- *   cmd), new lines, parentheses and backticks. exec('gh auth token') therefore runs gh,
- *   spawn('git status && docker ps', { shell: true }) runs git and docker, and
- *   exec('node -e "a();b()"') runs node alone.
+ * Interception. Once loaded the guard sees every way Node starts a process: spawn, exec, execFile
+ * and fork through ChildProcess.prototype.spawn, which all four end in, and spawnSync, execSync
+ * and execFileSync, which it wraps. A call is allowed only when every program it would run is on
+ * the allow-list and nothing else refuses it. A program is named by its base name in lower case
+ * without .exe, .cmd, .bat or .com (program-name.cjs), so 'C:\Tools\GH.EXE' is gh.
  *
- * The guard refuses a shell string it cannot vouch for, whatever programs it names: one with a
- * backtick, $(, <( or >( anywhere (quoted or not), a quote that is never closed, or, for PowerShell,
- * (, & or Invoke-Expression (iex). It still names what such a string runs, the inside of the
- * substitution included, so exec('git log $(semgrep --version)') is refused naming git and semgrep.
- *
- * A call is allowed only when every program it would run is on the allow-list. An entry is a base
- * name ('git') or an absolute path, which matches only that file (the render proof allows its
- * browser this way). The default list is node, git and this process's own executable. A test
- * declares anything else it needs with permit(entries), which adds to the list for this process and
- * the node processes the guard follows from it: 'python' (an interpreter, for md_to_pdf.py and the
- * one-pager command only) or the absolute path of a made-up executable in the test's own temp
- * folder. permit() refuses any other name and any path whose real location is outside
- * os.tmpdir() (in a node process the guard follows, the root's: the root hands the real path of its
- * temporary folder down with the permits, in THREATLINT_TEST_PROCESS_TEMP, so a child given another
- * TMPDIR judges by the same folder and cannot widen it); a Python-named file there larger than 4
- * KiB may be a copied interpreter, so it is judged by the Python rule, as is a permitted path that
- * has stopped being such a stub by the time it starts. A permitted path also matches a call that spells only its base name when the call's
- * PATH finds that file first, as Node's spawn would (on Windows after the working folder): a stub
- * curl first on PATH for code that runs curl by name. restrict(allow) replaces the list for the
- * rest of the process (the render proof allows git only while it reads a commit, then only its
- * browser).
- *
- * An allowed git is refused when it could start another program or reach the network: a global -c
- * (other than core.fsmonitor=false and core.pager=cat, which only turn programs off) or
- * --config-env, -p or --exec-path, a subcommand that is not a local one (clone, pull, push,
- * ls-remote, submodule, remote, an alias, help (a browser or man), verify-commit and verify-tag
- * (gpg), and fetch unless it fetches from the absolute path of a local directory with only the
- * flags and name=value options the guard lists), --upload-pack, --receive-pack, --exec, --remote,
- * --gpg-sign or --show-signature (or any prefix of them, which git accepts as the option), ext::,
- * grep -O, rebase -x, -S (signing) and tag -s, -u or -v (also inside a bundle such as -qx), merge
- * --verify-signatures, and git config <key> <value> that names a program for git to run (an
- * alias, core.fsmonitor, core.pager, an editor, a filter or diff driver, a credential helper,
- * gpg.program, any *.command), unless the value turns it off. Its environment is judged too: one
- * that sets GIT_CONFIG_PARAMETERS, GIT_EXEC_PATH, GIT_SSH, GIT_SSH_COMMAND, GIT_EXTERNAL_DIFF or
- * GIT_ASKPASS (not empty) is refused, unless the value is inherited unchanged from the environment
- * the guard started in (an editor's GIT_ASKPASS in a developer's terminal), which is removed from
- * the git's env instead; so is a GIT_CONFIG_KEY_n that names such a key, and a shell string that
- * sets one of these or the guard's own variables in front of git (GIT_PAGER=less git log).
- *
- * An allowed git always starts with GIT_CONFIG_NOSYSTEM=1, GIT_CONFIG_GLOBAL=/dev/null, the no-op
- * editor (GIT_EDITOR and GIT_SEQUENCE_EDITOR ':'), GIT_PAGER=cat, and, through GIT_CONFIG_COUNT after
- * the call's own entries, core.hooksPath=/dev/null, core.fsmonitor=false, commit.gpgSign=false and
- * tag.gpgSign=false, all added to its env; git itself refuses an abbreviated long option
- * (GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS=1), so a prefix the argument rule missed fails. So the
- * developer's hooks, signing, fsmonitor, editor and credential helpers never run in a test. This
- * reaches the code under test's own git too, so a guarded run differs from an unguarded one: the
- * desktop updater's git or render:proof --base reads no global setting (safe.directory among
- * them). An allowed Python interpreter runs only src/threatlint/data/scripts/md_to_pdf.py or -c
- * "from threatlint.cli import main; main()" one-pager, which start no program and open no
- * connection. verdict(file, args, shell, env) gives the decision without recording or starting
- * anything.
+ * The allow-list. An entry is a base name ('git') or an absolute path, which matches only that
+ * file (the render proof allows its browser this way). The default list is node, git and this
+ * process's own executable. A test declares anything else it needs with permit(entries), which
+ * adds to the list for this process and the node processes the guard follows from it: 'python'
+ * (an interpreter, for md_to_pdf.py and the one-pager command only) or the absolute path of a
+ * made-up executable in the test's own temp folder. permit() refuses any other name and any path
+ * whose real location is outside os.tmpdir() (in a node process the guard follows, the root's: the
+ * root hands the real path of its temporary folder down with the permits, in
+ * THREATLINT_TEST_PROCESS_TEMP, so a child given another TMPDIR judges by the same folder and
+ * cannot widen it); a Python-named file there larger than 4 KiB may be a copied interpreter, so it
+ * is judged by the Python rule, as is a permitted path that has stopped being such a stub by the
+ * time it starts. A permitted path also matches a call that spells only its base name when the
+ * call's PATH finds that file first, as Node's spawn would (on Windows after the working folder):
+ * a stub curl first on PATH for code that runs curl by name. restrict(allow) replaces the list for
+ * the rest of the process (the render proof allows git only while it reads a commit, then only
+ * its browser). verdict(file, args, shell, env, cwd) gives the decision without recording or
+ * starting anything.
  *
  * Never allowed, whatever the list says, each refused by name: semgrep, docker, gh, aws, az,
  * claude, codex, copilot, trivy, taskkill, wmic, kill, pkill, killall, powershell and pwsh.
  * permit() also refuses those and the shells (cmd, sh, bash and the like), which only launch
- * something else; a shell string is judged by the programs it runs.
- *
- * taskkill is refused always, even when a caller puts it on the list: it ends processes by id and,
- * with /T, every process whose recorded parent id matches, so a stale id can end an unrelated
+ * something else; a shell string is judged by the programs it runs. taskkill ends processes by id
+ * and, with /T, every process whose recorded parent id matches, so a stale id can end an unrelated
  * program (the owner's own desktop app was closed that way). A test ends only a process it
  * started, through that ChildProcess's own kill(), which acts on the process handle with no id
  * lookup and no walk. open lists the ChildProcess objects this guard let start that have not
  * closed yet, read-only, so a caller (the render proof) can end its own browser that way.
+ *
+ * Python. An allowed Python interpreter runs only src/threatlint/data/scripts/md_to_pdf.py or -c
+ * "from threatlint.cli import main; main()" one-pager, which start no program and open no
+ * connection.
  *
  * Signals. Ending a process needs no new process, so the guard also wraps process.kill. A test may
  * send signal 0 (a probe that ends nothing) to any id; any signal to a child this guard let start
  * that has not exited (its id, or minus its id for its group: Playwright ends its browser's group
  * that way on macOS and Linux; once the child has exited its id may belong to another program,
  * even while open still lists it because its pipes have not closed); and any signal to this
- * process itself (no test does today, but a library re-raising Ctrl+C does, and it can end only
- * this test process). Everything else (another
- * id, a stale one, 0 or -1, which mean the whole group or every process, minus this process's own
- * id) is refused before the signal is sent, recorded like a refused start and named by id and
- * signal. signalVerdict(pid, signal) gives the decision without recording or signalling.
+ * process itself (a library re-raising Ctrl+C does, and it can end only this test process).
+ * Everything else (another id, a stale one, 0 or -1, which mean the whole group or every process,
+ * minus this process's own id) is refused before the signal is sent. signalVerdict(pid, signal)
+ * gives the decision without recording or signalling.
  *
- * A refused call throws ProcessStartBlocked (code ERR_TEST_PROCESS_BLOCKED) before anything starts,
- * synchronously from the call; the promise versions of exec and execFile (util.promisify) reject
- * with it. The message names every program the call would run and the whole command, so docker,
- * semgrep, git, gh, py, python, aws, claude and codex are named whenever they appear. Every call is
- * recorded (calls; the four asynchronous functions as 'spawn', with the command Node built from
- * them), and when the process exits with refusals on record it writes them to stderr
+ * Refusals. A refused start throws ProcessStartBlocked and a refused signal ProcessSignalBlocked
+ * (both code ERR_TEST_PROCESS_BLOCKED), synchronously from the call, before anything starts or is
+ * sent; the promise versions of exec and execFile (util.promisify) reject with it. The message
+ * names every program the call would run and the whole command (a signal: the id and the signal).
+ * Every call is recorded (calls; the four asynchronous functions as 'spawn', with the command Node
+ * built from them), and when the process exits with refusals on record it writes them to stderr
  * and exits non-zero, so a refusal the code under test caught still fails the run. A test that
- * provokes one on purpose takes it off the record with takeRefusals(). A refusal made after the exit
- * report, by an exit listener added later (Playwright's own), is reported on the spot and still
- * makes the exit code non-zero. When the environment names
- * a file in THREATLINT_TEST_PROCESS_LOG, every call is also appended to it as one JSON line.
+ * provokes one on purpose takes it off the record with takeRefusals(). A refusal made after the
+ * exit report, by an exit listener added later (Playwright's own), is reported on the spot and
+ * still makes the exit code non-zero. When the environment names a file in
+ * THREATLINT_TEST_PROCESS_LOG, every call is also appended to it as one JSON line.
  *
  * Node children. When it is preloaded (not when a test file merely requires it), the guard follows
  * every node process the run starts: it adds --require <its absolute path> to NODE_OPTIONS, in
@@ -126,11 +92,7 @@
  * - a node child whose env strips NODE_OPTIONS after the guard added it, a refusal in a node child
  *   still running when the root exits, and any process started by hand outside the run;
  * - a test that replaces ChildProcess.prototype.spawn, a child_process function or process.kill
- *   itself, and process.binding('spawn_sync'), process._kill or other internals reached directly;
- * - the program a shell resolves by PATH or alias: the guard checks the name the call spells;
- * - a program a repository's own configuration names when a test writes that configuration as a
- *   file (a filter or diff driver in .git/config with a .gitattributes that uses it), and a
- *   submodule fetch from a local repository that has submodules.
+ *   itself, and process.binding('spawn_sync'), process._kill or other internals reached directly.
  */
 
 const childProcess = require('node:child_process');
@@ -138,7 +100,16 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const util = require('node:util');
-const { programName } = require('./program-name.cjs');
+const { programName, isAbsoluteEntry } = require('./program-name.cjs');
+const { analyse, programsOf } = require('./shell-words.cjs');
+const {
+  GIT_NEUTRAL,
+  GIT_NEUTRAL_CONFIG,
+  GIT_RUNNER_ENV,
+  GIT_NEUTRAL_NAMES,
+  configProblem,
+  gitProblem,
+} = require('./git-policy.cjs');
 
 const REFUSALS_ENV = 'THREATLINT_TEST_PROCESS_REFUSALS';
 // Quoted as NODE_OPTIONS reads it: double quotes, with backslashes escaped.
@@ -182,76 +153,6 @@ const TEMP_ENV = 'THREATLINT_TEST_PROCESS_TEMP';
 // A call's env with this value for the refusals variable starts a node child the guard does not
 // follow: it must load the guard itself and is the root of a run of its own (the guard's tests).
 const OWN_RUN = 'own-run';
-
-// git: -c settings an allowed git may take, because they only turn a program off.
-const GIT_SAFE_CONFIG = new Set(['core.fsmonitor=false', 'core.pager=cat']);
-// The configuration an allowed git always starts with: no system or global configuration, so the
-// developer's hooks, signing, fsmonitor or credential helpers never run in a test; the no-op editor
-// (git runs nothing for ':') and cat as the pager (git runs no pager for cat). Git for Windows reads
-// /dev/null as the null device and refuses os.devNull. Git itself also refuses an abbreviated long
-// option, so a prefix the argument rule missed fails instead of running.
-const GIT_NEUTRAL = Object.freeze({
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_CONFIG_GLOBAL: '/dev/null',
-  GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS: '1',
-  GIT_EDITOR: ':',
-  GIT_SEQUENCE_EDITOR: ':',
-  GIT_PAGER: 'cat',
-});
-// Settings added through GIT_CONFIG_COUNT, after any the call sets, so they win over the call's and
-// the repository's own: no hooks, no fsmonitor, no signing (which starts gpg).
-const GIT_NEUTRAL_CONFIG = Object.freeze([
-  ['core.hooksPath', '/dev/null'],
-  ['core.fsmonitor', 'false'],
-  ['commit.gpgSign', 'false'],
-  ['tag.gpgSign', 'false'],
-]);
-// Variables that make git run a program. A git whose env sets one (not empty) is refused; the same
-// value inherited unchanged from the environment the guard started in (a developer's terminal, such
-// as an editor's GIT_ASKPASS) is removed from the git's env instead.
-const GIT_RUNNER_ENV = [
-  'GIT_CONFIG_PARAMETERS',
-  'GIT_EXEC_PATH',
-  'GIT_SSH',
-  'GIT_SSH_COMMAND',
-  'GIT_EXTERNAL_DIFF',
-  'GIT_ASKPASS',
-];
-// Variables a shell string may not set in front of git (GIT_PAGER=less git log), because they
-// would replace the neutral ones the guard gives the shell.
-const GIT_NEUTRAL_NAMES =
-  /^(GIT_CONFIG(_\w+)?|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_PAGER|GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS)$/i;
-// Configuration keys (compared in lower case) that name a program for git to run, and the values
-// that turn one off. An empty value turns every one of them off.
-const GIT_LAUNCHER_KEYS = [
-  /^core\.(fsmonitor|pager|editor|sshcommand|askpass)$/,
-  /^sequence\.editor$/,
-  /^diff\.external$/,
-  /^credential\.(.+\.)?helper$/,
-  /^gpg\.(.+\.)?program$/,
-  /^alias\./,
-  /^pager\./,
-  /^filter\..+\.(clean|smudge|process)$/,
-  /^(diff|merge)\..+\.(textconv|driver)$/,
-  /^uploadpack\.packobjectshook$/,
-  /\.(command|cmd)$/,
-];
-const GIT_OFF_VALUES = {
-  'core.fsmonitor': ['false'],
-  'core.pager': ['cat'],
-  'core.editor': [':'],
-  'sequence.editor': [':'],
-};
-
-/** Why a configuration key and value make git run a program, or null. */
-function configProblem(key, value) {
-  const name = String(key ?? '').toLowerCase();
-  if (!GIT_LAUNCHER_KEYS.some(pattern => pattern.test(name))) return null;
-  const text = String(value ?? '');
-  const off = GIT_OFF_VALUES[name] ?? (name.startsWith('pager.') ? ['false', 'cat'] : []);
-  if (text === '' || off.includes(text.toLowerCase())) return null;
-  return `git configuration ${key}=${text}, which makes git run a program`;
-}
 
 // Python: an interpreter permitted with permit(['python']) may run only these, which start no
 // program and open no connection (read in the commit that added this rule).
@@ -354,185 +255,6 @@ function acceptedPermits(text) {
   }
 }
 
-// The git subcommands an allowed git may run: they read or write the local repository. Anything
-// else (fetch, clone, push, ls-remote, submodule, remote, credential, difftool, maintenance, an
-// alias from the user's configuration, help, which starts a browser or man, and verify-commit and
-// verify-tag, which start gpg) is refused, because it can reach the network or start a program of
-// its own.
-const GIT_LOCAL = new Set(
-  (
-    'add am annotate apply blame branch bundle cat-file check-attr check-ignore check-mailmap ' +
-    'check-ref-format checkout cherry cherry-pick clean column commit commit-graph commit-tree ' +
-    'config count-objects describe diff diff-files diff-index diff-tree fast-export fast-import ' +
-    'for-each-ref format-patch fsck gc grep hash-object index-pack init init-db ' +
-    'interpret-trailers log ls-files ls-tree mailinfo mailsplit merge merge-base merge-file ' +
-    'merge-tree mktag mktree multi-pack-index mv name-rev notes pack-objects pack-refs patch-id ' +
-    'prune range-diff read-tree rebase reflog repack replace rerere reset restore rev-list ' +
-    'rev-parse revert rm shortlog show show-branch show-ref sparse-checkout stash status ' +
-    'stripspace switch symbolic-ref tag unpack-objects update-index update-ref var ' +
-    'verify-pack version whatchanged worktree write-tree'
-  ).split(' '),
-);
-// Global options that take the next word as their value.
-const GIT_VALUE_OPTIONS = new Set([
-  '-C',
-  '--git-dir',
-  '--work-tree',
-  '--namespace',
-  '--super-prefix',
-]);
-
-/** True for the absolute path of an existing directory: no URL, no transport, no remote name. */
-function isLocalDirectory(source) {
-  if (typeof source !== 'string' || !isAbsoluteEntry(source)) return false;
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(source) || source.includes('::')) return false;
-  try {
-    return fs.statSync(source).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-// Long options that make git run a program or reach another repository: everywhere, and for one
-// subcommand. git accepts any unique prefix of a long option (--upload-pac=x is --upload-pack=x),
-// so an option is risky when its name, the text before '=', is the whole name or a prefix of it.
-// gpg-sign and show-signature start gpg.
-const GIT_RISKY_LONG = [
-  'upload-pack',
-  'receive-pack',
-  'exec',
-  'remote',
-  'gpg-sign',
-  'show-signature',
-];
-const GIT_RISKY_LONG_FOR = {
-  grep: ['open-files-in-pager'],
-  merge: ['verify-signatures'],
-  tag: ['sign', 'local-user', 'verify'],
-};
-// Short options that make git run a program, found anywhere in a bundle (-qx calc, -xcalc): risky
-// letters, and the letters that take the rest of the bundle as their value, after which a letter
-// is that value, not an option (-sours is the strategy ours).
-// -S signs (gpg); tag -s, -u and -v sign or verify.
-const GIT_RISKY_SHORT = {
-  rebase: { risky: 'xS', value: 'sXC' },
-  grep: { risky: 'O', value: 'efABCm' },
-  commit: { risky: 'S', value: 'mFcCtu' },
-  merge: { risky: 'S', value: 'mFsX' },
-  'cherry-pick': { risky: 'S', value: 'mXs' },
-  revert: { risky: 'S', value: 'mXs' },
-  'commit-tree': { risky: 'S', value: 'pmF' },
-  am: { risky: 'S', value: 'Cp' },
-  tag: { risky: 'suv', value: 'mFn' },
-};
-// The only options an allowed fetch may take: flags, and values joined by '='. Anything else may
-// reach another repository (--multiple, --all, submodules) or take the next word as its value,
-// which would make the repository the guard checks a value and the next word the real source.
-const GIT_FETCH_FLAGS = new Set(
-  (
-    '-q --quiet -v --verbose -n --no-tags -t --tags -p --prune -P --prune-tags -f --force -k ' +
-    '--keep -u --update-head-ok -a --append --dry-run --atomic --write-fetch-head ' +
-    '--no-write-fetch-head --progress --no-progress --no-recurse-submodules ' +
-    '--recurse-submodules=no --unshallow --update-shallow --refetch --no-auto-gc ' +
-    '--no-auto-maintenance --show-forced-updates --no-show-forced-updates --porcelain'
-  ).split(' '),
-);
-const GIT_FETCH_VALUE = /^--(depth|deepen|shallow-since|shallow-exclude|filter)=./;
-
-/** The risky long option arg spells, by any prefix, or null. */
-function riskyLong(arg, names) {
-  if (!arg.startsWith('--') || arg === '--') return null;
-  const name = arg.slice(2).split('=')[0];
-  return name ? (names.find(risky => risky.startsWith(name)) ?? null) : null;
-}
-
-/** True when a short-option bundle (-qx) holds a risky letter before any letter that takes a value. */
-function riskyShort(arg, { risky, value }) {
-  if (!/^-[^-]/.test(arg)) return false;
-  for (const letter of arg.slice(1)) {
-    if (risky.includes(letter)) return true;
-    if (value.includes(letter)) return false;
-  }
-  return false;
-}
-
-/** Why a fetch could reach anything but a repository in a local directory, or null. */
-function fetchProblem(args) {
-  let source;
-  let ended = false;
-  for (const arg of args) {
-    if (!ended && arg === '--') {
-      ended = true;
-    } else if (!ended && arg.startsWith('-')) {
-      if (!GIT_FETCH_FLAGS.has(arg) && !GIT_FETCH_VALUE.test(arg)) {
-        return `git fetch ${arg}, which is not a fetch option the guard allows`;
-      }
-    } else if (source === undefined) {
-      // The repository; every later word is a refspec.
-      source = arg;
-    }
-  }
-  return isLocalDirectory(source)
-    ? null
-    : `git fetch ${source ?? ''}, which is not a fetch from a local directory`.trim();
-}
-
-/** Why an allowed git call could start another program or reach the network, or null. */
-function gitProblem(args) {
-  let at = 0;
-  for (; at < args.length && args[at].startsWith('-'); at++) {
-    const option = args[at];
-    if (option === '-c' && GIT_SAFE_CONFIG.has(args[at + 1])) {
-      at++;
-      continue;
-    }
-    if (option === '-c' || option.startsWith('--config-env')) {
-      return `git ${option}, which can make git run any program`;
-    }
-    if (option === '-p' || option === '--paginate' || option.startsWith('--exec-path')) {
-      return `git ${option}, which starts a pager or helper program`;
-    }
-    if (GIT_VALUE_OPTIONS.has(option)) at++;
-  }
-  const subcommand = args[at];
-  if (subcommand === undefined) return null;
-  const rest = args.slice(at + 1);
-  if (subcommand === 'fetch') {
-    // A fetch is allowed only from a repository in a local directory, named by absolute path.
-    const problem = fetchProblem(rest);
-    if (problem) return problem;
-  } else if (!GIT_LOCAL.has(subcommand)) {
-    return `git ${subcommand}, which is not a local git subcommand the guard allows`;
-  }
-  if (subcommand === 'config') {
-    // git config <key> <value> (also set, --add) writes a key a later git would run.
-    for (let index = 0; index < rest.length; index++) {
-      if (rest[index].startsWith('-') || rest[index + 1] === undefined) continue;
-      const problem = configProblem(rest[index], rest[index + 1]);
-      if (problem) return problem;
-    }
-  }
-  const longNames = [...GIT_RISKY_LONG, ...(GIT_RISKY_LONG_FOR[subcommand] ?? [])];
-  const short = GIT_RISKY_SHORT[subcommand];
-  const risky = rest.find(
-    arg =>
-      riskyLong(arg, longNames) !== null ||
-      arg.includes('ext::') ||
-      (short !== undefined && riskyShort(arg, short)),
-  );
-  return risky ? `git ${subcommand} ${risky}, which can make git run any program` : null;
-}
-const SHELLS = new Map([
-  ['sh', 'posix'],
-  ['bash', 'posix'],
-  ['dash', 'posix'],
-  ['zsh', 'posix'],
-  ['ksh', 'posix'],
-  ['cmd', 'cmd'],
-  ['powershell', 'powershell'],
-  ['pwsh', 'powershell'],
-]);
-
 /** Why a call is refused: off the allow-list, or the reasons the guard cannot vouch for it. */
 function refusalText(reasons) {
   return reasons.length
@@ -572,186 +294,6 @@ class ProcessSignalBlocked extends Error {
   }
 }
 
-/**
- * Splits a shell script into commands, each a list of words with their quotes removed, reading
- * quotes the way that shell does: kind 'posix' (sh, bash: single and double quotes, backslash),
- * 'cmd' (double quotes only, ^ escapes) or 'powershell' (single and double quotes). Commands end at
- * &&, ||, |, & (but not the & of a redirection such as 2>&1, >& or &>), ; (not in cmd), new lines,
- * parentheses and backticks, so the inside of $(...), `...` and <(...) is read as commands of its
- * own. unclosed is true when a quote is never closed.
- */
-function splitCommands(script, kind) {
-  const text = String(script);
-  const commands = [];
-  let words = [];
-  let word = '';
-  let inWord = false;
-  let quote = null;
-  const endWord = () => {
-    if (inWord) words.push(word);
-    word = '';
-    inWord = false;
-  };
-  const endCommand = () => {
-    endWord();
-    if (words.length) commands.push(words);
-    words = [];
-  };
-  for (let index = 0; index < text.length; index++) {
-    const char = text[index];
-    const next = text[index + 1];
-    if (quote === "'") {
-      if (char === "'") quote = null;
-      else word += char;
-    } else if (quote === '"') {
-      if (char === '"') quote = null;
-      else if (
-        kind === 'posix' &&
-        char === '\\' &&
-        next !== undefined &&
-        '$`"\\\n'.includes(next)
-      ) {
-        word += next;
-        index++;
-      } else word += char;
-    } else if (char === '"' || (char === "'" && kind !== 'cmd')) {
-      quote = char;
-      inWord = true;
-    } else if (
-      next !== undefined &&
-      ((kind === 'posix' && char === '\\') || (kind === 'cmd' && char === '^'))
-    ) {
-      word += next;
-      inWord = true;
-      index++;
-    } else if (char === ' ' || char === '\t') {
-      endWord();
-    } else if ('\n\r()`'.includes(char) || (char === ';' && kind !== 'cmd')) {
-      endCommand();
-    } else if (char === '|') {
-      endCommand();
-      if (next === '|' || next === '&') index++;
-    } else if (
-      char === '&' &&
-      (/[<>]/.test(text[index - 1] ?? '') || (kind === 'posix' && next === '>'))
-    ) {
-      word += char;
-      inWord = true;
-    } else if (char === '&') {
-      endCommand();
-      if (next === '&') index++;
-    } else {
-      word += char;
-      inWord = true;
-    }
-  }
-  const unclosed = quote !== null;
-  endCommand();
-  return { commands, unclosed };
-}
-
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
-const BARE_REDIRECTION = /^\d*(>>?|<|&>|>&)$/;
-
-/** The program a command's words run and its arguments, or null: skips NAME=value and redirections. */
-function commandOf(words) {
-  let at = 0;
-  // The NAME=value words in front of the program: variables the shell sets for it alone.
-  const env = {};
-  while (at < words.length) {
-    const word = words[at];
-    if (BARE_REDIRECTION.test(word)) at += 2;
-    else if (ASSIGNMENT.test(word)) {
-      const equals = word.indexOf('=');
-      env[word.slice(0, equals)] = word.slice(equals + 1);
-      at += 1;
-    } else if (/^\d*[<>]/.test(word) || /^[@!{}$]+$/.test(word)) at += 1;
-    else break;
-  }
-  if (at >= words.length) return null;
-  return {
-    name: programName(words[at].replace(/^@+/, '')),
-    args: words.slice(at + 1),
-    direct: false,
-    env,
-  };
-}
-
-/** Why the guard cannot vouch for a shell script: [] when it can read every command in it. */
-function scriptProblems(script, kind, unclosed) {
-  const text = String(script);
-  const problems = [];
-  if (text.includes('`')) problems.push('a backtick');
-  if (text.includes('$(')) problems.push('a command substitution $(...)');
-  if (/[<>]\(/.test(text)) problems.push('a process substitution <(...)');
-  if (unclosed) problems.push('a quote that is never closed');
-  if (kind === 'powershell') {
-    if (text.includes('(')) problems.push('a PowerShell subexpression (...)');
-    if (text.includes('&')) problems.push('the PowerShell call operator &');
-    if (/(^|[^\w-])(iex|invoke-expression)([^\w-]|$)/i.test(text)) {
-      problems.push('PowerShell Invoke-Expression');
-    }
-  }
-  return problems;
-}
-
-/** The commands a shell script runs, and why the guard cannot vouch for it. */
-function readScript(script, kind) {
-  const { commands, unclosed } = splitCommands(script, kind);
-  return {
-    commands: commands.map(commandOf).filter(Boolean),
-    problems: scriptProblems(script, kind, unclosed),
-  };
-}
-
-/** The script a shell started directly runs, or null: sh -c X, cmd /d /s /c X, pwsh -Command X. */
-function shellScript(name, args) {
-  if (name === 'cmd') {
-    const at = args.findIndex(arg => /^\/[ck]$/i.test(String(arg)));
-    return at === -1 ? null : args.slice(at + 1).join(' ');
-  }
-  if (name === 'powershell' || name === 'pwsh') {
-    const at = args.findIndex(arg => /^-(c|command)$/i.test(String(arg)));
-    return at === -1 ? null : args.slice(at + 1).join(' ');
-  }
-  const at = args.findIndex(arg => /^-[a-z]*c[a-z]*$/i.test(String(arg)));
-  return at === -1 ? null : String(args[at + 1] ?? '');
-}
-
-/** The kind of shell the shell option names: true is /bin/sh, or cmd.exe on Windows. */
-function shellKind(shell) {
-  if (typeof shell === 'string') return SHELLS.get(programName(shell)) ?? 'posix';
-  return process.platform === 'win32' ? 'cmd' : 'posix';
-}
-
-/**
- * What a call would run: { commands: [{ name, args, direct }], problems }. file and args as spawn
- * takes them; shell is true (or a shell's name) for exec, execSync and the shell option. A shell
- * that runs a script (sh -c, cmd /c, pwsh -Command) is only the vehicle: the commands are the
- * script's. direct is true when the command is file itself. problems says why the guard cannot
- * vouch for a script (a substitution, an unclosed quote, a PowerShell construct).
- */
-function analyse(file, args = [], shell = false) {
-  const list = args.map(String);
-  if (shell) {
-    const named = typeof shell === 'string' ? programName(shell) : null;
-    const read = readScript([file, ...list].join(' '), shellKind(shell));
-    // A shell option that names something other than a shell is a program of its own.
-    if (named && !SHELLS.has(named))
-      read.commands.unshift({ name: named, args: [], direct: false });
-    return read;
-  }
-  const name = programName(file);
-  const script = SHELLS.has(name) ? shellScript(name, list) : null;
-  if (script === null) return { commands: [{ name, args: list, direct: true }], problems: [] };
-  return readScript(script.replace(/^"(.*)"$/s, '$1'), SHELLS.get(name));
-}
-
-/** Every program a call would run, by name. */
-function programsOf(file, args = [], shell = false) {
-  return analyse(file, args, shell).commands.map(command => command.name);
-}
-
 /** A read-only view of an env object or Node's envPairs; names compare case-insensitively on Windows. */
 function envView(source) {
   const entries = Array.isArray(source)
@@ -773,10 +315,6 @@ function samePath(a, b) {
   const left = path.resolve(a);
   const right = path.resolve(b);
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
-}
-
-function isAbsoluteEntry(entry) {
-  return path.isAbsolute(entry) || path.win32.isAbsolute(entry);
 }
 
 /** True when program (a name) started from file (as spelled) is on the list. */

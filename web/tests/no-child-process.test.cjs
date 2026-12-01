@@ -361,7 +361,12 @@ describe('Feature: a preloaded guard follows the node processes the run starts',
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const helpers = path.join(dir, 'guard copy');
     fs.mkdirSync(helpers);
-    for (const name of ['no-child-process.cjs', 'program-name.cjs']) {
+    for (const name of [
+      'no-child-process.cjs',
+      'program-name.cjs',
+      'shell-words.cjs',
+      'git-policy.cjs',
+    ]) {
       fs.copyFileSync(path.join(path.dirname(GUARD), name), path.join(helpers, name));
     }
     const copy = path.join(helpers, 'no-child-process.cjs');
