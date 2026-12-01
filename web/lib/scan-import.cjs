@@ -2451,6 +2451,14 @@ const PROVIDER_FIELDS = [
   'lmstudioModel',
 ];
 
+/** The environment variable the Python CLI reads each provider's key from, for the Semgrep FP bridge. */
+const FP_KEY_VARIABLES = Object.freeze(
+  Object.assign(Object.create(null), {
+    claude: 'ANTHROPIC_API_KEY',
+    copilot: 'COPILOT_GITHUB_TOKEN',
+  }),
+);
+
 /**
  * Upload jobs. options.override replaces model calls (tests); integrations.fetchImpl is the ServiceNow transport.
  * Job summaries (never the upload or provider credentials) persist in <store>/scan-imports.json.
@@ -2468,11 +2476,9 @@ async function reviewSemgrepAvit(avit, { job = {}, body = {}, credentials, integ
     THREATLINT_SNOW_CLIENT_ID: credentials.clientId,
     THREATLINT_SNOW_CLIENT_SECRET: credentials.clientSecret,
   };
-  if (settings.key)
-    env[
-      { claude: 'ANTHROPIC_API_KEY', copilot: 'COPILOT_GITHUB_TOKEN' }[provider] ||
-        'ANTHROPIC_API_KEY'
-    ] = settings.key;
+  // Each provider's key reaches only its own variable; a provider without one here passes no key.
+  if (settings.key && Object.hasOwn(FP_KEY_VARIABLES, provider))
+    env[FP_KEY_VARIABLES[provider]] = settings.key;
   const args = [
     'run',
     'fp-review',
