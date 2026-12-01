@@ -22,6 +22,7 @@ const https = require('node:https');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 const guard = require('./helpers/no-network.cjs');
 
@@ -452,6 +453,24 @@ describe('Feature: no test inherits a proxy', () => {
     All_Proxy: 'socks5://127.0.0.1:1080',
     no_proxy: '*',
   };
+  // The proxy state Node built: undici's global dispatcher and the proxy values the http and https
+  // global agents kept. Only synthetic loopback values are ever set, and no request is made.
+  const proxyState =
+    "const d = globalThis[Symbol.for('undici.globalDispatcher.1')];" +
+    'process.stdout.write(JSON.stringify({ dispatcher: d ? d.constructor.name : null,' +
+    " http: require('node:http').globalAgent.options.proxyEnv || {}," +
+    " https: require('node:https').globalAgent.options.proxyEnv || {} }))";
+  // An unguarded module that removes the variables as the guard does, loaded the same way.
+  const removeProxies =
+    'data:text/javascript,for (const name of Object.keys(process.env))' +
+    ' if (/_proxy$/i.test(name)) delete process.env[name];';
+
+  /** The dispatcher Node builds for this startup when the variables go only at --import time. */
+  function dispatcherAfterImportRemoval(flags, env) {
+    const run = runNode([...flags, '--import', removeProxies, '-e', proxyState], env);
+    assert.equal(run.status, 0, run.stderr);
+    return JSON.parse(run.stdout).dispatcher;
+  }
 
   it('Scenario: Given the guard is loaded when this test process reads its environment then no proxy variable remains', () => {
     assert.deepEqual(
@@ -494,6 +513,47 @@ describe('Feature: no test inherits a proxy', () => {
     assert.notEqual(run.status, 0, run.stderr);
     assert.equal(run.stdout, '');
     assert.ok(run.stderr.includes("use the environment proxy '127.0.0.1:3128'"), run.stderr);
+  });
+
+  it('Scenario: Given --use-env-proxy and a proxy variable when a child loads the guard with --import then Node has built the proxy and the guard refuses naming its host', t => {
+    const env = { http_proxy: 'http://127.0.0.1:3128' };
+    if (dispatcherAfterImportRemoval(['--use-env-proxy'], env) !== 'EnvHttpProxyAgent') {
+      t.skip('this Node builds no environment proxy for --use-env-proxy');
+      return;
+    }
+    const run = runNode(
+      [
+        '--use-env-proxy',
+        '--import',
+        pathToFileURL(HELPER).href,
+        '-e',
+        "process.stdout.write('ran')",
+      ],
+      env,
+    );
+    assert.notEqual(run.status, 0, run.stderr);
+    assert.equal(run.stdout, '');
+    assert.ok(run.stderr.includes(CODE), run.stderr);
+    assert.ok(run.stderr.includes("use the environment proxy '127.0.0.1:3128'"), run.stderr);
+  });
+
+  it('Scenario: Given NODE_USE_ENV_PROXY and a proxy variable with credentials when a child loads the guard with --import then it refuses naming the host and not the credentials', t => {
+    const env = {
+      NODE_USE_ENV_PROXY: '1',
+      HTTPS_PROXY: 'http://synthetic-user:synthetic-pass@127.0.0.1:3128',
+    };
+    if (dispatcherAfterImportRemoval([], env) !== 'EnvHttpProxyAgent') {
+      t.skip('this Node builds no environment proxy for NODE_USE_ENV_PROXY');
+      return;
+    }
+    const run = runNode(
+      ['--import', pathToFileURL(HELPER).href, '-e', "process.stdout.write('ran')"],
+      env,
+    );
+    assert.notEqual(run.status, 0, run.stderr);
+    assert.equal(run.stdout, '');
+    assert.ok(run.stderr.includes("use the environment proxy '127.0.0.1:3128'"), run.stderr);
+    assert.equal(run.stderr.includes('synthetic-pass'), false, 'proxy credentials are not printed');
   });
 
   it('Scenario: Given the startup settings when the captured proxy is worked out then only an enabled environment proxy with a variable counts', () => {
