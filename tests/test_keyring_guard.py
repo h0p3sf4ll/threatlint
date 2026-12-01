@@ -6,6 +6,7 @@ Secret Service. The keyring below is a stand-in package written into the test's 
 in a file; nothing here touches a real keyring, with or without the guard.
 """
 
+import importlib.util
 import json
 import sys
 import types
@@ -104,15 +105,28 @@ def test_given_a_recording_keyring_on_sys_path_when_keyring_is_imported_then_the
     assert _calls(stand_in) == []
 
 
+def _load_stand_in(tmp_path):
+    """The stand-in package loaded from its own file, never found through sys.path."""
+    spec = importlib.util.spec_from_file_location(
+        "keyring", tmp_path / "site" / "keyring" / "__init__.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 @pytest.mark.parametrize("store", list(STORES))
 def test_given_the_guard_is_lifted_when_each_store_saves_then_the_stand_in_records_the_call(
-    keyring_guard, stand_in, monkeypatch, store
+    keyring_guard, stand_in, tmp_path, monkeypatch, store
 ):
     # The control for the scenario above: without the guard the same save reaches the stand-in, so its empty log
-    # proves the guard, not a broken stand-in or a kill switch.
-    monkeypatch.delitem(sys.modules, "keyring")
+    # proves the guard, not a broken stand-in or a kill switch. The stand-in is put in sys.modules explicitly: were
+    # the real `keyring` resolved first through sys.path, these saves would write into the developer's OS store.
+    module = _load_stand_in(tmp_path)
+    monkeypatch.setitem(sys.modules, "keyring", module)
     save, _store_path = STORES[store]
 
+    assert sys.modules["keyring"] is module
     assert save() == "the OS credential store"
 
     assert [call[0] for call in _calls(stand_in)] == ["get_keyring", "set_password"]
@@ -138,6 +152,7 @@ def test_given_a_test_installs_its_own_fake_keyring_when_a_store_saves_then_its_
 def test_given_the_guard_is_installed_when_its_patch_is_undone_then_sys_modules_is_restored(
     keyring_guard, before
 ):
+    # This checks the patch mechanism the fixture uses, not the fixture's own teardown.
     outer, inner = pytest.MonkeyPatch(), pytest.MonkeyPatch()
     previous = types.ModuleType("keyring")
     try:
