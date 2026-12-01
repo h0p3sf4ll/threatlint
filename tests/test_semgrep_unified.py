@@ -414,7 +414,7 @@ print("r.tuned")
 def publications(monkeypatch, tmp_path):
     paths = []
 
-    def prove(yaml, original, target, line, fixtures, token):
+    def prove(yaml, original, target, line, fixtures, token, **_kwargs):
         version = re.search(r"- id: (r\.tl-[0-9a-f]{32}\.tuned)\n", yaml)[1]
         assert sp._fixture_lines(fixtures, version) == ([2], [4])
         assert 'print("r.tuned")' in fixtures
@@ -575,7 +575,7 @@ def test_unified_tuning_without_direct_original_fails_before_publication(platfor
     monkeypatch.setattr(
         sp,
         "validate_tuned_rule",
-        lambda *args: {
+        lambda *args, **_kwargs: {
             "path": "validated.yaml",
             "id": "r.tuned",
             "dropped": True,
@@ -651,7 +651,7 @@ def test_ruleset_tuning_with_ambiguous_pack_exception_fails_before_publication(
     monkeypatch.setattr(
         sp,
         "validate_tuned_rule",
-        lambda *args: {
+        lambda *args, **_kwargs: {
             "path": "validated.yaml",
             "id": "r.tuned",
             "dropped": True,

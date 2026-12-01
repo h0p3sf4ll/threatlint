@@ -536,7 +536,7 @@ def _legacy_platform(monkeypatch, fail_on=None):
 
     monkeypatch.setattr(sp, "call", call)
     monkeypatch.setattr(sp, "existing_tuning", lambda *_a, **_k: [])
-    monkeypatch.setattr(sp, "validate_tuned_rule", lambda *_args: dict(VALIDATED))
+    monkeypatch.setattr(sp, "validate_tuned_rule", lambda *_args, **_kwargs: dict(VALIDATED))
     monkeypatch.setattr(sp, "publish", lambda *_args: "org.js.rule.tuned")
     return puts
 
@@ -575,7 +575,7 @@ def test_given_a_live_tuning_when_disabling_the_original_fails_then_the_write_is
     monkeypatch.setattr(sp, "_matches", lambda *_a, **_k: list(live_matches))
     proofs = []
     monkeypatch.setattr(
-        sp, "validate_tuned_rule", lambda *args: proofs.append(args) or dict(VALIDATED)
+        sp, "validate_tuned_rule", lambda *args, **_kwargs: proofs.append(args) or dict(VALIDATED)
     )
     monkeypatch.setattr(sp, "publish", lambda *_args: "org.js.rule.tuned")
 
@@ -605,7 +605,9 @@ def test_given_strictly_positional_doubles_when_a_live_rule_is_extended_then_tun
         sp, "original_rule_yaml", lambda *args: seen["download"].append(args) or LIVE_YAML
     )
     monkeypatch.setattr(
-        sp, "validate_tuned_rule", lambda *args: seen["proof"].append(args) or dict(VALIDATED)
+        sp,
+        "validate_tuned_rule",
+        lambda *args, **_kwargs: seen["proof"].append(args) or dict(VALIDATED),
     )
     monkeypatch.setattr(
         sp, "publish", lambda *args: seen["publish"].append(args) or "org.js.rule.tuned"

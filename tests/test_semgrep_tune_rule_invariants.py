@@ -108,6 +108,7 @@ class World:
         self.writes = []
         self.published = []
         self.proofs = []
+        self.proof_options = []
         self.downloads = {}
         self.live_matches = []
         self.proof = None
@@ -204,8 +205,9 @@ class World:
     def matches(self, config, target, line, exact=False):
         return list(self.live_matches)
 
-    def validate(self, *args):
+    def validate(self, *args, **kwargs):
         self.proofs.append(args)
+        self.proof_options.append(kwargs)
         if isinstance(self.proof, Exception):
             raise self.proof
         rule_id = args[0].split("- id: ", 1)[1].split("\n", 1)[0].strip()

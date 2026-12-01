@@ -249,7 +249,7 @@ def test_rule_is_not_published_when_no_policy_selects_the_original(monkeypatch, 
     monkeypatch.setattr(
         sp,
         "validate_tuned_rule",
-        lambda *_a: {
+        lambda *_a, **_k: {
             "id": "js.rule.tuned",
             "path": "validated.yaml",
             "dropped": True,
@@ -324,7 +324,7 @@ def test_missing_flagged_source_does_not_claim_live_tuning_covers_it(monkeypatch
     monkeypatch.setattr(
         sp,
         "validate_tuned_rule",
-        lambda *_a: (_ for _ in ()).throw(sp.SemgrepError("fixtures required")),
+        lambda *_a, **_k: (_ for _ in ()).throw(sp.SemgrepError("fixtures required")),
     )
     with pytest.raises(sp.SemgrepError, match="fixtures"):
         sp.tune_rule(REPORT, "sast", "js.rule", str(tmp_path / "missing.js"), 10, "t", {"id": 1})
