@@ -229,6 +229,22 @@ def test_given_an_api_base_with_an_empty_userinfo_query_or_fragment_when_loaded_
 
 
 @pytest.mark.parametrize(
+    "provider,default",
+    [("github", GH), ("azure-devops", "https://dev.azure.com/acme"), ("bitbucket", BB)],
+)
+def test_given_a_credential_without_an_api_base_when_loaded_then_its_provider_default_is_used(
+    provider, default
+):
+    [connection] = fleet.load_connections(credential(provider, ""))
+    assert (connection.provider, connection.api_base) == (provider, default)
+
+
+def test_given_a_data_center_credential_without_an_api_base_when_loaded_then_it_is_refused():
+    with pytest.raises(fleet.FleetError, match="Bitbucket Data Center needs its https:// base URL"):
+        fleet.load_connections(credential("bitbucket-server", ""))
+
+
+@pytest.mark.parametrize(
     "url",
     [
         "https://evil.example/x",
