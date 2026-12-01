@@ -36,8 +36,24 @@ function scopeSecrets(scope) {
     .sort((a, b) => b.length - a.length);
 }
 
-const withoutSecrets = (text, secrets) =>
-  secrets.reduce((value, secret) => value.split(secret).join(REDACTED), String(text ?? ''));
+const secretPatterns = new WeakMap();
+/**
+ * text with every secret replaced in one pass, longest first: one alternation of the escaped secrets, so at each
+ * position the longest secret that matches is replaced and a marker already written is never rewritten.
+ */
+function withoutSecrets(text, secrets) {
+  const value = String(text ?? '');
+  if (!secrets.length) return value;
+  let pattern = secretPatterns.get(secrets);
+  if (!pattern) {
+    const alternatives = [...secrets]
+      .sort((a, b) => b.length - a.length)
+      .map(secret => secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    pattern = new RegExp(alternatives.join('|'), 'g');
+    secretPatterns.set(secrets, pattern);
+  }
+  return value.replace(pattern, () => REDACTED);
+}
 
 /** value with the secrets replaced inside its string values; keys, numbers and booleans are kept as they are. */
 function redactValues(value, secrets) {

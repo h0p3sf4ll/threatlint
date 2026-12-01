@@ -993,18 +993,34 @@ const MARKER_SCOPE = {
 };
 
 describe('Feature: each credential is replaced in one pass, longest first', () => {
-  // Defect, pinned as it is today: the secrets are replaced one after another, so the short secret 'e', applied
-  // after the long one, rewrites inside the marker the long one left. Nothing leaks, but the text is damaged.
-  it('Scenario: Given a long credential and a short one that occurs in the marker when an event line and the result echo the long one then the marker is rewritten by the short one', async () => {
+  it('Scenario: Given a long credential and a short one that occurs in the marker when an event line and the result echo the long one then each shows one whole marker', async () => {
     const { runtime, children } = harness();
     const { id } = await runtime.start(config(MARKER_SCOPE));
     const echo = `saw ${MARKER_SCOPE.auth.headers.Authorization}`;
     children[0].stdout.emit('data', line({ stage: echo }));
     complete(children[0], result({ isolation: echo }));
     const scan = runtime.get(id);
+    assert.equal(scan.events[0].message, 'saw <redacted credential>');
+    assert.equal(scan.coverage.isolation, 'saw <redacted credential>');
+  });
+
+  it('Scenario: Given a short credential that occurs in the text around a long one when the result echoes both then each is replaced once and the text between is kept', async () => {
+    const { runtime, children } = harness();
+    const { id } = await runtime.start(config(MARKER_SCOPE));
+    const echo = `seen ${MARKER_SCOPE.auth.headers.Authorization} here`;
+    complete(children[0], result({ isolation: echo }));
     const marker = '<redacted credential>';
-    const damaged = `saw <r${marker}dact${marker}d cr${marker}d${marker}ntial>`;
-    assert.equal(scan.events[0].message, damaged);
-    assert.equal(scan.coverage.isolation, damaged);
+    assert.equal(
+      runtime.get(id).coverage.isolation,
+      `s${marker}${marker}n ${marker} h${marker}r${marker}`,
+    );
+  });
+
+  it('Scenario: Given a credential made of regular-expression metacharacters when the result echoes it then only that text is replaced', async () => {
+    const { runtime, children } = harness();
+    const token = '.*+?^${}()|[]-distinct';
+    const { id } = await runtime.start(config({ auth: { type: 'bearer', token } }));
+    complete(children[0], result({ isolation: `plain words then ${token} end` }));
+    assert.equal(runtime.get(id).coverage.isolation, 'plain words then <redacted credential> end');
   });
 });
