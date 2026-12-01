@@ -10,6 +10,7 @@ import importlib.util
 import json
 import sys
 import types
+from pathlib import Path
 
 import pytest
 
@@ -55,14 +56,18 @@ STORES = {
 }
 
 
+# Where the stand_in fixture writes the stand-in package, relative to the folder that holds its call log.
+STAND_IN_INIT = Path("site", "keyring", "__init__.py")
+
+
 @pytest.fixture
 def stand_in(tmp_path, monkeypatch):
     """A recording `keyring` package first on sys.path, every kill switch unset; answers the call log's path."""
-    package = tmp_path / "site" / "keyring"
-    package.mkdir(parents=True)
+    init = tmp_path / STAND_IN_INIT
+    init.parent.mkdir(parents=True)
     log = tmp_path / "keyring-calls.log"
-    (package / "__init__.py").write_text(STAND_IN.format(log=str(log)), encoding="utf-8")
-    monkeypatch.syspath_prepend(str(tmp_path / "site"))
+    init.write_text(STAND_IN.format(log=str(log)), encoding="utf-8")
+    monkeypatch.syspath_prepend(str(init.parent.parent))
     for name in (
         "THREATLINT_NO_KEYRING",
         "THREATLINT_PROFILE_WORKER",
@@ -105,11 +110,10 @@ def test_given_a_recording_keyring_on_sys_path_when_keyring_is_imported_then_the
     assert _calls(stand_in) == []
 
 
-def _load_stand_in(tmp_path):
-    """The stand-in package loaded from its own file, never found through sys.path."""
-    spec = importlib.util.spec_from_file_location(
-        "keyring", tmp_path / "site" / "keyring" / "__init__.py"
-    )
+def _load_stand_in(log):
+    """The stand-in package that the stand_in fixture wrote beside log, loaded from its own file, never found
+    through sys.path."""
+    spec = importlib.util.spec_from_file_location("keyring", log.parent / STAND_IN_INIT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -117,12 +121,12 @@ def _load_stand_in(tmp_path):
 
 @pytest.mark.parametrize("store", list(STORES))
 def test_given_the_guard_is_lifted_when_each_store_saves_then_the_stand_in_records_the_call(
-    keyring_guard, stand_in, tmp_path, monkeypatch, store
+    keyring_guard, stand_in, monkeypatch, store
 ):
     # The control for the scenario above: without the guard the same save reaches the stand-in, so its empty log
     # proves the guard, not a broken stand-in or a kill switch. The stand-in is put in sys.modules explicitly: were
     # the real `keyring` resolved first through sys.path, these saves would write into the developer's OS store.
-    module = _load_stand_in(tmp_path)
+    module = _load_stand_in(stand_in)
     monkeypatch.setitem(sys.modules, "keyring", module)
     save, _store_path = STORES[store]
 
