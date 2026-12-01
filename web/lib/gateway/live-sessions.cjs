@@ -1,0 +1,100 @@
+'use strict';
+
+const { unavailable } = require('../auth0-management.cjs');
+
+/**
+ * Session liveness for the hosted gateway: the signed-in session with its current company, the
+ * organization membership check cached for 5 s, and the WebSocket tunnels that a 1 s sweep closes
+ * once their session or review permission is gone. Revoking a session and closing its sockets is one
+ * responsibility, so both live here.
+ *
+ * isClosing is a function that reads the gateway's closing flag at call time.
+ */
+function createLiveSessions({ auth, companies, organizations, access, isClosing }) {
+  const tunnels = new Set();
+  const membershipChecks = new Map();
+
+  function activeSession(req) {
+    const session = auth.authenticate(req);
+    if (!session?.user.company) return session;
+    const company = companies.forOrganization(session.user.company.organizationId);
+    return company ? { ...session, user: { ...session.user, company } } : null;
+  }
+  async function verifiedSession(req, { fresh = false } = {}) {
+    if (isClosing()) return null;
+    const session = activeSession(req);
+    if (!session?.user.company || !organizations.available) return session;
+    const identity = auth.identity(session.user.id),
+      organizationId = session.user.company.organizationId;
+    const key = JSON.stringify([identity?.issuer, identity?.subject, organizationId]);
+    let check = membershipChecks.get(key);
+    if (fresh || !check || check.expires <= Date.now()) {
+      if (!check?.pending) {
+        for (const [entry, value] of membershipChecks)
+          if (!value.pending && value.expires <= Date.now()) membershipChecks.delete(entry);
+        if (membershipChecks.size >= 10000 && !membershipChecks.has(key)) throw unavailable();
+        check = { expires: 0 };
+        check.pending = organizations
+          .member(identity, organizationId)
+          .then(member => {
+            check.member = member;
+            check.expires = Date.now() + 5000;
+            return member;
+          })
+          .finally(() => {
+            delete check.pending;
+          });
+        membershipChecks.set(key, check);
+      }
+    }
+    const member = check.pending ? await check.pending : check.member;
+    if (isClosing()) return null;
+    if (!member) {
+      auth.revoke({ ...identity, organizationId });
+      return null;
+    }
+    // A concurrent administrator removal may have revoked the cookie while the API call was in flight.
+    return activeSession(req);
+  }
+
+  let sweepingTunnels = false;
+  function closeTunnel(tunnel) {
+    tunnel.socket.destroy();
+    tunnel.upstream?.destroy();
+    tunnels.delete(tunnel);
+  }
+  async function expireTunnels() {
+    // Local revocation/demotion must close sockets immediately, even during a slow tenant lookup.
+    for (const tunnel of tunnels) {
+      let permitted = false;
+      try {
+        const session = activeSession(tunnel.req);
+        permitted = !!session && access.permissionsFor(session.user).permissions.review;
+      } catch {
+        /* A broken role store cannot leave an existing socket authorized. */
+      }
+      if (!permitted) closeTunnel(tunnel);
+    }
+    if (sweepingTunnels) return;
+    sweepingTunnels = true;
+    try {
+      await Promise.all(
+        [...tunnels].map(async tunnel => {
+          let permitted = false;
+          try {
+            const session = await verifiedSession(tunnel.req);
+            permitted = !!session && access.permissionsFor(session.user).permissions.review;
+          } catch {}
+          if (!permitted) closeTunnel(tunnel);
+        }),
+      );
+    } finally {
+      sweepingTunnels = false;
+    }
+  }
+  const sweep = setInterval(expireTunnels, 1000);
+  sweep.unref();
+  return { activeSession, verifiedSession, membershipChecks, tunnels, expireTunnels, sweep };
+}
+
+module.exports = { createLiveSessions };

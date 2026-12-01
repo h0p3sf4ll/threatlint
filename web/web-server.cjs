@@ -18,6 +18,7 @@ const { registerGatewayManagement } = require('./lib/management-gateway.cjs');
 const { createAuth0Management, unavailable } = require('./lib/auth0-management.cjs');
 const { createOrganizationService } = require('./lib/organization-service.cjs');
 const { createRateLimiter } = require('./lib/gateway/rate-limits.cjs');
+const { createLiveSessions } = require('./lib/gateway/live-sessions.cjs');
 
 const PUBLIC = path.join(__dirname, 'public');
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -115,55 +116,12 @@ function createWebApp(options = {}) {
   app.disable('x-powered-by');
   const server = http.createServer(app);
   server.headersTimeout = 15_000;
-  const tunnels = new Set();
   const { limit, admitSignIn } = createRateLimiter();
   let closing = false;
   // Code that may move out of createWebApp reads the flag through this function, never a copy.
   const isClosing = () => closing;
-  const membershipChecks = new Map();
-
-  function activeSession(req) {
-    const session = auth.authenticate(req);
-    if (!session?.user.company) return session;
-    const company = companies.forOrganization(session.user.company.organizationId);
-    return company ? { ...session, user: { ...session.user, company } } : null;
-  }
-  async function verifiedSession(req, { fresh = false } = {}) {
-    if (isClosing()) return null;
-    const session = activeSession(req);
-    if (!session?.user.company || !organizations.available) return session;
-    const identity = auth.identity(session.user.id),
-      organizationId = session.user.company.organizationId;
-    const key = JSON.stringify([identity?.issuer, identity?.subject, organizationId]);
-    let check = membershipChecks.get(key);
-    if (fresh || !check || check.expires <= Date.now()) {
-      if (!check?.pending) {
-        for (const [entry, value] of membershipChecks)
-          if (!value.pending && value.expires <= Date.now()) membershipChecks.delete(entry);
-        if (membershipChecks.size >= 10000 && !membershipChecks.has(key)) throw unavailable();
-        check = { expires: 0 };
-        check.pending = organizations
-          .member(identity, organizationId)
-          .then(member => {
-            check.member = member;
-            check.expires = Date.now() + 5000;
-            return member;
-          })
-          .finally(() => {
-            delete check.pending;
-          });
-        membershipChecks.set(key, check);
-      }
-    }
-    const member = check.pending ? await check.pending : check.member;
-    if (isClosing()) return null;
-    if (!member) {
-      auth.revoke({ ...identity, organizationId });
-      return null;
-    }
-    // A concurrent administrator removal may have revoked the cookie while the API call was in flight.
-    return activeSession(req);
-  }
+  const { activeSession, verifiedSession, membershipChecks, tunnels, expireTunnels, sweep } =
+    createLiveSessions({ auth, companies, organizations, access, isClosing });
 
   function allowed(req, mutation = false) {
     // Universal Login and logout return by cross-site top-level navigation. The SPA SDK validates callback state.
@@ -182,43 +140,6 @@ function createWebApp(options = {}) {
     if (req.headers.origin && req.headers.origin !== origin.origin) return false;
     return !mutation || req.headers.origin === origin.origin;
   }
-  let sweepingTunnels = false;
-  function closeTunnel(tunnel) {
-    tunnel.socket.destroy();
-    tunnel.upstream?.destroy();
-    tunnels.delete(tunnel);
-  }
-  async function expireTunnels() {
-    // Local revocation/demotion must close sockets immediately, even during a slow tenant lookup.
-    for (const tunnel of tunnels) {
-      let permitted = false;
-      try {
-        const session = activeSession(tunnel.req);
-        permitted = !!session && access.permissionsFor(session.user).permissions.review;
-      } catch {
-        /* A broken role store cannot leave an existing socket authorized. */
-      }
-      if (!permitted) closeTunnel(tunnel);
-    }
-    if (sweepingTunnels) return;
-    sweepingTunnels = true;
-    try {
-      await Promise.all(
-        [...tunnels].map(async tunnel => {
-          let permitted = false;
-          try {
-            const session = await verifiedSession(tunnel.req);
-            permitted = !!session && access.permissionsFor(session.user).permissions.review;
-          } catch {}
-          if (!permitted) closeTunnel(tunnel);
-        }),
-      );
-    } finally {
-      sweepingTunnels = false;
-    }
-  }
-  const sweep = setInterval(expireTunnels, 1000);
-  sweep.unref();
   function workerHeaders(req, worker) {
     const headers = {
       ...req.headers,

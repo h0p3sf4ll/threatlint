@@ -1,0 +1,263 @@
+'use strict';
+
+/**
+ * Specification of gateway session liveness (web/lib/gateway/live-sessions.cjs) over fakes: the current
+ * company of a session, the cached organization membership check, and the sweep that closes WebSocket
+ * tunnels whose session or role no longer allows them.
+ */
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { createLiveSessions } = require('../lib/gateway/live-sessions.cjs');
+
+const ISSUER = 'https://tenant.auth0.test/';
+const ACME = { slug: 'acme', organizationId: 'org_Acme' };
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+/** Fakes for auth, companies, organizations and access, with a request per profile id. */
+function fakes({ member = async () => true, available = true } = {}) {
+  const state = { closing: false, revoked: [], memberCalls: [], roles: new Map() };
+  const sessions = new Map();
+  const auth = {
+    authenticate: req => sessions.get(req.profile) || null,
+    identity: id => ({ issuer: ISSUER, subject: `github|${id}` }),
+    revoke: identity => state.revoked.push(identity),
+  };
+  const companies = { forOrganization: id => (id === ACME.organizationId ? ACME : null) };
+  const organizations = {
+    available,
+    member: (identity, organizationId) => {
+      state.memberCalls.push([identity.subject, organizationId]);
+      return member(identity, organizationId);
+    },
+  };
+  const access = {
+    permissionsFor: user => {
+      const role = state.roles.get(user.id) || 'analyst';
+      if (role === 'broken') throw new Error('broken role store');
+      return { role, permissions: { review: role !== 'viewer' } };
+    },
+  };
+  /** Signs a profile in; company members carry a stale copy of the company that activeSession refreshes. */
+  function signIn(id, { company = true } = {}) {
+    sessions.set(id, {
+      user: { id, ...(company ? { company: { organizationId: ACME.organizationId } } : {}) },
+    });
+    return { profile: id };
+  }
+  const signOut = id => sessions.delete(id);
+  return {
+    state,
+    signIn,
+    signOut,
+    deps: { auth, companies, organizations, access, isClosing: () => state.closing },
+  };
+}
+
+function live(t, deps) {
+  const sessions = createLiveSessions(deps);
+  t.after(() => clearInterval(sessions.sweep));
+  return sessions;
+}
+
+function tunnel(req) {
+  const value = {
+    req,
+    socket: {
+      destroyed: false,
+      destroy() {
+        this.destroyed = true;
+      },
+    },
+    upstream: {
+      destroyed: false,
+      destroy() {
+        this.destroyed = true;
+      },
+    },
+  };
+  return value;
+}
+
+describe('Feature: active sessions carry the current company', () => {
+  it('Scenario: Given a personal session when it is read then it is returned unchanged', t => {
+    const world = fakes();
+    const sessions = live(t, world.deps);
+    const req = world.signIn('alice', { company: false });
+    assert.deepEqual(sessions.activeSession(req), { user: { id: 'alice' } });
+  });
+
+  it('Scenario: Given a company session when it is read then the company comes from the company store, and an unknown company gives null', t => {
+    const world = fakes();
+    const sessions = live(t, world.deps);
+    const req = world.signIn('bob');
+    assert.deepEqual(sessions.activeSession(req).user.company, ACME);
+    world.deps.companies.forOrganization = () => null;
+    assert.equal(sessions.activeSession(req), null);
+  });
+
+  it('Scenario: Given no session when it is read then null is returned', t => {
+    const world = fakes();
+    const sessions = live(t, world.deps);
+    assert.equal(sessions.activeSession({ profile: 'nobody' }), null);
+  });
+});
+
+describe('Feature: verified sessions check organization membership', () => {
+  it('Scenario: Given a company member when verified twice then Management is asked once, and fresh asks again', async t => {
+    const world = fakes();
+    const sessions = live(t, world.deps);
+    const req = world.signIn('bob');
+    assert.equal((await sessions.verifiedSession(req)).user.id, 'bob');
+    assert.equal((await sessions.verifiedSession(req)).user.id, 'bob');
+    assert.equal(world.state.memberCalls.length, 1);
+    await sessions.verifiedSession(req, { fresh: true });
+    assert.equal(world.state.memberCalls.length, 2);
+  });
+
+  it('Scenario: Given concurrent verifications of one member when the check is pending then they share one Management call', async t => {
+    const gate = deferred();
+    const world = fakes({ member: () => gate.promise });
+    const sessions = live(t, world.deps);
+    const req = world.signIn('bob');
+    const both = Promise.all([sessions.verifiedSession(req), sessions.verifiedSession(req)]);
+    gate.resolve(true);
+    const [first, second] = await both;
+    assert.equal(first.user.id, 'bob');
+    assert.equal(second.user.id, 'bob');
+    assert.equal(world.state.memberCalls.length, 1);
+  });
+
+  it('Scenario: Given a personal session or no Management when verified then no membership call is made', async t => {
+    const world = fakes({ available: false });
+    const sessions = live(t, world.deps);
+    assert.equal((await sessions.verifiedSession(world.signIn('bob'))).user.id, 'bob');
+    assert.equal(
+      (await sessions.verifiedSession(world.signIn('alice', { company: false }))).user.id,
+      'alice',
+    );
+    assert.deepEqual(world.state.memberCalls, []);
+  });
+
+  it('Scenario: Given a member that Management no longer lists when verified then the identity is revoked for that organization and the result is null', async t => {
+    const world = fakes({ member: async () => false });
+    const sessions = live(t, world.deps);
+    assert.equal(await sessions.verifiedSession(world.signIn('bob')), null);
+    assert.deepEqual(world.state.revoked, [
+      { issuer: ISSUER, subject: 'github|bob', organizationId: ACME.organizationId },
+    ]);
+  });
+
+  it('Scenario: Given the gateway closing before or during verification then the result is null', async t => {
+    const gate = deferred();
+    const world = fakes({ member: () => gate.promise });
+    const sessions = live(t, world.deps);
+    const req = world.signIn('bob');
+    const pending = sessions.verifiedSession(req);
+    world.state.closing = true;
+    gate.resolve(true);
+    assert.equal(await pending, null);
+    assert.equal(await sessions.verifiedSession(req), null);
+    assert.deepEqual(world.state.revoked, []);
+  });
+
+  it('Scenario: Given a session revoked while Management answers when verified then the re-read session is null', async t => {
+    const gate = deferred();
+    const world = fakes({ member: () => gate.promise });
+    const sessions = live(t, world.deps);
+    const req = world.signIn('bob');
+    const pending = sessions.verifiedSession(req);
+    world.signOut('bob');
+    gate.resolve(true);
+    assert.equal(await pending, null);
+  });
+
+  it('Scenario: Given 10000 live membership checks when a new identity is verified then it throws the organization-unavailable error, and a cached identity still verifies', async t => {
+    // Pending checks are never pruned, so the cap is reached without waiting on the 5 s expiry.
+    const gate = deferred();
+    const world = fakes({ member: () => gate.promise });
+    const sessions = live(t, world.deps);
+    const pending = [];
+    for (let index = 0; index < 10000; index++)
+      pending.push(sessions.verifiedSession(world.signIn(`member${index}`)));
+    await assert.rejects(sessions.verifiedSession(world.signIn('late')), error => {
+      assert.equal(error.status, 503);
+      assert.equal(error.code, 'organization_management_unavailable');
+      return true;
+    });
+    const cached = sessions.verifiedSession(world.signIn('member0'));
+    gate.resolve(true);
+    assert.equal((await cached).user.id, 'member0');
+    await Promise.all(pending);
+    assert.equal(world.state.memberCalls.length, 10000);
+  });
+});
+
+describe('Feature: the tunnel sweep closes sockets that lost their session or role', () => {
+  it('Scenario: Given a tracked tunnel whose session was revoked locally when the sweep runs then its socket and upstream are destroyed before any verification resolves', async t => {
+    const gate = deferred();
+    const world = fakes({ member: () => gate.promise });
+    const sessions = live(t, world.deps);
+    const kept = tunnel(world.signIn('alice', { company: false })),
+      revoked = tunnel(world.signIn('bob'));
+    sessions.tunnels.add(kept);
+    sessions.tunnels.add(revoked);
+    world.signOut('bob');
+    const sweeping = sessions.expireTunnels();
+    assert.equal(revoked.socket.destroyed, true);
+    assert.equal(revoked.upstream.destroyed, true);
+    assert.equal(kept.socket.destroyed, false);
+    assert.deepEqual([...sessions.tunnels], [kept]);
+    gate.resolve(true);
+    await sweeping;
+  });
+
+  it('Scenario: Given a tunnel whose role store throws or whose member was demoted to viewer when the sweep runs then the tunnel is closed', async t => {
+    const world = fakes();
+    const sessions = live(t, world.deps);
+    const broken = tunnel(world.signIn('carol')),
+      demoted = tunnel(world.signIn('dave'));
+    sessions.tunnels.add(broken);
+    sessions.tunnels.add(demoted);
+    world.state.roles.set('carol', 'broken');
+    world.state.roles.set('dave', 'viewer');
+    await sessions.expireTunnels();
+    assert.equal(broken.socket.destroyed, true);
+    assert.equal(demoted.socket.destroyed, true);
+    assert.equal(sessions.tunnels.size, 0);
+  });
+
+  it('Scenario: Given a sweep whose verification is still running when a second sweep starts then the second does only the synchronous pass', async t => {
+    const gate = deferred();
+    const world = fakes({ member: () => gate.promise });
+    const sessions = live(t, world.deps);
+    sessions.tunnels.add(tunnel(world.signIn('bob')));
+    const first = sessions.expireTunnels();
+    await sessions.expireTunnels();
+    assert.equal(world.state.memberCalls.length, 1);
+    gate.resolve(true);
+    await first;
+    assert.equal(sessions.tunnels.size, 1);
+  });
+
+  it('Scenario: Given a member that Management no longer lists when the sweep verifies then the tunnel is closed', async t => {
+    const world = fakes({ member: async () => false });
+    const sessions = live(t, world.deps);
+    const removed = tunnel(world.signIn('bob'));
+    sessions.tunnels.add(removed);
+    await sessions.expireTunnels();
+    assert.equal(removed.socket.destroyed, true);
+  });
+
+  it('Scenario: Given new live sessions when they are created then the sweep interval does not keep the process alive', t => {
+    const world = fakes();
+    const sessions = live(t, world.deps);
+    assert.equal(sessions.sweep.hasRef(), false);
+  });
+});
