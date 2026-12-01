@@ -1,0 +1,128 @@
+"""Feature: the Workbench's copies of the report attachment-name grammar match the Python one.
+
+The Python grammar decides which attachments a new report deletes (report_family) and which names
+`threatlint avit resolve --attachment-name` accepts. The Workbench keeps its own copies: reportFamily in
+web/lib/servicenow-records.cjs decides what the Workbench deletes, and reviewAttachmentName in
+web/lib/avit-batch.cjs produces the timestamped name it passes to `avit resolve`. This read-only test
+evaluates the JavaScript pattern in Python over one shared table of names and names the file that
+disagrees. When one of those files is restructured, update its extraction here in the same commit.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from threatlint import avit_resolve as ar
+from threatlint import isst, one_pager
+
+ROOT = Path(__file__).resolve().parents[1]
+RECORDS = "web/lib/servicenow-records.cjs"
+BATCH = "web/lib/avit-batch.cjs"
+AVIT = "AVIT0000001"
+STAMPED = f"{AVIT}-threatlint-fp-review-20261104T190000123456Z"
+NAMES = (
+    f"{AVIT}-threatlint-fp-review.pdf",
+    f"{AVIT}-threatlint-fp-review.docx",
+    f"{AVIT}-threatlint-fp-review.md",
+    f"{STAMPED}.pdf",
+    f"{STAMPED}.docx",
+    f"{STAMPED}.md",
+    f"{AVIT}-threatlint-review-0123456789abcdef0123.pdf",
+    f"{AVIT}-threatlint-review-0123456789abcdef0123.docx",
+    f"{AVIT}-threatlint-review-0123456789abcdef0123.md",
+    f"[ONE PAGER SUMMARY] {AVIT}-threatlint-fp-review.pdf",
+    f"[ONE PAGER SUMMARY] {STAMPED}.pdf",
+    f"[ONE PAGER SUMMARY] {AVIT}-threatlint-review-0123456789abcdef0123.pdf",
+    f"[ONE PAGER SUMMARY] {AVIT}-threatlint-fp-review.docx",
+    "AVIT0000002-threatlint-fp-review.pdf",
+    f"{AVIT}-threatlint-fp-review-unsafe.docx",
+    f"{AVIT}-threatlint-fp-review.PDF",
+    f"{AVIT}-threatlint-fp-review-20261104T19000012345Z.pdf",
+    f"{AVIT}-threatlint-review-0123456789abcdef012.pdf",
+    f"{AVIT}-threatlint-review-0123456789ABCDEF0123.pdf",
+    f"{AVIT}-threatlint-fp-review.exe",
+    f"x{AVIT}-threatlint-fp-review.pdf",
+)
+
+
+def _source(relative: str) -> str:
+    return ROOT.joinpath(*relative.split("/")).read_text(encoding="utf-8")
+
+
+def _one(pattern: str, text: str, relative: str, what: str) -> str:
+    found = re.findall(pattern, text, re.S)
+    assert len(found) == 1, f"{relative}: {what} was not found exactly once; update this test"
+    return found[0]
+
+
+def _js_report_family(number: str) -> re.Pattern[str]:
+    """reportFamily(number) from the Workbench, rebuilt as a Python pattern from its source text."""
+    text = _source(RECORDS)
+    prefix = _one(r"const ONE_PAGER_PREFIX = '([^'\\]*)';", text, RECORDS, "ONE_PAGER_PREFIX")
+    body = _one(r"\nfunction reportFamily\(number\) \{\n(.*?)\n\}\n", text, RECORDS, "reportFamily")
+    stem = _one(r"const stem = `([^`]*)`;", body, RECORDS, "reportFamily's stem")
+    whole = _one(r"new RegExp\(\s*`([^`]*)`,?\s*\)", body, RECORDS, "reportFamily's RegExp")
+    assert prefix == one_pager.PREFIX, f"{RECORDS}: ONE_PAGER_PREFIX differs from one_pager.PREFIX"
+
+    def expand(template: str, values: dict[str, str]) -> str:
+        expanded = template.replace("\\\\", "\\")  # The template literal's escaped backslashes.
+        for placeholder, value in values.items():
+            expanded = expanded.replace("${" + placeholder + "}", value)
+        assert "${" not in expanded, (
+            f"{RECORDS}: reportFamily uses a placeholder this test cannot read"
+        )
+        return expanded
+
+    stem_pattern = expand(stem, {"escapeRegExp(number)": re.escape(number)})
+    values = {"stem": stem_pattern, "escapeRegExp(ONE_PAGER_PREFIX)": re.escape(prefix)}
+    return re.compile(expand(whole, values))
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_given_a_report_name_when_both_report_families_read_it_then_they_agree(name):
+    python = bool(ar.report_family(AVIT).fullmatch(name))
+    workbench = bool(_js_report_family(AVIT).search(name))
+    assert workbench is python, (
+        f"{RECORDS} reportFamily and the Python report_family disagree about {name!r}"
+    )
+
+
+def _workbench_review_name(avit: str, micros: int) -> str:
+    """reviewAttachmentName(avit) at one microsecond, following the lines the test reads from its source."""
+    text = _source(BATCH)
+    body = _one(
+        r"\nfunction reviewAttachmentName\(avit\) \{\n(.*?)\n\}\n",
+        text,
+        BATCH,
+        "reviewAttachmentName",
+    )
+    for line in (
+        ".toISOString()",
+        ".replace(/[-:.]/g, '')",
+        ".slice(0, -1);",
+        "String(lastAttachmentMicros % 1000n).padStart(3, '0');",
+        "return `${avit}-threatlint-fp-review-${milliseconds}${remainder}Z.pdf`;",
+    ):
+        assert line in body, (
+            f"{BATCH} reviewAttachmentName no longer has {line!r}; check that the names it "
+            "produces are still accepted by the Python grammar, then update this test"
+        )
+    moment = datetime.fromtimestamp(micros // 1000 / 1000, tz=timezone.utc)
+    iso = moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
+    milliseconds = re.sub(r"[-:.]", "", iso)[:-1]
+    return f"{avit}-threatlint-fp-review-{milliseconds}{micros % 1000:03d}Z.pdf"
+
+
+@pytest.mark.parametrize("micros", [1_793_818_800_123_456, 1_767_225_600_000_000])
+def test_given_a_workbench_review_name_when_python_reads_it_then_it_is_an_accepted_report(micros):
+    name = _workbench_review_name(AVIT, micros)
+    assert re.fullmatch(rf"{AVIT}-threatlint-fp-review-\d{{8}}T\d{{12}}Z\.pdf", name)
+    match = isst._REPORT.fullmatch(name)
+    assert match and match.group(1) == AVIT, f"{BATCH} produces {name!r}, which isst refuses"
+    assert ar.report_family(AVIT).fullmatch(name), (
+        f"{BATCH} produces {name!r} outside report_family"
+    )
