@@ -357,3 +357,90 @@ def test_given_the_full_parser_when_each_fast_commands_line_is_read_then_it_is_t
             "_TOP_LEVEL_HELP in src/threatlint/cli.py, and tests/fixtures/cli-contract.json. "
             "Change all three together."
         )
+
+
+# ── Which rows a command line builds in full: one pure decision ───────────────
+
+
+def _row(cli, name):
+    return next(row for row in cli._COMMANDS if any(name in names for names in row.names))
+
+
+def _full_rows(cli, argv) -> list[str]:
+    return [row.register for row in cli._COMMANDS if cli._in_full(row, argv)]
+
+
+@pytest.mark.parametrize(
+    ("argv", "name"),
+    [
+        (["gitlab", "status", "--json"], "gitlab"),
+        (["detect-2shell", "scan"], "detect-xshell"),
+        (["list"], "list"),
+        (["run", "--help"], "run"),
+    ],
+)
+def test_given_a_fast_command_line_when_each_row_is_decided_then_only_the_named_row_is_full(
+    cli, argv, name
+):
+    assert _full_rows(cli, argv) == [_row(cli, name).register]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["--version"],
+        ["--he"],
+        ["dojo"],
+        ["sonar", "login"],
+        ["integrations", "list"],
+        ["synthetic"],
+        ["bogus"],
+        ["cmd_run"],
+        ["threatlint.guard:cmd_guard"],
+    ],
+)
+def test_given_a_command_line_outside_the_fast_set_when_each_row_is_decided_then_every_row_is_full(
+    cli, argv
+):
+    assert _full_rows(cli, argv) == [row.register for row in cli._COMMANDS]
+
+
+@pytest.mark.parametrize("argv", [["-h"], ["--help"], ["--help", "gitlab"]])
+def test_given_a_help_flag_when_each_row_is_decided_then_today_every_row_is_full(cli, argv):
+    assert _full_rows(cli, argv) == [row.register for row in cli._COMMANDS]
+
+
+def test_given_discovery_and_imports_that_raise_when_rows_are_decided_then_the_decision_still_returns(
+    cli, monkeypatch
+):
+    import builtins
+    import importlib.metadata as metadata
+
+    from threatlint import integrations as registry
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("deciding which rows build must not discover, import or load anything")
+
+    forbidden.cache_clear = lambda: None  # the fixture's registry.reload() still runs at teardown
+    monkeypatch.setattr(metadata, "entry_points", forbidden)
+    monkeypatch.setattr(registry, "_all", forbidden)
+    argvs = [[], ["-h"], ["--help"], ["gitlab"], ["detect-4shell"], ["dojo"], ["cmd_run"], ["x:y"]]
+    with monkeypatch.context() as patch:
+        patch.setattr(builtins, "__import__", forbidden)
+        decisions = [[cli._in_full(row, argv) for row in cli._COMMANDS] for argv in argvs]
+    assert all(isinstance(each, bool) for row in decisions for each in row)
+
+
+def test_given_a_fast_command_line_when_its_parser_is_built_then_each_stub_carries_its_help_line_only(
+    cli,
+):
+    parser = cli._parser_for(["gitlab", "status"])
+    listing = _listing(parser)
+    for row in cli._COMMANDS:
+        for name, *_aliases in row.names:
+            if name == "gitlab":
+                continue
+            stub = _subparser(parser, name)
+            assert [a for a in stub._actions if not isinstance(a, argparse._HelpAction)] == []
+            assert listing.get(name, (name, None))[1] == cli._TOP_LEVEL_HELP.get(name), name

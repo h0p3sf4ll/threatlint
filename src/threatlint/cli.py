@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -611,7 +612,7 @@ class _Command:
     names: the top-level commands the row adds, each as (name, *aliases).
     register / handler: names of functions in this module, looked up when called, so patches on cli apply and
     no string is ever imported. handler is None where the parser's own integration_handler default dispatches.
-    fast: whether a command line naming it builds only this row's parsers, with name-only stubs for the rest.
+    fast: whether a command line naming it builds only this row's parsers, with stubs for the rest (see _in_full).
     """
 
     names: tuple[tuple[str, ...], ...]
@@ -700,11 +701,24 @@ _HANDLERS = {
 }
 
 
-def _build(only: str | None = None) -> argparse.ArgumentParser:
-    """The top-level parser: every command in full, or only the row naming `only` with the rest as stubs.
+def _in_full(command: _Command, argv: Sequence[str]) -> bool:
+    """Whether this command line builds the row in full rather than as a stub.
 
-    Stubs carry just their names and aliases, so the top-level usage line, and the errors that print it, stay
-    the same; installed plugin commands appear only in the full parser.
+    A built-in fast command builds only the row naming it; anything else builds every row. argv[0] is only
+    ever a key into a fixed set: this never imports, looks up or calls anything named by argv.
+    """
+    first = argv[0] if argv else None
+    if first in _FAST:
+        return any(first in names for names in command.names)
+    return True
+
+
+def _build(argv: Sequence[str] | None) -> argparse.ArgumentParser:
+    """The top-level parser: every row in full when argv is None, otherwise the rows _in_full chooses.
+
+    Stubs carry just their names, aliases and literal top-level help line, so the top-level usage line, and
+    the errors that print it, stay the same; installed plugin commands appear only when the registry row is
+    built in full.
     """
     parser = argparse.ArgumentParser(
         prog="threatlint",
@@ -714,11 +728,13 @@ def _build(only: str | None = None) -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command")
     for command in _COMMANDS:
-        if only is None or any(only in names for names in command.names):
+        if argv is None or _in_full(command, argv):
             globals()[command.register](sub)
         else:
             for name, *aliases in command.names:
-                sub.add_parser(name, aliases=aliases)
+                # help= adds a line to the listing even when empty, so it is passed only when there is one.
+                listed = {"help": _TOP_LEVEL_HELP[name]} if name in _TOP_LEVEL_HELP else {}
+                sub.add_parser(name, aliases=aliases, **listed)
     return parser
 
 
@@ -726,14 +742,9 @@ def build_parser() -> argparse.ArgumentParser:
     return _build(None)
 
 
-def _parser_for(argv: list[str]) -> argparse.ArgumentParser:
-    """The parser for this command line: just the named built-in when it is in _FAST, otherwise the full one.
-
-    argv[0] is only ever a key into a fixed set; it never names anything to import or call.
-    """
-    if argv and argv[0] in _FAST:
-        return _build(argv[0])
-    return _build(None)
+def _parser_for(argv: Sequence[str]) -> argparse.ArgumentParser:
+    """The parser for this command line: the rows _in_full chooses in full, the rest as stubs."""
+    return _build(argv)
 
 
 def _cmd_guard(args: argparse.Namespace) -> int:
