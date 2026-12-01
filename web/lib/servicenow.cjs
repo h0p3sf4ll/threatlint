@@ -16,7 +16,7 @@
  * - servicenow-metrics.cjs: the scoped metrics sync
  * - servicenow-queries.cjs: aggregate counts, Issue Management pages, type-ahead values
  * - servicenow-attachments.cjs: report replacement and review-ticket attachment (no field changes)
- * - servicenow-resolve.cjs: resolve and close, the only flows that change an AVIT
+ * - servicenow-resolve.cjs: resolveAvit, the only flow that changes an AVIT
  * - parameter-store.cjs and semgrep-preflight.cjs: the AWS and Semgrep CLIs
  * The family reads the exported constants from here; this file requires none of it while loading.
  */
@@ -72,7 +72,6 @@ module.exports = {
   readParameters: (...args) => fromParameterStore().readParameters(...args),
   readParameterStore: (...args) => fromCredentials().readParameterStore(...args),
   fetchAvits: (...args) => fromAvitImport().fetchAvits(...args),
-  closeAvitAsFalsePositive: (...args) => fromResolve().closeAvitAsFalsePositive(...args),
   resolveAvit: (...args) => fromResolve().resolveAvit(...args),
   avitsMarkdown: (...args) => fromAvitImport().avitsMarkdown(...args),
   loadAvitAttachment: (...args) => fromAvitImport().loadAvitAttachment(...args),

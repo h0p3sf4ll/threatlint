@@ -3,10 +3,10 @@
 /**
  * Feature: ServiceNow behaviour that the split of servicenow.cjs must keep exactly.
  *
- * Characterization scenarios for branches no other test reached: what resolveAvit and
- * closeAvitAsFalsePositive report from the state ServiceNow stored, how a review ticket's table is
- * found, and when the attachment list stops a replacement. Every request goes to a synthetic
- * instance through an injected fetch, and no CLI can run.
+ * Characterization scenarios for branches no other test reached: what resolveAvit reports from
+ * the state ServiceNow stored, how a review ticket's table is found, and when the attachment list
+ * stops a replacement. Every request goes to a synthetic instance through an injected fetch, and no
+ * CLI can run.
  */
 const fs = require('node:fs');
 const os = require('node:os');
@@ -154,25 +154,6 @@ describe('Feature: resolve and close report what ServiceNow stored', () => {
     assert.equal(result.closed, false);
     assert.equal(result.leftOpen, true);
     assert.equal(result.url, `${INSTANCE}/nav_to.do?uri=${TABLE}.do?sys_id=${SYS_ID}`);
-  });
-
-  it('Scenario: Given ServiceNow stores the closed state but clears the substate, when closeAvitAsFalsePositive runs, then it reports not closed', async () => {
-    const calls = [];
-    const result = await sn.closeAvitAsFalsePositive(
-      CREDS,
-      AVIT,
-      { note: 'fixture note', files: [] },
-      { fetchImpl: avitInstance(calls, { stored: { state: '3', substate: '' } }) },
-    );
-    assert.deepEqual(patchBody(calls), {
-      state: '3',
-      substate: '3',
-      work_notes: 'fixture note',
-      close_notes: 'fixture note',
-    });
-    assert.equal(result.closed, false);
-    assert.equal(result.state, '3');
-    assert.equal(result.substate, '');
   });
 });
 

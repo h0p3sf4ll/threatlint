@@ -1,9 +1,9 @@
 'use strict';
 
 /**
- * Resolve and close: the only ServiceNow flows that change an AVIT's fields. Each attaches the
- * report first, refuses a code-scanner false positive without the Semgrep review, and reports the
- * state ServiceNow stored. Mirrors src/threatlint/avit_resolve.py. servicenow.cjs loads this file
+ * resolveAvit: the only ServiceNow flow that changes an AVIT's fields. It attaches the report first,
+ * refuses a code-scanner false positive without the Semgrep review, and reports the state
+ * ServiceNow stored. Mirrors src/threatlint/avit_resolve.py. servicenow.cjs loads this file
  * on first use.
  */
 
@@ -23,98 +23,12 @@ const {
   isCodeSecurity,
   falsePositiveCodes,
 } = require('./servicenow-records.cjs');
-const { viewMembers } = require('./servicenow-avit-import.cjs');
 const { replaceReports } = require('./servicenow-attachments.cjs');
 
 // The false-positive codes from the environment, read when a closure is about to be sent (see
 // falsePositiveCodes). Nothing is fetched from ServiceNow; it stays async so callers await it as before.
 async function falsePositiveChoices() {
   return falsePositiveCodes();
-}
-
-/**
- * Attaches the report files to the AVIT, then closes it as a false positive with a work note.
- * Attachments go first so an AVIT is never closed without its evidence. files: [{ name, content: Buffer, type }].
- */
-async function closeAvitAsFalsePositive(
-  credentials,
-  number,
-  { note, files },
-  { fetchImpl = fetch, signal, reviewSemgrep } = {},
-) {
-  const [avit] = parseAvitNumbers(number);
-  const { instance } = credentials;
-  const headers = { Authorization: `Bearer ${await accessToken(credentials, fetchImpl, signal)}` };
-  const lookup = new URLSearchParams({
-    sysparm_query: `number=${avit}`,
-    sysparm_display_value: 'all',
-    sysparm_limit: '1',
-  });
-  const row = (
-    await requestJson(
-      fetchImpl,
-      `${instance}/api/now/table/${AVIT_TABLE}?${lookup}`,
-      { headers },
-      signal,
-    )
-  ).result?.[0];
-  const record = row && {
-    sys_id: fieldValue(row.sys_id?.value ?? row.sys_id),
-    fields: flatten(row),
-    references: {},
-  };
-  if (!record?.sys_id || !/^[0-9a-f]{32}$/.test(record.sys_id))
-    throw new HttpError(`${avit} was not found or is not readable by the OAuth client`, 404);
-  // The same gate as resolveAvit, before anything is attached or changed.
-  if (needsSemgrepReview(record.fields)) {
-    if (!reviewSemgrep) throw new HttpError(SEMGREP_REVIEW_REQUIRED, 409);
-    return reviewSemgrep(avit, record.fields);
-  }
-  const members = await viewMembers(instance, headers, [avit], fetchImpl, signal);
-  record.inView = members ? members.has(avit) : null;
-  const choices = await falsePositiveChoices();
-  const { attachments } = files.length
-    ? await replaceReports(
-        instance,
-        headers,
-        { table: AVIT_TABLE, sysId: record.sys_id, number: avit },
-        files,
-        fetchImpl,
-        signal,
-      )
-    : { attachments: [] };
-  const update = {
-    state: choices.state,
-    substate: choices.substate,
-    work_notes: note,
-    close_notes: note,
-  };
-  const updated =
-    (
-      await requestJson(
-        fetchImpl,
-        `${instance}/api/now/table/${AVIT_TABLE}/${record.sys_id}?sysparm_fields=number,state,substate`,
-        {
-          method: 'PATCH',
-          headers: { ...headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify(update),
-        },
-        signal,
-      )
-    ).result || {};
-  // Business rules can hold a false-positive closure for approval; report what ServiceNow actually stored.
-  const closed =
-    String(updated.state) === String(choices.state) &&
-    String(updated.substate) === String(choices.substate);
-  return {
-    avit,
-    sysId: record.sys_id,
-    url: `${instance}/nav_to.do?uri=${AVIT_TABLE}.do?sys_id=${record.sys_id}`,
-    attachments,
-    closed,
-    state: updated.state ?? null,
-    substate: updated.substate ?? null,
-  };
 }
 
 /** The AVIT's sys_id; an empty result (e.g. source=Invicti rows hidden from the OAuth client) is a clear error, not a crash. */
@@ -248,4 +162,4 @@ async function resolveAvit(
   };
 }
 
-module.exports = { closeAvitAsFalsePositive, resolveAvit };
+module.exports = { resolveAvit };

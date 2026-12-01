@@ -118,7 +118,6 @@ const EXPORTS = {
     ['readParameters', 'function'],
     ['readParameterStore', 'function'],
     ['fetchAvits', 'function'],
-    ['closeAvitAsFalsePositive', 'function'],
     ['resolveAvit', 'function'],
     ['avitsMarkdown', 'function'],
     ['loadAvitAttachment', 'function'],
