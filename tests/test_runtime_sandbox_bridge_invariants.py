@@ -488,6 +488,8 @@ def test_given_a_headers_profile_with_its_own_basic_authorization_when_the_decod
     [
         (headers_basic(DEV_PAIR), ["dev:s3cret", "s3cret"]),
         (headers_basic(DEV_PAIR.rstrip("=")), ["dev:s3cret", "s3cret"]),
+        # A lenient server (Node's Buffer, the basic-auth package) ignores padding past what is needed.
+        (headers_basic("ZGV2OnMzY3JldA==="), ["dev:s3cret", "s3cret"]),
         (
             {"type": "headers", "headers": {"authorization": f"  BASIC {DEV_PAIR} "}},
             ["dev:s3cret", "s3cret"],
@@ -513,6 +515,7 @@ def test_given_a_headers_profile_with_its_own_basic_authorization_when_the_decod
     ids=[
         "padded",
         "unpadded",
+        "extra-padding",
         "any-case",
         "colon-in-password",
         "empty-password",
