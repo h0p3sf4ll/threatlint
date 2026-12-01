@@ -1,5 +1,5 @@
 # Phase 2a: Prettier formats JavaScript only (.js, .cjs, .mjs) in web/, teams-app/, ide/vscode/,
-# docs-site/scripts/ and .github/scripts/. Phase 6 adds the Workbench sign-in page (section 1).
+# docs-site/scripts/ and .github/scripts/. Phase 6 adds the two Workbench pages (section 1).
 # Every other file is ignored; the stylesheets are formatted in a later step. A markup reformat,
 # and every Prettier upgrade that changes one, is proven with the rendering proof (render:proof,
 # see docs/development.md). Patterns are relative to this file.
@@ -12,6 +12,7 @@
 !*.cjs
 !*.mjs
 !/web/public/login.html
+!/web/public/index.html
 
 # 2. Only the five folders above are in scope.
 /*.js
