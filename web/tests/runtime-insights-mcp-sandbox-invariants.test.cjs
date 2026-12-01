@@ -985,3 +985,26 @@ describe('Feature: sandbox events carry no credential', () => {
     );
   });
 });
+
+// A long credential whose marker contains a short credential: 'e' occurs four times in '<redacted credential>'.
+const MARKER_SCOPE = {
+  auth: { type: 'headers', headers: { Authorization: 'Basic c3ludGhldGljOnBhaXI=' } },
+  roles: [{ label: 'reader', auth: { type: 'headers', headers: { 'X-Short': 'e' } } }],
+};
+
+describe('Feature: each credential is replaced in one pass, longest first', () => {
+  // Defect, pinned as it is today: the secrets are replaced one after another, so the short secret 'e', applied
+  // after the long one, rewrites inside the marker the long one left. Nothing leaks, but the text is damaged.
+  it('Scenario: Given a long credential and a short one that occurs in the marker when an event line and the result echo the long one then the marker is rewritten by the short one', async () => {
+    const { runtime, children } = harness();
+    const { id } = await runtime.start(config(MARKER_SCOPE));
+    const echo = `saw ${MARKER_SCOPE.auth.headers.Authorization}`;
+    children[0].stdout.emit('data', line({ stage: echo }));
+    complete(children[0], result({ isolation: echo }));
+    const scan = runtime.get(id);
+    const marker = '<redacted credential>';
+    const damaged = `saw <r${marker}dact${marker}d cr${marker}d${marker}ntial>`;
+    assert.equal(scan.events[0].message, damaged);
+    assert.equal(scan.coverage.isolation, damaged);
+  });
+});
