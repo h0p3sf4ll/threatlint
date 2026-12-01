@@ -902,6 +902,44 @@ describe('Feature: the suite policy names what a test may start and how it decla
     assert.equal(run.result.inline.length, 1);
   });
 
+  it("Scenario: Given a made-up executable permitted by path when a call spells only its name then it is allowed when the call's PATH finds that file first, and refused when PATH finds another file first or none", t => {
+    const windows = process.platform === 'win32';
+    const make = () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-path-'));
+      t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+      // Never started: verdict() only. Windows finds name.exe; elsewhere the file must be executable.
+      const file = path.join(dir, windows ? 'made-up-tool.exe' : 'made-up-tool');
+      fs.writeFileSync(file, '');
+      fs.chmodSync(file, 0o755);
+      return { dir, file };
+    };
+    const own = make();
+    const other = make();
+    const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-path-'));
+    t.after(() => fs.rmSync(empty, { recursive: true, force: true }));
+    const run = runGuarded([
+      `const own = ${JSON.stringify(own)};`,
+      `const other = ${JSON.stringify(other)};`,
+      `const empty = ${JSON.stringify(empty)};`,
+      "const p = require('node:path');",
+      "const judge = (dirs, cwd) => guard.verdict('made-up-tool', [], false, { PATH: dirs.join(p.delimiter) }, cwd ?? empty).refused;",
+      'out.before = judge([own.dir]);',
+      'guard.permit([own.file]);',
+      'out.found = judge([empty, own.dir]);',
+      'out.otherFirst = judge([other.dir, own.dir]);',
+      'out.none = judge([empty]);',
+      'out.otherInWorkingFolder = judge([own.dir], other.dir);',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result.before, ['made-up-tool']);
+    assert.deepEqual(run.result.found, []);
+    assert.deepEqual(run.result.otherFirst, ['made-up-tool']);
+    assert.deepEqual(run.result.none, ['made-up-tool']);
+    // Windows searches the working folder first; macOS and Linux search only PATH.
+    assert.deepEqual(run.result.otherInWorkingFolder, windows ? ['made-up-tool'] : []);
+  });
+
   it('Scenario: Given a Python-named file in the temporary folder when it is a stub it is permitted by path, and when it is or becomes larger than a stub then the Python rule judges it', t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-python-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

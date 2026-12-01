@@ -34,8 +34,11 @@
  * folder. permit() refuses any other name and any path whose real location is outside
  * os.tmpdir(); a Python-named file there larger than 4 KiB may be a copied interpreter, so it is
  * judged by the Python rule, as is a permitted path that has stopped being such a stub by the time
- * it starts. restrict(allow) replaces the list for the rest of the process (the render proof allows
- * git only while it reads a commit, then only its browser).
+ * it starts. A permitted path also matches a call that spells only its base name when the call's
+ * PATH finds that file first, as Node's spawn would (on Windows after the working folder): a stub
+ * curl first on PATH for code that runs curl by name. restrict(allow) replaces the list for the
+ * rest of the process (the render proof allows git only while it reads a commit, then only its
+ * browser).
  *
  * An allowed git is refused when it could start another program or reach the network: a global -c
  * (other than core.fsmonitor=false and core.pager=cat, which only turn programs off) or
@@ -768,6 +771,39 @@ function allowedBy(allow, program, file) {
   );
 }
 
+/**
+ * The file a program spelled by its bare name would start, found the way Node's spawn (libuv)
+ * finds it with the call's PATH: on Windows the working folder and then each PATH folder, trying
+ * the name as spelled when it has an extension and then with .com and .exe; elsewhere each PATH
+ * folder in order (an empty entry is the working folder), the first executable file. Null when
+ * there is none, or when the name is a path.
+ */
+function resolveOnPath(name, view, cwd) {
+  const spelled = String(name);
+  if (!spelled || /[\\/]/.test(spelled) || isAbsoluteEntry(spelled)) return null;
+  const windows = process.platform === 'win32';
+  const folders = String(view.get('PATH') ?? '')
+    .split(path.delimiter)
+    .map(folder => folder || cwd);
+  if (windows) folders.unshift(cwd);
+  const names = windows
+    ? [...(path.extname(spelled) ? [spelled] : []), `${spelled}.com`, `${spelled}.exe`]
+    : [spelled];
+  for (const folder of folders) {
+    for (const candidate of names) {
+      const file = path.resolve(cwd, folder, candidate);
+      try {
+        if (!fs.statSync(file).isFile()) continue;
+        if (!windows) fs.accessSync(file, fs.constants.X_OK);
+        return file;
+      } catch {
+        // Not this one: the search goes on, as libuv's does.
+      }
+    }
+  }
+  return null;
+}
+
 function commandText(file, args) {
   return [file, ...args].map(String).join(' ');
 }
@@ -922,9 +958,10 @@ function install() {
 
   /**
    * What the guard would decide for a call, without recording or starting anything. env is the
-   * environment the call gives the program (an object or Node's envPairs; default process.env).
+   * environment the call gives the program (an object or Node's envPairs; default process.env),
+   * cwd its working folder (default process.cwd()).
    */
-  function verdict(file, args = [], shell = false, env = process.env) {
+  function verdict(file, args = [], shell = false, env = process.env, cwd = process.cwd()) {
     const list = Array.isArray(args) ? args.map(String) : [];
     const { commands, problems } = analyse(file, list, shell);
     const programs = commands.map(command => command.name);
@@ -940,19 +977,25 @@ function install() {
           reasons.push(NEVER.get(command.name));
           return true;
         }
-        if (!allowedBy(allow, command.name, command.direct ? file : command.name)) return true;
-        // A file a test permitted by its absolute path is its own made-up interpreter while it is
+        // A file a test permitted by its absolute path is its own made-up executable while it is
         // still a stub in the temporary folder (judged again now: it may have changed since
-        // permit); otherwise the Python rule judges it, as it does an interpreter named by name.
+        // permit), whether the call spells that path or a bare name the call's PATH finds it by
+        // (desktop-sync runs curl by name). Otherwise the Python rule judges an interpreter, as it
+        // does one permitted by name.
+        const started = !command.direct
+          ? null
+          : isAbsoluteEntry(String(file))
+            ? String(file)
+            : allowedBy(allow, command.name, file)
+              ? null
+              : resolveOnPath(file, envView(env), cwd);
         const byPath =
-          command.direct &&
-          allow.some(
-            entry =>
-              isAbsoluteEntry(entry) &&
-              isAbsoluteEntry(String(file)) &&
-              samePath(entry, String(file)),
-          ) &&
-          ownFileProblem(String(file)) === null;
+          started !== null &&
+          allow.some(entry => isAbsoluteEntry(entry) && samePath(entry, started)) &&
+          ownFileProblem(started) === null;
+        if (!byPath && !allowedBy(allow, command.name, command.direct ? file : command.name)) {
+          return true;
+        }
         const problem =
           command.name === 'git'
             ? (gitProblem(command.args) ?? gitEnvProblem(envView(env), command.env))
@@ -967,9 +1010,9 @@ function install() {
     return { programs, refused: [...new Set(refused)], reasons };
   }
 
-  function check(api, file, args, shell, env) {
+  function check(api, file, args, shell, env, cwd) {
     const list = Array.isArray(args) ? args.map(String) : [];
-    const { programs, refused, reasons } = verdict(file, list, shell, env);
+    const { programs, refused, reasons } = verdict(file, list, shell, env, cwd ?? undefined);
     const command = commandText(file, list);
     const entry = { api, command, programs, refused: refused.length > 0 };
     calls.push(entry);
@@ -1064,7 +1107,14 @@ function install() {
   childProcess.ChildProcess.prototype.spawn = function spawnAllowedOnly(options) {
     if (options && typeof options.file === 'string') {
       const args = Array.isArray(options.args) ? options.args.slice(1) : [];
-      const programs = check('spawn', options.file, args, false, options.envPairs ?? process.env);
+      const programs = check(
+        'spawn',
+        options.file,
+        args,
+        false,
+        options.envPairs ?? process.env,
+        options.cwd,
+      );
       // Node has already turned env (or process.env) into envPairs.
       if (follow && Array.isArray(options.envPairs)) followPairs(options.envPairs);
       if (programs.includes('git') && Array.isArray(options.envPairs)) {
@@ -1115,6 +1165,7 @@ function install() {
       call.args,
       shellOption(call.options),
       call.options.env ?? process.env,
+      call.options.cwd,
     );
     const changed = prepared(call.options, programs);
     return changed
@@ -1129,6 +1180,7 @@ function install() {
       call.args,
       shellOption(call.options),
       call.options.env ?? process.env,
+      call.options.cwd,
     );
     const changed = prepared(call.options, programs);
     return changed
@@ -1137,7 +1189,14 @@ function install() {
   };
   childProcess.execSync = function execSyncAllowedOnly(command, options) {
     const shell = typeof options?.shell === 'string' ? options.shell : true;
-    const programs = check('execSync', command, [], shell, options?.env ?? process.env);
+    const programs = check(
+      'execSync',
+      command,
+      [],
+      shell,
+      options?.env ?? process.env,
+      options?.cwd,
+    );
     const changed = prepared(options, programs);
     return changed ? execSync.call(this, command, changed) : execSync.apply(this, arguments);
   };
