@@ -437,6 +437,64 @@ def test_given_publish_output_when_it_fails_then_the_error_names_only_the_step_a
     assert TOKEN not in " ".join(args)
 
 
+# ── publish: the staging directory `semgrep publish` reads ──────────────────────────────────────
+
+PUBLISH_OUTCOMES = {
+    "published": SimpleNamespace(
+        returncode=0, stdout="Published https://semgrep.dev/r/org.js.rule.tuned", stderr=""
+    ),
+    "refused": SimpleNamespace(returncode=1, stdout="", stderr="synthetic refusal"),
+    "no receipt": SimpleNamespace(returncode=0, stdout="done", stderr=""),
+    "raised": subprocess.TimeoutExpired(["semgrep", "publish"], 180),
+}
+
+
+def _publish_in_private_temp(monkeypatch, tmp_path, outcome):
+    """sp.publish with the real staging step under a private temp folder and a fake Semgrep process."""
+    temp = tmp_path / "system-temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    rule = tmp_path / "proof" / "js.rule.tuned.yaml"
+    rule.parent.mkdir()
+    rule.write_text("rules:\n  - id: js.rule.tuned\n    pattern: eval($X)\n", encoding="utf-8")
+    staged = []
+
+    def semgrep(args, cwd=None, token=None):
+        directory = Path(args[-1])
+        staged.append((directory.name[:19], sorted(p.name for p in directory.iterdir())))
+        answer = PUBLISH_OUTCOMES[outcome]
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(sp, "_semgrep", semgrep)
+    try:
+        result = sp.publish(str(rule), TOKEN)
+    except (sp.SemgrepError, subprocess.TimeoutExpired) as error:
+        result = error
+    return result, staged, temp
+
+
+@pytest.mark.parametrize("outcome", list(PUBLISH_OUTCOMES))
+def test_given_a_publish_when_it_returns_or_raises_then_its_staging_directory_is_left_behind(
+    monkeypatch, tmp_path, outcome
+):
+    # Defect, pinned as it is today: publish stages the tuned rule (which can carry exclusions merged from
+    # the live rule and patterns taken from a Pro rule) in mkdtemp(prefix="threatlint-publish-") and never
+    # removes it, whether Semgrep publishes it, refuses it, gives no receipt or the process fails.
+    result, staged, temp = _publish_in_private_temp(monkeypatch, tmp_path, outcome)
+
+    if outcome == "published":
+        assert result == "org.js.rule.tuned"
+    else:
+        assert isinstance(result, (sp.SemgrepError, subprocess.TimeoutExpired))
+    # The rule file is staged while semgrep publish runs.
+    assert staged == [("threatlint-publish-", ["js.rule.tuned.yaml"])]
+    left = sorted(temp.glob("threatlint-publish-*"))
+    assert len(left) == 1
+    assert [p.name for p in left[0].iterdir()] == ["js.rule.tuned.yaml"]
+
+
 def _repair_setup(monkeypatch, failure):
     """A FALSE POSITIVE whose proof fails with `failure`; a repair returns a TRUE POSITIVE."""
     args = cli.build_parser().parse_args(
