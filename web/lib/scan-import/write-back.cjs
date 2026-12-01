@@ -2,9 +2,12 @@
 
 /**
  * Write-back of an imported report: the AVIT and scanner-reference mappings a user gives, the targets
- * they group findings into with their conservative combined disposition, and the bridge that hands a
- * Semgrep AVIT to the Python CLI's shared Finding Review. Nothing here posts without the explicit,
- * confirmed call that createScanImports makes.
+ * they group findings into with their conservative combined disposition, reviewSemgrepAvit (the bridge
+ * that hands a Semgrep AVIT to the Python CLI's shared Finding Review), the pure planners
+ * planServiceNowPost and sonarReportLocation, and createPosting, which builds the post and postScanner
+ * that createScanImports exposes. The posts to ServiceNow, DefectDojo and SonarQube run only when post
+ * or postScanner is called with confirm: true. reviewSemgrepAvit runs only when resolveAvit hands it a
+ * code-scanner false positive: from post, or from POST /api/servicenow/close-false-positive.
  */
 
 const fs = require('node:fs');
