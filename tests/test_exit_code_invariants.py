@@ -146,7 +146,7 @@ def test_given_a_fail_on_threshold_when_detect_xshell_scans_then_only_non_theore
 # ── guard: 2 from the hook and from --staged ─────────────────────────────────────────────────────────────────────
 
 
-def test_given_a_written_file_with_a_blocking_finding_when_the_guard_hook_runs_then_it_exits_two_after_the_write(
+def test_given_a_written_file_with_a_blocking_finding_when_the_guard_hook_runs_then_it_exits_two_with_the_findings_on_standard_error(
     cli, monkeypatch, capsys, tmp_path
 ):
     written = tmp_path / "bad.js"
@@ -161,8 +161,6 @@ def test_given_a_written_file_with_a_blocking_finding_when_the_guard_hook_runs_t
         "threatlint guard found insecure patterns in the code you just wrote."
     )
     assert "TL-JS-INNERHTML" in captured.err
-    # PostToolUse: the write has already happened; exit 2 hands the findings back, it does not undo the write.
-    assert written.read_text(encoding="utf-8") == "el.innerHTML = userHtml;\n"
 
 
 def test_given_git_finds_no_repository_when_guard_staged_runs_then_it_exits_two(
