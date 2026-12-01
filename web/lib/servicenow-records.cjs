@@ -99,7 +99,7 @@ const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /**
  * Every Threatlint report file for one AVIT or ticket number: AVIT reports ({AVIT}-threatlint-fp-review[-<timestamp>].pdf|.docx),
  * Workbench reviews ({number}-threatlint-review-<fingerprint>.pdf|.docx|.md), and the one-page summary of either.
- * Matches src/threatlint/avit_resolve.py report_family.
+ * Matches report_family in src/threatlint/servicenow_report_names.py.
  */
 function reportFamily(number) {
   const stem = `${escapeRegExp(number)}-threatlint-(?:fp-review(?:-\\d{8}T\\d{12}Z)?|review-[0-9a-f]{20})`;
