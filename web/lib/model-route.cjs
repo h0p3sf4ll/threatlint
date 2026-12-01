@@ -17,7 +17,11 @@ const { HTTP_PROTOCOLS, checkModel } = require('./model-providers.cjs');
 /** The one refusal for an HTTP route without a base URL, here and in runModel (pipeline.cjs). */
 const NO_ADDRESS = 'The model provider resolved no API address; the run was not sent';
 
-/** The base URL a route's origin names; null for a CLI; refused when an HTTP route resolves no https origin. */
+/**
+ * The base URL a route's origin names; null for a CLI. A route whose protocol is in HTTP_PROTOCOLS and resolves
+ * no base URL is refused. Only a fixed origin must be an https URL: a 'credential' origin takes the base URL the
+ * credential resolver returns, and LM Studio the URL validateBaseUrl accepts.
+ */
 function routeBaseUrl(route, credential, message, validateBaseUrl) {
   if (!HTTP_PROTOCOLS.includes(route.protocol)) return null;
   let baseUrl;
