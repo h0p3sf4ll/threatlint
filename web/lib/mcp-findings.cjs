@@ -71,11 +71,11 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
   // get_composite and the ServiceNow preview both read a chain here, so neither can skip the contributor
   // check that keeps a hand-edited chain from exporting another workspace's findings.
   const selectedComposite = (sessionId, compositeId) => {
-    const workspaceRepo = repoPathOf(sessionId);
+    const readRepoPath = repoPathOf(sessionId);
     return contributorsInWorkspace(
       intelligence,
-      compositeInWorkspace(intelligence, compositeId, workspaceRepo),
-      workspaceRepo,
+      compositeInWorkspace(intelligence, compositeId, readRepoPath),
+      readRepoPath,
     );
   };
   const write = { readOnly: false };
