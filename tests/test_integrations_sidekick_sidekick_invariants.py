@@ -133,22 +133,23 @@ def test_given_an_avit_close_with_no_scope_on_stdin_when_run_then_it_fails_befor
 def test_given_a_record_that_was_already_closed_when_reversed_then_it_is_reopened_anyway(
     monkeypatch,
 ):
+    was_closed, was_open = "c" * 32, "0" * 32
     records = [
-        {"sys_id": "was-closed", "state": "3", "active": "false"},
-        {"sys_id": "was-open", "state": "1", "active": "true"},
+        {"sys_id": was_closed, "state": "3", "active": "false"},
+        {"sys_id": was_open, "state": "1", "active": "true"},
     ]
     use_snow(monkeypatch, TableSnow([]))
     closed = ops.close_avits(reason="cleanup", records=records)
     with contextlib.closing(store.connect()) as db:
         sql = "SELECT sys_id, prior_state, prior_active FROM action_targets WHERE run_id=?"
         priors = {row["sys_id"]: tuple(row)[1:] for row in db.execute(sql, (closed["actionId"],))}
-    assert priors == {"was-closed": ("3", 0), "was-open": ("1", 1)}
+    assert priors == {was_closed: ("3", 0), was_open: ("1", 1)}
     snow = TableSnow([])
     use_snow(monkeypatch, snow)
     ops.reverse_closure(closed["actionId"], "undo")
     reopened = dict(snow.patched())
-    assert reopened["was-closed"] == {"state": 1, "active": True, "work_notes": "undo"}
-    assert reopened["was-open"] == {"state": 1, "active": True, "work_notes": "undo"}
+    assert reopened[was_closed] == {"state": 1, "active": True, "work_notes": "undo"}
+    assert reopened[was_open] == {"state": 1, "active": True, "work_notes": "undo"}
 
 
 WRITES = [
@@ -552,6 +553,87 @@ def test_given_an_email_with_a_query_separator_when_looking_up_a_user_then_nothi
     snow.request = lambda *a, **k: pytest.fail("no ServiceNow call")
     with pytest.raises(clients.SidekickError, match="email must not contain"):
         snow.user("lead@example.com^active=false")
+
+
+# ── Record paths: the sys_ids that sidekick puts into a ServiceNow URL path ───────────────────────────
+
+FIRST_ID, SECOND_ID = "0123456789abcdef" * 2, "f" * 32
+TRAVERSAL_ID = "x/../../sys_user/y"
+CLOSE_BODY = {"state": 3, "active": False, "work_notes": "r"}
+
+
+def test_given_valid_sys_ids_when_batch_patched_then_the_batch_request_is_byte_for_byte_the_same():
+    snow = TableSnow([])
+    outcome = snow.batch_patch([FIRST_ID, SECOND_ID], CLOSE_BODY, "threatlint_close_avits")
+    assert outcome == {FIRST_ID: None, SECOND_ID: None}
+    encoded = base64.b64encode(json.dumps(CLOSE_BODY).encode()).decode()
+    headers = [
+        {"name": "Content-Type", "value": "application/json"},
+        {"name": "Accept", "value": "application/json"},
+    ]
+    assert json.dumps(snow.batches) == json.dumps(
+        [
+            {
+                "batch_request_id": "threatlint_close_avits",
+                "rest_requests": [
+                    {
+                        "id": str(index),
+                        "exclude_response_headers": True,
+                        "method": "PATCH",
+                        "url": f"{TABLE_PATH}/{sys_id}",
+                        "headers": headers,
+                        "body": encoded,
+                    }
+                    for index, sys_id in enumerate([FIRST_ID, SECOND_ID])
+                ],
+            }
+        ]
+    )
+
+
+def test_given_a_valid_manager_sys_id_when_the_user_is_looked_up_then_the_request_is_the_same():
+    snow = TableSnow([])
+    sent = []
+
+    def request(path, *, query=None, body=None, method=None):
+        sent.append((path, query, body, method))
+        return {"result": {"sys_id": FIRST_ID, "name": "Lead"}}, {}
+
+    snow.request = request
+    assert snow.user_by_id(FIRST_ID) == {"sys_id": FIRST_ID, "name": "Lead"}
+    assert sent == [
+        (
+            f"/api/now/table/sys_user/{FIRST_ID}",
+            {"sysparm_fields": "sys_id,name,user_name,title,email,manager"},
+            None,
+            None,
+        )
+    ]
+
+
+# Defect, pinned as it is today: batch_patch puts an unchecked identifier into each Batch API request path,
+# so a record read from standard input aims the PATCH at another table's record.
+def test_given_a_record_with_a_path_in_its_sys_id_on_stdin_when_closed_then_its_path_reaches_the_batch(
+    monkeypatch, capsys, no_sigint
+):
+    snow = TableSnow([])
+    use_snow(monkeypatch, snow)
+    records = {"records": [{"sys_id": TRAVERSAL_ID}, {"sys_id": FIRST_ID}]}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(records)))
+    assert sk_cli.cmd_sidekick(sidekick(["avit-close", "--reason", "r", "--yes"])) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert (result["closed"], result["failed"]) == (2, 0)
+    urls = [item["url"] for batch in snow.batches for item in batch["rest_requests"]]
+    assert urls == [f"{TABLE_PATH}/{TRAVERSAL_ID}", f"{TABLE_PATH}/{FIRST_ID}"]
+
+
+# Defect, pinned as it is today: user_by_id quotes the identifier, but quote leaves "/" alone.
+def test_given_a_manager_id_with_a_path_when_the_user_is_looked_up_then_the_path_is_requested():
+    snow = TableSnow([])
+    sent = []
+    snow.request = lambda path, **_kwargs: sent.append(path) or ({"result": {}}, {})
+    assert snow.user_by_id(TRAVERSAL_ID) is None
+    assert sent == [f"/api/now/table/sys_user/{TRAVERSAL_ID}"]
 
 
 def test_given_a_condition_value_with_a_line_break_when_building_a_query_then_it_is_refused():

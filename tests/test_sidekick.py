@@ -188,10 +188,9 @@ class FakeSnow(clients.ServiceNow):
 
 def test_batch_api_body_and_unserviced_resubmission():
     snow = FakeSnow()
-    outcome = snow.batch_patch(
-        ["a", "b", "c"], {"state": 3, "active": False, "work_notes": "r"}, "id"
-    )
-    assert outcome == {"a": None, "b": None, "c": None} and len(snow.calls) == 2
+    a, b, c = ("a" * 32, "b" * 32, "c" * 32)
+    outcome = snow.batch_patch([a, b, c], {"state": 3, "active": False, "work_notes": "r"}, "id")
+    assert outcome == {a: None, b: None, c: None} and len(snow.calls) == 2
     request = snow.calls[0][1]["rest_requests"][0]
     import base64
 
@@ -207,7 +206,7 @@ def test_closure_is_journalled_reversible_once_and_partial_reversal_is_recorded(
     )
     closed = ops.close_avits(
         reason="cleanup",
-        records=[{"sys_id": f"s{i}", "state": "1", "active": "true"} for i in range(3)],
+        records=[{"sys_id": f"{i}" * 32, "state": "1", "active": "true"} for i in range(3)],
     )
     assert closed["closed"] == 3
     failing = FakeSnow(fail_after=0)
