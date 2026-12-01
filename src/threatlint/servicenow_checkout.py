@@ -164,8 +164,7 @@ def git_credential(scm: str, organization: str = "", *, run_tool) -> tuple[str, 
     """Resolve provider-scoped credentials without putting them into clone URLs."""
     from threatlint.scm import registry  # noqa: PLC0415 - kept off the CLI start-up path
 
-    # 'git' is dast's generic https Git: the GitHub credential, its header scoped to the configured GitHub host.
-    spec = registry.find("github" if scm == "git" else scm)
+    spec = registry.for_checkout(scm)
     if spec is None:
         return "", ""  # Unknown or misspelled: no provider's credential is read for it.
     return spec.credential(organization, run_tool=run_tool)

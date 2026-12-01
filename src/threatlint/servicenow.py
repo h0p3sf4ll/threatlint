@@ -412,8 +412,7 @@ def _git_auth_env(scm: str, organization: str = "") -> dict[str, str]:
     from threatlint.github_repository import GitHubAppError  # noqa: PLC0415
     from threatlint.scm import registry  # noqa: PLC0415
 
-    # 'git' is dast's generic https Git, scoped to the configured GitHub host like its credential.
-    spec = registry.find("github" if scm == "git" else scm)
+    spec = registry.for_checkout(scm)  # The same adapter git_credential read the header from.
     if spec is None:
         return {}  # git_credential reads nothing for an unknown scm, so no header reaches here.
     try:

@@ -91,6 +91,25 @@ def test_given_a_long_unknown_id_when_spec_for_runs_then_the_message_is_cut_to_e
         registry.spec_for("x" * 500)
 
 
+@pytest.mark.parametrize("scm_id", list(registry.SCMS))
+def test_given_a_registered_id_when_a_checkout_adapter_is_asked_then_it_is_that_ids_own_adapter(
+    scm_id,
+):
+    assert registry.for_checkout(scm_id) is registry.SCMS[scm_id]
+
+
+def test_given_dasts_generic_git_when_a_checkout_adapter_is_asked_then_it_is_the_github_adapter():
+    assert registry.for_checkout("git") is registry.SCMS["github"]
+    assert registry.find("git") is None
+
+
+@pytest.mark.parametrize(
+    "value", ["perforce", "Git", "git ", " git", "Github", "", None, 7, ["git"]]
+)
+def test_given_an_unknown_id_when_a_checkout_adapter_is_asked_then_nothing_is_found(value):
+    assert registry.for_checkout(value) is None
+
+
 @pytest.mark.parametrize("value", ["perforce", "", "  ", None, 7, "git"])
 def test_given_an_unknown_scm_tool_when_looked_up_then_nothing_is_found(value):
     assert registry.for_tool(value) is None

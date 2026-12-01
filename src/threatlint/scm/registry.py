@@ -44,6 +44,16 @@ def find(scm_id: object) -> ScmSpec | None:
     return SCMS.get(scm_id) if isinstance(scm_id, str) else None
 
 
+def for_checkout(scm_id: object) -> ScmSpec | None:
+    """The adapter whose credential and Git header host a checkout of this scm id uses, or None.
+
+    dast gives scm 'git' to every https host that is not github.com (dast.repository_target), and a clone from a
+    configured GitHub Enterprise Server host arrives that way. So 'git' takes the GitHub adapter: the credential
+    is the configured GitHub host's, and its header stays scoped to that configured host (git_host), never to
+    the host the clone URL names. Any other id is find(scm_id): an unknown id still finds nothing."""
+    return find("github" if scm_id == "git" else scm_id)
+
+
 def spec_for(scm_id: object) -> ScmSpec:
     spec = find(scm_id)
     if spec is None:
