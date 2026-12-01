@@ -91,3 +91,48 @@ describe('Feature: Each source provider is one adapter file with the documented 
     );
   }
 });
+
+describe('Feature: The adapter contract is written where every pointer says it is', () => {
+  const core = () => fs.readFileSync(path.join(FOLDER, '..', 'scm.cjs'), 'utf8');
+  /** The block comment that ends on the line just above `const ADAPTERS`, or ''. */
+  const contractBlock = source => {
+    const end = source.indexOf('*/\nconst ADAPTERS = Object.freeze({');
+    const start = end < 0 ? -1 : source.lastIndexOf('/*', end);
+    return start < 0 ? '' : source.slice(start, end);
+  };
+
+  it(
+    'Scenario: Given scm.cjs, when read, then the comment just above the ADAPTERS table names ' +
+      'every required and optional adapter member and who owns paging and the budgets',
+    () => {
+      const block = contractBlock(core());
+      assert.match(block, /Contract \(every member is required unless marked optional\)/);
+      for (const member of [...Object.keys(REQUIRED), ...Object.keys(OPTIONAL), 'host'])
+        assert.match(block, new RegExp(`\\n \\*   (?:[^\\n]*?, )?${member}\\b`), member);
+      assert.match(
+        block,
+        /Ownership: an adapter keeps its own paging state under connection\.paging/,
+      );
+      assert.match(block, /'api' \(15 s, 4 MiB\)/);
+      assert.match(block, /'inventory' \(120 s, 32 MiB\)/);
+    },
+  );
+
+  it(
+    'Scenario: Given the shared helpers and every adapter file, when read, then none restates the ' +
+      'contract and each adapter header points at the ADAPTERS table in ../scm.cjs',
+    () => {
+      const shared = fs.readFileSync(path.join(FOLDER, 'shared.cjs'), 'utf8');
+      assert.doesNotMatch(shared, /Contract \(every member/);
+      for (const provider of providers) {
+        const source = fs.readFileSync(path.join(FOLDER, `${provider}.cjs`), 'utf8');
+        const header = source.slice(0, source.indexOf('*/'));
+        assert.match(
+          header.replace(/\s*\n\s*\*\s*/g, ' '),
+          /above the ADAPTERS table in \.\.\/scm\.cjs/,
+        );
+        assert.doesNotMatch(source, /Contract \(every member/);
+      }
+    },
+  );
+});

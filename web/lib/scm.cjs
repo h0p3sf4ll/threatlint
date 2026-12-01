@@ -444,6 +444,41 @@ function remember(connection, repositories) {
   }
 }
 
+/*
+ * Per-provider adapters. The core below never names a provider: it asks adapterFor(provider), which refuses any
+ * provider without an entry, so no provider ever borrows another one's host, URL or credential form.
+ *
+ * Contract (every member is required unless marked optional):
+ *   id                      the provider id
+ *   host                    the host label of a connection without a base URL (null when a base URL is required)
+ *   blankOptional           a blank organization or base URL means none
+ *   acceptsEmail            an email is accepted with the token
+ *   organization(value)     validate the organization; throw SCM_INVALID_ORGANIZATION
+ *   endpoint(baseUrl)       -> { apiBase, customHost }; throw SCM_INVALID_INPUT or SCM_INVALID_HOST
+ *   apiScope(connection, basePath) -> the path every API request must start with, or null for the base path
+ *   accept, extraHeaders    the API Accept value and any further API headers
+ *   apiAuthorization(connection), gitAuthorization(connection) -> Authorization values
+ *   normalize(connection, raw) -> a repository with cloneUrl, or null when excluded. The core then refuses token
+ *                           echoes and URLs outside the connection's own origin, for kept repositories only.
+ *   connect(ctx, connection) loads what proves the token, then sets account and label
+ *   repositoryPaging        'pages': the core advances connection.nextPage after each page, capped at MAX_PAGE;
+ *                           'traversal': the adapter walks its own state and is exempt from the page cap
+ *   repositoryPage(ctx, connection, page, signal) -> { repositories, complete }
+ *   branchPaging            'direct': page N is fetched alone; 'chained': pages load in order through state.cursors
+ *   branchPage(ctx, connection, repo, state, page, signal) -> { names, hasMore }
+ *   confirmBranch(ctx, connection, repo, branch, signal) -> the branch head commit as the provider spelled it
+ *   defaultBranch           optional (ctx, connection, repo, signal) -> branch, when listings carry none
+ *   collectorFields(connection) -> the credential fields beyond provider, token, account, organization and email
+ *   refresh                 optional { canRefresh(connection), probe(ctx, connection) }
+ *   inventoryBudget         may request the 'inventory' budget
+ *
+ * Ownership: an adapter keeps its own paging state under connection.paging; the core owns nextPage, complete,
+ * the page cap and every limit. ctx.request(connection, pathname, query, signal, budget) builds the URL on the
+ * connection's own origin and apiScope, pins DNS and enforces a named budget: 'api' (15 s, 4 MiB) or, for an
+ * adapter with inventoryBudget, 'inventory' (120 s, 32 MiB). A connection whose paging.budget is 'inventory'
+ * gets the inventory deadline for each serialized listing. ctx also offers normalize, remember, assertNonsecret
+ * and loadPage (one repository page through the core, which applies complete and nextPage).
+ */
 const ADAPTERS = Object.freeze({
   __proto__: null,
   github: githubAdapter,
