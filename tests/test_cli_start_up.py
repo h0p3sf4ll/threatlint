@@ -101,3 +101,47 @@ def test_given_a_fresh_process_when_top_level_help_prints_then_only_the_registry
         assert [name for name in REGISTRAR_MODULES if name in modules] == [
             "threatlint.integrations.cli"
         ], flag
+
+
+# Bounded parallel work (a thread pool, logging and queues) is needed only once a model turn runs tools.
+def test_given_a_fresh_process_when_the_cli_is_imported_then_no_thread_pool_module_is_loaded(
+    tmp_path,
+):
+    modules = _modules_after(tmp_path, "--import-only")
+    assert "threatlint.cli" in modules
+    assert {"threatlint.bounded_work", "concurrent.futures"} & modules == set()
+
+
+_INSPECT_TWICE = """
+import json, sys
+from threatlint.inspection_batch import run_inspections
+before = "threatlint.bounded_work" in sys.modules
+calls = [("call-0", "Read", {"index": 0}), ("call-1", "Read", {"index": 1})]
+results = run_inspections(calls, ".", lambda _root, _name, arguments: arguments["index"], lambda _: None)
+print(json.dumps([before, results, "threatlint.bounded_work" in sys.modules]))
+"""
+
+
+def test_given_two_inspection_calls_when_run_in_a_fresh_process_then_the_pool_loads_on_first_use(
+    tmp_path,
+):
+    env = {key: value for key, value in os.environ.items() if key != "SSL_CERT_FILE"}
+    env.update(
+        PYTHONPATH=str(SRC),
+        THREATLINT_HOME=str(tmp_path / "home"),
+        HOME=str(tmp_path),
+        USERPROFILE=str(tmp_path),
+        THREATLINT_TOOL_CONCURRENCY="2",
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", _INSPECT_TWICE],
+        env=env,
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [False, ["0", "1"], True]

@@ -11,7 +11,6 @@ import os
 from typing import Callable
 
 from .agent_tools import _TOOLS
-from .bounded_work import run_bounded
 
 MAX_TOOL_CALLS = 64
 TOOL_NAMES = frozenset(tool["function"]["name"] for tool in _TOOLS)
@@ -48,5 +47,8 @@ def run_inspections(
         _, name, arguments = call
         progress(f"\n  → {name}\n")
         return str(execute(repo_root, name, arguments))
+
+    # Loaded on first use: the thread pool, logging and queues stay off every command's start-up.
+    from .bounded_work import run_bounded  # noqa: PLC0415
 
     return run_bounded(calls, inspect, concurrency)
