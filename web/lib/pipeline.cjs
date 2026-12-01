@@ -161,6 +161,8 @@ function runModel({
       const { protocol } = modelProvider(settings.provider);
       const codexTransport = settings.transport === 'codex';
       const runner = codexTransport ? runCodex : PROTOCOL_RUNNERS[protocol];
+      // A registry protocol without a runner is a half-made change: refuse it instead of a raw TypeError.
+      if (typeof runner !== 'function') throw new HttpError('Unknown model provider protocol', 500);
       // An HTTP adapter given no base URL would fall back to its SDK's default host (or the process's
       // ANTHROPIC_BASE_URL) and send this provider's key there; refuse instead.
       if (

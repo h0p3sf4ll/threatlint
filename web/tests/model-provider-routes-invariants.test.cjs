@@ -24,6 +24,7 @@ const { defaultModel } = require('../lib/model-policy.cjs');
 const { normalizeEffort } = require('../lib/effort.cjs');
 const { credentialSources } = require('../lib/model-catalog.cjs');
 const { loadPatched } = require('./helpers/patched-module.cjs');
+const { HttpError } = require('../lib/http.cjs');
 
 const WEB = path.resolve(__dirname, '..');
 const LIB = path.join(WEB, 'lib');
@@ -514,14 +515,14 @@ describe('Feature: per-provider model rules', () => {
   });
 });
 
-/** A private pipeline whose five adapters record their call instead of running. */
-function recordingPipeline() {
+/** A private pipeline whose five adapters record their call instead of running, with optional source edits. */
+function recordingPipeline(edits = []) {
   const calls = [];
   const fake = runner => async args => {
     calls.push({ runner, args });
     return `report from ${runner}`;
   };
-  const pipeline = loadPatched(path.join(LIB, 'pipeline.cjs'), [], {
+  const pipeline = loadPatched(path.join(LIB, 'pipeline.cjs'), edits, {
     requires: {
       [path.join(LIB, 'providers.cjs')]: {
         ...require('../lib/providers.cjs'),
@@ -675,6 +676,21 @@ describe('Feature: runModel sends each provider to its own adapter', () => {
       ),
     );
     assert.deepEqual(seen, ['fixture']);
+  });
+
+  it('Scenario: Given a registry protocol with no PROTOCOL_RUNNERS entry when runModel runs then it answers Unknown model provider protocol with status 500 and no adapter is called', async () => {
+    // A half-made change: the responses protocol stays in the registry but loses its runner.
+    const { pipeline, calls } = recordingPipeline([['    responses: runResponses,\n', '']]);
+    for (const baseUrl of ['https://api.openai.com/v1', undefined])
+      await assert.rejects(
+        pipeline.runModel(runArgs({ provider: 'daybreak', key: 'k', model: 'm', baseUrl })),
+        error =>
+          error instanceof HttpError &&
+          error.message === 'Unknown model provider protocol' &&
+          error.status === 500,
+        String(baseUrl),
+      );
+    assert.deepEqual(calls, []);
   });
 });
 
