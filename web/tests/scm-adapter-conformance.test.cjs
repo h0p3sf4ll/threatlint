@@ -71,6 +71,35 @@ async function rejectsWith(action, code, status) {
   });
 }
 
+const LISTS =
+  /(?:\/user\/repos|\/installation\/repositories|\/_apis\/git\/repositories|\/2\.0\/repositories\/acme|\/rest\/api\/1\.0\/repos|\/api\/v4\/projects)$/;
+/** A world handler that answers the setup's repository listing with every record passed through map. */
+const forgedListing = (item, map) => async url => {
+  if (!LISTS.test(url.pathname)) return undefined;
+  const response = respond(url, item);
+  const nextPage = response.headers.get('x-next-page');
+  const body = await response.json();
+  const field = ['repositories', 'value', 'values'].find(key => Array.isArray(body[key]));
+  const forgedBody = field ? { ...body, [field]: body[field].map(map) } : body.map(map);
+  return json(forgedBody, nextPage === null ? {} : { 'x-next-page': nextPage });
+};
+/** Connect and list the first repository page; a refusal from either step rejects. */
+async function listWith(t, item, handle, createSourceManagers) {
+  const { manager } = world(t, { installation: item.installation, handle, createSourceManagers });
+  const { id } = await manager.connect(item.input);
+  return manager.repositories(id);
+}
+/** The setup's Git credential without its scheme word, built with this token. */
+const gitCredential = (item, token = TOKEN) =>
+  item.expect.gitAuthorization
+    ? item.expect.gitAuthorization.replace(TOKEN, token).replace(/^\S+ /, '')
+    : Buffer.from(`${item.expect.gitUser}:${token}`).toString('base64');
+/** Each record with value in a field its adapter keeps verbatim (a GitHub name cannot hold Base64 padding). */
+const carrying = value => record =>
+  'owner' in record ? { ...record, default_branch: value } : { ...record, name: value };
+/** A value of the same shape as the setup's Git credential that holds no secret. */
+const harmless = item => gitCredential(item, 'n'.repeat(TOKEN.length));
+
 for (const item of SETUPS) {
   describe(`Feature: Source provider conformance for ${item.name}`, () => {
     it(
@@ -237,29 +266,37 @@ for (const item of SETUPS) {
       'Scenario: Given a repository record with a traversal or slash segment, when listed, then ' +
         'SCM_INVALID_RESPONSE',
       async t => {
-        const LISTS =
-          /(?:\/user\/repos|\/installation\/repositories|\/_apis\/git\/repositories|\/2\.0\/repositories\/acme|\/rest\/api\/1\.0\/repos|\/api\/v4\/projects)$/;
         const forge = record =>
           'path_with_namespace' in record
             ? { ...record, path_with_namespace: 'acme/../svc' }
             : 'slug' in record
               ? { ...record, slug: 'acme/svc' }
               : { ...record, name: '..' };
-        const forged = async url => {
-          if (!LISTS.test(url.pathname)) return undefined;
-          const response = respond(url, item);
-          const nextPage = response.headers.get('x-next-page');
-          const body = await response.json();
-          const field = ['repositories', 'value', 'values'].find(key => Array.isArray(body[key]));
-          const forgedBody = field ? { ...body, [field]: body[field].map(forge) } : body.map(forge);
-          return json(forgedBody, nextPage === null ? {} : { 'x-next-page': nextPage });
-        };
-        const { manager } = world(t, { installation: item.installation, handle: forged });
+        const { manager } = world(t, {
+          installation: item.installation,
+          handle: forgedListing(item, forge),
+        });
         const connecting = manager.connect(item.input);
         if (item.name === 'github-user') {
           const { id } = await connecting;
           await rejectsWith(manager.repositories(id), 'SCM_INVALID_RESPONSE', 502);
         } else await rejectsWith(connecting, 'SCM_INVALID_RESPONSE', 502);
+      },
+    );
+
+    it(
+      'Scenario: Given a kept repository whose name (on GitHub, its default branch) embeds the ' +
+        'setup own Git credential, when listed, then SCM_INVALID_RESPONSE, while the same shape ' +
+        'without the token is listed',
+      async t => {
+        const control = `x${harmless(item)}`;
+        const listed = await listWith(t, item, forgedListing(item, carrying(control)));
+        assert.equal(JSON.stringify(listed.repositories).includes(control), true, item.name);
+        await rejectsWith(
+          listWith(t, item, forgedListing(item, carrying(`x${gitCredential(item)}`))),
+          'SCM_INVALID_RESPONSE',
+          502,
+        );
       },
     );
 
