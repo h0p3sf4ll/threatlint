@@ -68,7 +68,8 @@ function createLiveSessions({
   }
 
   let sweepingTunnels = false;
-  function closeTunnel(tunnel) {
+  /** Destroys one tunnel's socket and upstream and stops tracking it (the sweep). */
+  function closeAndUntrack(tunnel) {
     tunnel.socket.destroy();
     tunnel.upstream?.destroy();
     tunnels.delete(tunnel);
@@ -83,7 +84,7 @@ function createLiveSessions({
       } catch {
         /* A broken role store cannot leave an existing socket authorized. */
       }
-      if (!permitted) closeTunnel(tunnel);
+      if (!permitted) closeAndUntrack(tunnel);
     }
     if (sweepingTunnels) return;
     sweepingTunnels = true;
@@ -95,7 +96,7 @@ function createLiveSessions({
             const session = await verifiedSession(tunnel.req);
             permitted = !!session && access.permissionsFor(session.user).permissions.review;
           } catch {}
-          if (!permitted) closeTunnel(tunnel);
+          if (!permitted) closeAndUntrack(tunnel);
         }),
       );
     } finally {
@@ -115,7 +116,10 @@ function createLiveSessions({
   }
   /** Stops the periodic sweep (gateway shutdown). */
   const stopSweep = () => clearInterval(sweep);
-  /** Destroys every tracked socket and upstream at once, without verification (gateway shutdown). */
+  /**
+   * Destroys every tracked socket and upstream at once, without verification (gateway shutdown). Unlike
+   * closeAndUntrack it untracks none: each tunnel stays tracked until its owner's untrack runs.
+   */
   function closeTunnels() {
     for (const tunnel of tunnels) {
       tunnel.socket.destroy();
