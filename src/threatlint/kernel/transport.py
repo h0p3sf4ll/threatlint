@@ -50,16 +50,23 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def no_redirect_opener(context: ssl.SSLContext | None = None) -> urllib.request.OpenerDirector:
-    """A new opener that refuses redirects and, given a context, verifies HTTPS with it.
+def _opener(
+    redirects: urllib.request.HTTPRedirectHandler, context: ssl.SSLContext | None
+) -> urllib.request.OpenerDirector:
+    """A new opener with this redirect handler and, given a context, HTTPS verified with it.
 
     Without a context the opener keeps urllib's default HTTPS handling. build_opener is looked up on
     every call, so tests that replace urllib.request.build_opener see each opener being built.
     """
-    handlers: list[urllib.request.BaseHandler] = [NoRedirect()]
+    handlers: list[urllib.request.BaseHandler] = [redirects]
     if context is not None:
         handlers.append(urllib.request.HTTPSHandler(context=context))
     return urllib.request.build_opener(*handlers)
+
+
+def no_redirect_opener(context: ssl.SSLContext | None = None) -> urllib.request.OpenerDirector:
+    """A new opener that refuses redirects and, given a context, verifies HTTPS with it."""
+    return _opener(NoRedirect(), context)
 
 
 def _origin(url: str) -> tuple[str, str]:
@@ -86,7 +93,4 @@ def same_origin_authorization_opener(
     context: ssl.SSLContext | None = None,
 ) -> urllib.request.OpenerDirector:
     """A new opener that follows redirects without carrying Authorization to another origin."""
-    handlers: list[urllib.request.BaseHandler] = [SameOriginAuthorization()]
-    if context is not None:
-        handlers.append(urllib.request.HTTPSHandler(context=context))
-    return urllib.request.build_opener(*handlers)
+    return _opener(SameOriginAuthorization(), context)
