@@ -1,0 +1,247 @@
+"""Feature: every exit code above 1 keeps its value, its command line and its message.
+
+The codes 2 to 5 come from nine return statements in six modules (avit_cli, detect_xshell.cli, guard.cli, ide,
+one_pager and sidekick.cli). CI templates, the Workbench and Claude Code's hook protocol read them as literals, so
+each scenario drives `threatlint ...` through cli.main with the command line that produces the code and pins the
+code with its stream. The neighbouring codes those scenarios could be confused with (one-pager's 1, detect-xshell's
+0 for THEORETICAL-only findings) are pinned beside them. Handlers that would reach ServiceNow or git are fakes, and
+every file is synthetic under tmp_path.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import sys
+
+import pytest
+
+NO_FINDINGS = "ERROR: The report has no structured finding to summarize\n"
+
+
+@pytest.fixture
+def cli(monkeypatch):
+    from threatlint import cli as module
+    from threatlint import integrations as registry
+
+    monkeypatch.setenv("THREATLINT_DISABLE_PLUGINS", "1")
+    registry.reload()
+    yield module
+    registry.reload()
+
+
+def _main(cli, monkeypatch, argv) -> int:
+    monkeypatch.setattr(sys, "argv", ["threatlint", *argv])
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main()
+    return exit_info.value.code
+
+
+def _write(root, files):
+    for name, content in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            content if isinstance(content, str) else json.dumps(content), encoding="utf-8"
+        )
+    return root
+
+
+# ── avit: 5, 4 and 3 from avit_cli.run ───────────────────────────────────────────────────────────────────────────
+
+
+def _closed_avit_semgrep_error():
+    from threatlint.avit_report import ClosedAvitSemgrepError
+
+    return ClosedAvitSemgrepError("readback failed")
+
+
+def _rule_not_tuned():
+    from threatlint.avit_report import RuleNotTuned
+
+    return RuleNotTuned("fixture failed")
+
+
+def _triage_scope_blocked():
+    from threatlint.avit_semgrep import TriageScopeBlocked
+
+    return TriageScopeBlocked("Semgrep triage blocked: peers")
+
+
+@pytest.mark.parametrize(
+    ("make_error", "code", "out", "err"),
+    [
+        (
+            _closed_avit_semgrep_error,
+            5,
+            "  ! Semgrep follow-up needed (logged for repair later): readback failed\n",
+            "",
+        ),
+        (_rule_not_tuned, 4, "  ! Rule not tuned: fixture failed\n", ""),
+        (_triage_scope_blocked, 3, "", "BLOCKED: Semgrep triage blocked: peers\n"),
+    ],
+    ids=["5 semgrep follow-up", "4 rule not tuned", "3 scope blocked"],
+)
+def test_given_an_avit_command_whose_handler_raises_when_main_runs_then_it_exits_with_the_mapped_code(
+    cli, monkeypatch, capsys, make_error, code, out, err
+):
+    from threatlint import avit_resolve
+
+    def handler(_args):
+        raise make_error()
+
+    monkeypatch.setattr(avit_resolve, "cmd_note", handler)
+    argv = ["avit", "note", "AVIT0000001", "--message", "synthetic note", "--yes"]
+    assert _main(cli, monkeypatch, argv) == code
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == (out, err)
+
+
+# ── detect-xshell: 3 from --fail-on ──────────────────────────────────────────────────────────────────────────────
+
+APP_ROUTER = {
+    "package.json": {"dependencies": {"next": "15.1.0"}},
+    "package-lock.json": {
+        "lockfileVersion": 3,
+        "packages": {
+            "": {"dependencies": {"next": "15.1.0"}},
+            "node_modules/next": {"version": "15.1.0"},
+        },
+    },
+    "app/page.js": "",
+}
+PAGES_ROUTER = {
+    "package.json": {"dependencies": {"next": "15.1.0"}},
+    "yarn.lock": 'next@15.1.0:\n  version "15.1.0"\n',
+    "pages/index.js": "",
+}
+
+
+@pytest.mark.parametrize(
+    ("files", "code", "confidences"),
+    [(APP_ROUTER, 3, {"CONFIRMED"}), (PAGES_ROUTER, 0, {"THEORETICAL"})],
+    ids=["3 confirmed finding", "0 theoretical only"],
+)
+def test_given_a_fail_on_threshold_when_detect_xshell_scans_then_only_non_theoretical_findings_exit_three(
+    cli, monkeypatch, capsys, tmp_path, files, code, confidences
+):
+    target = _write(tmp_path / "web", files)
+    argv = [
+        "detect-xshell",
+        "scan",
+        "--path",
+        str(target),
+        "--format",
+        "json",
+        "--fail-on",
+        "CRITICAL",
+    ]
+    assert _main(cli, monkeypatch, argv) == code
+    findings = [f for r in json.loads(capsys.readouterr().out)["results"] for f in r["findings"]]
+    assert any(f["severity"] == "CRITICAL" for f in findings)
+    assert {f["confidence"] for f in findings} == confidences
+
+
+# ── guard: 2 from the hook and from --staged ─────────────────────────────────────────────────────────────────────
+
+
+def test_given_a_written_file_with_a_blocking_finding_when_the_guard_hook_runs_then_it_exits_two_after_the_write(
+    cli, monkeypatch, capsys, tmp_path
+):
+    written = tmp_path / "bad.js"
+    written.write_text("el.innerHTML = userHtml;\n", encoding="utf-8")
+    monkeypatch.setattr(
+        sys, "stdin", io.StringIO(json.dumps({"tool_input": {"file_path": str(written)}}))
+    )
+    assert _main(cli, monkeypatch, ["guard", "--hook"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith(
+        "threatlint guard found insecure patterns in the code you just wrote."
+    )
+    assert "TL-JS-INNERHTML" in captured.err
+    # PostToolUse: the write has already happened; exit 2 hands the findings back, it does not undo the write.
+    assert written.read_text(encoding="utf-8") == "el.innerHTML = userHtml;\n"
+
+
+def test_given_git_finds_no_repository_when_guard_staged_runs_then_it_exits_two(
+    cli, monkeypatch, capsys
+):
+    from threatlint.guard import cli as guard_cli
+
+    def no_repository(cwd=None):
+        raise subprocess.CalledProcessError(128, ["git", "rev-parse", "--show-toplevel"])
+
+    monkeypatch.setattr(guard_cli, "_repository_root", no_repository)
+    assert _main(cli, monkeypatch, ["guard", "--staged"]) == 2
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == (
+        "",
+        "threatlint guard: --staged requires a git repository\n",
+    )
+
+
+# ── ide: 2 for an unknown editor and for a target that is not a directory ────────────────────────────────────────
+
+
+def test_given_an_unknown_editor_when_ide_install_runs_then_it_exits_two_and_writes_nothing(
+    cli, monkeypatch, capsys, tmp_path
+):
+    argv = ["ide", "install", "--target", str(tmp_path), "--editors", "vscode,notepad"]
+    assert _main(cli, monkeypatch, argv) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        "Unknown editor(s): notepad. Choose from: vscode, cursor, claude, copilot, windsurf\n"
+    )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_given_a_target_that_is_not_a_directory_when_ide_install_runs_then_it_exits_two(
+    cli, monkeypatch, capsys, tmp_path
+):
+    target = tmp_path / "a-file"
+    target.write_text("x", encoding="utf-8")
+    assert _main(cli, monkeypatch, ["ide", "install", "--target", str(target)]) == 2
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == ("", f"Target is not a directory: {target}\n")
+
+
+# ── one-pager: 3 for a report with no finding, 1 for every other failure ─────────────────────────────────────────
+
+
+def test_given_a_report_with_no_structured_finding_when_one_pager_runs_then_it_exits_three(
+    cli, monkeypatch, capsys, tmp_path
+):
+    report = (
+        _write(tmp_path, {"review.md": "# Finding Review: Empty\n\nNo findings.\n"}) / "review.md"
+    )
+    out = tmp_path / "summary.pdf"
+    assert _main(cli, monkeypatch, ["one-pager", str(report), str(out)]) == 3
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == ("", NO_FINDINGS)
+    assert not out.exists()
+
+
+def test_given_a_missing_report_when_one_pager_runs_then_it_exits_one(
+    cli, monkeypatch, capsys, tmp_path
+):
+    argv = ["one-pager", str(tmp_path / "absent.md"), str(tmp_path / "summary.pdf")]
+    assert _main(cli, monkeypatch, argv) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("ERROR: ")
+    assert captured.err != NO_FINDINGS
+
+
+# ── sidekick: its 2 is unreachable from a command line ───────────────────────────────────────────────────────────
+
+
+def test_given_an_unknown_sidekick_subcommand_when_main_parses_it_then_argparse_exits_two_first(
+    cli, monkeypatch, capsys
+):
+    # cmd_sidekick's own `return 2` is a fallthrough for a parsed action with no branch; argparse rejects an unknown
+    # one first (tests/test_integrations_sidekick_sidekick_invariants.py pins the handler's 2 directly).
+    assert _main(cli, monkeypatch, ["sidekick", "nope"]) == 2
+    assert "invalid choice: 'nope'" in capsys.readouterr().err
