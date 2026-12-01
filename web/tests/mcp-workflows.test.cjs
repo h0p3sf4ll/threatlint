@@ -1,5 +1,5 @@
 'use strict';
-const { test } = require('node:test');
+const { describe, it, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -517,4 +517,49 @@ test('scanner review filters reach the shared workflow and posting requires a re
     { ...input, reference: 'SONAR-wrong-reference', confirm: true },
     /does not match/,
   );
+});
+
+describe('Feature: uploading design inputs through MCP', () => {
+  const designInputsStub = created => ({
+    designInputs: {
+      create: files => {
+        created.push(files);
+        return { id: 'bundle', files: files.map(file => ({ name: file.name, kind: 'text' })) };
+      },
+      remove: () => true,
+    },
+  });
+
+  it('Scenario: Given content that is not canonical base64 when upload_design_inputs is called then it is rejected with the base64 message and nothing is created', async t => {
+    const created = [];
+    const { rejected } = await fixture(t, designInputsStub(created));
+    await rejected(
+      'upload_design_inputs',
+      { files: [{ name: 'a.md', content: 'YQ=' }], confirm: true },
+      /base64-encoded/,
+    );
+    assert.equal(created.length, 0);
+  });
+
+  it('Scenario: Given valid base64 content without confirm when upload_design_inputs is called then it is rejected and nothing is created', async t => {
+    const created = [];
+    const { rejected } = await fixture(t, designInputsStub(created));
+    await rejected('upload_design_inputs', { files: [{ name: 'a.md', content: 'YQ==' }] });
+    assert.equal(created.length, 0);
+  });
+
+  it('Scenario: Given valid base64 content and confirm when upload_design_inputs is called then create receives the decoded Buffer and the bundle is returned', async t => {
+    const created = [];
+    const { call } = await fixture(t, designInputsStub(created));
+    const result = await call('upload_design_inputs', {
+      files: [{ name: 'a.md', content: 'YQ==' }],
+      confirm: true,
+    });
+    assert.equal(result.id, 'bundle');
+    assert.equal(created.length, 1);
+    assert.equal(created[0].length, 1);
+    assert.equal(created[0][0].name, 'a.md');
+    assert.ok(Buffer.isBuffer(created[0][0].content));
+    assert.equal(created[0][0].content.toString('utf8'), 'a');
+  });
 });
