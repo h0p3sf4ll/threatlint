@@ -17,7 +17,7 @@ function temporary(t) {
 }
 
 describe('Feature: tests run git with the developer configuration out of reach', () => {
-  it('Scenario: Given inherited GIT_* variables when the git environment is built then every one is dropped and the neutral values are set', () => {
+  it("Scenario: Given inherited GIT_* variables when the git environment is built then every one is dropped and the guard's neutral values are set with the helper's identity and prompt", () => {
     const env = gitEnvironment({
       PATH: '/usr/bin',
       GIT_DIR: '/real/repository/.git',
@@ -30,9 +30,19 @@ describe('Feature: tests run git with the developer configuration out of reach',
       PATH: '/usr/bin',
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_CONFIG_GLOBAL: '/dev/null',
-      GIT_CONFIG_COUNT: '1',
+      GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS: '1',
+      GIT_EDITOR: ':',
+      GIT_SEQUENCE_EDITOR: ':',
+      GIT_PAGER: 'cat',
+      GIT_CONFIG_COUNT: '4',
       GIT_CONFIG_KEY_0: 'core.hooksPath',
       GIT_CONFIG_VALUE_0: '/dev/null',
+      GIT_CONFIG_KEY_1: 'core.fsmonitor',
+      GIT_CONFIG_VALUE_1: 'false',
+      GIT_CONFIG_KEY_2: 'commit.gpgSign',
+      GIT_CONFIG_VALUE_2: 'false',
+      GIT_CONFIG_KEY_3: 'tag.gpgSign',
+      GIT_CONFIG_VALUE_3: 'false',
       GIT_AUTHOR_NAME: IDENTITY.name,
       GIT_AUTHOR_EMAIL: IDENTITY.email,
       GIT_COMMITTER_NAME: IDENTITY.name,

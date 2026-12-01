@@ -36,9 +36,11 @@
  * is inherited unchanged from the environment the guard started in (a git hook that runs the
  * suite sets them to the developer's real repository); a value the call or the test set itself
  * stays, so a git never works on a repository the run did not choose. This
- * reaches the code under test's own git too, so a guarded run differs from an unguarded one: the
- * desktop updater's git or render:proof --base reads no global setting (safe.directory among
- * them).
+ * reaches the code under test's own git too, on purpose: what git starts (a hook, fsmonitor, gpg,
+ * an editor, a credential helper) is invisible to the guard and the developer's configuration
+ * decides it. So a guarded run differs from an unguarded one: the desktop updater's git or
+ * render:proof --base reads no global setting (safe.directory among them). test-git.cjs builds
+ * the tests' own git environment from the same table (neutralGit).
  *
  * Not covered: a program a repository's own configuration names when a test writes that
  * configuration as a file (a filter or diff driver in .git/config with a .gitattributes that uses
@@ -340,4 +342,4 @@ function gitEnvChanges(get, startEnv) {
   return { remove: [...runnersIn(get), ...inherited], set: neutralGit(get) };
 }
 
-module.exports = { gitProblem, gitEnvProblem, gitEnvChanges };
+module.exports = { gitProblem, gitEnvProblem, gitEnvChanges, neutralGit };
