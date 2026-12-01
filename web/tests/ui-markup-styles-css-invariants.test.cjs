@@ -326,8 +326,11 @@ describe('Feature: hidden elements stay hidden whatever their component display 
     assert.ok(rules.indexOf(run) > rules.indexOf(utility), '.fp-run comes later, but not forced');
     const card = parseHtml('<section class="fp-run hidden"></section>').children[0];
     assert.deepEqual(outranksHidden(card), []);
-    // The controls.css patch for this one case is still there; the next step removes it.
-    assert.equal(value(ruleWith('controls.css', '.fp-run.hidden'), 'display'), 'none');
+    // The forced class makes the old controls.css patch for this one case redundant.
+    assert.equal(
+      allRules().some(rule => rule.selector.includes('.fp-run.hidden')),
+      false,
+    );
   });
 
   it('Scenario: Given guided mode when read then advanced-only controls hide unlayered', () => {

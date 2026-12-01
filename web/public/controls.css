@@ -1,6 +1,5 @@
 /* Shared controls for browser and desktop. Keep spacing independent of workflow modules. */
 [hidden] { display: none !important; }
-.fp-run.hidden { display: none; }
 .button { min-height: 44px; padding: 12px 18px; gap: 10px; line-height: 1.4; }
 .button.small-button { min-height: 36px; padding: 9px 14px; }
 .workspace-button { min-height: 40px; padding: 10px 16px; gap: 12px; }
