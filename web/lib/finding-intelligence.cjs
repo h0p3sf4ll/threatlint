@@ -11,11 +11,11 @@ const {
   timestamp,
   normalizeEvidence,
   effectiveDisposition,
-  observedSeverity,
 } = require('./finding-intelligence-model.cjs');
 const { overview } = require('./finding-intelligence-overview.cjs');
 const {
   normalizeIngestion,
+  applyIngestion,
   ingestionFromScan,
   ingestionFromReport,
 } = require('./finding-intelligence-ingestion.cjs');
@@ -60,50 +60,9 @@ function createFindingIntelligenceStore({ directory } = {}) {
         state.findings.length + record.findings.length > 50000
       )
         throw new Error('Local evidence ledger capacity reached');
-      const next = clone(state);
-      for (const finding of record.findings) {
-        const observation = {
-          ingestionId: record.id,
-          at: record.observedAt,
-          severity: finding.severity,
-          confidence: finding.confidence,
-          reportedDisposition: finding.reportedDisposition,
-        };
-        const prior = next.findings.find(item => item.id === finding.id);
-        if (prior) {
-          prior.firstObservedAt = Math.min(prior.firstObservedAt, record.observedAt);
-          prior.lastObservedAt = Math.max(prior.lastObservedAt, record.observedAt);
-          prior.observationIds = [...new Set([...prior.observationIds, record.id])];
-          prior.evidence = [
-            ...new Map(
-              [...prior.evidence, ...finding.evidence].map(item => [item.id, item]),
-            ).values(),
-          ];
-          prior.observations = [
-            ...(prior.observations || [
-              {
-                ingestionId: prior.observationIds[0],
-                at: prior.firstObservedAt,
-                severity: prior.severity,
-                confidence: prior.confidence,
-                reportedDisposition: prior.reportedDisposition,
-              },
-            ]),
-            observation,
-          ];
-          Object.assign(prior, observedSeverity(prior));
-        } else
-          next.findings.push({
-            ...finding,
-            observationIds: [record.id],
-            observations: [observation],
-          });
-      }
-      const { findings, ...saved } = record;
-      saved.findingIds = [...new Set(findings.map(item => item.id))];
-      next.ingestions.push(saved);
+      const next = applyIngestion(state, record);
       save(next);
-      return { ingestion: clone(saved), duplicate: false };
+      return { ingestion: clone(next.ingestions.at(-1)), duplicate: false };
     },
     // Reviews and chains load the graph on first use, which keeps it out of start-up.
     review(id, input) {

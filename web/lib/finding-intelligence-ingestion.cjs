@@ -9,6 +9,7 @@ const {
   text,
   timestamp,
   normalizeEvidence,
+  observedSeverity,
 } = require('./finding-intelligence-model.cjs');
 
 function normalizeIngestion(input) {
@@ -178,4 +179,52 @@ function ingestionFromReport(report, session) {
     findings,
   };
 }
-module.exports = { normalizeIngestion, ingestionFromScan, ingestionFromReport };
+/**
+ * The ledger state after one new, normalised ingestion record: each finding merges into the stored record
+ * with the same id or is added, and the ingestion is saved without its findings. The input state is not
+ * changed; the next state may share objects with the record.
+ */
+function applyIngestion(state, record) {
+  const next = structuredClone(state);
+  for (const finding of record.findings) {
+    const observation = {
+      ingestionId: record.id,
+      at: record.observedAt,
+      severity: finding.severity,
+      confidence: finding.confidence,
+      reportedDisposition: finding.reportedDisposition,
+    };
+    const prior = next.findings.find(item => item.id === finding.id);
+    if (prior) {
+      prior.firstObservedAt = Math.min(prior.firstObservedAt, record.observedAt);
+      prior.lastObservedAt = Math.max(prior.lastObservedAt, record.observedAt);
+      prior.observationIds = [...new Set([...prior.observationIds, record.id])];
+      prior.evidence = [
+        ...new Map([...prior.evidence, ...finding.evidence].map(item => [item.id, item])).values(),
+      ];
+      prior.observations = [
+        ...(prior.observations || [
+          {
+            ingestionId: prior.observationIds[0],
+            at: prior.firstObservedAt,
+            severity: prior.severity,
+            confidence: prior.confidence,
+            reportedDisposition: prior.reportedDisposition,
+          },
+        ]),
+        observation,
+      ];
+      Object.assign(prior, observedSeverity(prior));
+    } else
+      next.findings.push({
+        ...finding,
+        observationIds: [record.id],
+        observations: [observation],
+      });
+  }
+  const { findings, ...saved } = record;
+  saved.findingIds = [...new Set(findings.map(item => item.id))];
+  next.ingestions.push(saved);
+  return next;
+}
+module.exports = { normalizeIngestion, applyIngestion, ingestionFromScan, ingestionFromReport };
