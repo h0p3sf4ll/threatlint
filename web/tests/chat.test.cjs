@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const WebSocket = require('ws');
 const { createWorkbench } = require('../server.js');
+const { convertToPdf } = require('./helpers/pdf.cjs');
 
 const REPORT =
   '# Report\n\n## Findings\n\n### [CR-001] SQL built from request input\n\n**Severity:** HIGH\n**Confidence:** CONFIRMED\n\nEvidence: app.py:4\n\n**Proposed fix:** use parameters.\n';
@@ -24,8 +25,13 @@ describe('Conversations', () => {
     calls = [];
     workbench = createWorkbench({
       storageDir: path.join(temporary, 'state'),
-      // GET /api/config asks for the Semgrep version; never run the developer's real CLI.
-      integrations: { semgrepVersion: async () => null },
+      // GET /api/config asks for the Semgrep version and the CLI logins, and a saved report is
+      // converted to PDF by Python; never run the developer's real CLIs.
+      integrations: {
+        semgrepVersion: async () => null,
+        credentialSources: async () => ({}),
+        convertToPdf,
+      },
       runProvider: async args => {
         calls.push(args);
         if (args.purpose === 'review') return REPORT;

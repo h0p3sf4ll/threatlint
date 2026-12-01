@@ -12,6 +12,7 @@ const { WebSocket } = require('ws');
 const { createWorkbench, buildUserMessage, validateAttachment } = require('../server.js');
 const { AGENTS, SKILLS, SKILL_MAP } = require('../lib/agents.cjs');
 const { createStore } = require('../lib/store.cjs');
+const { convertToPdf } = require('./helpers/pdf.cjs');
 
 let instance, base, root, storage;
 let semgrep = '1.99.0';
@@ -61,8 +62,12 @@ before(async () => {
       args.onEvent({ type: 'text_chunk', text: finalReport });
       return finalReport;
     },
+    // GET /api/config asks for the CLI logins and a saved report is converted to PDF by Python;
+    // never run the developer's real CLIs.
     integrations: {
       semgrepVersion: async () => semgrep,
+      credentialSources: async () => ({}),
+      convertToPdf,
       fetchImpl: (...args) => fakeServiceNow(...args),
     },
   });
