@@ -20,6 +20,7 @@ entry points to load community plugins; a test pins that no other function does 
 from __future__ import annotations
 
 import ast
+import json
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -204,7 +205,7 @@ def render_cycles(entries: Sequence[Allowed]) -> str:
     """The ALLOWED_CYCLES block for entries, formatted as ruff formats it."""
     lines = ["ALLOWED_CYCLES: tuple[Allowed, ...] = ("]
     for entry in entries:
-        lines += ["    Allowed(", f"        {entry.reason!r},", "        ["]
+        lines += ["    Allowed(", f"        {json.dumps(entry.reason)},", "        ["]
         lines += [f'            "{module}",' for module in sorted(entry.modules)]
         lines += ["        ],", "    ),"]
     return "\n".join([*lines, ")"])
@@ -306,9 +307,9 @@ class EdgeDrift:
         ]
         lines += [f"  stale entry: {' -> '.join(pair)}" for pair in self.stale]
         lines.append(f"Remove a forbidden edge; when an entry is stale, replace {name} with:")
-        lines.append(f"{name} = {{")
+        lines.append(f"{name}: dict[tuple[str, str], str] = {{")
         lines += [
-            f"    ({source!r}, {target!r}): {reason!r},"
+            f"    ({json.dumps(source)}, {json.dumps(target)}): {json.dumps(reason)},"
             for (source, target), reason in sorted(self.replacement.items())
         ]
         lines.append("}")
@@ -591,7 +592,7 @@ def test_given_an_allowed_edge_and_a_new_one_when_drift_is_computed_then_new_and
     assert drift.new == [("c", "d")] and drift.stale == []
     drift = edge_drift(set(), {("a", "b"): "why"}, "rule")
     assert drift.stale == [("a", "b")] and drift.replacement == {}
-    assert "ALLOWED = {\n}" in drift.message(name="ALLOWED")
+    assert "ALLOWED: dict[tuple[str, str], str] = {\n}" in drift.message(name="ALLOWED")
 
 
 @pytest.mark.parametrize(
@@ -650,3 +651,313 @@ def test_given_the_model_runner_names_when_classified_then_they_are_not_cli_modu
     ):
         assert is_cli(name)
     assert not is_cli("threatlint.sidekick.clients") and not is_cli("threatlint.dast")
+
+
+# --------------------------------------------------------------------------- the rules over src/threatlint
+#
+# The allowlists below only shrink. An entry that is no longer needed fails as stale and the
+# failure prints the whole replacement block to paste. A module produced by a verbatim split or
+# rename of a member replaces it in the same commit. See docs/development.md, "Layers and the
+# architecture tests".
+
+KERNEL = ("threatlint.kernel", "threatlint.tls")
+
+ALLOWED_CYCLES: tuple[Allowed, ...] = (
+    Allowed(
+        "cli loads each command lazily, and dast, avit, isst and servicenow call back into cli and the CLI facades",
+        [
+            "threatlint.abap_scanner",
+            "threatlint.agent_batch",
+            "threatlint.assurance.cli",
+            "threatlint.assurance.dast",
+            "threatlint.assurance.pipeline",
+            "threatlint.avit_bitbucket_pr",
+            "threatlint.avit_cli",
+            "threatlint.avit_evidence",
+            "threatlint.avit_github_pr",
+            "threatlint.avit_gitlab_mr",
+            "threatlint.avit_headless",
+            "threatlint.avit_pr",
+            "threatlint.avit_repositories",
+            "threatlint.avit_resolve",
+            "threatlint.avit_semgrep",
+            "threatlint.avit_semgrep_triage",
+            "threatlint.avit_tuning",
+            "threatlint.aws_login",
+            "threatlint.cli",
+            "threatlint.dast",
+            "threatlint.dast_cli",
+            "threatlint.dast_passive",
+            "threatlint.dast_probe",
+            "threatlint.dast_records",
+            "threatlint.dast_requests",
+            "threatlint.detect_xshell.cli",
+            "threatlint.detect_xshell.fleet",
+            "threatlint.github_app",
+            "threatlint.github_app_cli",
+            "threatlint.github_repository",
+            "threatlint.integrations",
+            "threatlint.integrations.cli",
+            "threatlint.integrations.common",
+            "threatlint.integrations.findings_management",
+            "threatlint.integrations.findings_management.base",
+            "threatlint.integrations.findings_management.defectdojo",
+            "threatlint.integrations.scanning",
+            "threatlint.integrations.scanning.base",
+            "threatlint.integrations.scanning.sonarqube",
+            "threatlint.integrations.scanning.sonarqube_tuning",
+            "threatlint.integrations.verbs",
+            "threatlint.isst",
+            "threatlint.isst_cli",
+            "threatlint.mobsf_ruleset",
+            "threatlint.redteam.assessment",
+            "threatlint.redteam.cli",
+            "threatlint.redteam.credentials",
+            "threatlint.redteam.engine",
+            "threatlint.run_context",
+            "threatlint.runtime_compose",
+            "threatlint.runtime_discovery",
+            "threatlint.runtime_env",
+            "threatlint.runtime_models",
+            "threatlint.scm.azure_devops",
+            "threatlint.scm.github",
+            "threatlint.scm.registry",
+            "threatlint.sctask",
+            "threatlint.sctask_cli",
+            "threatlint.servicenow",
+            "threatlint.servicenow_checkout",
+            "threatlint.servicenow_cli",
+            "threatlint.setup_wizard",
+            "threatlint.sidekick.cli",
+            "threatlint.sidekick.clients",
+            "threatlint.sidekick.ops",
+            "threatlint.sidekick.report_import",
+            "threatlint.sidekick.reports",
+        ],
+    ),
+    Allowed(
+        "the GitLab adapter and gitlab login read each other's helpers on first use",
+        [
+            "threatlint.gitlab_login",
+            "threatlint.scm.gitlab",
+        ],
+    ),
+    Allowed(
+        "org config reads Parameter Store, which reads the org config's AWS region on first use",
+        [
+            "threatlint.org_config",
+            "threatlint.parameter_store",
+        ],
+    ),
+    Allowed(
+        "scan reads the fix rules and apply_fix rescans, each on first use",
+        [
+            "threatlint.security_scanner.fixes",
+            "threatlint.security_scanner.scan",
+        ],
+    ),
+    Allowed(
+        "semgrep_platform re-exports semgrep_cli, which loads semgrep_review, which reads the platform",
+        [
+            "threatlint.semgrep_cli",
+            "threatlint.semgrep_platform",
+            "threatlint.semgrep_review",
+        ],
+    ),
+)
+
+ALLOWED_CLI_IMPORTERS: dict[tuple[str, str], str] = {
+    ("threatlint.dast", "threatlint.cli"): (
+        "dast.step_review runs the model through cli._run_agent, the seam tests patch "
+        "(follow-up: a model-run service)"
+    ),
+}
+
+ALLOWED_FACADES: dict[tuple[str, str], str] = {
+    ("threatlint.avit_orchestrator", "threatlint.avit_orchestrator.cli"): (
+        "the package re-exports its own CLI for backward-compatible imports"
+    ),
+    ("threatlint.avit_resolve", "threatlint.avit_cli"): (
+        "facade: avit_resolve re-exports the AVIT commands tests patch"
+    ),
+    ("threatlint.dast", "threatlint.dast_cli"): "facade: dast re-exports its commands",
+    ("threatlint.github_app", "threatlint.github_app_cli"): (
+        "facade: github_app.cmd_github is github_app_cli.cmd_github (tests/test_auth_payloads.py)"
+    ),
+    ("threatlint.guard", "threatlint.guard.cli"): (
+        "the package re-exports its own CLI; public imports stay under threatlint.guard"
+    ),
+    ("threatlint.sctask", "threatlint.sctask_cli"): "facade: sctask re-exports its commands",
+    ("threatlint.semgrep_platform", "threatlint.semgrep_cli"): (
+        "facade: semgrep_platform re-exports its commands"
+    ),
+    ("threatlint.servicenow", "threatlint.servicenow_cli"): (
+        "facade: servicenow re-exports its commands"
+    ),
+}
+
+OPTIONAL_THIRD_PARTY: dict[tuple[str, str], str] = {
+    ("threatlint.abap_scanner", "yaml"): "optional: reads a YAML ruleset when PyYAML is installed",
+    ("threatlint.kernel.secret_store", "keyring"): "optional: the OS keyring when it is installed",
+}
+
+ENTRY_POINT_LOADER = ("threatlint.integrations", "_plugins")
+
+
+@pytest.fixture(scope="module")
+def sources() -> dict[str, str]:
+    """Every module under src/threatlint except data/, keyed by its POSIX path under src/."""
+    found = {}
+    for path in sorted((SRC / PACKAGE).rglob("*.py")):
+        relative = path.relative_to(SRC).as_posix()
+        if not relative.startswith(f"{PACKAGE}/data/"):
+            found[relative] = path.read_text(encoding="utf-8")
+    return found
+
+
+@pytest.fixture(scope="module")
+def graph(sources) -> Graph:
+    return build_graph(sources)
+
+
+@pytest.fixture(scope="module")
+def trees(sources) -> dict[str, tuple[str, ast.AST]]:
+    """Each module by name: its path and its syntax tree."""
+    return {
+        module_name(PurePosixPath(path))[0]: (f"src/{path}", ast.parse(text, path))
+        for path, text in sources.items()
+    }
+
+
+def test_given_src_threatlint_when_it_is_read_then_the_whole_package_is_in_the_graph(graph):
+    assert len(graph.edges) > 150
+    assert {"threatlint.cli", "threatlint.__main__", "threatlint.kernel.transport"} <= set(
+        graph.edges
+    )
+    assert not any(name.startswith("threatlint.data") for name in graph.edges)
+
+
+def test_given_the_eager_edges_when_cycles_are_computed_then_there_is_none(graph):
+    cycles = strongly_connected(graph.edges, eager_only=True)
+    lines = []
+    for cycle in cycles:
+        lines.append(f"Eager import cycle: {', '.join(sorted(cycle))}")
+        lines += [line for line in _cycle_edges(graph, cycle, cycle) if line.endswith("(eager)")]
+    assert not cycles, "\n".join(
+        [*lines, "Make one of these imports lazy, or move what both modules need."]
+    )
+
+
+def test_given_every_edge_when_cycles_are_computed_then_each_is_an_allowed_cycle(graph):
+    drift = cycle_drift(strongly_connected(graph.edges, eager_only=False), ALLOWED_CYCLES)
+    assert not drift, drift.message(graph)
+
+
+def test_given_the_kernel_and_tls_when_their_imports_are_read_then_nothing_from_threatlint_loads(
+    graph,
+):
+    kernel = [name for name in graph.edges if name.startswith(KERNEL)]
+    assert {"threatlint.tls", "threatlint.kernel.transport"} <= set(kernel)
+    found = [graph.where(name, target) for name in kernel for target in graph.edges[name]]
+    assert not found, "Kernel modules import only the standard library:\n" + "\n".join(found)
+
+
+def test_given_every_module_when_calls_are_read_then_none_imports_a_module_named_at_run_time(
+    trees,
+):
+    found = [
+        f"{path}:{line} {call}"
+        for path, tree in trees.values()
+        for line, call in computed_imports(tree)
+    ]
+    assert not found, "A computed import hides an edge from these rules:\n" + "\n".join(found)
+
+
+def test_given_every_module_when_entry_points_are_read_then_only_the_integrations_loader_reads_them(
+    trees,
+):
+    found = {
+        (name, function)
+        for name, (_path, tree) in trees.items()
+        for _l, function in dynamic_loaders(tree)
+    }
+    assert found == {ENTRY_POINT_LOADER}
+    _path, tree = trees[ENTRY_POINT_LOADER[0]]
+    loader = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == ENTRY_POINT_LOADER[1]
+    )
+    loads = [
+        node
+        for node in ast.walk(loader)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "load"
+    ]
+    assert len(loads) == 1, "the integrations loader calls .load() on each entry point once"
+
+
+def test_given_every_module_when_imports_are_read_then_no_third_party_module_loads_at_import(
+    trees,
+):
+    found = [
+        f"{path}:{line} import {top}"
+        for path, tree in trees.values()
+        for line, top, eager in third_party_imports(tree)
+        if eager
+    ]
+    assert not found, "Threatlint's runtime is the standard library only:\n" + "\n".join(found)
+
+
+def test_given_every_module_when_imports_are_read_then_each_optional_third_party_import_is_listed(
+    trees,
+):
+    found = {
+        (name, top)
+        for name, (_path, tree) in trees.items()
+        for _line, top, eager in third_party_imports(tree)
+        if not eager
+    }
+    drift = edge_drift(
+        found, OPTIONAL_THIRD_PARTY, "a third-party module is optional and loads on first use"
+    )
+    assert not drift, drift.message(name="OPTIONAL_THIRD_PARTY")
+
+
+def test_given_every_edge_when_read_then_only_main_imports_threatlint_cli(graph):
+    found = {
+        (source, target)
+        for source, targets in graph.edges.items()
+        for target in targets
+        if target == "threatlint.cli" and source != "threatlint.__main__"
+    }
+    drift = edge_drift(
+        found, ALLOWED_CLI_IMPORTERS, "only threatlint.__main__ imports threatlint.cli"
+    )
+    assert not drift, drift.message(graph, "ALLOWED_CLI_IMPORTERS")
+
+
+def test_given_every_edge_when_read_then_no_domain_module_imports_a_cli_module(graph):
+    found = {
+        (source, target)
+        for source, targets in graph.edges.items()
+        for target in targets
+        if is_cli(target) and not is_cli(source) and target != "threatlint.cli"
+    }
+    drift = edge_drift(
+        found, ALLOWED_FACADES, "a module outside the CLI layer imports no CLI module"
+    )
+    assert not drift, drift.message(graph, "ALLOWED_FACADES")
+
+
+def test_given_the_cli_exemptions_when_checked_then_each_names_an_existing_module(graph):
+    assert NOT_CLI <= set(graph.edges), "a renamed model runner leaves a stale NOT_CLI entry"
+
+
+def test_given_every_allowlist_when_read_then_each_entry_states_its_reason():
+    reasons = [entry.reason for entry in ALLOWED_CYCLES]
+    for table in (ALLOWED_CLI_IMPORTERS, ALLOWED_FACADES, OPTIONAL_THIRD_PARTY):
+        reasons += list(table.values())
+    assert all(reason.strip() and not reason.startswith("TODO") for reason in reasons)
+    assert all(list(entry.modules) == sorted(entry.modules) for entry in ALLOWED_CYCLES)
