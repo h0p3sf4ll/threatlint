@@ -1,9 +1,10 @@
 'use strict';
 
 /**
- * The decisions and texts of one AVIT false-positive review, with no I/O: how a stalled review, a report's
- * disposition and `avit resolve` output are read, how untrusted text is fenced in a prompt, and which history
- * entries and progress bucket an outcome gets. avit-batch.cjs runs the review; this module only decides.
+ * The decisions and texts of one AVIT false-positive review, with no I/O: what checkout, prepare-fix,
+ * prepare-tuning and `avit resolve` output mean, which follow-up or verdict comes next, the prompts (untrusted
+ * text stays fenced), and which history entries and progress bucket an outcome gets. avit-review.cjs runs the
+ * review; this module only decides.
  */
 
 const servicenow = require('./servicenow.cjs');
