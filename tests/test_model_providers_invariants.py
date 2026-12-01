@@ -412,6 +412,20 @@ def test_given_an_unknown_provider_from_a_programmatic_caller_when_cmd_run_or_da
     assert "sk-synthetic" not in capsys.readouterr().out
 
 
+def test_given_a_resolver_double_naming_no_registered_provider_when_cmd_run_dispatches_then_it_prints_the_error_and_returns_1(
+    runners, monkeypatch, tmp_path, capsys
+):
+    # The real resolver never returns such a name; a double does. cmd_run fails closed with the fixed message.
+    monkeypatch.setattr(
+        cli, "_resolve_provider", lambda args: ("opneai", OPENAI_URL, "sk-synthetic")
+    )
+    assert cli.cmd_run(_run_argv("openai", tmp_path)) == 1
+    assert runners == []
+    out = capsys.readouterr().out
+    assert out.endswith("ERROR: Unknown model provider.\n")
+    assert "sk-synthetic" not in out and "opneai" not in out
+
+
 def test_given_claude_code_and_an_explicit_key_when_resolved_then_the_key_is_dropped(capsys):
     assert run_context._resolve_provider(_args("claude-code", api_key="sk-synthetic")) == (
         "claude-code",

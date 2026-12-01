@@ -235,7 +235,11 @@ def cmd_run(args: argparse.Namespace) -> int:
     except (design_inputs.DesignInputError, OSError) as exc:
         print(_red(f"ERROR: Cannot load design inputs: {exc}"))
         return 1
-    spec = model_providers.get(provider)
+    spec = model_providers.find(provider)
+    if spec is None:
+        # The real resolvers return registered names only; anything else reaches no runner.
+        print(_red("ERROR: Unknown model provider."))
+        return 1
     user_msg += design_inputs.context(design, images_as_files=spec.images_as_files)
 
     model = _default_run_model(provider, getattr(args, "model", ""))
