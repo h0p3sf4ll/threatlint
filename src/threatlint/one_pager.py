@@ -455,14 +455,15 @@ def _bottom_line(
     return compose() or "The inspected code supports the reported finding."
 
 
-def summary(report: str, avit: str = "", finding_id: str = "") -> dict:
-    """The page model for one finding: what the one-pager says, independent of layout."""
-    findings = _findings(report)
-    if not findings:
-        raise NoFindings("The report has no structured finding to summarize")
-    finding = _select(report, findings, avit, finding_id)
+def _report_head(report: str) -> str:
+    """The report's text before its first second-level heading (at most 2,000 characters without one)."""
+    return report[: report.find("\n## ")] if "\n## " in report else report[:2000]
+
+
+def _facts(report: str, finding: dict, avit: str) -> dict:
+    """The 15 facts every page shows, whatever the verdict: identity, labels, place and the code reviewed."""
     body = finding["body"]
-    head = report[: report.find("\n## ")] if "\n## " in report else report[:2000]
+    head = _report_head(report)
     repository = re.search(r"^# [^:\n]+:\s*(.+)$", report, re.M)
     disposition = _field(body, "Disposition").upper()
     false_positive = disposition.startswith("FALSE")
@@ -496,7 +497,7 @@ def summary(report: str, avit: str = "", finding_id: str = "") -> dict:
         ),
         "",
     )
-    page = {
+    return {
         "false_positive": false_positive,
         "disposition": disposition or "REPORTED FINDING",
         "id": finding["id"],
@@ -515,6 +516,18 @@ def summary(report: str, avit: str = "", finding_id: str = "") -> dict:
         "reviewed": _field(head, "Date") or date.today().isoformat(),
         "code": _clip_code(snippet, 12) if snippet else [],
     }
+
+
+def summary(report: str, avit: str = "", finding_id: str = "") -> dict:
+    """The page model for one finding: what the one-pager says, independent of layout."""
+    findings = _findings(report)
+    if not findings:
+        raise NoFindings("The report has no structured finding to summarize")
+    finding = _select(report, findings, avit, finding_id)
+    body = finding["body"]
+    head = _report_head(report)
+    page = _facts(report, finding, avit)
+    false_positive, location = page["false_positive"], page["location"]
     if false_positive:
         safe = _section(body, "Verified Safe Behavior")
         where = f" at {Path(location).name}" if location else ""

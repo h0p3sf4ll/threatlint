@@ -447,3 +447,79 @@ def test_given_both_pdf_writers_when_their_glyph_tables_are_read_then_they_are_i
         assert ours[name] == theirs[name], name
     assert ours["_HELVETICA"] == one_pager._HELVETICA
     assert ours["_HELVETICA_BOLD"] == one_pager._HELVETICA_BOLD
+
+
+# -- Specs: the facts every page shares ------------------------------------------------------------
+
+
+def _finding_report(fields: str, head: str = "", evidence: str = "") -> str:
+    return (
+        f"# Finding Review: Synthetic Repository\n{head}\n## TIER 2 - DETAILED FINDINGS\n\n"
+        f"#### [FP-001] - Synthetic finding title\n\n{fields}\n\n{evidence}\n"
+    )
+
+
+def _facts_of(report: str, avit: str = "") -> dict:
+    return one_pager._facts(report, one_pager._findings(report)[0], avit)
+
+
+def test_given_a_report_with_a_second_level_heading_when_its_head_is_taken_then_it_ends_there():
+    assert (
+        one_pager._report_head("# Review\n**Date**: x\n## TIER 2\nbody") == "# Review\n**Date**: x"
+    )
+
+
+def test_given_a_report_without_a_second_level_heading_when_its_head_is_taken_then_it_is_2000_chars():
+    report = "# Review\n" + "x" * 3000
+    assert one_pager._report_head(report) == report[:2000]
+
+
+@pytest.mark.parametrize("case", sorted(CASES))
+def test_given_each_golden_report_when_its_facts_are_taken_then_they_are_the_goldens_common_keys(
+    case,
+):
+    report, avit, finding_id = CASES[case]
+    finding = one_pager._select(report, one_pager._findings(report), avit, finding_id)
+    facts = one_pager._facts(report, finding, avit)
+    assert list(facts) == COMMON_KEYS
+    expected = _golden(case)["page"]
+    assert json.loads(json.dumps(facts)) == {key: expected[key] for key in COMMON_KEYS}
+
+
+def test_given_the_live_shape_without_an_avit_when_its_facts_are_taken_then_the_avit_comes_from_it():
+    facts = _facts_of(LIVE_SHAPE)
+    assert facts["avit"] == AVIT
+    assert not {"bottom_line", "left", "right", "fix", "fix_kind", "footer"} & set(facts)
+
+
+def test_given_an_original_finding_list_when_its_facts_are_taken_then_avit_rule_and_place_are_split():
+    facts = _facts_of(
+        _finding_report("**Original finding**: AVIT0000001; semgrep; app.rules.sqli; src/a.py:10")
+    )
+    assert (facts["avit"], facts["rule"], facts["location"]) == (
+        "AVIT0000001",
+        "app.rules.sqli",
+        "src/a.py:10",
+    )
+
+
+def test_given_no_original_location_when_its_facts_are_taken_then_evidence_then_location_field_is_used():
+    cited = _finding_report(
+        "**Location**: `src/c.py:1`", evidence="**Evidence**: Read `src/b.cs:87-94` first."
+    )
+    assert _facts_of(cited)["location"] == "src/b.cs:87-94"
+    assert _facts_of(_finding_report("**Location**: `src/c.py:1`"))["location"] == "src/c.py:1"
+
+
+def test_given_a_dated_or_undated_head_when_its_facts_are_taken_then_reviewed_is_that_date_or_today():
+    assert _facts_of(_finding_report("**Severity**: LOW"))["reviewed"] == "2026-11-29"
+    dated = _finding_report("**Severity**: LOW", head="**Date**: 2026-10-17\n")
+    assert _facts_of(dated)["reviewed"] == "2026-10-17"
+
+
+def test_given_sparse_labels_when_its_facts_are_taken_then_defaults_fill_severity_and_disposition():
+    facts = _facts_of(_finding_report("**Severity**: High."))
+    assert (facts["severity"], facts["confidence"]) == ("HIGH", "")
+    facts = _facts_of(_finding_report("**Owner**: Platform"))
+    assert facts["severity"] == "UNSPECIFIED"
+    assert (facts["disposition"], facts["false_positive"]) == ("REPORTED FINDING", False)
