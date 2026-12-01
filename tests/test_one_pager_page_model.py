@@ -4,8 +4,9 @@ Each golden under tests/fixtures/py-one-pager-pages records, for one report shap
 that summary() returns (as JSON), its key order, the decompressed content stream with one PDF
 operator per line, and the /Info dictionary that carries the PDF title. Report text comes from
 findings, tickets and model output, which are untrusted, so one case is hostile: parentheses,
-backslashes, a carriage return and PDF operators in the title, the location, the code and the
-disposition. Today is fixed, so an undated review draws the same page on every day, and every
+backslashes and PDF operators in the title, the location, the code and the disposition, and a
+carriage return in the location only, on purpose: the location is drawn as written, while the title
+passes through _prose, which turns a carriage return into a space. Today is fixed, so an undated review draws the same page on every day, and every
 fixture is read with its line endings normalised.
 """
 
