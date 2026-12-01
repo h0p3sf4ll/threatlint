@@ -274,6 +274,79 @@ describe('Feature: servicenow.cjs adds no module to Workbench start-up', () => {
   });
 });
 
+/** The modules that servicenow.cjs loads on the first call of one of its functions. */
+const SERVICENOW_FAMILY = [
+  'lib/parameter-store.cjs',
+  'lib/semgrep-preflight.cjs',
+  'lib/servicenow-attachments.cjs',
+  'lib/servicenow-avit-import.cjs',
+  'lib/servicenow-client.cjs',
+  'lib/servicenow-credentials.cjs',
+  'lib/servicenow-metrics.cjs',
+  'lib/servicenow-queries.cjs',
+  'lib/servicenow-records.cjs',
+  'lib/servicenow-resolve.cjs',
+];
+
+/** Child code: which modules of the ServiceNow family are in require.cache. */
+const FAMILY_LOADED = `
+  const familyLoaded = () =>
+    Object.keys(require.cache)
+      .map(file => file.split(String.fromCharCode(92)).join('/'))
+      .filter(file => ${JSON.stringify(SERVICENOW_FAMILY)}.some(name => file.endsWith('/' + name)))
+      .map(file => 'lib/' + file.split('/lib/').pop())
+      .sort();
+`;
+
+describe('Feature: the ServiceNow family loads on first use', () => {
+  it('Scenario: Given a fresh process, when servicenow.cjs is required and a sync function is called, then only the modules behind that function load and its error is still thrown synchronously', t => {
+    const { seen } = runChild(
+      t,
+      `${FAMILY_LOADED}
+        const servicenow = require('./lib/servicenow.cjs');
+        const before = familyLoaded();
+        let message = null;
+        try {
+          servicenow.validateAggregateFilters({ bad: 1 });
+        } catch (error) {
+          message = error.message;
+        }
+        console.log(JSON.stringify({ before, message, after: familyLoaded() }));
+        process.exit(0);
+      `,
+      inMemory,
+    );
+    assert.deepEqual(seen, {
+      before: [],
+      message: 'Unsupported AVIT filter: bad',
+      after: [
+        'lib/servicenow-client.cjs',
+        'lib/servicenow-queries.cjs',
+        'lib/servicenow-records.cjs',
+      ],
+    });
+  });
+
+  for (const name of SERVICENOW_FAMILY) {
+    it(`Scenario: Given a fresh process, when ${name} is required before servicenow.cjs, then it loads and exports functions`, t => {
+      const { seen } = runChild(
+        t,
+        `
+          const loaded = require(${JSON.stringify(`./${name}`)});
+          console.log(JSON.stringify(Object.entries(loaded).map(([key, value]) => [key, typeof value])));
+          process.exit(0);
+        `,
+        inMemory,
+      );
+      assert.ok(seen.length > 0, `${name} exports something`);
+      assert.ok(
+        seen.some(([, type]) => type === 'function'),
+        `${name} exports a function`,
+      );
+    });
+  }
+});
+
 describe('Feature: requiring server.js builds the default Workbench (pinned as it is today)', () => {
   it('Scenario: Given a script outside node --test, when it only requires server.js, then the state directory is created', t => {
     const { decoy, seen } = runChild(
