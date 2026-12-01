@@ -1,0 +1,487 @@
+{
+ "keys": [
+  "false_positive",
+  "disposition",
+  "id",
+  "title",
+  "avit",
+  "severity",
+  "confidence",
+  "basis",
+  "owner",
+  "effort",
+  "repository",
+  "location",
+  "rule",
+  "reviewed",
+  "code",
+  "bottom_line",
+  "left",
+  "fix",
+  "fix_kind",
+  "right",
+  "footer"
+ ],
+ "page": {
+  "false_positive": false,
+  "disposition": "TRUE POSITIVE) /S /JAVASCRIPT (X",
+  "id": "FP-001",
+  "title": "A) Tj ET BT /F1 99 Tf (b \\ c",
+  "avit": "AVIT000000000000666",
+  "severity": "CRITICAL",
+  "confidence": "CONFIRMED",
+  "basis": "",
+  "owner": "Team (x) \\ y",
+  "effort": "",
+  "repository": "Synthetic (PDF) \\ Service",
+  "location": "src/a.py:10\r) Tj ET BT (x",
+  "rule": "synthetic.pdf-injection",
+  "reviewed": "2026-11-29",
+  "code": [
+   "cmd = \"\\) Tj ET (\" + name",
+   "draw(cmd)"
+  ],
+  "bottom_line": "Confirmed critical-severity finding at a.py:10\r) Tj ET BT (x: A) Tj ET BT /F1 99 Tf (b \\ c. An attacker can close the string with ) Tj and draw text such as (PAID) on the page. Fix: escape every parenthesis and backslash before drawing (code below).",
+  "left": [
+   [
+    "What is at risk",
+    "\u2022 An attacker can close the string with ) Tj and draw text such as (PAID) on the page."
+   ],
+   [
+    "Why this is a true positive",
+    ""
+   ]
+  ],
+  "fix": [
+   "-cmd = \"\\) Tj ET (\" + name",
+   "+cmd = name.replace(\"(\", \"\\\\(\")"
+  ],
+  "fix_kind": "diff",
+  "right": [
+   [
+    "How to apply the fix",
+    "Escape every parenthesis and backslash before drawing."
+   ],
+   [
+    "Done when",
+    ""
+   ],
+   [
+    "Tests to add (not run)",
+    ""
+   ]
+  ],
+  "footer": "Analysis only: no code was changed and the proposed tests were not run."
+ },
+ "info": "<< /Title (AVIT000000000000666 True Positive\\) /S /Javascript \\(X summary) /Producer (Threatlint) >>",
+ "stream": [
+  [
+   "BT",
+   "/F2 7.40 Tf",
+   "0.110 0.150 0.130 rg",
+   "1.10 Tc",
+   "40.00 748.08 Td",
+   "(THREATLINT) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 7.40 Tf",
+   "0.330 0.400 0.360 rg",
+   "0.70 Tc",
+   "103.35 748.08 Td",
+   "(\u00b7   FINDING REVIEW SUMMARY) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 9.00 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "476.44 747.80 Td",
+   "(AVIT000000000000666) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 740.40 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 17.00 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 716.40 Td",
+   "(A\\) Tj ET BT /F1 99 Tf \\(b \\\\ c) Tj",
+   "ET"
+  ],
+  [
+   "0.700 0.150 0.120 rg",
+   "40.00 683.26 203.57 20.00 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 9.40 Tf",
+   "1.000 1.000 1.000 rg",
+   "0.60 Tc",
+   "51.00 690.14 Td",
+   "(TRUE POSITIVE\\) /S /JAVASCRIPT \\(X) Tj",
+   "ET"
+  ],
+  [
+   "0.965 0.973 0.969 rg",
+   "252.57 685.26 86.22 16.00 re",
+   "f"
+  ],
+  [
+   "0.800 0.850 0.820 RG",
+   "0.60 w",
+   "252.57 685.26 86.22 16.00 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F1 7.80 Tf",
+   "0.200 0.260 0.230 rg",
+   "0.00 Tc",
+   "260.57 690.42 Td",
+   "(Severity \u00b7 CRITICAL) Tj",
+   "ET"
+  ],
+  [
+   "0.965 0.973 0.969 rg",
+   "345.78 685.26 109.19 16.00 re",
+   "f"
+  ],
+  [
+   "0.800 0.850 0.820 RG",
+   "0.60 w",
+   "345.78 685.26 109.19 16.00 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F1 7.80 Tf",
+   "0.200 0.260 0.230 rg",
+   "0.00 Tc",
+   "353.78 690.42 Td",
+   "(Confidence \u00b7 CONFIRMED) Tj",
+   "ET"
+  ],
+  [
+   "0.984 0.937 0.933 rg",
+   "40.00 606.03 532.00 66.23 re",
+   "f"
+  ],
+  [
+   "0.700 0.150 0.120 rg",
+   "40.00 606.03 3.20 66.23 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 6.80 Tf",
+   "0.700 0.150 0.120 rg",
+   "0.90 Tc",
+   "55.00 657.82 Td",
+   "(BOTTOM LINE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 10.20 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "55.00 644.10 Td",
+   "(Confirmed critical-severity finding at a.py:10\\) Tj ET BT \\(x: A\\) Tj ET BT /F1 99 Tf \\(b \\\\ c. An attacker can close) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 10.20 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "55.00 630.02 Td",
+   "(the string with \\) Tj and draw text such as \\(PAID\\) on the page. Fix: escape every parenthesis and backslash) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 10.20 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "55.00 615.95 Td",
+   "(before drawing \\(code below\\).) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "40.00 588.83 Td",
+   "(REPOSITORY) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 577.39 Td",
+   "(Synthetic \\(PDF\\) \\\\ Service) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "222.67 588.83 Td",
+   "(LOCATION) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "222.67 577.39 Td",
+   "(src/a.py:10\\) Tj ET BT \\(x) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "405.33 588.83 Td",
+   "(SCANNER RULE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "405.33 577.39 Td",
+   "(synthetic.pdf-injection) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "40.00 561.23 Td",
+   "(SUGGESTED OWNER) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 549.79 Td",
+   "(Team \\(x\\) \\\\ y) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "222.67 561.23 Td",
+   "(EFFORT) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "222.67 549.79 Td",
+   "(\u2014) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "405.33 561.23 Td",
+   "(REVIEWED) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "405.33 549.79 Td",
+   "(2026-11-29) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 536.23 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "40.00 519.23 Td",
+   "(WHAT IS AT RISK) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 504.95 Td",
+   "(\u2022 An attacker can close the string with \\) Tj and draw text such as) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 492.74 Td",
+   "(\\(PAID\\) on the page.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "40.00 470.81 Td",
+   "(CODE REVIEWED \u00b7 A.PY:10\\) TJ ET BT \\(X) Tj",
+   "ET"
+  ],
+  [
+   "0.953 0.961 0.957 rg",
+   "40.00 433.24 257.00 30.16 re",
+   "f"
+  ],
+  [
+   "0.870 0.900 0.880 RG",
+   "0.50 w",
+   "40.00 433.24 257.00 30.16 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 452.73 Td",
+   "(cmd = \"\\\\\\) Tj ET \\(\" + name) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 442.65 Td",
+   "(draw\\(cmd\\)) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "315.00 519.23 Td",
+   "(PROPOSED FIX \\(NOT APPLIED\\)) Tj",
+   "ET"
+  ],
+  [
+   "0.953 0.961 0.957 rg",
+   "315.00 481.67 257.00 30.16 re",
+   "f"
+  ],
+  [
+   "0.870 0.900 0.880 RG",
+   "0.50 w",
+   "315.00 481.67 257.00 30.16 re",
+   "S"
+  ],
+  [
+   "0.984 0.902 0.894 rg",
+   "315.50 497.95 256.00 10.08 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.600 0.130 0.100 rg",
+   "0.00 Tc",
+   "321.00 501.15 Td",
+   "(-cmd = \"\\\\\\) Tj ET \\(\" + name) Tj",
+   "ET"
+  ],
+  [
+   "0.890 0.953 0.918 rg",
+   "315.50 487.87 256.00 10.08 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.080 0.390 0.260 rg",
+   "0.00 Tc",
+   "321.00 491.07 Td",
+   "(+cmd = name.replace\\(\"\\(\", \"\\\\\\\\\\(\"\\)) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "315.00 465.07 Td",
+   "(HOW TO APPLY THE FIX) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 450.79 Td",
+   "(Escape every parenthesis and backslash before drawing.) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 49.00 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F1 6.80 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.00 Tc",
+   "40.00 37.16 Td",
+   "(Analysis only: no code was changed and the proposed tests were not run.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.80 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.00 Tc",
+   "383.77 37.16 Td",
+   "(Full evidence: PDF review attached to AVIT000000000000666) Tj",
+   "ET"
+  ]
+ ]
+}

@@ -1,0 +1,375 @@
+{
+ "keys": [
+  "false_positive",
+  "disposition",
+  "id",
+  "title",
+  "avit",
+  "severity",
+  "confidence",
+  "basis",
+  "owner",
+  "effort",
+  "repository",
+  "location",
+  "rule",
+  "reviewed",
+  "code",
+  "bottom_line",
+  "left",
+  "fix",
+  "right",
+  "footer"
+ ],
+ "page": {
+  "false_positive": true,
+  "disposition": "FALSE POSITIVE",
+  "id": "FP-001",
+  "title": "Scanner flags a constant command list",
+  "avit": "",
+  "severity": "LOW",
+  "confidence": "CONFIRMED",
+  "basis": "",
+  "owner": "",
+  "effort": "",
+  "repository": "Synthetic Build Tools",
+  "location": "tools/build.py:7",
+  "rule": "synthetic.command-injection",
+  "reviewed": "2026-11-29",
+  "code": [],
+  "bottom_line": "The inspected code does not support the scanner's claim.",
+  "left": [
+   [
+    "Why it is not exploitable",
+    ""
+   ],
+   [
+    "Decisive evidence",
+    "The command is a literal list with no caller input."
+   ]
+  ],
+  "fix": [],
+  "right": [
+   [
+    "Scanner follow-up",
+    "Exclude literal argument lists from the rule."
+   ],
+   [
+    "Blast radius of any suppression",
+    ""
+   ],
+   [
+    "Before a rule change",
+    ""
+   ]
+  ],
+  "footer": "No vulnerability was confirmed. Any scanner suppression requires validated fixtures and scanner-owner approval."
+ },
+ "info": "<< /Title (FP-001 False Positive summary) /Producer (Threatlint) >>",
+ "stream": [
+  [
+   "BT",
+   "/F2 7.40 Tf",
+   "0.110 0.150 0.130 rg",
+   "1.10 Tc",
+   "40.00 748.08 Td",
+   "(THREATLINT) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 7.40 Tf",
+   "0.330 0.400 0.360 rg",
+   "0.70 Tc",
+   "103.35 748.08 Td",
+   "(\u00b7   FINDING REVIEW SUMMARY) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 9.00 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "542.49 747.80 Td",
+   "(FP-001) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 740.40 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 17.00 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 716.40 Td",
+   "(Scanner flags a constant command list) Tj",
+   "ET"
+  ],
+  [
+   "0.120 0.480 0.330 rg",
+   "40.00 683.26 106.59 20.00 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 9.40 Tf",
+   "1.000 1.000 1.000 rg",
+   "0.60 Tc",
+   "51.00 690.14 Td",
+   "(FALSE POSITIVE) Tj",
+   "ET"
+  ],
+  [
+   "0.965 0.973 0.969 rg",
+   "155.59 685.26 68.45 16.00 re",
+   "f"
+  ],
+  [
+   "0.800 0.850 0.820 RG",
+   "0.60 w",
+   "155.59 685.26 68.45 16.00 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F1 7.80 Tf",
+   "0.200 0.260 0.230 rg",
+   "0.00 Tc",
+   "163.59 690.42 Td",
+   "(Severity \u00b7 LOW) Tj",
+   "ET"
+  ],
+  [
+   "0.965 0.973 0.969 rg",
+   "231.04 685.26 109.19 16.00 re",
+   "f"
+  ],
+  [
+   "0.800 0.850 0.820 RG",
+   "0.60 w",
+   "231.04 685.26 109.19 16.00 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F1 7.80 Tf",
+   "0.200 0.260 0.230 rg",
+   "0.00 Tc",
+   "239.04 690.42 Td",
+   "(Confidence \u00b7 CONFIRMED) Tj",
+   "ET"
+  ],
+  [
+   "0.933 0.965 0.949 rg",
+   "40.00 634.18 532.00 38.08 re",
+   "f"
+  ],
+  [
+   "0.120 0.480 0.330 rg",
+   "40.00 634.18 3.20 38.08 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 6.80 Tf",
+   "0.120 0.480 0.330 rg",
+   "0.90 Tc",
+   "55.00 657.82 Td",
+   "(BOTTOM LINE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 10.20 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "55.00 644.10 Td",
+   "(The inspected code does not support the scanner's claim.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "40.00 616.98 Td",
+   "(REPOSITORY) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 605.54 Td",
+   "(Synthetic Build Tools) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "222.67 616.98 Td",
+   "(LOCATION) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "222.67 605.54 Td",
+   "(tools/build.py:7) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "405.33 616.98 Td",
+   "(SCANNER RULE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "405.33 605.54 Td",
+   "(synthetic.command-injection) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "40.00 589.38 Td",
+   "(SUGGESTED OWNER) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 577.94 Td",
+   "(\u2014) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "222.67 589.38 Td",
+   "(EFFORT) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "222.67 577.94 Td",
+   "(\u2014) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "405.33 589.38 Td",
+   "(REVIEWED) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "405.33 577.94 Td",
+   "(2026-11-29) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 564.38 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "40.00 547.38 Td",
+   "(DECISIVE EVIDENCE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 533.10 Td",
+   "(The command is a literal list with no caller input.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "315.00 547.38 Td",
+   "(SCANNER FOLLOW-UP) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 533.10 Td",
+   "(Exclude literal argument lists from the rule.) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 57.60 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F1 6.80 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.00 Tc",
+   "40.00 45.76 Td",
+   "(No vulnerability was confirmed. Any scanner suppression requires validated fixtures and) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.80 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.00 Tc",
+   "40.00 37.16 Td",
+   "(scanner-owner approval.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.80 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.00 Tc",
+   "424.98 45.76 Td",
+   "(Full evidence: PDF review attached to the record) Tj",
+   "ET"
+  ]
+ ]
+}

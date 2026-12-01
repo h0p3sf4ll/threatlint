@@ -1,0 +1,716 @@
+{
+ "keys": [
+  "false_positive",
+  "disposition",
+  "id",
+  "title",
+  "avit",
+  "severity",
+  "confidence",
+  "basis",
+  "owner",
+  "effort",
+  "repository",
+  "location",
+  "rule",
+  "reviewed",
+  "code",
+  "bottom_line",
+  "left",
+  "fix",
+  "fix_kind",
+  "right",
+  "footer"
+ ],
+ "page": {
+  "false_positive": false,
+  "disposition": "TRUE POSITIVE",
+  "id": "FP-001",
+  "title": "Customer lookup builds SQL from request input",
+  "avit": "",
+  "severity": "HIGH",
+  "confidence": "CONFIRMED",
+  "basis": "",
+  "owner": "API engineering",
+  "effort": "Small; one query and focused regression tests",
+  "repository": "Example Payments API",
+  "location": "example/api/customers.py:41-44",
+  "rule": "example.sql-query-construction",
+  "reviewed": "2026-10-17",
+  "code": [
+   "customer_id = request.args[\"id\"]",
+   "query = f\"SELECT id, name FROM customers WHERE id = '{customer_id}'\"",
+   "row = connection.execute(query).fetchone()"
+  ],
+  "bottom_line": "Confirmed high-severity finding at customers.py:41-44: customer lookup builds SQL from request input. In this fictional SQLite handler, a request-controlled identifier becomes part of SQL syntax rather than a bound value. Fix: apply the proposed code change on this page.",
+  "left": [
+   [
+    "What is at risk",
+    "In this fictional SQLite handler, a request-controlled identifier becomes part of SQL syntax rather than a bound value. Authentication does not prevent a legitimate user from manipulating that value. The query must preserve both authorization and data/value separation."
+   ],
+   [
+    "Why this is a true positive",
+    "altering predicates can change which records are returned. An upstream identifier validator is not shown in this example. Parameter binding addresses the demonstrated query-construction defect; tenant/object authorization must still be enforced separately."
+   ]
+  ],
+  "fix": [
+   "-query = f\"SELECT id, name FROM customers WHERE id = '{customer_id}'\"",
+   "-row = connection.execute(query).fetchone()",
+   "+query = \"SELECT id, name FROM customers WHERE id = ?\"",
+   "+row = connection.execute(query, (customer_id,)).fetchone()"
+  ],
+  "fix_kind": "diff",
+  "right": [
+   [
+    "How to apply the fix",
+    ""
+   ],
+   [
+    "Done when",
+    "Code review confirms binding on every equivalent lookup path; the positive, negative, and tenant-isolation tests pass; and the original scanner finding is re-evaluated against the patched revision. A suggested patch alone is not closure evidence."
+   ],
+   [
+    "Tests to add (not run)",
+    "Using an isolated SQLite fixture, verify that a known identifier returns only its expected row; an unknown identifier returns no row; punctuation and SQL-looking values remain literal values; and cross-tenant requests are rejected by the authorization layer."
+   ]
+  ],
+  "footer": "Analysis only: no code was changed and the proposed tests were not run."
+ },
+ "info": "<< /Title (FP-001 True Positive summary) /Producer (Threatlint) >>",
+ "stream": [
+  [
+   "BT",
+   "/F2 7.40 Tf",
+   "0.110 0.150 0.130 rg",
+   "1.10 Tc",
+   "40.00 748.08 Td",
+   "(THREATLINT) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 7.40 Tf",
+   "0.330 0.400 0.360 rg",
+   "0.70 Tc",
+   "103.35 748.08 Td",
+   "(\u00b7   FINDING REVIEW SUMMARY) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 9.00 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "542.49 747.80 Td",
+   "(FP-001) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 740.40 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 17.00 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 716.40 Td",
+   "(Customer lookup builds SQL from request input) Tj",
+   "ET"
+  ],
+  [
+   "0.700 0.150 0.120 rg",
+   "40.00 683.26 100.76 20.00 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 9.40 Tf",
+   "1.000 1.000 1.000 rg",
+   "0.60 Tc",
+   "51.00 690.14 Td",
+   "(TRUE POSITIVE) Tj",
+   "ET"
+  ],
+  [
+   "0.965 0.973 0.969 rg",
+   "149.76 685.26 70.18 16.00 re",
+   "f"
+  ],
+  [
+   "0.800 0.850 0.820 RG",
+   "0.60 w",
+   "149.76 685.26 70.18 16.00 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F1 7.80 Tf",
+   "0.200 0.260 0.230 rg",
+   "0.00 Tc",
+   "157.76 690.42 Td",
+   "(Severity \u00b7 HIGH) Tj",
+   "ET"
+  ],
+  [
+   "0.965 0.973 0.969 rg",
+   "226.94 685.26 109.19 16.00 re",
+   "f"
+  ],
+  [
+   "0.800 0.850 0.820 RG",
+   "0.60 w",
+   "226.94 685.26 109.19 16.00 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F1 7.80 Tf",
+   "0.200 0.260 0.230 rg",
+   "0.00 Tc",
+   "234.94 690.42 Td",
+   "(Confidence \u00b7 CONFIRMED) Tj",
+   "ET"
+  ],
+  [
+   "0.984 0.937 0.933 rg",
+   "40.00 606.03 532.00 66.23 re",
+   "f"
+  ],
+  [
+   "0.700 0.150 0.120 rg",
+   "40.00 606.03 3.20 66.23 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 6.80 Tf",
+   "0.700 0.150 0.120 rg",
+   "0.90 Tc",
+   "55.00 657.82 Td",
+   "(BOTTOM LINE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 10.20 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "55.00 644.10 Td",
+   "(Confirmed high-severity finding at customers.py:41-44: customer lookup builds SQL from request input. In this) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 10.20 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "55.00 630.02 Td",
+   "(fictional SQLite handler, a request-controlled identifier becomes part of SQL syntax rather than a bound value.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 10.20 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "55.00 615.95 Td",
+   "(Fix: apply the proposed code change on this page.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "40.00 588.83 Td",
+   "(REPOSITORY) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 577.39 Td",
+   "(Example Payments API) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "222.67 588.83 Td",
+   "(LOCATION) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "222.67 577.39 Td",
+   "(example/api/customers.py:41-44) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "405.33 588.83 Td",
+   "(SCANNER RULE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "405.33 577.39 Td",
+   "(example.sql-query-construction) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "40.00 561.23 Td",
+   "(SUGGESTED OWNER) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 549.79 Td",
+   "(API engineering) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "222.67 561.23 Td",
+   "(EFFORT) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "222.67 549.79 Td",
+   "(Small; one query and focused regression) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "222.67 539.19 Td",
+   "(tests) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "405.33 561.23 Td",
+   "(REVIEWED) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "405.33 549.79 Td",
+   "(2026-10-17) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 525.63 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "40.00 508.63 Td",
+   "(WHAT IS AT RISK) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 494.35 Td",
+   "(In this fictional SQLite handler, a request-controlled identifier) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 482.14 Td",
+   "(becomes part of SQL syntax rather than a bound value.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 469.93 Td",
+   "(Authentication does not prevent a legitimate user from) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 457.72 Td",
+   "(manipulating that value. The query must preserve both) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 445.50 Td",
+   "(authorization and data/value separation.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "40.00 423.57 Td",
+   "(WHY THIS IS A TRUE POSITIVE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 409.29 Td",
+   "(altering predicates can change which records are returned. An) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 397.08 Td",
+   "(upstream identifier validator is not shown in this example.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 384.87 Td",
+   "(Parameter binding addresses the demonstrated query-construction) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 372.66 Td",
+   "(defect; tenant/object authorization must still be enforced) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 360.44 Td",
+   "(separately.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "40.00 338.51 Td",
+   "(CODE REVIEWED \u00b7 CUSTOMERS.PY:41-44) Tj",
+   "ET"
+  ],
+  [
+   "0.953 0.961 0.957 rg",
+   "40.00 280.78 257.00 50.33 re",
+   "f"
+  ],
+  [
+   "0.870 0.900 0.880 RG",
+   "0.50 w",
+   "40.00 280.78 257.00 50.33 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 320.43 Td",
+   "(customer_id = request.args[\"id\"]) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 310.35 Td",
+   "(query = f\"SELECT id, name FROM customers WHERE id =) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 300.27 Td",
+   "(  '{customer_id}'\") Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 290.19 Td",
+   "(row = connection.execute\\(query\\).fetchone\\(\\)) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "315.00 508.63 Td",
+   "(PROPOSED FIX \\(NOT APPLIED\\)) Tj",
+   "ET"
+  ],
+  [
+   "0.953 0.961 0.957 rg",
+   "315.00 430.74 257.00 70.49 re",
+   "f"
+  ],
+  [
+   "0.870 0.900 0.880 RG",
+   "0.50 w",
+   "315.00 430.74 257.00 70.49 re",
+   "S"
+  ],
+  [
+   "0.984 0.902 0.894 rg",
+   "315.50 487.35 256.00 10.08 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.600 0.130 0.100 rg",
+   "0.00 Tc",
+   "321.00 490.55 Td",
+   "(-query = f\"SELECT id, name FROM customers WHERE id =) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "321.00 480.47 Td",
+   "(  '{customer_id}'\") Tj",
+   "ET"
+  ],
+  [
+   "0.984 0.902 0.894 rg",
+   "315.50 467.19 256.00 10.08 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.600 0.130 0.100 rg",
+   "0.00 Tc",
+   "321.00 470.39 Td",
+   "(-row = connection.execute\\(query\\).fetchone\\(\\)) Tj",
+   "ET"
+  ],
+  [
+   "0.890 0.953 0.918 rg",
+   "315.50 457.10 256.00 10.08 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.080 0.390 0.260 rg",
+   "0.00 Tc",
+   "321.00 460.31 Td",
+   "(+query = \"SELECT id, name FROM customers WHERE id = ?\") Tj",
+   "ET"
+  ],
+  [
+   "0.890 0.953 0.918 rg",
+   "315.50 447.02 256.00 10.08 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.080 0.390 0.260 rg",
+   "0.00 Tc",
+   "321.00 450.22 Td",
+   "(+row = connection.execute\\(query, \\(customer_id,\\)\\).) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "321.00 440.14 Td",
+   "(  fetchone\\(\\)) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "315.00 414.14 Td",
+   "(DONE WHEN) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 399.86 Td",
+   "(Code review confirms binding on every equivalent lookup path; the) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 387.65 Td",
+   "(positive, negative, and tenant-isolation tests pass; and the original) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 375.44 Td",
+   "(scanner finding is re-evaluated against the patched revision. A) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 363.22 Td",
+   "(suggested patch alone is not closure evidence.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "315.00 341.29 Td",
+   "(TESTS TO ADD \\(NOT RUN\\)) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 327.01 Td",
+   "(Using an isolated SQLite fixture, verify that a known identifier) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 314.80 Td",
+   "(returns only its expected row; an unknown identifier returns no row;) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 302.59 Td",
+   "(punctuation and SQL-looking values remain literal values; and) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 290.38 Td",
+   "(cross-tenant requests are rejected by the authorization layer.) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 49.00 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F1 6.80 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.00 Tc",
+   "40.00 37.16 Td",
+   "(Analysis only: no code was changed and the proposed tests were not run.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.80 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.00 Tc",
+   "424.98 37.16 Td",
+   "(Full evidence: PDF review attached to the record) Tj",
+   "ET"
+  ]
+ ]
+}

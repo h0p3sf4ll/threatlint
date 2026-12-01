@@ -339,24 +339,9 @@ def test_nothing_on_the_page_overlaps_or_leaves_the_margins(which):
     if which == "live":
         report = LIVE_SHAPE
     elif which == "stress":
-        report = (
-            LIVE_SHAPE.replace(
-                "SQL injection in LedgerController.Index: request region is formatted into SQL text through a static field",
-                "SQL injection in LedgerController.Index and ValidationLedger.Export: request region and validated flags are formatted "
-                "into SQL text through static fields shared across every user's requests",
-            )
-            .replace(
-                "webApp/Contoso_Ledger_LATEST_PROD/Controllers/LedgerController.cs:96",
-                "webApp/CONTOSO_LEDGER_WEBAPPLICATION_LATEST_PRODUCTION_RELEASE/Controllers/Finance/LedgerController.cs:96",
-            )
-            .replace(
-                "csharp.dotnet-core.sqli.systemdata-taint.systemdata-taint",
-                "csharp.dotnet-core.security.audit.sqli.systemdata-taint-with-static-field-propagation.systemdata-taint",
-            )
-            .replace(
-                "**Decision basis**: Supported by inspected evidence (not a conservative default)",
-                "**Decision basis**: An unusually long custom basis statement that no chip could ever hold on one line",
-            )
+        # The live shape with a longer title, path, rule and basis, so the chips wrap; shared with the goldens.
+        report = (Path(__file__).resolve().parent / "fixtures" / "one-pager-stress.md").read_text(
+            encoding="utf-8"
         )
     else:
         report = EXAMPLE

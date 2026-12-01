@@ -1,0 +1,834 @@
+{
+ "keys": [
+  "false_positive",
+  "disposition",
+  "id",
+  "title",
+  "avit",
+  "severity",
+  "confidence",
+  "basis",
+  "owner",
+  "effort",
+  "repository",
+  "location",
+  "rule",
+  "reviewed",
+  "code",
+  "bottom_line",
+  "left",
+  "fix",
+  "fix_kind",
+  "right",
+  "footer"
+ ],
+ "page": {
+  "false_positive": false,
+  "disposition": "TRUE POSITIVE",
+  "id": "FP-001",
+  "title": "SQL injection in LedgerController.Index: request region is formatted into SQL text through a static field",
+  "avit": "AVIT000000000000001",
+  "severity": "CRITICAL",
+  "confidence": "CONFIRMED",
+  "basis": "SUPPORTED BY INSPECTED EVIDENCE (NOT A CONSERVATIVE DEFAULT)",
+  "owner": "Ledger web application engineering team (suggested, not an agreed owner)",
+  "effort": "About 0.5 engineer-day. The fix touches six call sites in one controller.",
+  "repository": "contoso-ledger (Example_Project)",
+  "location": "webApp/Contoso_Ledger_LATEST_PROD/Controllers/LedgerController.cs:96",
+  "rule": "csharp.dotnet-core.sqli.systemdata-taint.systemdata-taint",
+  "reviewed": "2026-11-26",
+  "code": [
+   "string queryMapping = String.Format(\"select * from [dbo].[Mapping] where RegionName = '{0}'\", SelectedRegion);",
+   "using (SqlCommand command = new SqlCommand(queryMapping, conn))",
+   "adapter = new SqlDataAdapter(command);"
+  ],
+  "bottom_line": "Confirmed critical-severity finding at LedgerController.cs:96: SQL injection in LedgerController.Index. An attacker can add predicates, UNION queries or stacked statements to the batch, which runs as the SQL login loaded from Key Vault. Fix: use constant SQL with @region bound as SqlDbType.NVarChar at lines 87, 93, 100, 205 and 211 (code below).",
+  "left": [
+   [
+    "What is at risk",
+    "A single quote ends the literal. From there an attacker can add predicates, UNION queries or stacked statements to the batch, which runs as the SQL login loaded from Key Vault (lines 39\u201354; values not inspected).\n\u2022 That login can write: the same controller runs UPDATE and INSERT on ledger tables (lines 378\u2013428).\n\u2022 One malicious request also affects later requests from other users because the value is stored in a static field."
+   ],
+   [
+    "Why this is a true positive",
+    "\u2022 \"Region values come from a fixed UI list.\" There is no server-side allowlist. A crafted request bypasses any client-side list. Rejected."
+   ]
+  ],
+  "fix": [
+   "const string queryMapping = \"select * from [dbo].[Mapping] where RegionName = @region\";",
+   "using (SqlCommand command = new SqlCommand(queryMapping, conn))",
+   "{",
+   "    command.Parameters.Add(\"@region\", SqlDbType.NVarChar).Value = (object)region ?? DBNull.Value;",
+   "}"
+  ],
+  "fix_kind": "code",
+  "right": [
+   [
+    "How to apply the fix",
+    "Use constant SQL with @region bound as SqlDbType.NVarChar at lines 87, 93, 100, 205 and 211."
+   ],
+   [
+    "Done when",
+    "\u2022 No SQL in LedgerController.cs is built from SelectedRegion by formatting, interpolation or concatenation.\n\u2022 The regression tests pass in CI, and the owner attaches the log.\n\u2022 A Semgrep re-scan of the branch is clean at line 96 and at the sibling lines."
+   ],
+   [
+    "Tests to add (not run)",
+    "1. Attack rejection: for x' OR '1'='1, a stacked payload and a delay payload, CommandText equals the constant SQL and the payload appears only as the value of @region.\n2. Allowed success: a known region returns the same rows as before the change."
+   ]
+  ],
+  "footer": "Analysis only: no code was changed and the proposed tests were not run."
+ },
+ "info": "<< /Title (AVIT000000000000001 True Positive summary) /Producer (Threatlint) >>",
+ "stream": [
+  [
+   "BT",
+   "/F2 7.40 Tf",
+   "0.110 0.150 0.130 rg",
+   "1.10 Tc",
+   "40.00 748.08 Td",
+   "(THREATLINT) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 7.40 Tf",
+   "0.330 0.400 0.360 rg",
+   "0.70 Tc",
+   "103.35 748.08 Td",
+   "(\u00b7   FINDING REVIEW SUMMARY) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 9.00 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "476.44 747.80 Td",
+   "(AVIT000000000000001) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 740.40 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 17.00 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 716.40 Td",
+   "(SQL injection in LedgerController.Index: request region is) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 17.00 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 695.66 Td",
+   "(formatted into SQL text through a static field) Tj",
+   "ET"
+  ],
+  [
+   "0.700 0.150 0.120 rg",
+   "40.00 662.52 100.76 20.00 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 9.40 Tf",
+   "1.000 1.000 1.000 rg",
+   "0.60 Tc",
+   "51.00 669.40 Td",
+   "(TRUE POSITIVE) Tj",
+   "ET"
+  ],
+  [
+   "0.965 0.973 0.969 rg",
+   "149.76 664.52 86.22 16.00 re",
+   "f"
+  ],
+  [
+   "0.800 0.850 0.820 RG",
+   "0.60 w",
+   "149.76 664.52 86.22 16.00 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F1 7.80 Tf",
+   "0.200 0.260 0.230 rg",
+   "0.00 Tc",
+   "157.76 669.68 Td",
+   "(Severity \u00b7 CRITICAL) Tj",
+   "ET"
+  ],
+  [
+   "0.965 0.973 0.969 rg",
+   "242.98 664.52 109.19 16.00 re",
+   "f"
+  ],
+  [
+   "0.800 0.850 0.820 RG",
+   "0.60 w",
+   "242.98 664.52 109.19 16.00 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F1 7.80 Tf",
+   "0.200 0.260 0.230 rg",
+   "0.00 Tc",
+   "250.98 669.68 Td",
+   "(Confidence \u00b7 CONFIRMED) Tj",
+   "ET"
+  ],
+  [
+   "0.965 0.973 0.969 rg",
+   "359.16 664.52 85.37 16.00 re",
+   "f"
+  ],
+  [
+   "0.800 0.850 0.820 RG",
+   "0.60 w",
+   "359.16 664.52 85.37 16.00 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F1 7.80 Tf",
+   "0.200 0.260 0.230 rg",
+   "0.00 Tc",
+   "367.16 669.68 Td",
+   "(Evidence-supported) Tj",
+   "ET"
+  ],
+  [
+   "0.984 0.937 0.933 rg",
+   "40.00 571.22 532.00 80.30 re",
+   "f"
+  ],
+  [
+   "0.700 0.150 0.120 rg",
+   "40.00 571.22 3.20 80.30 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 6.80 Tf",
+   "0.700 0.150 0.120 rg",
+   "0.90 Tc",
+   "55.00 637.08 Td",
+   "(BOTTOM LINE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 10.20 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "55.00 623.36 Td",
+   "(Confirmed critical-severity finding at LedgerController.cs:96: SQL injection in LedgerController.Index. An) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 10.20 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "55.00 609.28 Td",
+   "(attacker can add predicates, UNION queries or stacked statements to the batch, which runs as the SQL login) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 10.20 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "55.00 595.21 Td",
+   "(loaded from Key Vault. Fix: use constant SQL with @region bound as SqlDbType.NVarChar at lines 87, 93,) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 10.20 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "55.00 581.13 Td",
+   "(100, 205 and 211 \\(code below\\).) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "40.00 554.02 Td",
+   "(REPOSITORY) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 542.58 Td",
+   "(contoso-ledger \\(Example_Project\\)) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "222.67 554.02 Td",
+   "(LOCATION) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "222.67 542.58 Td",
+   "(webApp/Contoso_Ledger_LATEST_PROD) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "222.67 531.98 Td",
+   "(/Controllers/LedgerController.cs:96) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "405.33 554.02 Td",
+   "(SCANNER RULE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "405.33 542.58 Td",
+   "(csharp.dotnet-core.sqli.systemdata-taint.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "405.33 531.98 Td",
+   "(systemdata-taint) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "40.00 515.82 Td",
+   "(SUGGESTED OWNER) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 504.38 Td",
+   "(Ledger web application engineering team) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 493.78 Td",
+   "(\\(suggested, not an agreed owner\\)) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "222.67 515.82 Td",
+   "(EFFORT) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "222.67 504.38 Td",
+   "(About 0.5 engineer-day. The fix touches) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "222.67 493.78 Td",
+   "(six call sites in one controller.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "405.33 515.82 Td",
+   "(REVIEWED) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "405.33 504.38 Td",
+   "(2026-11-26) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 480.22 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "40.00 463.22 Td",
+   "(WHAT IS AT RISK) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 448.94 Td",
+   "(A single quote ends the literal. From there an attacker can add) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 436.72 Td",
+   "(predicates, UNION queries or stacked statements to the batch,) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 424.51 Td",
+   "(which runs as the SQL login loaded from Key Vault \\(lines 39\u201354;) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 412.30 Td",
+   "(values not inspected\\).) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 400.09 Td",
+   "(\u2022 That login can write: the same controller runs UPDATE and) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 387.88 Td",
+   "(INSERT on ledger tables \\(lines 378\u2013428\\).) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 375.66 Td",
+   "(\u2022 One malicious request also affects later requests from other users) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 363.45 Td",
+   "(because the value is stored in a static field.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "40.00 341.52 Td",
+   "(WHY THIS IS A TRUE POSITIVE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 327.24 Td",
+   "(\u2022 \"Region values come from a fixed UI list.\" There is no server-side) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 315.03 Td",
+   "(allowlist. A crafted request bypasses any client-side list. Rejected.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "40.00 293.10 Td",
+   "(CODE REVIEWED \u00b7 LEDGERCONTROLLER.CS:96) Tj",
+   "ET"
+  ],
+  [
+   "0.953 0.961 0.957 rg",
+   "40.00 225.29 257.00 60.41 re",
+   "f"
+  ],
+  [
+   "0.870 0.900 0.880 RG",
+   "0.50 w",
+   "40.00 225.29 257.00 60.41 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 275.02 Td",
+   "(string queryMapping = String.Format\\(\"select * from [dbo].) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 264.93 Td",
+   "(  [Mapping] where RegionName = '{0}'\", SelectedRegion\\);) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 254.85 Td",
+   "(using \\(SqlCommand command = new SqlCommand\\(queryMapping,) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 244.77 Td",
+   "(  conn\\)\\)) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 234.69 Td",
+   "(adapter = new SqlDataAdapter\\(command\\);) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "315.00 463.22 Td",
+   "(PROPOSED FIX \\(NOT APPLIED\\)) Tj",
+   "ET"
+  ],
+  [
+   "0.953 0.961 0.957 rg",
+   "315.00 365.16 257.00 90.66 re",
+   "f"
+  ],
+  [
+   "0.870 0.900 0.880 RG",
+   "0.50 w",
+   "315.00 365.16 257.00 90.66 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "321.00 445.14 Td",
+   "(const string queryMapping = \"select * from [dbo].) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "321.00 435.05 Td",
+   "(  [Mapping] where RegionName = @region\";) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "321.00 424.97 Td",
+   "(using \\(SqlCommand command = new SqlCommand\\(queryMapping,) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "321.00 414.89 Td",
+   "(  conn\\)\\)) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "321.00 404.81 Td",
+   "({) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "321.00 394.73 Td",
+   "(    command.Parameters.Add\\(\"@region\", SqlDbType.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "321.00 384.64 Td",
+   "(  NVarChar\\).Value = \\(object\\)region ?? DBNull.Value;) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "321.00 374.56 Td",
+   "(}) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "315.00 348.56 Td",
+   "(HOW TO APPLY THE FIX) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 334.28 Td",
+   "(Use constant SQL with @region bound as SqlDbType.NVarChar at) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 322.07 Td",
+   "(lines 87, 93, 100, 205 and 211.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "315.00 300.14 Td",
+   "(DONE WHEN) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 285.86 Td",
+   "(\u2022 No SQL in LedgerController.cs is built from SelectedRegion by) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 273.64 Td",
+   "(formatting, interpolation or concatenation.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 261.43 Td",
+   "(\u2022 The regression tests pass in CI, and the owner attaches the log.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 249.22 Td",
+   "(\u2022 A Semgrep re-scan of the branch is clean at line 96 and at the) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 237.01 Td",
+   "(sibling lines.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "315.00 215.08 Td",
+   "(TESTS TO ADD \\(NOT RUN\\)) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 200.80 Td",
+   "(1. Attack rejection: for x' OR '1'='1, a stacked payload and a delay) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 188.58 Td",
+   "(payload, CommandText equals the constant SQL and the payload) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 176.37 Td",
+   "(appears only as the value of @region.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 164.16 Td",
+   "(2. Allowed success: a known region returns the same rows as) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 151.95 Td",
+   "(before the change.) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 49.00 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F1 6.80 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.00 Tc",
+   "40.00 37.16 Td",
+   "(Analysis only: no code was changed and the proposed tests were not run.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.80 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.00 Tc",
+   "383.77 37.16 Td",
+   "(Full evidence: PDF review attached to AVIT000000000000001) Tj",
+   "ET"
+  ]
+ ]
+}

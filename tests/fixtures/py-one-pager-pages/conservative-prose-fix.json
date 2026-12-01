@@ -1,0 +1,548 @@
+{
+ "keys": [
+  "false_positive",
+  "disposition",
+  "id",
+  "title",
+  "avit",
+  "severity",
+  "confidence",
+  "basis",
+  "owner",
+  "effort",
+  "repository",
+  "location",
+  "rule",
+  "reviewed",
+  "code",
+  "bottom_line",
+  "left",
+  "fix",
+  "fix_kind",
+  "right",
+  "footer"
+ ],
+ "page": {
+  "false_positive": false,
+  "disposition": "TRUE POSITIVE",
+  "id": "FP-001",
+  "title": "Refund handler trusts a client-supplied amount",
+  "avit": "AVIT000000000000002",
+  "severity": "MEDIUM",
+  "confidence": "",
+  "basis": "CONSERVATIVE DEFAULT",
+  "owner": "Billing engineering",
+  "effort": "Small; one handler and one regression test",
+  "repository": "Synthetic Billing Service",
+  "location": "billing/refund.py:30",
+  "rule": "synthetic.trusted-amount",
+  "reviewed": "2026-11-29",
+  "code": [
+   "amount = request.json[\"amount\"]",
+   "refund(order, amount)"
+  ],
+  "bottom_line": "Unconfirmed medium-severity finding at refund.py:30: refund handler trusts a client-supplied amount. The refund handler reads the amount from the request body. Fix: read the refundable amount from the stored order and reject any request above it.",
+  "left": [
+   [
+    "What is at risk",
+    "\u2022 The refund handler reads the amount from the request body.\n\u2022 An attacker can request a refund larger than the original charge and move money out of the merchant account."
+   ],
+   [
+    "Why this is a true positive",
+    "The inspected code never compares the amount with the order total."
+   ]
+  ],
+  "fix": [],
+  "fix_kind": "",
+  "right": [
+   [
+    "Evidence still needed",
+    "Whether an upstream gateway caps the amount was not inspected."
+   ],
+   [
+    "Proposed fix (not applied)",
+    "Read the refundable amount from the stored order and reject any request above it."
+   ],
+   [
+    "Done when",
+    "Every refund is capped at the stored order total."
+   ],
+   [
+    "Tests to add (not run)",
+    "A refund above the order total is rejected with a client error."
+   ]
+  ],
+  "footer": "Analysis only: no code was changed and the proposed tests were not run."
+ },
+ "info": "<< /Title (AVIT000000000000002 True Positive summary) /Producer (Threatlint) >>",
+ "stream": [
+  [
+   "BT",
+   "/F2 7.40 Tf",
+   "0.110 0.150 0.130 rg",
+   "1.10 Tc",
+   "40.00 748.08 Td",
+   "(THREATLINT) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 7.40 Tf",
+   "0.330 0.400 0.360 rg",
+   "0.70 Tc",
+   "103.35 748.08 Td",
+   "(\u00b7   FINDING REVIEW SUMMARY) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 9.00 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "476.44 747.80 Td",
+   "(AVIT000000000000002) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 740.40 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 17.00 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 716.40 Td",
+   "(Refund handler trusts a client-supplied amount) Tj",
+   "ET"
+  ],
+  [
+   "0.700 0.150 0.120 rg",
+   "40.00 683.26 100.76 20.00 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 9.40 Tf",
+   "1.000 1.000 1.000 rg",
+   "0.60 Tc",
+   "51.00 690.14 Td",
+   "(TRUE POSITIVE) Tj",
+   "ET"
+  ],
+  [
+   "0.965 0.973 0.969 rg",
+   "149.76 685.26 82.31 16.00 re",
+   "f"
+  ],
+  [
+   "0.800 0.850 0.820 RG",
+   "0.60 w",
+   "149.76 685.26 82.31 16.00 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F1 7.80 Tf",
+   "0.200 0.260 0.230 rg",
+   "0.00 Tc",
+   "157.76 690.42 Td",
+   "(Severity \u00b7 MEDIUM) Tj",
+   "ET"
+  ],
+  [
+   "0.965 0.973 0.969 rg",
+   "239.07 685.26 87.10 16.00 re",
+   "f"
+  ],
+  [
+   "0.800 0.850 0.820 RG",
+   "0.60 w",
+   "239.07 685.26 87.10 16.00 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F1 7.80 Tf",
+   "0.200 0.260 0.230 rg",
+   "0.00 Tc",
+   "247.07 690.42 Td",
+   "(Conservative default) Tj",
+   "ET"
+  ],
+  [
+   "0.984 0.937 0.933 rg",
+   "40.00 606.03 532.00 66.23 re",
+   "f"
+  ],
+  [
+   "0.700 0.150 0.120 rg",
+   "40.00 606.03 3.20 66.23 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 6.80 Tf",
+   "0.700 0.150 0.120 rg",
+   "0.90 Tc",
+   "55.00 657.82 Td",
+   "(BOTTOM LINE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 10.20 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "55.00 644.10 Td",
+   "(Unconfirmed medium-severity finding at refund.py:30: refund handler trusts a client-supplied amount. The) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 10.20 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "55.00 630.02 Td",
+   "(refund handler reads the amount from the request body. Fix: read the refundable amount from the stored order) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 10.20 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "55.00 615.95 Td",
+   "(and reject any request above it.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "40.00 588.83 Td",
+   "(REPOSITORY) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 577.39 Td",
+   "(Synthetic Billing Service) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "222.67 588.83 Td",
+   "(LOCATION) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "222.67 577.39 Td",
+   "(billing/refund.py:30) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "405.33 588.83 Td",
+   "(SCANNER RULE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "405.33 577.39 Td",
+   "(synthetic.trusted-amount) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "40.00 561.23 Td",
+   "(SUGGESTED OWNER) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 549.79 Td",
+   "(Billing engineering) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "222.67 561.23 Td",
+   "(EFFORT) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "222.67 549.79 Td",
+   "(Small; one handler and one regression) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "222.67 539.19 Td",
+   "(test) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "405.33 561.23 Td",
+   "(REVIEWED) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "405.33 549.79 Td",
+   "(2026-11-29) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 525.63 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "40.00 508.63 Td",
+   "(WHAT IS AT RISK) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 494.35 Td",
+   "(\u2022 The refund handler reads the amount from the request body.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 482.14 Td",
+   "(\u2022 An attacker can request a refund larger than the original charge) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 469.93 Td",
+   "(and move money out of the merchant account.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "40.00 448.00 Td",
+   "(WHY THIS IS A TRUE POSITIVE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 433.72 Td",
+   "(The inspected code never compares the amount with the order) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 421.50 Td",
+   "(total.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "40.00 399.57 Td",
+   "(CODE REVIEWED \u00b7 REFUND.PY:30) Tj",
+   "ET"
+  ],
+  [
+   "0.953 0.961 0.957 rg",
+   "40.00 362.01 257.00 30.16 re",
+   "f"
+  ],
+  [
+   "0.870 0.900 0.880 RG",
+   "0.50 w",
+   "40.00 362.01 257.00 30.16 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 381.49 Td",
+   "(amount = request.json[\"amount\"]) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 371.41 Td",
+   "(refund\\(order, amount\\)) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "315.00 508.63 Td",
+   "(EVIDENCE STILL NEEDED) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 494.35 Td",
+   "(Whether an upstream gateway caps the amount was not inspected.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "315.00 472.42 Td",
+   "(PROPOSED FIX \\(NOT APPLIED\\)) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 458.14 Td",
+   "(Read the refundable amount from the stored order and reject any) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 445.93 Td",
+   "(request above it.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "315.00 424.00 Td",
+   "(DONE WHEN) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 409.72 Td",
+   "(Every refund is capped at the stored order total.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "315.00 387.78 Td",
+   "(TESTS TO ADD \\(NOT RUN\\)) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 373.50 Td",
+   "(A refund above the order total is rejected with a client error.) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 49.00 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F1 6.80 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.00 Tc",
+   "40.00 37.16 Td",
+   "(Analysis only: no code was changed and the proposed tests were not run.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.80 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.00 Tc",
+   "383.77 37.16 Td",
+   "(Full evidence: PDF review attached to AVIT000000000000002) Tj",
+   "ET"
+  ]
+ ]
+}

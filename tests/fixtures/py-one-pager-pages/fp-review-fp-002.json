@@ -1,0 +1,625 @@
+{
+ "keys": [
+  "false_positive",
+  "disposition",
+  "id",
+  "title",
+  "avit",
+  "severity",
+  "confidence",
+  "basis",
+  "owner",
+  "effort",
+  "repository",
+  "location",
+  "rule",
+  "reviewed",
+  "code",
+  "bottom_line",
+  "left",
+  "fix",
+  "right",
+  "footer"
+ ],
+ "page": {
+  "false_positive": true,
+  "disposition": "FALSE POSITIVE",
+  "id": "FP-002",
+  "title": "Scanner flags a query that already binds the identifier",
+  "avit": "",
+  "severity": "INFO",
+  "confidence": "CONFIRMED",
+  "basis": "",
+  "owner": "Scanner configuration team",
+  "effort": "Small to medium; original rule and corpus review are prerequisites",
+  "repository": "Example Payments API",
+  "location": "example/api/orders.py:25-28",
+  "rule": "example.sql-query-construction",
+  "reviewed": "2026-10-17",
+  "code": [
+   "order_id = request.args[\"id\"]",
+   "row = connection.execute(",
+   "    \"SELECT id, total FROM orders WHERE id = ?\", (order_id,)",
+   ").fetchone()"
+  ],
+  "bottom_line": "False positive at orders.py:25-28: in the illustrated SQLite API, the statement is constant and the identifier is a bound value. No code change is needed.",
+  "left": [
+   [
+    "Why it is not exploitable",
+    "In the illustrated SQLite API, the statement is constant and the identifier is a bound value. The scanner's query-injection claim is not supported on this path. This verdict does not establish object-level authorization, which is outside the illustrative finding's claim."
+   ],
+   [
+    "Decisive evidence",
+    ""
+   ]
+  ],
+  "fix": [],
+  "right": [
+   [
+    "Scanner follow-up",
+    "Exact rule required. Do not invent a replacement from the scanner message. Obtain the original rule, its language/mode, and scanner version. Propose the narrowest constraint that distinguishes a constant statement plus real parameter binding from dynamically constructed statement text."
+   ],
+   [
+    "Blast radius of any suppression",
+    "No suppression is approved. A blanket exclusion for execute() or the API directory would also hide genuine defects such as FP-001. The proposed distinction must retain detection of concatenation, formatting, unsafe wrappers, and mismatched placeholder usage."
+   ],
+   [
+    "Before a rule change",
+    "The scanner owner must review the original rule and executed tests before approval. Restore the prior rule if known unsafe fixtures disappear or a new false negative is found. Re-evaluate the exception when the rule, driver, or wrapper semantics change."
+   ]
+  ],
+  "footer": "No vulnerability was confirmed. Any scanner suppression requires validated fixtures and scanner-owner approval."
+ },
+ "info": "<< /Title (FP-002 False Positive summary) /Producer (Threatlint) >>",
+ "stream": [
+  [
+   "BT",
+   "/F2 7.40 Tf",
+   "0.110 0.150 0.130 rg",
+   "1.10 Tc",
+   "40.00 748.08 Td",
+   "(THREATLINT) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 7.40 Tf",
+   "0.330 0.400 0.360 rg",
+   "0.70 Tc",
+   "103.35 748.08 Td",
+   "(\u00b7   FINDING REVIEW SUMMARY) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 9.00 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "542.49 747.80 Td",
+   "(FP-002) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 740.40 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 17.00 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 716.40 Td",
+   "(Scanner flags a query that already binds the identifier) Tj",
+   "ET"
+  ],
+  [
+   "0.120 0.480 0.330 rg",
+   "40.00 683.26 106.59 20.00 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 9.40 Tf",
+   "1.000 1.000 1.000 rg",
+   "0.60 Tc",
+   "51.00 690.14 Td",
+   "(FALSE POSITIVE) Tj",
+   "ET"
+  ],
+  [
+   "0.965 0.973 0.969 rg",
+   "155.59 685.26 69.31 16.00 re",
+   "f"
+  ],
+  [
+   "0.800 0.850 0.820 RG",
+   "0.60 w",
+   "155.59 685.26 69.31 16.00 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F1 7.80 Tf",
+   "0.200 0.260 0.230 rg",
+   "0.00 Tc",
+   "163.59 690.42 Td",
+   "(Severity \u00b7 INFO) Tj",
+   "ET"
+  ],
+  [
+   "0.965 0.973 0.969 rg",
+   "231.90 685.26 109.19 16.00 re",
+   "f"
+  ],
+  [
+   "0.800 0.850 0.820 RG",
+   "0.60 w",
+   "231.90 685.26 109.19 16.00 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F1 7.80 Tf",
+   "0.200 0.260 0.230 rg",
+   "0.00 Tc",
+   "239.90 690.42 Td",
+   "(Confidence \u00b7 CONFIRMED) Tj",
+   "ET"
+  ],
+  [
+   "0.933 0.965 0.949 rg",
+   "40.00 620.11 532.00 52.15 re",
+   "f"
+  ],
+  [
+   "0.120 0.480 0.330 rg",
+   "40.00 620.11 3.20 52.15 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 6.80 Tf",
+   "0.120 0.480 0.330 rg",
+   "0.90 Tc",
+   "55.00 657.82 Td",
+   "(BOTTOM LINE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 10.20 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "55.00 644.10 Td",
+   "(False positive at orders.py:25-28: in the illustrated SQLite API, the statement is constant and the identifier is a) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 10.20 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "55.00 630.02 Td",
+   "(bound value. No code change is needed.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "40.00 602.91 Td",
+   "(REPOSITORY) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 591.47 Td",
+   "(Example Payments API) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "222.67 602.91 Td",
+   "(LOCATION) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "222.67 591.47 Td",
+   "(example/api/orders.py:25-28) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "405.33 602.91 Td",
+   "(SCANNER RULE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "405.33 591.47 Td",
+   "(example.sql-query-construction) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "40.00 575.31 Td",
+   "(SUGGESTED OWNER) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "40.00 563.87 Td",
+   "(Scanner configuration team) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "222.67 575.31 Td",
+   "(EFFORT) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "222.67 563.87 Td",
+   "(Small to medium; original rule and corpus) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "222.67 553.27 Td",
+   "(review are prerequisites) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.50 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.60 Tc",
+   "405.33 575.31 Td",
+   "(REVIEWED) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 8.30 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "405.33 563.87 Td",
+   "(2026-10-17) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 539.71 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "40.00 522.71 Td",
+   "(WHY IT IS NOT EXPLOITABLE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 508.43 Td",
+   "(In the illustrated SQLite API, the statement is constant and the) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 496.22 Td",
+   "(identifier is a bound value. The scanner's query-injection claim is) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 484.00 Td",
+   "(not supported on this path. This verdict does not establish) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 471.79 Td",
+   "(object-level authorization, which is outside the illustrative finding's) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "40.00 459.58 Td",
+   "(claim.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "40.00 437.65 Td",
+   "(CODE REVIEWED \u00b7 ORDERS.PY:25-28) Tj",
+   "ET"
+  ],
+  [
+   "0.953 0.961 0.957 rg",
+   "40.00 369.84 257.00 60.41 re",
+   "f"
+  ],
+  [
+   "0.870 0.900 0.880 RG",
+   "0.50 w",
+   "40.00 369.84 257.00 60.41 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 419.57 Td",
+   "(order_id = request.args[\"id\"]) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 409.49 Td",
+   "(row = connection.execute\\() Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 399.40 Td",
+   "(    \"SELECT id, total FROM orders WHERE id = ?\", \\() Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 389.32 Td",
+   "(  order_id,\\)) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F3 7.10 Tf",
+   "0.110 0.150 0.130 rg",
+   "0.00 Tc",
+   "46.00 379.24 Td",
+   "(\\).fetchone\\(\\)) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "315.00 522.71 Td",
+   "(SCANNER FOLLOW-UP) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 508.43 Td",
+   "(Exact rule required. Do not invent a replacement from the scanner) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 496.22 Td",
+   "(message. Obtain the original rule, its language/mode, and scanner) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 484.00 Td",
+   "(version. Propose the narrowest constraint that distinguishes a) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 471.79 Td",
+   "(constant statement plus real parameter binding from dynamically) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 459.58 Td",
+   "(constructed statement text.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "315.00 437.65 Td",
+   "(BLAST RADIUS OF ANY SUPPRESSION) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 423.37 Td",
+   "(No suppression is approved. A blanket exclusion for execute\\(\\) or) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 411.16 Td",
+   "(the API directory would also hide genuine defects such as FP-001.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 398.94 Td",
+   "(The proposed distinction must retain detection of concatenation,) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 386.73 Td",
+   "(formatting, unsafe wrappers, and mismatched placeholder usage.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F2 7.00 Tf",
+   "0.250 0.310 0.280 rg",
+   "0.00 Tc",
+   "315.00 364.80 Td",
+   "(BEFORE A RULE CHANGE) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 350.52 Td",
+   "(The scanner owner must review the original rule and executed) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 338.31 Td",
+   "(tests before approval. Restore the prior rule if known unsafe) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 326.10 Td",
+   "(fixtures disappear or a new false negative is found. Re-evaluate the) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 8.60 Tf",
+   "0.150 0.190 0.170 rg",
+   "0.00 Tc",
+   "315.00 313.88 Td",
+   "(exception when the rule, driver, or wrapper semantics change.) Tj",
+   "ET"
+  ],
+  [
+   "0.840 0.870 0.850 rg",
+   "40.00 57.60 532.00 0.60 re",
+   "f"
+  ],
+  [
+   "BT",
+   "/F1 6.80 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.00 Tc",
+   "40.00 45.76 Td",
+   "(No vulnerability was confirmed. Any scanner suppression requires validated fixtures and) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.80 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.00 Tc",
+   "40.00 37.16 Td",
+   "(scanner-owner approval.) Tj",
+   "ET"
+  ],
+  [
+   "BT",
+   "/F1 6.80 Tf",
+   "0.420 0.480 0.440 rg",
+   "0.00 Tc",
+   "424.98 45.76 Td",
+   "(Full evidence: PDF review attached to the record) Tj",
+   "ET"
+  ]
+ ]
+}
