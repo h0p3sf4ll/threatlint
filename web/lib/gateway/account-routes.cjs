@@ -13,6 +13,24 @@ const { unavailable } = require('../auth0-management.cjs');
 const SEND_FILE = { dotfiles: 'allow' };
 
 /**
+ * Whether SDK-verified access-token claims are an interactive federated sign-in to this tenant and
+ * client: the exact issuer, the client as azp or client_id (never two different ones), a permitted
+ * federated subject, no client-credentials grant or delegated actor, and an integer expiry. Pure.
+ */
+function signInClaimsAccepted(claims, { issuer, clientId }) {
+  const authorizedClient = claims.azp ?? claims.client_id;
+  return !(
+    claims.iss !== issuer ||
+    authorizedClient !== clientId ||
+    (claims.azp && claims.client_id && claims.azp !== claims.client_id) ||
+    !permittedSubject(claims.sub) ||
+    claims.gty === 'client-credentials' ||
+    claims.act ||
+    !Number.isSafeInteger(claims.exp)
+  );
+}
+
+/**
  * The gateway's account routes, in order: /auth/config, the Auth0 sign-in exchange and session, logout,
  * organization discovery and creation, the /auth 404, the vendor SPA SDK, the sign-in pages, the OAuth
  * callback at / and the /c/:slug company entry pages. createWebApp registers them after /healthz and the
@@ -75,15 +93,11 @@ function registerAccountRoutes(
     async (req, res, next) => {
       try {
         const claims = req.auth0.user;
-        const authorizedClient = claims.azp ?? claims.client_id;
         if (
-          claims.iss !== `${tenantOrigin}/` ||
-          authorizedClient !== configuration.clientId ||
-          (claims.azp && claims.client_id && claims.azp !== claims.client_id) ||
-          !permittedSubject(claims.sub) ||
-          claims.gty === 'client-credentials' ||
-          claims.act ||
-          !Number.isSafeInteger(claims.exp)
+          !signInClaimsAccepted(claims, {
+            issuer: `${tenantOrigin}/`,
+            clientId: configuration.clientId,
+          })
         ) {
           return res.status(403).json({
             error:
@@ -261,4 +275,4 @@ function registerAccountRoutes(
   });
 }
 
-module.exports = { registerAccountRoutes };
+module.exports = { registerAccountRoutes, signInClaimsAccepted };
