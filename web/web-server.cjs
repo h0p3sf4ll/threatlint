@@ -18,27 +18,12 @@ const { createLiveSessions } = require('./lib/gateway/live-sessions.cjs');
 const { registerMemberRoutes } = require('./lib/gateway/member-routes.cjs');
 const { registerAccountRoutes } = require('./lib/gateway/account-routes.cjs');
 const { createWorkerProxy } = require('./lib/gateway/worker-proxy.cjs');
+const { webOrigin, originAllowed } = require('./lib/gateway/origin-policy.cjs');
 
 // The install's web/ folder: the sign-in pages and the packaged Auth0 SPA SDK are served from here.
 const webRoot = __dirname;
 // One loopback set for the Workbench: lib/http.cjs guards the local runner with the same three hosts.
 const { LOOPBACK_HOSTS: LOOPBACK } = require('./lib/http.cjs');
-
-function webOrigin(value) {
-  const url = new URL(value);
-  if (
-    !['http:', 'https:'].includes(url.protocol) ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    url.pathname !== '/'
-  )
-    throw new Error('Set THREATLINT_WEB_ORIGIN to the externally visible HTTP(S) origin');
-  if (url.protocol !== 'https:' && !LOOPBACK.has(url.hostname))
-    throw new Error('Public web deployments require an HTTPS origin');
-  return url;
-}
 
 function createWebApp(options = {}) {
   const origin = webOrigin(
@@ -131,23 +116,7 @@ function createWebApp(options = {}) {
     closeTunnels,
   } = createLiveSessions({ auth, companies, organizations, access, isClosing });
 
-  function allowed(req, mutation = false) {
-    // Universal Login and logout return by cross-site top-level navigation. The SPA SDK validates callback state.
-    const entryNavigation =
-      !mutation &&
-      req.method === 'GET' &&
-      (['/', '/login', '/login.html'].includes(req.path) ||
-        /^\/c\/[^/]+\/?(?:login)?$/.test(req.path)) &&
-      req.headers['sec-fetch-mode'] === 'navigate' &&
-      req.headers['sec-fetch-dest'] === 'document';
-    if (
-      req.headers.host?.toLowerCase() !== origin.host ||
-      (req.headers['sec-fetch-site'] === 'cross-site' && !entryNavigation)
-    )
-      return false;
-    if (req.headers.origin && req.headers.origin !== origin.origin) return false;
-    return !mutation || req.headers.origin === origin.origin;
-  }
+  const allowed = (req, mutation) => originAllowed(origin, req, mutation);
   app.use((req, res, next) => {
     res.set({
       'Cache-Control': 'no-store',
