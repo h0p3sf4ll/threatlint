@@ -470,6 +470,13 @@ SERVER_WITHHELD = (
     "If this server is yours, save its own token with `threatlint bitbucket login --base-url <its URL>`; "
     "set THREATLINT_BITBUCKET_URL only to a server you control."
 )
+# THREATLINT_BITBUCKET_URL is set but is not a valid https base: the token goes to no server.
+INVALID_URL_WITHHELD = (
+    "THREATLINT_BITBUCKET_TOKEN is withheld: THREATLINT_BITBUCKET_URL is not a valid https:// base URL, so the "
+    "token is sent to no server. If this server is yours, save its own token with "
+    "`threatlint bitbucket login --base-url <its URL>`; set THREATLINT_BITBUCKET_URL to the https:// base URL "
+    "of a server you control."
+)
 # The set-up command for a self-hosted server a ticket names, which the operator has not configured: AVIT text is
 # untrusted, so the command carries a placeholder and the note, never the ticket's URL.
 SERVER_NOTE = "The AVIT named this server: check that it is yours before you save a token for it"
@@ -491,11 +498,27 @@ WITHHELD = [
         DC_PLACEHOLDER,
         f". {SERVER_NOTE}",
     ),
+    (
+        DC_TARGET,
+        {bl.ENV_URL: "http://bb.corp.example/bb"},
+        INVALID_URL_WITHHELD,
+        DC_PLACEHOLDER,
+        f". {SERVER_NOTE}",
+    ),
+    (
+        DC_TARGET,
+        {bl.ENV_URL: "https://[bb.corp"},
+        INVALID_URL_WITHHELD,
+        DC_PLACEHOLDER,
+        f". {SERVER_NOTE}",
+    ),
 ]
 
 
 @pytest.mark.parametrize(
-    "target,env,hint,setup,note", WITHHELD, ids=["cloud", "data-center", "another-server"]
+    "target,env,hint,setup,note",
+    WITHHELD,
+    ids=["cloud", "data-center", "another-server", "http-url", "malformed-url"],
 )
 def test_given_a_withheld_bitbucket_env_token_when_a_user_message_is_shown_then_it_names_the_variable(
     target, env, hint, setup, note, monkeypatch, tmp_path

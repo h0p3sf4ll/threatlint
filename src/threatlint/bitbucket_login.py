@@ -275,6 +275,14 @@ def environment_hint(provider: str, *, base_url: str = "") -> str:
             f"{ENV_TOKEN} is withheld from Bitbucket Cloud because {ENV_URL} is set; "
             "save a Cloud token with `threatlint bitbucket login --workspace <id>`."
         )
+    if not _environment_target():
+        # THREATLINT_BITBUCKET_URL is set (a token with no URL belongs to Cloud) but is not a valid https base.
+        return (
+            f"{ENV_TOKEN} is withheld: {ENV_URL} is not a valid https:// base URL, so the token is sent to no "
+            "server. If this server is yours, save its own token with "
+            f"`threatlint bitbucket login --base-url <its URL>`; set {ENV_URL} to the https:// base URL of a "
+            "server you control."
+        )
     return (
         f"{ENV_TOKEN} is withheld: it is sent only to the Data Center server {ENV_URL} names "
         f"(or to Bitbucket Cloud when {ENV_URL} is not set), never to a server an AVIT names. "

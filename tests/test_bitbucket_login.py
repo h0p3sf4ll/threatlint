@@ -196,6 +196,29 @@ SERVER_HINT = (
 )
 
 
+INVALID_URL_HINT = (
+    "THREATLINT_BITBUCKET_TOKEN is withheld: THREATLINT_BITBUCKET_URL is not a valid https:// base URL, so the "
+    "token is sent to no server. If this server is yours, save its own token with "
+    "`threatlint bitbucket login --base-url <its URL>`; set THREATLINT_BITBUCKET_URL to the https:// base URL "
+    "of a server you control."
+)
+
+
+@pytest.mark.parametrize(
+    "configured", ["http://bb.corp.example", "https://[bb.corp", "https://user@bb.corp.example"]
+)
+def test_given_an_env_token_and_an_invalid_url_when_the_server_hint_is_built_then_it_says_the_token_goes_nowhere(
+    configured, monkeypatch
+):
+    monkeypatch.setenv(bl.ENV_TOKEN, "env-token-1234")
+    monkeypatch.setenv(bl.ENV_URL, configured)
+    for base_url in ("https://bb.corp.example", "https://bb.attacker.example/scm", ""):
+        hint = bl.environment_hint("bitbucket-server", base_url=base_url)
+        assert hint == INVALID_URL_HINT
+    # The Cloud hint is still true (the variable is set, so Cloud gets no environment token): unchanged.
+    assert bl.environment_hint("bitbucket") == CLOUD_HINT
+
+
 def test_given_a_withheld_env_token_when_a_hint_is_asked_then_it_names_the_variable_to_set(
     monkeypatch,
 ):
