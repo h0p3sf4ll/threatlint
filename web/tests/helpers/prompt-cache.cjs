@@ -15,4 +15,7 @@ const withoutMarkers = messages =>
       : message,
   );
 
-module.exports = { withoutMarkers };
+/** How many cache_control markers a value carries, at any depth. */
+const countMarkers = value => JSON.stringify(value).split('"cache_control"').length - 1;
+
+module.exports = { withoutMarkers, countMarkers };

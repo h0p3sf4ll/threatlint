@@ -12,7 +12,7 @@ const {
   cacheFallbackAllowed,
 } = require('../lib/prompt-cache.cjs');
 const { anthropicBaseUrl } = require('../lib/model-catalog.cjs');
-const { withoutMarkers } = require('./helpers/prompt-cache.cjs');
+const { withoutMarkers, countMarkers } = require('./helpers/prompt-cache.cjs');
 
 const EPHEMERAL = { type: 'ephemeral' };
 
@@ -23,8 +23,6 @@ function deepFreeze(value) {
   }
   return value;
 }
-
-const markers = value => JSON.stringify(value).split('"cache_control"').length - 1;
 
 describe('Feature: the system prompt becomes one cached text block', () => {
   it('Scenario: Given system text with CRLF, Unicode and trailing spaces when cachedSystem is called then it returns one ephemeral text block whose text is byte-identical', () => {
@@ -74,7 +72,7 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
     assert.notEqual(result[2], messages[2]);
     assert.equal(result[2].content[0], r1);
     assert.deepEqual(result[2].content[1], { ...r2, cache_control: EPHEMERAL });
-    assert.equal(markers(result), 1);
+    assert.equal(countMarkers(result), 1);
     assert.deepEqual(messages, snapshot);
   });
 
@@ -116,7 +114,7 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
       { type: 'tool_result', tool_use_id: 't1', content: inner, cache_control: EPHEMERAL },
     ]);
     assert.equal(message.content[0].content, messages[0].content[0].content);
-    assert.equal(markers(message), 1);
+    assert.equal(countMarkers(message), 1);
   });
 
   for (const [label, empty] of [
@@ -142,7 +140,7 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
       const [message] = cachedMessages(messages);
       assert.deepEqual(message.content[0], { ...r1, cache_control: EPHEMERAL });
       assert.equal(message.content[1], empty);
-      assert.equal(markers(message), 1);
+      assert.equal(countMarkers(message), 1);
       assert.deepEqual(messages, snapshot);
     });
 
@@ -157,7 +155,7 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
         messages[1],
       ]);
       assert.equal(result[1], messages[1]);
-      assert.equal(markers(result), 0);
+      assert.equal(countMarkers(result), 0);
     });
   }
 
@@ -171,7 +169,7 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
       const result = cachedMessages(messages);
       assert.deepEqual(result, [{ role: 'user', content: [{ type: 'text', text: 'q' }] }, last]);
       assert.equal(result[1], last);
-      assert.equal(markers(result), 0);
+      assert.equal(countMarkers(result), 0);
     });
   }
 
@@ -186,8 +184,8 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
     const snapshot = structuredClone(messages);
     const result = cachedMessages(messages);
     for (const index of [0, 1, 2, 3]) assert.equal(result[index], messages[index]);
-    assert.equal(markers(result.slice(0, -1)), 0);
-    assert.equal(markers(result), 1);
+    assert.equal(countMarkers(result.slice(0, -1)), 0);
+    assert.equal(countMarkers(result), 1);
     assert.deepEqual(messages, snapshot);
   });
 
@@ -203,10 +201,10 @@ describe('Feature: one breakpoint moves to the newest user message', () => {
       { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'x' }] },
     );
     const turnNext = cachedMessages(history);
-    assert.equal(markers(turnN), 1);
-    assert.equal(markers(turnNext), 1);
-    assert.equal(markers(history), 0);
-    assert.equal(markers(cachedSystem('s')) + markers(turnNext), 2);
+    assert.equal(countMarkers(turnN), 1);
+    assert.equal(countMarkers(turnNext), 1);
+    assert.equal(countMarkers(history), 0);
+    assert.equal(countMarkers(cachedSystem('s')) + countMarkers(turnNext), 2);
     assert.deepEqual(turnNext[0].content, [{ type: 'text', text: 'inspect' }]);
     assert.deepEqual(history[0], { role: 'user', content: 'inspect' });
   });
@@ -234,7 +232,7 @@ describe('Feature: a user message is spelled the same way on every turn of a cac
     ]);
     assert.equal(result[1], assistant);
     assert.equal(result[2], messages[2]);
-    assert.equal(markers(result), 1);
+    assert.equal(countMarkers(result), 1);
     assert.deepEqual(messages, snapshot);
   });
 
