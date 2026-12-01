@@ -149,6 +149,17 @@ def test_given_a_redirect_to_the_same_scheme_and_host_when_it_is_followed_then_a
     assert follow.get_header("Authorization") == "Basic b-1"
 
 
+def test_given_other_credential_headers_when_redirected_to_another_host_then_only_authorization_is_dropped_a_documented_limit():
+    follow = _followed(
+        "https://dev.azure.com/o/items",
+        "https://blob.example.test/file?sig=s",
+        headers={"Authorization": "Basic b-1", "x-api-key": "k-1", "Cookie": "c=1"},
+    )
+    assert not follow.has_header("Authorization")
+    assert follow.get_header("X-api-key") == "k-1"
+    assert follow.get_header("Cookie") == "c=1"
+
+
 @pytest.mark.parametrize(
     "newurl",
     [
