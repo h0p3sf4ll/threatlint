@@ -11,13 +11,17 @@ Nothing here imports threatlint to build the graph, and the rules read files as 
 pathlib, never git, so they pass on Windows, macOS and Linux and in an export without .git.
 
 Computed imports are calls to importlib.import_module, importlib.__import__, the builtin
-__import__ and runpy; they hide an edge from every rule here, so none is allowed. Importing
-importlib.metadata is not one. The one sanctioned dynamic loader is the integrations entry-point
-loading in threatlint.integrations._plugins, which calls .load() on the "threatlint.integrations"
-entry points to load community plugins. A test pins that no other function reaches entry points:
-none imports importlib.metadata (in any form, "from importlib import metadata" included), its
-importlib_metadata backport or pkg_resources, names anything resolved through those imports, or
-names entry_points; and that _plugins calls .load() once.
+__import__, importlib.util.spec_from_file_location and module_from_spec, pkgutil.resolve_name
+and runpy, a call of exec_module on a loader, and getattr on importlib, builtins or runpy; they
+hide an edge from every rule here, so none is allowed. Importing importlib.metadata is not one.
+The rule is a syntactic guard against hidden imports, not a sandbox: it reads names as written,
+so code built to evade it (eval, a loader reached through a variable) can still load a module,
+and review stays the defence against that. The one sanctioned dynamic loader is the integrations
+entry-point loading in threatlint.integrations._plugins, which calls .load() on the
+"threatlint.integrations" entry points to load community plugins. A test pins that no other
+function reaches entry points: none imports importlib.metadata (in any form, "from importlib
+import metadata" included), its importlib_metadata backport or pkg_resources, names anything
+resolved through those imports, or names entry_points; and that _plugins calls .load() once.
 """
 
 from __future__ import annotations
@@ -335,12 +339,17 @@ COMPUTED = frozenset(
     {
         "importlib.import_module",
         "importlib.__import__",
+        "importlib.util.spec_from_file_location",
+        "importlib.util.module_from_spec",
         "__import__",
         "builtins.__import__",
+        "pkgutil.resolve_name",
         "runpy.run_module",
         "runpy.run_path",
     }
 )
+# getattr on these modules, or one under them, reaches a loader by a name read at run time.
+LOADER_MODULES = ("importlib", "builtins", "runpy")
 
 
 def _aliases(tree: ast.AST) -> dict[str, str]:
@@ -367,14 +376,27 @@ def _dotted(node: ast.expr, bound: Mapping[str, str]) -> str:
     return ".".join([bound.get(node.id, node.id), *reversed(parts)])
 
 
+def _computed(node: ast.Call, bound: Mapping[str, str]) -> str:
+    """The name to report when this call imports or runs a module named at run time, else ""."""
+    name = _dotted(node.func, bound)
+    if name in COMPUTED or name.startswith("runpy."):
+        return name
+    if isinstance(node.func, ast.Attribute) and node.func.attr == "exec_module":
+        return name or "exec_module"  # A loader runs a module it was handed.
+    if name in ("getattr", "builtins.getattr") and node.args:
+        target = _dotted(node.args[0], bound)
+        if any(target == m or target.startswith(f"{m}.") for m in LOADER_MODULES):
+            return f"getattr({target})"
+    return ""
+
+
 def computed_imports(tree: ast.AST) -> list[tuple[int, str]]:
-    """Each call that imports or runs a module named at run time, with its line."""
+    """Each call that imports or runs a module named at run time, with its line: a call named in
+    COMPUTED, a call of a method named exec_module, or getattr on a module in LOADER_MODULES."""
     bound = _aliases(tree)
     calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
-    named = [(node.lineno, _dotted(node.func, bound)) for node in calls]
-    return sorted(
-        (line, name) for line, name in named if name in COMPUTED or name.startswith("runpy.")
-    )
+    named = [(node.lineno, _computed(node, bound)) for node in calls]
+    return sorted((line, name) for line, name in named if name)
 
 
 def third_party_imports(
@@ -656,6 +678,64 @@ def test_given_an_allowed_edge_and_a_new_one_when_drift_is_computed_then_new_and
 )
 def test_given_a_computed_import_call_when_read_then_it_is_reported_with_its_line(text):
     assert [line for line, _name in computed_imports(ast.parse(text))] == [text.count("\n")]
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        (
+            "import importlib.util\nimportlib.util.spec_from_file_location(name, path)\n",
+            "importlib.util.spec_from_file_location",
+        ),
+        (
+            "from importlib.util import module_from_spec\nmodule_from_spec(spec)\n",
+            "importlib.util.module_from_spec",
+        ),
+        (
+            "def load(spec, module):\n    spec.loader.exec_module(module)\n",
+            "spec.loader.exec_module",
+        ),
+        ("make_spec(path).loader.exec_module(module)\n", "exec_module"),
+        ("import pkgutil\npkgutil.resolve_name(name)\n", "pkgutil.resolve_name"),
+        ("import importlib\ngetattr(importlib, 'import_module')(name)\n", "getattr(importlib)"),
+        (
+            "from importlib import util\ngetattr(util, 'module_from_spec')(spec)\n",
+            "getattr(importlib.util)",
+        ),
+        ("import builtins\ngetattr(builtins, '__import__')(name)\n", "getattr(builtins)"),
+        ("import runpy as r\ngetattr(r, name)(path)\n", "getattr(runpy)"),
+    ],
+    ids=[
+        "spec_from_file_location",
+        "module_from_spec",
+        "exec_module on a loader",
+        "exec_module on a computed loader",
+        "pkgutil.resolve_name",
+        "getattr on importlib",
+        "getattr on importlib.util",
+        "getattr on builtins",
+        "getattr on runpy",
+    ],
+)
+def test_given_another_way_to_load_a_module_by_name_when_read_then_it_is_a_computed_import(
+    text, name
+):
+    assert computed_imports(ast.parse(text)) == [(text.count("\n"), name)]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "getattr(settings, 'importlib')\n",
+        "import json\ngetattr(json, 'loads')(text)\n",
+        "import importlib.util\nimportlib.util.cache_from_source(path)\n",
+        "loader.exec_module_later(module)\n",
+    ],
+)
+def test_given_a_getattr_or_loader_call_that_loads_nothing_when_read_then_it_is_no_computed_import(
+    text,
+):
+    assert computed_imports(ast.parse(text)) == []
 
 
 def test_given_an_import_of_importlib_metadata_when_read_then_it_is_no_computed_import():
