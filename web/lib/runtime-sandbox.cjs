@@ -17,21 +17,26 @@ const REDACTED = '<redacted credential>';
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /**
- * The decoded user:password of a Basic pair and its password (everything after the first ':'), the nonempty ones,
- * or none when the pair is not standard Base64 (padding optional), its bytes are not valid UTF-8, the text holds
- * no ':' or its user and password are both empty. Buffer.from(text, 'base64') never throws and drops characters
- * outside the alphabet, so the pair counts as Base64 only when, without its trailing '=', it is all 'A-Za-z0-9+/'
- * and its length is not one more than a multiple of four. Nonzero bits after the last byte are ignored, as common
- * server decoders ignore them.
+ * The decoded credentials of a headers profile's own Basic pair: 'user:password' and the password, the nonempty
+ * ones, or none. Every pair follows the rule src/threatlint/runtime_workbench.py's decoded_pairs states in the same
+ * words: the text after the scheme is a pair when, with its trailing '=' removed, it uses only the standard Base64
+ * alphabet and its length is not one more than a multiple of four; padding is optional and extra padding is
+ * ignored. It is decoded as UTF-8, and as ISO-8859-1 when the bytes are not valid UTF-8. The decoded
+ * 'user:password' and the password (everything after the first ':') are secrets when the decoded text holds a ':'
+ * and the user and the password are not both empty. Buffer.from(text, 'base64') never throws and drops characters
+ * outside the alphabet, so the alphabet and the length are checked first. Nonzero bits after the last byte are
+ * ignored, as common server decoders ignore them.
  */
 function decodedPair(pair) {
   const unpadded = pair.replace(/=+$/, '');
   if (!/^[A-Za-z0-9+/]*$/.test(unpadded) || unpadded.length % 4 === 1) return [];
+  const bytes = Buffer.from(unpadded, 'base64');
   let text;
   try {
-    text = strictUtf8.decode(Buffer.from(unpadded, 'base64'));
+    text = strictUtf8.decode(bytes);
   } catch {
-    return [];
+    // Servers such as Tomcat decode Basic credentials as ISO-8859-1, which reads every byte.
+    text = bytes.toString('latin1');
   }
   const colon = text.indexOf(':');
   // ':' alone (empty user and password) would match every colon in every response string.

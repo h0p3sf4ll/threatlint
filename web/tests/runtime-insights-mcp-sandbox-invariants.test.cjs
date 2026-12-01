@@ -1406,6 +1406,33 @@ describe('Feature: the decoded Basic pair of a headers profile is a secret', () 
     });
   }
 
+  // Servers such as Tomcat read Basic credentials as ISO-8859-1; the non-ASCII bytes are built here, never typed.
+  for (const [label, bytes] of [
+    [
+      'an ISO-8859-1 password',
+      Buffer.concat([Buffer.from('dev:p'), Buffer.from([0xe4]), Buffer.from('ss')]),
+    ],
+    [
+      'bytes that are not valid UTF-8',
+      Buffer.concat([Buffer.from('dev:'), Buffer.from([0xff]), Buffer.from('x')]),
+    ],
+  ]) {
+    it(`Scenario: Given a headers profile whose Basic pair holds ${label} when a stage line and the result echo its ISO-8859-1 reading then the pair and the password are redacted`, async () => {
+      const { runtime, children } = harness();
+      const { id } = await runtime.start(
+        config({ auth: decodedHeaders(bytes.toString('base64')) }),
+      );
+      const text = bytes.toString('latin1');
+      const echo = `pair ${text} password ${text.slice(4)} end`;
+      const redacted = 'pair <redacted credential> password <redacted credential> end';
+      children[0].stdout.emit('data', line({ stage: echo }));
+      complete(children[0], result({ isolation: echo }));
+      const scan = runtime.get(id);
+      assert.equal(scan.events[0].message, redacted);
+      assert.equal(scan.coverage.isolation, redacted);
+    });
+  }
+
   // ':' alone (empty user and password) carries no credential and would replace every colon.
   it("Scenario: Given a headers profile whose Authorization value is 'Basic Og==' when a stage line and the result hold colons then they stay", async () => {
     const { runtime, children } = harness();
@@ -1435,13 +1462,6 @@ describe('Feature: the decoded Basic pair of a headers profile is a secret', () 
       "Base64 that decodes to text without ':'",
       Buffer.from('devs3cret').toString('base64'),
       'devs3cret',
-    ],
-    [
-      'Base64 whose bytes are not valid UTF-8',
-      Buffer.concat([Buffer.from('dev:'), Buffer.from([0xff]), Buffer.from('x')]).toString(
-        'base64',
-      ),
-      `dev:${String.fromCharCode(0xfffd)}x and ${String.fromCharCode(0xfffd)}x`,
     ],
     // As in the bridge's b64decode(validate=True): '=' only at the end, and never one character past a quartet.
     ["Base64 with '=' before its last character", 'ZGV2Og==ZGV2', 'dev:'],
