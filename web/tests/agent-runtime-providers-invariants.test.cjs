@@ -698,7 +698,8 @@ describe('Feature: a failed first Claude request is reported once', () => {
     );
   }
 
-  for (const status of [401, 403]) {
+  // CACHE_REJECTED in lib/providers.cjs is 400 and 422: no other client error starts the uncached retry.
+  for (const status of [401, 403, 404, 413]) {
     it(
       `Scenario: Given a gateway when the first request answers ${status} then one request is ` +
         'made',
