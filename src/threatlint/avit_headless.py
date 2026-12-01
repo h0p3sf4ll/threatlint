@@ -643,7 +643,11 @@ def _review_one(
     _repair_tuning, _render, _write_back, _fix_pr, then the outcome (review_outcome). Only _write_back and _fix_pr
     write to a tracker or a repository provider, and only after _render has produced the PDF. Every model draft
     passes _sanitize before it reaches a prompt or an upload. The Workbench twin (reviewOne in
-    web/lib/avit-review.cjs) keeps the same stage names and order of effects, but shares no code with this one.
+    web/lib/avit-review.cjs) shares no code or stage names with this one, but keeps the order of effects: the draft
+    loop, the sanitizing (redactSecrets over normalizeReviewMarkdown) and the prepare-fix and prepare-tuning
+    follow-ups are all in reviewWithFollowUps, and a reviewed AVIT's only tracker and provider writes are in
+    publishResolution, after reports.save has produced the PDF. (Before any review, reviewOne also closes, with no
+    report, an AVIT whose repository was deleted.)
     """
     from . import runtime_env as rt
 
