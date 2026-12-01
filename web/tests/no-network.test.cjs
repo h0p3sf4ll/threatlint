@@ -331,6 +331,66 @@ describe('Feature: the network guard lets loopback, pipes and pinned names throu
     assert.equal(await get({ socketPath: where, path: '/' }), 'pong');
     expectRefusals([]);
   });
+
+  it('Scenario: Given socket paths in every Windows form when they are classified then only a pipe on this machine is local there and every path is local on POSIX', () => {
+    const local = [
+      '\\\\.\\pipe\\threatlint',
+      '\\\\?\\pipe\\threatlint',
+      '//./pipe/threatlint',
+      '\\\\.\\PIPE\\threatlint\\nested',
+    ];
+    for (const where of local) assert.equal(guard.notLocalPipe(where, 'win32'), null, where);
+    const outside = [
+      [`\\\\${PUBLIC_ADDRESS}\\pipe\\x`, PUBLIC_ADDRESS],
+      [`//${PUBLIC_NAME}/pipe/x`, PUBLIC_NAME],
+      [`\\/${PUBLIC_NAME}\\pipe\\x`, PUBLIC_NAME],
+      ['\\\\localhost\\pipe\\x', 'localhost'],
+      ['\\\\.\\NUL', '\\\\.\\NUL'],
+      ['\\\\.\\pipe', '\\\\.\\pipe'],
+      ['\\\\.\\pipe\\..\\UNC\\h\\s', '\\\\.\\pipe\\..\\UNC\\h\\s'],
+      ['\\\\.\\pipe\\.\\x', '\\\\.\\pipe\\.\\x'],
+      ['\\\\?\\UNC\\h\\pipe\\x', '\\\\?\\UNC\\h\\pipe\\x'],
+      ['Z:\\pipe\\x', 'Z:\\pipe\\x'],
+      ['relative.sock', 'relative.sock'],
+    ];
+    for (const [where, host] of outside) {
+      assert.equal(guard.notLocalPipe(where, 'win32'), host, where);
+      assert.equal(guard.notLocalPipe(where, 'linux'), null, where);
+      assert.equal(guard.notLocalPipe(where, 'darwin'), null, where);
+    }
+  });
+
+  it('Scenario: Given a pipe path that is not a local named pipe when net.connect or http.get use it on Windows then it is refused before anything is opened', async () => {
+    assertGuardInstalled();
+    const remote = `\\\\${PUBLIC_ADDRESS}\\pipe\\threatlint-guard`;
+    if (process.platform !== 'win32') {
+      // On POSIX any path is a local Unix socket: this one does not exist, and net says so itself.
+      const error = await socketFailure(net.connect({ path: remote }));
+      assert.equal(error.code, 'ENOENT');
+      expectRefusals([]);
+      return;
+    }
+    // \\.\NUL goes first: a guard that let it through would open a device on this machine, never
+    // a remote host, and the scenario stops there.
+    const device = '\\\\.\\NUL';
+    assert.throws(() => net.connect({ path: device }), isRefusal(device));
+    assert.throws(() => net.connect({ path: remote }), isRefusal(PUBLIC_ADDRESS));
+    assert.throws(() => http.get({ socketPath: remote, path: '/' }), isRefusal(PUBLIC_ADDRESS));
+    const named = `//${PUBLIC_NAME}/pipe/threatlint-guard`;
+    assert.throws(() => http.get({ socketPath: named, path: '/' }), isRefusal(PUBLIC_NAME));
+    const escaped = `\\\\.\\pipe\\..\\UNC\\${PUBLIC_ADDRESS}\\pipe\\threatlint-guard`;
+    assert.throws(() => net.connect({ path: escaped }), isRefusal(escaped));
+    const unc = `\\\\?\\UNC\\${PUBLIC_ADDRESS}\\pipe\\threatlint-guard`;
+    assert.throws(() => net.connect({ path: unc }), isRefusal(unc));
+    expectRefusals([
+      { action: 'connect to', host: device },
+      { action: 'connect to', host: PUBLIC_ADDRESS },
+      { action: 'connect to', host: PUBLIC_ADDRESS },
+      { action: 'connect to', host: PUBLIC_NAME },
+      { action: 'connect to', host: escaped },
+      { action: 'connect to', host: unc },
+    ]);
+  });
 });
 
 describe('Feature: a refusal the code swallowed still fails the run', () => {

@@ -19,7 +19,10 @@
  *   family and dns.reverse, their dns.promises twins and both Resolver classes. Spelling an IP address
  *   to dns.lookup resolves nothing and is allowed (connect still checks where it leads);
  * - allows loopback (127.0.0.0/8, ::1, IPv4-mapped loopback, the name localhost), Unix sockets and
- *   Windows named pipes (child-process IPC and node:test itself use pipes);
+ *   Windows named pipes on this machine (\\.\pipe\ or \\?\pipe\: child-process IPC and node:test
+ *   itself use pipes). On Windows any other socket path is refused, naming its server: a remote pipe
+ *   (\\server\pipe\name) would open SMB to that server, outside dns.lookup, with the developer's
+ *   credentials;
  * - removes every *_proxy variable (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY, in any letter case)
  *   from process.env when it loads, so no test inherits a proxy. A test that needs one sets it again.
  *
@@ -107,6 +110,28 @@ function isLoopbackAddress(host) {
   return canonical === '[::1]' || /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(canonical);
 }
 
+const LOCAL_PIPE = /^[\\/]{2}[.?][\\/]pipe[\\/]/i;
+
+/**
+ * Null for a path a socket may connect to; otherwise the host it would reach. On POSIX every path is
+ * a local Unix socket. On Windows only a pipe on this machine (\\.\pipe\name or \\?\pipe\name, with no
+ * . or .. segment to climb out of it) is allowed: \\server\pipe\name opens SMB to that server with the
+ * operating system's own resolver and the developer's credentials, and any other path (another
+ * device, \\?\UNC\..., a drive letter that may be a mapped share) is not a pipe here.
+ */
+function notLocalPipe(path, platform = process.platform) {
+  if (platform !== 'win32') return null;
+  const local =
+    LOCAL_PIPE.test(path) &&
+    !path
+      .slice('\\\\.\\pipe\\'.length)
+      .split(/[\\/]/)
+      .some(segment => segment === '.' || segment === '..');
+  if (local) return null;
+  const server = /^[\\/]{2}([^\\/.?][^\\/]*)/.exec(path);
+  return server ? server[1] : path;
+}
+
 /** A missing host means localhost to net and to dns.lookup. */
 function isLoopbackName(host) {
   if (host === undefined || host === null || host === '') return true;
@@ -147,7 +172,12 @@ function install() {
     // net.connect and tls.connect pass the array net normalized itself ([options, callback]).
     const normalized = Array.isArray(args[0]) ? args[0] : net._normalizeArgs(args);
     const options = normalized[0];
-    if (options.path) return connect.call(this, normalized); // a Unix socket or a named pipe
+    if (options.path) {
+      // A Unix socket, or a named pipe on this machine; net rejects a path that is not a string.
+      const remote = typeof options.path === 'string' ? notLocalPipe(options.path) : null;
+      if (remote !== null) throw refuse('connect to', remote);
+      return connect.call(this, normalized);
+    }
     const host = options.host;
     if (net.isIP(bare(host ?? ''))) {
       if (!isLoopbackAddress(host)) throw refuse('connect to', host);
@@ -220,6 +250,7 @@ function install() {
     code: CODE,
     NetworkAccessBlocked,
     isLoopbackAddress,
+    notLocalPipe,
     // Loaded by --require before any main module: the npm test scripts preload it.
     preloaded: require.main === undefined,
     get refusals() {
