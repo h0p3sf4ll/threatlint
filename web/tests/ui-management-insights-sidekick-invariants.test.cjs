@@ -528,6 +528,7 @@ async function runningTriage() {
   };
 }
 
+const textIn = (root, text) => descendants(root, node => node.textContent === text).length > 0;
 const cancels = page => page.requests.filter(request => request.url.endsWith('/cancel'));
 const polls = page => page.requests.filter(request => request.url === '/api/sidekick/jobs/job-1');
 
@@ -542,37 +543,35 @@ describe('Feature: only the Stop button cancels a server job', () => {
     );
   });
 
-  // Defect, pinned as it is today: showing the view again rebuilds its body, so the running
-  // job's progress panel and Stop button disappear while the job and its polling continue.
   it(
-    'Scenario: Given a running job when the view is shown again then nothing is cancelled ' +
-      'and its Stop button is gone',
+    'Scenario: Given a running job when the view is shown again then nothing is cancelled, ' +
+      'Stop stays and the completion summary reaches the visible body',
     async () => {
       const { page, finish } = await runningTriage();
       const before = polls(page).length;
+      const stop = page.buttonIn('sk-triage', 'Stop');
       await page.show('sk-triage', hasButton('Triage all matching findings'));
-      assert.equal(page.buttonIn('sk-triage', 'Stop'), undefined);
+      assert.equal(page.buttonIn('sk-triage', 'Stop'), stop);
       await page.tick();
       finish();
       await page.tick();
       assert.ok(polls(page).length > before);
       assert.equal(cancels(page).length, 0);
+      assert.equal(textIn(page.body('sk-triage'), 'Done'), true);
+      assert.equal(textIn(page.body('sk-triage'), '3 findings triaged from 1 seeds.'), true);
     },
   );
 });
 
-const textIn = (root, text) => descendants(root, node => node.textContent === text).length > 0;
 const loadoutLoads = page =>
   page.requests.filter(request => request.url === '/api/sidekick/loadouts').length;
 const historyLoads = page =>
   page.requests.filter(request => request.url === '/api/sidekick/actions?limit=300').length;
 
 describe('Feature: showing a Sidekick view again while one of its jobs runs', () => {
-  // Defect, pinned as it is today: showing the AVIT view again rebuilds its body, so the closure's
-  // Stop button disappears and its completion summary goes into the detached panel.
   it(
-    'Scenario: Given a running AVIT closure when its view is shown again then Stop is gone ' +
-      'and the completion summary never reaches the visible body',
+    'Scenario: Given a running AVIT closure when its view is shown again then Stop stays ' +
+      'and the completion summary reaches the visible body',
     async () => {
       let state = 'running';
       const page = sidekick({
@@ -592,22 +591,23 @@ describe('Feature: showing a Sidekick view again while one of its jobs runs', ()
       await settle(3);
       await page.tick();
       await until(() => Boolean(page.buttonIn('sk-avit', 'Stop')));
+      const stop = page.buttonIn('sk-avit', 'Stop');
       await page.show('sk-avit', hasButton('Close all matching'));
-      assert.equal(page.buttonIn('sk-avit', 'Stop'), undefined);
+      assert.equal(page.buttonIn('sk-avit', 'Stop'), stop);
       state = 'done';
       await page.tick();
       const summary = '2 closed, 0 failed. Reverse it from Actions history if needed.';
-      assert.equal(textIn(page.body('sk-avit'), summary), false);
-      assert.equal(textIn(page.body('sk-avit'), 'Done'), false);
+      assert.equal(textIn(page.body('sk-avit'), summary), true);
+      assert.equal(textIn(page.body('sk-avit'), 'Done'), true);
       assert.equal(cancels(page).length, 0);
     },
   );
 
-  // Defect, pinned as it is today: two runs share the vReport result panel when the button is
-  // clicked twice; once the first ends, showing the view again rebuilds it while the second runs.
+  // Two runs share the vReport result panel when the button is clicked twice; the panel is kept
+  // for as long as either of them polls.
   it(
     'Scenario: Given two vReport runs on one panel when the first ends and the view is shown ' +
-      'again then the body is rebuilt and the second run loses its Stop',
+      'again then the body is kept and the second run keeps its Stop',
     async () => {
       let jobs = 0;
       const states = { 'job-1': 'running', 'job-2': 'running' };
@@ -633,15 +633,22 @@ describe('Feature: showing a Sidekick view again while one of its jobs runs', ()
       assert.equal(page.jobs().length, 2);
       states['job-1'] = 'done';
       await page.tick();
-      assert.ok(page.buttonIn('sk-vreports', 'Stop'), 'the second run still shows Stop');
+      const stop = page.buttonIn('sk-vreports', 'Stop');
+      assert.ok(stop, 'the second run still shows Stop');
       const loads = loadoutLoads(page);
       page.document.dispatchEvent(
         new DetailEvent('threatlint:view', { detail: { view: 'sk-vreports' } }),
       );
       await settle(6);
-      assert.equal(loadoutLoads(page), loads + 1, 'the view is loaded again');
-      assert.equal(page.buttonIn('sk-vreports', 'Stop'), undefined);
+      assert.equal(loadoutLoads(page), loads, 'the view is not loaded again');
+      assert.equal(page.buttonIn('sk-vreports', 'Stop'), stop);
       assert.equal(cancels(page).length, 0);
+      states['job-2'] = 'done';
+      await page.tick();
+      page.document.dispatchEvent(
+        new DetailEvent('threatlint:view', { detail: { view: 'sk-vreports' } }),
+      );
+      await until(() => loadoutLoads(page) === loads + 1);
     },
   );
 

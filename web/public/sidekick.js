@@ -108,8 +108,20 @@
     return a;
   }
 
-  /** A job panel: progress bar, log tail, Stop, and a completion callback. */
+  // One entry per job still polling. Two jobs can share a container, so each run is its own entry.
+  const running = new Set();
+  /** Keeps a view whose body holds a polling job from being rebuilt when it is shown again. */
   async function runJob(container, body, onDone) {
+    const run = { container };
+    running.add(run);
+    try {
+      await pollJob(container, body, onDone);
+    } finally {
+      running.delete(run);
+    }
+  }
+  /** A job panel: progress bar, log tail, Stop, and a completion callback. */
+  async function pollJob(container, body, onDone) {
     container.replaceChildren();
     const bar = el('progress', 'sk-progress');
     bar.max = 1;
@@ -1040,6 +1052,7 @@
   document.addEventListener('threatlint:view', event => {
     const render = RENDER[event.detail.view];
     const body = $(`${event.detail.view}-body`);
+    if ([...running].some(run => body?.contains(run.container))) return;
     if (render && body)
       render(body).catch(error => body.replaceChildren(note(error.message, true)));
   });
