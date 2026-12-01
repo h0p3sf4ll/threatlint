@@ -1374,6 +1374,19 @@ describe('Feature: the decoded Basic pair of a headers profile is a secret', () 
     });
   }
 
+  // 'B' leaves nonzero bits after the last byte; Node, the npm basic-auth package, Python and Go still decode it.
+  it("Scenario: Given a headers profile whose Authorization value is 'Basic ZGV2OnMzY3JldB' when a stage line and the result echo the decoded pair and the password then both are redacted", async () => {
+    const { runtime, children } = harness();
+    const { id } = await runtime.start(config({ auth: decodedHeaders('ZGV2OnMzY3JldB') }));
+    const echo = `pair ${DECODED_PAIR} password ${DECODED_PASSWORD} end`;
+    const redacted = 'pair <redacted credential> password <redacted credential> end';
+    children[0].stdout.emit('data', line({ stage: echo }));
+    complete(children[0], result({ isolation: echo }));
+    const scan = runtime.get(id);
+    assert.equal(scan.events[0].message, redacted);
+    assert.equal(scan.coverage.isolation, redacted);
+  });
+
   // Buffer.from(text, 'base64') would drop the '*', or read '-_' as '+/', and still decode the pair.
   const lenient = Buffer.from(DECODED_PAIR).toString('base64').replace(/=+$/, '');
   for (const [label, encoded, echo] of [

@@ -20,14 +20,15 @@ const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
  * The decoded user:password of a Basic pair and its password (everything after the first ':'), the nonempty ones,
  * or none when the pair is not standard Base64 (padding optional), its bytes are not valid UTF-8 or the text holds
  * no ':'. Buffer.from(text, 'base64') never throws and drops characters outside the alphabet, so the pair counts as
- * Base64 only when re-encoding its bytes gives it back, padding aside.
+ * Base64 only when, without its trailing '=', it is all 'A-Za-z0-9+/' and its length is not one more than a multiple
+ * of four. Nonzero bits after the last byte are ignored, as common server decoders ignore them.
  */
 function decodedPair(pair) {
-  const bytes = Buffer.from(pair, 'base64');
-  if (bytes.toString('base64').replace(/=+$/, '') !== pair.replace(/=+$/, '')) return [];
+  const unpadded = pair.replace(/=+$/, '');
+  if (!/^[A-Za-z0-9+/]*$/.test(unpadded) || unpadded.length % 4 === 1) return [];
   let text;
   try {
-    text = strictUtf8.decode(bytes);
+    text = strictUtf8.decode(Buffer.from(unpadded, 'base64'));
   } catch {
     return [];
   }
