@@ -892,3 +892,56 @@ describe('Feature: the Semgrep preflight asks the installed CLI for its version'
     },
   );
 });
+
+describe('Feature: the AWS parameters manager reads Parameter Store through the real reader by default', () => {
+  it(
+    'Scenario: Given saved references and no injected reader, when pull runs, then aws ' +
+      'get-parameters runs with the saved profile and region and the value is applied',
+    async t => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-aws-default-'));
+      const env = {};
+      const manager = createAwsParameters({
+        directory: dir,
+        env,
+        cli: async () => ({ code: 0, stdout: '{}' }),
+      });
+      t.after(() => {
+        manager.close();
+        removeTree(dir);
+      });
+      const blank = Object.fromEntries(FIELDS.map(field => [field.key, '']));
+      const reference = '/threatlint/fixture/client-id';
+      manager.save({
+        profile: 'work-sso',
+        region: 'eu-west-1',
+        autoLoad: false,
+        parameters: { ...blank, THREATLINT_SNOW_CLIENT_ID: reference },
+      });
+      awsCalls.length = 0;
+      awsReply = async () => ({
+        stdout: JSON.stringify({ Parameters: [{ Name: reference, Value: 'fixture-loaded-id' }] }),
+        stderr: '',
+      });
+
+      const view = await manager.pull();
+
+      assert.equal(view.state, 'ready');
+      assert.equal(env.THREATLINT_SNOW_CLIENT_ID, 'fixture-loaded-id');
+      assert.equal(awsCalls.length, 1);
+      assert.equal(awsCalls[0].file, 'aws');
+      assert.deepEqual(awsCalls[0].args, [
+        'ssm',
+        'get-parameters',
+        '--names',
+        reference,
+        '--with-decryption',
+        '--region',
+        'eu-west-1',
+        '--output',
+        'json',
+        '--profile',
+        'work-sso',
+      ]);
+    },
+  );
+});
