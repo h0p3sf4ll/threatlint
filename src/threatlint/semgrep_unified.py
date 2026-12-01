@@ -321,8 +321,18 @@ def apply(
 
 
 def replace_original(
-    token, dep, policy, original_rule, tuned_path, project, mode, *, call, same_rule, error_type
-):
+    token: str,
+    dep: dict,
+    policy: dict,
+    original_rule: str,
+    tuned_path: str,
+    project: str | None,
+    mode: str,
+    *,
+    call: Callable,
+    same_rule: SameRule,
+    error_type: type[Exception],
+) -> list[dict]:
     """Switch `project` from the one directly selected original to `tuned_path`; [] when none is selected here.
 
     Before any I/O it refuses a missing project or unresolvable precedence, then a legacy mode, then an ambiguous
@@ -363,8 +373,17 @@ def replace_original(
 
 
 def disable_original(
-    token, dep, policy, original_rule, project, *, call, same_rule, tunes, error_type
-):
+    token: str,
+    dep: dict,
+    policy: dict,
+    original_rule: str,
+    project: str | None,
+    *,
+    call: Callable,
+    same_rule: SameRule,
+    tunes: Callable[[str, str], bool],
+    error_type: type[Exception],
+) -> list[dict]:
     """Exclude the original for `project` where its one Threatlint tuning is enabled in this policy, including an
     original that a ruleset supplies; [] when no tuning is enabled here.
 
@@ -416,7 +435,15 @@ def disable_original(
     return changes
 
 
-def find_tuning(policy, original_rule, project, *, same_rule, tunes, error_type):
+def find_tuning(
+    policy: dict,
+    original_rule: str,
+    project: str | None,
+    *,
+    same_rule: SameRule,
+    tunes: Callable[[str, str], bool],
+    error_type: type[Exception],
+) -> list[dict]:
     """Records of the enabled Threatlint tunings of `original_rule` in this policy, sorted by rule path. With a
     project it refuses a tuning whose precedence cannot be resolved; without one it only reports."""
     found = []
