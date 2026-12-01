@@ -335,10 +335,11 @@ then read the report and its residual risks.
 
 `threatlint` commands exit 0 on success and 1 on failure. The codes below say more, and CI pipelines, the
 Workbench and Claude Code read them as numbers, so none of them changes value. The CI runner's own codes are
-not CLI codes either: the 3 that a `warn` gate returns in GitLab and in Jenkins (`vars/threatlint.groovy`, which
-marks the build UNSTABLE) comes from `gate_report.py --warn-exit-code 3`, set through `TL_WARN_EXIT` in
-`ci/threatlint-run.sh` (see [Gate and job status](#gate-and-job-status)), and that script's own exit 2 (`die()`: an
-invalid setting, no Threatlint at `TL_ROOT`, or a missing API key) is not the 2 in the table below.
+not CLI codes either: a `warn` gate exits 3 from `gate_report.py --warn-exit-code 3`, set through `TL_WARN_EXIT`
+in `ci/threatlint-run.sh`, which GitLab accepts through `allow_failure` and Jenkins (`vars/threatlint.groovy`)
+turns into an UNSTABLE build (see [Gate and job status](#gate-and-job-status)). The runner's own exit 2 comes
+from `die()` (an invalid setting, no Threatlint at `TL_ROOT`, or a missing API key) and is not the 2 in the
+table below.
 
 | Code | Command | Meaning | Output | Read by |
 | --- | --- | --- | --- | --- |
