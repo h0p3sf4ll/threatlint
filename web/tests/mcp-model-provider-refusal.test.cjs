@@ -18,8 +18,18 @@ const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 
 const pause = () => new Promise(resolve => setTimeout(resolve, 10));
-// A case variant, a padded id and a source-control id: none is a model provider.
-const UNKNOWN = ['Claude', 'claude ', 'gitlab'];
+// A case variant, a padded id, a source-control id, an id inside an array, inherited property names and a
+// number: none is a model provider.
+const UNKNOWN = [
+  'Claude',
+  'claude ',
+  'gitlab',
+  ['claude'],
+  'constructor',
+  '__proto__',
+  'toString',
+  1,
+];
 const SARIF = JSON.stringify({
   version: '2.1.0',
   runs: [
@@ -182,11 +192,11 @@ const EXPECTED = {
 describe('Feature: MCP tools that spread model options refuse an unknown provider', () => {
   it('Scenario: Given lib/mcp-workflows.cjs when its tools are read then every tool that spreads the model options has a row here', () => {
     const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'mcp-workflows.cjs'), 'utf8');
-    // Each registration runs from `tool(` to the next one; `...model,` appears only in a schema.
+    // Each registration runs from `tool(` to the next one; a `...model` spread appears only in a schema.
     const spreading = source
       .split(/\btool\(\s*/)
       .slice(1)
-      .filter(chunk => chunk.includes('...model,'))
+      .filter(chunk => /\.\.\.model\b/.test(chunk))
       .map(chunk => chunk.match(/^'([a-z_]+)'/)[1])
       .sort();
     assert.deepEqual(Object.keys(TOOLS).sort(), spreading);
@@ -194,7 +204,11 @@ describe('Feature: MCP tools that spread model options refuse an unknown provide
   });
 
   for (const [tool, start] of Object.entries(TOOLS)) {
-    it(`Scenario: Given ${tool} with options.provider outside MODEL_PROVIDERS when it runs then it is refused with Unknown model provider and no model runs`, async t => {
+    const ending =
+      EXPECTED[tool] === UNTRIAGED
+        ? "it finishes untriaged with the warning 'not triaged: Unknown model provider'"
+        : 'it fails with Unknown model provider';
+    it(`Scenario: Given ${tool} with options.provider outside MODEL_PROVIDERS when it runs then ${ending} and no model runs`, async t => {
       const context = await fixture(t);
       for (const provider of UNKNOWN) {
         const outcome = await start(context, { provider, model: 'synthetic-model' });
