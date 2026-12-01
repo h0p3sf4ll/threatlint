@@ -185,7 +185,9 @@ class _RootBounds:
         return self._inside(real, os.path.normcase(real))
 
     def enters(self, holder: str, path: str) -> str | None:
-        """The real location of the folder link at ``path``, listed in folder ``holder``, if it may be walked.
+        """The normcased real location of the folder link at ``path``, a ledger key, if it may be walked.
+
+        ``holder`` is the folder that lists the link.
 
         Its real location must lie inside the root's, must not have been walked before (through a link or as an
         ordinary folder), and must not be holder's own location or one above it: a link never leads the walk back
@@ -200,13 +202,14 @@ class _RootBounds:
         self._entered.add(normal)
         return normal
 
-    def walked(self, top: str, folders: Iterable[str]) -> None:
-        """Records folders the walk from ``top`` reached through ordinary folders alone, so no link re-enters one.
+    def walked(self, folders: Iterable[str]) -> None:
+        """Records folders the walk from the root reached through ordinary folders alone, so no link re-enters one.
 
         Each such folder's real location is the root's followed by the rest of its path, so only the root's real
         location is resolved.
         """
         self._resolve_root()
+        top = os.fspath(self._root)
         separators = os.sep + (os.altsep or "")
         for folder in folders:
             rest = folder[len(top) :].lstrip(separators)
@@ -214,11 +217,11 @@ class _RootBounds:
                 os.path.normcase(os.path.join(self._real, rest)) if rest else self._real
             )
 
-    def claims(self, normal: str) -> bool:
-        """Whether an ordinary folder reached past a link, at real location ``normal``, is walked for the first time."""
-        if normal in self._entered:
+    def claims(self, key: str) -> bool:
+        """Whether an ordinary folder reached past a link, with ledger key ``key``, is walked for the first time."""
+        if key in self._entered:
             return False
-        self._entered.add(normal)
+        self._entered.add(key)
         return True
 
     def _resolve_root(self) -> None:
@@ -292,22 +295,25 @@ def _walk(root: Path) -> Iterable[Path]:
     bounds = _RootBounds(root)
     found: list[tuple[Path, bool]] = []  # Each file, and whether its entry is a symlink.
     top = os.fspath(root)
+    # Handed to walked() exactly once: only folders listed before the first link is entered are plain; every later
+    # folder carries its key.
     plain: list[str] = []  # Folders reached from the root through ordinary folders alone.
     links: deque[tuple[str, str]] = deque()  # Each folder link met, and the folder that holds it.
-    # Each folder still to list, and its real location once the walk has passed a link (None before).
+    # Each folder still to list, and once the walk has passed a link, its normcased real location, a ledger key
+    # (None before).
     pending: list[tuple[str, str | None]] = [(top, None)]
     while pending or links:
         if not pending:
             if plain:
-                bounds.walked(top, plain)
+                bounds.walked(plain)
                 plain = []
             holder, link = links.popleft()
             entered = bounds.enters(holder, link)
             if entered is not None:
                 pending.append((link, entered))
             continue
-        directory, real = pending.pop()
-        if real is None:
+        directory, key = pending.pop()
+        if key is None:
             plain.append(directory)
         try:
             with os.scandir(directory) as listing:
@@ -325,12 +331,12 @@ def _walk(root: Path) -> Iterable[Path]:
                 continue
             elif _is_reparse_point(entry):
                 links.append((directory, entry.path))
-            elif real is None:
+            elif key is None:
                 pending.append((entry.path, None))
             else:
-                inner = os.path.join(real, os.path.normcase(entry.name))
-                if bounds.claims(inner):
-                    pending.append((entry.path, inner))
+                inner_key = os.path.join(key, os.path.normcase(entry.name))
+                if bounds.claims(inner_key):
+                    pending.append((entry.path, inner_key))
     # Sorting the whole list keeps rglob's part-by-part Path order, and is_file() is still asked first.
     for path, linked in sorted(found, key=itemgetter(0)):
         if not path.is_file() or not _scannable(path):
