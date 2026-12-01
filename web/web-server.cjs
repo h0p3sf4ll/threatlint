@@ -118,6 +118,8 @@ function createWebApp(options = {}) {
   const tunnels = new Set();
   const { limit, admitSignIn } = createRateLimiter();
   let closing = false;
+  // Code that may move out of createWebApp reads the flag through this function, never a copy.
+  const isClosing = () => closing;
   const membershipChecks = new Map();
 
   function activeSession(req) {
@@ -127,7 +129,7 @@ function createWebApp(options = {}) {
     return company ? { ...session, user: { ...session.user, company } } : null;
   }
   async function verifiedSession(req, { fresh = false } = {}) {
-    if (closing) return null;
+    if (isClosing()) return null;
     const session = activeSession(req);
     if (!session?.user.company || !organizations.available) return session;
     const identity = auth.identity(session.user.id),
@@ -154,7 +156,7 @@ function createWebApp(options = {}) {
       }
     }
     const member = check.pending ? await check.pending : check.member;
-    if (closing) return null;
+    if (isClosing()) return null;
     if (!member) {
       auth.revoke({ ...identity, organizationId });
       return null;
@@ -302,7 +304,7 @@ function createWebApp(options = {}) {
           accessToken: req.auth0.token,
           expectedSubject: claims.sub,
         });
-        if (closing) throw unavailable();
+        if (isClosing()) throw unavailable();
         if (identity.sub !== claims.sub)
           return res.status(401).json({ error: 'Auth0 identity could not be verified' });
         const requestedSlug = req.headers['x-threatlint-company'];
@@ -330,7 +332,7 @@ function createWebApp(options = {}) {
               'Sign in through this company’s Auth0 organization with an authorized membership.',
           });
         }
-        if (closing) throw unavailable();
+        if (isClosing()) throw unavailable();
         const result = auth.establish({
           issuer: claims.iss,
           subject: claims.sub,
