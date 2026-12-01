@@ -30,6 +30,8 @@ npm --prefix web test               # Workbench
 npm --prefix web run docs:mcp:check # MCP tool reference
 ```
 
+The Workbench tests run under a guard that refuses any connection or lookup off this machine, and the npm scripts load it for you; to run one test file under it, preload it yourself: `node --require ./web/tests/helpers/no-network.cjs --test web/tests/<name>.test.cjs`.
+
 Code is formatted by tools, and CI fails on a file they would change or on a new lint violation:
 
 ```bash
