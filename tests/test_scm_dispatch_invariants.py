@@ -460,23 +460,26 @@ def test_given_the_bitbucket_env_token_without_a_url_when_a_ticket_names_a_data_
     )
 
 
+CLOUD_WITHHELD = (
+    "THREATLINT_BITBUCKET_TOKEN is withheld from Bitbucket Cloud because THREATLINT_BITBUCKET_URL is set; "
+    "save a Cloud token with `threatlint bitbucket login --workspace <id>`."
+)
+SERVER_WITHHELD = (
+    "THREATLINT_BITBUCKET_TOKEN is withheld: it is sent only to the Data Center server THREATLINT_BITBUCKET_URL "
+    "names (or to Bitbucket Cloud when THREATLINT_BITBUCKET_URL is not set), never to a server an AVIT names. "
+    "If this server is yours, save its own token with `threatlint bitbucket login --base-url <its URL>`; "
+    "set THREATLINT_BITBUCKET_URL only to a server you control."
+)
 WITHHELD = [
-    (
-        BITBUCKET_TARGET,
-        {bl.ENV_URL: DC_BASE},
-        "THREATLINT_BITBUCKET_TOKEN is not sent to Bitbucket Cloud while THREATLINT_BITBUCKET_URL names a "
-        "Data Center server; unset THREATLINT_BITBUCKET_URL to use it for Bitbucket Cloud.",
-    ),
-    (
-        DC_TARGET,
-        {},
-        "THREATLINT_BITBUCKET_TOKEN is sent only to the Data Center server THREATLINT_BITBUCKET_URL names; "
-        f"set THREATLINT_BITBUCKET_URL to {DC_BASE} to use it for this server.",
-    ),
+    (BITBUCKET_TARGET, {bl.ENV_URL: DC_BASE}, CLOUD_WITHHELD),
+    (DC_TARGET, {}, SERVER_WITHHELD),
+    (DC_TARGET, {bl.ENV_URL: "https://bb.other.example"}, SERVER_WITHHELD),
 ]
 
 
-@pytest.mark.parametrize("target,env,hint", WITHHELD, ids=["cloud", "data-center"])
+@pytest.mark.parametrize(
+    "target,env,hint", WITHHELD, ids=["cloud", "data-center", "another-server"]
+)
 def test_given_a_withheld_bitbucket_env_token_when_a_user_message_is_shown_then_it_names_the_variable(
     target, env, hint, monkeypatch, tmp_path
 ):
@@ -495,6 +498,8 @@ def test_given_a_withheld_bitbucket_env_token_when_a_user_message_is_shown_then_
         avit_bitbucket_pr.publish(AVIT, {}, tmp_path, dict(target), "", "", [], "", AVIT)
     assert str(raised.value).endswith(f"with write access. {hint}")
     assert "bitbucket-synthetic-token" not in str(raised.value)
+    # The AVIT names the server, and AVIT text is untrusted: the hint never repeats it or says to unset the URL.
+    assert "bb.corp.example" not in hint and "unset" not in hint.lower()
 
 
 # ── avit_headless setup hint ────────────────────────────────────────────────

@@ -148,23 +148,56 @@ def test_given_the_env_token_for_one_target_when_another_has_a_saved_token_then_
     assert bl.load("bitbucket-server", base_url="https://bb.corp.example")[0] == "env-token-1234"
 
 
+CLOUD_HINT = (
+    "THREATLINT_BITBUCKET_TOKEN is withheld from Bitbucket Cloud because THREATLINT_BITBUCKET_URL is set; "
+    "save a Cloud token with `threatlint bitbucket login --workspace <id>`."
+)
+SERVER_HINT = (
+    "THREATLINT_BITBUCKET_TOKEN is withheld: it is sent only to the Data Center server THREATLINT_BITBUCKET_URL "
+    "names (or to Bitbucket Cloud when THREATLINT_BITBUCKET_URL is not set), never to a server an AVIT names. "
+    "If this server is yours, save its own token with `threatlint bitbucket login --base-url <its URL>`; "
+    "set THREATLINT_BITBUCKET_URL only to a server you control."
+)
+
+
 def test_given_a_withheld_env_token_when_a_hint_is_asked_then_it_names_the_variable_to_set(
     monkeypatch,
 ):
     assert bl.environment_hint("bitbucket") == ""
     monkeypatch.setenv(bl.ENV_TOKEN, "env-token-1234")
     assert bl.environment_hint("bitbucket") == ""
-    assert bl.environment_hint("bitbucket-server", base_url="https://bb.corp.example/") == (
-        "THREATLINT_BITBUCKET_TOKEN is sent only to the Data Center server THREATLINT_BITBUCKET_URL "
-        "names; set THREATLINT_BITBUCKET_URL to https://bb.corp.example to use it for this server."
+    assert (
+        bl.environment_hint("bitbucket-server", base_url="https://bb.corp.example/") == SERVER_HINT
     )
     monkeypatch.setenv(bl.ENV_URL, "https://bb.corp.example")
     assert bl.environment_hint("bitbucket-server", base_url="https://bb.corp.example") == ""
-    assert bl.environment_hint("bitbucket") == (
-        "THREATLINT_BITBUCKET_TOKEN is not sent to Bitbucket Cloud while THREATLINT_BITBUCKET_URL "
-        "names a Data Center server; unset THREATLINT_BITBUCKET_URL to use it for Bitbucket Cloud."
-    )
+    assert bl.environment_hint("bitbucket") == CLOUD_HINT
     assert "env-token-1234" not in bl.environment_hint("bitbucket")
+
+
+@pytest.mark.parametrize("configured", ["", "https://bb.corp.example"], ids=["no-url", "url"])
+def test_given_an_avit_naming_another_server_when_the_hint_is_built_then_it_never_suggests_that_server(
+    configured, monkeypatch
+):
+    monkeypatch.setenv(bl.ENV_TOKEN, "env-token-1234")
+    if configured:
+        monkeypatch.setenv(bl.ENV_URL, configured)
+    hint = bl.environment_hint("bitbucket-server", base_url="https://bb.attacker.example/scm")
+    assert "THREATLINT_BITBUCKET_URL" in hint
+    assert "attacker" not in hint
+    assert "unset" not in hint.lower()
+    assert "env-token-1234" not in hint
+
+
+def test_given_a_data_center_url_when_the_cloud_hint_is_built_then_it_never_says_to_unset_it(
+    monkeypatch,
+):
+    monkeypatch.setenv(bl.ENV_TOKEN, "env-token-1234")
+    monkeypatch.setenv(bl.ENV_URL, "https://bb.corp.example")
+    hint = bl.environment_hint("bitbucket")
+    assert "THREATLINT_BITBUCKET_URL" in hint
+    assert "unset" not in hint.lower()
+    assert "threatlint bitbucket login --workspace" in hint
 
 
 def test_given_a_withheld_env_token_when_the_token_command_runs_then_the_error_names_the_variable(
@@ -180,7 +213,8 @@ def test_given_a_withheld_env_token_when_the_token_command_runs_then_the_error_n
     assert bl.cmd_bitbucket(args) == 1
     err = capsys.readouterr().err
     assert "No token saved for https://bb.corp.example. " in err
-    assert "set THREATLINT_BITBUCKET_URL to https://bb.corp.example" in err
+    assert SERVER_HINT in err
+    assert "set THREATLINT_BITBUCKET_URL to https://bb.corp.example" not in err
     assert "env-token-1234" not in err
 
 

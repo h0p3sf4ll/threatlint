@@ -255,21 +255,22 @@ def _environment_applies(provider: str, base_url: str = "") -> bool:
 
 
 def environment_hint(provider: str, *, base_url: str = "") -> str:
-    """Which variable to set when THREATLINT_BITBUCKET_TOKEN is set but withheld from this target; '' otherwise."""
+    """Why THREATLINT_BITBUCKET_TOKEN is withheld from this target and how to give it a token; '' otherwise.
+
+    base_url usually comes from an AVIT, which is untrusted, so the hint never repeats it and never says to
+    point THREATLINT_BITBUCKET_URL at it or to unset it: following either would send the token to that host."""
     if not os.environ.get(ENV_TOKEN) or _environment_applies(provider, base_url):
         return ""
     if provider == "bitbucket":
         return (
-            f"{ENV_TOKEN} is not sent to Bitbucket Cloud while {ENV_URL} names a Data Center server; "
-            f"unset {ENV_URL} to use it for Bitbucket Cloud."
+            f"{ENV_TOKEN} is withheld from Bitbucket Cloud because {ENV_URL} is set; "
+            "save a Cloud token with `threatlint bitbucket login --workspace <id>`."
         )
-    try:
-        base = normalize_base(base_url)
-    except BitbucketLoginError:
-        base = "this server's base URL"
     return (
-        f"{ENV_TOKEN} is sent only to the Data Center server {ENV_URL} names; "
-        f"set {ENV_URL} to {base} to use it for this server."
+        f"{ENV_TOKEN} is withheld: it is sent only to the Data Center server {ENV_URL} names "
+        f"(or to Bitbucket Cloud when {ENV_URL} is not set), never to a server an AVIT names. "
+        "If this server is yours, save its own token with `threatlint bitbucket login --base-url <its URL>`; "
+        f"set {ENV_URL} only to a server you control."
     )
 
 
