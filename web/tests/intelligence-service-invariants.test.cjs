@@ -423,6 +423,31 @@ describe('Feature: correlation and developer-risk previews take findings from on
     assert.equal(intelligence.snapshot().composites.length, 1);
   });
 
+  it('Scenario: Defect, pinned as it is today: Given a saved chain hand-edited to record another workspace, its contributors still in shop, when HTTP and MCP correlate the same chain then the edited chain is returned, while a read of it answers 404', async t => {
+    const { store, input, composite } = chainStore();
+    const state = store.snapshot();
+    state.composites.find(item => item.id === composite.id).provenance.repo.id = OTHER;
+    const intelligence = handEdited(t, state);
+    const api = await http(t, intelligence);
+    const response = await api.post('/api/intelligence/composites', {
+      ...input,
+      sessionId: 'shop',
+    });
+    assert.equal(response.status, 201);
+    assert.equal(response.body.id, composite.id);
+    assert.equal(response.body.provenance.repo.id, OTHER);
+    const read = await api.get(`/api/intelligence/composites/${composite.id}?sessionId=shop`);
+    assert.equal(read.status, 404);
+    const call = await mcp(t, intelligence);
+    const { result } = await call('correlate_findings', {
+      ...input,
+      sessionId: 'shop',
+      confirm: true,
+    });
+    assert.equal(result.id, composite.id);
+    assert.equal(result.provenance.repo.id, OTHER);
+  });
+
   it('Scenario: Given a chain whose contributors are all in shop when HTTP and MCP correlate it then the chain is returned', async t => {
     const { store, input, composite } = chainStore();
     const api = await http(t, store);
