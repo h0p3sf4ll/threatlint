@@ -3,8 +3,10 @@
 /**
  * The literal provider lists and maps in web/ that a scenario below names, the #scm-provider options, the
  * Settings provider radios and the MCP provider enums are compared with src/threatlint/data/integrations.json.
- * The copies stay literals on purpose (gates with defaults route credentials, MCP schemas and pinned
- * responses are published bytes); this test names each of those copies that a catalog edit leaves behind. The
+ * The literal copies stay literals on purpose (gates with defaults route credentials, and the MCP source provider
+ * enum and pinned responses are published bytes); this test names each of those copies that a catalog edit leaves
+ * behind. The MCP model provider enums are not literals: they derive from MODEL_PROVIDERS in lib/model-providers.cjs,
+ * and `npm --prefix web run docs:mcp:check` makes any change to the published tool schema deliberate. The
  * Workbench model provider lists in lib/ derive from the frozen registry in lib/model-providers.cjs, itself a
  * literal gate, so the registry and the running values are compared here; model-provider-conformance.test.cjs
  * holds each provider's reviewed contract.
