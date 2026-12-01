@@ -638,6 +638,58 @@ def test_given_every_saved_login_when_loading_then_the_order_is_github_ado_bitbu
     ]
 
 
+ENV_BB_TOKEN = "bb-environment-synthetic"
+DC_A = "https://bb-a.corp.example"
+DC_B = "https://bb-b.corp.example"
+
+
+def saved_bitbucket_logins(monkeypatch, tmp_path, *, env_url=""):
+    """Only Bitbucket logins, from the real bitbucket_login and a private file store, plus the env token."""
+    from threatlint import ado_login, bitbucket_login, github_app, gitlab_login
+
+    for name in ("THREATLINT_ADO_ORG", "AZURE_DEVOPS_ORG", bitbucket_login.ENV_EMAIL):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(github_app, "github_token", lambda **_kwargs: ("", ""))
+    monkeypatch.setattr(ado_login, "organizations", lambda: [])
+    monkeypatch.setattr(gitlab_login, "instances", lambda: [])
+    monkeypatch.setattr(bitbucket_login, "store_path", lambda: tmp_path / "bitbucket.json")
+    monkeypatch.setenv("THREATLINT_NO_KEYRING", "1")
+    monkeypatch.setenv(bitbucket_login.ENV_TOKEN, ENV_BB_TOKEN)
+    if env_url:
+        monkeypatch.setenv(bitbucket_login.ENV_URL, env_url)
+    else:
+        monkeypatch.delenv(bitbucket_login.ENV_URL, raising=False)
+    return bitbucket_login
+
+
+def tokens_by_id(connections):
+    return {connection.id: connection.token for connection in connections}
+
+
+def test_given_an_env_token_and_no_url_when_a_saved_data_center_login_loads_then_it_keeps_its_saved_token(
+    monkeypatch, tmp_path
+):
+    bl = saved_bitbucket_logins(monkeypatch, tmp_path)
+    bl.save("bitbucket-server", "saved-b-synthetic", base_url=DC_B)
+    found = tokens_by_id(fleet.load_connections({}))
+    assert found == {f"bitbucket-server:{DC_B}": "saved-b-synthetic"}
+    assert ENV_BB_TOKEN not in found.values()
+
+
+def test_given_an_env_url_for_server_a_when_saved_logins_load_then_only_server_a_carries_the_env_token(
+    monkeypatch, tmp_path
+):
+    bl = saved_bitbucket_logins(monkeypatch, tmp_path, env_url=DC_A)
+    bl.save("bitbucket-server", "saved-a-synthetic", base_url=DC_A)
+    bl.save("bitbucket-server", "saved-b-synthetic", base_url=DC_B)
+    bl.save("bitbucket", "saved-cloud-synthetic", workspace="acme")
+    assert tokens_by_id(fleet.load_connections({})) == {
+        f"bitbucket-server:{DC_A}": ENV_BB_TOKEN,
+        f"bitbucket-server:{DC_B}": "saved-b-synthetic",
+        "bitbucket:acme": "saved-cloud-synthetic",
+    }
+
+
 @pytest.mark.parametrize("flag", ["--token", "--credentials", "--password", "--pat"])
 def test_given_a_credential_flag_on_the_command_line_when_parsed_then_argparse_rejects_it(flag):
     from threatlint.cli import build_parser
