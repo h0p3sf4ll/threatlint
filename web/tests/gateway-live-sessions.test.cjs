@@ -62,7 +62,7 @@ function fakes({ member = async () => true, available = true } = {}) {
 
 function live(t, deps) {
   const sessions = createLiveSessions(deps);
-  t.after(() => clearInterval(sessions.sweep));
+  t.after(() => sessions.stopSweep());
   return sessions;
 }
 
@@ -245,14 +245,13 @@ describe('Feature: the tunnel sweep closes sockets that lost their session or ro
     const sessions = live(t, world.deps);
     const kept = tunnel(world.signIn('alice', { company: false })),
       revoked = tunnel(world.signIn('bob'));
-    sessions.tunnels.add(kept);
-    sessions.tunnels.add(revoked);
+    sessions.trackTunnel(kept);
+    sessions.trackTunnel(revoked);
     world.signOut('bob');
     const sweeping = sessions.expireTunnels();
     assert.equal(revoked.socket.destroyed, true);
     assert.equal(revoked.upstream.destroyed, true);
     assert.equal(kept.socket.destroyed, false);
-    assert.deepEqual([...sessions.tunnels], [kept]);
     gate.resolve(true);
     await sweeping;
   });
@@ -262,34 +261,32 @@ describe('Feature: the tunnel sweep closes sockets that lost their session or ro
     const sessions = live(t, world.deps);
     const broken = tunnel(world.signIn('carol')),
       demoted = tunnel(world.signIn('dave'));
-    sessions.tunnels.add(broken);
-    sessions.tunnels.add(demoted);
+    sessions.trackTunnel(broken);
+    sessions.trackTunnel(demoted);
     world.state.roles.set('carol', 'broken');
     world.state.roles.set('dave', 'viewer');
     await sessions.expireTunnels();
     assert.equal(broken.socket.destroyed, true);
     assert.equal(demoted.socket.destroyed, true);
-    assert.equal(sessions.tunnels.size, 0);
   });
 
   it('Scenario: Given a sweep whose verification is still running when a second sweep starts then the second does only the synchronous pass', async t => {
     const gate = deferred();
     const world = fakes({ member: () => gate.promise });
     const sessions = live(t, world.deps);
-    sessions.tunnels.add(tunnel(world.signIn('bob')));
+    sessions.trackTunnel(tunnel(world.signIn('bob')));
     const first = sessions.expireTunnels();
     await sessions.expireTunnels();
     assert.equal(world.state.memberCalls.length, 1);
     gate.resolve(true);
     await first;
-    assert.equal(sessions.tunnels.size, 1);
   });
 
   it('Scenario: Given a member that Management no longer lists when the sweep verifies then the tunnel is closed', async t => {
     const world = fakes({ member: async () => false });
     const sessions = live(t, world.deps);
     const removed = tunnel(world.signIn('bob'));
-    sessions.tunnels.add(removed);
+    sessions.trackTunnel(removed);
     await sessions.expireTunnels();
     assert.equal(removed.socket.destroyed, true);
   });
@@ -308,14 +305,15 @@ describe('Feature: the tunnel sweep closes sockets that lost their session or ro
     assert.equal(swept.socket.destroyed, true);
     assert.equal(left.socket.destroyed, false, 'an untracked tunnel is not swept');
     untrackSwept();
-    assert.equal(sessions.tunnels.size, 0, 'untracking a swept tunnel is harmless');
+    sessions.closeTunnels();
+    assert.equal(left.socket.destroyed, false, 'closeTunnels skips an untracked tunnel');
   });
 
   it('Scenario: Given an injected 20 ms sweep when a tracked session is revoked then the interval closes its tunnel without an explicit sweep', async t => {
     const world = fakes();
     const sessions = live(t, { ...world.deps, sweepMs: 20 });
     const revoked = tunnel(world.signIn('bob'));
-    sessions.tunnels.add(revoked);
+    sessions.trackTunnel(revoked);
     world.signOut('bob');
     const started = Date.now();
     while (!revoked.socket.destroyed && Date.now() - started < 500)
@@ -324,8 +322,36 @@ describe('Feature: the tunnel sweep closes sockets that lost their session or ro
   });
 
   it('Scenario: Given new live sessions when they are created then the sweep interval does not keep the process alive', t => {
-    const world = fakes();
+    const timers = () => process.getActiveResourcesInfo().filter(kind => kind === 'Timeout').length;
+    const before = timers();
+    live(t, fakes().deps);
+    assert.equal(timers(), before);
+  });
+
+  it('Scenario: Given tracked tunnels when closeTunnels() runs then every socket and upstream is destroyed synchronously, without verification', t => {
+    const world = fakes({ member: () => new Promise(() => {}) });
     const sessions = live(t, world.deps);
-    assert.equal(sessions.sweep.hasRef(), false);
+    const first = tunnel(world.signIn('bob')),
+      second = tunnel(world.signIn('alice', { company: false }));
+    second.upstream = null;
+    sessions.trackTunnel(first);
+    sessions.trackTunnel(second);
+    sessions.closeTunnels();
+    assert.equal(first.socket.destroyed, true);
+    assert.equal(first.upstream.destroyed, true);
+    assert.equal(second.socket.destroyed, true);
+    assert.deepEqual(world.state.memberCalls, []);
+  });
+
+  it('Scenario: Given an injected 20 ms sweep when stopSweep() runs then a revoked tunnel is no longer swept by the interval', async t => {
+    const world = fakes();
+    const sessions = live(t, { ...world.deps, sweepMs: 20 });
+    sessions.stopSweep();
+    const revoked = tunnel(world.signIn('bob'));
+    sessions.trackTunnel(revoked);
+    world.signOut('bob');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(revoked.socket.destroyed, false);
+    assert.equal('sweep' in sessions || 'tunnels' in sessions, false);
   });
 });

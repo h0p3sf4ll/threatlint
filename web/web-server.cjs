@@ -125,9 +125,9 @@ function createWebApp(options = {}) {
     verifiedSession,
     forgetMemberships,
     trackTunnel,
-    tunnels,
     expireTunnels,
-    sweep,
+    stopSweep,
+    closeTunnels,
   } = createLiveSessions({ auth, companies, organizations, access, isClosing });
 
   function allowed(req, mutation = false) {
@@ -794,13 +794,12 @@ function createWebApp(options = {}) {
   let closePromise;
   function close() {
     if (closePromise) return closePromise;
+    // In this order and synchronously, before anything is awaited: refuse new work, abort Auth0 calls,
+    // stop the sweep, then cut every open WebSocket.
     closing = true;
     authShutdown.abort();
-    clearInterval(sweep);
-    for (const tunnel of tunnels) {
-      tunnel.socket.destroy();
-      tunnel.upstream?.destroy();
-    }
+    stopSweep();
+    closeTunnels();
     closePromise = (async () => {
       try {
         await organizations.close();

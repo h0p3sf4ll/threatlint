@@ -113,14 +113,23 @@ function createLiveSessions({
       tunnels.delete(tunnel);
     };
   }
+  /** Stops the periodic sweep (gateway shutdown). */
+  const stopSweep = () => clearInterval(sweep);
+  /** Destroys every tracked socket and upstream at once, without verification (gateway shutdown). */
+  function closeTunnels() {
+    for (const tunnel of tunnels) {
+      tunnel.socket.destroy();
+      tunnel.upstream?.destroy();
+    }
+  }
   return {
     activeSession,
     verifiedSession,
     forgetMemberships,
     trackTunnel,
-    tunnels,
     expireTunnels,
-    sweep,
+    stopSweep,
+    closeTunnels,
   };
 }
 
