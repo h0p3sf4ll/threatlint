@@ -169,7 +169,7 @@ function assertActive(connection) {
 function assertNonsecret(connection, value) {
   const token = connection.token;
   if (!token) return value;
-  const adapter = adapterFor(connection.provider);
+  const adapter = scmAdapter(connection.provider);
   const own = [adapter.apiAuthorization(connection), adapter.gitAuthorization(connection)]
     .filter(authorization => typeof authorization === 'string' && authorization)
     .map(authorization => authorization.replace(/^\S+ /, ''))
@@ -388,7 +388,7 @@ function apiUrl(connection, pathname, query = {}) {
     connection.apiBase || SOURCE_MANAGER_CAPABILITIES.providers[connection.provider].apiOrigin;
   const origin = new URL(base).origin;
   const basePath = new URL(base).pathname.replace(/\/$/, '');
-  const scope = adapterFor(connection.provider).apiScope(connection, basePath);
+  const scope = scmAdapter(connection.provider).apiScope(connection, basePath);
   const url = new URL(`${base}${pathname}`);
   if (
     url.origin !== origin ||
@@ -437,7 +437,7 @@ function assertOwned(connection, value) {
 // Validation errors are raised before the disabled/filtered check, as in a single combined pass.
 function normalizeRepository(connection, raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw failure('SCM_INVALID_RESPONSE');
-  const repo = adapterFor(connection.provider).normalize(connection, raw);
+  const repo = scmAdapter(connection.provider).normalize(connection, raw);
   if (!repo) return null;
   for (const value of Object.values(repo)) assertNonsecret(connection, value);
   assertOwned(connection, repo.webUrl);
@@ -460,7 +460,7 @@ function remember(connection, repositories) {
 }
 
 /*
- * Per-provider adapters. The core below never names a provider: it asks adapterFor(provider), which refuses any
+ * Per-provider adapters. The core below never names a provider: it asks scmAdapter(provider), which refuses any
  * provider without an entry, so no provider ever borrows another one's host, URL or credential form.
  *
  * Contract (every member is required unless marked optional):
@@ -505,7 +505,7 @@ const ADAPTERS = Object.freeze({
   gitlab: gitlabAdapter,
 });
 /** The provider's adapter; a provider without one fails closed and never falls through to another. */
-function adapterFor(provider) {
+function scmAdapter(provider) {
   const adapter = typeof provider === 'string' ? ADAPTERS[provider] : undefined;
   if (!adapter) throw failure('SCM_PROVIDER_FAILED');
   return adapter;
@@ -611,14 +611,14 @@ function publicAsync(work, code = 'SCM_PROVIDER_FAILED') {
 function serialized(connection, work) {
   const job = connection.queue.then(() => {
     const inventory =
-      connection.paging?.budget === 'inventory' && adapterFor(connection.provider).inventoryBudget;
+      connection.paging?.budget === 'inventory' && scmAdapter(connection.provider).inventoryBudget;
     return deadline(connection, inventory ? AZURE_INVENTORY_TIMEOUT_MS : LIST_TIMEOUT_MS, work);
   });
   connection.queue = job.catch(() => {});
   return job;
 }
 function apiHeaders(connection) {
-  const adapter = adapterFor(connection.provider);
+  const adapter = scmAdapter(connection.provider);
   return {
     Accept: adapter.accept,
     Authorization: adapter.apiAuthorization(connection),
@@ -731,7 +731,7 @@ function createSourceManagers(options = {}) {
   });
   async function requestJson(connection, pathname, query, parentSignal, budget = 'api') {
     const limits = BUDGETS[budget];
-    if (!limits || (budget !== 'api' && !adapterFor(connection.provider).inventoryBudget))
+    if (!limits || (budget !== 'api' && !scmAdapter(connection.provider).inventoryBudget))
       throw failure('SCM_INVALID_INPUT');
     const { maxBytes, timeoutMs } = limits;
     return deadline(
@@ -766,7 +766,7 @@ function createSourceManagers(options = {}) {
   }
   /** One repository page through the provider; the core applies complete and advances nextPage. */
   async function loadRepositoryPage(connection, signal) {
-    const adapter = adapterFor(connection.provider);
+    const adapter = scmAdapter(connection.provider);
     const { repositories, complete } = await adapter.repositoryPage(
       ctx,
       connection,
@@ -792,7 +792,7 @@ function createSourceManagers(options = {}) {
       !Object.hasOwn(SOURCE_MANAGER_CAPABILITIES.providers, provider)
     )
       throw failure('SCM_INVALID_PROVIDER');
-    const adapter = adapterFor(provider);
+    const adapter = scmAdapter(provider);
     const optional = value => (adapter.blankOptional && value === '' ? undefined : value);
     const organization = optional(input.organization),
       baseUrl = optional(input.baseUrl);
@@ -896,7 +896,7 @@ function createSourceManagers(options = {}) {
     objectInput(input, ['token']);
     const connection = connectionFor(id),
       token = input.token;
-    const refresh = adapterFor(connection.provider).refresh;
+    const refresh = scmAdapter(connection.provider).refresh;
     if (!refresh?.canRefresh(connection)) throw failure('SCM_INVALID_INPUT');
     if (
       typeof token !== 'string' ||
@@ -925,7 +925,7 @@ function createSourceManagers(options = {}) {
   }
 
   async function fetchBranchPage(connection, repo, state, current, signal) {
-    const { names, hasMore } = await adapterFor(connection.provider).branchPage(
+    const { names, hasMore } = await scmAdapter(connection.provider).branchPage(
       ctx,
       connection,
       repo,
@@ -942,7 +942,7 @@ function createSourceManagers(options = {}) {
     });
   }
   // Chained pages (continuation tokens, start offsets) load strictly in order; direct pages load alone.
-  const directPages = connection => adapterFor(connection.provider).branchPaging === 'direct';
+  const directPages = connection => scmAdapter(connection.provider).branchPaging === 'direct';
   async function loadBranchPages(
     connection,
     repo,
@@ -974,7 +974,7 @@ function createSourceManagers(options = {}) {
   });
 
   async function confirmBranch(connection, repo, branch, signal) {
-    const commit = await adapterFor(connection.provider).confirmBranch(
+    const commit = await scmAdapter(connection.provider).confirmBranch(
       ctx,
       connection,
       repo,
@@ -1049,7 +1049,7 @@ function createSourceManagers(options = {}) {
     activeCheckouts++;
     let tempDir;
     try {
-      const adapter = adapterFor(connection.provider);
+      const adapter = scmAdapter(connection.provider);
       const requested = input.branch === undefined ? repo.defaultBranch : input.branch;
       const branch = branchName(
         requested === '' && adapter.defaultBranch
@@ -1169,7 +1169,7 @@ function createSourceManagers(options = {}) {
       account: connection.account,
       ...(connection.organization ? { organization: connection.organization } : {}),
       ...(connection.email ? { email: connection.email } : {}),
-      ...adapterFor(connection.provider).collectorFields(connection),
+      ...scmAdapter(connection.provider).collectorFields(connection),
     });
   }
   function disconnect(id) {
