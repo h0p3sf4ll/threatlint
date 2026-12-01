@@ -30,6 +30,13 @@ function input(value, label, max = 200, optional = false) {
 function segment(value) {
   return encodeURIComponent(value);
 }
+/** GitHub issue, Azure work item and the facade's numeric ids: a positive integer of at most 15 digits. */
+function numericId(value) {
+  const id = String(value ?? '').trim();
+  if (!/^[1-9][0-9]{0,14}$/.test(id))
+    throw new HttpError('Use positive issue or work item numbers');
+  return id;
+}
 /** Every ticket adapter refuses a provider answer that is not an object before reading it. */
 function ticketRow(row) {
   if (!row || typeof row !== 'object')
@@ -67,6 +74,7 @@ module.exports = {
   text,
   input,
   segment,
+  numericId,
   ticketRow,
   frozen,
 };

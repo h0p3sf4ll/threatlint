@@ -51,7 +51,16 @@ const jiraRow = (key, overrides = {}) => ({
   },
 });
 
-/** One fixture per ticket adapter. Values are synthetic. */
+const githubRow = (number, overrides = {}) => ({
+  number: Number(number),
+  title: 'A finding',
+  state: 'open',
+  repository_url: 'https://api.github.com/repos/example/app',
+  body: 'Untrusted issue body',
+  ...overrides,
+});
+
+/** One fixture per ticket adapter. Values are synthetic. A page is an answer body or a Response factory. */
 const TICKET_FIXTURES = {
   jira: {
     connection: {
@@ -110,6 +119,49 @@ const TICKET_FIXTURES = {
       options.method === 'GET'
         ? json({ transitions: [{ id: '31', to: { statusCategory: { key: 'done' } } }] })
         : new Response(null, { status: 204 }),
+  },
+  'github-issues': {
+    connection: {
+      id: 'c-github',
+      provider: 'github-issues',
+      kind: 'tracker',
+      name: 'Issues',
+      repository: 'example/app',
+      token: 'github-token',
+    },
+    authorization: 'Bearer github-token',
+    extraHeaders: { 'X-GitHub-Api-Version': '2022-11-28' },
+    probeUrl: 'https://api.github.com/repos/example/app',
+    save: { repository: 'example/app' },
+    saveRefusals: [
+      [{ repository: '../escape' }, /owner\/repository/],
+      [{ repository: 'example/app/extra' }, /owner\/repository/],
+      [{ repository: 'https://evil.example/x' }, /owner\/repository/],
+    ],
+    storedRefusals: [
+      { repository: 'example/app/extra' },
+      { repository: 'evil.example/x/y' },
+      { repository: undefined },
+    ],
+    goodId: '7',
+    badIds: ['0', '-1', '1e3', '', 'SEC-4', '007', '1'.repeat(16)],
+    row: id => githubRow(id),
+    rowUrl: 'https://github.com/example/app/issues/7',
+    clipRow: (id, title, body) => githubRow(id, { title, body }),
+    foreignRow: () => githubRow('7', { repository_url: 'https://api.github.com/repos/other/app' }),
+    createdResponse: { number: 7 },
+    reviewReference: 'example/app#7',
+    selected: { state: 'all' },
+    firstPosition: null,
+    pages: [
+      () =>
+        json([githubRow('1')], {
+          headers: { link: '<https://api.github.com/repositories/1/issues?page=2>; rel="next"' },
+        }),
+      [githubRow('2')],
+    ],
+    outOfScopePage: [githubRow('3', { repository_url: 'https://api.github.com/repos/other/app' })],
+    closeAnswer: () => json({}),
   },
 };
 
@@ -254,7 +306,10 @@ for (const [id, fixture] of Object.entries(TICKET_FIXTURES)) {
 
     it('Scenario: Given a first page and a next page, when pullPage runs twice, then each page has at most 100 issues, the position advances and every request stays on its own host', async () => {
       const pages = [...fixture.pages];
-      const { fetchImpl, calls } = recorder(() => json(pages.shift()));
+      const { fetchImpl, calls } = recorder(() => {
+        const next = pages.shift();
+        return typeof next === 'function' ? next() : json(next);
+      });
       const ctx = contextFor(adapter, connection, fetchImpl);
       const first = await adapter.pullPage(ctx, connection, {
         selected: fixture.selected,
