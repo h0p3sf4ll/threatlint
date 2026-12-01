@@ -153,6 +153,14 @@ function foreignContributor(t) {
   state.findings.find(item => item.id === findings[2].id).provenance.repo.id = OTHER;
   return { intelligence: handEdited(t, state), findings, composite };
 }
+/** The chain's composite stays in shop, but its last contributor names a finding the ledger lacks. */
+function missingContributor(t) {
+  const { store, composite } = chainStore();
+  const state = store.snapshot();
+  state.composites.find(item => item.id === composite.id).contributors[2].findingId =
+    'finding-not-in-ledger';
+  return { intelligence: handEdited(t, state), composite };
+}
 
 function sessions(reports = {}) {
   return new Map([
@@ -263,6 +271,32 @@ describe('Feature: composites are read only through their own workspace', () => 
       { sessionId: 'shop' },
     );
     assert.deepEqual(preview, { status: 404, body: notFound });
+  });
+
+  it('Scenario: Given a hand-edited composite whose contributor is missing from the ledger when HTTP previews it for ServiceNow then 404 names the finding, not incomplete evidence', async t => {
+    const { intelligence, composite } = missingContributor(t);
+    const api = await http(t, intelligence);
+    const preview = await api.post(
+      `/api/intelligence/composites/${composite.id}/servicenow-preview`,
+      { sessionId: 'shop' },
+    );
+    assert.deepEqual(preview, { status: 404, body: notFound });
+  });
+
+  it('Scenario: Defect, pinned as it is today: Given a hand-edited composite whose contributor is missing from the ledger when HTTP reads it then it is returned with 200', async t => {
+    const { intelligence, composite } = missingContributor(t);
+    const api = await http(t, intelligence);
+    const read = await api.get(`/api/intelligence/composites/${composite.id}?sessionId=shop`);
+    assert.equal(read.status, 200);
+    assert.ok(read.body.contributors.some(node => node.findingId === 'finding-not-in-ledger'));
+  });
+
+  it('Scenario: Given a hand-edited composite whose contributor is missing from the ledger when MCP reads or previews it then the finding is not found', async t => {
+    const { intelligence, composite } = missingContributor(t);
+    const call = await mcp(t, intelligence);
+    const args = { sessionId: 'shop', compositeId: composite.id };
+    assert.deepEqual(await call('get_composite', args), notFound);
+    assert.deepEqual(await call('preview_composite_servicenow', args), notFound);
   });
 
   it('Scenario: Given a composite whose contributors are all in shop when HTTP previews it for ServiceNow then every contributor is exported', async t => {
