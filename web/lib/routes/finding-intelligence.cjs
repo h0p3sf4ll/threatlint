@@ -100,7 +100,12 @@ function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
             'Contributing finding not found in this workspace',
           );
         }
-        return intelligence.correlate(req.body);
+        // A saved chain with the same id is returned as stored, so it is checked like a read.
+        return contributorsInWorkspace(
+          intelligence,
+          intelligence.correlate(req.body),
+          () => selected.repoPath,
+        );
       },
       { status: 201 },
     ),

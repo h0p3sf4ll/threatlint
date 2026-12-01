@@ -236,7 +236,12 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
     ({ sessionId, confirm, ...input }) => {
       workspace(sessionId);
       for (const node of input.contributors) selectedFinding(sessionId, node.findingId);
-      return intelligence.correlate(input);
+      // A saved chain with the same id is returned as stored, so it is checked like a read.
+      return contributorsInWorkspace(
+        intelligence,
+        intelligence.correlate(input),
+        repoPathOf(sessionId),
+      );
     },
     write,
   );

@@ -354,28 +354,42 @@ describe('Feature: correlation and developer-risk previews take findings from on
     return { intelligence: handEdited(t, state), input, composite, foreignId };
   }
 
-  it('Scenario: Defect, pinned as it is today: Given a saved chain hand-edited to name a contributor from another workspace when HTTP correlates the same chain then 201 returns the edited chain with the foreign contributor', async t => {
-    const { intelligence, input, composite, foreignId } = storedForeignChain(t);
+  it('Scenario: Given a saved chain hand-edited to name a contributor from another workspace when HTTP correlates the same chain then 404 names the finding and the chain is not returned', async t => {
+    const { intelligence, input } = storedForeignChain(t);
     const api = await http(t, intelligence);
+    assert.deepEqual(
+      await api.post('/api/intelligence/composites', { ...input, sessionId: 'shop' }),
+      { status: 404, body: notFound },
+    );
+    assert.equal(intelligence.snapshot().composites.length, 1);
+  });
+
+  it('Scenario: Given a saved chain hand-edited to name a contributor from another workspace when MCP correlate_findings is called with the same chain then the finding is not found', async t => {
+    const { intelligence, input } = storedForeignChain(t);
+    const call = await mcp(t, intelligence);
+    assert.deepEqual(
+      await call('correlate_findings', { ...input, sessionId: 'shop', confirm: true }),
+      notFound,
+    );
+    assert.equal(intelligence.snapshot().composites.length, 1);
+  });
+
+  it('Scenario: Given a chain whose contributors are all in shop when HTTP and MCP correlate it then the chain is returned', async t => {
+    const { store, input, composite } = chainStore();
+    const api = await http(t, store);
     const response = await api.post('/api/intelligence/composites', {
       ...input,
       sessionId: 'shop',
     });
     assert.equal(response.status, 201);
     assert.equal(response.body.id, composite.id);
-    assert.equal(response.body.contributors[2].findingId, foreignId);
-  });
-
-  it('Scenario: Defect, pinned as it is today: Given a saved chain hand-edited to name a contributor from another workspace when MCP correlate_findings is called with the same chain then it returns the edited chain with the foreign contributor', async t => {
-    const { intelligence, input, composite, foreignId } = storedForeignChain(t);
-    const call = await mcp(t, intelligence);
+    const call = await mcp(t, store);
     const { result } = await call('correlate_findings', {
       ...input,
       sessionId: 'shop',
       confirm: true,
     });
     assert.equal(result.id, composite.id);
-    assert.equal(result.contributors[2].findingId, foreignId);
   });
 
   it('Scenario: Given malformed contributors when HTTP correlates then the loop reports today’s status and text', async t => {
