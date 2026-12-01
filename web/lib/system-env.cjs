@@ -69,11 +69,13 @@ function extendPath(env = process.env, platform = process.platform, { loginShell
   if (extended) return env.PATH;
   const parts = [];
   if (loginShell && platform !== 'win32' && !process.env.NODE_TEST_CONTEXT) {
-    const probe = spawnSync(env.SHELL || '/bin/zsh', ['-ilc', 'printf "__PATH__%s" "$PATH"'], {
-      encoding: 'utf8',
-      timeout: 5000,
-    });
-    const found = /__PATH__(.*)$/s.exec(probe.stdout || '')?.[1]?.trim();
+    // The PATH is printed between markers, so rc noise before it and logout output after it are skipped.
+    const probe = spawnSync(
+      env.SHELL || '/bin/zsh',
+      ['-ilc', 'printf "__PATH__%s__END__" "$PATH"'],
+      { encoding: 'utf8', timeout: 5000 },
+    );
+    const found = /__PATH__(.*?)__END__/s.exec(probe.stdout || '')?.[1]?.trim();
     if (found) parts.push(...found.split(path.delimiter));
   }
   parts.push(

@@ -414,7 +414,7 @@ describe('Feature: tests never spawn a login shell to extend PATH', () => {
       const probes = [];
       const spawnSync = (command, args) => {
         probes.push({ command, args });
-        return { stdout: '__PATH__/probe/bin' };
+        return { stdout: '__PATH__/probe/bin__END__' };
       };
       withEnvironment(t, { NODE_TEST_CONTEXT: 'child-v8' });
       const underTest = { PATH: '/existing/bin', SHELL: '/bin/sh' };
@@ -467,7 +467,7 @@ describe('Feature: tests never spawn a login shell to extend PATH', () => {
       'entries come first, then the inherited ones, then the extra directories that exist, deduplicated',
     t => {
       privateHome(t);
-      const shell = recordingShell(`motd\n__PATH__${joined('/login/bin', '/shared/bin')}\n`);
+      const shell = recordingShell(`motd\n__PATH__${joined('/login/bin', '/shared/bin')}__END__\n`);
       const systemEnv = loadSystemEnv(t, shell.spawnSync);
       const env = {
         PATH: joined('/shared/bin', '/existing/bin', '/existing/bin'),
@@ -485,7 +485,11 @@ describe('Feature: tests never spawn a login shell to extend PATH', () => {
       assert.equal(env.PATH, expected);
       assert.equal(returned, expected);
       assert.deepEqual(shell.probes, [
-        { command: '/bin/sh', args: ['-ilc', 'printf "__PATH__%s" "$PATH"'], timeout: 5000 },
+        {
+          command: '/bin/sh',
+          args: ['-ilc', 'printf "__PATH__%s__END__" "$PATH"'],
+          timeout: 5000,
+        },
       ]);
     },
   );
@@ -495,7 +499,7 @@ describe('Feature: tests never spawn a login shell to extend PATH', () => {
       'runs and the passed environment keeps its PATH',
     t => {
       privateHome(t);
-      const shell = recordingShell('__PATH__/login/bin');
+      const shell = recordingShell('__PATH__/login/bin__END__');
       const systemEnv = loadSystemEnv(t, shell.spawnSync);
       outsideTestContext(() =>
         systemEnv.extendPath({ PATH: '/first/bin', SHELL: '/bin/sh' }, 'linux'),
@@ -510,7 +514,7 @@ describe('Feature: tests never spawn a login shell to extend PATH', () => {
 
   it('Scenario: Given win32 outside tests, when PATH is extended, then no login-shell probe runs', t => {
     privateHome(t);
-    const shell = recordingShell('__PATH__/login/bin');
+    const shell = recordingShell('__PATH__/login/bin__END__');
     const systemEnv = loadSystemEnv(t, shell.spawnSync);
     const env = { PATH: joined('win-a', 'win-b'), SHELL: '/bin/sh' };
     outsideTestContext(() => systemEnv.extendPath(env, 'win32'));
@@ -519,22 +523,19 @@ describe('Feature: tests never spawn a login shell to extend PATH', () => {
   });
 
   it(
-    'Scenario: Defect, pinned as it is today: Given the login shell prints after the PATH (for ' +
-      'example from .zlogout), when PATH is extended, then that output becomes part of PATH',
+    'Scenario: Given the login shell prints after the PATH (for example from .zlogout), when ' +
+      'PATH is extended, then only what lies between the markers becomes part of PATH',
     t => {
       privateHome(t);
       const shell = recordingShell(
-        `__PATH__${joined('/login/bin', '/last/bin')}\nGoodbye from zlogout`,
+        `__PATH__${joined('/login/bin', '/last/bin')}__END__\nGoodbye from zlogout`,
       );
       const systemEnv = loadSystemEnv(t, shell.spawnSync);
       const env = { PATH: '/existing/bin', SHELL: '/bin/zsh' };
       outsideTestContext(() => systemEnv.extendPath(env, 'linux'));
       const entries = env.PATH.split(path.delimiter);
-      assert.deepEqual(entries.slice(0, 3), [
-        '/login/bin',
-        '/last/bin\nGoodbye from zlogout',
-        '/existing/bin',
-      ]);
+      assert.deepEqual(entries.slice(0, 3), ['/login/bin', '/last/bin', '/existing/bin']);
+      assert.equal(env.PATH.includes('Goodbye'), false);
     },
   );
 
@@ -564,11 +565,48 @@ describe('Feature: tests never spawn a login shell to extend PATH', () => {
   );
 
   it(
+    'Scenario: Given the login shell prints the start marker but no end marker, when PATH is ' +
+      'extended, then the answer is ignored as one with no start marker is',
+    t => {
+      const extended = extendedWith(
+        t,
+        `__PATH__${joined('/login/bin', '/last/bin')}\nGoodbye from zlogout`,
+      );
+      assert.equal(extended.path, extended.inheritedOnly);
+    },
+  );
+
+  it(
+    'Scenario: Given the login shell prints an empty PATH between the markers, when PATH is ' +
+      'extended, then no login-shell entry is added',
+    t => {
+      const extended = extendedWith(t, 'motd\n__PATH____END__\n');
+      assert.equal(extended.path, extended.inheritedOnly);
+    },
+  );
+
+  for (const [where, stdout] of [
+    [
+      'before the start marker',
+      `Last login: today\nmotd\n__PATH__${joined('/login/bin', '/last/bin')}__END__`,
+    ],
+    [
+      'after the end marker',
+      `__PATH__${joined('/login/bin', '/last/bin')}__END__\nGoodbye\n__END__`,
+    ],
+  ])
+    it(`Scenario: Given the login shell prints ${where}, when PATH is extended, then only the entries between the markers come first`, t => {
+      const extended = extendedWith(t, stdout);
+      assert.deepEqual(extended.entries.slice(0, 3), ['/login/bin', '/last/bin', '/existing/bin']);
+      assert.equal(/motd|login:|Goodbye|__/.test(extended.path), false);
+    });
+
+  it(
     'Scenario: Given loginShell false on linux outside tests, when PATH is extended, then no ' +
       'probe runs and PATH keeps the inherited entries, then the extra directories that exist',
     t => {
       privateHome(t);
-      const shell = recordingShell('__PATH__/login/bin');
+      const shell = recordingShell('__PATH__/login/bin__END__');
       const systemEnv = loadSystemEnv(t, shell.spawnSync);
       const env = {
         PATH: joined('/existing/bin', '/other/bin', '/existing/bin'),
@@ -591,7 +629,7 @@ describe('Feature: tests never spawn a login shell to extend PATH', () => {
       'with the default options, then no probe runs and the passed environment keeps its PATH',
     t => {
       privateHome(t);
-      const shell = recordingShell('__PATH__/login/bin');
+      const shell = recordingShell('__PATH__/login/bin__END__');
       const systemEnv = loadSystemEnv(t, shell.spawnSync);
       outsideTestContext(() => {
         systemEnv.extendPath({ PATH: '/first/bin', SHELL: '/bin/sh' }, 'linux', {
@@ -611,7 +649,7 @@ describe('Feature: tests never spawn a login shell to extend PATH', () => {
     t => {
       privateHome(t);
       for (const loginShell of [true, false]) {
-        const shell = recordingShell('__PATH__/login/bin');
+        const shell = recordingShell('__PATH__/login/bin__END__');
         const systemEnv = loadSystemEnv(t, shell.spawnSync);
         const env = { PATH: joined('win-a', 'win-b'), SHELL: '/bin/sh' };
         outsideTestContext(() => systemEnv.extendPath(env, 'win32', { loginShell }));
