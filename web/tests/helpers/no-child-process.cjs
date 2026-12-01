@@ -312,12 +312,24 @@ function samePath(a, b) {
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
-/** True when program (a name) started from file (as spelled) is on the list. */
+/**
+ * The entry on the list that lets program (a name) started from file (as spelled) run, or
+ * undefined: an absolute entry for that very file first, then a name entry ('python' stands for
+ * every Python interpreter name).
+ */
 function allowedBy(allow, program, file) {
-  return allow.some(entry =>
-    isAbsoluteEntry(entry)
-      ? isAbsoluteEntry(String(file)) && samePath(entry, String(file))
-      : programName(entry) === program || (programName(entry) === 'python' && PYTHON.test(program)),
+  const spelled = String(file);
+  const byPath = isAbsoluteEntry(spelled)
+    ? allow.find(entry => isAbsoluteEntry(entry) && samePath(entry, spelled))
+    : undefined;
+  return (
+    byPath ??
+    allow.find(
+      entry =>
+        !isAbsoluteEntry(entry) &&
+        (programName(entry) === program ||
+          (programName(entry) === 'python' && PYTHON.test(program))),
+    )
   );
 }
 
@@ -496,33 +508,32 @@ function install() {
           reasons.push(NEVER.get(command.name));
           return true;
         }
-        // A file a test permitted by its absolute path is its own made-up executable while it is
-        // still a stub in the temporary folder (judged again now: it may have changed since
-        // permit), whether the call spells that path or a bare name the call's PATH finds it by
-        // (desktop-sync runs curl by name). Otherwise the Python rule judges an interpreter, as it
-        // does one permitted by name.
-        const started = !command.direct
-          ? null
-          : isAbsoluteEntry(String(file))
-            ? String(file)
-            : allowedBy(allow, command.name, file)
-              ? null
-              : resolveOnPath(file, envView(env), cwd);
-        const byPath =
-          started !== null &&
-          allow.some(entry => isAbsoluteEntry(entry) && samePath(entry, started)) &&
-          ownFileProblem(started) === null;
-        if (!byPath && !allowedBy(allow, command.name, command.direct ? file : command.name)) {
-          return true;
+        // A program named inside a shell string matches a name entry only. A file started directly
+        // also matches an absolute entry by the path it spells or, spelled as a bare name no name
+        // entry allows, by the file the call's PATH finds first, and then only while that file is
+        // the test's own stub (desktop-sync runs a stub curl by name).
+        let started = command.direct ? String(file) : command.name;
+        let entry = allowedBy(allow, command.name, started);
+        let lookedUp = false;
+        if (entry === undefined && command.direct && !isAbsoluteEntry(started)) {
+          lookedUp = true;
+          started = resolveOnPath(file, envView(env), cwd);
+          entry = started === null ? undefined : allowedBy(allow, command.name, started);
         }
-        const problem =
-          command.name === 'git'
-            ? (gitProblem(command.args) ?? gitEnvProblem(envView(env), startEnv, command.env))
-            : PYTHON.test(command.name) && !byPath
-              ? pythonProblem(command.args)
-              : null;
+        // A file permitted by its absolute path is the test's own made-up executable while it is
+        // still a stub in the temporary folder, judged again now: it may have changed since permit.
+        const stub =
+          entry !== undefined && isAbsoluteEntry(entry) && ownFileProblem(started) === null;
+        if (entry === undefined || (lookedUp && !stub)) return true;
+        let problem = null;
+        if (command.name === 'git') {
+          problem = gitProblem(command.args) ?? gitEnvProblem(envView(env), startEnv, command.env);
+        } else if (PYTHON.test(command.name) && !stub) {
+          // An interpreter permitted by name, or by a path that is no longer a stub.
+          problem = pythonProblem(command.args);
+        }
         if (problem) reasons.push(problem);
-        return Boolean(problem);
+        return problem !== null;
       })
       .map(command => command.name);
     if (problems.length && refused.length === 0) refused.push(shell ? 'shell' : programName(file));
