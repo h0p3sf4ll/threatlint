@@ -17,6 +17,7 @@ const { createAccessControl, requiredPermission, ROLE_CLAIM } = require('./lib/r
 const { registerGatewayManagement } = require('./lib/management-gateway.cjs');
 const { createAuth0Management, unavailable } = require('./lib/auth0-management.cjs');
 const { createOrganizationService } = require('./lib/organization-service.cjs');
+const { createRateLimiter } = require('./lib/gateway/rate-limits.cjs');
 
 const PUBLIC = path.join(__dirname, 'public');
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -115,9 +116,8 @@ function createWebApp(options = {}) {
   const server = http.createServer(app);
   server.headersTimeout = 15_000;
   const tunnels = new Set();
-  const buckets = new Map();
-  let authPending = 0,
-    closing = false;
+  const { limit, admitSignIn } = createRateLimiter();
+  let closing = false;
   const membershipChecks = new Map();
 
   function activeSession(req) {
@@ -179,26 +179,6 @@ function createWebApp(options = {}) {
       return false;
     if (req.headers.origin && req.headers.origin !== origin.origin) return false;
     return !mutation || req.headers.origin === origin.origin;
-  }
-  function limit(req, operation = 'signin', actorId) {
-    const now = Date.now();
-    for (const [key, bucket] of buckets) if (bucket.expires <= now) buckets.delete(key);
-    // Sign-in keeps the socket-IP budget. Authenticated management actions have separate,
-    // verified-profile budgets, so a shared reverse proxy does not combine these operations.
-    const key = actorId
-      ? `${operation}:profile:${actorId}`
-      : `${operation}:ip:${req.socket.remoteAddress}`;
-    const existing = buckets.get(key),
-      bucket = existing || { count: 0, expires: now + 15 * 60_000 };
-    if (
-      bucket.count >= 100 ||
-      (!existing && buckets.size >= 10000) ||
-      (operation === 'signin' && authPending >= 4)
-    )
-      return false;
-    bucket.count++;
-    buckets.set(key, bucket);
-    return true;
   }
   let sweepingTunnels = false;
   function closeTunnel(tunnel) {
@@ -297,23 +277,7 @@ function createWebApp(options = {}) {
   app.use('/auth', express.json({ limit: '8kb' }));
   app.post(
     '/auth/session',
-    (req, res, next) => {
-      if (!limit(req)) {
-        res.set('Retry-After', '900');
-        return res.status(429).json({ error: 'Too many sign-in attempts. Try again later.' });
-      }
-      authPending++;
-      let counted = true;
-      const releaseAttempt = () => {
-        if (counted) {
-          counted = false;
-          authPending--;
-        }
-      };
-      res.once('finish', releaseAttempt);
-      res.once('close', releaseAttempt);
-      next();
-    },
+    admitSignIn,
     auth0Router,
     requiresAuth({ scopes: 'openid' }),
     async (req, res, next) => {

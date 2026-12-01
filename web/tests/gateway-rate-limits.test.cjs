@@ -1,0 +1,110 @@
+'use strict';
+
+/**
+ * Specification of the gateway rate limiter (web/lib/gateway/rate-limits.cjs) over fake requests and
+ * responses: the per-IP sign-in budget, per-actor operation budgets, the key cap and the admission of at
+ * most four concurrent sign-ins.
+ */
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { createRateLimiter } = require('../lib/gateway/rate-limits.cjs');
+
+function request(address = '203.0.113.1') {
+  return { socket: { remoteAddress: address } };
+}
+
+/** A response that records status, headers and body, and can emit finish and close. */
+function response() {
+  const res = new EventEmitter();
+  res.headers = {};
+  res.set = (name, value) => {
+    res.headers[name] = value;
+    return res;
+  };
+  res.status = code => {
+    res.statusCode = code;
+    return res;
+  };
+  res.json = body => {
+    res.body = body;
+    return res;
+  };
+  return res;
+}
+
+/** Runs admitSignIn and says whether it called next. */
+function admit(limiter, req = request(), res = response()) {
+  let admitted = false;
+  limiter.admitSignIn(req, res, () => {
+    admitted = true;
+  });
+  return { admitted, res };
+}
+
+describe('Feature: the gateway rate limiter', () => {
+  it('Scenario: Given one socket IP when it signs in 100 times then the 101st is refused and a profile actor operation is still allowed', () => {
+    const limiter = createRateLimiter();
+    for (let index = 0; index < 100; index++) assert.equal(limiter.limit(request()), true);
+    assert.equal(limiter.limit(request()), false);
+    assert.equal(limiter.limit(request('203.0.113.2')), true, 'another IP has its own budget');
+    assert.equal(limiter.limit(request(), 'member-search', 'profile-1'), true);
+  });
+
+  it('Scenario: Given an actor operation when it is used 100 times then only that actor and operation is refused', () => {
+    const limiter = createRateLimiter();
+    for (let index = 0; index < 100; index++)
+      assert.equal(limiter.limit(request(), 'member-search', 'profile-1'), true);
+    assert.equal(limiter.limit(request(), 'member-search', 'profile-1'), false);
+    assert.equal(limiter.limit(request(), 'member-search', 'profile-2'), true);
+    assert.equal(limiter.limit(request(), 'organization-create', 'profile-1'), true);
+    assert.equal(limiter.limit(request()), true, 'the sign-in budget is separate');
+  });
+
+  it('Scenario: Given 10000 live keys when a new key arrives then it is refused and an existing key is still allowed', () => {
+    const limiter = createRateLimiter();
+    for (let index = 0; index < 10000; index++)
+      assert.equal(limiter.limit(request(), 'member-search', `profile-${index}`), true);
+    assert.equal(limiter.limit(request(), 'member-search', 'profile-new'), false);
+    assert.equal(limiter.limit(request(), 'member-search', 'profile-0'), true);
+  });
+
+  it('Scenario: Given four admitted sign-ins when a fifth arrives then it gets 429 with Retry-After 900 until one response finishes or closes', () => {
+    const limiter = createRateLimiter();
+    const pending = [0, 1, 2, 3].map(() => admit(limiter));
+    assert.ok(pending.every(attempt => attempt.admitted));
+    const refused = admit(limiter);
+    assert.equal(refused.admitted, false);
+    assert.equal(refused.res.statusCode, 429);
+    assert.equal(refused.res.headers['Retry-After'], '900');
+    assert.deepEqual(refused.res.body, { error: 'Too many sign-in attempts. Try again later.' });
+    pending[0].res.emit('finish');
+    assert.equal(admit(limiter).admitted, true);
+    assert.equal(admit(limiter).admitted, false);
+    pending[1].res.emit('close');
+    assert.equal(admit(limiter).admitted, true);
+  });
+
+  it('Scenario: Given an admitted sign-in whose response both finishes and closes when the slot is released then it is released once', () => {
+    const limiter = createRateLimiter();
+    const first = admit(limiter);
+    [1, 2, 3].forEach(() => admit(limiter));
+    first.res.emit('finish');
+    first.res.emit('close');
+    assert.equal(admit(limiter).admitted, true);
+    assert.equal(admit(limiter).admitted, false, 'finish and close freed only one slot');
+  });
+
+  it('Scenario: Given two limiters when one is exhausted then the other keeps its own budget and pending count', () => {
+    const first = createRateLimiter(),
+      second = createRateLimiter();
+    for (let index = 0; index < 100; index++) first.limit(request());
+    assert.equal(first.limit(request()), false);
+    assert.equal(second.limit(request()), true);
+    const busy = createRateLimiter(),
+      idle = createRateLimiter();
+    [0, 1, 2, 3].forEach(() => admit(busy));
+    assert.equal(admit(busy).admitted, false);
+    assert.equal(admit(idle).admitted, true);
+  });
+});
