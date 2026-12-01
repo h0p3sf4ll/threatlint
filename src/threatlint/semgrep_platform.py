@@ -732,78 +732,12 @@ def _prepare_proposal(t: _Tuning, report: str, live_yaml: str) -> tuple[str, str
     return rule_yaml, fixtures, expected_path
 
 
-def tune_rule(
-    report: str,
-    kind: str,
-    original_rule: str,
-    target_file: str,
-    line: int | None,
-    token: str,
-    dep: dict,
-    out=None,
-    *,
-    project: str | None = None,
-    verified_finding: bool = False,
-    allow_live_shortcut: bool = True,
-) -> list[dict]:
-    """Make sure the scanner stops reporting this false positive, without human approval but only with proof.
-
-    Legacy policies use a stable tuned rule and monitor mode. Unified policies select
-    a fresh private version in one project's detection policy after the exact version passes proof."""
-    out = sys.stdout if out is None else out
-    t = _start_tuning(
-        kind,
-        original_rule,
-        target_file,
-        line,
-        token,
-        dep,
-        out,
-        project=project,
-        verified_finding=verified_finding,
-    )
-    scope, already, unified = t.scope, t.already, t.unified
-    live_yaml = ""
-    if already:
-        live_path = already[0]["tuned"]
-        live_yaml = original_rule_yaml(live_path, token)
-        still = live_rule_matches(live_yaml, target_file, line) if allow_live_shortcut else None
-        if still == []:
-            return _confirm_live_coverage(t, live_path)
-        if still is None:
-            print(
-                f"  ! The live tuned rule {live_path} cannot be checked against the flagged line; validating an extension",
-                file=out,
-            )
-        else:
-            print(
-                f"  ! The live tuned rule {live_path} still reports this line; extending it",
-                file=out,
-            )
-    rule_yaml, fixtures, expected_path = _prepare_proposal(t, report, live_yaml)
-    checked = validate_tuned_rule(rule_yaml, original_rule, target_file, line, fixtures, token)
-    if not already and not unified:
-        _require_legacy_selection(token, dep, kind, original_rule)
-    where = (
-        "and no longer reports the flagged line"
-        if checked["dropped"]
-        else "(the flagged line needs interfile analysis, so the fixtures are the proof)"
-    )
-    print(
-        f"  ✓ Tuned rule {checked['id']} is valid, keeps every true-positive fixture, drops the false-positive shape{', matches the original rule,' if checked['original_checked'] else ''} {where}",
-        file=out,
-    )
-    tuned_path = _publish_proven(checked["path"], original_rule, token, dep, expected_path)
-    print(
-        f"  ✓ Published org-private rule {tuned_path}{' (new version of the live tuned rule)' if live_yaml else ''}",
-        file=out,
-    )
+def _activate(t: _Tuning, tuned_path: str, live_yaml: str) -> list[dict]:
+    """Select the published, proven rule: Unified project switch, legacy extension, or legacy replacement."""
+    token, dep, kind, original_rule, project = t.token, t.dep, t.kind, t.original_rule, t.project
+    scope, already, unified, out = t.scope, t.already, t.unified, t.out
     if unified:
         policy, original, _ = unified
-        if live_yaml and original_rule_yaml(already[0]["tuned"], token) != live_yaml:
-            raise SemgrepError(
-                "The live tuned rule changed during proof; the new version was not selected"
-            )
         changes = semgrep_unified.apply(
             token,
             dep,
@@ -841,6 +775,92 @@ def tune_rule(
             mode=TUNED_MODE,
             **scope,
         )
+    _report_activated(changes, out)
+    print(f"  ✓ Rule tuning verified: {tuned_path} selected in the detection policy", file=out)
+    return changes
+
+
+def tune_rule(
+    report: str,
+    kind: str,
+    original_rule: str,
+    target_file: str,
+    line: int | None,
+    token: str,
+    dep: dict,
+    out=None,
+    *,
+    project: str | None = None,
+    verified_finding: bool = False,
+    allow_live_shortcut: bool = True,
+) -> list[dict]:
+    """Make sure the scanner stops reporting this false positive, without human approval but only with proof.
+
+    Legacy policies use a stable tuned rule and monitor mode. Unified policies select
+    a fresh private version in one project's detection policy after the exact version passes proof.
+
+    The gates run in this order and each one stops the tuning: proof, legacy selection, publication
+    (deployment check and receipt), a fresh re-read of the live rule, then activation. The Workbench
+    reads the progress lines into its history (web/lib/avit-batch.cjs);
+    tests/test_semgrep_tune_rule_invariants.py pins their text and order."""
+    out = sys.stdout if out is None else out
+    t = _start_tuning(
+        kind,
+        original_rule,
+        target_file,
+        line,
+        token,
+        dep,
+        out,
+        project=project,
+        verified_finding=verified_finding,
+    )
+    already, unified = t.already, t.unified
+    live_yaml = ""
+    if already:
+        live_path = already[0]["tuned"]
+        live_yaml = original_rule_yaml(live_path, token)
+        still = live_rule_matches(live_yaml, target_file, line) if allow_live_shortcut else None
+        if still == []:
+            return _confirm_live_coverage(t, live_path)
+        if still is None:
+            print(
+                f"  ! The live tuned rule {live_path} cannot be checked against the flagged line; validating an extension",
+                file=out,
+            )
+        else:
+            print(
+                f"  ! The live tuned rule {live_path} still reports this line; extending it",
+                file=out,
+            )
+    rule_yaml, fixtures, expected_path = _prepare_proposal(t, report, live_yaml)
+    checked = validate_tuned_rule(rule_yaml, original_rule, target_file, line, fixtures, token)
+    if not already and not unified:
+        _require_legacy_selection(token, dep, kind, original_rule)
+    where = (
+        "and no longer reports the flagged line"
+        if checked["dropped"]
+        else "(the flagged line needs interfile analysis, so the fixtures are the proof)"
+    )
+    print(
+        f"  ✓ Tuned rule {checked['id']} is valid, keeps every true-positive fixture, drops the false-positive shape{', matches the original rule,' if checked['original_checked'] else ''} {where}",
+        file=out,
+    )
+    tuned_path = _publish_proven(checked["path"], original_rule, token, dep, expected_path)
+    print(
+        f"  ✓ Published org-private rule {tuned_path}{' (new version of the live tuned rule)' if live_yaml else ''}",
+        file=out,
+    )
+    if unified:
+        # Freshness gate: a version proved against a live rule that has since changed is never selected.
+        if live_yaml and original_rule_yaml(already[0]["tuned"], token) != live_yaml:
+            raise SemgrepError(
+                "The live tuned rule changed during proof; the new version was not selected"
+            )
+    return _activate(t, tuned_path, live_yaml)
+
+
+def _report_activated(changes: list[dict], out) -> None:
     for change in changes:
         print(
             f"  ✓ {change['policy']}: {change['tuned']} enabled ({change['mode']}); {change['original']} disabled",
@@ -856,8 +876,6 @@ def tune_rule(
                 f"    Rollback: set {change['original']} back to {change['original_mode']} and disable the tuned rule in {change['policy']}.",
                 file=out,
             )
-    print(f"  ✓ Rule tuning verified: {tuned_path} selected in the detection policy", file=out)
-    return changes
 
 
 def _report_disabled(changes: list[dict], out) -> None:
