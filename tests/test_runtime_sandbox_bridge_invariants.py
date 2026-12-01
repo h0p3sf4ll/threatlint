@@ -405,7 +405,6 @@ def test_given_a_profile_when_its_encoded_pairs_are_listed_then_each_basic_form_
 URL_USER, URL_PASSWORD = "dev-user", "url-password-0?>"
 URL_PAIR = base64.b64encode(f"{URL_USER}:{URL_PASSWORD}".encode()).decode()
 URL_FORM = URL_PAIR.rstrip("=").replace("+", "-").replace("/", "_")
-TAB = chr(9)
 
 
 def test_given_a_pair_whose_base64url_form_differs_when_its_encoded_pairs_are_listed_then_all_three_forms_are_listed():
@@ -438,7 +437,7 @@ def test_given_an_application_that_echoes_the_base64url_pair_when_the_bridge_run
 def test_given_a_headers_profile_with_a_tab_after_basic_when_the_pair_is_echoed_then_it_is_redacted(
     tmp_path,
 ):
-    auth = {"type": "headers", "headers": {"Authorization": f"Basic{TAB}{SPACED_PAIR}"}}
+    auth = {"type": "headers", "headers": {"Authorization": f"Basic\t{SPACED_PAIR}"}}
     responses = [
         {"id": "0", "status": 200, "body": f"seen {SPACED_PAIR} and {SPACED_PAIR.rstrip('=')}!"}
     ]
