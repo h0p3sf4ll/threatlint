@@ -15,6 +15,8 @@ that differs from the finding's rule id ("r").
 from __future__ import annotations
 
 import io
+import json
+import tempfile
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -1223,3 +1225,70 @@ def test_given_tuning_inputs_when_tuning_starts_then_the_reads_and_target_are_re
     assert [item["tuned"] for item in state.already] == ["synthetic.r.tuned"]
     assert (state.unified.original, state.unified.enabled) == (BUNDLE_RULE, True)
     assert out.getvalue() == ""
+
+
+# ── The proof workspace: the real proof steps behind a fake Semgrep process ──
+
+REAL_VALIDATE = sp.validate_tuned_rule
+
+
+def _semgrep_process(args, **_kwargs):
+    """A passing `semgrep --validate` / `semgrep --test` for js.rule.tuned; no process is started."""
+    payload = {}
+    if "--test" in args:
+        root = Path(args[-1])
+        rule, fixture = root / "js.rule.tuned.yaml", root / "js.rule.tuned.js"
+        checks = {"expected_lines": [2], "reported_lines": [2]}
+        payload["results"] = {
+            str(rule): {"checks": {rule.stem: {"passed": True, "matches": {str(fixture): checks}}}}
+        }
+    return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+
+
+def _proved_by_the_engine(monkeypatch, tmp_path):
+    """A legacy tuning whose proof runs semgrep_engine.validate_tuned_rule; temp folders land in one place."""
+    world = legacy(monkeypatch, tmp_path)
+    world.publish_result = "org.js.rule.tuned"
+    temp = tmp_path / "system-temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    monkeypatch.setattr(sp, "validate_tuned_rule", world.trace.wrap("validate", REAL_VALIDATE))
+    monkeypatch.setattr(sp, "_semgrep", _semgrep_process)
+    monkeypatch.setattr(sp, "engine_status", lambda: {"cli_version": "1.0", "pro_ready": True})
+    monkeypatch.setattr(
+        sp,
+        "_matches",
+        lambda config, target, line, exact=False: [2, 4]
+        if target.endswith("tuned.js")
+        else ([] if config.endswith("tuned.yaml") else [10]),
+    )
+    seen = []
+    publish = sp.publish
+
+    def publish_while_present(path, token):
+        seen.append((Path(path).name, Path(path).is_file()))
+        return publish(path, token)
+
+    monkeypatch.setattr(sp, "publish", publish_while_present)
+    return world, temp, seen
+
+
+def test_given_a_proved_tuning_when_tune_rule_returns_then_its_rule_work_directory_is_left_behind(
+    monkeypatch, tmp_path
+):
+    world, temp, seen = _proved_by_the_engine(monkeypatch, tmp_path)
+
+    _, out = world.tune(LEGACY_REPORT)
+
+    assert out.endswith("selected in the detection policy\n")
+    assert seen == [("js.rule.tuned.yaml", True)]
+    # Defect, pinned as it is today: tune_rule never passes work= to the proof, so the engine's
+    # threatlint-rule-* directory stays in the temp folder with the tuned rule and the downloaded
+    # original rule source.
+    left = [path.name for path in temp.glob("threatlint-rule-*")]
+    assert len(left) == 1
+    work = temp / left[0]
+    assert (work / "js.rule.tuned.yaml").is_file()
+    assert (work / "original" / "original.yaml").read_text(encoding="utf-8") == (
+        world.downloads["js.rule"]
+    )
