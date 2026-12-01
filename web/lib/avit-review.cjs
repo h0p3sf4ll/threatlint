@@ -300,13 +300,6 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
           );
           continue;
         }
-        if (followups.tuning && disposition !== 'FALSE POSITIVE') {
-          return step(
-            'error',
-            'The Semgrep tuning revision changed the finding disposition. The AVIT was not changed.',
-            { done: true },
-          );
-        }
         if (status === 'ready' || status === 'skipped') break;
         const reason =
           unavailable ||
