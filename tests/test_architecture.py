@@ -417,8 +417,9 @@ def is_cli(name: str) -> bool:
 # --------------------------------------------------------------------------- specs
 
 
-def _graph(**files: str) -> Graph:
-    return build_graph({path.replace("__", "/") + ".py": text for path, text in files.items()})
+def _graph(files: Mapping[str, str]) -> Graph:
+    """The graph of synthetic files keyed by their real POSIX path under src/."""
+    return build_graph(dict(files))
 
 
 def _edges(name: str, text: str, known: Iterable[str], *, package: bool = False):
@@ -504,10 +505,15 @@ def test_given_an_import_outside_the_package_when_edges_are_read_then_it_is_no_e
 
 def test_given_a_imports_b_eagerly_and_b_imports_a_lazily_when_cycles_are_computed_then_only_all_edges_cycle():
     graph = _graph(
-        threatlint____init__="",
-        threatlint__a="import threatlint.b\n",
-        threatlint__b="def f():\n    import threatlint.a\n",
+        {
+            "threatlint/__init__.py": "",
+            "threatlint/a.py": "import threatlint.b\n",
+            "threatlint/b.py": "def f():\n    import threatlint.a\n",
+        }
     )
+    assert set(graph.edges) == {"threatlint", "threatlint.a", "threatlint.b"}
+    assert graph.paths["threatlint"] == "src/threatlint/__init__.py"
+    assert graph.edges["threatlint.a"] == {"threatlint.b": Edge(1, True)}
     assert strongly_connected(graph.edges, eager_only=False) == [
         frozenset({"threatlint.a", "threatlint.b"})
     ]
@@ -556,11 +562,14 @@ def test_given_an_allowed_cycle_that_is_gone_when_drift_is_computed_then_the_blo
 
 def test_given_an_allowed_cycle_that_grew_when_drift_is_computed_then_the_new_member_and_its_edges_are_named():
     graph = _graph(
-        threatlint____init__="",
-        threatlint__a="import threatlint.b\n",
-        threatlint__b="import threatlint.d\n",
-        threatlint__d="\ndef f():\n    import threatlint.a\n",
+        {
+            "threatlint/__init__.py": "",
+            "threatlint/a.py": "import threatlint.b\n",
+            "threatlint/b.py": "import threatlint.d\n",
+            "threatlint/d.py": "\ndef f():\n    import threatlint.a\n",
+        }
     )
+    assert "threatlint" in graph.edges
     found = strongly_connected(graph.edges, eager_only=False)
     drift = cycle_drift(found, [Allowed("why", ["threatlint.a", "threatlint.b"])])
     assert drift.grown == [(found[0], frozenset({"threatlint.d"}))]
