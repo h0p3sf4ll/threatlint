@@ -4,8 +4,8 @@ The Python grammar decides which attachments a new report deletes (report_family
 `threatlint avit resolve --attachment-name` accepts. The Workbench keeps its own copies: reportFamily in
 web/lib/servicenow-records.cjs decides what the Workbench deletes, and reviewAttachmentName in
 web/lib/avit-review.cjs produces the timestamped name it passes to `avit resolve`. This read-only test
-evaluates the JavaScript pattern in Python over one shared table of names and names the file that
-disagrees. When one of those files is restructured, update its extraction here in the same commit.
+compares the JavaScript pattern with the Python one as written, evaluates it in Python over one shared
+table of names, and names the file that disagrees. When one of those files is restructured, update its extraction here in the same commit.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from threatlint import avit_resolve as ar
-from threatlint import isst, one_pager
+from threatlint import isst, one_pager, servicenow_report_names
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDS = "web/lib/servicenow-records.cjs"
@@ -82,6 +82,14 @@ def _js_report_family(number: str) -> re.Pattern[str]:
     return re.compile(expand(whole, values))
 
 
+def test_given_the_workbench_report_family_when_read_then_it_is_the_python_pattern_anchored():
+    # A fixed list of names cannot catch a widened pattern, so the two are compared as written.
+    assert _js_report_family(AVIT).pattern == "^(?:" + ar.report_family(AVIT).pattern + ")$", (
+        f"{RECORDS} reportFamily is no longer written as the Python report_family; it decides which "
+        "attachments the Workbench deletes, so change both together"
+    )
+
+
 @pytest.mark.parametrize("name", NAMES)
 def test_given_a_report_name_when_both_report_families_read_it_then_they_agree(name):
     python = bool(ar.report_family(AVIT).fullmatch(name))
@@ -120,7 +128,10 @@ def _workbench_review_name(avit: str, micros: int) -> str:
 @pytest.mark.parametrize("micros", [1_793_818_800_123_456, 1_767_225_600_000_000])
 def test_given_a_workbench_review_name_when_python_reads_it_then_it_is_an_accepted_report(micros):
     name = _workbench_review_name(AVIT, micros)
-    assert re.fullmatch(rf"{AVIT}-threatlint-fp-review-\d{{8}}T\d{{12}}Z\.pdf", name)
+    accepted = servicenow_report_names.fp_review_pattern(AVIT).fullmatch(name)
+    assert accepted and accepted["stamp"], (
+        f"{REVIEW} produces {name!r}, which avit resolve --attachment-name refuses or reads unstamped"
+    )
     match = isst._REPORT.fullmatch(name)
     assert match and match.group(1) == AVIT, f"{REVIEW} produces {name!r}, which isst refuses"
     assert ar.report_family(AVIT).fullmatch(name), (
