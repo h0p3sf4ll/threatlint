@@ -76,9 +76,9 @@ Paths after the first row are relative to `src/threatlint/`.
 
 Integration boundaries are similarly explicit:
 
-- `servicenow_{credentials,checkout,records,markdown,cli}.py`.
-- `semgrep_{engine,policies,rule_text,cli}.py`.
-- `avit_{report,repositories,semgrep,cli}.py` and `sctask_{text,cli}.py`.
+- `servicenow_{credentials,checkout,records,markdown,table,report_names,cli}.py`.
+- `semgrep_{engine,policies,unified,rule_text,cli}.py`.
+- `avit_{report,repositories,semgrep,review_state,redaction,cli}.py` and `sctask_{text,cli}.py`.
 - `dast_{probe,requests,passive,evidence,records,cli}.py`.
 - `runtime_{models,config,compose,discovery}.py`.
 - `github_app_{config,payloads,cli}.py`, `ado_payloads.py`, `aws_profiles.py`.
@@ -159,8 +159,11 @@ Strict rules, with no exceptions:
 - No computed import: no call to `importlib.import_module`,
   `importlib.__import__`, the builtin `__import__`,
   `importlib.util.spec_from_file_location` or `module_from_spec`,
-  `pkgutil.resolve_name` or `runpy`, no `exec_module` call on a loader, and
-  no `getattr` on `importlib`, `builtins` or `runpy`. Importing
+  `pkgutil.resolve_name` or `runpy`, no `exec_module` or `load_module` call
+  on a loader, no `getattr` on `importlib`, `builtins`, `__builtins__` or
+  `runpy`, and no subscript on their namespace (`vars(builtins)[...]`,
+  `importlib.__dict__[...]`, `__builtins__[...]`); `sys.modules["importlib"]`
+  with a written-out key counts as `importlib`. Importing
   `importlib.metadata` is not one. The rule is a syntactic guard against
   hidden imports, not a sandbox: it reads names as written, so code built to
   evade it can still load a module, and review remains the defence against
