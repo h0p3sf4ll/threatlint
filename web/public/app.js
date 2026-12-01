@@ -1525,21 +1525,23 @@
         ),
       );
   }
+  /** Attaches findings for this session; false when there is nothing to attach or it is refused. */
   function setAttachment(attachment) {
-    if (!attachment) return;
+    if (!attachment) return false;
     if (
       !/\.(sarif|json|md|txt)$/i.test(attachment.name) ||
       new TextEncoder().encode(attachment.content).length > 5 * 1024 * 1024 ||
       !attachment.content.trim()
     ) {
       toast('Choose a nonempty SARIF, JSON, Markdown, or text file up to 5 MB.', true);
-      return;
+      return false;
     }
     state.attachment = attachment;
     $('attachment-name').textContent = attachment.name;
     $('attachment-name').title = attachment.name;
     $('remove-attachment').classList.remove('hidden');
     toast('Findings attached for this session. Source evidence will still be verified.');
+    return true;
   }
   async function chooseFindings() {
     if (state.running) return;
@@ -3139,8 +3141,8 @@
         .catch(error => toast(error.message, true));
     });
     document.addEventListener('threatlint:runtime-evidence', event => {
-      if (state.running) return;
-      setAttachment(event.detail);
+      // A refused attachment changes nothing else: no pipeline, preset or view switch.
+      if (state.running || !setAttachment(event.detail)) return;
       state.pipeline = ['appsec-runtime-reviewer'];
       state.statuses = {};
       state.preset = 'runtime';

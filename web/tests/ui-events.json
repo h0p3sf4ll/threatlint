@@ -346,7 +346,7 @@
           }
         }
       ],
-      "note": "Dispatched with bubbles true, although no window listener exists. With no open workspace, a refused attachment's toast is overwritten and the pipeline still changes (pinned as a defect).",
+      "note": "Dispatched with bubbles true, although no window listener exists. A refused attachment shows only the refusal toast and changes nothing else.",
       "pinnedBy": ["ui-operations-invariants.test.cjs", "ui-shell-invariants.test.cjs"]
     },
     "threatlint:scanimport-job": {

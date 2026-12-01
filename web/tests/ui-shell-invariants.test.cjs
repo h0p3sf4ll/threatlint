@@ -513,41 +513,25 @@ describe('Feature: attached findings are bounded by type, emptiness and encoded 
     },
   );
 
-  // Defect, pinned as it is today: with no workspace open, refused runtime evidence is followed
-  // by a toast saying it was attached, and the pipeline still switches to the runtime reviewer.
-  it(
-    'Scenario: Given no open workspace, when refused runtime evidence arrives, ' +
-      'then the refusal is overwritten by an "attached" toast and the pipeline changes',
-    async () => {
-      const f = await bootShell();
-      f.node('attachment-name').textContent = IDLE;
-      f.emit('threatlint:runtime-evidence', { name: 'scan.exe', content: 'findings' });
-      assert.match(f.toast(), /^Runtime evidence attached\./);
-      assert.equal(f.node('attachment-name').textContent, IDLE);
-      assert.equal(f.node('pipeline-count').textContent, '1');
-    },
-  );
-
-  // Defect, pinned as it is today: with a workspace open, refused runtime evidence shows the
-  // refusal but still switches the pipeline to the runtime reviewer and opens the Workbench.
-  it(
-    'Scenario: Given an open workspace, when refused runtime evidence arrives, ' +
-      'then the refusal shows but the pipeline and the view still change',
-    async () => {
-      const f = await bootShell(opened);
-      const views = f.events('threatlint:view');
-      f.node('attachment-name').textContent = IDLE;
-      assert.equal(f.node('pipeline-count').textContent, '3');
-      f.emit('threatlint:runtime-evidence', { name: 'scan.exe', content: 'findings' });
-      assert.equal(f.toast(), REFUSAL);
-      assert.equal(f.node('attachment-name').textContent, IDLE);
-      assert.equal(f.node('pipeline-count').textContent, '1');
-      assert.deepEqual(
-        views.map(detail => detail.view),
-        ['workbench'],
-      );
-    },
-  );
+  for (const [workspace, options] of [
+    ['no open workspace', {}],
+    ['an open workspace', opened],
+  ]) {
+    it(
+      `Scenario: Given ${workspace}, when refused runtime evidence arrives, then only the ` +
+        'refusal shows and the attachment, pipeline and view are unchanged',
+      async () => {
+        const f = await bootShell(options);
+        const views = f.events('threatlint:view');
+        f.node('attachment-name').textContent = IDLE;
+        f.emit('threatlint:runtime-evidence', { name: 'scan.exe', content: 'findings' });
+        assert.equal(f.toast(), REFUSAL);
+        assert.equal(f.node('attachment-name').textContent, IDLE);
+        assert.equal(f.node('pipeline-count').textContent, '3');
+        assert.deepEqual(views, []);
+      },
+    );
+  }
 
   it(
     'Scenario: Given no open workspace, when valid runtime evidence arrives, ' +
