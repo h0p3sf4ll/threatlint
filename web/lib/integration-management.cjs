@@ -1,6 +1,10 @@
 'use strict';
 
-/** Organization-scoped connection and ticket registry. Secrets never enter public records. */
+/**
+ * Organization-scoped connection and ticket registry. Secrets never enter public records. Each saved
+ * token is encrypted with the store key and bound to its row (tokenBinding), so it decrypts only for the
+ * row it was saved with.
+ */
 const crypto = require('node:crypto');
 const { writeFileAtomic } = require('./atomic-file.cjs');
 const fs = require('node:fs');
@@ -33,6 +37,35 @@ const CURSOR_SCOPE_FIELDS = Object.freeze([
   'issueType',
   'closeState',
 ]);
+/**
+ * The saved fields bound into each saved token with its row's id, provider and kind (tokenBinding).
+ * Literal on purpose and separate from DESTINATION_FIELDS: a field is bound only when the row carries
+ * it, so appending a field no saved row carries yet is safe, but appending one that saved rows already
+ * carry, removing one or reordering them makes those rows' tokens unreadable and the whole file is
+ * refused. Every token-holding adapter's scopeFields must be listed here (tracker-registry.test.cjs).
+ */
+const TOKEN_BINDING_FIELDS = Object.freeze(['baseUrl', 'project', 'repository', 'organization']);
+/**
+ * The associated data a saved token is encrypted with. Editing the row's id, provider, kind or a bound
+ * field in integration-management.json, adding or deleting a bound field, or pasting one row's
+ * encryptedToken into another row makes the token fail authentication, so the whole file is refused
+ * before any connection is used.
+ */
+function tokenBinding(connection) {
+  return Buffer.from(
+    JSON.stringify([
+      'threatlint-integration-token-v1',
+      connection.id ?? '',
+      connection.provider ?? '',
+      connection.kind ?? '',
+      ...TOKEN_BINDING_FIELDS.filter(field => connection[field] !== undefined).map(field => [
+        field,
+        connection[field],
+      ]),
+    ]),
+    'utf8',
+  );
+}
 function publicConnection(connection) {
   // descriptorFor never throws, so an unknown saved row is still listed (without field keys).
   const provider = descriptorFor(connection.provider);
@@ -113,7 +146,7 @@ function createManagementStore(directory = null) {
                 throw new Error('Invalid ServiceNow descriptor');
               return { ...connection };
             }
-            return { ...connection, token: decrypt(connection.encryptedToken) };
+            return { ...connection, token: decrypt(connection.encryptedToken, connection) };
           }),
         };
       } catch {
@@ -121,18 +154,28 @@ function createManagementStore(directory = null) {
       }
     }
   }
-  function encrypt(token) {
+  function encrypt(token, connection) {
     const iv = crypto.randomBytes(12),
       cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    cipher.setAAD(tokenBinding(connection));
     const encrypted = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]);
     return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64');
   }
-  function decrypt(value) {
+  function open(value, binding) {
     const bytes = Buffer.from(value, 'base64');
     if (bytes.length < 29) throw new Error('Invalid encrypted token');
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12));
+    if (binding) decipher.setAAD(binding);
     decipher.setAuthTag(bytes.subarray(12, 28));
     return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString('utf8');
+  }
+  function decrypt(value, connection) {
+    try {
+      return open(value, tokenBinding(connection));
+    } catch {
+      // A token saved before tokens were bound to their row; save() re-encrypts it bound.
+      return open(value, null);
+    }
   }
   function save() {
     if (!file) return;
@@ -140,7 +183,7 @@ function createManagementStore(directory = null) {
       const { token, encryptedToken, ...safe } = connection;
       return connection.provider === 'servicenow-avit'
         ? safe
-        : { ...safe, encryptedToken: encrypt(token) };
+        : { ...safe, encryptedToken: encrypt(token, connection) };
     });
     writeFileAtomic(file, JSON.stringify({ ...state, connections }, null, 2), {
       ifModeRefused: 'continue',
@@ -361,6 +404,7 @@ module.exports = {
   reviewReference,
   DESTINATION_FIELDS,
   CURSOR_SCOPE_FIELDS,
+  TOKEN_BINDING_FIELDS,
   MAX_CONNECTIONS,
   MAX_FINDINGS,
 };

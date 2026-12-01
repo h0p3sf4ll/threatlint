@@ -155,40 +155,41 @@ describe('Feature: A saved tracker token is stored encrypted and read back', () 
   });
 });
 
+/** Loads the store and runs the operation; asserts the load is refused, nothing is sent, the file is kept. */
+async function assertRefusedBeforeAnyRequest(directory, id, operation) {
+  const { fetchImpl, calls } = recorder();
+  const before = fs.readFileSync(fileOf(directory));
+  await assert.rejects(async () => {
+    const connection = createManagementStore(directory).connection(id);
+    await operation(connection, fetchImpl);
+  }, UNREADABLE);
+  assert.equal(calls.length, 0);
+  assert(fs.readFileSync(fileOf(directory)).equals(before));
+}
+
 describe('Feature: A saved tracker token is bound to the row it was saved with', () => {
-  it('Defect, pinned as it is today: Given a stored Jira row whose baseUrl was edited on disk to a sibling atlassian.net site, when testConnection runs, then the Basic credential is sent to that site', async t => {
+  it('Scenario: Given a stored Jira row whose baseUrl was edited on disk to a sibling atlassian.net site, when testConnection runs, then the store refuses to load and the Basic credential is never sent', async t => {
     const { directory, ids } = savedStore(t, ['jira']);
     editSaved(directory, connections => {
       rowOf(connections, ids.jira).baseUrl = 'https://attacker-site.atlassian.net';
     });
-    const connection = createManagementStore(directory).connection(ids.jira);
-    const { fetchImpl, calls } = recorder();
-    await assert.rejects(trackers.testConnection(connection, { fetchImpl }));
-    assert.equal(calls.length, 1);
-    assert.match(calls[0].url, /^https:\/\/attacker-site\.atlassian\.net\//);
-    assert.equal(
-      calls[0].authorization,
-      `Basic ${Buffer.from('security@example.test:jira-token').toString('base64')}`,
+    await assertRefusedBeforeAnyRequest(directory, ids.jira, (connection, fetchImpl) =>
+      trackers.testConnection(connection, { fetchImpl }),
     );
   });
 
-  it('Defect, pinned as it is today: Given a stored GitHub Issues row whose repository was edited on disk, when createIssue runs, then the finding is posted to that repository with the token', async t => {
+  it('Scenario: Given a stored GitHub Issues row whose repository was edited on disk, when createIssue runs, then the store refuses to load and the finding is never posted', async t => {
     const { directory, ids } = savedStore(t, ['github-issues']);
     editSaved(directory, connections => {
       rowOf(connections, ids['github-issues']).repository = 'attacker/drop';
     });
-    const connection = createManagementStore(directory).connection(ids['github-issues']);
-    const { fetchImpl, calls } = recorder();
-    await assert.rejects(
+    await assertRefusedBeforeAnyRequest(directory, ids['github-issues'], (connection, fetchImpl) =>
       trackers.createIssue(connection, { title: 'T', body: 'B' }, { fetchImpl }),
     );
-    assert(calls.length > 0);
-    assert(calls.every(call => call.url.startsWith('https://api.github.com/repos/attacker/drop/')));
-    assert(calls.every(call => call.authorization.includes('github-token')));
   });
 
   for (const source of ['azure-boards', 'jira'])
-    it(`Defect, pinned as it is today: Given the encryptedToken of a ${source} row copied on disk into a GitHub Issues row, when testConnection runs, then the ${source} token is sent to api.github.com`, async t => {
+    it(`Scenario: Given the encryptedToken of a ${source} row copied on disk into a GitHub Issues row, when testConnection runs, then the store refuses to load and no token reaches api.github.com`, async t => {
       const { directory, ids } = savedStore(t, [source, 'github-issues']);
       editSaved(directory, connections => {
         rowOf(connections, ids['github-issues']).encryptedToken = rowOf(
@@ -196,11 +197,53 @@ describe('Feature: A saved tracker token is bound to the row it was saved with',
           ids[source],
         ).encryptedToken;
       });
-      const connection = createManagementStore(directory).connection(ids['github-issues']);
-      const { fetchImpl, calls } = recorder();
-      await assert.rejects(trackers.testConnection(connection, { fetchImpl }));
-      assert.equal(calls.length, 1);
-      assert.match(calls[0].url, /^https:\/\/api\.github\.com\//);
-      assert(calls[0].authorization.includes(RAW[source].token));
+      await assertRefusedBeforeAnyRequest(
+        directory,
+        ids['github-issues'],
+        (connection, fetchImpl) => trackers.testConnection(connection, { fetchImpl }),
+      );
     });
+
+  it('Scenario: Given a stored row whose id, kind, provider or a bound destination field was edited, added or deleted on disk, when the store loads, then it is refused', async t => {
+    const edits = [
+      ['github-issues', row => (row.id = 'another-row')],
+      ['azure-boards', row => (row.organization = 'attacker')],
+      ['azure-boards', row => (row.project = 'Other')],
+      ['github-issues', row => (row.kind = 'scm')],
+      ['github-issues', row => (row.provider = 'github')],
+      ['jira', row => (row.repository = 'attacker/drop')],
+      ['jira', row => delete row.project],
+    ];
+    for (const [provider, edit] of edits) {
+      const { directory, ids } = savedStore(t, [provider]);
+      editSaved(directory, connections => edit(rowOf(connections, ids[provider])));
+      assert.throws(() => createManagementStore(directory), UNREADABLE);
+    }
+  });
+
+  it('Scenario: Given a stored row whose name, enabled, default flag or Jira account email was edited on disk, when the store loads, then the token is still read', t => {
+    const { directory, ids } = savedStore(t, ['jira']);
+    editSaved(directory, connections => {
+      Object.assign(rowOf(connections, ids.jira), {
+        name: 'Renamed',
+        enabled: false,
+        isDefault: true,
+        username: 'other@example.test',
+        updatedAt: 2,
+      });
+    });
+    const restored = createManagementStore(directory);
+    assert.equal(restored.connection(ids.jira, { enabled: false }).token, 'jira-token');
+  });
+
+  it('Scenario: Given a file whose token was encrypted without associated data, when it is loaded and saved once, then a later on-disk edit of its repository is refused', async t => {
+    const { directory, id } = legacyStore(t);
+    createManagementStore(directory).save();
+    editSaved(directory, connections => {
+      rowOf(connections, id).repository = 'attacker/drop';
+    });
+    await assertRefusedBeforeAnyRequest(directory, id, (connection, fetchImpl) =>
+      trackers.testConnection(connection, { fetchImpl }),
+    );
+  });
 });

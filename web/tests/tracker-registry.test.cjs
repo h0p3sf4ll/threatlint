@@ -10,7 +10,11 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const registry = require('../lib/trackers/registry.cjs');
 const trackers = require('../lib/issue-trackers.cjs');
-const { DESTINATION_FIELDS, CURSOR_SCOPE_FIELDS } = require('../lib/integration-management.cjs');
+const {
+  DESTINATION_FIELDS,
+  CURSOR_SCOPE_FIELDS,
+  TOKEN_BINDING_FIELDS,
+} = require('../lib/integration-management.cjs');
 
 const IDS = ['servicenow-avit', 'jira', 'azure-boards', 'github-issues', 'github', 'azure-devops'];
 const REFUSED = { status: 400, message: 'Choose a supported connection type and provider' };
@@ -127,6 +131,17 @@ describe('Feature: Scope fields stay inside the literal lists', () => {
         if (!adapter.descriptor.credentialSource)
           assert.ok(DESTINATION_FIELDS.includes(field), `${id}.${field} is not destination-locked`);
       }
+    }
+  });
+
+  it('Scenario: Given every adapter whose rows hold a saved token, when its scopeFields are compared, then each is bound into the saved token and the list is literal', () => {
+    assert.deepEqual(TOKEN_BINDING_FIELDS, ['baseUrl', 'project', 'repository', 'organization']);
+    assert.equal(Object.isFrozen(TOKEN_BINDING_FIELDS), true);
+    for (const id of IDS) {
+      const adapter = registry.ADAPTERS[id];
+      if (adapter.descriptor.credentialSource) continue;
+      for (const field of adapter.scopeFields)
+        assert.ok(TOKEN_BINDING_FIELDS.includes(field), `${id}.${field} is not token-bound`);
     }
   });
 });

@@ -22,6 +22,8 @@
  *   refusals?             { operation: message } answered with 409 before any request (pull-only sources).
  *   ownFilters?           true when pullPage validates the raw pull filters itself (ServiceNow).
  *   checkStored(c)        Re-runs the save-time scope and host rules on a stored row before each use.
+ *                         It checks shape only; the store binds each token to its own row's id,
+ *                         provider, kind and destination fields (tokenBinding in integration-management).
  *   validate(value)       The provider's save-time rules and defaults, after the shared ones.
  *   url(c, suffix), authorization(c), extraHeaders
  *                         Build requests only from the saved scope, never from a provider-supplied URL.
