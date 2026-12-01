@@ -161,11 +161,22 @@ describe('Feature: the markup comparison accepts only whitespace no default disp
   });
 });
 
-describe('Feature: the shipped pages compare equal with themselves', () => {
+describe('Feature: the shipped pages compare equal with themselves and with their Prettier output', () => {
   for (const name of ['index.html', 'login.html']) {
     it(`Scenario: Given ${name} as committed when it is compared with itself then there are no differences`, () => {
       const text = fs.readFileSync(path.join(__dirname, '..', 'public', name), 'utf8');
       assert.deepEqual(markup.compareMarkup(text, text), { differences: [], sites: [] });
+    });
+
+    // The pages are Prettier's output, so this holds for the installed Prettier; after an upgrade it
+    // fails on any tree change the new version would make, before anyone reformats the files.
+    it(`Scenario: Given ${name} formatted by Prettier in memory when compared with the page as committed then there are no differences`, async () => {
+      const prettier = require('prettier');
+      const file = path.join(__dirname, '..', 'public', name);
+      const text = fs.readFileSync(file, 'utf8');
+      const options = (await prettier.resolveConfig(file)) || {};
+      const formatted = await prettier.format(text, { ...options, filepath: file });
+      assert.deepEqual(markup.compareMarkup(text, formatted).differences, []);
     });
   }
 });
