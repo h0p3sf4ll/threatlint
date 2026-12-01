@@ -38,8 +38,7 @@ from threatlint.sctask_cli import add_sctask_parser
 TABLE = "sc_task"
 # Closed Complete; override for instances with a different choice list.
 CLOSED_STATE = os.environ.get("THREATLINT_SNOW_SCTASK_CLOSED_STATE", "3")
-REPORT_SUFFIX = "-threatlint-fp-review.pdf"
-REPORT_STEM = FP_REVIEW_STEM
+REPORT_SUFFIX = f"{FP_REVIEW_STEM}.pdf"
 ACCESS_HELP = (
     "The OAuth client needs read and write access to the sc_task table (and to sys_attachment for it). "
     "Ask the ServiceNow team to add sc_task to the client's ACLs."
