@@ -653,6 +653,10 @@ function gitlabRepository(connection, raw) {
   };
   return raw.archived === true ? null : repo;
 }
+/** A provider this module does not implement never borrows another provider's host, URL or credential form. */
+function unsupported() {
+  throw failure('SCM_PROVIDER_FAILED');
+}
 // Validation errors are raised before the disabled/filtered check, as in a single combined pass.
 function normalizeRepository(connection, raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw failure('SCM_INVALID_RESPONSE');
@@ -665,7 +669,9 @@ function normalizeRepository(connection, raw) {
           ? bitbucketServerRepository(connection, raw)
           : connection.provider === 'gitlab'
             ? gitlabRepository(connection, raw)
-            : azureRepository(connection, raw);
+            : connection.provider === 'azure-devops'
+              ? azureRepository(connection, raw)
+              : unsupported();
   if (!repo) return null;
   for (const value of Object.values(repo)) assertNonsecret(connection, value);
   return Object.freeze(repo);
@@ -829,7 +835,8 @@ function apiAuthorization(connection) {
     return connection.email
       ? basicAuthorization(connection.email, connection.token)
       : `Bearer ${connection.token}`;
-  return basicAuthorization('', connection.token);
+  if (connection.provider === 'azure-devops') return basicAuthorization('', connection.token);
+  return unsupported();
 }
 /** Git over HTTPS: a header scoped to the clone URL, never a URL credential. */
 function gitAuthorization(connection) {
@@ -842,7 +849,8 @@ function gitAuthorization(connection) {
     );
   if (connection.provider === 'bitbucket-server') return `Bearer ${connection.token}`;
   if (connection.provider === 'gitlab') return basicAuthorization('oauth2', connection.token);
-  return basicAuthorization('', connection.token);
+  if (connection.provider === 'azure-devops') return basicAuthorization('', connection.token);
+  return unsupported();
 }
 function apiHeaders(connection) {
   const github = connection.provider === 'github';
@@ -1157,7 +1165,9 @@ function createSourceManagers(options = {}) {
     if (connection.provider === 'bitbucket-server') return serverPage(connection, signal);
     if (connection.provider === 'gitlab')
       return gitlabPage(connection, connection.nextPage, signal);
-    return githubPage(connection, connection.nextPage, signal);
+    if (connection.provider === 'github')
+      return githubPage(connection, connection.nextPage, signal);
+    return unsupported();
   }
   const connect = publicAsync(async (input = {}) => {
     objectInput(input, ['provider', 'token', 'organization', 'email', 'baseUrl']);
@@ -1224,6 +1234,12 @@ function createSourceManagers(options = {}) {
       throw failure('SCM_INVALID_HOST');
     const customHost =
       provider === 'bitbucket-server' || (provider === 'gitlab' && apiBase !== gitlabCom);
+    const host = apiBase
+      ? new URL(apiBase).host
+      : { github: 'github.com', 'azure-devops': 'dev.azure.com', bitbucket: 'bitbucket.org' }[
+          provider
+        ];
+    if (!host) unsupported();
     if (connections.size + pendingConnections >= MAX_CONNECTIONS) throw failure('SCM_LIMIT');
     pendingConnections++;
     const connection = {
@@ -1235,9 +1251,7 @@ function createSourceManagers(options = {}) {
       apiBase,
       customHost,
       allowPrivate: customHost && allowPrivateHosts,
-      host: apiBase
-        ? new URL(apiBase).host
-        : { github: 'github.com', bitbucket: 'bitbucket.org' }[provider] || 'dev.azure.com',
+      host,
       repositories: new Map(),
       inventory: [],
       branchPages: new Map(),
@@ -1272,7 +1286,7 @@ function createSourceManagers(options = {}) {
         await gitlabPage(connection, 1);
         connection.account = connection.host;
         connection.label = `GitLab · ${connection.host}${connection.organization ? ` · ${connection.organization}` : ''}`;
-      } else {
+      } else if (provider === 'azure-devops') {
         // ADO Repositories - List has no $top/$skip pagination. Bound the entire
         // snapshot by both bytes and count, then serve stable local 100-item pages.
         try {
@@ -1300,7 +1314,7 @@ function createSourceManagers(options = {}) {
         }
         connection.account = connection.organization;
         connection.label = `Azure DevOps · ${connection.organization}`;
-      }
+      } else unsupported();
       assertNonsecret(connection, connection.account);
       assertNonsecret(connection, connection.label);
       connections.set(connection.id, connection);
@@ -1484,7 +1498,9 @@ function createSourceManagers(options = {}) {
             ? serverBranchPage(connection, repo, state, current, signal)
             : connection.provider === 'gitlab'
               ? gitlabBranchPage(connection, repo, current, signal)
-              : azureBranchPage(connection, repo, state, current, signal);
+              : connection.provider === 'azure-devops'
+                ? azureBranchPage(connection, repo, state, current, signal)
+                : unsupported();
     const { names, hasMore } = await fetched;
     names.forEach(name => assertNonsecret(connection, name));
     assertActive(connection);
@@ -1566,7 +1582,7 @@ function createSourceManagers(options = {}) {
       );
       if (data?.name !== branch) throw failure('SCM_BRANCH_NOT_FOUND');
       commit = data.commit?.id;
-    } else {
+    } else if (connection.provider === 'azure-devops') {
       const { data } = await requestJson(
         connection,
         `/${encode(connection.organization)}/${encode(repo.projectId)}/_apis/git/repositories/${encode(repo.id)}/refs`,
@@ -1578,7 +1594,7 @@ function createSourceManagers(options = {}) {
         signal,
       );
       commit = arrayBody(data, 'value').find(ref => ref?.name === `refs/heads/${branch}`)?.objectId;
-    }
+    } else unsupported();
     if (typeof commit !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(commit))
       throw failure('SCM_BRANCH_NOT_FOUND');
     return commit.toLowerCase();
