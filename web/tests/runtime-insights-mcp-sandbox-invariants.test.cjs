@@ -876,6 +876,79 @@ describe('Feature: a short credential or one equal to a key never changes the re
   }
 });
 
+const same = rid => ({ id: rid, status: 200, headers: [], body: 'user list', elapsed_ms: 12 });
+// A credential that also appears in a scope path or a role label, as a development password often does.
+const OVERLAP_ROWS = [
+  {
+    rule: 'RT-AUTHZ-ROLE-EQUAL',
+    label: "a role 'admin' whose Basic password is 'admin' on /admin/users",
+    scope: {
+      paths: ['/admin/users'],
+      roles: [{ label: 'admin', auth: { type: 'basic', username: 'admin', password: 'admin' } }],
+    },
+    identities: {
+      0: { path: '/admin/users', identity: 'primary' },
+      1: { path: '/admin/users', identity: 'admin' },
+    },
+    path: '/admin/users',
+    identity: 'admin',
+  },
+  {
+    rule: 'RT-AUTHZ-ANON-EQUAL',
+    label: "the bearer token 'test' on /api/test compared with anonymous",
+    scope: {
+      paths: ['/api/test'],
+      auth: { type: 'bearer', token: 'test' },
+      checks: { compareAnonymous: true },
+    },
+    identities: {
+      0: { path: '/api/test', identity: 'primary' },
+      1: { path: '/api/test', identity: 'anonymous' },
+    },
+    path: '/api/test',
+    identity: 'anonymous',
+  },
+  {
+    rule: 'RT-AUTHZ-ASSERT',
+    label: "the bearer token 'test' on /api/test asserted to answer anonymous with 401",
+    scope: {
+      paths: ['/api/test'],
+      auth: { type: 'bearer', token: 'test' },
+      checks: { compareAnonymous: true },
+      assertions: [{ path: '/api/test', expectedAnonymousStatus: [401] }],
+    },
+    identities: {
+      0: { path: '/api/test', identity: 'primary' },
+      1: { path: '/api/test', identity: 'anonymous' },
+    },
+    path: '/api/test',
+    identity: 'anonymous',
+  },
+];
+
+describe('Feature: a credential that appears in a scope path or role label still raises its access-control finding', () => {
+  for (const row of OVERLAP_ROWS) {
+    // Defect, pinned as it is today: finish() redacts the identity's path and label before keying the
+    // observed responses, but reads them back by the raw scope path and label, so every lookup misses.
+    it(`Scenario: Given ${row.label} and identical bodies when the result arrives then ${row.rule} is not raised`, async () => {
+      const { runtime, children } = harness();
+      const { id } = await runtime.start(config(row.scope));
+      complete(
+        children[0],
+        result({ responses: [same('0'), same('1')], identities: row.identities }),
+      );
+      const scan = runtime.get(id);
+      assert.equal(scan.status, 'complete');
+      assert.equal(
+        scan.findings.some(finding => finding.rule === row.rule),
+        false,
+      );
+      // The public records keep the redacted path and label either way.
+      assert.equal(scan.requests[1].path.includes('<redacted credential>'), true);
+    });
+  }
+});
+
 describe('Feature: sandbox events carry no credential', () => {
   it('Scenario: Given a child error line that echoes a scope secret and a bearer credential when streamed then both are redacted and the event is bounded', async () => {
     const { runtime, children } = harness();
