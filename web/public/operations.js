@@ -25,6 +25,10 @@
       'The selected branch is no longer available. Reload its branch list and select it again.',
     SCM_CHECKOUT_FAILED:
       'Git could not complete the checkout. Check repository access, Git configuration, and local disk space.',
+    SCM_INVALID_HOST:
+      'Use the https:// base URL of your Bitbucket Data Center or GitLab Self-Managed server, without credentials, query or fragment.',
+    SCM_PRIVATE_HOST:
+      'This server resolves to a private network address, which this deployment does not allow. Use a publicly reachable URL or the desktop app.',
   };
   const LIVE_STATES = new Set([
     'pending',

@@ -18,6 +18,10 @@ const {
 } = require('./helpers/dom.cjs');
 
 const IDS = idsFromIndexHtml();
+// The server's SCM catalogue: [status, fixed sentence] by code.
+const { ERRORS: SCM_ERRORS } = require(
+  path.join(__dirname, '..', 'lib', 'scm-providers', 'shared.cjs'),
+);
 const EVENTS = ['workspace', 'runtime-evidence', 'request-context', 'settings-open'];
 const GENERIC_SOURCE_ERROR = 'The local runner could not complete this operation.';
 const CONNECT_REFUSED =
@@ -366,41 +370,22 @@ describe('Feature: Sources page error catalogue and checkout handoff', () => {
     },
   );
 
-  // Defect, pinned as it is today: connectSource promises the server's fixed message (its
-  // comment cites a private Data Center or GitLab address), but api() keeps only catalogue
-  // codes, and SCM_PRIVATE_HOST / SCM_INVALID_HOST are not catalogued, so the explanation is lost
-  // and the generic transport sentence is appended instead.
-  it(
-    'Scenario: Given a private-host refusal, when a connection is rejected, ' +
-      'then only the generic sentence is appended',
-    async () => {
-      const message =
-        'This server resolves to a private network address, which this deployment ' +
-        'does not allow. Use a publicly reachable URL or the desktop app.';
-      const text = await connectFailure({ code: 'SCM_PRIVATE_HOST', error: message });
-      assert.equal(text, `${CONNECT_REFUSED} ${GENERIC_SOURCE_ERROR}`);
-    },
-  );
+  // The client keeps its own copy of these two sentences, equal to the server's text, and never
+  // shows the server's own words.
+  for (const code of ['SCM_PRIVATE_HOST', 'SCM_INVALID_HOST']) {
+    it(
+      `Scenario: Given a ${code} refusal, when a connection is rejected, ` +
+        "then the catalogue sentence, equal to the server's, is appended",
+      async () => {
+        const text = await connectFailure({ code, error: 'raw server detail <b>x</b>.' });
+        assert.equal(text, `${CONNECT_REFUSED} ${SCM_ERRORS[code][1]}`);
+      },
+    );
+  }
 
-  // Defect, pinned as it is today: SCM_INVALID_HOST is not catalogued either, so the server's
-  // explanation of the base URL it wants is lost and the generic transport sentence is appended.
-  it(
-    'Scenario: Given an invalid-host refusal, when a connection is rejected, ' +
-      'then only the generic sentence is appended',
-    async () => {
-      const message =
-        'Use the https:// base URL of your Bitbucket Data Center or GitLab Self-Managed ' +
-        'server, without credentials, query or fragment.';
-      const text = await connectFailure({ code: 'SCM_INVALID_HOST', error: message });
-      assert.equal(text, `${CONNECT_REFUSED} ${GENERIC_SOURCE_ERROR}`);
-    },
-  );
-
-  // Defect, pinned as it is today: a checkout refused because the server is on a private
-  // network shows only the generic checkout sentence.
   it(
     'Scenario: Given a checkout refused with SCM_PRIVATE_HOST, when it fails, ' +
-      'then the generic checkout sentence is shown',
+      'then the private-network sentence is shown',
     async () => {
       const raw = { code: 'SCM_PRIVATE_HOST', error: 'raw server detail' };
       const page = checkoutPage(response(raw, { status: 400 }));
@@ -408,9 +393,7 @@ describe('Feature: Sources page error catalogue and checkout handoff', () => {
       page.node('scm-checkout').click();
       await settle(4);
       assert.deepEqual(statusOf(page, 'scm-status'), {
-        text:
-          'The checkout was not acknowledged. Check repository access and the local runner ' +
-          'before retrying.',
+        text: SCM_ERRORS.SCM_PRIVATE_HOST[1],
         error: true,
       });
     },
@@ -438,10 +421,9 @@ describe('Feature: Sources page error catalogue and checkout handoff', () => {
       'then exactly the listed codes are left out and the client invents none',
     () => {
       const web = path.join(__dirname, '..');
-      const { ERRORS } = require(path.join(web, 'lib', 'scm-providers', 'shared.cjs'));
       const routes = fs.readFileSync(path.join(web, 'lib', 'routes', 'sources.cjs'), 'utf8');
       const raised = [...routes.matchAll(/code: '(SCM_[A-Z_]+)'/g)].map(match => match[1]);
-      const server = new Set([...Object.keys(ERRORS), ...raised]);
+      const server = new Set([...Object.keys(SCM_ERRORS), ...raised]);
       const source = fs.readFileSync(path.join(web, 'public', 'operations.js'), 'utf8');
       const block = /const SOURCE_ERRORS = \{([\s\S]*?)\n {2}\};/.exec(source)[1];
       const client = [...block.matchAll(/^ {4}(SCM_[A-Z_]+):/gm)].map(match => match[1]);
@@ -454,7 +436,6 @@ describe('Feature: Sources page error catalogue and checkout handoff', () => {
       assert.deepEqual([...server].filter(code => !client.includes(code)).sort(), [
         'SCM_INVALID_BRANCH',
         'SCM_INVALID_EMAIL',
-        'SCM_INVALID_HOST',
         'SCM_INVALID_INPUT',
         'SCM_INVALID_ORGANIZATION',
         'SCM_INVALID_PAGE',
@@ -462,7 +443,6 @@ describe('Feature: Sources page error catalogue and checkout handoff', () => {
         'SCM_INVALID_RESPONSE',
         'SCM_INVALID_TOKEN',
         'SCM_LIMIT',
-        'SCM_PRIVATE_HOST',
         'SCM_PROVIDER_FAILED',
         'SCM_REPOSITORY_NOT_FOUND',
         'SCM_RESPONSE_TOO_LARGE',
