@@ -162,11 +162,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         except (OSError, ValueError) as exc:
             print(_red(f"ERROR: {exc}"))
             return 1
+    mode = args.mode
     flag_error = _run_flag_error(args)
     if flag_error is not None:
         print(_red(f"ERROR: {flag_error}"))
         return 1
-    mode = args.mode
     resolved_provider = _resolve_provider(args)
     if resolved_provider is None:
         return 1

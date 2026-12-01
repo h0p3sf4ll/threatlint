@@ -170,6 +170,17 @@ def test_given_a_partial_namespace_when_run_flag_error_decides_then_absent_flags
     assert cli._run_flag_error(types.SimpleNamespace(**fields)) == message
 
 
+def test_given_a_namespace_without_mode_when_cmd_run_starts_then_it_raises_before_any_refusal(
+    cli, reached, capsys
+):
+    import types
+
+    with pytest.raises(AttributeError, match="mode"):
+        cli.cmd_run(types.SimpleNamespace(yes=True))
+    assert capsys.readouterr() == ("", "")
+    assert reached == []
+
+
 @pytest.mark.parametrize(
     "argv", [row[1] for row in REFUSALS + ACCEPTED], ids=[row[0] for row in REFUSALS + ACCEPTED]
 )
