@@ -8,6 +8,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { webOrigin, originAllowed } = require('../lib/gateway/origin-policy.cjs');
+const { LOOPBACK_HOSTS } = require('../lib/http.cjs');
 
 const ORIGIN = new URL('http://127.0.0.1:4100');
 
@@ -20,6 +21,15 @@ const NAVIGATION = {
   'sec-fetch-mode': 'navigate',
   'sec-fetch-dest': 'document',
 };
+
+describe('Feature: the one loopback set the gateway shares with the local runner', () => {
+  it('Scenario: Given LOOPBACK_HOSTS from lib/http.cjs when it is read then it holds exactly 127.0.0.1, [::1] and localhost, the hosts on which the gateway allows plain HTTP and process mode', () => {
+    assert.deepEqual([...LOOPBACK_HOSTS].sort(), ['127.0.0.1', '[::1]', 'localhost']);
+    for (const host of LOOPBACK_HOSTS)
+      assert.equal(webOrigin(`http://${host}:3000`).hostname, host);
+    assert.throws(() => webOrigin('http://127.0.0.2:3000'), /require an HTTPS origin/);
+  });
+});
 
 describe('Feature: the configured web origin', () => {
   it('Scenario: Given HTTPS or loopback HTTP origins when parsed then each is accepted as a URL', () => {

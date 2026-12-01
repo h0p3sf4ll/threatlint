@@ -1202,4 +1202,68 @@ describe('Feature: verified sessions reuse a 5 s membership check', () => {
     mock.timers.tick(5000);
     assert.equal((await session()).status, 401);
   });
+
+  it('Scenario: Given 10000 identities with a live membership check, when another identity is verified over HTTP, then /auth/session and an /api route answer 503 with code organization_management_unavailable, and a cached identity is still answered', async t => {
+    const { gateway, member } = await managedMembers(t);
+    // One signed-in member stands in for many identities: while `next` is a number, auth.identity names a
+    // new subject on each check; while it is a string, that subject. Management lists none of them, so each
+    // check is cached as "not a member" (401) and, with Date mocked, never expires.
+    const identity = gateway.web.auth.identity;
+    let next = null;
+    gateway.web.auth.identity = id => {
+      if (next === null) return identity(id);
+      const subject = typeof next === 'number' ? `github|cap${next++}` : next;
+      return { ...identity(id), subject };
+    };
+    t.after(() => {
+      gateway.web.auth.identity = identity;
+    });
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 32 });
+    t.after(() => agent.destroy());
+    const get = route =>
+      new Promise((resolve, reject) => {
+        const request = http.get(
+          {
+            hostname: '127.0.0.1',
+            port: gateway.port,
+            path: route,
+            agent,
+            headers: { Cookie: member.cookie, Accept: 'application/json' },
+          },
+          response => {
+            const chunks = [];
+            response.on('data', chunk => chunks.push(chunk));
+            response.on('end', () =>
+              resolve({ status: response.statusCode, body: Buffer.concat(chunks).toString() }),
+            );
+          },
+        );
+        request.once('error', reject);
+      });
+    next = 0;
+    const statuses = [];
+    while (!statuses.includes(503) && statuses.length < 10100) {
+      const batch = Array.from({ length: 100 }, () => get('/auth/session'));
+      for (const reply of await Promise.all(batch)) statuses.push(reply.status);
+    }
+    // Every 401 cached one new identity. The signed-in members may hold entries of their own, so the cap
+    // is reached after 9998 to 10000 new ones; every later check in the batch is refused.
+    const cached = statuses.filter(status => status === 401).length;
+    assert.ok(cached >= 9998 && cached <= 10000, `${cached} identities cached before the cap`);
+    assert.deepEqual(statuses.slice(cached), Array(statuses.length - cached).fill(503));
+    const unavailable = {
+      error:
+        'Organization management is unavailable. Ask the administrator to check Auth0 configuration.',
+      code: 'organization_management_unavailable',
+    };
+    next = 'github|capnew';
+    for (const route of ['/auth/session', '/api/agents']) {
+      const reply = await get(route);
+      assert.equal(reply.status, 503, route);
+      assert.deepEqual(JSON.parse(reply.body), unavailable, route);
+    }
+    next = 'github|cap0';
+    assert.equal((await get('/auth/session')).status, 401, 'a cached identity is still answered');
+    assert.deepEqual(gateway.seen.acquired, []);
+  });
 });
