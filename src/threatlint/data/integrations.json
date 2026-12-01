@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "Reference copy of the source and model provider lists. Nothing reads it at runtime: each product copy stays a literal, and web/tests/integration-catalog-drift.test.cjs and tests/test_integration_catalog.py check every copy against this file. CONTRIBUTING.md has the add-a-provider checklist.",
+  "about": "Reference copy of the source and model provider lists. Nothing reads it at runtime: each product copy stays a literal, and web/tests/integration-catalog-drift.test.cjs and tests/test_integration_catalog.py check the provider lists, form controls, MCP enums and fix-pull-request gates they name against this file. They cover lists, not dispatch: CONTRIBUTING.md has the add-a-provider checklist, including the search for per-provider branches.",
   "sourceProviders": [
     {
       "id": "github",

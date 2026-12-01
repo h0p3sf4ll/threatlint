@@ -1,9 +1,13 @@
 'use strict';
 
 /**
- * Every literal copy of a provider list in web/ is compared with src/threatlint/data/integrations.json.
+ * The literal provider lists and maps in web/ that a scenario below names, the #scm-provider options, the
+ * Settings provider radios and the MCP provider enums are compared with src/threatlint/data/integrations.json.
  * The copies stay literals on purpose (gates with defaults route credentials, MCP schemas and pinned
- * responses are published bytes); this test names each copy that a catalog edit leaves behind.
+ * responses are published bytes); this test names each of those copies that a catalog edit leaves behind.
+ * It covers lists, not dispatch: per-provider branches that fall back to a default (such as those in
+ * lib/scm.cjs) are not compared, SAVED_TOKEN_NAMES is checked only as a subset, and the ensemble provider
+ * selects in index.html (a chosen subset) are not compared. CONTRIBUTING.md says how to find those.
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
