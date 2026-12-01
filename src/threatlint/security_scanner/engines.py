@@ -384,16 +384,21 @@ def _run_trivy(root: str, profile: dict | None = None):
         return completed
 
 
+def _run_mobsf(root: str, profile: dict | None = None):
+    """MobSF adapter: security_scanner.mobile owns mobsfscan's ruleset, argv and environment."""
+    from . import mobile
+
+    completed, provenance = mobile.run(root, profile or {"platforms": []}, _run)
+    completed.provenance = provenance
+    return completed
+
+
 def run_engine(engine: str, root: str, profile: dict | None = None):
     engine_spec(engine)
     if engine == "semgrep":
         return _run_semgrep(root, profile)
     if engine == "mobsf":
-        from . import mobile
-
-        completed, provenance = mobile.run(root, profile or {"platforms": []}, _run)
-        completed.provenance = provenance
-        return completed
+        return _run_mobsf(root, profile)
     return _run_trivy(root, profile)
 
 
