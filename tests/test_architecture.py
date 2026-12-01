@@ -306,12 +306,21 @@ class EdgeDrift:
     def __bool__(self) -> bool:
         return bool(self.new or self.stale)
 
-    def message(self, graph: Graph | None = None, name: str = "the allowlist") -> str:
+    def message(
+        self,
+        graph: Graph | None = None,
+        name: str = "the allowlist",
+        locations: Mapping[tuple[str, str], str] | None = None,
+    ) -> str:
+        """The failure text. Each forbidden edge is named as file:line, from the graph or, for an
+        edge the graph does not hold (an import of a third-party module), from locations."""
         lines = [f"Rule: {self.rule}"]
-        lines += [
-            f"  forbidden: {graph.where(*pair) if graph else ' -> '.join(pair)}"
-            for pair in self.new
-        ]
+        for pair in self.new:
+            if graph:
+                lines.append(f"  forbidden: {graph.where(*pair)}")
+            else:
+                where = f"{locations[pair]} " if locations and pair in locations else ""
+                lines.append(f"  forbidden: {where}{' -> '.join(pair)}")
         lines += [f"  stale entry: {' -> '.join(pair)}" for pair in self.stale]
         lines.append(f"Remove a forbidden edge; when an entry is stale, replace {name} with:")
         lines.append(f"{name}: dict[tuple[str, str], str] = {{")
@@ -417,6 +426,16 @@ def third_party_imports(
             if top not in allowed:
                 found.append((node.lineno, top, eager))
     return sorted(found)
+
+
+def optional_imports(trees: Mapping[str, tuple[str, ast.AST]]) -> dict[tuple[str, str], str]:
+    """Each lazy third-party import as (module, top-level package), with its first file:line."""
+    found: dict[tuple[str, str], str] = {}
+    for name, (path, tree) in trees.items():
+        for line, top, eager in third_party_imports(tree):
+            if not eager:
+                found.setdefault((name, top), f"{path}:{line}")
+    return found
 
 
 ENTRY_POINT_MODULES = ("importlib.metadata", "importlib_metadata", "pkg_resources")
@@ -769,6 +788,32 @@ def test_given_a_platform_stdlib_module_at_module_level_when_read_then_it_is_not
     assert third_party_imports(ast.parse(f"import {module}\nfrom threatlint import cli\n")) == []
 
 
+def test_given_lazy_third_party_imports_when_collected_then_each_keeps_its_first_file_and_line():
+    trees = {
+        "threatlint.x": (
+            "src/threatlint/x.py",
+            ast.parse(
+                "import yaml\ndef f():\n    import requests\ndef g():\n    import requests\n"
+            ),
+        ),
+        "threatlint.y": (
+            "src/threatlint/y.py",
+            ast.parse("def f():\n    from yaml import safe_load\n"),
+        ),
+    }
+    assert optional_imports(trees) == {
+        ("threatlint.x", "requests"): "src/threatlint/x.py:3",
+        ("threatlint.y", "yaml"): "src/threatlint/y.py:2",
+    }
+
+
+def test_given_an_unlisted_optional_import_when_the_failure_is_printed_then_it_names_file_and_line():
+    found = {("threatlint.x", "requests"): "src/threatlint/x.py:3"}
+    drift = edge_drift(found, {}, "a third-party module is optional and loads on first use")
+    message = drift.message(name="OPTIONAL_THIRD_PARTY", locations=found)
+    assert "\n  forbidden: src/threatlint/x.py:3 threatlint.x -> requests\n" in message
+
+
 def test_given_relative_and_future_imports_when_read_then_they_are_not_third_party():
     text = "from __future__ import annotations\nfrom . import models\nfrom .cli import run\n"
     assert third_party_imports(ast.parse(text)) == []
@@ -1097,16 +1142,11 @@ def test_given_every_module_when_imports_are_read_then_no_third_party_module_loa
 def test_given_every_module_when_imports_are_read_then_each_optional_third_party_import_is_listed(
     trees,
 ):
-    found = {
-        (name, top)
-        for name, (_path, tree) in trees.items()
-        for _line, top, eager in third_party_imports(tree)
-        if not eager
-    }
+    found = optional_imports(trees)
     drift = edge_drift(
         found, OPTIONAL_THIRD_PARTY, "a third-party module is optional and loads on first use"
     )
-    assert not drift, drift.message(name="OPTIONAL_THIRD_PARTY")
+    assert not drift, drift.message(name="OPTIONAL_THIRD_PARTY", locations=found)
 
 
 def test_given_every_edge_when_read_then_only_main_imports_threatlint_cli(graph):
