@@ -236,7 +236,8 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
     ({ sessionId, confirm, ...input }) => {
       workspace(sessionId);
       for (const node of input.contributors) selectedFinding(sessionId, node.findingId);
-      // A saved chain with the same id is returned as stored, so it is checked like a read.
+      // A saved chain with the same id is returned as stored, so its contributors are checked as a read
+      // checks them. Its own recorded repository is not checked here (a pinned defect).
       return contributorsInWorkspace(
         intelligence,
         intelligence.correlate(input),
