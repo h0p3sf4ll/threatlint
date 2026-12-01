@@ -21,7 +21,8 @@ const { createWorkerProxy } = require('./lib/gateway/worker-proxy.cjs');
 
 // The install's web/ folder: the sign-in pages and the packaged Auth0 SPA SDK are served from here.
 const webRoot = __dirname;
-const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
+// One loopback set for the Workbench: lib/http.cjs guards the local runner with the same three hosts.
+const { LOOPBACK_HOSTS: LOOPBACK } = require('./lib/http.cjs');
 
 function webOrigin(value) {
   const url = new URL(value);
