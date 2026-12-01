@@ -396,6 +396,8 @@ function apiUrl(connection, pathname, query = {}) {
  * The decision is made on the parsed URL: its origin is the owned origin and its resolved path starts with the owned
  * path. A value the parser had to rewrite (dot segments, encoded dots, backslashes, letter case, a default port) is
  * refused, because Git's own URL matching resolves it too and the scoped header would reach the rewritten path.
+ * A value that contains '?' or '#' is refused even when nothing follows it, since the parser then reports an empty
+ * search and hash.
  */
 function assertOwned(connection, value) {
   const owned =
@@ -409,6 +411,8 @@ function assertOwned(connection, value) {
   }
   if (
     url.href !== value ||
+    value.includes('?') ||
+    value.includes('#') ||
     url.origin !== base.origin ||
     url.username ||
     url.password ||

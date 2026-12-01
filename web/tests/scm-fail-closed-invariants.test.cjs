@@ -156,6 +156,9 @@ describe('Feature: A custom host clone URL stays under the base URL and its cont
     'whose backslashes and dots leave the context path': '`${base}/scm\\\\..\\\\..\\\\other/x.git`',
     // A path the parser had to change is refused even when it would still resolve under the context path.
     'with a dot segment that stays under the context path': '`${base}/scm/./prj/x.git`',
+    // The parser reports an empty search and hash for a bare delimiter, so the raw text itself is checked.
+    'ending in an empty query delimiter': '`${base}/scm/prj/x.git?`',
+    'ending in an empty fragment delimiter': '`${base}/scm/prj/x.git#`',
   };
   for (const [name, expression] of Object.entries(refused)) {
     it(
