@@ -283,6 +283,18 @@ describe('Feature: the tunnel sweep closes sockets that lost their session or ro
     assert.equal(removed.socket.destroyed, true);
   });
 
+  it('Scenario: Given an injected 20 ms sweep when a tracked session is revoked then the interval closes its tunnel without an explicit sweep', async t => {
+    const world = fakes();
+    const sessions = live(t, { ...world.deps, sweepMs: 20 });
+    const revoked = tunnel(world.signIn('bob'));
+    sessions.tunnels.add(revoked);
+    world.signOut('bob');
+    const started = Date.now();
+    while (!revoked.socket.destroyed && Date.now() - started < 500)
+      await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(revoked.socket.destroyed, true, 'the 20 ms interval swept the tunnel');
+  });
+
   it('Scenario: Given new live sessions when they are created then the sweep interval does not keep the process alive', t => {
     const world = fakes();
     const sessions = live(t, world.deps);

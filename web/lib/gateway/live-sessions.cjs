@@ -9,7 +9,8 @@ const { unavailable } = require('../auth0-management.cjs');
  * responsibility, so both live here.
  *
  * isClosing is a function that reads the gateway's closing flag at call time. now is the clock (Date.now,
- * read at call time, unless a test injects one); the gateway passes none.
+ * read at call time, unless a test injects one) and sweepMs the tunnel sweep period (1000 ms); the gateway
+ * passes neither.
  */
 function createLiveSessions({
   auth,
@@ -18,6 +19,7 @@ function createLiveSessions({
   access,
   isClosing,
   now = () => Date.now(),
+  sweepMs = 1000,
 }) {
   const tunnels = new Set();
   const membershipChecks = new Map();
@@ -100,7 +102,7 @@ function createLiveSessions({
       sweepingTunnels = false;
     }
   }
-  const sweep = setInterval(expireTunnels, 1000);
+  const sweep = setInterval(expireTunnels, sweepMs);
   sweep.unref();
   return { activeSession, verifiedSession, membershipChecks, tunnels, expireTunnels, sweep };
 }
