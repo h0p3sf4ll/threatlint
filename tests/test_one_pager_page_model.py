@@ -142,17 +142,28 @@ AMBIGUOUS = """# Finding Review: Synthetic Storage Service
 HOSTILE_TITLE = "a) Tj ET BT /F1 99 Tf (b " + BACKSLASH + " c"
 HOSTILE_LOCATION = "src/a.py:10" + CR + ") Tj ET BT (x"
 HOSTILE_DISPOSITION = "TRUE POSITIVE) /S /JavaScript (X"
+# The values the chips and the facts grid carry: each closes the string and adds operators, or puts a
+# backslash before a parenthesis. The scanner rule is read from its own field, which the one-pager uses
+# when the original finding names no rule.
+HOSTILE_SEVERITY = "CRITICAL) Tj ET BT /F1 99 Tf (S"
+HOSTILE_CONFIDENCE = "CONFIRMED" + BACKSLASH + ") Tj (C"
+HOSTILE_BASIS = "MANUAL) Tj ET (B " + BACKSLASH + "(b"
+HOSTILE_EFFORT = "Small) Tj ET BT /F3 99 Tf (E " + BACKSLASH + "(e"
+HOSTILE_RULE = "synthetic.rule) Tj ET (R " + BACKSLASH + "(r"
 HOSTILE = f"""# Finding Review: Synthetic (PDF) {BACKSLASH} Service
 
 ## TIER 2 - DETAILED FINDINGS
 
 #### [FP-001] - {HOSTILE_TITLE}
 
-**Original finding**: AVIT000000000000666; synthetic.pdf-injection; {HOSTILE_LOCATION}
+**Original finding**: AVIT000000000000666; {HOSTILE_LOCATION}
+**Semgrep rule**: {HOSTILE_RULE}
 **Disposition**: {HOSTILE_DISPOSITION}
-**Severity**: CRITICAL
-**Confidence**: CONFIRMED
+**Severity**: {HOSTILE_SEVERITY}
+**Confidence**: {HOSTILE_CONFIDENCE}
+**Decision basis**: {HOSTILE_BASIS}
 **Owner**: Team (x) {BACKSLASH} y (suggested)
+**Effort**: {HOSTILE_EFFORT}
 
 **Finding and impact**: An attacker can close the string with ) Tj and draw text such as (PAID)
 on the page.
@@ -370,6 +381,26 @@ def test_given_a_hostile_title_and_code_when_drawn_then_each_stays_one_escaped_o
     stream = _content_stream(one_pager.build(HOSTILE))
     assert b" Td (A\\) Tj ET BT /F1 99 Tf \\(b \\\\ c) Tj ET\n" in stream
     assert b' Td (cmd = "\\\\\\) Tj ET \\(" + name) Tj ET\n' in stream
+
+
+def test_given_hostile_chip_and_fact_values_when_drawn_then_each_is_one_escaped_operand():
+    page = one_pager.summary(HOSTILE)
+    stream = _content_stream(one_pager.build(HOSTILE))
+    # Severity and confidence keep only their first word, so their operators never reach the page.
+    assert (page["severity"], page["confidence"]) == ("CRITICAL", "CONFIRMED")
+    for drawn in (
+        b"(Severity \xb7 CRITICAL)",
+        b"(Confidence \xb7 CONFIRMED)",
+        b"(Manual\\) tj et \\(b \\\\\\(b)",  # The decision basis chip.
+        b"(synthetic.rule\\) Tj ET \\(R \\\\\\(r)",  # The scanner rule fact.
+        b"(Small\\) Tj ET BT /F3 99 Tf \\(E \\\\\\(e)",  # The effort fact.
+    ):
+        assert re.fullmatch(rb"\((?:\\.|[^\\()])*\)", drawn), drawn
+        lines = [line for line in stream.split(b"\n") if drawn in line]
+        text_op = rb"BT /F[123] [\d.]+ Tf [\d.]+ [\d.]+ [\d.]+ rg [\d.]+ Tc [\d.]+ [\d.]+ Td "
+        assert len(lines) == 1 and re.fullmatch(text_op + re.escape(drawn) + rb" Tj ET", lines[0])
+    for raw in (HOSTILE_SEVERITY, HOSTILE_CONFIDENCE, HOSTILE_EFFORT, HOSTILE_RULE):
+        assert raw.split(" ", 1)[1].encode("cp1252") not in stream, raw
 
 
 _STRING = rb"\((?:\\.|[^\\)])*\)"

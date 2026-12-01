@@ -30,12 +30,12 @@
   "avit": "AVIT000000000000666",
   "severity": "CRITICAL",
   "confidence": "CONFIRMED",
-  "basis": "",
+  "basis": "MANUAL) TJ ET (B \\(B",
   "owner": "Team (x) \\ y",
-  "effort": "",
+  "effort": "Small) Tj ET BT /F3 99 Tf (E \\(e",
   "repository": "Synthetic (PDF) \\ Service",
   "location": "src/a.py:10\r) Tj ET BT (x",
-  "rule": "synthetic.pdf-injection",
+  "rule": "synthetic.rule) Tj ET (R \\(r",
   "reviewed": "2026-11-29",
   "code": [
    "cmd = \"\\) Tj ET (\" + name",
@@ -171,6 +171,26 @@
    "ET"
   ],
   [
+   "0.965 0.973 0.969 rg",
+   "461.97 685.26 79.29 16.00 re",
+   "f"
+  ],
+  [
+   "0.800 0.850 0.820 RG",
+   "0.60 w",
+   "461.97 685.26 79.29 16.00 re",
+   "S"
+  ],
+  [
+   "BT",
+   "/F1 7.80 Tf",
+   "0.200 0.260 0.230 rg",
+   "0.00 Tc",
+   "469.97 690.42 Td",
+   "(Manual\\) tj et \\(b \\\\\\(b) Tj",
+   "ET"
+  ],
+  [
    "0.984 0.937 0.933 rg",
    "40.00 606.03 532.00 66.23 re",
    "f"
@@ -267,7 +287,7 @@
    "0.110 0.150 0.130 rg",
    "0.00 Tc",
    "405.33 577.39 Td",
-   "(synthetic.pdf-injection) Tj",
+   "(synthetic.rule\\) Tj ET \\(R \\\\\\(r) Tj",
    "ET"
   ],
   [
@@ -303,7 +323,7 @@
    "0.110 0.150 0.130 rg",
    "0.00 Tc",
    "222.67 549.79 Td",
-   "(\u2014) Tj",
+   "(Small\\) Tj ET BT /F3 99 Tf \\(E \\\\\\(e) Tj",
    "ET"
   ],
   [
