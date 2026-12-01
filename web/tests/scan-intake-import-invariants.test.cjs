@@ -509,3 +509,12 @@ describe('Feature: a byte order mark at the start of an uploaded report is dropp
     });
   }
 });
+
+describe('Feature: one redaction for scan evidence, the sandbox and ticket ingestion', () => {
+  it('Scenario: Given the redaction module, when scan-import.cjs is required, then its redactText, redactHttp and describeSecret are the redaction module functions themselves', () => {
+    const redaction = require('../lib/scan-import/redaction.cjs');
+    assert.equal(scan.redactText, redaction.redactText);
+    assert.equal(scan.redactHttp, redaction.redactHttp);
+    assert.equal(scan.describeSecret, redaction.describeSecret);
+  });
+});

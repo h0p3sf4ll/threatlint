@@ -7,7 +7,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { python, pythonPath } = require('./avit-batch.cjs');
 const { validateConfig, analyzeResponse, markdownExport, htmlExport } = require('./runtime.cjs');
-const { redactText } = require('./scan-import.cjs');
+const { redactText } = require('./scan-import/redaction.cjs');
 const { HttpError } = require('./http.cjs');
 
 const AUTH = new Set(['none', 'basic', 'bearer', 'cookie', 'api-key', 'headers']);

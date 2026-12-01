@@ -6,7 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { writeFileAtomic } = require('./atomic-file.cjs');
 const { HttpError, handle } = require('./http.cjs');
-const { redactText } = require('./scan-import.cjs');
+const { redactText } = require('./scan-import/redaction.cjs');
 
 const LABELS = { github: 'GitHub Issues', jira: 'Jira', 'azure-devops': 'Azure DevOps Boards' };
 const MAX_ITEMS = 10000;
