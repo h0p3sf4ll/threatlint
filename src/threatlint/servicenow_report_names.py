@@ -27,7 +27,9 @@ def report_family(number: str) -> re.Pattern[str]:
     ({number}-threatlint-review-<fingerprint>.pdf|.docx|.md). ServiceNow cannot overwrite an attachment,
     so a new report replaces this whole family by deletion before upload.
     """
-    stem = rf"{re.escape(number)}-threatlint-(?:fp-review(?:-\d{{8}}T\d{{12}}Z)?|review-[0-9a-f]{{20}})"
+    # Both families share "-threatlint-"; the fp-review rest of FP_REVIEW_STEM holds no regex syntax.
+    fp_review = FP_REVIEW_STEM.removeprefix("-threatlint-")
+    stem = rf"{re.escape(number)}-threatlint-(?:{fp_review}(?:-{_STAMP})?|review-[0-9a-f]{{20}})"
     return re.compile(rf"{stem}\.(?:pdf|docx|md)|{re.escape(one_pager.PREFIX)}{stem}\.pdf")
 
 
