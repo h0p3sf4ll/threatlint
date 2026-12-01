@@ -165,18 +165,18 @@ def replace_in(
                 same_rule=same_rule,
                 error_type=error_type,
             )
-            continue
-        changes += _legacy_replace(
-            token,
-            dep,
-            policy,
-            original_rule,
-            tuned_path,
-            mode,
-            call=call,
-            policy_rules=policy_rules,
-            error_type=error_type,
-        )
+        else:
+            changes += _legacy_replace(
+                token,
+                dep,
+                policy,
+                original_rule,
+                tuned_path,
+                mode,
+                call=call,
+                policy_rules=policy_rules,
+                error_type=error_type,
+            )
     return changes
 
 
@@ -227,10 +227,10 @@ def disable_originals(
                 tunes=tunes,
                 error_type=error_type,
             )
-            continue
-        changes += _legacy_disable(
-            token, dep, policy, original_rule, call=call, policy_rules=policy_rules
-        )
+        else:
+            changes += _legacy_disable(
+                token, dep, policy, original_rule, call=call, policy_rules=policy_rules
+            )
     return changes
 
 
@@ -261,8 +261,8 @@ def existing_tuning(
                 tunes=tunes,
                 error_type=error_type,
             )
-            continue
-        found += _legacy_find(token, dep, policy, original_rule, policy_rules=policy_rules)
+        else:
+            found += _legacy_find(token, dep, policy, original_rule, policy_rules=policy_rules)
     if project and len(found) > 1 and any(item.get("unified") for item in found):
         raise error_type(
             "Several active Unified rules or products match this tuning for the project"
