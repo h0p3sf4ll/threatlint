@@ -1426,7 +1426,7 @@ describe('Feature: the environment an allowed git starts with', () => {
     assert.deepEqual(run.result.counted, [counted, counted]);
   });
 
-  it('Scenario: Given repository-location variables inherited from the environment the run started in when an allowed git starts with no env or a copy of process.env then (Defect, pinned as it is today:) each reaches git unchanged, and a value the call sets itself reaches git too', () => {
+  it('Scenario: Given repository-location variables inherited from the environment the run started in when an allowed git starts with no env or a copy of process.env then none reaches git, and a value the call or the test sets itself reaches git', () => {
     const location = {
       GIT_DIR: '/stand-in/inherited/.git',
       GIT_WORK_TREE: '/stand-in/inherited',
@@ -1444,16 +1444,67 @@ describe('Feature: the environment an allowed git starts with', () => {
         'out.noEnv = pick(both(undefined));',
         'out.copy = pick(both({ env: { ...process.env } }));',
         "out.own = pick(both({ env: { ...process.env, GIT_DIR: '/stand-in/own/.git' } }));",
+        // The test changes process.env after the guard started: that value is the test's own.
+        "process.env.GIT_WORK_TREE = '/stand-in/test';",
+        'out.test = pick(both(undefined));',
         'console.log(JSON.stringify(out));',
       ],
       location,
       { preload: false, before: standInSpawn(Object.keys(location)) },
     );
     assert.equal(run.status, 0, run.stderr);
-    assert.deepEqual(run.result.noEnv, [location, location]);
-    assert.deepEqual(run.result.copy, [location, location]);
-    const own = { ...location, GIT_DIR: '/stand-in/own/.git' };
+    assert.deepEqual(run.result.noEnv, [{}, {}]);
+    assert.deepEqual(run.result.copy, [{}, {}]);
+    const own = { GIT_DIR: '/stand-in/own/.git' };
     assert.deepEqual(run.result.own, [own, own]);
+    const test = { GIT_WORK_TREE: '/stand-in/test' };
+    assert.deepEqual(run.result.test, [test, test]);
+  });
+
+  it("Scenario: Given GIT_DIR and GIT_WORK_TREE inherited from a hook that points at another repository when the code under test runs git in the test's own repository then git works on the test's repository, or on the one the call names itself", t => {
+    // Stand-in repositories in this test's own temporary folder: 'inherited' plays the
+    // developer's real repository, 'chosen' the one the test works in and 'named' one a call
+    // points GIT_DIR at itself. Only git config --get runs against them, and each answers with
+    // its own marker.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-location-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const { git } = require('./helpers/test-git.cjs');
+    const repositories = {};
+    for (const name of ['inherited', 'chosen', 'named']) {
+      const repository = path.join(dir, name);
+      fs.mkdirSync(repository);
+      git(repository, ['init', '-q']);
+      git(repository, ['config', 'threatlint.marker', name]);
+      repositories[name] = repository;
+    }
+    const run = runGuarded(
+      [
+        `const repositories = ${JSON.stringify(repositories)};`,
+        "const marker = options => cp.execFileSync('git', ['config', '--get', 'threatlint.marker'], { encoding: 'utf8', ...options }).trim();",
+        'out.noEnv = marker({ cwd: repositories.chosen });',
+        'out.copy = marker({ cwd: repositories.chosen, env: { ...process.env } });',
+        "out.async = await new Promise(resolve => cp.execFile('git', ['config', '--get', 'threatlint.marker'], { cwd: repositories.chosen }, (error, stdout) => resolve(String(stdout).trim())));",
+        "out.named = marker({ cwd: repositories.chosen, env: { ...process.env, GIT_DIR: require('node:path').join(repositories.named, '.git') } });",
+        'console.log(JSON.stringify(out));',
+      ].map((line, index, lines) =>
+        index === 0
+          ? `(async () => {\n${line}`
+          : index === lines.length - 1
+            ? `${line}\n})();`
+            : line,
+      ),
+      {
+        GIT_DIR: path.join(repositories.inherited, '.git'),
+        GIT_WORK_TREE: repositories.inherited,
+      },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result, {
+      noEnv: 'chosen',
+      copy: 'chosen',
+      async: 'chosen',
+      named: 'named',
+    });
   });
 });
 

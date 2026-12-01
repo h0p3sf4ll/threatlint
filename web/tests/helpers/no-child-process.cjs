@@ -102,7 +102,7 @@ const path = require('node:path');
 const util = require('node:util');
 const { programName, isAbsoluteEntry } = require('./program-name.cjs');
 const { analyse, programsOf } = require('./shell-words.cjs');
-const { gitProblem, gitEnvProblem, neutralGit, runnersIn } = require('./git-policy.cjs');
+const { gitProblem, gitEnvProblem, gitEnvChanges } = require('./git-policy.cjs');
 
 const REFUSALS_ENV = 'THREATLINT_TEST_PROCESS_REFUSALS';
 // Quoted as NODE_OPTIONS reads it: double quotes, with backslashes escaped.
@@ -458,13 +458,16 @@ function install() {
     set(TEMP_ENV, () => temporaryFolder() ?? '');
     if (permitted.length) set(PERMIT_ENV, permitText);
   }
+  /** Gives an allowed git started through Node's envPairs the environment git-policy.cjs decides. */
   function neutralGitPairs(pairs) {
     const { get, set, remove } = pairsAccess(pairs);
-    for (const name of runnersIn(get)) remove(name);
-    for (const [name, value] of Object.entries(neutralGit(get))) set(name, () => value);
+    const changes = gitEnvChanges(get, startEnv);
+    for (const name of changes.remove) remove(name);
+    for (const [name, value] of Object.entries(changes.set)) set(name, () => value);
   }
-  // The environment the guard started in: a runner variable inherited unchanged from it is the
-  // developer's terminal speaking, not the test, so it is removed rather than refused.
+  // The environment the guard started in: a runner or repository-location variable inherited
+  // unchanged from it is the developer's terminal or hook speaking, not the test, so it is removed
+  // from an allowed git's env (a runner variable the test set is refused instead).
   const startEnv = envView({ ...process.env });
 
   /**
@@ -652,18 +655,18 @@ function install() {
     typeof options?.shell === 'string' ? options.shell : Boolean(options?.shell);
   // A call that passes its own env gets the guard's variables added to a copy of it; a call that
   // passes none inherits process.env, which already has them. A call that runs git gets the
-  // neutral git configuration in a copy of its env (or of process.env).
+  // environment git-policy.cjs decides in a copy of its env (or of process.env).
   const prepared = (options, programs) => {
     const own = options?.env && typeof options.env === 'object' ? options.env : null;
     const git = programs.includes('git');
     if (!git && !(follow && own)) return null;
     const env = own ? (follow ? followEnv(own) : { ...own }) : { ...process.env };
     if (git) {
-      const view = () => envView(env);
-      for (const name of runnersIn(view().get)) {
+      const changes = gitEnvChanges(envView(env).get, startEnv);
+      for (const name of changes.remove) {
         for (const key of Object.keys(env)) if (key.toUpperCase() === name) delete env[key];
       }
-      Object.assign(env, neutralGit(view().get));
+      Object.assign(env, changes.set);
     }
     return { ...options, env };
   };

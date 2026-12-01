@@ -30,7 +30,12 @@
  * the call's own entries, core.hooksPath=/dev/null, core.fsmonitor=false, commit.gpgSign=false and
  * tag.gpgSign=false, all added to its env; git itself refuses an abbreviated long option
  * (GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS=1), so a prefix the argument rule missed fails. So the
- * developer's hooks, signing, fsmonitor, editor and credential helpers never run in a test. This
+ * developer's hooks, signing, fsmonitor, editor and credential helpers never run in a test. It
+ * also starts without GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY,
+ * GIT_ALTERNATE_OBJECT_DIRECTORIES, GIT_COMMON_DIR, GIT_NAMESPACE and GIT_PREFIX where the value
+ * is inherited unchanged from the environment the guard started in (a git hook that runs the
+ * suite sets them to the developer's real repository); a value the call or the test set itself
+ * stays, so a git never works on a repository the run did not choose. This
  * reaches the code under test's own git too, so a guarded run differs from an unguarded one: the
  * desktop updater's git or render:proof --base reads no global setting (safe.directory among
  * them).
@@ -76,6 +81,20 @@ const GIT_RUNNER_ENV = [
   'GIT_SSH_COMMAND',
   'GIT_EXTERNAL_DIFF',
   'GIT_ASKPASS',
+];
+// Variables that point git at a repository whatever its working folder. Inherited from a git hook
+// (or any tool that runs the suite with them set) they name the developer's real repository, so
+// each one whose value is inherited unchanged from the environment the guard started in is
+// removed from an allowed git's env; a value the call or the test set itself stays.
+const GIT_LOCATION_ENV = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_COMMON_DIR',
+  'GIT_NAMESPACE',
+  'GIT_PREFIX',
 ];
 // Variables a shell string may not set in front of git (GIT_PAGER=less git log), because they
 // would replace the neutral ones the guard gives the shell.
@@ -308,4 +327,17 @@ function gitEnvProblem(view, startEnv, prefix = {}) {
   return null;
 }
 
-module.exports = { gitProblem, gitEnvProblem, neutralGit, runnersIn };
+/**
+ * How an allowed git's env changes before it starts, read through get (the call's env) and
+ * startEnv (the environment the guard started in): remove names the runner variables, which
+ * gitEnvProblem has already found inherited, and the repository-location variables inherited
+ * unchanged; set is the neutral configuration (neutralGit).
+ */
+function gitEnvChanges(get, startEnv) {
+  const inherited = GIT_LOCATION_ENV.filter(
+    name => get(name) !== undefined && get(name) === startEnv.get(name),
+  );
+  return { remove: [...runnersIn(get), ...inherited], set: neutralGit(get) };
+}
+
+module.exports = { gitProblem, gitEnvProblem, gitEnvChanges };
