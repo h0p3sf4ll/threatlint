@@ -1,10 +1,15 @@
 """Local report tuning must preserve FP/TP proof and must never publish."""
 
+import json
+import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from threatlint import semgrep_platform as sp, semgrep_review as review
+
+REAL_VALIDATE = sp.validate_tuned_rule
 
 
 def report(*, rule="python.synthetic", location="example.py:2", disposition="FALSE POSITIVE"):
@@ -68,6 +73,58 @@ def test_local_bundle_proves_each_location_without_cloud_mutation(setup):
     manifest = (output / "tuning-manifest.json").read_text()
     assert "synthetic-token" not in manifest
     assert "no cloud policies were changed" in manifest
+
+
+def _semgrep_process(args, **_kwargs):
+    """A passing `semgrep --validate` / `semgrep --test` for python.synthetic.tuned; no process is started."""
+    payload = {}
+    if "--test" in args:
+        root = Path(args[-1])
+        rule, fixture = root / "python.synthetic.tuned.yaml", root / "python.synthetic.tuned.py"
+        checks = {"expected_lines": [2], "reported_lines": [2]}
+        payload["results"] = {
+            str(rule): {"checks": {rule.stem: {"passed": True, "matches": {str(fixture): checks}}}}
+        }
+    return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+
+
+def _matches(config, target, line, exact=False):
+    """The tuned rule drops the checkout line; the original matches both fixture lines and the line."""
+    if config.endswith(".tuned.yaml"):
+        return []
+    return [2, 4] if line is None else [line]
+
+
+@pytest.fixture
+def engine_proof(setup, tmp_path, monkeypatch):
+    """The real semgrep_engine proof behind a fake Semgrep process; the system temp folder is a test folder."""
+    repo, output, _calls = setup
+    temp = tmp_path / "system-temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    monkeypatch.setattr(sp, "validate_tuned_rule", REAL_VALIDATE)
+    monkeypatch.setattr(sp, "engine_flags", lambda engine="pro": ["--pro"])
+    monkeypatch.setattr(sp, "_semgrep", _semgrep_process)
+    monkeypatch.setattr(sp, "_matches", _matches)
+    monkeypatch.setattr(sp, "original_rule_yaml", lambda rule, token: "rules:\n  - id: original\n")
+    return repo, output, temp
+
+
+# Defect, pinned as it is today: tune_report passes no work folder, so the engine's fallback mkdtemp folder,
+# with the tuned rule, the fixtures and the downloaded original rule, stays in the temp folder.
+def test_given_a_proved_row_when_tune_report_returns_then_its_rule_folder_is_left_in_temp(
+    engine_proof,
+):
+    repo, output, temp = engine_proof
+    result = review.tune_report(report(), repo, output)
+    assert result["complete"]
+    left = list(temp.glob("threatlint-rule-*"))
+    assert len(left) == 1
+    assert sorted(path.relative_to(left[0]).as_posix() for path in left[0].rglob("*.*")) == [
+        "original/original.yaml",
+        "python.synthetic.tuned.py",
+        "python.synthetic.tuned.yaml",
+    ]
 
 
 @pytest.mark.parametrize(
