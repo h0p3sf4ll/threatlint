@@ -41,7 +41,12 @@ class EngineSpec:
     # CompletedProcess with .provenance set. It builds its own tool_env() copy and adds only the
     # credentials named in credential_env.
     run: Callable[[str, dict | None], subprocess.CompletedProcess]
+    # normalize(payload, snapshot_root, files) returns (findings, reviewed exceptions applied, or
+    # None for an engine that applies none after its scan). Paths outside the snapshot never leak.
+    normalize: Callable[[dict, str, dict], tuple[list[dict], int | None]]
     install_hint: str = ""
+    # Whether an "errors" entry in the engine's JSON means incomplete coverage.
+    reports_errors: bool = False
     credential_env: tuple[str, ...] = ()
     # Database records that engine_provenance keeps from that JSON (non-secret fields only).
     databases: tuple[str, ...] = ()
@@ -371,6 +376,20 @@ def _run_mobsf(root: str, profile: dict | None = None):
     return completed
 
 
+def _normalize_semgrep(payload: dict, root: str, files: dict) -> tuple[list[dict], None]:
+    return normalize_semgrep(payload, root, files), None
+
+
+def _normalize_trivy(payload: dict, root: str, files: dict) -> tuple[list[dict], None]:
+    return normalize_trivy(payload, root, files), None
+
+
+def _normalize_mobsf(payload: dict, root: str, files: dict) -> tuple[list[dict], int]:
+    from . import mobile
+
+    return mobile.normalize(payload, root, files, _path, mobile.reviewed_exceptions(root))
+
+
 SEMGREP = EngineSpec(
     id="semgrep",
     categories=("sast",),
@@ -378,6 +397,8 @@ SEMGREP = EngineSpec(
     rule_pack="p/security-audit",
     version_key="version",
     run=_run_semgrep,
+    normalize=_normalize_semgrep,
+    reports_errors=True,
     credential_env=("SEMGREP_APP_TOKEN",),
 )
 TRIVY = EngineSpec(
@@ -387,6 +408,7 @@ TRIVY = EngineSpec(
     rule_pack="Trivy built-in checks",
     version_key="Version",
     run=_run_trivy,
+    normalize=_normalize_trivy,
     databases=("VulnerabilityDB", "JavaDB", "CheckBundle"),
 )
 MOBSF = EngineSpec(
@@ -396,6 +418,8 @@ MOBSF = EngineSpec(
     rule_pack="Trivy built-in checks",
     version_key="Version",
     run=_run_mobsf,
+    normalize=_normalize_mobsf,
+    reports_errors=True,
     install_hint=" Install it with `pip install mobsfscan`.",
 )
 # Read-only, in status order. There is no register() and no default engine.
@@ -501,21 +525,11 @@ def external_scans(
                     payload = json.loads(completed.stdout)
                     if not isinstance(payload, dict):
                         raise ScannerError("Engine returned an invalid object")
-                    excepted = 0
-                    if engine == "mobsf":
-                        from . import mobile
-
-                        normalized, excepted = mobile.normalize(
-                            payload, directory, files, _path, mobile.reviewed_exceptions(directory)
-                        )
-                    else:
-                        normalized = (
-                            normalize_semgrep if engine == "semgrep" else normalize_trivy
-                        )(payload, directory, files)
+                    normalized, excepted = spec.normalize(payload, directory, files)
                     findings.extend(normalized)
-                    partial = (
-                        bool(payload.get("errors")) if engine in ("semgrep", "mobsf") else False
-                    ) or len(normalized) >= MAX_FINDINGS
+                    partial = (spec.reports_errors and bool(payload.get("errors"))) or len(
+                        normalized
+                    ) >= MAX_FINDINGS
                     status.update(
                         status="partial" if partial else "completed",
                         findings=len(normalized),

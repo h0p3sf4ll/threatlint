@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from threatlint.security_scanner import engines, mobile
+from threatlint.security_scanner.normalize import MAX_FINDINGS
 from threatlint.security_scanner.snapshot import ScannerCancelled, ScannerError
 
 IDS = ("semgrep", "trivy", "mobsf")
@@ -79,10 +80,37 @@ def test_given_each_spec_when_provenance_is_read_then_its_own_rule_pack_and_vers
 
 # Each registered engine's conformance fixture. A new engine must add a row here: the completeness
 # scenario below fails until it does, so it cannot skip the shared suite.
+def _semgrep_payload(matches):
+    return {
+        "results": [
+            {"check_id": rule, "path": path, "start": {"line": 1}, "extra": {}}
+            for rule, path in matches
+        ]
+    }
+
+
+def _trivy_payload(matches):
+    return {"Results": [{"Target": path, "Secrets": [{"RuleID": rule}]} for rule, path in matches]}
+
+
+def _mobsf_payload(matches):
+    return {
+        "results": {
+            rule: {"files": [{"file_path": path}], "metadata": {}} for rule, path in matches
+        }
+    }
+
+
+# "payload" builds the engine's own JSON from (rule, path) matches; "outside" is what today's
+# normaliser keeps for a match outside the snapshot (Semgrep and Trivy keep it without a path).
 ENGINE_FIXTURES = {
-    "semgrep": {"profile": None},
-    "trivy": {"profile": None},
-    "mobsf": {"profile": {"platforms": ["android"]}},
+    "semgrep": {"profile": None, "payload": _semgrep_payload, "outside": [""]},
+    "trivy": {"profile": None, "payload": _trivy_payload, "outside": [""]},
+    "mobsf": {
+        "profile": {"platforms": ["android"]},
+        "payload": _mobsf_payload,
+        "outside": [],
+    },
 }
 SNAPSHOT = {"AndroidManifest.xml": b"<manifest/>", "app/Main.java": b"class Main {}\n"}
 
@@ -94,9 +122,10 @@ def test_given_the_conformance_fixtures_when_collected_then_every_engine_has_one
 class _Process:
     """A fake engines._run: records each call, answers like the engine, can raise on one call."""
 
-    def __init__(self, raise_on=None):
+    def __init__(self, raise_on=None, output=None):
         self.calls = []
         self.raise_on = raise_on
+        self.output = output
 
     def __call__(self, args, root, env):
         self.calls.append({"args": list(args), "root": root, "env": dict(env)})
@@ -105,10 +134,11 @@ class _Process:
         if "--version" in args or list(args[1:2]) == ["version"]:
             stdout = '{"Version": "0.1.0"}' if "version" in args else "mobsfscan 0.4.0"
         elif "-o" in args:
-            Path(args[args.index("-o") + 1]).write_text('{"results": {}}', encoding="utf-8")
+            text = self.output or '{"results": {}}'
+            Path(args[args.index("-o") + 1]).write_text(text, encoding="utf-8")
             stdout = ""
         else:
-            stdout = '{"results": [], "Results": [], "version": "1.0.0"}'
+            stdout = self.output or '{"results": [], "Results": [], "version": "1.0.0"}'
         return subprocess.CompletedProcess(args, 0, stdout, "")
 
 
@@ -131,8 +161,8 @@ def boundary(monkeypatch, tmp_path):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_bytes(data)
 
-    def install(raise_on=None):
-        process = _Process(raise_on)
+    def install(raise_on=None, output=None):
+        process = _Process(raise_on, output)
         monkeypatch.setattr(engines, "_run", process)
         return process
 
@@ -203,3 +233,56 @@ def test_given_a_resolved_credential_when_each_adapter_runs_then_only_its_owner_
         assert not foreign & set(call["env"])
         for credential in spec.credential_env:
             assert call["env"][credential] == "synthetic-credential"
+
+
+def _scan(boundary, name, payload):
+    boundary.install(output=json.dumps(payload))
+    return engines.external_scans(SNAPSHOT, [name], which=lambda n: "/synthetic/" + n)
+
+
+@pytest.mark.parametrize("name", IDS)
+def test_given_a_match_inside_and_one_outside_when_each_engine_scans_then_no_outside_path_leaks(
+    boundary, name
+):
+    fixture = ENGINE_FIXTURES[name]
+    payload = fixture["payload"]([("inside", "app/Main.java"), ("outside", "/elsewhere/b.java")])
+    findings, statuses = _scan(boundary, name, payload)
+    assert sorted(item["path"] for item in findings) == sorted(
+        ["app/Main.java", *fixture["outside"]]
+    )
+    assert all(item["path"] in ("", *SNAPSHOT) for item in findings)
+    assert {item["source"] for item in findings} == {name}
+    assert "/elsewhere" not in json.dumps(findings)
+    status = next(item for item in statuses if item["id"] == name)
+    assert (status["status"], status["findings"]) == ("completed", len(findings))
+
+
+@pytest.mark.parametrize("name", IDS)
+def test_given_more_matches_than_the_cap_when_each_engine_scans_then_the_cap_is_kept_and_partial(
+    boundary, name
+):
+    matches = [(f"rule{n}", "app/Main.java") for n in range(MAX_FINDINGS + 5)]
+    findings, statuses = _scan(boundary, name, ENGINE_FIXTURES[name]["payload"](matches))
+    status = next(item for item in statuses if item["id"] == name)
+    assert len(findings) == MAX_FINDINGS
+    assert (status["status"], status["findings"]) == ("partial", MAX_FINDINGS)
+
+
+@pytest.mark.parametrize("name", IDS)
+def test_given_a_payload_with_errors_when_each_engine_scans_then_partial_follows_reports_errors(
+    boundary, name
+):
+    spec = engines.ENGINES[name]
+    payload = ENGINE_FIXTURES[name]["payload"]([("inside", "app/Main.java")])
+    _findings, statuses = _scan(boundary, name, {**payload, "errors": [{"message": "x"}]})
+    status = next(item for item in statuses if item["id"] == name)
+    assert status["status"] == ("partial" if spec.reports_errors else "completed")
+
+
+@pytest.mark.parametrize("name", IDS)
+def test_given_each_spec_when_it_normalizes_then_it_returns_findings_and_an_exception_count(name):
+    spec = engines.ENGINES[name]
+    payload = ENGINE_FIXTURES[name]["payload"]([("inside", "app/Main.java")])
+    findings, excepted = spec.normalize(payload, "/snapshot", SNAPSHOT)
+    assert [item["source"] for item in findings] == [name]
+    assert excepted is None or isinstance(excepted, int)
