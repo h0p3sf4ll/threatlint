@@ -1,6 +1,6 @@
 'use strict';
 
-const { LOOPBACK_HOSTS: LOOPBACK } = require('../http.cjs');
+const { LOOPBACK_HOSTS } = require('../http.cjs');
 
 /**
  * The gateway's origin policy, as pure functions: webOrigin parses the configured public origin, and
@@ -18,7 +18,7 @@ function webOrigin(value) {
     url.pathname !== '/'
   )
     throw new Error('Set THREATLINT_WEB_ORIGIN to the externally visible HTTP(S) origin');
-  if (url.protocol !== 'https:' && !LOOPBACK.has(url.hostname))
+  if (url.protocol !== 'https:' && !LOOPBACK_HOSTS.has(url.hostname))
     throw new Error('Public web deployments require an HTTPS origin');
   return url;
 }

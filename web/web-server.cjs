@@ -19,11 +19,11 @@ const { registerMemberRoutes } = require('./lib/gateway/member-routes.cjs');
 const { registerAccountRoutes } = require('./lib/gateway/account-routes.cjs');
 const { createWorkerProxy } = require('./lib/gateway/worker-proxy.cjs');
 const { webOrigin, originAllowed } = require('./lib/gateway/origin-policy.cjs');
+// One loopback set for the Workbench: lib/http.cjs guards the local runner with the same three hosts.
+const { LOOPBACK_HOSTS } = require('./lib/http.cjs');
 
 // The install's web/ folder: the sign-in pages and the packaged Auth0 SPA SDK are served from here.
 const webRoot = __dirname;
-// One loopback set for the Workbench: lib/http.cjs guards the local runner with the same three hosts.
-const { LOOPBACK_HOSTS: LOOPBACK } = require('./lib/http.cjs');
 
 function createWebApp(options = {}) {
   const origin = webOrigin(
@@ -57,7 +57,7 @@ function createWebApp(options = {}) {
   });
   const directory = options.directory || stateDirectory();
   const mode = options.mode || process.env.THREATLINT_PROFILE_MODE || 'docker';
-  if (mode === 'process' && !LOOPBACK.has(origin.hostname))
+  if (mode === 'process' && !LOOPBACK_HOSTS.has(origin.hostname))
     throw new Error('Process profiles are only available for trusted loopback development');
   const release = acquireStateLock(directory);
   let auth, workers, access, companies, organizations;
@@ -300,7 +300,7 @@ function createWebApp(options = {}) {
 if (require.main === module) {
   try {
     const host = process.env.THREATLINT_WEB_HOST || '127.0.0.1';
-    if (process.env.THREATLINT_PROFILE_MODE === 'process' && !LOOPBACK.has(host))
+    if (process.env.THREATLINT_PROFILE_MODE === 'process' && !LOOPBACK_HOSTS.has(host))
       throw new Error('Process mode must bind to loopback');
     const web = createWebApp();
     web.server.listen(Number(process.env.PORT || 3000), host, () =>
