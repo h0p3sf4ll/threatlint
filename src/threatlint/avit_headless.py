@@ -338,6 +338,26 @@ def _investigate(plan: ReviewPlan, call: ModelCall, followups: dict[str, int], d
     return draft, state, found
 
 
+def _draft(plan: ReviewPlan, call: ModelCall) -> ReviewState:
+    """The first model draft, sanitized, investigated when a fix PR is possible, and its verdict."""
+    print(f"  Reviewing {plan.kind.upper()} with {call.provider}", flush=True)
+    state = ReviewState()
+    state.output = _ask(call, plan.prompt, plan.repo)
+    if plan.kind == "secrets" and sn.in_code_security_view(plan.item):
+        root = plan.repo.resolve()
+        flagged = (root / plan.file_path.lstrip("/")).resolve() if plan.file_path else root
+        if not plan.file_path or not flagged.is_relative_to(root) or not flagged.is_file():
+            raise ResolveError("The flagged Secrets file is unavailable; no report was uploaded")
+    state.output, state.redacted = _sanitize(plan, state.output)
+    if plan.prepare_fix:
+        state.output, state.readiness, count = _investigate(
+            plan, call, state.followups, state.output
+        )
+        state.redacted += count
+    state.verdict = verdict_for(state.output, plan.avit)
+    return state
+
+
 def _review_one(
     args,
     item: dict,
@@ -358,23 +378,7 @@ def _review_one(
     print(f"\n{avit}: fetching evidence and checking out the AVIT branch", flush=True)
     with rt.temporary_repo(prefix="threatlint-avit-") as work:
         plan = _prepare(args, item, instance, work)
-        print(f"  Reviewing {plan.kind.upper()} with {provider}", flush=True)
-        state = ReviewState()
-        state.output = _ask(call, plan.prompt, plan.repo)
-        if plan.kind == "secrets" and sn.in_code_security_view(plan.item):
-            root = plan.repo.resolve()
-            flagged = (root / plan.file_path.lstrip("/")).resolve() if plan.file_path else root
-            if not plan.file_path or not flagged.is_relative_to(root) or not flagged.is_file():
-                raise ResolveError(
-                    "The flagged Secrets file is unavailable; no report was uploaded"
-                )
-        state.output, state.redacted = _sanitize(plan, state.output)
-        if plan.prepare_fix:
-            state.output, state.readiness, count = _investigate(
-                plan, call, state.followups, state.output
-            )
-            state.redacted += count
-        state.verdict = verdict_for(state.output, plan.avit)
+        state = _draft(plan, call)
         if state.verdict["disposition"] == "FALSE POSITIVE":
             if plan.target.get("branch_deleted"):
                 raise ResolveError(
