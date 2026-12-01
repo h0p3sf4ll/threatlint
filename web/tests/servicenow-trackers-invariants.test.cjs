@@ -236,7 +236,8 @@ describe('Feature: ServiceNow record links use two encodings and the tracker acc
       ],
     });
   };
-  const connection = { provider: 'servicenow-avit', instance: INSTANCE };
+  // Stored ServiceNow descriptors carry kind 'tracker' (integration-management.cjs serviceNowConnection).
+  const connection = { provider: 'servicenow-avit', kind: 'tracker', instance: INSTANCE };
   const pageOf = (id, url) => async () => ({
     items: [{ id, number: AVIT, url, title: 'Fixture', state: 'Open' }],
     nextOffset: null,

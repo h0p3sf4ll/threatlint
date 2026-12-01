@@ -34,10 +34,15 @@ function publicConnection(connection) {
   };
 }
 function reviewReference(connection, externalId) {
+  if (connection.kind !== 'tracker')
+    throw new HttpError('Choose a supported connection type and provider');
   if (connection.provider === 'servicenow-avit') return `${connection.instance}#${externalId}`;
   if (connection.provider === 'jira') return `${connection.baseUrl}/browse/${externalId}`;
   if (connection.provider === 'github-issues') return `${connection.repository}#${externalId}`;
-  return `${connection.organization}/${connection.project}#${externalId}`;
+  if (connection.provider === 'azure-boards')
+    return `${connection.organization}/${connection.project}#${externalId}`;
+  // A provider without its own closure proof never gets one: an unscoped reference would authorize closure.
+  throw new HttpError('Choose a supported connection type and provider');
 }
 function publicFinding(finding) {
   const { body, revision, closed, closureAcknowledgement, ...safe } = finding;

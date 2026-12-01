@@ -83,6 +83,24 @@ function input(value, label, max = 200, optional = false) {
     throw new HttpError(`Enter a valid ${label}`);
   return value.trim();
 }
+/**
+ * Every exported operation starts here, before any URL, header or token is touched: an unknown,
+ * misspelled or prototype-named provider, or one saved with another kind, is refused and never falls
+ * through to another provider's host.
+ */
+function supported(connection) {
+  const provider =
+    typeof connection?.provider === 'string' &&
+    PROVIDERS.find(item => item.id === connection.provider);
+  if (!provider || connection.kind !== provider.kind)
+    throw new HttpError('Choose a supported connection type and provider');
+  return provider;
+}
+/** Ticket operations also refuse the source-control probe entries, which only test a token. */
+function ticketSource(connection) {
+  if (supported(connection).kind !== 'tracker')
+    throw new HttpError('Choose a supported issue source');
+}
 function segment(value) {
   return encodeURIComponent(value);
 }
@@ -271,6 +289,7 @@ function adfText(value) {
   return parts.join('\n').slice(0, 100_000);
 }
 function externalId(connection, value) {
+  ticketSource(connection);
   const id = String(value ?? '').trim();
   if (connection.provider === 'jira') {
     if (!new RegExp(`^${connection.project}-[1-9][0-9]{0,14}$`).test(id))
@@ -347,6 +366,7 @@ function normalized(connection, row) {
   };
 }
 async function getIssue(connection, id, { fetchImpl } = {}) {
+  ticketSource(connection);
   if (connection.provider === 'servicenow-avit')
     throw new HttpError('Use Pull issues to refresh ServiceNow AVIT records', 409);
   const expected = externalId(connection, id),
@@ -359,6 +379,7 @@ async function getIssue(connection, id, { fetchImpl } = {}) {
   return issue;
 }
 async function testConnection(connection, { fetchImpl } = {}) {
+  supported(connection);
   if (connection.provider === 'servicenow-avit')
     throw new HttpError('Check the current profile’s ServiceNow connection in Settings', 409);
   let suffix;
@@ -374,6 +395,7 @@ async function testConnection(connection, { fetchImpl } = {}) {
   return { ok: true };
 }
 async function createIssue(connection, finding, { fetchImpl, onCreated } = {}) {
+  ticketSource(connection);
   if (connection.provider === 'servicenow-avit')
     throw new HttpError(
       'ServiceNow AVIT is a read-only issue source; use the dedicated AVIT workflow',
@@ -451,6 +473,7 @@ function escapeHtml(value) {
   );
 }
 async function closeIssue(connection, id, note, { fetchImpl, onClosed } = {}) {
+  ticketSource(connection);
   if (connection.provider === 'servicenow-avit')
     throw new HttpError('Use the dedicated AVIT review workflow to update ServiceNow', 409);
   const before = await getIssue(connection, id, { fetchImpl });
@@ -532,6 +555,7 @@ async function closeIssue(connection, id, note, { fetchImpl, onClosed } = {}) {
 
 const PAGE_SIZE = 100;
 function pullFilters(connection, raw = {}) {
+  ticketSource(connection);
   if (
     !raw ||
     typeof raw !== 'object' ||
@@ -581,6 +605,7 @@ async function pullIssues(
   connection,
   { filters, position = null, fetchImpl, signal, serviceNowPage } = {},
 ) {
+  ticketSource(connection);
   if (connection.provider === 'servicenow-avit') {
     if (typeof serviceNowPage !== 'function')
       throw new HttpError('ServiceNow issue pull is unavailable in this runtime', 503);

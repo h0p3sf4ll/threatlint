@@ -343,11 +343,11 @@ describe('Feature: Closure proof reference per provider', () => {
     assert.equal(reviewReference(connectionFor('azure-boards'), '9'), 'example/Web App#9');
   });
 
-  it('Scenario: Defect, pinned as it is today: Given an unknown provider, when reviewReference runs, then it returns undefined/undefined#N', () => {
-    assert.equal(
-      reviewReference({ provider: 'gitlab-issues', kind: 'tracker' }, '5'),
-      'undefined/undefined#5',
-    );
+  it('Scenario: Given an unknown provider, when reviewReference runs, then it is refused instead of returning an undefined closure proof', () => {
+    assert.throws(() => reviewReference({ provider: 'gitlab-issues', kind: 'tracker' }, '5'), {
+      status: 400,
+      message: 'Choose a supported connection type and provider',
+    });
   });
 });
 
@@ -359,9 +359,10 @@ describe('Feature: Pull filters per provider', () => {
     });
   });
 
-  it('Scenario: Defect, pinned as it is today: Given an unknown provider, when pullFilters runs, then it returns the state as if supported', () => {
-    assert.deepEqual(trackers.pullFilters({ provider: 'gitlab-issues', kind: 'tracker' }, {}), {
-      state: 'all',
+  it('Scenario: Given an unknown provider, when pullFilters runs, then it is refused', () => {
+    assert.throws(() => trackers.pullFilters({ provider: 'gitlab-issues', kind: 'tracker' }, {}), {
+      status: 400,
+      message: 'Choose a supported connection type and provider',
     });
   });
 });
@@ -456,48 +457,72 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
     token: 'unknown-token',
   };
 
-  it('Scenario: Defect, pinned as it is today: Given a gitlab-issues tracker row, when testConnection, getIssue and createIssue run, then each sends Bearer <token> to https://dev.azure.com/undefined', async () => {
-    const { fetchImpl, calls } = recorder();
-    await assert.rejects(trackers.testConnection(unknown, { fetchImpl }), { status: 502 });
-    await assert.rejects(trackers.getIssue(unknown, '5', { fetchImpl }), { status: 502 });
-    await assert.rejects(trackers.createIssue(unknown, { title: 'T', body: 'B' }, { fetchImpl }), {
-      status: 502,
+  const REFUSED = {
+    status: 400,
+    message: 'Choose a supported connection type and provider',
+  };
+  const operations = {
+    testConnection: (connection, options) => trackers.testConnection(connection, options),
+    getIssue: (connection, options) => trackers.getIssue(connection, '5', options),
+    createIssue: (connection, options) =>
+      trackers.createIssue(connection, { title: 'T', body: 'B' }, options),
+    closeIssue: (connection, options) => trackers.closeIssue(connection, '5', 'note', options),
+    pullIssues: (connection, options) => trackers.pullIssues(connection, options),
+    pullFilters: async connection => trackers.pullFilters(connection, {}),
+    externalId: async connection => trackers.externalId(connection, '5'),
+    reviewReference: async connection => reviewReference(connection, '5'),
+  };
+  const refusedConnections = [
+    ['unknown', unknown],
+    ['misspelled Jira', { ...unknown, provider: 'Jira' }],
+    ['misspelled github-issue', { ...unknown, provider: 'github-issue' }],
+    ['__proto__', { ...unknown, provider: '__proto__' }],
+    ['constructor', { ...unknown, provider: 'constructor' }],
+    ['toString', { ...unknown, provider: 'toString' }],
+    ['non-string', { ...unknown, provider: 7 }],
+    ['jira with kind scm', { ...connectionFor('jira'), kind: 'scm' }],
+    ['github with kind tracker', { ...connectionFor('github'), kind: 'tracker' }],
+  ];
+  for (const [label, connection] of refusedConnections)
+    it(`Scenario: Given a ${label} provider carrying a token, when any tracker operation runs, then it is refused with 400 and the spy fetch is never called`, async () => {
+      const { fetchImpl, calls } = recorder();
+      for (const [name, run] of Object.entries(operations))
+        await assert.rejects(run(connection, { fetchImpl }), REFUSED, name);
+      assert.equal(calls.length, 0);
     });
-    assert.deepEqual(
-      calls.map(call => [call.url, call.options.headers.Authorization]),
-      [
-        [
-          'https://dev.azure.com/undefined/_apis/projects?$top=1&api-version=7.1',
-          'Bearer unknown-token',
-        ],
-        [
-          'https://dev.azure.com/undefined/undefined/_apis/wit/workitems/5?api-version=7.1',
-          'Bearer unknown-token',
-        ],
-        [
-          'https://dev.azure.com/undefined/undefined/_apis/wit/workitems/$undefined?api-version=7.1',
-          'Bearer unknown-token',
-        ],
-      ],
-    );
-  });
 
-  it('Scenario: Defect, pinned as it is today: Given a jira connection whose kind is scm, when testConnection runs, then it is probed as Jira with its Basic credential', async () => {
+  for (const provider of ['github', 'azure-devops'])
+    it(`Scenario: Given the ${provider} source-control probe entry, when a ticket operation runs, then it is refused with Choose a supported issue source before any request`, async () => {
+      const { fetchImpl, calls } = recorder();
+      const connection = connectionFor(provider);
+      for (const [name, run] of Object.entries(operations)) {
+        if (name === 'testConnection') continue;
+        await assert.rejects(
+          run(connection, { fetchImpl }),
+          name === 'reviewReference'
+            ? REFUSED
+            : { status: 400, message: 'Choose a supported issue source' },
+          name,
+        );
+      }
+      assert.equal(calls.length, 0);
+    });
+
+  it('Scenario: Given a jira connection whose kind is scm, when testConnection runs, then it is refused before its Basic credential is sent', async () => {
     const { fetchImpl, calls } = recorder(() => Response.json({}));
-    await trackers.testConnection({ ...connectionFor('jira'), kind: 'scm' }, { fetchImpl });
-    assert.deepEqual(
-      calls.map(call => call.url),
-      ['https://example.atlassian.net/rest/api/3/project/SEC'],
+    await assert.rejects(
+      trackers.testConnection({ ...connectionFor('jira'), kind: 'scm' }, { fetchImpl }),
+      REFUSED,
     );
+    assert.equal(calls.length, 0);
   });
 
-  it('Scenario: Given a saved row whose provider is not a string, when testConnection runs, then no request is made and the caller gets the generic 502', async () => {
+  it('Scenario: Given a saved row whose provider is not a string, when testConnection runs, then no request is made and the caller gets 400 instead of the generic 502', async () => {
     const { fetchImpl, calls } = recorder();
-    await assert.rejects(trackers.testConnection({ ...unknown, provider: 7 }, { fetchImpl }), {
-      status: 502,
-      message:
-        'Issue provider request failed or timed out. Check connection settings and provider availability.',
-    });
+    await assert.rejects(
+      trackers.testConnection({ ...unknown, provider: 7 }, { fetchImpl }),
+      REFUSED,
+    );
     assert.equal(calls.length, 0);
   });
 
@@ -522,7 +547,7 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
     }
   });
 
-  it('Scenario: Defect, pinned as it is today: Given an unknown-provider tracker row, when its tickets are imported, then the route answers 200 with an error per id after an Azure request', async t => {
+  it('Scenario: Given an unknown-provider tracker row, when its tickets are imported, then the whole request is refused with 400 and no request is made', async t => {
     const { call, store, calls } = await routes(t);
     const saved = await call('/connections', RAW['github-issues']);
     store().state.connections[0].provider = 'gitlab-issues';
@@ -530,30 +555,12 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
       connectionId: saved.body.connection.id,
       ids: ['5', '6'],
     });
-    assert.equal(imported.status, 200);
-    assert.deepEqual(imported.body, {
-      findings: [],
-      errors: [
-        {
-          id: '5',
-          error: 'Issue provider returned HTTP 404. Check permissions and workflow settings.',
-        },
-        {
-          id: '6',
-          error: 'Issue provider returned HTTP 404. Check permissions and workflow settings.',
-        },
-      ],
-    });
-    assert.deepEqual(
-      calls.map(item => [new URL(item.url).origin, item.options.headers.Authorization]),
-      [
-        ['https://dev.azure.com', 'Bearer github-token'],
-        ['https://dev.azure.com', 'Bearer github-token'],
-      ],
-    );
+    assert.equal(imported.status, 400);
+    assert.equal(imported.body.error, 'Choose a supported connection type and provider');
+    assert.equal(calls.length, 0);
   });
 
-  it('Scenario: Given an unknown-provider tracker row, when it is pulled, then its source result says Choose a supported issue source and no request is made', async t => {
+  it('Scenario: Given an unknown-provider tracker row, when it is pulled, then its source result says Choose a supported connection type and provider and no request is made', async t => {
     const { call, store, calls } = await routes(t);
     const saved = await call('/connections', RAW['github-issues']);
     store().state.connections[0].provider = 'gitlab-issues';
@@ -567,7 +574,7 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
         provider: 'gitlab-issues',
         imported: 0,
         nextCursor: null,
-        error: 'Choose a supported issue source',
+        error: 'Choose a supported connection type and provider',
       },
     ]);
     assert.equal(calls.length, 0);
