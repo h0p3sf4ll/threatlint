@@ -50,9 +50,6 @@ _MODE_TO_AGENT: dict[str, str] = {
 _OPENAI_DEFAULT_MODEL = model_providers.OPENAI_DEFAULT_MODEL
 
 
-_GEMINI_DEFAULT_MODEL = model_providers.GEMINI_DEFAULT_MODEL
-
-
 # The model-provider gate: the registry's names in --provider order. An unknown name fails closed.
 _RUN_PROVIDERS = tuple(model_providers.REGISTRY)
 

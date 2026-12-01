@@ -307,7 +307,6 @@ def test_given_a_fresh_interpreter_when_the_registry_is_imported_then_no_runner_
 def test_given_the_default_model_constants_when_read_through_cli_and_run_context_then_each_is_one_object():
     assert cli._OPENAI_DEFAULT_MODEL is run_context._OPENAI_DEFAULT_MODEL
     assert run_context._OPENAI_DEFAULT_MODEL is model_providers.get("openai").default_model
-    assert run_context._GEMINI_DEFAULT_MODEL is model_providers.get("gemini").default_model
     assert run_context._default_run_model("daybreak-bedrock") == bedrock.DAYBREAK_BLUE_MODEL
     assert (
         run_context._default_run_model("daybreak") == model_providers.get("daybreak").default_model
