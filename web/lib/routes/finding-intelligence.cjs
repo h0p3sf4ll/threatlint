@@ -88,8 +88,12 @@ function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
       req => {
         const selected = session(req);
         for (const node of req.body?.contributors || []) {
-          if (intelligence.getFinding(node.findingId)?.provenance.repo.id !== selected.repoPath)
-            throw new HttpError('Contributing finding not found in this workspace', 404);
+          findingInWorkspace(
+            intelligence,
+            node.findingId,
+            () => selected.repoPath,
+            'Contributing finding not found in this workspace',
+          );
         }
         return intelligence.correlate(req.body);
       },
