@@ -185,3 +185,91 @@ describe('Feature: which tuning and fix work a target allows', () => {
     assert.equal(policy.tuningPlan({ name: 'svc' }, ready).project, '');
   });
 });
+
+describe('Feature: reading prepare-fix output', () => {
+  const run = (code, value) => ({
+    code,
+    stdout: `checking\n${typeof value === 'string' ? value : JSON.stringify(value)}\n`,
+    stderr: code ? 'ERROR: preparation failed' : '',
+  });
+  it('Scenario: Given exit code 0 and a refine line with string issues, when it is read, then it is ok with the parsed preparation', () => {
+    const preparation = { status: 'refine', issues: ['x'], prompt: 'p' };
+    assert.deepEqual(policy.readPreparation(run(0, preparation)), {
+      ok: true,
+      preparation,
+      message: '',
+    });
+  });
+  for (const [name, result] of [
+    ['a non-zero exit', run(1, { status: 'ready', issues: [] })],
+    ['an unknown status', run(0, { status: 'maybe', issues: [] })],
+    ['issues that are not a list', run(0, { status: 'ready', issues: 'x' })],
+    ['an issue that is not a string', run(0, { status: 'ready', issues: [1] })],
+    ['a line that is not JSON', run(0, 'not json')],
+  ])
+    it(`Scenario: Given ${name}, when it is read, then it is not ok and the message names the CLI diagnostic`, () => {
+      const { ok, message } = policy.readPreparation(result);
+      const { errorOf } = require('../lib/python-cli.cjs');
+      assert.equal(ok, false);
+      assert.equal(
+        message,
+        `The evidence and proposed fix could not be checked: ${errorOf(result)}`,
+      );
+    });
+  it('Scenario: Given a line that is not JSON, when it is read, then the preparation is null', () => {
+    assert.equal(policy.readPreparation(run(0, 'not json')).preparation, null);
+  });
+});
+
+describe('Feature: the next step after an evidence or patch check', () => {
+  const refine = extra => ({ status: 'refine', issues: ['a'], prompt: 'Look again', ...extra });
+  it('Scenario: Given a patch refinement after one patch follow-up, when the next step is chosen, then it is patch follow-up 2/2', () => {
+    assert.deepEqual(
+      policy.nextPreparationAction(refine({ phase: 'patch' }), {
+        evidence: 0,
+        patch: 1,
+        tuning: 0,
+      }),
+      {
+        action: 'follow-up',
+        phase: 'patch',
+        attempt: 2,
+        detail: 'Preparing the proposed fix (follow-up 2/2)',
+        prompt: 'Look again',
+        issues: ['a'],
+      },
+    );
+  });
+  it('Scenario: Given a refinement in any phase other than patch, when the next step is chosen, then it is an evidence follow-up', () => {
+    const next = policy.nextPreparationAction(refine({ phase: 'other' }), {
+      evidence: 0,
+      patch: 0,
+    });
+    assert.equal(next.phase, 'evidence');
+    assert.equal(next.detail, 'Investigating the finding evidence (follow-up 1/2)');
+  });
+  it('Scenario: Given two follow-ups in the phase already, when another refinement comes, then the review proceeds, even with no prompt', () => {
+    assert.deepEqual(
+      policy.nextPreparationAction(refine({ prompt: '' }), { evidence: 2, patch: 0 }),
+      {
+        action: 'proceed',
+      },
+    );
+  });
+  for (const prompt of ['', '   ', undefined, 7])
+    it(`Scenario: Given a refinement with prompt ${JSON.stringify(prompt)} and fewer than two follow-ups, when the next step is chosen, then it fails for want of instructions`, () => {
+      assert.deepEqual(
+        policy.nextPreparationAction(refine({ prompt }), { evidence: 1, patch: 0 }),
+        {
+          action: 'fail',
+          message: 'The evidence investigation did not return follow-up instructions',
+        },
+      );
+    });
+  for (const status of ['ready', 'skipped'])
+    it(`Scenario: Given status ${status}, when the next step is chosen, then the review proceeds and nothing is changed`, () => {
+      const followups = Object.freeze({ evidence: 0, patch: 0, tuning: 0 });
+      const preparation = Object.freeze({ status, issues: [] });
+      assert.deepEqual(policy.nextPreparationAction(preparation, followups), { action: 'proceed' });
+    });
+});

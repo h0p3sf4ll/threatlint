@@ -7,7 +7,7 @@
  */
 
 const servicenow = require('./servicenow.cjs');
-const { errorOf } = require('./python-cli.cjs');
+const { errorOf, lastLine } = require('./python-cli.cjs');
 
 // A model error that marks a stalled or overlong review; the review retries such an error once.
 const STALLED = /^(?:Claude Code (?:stalled|did not finish)|.* did not finish within \d+ minutes)/;
@@ -169,6 +169,51 @@ function tuningPlan(target, { missingSemgrepToken, semgrep, createFixPr }) {
   };
 }
 
+/** prepare-fix output: the parsed preparation, and whether it has a known status and string issues. */
+function readPreparation(result) {
+  let preparation;
+  try {
+    preparation = JSON.parse(lastLine(result.stdout));
+  } catch {
+    preparation = null;
+  }
+  const ok =
+    result.code === 0 &&
+    ['ready', 'refine', 'skipped'].includes(preparation?.status) &&
+    Array.isArray(preparation.issues) &&
+    !preparation.issues.some(issue => typeof issue !== 'string');
+  return {
+    ok,
+    preparation,
+    message: ok ? '' : `The evidence and proposed fix could not be checked: ${errorOf(result)}`,
+  };
+}
+
+/**
+ * After a valid preparation: another evidence or patch follow-up (at most two per phase), a failure when a
+ * refinement brings no instructions, or 'proceed' to the tuning check. The caller counts the follow-up.
+ */
+function nextPreparationAction(preparation, followups) {
+  const phase = preparation.phase === 'patch' ? 'patch' : 'evidence';
+  if (preparation.status !== 'refine' || !(followups[phase] < 2)) return { action: 'proceed' };
+  if (typeof preparation.prompt !== 'string' || !preparation.prompt.trim())
+    return {
+      action: 'fail',
+      message: 'The evidence investigation did not return follow-up instructions',
+    };
+  const attempt = followups[phase] + 1;
+  const action =
+    phase === 'patch' ? 'Preparing the proposed fix' : 'Investigating the finding evidence';
+  return {
+    action: 'follow-up',
+    phase,
+    attempt,
+    detail: `${action} (follow-up ${attempt}/2)`,
+    prompt: preparation.prompt,
+    issues: preparation.issues,
+  };
+}
+
 /** The review guidance for one AVIT; prepareFix adds the true-positive evidence and fix instruction. */
 function reviewGuidance(avit, prepareFix) {
   return [
@@ -214,6 +259,8 @@ function tuningRepairPrompt(reason, markdown) {
 }
 
 module.exports = {
+  readPreparation,
+  nextPreparationAction,
   checkoutOutcome,
   tuningPlan,
   reviewGuidance,

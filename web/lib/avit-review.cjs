@@ -20,6 +20,8 @@ const {
   OVERTURNED_NOTE,
   checkoutOutcome,
   tuningPlan,
+  readPreparation,
+  nextPreparationAction,
   reviewGuidance,
   reviewAttachment,
   tuningRepairPrompt,
@@ -234,36 +236,16 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
             signal,
           });
           if (signal.aborted) throw new Error('Cancelled');
-          try {
-            preparation = JSON.parse(lastLine(assessed.stdout));
-          } catch {
-            preparation = null;
-          }
-          if (
-            assessed.code !== 0 ||
-            !['ready', 'refine', 'skipped'].includes(preparation?.status) ||
-            !Array.isArray(preparation.issues) ||
-            preparation.issues.some(issue => typeof issue !== 'string')
-          ) {
-            throw new Error(
-              `The evidence and proposed fix could not be checked: ${errorOf(assessed)}`,
-            );
-          }
-          const phase = preparation.phase === 'patch' ? 'patch' : 'evidence';
-          if (preparation.status === 'refine' && followups[phase] < 2) {
-            if (typeof preparation.prompt !== 'string' || !preparation.prompt.trim())
-              throw new Error('The evidence investigation did not return follow-up instructions');
-            const attempt = ++followups[phase];
-            const action =
-              phase === 'patch'
-                ? 'Preparing the proposed fix'
-                : 'Investigating the finding evidence';
-            step('triage', `${action} (follow-up ${attempt}/2)`, {
-              attempt,
-              phase,
-              issues: preparation.issues,
-            });
-            output = await review(preparation.prompt);
+          const read = readPreparation(assessed);
+          preparation = read.preparation;
+          if (!read.ok) throw new Error(read.message);
+          const next = nextPreparationAction(preparation, followups);
+          if (next.action === 'fail') throw new Error(next.message);
+          if (next.action === 'follow-up') {
+            const { phase, attempt } = next;
+            followups[phase] = attempt;
+            step('triage', next.detail, { attempt, phase, issues: next.issues });
+            output = await review(next.prompt);
             continue;
           }
         }
