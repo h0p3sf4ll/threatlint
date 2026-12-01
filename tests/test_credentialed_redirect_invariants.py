@@ -441,6 +441,27 @@ def test_given_an_http_error_on_the_folder_listing_when_downloading_then_the_mes
     assert len(seen["origin"]) == 1
 
 
+def test_given_no_tls_context_can_be_built_when_downloading_then_the_message_names_it_and_the_folder_is_gone(
+    monkeypatch, tmp_path
+):
+    def missing_ca_file():
+        raise OSError("synthetic CA file is missing")
+
+    def no_opener(*_handlers):
+        raise AssertionError("no opener is built without a TLS context")
+
+    monkeypatch.setattr("threatlint.tls.ssl_context", missing_ca_file)
+    monkeypatch.setattr(urllib.request, "build_opener", no_opener)
+    (tmp_path / "co").mkdir()
+    (tmp_path / "co" / "partial.txt").write_text("half-made checkout", encoding="utf-8")
+    with pytest.raises(RuntimeError) as caught:
+        _download(tmp_path)
+    assert str(caught.value) == (
+        "Folder download from https://dev.azure.com/o/p/_git/r failed: synthetic CA file is missing"
+    )
+    assert not (tmp_path / "co").exists()
+
+
 def test_given_a_same_host_redirect_on_a_file_download_when_downloading_then_it_follows_with_the_credential(
     servers, tmp_path
 ):

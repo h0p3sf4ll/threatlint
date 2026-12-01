@@ -469,10 +469,6 @@ def ado_folder_download(target, directory, file_path, *, git_credential, error_t
         else {}
     )
 
-    context = tls.ssl_context()
-    refusing = transport.no_redirect_opener(context)
-    following = transport.same_origin_authorization_opener(context)
-
     def get(params: dict, accept: str, opener) -> bytes:
         query = urllib.parse.urlencode({**params, **version, "api-version": "7.1"})
         request = urllib.request.Request(
@@ -493,6 +489,11 @@ def ado_folder_download(target, directory, file_path, *, git_credential, error_t
             raise _ListingRedirected(exc.code) from None
 
     try:
+        # Built inside the try, so a context that cannot be built (a missing CA file) fails like any
+        # other download error and removes the folder.
+        context = tls.ssl_context()
+        refusing = transport.no_redirect_opener(context)
+        following = transport.same_origin_authorization_opener(context)
         listing = json.loads(list_folder()).get("value", [])
         files = [item["path"] for item in listing if not item.get("isFolder") and item.get("path")]
         if len(files) > 400:
