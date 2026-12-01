@@ -277,6 +277,13 @@ describe('Feature: the network guard lets loopback, pipes and pinned names throu
     ]);
   });
 
+  it('Scenario: Given a lookup option that is not a function when a socket connects then net rejects it with its own error', () => {
+    assert.throws(() => net.connect({ host: PINNED_NAME, port: 443, lookup: 'pinned' }), {
+      code: 'ERR_INVALID_ARG_TYPE',
+    });
+    expectRefusals([]);
+  });
+
   it('Scenario: Given a Unix socket or a Windows named pipe when net.connect and http.request use it then both connect', async t => {
     let where;
     if (process.platform === 'win32') {

@@ -151,7 +151,11 @@ function install() {
     if (net.isIP(bare(host ?? ''))) {
       if (!isLoopbackAddress(host)) throw refuse('connect to', host);
     } else if (!(host === undefined || host === null || host === '')) {
-      normalized[0] = { ...options, lookup: checkedLookup(options.lookup || dns.lookup) };
+      const { lookup } = options;
+      // A lookup that is not a function is left to net, which rejects it with its own error.
+      if (lookup === undefined || lookup === null || typeof lookup === 'function') {
+        normalized[0] = { ...options, lookup: checkedLookup(lookup || dns.lookup) };
+      }
     }
     return connect.call(this, normalized);
   };
