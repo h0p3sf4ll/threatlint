@@ -132,7 +132,7 @@ describe('Feature: which tuning and fix work a target allows', () => {
   const ready = { missingSemgrepToken: false, semgrep: '1.186.0', createFixPr: true };
   it('Scenario: Given a SAST finding with a token, the CLI and a full repository name, when the plan is made, then tuning is a candidate, nothing is unavailable and the project path joins the parts', () => {
     assert.deepEqual(
-      policy.tuningPlan(
+      policy.tuningAndFixPlan(
         { kind: 'sast', organization: 'org', project: 'proj', name: 'svc', scm: 'github' },
         ready,
       ),
@@ -146,43 +146,49 @@ describe('Feature: which tuning and fix work a target allows', () => {
     );
   });
   it('Scenario: Given an SCA finding on a deleted branch, when the plan is made, then tuning is preflighted but not a candidate', () => {
-    const plan = policy.tuningPlan({ kind: 'sca', branch_deleted: true }, ready);
+    const plan = policy.tuningAndFixPlan({ kind: 'sca', branch_deleted: true }, ready);
     assert.equal(plan.tuningCandidate, false);
     assert.equal(plan.preflightTuning, true);
     assert.equal(plan.project, '');
   });
   it('Scenario: Given a secrets finding outside Code Security, when the plan is made, then it is not a tuning candidate', () => {
     assert.equal(
-      policy.tuningPlan({ kind: 'secrets', code_security: false }, ready).tuningCandidate,
+      policy.tuningAndFixPlan({ kind: 'secrets', code_security: false }, ready).tuningCandidate,
       false,
     );
-    assert.equal(policy.tuningPlan({ kind: 'secrets' }, ready).tuningCandidate, true);
+    assert.equal(policy.tuningAndFixPlan({ kind: 'secrets' }, ready).tuningCandidate, true);
   });
   it('Scenario: Given a missing token and no Semgrep CLI, when the plan is made, then the token message wins', () => {
     assert.equal(
-      policy.tuningPlan({ kind: 'sast' }, { ...ready, missingSemgrepToken: true, semgrep: null })
-        .unavailable,
+      policy.tuningAndFixPlan(
+        { kind: 'sast' },
+        { ...ready, missingSemgrepToken: true, semgrep: null },
+      ).unavailable,
       'The Semgrep API token is unavailable.',
     );
     assert.equal(
-      policy.tuningPlan({ kind: 'sast' }, { ...ready, semgrep: '' }).unavailable,
+      policy.tuningAndFixPlan({ kind: 'sast' }, { ...ready, semgrep: '' }).unavailable,
       'The Semgrep CLI is unavailable for fixture validation.',
     );
   });
   it('Scenario: Given fix PRs turned off, an unsupported provider or an unset choice, when the plan is made, then only a supported provider without an explicit false prepares a fix', () => {
     assert.equal(
-      policy.tuningPlan({ scm: 'github' }, { ...ready, createFixPr: false }).prepareFix,
+      policy.tuningAndFixPlan({ scm: 'github' }, { ...ready, createFixPr: false }).prepareFix,
       false,
     );
-    assert.equal(policy.tuningPlan({ scm: 'gitlab' }, ready).prepareFix, false);
+    assert.equal(policy.tuningAndFixPlan({ scm: 'gitlab' }, ready).prepareFix, false);
     assert.equal(
-      policy.tuningPlan({ scm: 'azure-devops' }, { ...ready, createFixPr: undefined }).prepareFix,
+      policy.tuningAndFixPlan({ scm: 'azure-devops' }, { ...ready, createFixPr: undefined })
+        .prepareFix,
       true,
     );
   });
   it('Scenario: Given an organization and name without a project, when the plan is made, then the project path skips the blank part', () => {
-    assert.equal(policy.tuningPlan({ organization: 'org', name: 'svc' }, ready).project, 'org/svc');
-    assert.equal(policy.tuningPlan({ name: 'svc' }, ready).project, '');
+    assert.equal(
+      policy.tuningAndFixPlan({ organization: 'org', name: 'svc' }, ready).project,
+      'org/svc',
+    );
+    assert.equal(policy.tuningAndFixPlan({ name: 'svc' }, ready).project, '');
   });
 });
 
@@ -266,6 +272,10 @@ describe('Feature: the next step after an evidence or patch check', () => {
         },
       );
     });
+  it('Scenario: Given a refinement whose phase counter is missing or NaN, when the next step is chosen, then the review proceeds rather than following up', () => {
+    for (const followups of [{}, { patch: 0 }, { evidence: Number.NaN, patch: 0 }])
+      assert.deepEqual(policy.nextPreparationAction(refine(), followups), { action: 'proceed' });
+  });
   for (const status of ['ready', 'skipped'])
     it(`Scenario: Given status ${status}, when the next step is chosen, then the review proceeds and nothing is changed`, () => {
       const followups = Object.freeze({ evidence: 0, patch: 0, tuning: 0 });

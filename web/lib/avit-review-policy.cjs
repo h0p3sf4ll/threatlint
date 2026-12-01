@@ -148,10 +148,12 @@ function checkoutOutcome(checkout) {
 }
 
 /**
- * Which Semgrep tuning and fix work a checked-out target allows. A SAST or Secrets finding under Code Security is
- * a tuning candidate; a deleted branch is preflighted too. `unavailable` names a missing token or CLI.
+ * Which Semgrep tuning and fix work a checked-out target allows, and the Semgrep project path for the rule base.
+ * A SAST or Secrets finding under Code Security is a tuning candidate; a deleted branch is preflighted too.
+ * prepareFix says whether a fix is prepared (a supported provider unless fix PRs are turned off), `unavailable`
+ * names a missing token or CLI, and `project` joins the organization, project and repository names.
  */
-function tuningPlan(target, { missingSemgrepToken, semgrep, createFixPr }) {
+function tuningAndFixPlan(target, { missingSemgrepToken, semgrep, createFixPr }) {
   const tuningCandidate =
     target.code_security !== false && ['sast', 'secrets'].includes(target.kind);
   return {
@@ -196,6 +198,8 @@ function readPreparation(result) {
  */
 function nextPreparationAction(preparation, followups) {
   const phase = preparation.phase === 'patch' ? 'patch' : 'evidence';
+  // Not `followups[phase] >= 2`: a missing or NaN counter fails `< 2`, so it stops the follow-ups, where `>= 2`
+  // would also be false and allow another. reviewWithFollowUps always passes integers; other callers may not.
   if (preparation.status !== 'refine' || !(followups[phase] < 2)) return { action: 'proceed' };
   if (typeof preparation.prompt !== 'string' || !preparation.prompt.trim())
     return {
@@ -415,7 +419,7 @@ module.exports = {
   readPreparation,
   nextPreparationAction,
   checkoutOutcome,
-  tuningPlan,
+  tuningAndFixPlan,
   reviewGuidance,
   reviewAttachment,
   tuningRepairPrompt,

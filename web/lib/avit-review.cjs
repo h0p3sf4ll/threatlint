@@ -19,7 +19,7 @@ const {
   reportDisposition,
   OVERTURNED_NOTE,
   checkoutOutcome,
-  tuningPlan,
+  tuningAndFixPlan,
   readPreparation,
   nextPreparationAction,
   readTuning,
@@ -452,10 +452,12 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
         webUrl: target.web_url || null,
         avit,
       };
-      const { tuningCandidate, preflightTuning, prepareFix, unavailable, project } = tuningPlan(
-        target,
-        { missingSemgrepToken, semgrep, createFixPr: message.createFixPr },
-      );
+      const { tuningCandidate, preflightTuning, prepareFix, unavailable, project } =
+        tuningAndFixPlan(target, {
+          missingSemgrepToken,
+          semgrep,
+          createFixPr: message.createFixPr,
+        });
       const basePath = path.join(work, 'rule-base.yaml');
       // The reviewer tunes from the live scoped rule when available.
       let ruleBase = '';
