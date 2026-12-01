@@ -13,7 +13,8 @@ Bitbucket Data Center takes an HTTP access token (Repository read; write for fix
 A token is validated before it is saved, one per workspace or server. It is kept in the OS credential store when
 the optional `keyring` package is installed, otherwise in ~/.threatlint/bitbucket.json readable only by the
 current user. THREATLINT_BITBUCKET_TOKEN (with THREATLINT_BITBUCKET_EMAIL for an API token) takes precedence,
-for CI runs.
+for CI runs, for the one target it belongs to: the Data Center server THREATLINT_BITBUCKET_URL names, or
+Bitbucket Cloud when that variable is not set. It is never sent to a server an AVIT names, which is untrusted.
 """
 
 from __future__ import annotations
@@ -223,9 +224,61 @@ def targets() -> list[dict]:
     ]
 
 
+_CLOUD = "bitbucket.org"
+
+
+def _environment_target() -> str:
+    """The one target THREATLINT_BITBUCKET_TOKEN belongs to: the normalized THREATLINT_BITBUCKET_URL (Data Center),
+    or Bitbucket Cloud when that is not set; '' when no token is set or the URL is invalid."""
+    if not os.environ.get(ENV_TOKEN):
+        return ""
+    if not os.environ.get(ENV_URL):
+        return _CLOUD
+    try:
+        return normalize_base(os.environ[ENV_URL])
+    except BitbucketLoginError:
+        return ""
+
+
+def _environment_applies(provider: str, base_url: str = "") -> bool:
+    owner = _environment_target()
+    if not owner:
+        return False
+    if provider == "bitbucket":
+        return owner == _CLOUD
+    if provider != "bitbucket-server":
+        return False
+    try:
+        return owner == normalize_base(base_url)
+    except BitbucketLoginError:
+        return False
+
+
+def environment_hint(provider: str, *, base_url: str = "") -> str:
+    """Which variable to set when THREATLINT_BITBUCKET_TOKEN is set but withheld from this target; '' otherwise."""
+    if not os.environ.get(ENV_TOKEN) or _environment_applies(provider, base_url):
+        return ""
+    if provider == "bitbucket":
+        return (
+            f"{ENV_TOKEN} is not sent to Bitbucket Cloud while {ENV_URL} names a Data Center server; "
+            f"unset {ENV_URL} to use it for Bitbucket Cloud."
+        )
+    try:
+        base = normalize_base(base_url)
+    except BitbucketLoginError:
+        base = "this server's base URL"
+    return (
+        f"{ENV_TOKEN} is sent only to the Data Center server {ENV_URL} names; "
+        f"set {ENV_URL} to {base} to use it for this server."
+    )
+
+
 def load(provider: str, *, workspace: str = "", base_url: str = "") -> tuple[str, str, str]:
-    """(token, email, source) for a workspace or server; ('', '', '') when none is configured."""
-    if os.environ.get(ENV_TOKEN):
+    """(token, email, source) for a workspace or server; ('', '', '') when none is configured.
+
+    THREATLINT_BITBUCKET_TOKEN applies only to its own target (see _environment_target); every other
+    workspace or server uses the token saved for it."""
+    if _environment_applies(provider, base_url):
         return (
             os.environ[ENV_TOKEN],
             os.environ.get(ENV_EMAIL, "") if provider == "bitbucket" else "",
@@ -390,7 +443,11 @@ def cmd_bitbucket(args) -> int:
             provider = "bitbucket" if args.workspace else "bitbucket-server"
             token = load(provider, workspace=args.workspace.strip(), base_url=args.base_url)[0]
             if not token:
-                raise BitbucketLoginError(f"No token saved for {args.workspace or args.base_url}")
+                hint = environment_hint(provider, base_url=args.base_url)
+                raise BitbucketLoginError(
+                    f"No token saved for {args.workspace or args.base_url}"
+                    + (f". {hint}" if hint else "")
+                )
             sys.stdout.write(token)
         else:
             removed = logout(workspace=args.workspace.strip(), base_url=args.base_url)

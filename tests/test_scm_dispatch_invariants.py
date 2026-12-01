@@ -420,25 +420,23 @@ def test_given_an_incomplete_github_app_when_dast_clones_another_host_then_the_c
 # ── Bitbucket environment token ─────────────────────────────────────────────
 
 
-def test_given_the_bitbucket_env_token_for_a_data_center_server_when_a_cloud_workspace_is_cloned_then_it_is_sent_to_bitbucket_org(
+def test_given_the_bitbucket_env_token_for_a_data_center_server_when_a_cloud_workspace_is_cloned_then_it_is_withheld(
     monkeypatch,
 ):
-    # Defect, pinned as it is today: the token meant for THREATLINT_BITBUCKET_URL also reaches Bitbucket Cloud.
     monkeypatch.setenv(bl.ENV_TOKEN, "bitbucket-dc-synthetic-token")
     monkeypatch.setenv(bl.ENV_URL, DC_BASE)
-    header, source = sn.git_credential("bitbucket", "acme")
-    assert source == bl.ENV_TOKEN and header == bl.authorization(
-        "bitbucket", "bitbucket-dc-synthetic-token", git=True
-    )
-    assert sn._git_auth_env("bitbucket", "acme")["GIT_CONFIG_KEY_0"] == (
-        "http.https://bitbucket.org/.extraHeader"
+    assert sn.git_credential("bitbucket", "acme") == ("", "")
+    assert sn._git_auth_env("bitbucket", "acme") == {}
+    header, source = sn.git_credential("bitbucket-server", DC_BASE)
+    assert (header, source) == ("Bearer bitbucket-dc-synthetic-token", bl.ENV_TOKEN)
+    assert sn._git_auth_env("bitbucket-server", DC_BASE)["GIT_CONFIG_KEY_0"] == (
+        f"http.{DC_BASE}/.extraHeader"
     )
 
 
-def test_given_the_bitbucket_env_token_when_a_ticket_names_another_data_center_server_then_it_is_sent_there(
+def test_given_the_bitbucket_env_token_when_a_ticket_names_another_data_center_server_then_it_is_withheld(
     monkeypatch,
 ):
-    # Defect, pinned as it is today: ticket text is untrusted, yet the token goes to whatever base it names.
     monkeypatch.setenv(bl.ENV_TOKEN, "bitbucket-dc-synthetic-token")
     monkeypatch.setenv(bl.ENV_URL, DC_BASE)
     target = sn.repository_target(
@@ -449,9 +447,54 @@ def test_given_the_bitbucket_env_token_when_a_ticket_names_another_data_center_s
             "repository": "tools",
         }
     )
-    env = sn._git_auth_env(target["scm"], target["organization"])
-    assert env["GIT_CONFIG_KEY_0"] == "http.https://bb.elsewhere.example/.extraHeader"
-    assert env["GIT_CONFIG_VALUE_0"] == "Authorization: Bearer bitbucket-dc-synthetic-token"
+    assert sn._git_auth_env(target["scm"], target["organization"]) == {}
+
+
+def test_given_the_bitbucket_env_token_without_a_url_when_a_ticket_names_a_data_center_server_then_it_is_withheld(
+    monkeypatch,
+):
+    monkeypatch.setenv(bl.ENV_TOKEN, "bitbucket-cloud-synthetic-token")
+    assert sn._git_auth_env("bitbucket-server", "https://bb.elsewhere.example") == {}
+    assert sn._git_auth_env("bitbucket", "acme")["GIT_CONFIG_KEY_0"] == (
+        "http.https://bitbucket.org/.extraHeader"
+    )
+
+
+WITHHELD = [
+    (
+        BITBUCKET_TARGET,
+        {bl.ENV_URL: DC_BASE},
+        "THREATLINT_BITBUCKET_TOKEN is not sent to Bitbucket Cloud while THREATLINT_BITBUCKET_URL names a "
+        "Data Center server; unset THREATLINT_BITBUCKET_URL to use it for Bitbucket Cloud.",
+    ),
+    (
+        DC_TARGET,
+        {},
+        "THREATLINT_BITBUCKET_TOKEN is sent only to the Data Center server THREATLINT_BITBUCKET_URL names; "
+        f"set THREATLINT_BITBUCKET_URL to {DC_BASE} to use it for this server.",
+    ),
+]
+
+
+@pytest.mark.parametrize("target,env,hint", WITHHELD, ids=["cloud", "data-center"])
+def test_given_a_withheld_bitbucket_env_token_when_a_user_message_is_shown_then_it_names_the_variable(
+    target, env, hint, monkeypatch, tmp_path
+):
+    from threatlint import avit_bitbucket_pr
+
+    monkeypatch.setenv(bl.ENV_TOKEN, "bitbucket-synthetic-token")
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(sn, "repository_target", lambda _context: dict(target))
+    with pytest.raises(ResolveError) as raised:
+        avit_headless._checkout({"context": {}}, types.SimpleNamespace(), tmp_path / "repo")
+    assert str(raised.value).endswith(f"first. {hint}")
+    stderr = "fatal: Authentication failed for 'https://example.test/x.git/'"
+    assert checkout_failure(stderr, target) == f"{AUTH_TEXTS[target['scm']]} {hint}"
+    with pytest.raises(ResolveError) as raised:
+        avit_bitbucket_pr.publish(AVIT, {}, tmp_path, dict(target), "", "", [], "", AVIT)
+    assert str(raised.value).endswith(f"with write access. {hint}")
+    assert "bitbucket-synthetic-token" not in str(raised.value)
 
 
 # ── avit_headless setup hint ────────────────────────────────────────────────

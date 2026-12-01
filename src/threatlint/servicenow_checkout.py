@@ -136,7 +136,7 @@ def checkout_failure(stderr, target):
         text,
         re.I,
     ):
-        return {
+        text = {
             "azure-devops": "Repository authentication or read access was rejected. Check the configured Azure DevOps PAT and Code: Read permission.",
             "bitbucket": "Repository authentication or read access was rejected. Check the saved Bitbucket token (`threatlint bitbucket status`) and its read:repository:bitbucket scope.",
             "bitbucket-server": "Repository authentication or read access was rejected. Check the saved Bitbucket Data Center HTTP access token and its Repository read permission.",
@@ -145,6 +145,14 @@ def checkout_failure(stderr, target):
             target["scm"],
             "Repository authentication or read access was rejected. Check the GitHub App installation and Contents: Read permission.",
         )
+        if target["scm"] in ("bitbucket", "bitbucket-server"):
+            from threatlint import bitbucket_login  # noqa: PLC0415
+
+            hint = bitbucket_login.environment_hint(
+                target["scm"], base_url=target.get("organization", "")
+            )
+            text += f" {hint}" if hint else ""
+        return text
     if re.search(
         r"filename too long|invalid path|unable to (?:create|checkout)|cannot create|checkout failed|working tree",
         text,

@@ -433,8 +433,10 @@ def publish(
             if provider == "bitbucket"
             else f"--base-url {canonical['organization']}"
         )
+        hint = bitbucket_login.environment_hint(provider, base_url=canonical["organization"])
         raise ResolveError(
             f"No Bitbucket token is saved for this repository; run `threatlint bitbucket login {where}` with write access"
+            + (f". {hint}" if hint else "")
         )
     if token in patch or token in json.dumps(changes):
         raise ResolveError("The proposed fix contains the Bitbucket credential")

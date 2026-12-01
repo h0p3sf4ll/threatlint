@@ -98,14 +98,90 @@ def test_validate_save_load_and_logout_per_workspace_and_server(tmp_path):
     assert bl.logout() and not (tmp_path / "bitbucket.json").exists()
 
 
-def test_environment_token_wins_for_ci(monkeypatch):
+def test_given_the_env_token_without_a_url_when_loading_then_only_bitbucket_cloud_gets_it(
+    monkeypatch,
+):
     monkeypatch.setenv(bl.ENV_TOKEN, "env-token-1234")
     monkeypatch.setenv(bl.ENV_EMAIL, "ci@example.test")
-    assert bl.load("bitbucket", workspace="acme")[:2] == ("env-token-1234", "ci@example.test")
-    assert bl.load("bitbucket-server", base_url="https://bb.corp.example")[:2] == (
+    assert bl.load("bitbucket", workspace="acme") == (
         "env-token-1234",
-        "",
+        "ci@example.test",
+        bl.ENV_TOKEN,
     )
+    assert bl.load("bitbucket", workspace="other")[0] == "env-token-1234"
+    assert bl.load("bitbucket-server", base_url="https://bb.corp.example") == ("", "", "")
+    assert bl.load("Bitbucket", workspace="acme") == ("", "", "")
+
+
+def test_given_the_env_token_with_a_url_when_loading_then_only_that_data_center_server_gets_it(
+    monkeypatch,
+):
+    monkeypatch.setenv(bl.ENV_TOKEN, "env-token-1234")
+    monkeypatch.setenv(bl.ENV_EMAIL, "ci@example.test")
+    monkeypatch.setenv(bl.ENV_URL, "https://BB.corp.example/bb/")
+    for base in ("https://bb.corp.example/bb", "https://bb.corp.example/bb/"):
+        assert bl.load("bitbucket-server", base_url=base) == ("env-token-1234", "", bl.ENV_TOKEN)
+    assert bl.load("bitbucket-server", base_url="https://bb.corp.example") == ("", "", "")
+    assert bl.load("bitbucket-server", base_url="https://bb.elsewhere.example/bb") == ("", "", "")
+    assert bl.load("bitbucket", workspace="acme") == ("", "", "")
+
+
+def test_given_the_env_token_with_an_invalid_url_when_loading_then_no_target_gets_it(monkeypatch):
+    monkeypatch.setenv(bl.ENV_TOKEN, "env-token-1234")
+    monkeypatch.setenv(bl.ENV_URL, "http://bb.corp.example")
+    assert bl.load("bitbucket", workspace="acme") == ("", "", "")
+    assert bl.load("bitbucket-server", base_url="http://bb.corp.example") == ("", "", "")
+
+
+def test_given_the_env_token_for_one_target_when_another_has_a_saved_token_then_the_saved_one_is_used(
+    monkeypatch,
+):
+    bl.save("bitbucket-server", "saved-dc-token-123", base_url="https://bb.elsewhere.example")
+    bl.save("bitbucket", "saved-cloud-token-123", workspace="acme")
+    monkeypatch.setenv(bl.ENV_TOKEN, "env-token-1234")
+    monkeypatch.setenv(bl.ENV_URL, "https://bb.corp.example")
+    assert (
+        bl.load("bitbucket-server", base_url="https://bb.elsewhere.example")[0]
+        == "saved-dc-token-123"
+    )
+    assert bl.load("bitbucket", workspace="acme")[0] == "saved-cloud-token-123"
+    assert bl.load("bitbucket-server", base_url="https://bb.corp.example")[0] == "env-token-1234"
+
+
+def test_given_a_withheld_env_token_when_a_hint_is_asked_then_it_names_the_variable_to_set(
+    monkeypatch,
+):
+    assert bl.environment_hint("bitbucket") == ""
+    monkeypatch.setenv(bl.ENV_TOKEN, "env-token-1234")
+    assert bl.environment_hint("bitbucket") == ""
+    assert bl.environment_hint("bitbucket-server", base_url="https://bb.corp.example/") == (
+        "THREATLINT_BITBUCKET_TOKEN is sent only to the Data Center server THREATLINT_BITBUCKET_URL "
+        "names; set THREATLINT_BITBUCKET_URL to https://bb.corp.example to use it for this server."
+    )
+    monkeypatch.setenv(bl.ENV_URL, "https://bb.corp.example")
+    assert bl.environment_hint("bitbucket-server", base_url="https://bb.corp.example") == ""
+    assert bl.environment_hint("bitbucket") == (
+        "THREATLINT_BITBUCKET_TOKEN is not sent to Bitbucket Cloud while THREATLINT_BITBUCKET_URL "
+        "names a Data Center server; unset THREATLINT_BITBUCKET_URL to use it for Bitbucket Cloud."
+    )
+    assert "env-token-1234" not in bl.environment_hint("bitbucket")
+
+
+def test_given_a_withheld_env_token_when_the_token_command_runs_then_the_error_names_the_variable(
+    monkeypatch, capsys
+):
+    from threatlint.cli import build_parser
+
+    monkeypatch.setenv(bl.ENV_TOKEN, "env-token-1234")
+    monkeypatch.setattr("sys.stdout.isatty", lambda: False)
+    args = build_parser().parse_args(
+        ["bitbucket", "token", "--base-url", "https://bb.corp.example"]
+    )
+    assert bl.cmd_bitbucket(args) == 1
+    err = capsys.readouterr().err
+    assert "No token saved for https://bb.corp.example. " in err
+    assert "set THREATLINT_BITBUCKET_URL to https://bb.corp.example" in err
+    assert "env-token-1234" not in err
 
 
 def test_avit_repository_targets_for_bitbucket(monkeypatch):

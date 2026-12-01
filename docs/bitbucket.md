@@ -60,7 +60,7 @@ threatlint bitbucket status          # saved workspaces and servers; never print
 threatlint bitbucket logout --workspace acme
 ```
 
-Each token is validated before it's saved, and one token is kept per workspace or server. Tokens go to the OS credential store when `keyring` is installed, otherwise to `~/.threatlint/bitbucket.json`, which only you can read. In CI, `THREATLINT_BITBUCKET_TOKEN` (with `THREATLINT_BITBUCKET_EMAIL` for a Cloud API token) takes precedence.
+Each token is validated before it's saved, and one token is kept per workspace or server. Tokens go to the OS credential store when `keyring` is installed, otherwise to `~/.threatlint/bitbucket.json`, which only you can read. In CI, `THREATLINT_BITBUCKET_TOKEN` (with `THREATLINT_BITBUCKET_EMAIL` for a Cloud API token) takes precedence for the one target it belongs to: the Data Center server `THREATLINT_BITBUCKET_URL` names, or Bitbucket Cloud when `THREATLINT_BITBUCKET_URL` isn't set. It is never sent to a server that an AVIT names, because AVIT text is untrusted, and every other workspace or server uses its saved token. To use the environment token with a Data Center server, set `THREATLINT_BITBUCKET_URL` to that server's base URL; the error shown when the token is withheld names the variable to set.
 
 ## \*-Shell scans
 

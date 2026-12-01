@@ -180,8 +180,14 @@ def _checkout(item: dict, args, repo: Path) -> dict[str, str]:
             "bitbucket-server": f"threatlint bitbucket login --base-url {target.get('organization', '')}",
             "gitlab": login_hint(target.get("organization", "")),
         }.get(target["scm"], "threatlint github login")
+        hint = ""
+        if target["scm"] in ("bitbucket", "bitbucket-server"):
+            from .bitbucket_login import environment_hint  # noqa: PLC0415
+
+            hint = environment_hint(target["scm"], base_url=target.get("organization", ""))
         raise ResolveError(
             f"No noninteractive read credential for {target['web_url']}; run `{setup}` first"
+            + (f". {hint}" if hint else "")
         )
     file_path = context.get("file_path", "")
     try:
