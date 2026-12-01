@@ -328,7 +328,7 @@ def _investigate(
     plan: ReviewPlan, call: ModelCall, followups: dict[str, int], draft: str
 ) -> tuple[str, dict, int]:
     """Evidence and fix readiness with up to two follow-ups per phase: (draft, readiness, redacted count)."""
-    from .avit_evidence import assess_review  # noqa: PLC0415
+    from .avit_evidence import assess_review  # noqa: PLC0415 - loaded on use, not with the module
 
     found = 0
     state = assess_review(plan.avit, draft, str(plan.repo), plan.evidence_target)
