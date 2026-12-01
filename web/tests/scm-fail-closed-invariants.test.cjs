@@ -4,14 +4,26 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { loadPatched } = require('./helpers/patched-module.cjs');
-const { TOKEN, json, world } = require('./helpers/scm-fixture.cjs');
+const { TOKEN, SERVER, json, world } = require('./helpers/scm-fixture.cjs');
 
 // Every credential, provider answer and Git run here is synthetic (see helpers/scm-fixture.cjs).
 const SCM = path.join(__dirname, '..', 'lib', 'scm.cjs');
 const GITHUB = path.join(__dirname, '..', 'lib', 'scm-providers', 'github.cjs');
+const SERVER_ADAPTER = path.join(__dirname, '..', 'lib', 'scm-providers', 'bitbucket-server.cjs');
 /** scm.cjs whose GitHub adapter is a copy of github.cjs with these edits. */
 const withGithub = edits =>
   loadPatched(SCM, [], { requires: { [GITHUB]: loadPatched(GITHUB, edits) } });
+/** scm.cjs whose Bitbucket Data Center normalizer builds this clone URL (a JS expression over base). */
+const SERVER_CLONE_URL =
+  'const cloneUrl = `${base}/scm/${encode(projectKey.toLowerCase())}/${encode(slug)}.git`;';
+const withServerCloneUrl = expression =>
+  loadPatched(SCM, [], {
+    requires: {
+      [SERVER_ADAPTER]: loadPatched(SERVER_ADAPTER, [
+        [SERVER_CLONE_URL, `const cloneUrl = ${expression};`],
+      ]),
+    },
+  });
 
 /** scm.cjs with a provider added to its capability table and nowhere else: a half-added provider. */
 function halfAddedScm() {
@@ -125,4 +137,33 @@ describe('Feature: Repository URLs stay on the origin their connection owns', ()
       );
     },
   );
+});
+
+describe('Feature: A custom host clone URL stays under the base URL and its context path', () => {
+  // SERVER is https://bb.corp.example/bitbucket. Each clone URL below is refused at listing, so no repository is kept.
+  const refused = {
+    'outside the context path': "'https://bb.corp.example/other/x.git'",
+    'beside the context path': "'https://bb.corp.example/bitbucketx/scm/prj/x.git'",
+    'with its host in upper case':
+      "`${base.replace('bb.corp.example', 'BB.CORP.EXAMPLE')}/scm/prj/x.git`",
+    'with an explicit default port':
+      "`${base.replace('bb.corp.example', 'bb.corp.example:443')}/scm/prj/x.git`",
+  };
+  for (const [name, expression] of Object.entries(refused)) {
+    it(
+      `Scenario: Given a Data Center normalizer that builds a clone URL ${name}, when the ` +
+        'connection lists its repositories, then SCM_INVALID_RESPONSE is thrown and Git never runs',
+      async t => {
+        const { manager, executions } = world(t, {
+          createSourceManagers: withServerCloneUrl(expression).createSourceManagers,
+        });
+        await assert.rejects(
+          manager.connect({ provider: 'bitbucket-server', token: TOKEN, baseUrl: SERVER }),
+          { code: 'SCM_INVALID_RESPONSE' },
+        );
+        assert.deepEqual(executions, []);
+        assert.deepEqual(manager.list(), []);
+      },
+    );
+  }
 });
