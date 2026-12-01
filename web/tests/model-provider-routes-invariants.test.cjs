@@ -650,15 +650,31 @@ describe('Feature: runModel sends each provider to its own adapter', () => {
     });
   });
 
-  it('Scenario: Defect, pinned as it is today: Given settings with an unregistered provider and no override when runModel runs then the Chat Completions adapter is called', async () => {
+  it('Scenario: Given settings with an unregistered provider and no override when runModel runs then it is refused and no adapter is called', async () => {
     const { pipeline, calls } = recordingPipeline();
-    await pipeline.runModel(
-      runArgs({ provider: 'gitlab', key: 'k', model: 'm', baseUrl: 'https://x.example' }),
+    for (const provider of ['gitlab', 'constructor', 'toString', '', undefined]) {
+      for (const transport of [undefined, 'codex']) {
+        await assert.rejects(
+          pipeline.runModel(
+            runArgs({ provider, transport, key: 'k', model: 'm', baseUrl: 'https://x.example' }),
+          ),
+          refused('Unknown model provider'),
+          `${provider} ${transport}`,
+        );
+      }
+    }
+    assert.deepEqual(calls, []);
+  });
+
+  it('Scenario: Given settings with an unregistered provider when runModel calls the override seam then the override still receives them', async () => {
+    const seen = [];
+    await runModel(
+      runArgs(
+        { provider: 'fixture', key: 'k', model: 'm' },
+        { override: async args => seen.push(args.provider) },
+      ),
     );
-    assert.deepEqual(
-      calls.map(call => [call.runner, call.args.key]),
-      [['runOpenAi', 'k']],
-    );
+    assert.deepEqual(seen, ['fixture']);
   });
 });
 

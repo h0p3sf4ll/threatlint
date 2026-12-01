@@ -216,6 +216,8 @@ function runModel({
           agentId,
           purpose,
         });
+      // Fail closed: a provider outside the ten never reaches an adapter, so no default client gets its key.
+      if (!PROVIDERS.includes(settings.provider)) throw new HttpError('Unknown model provider');
       return (
         settings.transport === 'codex'
           ? runCodex
