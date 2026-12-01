@@ -34,10 +34,17 @@ function compositeInWorkspace(intelligence, id, repoPathOf) {
   return composite;
 }
 /**
- * The composite, once every contributing finding is in the same workspace. A hand-edited ledger can name a
- * contributor from another repository, and a preview would otherwise export that finding.
+ * The composite, once it and every contributing finding are in the same workspace. It refuses, in this
+ * order: a composite recorded for another repository (404 "Composite not found in this workspace", the
+ * answer compositeInWorkspace gives, before any contributor is read), then the first contributor that is
+ * missing or belongs to another repository (404 "Finding not found in this workspace"). A hand-edited
+ * ledger can record either, and correlate returns a saved chain as stored, so every composite read and
+ * correlate passes through here. A composite with no recorded repository throws the same TypeError that
+ * compositeInWorkspace throws for it.
  */
 function contributorsInWorkspace(intelligence, composite, repoPathOf) {
+  if (!inWorkspace(composite, repoPathOf))
+    throw new HttpError('Composite not found in this workspace', 404);
   for (const node of composite.contributors)
     findingInWorkspace(intelligence, node.findingId, repoPathOf);
   return composite;

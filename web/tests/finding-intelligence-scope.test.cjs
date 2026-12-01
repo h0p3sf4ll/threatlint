@@ -129,6 +129,31 @@ describe('Feature: contributorsInWorkspace refuses a chain that reaches another 
       refused('Finding not found in this workspace'),
     );
   });
+
+  it('Scenario: Given a composite recorded in B whose contributors are all in A when checked through A then 404 names the composite', () => {
+    const intelligence = fakeIntelligence();
+    const composite = { ...intelligence.getComposite('cc_a'), ...record('cc_a', 'B') };
+    assert.throws(
+      () => contributorsInWorkspace(intelligence, composite, () => 'A'),
+      refused('Composite not found in this workspace'),
+    );
+  });
+
+  it('Scenario: Given a composite recorded in B with a contributor in B when checked through A then the composite is refused first, before any contributor is read', () => {
+    const intelligence = fakeIntelligence();
+    const reads = [];
+    const getFinding = intelligence.getFinding;
+    intelligence.getFinding = id => {
+      reads.push(id);
+      return getFinding(id);
+    };
+    const composite = { ...intelligence.getComposite('cc_mixed'), ...record('cc_mixed', 'B') };
+    assert.throws(
+      () => contributorsInWorkspace(intelligence, composite, () => 'A'),
+      refused('Composite not found in this workspace'),
+    );
+    assert.deepEqual(reads, []);
+  });
 });
 
 describe('Feature: workspaceFindings lists one workspace’s findings', () => {

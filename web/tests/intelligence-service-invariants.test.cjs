@@ -436,29 +436,47 @@ describe('Feature: correlation and developer-risk previews take findings from on
     assert.equal(intelligence.snapshot().composites.length, 1);
   });
 
-  it('Scenario: Defect, pinned as it is today: Given a saved chain hand-edited to record another workspace, its contributors still in shop, when HTTP and MCP correlate the same chain then the edited chain is returned, while a read of it answers 404', async t => {
+  it('Scenario: Given a saved chain hand-edited to record another workspace, its contributors still in shop, when HTTP and MCP correlate the same chain then each answers 404 naming the composite, as a read of it does, and nothing is written', async t => {
     const { store, input, composite } = chainStore();
     const state = store.snapshot();
     state.composites.find(item => item.id === composite.id).provenance.repo.id = OTHER;
     const intelligence = handEdited(t, state);
     const api = await http(t, intelligence);
-    const response = await api.post('/api/intelligence/composites', {
-      ...input,
-      sessionId: 'shop',
+    assert.deepEqual(
+      await api.post('/api/intelligence/composites', { ...input, sessionId: 'shop' }),
+      { status: 404, body: compositeNotFound },
+    );
+    assert.deepEqual(await api.get(`/api/intelligence/composites/${composite.id}?sessionId=shop`), {
+      status: 404,
+      body: compositeNotFound,
     });
-    assert.equal(response.status, 201);
-    assert.equal(response.body.id, composite.id);
-    assert.equal(response.body.provenance.repo.id, OTHER);
-    const read = await api.get(`/api/intelligence/composites/${composite.id}?sessionId=shop`);
-    assert.equal(read.status, 404);
     const call = await mcp(t, intelligence);
-    const { result } = await call('correlate_findings', {
-      ...input,
-      sessionId: 'shop',
-      confirm: true,
-    });
-    assert.equal(result.id, composite.id);
-    assert.equal(result.provenance.repo.id, OTHER);
+    assert.deepEqual(
+      await call('correlate_findings', { ...input, sessionId: 'shop', confirm: true }),
+      compositeNotFound,
+    );
+    assert.deepEqual(intelligence.snapshot(), handEdited(t, state).snapshot());
+  });
+
+  it('Scenario: Given a saved chain hand-edited to drop its recorded repository when HTTP and MCP correlate the same chain then each answers exactly as a read of it answers', async t => {
+    const { store, input, composite } = chainStore();
+    const state = store.snapshot();
+    delete state.composites.find(item => item.id === composite.id).provenance.repo;
+    const intelligence = handEdited(t, state);
+    const api = await http(t, intelligence);
+    const read = await api.get(`/api/intelligence/composites/${composite.id}?sessionId=shop`);
+    assert.notEqual(read.status, 200);
+    assert.deepEqual(
+      await api.post('/api/intelligence/composites', { ...input, sessionId: 'shop' }),
+      read,
+    );
+    const call = await mcp(t, intelligence);
+    const mcpRead = await call('get_composite', { sessionId: 'shop', compositeId: composite.id });
+    assert.ok(mcpRead.error);
+    assert.deepEqual(
+      await call('correlate_findings', { ...input, sessionId: 'shop', confirm: true }),
+      mcpRead,
+    );
   });
 
   it('Scenario: Given a chain whose contributors are all in shop when HTTP and MCP correlate it then the chain is returned', async t => {
