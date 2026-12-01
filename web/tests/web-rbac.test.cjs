@@ -1,6 +1,6 @@
 'use strict';
 
-const { it } = require('node:test');
+const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -9,7 +9,7 @@ const http = require('node:http');
 const WebSocket = require('ws');
 const { createWebApp } = require('../web-server.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
-const { ROLE_CLAIM } = require('../lib/rbac.cjs');
+const { ROLE_CLAIM, requiredPermission } = require('../lib/rbac.cjs');
 
 const COMPANIES = [
   { slug: 'acme', name: 'Acme', auth0OrganizationId: 'org_Acme123' },
@@ -343,4 +343,17 @@ it('keeps personal sign-in as owner and closes an existing socket after viewer d
     200,
   );
   await closed;
+});
+
+describe('Feature: the gate grants every GET under /api/access/ read', () => {
+  it('Scenario: Given any path under /api/access/ when a GET, HEAD or OPTIONS is checked then the gate requires only read, so an administrator-only GET must check manageMembers in its handler', () => {
+    for (const method of ['GET', 'HEAD', 'OPTIONS'])
+      assert.equal(requiredPermission(method, '/api/access/anything'), 'read', method);
+    assert.equal(requiredPermission('get', '/API/Access/Candidates/'), 'read');
+  });
+
+  it('Scenario: Given any path under /api/access/ when another method is checked then the gate requires manageMembers', () => {
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'])
+      assert.equal(requiredPermission(method, '/api/access/anything'), 'manageMembers', method);
+  });
 });
