@@ -81,4 +81,28 @@ async function request(prepare, options = {}, fetchImpl = fetch) {
   return options.includeHeaders ? { data, headers: response.headers } : data;
 }
 
-module.exports = { MAX_RESPONSE, request };
+/**
+ * The ctx an adapter gets: request(suffix, options) for its own connection only, built with its own URL
+ * builder and credential and checked against its own host policy.
+ */
+function contextFor(adapter, connection, fetchImpl) {
+  return Object.freeze({
+    request: (suffix, options = {}) =>
+      request(
+        () => ({
+          url: adapter.url(connection, suffix),
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'ThreatLint',
+            Authorization: adapter.authorization(connection),
+            ...adapter.extraHeaders,
+          },
+          allows: adapter.hosts.allows,
+        }),
+        options,
+        fetchImpl,
+      ),
+  });
+}
+
+module.exports = { MAX_RESPONSE, request, contextFor };

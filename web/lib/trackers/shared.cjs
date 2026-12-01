@@ -30,6 +30,11 @@ function input(value, label, max = 200, optional = false) {
 function segment(value) {
   return encodeURIComponent(value);
 }
+/** Every ticket adapter refuses a provider answer that is not an object before reading it. */
+function ticketRow(row) {
+  if (!row || typeof row !== 'object')
+    throw new HttpError('Provider returned an invalid ticket', 502);
+}
 /** An HTTPS URL on exactly this host, with no port and no userinfo. */
 function exactHost(hostname) {
   return url =>
@@ -62,5 +67,6 @@ module.exports = {
   text,
   input,
   segment,
+  ticketRow,
   frozen,
 };

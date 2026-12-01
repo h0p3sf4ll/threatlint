@@ -1,0 +1,305 @@
+'use strict';
+
+/*
+ * The Issue-management tracker adapter conformance suite: every adapter in web/lib/trackers/registry.cjs
+ * that has operations must pass the same contract checks, run against the adapter itself through
+ * transport.contextFor and a recording fake fetch, before any facade function is switched to it.
+ * Nothing reaches a network.
+ *
+ * The contract proven here: requests go only to hosts the adapter's static policy allows (and that no
+ * other credential family's policy allows), with the adapter's own Authorization; stored rows and save
+ * input outside the scope and host rules are refused; a row outside the connection's scope is refused
+ * with an HttpError and returns no issues; normalized tickets have the shared shape with clipped,
+ * control-free text (ticket text stays untrusted data); reviewReference is the golden closure proof.
+ * Facade behaviour (identity re-check, create retry safety, onCreated order, closure readback) is
+ * specified in tracker-adapters-characterization.test.cjs, not here.
+ */
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { HttpError } = require('../lib/http.cjs');
+const registry = require('../lib/trackers/registry.cjs');
+const { contextFor } = require('../lib/trackers/transport.cjs');
+
+const FAMILY_SAMPLES = {
+  atlassian: 'https://example.atlassian.net/rest/api/3/myself',
+  github: 'https://api.github.com/user',
+  azure: 'https://dev.azure.com/example/_apis/projects',
+};
+const basic = value => `Basic ${Buffer.from(value).toString('base64')}`;
+const CONTROL = String.fromCharCode(7);
+
+function recorder(answer) {
+  const calls = [];
+  async function fetchImpl(url, options = {}) {
+    calls.push({ url, options, body: options.body ? JSON.parse(options.body) : undefined });
+    return answer(url, options, calls.length);
+  }
+  return { fetchImpl, calls };
+}
+function json(value, init) {
+  return Response.json(value, init);
+}
+
+const jiraRow = (key, overrides = {}) => ({
+  key,
+  fields: {
+    summary: 'A finding',
+    issuetype: { name: 'Security finding', id: '10042' },
+    status: { name: 'Open', statusCategory: { key: 'new' } },
+    ...overrides,
+  },
+});
+
+/** One fixture per ticket adapter. Values are synthetic. */
+const TICKET_FIXTURES = {
+  jira: {
+    connection: {
+      id: 'c-jira',
+      provider: 'jira',
+      kind: 'tracker',
+      name: 'Jira',
+      baseUrl: 'https://example.atlassian.net',
+      username: 'qa@example.test',
+      project: 'SEC',
+      issueType: 'Security finding',
+      closeTransitionId: '31',
+      token: 'jira-token',
+    },
+    authorization: basic('qa@example.test:jira-token'),
+    extraHeaders: {},
+    probeUrl: 'https://example.atlassian.net/rest/api/3/project/SEC',
+    save: { baseUrl: 'https://example.atlassian.net', project: 'SEC', closeTransitionId: '' },
+    saveRefusals: [
+      [{ baseUrl: 'https://evil.example' }, /Jira Cloud site origin/],
+      [{ baseUrl: 'http://example.atlassian.net' }, /Jira Cloud site origin/],
+      [{ baseUrl: 'https://example.atlassian.net:8443' }, /Jira Cloud site origin/],
+      [{ baseUrl: 'not a url' }, /Jira Cloud HTTPS site URL/],
+      [{ project: 'sec' }, /Jira project key/],
+      [{ closeTransitionId: 'x' }, /numeric Jira close transition/],
+    ],
+    storedRefusals: [
+      { baseUrl: 'https://evil.example' },
+      { baseUrl: 'https://example.atlassian.net/' },
+      { baseUrl: 7 },
+      { project: 'SEC|.*' },
+    ],
+    goodId: 'SEC-4',
+    badIds: ['0', '-1', '1e3', '', 'OTHER-4', 'SEC-0', 'sec-4'],
+    row: id => jiraRow(id),
+    rowUrl: 'https://example.atlassian.net/browse/SEC-4',
+    clipRow: (id, title, body) =>
+      jiraRow(id, {
+        summary: title,
+        description: { type: 'doc', content: [{ type: 'text', text: body }] },
+      }),
+    foreignRow: () => jiraRow('OTHER-4'),
+    createdResponse: { key: 'SEC-4' },
+    reviewReference: 'https://example.atlassian.net/browse/SEC-4',
+    selected: { state: 'all', issueType: 'Security finding' },
+    firstPosition: null,
+    pages: [
+      { issues: [jiraRow('SEC-1')], isLast: false, nextPageToken: 'token-2' },
+      { issues: [jiraRow('SEC-2')], isLast: true },
+    ],
+    outOfScopePage: {
+      issues: [jiraRow('SEC-3', { issuetype: { name: 'Epic', id: '1' } })],
+      isLast: true,
+    },
+    closeAnswer: (url, options) =>
+      options.method === 'GET'
+        ? json({ transitions: [{ id: '31', to: { statusCategory: { key: 'done' } } }] })
+        : new Response(null, { status: 204 }),
+  },
+};
+
+function otherFamilies(adapter) {
+  return Object.values(registry.ADAPTERS).filter(
+    item => item.hosts.family !== adapter.hosts.family,
+  );
+}
+function assertOwnRequests(adapter, fixture, calls) {
+  assert.ok(calls.length > 0);
+  for (const call of calls) {
+    const url = new URL(call.url);
+    assert.equal(adapter.hosts.allows(url), true, call.url);
+    for (const other of otherFamilies(adapter))
+      assert.equal(other.hosts.allows(url), false, `${other.id} accepts ${call.url}`);
+    assert.equal(call.options.headers.Authorization, fixture.authorization, call.url);
+    assert.equal(call.options.redirect, 'error');
+  }
+}
+
+describe('Feature: Every adapter with operations has a conformance fixture', () => {
+  it('Scenario: Given the registry, when adapters with ticket operations are listed, then each has a ticket fixture here', () => {
+    const withTickets = Object.values(registry.ADAPTERS)
+      .filter(adapter => adapter.operations.includes('getIssue'))
+      .map(adapter => adapter.id);
+    assert.deepEqual(withTickets.sort(), Object.keys(TICKET_FIXTURES).sort());
+  });
+});
+
+for (const [id, fixture] of Object.entries(TICKET_FIXTURES)) {
+  const adapter = registry.ADAPTERS[id];
+  const connection = fixture.connection;
+
+  describe(`Feature: Tracker adapter conformance for ${id}`, () => {
+    it('Scenario: Given the adapter, when its operations are listed, then it supports every ticket operation and has no refusals', () => {
+      assert.deepEqual([...adapter.operations].sort(), [
+        'closeIssue',
+        'createIssue',
+        'externalId',
+        'getIssue',
+        'pullFilters',
+        'pullIssues',
+        'reviewReference',
+        'testConnection',
+      ]);
+      assert.equal(adapter.refusals, undefined);
+    });
+
+    it('Scenario: Given the fixture connection, when the probe runs through its context, then one GET reaches its own host with its own Authorization and extra headers', async () => {
+      const { fetchImpl, calls } = recorder(() => json({}));
+      await contextFor(adapter, connection, fetchImpl).request(adapter.probeSuffix(connection));
+      assert.deepEqual(
+        calls.map(call => call.url),
+        [fixture.probeUrl],
+      );
+      assertOwnRequests(adapter, fixture, calls);
+      for (const [name, value] of Object.entries(fixture.extraHeaders))
+        assert.equal(calls[0].options.headers[name], value);
+      assert.equal(adapter.authorization(connection), fixture.authorization);
+    });
+
+    it('Scenario: Given every request the adapter builds for a ticket, when the URLs are checked, then each is inside its own host policy and outside every other family', () => {
+      const urls = [
+        adapter.url(connection, adapter.probeSuffix(connection)),
+        adapter.url(connection, adapter.issueSuffix(connection, fixture.goodId)),
+        adapter.url(connection, adapter.createRequest(connection, 'T', 'B').suffix),
+      ];
+      for (const url of urls) {
+        assert.equal(adapter.hosts.allows(new URL(url)), true, url);
+        for (const other of otherFamilies(adapter))
+          assert.equal(other.hosts.allows(new URL(url)), false, url);
+      }
+      for (const [family, sample] of Object.entries(FAMILY_SAMPLES))
+        assert.equal(adapter.hosts.allows(new URL(sample)), family === adapter.hosts.family);
+    });
+
+    it('Scenario: Given the fixture row and a stored row changed outside the scope and host rules, when checkStored runs, then the fixture passes and each change is refused with 400', () => {
+      adapter.checkStored(connection);
+      for (const change of fixture.storedRefusals)
+        assert.throws(
+          () => adapter.checkStored({ ...connection, ...change }),
+          error => error instanceof HttpError && error.status === 400,
+          JSON.stringify(change),
+        );
+    });
+
+    it('Scenario: Given save input outside the scope and host rules, when validate runs, then it is refused with the save message', () => {
+      adapter.validate({ ...fixture.save });
+      for (const [change, message] of fixture.saveRefusals)
+        assert.throws(
+          () => adapter.validate({ ...fixture.save, ...change }),
+          error =>
+            error instanceof HttpError && error.status === 400 && message.test(error.message),
+          JSON.stringify(change),
+        );
+    });
+
+    it('Scenario: Given ids that are zero, negative, exponent, empty or from another scope, when externalId runs, then each is refused and the good id passes', () => {
+      assert.equal(adapter.externalId(connection, fixture.goodId), fixture.goodId);
+      for (const value of fixture.badIds)
+        assert.throws(
+          () => adapter.externalId(connection, value),
+          error => error instanceof HttpError && error.status === 400,
+          JSON.stringify(value),
+        );
+    });
+
+    it('Scenario: Given a valid row with oversized text and control characters, when normalize runs, then the ticket has the shared shape with clipped, control-free text and a URL built from the saved scope', () => {
+      const issue = adapter.normalize(
+        connection,
+        fixture.clipRow(
+          fixture.goodId,
+          'T' + CONTROL + 'x'.repeat(400),
+          'B' + CONTROL + 'y'.repeat(200_000),
+        ),
+      );
+      for (const key of ['externalId', 'title', 'state', 'closed', 'url', 'body', 'severity'])
+        assert.ok(Object.hasOwn(issue, key), key);
+      assert.equal(issue.externalId, fixture.goodId);
+      assert.equal(issue.url, fixture.rowUrl);
+      assert.ok(issue.title.length <= 300);
+      assert.ok(issue.body.length <= 100_000);
+      assert.equal(issue.title.includes(CONTROL), false);
+      assert.equal(issue.body.includes(CONTROL), false);
+      assert.equal(typeof issue.closed, 'boolean');
+      assert.throws(() => adapter.normalize(connection, null), { status: 502 });
+    });
+
+    it('Scenario: Given a row outside the connection scope, when normalize runs, then it is refused with an HttpError', () => {
+      assert.throws(
+        () => adapter.normalize(connection, fixture.foreignRow()),
+        error => error instanceof HttpError,
+      );
+    });
+
+    it('Scenario: Given a create answer, when createdId runs, then the id it returns passes externalId', () => {
+      assert.equal(
+        adapter.externalId(connection, adapter.createdId(fixture.createdResponse)),
+        fixture.goodId,
+      );
+    });
+
+    it('Scenario: Given a first page and a next page, when pullPage runs twice, then each page has at most 100 issues, the position advances and every request stays on its own host', async () => {
+      const pages = [...fixture.pages];
+      const { fetchImpl, calls } = recorder(() => json(pages.shift()));
+      const ctx = contextFor(adapter, connection, fetchImpl);
+      const first = await adapter.pullPage(ctx, connection, {
+        selected: fixture.selected,
+        position: fixture.firstPosition,
+      });
+      assert.ok(first.issues.length > 0 && first.issues.length <= 100);
+      assert.notEqual(first.nextPosition, null);
+      assert.deepEqual(first.filters, fixture.selected);
+      const second = await adapter.pullPage(ctx, connection, {
+        selected: fixture.selected,
+        position: first.nextPosition,
+      });
+      assert.ok(second.issues.length <= 100);
+      assert.equal(second.nextPosition, null);
+      assertOwnRequests(adapter, fixture, calls);
+    });
+
+    it('Scenario: Given a page holding a row outside the selected scope, when pullPage runs, then it throws an HttpError and returns no issues', async () => {
+      const { fetchImpl } = recorder(() => json(fixture.outOfScopePage));
+      await assert.rejects(
+        adapter.pullPage(contextFor(adapter, connection, fetchImpl), connection, {
+          selected: fixture.selected,
+          position: fixture.firstPosition,
+        }),
+        error => error instanceof HttpError,
+      );
+    });
+
+    it('Scenario: Given an open ticket, when close runs through its context, then every mutation stays on its own host with its own Authorization', async () => {
+      const { fetchImpl, calls } = recorder(fixture.closeAnswer);
+      const before = adapter.normalize(connection, fixture.row(fixture.goodId));
+      await adapter.close(
+        contextFor(adapter, connection, fetchImpl),
+        connection,
+        fixture.goodId,
+        'Review evidence',
+        before,
+      );
+      assertOwnRequests(adapter, fixture, calls);
+    });
+
+    it('Scenario: Given the fixture, when reviewReference runs, then it equals the golden closure proof and never contains undefined', () => {
+      const reference = adapter.reviewReference(connection, fixture.goodId);
+      assert.equal(reference, fixture.reviewReference);
+      assert.equal(reference.includes('undefined'), false);
+    });
+  });
+}
