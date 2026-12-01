@@ -135,6 +135,8 @@ def test_a_pat_for_one_organization_is_not_sent_to_another(monkeypatch, tmp_path
         "Bearer entra-token",
         "az login",
     )
+    # Defect, pinned as it is today: despite this test's name, with no az login the PAT saved for contoso
+    # is sent for fabrikam (the last fallback reads any saved PAT). Changing it needs an owner decision.
     monkeypatch.setattr(servicenow, "_run_tool", lambda name, args, timeout=60: "")
     assert servicenow.git_credential("azure-devops", "fabrikam")[1] == str(ado_login.store_path())
 

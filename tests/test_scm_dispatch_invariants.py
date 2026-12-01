@@ -1,0 +1,669 @@
+"""Feature: per-provider SCM dispatch routes every target, credential, header and hint to its own provider.
+
+Characterization pins for the ServiceNow SCM Tool aliases, the checkout credential and its scoped Git header,
+the auth-failure and setup texts, the fix-PR re-derivation, and the dast generic-Git path. Where today's
+behaviour is a defect it is marked "Defect, pinned as it is today", so the change that fixes it is deliberate.
+Everything is synthetic: a private home, no keyring, no network, no real Git remote.
+"""
+
+import base64
+import os
+import subprocess
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+from threatlint import ado_login, avit_headless, bitbucket_login as bl, dast, github_app
+from threatlint import github_repository as gh, gitlab_login as gl, org_config
+from threatlint import servicenow as sn
+from threatlint.avit_report import ResolveError
+from threatlint.servicenow_checkout import checkout_failure
+
+GHES_API = "https://git.example.test/api/v3"
+DC_BASE = "https://bb.corp.example/bb"
+GITLAB_BASE = "https://gitlab.corp.example"
+HEADER = "Basic synthetic-header"
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    """A private profile home, no keyring, no gh login and no ambient SCM credentials."""
+    home = tmp_path / "profile"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("THREATLINT_HOME", str(tmp_path / "threatlint-home"))
+    monkeypatch.setenv("THREATLINT_NO_KEYRING", "1")
+    names = (
+        *ado_login.ENV_NAMES,
+        *org_config.ENV.values(),
+        *gh._TOKEN_ENV,
+        gl.ENV_TOKEN,
+        gl.ENV_URL,
+        bl.ENV_TOKEN,
+        bl.ENV_EMAIL,
+        bl.ENV_URL,
+        "THREATLINT_GITHUB_API_URL",
+        "THREATLINT_GITHUB_APP_ID",
+    )
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(gh, "_gh_cli_token", lambda _hostname: "")
+    github_app.clear_cache()
+    return home
+
+
+# ── repository_target: every ServiceNow SCM Tool alias ──────────────────────
+
+ADO_TOOLS = ("ado", "azure devops", "azuredevops", "azure repos", "vsts", "tfs")
+GITHUB_TOOLS = (
+    "github",
+    "gh",
+    "github enterprise",
+    "github enterprise cloud",
+    "ghec",
+    "github enterprise server",
+    "ghes",
+)
+BITBUCKET_TOOLS = ("bitbucket", "bitbucket cloud", "bitbucket.org", "bb")
+DC_TOOLS = (
+    "bitbucket server",
+    "bitbucket data center",
+    "bitbucket dc",
+    "bitbucket datacenter",
+    "stash",
+)
+GITLAB_COM_TOOLS = ("gitlab.com", "gitlab saas", "gitlab cloud")
+GITLAB_SELF_MANAGED_TOOLS = (
+    "gitlab self-managed",
+    "gitlab self managed",
+    "gitlab selfmanaged",
+    "gitlab dedicated",
+    "gitlab server",
+    "gitlab enterprise",
+    "gitlab ee",
+    "gitlab on-premises",
+    "gitlab on-prem",
+    "gitlab onprem",
+)
+GITLAB_ANY_TOOLS = ("gitlab", "gl")
+
+ADO_TARGET = {
+    "scm": "azure-devops",
+    "clone_url": "https://dev.azure.com/contoso/Platform/_git/api",
+    "web_url": "https://dev.azure.com/contoso/Platform/_git/api",
+    "branch": "main",
+    "name": "api",
+    "organization": "contoso",
+    "project": "Platform",
+}
+GITHUB_TARGET = {
+    "scm": "github",
+    "clone_url": "https://github.com/acme/app.git",
+    "web_url": "https://github.com/acme/app",
+    "branch": "main",
+    "name": "app",
+    "organization": "acme",
+    "project": "",
+}
+BITBUCKET_TARGET = {
+    "scm": "bitbucket",
+    "clone_url": "https://bitbucket.org/acme/store.git",
+    "web_url": "https://bitbucket.org/acme/store",
+    "branch": "main",
+    "name": "store",
+    "organization": "acme",
+    "project": "",
+}
+DC_TARGET = {
+    "scm": "bitbucket-server",
+    "clone_url": f"{DC_BASE}/scm/pay/billing.git",
+    "web_url": f"{DC_BASE}/projects/PAY/repos/billing",
+    "branch": "main",
+    "name": "billing",
+    "organization": DC_BASE,
+    "project": "PAY",
+}
+
+
+def gitlab_target(base):
+    return {
+        "scm": "gitlab",
+        "clone_url": f"{base}/acme/platform/api.git",
+        "web_url": f"{base}/acme/platform/api",
+        "branch": "main",
+        "name": "api",
+        "organization": base,
+        "project": "acme/platform",
+    }
+
+
+GOLDEN = [
+    *[
+        (tool, {"organization": "contoso", "project": "Platform", "repository": "api"}, ADO_TARGET)
+        for tool in ADO_TOOLS
+    ],
+    *[
+        (tool, {"organization": "acme", "repository": "app"}, GITHUB_TARGET)
+        for tool in GITHUB_TOOLS
+    ],
+    *[
+        (tool, {"organization": "acme", "repository": "store"}, BITBUCKET_TARGET)
+        for tool in BITBUCKET_TOOLS
+    ],
+    *[(tool, {"project": "PAY", "repository": "billing"}, DC_TARGET) for tool in DC_TOOLS],
+    *[
+        (
+            tool,
+            {"organization": "acme/platform", "repository": "api"},
+            gitlab_target(gl.DEFAULT_BASE),
+        )
+        for tool in GITLAB_COM_TOOLS
+    ],
+    *[
+        (tool, {"organization": "acme/platform", "repository": "api"}, gitlab_target(GITLAB_BASE))
+        for tool in GITLAB_SELF_MANAGED_TOOLS + GITLAB_ANY_TOOLS
+    ],
+]
+
+
+def test_given_the_golden_table_when_counted_then_it_holds_all_thirty_seven_aliases_once():
+    tools = [tool for tool, _context, _expected in GOLDEN]
+    assert len(tools) == 37 and len(set(tools)) == 37
+
+
+@pytest.mark.parametrize("tool,fields,expected", GOLDEN, ids=[row[0] for row in GOLDEN])
+def test_given_a_servicenow_scm_tool_alias_when_targeting_then_the_golden_target_is_built(
+    tool, fields, expected, monkeypatch
+):
+    monkeypatch.setenv(bl.ENV_URL, DC_BASE)
+    monkeypatch.setenv(gl.ENV_URL, GITLAB_BASE)
+    context = {"scm_tool": tool.upper(), "branch": "refs/heads/main", **fields}
+    assert sn.repository_target(context) == expected
+
+
+@pytest.mark.parametrize("tool,shown", [("Perforce", "Perforce"), ("", "not set")])
+def test_given_an_unknown_or_missing_scm_tool_when_targeting_then_the_fixed_refusal_names_the_five(
+    tool, shown
+):
+    with pytest.raises(sn.ServiceNowError) as raised:
+        sn.repository_target({"scm_tool": tool, "organization": "acme", "repository": "app"})
+    assert str(raised.value) == (
+        f"Unsupported or missing SCM Tool on the AVIT: {shown} "
+        "(Azure DevOps, GitHub, Bitbucket Cloud, Bitbucket Data Center and GitLab are supported)"
+    )
+
+
+def test_given_an_unknown_tool_and_a_bad_branch_when_targeting_then_the_branch_is_refused_first():
+    with pytest.raises(sn.ServiceNowError, match="not a valid branch name: bad..branch"):
+        sn.repository_target({"scm_tool": "perforce", "branch": "bad..branch"})
+
+
+# ── checkout_failure: the auth-failure text per scm ─────────────────────────
+
+GITHUB_APP_TEXT = (
+    "Repository authentication or read access was rejected. "
+    "Check the GitHub App installation and Contents: Read permission."
+)
+AUTH_TEXTS = {
+    "azure-devops": "Repository authentication or read access was rejected. Check the configured Azure DevOps PAT and Code: Read permission.",
+    "bitbucket": "Repository authentication or read access was rejected. Check the saved Bitbucket token (`threatlint bitbucket status`) and its read:repository:bitbucket scope.",
+    "bitbucket-server": "Repository authentication or read access was rejected. Check the saved Bitbucket Data Center HTTP access token and its Repository read permission.",
+    "gitlab": "Repository authentication or read access was rejected. Check the saved GitLab token (`threatlint gitlab status`) and its read_repository scope.",
+    "github": GITHUB_APP_TEXT,
+    # dast's generic https Git, which is how a GitHub Enterprise Server clone arrives: the GitHub text is right.
+    "git": GITHUB_APP_TEXT,
+    # No producer emits another scm; the GitHub text is the default for every other value.
+    "perforce": GITHUB_APP_TEXT,
+}
+
+
+@pytest.mark.parametrize("scm", sorted(AUTH_TEXTS))
+def test_given_an_auth_rejection_when_classified_then_the_scm_names_its_own_credential(scm):
+    stderr = "remote: denied\nfatal: Authentication failed for 'https://example.test/x.git/'"
+    assert checkout_failure(stderr, {"scm": scm}) == AUTH_TEXTS[scm]
+
+
+# ── _git_auth_env: the header is scoped to the provider's own host ──────────
+
+AUTH_HOSTS = {
+    ("azure-devops", "contoso"): "https://dev.azure.com/",
+    ("bitbucket", "acme"): "https://bitbucket.org/",
+    ("bitbucket-server", DC_BASE): DC_BASE + "/",
+    ("bitbucket-server", DC_BASE + "/"): DC_BASE + "/",
+    ("gitlab", GITLAB_BASE): GITLAB_BASE + "/",
+    ("github", "acme"): "https://git.example.test/",
+    ("git", "acme"): "https://git.example.test/",
+}
+
+
+@pytest.mark.parametrize("scm,organization", sorted(AUTH_HOSTS))
+def test_given_a_credential_when_the_git_env_is_built_then_the_header_is_scoped_to_the_scm_host(
+    scm, organization, monkeypatch
+):
+    monkeypatch.setenv("THREATLINT_GITHUB_API_URL", GHES_API)
+    calls = []
+    monkeypatch.setattr(sn, "git_credential", lambda *a: calls.append(a) or (HEADER, "synthetic"))
+    assert sn._git_auth_env(scm, organization) == {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": f"http.{AUTH_HOSTS[scm, organization]}.extraHeader",
+        "GIT_CONFIG_VALUE_0": f"Authorization: {HEADER}",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+    assert calls == [(scm, organization)]
+
+
+@pytest.mark.parametrize(
+    "scm", ["azure-devops", "bitbucket", "bitbucket-server", "gitlab", "github", "git"]
+)
+def test_given_no_credential_when_the_git_env_is_built_then_it_is_empty_without_a_prompt_setting(
+    scm, monkeypatch
+):
+    monkeypatch.setattr(sn, "git_credential", lambda *a: ("", ""))
+    assert sn._git_auth_env(scm, "acme") == {}
+
+
+def test_given_token_and_host_both_failing_when_the_git_env_is_built_then_the_credential_error_wins(
+    monkeypatch,
+):
+    def token():
+        raise gh.GitHubAppError("token-first")
+
+    def endpoints():
+        raise gh.GitHubAppError("host-second")
+
+    monkeypatch.setattr(gh, "token", token)
+    monkeypatch.setattr(gh, "endpoints", endpoints)
+    with pytest.raises(sn.ServiceNowError, match="^token-first$"):
+        sn._git_auth_env("github", "acme")
+
+
+def test_given_a_broken_github_host_when_the_git_env_is_built_then_the_error_is_wrapped_from_none(
+    monkeypatch,
+):
+    def endpoints():
+        raise gh.GitHubAppError("host-broken")
+
+    monkeypatch.setattr(sn, "git_credential", lambda *a: (HEADER, "synthetic"))
+    monkeypatch.setattr(gh, "endpoints", endpoints)
+    with pytest.raises(sn.ServiceNowError, match="^host-broken$") as raised:
+        sn._git_auth_env("github", "acme")
+    assert raised.value.__cause__ is None and raised.value.__suppress_context__
+
+
+# ── git_credential: exception surface ───────────────────────────────────────
+
+
+def test_given_an_ado_or_github_error_when_resolving_then_it_becomes_a_servicenow_error_from_it(
+    monkeypatch,
+):
+    def ado_load(*_a):
+        raise ado_login.AdoLoginError("ado-broken")
+
+    monkeypatch.setattr(ado_login, "load", ado_load)
+    with pytest.raises(sn.ServiceNowError, match="^ado-broken$") as raised:
+        sn.git_credential("azure-devops", "contoso")
+    assert isinstance(raised.value.__cause__, ado_login.AdoLoginError)
+
+    def token():
+        raise gh.GitHubAppError("github-broken")
+
+    monkeypatch.setattr(gh, "token", token)
+    with pytest.raises(sn.ServiceNowError, match="^github-broken$") as raised:
+        sn.git_credential("github", "acme")
+    assert isinstance(raised.value.__cause__, gh.GitHubAppError)
+
+
+def test_given_a_gitlab_or_bitbucket_error_when_resolving_then_it_escapes_unwrapped(monkeypatch):
+    def gitlab_load(*_a):
+        raise gl.GitLabLoginError("gitlab-broken")
+
+    def bitbucket_load(*_a, **_k):
+        raise bl.BitbucketLoginError("bitbucket-broken")
+
+    monkeypatch.setattr(gl, "load", gitlab_load)
+    monkeypatch.setattr(bl, "load", bitbucket_load)
+    with pytest.raises(gl.GitLabLoginError, match="gitlab-broken"):
+        sn.git_credential("gitlab", GITLAB_BASE)
+    for scm, organization in (("bitbucket", "acme"), ("bitbucket-server", DC_BASE)):
+        with pytest.raises(bl.BitbucketLoginError, match="bitbucket-broken"):
+            sn.git_credential(scm, organization)
+
+
+# ── Unknown scm and dast's generic Git ──────────────────────────────────────
+
+
+def github_basic(token):
+    return "Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
+
+
+def test_given_an_unknown_scm_and_a_github_token_when_resolving_then_the_github_credential_is_used(
+    monkeypatch,
+):
+    # Defect, pinned as it is today: a value outside the five and 'git' reads the GitHub credential.
+    monkeypatch.setenv("GH_TOKEN", "github-synthetic-token")
+    assert sn.git_credential("perforce", "acme") == (
+        github_basic("github-synthetic-token"),
+        "GH_TOKEN",
+    )
+    env = sn._git_auth_env("perforce", "acme")
+    assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraHeader"
+
+
+def test_given_an_unknown_scm_and_no_github_token_when_the_git_env_is_built_then_it_is_empty():
+    assert sn.git_credential("perforce", "acme") == ("", "")
+    assert sn._git_auth_env("perforce", "acme") == {}
+
+
+def recording_git(monkeypatch, returncode=0):
+    seen = []
+    monkeypatch.setattr(sn.shutil, "which", lambda name: f"/synthetic/{name}")
+    monkeypatch.setattr(
+        sn.subprocess,
+        "run",
+        lambda command, **kw: seen.append((command, kw["env"]))
+        or types.SimpleNamespace(returncode=returncode, stderr=""),
+    )
+    return seen
+
+
+def test_given_a_dast_repository_on_the_configured_ghes_host_when_cloning_then_the_github_header_is_scoped_to_it(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("THREATLINT_GITHUB_API_URL", GHES_API)
+    monkeypatch.setenv("GH_ENTERPRISE_TOKEN", "enterprise-synthetic-token")
+    target = dast.repository_target("https://git.example.test/acme/app.git", "main")
+    assert target["scm"] == "git" and target["organization"] == "acme"
+    seen = recording_git(monkeypatch)
+    dast.clone(target, str(tmp_path / "checkout"))
+    [(command, env)] = seen
+    assert command[-2] == "https://git.example.test/acme/app.git"
+    assert env["GIT_CONFIG_KEY_0"] == "http.https://git.example.test/.extraHeader"
+    assert env["GIT_CONFIG_VALUE_0"] == "Authorization: " + github_basic(
+        "enterprise-synthetic-token"
+    )
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert "enterprise-synthetic-token" not in " ".join(command)
+
+
+def test_given_a_dast_repository_on_another_host_when_cloning_then_the_github_header_never_names_that_host(
+    monkeypatch, tmp_path
+):
+    # Defect, pinned as it is today: the GitHub token is read for an unrelated host. It is not leaked,
+    # because the header is scoped to the GitHub host and Git sends it only there.
+    monkeypatch.setenv("GH_TOKEN", "github-synthetic-token")
+    target = dast.repository_target("https://git.other.example/acme/app.git", "main")
+    seen = recording_git(monkeypatch)
+    dast.clone(target, str(tmp_path / "checkout"))
+    [(_command, env)] = seen
+    assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraHeader"
+    assert "git.other.example" not in env["GIT_CONFIG_KEY_0"]
+
+
+def test_given_an_incomplete_github_app_when_dast_clones_another_host_then_the_clone_fails(
+    monkeypatch, tmp_path
+):
+    # Defect, pinned as it is today: a broken GitHub App configuration fails an unrelated generic-Git clone.
+    monkeypatch.setenv("THREATLINT_GITHUB_APP_ID", "123")
+    target = dast.repository_target("https://git.other.example/acme/app.git", "main")
+    monkeypatch.setattr(sn.shutil, "which", lambda name: f"/synthetic/{name}")
+    monkeypatch.setattr(sn.subprocess, "run", lambda *a, **k: pytest.fail("no clone may run"))
+    with pytest.raises(sn.ServiceNowError, match="GitHub App is incomplete"):
+        dast.clone(target, str(tmp_path / "checkout"))
+
+
+# ── Bitbucket environment token ─────────────────────────────────────────────
+
+
+def test_given_the_bitbucket_env_token_for_a_data_center_server_when_a_cloud_workspace_is_cloned_then_it_is_sent_to_bitbucket_org(
+    monkeypatch,
+):
+    # Defect, pinned as it is today: the token meant for THREATLINT_BITBUCKET_URL also reaches Bitbucket Cloud.
+    monkeypatch.setenv(bl.ENV_TOKEN, "bitbucket-dc-synthetic-token")
+    monkeypatch.setenv(bl.ENV_URL, DC_BASE)
+    header, source = sn.git_credential("bitbucket", "acme")
+    assert source == bl.ENV_TOKEN and header == bl.authorization(
+        "bitbucket", "bitbucket-dc-synthetic-token", git=True
+    )
+    assert sn._git_auth_env("bitbucket", "acme")["GIT_CONFIG_KEY_0"] == (
+        "http.https://bitbucket.org/.extraHeader"
+    )
+
+
+def test_given_the_bitbucket_env_token_when_a_ticket_names_another_data_center_server_then_it_is_sent_there(
+    monkeypatch,
+):
+    # Defect, pinned as it is today: ticket text is untrusted, yet the token goes to whatever base it names.
+    monkeypatch.setenv(bl.ENV_TOKEN, "bitbucket-dc-synthetic-token")
+    monkeypatch.setenv(bl.ENV_URL, DC_BASE)
+    target = sn.repository_target(
+        {
+            "scm_tool": "Bitbucket Data Center",
+            "organization": "https://bb.elsewhere.example",
+            "project": "OPS",
+            "repository": "tools",
+        }
+    )
+    env = sn._git_auth_env(target["scm"], target["organization"])
+    assert env["GIT_CONFIG_KEY_0"] == "http.https://bb.elsewhere.example/.extraHeader"
+    assert env["GIT_CONFIG_VALUE_0"] == "Authorization: Bearer bitbucket-dc-synthetic-token"
+
+
+# ── avit_headless setup hint ────────────────────────────────────────────────
+
+SETUP_HINTS = [
+    (ADO_TARGET, "threatlint ado login"),
+    (GITHUB_TARGET, "threatlint github login"),
+    (BITBUCKET_TARGET, "threatlint bitbucket login --workspace acme"),
+    (DC_TARGET, f"threatlint bitbucket login --base-url {DC_BASE}"),
+    (gitlab_target(GITLAB_BASE), f"threatlint gitlab login --base-url {GITLAB_BASE}"),
+    (gitlab_target(gl.DEFAULT_BASE), "threatlint gitlab login"),
+]
+
+
+@pytest.mark.parametrize("target,hint", SETUP_HINTS, ids=[row[1] for row in SETUP_HINTS])
+def test_given_no_noninteractive_credential_when_checking_out_then_the_hint_names_the_scm_login(
+    target, hint, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(sn, "repository_target", lambda _context: dict(target))
+    monkeypatch.setattr(sn, "git_credential", lambda *a: ("", ""))
+    with pytest.raises(ResolveError) as raised:
+        avit_headless._checkout({"context": {}}, types.SimpleNamespace(), tmp_path / "repo")
+    assert str(raised.value) == (
+        f"No noninteractive read credential for {target['web_url']}; run `{hint}` first"
+    )
+
+
+# ── create_fix_pr: re-derived origin and publisher per scm ──────────────────
+
+AVIT = "AVIT000000000000001"
+SOURCE = "def parse(value):\n    return eval(value)\n"
+PATCH = """diff --git a/app.py b/app.py
+index 1111111..2222222 100644
+--- a/app.py
++++ b/app.py
+@@ -1,2 +1,4 @@
++import ast
++
+ def parse(value):
+-    return eval(value)
++    return ast.literal_eval(value)
+"""
+REPORT = (
+    f"#### [FP-001] — Unsafe expression evaluation\n**Original finding**: {AVIT}; rule; scanner; app.py:2\n"
+    "**Disposition**: TRUE POSITIVE\n**Confidence**: CONFIRMED\n"
+    "**Evidence**: `app.py:1-2` passes the caller's value to `eval(value)` without validation.\n"
+    "**Exploit path**: The caller controls value, which reaches eval at app.py:2 without a guard.\n"
+    "**Fix rationale**: Literal parsing accepts existing literals without evaluating expressions.\n"
+    "**Regression assertions**: Accept a list literal and reject a function call. Tests NOT RUN.\n"
+    "**Verified Safe Behavior**: Synthetic proof for the false-positive test only.\n"
+    f"**Proposed fix patch**:\n```diff\n{PATCH}```\n"
+)
+
+
+def git(repo, *args):
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, env=env
+    ).stdout.decode()
+
+
+def checkout_for(tmp_path, origin):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.name", "Fixture")
+    git(repo, "config", "user.email", "fixture@example.test")
+    (repo / "app.py").write_bytes(SOURCE.encode("utf-8"))
+    git(repo, "add", "app.py")
+    git(repo, "commit", "-m", "fixture")
+    git(repo, "remote", "add", "origin", origin)
+    return repo
+
+
+PUBLISHERS = {
+    "github": "threatlint.avit_github_pr",
+    "bitbucket": "threatlint.avit_bitbucket_pr",
+    "bitbucket-server": "threatlint.avit_bitbucket_pr",
+    "gitlab": "threatlint.avit_gitlab_mr",
+}
+FIX_TARGETS = [ADO_TARGET, GITHUB_TARGET, BITBUCKET_TARGET, DC_TARGET, gitlab_target(GITLAB_BASE)]
+
+
+@pytest.mark.parametrize("target", FIX_TARGETS, ids=[row["scm"] for row in FIX_TARGETS])
+def test_given_a_checkout_of_each_provider_when_a_fix_pr_is_requested_then_its_origin_is_re_derived_and_its_publisher_runs(
+    target, monkeypatch, tmp_path
+):
+    import importlib
+
+    from threatlint import avit_pr
+
+    repo = checkout_for(tmp_path, target["clone_url"])
+    calls = []
+    for module in set(PUBLISHERS.values()):
+        monkeypatch.setattr(
+            importlib.import_module(module),
+            "publish",
+            lambda *args, _module=module: calls.append((_module, args[3]))
+            or {"status": "recorded"},
+        )
+
+    def ado_path(organization, profile=None):
+        raise ado_login.AdoLoginError(f"ado publisher for {organization}")
+
+    monkeypatch.setattr(ado_login, "service_account_pat", ado_path)
+    monkeypatch.setattr(avit_pr, "_request", lambda *a, **k: pytest.fail("no ADO request"))
+    fields = {key: target[key] for key in ("scm", "organization", "project", "name", "branch")}
+    if target["scm"] == "azure-devops":
+        with pytest.raises(ResolveError, match="^ado publisher for contoso$"):
+            avit_pr.create_fix_pr(AVIT, REPORT, str(repo), fields)
+        assert calls == []
+        return
+    assert avit_pr.create_fix_pr(AVIT, REPORT, str(repo), fields) == {"status": "recorded"}
+    [(module, canonical)] = calls
+    assert module == PUBLISHERS[target["scm"]] and canonical == target
+
+
+# ── Fix and checkout paths that reuse the scoped header ─────────────────────
+
+
+@pytest.mark.parametrize("target", FIX_TARGETS, ids=[row["scm"] for row in FIX_TARGETS])
+def test_given_a_recorded_commit_when_it_is_fetched_then_the_fetch_carries_the_scm_scoped_header(
+    target, monkeypatch, tmp_path
+):
+    import shutil
+
+    from threatlint.integrations import verbs
+
+    (tmp_path / ".git").mkdir()
+    marker = {"GIT_CONFIG_KEY_0": "marker"}
+    asked = []
+    monkeypatch.setattr(sn, "_git_auth_env", lambda *a: asked.append(a) or marker)
+    monkeypatch.setattr(shutil, "which", lambda name: f"/synthetic/{name}")
+    runs = []
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda argv, **kw: runs.append((argv, kw["env"]))
+        or types.SimpleNamespace(returncode=1 if "checkout" in argv and len(runs) == 1 else 0),
+    )
+    assert verbs._checkout_commit(target, str(tmp_path), "abcdef1") is True
+    assert asked == [(target["scm"], target["organization"])]
+    assert [argv[3] for argv, _env in runs] == ["checkout", "fetch", "checkout"]
+    assert all(env["GIT_CONFIG_KEY_0"] == "marker" for _argv, env in runs)
+
+
+# ── isst: the URL parser and repository_target agree on identity ────────────
+
+
+@pytest.mark.parametrize(
+    "url,context",
+    [
+        (
+            "https://dev.azure.com/contoso/Platform/_git/api",
+            {
+                "scm_tool": "Azure Repos",
+                "organization": "contoso",
+                "project": "Platform",
+                "repository": "api",
+            },
+        ),
+        (
+            "https://contoso.visualstudio.com/Platform/_git/api",
+            {
+                "scm_tool": "VSTS",
+                "organization": "Contoso",
+                "project": "platform",
+                "repository": "API",
+            },
+        ),
+        (
+            "https://github.com/acme/app.git",
+            {"scm_tool": "GHEC", "organization": "acme", "repository": "app"},
+        ),
+    ],
+)
+def test_given_an_isst_repository_url_when_targeted_then_its_identity_matches_the_avit_target(
+    url, context
+):
+    from threatlint import isst
+
+    def identity(item):
+        return (
+            item["scm"],
+            item["organization"].casefold(),
+            item["project"].casefold(),
+            item["name"].casefold(),
+            item["branch"],
+        )
+
+    from_url = sn.repository_target({**isst._repo_url(url), "branch": "main"})
+    from_avit = sn.repository_target({**context, "branch": "main"})
+    assert identity(from_url) == identity(from_avit)
+
+
+# ── Import cost ─────────────────────────────────────────────────────────────
+
+
+def test_given_a_fresh_interpreter_when_the_cli_and_the_fix_pr_module_load_then_no_login_or_publisher_module_loads():
+    code = (
+        "import re, sys\n"
+        "pattern = re.compile(r'threatlint\\.(\\w+_login|github_repository|avit_\\w+_pr|avit_gitlab_mr)$')\n"
+        "import threatlint.cli\n"
+        "first = sorted(m for m in sys.modules if pattern.match(m))\n"
+        "import threatlint.avit_pr\n"
+        "second = sorted(m for m in sys.modules if pattern.match(m))\n"
+        "print(first, second)\n"
+    )
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "PYTHONPATH": src},
+        timeout=120,
+    )
+    assert result.stdout.strip() == "[] []"
