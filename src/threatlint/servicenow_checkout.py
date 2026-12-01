@@ -20,24 +20,6 @@ from threatlint.kernel import transport
 _ADO_ORG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,49}")
 _ADO_NAME = re.compile(r"[^/\\:*?\"<>|#%&\x00-\x1f]{1,64}")
 _GH_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
-_BB_WORKSPACE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?")
-_BB_SLUG = re.compile(r"[A-Za-z0-9_.-]{1,128}")
-_BB_PROJECT = re.compile(r"~?[A-Za-z0-9_.-]{1,128}")
-# ServiceNow SCM Tool values for GitLab: GitLab.com, a Self-Managed/Dedicated instance, or whichever one is configured.
-_GITLAB_COM = ("gitlab.com", "gitlab saas", "gitlab cloud")
-_GITLAB_SELF_MANAGED = (
-    "gitlab self-managed",
-    "gitlab self managed",
-    "gitlab selfmanaged",
-    "gitlab dedicated",
-    "gitlab server",
-    "gitlab enterprise",
-    "gitlab ee",
-    "gitlab on-premises",
-    "gitlab on-prem",
-    "gitlab onprem",
-)
-_GITLAB_ANY = ("gitlab", "gl")
 # git check-ref-format restrictions; commands run without a shell.
 _BRANCH = re.compile(
     r"(?!-)(?!.*\.\.)(?!.*//)(?!.*@\{)(?!.*\.lock$)[^\x00-\x20\x7f~^:?*\[\\]{1,250}(?<![./])"
@@ -261,149 +243,15 @@ def repository_target(context: dict[str, str], *, error_type) -> dict[str, str]:
     branch = re.sub(r"^refs/heads/", "", context.get("branch", "").strip())
     if branch and not _BRANCH.fullmatch(branch):
         raise error_type(f"The AVIT branch is not a valid branch name: {branch[:80]}")
-    if tool in ("ado", "azure devops", "azuredevops", "azure repos", "vsts", "tfs"):
-        if not (
-            _ADO_ORG.fullmatch(org) and _ADO_NAME.fullmatch(project) and _ADO_NAME.fullmatch(repo)
-        ):
-            raise error_type(
-                "The AVIT needs a valid Organization Name, Project Name, and Repository for Azure DevOps"
-            )
-        quote = lambda value: urllib.parse.quote(value, safe="")
-        url = f"https://dev.azure.com/{quote(org)}/{quote(project)}/_git/{quote(repo)}"
-        return {
-            "scm": "azure-devops",
-            "clone_url": url,
-            "web_url": url,
-            "branch": branch,
-            "name": repo,
-            "organization": org,
-            "project": project,
-        }
-    if tool in (
-        "github",
-        "gh",
-        "github enterprise",
-        "github enterprise cloud",
-        "ghec",
-        "github enterprise server",
-        "ghes",
-    ):
-        owner = org or project
-        if not (_GH_NAME.fullmatch(owner) and _GH_NAME.fullmatch(repo)):
-            raise error_type("The AVIT needs a valid Organization Name and Repository for GitHub")
-        from threatlint.github_repository import GitHubAppError, endpoints
+    from threatlint.scm import registry  # noqa: PLC0415 - kept off the CLI start-up path
 
-        try:
-            origin = endpoints()["web_url"]
-        except GitHubAppError as exc:
-            raise error_type(str(exc)) from None
-        return {
-            "scm": "github",
-            "clone_url": f"{origin}/{owner}/{repo}.git",
-            "web_url": f"{origin}/{owner}/{repo}",
-            "branch": branch,
-            "name": repo,
-            "organization": owner,
-            "project": "",
-        }
-    if tool in ("bitbucket", "bitbucket cloud", "bitbucket.org", "bb"):
-        workspace = org or project
-        if not (_BB_WORKSPACE.fullmatch(workspace) and _BB_SLUG.fullmatch(repo)):
-            raise error_type(
-                "The AVIT needs a valid workspace (Organization Name) and Repository for Bitbucket Cloud"
-            )
-        web = f"https://bitbucket.org/{workspace}/{repo}"
-        return {
-            "scm": "bitbucket",
-            "clone_url": f"{web}.git",
-            "web_url": web,
-            "branch": branch,
-            "name": repo,
-            "organization": workspace,
-            "project": "",
-        }
-    if tool in (
-        "bitbucket server",
-        "bitbucket data center",
-        "bitbucket dc",
-        "bitbucket datacenter",
-        "stash",
-    ):
-        from threatlint import bitbucket_login  # noqa: PLC0415
-
-        try:
-            # The Organization Name may carry the server URL; otherwise the one configured server is used.
-            base = (
-                bitbucket_login.normalize_base(org)
-                if org.lower().startswith("https://")
-                else bitbucket_login.server_base()
-            )
-        except bitbucket_login.BitbucketLoginError as exc:
-            raise error_type(str(exc)) from None
-        key = project or ("" if org.lower().startswith("https://") else org)
-        if not (_BB_PROJECT.fullmatch(key) and _BB_SLUG.fullmatch(repo)):
-            raise error_type(
-                "The AVIT needs a valid Project Name (project key) and Repository for Bitbucket Data Center"
-            )
-        quote = lambda value: urllib.parse.quote(value, safe="")
-        return {
-            "scm": "bitbucket-server",
-            "clone_url": f"{base}/scm/{quote(key.lower())}/{quote(repo)}.git",
-            "web_url": f"{base}/projects/{quote(key)}/repos/{quote(repo)}",
-            "branch": branch,
-            "name": repo,
-            "organization": base,
-            "project": key,
-        }
-    if tool in _GITLAB_COM + _GITLAB_SELF_MANAGED + _GITLAB_ANY:
-        return _gitlab_target(tool, org, project, repo, branch, error_type=error_type)
+    spec = registry.for_tool(tool)
+    if spec is not None:
+        return spec.build_target(tool, org, project, repo, branch, error_type=error_type)
     raise error_type(
         f"Unsupported or missing SCM Tool on the AVIT: {context.get('scm_tool') or 'not set'} "
         "(Azure DevOps, GitHub, Bitbucket Cloud, Bitbucket Data Center and GitLab are supported)"
     )
-
-
-def _gitlab_target(
-    tool: str, org: str, project: str, repo: str, branch: str, *, error_type
-) -> dict[str, str]:
-    """GitLab project from the Organization Name (group path, or the instance's https:// base URL with the group in
-    Project Name) and the Repository (project path, relative to the group or its full path_with_namespace)."""
-    from threatlint import gitlab_login  # noqa: PLC0415
-
-    explicit = org.lower().startswith("https://")
-    try:
-        if explicit:
-            base = gitlab_login.normalize_base(org)
-        elif tool in _GITLAB_COM:
-            base = gitlab_login.DEFAULT_BASE
-        elif tool in _GITLAB_SELF_MANAGED:
-            base = gitlab_login.server_base()
-        else:
-            base = gitlab_login.default_base()
-    except gitlab_login.GitLabLoginError as exc:
-        raise error_type(str(exc)) from None
-    if tool in _GITLAB_COM and base != gitlab_login.DEFAULT_BASE:
-        raise error_type(
-            "A GitLab.com AVIT cannot name another GitLab instance; set SCM Tool to GitLab Self-Managed"
-        )
-    namespace = (project if explicit else org or project).strip("/")
-    path = repo.strip("/")
-    if namespace and not path.lower().startswith(namespace.lower() + "/"):
-        path = f"{namespace}/{path}"
-    if not gitlab_login.valid_project_path(path):
-        raise error_type(
-            "The AVIT needs a valid GitLab group path (Organization Name) and project (Repository)"
-        )
-    group, name = path.rsplit("/", 1)
-    return {
-        "scm": "gitlab",
-        "clone_url": f"{base}/{path}.git",
-        "web_url": f"{base}/{path}",
-        "branch": branch,
-        "name": name,
-        "organization": base,
-        "project": group,
-    }
 
 
 def sparse_clone(git, target, directory, file_path, env, *, error_type):
