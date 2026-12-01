@@ -139,6 +139,169 @@ describe('Feature: Saved-token CLI commands own their providers', () => {
   );
 });
 
+describe('Feature: Saved-token status rows are parsed per provider', () => {
+  const savedRowsFull = rows => rows.filter(row => row.source === 'Saved token');
+
+  it(
+    'Scenario: Given bitbucket status rows with valid and invalid workspaces and long emails, when ' +
+      'listing, then only valid workspaces read a token, an email over 254 characters is dropped ' +
+      'and each row shows bitbucket.org with the lowercased workspace',
+    async t => {
+      const long = `${'d'.repeat(242)}@example.test`;
+      const routes = savedTokenRoutes(t, {
+        status: {
+          bitbucket: [
+            { provider: 'bitbucket', workspace: '' },
+            { provider: 'bitbucket', workspace: '-acme' },
+            { provider: 'bitbucket', workspace: 'a/b' },
+            { provider: 'bitbucket', workspace: 'w'.repeat(64) },
+            { provider: 'bitbucket', workspace: 7 },
+            { provider: 'bitbucket', baseUrl: 'https://bb.example' },
+            { provider: 'bitbucket', workspace: 'Fit_Ws-1', email: long.slice(1) },
+            { provider: 'bitbucket', workspace: 'Wide', email: `d${long}` },
+            { provider: 'bitbucket', workspace: 'Odd', email: 42 },
+          ],
+        },
+      });
+      const rows = await routes.facade.list();
+      assert.deepEqual(tokenCommands(routes.commands), [
+        'bitbucket token --workspace Fit_Ws-1',
+        'bitbucket token --workspace Wide',
+        'bitbucket token --workspace Odd',
+      ]);
+      assert.deepEqual(savedRowsFull(rows), [
+        {
+          id: 'saved:bitbucket:fit_ws-1',
+          provider: 'bitbucket',
+          account: 'fit_ws-1',
+          label: 'Bitbucket · fit_ws-1',
+          host: 'bitbucket.org',
+          source: 'Saved token',
+          connected: false,
+          reason: 'saved token could not be read',
+        },
+        {
+          id: 'saved:bitbucket:wide',
+          provider: 'bitbucket',
+          account: 'wide',
+          label: 'Bitbucket · wide',
+          host: 'bitbucket.org',
+          source: 'Saved token',
+          connected: false,
+          reason: 'saved token could not be read',
+        },
+        {
+          id: 'saved:bitbucket:odd',
+          provider: 'bitbucket',
+          account: 'odd',
+          label: 'Bitbucket · odd',
+          host: 'bitbucket.org',
+          source: 'Saved token',
+          connected: false,
+          reason: 'saved token could not be read',
+        },
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given an email of 254 characters and one of 255, when their tokens are read and ' +
+      'connected, then the first is forwarded and the second connects without an email',
+    async t => {
+      const fits = `${'d'.repeat(241)}@example.test`;
+      const routes = savedTokenRoutes(t, {
+        status: {
+          bitbucket: [
+            { provider: 'bitbucket', workspace: 'fit', email: fits },
+            { provider: 'bitbucket', workspace: 'wide', email: `d${fits}` },
+          ],
+        },
+        tokens: {
+          'bitbucket token --workspace fit': 'a'.repeat(40),
+          'bitbucket token --workspace wide': 'b'.repeat(40),
+        },
+      });
+      await routes.facade.list();
+      assert.equal(fits.length, 254);
+      assert.deepEqual(routes.connects, [
+        { provider: 'bitbucket', token: 'a'.repeat(40), organization: 'fit', email: fits },
+        { provider: 'bitbucket', token: 'b'.repeat(40), organization: 'wide' },
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given Data Center and GitLab rows with http, malformed, oversized, non-string and ' +
+      'https base URLs, when listing, then only the https rows read a token, with the base URL ' +
+      'as saved and the lowercased host as account and host',
+    async t => {
+      const oversized = `https://big.example/${'p'.repeat(493)}`;
+      const odd = ['http://plain.example', 'not a url', oversized, 42, null, 'ftp://files.example'];
+      const routes = savedTokenRoutes(t, {
+        status: {
+          bitbucket: [
+            ...odd.map(baseUrl => ({ provider: 'bitbucket-server', baseUrl })),
+            {
+              provider: 'bitbucket-server',
+              baseUrl: 'https://BB.Example:8443/ctx',
+              workspace: 'x',
+            },
+          ],
+          gitlab: [
+            ...odd.map(baseUrl => ({ provider: 'gitlab', baseUrl })),
+            { provider: 'gitlab', baseUrl: 'https://GL.example/' },
+          ],
+        },
+      });
+      const rows = await routes.facade.list();
+      assert.equal(oversized.length, 513);
+      assert.deepEqual(tokenCommands(routes.commands), [
+        'bitbucket token --base-url https://BB.Example:8443/ctx',
+        'gitlab token --base-url https://GL.example/',
+      ]);
+      assert.deepEqual(savedRowsFull(rows), [
+        {
+          id: 'saved:bitbucket-server:bb.example:8443',
+          provider: 'bitbucket-server',
+          account: 'bb.example:8443',
+          label: 'Bitbucket Data Center · bb.example:8443',
+          host: 'bb.example:8443',
+          source: 'Saved token',
+          connected: false,
+          reason: 'saved token could not be read',
+        },
+        {
+          id: 'saved:gitlab:gl.example',
+          provider: 'gitlab',
+          account: 'gl.example',
+          label: 'GitLab · gl.example',
+          host: 'gl.example',
+          source: 'Saved token',
+          connected: false,
+          reason: 'saved token could not be read',
+        },
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given a bitbucket status that fails or prints no JSON and a gitlab status that ' +
+      'works, when listing, then the gitlab rows are still read',
+    async t => {
+      const routes = savedTokenRoutes(t, {
+        status: { gitlab: [{ provider: 'gitlab', baseUrl: 'https://gl.example' }] },
+      });
+      const rows = await routes.facade.list();
+      assert.deepEqual(statusCommands(routes.commands), [
+        'ado status --json',
+        'bitbucket status --json',
+        'gitlab status --json',
+      ]);
+      assert.deepEqual(savedRows(rows), ['saved:gitlab:gl.example']);
+    },
+  );
+});
+
 const SOURCES = path.join(__dirname, '..', 'lib', 'routes', 'sources.cjs');
 /** sources.cjs with a `gitea` saved-token CLI half added: its status is read and its rows parse, nothing else. */
 function halfAddedCommand(edits = []) {
