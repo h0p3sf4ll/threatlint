@@ -21,7 +21,9 @@ const { createRateLimiter } = require('./lib/gateway/rate-limits.cjs');
 const { createLiveSessions } = require('./lib/gateway/live-sessions.cjs');
 const { registerMemberRoutes } = require('./lib/gateway/member-routes.cjs');
 
-const PUBLIC = path.join(__dirname, 'public');
+// The install's web/ folder: the sign-in pages and the packaged Auth0 SPA SDK are served from here.
+const webRoot = __dirname;
+const PUBLIC = path.join(webRoot, 'public');
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
 function webOrigin(value) {
@@ -366,7 +368,7 @@ function createWebApp(options = {}) {
   app.use('/auth', (_req, res) => res.status(404).json({ error: 'Unknown account route' }));
   app.get('/vendor/auth0-spa-js.js', (_req, res) =>
     res.sendFile(
-      path.join(__dirname, 'node_modules/@auth0/auth0-spa-js/dist/auth0-spa-js.production.js'),
+      path.join(webRoot, 'node_modules/@auth0/auth0-spa-js/dist/auth0-spa-js.production.js'),
       SEND_FILE,
     ),
   );
