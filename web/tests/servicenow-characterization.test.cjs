@@ -397,3 +397,71 @@ describe('Feature: an unreadable attachment list stops the report replacement', 
     assert.deepEqual(uploads(calls), []);
   });
 });
+
+const LIMIT = 8 * 1024 * 1024;
+const SCOPE = { type: 'avits', avits: [AVIT] };
+/** A metrics read whose AVIT page is `page`; the token reply is `token`. */
+const metricsWith = (calls, page, token = { access_token: 'fixture-token' }) =>
+  sn.fetchAvitMetrics(CREDS, {
+    scope: SCOPE,
+    now: Date.parse('2026-06-01T00:00:00Z'),
+    fetchImpl: async url => {
+      calls.push(url);
+      return url.endsWith('/oauth_token.do') ? reply(token) : page();
+    },
+  });
+const tooLarge = error => {
+  assert.equal(error.message, 'ServiceNow AVIT metrics page is too large');
+  assert.equal(error.status, 502);
+  return true;
+};
+
+describe('Feature: the ServiceNow transport bounds token and page replies', () => {
+  it('Scenario: Given a token reply without an access token, when AVITs are read, then it fails with 502 before any table request', async () => {
+    const calls = [];
+    await assert.rejects(
+      metricsWith(calls, () => assert.fail('no page is read'), { token_type: 'Bearer' }),
+      error => {
+        assert.equal(
+          error.message,
+          'ServiceNow did not issue an access token (client-credentials grant may be disabled)',
+        );
+        assert.equal(error.status, 502);
+        return true;
+      },
+    );
+    assert.deepEqual(calls, [`${INSTANCE}/oauth_token.do`]);
+  });
+
+  it('Scenario: Given a page that announces a body over 8 MiB, when metrics are read, then it is too large and the body is never read', async () => {
+    const page = () => ({
+      ok: true,
+      status: 200,
+      headers: { get: name => (name === 'content-length' ? String(LIMIT + 1) : null) },
+      json: async () => assert.fail('the body is not read'),
+      text: async () => assert.fail('the body is not read'),
+    });
+    await assert.rejects(metricsWith([], page), tooLarge);
+  });
+
+  it('Scenario: Given a page that offers only text, when metrics are read, then a body over 8 MiB is too large and a small one is parsed', async () => {
+    const textPage = body => () => ({
+      ok: true,
+      status: 200,
+      headers: { get: name => (name === 'x-total-count' ? '1' : null) },
+      json: async () => assert.fail('json() is not used when text() exists'),
+      text: async () => body,
+    });
+    await assert.rejects(metricsWith([], textPage('x'.repeat(LIMIT + 1))), tooLarge);
+    const row = {
+      sys_id: { value: SYS_ID },
+      number: { value: AVIT, display_value: AVIT },
+      sys_created_on: { value: '2026-01-01 00:00:00' },
+    };
+    const synced = await metricsWith([], textPage(JSON.stringify({ result: [row] })));
+    assert.deepEqual(
+      synced.items.map(item => item.id),
+      [AVIT],
+    );
+  });
+});
