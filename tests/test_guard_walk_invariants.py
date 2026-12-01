@@ -542,6 +542,21 @@ def test_given_a_junction_to_the_root_itself_when_walked_then_it_is_not_entered(
 
 
 @_WINDOWS_ONLY
+def test_given_a_junction_reached_through_a_junction_that_leads_above_its_holder_when_walked_then_it_is_not_entered(
+    tmp_path,
+):
+    root = tmp_path / "root"
+    _write(root / "app.py")
+    _write(root / "node_modules" / "x" / "y" / "inner.py")
+    _write(root / "node_modules" / "other.py")
+    _junction(root / "j", root / "node_modules" / "x")
+    # Never walked as an ordinary folder (node_modules is skipped), so only the holder rule keeps it out.
+    _junction(root / "node_modules" / "x" / "y" / "k", root / "node_modules")
+
+    assert _relative(root, _walked(root)) == ["app.py", "j/y/inner.py"]
+
+
+@_WINDOWS_ONLY
 def test_given_two_junctions_to_one_folder_inside_the_root_when_walked_then_neither_is_entered(
     tmp_path,
 ):
