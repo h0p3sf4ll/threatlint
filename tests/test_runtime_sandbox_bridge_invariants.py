@@ -99,3 +99,81 @@ def test_given_a_basic_password_when_echoed_then_the_username_is_kept(tmp_path):
     provider = EchoProvider("visible-user hidden-password")
     result = bridge.run(scan_config(tmp_path, auth), provider=provider)
     assert bodies(result) == [f"visible-user {REDACTED}"]
+
+
+class ScriptedProvider(EchoProvider):
+    """Answers the probe with fixed responses (the same list whatever was requested)."""
+
+    def __init__(self, responses):
+        super().__init__("")
+        self.responses = responses
+
+    def probe(self, state, requests):
+        return json.loads(json.dumps(self.responses))
+
+
+def test_given_a_one_character_credential_when_the_bridge_runs_then_the_result_no_longer_parses(
+    tmp_path,
+):
+    # Defect, pinned as it is today: the replacement runs over serialized JSON, so the credential '1' rewrites
+    # the status number 201 into text and the redacted JSON no longer parses.
+    responses = [{"id": "0", "status": 201, "headers": [], "body": "created"}]
+    auth = {"type": "api-key", "name": "X-Key", "value": "1", "location": "header"}
+    with pytest.raises(ValueError):
+        bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
+
+
+@pytest.mark.parametrize("password", ["status", "body"])
+def test_given_a_credential_equal_to_a_response_key_when_the_bridge_runs_then_the_key_is_rewritten(
+    tmp_path, password
+):
+    # Defect, pinned as it is today: a development password that equals a key ('status', 'body') renames that
+    # key, so the response loses its status (and is read as failed) or its body.
+    responses = [{"id": "0", "status": 200, "headers": [], "body": "ok"}]
+    auth = {"type": "basic", "username": "dev", "password": password}
+    result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
+    (response,) = result["responses"]
+    assert password not in response
+    assert REDACTED in response
+
+
+# Credentials that need JSON escaping: a double quote, a backslash, and a non-ASCII character built in code.
+ESCAPED = [
+    'quote"synthetic',
+    "back" + chr(0x5C) + "slash-synthetic",
+    "caf" + chr(0xE9) + "-synthetic",
+]
+
+
+@pytest.mark.parametrize("secret", ESCAPED, ids=["quote", "backslash", "non-ascii"])
+def test_given_a_credential_that_needs_json_escaping_when_echoed_then_the_body_and_header_value_are_redacted(
+    tmp_path, secret
+):
+    responses = [
+        {
+            "id": "0",
+            "status": 200,
+            "headers": [["X-Echo", f"saw {secret}"]],
+            "body": f"echo {secret}",
+        }
+    ]
+    auth = {"type": "api-key", "name": "X-Key", "value": secret, "location": "header"}
+    result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
+    assert result["responses"] == [
+        {
+            "id": "0",
+            "status": 200,
+            "headers": [["X-Echo", f"saw {REDACTED}"]],
+            "body": f"echo {REDACTED}",
+        }
+    ]
+    assert secret not in json.dumps(result, ensure_ascii=False)
+
+
+def test_given_a_response_id_that_contains_the_credential_when_the_bridge_runs_then_the_id_is_redacted(
+    tmp_path,
+):
+    responses = [{"id": "id-token-synthetic-0", "status": 200, "headers": [], "body": "ok"}]
+    auth = {"type": "bearer", "token": "token-synthetic"}
+    result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
+    assert [response["id"] for response in result["responses"]] == [f"id-{REDACTED}-0"]
