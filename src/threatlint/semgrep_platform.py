@@ -643,8 +643,6 @@ class _Tuning:
 
     kind: str
     original_rule: str
-    target_file: str
-    line: int | None
     token: str = field(repr=False)
     dep: dict
     project: str | None
@@ -658,9 +656,7 @@ class _Tuning:
         return {"project": self.project} if self.project is not None else {}
 
 
-def _start_tuning(
-    kind, original_rule, target_file, line, token, dep, out, *, project, verified_finding
-) -> _Tuning:
+def _start_tuning(kind, original_rule, token, dep, out, *, project, verified_finding) -> _Tuning:
     """Read the live tuning and, for Unified policies, choose the exact snapshot and original to switch."""
     scope = {"project": project} if project is not None else {}
     already = existing_tuning(token, dep, kind, original_rule, **scope)
@@ -673,9 +669,7 @@ def _start_tuning(
             )
         elif any(item.get("unified") for item in already):
             raise SemgrepError("Unified policies changed during tuning; prepare a new proposal")
-    return _Tuning(
-        kind, original_rule, target_file, line, token, dep, project, out, already, unified
-    )
+    return _Tuning(kind, original_rule, token, dep, project, out, already, unified)
 
 
 def _confirm_live_coverage(t: _Tuning, live_path: str) -> list[dict]:
@@ -807,8 +801,6 @@ def tune_rule(
     t = _start_tuning(
         kind,
         original_rule,
-        target_file,
-        line,
         token,
         dep,
         out,
