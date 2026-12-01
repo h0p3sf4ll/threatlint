@@ -2,6 +2,7 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { loadPatched } = require('./helpers/patched-module.cjs');
 const { TOKEN, SERVER, json, world } = require('./helpers/scm-fixture.cjs');
@@ -173,4 +174,62 @@ describe('Feature: A custom host clone URL stays under the base URL and its cont
       },
     );
   }
+});
+
+/**
+ * scm.cjs whose listing skips the clone URL check and whose GitHub normalizer builds its clone URL on a foreign host,
+ * so only the check repeated in checkout stands between that URL and Git. allocations counts repository directories.
+ */
+function checkoutOnlyScm() {
+  const scm = loadPatched(
+    SCM,
+    [
+      [
+        '  assertOwned(connection, repo.cloneUrl);\n  return Object.freeze(repo);',
+        '  return Object.freeze(repo);',
+      ],
+    ],
+    {
+      requires: {
+        [GITHUB]: loadPatched(GITHUB, [
+          [
+            '    cloneUrl: `${webUrl}.git`,\n    owner,',
+            '    cloneUrl: `https://evil.example/${name}.git`,\n    owner,',
+          ],
+        ]),
+      },
+    },
+  );
+  const counted = { allocations: 0 };
+  counted.createSourceManagers = options =>
+    scm.createSourceManagers({
+      ...options,
+      createRepositoryDirectory: prefix => {
+        counted.allocations++;
+        return options.createRepositoryDirectory(prefix);
+      },
+    });
+  return counted;
+}
+
+describe('Feature: Checkout refuses a foreign clone URL before any lookup or directory', () => {
+  it(
+    'Scenario: Given a repository whose clone URL is on a foreign host, when it is checked out, ' +
+      'then SCM_INVALID_RESPONSE is thrown before any name lookup, directory or Git run',
+    async t => {
+      const scm = checkoutOnlyScm();
+      const { manager, executions, lookups, root } = world(t, {
+        createSourceManagers: scm.createSourceManagers,
+      });
+      const { id } = await manager.connect({ provider: 'github', token: TOKEN });
+      const [repo] = (await manager.repositories(id)).repositories;
+      await assert.rejects(manager.checkout(id, { repositoryId: repo.id }), {
+        code: 'SCM_INVALID_RESPONSE',
+      });
+      assert.deepEqual(lookups, []);
+      assert.equal(scm.allocations, 0);
+      assert.deepEqual(fs.readdirSync(root), []);
+      assert.deepEqual(executions, []);
+    },
+  );
 });

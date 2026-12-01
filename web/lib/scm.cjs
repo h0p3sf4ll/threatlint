@@ -1047,6 +1047,8 @@ function createSourceManagers(options = {}) {
       );
       assertNonsecret(connection, branch);
       const expectedCommit = await confirmBranch(connection, repo, branch);
+      // Checked again before any name lookup or directory, so a refused clone URL causes neither.
+      assertOwned(connection, repo.cloneUrl);
       const cloneUrl = new URL(repo.cloneUrl);
       const host = cloneUrl.hostname;
       const addresses = await deadline(connection, API_TIMEOUT_MS, signal =>
@@ -1063,7 +1065,6 @@ function createSourceManagers(options = {}) {
         throw failure('SCM_STORAGE_UNAVAILABLE');
       }
       const repoPath = path.join(tempDir, 'repository');
-      assertOwned(connection, repo.cloneUrl);
       // Git over HTTPS: a header scoped to the clone URL, never a URL credential.
       const authorization = adapter.gitAuthorization(connection);
       const env = gitEnvironment(tempDir, resolve, repo.cloneUrl, authorization);
