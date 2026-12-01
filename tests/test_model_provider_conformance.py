@@ -212,6 +212,50 @@ def test_given_the_run_context_source_when_scanned_then_the_resolver_table_is_ne
     assert [node.attr for node in reads] == []
 
 
+@pytest.fixture
+def recorded_runners(monkeypatch):
+    calls = []
+    for owner, attribute, kind in (
+        (cli, "_run_agent", "chat"),
+        (cli, "_run_claude_api", "messages"),
+        (cli, "_run_responses_agent", "responses"),
+        (claude_code, "run_agent", "claude-code"),
+        (codex_cli, "run_agent", "codex"),
+        (copilot_cli, "run_agent", "copilot"),
+    ):
+        monkeypatch.setattr(
+            owner, attribute, lambda *a, _kind=kind, **k: calls.append((_kind, a, k)) or "# R"
+        )
+    return calls
+
+
+@pytest.mark.parametrize("transport_name", model_providers.TRANSPORTS)
+def test_given_a_row_of_each_transport_when_run_model_dispatches_then_only_that_transports_runner_runs(
+    transport_name, recorded_runners
+):
+    spec = model_providers.ModelProvider(
+        "synthetic", "Synthetic", transport_name, endpoint_path="/path"
+    )
+    cli._run_model(spec, "https://synthetic.example/v1", "m", "s", "u", "/repo", "k", ())
+    assert [call[0] for call in recorded_runners] == [transport_name]
+    kind, positional, kwargs = recorded_runners[0]
+    if kind in model_providers.CLI_TRANSPORTS:
+        assert "api_key" not in kwargs
+    else:
+        assert positional[0] == "https://synthetic.example/v1/path"
+        assert kwargs["api_key"] == "k"
+        assert "access_program" not in kwargs
+
+
+def test_given_a_row_whose_transport_has_no_branch_when_run_model_dispatches_then_it_raises_and_no_runner_runs(
+    recorded_runners,
+):
+    spec = model_providers.ModelProvider("synthetic", "Synthetic", "smtp")
+    with pytest.raises(RuntimeError, match="^No runner for model transport 'smtp'.$"):
+        cli._run_model(spec, "https://synthetic.example/v1", "m", "s", "u", "/repo", "k", ())
+    assert recorded_runners == []
+
+
 @pytest.mark.parametrize("name", list(EXPECTED))
 def test_given_a_row_when_its_label_and_images_flag_are_read_then_only_lmstudio_lacks_a_label(name):
     spec = model_providers.get(name)

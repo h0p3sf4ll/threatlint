@@ -18,7 +18,7 @@ from threatlint.servicenow import (
 )
 from threatlint.skills import agent_prompt
 
-from . import run_context
+from . import model_providers, run_context
 from .agent_runner import (
     _StreamTurn as _StreamTurn,
     _lmstudio_models as _lmstudio_models,
@@ -58,6 +58,58 @@ from .terminal import _green, _red
 
 def _resolve_provider(args: argparse.Namespace) -> tuple[str, str, str] | None:
     return run_context._resolve_provider(args, list_models=_lmstudio_models)
+
+
+def _run_model(
+    spec: model_providers.ModelProvider,
+    base_url: str,
+    model: str,
+    system_prompt: str,
+    user_msg: str,
+    repo_root: str,
+    api_key: str,
+    images,
+    *,
+    daybreak_blue: bool = False,
+) -> str:
+    """Run the row's transport. Runners are looked up by name at call time, so test patches apply; the CLI
+    runners are imported lazily. The endpoint is the resolved base URL plus the row's endpoint path."""
+    endpoint = f"{base_url}{spec.endpoint_path}"
+    if spec.transport == "chat":
+        return _run_agent(
+            endpoint, model, system_prompt, user_msg, repo_root, api_key=api_key, images=images
+        )
+    if spec.transport == "messages":
+        return _run_claude_api(
+            endpoint, model, system_prompt, user_msg, repo_root, api_key=api_key, images=images
+        )
+    if spec.transport == "responses":
+        return _run_responses_agent(
+            endpoint,
+            model,
+            system_prompt,
+            user_msg,
+            repo_root,
+            api_key=api_key,
+            images=images,
+            **({"access_program": spec.access_program} if spec.access_program else {}),
+        )
+    if spec.transport == "claude-code":
+        from threatlint.claude_code import run_agent as run_claude_code  # noqa: PLC0415
+
+        return run_claude_code(system_prompt, user_msg, repo_root, model, images=images)
+    if spec.transport == "codex":
+        from threatlint.codex_cli import run_agent as run_codex  # noqa: PLC0415
+
+        return run_codex(
+            system_prompt, user_msg, repo_root, model, images=images, daybreak_blue=daybreak_blue
+        )
+    if spec.transport == "copilot":
+        from threatlint.copilot_cli import run_agent as run_copilot  # noqa: PLC0415
+
+        return run_copilot(system_prompt, user_msg, repo_root, model, images=images)
+    # No default transport: a row this function does not know reaches no runner.
+    raise RuntimeError(f"No runner for model transport {spec.transport!r}.")
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -149,7 +201,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
         model = _default_run_model(provider, getattr(args, "model", ""))
         if getattr(args, "daybreak_blue", False) and not model:
-            model = "gpt-6-sol"
+            model = model_providers.DAYBREAK_OPENAI_MODEL
         return run_avit_headless(
             args,
             system_prompt,
@@ -186,13 +238,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     except (design_inputs.DesignInputError, OSError) as exc:
         print(_red(f"ERROR: Cannot load design inputs: {exc}"))
         return 1
-    user_msg += design_inputs.context(
-        design, images_as_files=provider in ("claude-code", "codex", "copilot")
-    )
+    spec = model_providers.get(provider)
+    user_msg += design_inputs.context(design, images_as_files=spec.images_as_files)
 
     model = _default_run_model(provider, getattr(args, "model", ""))
     if provider == "codex" and getattr(args, "daybreak_blue", False) and not model:
-        model = "gpt-6-sol"
+        model = model_providers.DAYBREAK_OPENAI_MODEL
     _print_run_header(mode, provider, base_url, model, getattr(args, "target", "") or "")
     for document in design.documents:
         print(
@@ -202,69 +253,17 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"  Design    : {image.name} (image)")
 
     try:
-        if provider == "claude-code":
-            from threatlint.claude_code import run_agent as run_claude_code  # noqa: PLC0415
-
-            output = run_claude_code(
-                system_prompt, user_msg, repo_root, model, images=design.images
-            )
-        elif provider == "codex":
-            from threatlint.codex_cli import run_agent as run_codex  # noqa: PLC0415
-
-            output = run_codex(
-                system_prompt,
-                user_msg,
-                repo_root,
-                model,
-                images=design.images,
-                daybreak_blue=getattr(args, "daybreak_blue", False),
-            )
-        elif provider == "copilot":
-            from threatlint.copilot_cli import run_agent as run_copilot  # noqa: PLC0415
-
-            output = run_copilot(system_prompt, user_msg, repo_root, model, images=design.images)
-        elif provider == "daybreak":
-            output = _run_responses_agent(
-                f"{base_url}/responses",
-                model,
-                system_prompt,
-                user_msg,
-                repo_root,
-                api_key=api_key,
-                images=design.images,
-                access_program="daybreak_blue",
-            )
-        elif provider == "daybreak-bedrock":
-            output = _run_responses_agent(
-                f"{base_url}/responses",
-                model,
-                system_prompt,
-                user_msg,
-                repo_root,
-                api_key=api_key,
-                images=design.images,
-            )
-        elif provider in ("claude", "bedrock"):
-            endpoint = f"{base_url}/messages" if provider == "claude" else base_url
-            output = _run_claude_api(
-                endpoint,
-                model,
-                system_prompt,
-                user_msg,
-                repo_root,
-                api_key=api_key,
-                images=design.images,
-            )
-        else:
-            output = _run_agent(
-                base_url,
-                model,
-                system_prompt,
-                user_msg,
-                repo_root,
-                api_key=api_key,
-                images=design.images,
-            )
+        output = _run_model(
+            spec,
+            base_url,
+            model,
+            system_prompt,
+            user_msg,
+            repo_root,
+            api_key,
+            design.images,
+            daybreak_blue=getattr(args, "daybreak_blue", False),
+        )
     except RuntimeError as exc:
         print(_red(f"\nERROR: {exc}"))
         return 1
