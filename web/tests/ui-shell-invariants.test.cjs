@@ -528,6 +528,65 @@ describe('Feature: attached findings are bounded by type, emptiness and encoded 
     },
   );
 
+  // Defect, pinned as it is today: with a workspace open, refused runtime evidence shows the
+  // refusal but still switches the pipeline to the runtime reviewer and opens the Workbench.
+  it(
+    'Scenario: Given an open workspace, when refused runtime evidence arrives, ' +
+      'then the refusal shows but the pipeline and the view still change',
+    async () => {
+      const f = await bootShell(opened);
+      const views = f.events('threatlint:view');
+      f.node('attachment-name').textContent = IDLE;
+      assert.equal(f.node('pipeline-count').textContent, '3');
+      f.emit('threatlint:runtime-evidence', { name: 'scan.exe', content: 'findings' });
+      assert.equal(f.toast(), REFUSAL);
+      assert.equal(f.node('attachment-name').textContent, IDLE);
+      assert.equal(f.node('pipeline-count').textContent, '1');
+      assert.deepEqual(
+        views.map(detail => detail.view),
+        ['workbench'],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given no open workspace, when valid runtime evidence arrives, ' +
+      'then it is attached, the runtime reviewer is chosen and the toast says so',
+    async () => {
+      const f = await bootShell();
+      const views = f.events('threatlint:view');
+      f.emit('threatlint:runtime-evidence', { name: 'runtime-evidence.json', content: '{}' });
+      assert.equal(f.node('attachment-name').textContent, 'runtime-evidence.json');
+      assert.equal(f.node('pipeline-count').textContent, '1');
+      assert.match(f.toast(), /^Runtime evidence attached\. Open the repository/);
+      assert.deepEqual(
+        views.map(detail => detail.view),
+        ['workbench'],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given the desktop picker returns nothing, when findings are attached, ' +
+      'then no toast shows and the attachment and pipeline are unchanged',
+    async () => {
+      let picks = 0;
+      const selectFindings = async () => {
+        picks += 1;
+        return null;
+      };
+      const f = await bootShell({ ...opened, desktop: { version: '1.0.0', selectFindings } });
+      f.node('attachment-name').textContent = IDLE;
+      f.node('toast').textContent = '';
+      f.node('attach-findings').click();
+      await f.flush();
+      assert.equal(picks, 1);
+      assert.equal(f.toast(), '');
+      assert.equal(f.node('attachment-name').textContent, IDLE);
+      assert.equal(f.node('pipeline-count').textContent, '3');
+    },
+  );
+
   it(
     'Scenario: Given attachments at the limits, when each arrives as evidence, ' +
       'then it is attached under its own name',
