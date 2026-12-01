@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { inspect } = require('node:util');
 const { createPipeline, runModel } = require('../lib/pipeline.cjs');
 const { createConversations } = require('../lib/chat.cjs');
 const { createTwoShellFleet, COLLECTION_SCHEMA } = require('../lib/two-shell-fleet.cjs');
@@ -334,7 +335,7 @@ describe('Feature: runModel also cleans the errors a rejected run carries one le
     assert.equal(cause.message, '401 from gateway: [REDACTED] rejected');
     assert.equal(cause.stack.includes(ENV_KEY), false);
     assert.equal(cause.stack.includes('401 from gateway: [REDACTED] rejected'), true);
-    assert.equal(require('node:util').inspect(error).includes(ENV_KEY), false);
+    assert.equal(inspect(error).includes(ENV_KEY), false);
   });
 
   it('Scenario: Given an AggregateError whose errors each echo the key when the run rejects then each of them has its message and stack redacted', async () => {
@@ -347,7 +348,7 @@ describe('Feature: runModel also cleans the errors a rejected run carries one le
       ['401 from gateway: [REDACTED] rejected', 'bad header [REDACTED]'],
     );
     for (const item of error.errors) assert.equal(item.stack.includes(ENV_KEY), false);
-    assert.equal(require('node:util').inspect(error).includes(ENV_KEY), false);
+    assert.equal(inspect(error).includes(ENV_KEY), false);
   });
 
   it('Scenario: Given a resolved key shorter than 8 characters when the run rejects with it in a cause then the cause is unchanged', async () => {
@@ -368,7 +369,6 @@ describe('Feature: runModel also cleans the errors a rejected run carries one le
   });
 });
 
-const { inspect } = require('node:util');
 /** An error whose cause chain is depth errors long: the outermost wraps the next, the innermost echoes the key. */
 function chain(depth) {
   let error = providerError(ENV_KEY);
@@ -408,6 +408,22 @@ describe('Feature: runModel cleans what util.inspect prints of a rejected run wh
     const deep = causeAt(error, 2);
     assert.equal(deep.message, '401 from gateway: [REDACTED] rejected');
     assert.equal(deep.stack.includes(ENV_KEY), false);
+    assert.equal(inspect(error).includes(ENV_KEY), false);
+  });
+
+  it('Scenario: Given a rejection whose cause is an AggregateError one of whose errors echoes the key when the run rejects then that error is cleaned and util.inspect of the rejection shows no key', async () => {
+    const echoing = new TypeError(`bad header ${ENV_KEY}`);
+    const aggregate = new AggregateError(
+      [new Error('gateway timed out'), echoing],
+      'every gateway failed',
+    );
+    const rejection = new Error('request failed', { cause: aggregate });
+    assert.equal(inspect(rejection).includes(ENV_KEY), true);
+    const error = await rejectedWith(rejection);
+    assert.equal(error, rejection);
+    assert.equal(error.cause, aggregate);
+    assert.equal(echoing.message, 'bad header [REDACTED]');
+    assert.equal(echoing.stack.includes(ENV_KEY), false);
     assert.equal(inspect(error).includes(ENV_KEY), false);
   });
 
