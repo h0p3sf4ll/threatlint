@@ -31,6 +31,8 @@ const MAX_ATTACHMENT = 5 * 1024 * 1024;
 const ATTACHMENT_PREVIEW = 100_000;
 const CONTEXT_BUDGET = 48_000;
 const MAX_SCOPE = 12_000;
+/** How many levels of cause and errors below a rejected run runModel cleans of the resolved key. */
+const MAX_CAUSE_DEPTH = 4;
 /** The adapter for each registry protocol; a protocol not listed here has no runner, and there is no default. */
 const PROTOCOL_RUNNERS = Object.freeze(
   Object.assign(Object.create(null), {
@@ -198,7 +200,6 @@ function runModel({
     // Not cleaned, left as it is: any other property (a response body, headers, custom fields), a string entry of
     // errors, an error deeper than MAX_CAUSE_DEPTH, a rejection that is not an object, a field that refuses the
     // change (a frozen or non-configurable error, at any level) and whatever sits behind a getter that throws.
-    const MAX_CAUSE_DEPTH = 4;
     const clean = target => {
       for (const field of ['message', 'stack', 'cause']) {
         try {
