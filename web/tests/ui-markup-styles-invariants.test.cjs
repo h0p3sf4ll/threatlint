@@ -454,3 +454,69 @@ describe('Feature: every navigation target names a registered view', () => {
     }
   });
 });
+
+describe('Feature: static text that scripts read or overwrite keeps its shape', () => {
+  // The start tag of the element with this id and what follows it, up to the first tag or text.
+  function contentAfter(html, id) {
+    const match = new RegExp(`<[a-z]+\\b[^>]*\\bid="${id}"[^>]*>(\\s*)(.)`).exec(html);
+    assert.ok(match, `index.html has an element with id ${id}`);
+    return match[2];
+  }
+
+  it('Scenario: Given #api-key-label and #onboarding-repo-description when their content is read then it starts with text, which app.js and web-profile.js overwrite through firstChild', () => {
+    const html = readPublic('index.html');
+    for (const id of ['api-key-label', 'onboarding-repo-description']) {
+      assert.notEqual(contentAfter(html, id), '<', `${id} starts with text, not an element`);
+    }
+    assert.match(readPublic('app.js'), /\$\('api-key-label'\)\.firstChild\.textContent =/);
+    assert.match(readPublic('web-profile.js'), /repoDescription\.firstChild\.textContent =/);
+  });
+
+  it('Scenario: Given every option in index.html when its text is read then it has no leading or trailing whitespace and no line break, because app.js shows option.textContent', () => {
+    const options = INDEX.elements.filter(element => element.name === 'option');
+    assert.ok(options.length >= 20, `options: ${options.length}`);
+    for (const option of options) {
+      assert.equal(option.text, option.text.trim(), `option ${attr(option, 'value')}`);
+      assert.doesNotMatch(option.text, /\n/, `option ${attr(option, 'value')}`);
+    }
+  });
+
+  it('Scenario: Given the review scanner containers when read then .scanner-review[data-scanner-tool=dojo] and [=sonar] each exist exactly once', () => {
+    for (const tool of ['dojo', 'sonar']) {
+      const found = INDEX.elements.filter(
+        element =>
+          classes(element).includes('scanner-review') &&
+          attr(element, 'data-scanner-tool') === tool,
+      );
+      assert.equal(found.length, 1, tool);
+    }
+  });
+});
+
+describe('Feature: navigation buttons and their icons', () => {
+  const navIcons = () => INDEX.elements.filter(element => classes(element).includes('nav-icon'));
+  const navItems = () =>
+    INDEX.elements.filter(
+      element => classes(element).includes('nav-item') && has(element, 'data-view'),
+    );
+
+  it('Scenario: Defect, pinned as it is today: Given the sidebar when the nav icons are read then every one is aria-hidden except the Settings icon, whose glyph is announced', () => {
+    const announced = navIcons().filter(icon => attr(icon, 'aria-hidden') !== 'true');
+    assert.equal(navIcons().length, 15);
+    assert.deepEqual(
+      announced.map(icon => attr(icon.parent, 'data-view')),
+      ['settings'],
+    );
+  });
+
+  it('Scenario: Defect, pinned as it is today: Given the sidebar when the nav buttons are read then workbench, reports, agents and skills have no aria-controls and every other one controls its view', () => {
+    const without = navItems()
+      .filter(item => !has(item, 'aria-controls'))
+      .map(item => attr(item, 'data-view'));
+    assert.deepEqual(without, ['workbench', 'reports', 'agents', 'skills']);
+    for (const item of navItems().filter(candidate => has(candidate, 'aria-controls'))) {
+      assert.equal(attr(item, 'aria-controls'), `view-${attr(item, 'data-view')}`);
+      INDEX.byId(attr(item, 'aria-controls'));
+    }
+  });
+});
