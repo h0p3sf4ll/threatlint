@@ -389,19 +389,25 @@ def test_given_semgrep_settings_when_all_engines_run_then_only_semgrep_gets_them
         assert held == (expected if call["name"] == "semgrep" else {})
 
 
-# Defect, pinned as it is today: run_engine runs Trivy for any name that is not mobsf or semgrep.
-def test_given_an_unknown_engine_name_when_run_then_trivy_runs(monkeypatch):
+UNKNOWN_NAMES = ["bogus", "trivyy", "Semgrep", " trivy", "trivy ", "", "MOBSF", "mobsfscan"]
+
+
+@pytest.mark.parametrize("name", UNKNOWN_NAMES)
+def test_given_an_unknown_engine_name_when_run_then_it_is_refused_and_nothing_runs(
+    monkeypatch, name
+):
     fake = _Engines(monkeypatch)
-    engines.run_engine("bogus", "/snapshot")
-    assert [call["args"][:2] for call in fake.calls] == [["trivy", "fs"], ["trivy", "version"]]
+    with pytest.raises(ScannerError) as raised:
+        engines.run_engine(name, "/snapshot", {"platforms": ["android"]})
+    assert str(raised.value) == "Unknown scanner engine"
+    assert fake.calls == []
 
 
-# Defect, pinned as it is today: engine_provenance labels any engine other than semgrep as Trivy.
-def test_given_an_unknown_engine_name_when_provenance_is_read_then_it_is_labelled_trivy():
-    assert engines.engine_provenance("bogus", '{"Version": "1.2.3"}') == {
-        "engineVersion": "1.2.3",
-        "rulePack": {"source": "Trivy built-in checks", **UNRECORDED},
-    }
+@pytest.mark.parametrize("name", UNKNOWN_NAMES)
+def test_given_an_unknown_engine_name_when_provenance_is_read_then_it_is_refused(name):
+    with pytest.raises(ScannerError) as raised:
+        engines.engine_provenance(name, '{"Version": "1.2.3"}')
+    assert str(raised.value) == "Unknown scanner engine"
 
 
 GATE = "Choose semgrep, trivy and/or mobsf; the baseline always runs"

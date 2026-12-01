@@ -243,8 +243,16 @@ def _run(args: list[str], root: str, env: dict):
             process.wait(timeout=10)
 
 
+def _known(engine: str) -> None:
+    """Fail closed: an unknown or misspelled engine never falls through to another engine."""
+    if engine not in ENGINE_EXECUTABLE:
+        raise ScannerError("Unknown scanner engine")
+
+
 def run_engine(engine: str, root: str, profile: dict | None = None):
     from threatlint.tls import tool_env
+
+    _known(engine)
 
     environment = tool_env()
     if engine == "mobsf":
@@ -339,6 +347,7 @@ def run_engine(engine: str, root: str, profile: dict | None = None):
 
 def engine_provenance(engine: str, output: str) -> dict:
     """Retain only non-secret version/database fields from engine-owned output."""
+    _known(engine)
     provenance = {
         "engineVersion": "unrecorded",
         "rulePack": {
