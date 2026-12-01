@@ -333,3 +333,45 @@ def test_given_overlapping_secrets_when_redacted_then_the_whole_overlapping_run_
     # visible head or tail when another one (or another occurrence of itself) overlaps it.
     assert bridge.redact(text, secrets) == expected
     assert bridge.redact(text, list(reversed(secrets))) == expected
+
+
+SPACED_PAIR = base64.b64encode(b"hdr-user:hdr-password-synthetic").decode()
+
+
+@pytest.mark.parametrize(
+    ("auth", "forms"),
+    [
+        (
+            {"type": "basic", "username": "hdr-user", "password": "hdr-password-synthetic"},
+            [SPACED_PAIR, SPACED_PAIR.rstrip("=")],
+        ),
+        (
+            {"type": "headers", "headers": {"Authorization": f"  basic   {SPACED_PAIR}  "}},
+            [SPACED_PAIR, SPACED_PAIR.rstrip("=")],
+        ),
+        (
+            {"type": "headers", "headers": {"authorization": f"BASIC {SPACED_PAIR}"}},
+            [SPACED_PAIR, SPACED_PAIR.rstrip("=")],
+        ),
+        ({"type": "headers", "headers": {"Authorization": "Basic"}}, []),
+        ({"type": "headers", "headers": {"Authorization": "Bearer token-synthetic"}}, []),
+        ({"type": "headers", "headers": {"X-Basic": f"Basic {SPACED_PAIR}"}}, []),
+        ({"type": "bearer", "token": f"Basic {SPACED_PAIR}"}, []),
+        ({"type": "none"}, []),
+    ],
+    ids=[
+        "basic",
+        "spaced",
+        "upper-scheme",
+        "no-pair",
+        "bearer-scheme",
+        "other-header",
+        "bearer",
+        "none",
+    ],
+)
+def test_given_a_profile_when_its_encoded_pairs_are_listed_then_each_basic_form_is_listed_once(
+    auth, forms
+):
+    # A pair without '+' or '/' has the same base64url form, so only the padded and unpadded forms are listed.
+    assert bridge.encoded_pairs(auth) == forms
