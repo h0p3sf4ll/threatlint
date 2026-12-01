@@ -475,6 +475,15 @@ def is_cli(name: str) -> bool:
     return name not in NOT_CLI and (last in {"cli", "__main__"} or last.endswith("_cli"))
 
 
+KERNEL_PACKAGE, KERNEL_MODULES = "threatlint.kernel", frozenset({"threatlint.tls"})
+
+
+def is_kernel(name: str) -> bool:
+    """Kernel leaf: threatlint.tls, the threatlint.kernel package and every module under it, by exact
+    name, so a sibling such as threatlint.tls_pins or threatlint.kernels is not one."""
+    return name in KERNEL_MODULES or name == KERNEL_PACKAGE or name.startswith(f"{KERNEL_PACKAGE}.")
+
+
 # --------------------------------------------------------------------------- specs
 
 
@@ -815,14 +824,32 @@ def test_given_the_model_runner_names_when_classified_then_they_are_not_cli_modu
     assert not is_cli("threatlint.sidekick.clients") and not is_cli("threatlint.dast")
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["threatlint.tls", "threatlint.kernel", "threatlint.kernel.transport", "threatlint.kernel.a.b"],
+)
+def test_given_tls_the_kernel_package_and_its_modules_when_classified_then_each_is_a_kernel_leaf(
+    name,
+):
+    assert is_kernel(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["threatlint.tls_pins", "threatlint.tls.x", "threatlint.kernels", "threatlint.kernel_pins"],
+)
+def test_given_a_name_that_only_starts_like_the_kernel_when_classified_then_it_is_no_kernel_leaf(
+    name,
+):
+    assert not is_kernel(name)
+
+
 # --------------------------------------------------------------------------- the rules over src/threatlint
 #
 # The allowlists below only shrink. An entry that is no longer needed fails as stale and the
 # failure prints the whole replacement block to paste. A module produced by a verbatim split or
 # rename of a member replaces it in the same commit. See docs/development.md, "Layers and the
 # architecture tests".
-
-KERNEL = ("threatlint.kernel", "threatlint.tls")
 
 ALLOWED_CYCLES: tuple[Allowed, ...] = (
     Allowed(
@@ -1013,7 +1040,7 @@ def test_given_every_edge_when_cycles_are_computed_then_each_is_an_allowed_cycle
 def test_given_the_kernel_and_tls_when_their_imports_are_read_then_nothing_from_threatlint_loads(
     graph,
 ):
-    kernel = [name for name in graph.edges if name.startswith(KERNEL)]
+    kernel = [name for name in graph.edges if is_kernel(name)]
     assert {"threatlint.tls", "threatlint.kernel.transport"} <= set(kernel)
     found = [graph.where(name, target) for name in kernel for target in graph.edges[name]]
     assert not found, "Kernel modules import only the standard library:\n" + "\n".join(found)
