@@ -565,14 +565,19 @@ def external_scans(
                     )
                     if completed.returncode != 0:
                         raise ScannerError("Engine exited unsuccessfully")
-                    payload = json.loads(completed.stdout)
+                    try:
+                        payload = json.loads(completed.stdout)
+                    except RecursionError:
+                        # Untrusted output nested deeper than the parser can recurse is invalid output.
+                        raise ScannerError("Engine returned JSON nested too deeply") from None
                     if not isinstance(payload, dict):
                         raise ScannerError("Engine returned an invalid object")
                     try:
                         normalized, excepted = spec.normalize(payload, directory, files)
-                    except AttributeError:
+                    except (AttributeError, ArithmeticError):
                         # Untrusted output whose findings are not the objects the normaliser reads (a str
-                        # or list where an object belongs) fails like any other invalid output.
+                        # or list where an object belongs), or whose line is not a finite number (1e999 and
+                        # Infinity parse to inf, which int() refuses), fails like any other invalid output.
                         raise ScannerError("Engine returned invalid findings") from None
                     findings.extend(normalized)
                     partial = (spec.reports_errors and bool(payload.get("errors"))) or len(

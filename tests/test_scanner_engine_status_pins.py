@@ -331,38 +331,34 @@ def test_given_engine_output_whose_findings_are_not_objects_when_scanned_then_th
 
 
 # Engine stdout that parses to a value the normaliser cannot turn into a finding line: a line number of 1e999 or
-# Infinity (json.loads gives float('inf'), and int() raises OverflowError), or nesting deeper than json.loads
-# can recurse (RecursionError). Raw stdout, so the exact text reaches json.loads.
+# Infinity (json.loads gives float('inf'), which int() refuses), or nesting deeper than json.loads can recurse.
+# Raw stdout, so the exact text reaches json.loads.
 DEEP = "[" * 100000
 ESCAPING = [
     (
         "semgrep",
         '{"results":[{"check_id":"r","path":"a.py","start":{"line":1e999},"extra":{}}]}',
-        OverflowError,
     ),
     (
         "semgrep",
         '{"results":[{"check_id":"r","path":"a.py","start":{"line":Infinity},"extra":{}}]}',
-        OverflowError,
     ),
     (
         "trivy",
         '{"Results":[{"Target":"a.py","Misconfigurations":[{"ID":"m","CauseMetadata":{"StartLine":1e999}}]}]}',
-        OverflowError,
     ),
     (
         "trivy",
         '{"Results":[{"Target":"a.py","Secrets":[{"RuleID":"s","StartLine":1e999}]}]}',
-        OverflowError,
     ),
-    ("semgrep", DEEP, RecursionError),
-    ("trivy", DEEP, RecursionError),
-    ("mobsf", DEEP, RecursionError),
+    ("semgrep", DEEP),
+    ("trivy", DEEP),
+    ("mobsf", DEEP),
 ]
 
 
 @pytest.mark.parametrize(
-    "engine,stdout,error",
+    "engine,stdout",
     ESCAPING,
     ids=[
         "semgrep-line-1e999",
@@ -374,14 +370,25 @@ ESCAPING = [
         "mobsf-deep-nesting",
     ],
 )
-def test_given_engine_output_with_an_infinite_line_or_deep_nesting_when_scanned_then_the_error_escapes(
-    engine, stdout, error
+def test_given_engine_output_with_an_infinite_line_or_deep_nesting_when_scanned_then_that_engine_failed_and_the_others_completed(
+    engine, stdout
 ):
-    # Defect, pinned as it is today: the OverflowError or RecursionError is neither a ValueError nor a TypeError,
-    # so it escapes external_scans and the other engines' results are lost too. The process boundary is faked.
+    # Scanner output is untrusted: a line that is not a finite number, or nesting the parser cannot follow, makes
+    # that engine failed exactly like any other invalid output, and the other engines keep their results.
     payloads = {**PAYLOADS, engine: stdout}
-    with pytest.raises(error):
-        engines.external_scans(MIXED, ALL, which=_present, runner=_runner(payloads))
+    findings, statuses = engines.external_scans(
+        MIXED, ALL, which=_present, runner=_runner(payloads)
+    )
+    others = [one for one in ALL if one != engine]
+    assert [item["source"] for item in findings] == others
+    by_id = {status["id"]: status for status in statuses}
+    assert (by_id[engine]["status"], by_id[engine]["findings"], by_id[engine]["detail"]) == (
+        "failed",
+        0,
+        FAILED,
+    )
+    assert "provenance" not in by_id[engine]
+    assert [by_id[one]["status"] for one in others] == ["completed", "completed"]
 
 
 def test_given_a_non_zero_exit_with_secret_output_when_scanned_then_failed_shows_neither_text():
