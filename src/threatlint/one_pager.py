@@ -832,6 +832,15 @@ def _spaced_width(data: bytes, font: str, size: float, spacing: float) -> float:
     return _width(data, font, size) + spacing * max(0, len(data) - 1)
 
 
+# The facts grid under the bottom line, two rows of three: each label above the page value it names.
+_FACTS = (
+    ("Repository", "repository"),
+    ("Location", "location"),
+    ("Scanner rule", "rule"),
+    ("Suggested owner", "owner"),
+    ("Effort", "effort"),
+    ("Reviewed", "reviewed"),
+)
 _FACT_LINES = {
     "Suggested owner": 4,
     "Effort": 4,
@@ -871,12 +880,14 @@ def _chips(page: dict) -> list[str]:
 def _header(canvas: _Canvas, page: dict) -> float:
     """Draws everything above the two columns and returns the top of the column area."""
     accent, tint = (_GREEN, _GREEN_TINT) if page["false_positive"] else (_RED, _RED_TINT)
+    # Masthead: brand, label and the record identifier above a rule.
     brand, label = _encode("THREATLINT"), _encode("·   FINDING REVIEW SUMMARY")
     canvas.text(_LEFT, _TOP, brand, "B", 7.4, _INK, 1.1)
     canvas.text(_LEFT + _spaced_width(brand, "B", 7.4, 1.1) + 7, _TOP, label, "R", 7.4, _MUTED, 0.7)
     identifier = _encode(page["avit"] or page["id"])
     canvas.text(_PAGE_W - _RIGHT - _width(identifier, "B", 9.0), _TOP - 1, identifier, "B", 9.0)
     canvas.rule(_TOP + 13)
+    # Title: two lines at 17 pt, or up to three at 14.5 pt.
     top = _TOP + 24
     size = 17.0
     title = _wrap(page["title"], "B", size, _WIDTH)
@@ -887,6 +898,7 @@ def _header(canvas: _Canvas, page: dict) -> float:
         canvas.text(_LEFT, top, line, "B", size)
         top += size * 1.22
     top += 6
+    # Verdict row: the disposition badge, then chips that wrap below it at the margin.
     badge = _encode(page["disposition"])
     badge_width = _spaced_width(badge, "B", 9.4, 0.6) + 22
     canvas.rect(_LEFT, top, badge_width, 20, fill=accent)
@@ -901,6 +913,7 @@ def _header(canvas: _Canvas, page: dict) -> float:
         canvas.text(x + 8, top + 6.6, data, "R", 7.8, (0.20, 0.26, 0.23))
         x += width + 7
     top += 31
+    # Bottom line box.
     lines = _bottom_lines(page["bottom_line"])
     height = 24 + len(lines) * 10.2 * 1.38
     canvas.rect(_LEFT, top, _WIDTH, height, fill=tint)
@@ -909,14 +922,8 @@ def _header(canvas: _Canvas, page: dict) -> float:
     for index, line in enumerate(lines):
         canvas.text(_LEFT + 15, top + 20 + index * 10.2 * 1.38, line, "R", 10.2)
     top += height + 12
-    facts = [
-        ("Repository", page["repository"]),
-        ("Location", page["location"]),
-        ("Scanner rule", page["rule"]),
-        ("Suggested owner", page["owner"]),
-        ("Effort", page["effort"]),
-        ("Reviewed", page["reviewed"]),
-    ]
+    # Facts grid.
+    facts = [(name, page[key]) for name, key in _FACTS]
     cell = (_WIDTH - 2 * 16) / 3
     for row in range(2):
         row_height = 0.0

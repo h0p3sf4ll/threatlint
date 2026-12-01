@@ -661,3 +661,15 @@ def test_given_confidence_and_an_evidence_basis_when_chips_are_chosen_then_all_t
 def test_given_a_conservative_default_when_chips_are_chosen_then_the_last_chip_says_so():
     page = {"severity": "MEDIUM", "confidence": "", "basis": "CONSERVATIVE DEFAULT"}
     assert one_pager._chips(page)[-1] == "Conservative default"
+
+
+def test_given_the_facts_grid_when_its_cells_are_listed_then_six_labels_name_their_page_keys():
+    assert one_pager._FACTS == (
+        ("Repository", "repository"),
+        ("Location", "location"),
+        ("Scanner rule", "rule"),
+        ("Suggested owner", "owner"),
+        ("Effort", "effort"),
+        ("Reviewed", "reviewed"),
+    )
+    assert set(one_pager._FACT_LINES) <= {label for label, _key in one_pager._FACTS}
