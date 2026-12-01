@@ -73,8 +73,9 @@ def _run_model(
     daybreak_blue: bool = False,
 ) -> str:
     """Run the row's transport. Runners are looked up by name at call time, so test patches apply; the CLI
-    runners are imported lazily. The endpoint is the resolved base URL plus the row's endpoint path."""
-    endpoint = f"{base_url}{spec.endpoint_path}"
+    runners are imported lazily. The endpoint is the resolved base URL plus the row's endpoint path, and the base
+    URL untouched for a row with none (as main passed it, None included)."""
+    endpoint = f"{base_url}{spec.endpoint_path}" if spec.endpoint_path else base_url
     if spec.transport == "chat":
         return _run_agent(
             endpoint, model, system_prompt, user_msg, repo_root, api_key=api_key, images=images

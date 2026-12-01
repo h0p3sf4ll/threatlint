@@ -426,6 +426,29 @@ def test_given_a_resolver_double_naming_no_registered_provider_when_cmd_run_disp
     assert "sk-synthetic" not in out and "opneai" not in out
 
 
+# A resolved base URL of None (only a resolver double gives one): main passed it to a row with no endpoint path
+# as it is, and formatted it into the endpoint of a row with one ('None/messages'), as these rows keep.
+NONE_BASE_ENDPOINTS = {
+    "lmstudio": None,
+    "openai": None,
+    "gemini": None,
+    "bedrock": None,
+    "claude": "None/messages",
+    "daybreak": "None/responses",
+    "daybreak-bedrock": "None/responses",
+}
+
+
+@pytest.mark.parametrize("provider", list(NONE_BASE_ENDPOINTS))
+def test_given_a_resolved_base_url_of_none_when_cmd_run_dispatches_then_the_endpoint_is_what_main_passed(
+    provider, runners, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(cli, "_resolve_provider", lambda args: (provider, None, "sk-synthetic"))
+    assert cli.cmd_run(_run_argv(provider, tmp_path)) == 0
+    assert len(runners) == 1
+    assert runners[0][1][0] == NONE_BASE_ENDPOINTS[provider]
+
+
 def test_given_claude_code_and_an_explicit_key_when_resolved_then_the_key_is_dropped(capsys):
     assert run_context._resolve_provider(_args("claude-code", api_key="sk-synthetic")) == (
         "claude-code",
