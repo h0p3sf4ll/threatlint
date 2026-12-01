@@ -95,6 +95,37 @@ async function unhandledRejectionsDuring(work) {
   return seen;
 }
 
+/**
+ * A meeting point for count callers: arrive(value) resolves with value once all of them have
+ * arrived, and rejects after the guard if they never do, which is what serial calls do.
+ */
+function barrier(count, guardMs = 2000) {
+  let arrived = 0;
+  let open;
+  let refuse;
+  const gate = new Promise((resolve, reject) => {
+    open = resolve;
+    refuse = reject;
+  });
+  const guard = setTimeout(
+    () => refuse(new Error(`only ${arrived} of ${count} probes started together`)),
+    guardMs,
+  );
+  const release = () => {
+    clearTimeout(guard);
+    open();
+  };
+  return {
+    arrive: async value => {
+      arrived += 1;
+      if (arrived === count) release();
+      await gate;
+      return value;
+    },
+    release,
+  };
+}
+
 /** Runs work with the given variables set (and a fresh decoy home), then clears them again. */
 function withEnv(values, work, settingsEnv = null) {
   useHome(settingsEnv);
@@ -932,7 +963,7 @@ describe('Feature: the settings providers list and effort lookups', () => {
     assert.equal(calls.codex, 2);
   });
 
-  it('Scenario: Given the Claude Code probe throws synchronously when credential sources are listed then it rejects with that error, Codex is not probed, as today, and no rejection is left unhandled', async () => {
+  it('Scenario: Given the Claude Code probe throws synchronously and the Codex probe rejects later when credential sources are listed then it rejects with the Claude Code error, Codex is still probed once, and no rejection is left unhandled', async () => {
     const failure = new Error('claude executable is not readable');
     let codexCalls = 0;
     const unhandled = await unhandledRejectionsDuring(async () => {
@@ -946,14 +977,36 @@ describe('Feature: the settings providers list and effort lookups', () => {
           },
           codexStatus: async () => {
             codexCalls += 1;
-            return { installed: false, loggedIn: false, source: null };
+            await new Promise(resolve => setImmediate(resolve));
+            throw new Error('codex login status failed');
           },
         }),
         error => error === failure,
       );
     });
-    assert.equal(codexCalls, 0);
+    assert.equal(codexCalls, 1);
     assert.deepEqual(unhandled, []);
+  });
+
+  it('Scenario: Given the gh, Claude Code and Codex probes each wait for the other two when credential sources are listed then all three run at the same time and their sources are reported', async () => {
+    const together = barrier(3);
+    try {
+      const sources = await credentialSources({
+        env: {},
+        home: useHome(),
+        run: () => together.arrive({ stdout: '' }),
+        claudeCodeStatus: () => together.arrive({ source: 'claude auth status' }),
+        codexStatus: () =>
+          together.arrive({ installed: true, loggedIn: true, source: 'Codex login (ChatGPT)' }),
+      });
+      // gh answers with no token, so the module's gh token cache stays empty for later scenarios.
+      assert.equal(sources.copilot, null);
+      assert.equal(sources['claude-code'], 'claude auth status');
+      assert.equal(sources.codex, 'Codex login (ChatGPT)');
+      assert.equal(sources.daybreak, 'Codex login (ChatGPT)');
+    } finally {
+      together.release();
+    }
   });
 
   it('Scenario: Given an inherited property name as the provider when an effort is normalised then it is refused like any unknown provider', () => {

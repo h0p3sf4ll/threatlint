@@ -181,15 +181,19 @@ async function resolveKey(
 
 /** Which providers have a credential outside the session, by source label, for the settings UI. */
 async function credentialSources(options = {}) {
-  const entries = await Promise.all(
-    // Every provider with a session key field, in registry order; the keyless CLIs report their own login.
-    KEYED_PROVIDERS.map(async provider => [
-      provider,
-      (await resolveKey(provider, '', options)).source,
-    ]),
-  );
-  const claudeCode = await (options.claudeCodeStatus || require('./claude-code.cjs').status)();
-  const codex = await (options.codexStatus || require('./codex.cjs').status)();
+  // The probes are independent, so they run at the same time. Each starts inside an async function,
+  // so a probe that throws synchronously becomes a rejection that Promise.all handles.
+  const [entries, claudeCode, codex] = await Promise.all([
+    Promise.all(
+      // Every provider with a session key field, in registry order; the keyless CLIs report their own login.
+      KEYED_PROVIDERS.map(async provider => [
+        provider,
+        (await resolveKey(provider, '', options)).source,
+      ]),
+    ),
+    (async () => (options.claudeCodeStatus || require('./claude-code.cjs').status)())(),
+    (async () => (options.codexStatus || require('./codex.cjs').status)())(),
+  ]);
   const sources = Object.fromEntries(entries);
   // This describes an available login, not proof of Daybreak entitlement.
   if (!sources.daybreak && codex.loggedIn) sources.daybreak = codex.source;
