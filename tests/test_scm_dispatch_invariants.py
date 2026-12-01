@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import types
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -536,18 +537,28 @@ def test_given_a_withheld_bitbucket_env_token_when_a_user_message_is_shown_then_
         f"No noninteractive read credential for {target['web_url']}; run `{setup}` first{note}. {hint}"
     )
     stderr = "fatal: Authentication failed for 'https://example.test/x.git/'"
-    assert checkout_failure(stderr, target) == f"{AUTH_TEXTS[target['scm']]} {hint}"
+    failure_message = checkout_failure(stderr, target)
+    assert failure_message == f"{AUTH_TEXTS[target['scm']]} {hint}"
     with pytest.raises(ResolveError) as raised:
         avit_bitbucket_pr.publish(AVIT, {}, tmp_path, dict(target), "", "", [], "", AVIT)
     publish_message = str(raised.value)
     assert publish_message == (
         f"No Bitbucket token is saved for this repository; run `{setup}` with write access{note}. {hint}"
     )
-    assert "bitbucket-synthetic-token" not in publish_message
-    # The AVIT names the server, and AVIT text is untrusted: the hint never repeats it or says to unset the URL.
-    assert "bb.corp.example" not in hint and "unset" not in hint.lower()
-    # No ready-to-run command for the ticket's server anywhere in either message (its web_url names the host).
-    for message in (checkout_message, publish_message):
+    # The withheld hint each message ends with, as the code produced it. The AVIT names the server, and AVIT text
+    # is untrusted: that hint never repeats the target's host or says to unset the URL.
+    host = urllib.parse.urlsplit(target["web_url"]).hostname
+    produced_hints = (
+        checkout_message.split(f" first{note}. ", 1)[1],
+        failure_message.removeprefix(f"{AUTH_TEXTS[target['scm']]} "),
+        publish_message.split(f" with write access{note}. ", 1)[1],
+    )
+    for produced in produced_hints:
+        assert host not in produced and "unset" not in produced.lower()
+    # Neither message carries the token or a ready-to-run command for the ticket's server (its web_url names the
+    # host, which is right: it is the repository the AVIT gave).
+    for message in (checkout_message, failure_message, publish_message):
+        assert "bitbucket-synthetic-token" not in message
         assert f"--base-url {target['organization']}" not in message
 
 
