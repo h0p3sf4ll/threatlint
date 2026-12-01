@@ -1,0 +1,135 @@
+'use strict';
+
+/*
+ * Feature: the Workbench stylesheets define every custom property they use, and nothing reads
+ * them at run time.
+ *
+ * Static guards over web/public/styles.css, platform.css, controls.css and login.css, read with
+ * the CSS reader (helpers/css-reader.cjs). The Workbench page loads all four sheets; login.html
+ * loads login.css alone, whose tokens live on .login-page. Removing an unused token or writing a
+ * literal as a token is safe only while no public script reads computed styles or custom
+ * properties, and while no Workbench page or script puts .login-page on an element: both are
+ * pinned here too.
+ */
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { parseCss } = require('./helpers/css-reader.cjs');
+
+const PUBLIC = path.join(__dirname, '..', 'public');
+const WORKBENCH_SHEETS = ['styles.css', 'platform.css', 'controls.css'];
+const LOGIN_SHEET = 'login.css';
+
+function readPublic(name) {
+  return fs.readFileSync(path.join(PUBLIC, name), 'utf8');
+}
+
+/**
+ * Custom properties of a set of stylesheets: where each is defined ({ property: [selector] }) and
+ * each var() use, with whether it has a fallback.
+ */
+function customProperties(sheets) {
+  const defined = new Map();
+  const used = [];
+  for (const [file, css] of sheets) {
+    for (const rule of parseCss(css).rules) {
+      for (const declaration of rule.declarations) {
+        if (declaration.property.startsWith('--')) {
+          const where = defined.get(declaration.property) || [];
+          defined.set(declaration.property, [...where, rule.selector]);
+        }
+        for (const match of declaration.value.matchAll(/var\((--[\w-]+)\s*(,?)/g)) {
+          used.push({ file, name: match[1], fallback: match[2] === ',', selector: rule.selector });
+        }
+      }
+    }
+  }
+  return { defined, used };
+}
+
+/**
+ * What a guard finds: var() uses with no definition (a fallback does not excuse it), and
+ * definitions no var() uses. scope: the selector every definition must sit on.
+ */
+function tokenProblems(sheets, scope) {
+  const { defined, used } = customProperties(sheets);
+  const undefinedUses = [
+    ...new Set(used.filter(use => !defined.has(use.name)).map(use => `${use.file} ${use.name}`)),
+  ];
+  const usedNames = new Set(used.map(use => use.name));
+  const unused = [...defined.keys()].filter(name => !usedNames.has(name));
+  const misplaced = [...defined]
+    .filter(([, selectors]) => selectors.some(selector => selector !== scope))
+    .map(([name, selectors]) => `${name} on ${selectors.join(', ')}`);
+  return { undefinedUses, unused, misplaced };
+}
+
+const sheetsOf = names => names.map(name => [name, readPublic(name)]);
+
+// Known today, each removed by a later step of the stylesheet package; an entry that no longer
+// holds fails, so the list can only shrink.
+const KNOWN = {
+  undefinedUses: ['styles.css --serif', 'platform.css --surface-2'],
+  unused: ['--accent-dark'],
+  loginUnused: ['--surface', '--border'],
+};
+
+describe('Feature: every custom property the stylesheets use is defined, and every one defined is used', () => {
+  it('Scenario: Given a fixture with an undefined, an unused and a misplaced token when guarded then each is named', () => {
+    const fixture = [
+      ['a.css', ':root{--used:1px;--spare:2px}.a{margin:var(--used);color:var(--missing,red)}'],
+      ['b.css', '.b .c{--local:3px;padding:var(--local)}'],
+    ];
+    assert.deepEqual(tokenProblems(fixture, ':root'), {
+      undefinedUses: ['a.css --missing'],
+      unused: ['--spare'],
+      misplaced: ['--local on .b .c'],
+    });
+  });
+
+  it('Scenario: Given the Workbench stylesheets when guarded then tokens sit on :root and only the known gaps remain', () => {
+    const problems = tokenProblems(sheetsOf(WORKBENCH_SHEETS), ':root');
+    assert.deepEqual(problems.misplaced, []);
+    assert.deepEqual(problems.undefinedUses, KNOWN.undefinedUses);
+    assert.deepEqual(problems.unused, KNOWN.unused);
+  });
+
+  it('Scenario: Given login.css when guarded on its own then its tokens sit on .login-page and only the known gaps remain', () => {
+    // login.html loads login.css alone, so it must define every token it uses.
+    assert.deepEqual(tokenProblems(sheetsOf([LOGIN_SHEET]), '.login-page'), {
+      undefinedUses: [],
+      unused: KNOWN.loginUnused,
+      misplaced: [],
+    });
+  });
+});
+
+describe('Feature: nothing at run time depends on how the stylesheets spell a value', () => {
+  const scripts = fs
+    .readdirSync(PUBLIC)
+    .filter(name => name.endsWith('.js'))
+    .sort();
+
+  it('Scenario: Given the public scripts when read then none reads computed styles, custom properties or the style sheets', () => {
+    assert.ok(scripts.length >= 20);
+    for (const name of scripts) {
+      assert.doesNotMatch(
+        readPublic(name),
+        /getComputedStyle|getPropertyValue|styleSheets|cssRules|computedStyleMap/,
+        name,
+      );
+    }
+  });
+
+  it('Scenario: Given the Workbench page and its scripts when read then none puts .login-page on an element', () => {
+    // login.css redefines the tokens on .login-page; on the Workbench that rule must match nothing.
+    const workbench = readPublic('index.html');
+    const loaded = [...workbench.matchAll(/<script\b[^>]*\bsrc="\/([\w-]+\.js)"/g)].map(m => m[1]);
+    assert.ok(loaded.includes('app.js') && loaded.length >= 20, loaded.join(', '));
+    assert.doesNotMatch(workbench, /login-page/);
+    for (const name of loaded) assert.doesNotMatch(readPublic(name), /login-page/, name);
+    assert.match(readPublic('login.html'), /<body class="login-page">/);
+  });
+});
