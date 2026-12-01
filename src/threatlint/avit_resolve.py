@@ -888,6 +888,7 @@ def run(handler, args) -> int:
     return avit_cli.run(handler, args, remove_checkout=remove_checkout)
 
 
+# Kept only for tests and old imports; production code imports report_family from servicenow_report_names.py.
 def __getattr__(name: str):
     """report_family lives in servicenow_report_names, loaded on first use rather than with --help."""
     if name == "report_family":
