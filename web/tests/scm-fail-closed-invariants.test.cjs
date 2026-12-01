@@ -32,7 +32,7 @@ function halfAddedScm() {
     [
       '  providers: Object.freeze({\n',
       '  providers: Object.freeze({\n' +
-        "    gitea: Object.freeze({ apiOrigin: 'https://gitea.example', gitOrigin: 'https://gitea.example', tokenPermissions: 'read' }),\n",
+        "    'unregistered-example': Object.freeze({ apiOrigin: 'https://unregistered.example', gitOrigin: 'https://unregistered.example', tokenPermissions: 'read' }),\n",
     ],
   ]);
 }
@@ -56,7 +56,7 @@ describe('Feature: A provider the source manager does not implement fails closed
               : undefined,
         });
         await assert.rejects(
-          manager.connect({ provider: 'gitea', token: TOKEN, organization }),
+          manager.connect({ provider: 'unregistered-example', token: TOKEN, organization }),
           error => {
             assert.deepEqual(
               { code: error.code, status: error.status, name: error.name },
