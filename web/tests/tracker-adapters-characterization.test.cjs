@@ -667,6 +667,34 @@ describe('Feature: Destination lock for connections with ticket history', () => 
 });
 
 describe('Feature: Pull cursors are bound to the source scope', () => {
+  it('Scenario: Given a connection and filters, when a pull cursor is made, then its scope is the SHA-256 of the literal field list in today order', () => {
+    const store = createManagementStore(null);
+    const connection = {
+      id: 'c1',
+      provider: 'azure-boards',
+      kind: 'tracker',
+      instance: 'i',
+      baseUrl: 'b',
+      organization: 'o',
+      project: 'p',
+      repository: 'r',
+      issueType: 't',
+      closeState: 's',
+      username: 'not-in-scope',
+    };
+    const filters = { state: 'open', issueType: 't' };
+    const [payload] = store.pullCursor(connection, filters, 5).split('.');
+    const scope = require('node:crypto')
+      .createHash('sha256')
+      .update(JSON.stringify(['c1', 'azure-boards', 'i', 'b', 'o', 'p', 'r', 't', 's', filters]))
+      .digest('hex');
+    assert.deepEqual(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')), {
+      version: 1,
+      scope,
+      position: 5,
+    });
+  });
+
   for (const field of [
     'instance',
     'baseUrl',
