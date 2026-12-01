@@ -84,6 +84,18 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
       tuningReason = '',
       overturned = false;
     const followups = { evidence: 0, patch: 0, tuning: 0 };
+    /** A tuning check that threw or printed invalid output: an untuned close keeps the first confirmed draft. */
+    const tuningFailed = reason => {
+      const failure = tuningFailureAction({
+        hasConfirmedDraft: !!confirmedDraft,
+        draftDisposition: reportDisposition(markdown),
+        reason,
+      });
+      if (failure.action === 'untuned') {
+        confirmedDraft ??= { markdown, count };
+        tuningReason = failure.reason;
+      }
+    };
     for (;;) {
       if (signal.aborted) throw new Error('Cancelled');
       ({ markdown, count } = redactSecrets(
@@ -129,15 +141,7 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
       } catch (error) {
         if (signal.aborted) throw error;
         // Tuning problems never fail the review: a false positive closes without tuning and is logged for repair.
-        const failure = tuningFailureAction({
-          hasConfirmedDraft: !!confirmedDraft,
-          draftDisposition: reportDisposition(markdown),
-          reason: `Semgrep could not check the proposal. ${error.message || ''}`.trim(),
-        });
-        if (failure.action === 'untuned') {
-          confirmedDraft ??= { markdown, count };
-          tuningReason = failure.reason;
-        }
+        tuningFailed(`Semgrep could not check the proposal. ${error.message || ''}`.trim());
         break;
       }
       if (signal.aborted) throw new Error('Cancelled');
@@ -145,15 +149,7 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
       // Kept even when invalid: a status or disposition it names still reaches the saved-report check.
       tuning = read.tuning;
       if (!read.valid) {
-        const failure = tuningFailureAction({
-          hasConfirmedDraft: !!confirmedDraft,
-          draftDisposition: reportDisposition(markdown),
-          reason: read.reason,
-        });
-        if (failure.action === 'untuned') {
-          confirmedDraft ??= { markdown, count };
-          tuningReason = failure.reason;
-        }
+        tuningFailed(read.reason);
         break;
       }
       const next = nextTuningAction({
