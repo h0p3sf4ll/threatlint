@@ -4,6 +4,18 @@ const http = require('node:http');
 const { requiredPermission } = require('../rbac.cjs');
 
 /**
+ * The only worker 101 headers the browser receives: the WebSocket handshake. A worker's Set-Cookie,
+ * Clear-Site-Data, HSTS, CSP, Location or any other header never reaches the browser on an upgrade.
+ */
+const HANDSHAKE_HEADERS = Object.freeze([
+  'upgrade',
+  'connection',
+  'sec-websocket-accept',
+  'sec-websocket-protocol',
+  'sec-websocket-extensions',
+]);
+
+/**
  * The gateway's two proxies to a signed-in profile's worker: forward (HTTP, the last middleware before
  * the error handler) and upgrade (the server's WebSocket upgrade listener). Both lease the worker,
  * check the session and role again after the lease. workerHeaders strips Cookie, Authorization,
@@ -11,7 +23,8 @@ const { requiredPermission } = require('../rbac.cjs');
  * X-Threatlint-Worker, and rewrites Host (and Origin, when the client sent one) to the worker's
  * loopback address. Every other client header, hop-by-hop and proxy headers included, passes
  * through to the worker as it does today (pinned in web/tests/gateway-boundary-pins.test.cjs).
- * A WebSocket is tracked for the tunnel sweep before the worker is leased.
+ * A WebSocket is tracked for the tunnel sweep before the worker is leased, and its 101 reply carries
+ * only the worker's HANDSHAKE_HEADERS.
  * allowed(req) is the gateway's origin guard and origin its own URL.
  */
 function createWorkerProxy({
@@ -169,9 +182,11 @@ function createWorkerProxy({
           lease.release();
           return upstream.destroy();
         }
-        const headers = Object.entries(response.headers).flatMap(([key, value]) =>
-          (Array.isArray(value) ? value : [value]).map(item => `${key}: ${item}`),
-        );
+        const headers = Object.entries(response.headers)
+          .filter(([key]) => HANDSHAKE_HEADERS.includes(key.toLowerCase()))
+          .flatMap(([key, value]) =>
+            (Array.isArray(value) ? value : [value]).map(item => `${key}: ${item}`),
+          );
         socket.write(`HTTP/1.1 101 Switching Protocols\r\n${headers.join('\r\n')}\r\n\r\n`);
         if (upstreamHead.length) socket.write(upstreamHead);
         if (head.length) upstream.write(head);

@@ -485,16 +485,36 @@ describe('Feature: the worker proxy rewrites response headers exactly as today',
     assert.equal(response.headers['x-content-type-options'], 'nosniff');
   });
 
-  it("Scenario: Defect, pinned as it is today: Given a worker 101 reply with Set-Cookie, when the WebSocket upgrade is relayed, then the worker's response headers reach the browser raw, Set-Cookie included", async t => {
-    const gateway = await startGateway(t, {
-      upgradeHeaders: ['Set-Cookie: worker_socket=leak; Path=/', 'X-Worker-Upgrade: kept'],
-    });
-    const alice = await gateway.login('github|alice');
-    const response = await gateway.upgrade('/', { Cookie: alice.cookie, Origin: gateway.origin });
-    assert.equal(response.status, 101);
-    assert.deepEqual(response.headers['set-cookie'], ['worker_socket=leak; Path=/']);
-    assert.equal(response.headers['x-worker-upgrade'], 'kept');
-    assert.equal(response.headers['content-security-policy'], undefined);
+  it('Scenario: Given a worker 101 reply that adds Set-Cookie (one and several), Set-Cookie2, Clear-Site-Data, Strict-Transport-Security, Content-Security-Policy, Location and an unknown header, in several spellings, when the WebSocket upgrade is relayed, then the browser gets only the handshake headers', async t => {
+    const hostile = [
+      ['Set-Cookie: worker_socket=leak; Path=/'],
+      ['set-cookie: worker_a=1; Path=/', 'SET-COOKIE: worker_b=2; Path=/'],
+      ['Set-Cookie2: worker_legacy=1'],
+      ['sEt-CoOkIe2: worker_legacy=2'],
+      ['Clear-Site-Data: "cookies"'],
+      ['CLEAR-SITE-DATA: "*"'],
+      ['Strict-Transport-Security: max-age=0'],
+      ['strict-TRANSPORT-security: max-age=0'],
+      ['Content-Security-Policy: default-src *'],
+      ['content-security-POLICY: default-src *'],
+      ['Location: https://evil.example/'],
+      ['LOCATION: https://evil.example/'],
+      ['X-Worker-Upgrade: kept'],
+    ];
+    for (const upgradeHeaders of hostile) {
+      const gateway = await startGateway(t, { upgradeHeaders });
+      const alice = await gateway.login('github|alice');
+      const response = await gateway.upgrade('/', {
+        Cookie: alice.cookie,
+        Origin: gateway.origin,
+      });
+      assert.equal(response.status, 101, upgradeHeaders.join(' | '));
+      assert.deepEqual(
+        Object.keys(response.headers).sort(),
+        ['connection', 'sec-websocket-accept', 'upgrade'],
+        upgradeHeaders.join(' | '),
+      );
+    }
   });
 
   it("Scenario: Given a browser that offers a subprotocol and per-message deflate, and a worker that negotiates both, when the socket opens through the gateway, then it opens and the worker's Sec-WebSocket-Protocol and Sec-WebSocket-Extensions reach the browser unchanged", async t => {
