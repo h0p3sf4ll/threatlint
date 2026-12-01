@@ -419,8 +419,8 @@ def test_given_runners_without_provenance_when_scanned_then_the_fallback_provena
                     "databases": {},
                 },
             ),
-            # Defect, pinned as it is today: the MobSF fallback (an injected runner that sets no
-            # provenance) labels its rule pack "Trivy built-in checks".
+            # The MobSF fallback (an injected runner that sets no provenance) names mobsfscan's
+            # own rule pack, as mobile.run does.
             _status(
                 "mobsf",
                 "completed",
@@ -429,7 +429,7 @@ def test_given_runners_without_provenance_when_scanned_then_the_fallback_provena
                 platforms=["android"],
                 provenance={
                     "engineVersion": "unrecorded",
-                    "rulePack": {"source": "Trivy built-in checks", **unrecorded},
+                    "rulePack": {"source": "mobsfscan built-in rules", **unrecorded},
                     "reviewedExceptions": 0,
                 },
             ),

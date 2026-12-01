@@ -197,6 +197,7 @@ def test_given_each_adapter_when_it_runs_then_it_calls_only_its_executable_in_th
     assert dict(os.environ) == environ
     assert isinstance(completed.provenance["engineVersion"], str)
     assert set(completed.provenance["rulePack"]) == {"source", "revision", "pinned"}
+    assert completed.provenance["rulePack"]["source"] == spec.rule_pack
 
 
 @pytest.mark.parametrize("name", IDS)

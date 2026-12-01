@@ -451,7 +451,7 @@ MOBSF = EngineSpec(
     id="mobsf",
     categories=("sast",),
     executable="mobsfscan",
-    rule_pack="Trivy built-in checks",
+    rule_pack="mobsfscan built-in rules",
     version_key="Version",
     run=_run_mobsf,
     normalize=_normalize_mobsf,
@@ -569,6 +569,9 @@ def external_scans(
                         if partial
                         else "Scanned the bounded text snapshot; engine matches require review.",
                     )
+                    # The fallback serves only injected runners: every adapter sets provenance.
+                    # Semgrep's version is in its scan output; the others' comes from a version
+                    # call the runner did not make, so it is recorded as unknown.
                     status["provenance"] = getattr(
                         completed,
                         "provenance",
