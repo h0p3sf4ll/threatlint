@@ -211,6 +211,17 @@ def test_given_every_key_env_set_when_cmd_run_dispatches_a_provider_then_only_it
     assert f"  Provider  : {label}\n" in capsys.readouterr().out
 
 
+def test_given_codex_with_daybreak_blue_and_no_model_when_cmd_run_dispatches_then_the_runner_gets_the_daybreak_model_and_flag(
+    runners, monkeypatch, tmp_path
+):
+    _set_keys(monkeypatch)
+    assert cli.cmd_run(_run_argv("codex", tmp_path, "--daybreak-blue")) == 0
+    assert [call[0] for call in runners] == ["codex"]
+    _, positional, kwargs = runners[0]
+    assert positional[2:] == (str(tmp_path), "gpt-6-sol")
+    assert kwargs == {"images": [], "daybreak_blue": True}
+
+
 # provider -> the environment variables its key may come from, and its missing-key refusal.
 OWN_KEYS = {
     "openai": (
