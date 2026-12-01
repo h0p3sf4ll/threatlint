@@ -1044,25 +1044,29 @@ describe('Feature: each credential is replaced in one pass, longest first', () =
     );
   });
 
-  // Two credentials whose occurrences overlap: the short one starts first and ends inside the long one, or the long
-  // one starts first and the short one runs past its end.
-  for (const [label, short, long, echo, today] of [
+  // Two credentials whose occurrences overlap: the short one starts first and ends inside the long one, the long
+  // one starts first and the short one runs past its end, or one credential's occurrences overlap each other.
+  for (const [label, short, long, echo] of [
     [
       'a short credential that ends inside a long one',
       'ab12',
       '12-secret-token-value',
       'ab12-secret-token-value',
-      '<redacted credential>-secret-token-value',
     ],
     [
       'a short credential that starts inside a long one and runs past it',
       'value-zz',
       '12-secret-token-value',
       '12-secret-token-value-zz',
-      '<redacted credential>-zz',
+    ],
+    [
+      'one credential whose two occurrences overlap',
+      'abab-distinct-abab',
+      'abab-distinct-abab',
+      'abab-distinct-abab-distinct-abab',
     ],
   ]) {
-    it(`Scenario: Defect, pinned as it is today: Given ${label} when an event line and the result echo the overlapping text then the rest of one credential is left in clear text`, async () => {
+    it(`Scenario: Given ${label} when an event line and the result echo the overlapping text then the whole overlapping run is one marker`, async () => {
       const { runtime, children } = harness();
       const { id } = await runtime.start(
         config({
@@ -1073,8 +1077,8 @@ describe('Feature: each credential is replaced in one pass, longest first', () =
       children[0].stdout.emit('data', line({ stage: `saw ${echo} end` }));
       complete(children[0], result({ isolation: `saw ${echo} end` }));
       const scan = runtime.get(id);
-      assert.equal(scan.events[0].message, `saw ${today} end`);
-      assert.equal(scan.coverage.isolation, `saw ${today} end`);
+      assert.equal(scan.events[0].message, 'saw <redacted credential> end');
+      assert.equal(scan.coverage.isolation, 'saw <redacted credential> end');
     });
   }
 

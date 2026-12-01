@@ -54,23 +54,45 @@ function scopeSecrets(scope) {
     .sort((a, b) => b.length - a.length);
 }
 
-const secretPatterns = new WeakMap();
+const secretNeedles = new WeakMap();
 /**
- * text with every secret replaced in one pass, longest first: one alternation of the escaped secrets, so at each
- * position the longest secret that matches is replaced and a marker already written is never rewritten.
+ * text with every secret replaced in one pass over the original text, so a marker already written is never rewritten.
+ * Every occurrence of every secret is found, overlapping ones included, and each run of overlapping occurrences
+ * becomes one marker: no credential keeps a visible head or tail when another one overlaps it. Occurrences that only
+ * touch stay separate markers, as two separate echoes do.
  */
 function withoutSecrets(text, secrets) {
   const value = String(text ?? '');
-  if (!secrets.length) return value;
-  let pattern = secretPatterns.get(secrets);
-  if (!pattern) {
-    const alternatives = [...secrets]
-      .sort((a, b) => b.length - a.length)
-      .map(secret => secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    pattern = new RegExp(alternatives.join('|'), 'g');
-    secretPatterns.set(secrets, pattern);
+  // An empty secret would match everywhere and never advance, so only nonempty strings are searched for.
+  let needles = secretNeedles.get(secrets);
+  if (!needles) {
+    needles = secrets.filter(secret => typeof secret === 'string' && secret);
+    secretNeedles.set(secrets, needles);
   }
-  return value.replace(pattern, () => REDACTED);
+  // Each secret's next occurrence; the earliest one is taken each time, so the occurrences arrive in order.
+  const next = needles.map(secret => value.indexOf(secret));
+  let output = '',
+    written = 0,
+    start = -1,
+    end = -1;
+  for (;;) {
+    let pick = -1;
+    for (let index = 0; index < needles.length; index++)
+      if (next[index] !== -1 && (pick === -1 || next[index] < next[pick])) pick = index;
+    if (pick === -1) break;
+    const at = next[pick];
+    const stop = at + needles[pick].length;
+    if (at < end) end = Math.max(end, stop);
+    else {
+      if (end !== -1) output += value.slice(written, start) + REDACTED;
+      written = end === -1 ? written : end;
+      start = at;
+      end = stop;
+    }
+    next[pick] = value.indexOf(needles[pick], at + 1);
+  }
+  if (end !== -1) output += value.slice(written, start) + REDACTED;
+  return output + value.slice(end === -1 ? written : end);
 }
 
 /** value with the secrets replaced inside its string values; keys, numbers and booleans are kept as they are. */
