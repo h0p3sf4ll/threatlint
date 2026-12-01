@@ -418,7 +418,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
   // before jobFor runs, so while write-back.cjs cannot be loaded even an unknown import id answers the
   // generic 500 (STAGE_UNAVAILABLE), not 404.
   let posting;
-  const postings = () =>
+  const loadPosting = () =>
     (posting ??= fromWriteBack().createPosting({ jobFor, update, reports, integrations }));
 
   const idle = async () => {
@@ -431,8 +431,8 @@ function createScanImports({ store, reports, override, integrations = {} }) {
   };
   return {
     create,
-    post: async (id, body) => postings().post(id, body),
-    postScanner: async (id, body) => postings().postScanner(id, body),
+    post: async (id, body) => loadPosting().post(id, body),
+    postScanner: async (id, body) => loadPosting().postScanner(id, body),
     get: id => summary(jobFor(id)),
     list: () =>
       [...jobs.values()].sort((a, b) => b.createdAt - a.createdAt).map(job => summary(job, false)),
