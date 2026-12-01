@@ -885,17 +885,29 @@ describe('Feature: desktop IPC trust', () => {
       const window = state.windows[0];
       const otherContents = { mainFrame: { url: `${ORIGIN}/` } };
       const subframe = { url: `${ORIGIN}/frame.html` };
+      // Each event is built just before it is sent: trustedEvent sets the one main frame's URL, so
+      // events built up front would all carry the last URL.
       const untrusted = [
-        { sender: otherContents, senderFrame: otherContents.mainFrame },
-        { sender: window.webContents, senderFrame: subframe },
-        trustedEvent(window, 'https://example.test/'),
-        trustedEvent(window, `http://127.0.0.1:${PORT}0/`),
-        trustedEvent(window, `http://127.0.0.1:${PORT}@evil.test/`),
-        trustedEvent(window, ORIGIN),
+        [
+          'another webContents',
+          () => ({ sender: otherContents, senderFrame: otherContents.mainFrame }),
+        ],
+        ['a subframe', () => ({ sender: window.webContents, senderFrame: subframe })],
+        ...[
+          'https://example.test/',
+          `http://127.0.0.1:${PORT}0/`,
+          `http://127.0.0.1:${PORT}@evil.test/`,
+          `http://user@127.0.0.1:${PORT}/`,
+          ORIGIN,
+        ].map(url => [url, () => trustedEvent(window, url)]),
       ];
       for (const channel of channels) {
-        for (const event of untrusted) {
-          await assert.rejects(state.ipc[channel](event), { message: 'Untrusted desktop request' });
+        for (const [name, build] of untrusted) {
+          await assert.rejects(
+            state.ipc[channel](build()),
+            { message: 'Untrusted desktop request' },
+            `${channel} from ${name}`,
+          );
         }
       }
       assert.deepEqual(state.dialogCalls, []);
