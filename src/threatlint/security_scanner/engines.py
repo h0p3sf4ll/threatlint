@@ -293,59 +293,63 @@ def _run(args: list[str], root: str, env: dict):
             process.wait(timeout=10)
 
 
+def _run_semgrep(root: str, profile: dict | None = None):
+    """Semgrep adapter: its own environment copy is the only one that receives its token."""
+    from threatlint import semgrep_engine, semgrep_platform
+    from threatlint.tls import tool_env
+
+    environment = tool_env()
+    token = None
+    try:
+        token = semgrep_platform.resolve_token()[0]
+        environment["SEMGREP_APP_TOKEN"] = token
+    except semgrep_platform.SemgrepError:
+        pass
+    selected = semgrep_engine.scanner_status(environment=tool_env, token=token)
+    if not selected.get("cli_version"):
+        raise EngineUnavailable("Semgrep CLI is unavailable; detection coverage was not evaluated")
+    flags = ["--pro"] if selected["engine"] == "pro" else ["--oss-only"]
+    environment.update(SEMGREP_SEND_METRICS="off", SEMGREP_ENABLE_VERSION_CHECK="0")
+    completed = _run(
+        [
+            shutil.which("semgrep") or "semgrep",
+            "scan",
+            *flags,
+            "--config",
+            "p/security-audit",
+            "--json",
+            "--quiet",
+            "--metrics",
+            "off",
+            "--disable-version-check",
+            "--no-secrets-validation",
+            ".",
+        ],
+        root,
+        environment,
+    )
+    # Semgrep includes its engine version in scan JSON. The mutable registry
+    # rule pack has no proven immutable revision here; say so explicitly.
+    completed.provenance = {
+        **engine_provenance("semgrep", completed.stdout),
+        "engineMode": selected["engine"],
+        "descriptor": selected["descriptor"],
+    }
+    return completed
+
+
 def run_engine(engine: str, root: str, profile: dict | None = None):
     from threatlint.tls import tool_env
 
     engine_spec(engine)
+    if engine == "semgrep":
+        return _run_semgrep(root, profile)
     environment = tool_env()
     if engine == "mobsf":
         from . import mobile
 
         completed, provenance = mobile.run(root, profile or {"platforms": []}, _run)
         completed.provenance = provenance
-        return completed
-    if engine == "semgrep":
-        from threatlint import semgrep_platform
-        from threatlint import semgrep_engine
-
-        token = None
-        try:
-            token = semgrep_platform.resolve_token()[0]
-            environment["SEMGREP_APP_TOKEN"] = token
-        except semgrep_platform.SemgrepError:
-            pass
-        selected = semgrep_engine.scanner_status(environment=tool_env, token=token)
-        if not selected.get("cli_version"):
-            raise EngineUnavailable(
-                "Semgrep CLI is unavailable; detection coverage was not evaluated"
-            )
-        flags = ["--pro"] if selected["engine"] == "pro" else ["--oss-only"]
-        environment.update(SEMGREP_SEND_METRICS="off", SEMGREP_ENABLE_VERSION_CHECK="0")
-        completed = _run(
-            [
-                shutil.which("semgrep") or "semgrep",
-                "scan",
-                *flags,
-                "--config",
-                "p/security-audit",
-                "--json",
-                "--quiet",
-                "--metrics",
-                "off",
-                "--disable-version-check",
-                "--no-secrets-validation",
-                ".",
-            ],
-            root,
-            environment,
-        )
-        # Semgrep includes its engine version in scan JSON. The mutable registry
-        # rule pack has no proven immutable revision here; say so explicitly.
-        completed.provenance = {
-            **engine_provenance(engine, completed.stdout),
-            "engineMode": selected["engine"],
-            "descriptor": selected["descriptor"],
-        }
         return completed
     # Do not interpret a scanned repository's trivy.yaml or .trivyignore as trusted scanner policy.
     with tempfile.TemporaryDirectory(prefix="threatlint-trivy-policy-") as directory:
