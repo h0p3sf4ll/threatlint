@@ -3,14 +3,7 @@
 const { HttpError } = require('./http.cjs');
 const transport = require('./trackers/transport.cjs');
 const { contextFor } = transport;
-const {
-  PAGE_SIZE,
-  ORGANIZATION,
-  text,
-  input,
-  segment,
-  numericId,
-} = require('./trackers/shared.cjs');
+const { ORGANIZATION, text, input, segment } = require('./trackers/shared.cjs');
 const registry = require('./trackers/registry.cjs');
 
 const { PROVIDERS } = registry;
@@ -18,7 +11,7 @@ const { PROVIDERS } = registry;
  * Providers whose operations run through their adapter in ./trackers/ (registry.adapterFor, which fails
  * closed and re-checks the stored row); the others still use the branches below, behind supported().
  */
-const MIGRATED = Object.freeze(['jira', 'github-issues', 'azure-boards']);
+const MIGRATED = Object.freeze(['jira', 'github-issues', 'azure-boards', 'servicenow-avit']);
 function migrated(connection, operation) {
   return typeof connection?.provider === 'string' && MIGRATED.includes(connection.provider)
     ? registry.adapterFor(connection, operation)
@@ -132,14 +125,12 @@ function externalId(connection, value) {
   const adapter = migrated(connection, 'externalId');
   if (adapter) return adapter.externalId(connection, value);
   ticketSource(connection);
-  return numericId(value);
+  throw new HttpError('Choose a supported issue source');
 }
 async function getIssue(connection, id, { fetchImpl } = {}) {
   const adapter = migrated(connection, 'getIssue');
   if (!adapter) {
     ticketSource(connection);
-    if (connection.provider === 'servicenow-avit')
-      throw new HttpError('Use Pull issues to refresh ServiceNow AVIT records', 409);
     throw new HttpError('Choose a supported issue source');
   }
   const expected = adapter.externalId(connection, id),
@@ -160,8 +151,6 @@ async function testConnection(connection, { fetchImpl } = {}) {
     return { ok: true };
   }
   supported(connection);
-  if (connection.provider === 'servicenow-avit')
-    throw new HttpError('Check the current profile’s ServiceNow connection in Settings', 409);
   let suffix;
   if (connection.provider === 'github') suffix = '/user';
   else if (connection.provider === 'azure-devops')
@@ -174,11 +163,6 @@ async function createIssue(connection, finding, { fetchImpl, onCreated } = {}) {
   const adapter = migrated(connection, 'createIssue');
   if (!adapter) {
     ticketSource(connection);
-    if (connection.provider === 'servicenow-avit')
-      throw new HttpError(
-        'ServiceNow AVIT is a read-only issue source; use the dedicated AVIT workflow',
-        409,
-      );
     throw new HttpError('Choose a supported issue source');
   }
   const title = text(`[ThreatLint] ${finding.title}`, 250),
@@ -201,8 +185,6 @@ async function closeIssue(connection, id, note, { fetchImpl, onClosed } = {}) {
   const adapter = migrated(connection, 'closeIssue');
   if (!adapter) {
     ticketSource(connection);
-    if (connection.provider === 'servicenow-avit')
-      throw new HttpError('Use the dedicated AVIT review workflow to update ServiceNow', 409);
     throw new HttpError('Choose a supported issue source');
   }
   const before = await getIssue(connection, id, { fetchImpl });
@@ -222,7 +204,10 @@ async function closeIssue(connection, id, note, { fetchImpl, onClosed } = {}) {
 
 function pullFilters(connection, raw = {}) {
   const adapter = migrated(connection, 'pullFilters');
-  if (!adapter) ticketSource(connection);
+  if (!adapter) {
+    ticketSource(connection);
+    throw new HttpError('Choose a supported issue source');
+  }
   if (
     !raw ||
     typeof raw !== 'object' ||
@@ -233,27 +218,7 @@ function pullFilters(connection, raw = {}) {
   const state = raw.state === undefined ? 'all' : raw.state;
   if (!['all', 'open', 'closed'].includes(state))
     throw new HttpError('Choose all, open or closed issues');
-  if (adapter) return { state, ...adapter.pullScope(connection, raw) };
-  return { state };
-}
-function serviceNowIssue(connection, row) {
-  if (!row || !/^AVIT\d{7,15}$/.test(row.number || '') || !/^[a-f0-9]{32}$/i.test(row.id || ''))
-    throw new HttpError('ServiceNow returned an invalid AVIT identity', 502);
-  const expected =
-    connection.instance + '/nav_to.do?uri=sn_vul_app_vulnerable_item.do%3Fsys_id%3D' + row.id;
-  if (row.url !== expected)
-    throw new HttpError('ServiceNow returned an unexpected AVIT destination', 502);
-  const state = text(row.state, 100);
-  return {
-    externalId: row.number,
-    title: text(row.title),
-    state,
-    closed: /^(?:closed|resolved)$/i.test(state),
-    url: expected,
-    severity: text(row.riskRating, 50) || 'UNSPECIFIED',
-    body: '',
-    issueType: 'AVIT',
-  };
+  return { state, ...adapter.pullScope(connection, raw) };
 }
 /** One read-only page. All URLs are constructed from the saved scope, never a provider-supplied URL. */
 async function pullIssues(
@@ -270,29 +235,7 @@ async function pullIssues(
       serviceNowPage,
     });
   ticketSource(connection);
-  if (connection.provider !== 'servicenow-avit')
-    throw new HttpError('Choose a supported issue source');
-  if (typeof serviceNowPage !== 'function')
-    throw new HttpError('ServiceNow issue pull is unavailable in this runtime', 503);
-  const selected = require('./servicenow.cjs').validateAggregateFilters(filters || {});
-  if (position !== null && (!Number.isSafeInteger(position) || position < 0 || position > 10000000))
-    throw new HttpError('Invalid ServiceNow issue cursor');
-  const page = await serviceNowPage(connection, { filters: selected, offset: position || 0 });
-  if (
-    !page ||
-    !Array.isArray(page.items) ||
-    page.items.length > PAGE_SIZE ||
-    (page.nextOffset !== null &&
-      (!Number.isSafeInteger(page.nextOffset) ||
-        page.nextOffset <= (position || 0) ||
-        page.nextOffset > 10000000))
-  )
-    throw new HttpError('ServiceNow returned an invalid issue page', 502);
-  return {
-    issues: page.items.map(row => serviceNowIssue(connection, row)),
-    nextPosition: page.nextOffset,
-    filters: selected,
-  };
+  throw new HttpError('Choose a supported issue source');
 }
 
 /** The closure proof a tracked row stores; only a provider with its own scoped reference has one. */
@@ -301,7 +244,6 @@ function reviewReference(connection, externalId) {
     throw new HttpError('Choose a supported connection type and provider');
   if (typeof connection.provider === 'string' && MIGRATED.includes(connection.provider))
     return registry.resolve(connection, 'reviewReference').reviewReference(connection, externalId);
-  if (connection.provider === 'servicenow-avit') return `${connection.instance}#${externalId}`;
   // A provider without its own closure proof never gets one: an unscoped reference would authorize closure.
   throw new HttpError('Choose a supported connection type and provider');
 }
