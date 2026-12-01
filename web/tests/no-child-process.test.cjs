@@ -973,6 +973,33 @@ describe('Feature: the suite policy names what a test may start and how it decla
     assert.match(child.permitOutside ?? '', /not in this test's temporary folder/);
   });
 
+  it('Scenario: Given THREATLINT_TEST_PROCESS_ALLOW exported in the shell that starts a run when the root of the run installs the guard, preloaded or required, then it refuses the programs the variable names and hands none of them to its children', t => {
+    // A value exported in a developer's shell or a CI job, naming python and a made-up file in
+    // the temporary folder: both are entries permit() would accept. verdict() only.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-allow-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const made = path.join(dir, 'made-up-tool.exe');
+    fs.writeFileSync(made, '');
+    const exported = { THREATLINT_TEST_PROCESS_ALLOW: JSON.stringify(['python', made]) };
+    const lines = [
+      `const made = ${JSON.stringify(made)};`,
+      "out.python = guard.verdict('python3', ['-c', 'from threatlint.cli import main; main()', 'one-pager'], false).refused;",
+      'out.made = guard.verdict(made, [], false).refused;',
+      'out.allow = guard.allow.filter(entry => entry === made || entry === "python");',
+      'out.variable = process.env.THREATLINT_TEST_PROCESS_ALLOW ?? null;',
+      'console.log(JSON.stringify(out));',
+    ];
+    for (const preload of ['absolute', false]) {
+      const run = runGuarded(lines, exported, { preload });
+      assert.equal(run.status, 0, run.stderr);
+      assert.deepEqual(
+        run.result,
+        { python: ['python3'], made: ['made-up-tool'], allow: [], variable: null },
+        `preload: ${preload}`,
+      );
+    }
+  });
+
   it('Scenario: Given permit with a program name other than python or an absolute path outside the temporary folder when it is called then it throws, and the interpreter it named still runs only the two Python scripts', () => {
     const run = runGuarded([
       "const p = require('node:path');",

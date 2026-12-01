@@ -22,7 +22,9 @@
  * The allow-list. An entry is a base name ('git') or an absolute path, which matches only that
  * file (the render proof allows its browser this way). The default list is node, git and this
  * process's own executable. A test declares anything else it needs with permit(entries), which
- * adds to the list for this process and the node processes the guard follows from it: 'python'
+ * adds to the list for this process and the node processes the guard follows from it (through
+ * THREATLINT_TEST_PROCESS_ALLOW, which only such a child reads: the root of a run deletes a value
+ * it inherits, so a developer's shell or a CI job cannot widen the list): 'python'
  * (an interpreter, for md_to_pdf.py and the one-pager command only) or the absolute path of a
  * made-up executable in the test's own temp folder. permit() refuses any other name and any path
  * whose real location is outside os.tmpdir() (in a node process the guard follows, the root's: the
@@ -409,7 +411,10 @@ function install() {
     process.env[REFUSALS_ENV] = refusalsFile;
     process.env[TEMP_ENV] = temporaryFolder() ?? '';
   }
-  // Entries permit() added here or, for a node process the guard followed, in its parent.
+  // Entries permit() added here or, for a node process the guard followed, in its parent. The root
+  // of a run takes none from its environment: a value exported in a developer's shell or a CI job
+  // would widen the list for the whole suite without any test calling permit().
+  if (!inherited) delete process.env[PERMIT_ENV];
   const permitted = acceptedPermits(process.env[PERMIT_ENV]);
   allow.push(...permitted);
   const permitText = () => JSON.stringify(permitted);
