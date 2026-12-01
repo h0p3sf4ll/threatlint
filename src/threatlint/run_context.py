@@ -158,6 +158,11 @@ def _build_run_message(
 
 _ListModels = Callable[[str], list[str]] | None
 _Resolved = tuple[str, str, str] | None
+# (args, the provider's registry row, the --api-key value or "", the LM Studio model lister) -> (provider,
+# base_url, api_key), or None after printing why the provider is unusable.
+_Resolver = Callable[
+    [argparse.Namespace, model_providers.ModelProvider, str, _ListModels], _Resolved
+]
 
 
 def _resolve_api_key(
@@ -167,7 +172,6 @@ def _resolve_api_key(
     list_models: _ListModels,
 ) -> _Resolved:
     """A keyed API row: an explicit key, else the row's key variables in order, sent to its api_base_url."""
-    provider = spec.name
     api_key = api_key or next(
         (value for name in spec.key_envs if (value := os.environ.get(name, ""))), ""
     )
@@ -176,7 +180,7 @@ def _resolve_api_key(
             _red(f"ERROR: {spec.label} API key required. Pass --api-key or set {spec.key_envs[0]}.")
         )
         return None
-    return provider, spec.api_base_url, api_key
+    return spec.name, spec.api_base_url, api_key
 
 
 def _resolve_daybreak(
@@ -185,9 +189,8 @@ def _resolve_daybreak(
     api_key: str,
     list_models: _ListModels,
 ) -> _Resolved:
-    provider = spec.name
     if (
-        _default_run_model(provider, getattr(args, "model", ""))
+        _default_run_model(spec.name, getattr(args, "model", ""))
         != model_providers.DAYBREAK_OPENAI_MODEL
     ):
         print(
@@ -206,10 +209,9 @@ def _resolve_daybreak_bedrock(
     api_key: str,
     list_models: _ListModels,
 ) -> _Resolved:
-    provider = spec.name
     from . import bedrock  # noqa: PLC0415
 
-    model = _default_run_model(provider, getattr(args, "model", ""))
+    model = _default_run_model(spec.name, getattr(args, "model", ""))
     if model != bedrock.DAYBREAK_BLUE_MODEL:
         print(
             _red(f"ERROR: Daybreak Blue on Bedrock requires model {bedrock.DAYBREAK_BLUE_MODEL}.")
@@ -222,7 +224,7 @@ def _resolve_daybreak_bedrock(
     except ValueError as exc:
         print(_red(f"ERROR: {exc}"))
         return None
-    return provider, base_url, selected.api_key
+    return spec.name, base_url, selected.api_key
 
 
 def _resolve_bedrock(
@@ -231,7 +233,6 @@ def _resolve_bedrock(
     api_key: str,
     list_models: _ListModels,
 ) -> _Resolved:
-    provider = spec.name
     from . import bedrock  # noqa: PLC0415
 
     if not (getattr(args, "model", "") or "").strip():
@@ -255,7 +256,7 @@ def _resolve_bedrock(
     except ValueError as exc:
         print(_red(f"ERROR: {exc}"))
         return None
-    return provider, selected.messages_url, selected.api_key
+    return spec.name, selected.messages_url, selected.api_key
 
 
 def _resolve_claude_code(
@@ -265,7 +266,6 @@ def _resolve_claude_code(
     list_models: _ListModels,
 ) -> _Resolved:
     """Uses the signed-in Claude Code; an explicit --api-key is not used."""
-    provider = spec.name
     from . import claude_code  # noqa: PLC0415
 
     status = claude_code.login_status()
@@ -283,7 +283,7 @@ def _resolve_claude_code(
             )
         )
         return None
-    return provider, "", ""
+    return spec.name, "", ""
 
 
 def _resolve_codex(
@@ -292,7 +292,6 @@ def _resolve_codex(
     api_key: str,
     list_models: _ListModels,
 ) -> _Resolved:
-    provider = spec.name
     from . import codex_cli  # noqa: PLC0415
 
     if api_key:
@@ -309,7 +308,7 @@ def _resolve_codex(
             )
         )
         return None
-    return provider, "", ""
+    return spec.name, "", ""
 
 
 def _resolve_copilot(
@@ -318,7 +317,6 @@ def _resolve_copilot(
     api_key: str,
     list_models: _ListModels,
 ) -> _Resolved:
-    provider = spec.name
     from . import copilot_cli  # noqa: PLC0415
 
     if api_key:
@@ -335,7 +333,7 @@ def _resolve_copilot(
             )
         )
         return None
-    return provider, "", ""
+    return spec.name, "", ""
 
 
 def _resolve_lmstudio(
@@ -344,19 +342,18 @@ def _resolve_lmstudio(
     api_key: str,
     list_models: _ListModels,
 ) -> _Resolved:
-    provider = spec.name
     base_url = args.base_url.rstrip("/")
     if not (list_models or _lmstudio_models)(base_url):
         print(_red("ERROR: LM Studio (Bionic) is not running or no model is loaded."))
         print("Open LM Studio, load a model, and start the local server")
         print("(Developer › Local Server › Start Server), then retry.")
         return None
-    return provider, base_url, api_key
+    return spec.name, base_url, api_key
 
 
 # One resolver per registry row, keyed by name (tests/test_model_provider_conformance.py checks the keys).
 # Read only with _RESOLVERS[name] after the registry lookup: there is no default resolver.
-_RESOLVERS: dict[str, Callable[..., _Resolved]] = {
+_RESOLVERS: dict[str, _Resolver] = {
     "lmstudio": _resolve_lmstudio,
     "openai": _resolve_api_key,
     "gemini": _resolve_api_key,
