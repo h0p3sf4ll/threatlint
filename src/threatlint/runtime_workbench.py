@@ -32,6 +32,30 @@ def auth_headers(auth: dict) -> dict:
     )
 
 
+REDACTED = "<redacted credential>"
+
+
+def redact(value, secrets):
+    """value with every secret (longest first) replaced inside its string values, response ids included.
+
+    Keys, numbers, booleans and None are never touched, so a short credential or one that equals a key
+    ('1', 'status', 'body') cannot rewrite the structure the Workbench reads."""
+    ordered = sorted({secret for secret in secrets if secret}, key=len, reverse=True)
+
+    def walk(item):
+        if isinstance(item, str):
+            for secret in ordered:
+                item = item.replace(secret, REDACTED)
+            return item
+        if isinstance(item, list):
+            return [walk(element) for element in item]
+        if isinstance(item, dict):
+            return {key: walk(element) for key, element in item.items()}
+        return item
+
+    return walk(value)
+
+
 def run(config: dict, *, provider=None, progress=lambda stage: None) -> dict:
     limits = Limits(
         max_requests=config["limits"]["maxRequests"],
@@ -101,11 +125,8 @@ def run(config: dict, *, provider=None, progress=lambda stage: None) -> dict:
             for key, value in profile["auth"].items()
             if key in ("token", "password", "value", "cookie") and value
         ]
-        encoded = json.dumps(responses)
-        for secret in sorted(set(secrets), key=len, reverse=True):
-            encoded = encoded.replace(json.dumps(secret)[1:-1], "<redacted credential>")
         result = {
-            "responses": json.loads(encoded),
+            "responses": redact(json.loads(json.dumps(responses)), secrets),
             "identities": identities,
             "tests": {"status": (tests or {}).get("tests", {}).get("status", "not recorded")},
             "isolation": "Docker internal network; bounded resources; no host mounts",

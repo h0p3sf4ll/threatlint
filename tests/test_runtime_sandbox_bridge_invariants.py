@@ -112,29 +112,45 @@ class ScriptedProvider(EchoProvider):
         return json.loads(json.dumps(self.responses))
 
 
-def test_given_a_one_character_credential_when_the_bridge_runs_then_the_result_no_longer_parses(
+def test_given_a_one_character_credential_when_the_bridge_runs_then_numbers_and_ids_keep_their_shape(
     tmp_path,
 ):
-    # Defect, pinned as it is today: the replacement runs over serialized JSON, so the credential '1' rewrites
-    # the status number 201 into text and the redacted JSON no longer parses.
-    responses = [{"id": "0", "status": 201, "headers": [], "body": "created"}]
+    # Only string values are redacted: the credential '1' leaves the status 201 a number. The id "1" equals the
+    # credential, so it is redacted as any string value is.
+    responses = [
+        {"id": "0", "status": 201, "headers": [], "body": "created 1"},
+        {"id": "1", "status": 404, "elapsed_ms": 1, "body": "missing"},
+    ]
     auth = {"type": "api-key", "name": "X-Key", "value": "1", "location": "header"}
-    with pytest.raises(ValueError):
-        bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
+    result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
+    assert result["responses"] == [
+        {"id": "0", "status": 201, "headers": [], "body": f"created {REDACTED}"},
+        {"id": REDACTED, "status": 404, "elapsed_ms": 1, "body": "missing"},
+    ]
 
 
-@pytest.mark.parametrize("password", ["status", "body"])
-def test_given_a_credential_equal_to_a_response_key_when_the_bridge_runs_then_the_key_is_rewritten(
+@pytest.mark.parametrize("password", ["status", "body", "id", "error", "test"])
+def test_given_a_credential_equal_to_a_response_key_when_the_bridge_runs_then_every_key_is_kept(
     tmp_path, password
 ):
-    # Defect, pinned as it is today: a development password that equals a key ('status', 'body') renames that
-    # key, so the response loses its status (and is read as failed) or its body.
-    responses = [{"id": "0", "status": 200, "headers": [], "body": "ok"}]
+    # A development password that equals a key never renames it; it is redacted only inside string values.
+    responses = [
+        {"id": "0", "status": 200, "headers": [["X-Note", password]], "body": f"{password} ok"},
+        {"id": "1", "error": "TimeoutError: test", "ok": True, "reason": None},
+    ]
     auth = {"type": "basic", "username": "dev", "password": password}
     result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
-    (response,) = result["responses"]
-    assert password not in response
-    assert REDACTED in response
+    first, second = result["responses"]
+    assert list(first) == ["id", "status", "headers", "body"]
+    assert (first["status"], first["headers"], first["body"]) == (
+        200,
+        [["X-Note", REDACTED]],
+        f"{REDACTED} ok",
+    )
+    assert list(second) == ["id", "error", "ok", "reason"]
+    assert (second["ok"], second["reason"]) == (True, None)
+    error = f"TimeoutError: {REDACTED}" if password == "test" else "TimeoutError: test"
+    assert second["error"] == error
 
 
 # Credentials that need JSON escaping: a double quote, a backslash, and a non-ASCII character built in code.
