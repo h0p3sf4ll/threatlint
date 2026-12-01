@@ -1073,3 +1073,45 @@ describe('Feature: ServiceNow posting from a scan import is confirmed', () => {
     },
   );
 });
+
+describe('Feature: scan-import jobs are labelled by their source', () => {
+  const jobs = [
+    { id: 'j1', source: 'generic', title: 'Scanner-neutral report', status: 'done', counts: {} },
+    { id: 'j2', source: 'codesonar', title: 'CodeSonar report', status: 'done', counts: {} },
+  ];
+  const labelsPage = async () => {
+    const page = scanImportPage([
+      ['/api/scan-import', response(jobs)],
+      ['/api/scan-import/j1', response(jobs[0])],
+      ['/api/scan-import/j2', response(jobs[1])],
+    ]);
+    await settle(8);
+    return page;
+  };
+  const viewButton = (page, title) =>
+    page
+      .node('scanimport-history')
+      .querySelectorAll('button')
+      .find(item => item.getAttribute('aria-label') === `View import ${title}`);
+
+  // Defect, pinned as it is today: the scanner-neutral source is called "PDF report" where the
+  // catalogue says "Scanner PDF", and CodeSonar has no client label, so its raw id is shown.
+  it(
+    'Scenario: Given imports from generic and codesonar, when the history and each job are ' +
+      'shown, then they read "PDF report" and the raw id "codesonar"',
+    async () => {
+      const page = await labelsPage();
+      const meta = page
+        .node('scanimport-history')
+        .querySelectorAll('p')
+        .map(item => item.textContent.split(' · ')[0]);
+      assert.deepEqual(meta, ['PDF report', 'codesonar']);
+      const eyebrows = [];
+      for (const job of jobs) {
+        viewButton(page, job.title).click();
+        eyebrows.push(page.node('scanimport-job-eyebrow').textContent);
+      }
+      assert.deepEqual(eyebrows, ['PDF REPORT IMPORT', 'CODESONAR IMPORT']);
+    },
+  );
+});
