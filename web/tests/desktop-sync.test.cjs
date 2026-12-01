@@ -146,6 +146,9 @@ describe('desktop sync', () => {
         `#!/bin/sh\nwhile [ "$1" != "--output" ]; do shift; done\nprintf '%s' '${zip}' > "$2"\n`,
       );
       fs.chmodSync(curl, 0o755);
+      // desktop-sync.cjs runs curl by name; the child-process guard allows it only because PATH
+      // finds this stub first. The stub's /bin/sh runs shell builtins alone.
+      require('./helpers/no-child-process.cjs').permit([curl]);
       const { root, run, write } = buildFixture(t, {
         env: {
           PATH: `${bin}${path.delimiter}${process.env.PATH}`,
@@ -185,6 +188,7 @@ describe('desktop sync', () => {
         '#!/bin/sh\nwhile [ "$1" != "--output" ]; do shift; done\necho tampered > "$2"\n',
       );
       fs.chmodSync(path.join(bin, 'curl'), 0o755);
+      require('./helpers/no-child-process.cjs').permit([path.join(bin, 'curl')]);
       const { root, run, write } = buildFixture(t, {
         installFails: true,
         env: {
