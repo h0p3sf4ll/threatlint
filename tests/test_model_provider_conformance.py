@@ -301,18 +301,23 @@ def _calls_to(name: str, source: str) -> tuple[int, list[str]]:
     return total, wrapped
 
 
-def test_given_the_run_context_and_cli_sources_when_scanned_then_no_caller_wraps_the_resolver_read_in_a_guard():
+def test_given_every_module_that_calls_the_resolver_read_when_scanned_then_no_caller_wraps_it_in_a_guard():
     # A fallback in a caller (`try: return _resolve_provider(...) except KeyError: return _resolve_lmstudio(...)`)
-    # turns a missing resolver into a default as surely as one beside the read.
+    # turns a missing resolver into a default as surely as one beside the read. Every module under
+    # src/threatlint that calls the holder is scanned, found here rather than listed, so a new caller is covered.
     package = ROOT / "src" / "threatlint"
     holder = _holder((package / "run_context.py").read_text(encoding="utf-8"))
     assert holder == "_resolve_provider"
-    seen = 0
-    for module in ("run_context.py", "cli.py"):
-        total, wrapped = _calls_to(holder, (package / module).read_text(encoding="utf-8"))
-        assert wrapped == [], module
-        seen += total
-    assert seen >= 2  # cli's wrapper calls run_context's, and cmd_run calls the wrapper
+    calls, wrapped = 0, {}
+    for path in sorted(package.rglob("*.py")):
+        total, guarded = _calls_to(holder, path.read_text(encoding="utf-8"))
+        calls += total
+        if guarded:
+            wrapped[path.relative_to(package).as_posix()] = guarded
+    assert wrapped == {}
+    assert (
+        calls >= 3
+    )  # cli's wrapper calls run_context's; cmd_run and dast.step_review call the wrapper
 
 
 @pytest.fixture
