@@ -96,10 +96,11 @@ function socketFailure(socket) {
 }
 
 function childEnv(extra = {}) {
-  const env = { ...process.env, ...extra };
+  const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT; // a nested node --test would otherwise report to this runner
   delete env.NODE_OPTIONS;
-  return env;
+  delete env.NODE_USE_ENV_PROXY; // a developer's own setting would make every proxy scenario refuse
+  return Object.assign(env, extra);
 }
 
 function runNode(args, extraEnv) {
@@ -465,6 +466,47 @@ describe('Feature: no test inherits a proxy', () => {
     assert.equal(JSON.parse(unguarded.stdout).length, 4, unguarded.stdout);
     const guarded = runNode(['--require', HELPER, '-e', script], proxies);
     assert.deepEqual(JSON.parse(guarded.stdout), [], guarded.stderr);
+  });
+
+  it('Scenario: Given NODE_USE_ENV_PROXY and a proxy variable when a child loads the guard then it refuses at once naming the proxy host', () => {
+    // Node builds its environment proxy agent before preload modules run, so removing the variable
+    // afterwards would leave fetch sending CONNECT through the proxy with no lookup to refuse.
+    const run = runNode(['--require', HELPER, '-e', "process.stdout.write('ran')"], {
+      NODE_USE_ENV_PROXY: '1',
+      HTTPS_PROXY: 'http://synthetic-user:synthetic-pass@127.0.0.1:3128',
+    });
+    assert.notEqual(run.status, 0, run.stderr);
+    assert.equal(run.stdout, '');
+    assert.ok(run.stderr.includes(CODE), run.stderr);
+    assert.ok(run.stderr.includes("use the environment proxy '127.0.0.1:3128'"), run.stderr);
+    assert.equal(run.stderr.includes('synthetic-pass'), false, 'proxy credentials are not printed');
+  });
+
+  it('Scenario: Given --use-env-proxy and a proxy variable when a child loads the guard then it refuses at once', t => {
+    if (!process.allowedNodeEnvironmentFlags.has('--use-env-proxy')) {
+      t.skip('this Node has no --use-env-proxy flag');
+      return;
+    }
+    const run = runNode(
+      ['--use-env-proxy', '--require', HELPER, '-e', "process.stdout.write('ran')"],
+      { http_proxy: 'http://127.0.0.1:3128' },
+    );
+    assert.notEqual(run.status, 0, run.stderr);
+    assert.equal(run.stdout, '');
+    assert.ok(run.stderr.includes("use the environment proxy '127.0.0.1:3128'"), run.stderr);
+  });
+
+  it('Scenario: Given the startup settings when the captured proxy is worked out then only an enabled environment proxy with a variable counts', () => {
+    const captured = guard.proxyCapturedAtStartup;
+    const proxy = { HTTPS_PROXY: 'http://user:secret@proxy.example:8080' };
+    assert.equal(captured(proxy, []), null);
+    assert.equal(captured({ NODE_USE_ENV_PROXY: '1' }, []), null);
+    assert.equal(captured({ ...proxy, NODE_USE_ENV_PROXY: '1' }, []), 'proxy.example:8080');
+    assert.equal(captured(proxy, ['--use-env-proxy']), 'proxy.example:8080');
+    assert.equal(captured({ ...proxy, NODE_OPTIONS: '--use-env-proxy' }, []), 'proxy.example:8080');
+    assert.equal(captured({ NO_PROXY: '*', NODE_USE_ENV_PROXY: '1' }, []), null);
+    // A value that is not a URL is named by its variable, so nothing in it is printed.
+    assert.equal(captured({ http_proxy: 'not a url', NODE_USE_ENV_PROXY: '1' }, []), 'http_proxy');
   });
 });
 
