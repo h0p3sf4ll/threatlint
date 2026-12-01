@@ -1128,3 +1128,54 @@ describe('Feature: a sandbox response is joined to its identity by its raw reque
     );
   });
 });
+
+// A pair whose Base64 has '=' padding and a '+', so the unpadded and base64url forms both differ from the padded one.
+const PADDED_BASIC = { type: 'basic', username: 'synthetic-user', password: 'pa"ss-distinct-??>1' };
+
+describe('Feature: every form of a Basic pair is redacted', () => {
+  for (const [where, auth, roles] of [
+    ['the primary identity', PADDED_BASIC, []],
+    ['a role', { type: 'none' }, [{ label: 'reader', auth: PADDED_BASIC }]],
+  ]) {
+    it(`Scenario: Given basic auth as ${where} when the result echoes the pair unpadded, in base64url and padded then each is one whole marker`, async () => {
+      const { runtime, children } = harness();
+      const pair = Buffer.from(`${PADDED_BASIC.username}:${PADDED_BASIC.password}`);
+      const padded = pair.toString('base64');
+      const unpadded = padded.replace(/=+$/, '');
+      const url = pair.toString('base64url');
+      assert.deepEqual(
+        [padded.endsWith('='), padded.includes('+'), url !== unpadded],
+        [true, true, true],
+      );
+      const { id } = await runtime.start(config({ source: ANONYMOUS_SOURCE, auth, roles }));
+      complete(
+        children[0],
+        result({ isolation: `unpadded ${unpadded} url ${url} padded ${padded} end` }),
+      );
+      const scan = runtime.get(id);
+      assert.equal(
+        scan.coverage.isolation,
+        'unpadded <redacted credential> url <redacted credential> padded <redacted credential> end',
+      );
+    });
+  }
+
+  for (const [header, scheme] of [
+    ['Authorization', 'basic'],
+    ['authorization', 'BASIC'],
+  ]) {
+    it(`Scenario: Given a headers profile whose ${header} value starts with '${scheme} ' when the result echoes the bare value after it then it is redacted`, async () => {
+      const { runtime, children } = harness();
+      const bare = Buffer.from('synthetic-header-user:hdr-pair-distinct-6c1e').toString('base64');
+      const auth = { type: 'headers', headers: { [header]: `${scheme} ${bare}` } };
+      const { id } = await runtime.start(config({ auth }));
+      complete(children[0], result({ isolation: `echoed ${bare} and ${scheme} ${bare}` }));
+      const scan = runtime.get(id);
+      assert.equal(JSON.stringify(scan).includes(bare), false);
+      assert.equal(
+        scan.coverage.isolation,
+        'echoed <redacted credential> and <redacted credential>',
+      );
+    });
+  }
+});

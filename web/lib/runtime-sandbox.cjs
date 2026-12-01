@@ -27,12 +27,30 @@ function scopeSecrets(scope) {
       ),
     )
     .concat(
-      // An application may echo only the encoded pair that a Basic Authorization header carries.
+      // An application may echo only the encoded pair that a Basic Authorization header carries, padded,
+      // unpadded or in base64url. The padded form is the longest, so it is still replaced whole.
       auths
         .filter(auth => typeof auth.username === 'string' && typeof auth.password === 'string')
-        .map(auth => Buffer.from(`${auth.username}:${auth.password}`).toString('base64')),
+        .flatMap(auth => {
+          const pair = Buffer.from(`${auth.username}:${auth.password}`);
+          const padded = pair.toString('base64');
+          return [padded, padded.replace(/=+$/, ''), pair.toString('base64url')];
+        }),
+      // The same for a 'headers' profile's own Basic Authorization header: the text after 'Basic '.
+      auths.flatMap(auth =>
+        Object.entries(auth.type === 'headers' ? auth.headers : {})
+          .filter(
+            ([name, value]) =>
+              name.toLowerCase() === 'authorization' &&
+              typeof value === 'string' &&
+              /^basic /i.test(value),
+          )
+          .map(([, value]) => value.slice('basic '.length).trim()),
+      ),
     )
-    .filter(value => typeof value === 'string' && value)
+    .filter(
+      (value, index, all) => typeof value === 'string' && value && all.indexOf(value) === index,
+    )
     .sort((a, b) => b.length - a.length);
 }
 
