@@ -142,8 +142,17 @@ def test_given_a_row_when_compared_with_the_expectation_table_then_its_key_varia
 @pytest.mark.parametrize("name", ["opneai", "OpenAI", " openai", "", None, 3, "default"])
 def test_given_a_name_no_row_owns_when_looked_up_then_nothing_is_returned_and_get_raises(name):
     assert model_providers.find(name) is None
-    with pytest.raises(model_providers.UnknownModelProvider):
+    with pytest.raises(model_providers.UnknownModelProvider) as raised:
         model_providers.get(name)
+    # A fixed message, as on the user-facing path: nothing the caller typed is echoed.
+    assert str(raised.value) == "Unknown model provider."
+    assert isinstance(raised.value, LookupError)
+
+
+def test_given_a_long_unknown_name_when_get_raises_then_no_part_of_it_is_echoed():
+    with pytest.raises(model_providers.UnknownModelProvider) as raised:
+        model_providers.get("sk-synthetic-typed-by-mistake-" + "x" * 200)
+    assert str(raised.value) == "Unknown model provider."
 
 
 def test_given_the_registry_when_a_row_is_added_replaced_or_changed_then_it_refuses():

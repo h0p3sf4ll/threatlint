@@ -155,7 +155,8 @@ def find(name: object) -> ModelProvider | None:
 
 
 def get(name: object) -> ModelProvider:
+    """The row for a provider name; raises UnknownModelProvider with a fixed message that never echoes the name."""
     row = find(name)
     if row is None:
-        raise UnknownModelProvider(f"Unknown model provider: {str(name)[:80]}")
+        raise UnknownModelProvider("Unknown model provider.")
     return row
