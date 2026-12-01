@@ -1,0 +1,26 @@
+'use strict';
+
+// Pure rules for the desktop main process. It requires nothing (no electron, no node:*), so
+// web/tests/desktop-security-policy.test.cjs checks it without Electron. main.cjs stays the
+// only caller and owns every Electron call, refusal message and handler return value.
+
+/**
+ * True when url lies inside origin (scheme, host and port, with no path). The check is the
+ * prefix `${origin}/` on purpose: the trailing slash refuses the bare origin, another port
+ * that starts with the same digits (`${origin}0/`) and userinfo naming another host
+ * (`${origin}@evil.test/`). Do not replace it with a URL parse, which accepts the bare origin.
+ */
+function withinOrigin(url, origin) {
+  return url.startsWith(`${origin}/`);
+}
+
+/** Extensions the findings picker offers and accepts. */
+const FINDINGS_EXTENSIONS = Object.freeze(['sarif', 'json', 'md', 'txt']);
+
+/** Largest findings file the picker reads: 5 MB, as its refusal message says. */
+const FINDINGS_MAX_BYTES = 5 * 1024 * 1024;
+
+/** A findings file name: one of FINDINGS_EXTENSIONS at the end, any case. No g flag. */
+const FINDINGS_NAME = Object.freeze(/\.(sarif|json|md|txt)$/i);
+
+module.exports = { withinOrigin, FINDINGS_EXTENSIONS, FINDINGS_MAX_BYTES, FINDINGS_NAME };
