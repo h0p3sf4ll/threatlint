@@ -761,10 +761,8 @@ describe('Feature: reduced motion switches animation off', () => {
     assert.equal(value(reset, 'scroll-behavior'), 'auto');
   });
 
-  // Defect, pinned as it is today: login.css .identity-button keeps its transition under
-  // reduced motion. login.css has no reduced-motion rule, and on the Workbench the unlayered
-  // class selector outranks the "*" reset.
-  it('Scenario: Given unlayered motion when listed then each has its own reset but one', () => {
+  // login.html loads only login.css, so the identity buttons need their own reset there.
+  it('Scenario: Given unlayered motion when listed then each has its own reset', () => {
     const moving = allRules().filter(
       rule =>
         !layered(rule) &&
@@ -785,11 +783,12 @@ describe('Feature: reduced motion switches animation off', () => {
         ['login.css', '.identity-button'],
       ],
     );
+    assert.deepEqual(unreset, []);
+    const reset = SHEETS.get('login.css').rules.filter(reducedMotion);
     assert.deepEqual(
-      unreset.map(rule => [rule.file, rule.selector]),
-      [['login.css', '.identity-button']],
+      reset.map(rule => [rule.selector, value(rule, 'transition')]),
+      [['.identity-button', 'none']],
     );
-    assert.equal(SHEETS.get('login.css').rules.some(reducedMotion), false);
   });
 
   it('Scenario: Given the status pulses when motion is reduced then they stop too', () => {
