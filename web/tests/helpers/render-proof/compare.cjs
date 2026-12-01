@@ -200,8 +200,8 @@ function compareReports(base, head, { allowAssets = [] } = {}) {
 
 /**
  * What one render must never show, whatever the other revision does: a CSP violation, a request
- * for another origin, untrusted markup that kept a dangerous part, or an animation still running
- * after settling. Returns [{ key, problem, detail }].
+ * for another origin, untrusted markup that kept a dangerous part, a payload that ran, or an
+ * animation still running after settling. Returns [{ key, problem, detail }].
  */
 function invariantProblems(reports) {
   const problems = [];
@@ -210,6 +210,7 @@ function invariantProblems(reports) {
     if (report.violations.length) add('Content-Security-Policy violation', report.violations);
     if (report.foreign.length) add('request left the origin', report.foreign);
     if (report.injections.found.length) add('untrusted markup rendered', report.injections.found);
+    if (report.injections.ran) add('untrusted script ran', 'window.__proofRan is set');
     if (report.running) add('animation still running after settling', report.running);
   }
   return problems;

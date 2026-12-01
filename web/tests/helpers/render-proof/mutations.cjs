@@ -122,6 +122,26 @@ function textAsMarkup(files) {
   );
 }
 
+/**
+ * safeMarkdown's DOMPurify call told to keep iframes and to rename ids (SANITIZE_NAMED_PROPS): the
+ * payload's iframe survives as user-content-proof-frame, which no id check would recognise.
+ */
+function keepRenamedFrame(files) {
+  return replaced(
+    files,
+    'app.js',
+    "FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'iframe', 'object'],",
+    "FORBID_TAGS: ['img'], ADD_TAGS: ['iframe'], SANITIZE_NAMED_PROPS: true,",
+  );
+}
+
+/** The page itself sets the flag a payload sets when it runs. */
+function payloadRan(files) {
+  const copy = new Map(files);
+  copy.set('app.js', Buffer.from(`${text(files, 'app.js')}\nwindow.__proofRan = 1;\n`));
+  return copy;
+}
+
 module.exports = {
   changeColour,
   changePrintRule,
@@ -133,4 +153,6 @@ module.exports = {
   addInlineStyle,
   bypassSanitizer,
   textAsMarkup,
+  keepRenamedFrame,
+  payloadRan,
 };

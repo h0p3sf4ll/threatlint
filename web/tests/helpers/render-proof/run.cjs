@@ -21,7 +21,7 @@
 
 const crypto = require('node:crypto');
 const capture = require('./capture.cjs');
-const { ORIGIN, createSite } = require('./site.cjs');
+const { ORIGIN, createSite, embedsOf } = require('./site.cjs');
 
 const QUIET_MS = 250;
 const SETTLE_LIMIT_MS = 15_000;
@@ -84,6 +84,9 @@ async function waitForQuiet(state) {
 async function render(browser, options) {
   const { revision, vendor, fixtures, csp, page: spec, width, motion = 'reduce' } = options;
   const site = createSite({ files: revision.files, vendor, fixtures, profile: spec.profile, csp });
+  // The page's own HTML, as the site answers it: what it declares is not an injection.
+  const served = site.answer({ method: 'GET', url: `${ORIGIN}${spec.path}` });
+  const declared = embedsOf(served.body ? served.body.toString('utf8') : '');
   const context = await browser.newContext({
     viewport: { width, height: HEIGHT },
     deviceScaleFactor: 1,
@@ -137,7 +140,10 @@ async function render(browser, options) {
       assets: await page.evaluate(capture.assets),
       ...(await page.evaluate(capture.rendered)),
       styles: await page.evaluate(capture.styles, spec.styles),
-      injections: await page.evaluate(capture.injections, spec.textMarkers || []),
+      injections: await page.evaluate(capture.injections, {
+        textMarkers: spec.textMarkers || [],
+        declared,
+      }),
       violations: await page.evaluate(() => window.__renderProofViolations),
       requests: [...state.requests],
       socket: [...state.socket],

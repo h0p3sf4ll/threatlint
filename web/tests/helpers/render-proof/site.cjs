@@ -301,6 +301,26 @@ function createSite({ files, vendor, fixtures, profile = 'local', csp }) {
   };
 }
 
+const EMBED = /<(script|iframe|object|embed|frame)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+
+/**
+ * The script, iframe, object, embed and frame elements a page's own HTML declares, one
+ * 'tag source' key per element (source: src, or data for object; empty when there is none), in
+ * the form capture.injections() compares with what the rendered page holds. Comments are skipped.
+ */
+function embedsOf(html) {
+  const text = String(html).replace(/<!--[\s\S]*?-->/g, '');
+  return [...text.matchAll(EMBED)].map(([, name, attributes]) => {
+    const tag = name.toLowerCase();
+    const wanted = tag === 'object' ? 'data' : 'src';
+    const value = new RegExp(
+      '(?:^|\\s)' + wanted + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s"\'=<>]+))',
+      'i',
+    ).exec(attributes);
+    return `${tag} ${value ? (value[1] ?? value[2] ?? value[3]) : ''}`;
+  });
+}
+
 /**
  * The Workbench CSP, read through lib/http.cjs's own middleware with a stand-in request, so the
  * proof serves exactly what the local server sends (the constant is not exported).
@@ -342,6 +362,7 @@ module.exports = {
   readRevision,
   readVendor,
   createSite,
+  embedsOf,
   workbenchCsp,
   gatewayCsp,
 };

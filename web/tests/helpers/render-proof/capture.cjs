@@ -120,16 +120,26 @@ function styles(selectors) {
 
 /**
  * Untrusted text that became markup. The fixtures carry payloads the sanitizer or textContent must
- * neutralize; data-* and id attributes survive DOMPurify, so the check looks only at what a sanitizer
- * must remove: script, iframe, object and embed elements tagged proof-*, any on* attribute, and any
- * URL attribute that starts with javascript:. textMarkers lists literal payload texts that a
- * text-only field must show as text.
+ * neutralize, so the check looks at what a sanitizer must remove: every script, iframe, object,
+ * embed or frame element that the page's own HTML does not declare (declared: 'tag source' keys,
+ * one per element, from site.embedsOf; ids are not trusted, because DOMPurify's
+ * SANITIZE_NAMED_PROPS renames them), any on* attribute, and any URL attribute that starts with
+ * javascript:. ran is true when a payload executed (it sets window.__proofRan). textMarkers lists
+ * literal payload texts that a text-only field must show as text.
  */
-function injections(textMarkers) {
+function injections({ textMarkers, declared }) {
   const found = [];
+  const left = new Map();
+  for (const key of declared) left.set(key, (left.get(key) || 0) + 1);
   for (const element of document.querySelectorAll('script, iframe, object, embed, frame')) {
-    if ((element.id || '').startsWith('proof-'))
-      found.push(`<${element.localName} id=${element.id}>`);
+    const source = element.getAttribute(element.localName === 'object' ? 'data' : 'src') || '';
+    const key = `${element.localName} ${source}`;
+    if (left.get(key) > 0) {
+      left.set(key, left.get(key) - 1);
+      continue;
+    }
+    const id = element.id ? ` id=${element.id}` : '';
+    found.push(`<${element.localName}${id}${source ? ` ${source}` : ''}> not declared by the page`);
   }
   for (const element of document.querySelectorAll('*')) {
     for (const attribute of element.attributes) {
@@ -145,7 +155,7 @@ function injections(textMarkers) {
   }
   const text = document.body.textContent;
   const shownAsText = textMarkers.filter(marker => text.includes(marker));
-  return { found, shownAsText };
+  return { found, shownAsText, ran: Boolean(window.__proofRan) };
 }
 
 module.exports = { settle, assets, rendered, styles, injections };

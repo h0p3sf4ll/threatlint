@@ -454,6 +454,23 @@ async function selfTest(renderer, head) {
     ({ problems }) => problems.some(problem => problem.problem === 'untrusted markup rendered'),
   );
   await mutated(
+    'DOMPurify keeps an iframe and renames its id: untrusted markup rendered',
+    mutations.keepRenamedFrame,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          problem.detail.some(entry => entry.startsWith('<iframe id=user-content-proof-frame')),
+      ),
+  );
+  await mutated(
+    'a payload that runs: untrusted script ran',
+    mutations.payloadRan,
+    ['local #workbench'],
+    ({ problems }) => problems.some(problem => problem.problem === 'untrusted script ran'),
+  );
+  await mutated(
     'plain text written as markup: untrusted markup rendered',
     mutations.textAsMarkup,
     ['local #workbench'],

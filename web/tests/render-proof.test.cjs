@@ -336,6 +336,7 @@ describe('Feature: the rendering proof compares two revisions section by section
       report('c', { injections: { found: ['<img onerror>'], shownAsText: [] } }),
       report('d', { running: 1 }),
       report('e'),
+      report('f', { injections: { found: [], shownAsText: [], ran: true } }),
     ]);
     assert.deepEqual(
       problems.map(problem => [problem.key, problem.problem]),
@@ -344,8 +345,27 @@ describe('Feature: the rendering proof compares two revisions section by section
         ['b', 'request left the origin'],
         ['c', 'untrusted markup rendered'],
         ['d', 'animation still running after settling'],
+        ['f', 'untrusted script ran'],
       ],
     );
+  });
+
+  it("Scenario: Given a page's HTML when its embeds are listed then each script, iframe, object, embed and frame is one 'tag source' key, whatever its attribute order, and a commented-out one is not", () => {
+    const html = [
+      '<!doctype html><head><script src="/a.js" defer></script>',
+      '<script\n  defer\n  src="/b.js"\n></script><!-- <script src="/old.js"></script> -->',
+      "</head><body><iframe title=x src='/frame.html'></iframe><object data=/d.pdf></object>",
+      '<embed src="/e.svg"><frame src="/f.html"><script>inline()</script></body>',
+    ].join('');
+    assert.deepEqual(site.embedsOf(html), [
+      'script /a.js',
+      'script /b.js',
+      'iframe /frame.html',
+      'object /d.pdf',
+      'embed /e.svg',
+      'frame /f.html',
+      'script ',
+    ]);
   });
 
   it('Scenario: Given screenshot differences when raster noise is set aside then only a lone difference whose re-renders met on one identical screenshot is, and one that never met or sits beside another section stays', () => {
@@ -410,6 +430,11 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
   it('Scenario: Given a revision without an anchor when a mutation runs then it throws instead of mutating nothing', () => {
     assert.throws(() => mutations.changeColour(files), /the self-test needs styles\.css/);
     assert.throws(() => mutations.addInlineStyle(files), /anchor is gone from index\.html/);
+    assert.throws(() => mutations.payloadRan(files), /the self-test needs app\.js/);
+    assert.throws(
+      () => mutations.keepRenamedFrame(new Map([['app.js', Buffer.from('x')]])),
+      /anchor is gone from app\.js/,
+    );
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);
     assert.equal(
