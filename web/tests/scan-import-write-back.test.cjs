@@ -54,6 +54,14 @@ describe('Feature: planServiceNowPost decides what a ServiceNow post does', () =
     );
   });
 
+  it('Scenario: Given a confirmed body with both a ticket number and an AVIT mapping and a job that is still triaging, when the post is planned, then the unfinished job is refused first with 409', () => {
+    const body = { confirm: true, number: 'ISST0012345', avit: 'AVIT0042599' };
+    assert.deepEqual(
+      refusal(() => planServiceNowPost({ ...DONE, status: 'triaging' }, body)),
+      { status: 409, message: 'The import is triaging; post once triage is done' },
+    );
+  });
+
   it('Scenario: Given both a ticket number and an AVIT mapping, when the post is planned, then it is refused with 400', () => {
     const body = { confirm: true, number: 'ISST0012345', avit: 'AVIT0042599' };
     assert.deepEqual(
