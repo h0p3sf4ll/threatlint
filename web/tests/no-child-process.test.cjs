@@ -1117,10 +1117,12 @@ describe('Feature: the suite policy names what a test may start and how it decla
     });
   });
 
-  it('Scenario: Given a permitted stub when a call spells only its name with an env that has no PATH, or on Windows with the folder of a stand-in real program quoted earlier on PATH, then (Defect, pinned as it is today:) the stub is allowed although Node would look elsewhere first', t => {
+  it('Scenario: Given a permitted stub when a call spells only its name with an env that has no PATH, or on Windows with the folder of a stand-in real program quoted earlier on PATH, then it is refused where Node would look elsewhere first, and allowed where Node finds the stub first', t => {
     // verdict() only. Without PATH, Node (libuv) searches its default folders on macOS and Linux
-    // (/usr/bin and /bin) and the parent's PATH after the working folder on Windows; on Windows it
-    // also reads a quoted PATH folder without its quotes.
+    // (/usr/bin and /bin), so the guard finds no stub there; on Windows it searches the working
+    // folder first, where the stub is. On Windows libuv also reads a quoted PATH folder without its
+    // quotes, so the stand-in real program in it comes first; elsewhere the quotes are part of the
+    // folder's name, which does not exist, and the stub comes first.
     const windows = process.platform === 'win32';
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-lookup-'));
     t.after(() => fs.rmSync(base, { recursive: true, force: true }));
@@ -1141,7 +1143,10 @@ describe('Feature: the suite policy names what a test may start and how it decla
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
-    assert.deepEqual(run.result, { noPath: [], quoted: [] });
+    assert.deepEqual(run.result, {
+      noPath: windows ? [] : ['made-up-tool'],
+      quoted: windows ? ['made-up-tool'] : [],
+    });
   });
 
   it('Scenario: Given a Python-named file in the temporary folder when it is a stub it is permitted by path, and when it is or becomes larger than a stub then the Python rule judges it', t => {

@@ -334,20 +334,44 @@ function allowedBy(allow, program, file) {
 }
 
 /**
+ * The folders of a Windows PATH as libuv reads them: separated by ';', a folder may be quoted
+ * with " or ' (a ';' inside the quotes belongs to it) and the quotes are not part of it, and an
+ * empty entry is skipped.
+ */
+function windowsPathFolders(value) {
+  const folders = [];
+  for (let at = 0; at <= value.length;) {
+    const quote = value[at] === '"' || value[at] === "'" ? value.indexOf(value[at], at + 1) : at;
+    let end = value.indexOf(';', quote === -1 ? value.length : quote);
+    if (end === -1) end = value.length;
+    const folder = value.slice(at, end).replace(/^["']/, '').replace(/["']$/, '');
+    if (folder) folders.push(folder);
+    at = end + 1;
+  }
+  return folders;
+}
+
+/**
  * The file a program spelled by its bare name would start, found the way Node's spawn (libuv)
  * finds it with the call's PATH: on Windows the working folder and then each PATH folder, trying
  * the name as spelled when it has an extension and then with .com and .exe; elsewhere each PATH
  * folder in order (an empty entry is the working folder), the first executable file. Null when
- * there is none, or when the name is a path.
+ * there is none, when the name is a path, and on macOS and Linux when the env has no PATH: libuv
+ * then searches its default folders (/usr/bin, /bin), where a real program of that name may be.
+ * On Windows an env without PATH is searched in the working folder only, which libuv searches
+ * first too.
  */
 function resolveOnPath(name, view, cwd) {
   const spelled = String(name);
   if (!spelled || /[\\/]/.test(spelled) || isAbsoluteEntry(spelled)) return null;
   const windows = process.platform === 'win32';
-  const folders = String(view.get('PATH') ?? '')
-    .split(path.delimiter)
-    .map(folder => folder || cwd);
-  if (windows) folders.unshift(cwd);
+  const value = view.get('PATH');
+  if (value === undefined && !windows) return null;
+  const folders = windows
+    ? [cwd, ...windowsPathFolders(String(value ?? ''))]
+    : String(value)
+        .split(path.delimiter)
+        .map(folder => folder || cwd);
   const names = windows
     ? [...(path.extname(spelled) ? [spelled] : []), `${spelled}.com`, `${spelled}.exe`]
     : [spelled];
