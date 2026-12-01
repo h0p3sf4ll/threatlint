@@ -182,6 +182,8 @@ function redactor(tokens, credentials = []) {
       encodeURIComponent(token),
       basic('', token),
       basic('x-access-token', token),
+      // Matches only when basic('', token) is under the 8-character floor (a token of 2 UTF-8 bytes or fewer):
+      // 'oauth2' is 6 bytes, so this form ends with basic('', token), which is replaced first.
       basic('oauth2', token),
     ]),
     // After the forms above, so every replacement they made before stays exactly as it was.
@@ -190,7 +192,8 @@ function redactor(tokens, credentials = []) {
         /[!'()*]/g,
         char => `%${char.codePointAt(0).toString(16).toUpperCase()}`,
       ),
-      // Inert: 'x-token-auth' is 12 bytes, so this form ends with basic('', token), which is replaced first.
+      // Matches only when basic('', token) is under the 8-character floor (a token of 2 UTF-8 bytes or fewer):
+      // 'x-token-auth' is 12 bytes, so this form ends with basic('', token), which is replaced first.
       basic('x-token-auth', token),
       basic('x-bitbucket-api-token-auth', token),
     ]),
