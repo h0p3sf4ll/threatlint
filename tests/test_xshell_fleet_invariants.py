@@ -368,6 +368,16 @@ def test_given_a_provider_that_is_not_a_string_when_its_client_is_chosen_then_fl
     assert "tok-synthetic" not in str(raised.value)
 
 
+def test_given_the_fleet_providers_when_the_client_and_default_api_tables_are_read_then_each_names_them():
+    # A provider added to PROVIDERS (the catalog test asks for it when xshellFleet is true) needs a client, and a
+    # default API base unless it has its own loader: load_connections sends GitLab to _gitlab_connection, which
+    # takes the instance URL, so GitLab alone has no _DEFAULT_API entry.
+    assert set(fleet._CLIENTS) == set(fleet.PROVIDERS), "detect_xshell/fleet.py: _CLIENTS"
+    assert set(fleet._DEFAULT_API) == set(fleet.PROVIDERS) - {"gitlab"}, (
+        "detect_xshell/fleet.py: _DEFAULT_API"
+    )
+
+
 def test_given_more_than_ten_thousand_github_pages_when_listing_then_every_page_is_followed():
     total = 10_050
 
