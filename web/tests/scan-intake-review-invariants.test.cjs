@@ -466,7 +466,12 @@ describe('Feature: the Python CLI launcher', () => {
       const bin = temporaryDirectory(t, 'python-bin-');
       const windows = process.platform === 'win32';
       const [first, second] = windows ? ['python.exe', 'py.exe'] : ['python3', 'python'];
-      // Empty stand-ins: probing them fails, so each scores 0 and name order decides.
+      // Empty stand-ins: probing them fails, so each scores 0 and name order decides. They are
+      // this test's own files, so the child-process guard allows starting exactly these two.
+      require('./helpers/no-child-process.cjs').permit([
+        path.join(bin, first),
+        path.join(bin, second),
+      ]);
       fs.writeFileSync(path.join(bin, second), '');
       withEnvironment(t, { THREATLINT_PYTHON: undefined, PATH: bin });
       const original = require.cache[PYTHON_CLI];
