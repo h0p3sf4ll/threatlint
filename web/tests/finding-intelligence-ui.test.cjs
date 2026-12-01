@@ -1,6 +1,6 @@
 'use strict';
 
-const { it } = require('node:test');
+const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const {
   DetailEvent,
@@ -335,5 +335,71 @@ it('shows individual coaching factors and exclusions and requires a new preview 
     app.nodes.get('coaching-result').textContent,
     '',
     'changing the sample or evidence clears the stale preview',
+  );
+});
+
+// These pins back web/tests/ui-events.json for the two events no other suite names.
+describe('Feature: evidence follows the resolve-selection and intelligence-updated events', () => {
+  function recordingFetch() {
+    const urls = [];
+    const fetch = async url => {
+      urls.push(url);
+      return response(url.includes('/sync') ? { overview: overview() } : overview());
+    };
+    return { urls, fetch };
+  }
+  const dispatch = (app, name, detail) =>
+    app.document.dispatchEvent(new DetailEvent(name, { detail }));
+
+  it(
+    'Scenario: Given incomplete resolve-selection details, when they arrive, then nothing ' +
+      'is requested; given a full one, then its scope loads and the bulk review opens',
+    async () => {
+      const { urls, fetch } = recordingFetch();
+      const app = fixture(fetch);
+      const data = overview();
+      const session = { id: 's9', repoPath: '/repos/s9' };
+      for (const detail of [
+        undefined,
+        { session, overview: data, findings: [] },
+        { session: {}, overview: data, findings: data.findings },
+        { session, findings: data.findings },
+      ]) {
+        dispatch(app, 'threatlint:resolve-selection', detail);
+      }
+      await settle(10);
+      assert.deepEqual(urls, []);
+      dispatch(app, 'threatlint:resolve-selection', {
+        session,
+        overview: data,
+        findings: data.findings,
+      });
+      await settle(10);
+      assert.deepEqual(urls, [
+        '/api/intelligence/overview?branch=main&commit=abc123&contentDigest=digest&sessionId=s9',
+      ]);
+      assert.match(
+        app.nodes.get('intelligence-bulk-review').textContent,
+        /Resolve 1 selected findings/,
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given no workspace, when intelligence-updated arrives, then nothing is ' +
+      'requested; given an open workspace on the evidence view, then the overview reloads',
+    async () => {
+      const { urls, fetch } = recordingFetch();
+      const app = fixture(fetch);
+      dispatch(app, 'threatlint:intelligence-updated');
+      await settle(10);
+      assert.deepEqual(urls, []);
+      app.session('s1');
+      await settle(10);
+      const before = urls.length;
+      dispatch(app, 'threatlint:intelligence-updated');
+      await settle(10);
+      assert.deepEqual(urls.slice(before), ['/api/intelligence/overview?sessionId=s1']);
+    },
   );
 });

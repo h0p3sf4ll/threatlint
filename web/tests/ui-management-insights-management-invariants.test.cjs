@@ -573,3 +573,54 @@ describe('Feature: workspace labels read Windows and POSIX paths', () => {
     },
   );
 });
+
+// These pins back web/tests/ui-events.json: settings-section also arrives straight from
+// insights.js and unified-workflows.js, without the shell's section allowlist in front of it.
+describe('Feature: management maps settings sections and opens tickets from events', () => {
+  it(
+    'Scenario: Given settings-section sent directly, when each section arrives, then it picks ' +
+      'its category and an unknown section falls back to general',
+    async () => {
+      const page = management();
+      await page.ready();
+      const categories = ['general', 'integrations', 'scanners', 'access', 'aws'];
+      const panels = categories.map(category =>
+        child(page.document, page.document.body, 'div', { 'data-settings-panel': category }),
+      );
+      const shown = () =>
+        panels.filter(panel => !panel.hidden).map(panel => panel.dataset.settingsPanel);
+      const cases = [
+        ['tracker-github', 'scanners'],
+        ['servicenow', 'scanners'],
+        ['github', 'integrations'],
+        ['aws', 'aws'],
+        ['access', 'access'],
+        ['__proto__', 'general'],
+        ['model', 'general'],
+      ];
+      for (const [section, category] of cases) {
+        page.document.dispatchEvent(
+          new DetailEvent('threatlint:settings-section', { detail: { section } }),
+        );
+        assert.deepEqual(shown(), [category], section);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a finding in a report, when ticket-create arrives, then connections are ' +
+      'loaded and the create-ticket dialog opens',
+    async () => {
+      const page = management();
+      await page.ready();
+      const since = page.requests.length;
+      page.document.dispatchEvent(
+        new DetailEvent('threatlint:ticket-create', {
+          detail: { reportId: 'r1', sessionId: 's1', findingId: 'F-1' },
+        }),
+      );
+      await until(() => page.$('management-ticket-title').textContent === 'Create a ticket');
+      assert.equal(page.requests[since].url, '/api/management/connections');
+    },
+  );
+});

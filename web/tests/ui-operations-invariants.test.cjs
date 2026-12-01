@@ -522,6 +522,62 @@ describe('Feature: saved Settings sources are activated on every listing', () =>
       );
     },
   );
+
+  it(
+    'Scenario: Given a listed Sources page, when source-activated arrives, then the ' +
+      'connections are listed and the saved records activated again',
+    async () => {
+      const page = operationsPage({ sourcesVisible: true, route: router(table) });
+      await settle(10);
+      const listings = () =>
+        page.requests.filter(request => request.url === '/api/scm/connections').length;
+      const before = listings();
+      page.document.dispatchEvent(
+        new DetailEvent('threatlint:source-activated', { detail: { connectionId: 'live-b' } }),
+      );
+      await settle(10);
+      assert.equal(listings(), before + 1);
+      assert.equal(activations(page).length, 4);
+    },
+  );
+});
+
+describe('Feature: the checkout and evidence handoffs are dispatched on document and bubble', () => {
+  function bubbling(page, name) {
+    const flags = [];
+    page.document.addEventListener(`threatlint:${name}`, event =>
+      flags.push([event.bubbles, event.target === page.document]),
+    );
+    return flags;
+  }
+
+  it(
+    'Scenario: Given a checkout that succeeds, when it is acknowledged, then ' +
+      'threatlint:workspace goes to document with bubbles true',
+    async () => {
+      const payload = { sessionId: 'sess-7', repoPath: '/work/acme-api' };
+      const page = checkoutPage(response(payload));
+      const flags = bubbling(page, 'workspace');
+      await openCheckout(page);
+      page.node('scm-checkout').click();
+      await settle(4);
+      assert.deepEqual(flags, [[true, true]]);
+    },
+  );
+
+  it(
+    'Scenario: Given a finished runtime scan, when its evidence is handed off, then ' +
+      'threatlint:runtime-evidence goes to document with bubbles true',
+    async () => {
+      const page = runtimePage({ events: ['a'.repeat(100)] });
+      const flags = bubbling(page, 'runtime-evidence');
+      configure(page);
+      authorize(page);
+      await submitScan(page);
+      page.node('runtime-review-evidence').click();
+      assert.deepEqual(flags, [[true, true]]);
+    },
+  );
 });
 
 describe('Feature: repository links leave the page only as plain https', () => {

@@ -1363,3 +1363,285 @@ describe('Feature: repository names and the open-repository shortcut suit every 
     },
   );
 });
+
+// These pins back the claims in web/tests/ui-events.json (repeats, boot order, detail shapes).
+describe('Feature: the shell publishes context on request and on every agent event', () => {
+  const session = { id: 's1', repoPath: '/repos/payments-api' };
+  const options = {
+    preferences: { provider: 'claude-code', models: {} },
+    sessions: [session],
+    lastSession: 's1',
+  };
+
+  it(
+    'Scenario: Given a booted shell, when request-context is dispatched twice with nothing ' +
+      'changed, then each listener receives two distinct snapshots with equal content',
+    async () => {
+      const f = await bootShell(options);
+      const contexts = f.events('threatlint:context');
+      f.emit('threatlint:request-context');
+      f.emit('threatlint:request-context');
+      assert.equal(contexts.length, 2);
+      const [first, second] = contexts;
+      assert.notEqual(first, second);
+      assert.notEqual(first.settings, second.settings);
+      assert.equal(first.socket, f.sockets[0]);
+      assert.equal(second.socket, first.socket);
+      assert.deepEqual({ ...first, socket: null }, { ...second, socket: null });
+    },
+  );
+
+  it(
+    'Scenario: Given a running pipeline, when agent events arrive, then start, skip and error ' +
+      'publish one context at once, a chunk none, and complete one now and one after its reports',
+    async () => {
+      const f = await bootShell(options);
+      const socket = f.sockets[0];
+      socket.open();
+      f.node('start-run').click();
+      await f.flush();
+      const contexts = f.events('threatlint:context');
+      const published = event => {
+        const before = contexts.length;
+        socket.receive(event);
+        return contexts.length - before;
+      };
+      const agentId = 'appsec-threat-modeler';
+      assert.equal(published({ type: 'agent_start', agentId, label: 'Threat model' }), 1);
+      assert.equal(published({ type: 'text_chunk', agentId, text: 'partial output' }), 0);
+      const skipped = { type: 'agent_skipped', agentId: 'appsec-secrets-scanner', reason: 'none' };
+      assert.equal(published(skipped), 1);
+      const failed = { type: 'agent_error', agentId: 'appsec-code-reviewer', message: 'Refused' };
+      assert.equal(published(failed), 1);
+      const before = contexts.length;
+      const since = f.requests.length;
+      socket.receive({ type: 'agent_complete', agentId, label: 'Threat model' });
+      assert.equal(contexts.length - before, 1, 'one context synchronously');
+      await f.flush();
+      assert.deepEqual(
+        f.after(since).map(item => item.url),
+        ['/api/session/s1/reports'],
+      );
+      assert.equal(contexts.length - before, 2, 'a second once the reports request resolves');
+    },
+  );
+
+  it(
+    'Scenario: Given the workbench view showing, when navigate to workbench arrives twice, ' +
+      'then threatlint:view fires each time',
+    async () => {
+      const f = await bootShell();
+      assert.equal(f.replaced.at(-1), '#workbench');
+      const views = f.events('threatlint:view');
+      f.emit('threatlint:navigate', { view: 'workbench' });
+      f.emit('threatlint:navigate', { view: 'workbench' });
+      assert.deepEqual(plain(views), [{ view: 'workbench' }, { view: 'workbench' }]);
+    },
+  );
+});
+
+describe('Feature: the shell acts on handoffs from other views', () => {
+  const sessions = [
+    { id: 's1', repoPath: '/repos/payments-api' },
+    { id: 's2', repoPath: '/repos/orders-api' },
+  ];
+  const options = {
+    preferences: { provider: 'claude-code', models: {} },
+    sessions,
+    lastSession: 's1',
+  };
+
+  async function runningShell() {
+    const f = await bootShell(options);
+    f.sockets[0].open();
+    f.node('start-run').click();
+    await f.flush();
+    return f;
+  }
+
+  it(
+    'Scenario: Given a running review, when workspace or review-targets arrives, then each is ' +
+      'refused with its toast and no session is opened',
+    async () => {
+      const f = await runningShell();
+      const since = f.requests.length;
+      f.emit('threatlint:workspace', { sessionId: 's2', repoPath: '/repos/orders-api' });
+      await f.flush();
+      assert.equal(f.toast(), 'Stop the current review before changing workspace.');
+      f.emit('threatlint:review-targets', { sessionIds: ['s2'], replace: true });
+      await f.flush();
+      assert.equal(f.toast(), 'Stop the current review before changing repositories.');
+      assert.deepEqual(f.after(since), []);
+    },
+  );
+
+  it(
+    'Scenario: Given an idle shell, when workspace arrives, then sessions are refreshed, the ' +
+      'session opens, the Workbench shows and the toast names the handed-off path',
+    async () => {
+      const f = await bootShell(options);
+      const since = f.requests.length;
+      f.emit('threatlint:workspace', { sessionId: 's2', repoPath: 'C:\\work\\checkout-7' });
+      await f.flush();
+      const urls = f.after(since).map(item => item.url);
+      assert.deepEqual(urls.slice(0, 2), ['/api/sessions', '/api/session/s2']);
+      assert.equal(f.node('workspace-label').textContent, 'orders-api');
+      assert.equal(f.replaced.at(-1), '#workbench');
+      assert.equal(f.toast(), 'checkout-7 checked out and ready for review.');
+    },
+  );
+
+  it(
+    'Scenario: Given an idle shell, when review-targets arrives with non-string ids and ' +
+      'replace false, then only string ids are kept and they replace the selection',
+    async () => {
+      const f = await bootShell(options);
+      const contexts = f.events('threatlint:context');
+      f.emit('threatlint:review-targets', { sessionIds: ['s2', 7, null, 's2'], replace: false });
+      await f.flush();
+      assert.deepEqual(plain(contexts.at(-1).targets.map(target => target.id)), ['s2']);
+      assert.equal(f.node('workspace-label').textContent, 'orders-api');
+    },
+  );
+
+  it(
+    'Scenario: Given a booted shell, when asked arrives, then threatlint.asked is stored ' +
+      'and the context is republished',
+    async () => {
+      const f = await bootShell();
+      const contexts = f.events('threatlint:context');
+      f.emit('threatlint:asked');
+      assert.equal(f.entries.get('threatlint.asked'), '1');
+      assert.equal(contexts.length, 1);
+    },
+  );
+
+  it(
+    'Scenario: Given loaded credentials, when credentials-loaded arrives, then the config and ' +
+      'the saved ServiceNow settings are requested again',
+    async () => {
+      const f = await bootShell();
+      const since = f.requests.length;
+      f.emit('threatlint:credentials-loaded', { keys: ['OPENAI_API_KEY'] });
+      await f.flush();
+      assert.deepEqual(
+        f
+          .after(since)
+          .slice(0, 2)
+          .map(item => [item.method, item.url]),
+        [
+          ['GET', '/api/config'],
+          ['GET', '/api/servicenow/settings'],
+        ],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given the web build, when choose-repository arrives as a document event, ' +
+      'then the repository dialog opens',
+    async () => {
+      const f = await bootShell();
+      f.emit('threatlint:choose-repository', { add: true });
+      await f.flush();
+      assert.equal(f.node('repository-dialog').open, true);
+    },
+  );
+
+  it(
+    'Scenario: Given the desktop build, when the menu sends its IPC choose-repository, then ' +
+      'the native picker opens directly and no document event is dispatched',
+    async () => {
+      let picks = 0;
+      let fromMenu;
+      const desktop = {
+        version: '1.0.0',
+        selectRepository: async () => {
+          picks += 1;
+          return null;
+        },
+        onChooseRepository: callback => {
+          fromMenu = callback;
+        },
+      };
+      const f = await bootShell({ desktop });
+      const events = f.events('threatlint:choose-repository');
+      fromMenu();
+      await f.flush();
+      assert.equal(picks, 1);
+      assert.deepEqual(events, []);
+    },
+  );
+});
+
+describe('Feature: the report reader hands findings to other views', () => {
+  const session = { id: 's1', repoPath: '/repos/payments-api' };
+  const finding = {
+    id: 'F-1',
+    title: 'SQL injection',
+    severity: 'HIGH',
+    disposition: 'OPEN',
+    confidence: 'HIGH',
+  };
+  const report = { id: 'r3', sessionId: 's1', label: 'Code review', markdown: '# CR' };
+  const route = request =>
+    request.url === '/api/report/r3/json' ? reply({ ...report, findings: [finding] }) : undefined;
+
+  async function openReport() {
+    const f = await bootShell({ sessions: [session], lastSession: 's1', route });
+    f.emit('threatlint:open-report', { previewUrl: '/api/report/r3/json' });
+    await f.flush();
+    return f;
+  }
+
+  it(
+    'Scenario: Given an open report, when a ticket is created for a finding, then ' +
+      'ticket-create carries the report, session and finding ids',
+    async () => {
+      const f = await openReport();
+      const tickets = f.events('threatlint:ticket-create');
+      buttonIn(f.node('report-findings'), 'Create tracker ticket…').click();
+      assert.deepEqual(plain(tickets), [{ reportId: 'r3', sessionId: 's1', findingId: 'F-1' }]);
+    },
+  );
+
+  it(
+    'Scenario: Given an open report, when Ask how to fix is chosen, then the chat view opens ' +
+      'and ask carries the finding context and the question',
+    async () => {
+      const f = await openReport();
+      const asks = f.events('threatlint:ask');
+      buttonIn(f.node('report-findings'), '✦ Ask how to fix this').click();
+      assert.equal(f.replaced.at(-1), '#chat');
+      assert.deepEqual(plain(asks), [
+        {
+          context: {
+            type: 'finding',
+            reportId: 'r3',
+            findingId: 'F-1',
+            label: 'F-1 · SQL injection',
+          },
+          question: 'How do I fix F-1 in this codebase? Show the change and a regression test.',
+        },
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given a saved report, when its deletion is confirmed, then report-deleted ' +
+      'carries only the report id',
+    async () => {
+      const saved = { ...report, id: 'r1', title: 'Code review', findings: [] };
+      const f = await bootShell({
+        sessions: [session],
+        lastSession: 's1',
+        reports: [saved],
+        confirm: true,
+      });
+      const deleted = f.events('threatlint:report-deleted');
+      buttonIn(f.node('report-list'), 'Delete…').click();
+      await f.flush();
+      assert.deepEqual(plain(deleted), [{ reportId: 'r1' }]);
+    },
+  );
+});
