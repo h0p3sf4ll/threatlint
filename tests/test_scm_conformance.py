@@ -47,7 +47,43 @@ class Fixture:
     """Set when another tenant's credential is used today: 'Defect, pinned as it is today'."""
 
 
-FIXTURES: dict[str, Fixture] = {}
+def _github_env(monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", SECRET)
+
+
+def _github_login(monkeypatch):
+    monkeypatch.setattr(gh, "_gh_cli_token", lambda host: SECRET if host == "github.com" else "")
+
+
+def _github_other_host(monkeypatch):
+    # A GitHub Enterprise Server token and gh login, while the configured host is github.com.
+    monkeypatch.setenv("GH_ENTERPRISE_TOKEN", SECRET)
+    monkeypatch.setattr(
+        gh, "_gh_cli_token", lambda host: SECRET if host == "git.example.test" else ""
+    )
+
+
+FIXTURES: dict[str, Fixture] = {
+    "github": Fixture(
+        alias_context={"organization": "acme", "repository": "app"},
+        alias_env={},
+        context={"organization": "acme", "repository": "app"},
+        target={
+            "scm": "github",
+            "clone_url": "https://github.com/acme/app.git",
+            "web_url": "https://github.com/acme/app",
+            "branch": "main",
+            "name": "app",
+            "organization": "acme",
+            "project": "",
+        },
+        own_env=_github_env,
+        own_store=_github_login,
+        other_instance="acme",
+        same_kind=_github_other_host,
+        multi_host=False,
+    ),
+}
 
 
 @pytest.fixture(autouse=True)
