@@ -14,7 +14,10 @@ Computed imports are calls to importlib.import_module, importlib.__import__, the
 __import__ and runpy; they hide an edge from every rule here, so none is allowed. Importing
 importlib.metadata is not one. The one sanctioned dynamic loader is the integrations entry-point
 loading in threatlint.integrations._plugins, which calls .load() on the "threatlint.integrations"
-entry points to load community plugins; a test pins that no other function does so.
+entry points to load community plugins. A test pins that no other function reaches entry points:
+none imports importlib.metadata (in any form, "from importlib import metadata" included), its
+importlib_metadata backport or pkg_resources, names anything resolved through those imports, or
+names entry_points; and that _plugins calls .load() once.
 """
 
 from __future__ import annotations
@@ -393,15 +396,50 @@ def third_party_imports(
     return sorted(found)
 
 
+ENTRY_POINT_MODULES = ("importlib.metadata", "importlib_metadata", "pkg_resources")
+
+
+def _reads_entry_points(name: str) -> bool:
+    return name.rpartition(".")[2] == "entry_points" or any(
+        name == module or name.startswith(f"{module}.") for module in ENTRY_POINT_MODULES
+    )
+
+
+def _with_function(tree: ast.AST) -> Iterable[tuple[ast.AST, str]]:
+    """Every node with the outermost function that holds it ("" at module level)."""
+    stack: list[tuple[ast.AST, str]] = [(tree, "")]
+    while stack:
+        node, function = stack.pop()
+        yield node, function
+        if not function and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            function = getattr(node, "name", "<lambda>")
+        stack.extend((child, function) for child in reversed(list(ast.iter_child_nodes(node))))
+
+
 def dynamic_loaders(tree: ast.AST) -> list[tuple[int, str]]:
-    """Each function that imports entry points (importlib.metadata or pkg_resources), by name."""
-    found = []
-    for node, _eager, function in _imports(tree):
-        module = node.module if isinstance(node, ast.ImportFrom) else None
-        names = [module] if module else [alias.name for alias in node.names]
-        if any(name and name.startswith(("importlib.metadata", "pkg_resources")) for name in names):
-            found.append((node.lineno, function or "<module>"))
-    return found
+    """Each line that reaches entry points, with the outermost function that holds it.
+
+    A line reaches them when it imports importlib.metadata (also as "from importlib import
+    metadata"), its importlib_metadata backport or pkg_resources, or names anything that
+    resolves through an import to one of them, or any name or attribute called entry_points.
+    """
+    bound = _aliases(tree)
+    found: set[tuple[int, str]] = set()
+    for node, function in _with_function(tree):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            module = "" if node.level else node.module or ""
+            names = [module, *(f"{module}.{alias.name}" for alias in node.names)] if module else []
+        elif isinstance(node, ast.Attribute):
+            names = [_dotted(node, bound), node.attr]
+        elif isinstance(node, ast.Name):
+            names = [_dotted(node, bound)]
+        else:
+            continue
+        if any(_reads_entry_points(name) for name in names):
+            found.add((node.lineno, function or "<module>"))
+    return sorted(found)
 
 
 NOT_CLI = frozenset({"threatlint.codex_cli", "threatlint.copilot_cli"})
@@ -648,6 +686,39 @@ def test_given_relative_and_future_imports_when_read_then_they_are_not_third_par
 def test_given_entry_points_imported_in_a_function_when_read_then_the_function_is_named():
     text = "def _plugins():\n    from importlib.metadata import entry_points\nimport json\n"
     assert dynamic_loaders(ast.parse(text)) == [(2, "_plugins")]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "from importlib import metadata\ndef f():\n    return metadata.entry_points()\n",
+            [(1, "<module>"), (3, "f")],
+        ),
+        (
+            "from importlib import metadata as md\ndef f(v):\n"
+            '    return md.EntryPoint("n", v, "g").load()\n',
+            [(1, "<module>"), (3, "f")],
+        ),
+        (
+            "import importlib\ndef f():\n    return importlib.metadata.entry_points()\n",
+            [(3, "f")],
+        ),
+        ("import importlib_metadata\n", [(1, "<module>")]),
+        ("def f():\n    from importlib_metadata import entry_points\n", [(2, "f")]),
+        ("def f():\n    import pkg_resources\n", [(2, "f")]),
+        ("def f(dist):\n    return dist.entry_points\n", [(2, "f")]),
+    ],
+)
+def test_given_another_way_to_reach_entry_points_when_read_then_each_place_is_reported(
+    text, expected
+):
+    assert dynamic_loaders(ast.parse(text)) == expected
+
+
+def test_given_importlib_util_and_an_unrelated_metadata_name_when_read_then_no_loader_is_reported():
+    text = "import importlib.util\nmetadata = {}\ndef f(m):\n    return m.metadata\n"
+    assert dynamic_loaders(ast.parse(text)) == []
 
 
 def test_given_the_model_runner_names_when_classified_then_they_are_not_cli_modules():
