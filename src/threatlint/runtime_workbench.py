@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import json
 import os
-import re
 import shutil
 import signal
 import sys
@@ -60,20 +59,50 @@ def encoded_pairs(auth: dict) -> list[str]:
     return [form for form in dict.fromkeys((pair, pair.rstrip("="))) if form]
 
 
-def redact(value, secrets):
-    """value with every secret replaced by REDACTED: one pass, longest secret first, inside string values only.
+def _spans(text, secrets):
+    """(start, end) of every run of overlapping secret occurrences in text, in order.
 
-    One pass: each string is scanned once from the start, and at each position the longest secret that occurs
-    there is replaced and scanning resumes after it, so a marker is never rewritten by a later, shorter secret.
-    Inside string values only: response ids are redacted like any string, but keys, numbers, booleans and None
-    are never touched, so a short credential or one that equals a key ('1', 'status', 'body') cannot rewrite
-    the structure the Workbench reads. web/lib/runtime-sandbox.cjs follows the same rule."""
-    ordered = sorted({secret for secret in secrets if secret}, key=len, reverse=True)
-    pattern = re.compile("|".join(re.escape(secret) for secret in ordered)) if ordered else None
+    Every occurrence of every secret is found, overlapping ones included; occurrences that overlap are merged
+    into one span, and occurrences that only touch stay separate spans, as two separate echoes do."""
+    found = []
+    for secret in secrets:
+        at = text.find(secret)
+        while at != -1:
+            found.append((at, at + len(secret)))
+            at = text.find(secret, at + 1)
+    spans = []
+    for start, end in sorted(found):
+        if spans and start < spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], end)
+        else:
+            spans.append([start, end])
+    return spans
+
+
+def redact(value, secrets):
+    """value with every secret replaced by REDACTED: one pass, every overlapping occurrence replaced as one span,
+    inside string values only.
+
+    One pass: each string is scanned in its original form, never in a partly redacted one, so a marker is never
+    rewritten by another secret. Every overlapping occurrence replaced as one span: every occurrence of every
+    secret is found, overlapping ones included, and each run of overlapping occurrences becomes one marker, so
+    no secret keeps a visible head or tail when another one overlaps it; occurrences that only touch stay
+    separate markers. Inside string values only: response ids are redacted like any string, but keys, numbers,
+    booleans and None are never touched, so a short credential or one that equals a key ('1', 'status', 'body')
+    cannot rewrite the structure the Workbench reads. web/lib/runtime-sandbox.cjs follows the same rule."""
+    # An empty secret would match everywhere, so only nonempty secrets are searched for.
+    needles = {secret for secret in secrets if secret}
+
+    def scrub(text):
+        parts, written = [], 0
+        for start, end in _spans(text, needles):
+            parts += [text[written:start], REDACTED]
+            written = end
+        return "".join(parts) + text[written:]
 
     def walk(item):
         if isinstance(item, str):
-            return pattern.sub(REDACTED, item) if pattern else item
+            return scrub(item) if needles else item
         if isinstance(item, list):
             return [walk(element) for element in item]
         if isinstance(item, dict):

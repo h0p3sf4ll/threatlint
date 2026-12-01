@@ -269,7 +269,7 @@ def test_given_a_headers_profile_with_its_own_basic_authorization_when_the_pair_
 
 
 def test_given_a_short_secret_that_occurs_in_the_marker_when_redacted_then_the_marker_is_kept_whole():
-    # One pass, longest secret first, inside string values only: a marker is never rewritten by a later secret.
+    # One pass over the original text, inside string values only: a marker is never rewritten by another secret.
     value = {"id": "0", "body": "saw Basic synthetic-pair here"}
     redacted = bridge.redact(value, ["Basic synthetic-pair", "e"])
     assert redacted == {"id": "0", "body": f"saw {REDACTED} h{REDACTED}r{REDACTED}"}
@@ -285,16 +285,22 @@ def test_given_secrets_in_any_order_when_redacted_then_each_occurrence_is_one_ma
 
 
 @pytest.mark.parametrize(
-    ("text", "secrets", "left_in_clear"),
+    ("text", "secrets", "expected"),
     [
-        ("xTOKEN-LONG-SECRET", ["TOKEN-LONG-SECRET", "xT"], "OKEN-LONG-SECRET"),
-        ("12-secret-token-value-zz", ["12-secret-token-value", "value-zz"], "-zz"),
+        ("xTOKEN-LONG-SECRET", ["TOKEN-LONG-SECRET", "xT"], REDACTED),
+        ("12-secret-token-value-zz", ["12-secret-token-value", "value-zz"], REDACTED),
+        ("say aaa!", ["aa"], f"say {REDACTED}!"),
+        (
+            "ab12-secret-token-value, ab12 and value",
+            ["ab12", "12-secret-token-value"],
+            f"{REDACTED}, {REDACTED} and value",
+        ),
     ],
 )
-def test_given_overlapping_secrets_when_redacted_then_the_rest_of_one_is_left_in_clear(
-    text, secrets, left_in_clear
+def test_given_overlapping_secrets_when_redacted_then_the_whole_overlapping_run_is_one_marker(
+    text, secrets, expected
 ):
-    # Defect, pinned as it is today: the one-pass alternation takes the leftmost match first, so a secret that
-    # starts before another and ends inside it is replaced and the rest of the other one stays in clear text.
-    assert bridge.redact(text, secrets) == REDACTED + left_in_clear
-    assert bridge.redact(text, list(reversed(secrets))) == REDACTED + left_in_clear
+    # One pass, every overlapping occurrence replaced as one span, inside string values only: no secret keeps a
+    # visible head or tail when another one (or another occurrence of itself) overlaps it.
+    assert bridge.redact(text, secrets) == expected
+    assert bridge.redact(text, list(reversed(secrets))) == expected
