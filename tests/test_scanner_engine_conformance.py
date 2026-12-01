@@ -41,6 +41,16 @@ def test_given_the_registry_when_code_tries_to_change_it_then_it_is_refused():
     assert not hasattr(engines.ENGINES, "setdefault")
 
 
+def test_given_the_spec_contract_when_read_then_every_engine_decides_its_version_key_and_error_coverage():
+    # No default: a new engine that returns an "errors" list must say whether that means partial coverage.
+    required = {
+        field.name
+        for field in dataclasses.fields(engines.EngineSpec)
+        if field.default is dataclasses.MISSING and field.default_factory is dataclasses.MISSING
+    }
+    assert {"version_key", "reports_errors"} <= required
+
+
 @pytest.mark.parametrize("name", IDS)
 def test_given_a_registered_name_when_looked_up_then_its_own_spec_is_returned(name):
     assert engines.engine_spec(name) is engines.ENGINES[name]

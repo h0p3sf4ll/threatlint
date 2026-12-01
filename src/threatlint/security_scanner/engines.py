@@ -44,6 +44,9 @@ class EngineSpec:
     # normalize(payload, snapshot_root, files) returns (findings, reviewed exceptions applied, or
     # None for an engine that applies none after its scan). Paths outside the snapshot never leak.
     normalize: Callable[[dict, str, dict], tuple[list[dict], int | None]]
+    # Whether an "errors" entry in the engine's JSON means incomplete coverage (status "partial"). No
+    # default: every engine decides, so one that reports errors is never shown as a completed scan.
+    reports_errors: bool
     install_hint: str = ""
     # Static status fields while the engine has not run, as (key, value) pairs.
     idle: tuple[tuple[str, str], ...] = ()
@@ -52,8 +55,6 @@ class EngineSpec:
     applies: Callable[[dict], tuple[dict | None, dict, str]] | None = None
     # finish(provenance, reviewed exceptions, profile) returns status fields merged after a run.
     finish: Callable[[dict, int | None, dict | None], dict] | None = None
-    # Whether an "errors" entry in the engine's JSON means incomplete coverage.
-    reports_errors: bool = False
     # The credentials this adapter itself resolves and adds to its environment. Nothing enforces
     # this at run time; only the conformance suite (tests/test_scanner_engine_conformance.py)
     # checks it. tool_env() still passes on every exported variable, credentials included, to
@@ -456,6 +457,7 @@ TRIVY = EngineSpec(
     version_key="Version",
     run=_run_trivy,
     normalize=_normalize_trivy,
+    reports_errors=False,
     databases=("VulnerabilityDB", "JavaDB", "CheckBundle"),
 )
 MOBSF = EngineSpec(
