@@ -36,6 +36,8 @@ const PROTOCOL_RUNNERS = Object.freeze(
   Object.assign(Object.create(null), {
     messages: runClaude,
     'chat-completions': runOpenAi,
+    // runResponses' error texts name Daybreak Blue, so another provider on the responses protocol needs its own
+    // messages there first (the access program itself is sent only for daybreak; see runModel).
     responses: runResponses,
     'claude-code': runClaudeCode,
     codex: runCodex,
@@ -143,7 +145,8 @@ function runModel({
     signal,
     onEvent,
     daybreakBlue: settings.daybreakBlue,
-    accessProgram: settings.provider === 'daybreak-bedrock' ? '' : 'daybreak_blue',
+    // The Daybreak Blue access program is opt-in: only daybreak sends it, never another provider's host.
+    accessProgram: settings.provider === 'daybreak' ? 'daybreak_blue' : '',
     execute: (name, input) => executeTool(name, input, repoPath),
   };
   // The resolved credential may come from the server environment, so no caller can strip it by value.

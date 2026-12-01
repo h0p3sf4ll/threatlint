@@ -566,8 +566,8 @@ const DISPATCH = {
   claude: ['runClaude', {}],
   'claude-code': ['runClaudeCode', {}],
   bedrock: ['runClaude', { bedrock: true }],
-  daybreak: ['runResponses', {}],
-  'daybreak-bedrock': ['runResponses', { accessProgram: '' }],
+  daybreak: ['runResponses', { accessProgram: 'daybreak_blue' }],
+  'daybreak-bedrock': ['runResponses', {}],
   openai: ['runOpenAi', {}],
   gemini: ['runOpenAi', {}],
   copilot: ['runOpenAi', {}],
@@ -583,7 +583,7 @@ const dispatched = (provider, changes = {}) => ({
   baseUrl: ROUTES[provider].baseUrl,
   bedrock: false,
   daybreakBlue: false,
-  accessProgram: 'daybreak_blue',
+  accessProgram: '',
   ...changes,
 });
 
