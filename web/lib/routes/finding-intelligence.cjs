@@ -1,8 +1,7 @@
 'use strict';
 
-const path = require('node:path');
 const { handle, HttpError } = require('../http.cjs');
-const { ingestionFromReport, text } = require('../finding-intelligence.cjs');
+const { ingestionFromReport, ingestionFromImport, text } = require('../finding-intelligence.cjs');
 const { serviceNowPreview, developerRiskPreview } = require('../finding-intelligence-previews.cjs');
 
 function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
@@ -66,12 +65,7 @@ function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
     handle(
       req => {
         const selected = session(req);
-        return intelligence.ingest({
-          ...req.body,
-          repo: { id: selected.repoPath, name: path.basename(selected.repoPath) },
-          sessionId: selected.id,
-          origin: 'imported',
-        });
+        return intelligence.ingest(ingestionFromImport(req.body, selected));
       },
       { status: 201 },
     ),

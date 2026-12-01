@@ -185,6 +185,19 @@ function ingestionFromReport(report, session) {
   };
 }
 /**
+ * An imported body bound to the selected workspace: the session's repository, session id and the
+ * 'imported' origin are set last, so a forged identity or origin in the body never survives. It never
+ * validates or throws; normalizeIngestion reports what is wrong with the body.
+ */
+function ingestionFromImport(input, session) {
+  return {
+    ...input,
+    repo: { id: session.repoPath, name: path.basename(session.repoPath) },
+    sessionId: session.id,
+    origin: 'imported',
+  };
+}
+/**
  * The ledger state after one new, normalised ingestion record: each finding merges into the stored record
  * with the same id or is added, and the ingestion is saved without its findings. The input state is not
  * changed; the next state may share objects with the record.
@@ -239,4 +252,5 @@ module.exports = {
   applyIngestion,
   ingestionFromScan,
   ingestionFromReport,
+  ingestionFromImport,
 };

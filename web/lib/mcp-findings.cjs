@@ -1,8 +1,7 @@
 'use strict';
 
 /** MCP adapters use the same evidence ledger and decision gates as the Workbench. */
-const path = require('node:path');
-const { ingestionFromReport } = require('./finding-intelligence.cjs');
+const { ingestionFromReport, ingestionFromImport } = require('./finding-intelligence.cjs');
 const { serviceNowPreview, developerRiskPreview } = require('./finding-intelligence-previews.cjs');
 
 function registerFindingTools({ tool, z, id, workspace, intelligence }) {
@@ -150,13 +149,7 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
       findings: z.array(findingInput).max(10000),
     },
     ({ sessionId, confirm, ...input }) => {
-      const session = workspace(sessionId);
-      return intelligence.ingest({
-        ...input,
-        repo: { id: session.repoPath, name: path.basename(session.repoPath) },
-        sessionId: session.id,
-        origin: 'imported',
-      });
+      return intelligence.ingest(ingestionFromImport(input, workspace(sessionId)));
     },
     write,
   );

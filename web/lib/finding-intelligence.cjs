@@ -18,6 +18,7 @@ const {
   applyIngestion,
   ingestionFromScan,
   ingestionFromReport,
+  ingestionFromImport,
 } = require('./finding-intelligence-ingestion.cjs');
 
 const clone = value => structuredClone(value);
@@ -119,6 +120,7 @@ module.exports = {
   normalizeEvidence,
   ingestionFromScan,
   ingestionFromReport,
+  ingestionFromImport,
   effectiveDisposition,
   overview,
   WEIGHTS,

@@ -3,8 +3,9 @@
 /*
  * Feature: the finding-intelligence ledger is built from named, pure stages.
  *
- * Each stage is specified on synthetic records: normalising provenance and findings, and applying an
- * ingestion to the ledger state, and the overview's repository, trend, composite and chain stages.
+ * Each stage is specified on synthetic records: normalising provenance and findings, binding an import to
+ * its workspace, applying an ingestion to the ledger state, and the overview's repository, trend,
+ * composite and chain stages.
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -13,6 +14,7 @@ const {
   normalizeIngestion,
   normalizeProvenance,
   normalizeFinding,
+  ingestionFromImport,
 } = require('../lib/finding-intelligence-ingestion.cjs');
 const {
   repositorySummaries,
@@ -366,5 +368,32 @@ describe('Feature: the overview is assembled from named stages', () => {
       [2, 1, 1, 1],
     );
     assert.equal(summary.maxContextualPriorityPoints, 8);
+  });
+});
+
+describe('Feature: ingestionFromImport binds an imported body to the selected workspace', () => {
+  const session = { id: 'shop', repoPath: '/repos/shop' };
+
+  it('Scenario: Given a forged repository, session and origin when bound then the workspace identity replaces them and the rest is kept', () => {
+    const bound = ingestionFromImport(
+      { repo: { id: '/forged' }, sessionId: 'x', origin: 'local-scan', source: 's' },
+      session,
+    );
+    assert.deepEqual(bound, {
+      repo: { id: '/repos/shop', name: 'shop' },
+      sessionId: 'shop',
+      origin: 'imported',
+      source: 's',
+    });
+  });
+
+  it('Scenario: Given no body or an array body when bound then nothing is validated or thrown', () => {
+    const identity = {
+      repo: { id: '/repos/shop', name: 'shop' },
+      sessionId: 'shop',
+      origin: 'imported',
+    };
+    assert.deepEqual(ingestionFromImport(undefined, session), identity);
+    assert.deepEqual(ingestionFromImport(['a'], session), { 0: 'a', ...identity });
   });
 });
