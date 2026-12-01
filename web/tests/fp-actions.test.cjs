@@ -23,21 +23,14 @@ const INSTANCE = 'https://example.service-now.com';
 const SYS_ID = 'a'.repeat(32);
 const json = body => ({ ok: true, status: 200, json: async () => body });
 const CREDENTIALS = { instance: INSTANCE, clientId: 'id', clientSecret: 'secret' };
-const CHOICES = [
-  { name: 'task', element: 'state', value: '3', label: 'Closed Complete' },
-  { name: 'sn_vul_app_vulnerable_item', element: 'state', value: '3', label: 'Closed' },
-  { name: 'sn_vul_app_vulnerable_item', element: 'substate', value: '6', label: 'False Positive' },
-];
 
 // The default AVIT has no SCM tool or repository: a code-scanner AVIT (scm: true) needs the Semgrep review.
-function fakeServiceNow(
-  calls,
-  { storedState = '3', inView = true, attachments = [], scm = false } = {},
-) {
+// resolveAvit reads neither sys_choice (the false-positive codes are fixed, see falsePositiveCodes) nor the
+// AVR CodeSecurity view, so this fake answers neither: such a request fails as unexpected.
+function fakeServiceNow(calls, { storedState = '3', attachments = [], scm = false } = {}) {
   return async (url, options = {}) => {
     calls.push({ url, options });
     if (url.endsWith('/oauth_token.do')) return json({ access_token: 'snow-token' });
-    if (url.includes('/api/now/table/sys_choice')) return json({ result: CHOICES });
     if (url.includes('/api/now/attachment/file')) {
       const name = new URL(url).searchParams.get('file_name');
       attachments.push({
@@ -57,10 +50,6 @@ function fakeServiceNow(
       return json({ result: attachments.map(row => ({ ...row })) });
     if (options.method === 'PATCH')
       return json({ result: { number: 'AVIT000000000010001', state: storedState, substate: '3' } });
-    if (url.includes('/sysrule_view'))
-      return json({ result: [{ condition: 'u_scm_toolISNOTEMPTY' }] });
-    if (url.includes('u_scm_toolISNOTEMPTY'))
-      return json({ result: inView ? [{ number: 'AVIT000000000010001' }] : [] });
     if (url.includes('/api/now/table/sn_vul_app_vulnerable_item'))
       return json({
         result: [
@@ -116,7 +105,7 @@ function fakeSemgrep(calls) {
 }
 
 describe('Closing an AVIT as a false positive', () => {
-  it('attaches the report before closing, adds the Threatlint note, and uses the Closed / False Positive choices', async () => {
+  it('attaches the report before closing, adds the Threatlint note, and sets the false-positive state and substate codes', async () => {
     const calls = [];
     const result = await resolveAvit(
       CREDENTIALS,
@@ -273,7 +262,7 @@ describe('Closing an AVIT as a false positive', () => {
     assert.equal(result.closed, false);
     assert.equal(result.state, '1');
   });
-  it('closes AVITs outside the AVR CodeSecurity view too (no Semgrep step there)', async () => {
+  it('Scenario: Given an AVIT with no SCM tool or repository, when it is closed as a false positive without a Semgrep reviewer, then it closes', async () => {
     const result = await resolveAvit(
       CREDENTIALS,
       'AVIT000000000010001',
@@ -281,7 +270,7 @@ describe('Closing an AVIT as a false positive', () => {
         disposition: 'FALSE POSITIVE',
         files: [{ name: 'f.docx', content: Buffer.from('x'), type: 'application/octet-stream' }],
       },
-      { fetchImpl: fakeServiceNow([], { inView: false }) },
+      { fetchImpl: fakeServiceNow([]) },
     );
     assert.equal(result.closed, true);
   });
