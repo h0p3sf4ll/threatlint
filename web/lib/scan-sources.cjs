@@ -12,8 +12,9 @@
  * offer:
  *   label        report.source.scanner, the job title, the "Original finding" scanner and, when a finding has no
  *                scanner of its own, its "**Scanner origin**". routes/triage.cjs and public/app.js choose the
- *                false-positive tuning path (and the SonarQube credential) from that origin by pattern, so a label
- *                must not match another scanner's tuning pattern ("SonarQube SARIF" would be sent to SonarQube).
+ *                false-positive tuning path (and the SonarQube credential) from that origin by pattern (SonarQube,
+ *                Semgrep, or an exact scanner name), so a label must not match another scanner's tuning pattern
+ *                ("SonarQube SARIF" would be sent to SonarQube).
  *   titleLabel   the scanner named in the report title.
  *   subject      what the report is about: 'app' (the parser returns parsed.app with name and platform), 'host'
  *                (parsed.host) or 'target' (parsed.target).

@@ -218,10 +218,31 @@ describe('Feature: labels are routing data for false-positive tuning', () => {
     ['datadog-saist', /^datadog-saist$/],
     ['owasp-abap', /^owasp-abap$/],
     ['mobsf', /^mobsf(?:scan)?$/],
+    // The client offers "Close FP & tune Semgrep" for an empty origin or one that matches this pattern.
+    ['semgrep', /semgrep/],
   ];
+  // Every dispatch branch the ORIGINS above model, as it is written in the client and in the tuning route, so a
+  // changed dispatch fails here instead of leaving this suite's copy stale.
+  const BRANCHES = {
+    'public/app.js': [`${APP_PATTERN}.test(origin)`, '!origin || /semgrep/.test(origin)'],
+    'lib/routes/triage.cjs': [
+      'if (/sonarqube/.test(origin)) {',
+      "if (origin === 'trivy') {",
+      "if (origin === 'mobsf' || origin === 'mobsfscan') {",
+      "if (origin === 'owasp-abap') {",
+      "if (origin === 'codesonar' || origin === 'datadog-saist') {",
+    ],
+  };
   it('Scenario: Given the client and route tuning gates, when their source is read, then they still use the patterns this suite checks', () => {
-    assert.ok(read('public/app.js').includes(`${APP_PATTERN}.test(origin)`));
-    assert.ok(read('lib/routes/triage.cjs').includes('if (/sonarqube/.test(origin)) {'));
+    for (const [file, branches] of Object.entries(BRANCHES))
+      for (const branch of branches) assert.ok(read(file).includes(branch), `${file}: ${branch}`);
+    // The client's tuning pattern is exactly the alternation of the modelled patterns other than Semgrep's.
+    assert.equal(
+      APP_PATTERN,
+      `/${ORIGINS.filter(([id]) => id !== 'semgrep')
+        .map(([, pattern]) => pattern.source)
+        .join('|')}/`,
+    );
   });
   for (const item of SCAN_SOURCES)
     it(`Scenario: Given the ${item.id} label, when it is lowercased as a scanner origin, then it matches no other scanner's tuning pattern`, () => {
