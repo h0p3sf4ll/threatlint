@@ -649,19 +649,52 @@ describe('Feature: sandbox redaction covers every accepted auth type', () => {
   }
 });
 
-describe('Feature: sandbox redaction hazards, characterized as they are today', () => {
-  it('Scenario: Given basic auth when the result echoes the encoded Authorization value then it survives in the coverage text', async () => {
-    const { runtime, children } = harness();
-    const auth = SECRET_ROWS.basic.auth;
-    const encoded = Buffer.from(`${auth.username}:${auth.password}`).toString('base64');
-    const { id } = await runtime.start(config({ auth }));
-    complete(children[0], result({ isolation: `sent Authorization: Basic ${encoded}` }));
-    const scan = runtime.get(id);
-    // Defect, pinned as it is today: finish() redacts the password but not its Basic encoding, and
-    // coverage text gets no pattern redaction, so the encoded username:password reaches the scan.
-    assert.equal(scan.coverage.isolation, `sent Authorization: Basic ${encoded}`);
-  });
+describe('Feature: the encoded Basic pair is redacted like the password', () => {
+  for (const [where, auth, roles] of [
+    ['the primary identity', SECRET_ROWS.basic.auth, []],
+    ['a role', { type: 'none' }, [{ label: 'reader', auth: SECRET_ROWS.basic.auth }]],
+  ]) {
+    it(`Scenario: Given basic auth as ${where} when the result echoes the encoded pair bare and in a header value then neither survives`, async () => {
+      const { runtime, children } = harness();
+      const basic = SECRET_ROWS.basic.auth;
+      const encoded = Buffer.from(`${basic.username}:${basic.password}`).toString('base64');
+      const { id } = await runtime.start(config({ source: ANONYMOUS_SOURCE, auth, roles }));
+      complete(
+        children[0],
+        result({
+          responses: [
+            {
+              id: '0',
+              status: 200,
+              headers: [['server', `app/1.0 ${encoded}`]],
+              body: `echo ${encoded}`,
+              elapsed_ms: 12,
+            },
+          ],
+          isolation: `sent Authorization: Basic ${encoded}`,
+          tests: { status: `passed ${encoded}` },
+        }),
+      );
+      const scan = runtime.get(id);
+      assert.equal(scan.status, 'complete');
+      assert.equal(JSON.stringify(scan).includes(encoded), false);
+      assert.equal(scan.coverage.isolation, 'sent Authorization: Basic <redacted credential>');
+      assert.equal(scan.coverage.tests.status, 'passed <redacted credential>');
+      const version = scan.findings.find(finding => finding.rule === 'RT-DISCLOSE-VERSION');
+      assert.equal(version.description, 'server: app/1.0 <redacted credential>');
+    });
+  }
 
+  it('Scenario: Given a result the bridge already redacted when the encoded pair is gone then the coverage text is kept', async () => {
+    const { runtime, children } = harness();
+    const { id } = await runtime.start(config({ auth: SECRET_ROWS.basic.auth }));
+    const isolation = 'sent Authorization: Basic <redacted credential>';
+    complete(children[0], result({ isolation }));
+    assert.equal(runtime.get(id).coverage.isolation, isolation);
+  });
+});
+
+describe('Feature: sandbox redaction hazards, characterized as they are today', () => {
   it('Scenario: Given a one-character header secret when the result arrives then the result JSON breaks and the scan is failed', async () => {
     const { runtime, children } = harness();
     const { id } = await runtime.start(config({ auth: VALID_AUTH.headers }));

@@ -15,7 +15,8 @@ const REDACTED = '<redacted credential>';
 
 /** The scope's own credential values, longest first, so a secret that prefixes another leaves no tail. */
 function scopeSecrets(scope) {
-  return [scope.auth, ...scope.roles.map(role => role.auth)]
+  const auths = [scope.auth, ...scope.roles.map(role => role.auth)];
+  return auths
     .flatMap(auth =>
       Object.entries(auth).flatMap(([key, value]) =>
         key === 'headers'
@@ -24,6 +25,12 @@ function scopeSecrets(scope) {
             ? [value]
             : [],
       ),
+    )
+    .concat(
+      // An application may echo only the encoded pair that a Basic Authorization header carries.
+      auths
+        .filter(auth => typeof auth.username === 'string' && typeof auth.password === 'string')
+        .map(auth => Buffer.from(`${auth.username}:${auth.password}`).toString('base64')),
     )
     .filter(value => typeof value === 'string' && value)
     .sort((a, b) => b.length - a.length);
