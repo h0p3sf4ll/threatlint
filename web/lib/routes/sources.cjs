@@ -15,40 +15,71 @@ const SAVED_TOKEN_NAMES = {
   'bitbucket-server': 'Bitbucket Data Center',
   gitlab: 'GitLab',
 };
-// The providers each saved-token CLI command may report. A command missing here owns nothing, so its rows are
-// never read and never borrow another command's token.
-const SAVED_TOKEN_OWNERS = Object.freeze({
-  __proto__: null,
-  bitbucket: Object.freeze(['bitbucket', 'bitbucket-server']),
-  gitlab: Object.freeze(['gitlab']),
-});
-// How each saved-token provider's token is read and connected. A provider missing here is skipped: it never reads
-// another provider's token command or reaches the source manager.
-const SAVED_TOKEN_SOURCES = Object.freeze({
+/** A status row's https base URL as a target, or none. */
+function httpsTarget(provider, baseUrl) {
+  if (typeof baseUrl !== 'string' || baseUrl.length > 512) return [];
+  try {
+    const url = new URL(baseUrl);
+    if (url.protocol === 'https:')
+      return [{ provider, account: url.host.toLowerCase(), host: url.host, baseUrl }];
+  } catch {
+    /* ignore a malformed record */
+  }
+  return [];
+}
+/** A Bitbucket Cloud status row as a target, or none. */
+function workspaceTarget(item) {
+  if (
+    typeof item.workspace !== 'string' ||
+    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(item.workspace)
+  )
+    return [];
+  const email = typeof item.email === 'string' && item.email.length <= 254 ? item.email : undefined;
+  return [
+    {
+      provider: 'bitbucket',
+      account: item.workspace.toLowerCase(),
+      host: 'bitbucket.org',
+      workspace: item.workspace,
+      email,
+    },
+  ];
+}
+// Each saved-token CLI command, in the order its status runs, and the providers it may report: how a status row
+// becomes a target, and how that target's token is read (`<command> token ...`) and connected. A command missing
+// here is never asked, and a row whose provider its own command does not list is skipped, so no row ever reads
+// another command's token or reaches the source manager. Every provider here also has a SAVED_TOKEN_NAMES label.
+const SAVED_TOKEN_COMMANDS = Object.freeze({
   __proto__: null,
   bitbucket: Object.freeze({
-    command: 'bitbucket',
-    tokenArgs: target => ['--workspace', target.workspace],
-    connectInput: (target, token) => ({
-      provider: 'bitbucket',
-      token,
-      organization: target.workspace,
-      ...(target.email ? { email: target.email } : {}),
+    __proto__: null,
+    bitbucket: Object.freeze({
+      target: workspaceTarget,
+      tokenArgs: target => ['--workspace', target.workspace],
+      connectInput: (target, token) => ({
+        provider: 'bitbucket',
+        token,
+        organization: target.workspace,
+        ...(target.email ? { email: target.email } : {}),
+      }),
     }),
-  }),
-  'bitbucket-server': Object.freeze({
-    command: 'bitbucket',
-    tokenArgs: target => ['--base-url', target.baseUrl],
-    connectInput: (target, token) => ({
-      provider: 'bitbucket-server',
-      token,
-      baseUrl: target.baseUrl,
+    'bitbucket-server': Object.freeze({
+      target: item => httpsTarget('bitbucket-server', item.baseUrl),
+      tokenArgs: target => ['--base-url', target.baseUrl],
+      connectInput: (target, token) => ({
+        provider: 'bitbucket-server',
+        token,
+        baseUrl: target.baseUrl,
+      }),
     }),
   }),
   gitlab: Object.freeze({
-    command: 'gitlab',
-    tokenArgs: target => ['--base-url', target.baseUrl],
-    connectInput: (target, token) => ({ provider: 'gitlab', token, baseUrl: target.baseUrl }),
+    __proto__: null,
+    gitlab: Object.freeze({
+      target: item => httpsTarget('gitlab', item.baseUrl),
+      tokenArgs: target => ['--base-url', target.baseUrl],
+      connectInput: (target, token) => ({ provider: 'gitlab', token, baseUrl: target.baseUrl }),
+    }),
   }),
 });
 
@@ -282,18 +313,7 @@ function registerSourceRoutes(app, { store, scm, integrations = {} }) {
   // `threatlint gitlab login`, connect the same way: the token is read over a pipe, held only by the source manager,
   // and never returned. An older CLI without the command is skipped.
   let savedTokens = [];
-  function httpsTarget(provider, baseUrl) {
-    if (typeof baseUrl !== 'string' || baseUrl.length > 512) return [];
-    try {
-      const url = new URL(baseUrl);
-      if (url.protocol === 'https:')
-        return [{ provider, account: url.host.toLowerCase(), host: url.host, baseUrl }];
-    } catch {
-      /* ignore a malformed record */
-    }
-    return [];
-  }
-  function savedTargets(stdout) {
+  function savedTargets(stdout, owned) {
     let parsed;
     try {
       parsed = JSON.parse(stdout);
@@ -301,28 +321,11 @@ function registerSourceRoutes(app, { store, scm, integrations = {} }) {
       return [];
     }
     const targets = Array.isArray(parsed?.targets) ? parsed.targets.slice(0, 16) : [];
-    return targets.flatMap(item => {
-      if (
-        item?.provider === 'bitbucket' &&
-        typeof item.workspace === 'string' &&
-        /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(item.workspace)
-      ) {
-        const email =
-          typeof item.email === 'string' && item.email.length <= 254 ? item.email : undefined;
-        return [
-          {
-            provider: 'bitbucket',
-            account: item.workspace.toLowerCase(),
-            host: 'bitbucket.org',
-            workspace: item.workspace,
-            email,
-          },
-        ];
-      }
-      return ['bitbucket-server', 'gitlab'].includes(item?.provider)
-        ? httpsTarget(item.provider, item.baseUrl)
-        : [];
-    });
+    return targets.flatMap(item =>
+      typeof item?.provider === 'string' && Object.hasOwn(owned, item.provider)
+        ? owned[item.provider].target(item)
+        : [],
+    );
   }
   async function savedStatus(command) {
     let status;
@@ -331,17 +334,15 @@ function registerSourceRoutes(app, { store, scm, integrations = {} }) {
     } catch {
       status = null;
     }
-    const owned = SAVED_TOKEN_OWNERS[command] || [];
-    return status?.code === 0
-      ? savedTargets(status.stdout).filter(target => owned.includes(target.provider))
-      : [];
+    return status?.code === 0 ? savedTargets(status.stdout, SAVED_TOKEN_COMMANDS[command]) : [];
   }
   async function connectSavedTokens() {
-    savedTokens = [...(await savedStatus('bitbucket')), ...(await savedStatus('gitlab'))].filter(
-      target => SAVED_TOKEN_SOURCES[target.provider],
-    );
-    for (const target of savedTokens) {
-      const source = SAVED_TOKEN_SOURCES[target.provider];
+    const found = [];
+    for (const command of Object.keys(SAVED_TOKEN_COMMANDS))
+      for (const target of await savedStatus(command)) found.push({ command, target });
+    savedTokens = found.map(item => item.target);
+    for (const { command, target } of found) {
+      const source = SAVED_TOKEN_COMMANDS[command][target.provider];
       const key = `${target.provider}:${target.account}`;
       const live = scm
         .list()
@@ -351,7 +352,7 @@ function registerSourceRoutes(app, { store, scm, integrations = {} }) {
         );
       if (live || Date.now() - (failedAt.get(key) || 0) < SAVED_RETRY_MS) continue;
       try {
-        const token = await cli([source.command, 'token', ...source.tokenArgs(target)]);
+        const token = await cli([command, 'token', ...source.tokenArgs(target)]);
         if (token.code !== 0)
           throw Object.assign(new Error('no saved token'), { code: 'SAVED_TOKEN_UNREADABLE' });
         await scm.connect(source.connectInput(target, token.stdout.trim()));
@@ -574,4 +575,4 @@ function registerSourceRoutes(app, { store, scm, integrations = {} }) {
   return facade;
 }
 
-module.exports = { registerSourceRoutes };
+module.exports = { registerSourceRoutes, SAVED_TOKEN_COMMANDS, SAVED_TOKEN_NAMES };

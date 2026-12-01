@@ -303,28 +303,128 @@ describe('Feature: Saved-token status rows are parsed per provider', () => {
 });
 
 const SOURCES = path.join(__dirname, '..', 'lib', 'routes', 'sources.cjs');
-/** sources.cjs with a `gitea` saved-token CLI half added: its status is read and its rows parse, nothing else. */
-function halfAddedCommand(edits = []) {
-  return loadPatched(SOURCES, [
-    [
-      "return ['bitbucket-server', 'gitlab'].includes(item?.provider)",
-      "return ['bitbucket-server', 'gitlab', 'gitea'].includes(item?.provider)",
-    ],
-    [
-      "...(await savedStatus('gitlab'))]",
-      "...(await savedStatus('gitlab')), ...(await savedStatus('gitea'))]",
-    ],
-    ...edits,
-  ]).registerSourceRoutes;
-}
+const { SAVED_TOKEN_COMMANDS, SAVED_TOKEN_NAMES } = require('../lib/routes/sources.cjs');
+const GITLAB_ENTRY_END =
+  "connectInput: (target, token) => ({ provider: 'gitlab', token, baseUrl: target.baseUrl }),\n" +
+  '    }),\n  }),\n';
+/** sources.cjs with edits applied to its saved-token tables, to model a half-made or a whole new command. */
+const patchedRoutes = edits => loadPatched(SOURCES, edits).registerSourceRoutes;
+
+describe('Feature: One saved-token table keyed by CLI command', () => {
+  const entries = () =>
+    Object.entries(SAVED_TOKEN_COMMANDS).flatMap(([command, providers]) =>
+      Object.entries(providers).map(([provider, source]) => ({ command, provider, source })),
+    );
+
+  it(
+    'Scenario: Given the saved-token table, when inspected, then it and every command and ' +
+      'provider entry are frozen with no prototype, and each provider entry has exactly target, ' +
+      'tokenArgs and connectInput',
+    () => {
+      for (const table of [SAVED_TOKEN_COMMANDS, ...Object.values(SAVED_TOKEN_COMMANDS)]) {
+        assert.equal(Object.isFrozen(table), true);
+        assert.equal(Object.getPrototypeOf(table), null);
+      }
+      assert.ok(entries().length > 0);
+      for (const { provider, source } of entries()) {
+        assert.equal(Object.isFrozen(source), true, provider);
+        assert.deepEqual(Object.keys(source), ['target', 'tokenArgs', 'connectInput'], provider);
+        for (const member of Object.values(source)) assert.equal(typeof member, 'function');
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given the saved-token table and SAVED_TOKEN_NAMES, when compared, then every ' +
+      'provider has exactly one owning command and one label, and no label lacks a provider',
+    () => {
+      const providers = entries().map(entry => entry.provider);
+      assert.equal(new Set(providers).size, providers.length, 'a provider has one command');
+      assert.deepEqual([...providers].sort(), Object.keys(SAVED_TOKEN_NAMES).sort());
+    },
+  );
+
+  it(
+    'Scenario: Given each provider entry, when it connects a synthetic target, then the source ' +
+      'manager input names that provider and carries the token it was given',
+    () => {
+      const target = {
+        workspace: 'acme',
+        baseUrl: 'https://scm.example',
+        email: 'dev@example.test',
+      };
+      for (const { provider, source } of entries()) {
+        const input = source.connectInput(target, 'synthetic-token');
+        assert.equal(input.provider, provider);
+        assert.equal(input.token, 'synthetic-token');
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given no saved logins, when listing, then each command in the table runs its ' +
+      'status once, in table order, after the Azure DevOps status',
+    async t => {
+      const routes = savedTokenRoutes(t, {});
+      await routes.facade.list();
+      assert.deepEqual(statusCommands(routes.commands), [
+        'ado status --json',
+        ...Object.keys(SAVED_TOKEN_COMMANDS).map(command => `${command} status --json`),
+      ]);
+      assert.deepEqual(Object.keys(SAVED_TOKEN_COMMANDS), ['bitbucket', 'gitlab']);
+    },
+  );
+
+  it(
+    'Scenario: Given a gitea command added as one table entry, when listing, then its status ' +
+      'runs after gitlab, its own token command is read and its connect names gitea',
+    async t => {
+      const routes = savedTokenRoutes(t, {
+        registerSourceRoutes: patchedRoutes([
+          [
+            GITLAB_ENTRY_END,
+            `${GITLAB_ENTRY_END}  gitea: Object.freeze({\n    __proto__: null,\n` +
+              "    gitea: Object.freeze({\n      target: item => httpsTarget('gitea', item.baseUrl),\n" +
+              "      tokenArgs: target => ['--base-url', target.baseUrl],\n" +
+              "      connectInput: (target, token) => ({ provider: 'gitea', token, baseUrl: target.baseUrl }),\n" +
+              '    }),\n  }),\n',
+          ],
+          ["  gitlab: 'GitLab',\n};", "  gitlab: 'GitLab',\n  gitea: 'Gitea',\n};"],
+        ]),
+        status: { gitea: [{ provider: 'gitea', baseUrl: 'https://gitea.example' }] },
+        tokens: { 'gitea token --base-url https://gitea.example': 'e'.repeat(40) },
+      });
+      const rows = await routes.facade.list();
+      assert.deepEqual(statusCommands(routes.commands), [
+        'ado status --json',
+        'bitbucket status --json',
+        'gitlab status --json',
+        'gitea status --json',
+      ]);
+      assert.deepEqual(tokenCommands(routes.commands), [
+        'gitea token --base-url https://gitea.example',
+      ]);
+      assert.deepEqual(routes.connects, [
+        { provider: 'gitea', token: 'e'.repeat(40), baseUrl: 'https://gitea.example' },
+      ]);
+      assert.deepEqual(
+        rows.filter(row => row.source === 'Saved token').map(row => [row.id, row.label]),
+        [['saved:gitea:gitea.example', 'Gitea · gitea.example']],
+      );
+    },
+  );
+});
 
 describe('Feature: A saved-token command or provider sources.cjs does not know fails closed', () => {
   it(
-    'Scenario: Given a status command with no ownership entry that lists gitea, Bitbucket Cloud ' +
-      'and Data Center targets, when listing, then none of its rows is used and no token is read',
+    'Scenario: Given a status command whose table entry owns no provider and lists gitea, ' +
+      'Bitbucket Cloud and Data Center targets, when listing, then its status runs but none of ' +
+      'its rows is used and no token is read',
     async t => {
       const routes = savedTokenRoutes(t, {
-        registerSourceRoutes: halfAddedCommand(),
+        registerSourceRoutes: patchedRoutes([
+          [GITLAB_ENTRY_END, `${GITLAB_ENTRY_END}  gitea: Object.freeze({ __proto__: null }),\n`],
+        ]),
         status: {
           gitea: [
             { provider: 'gitea', baseUrl: 'https://gitea.example' },
@@ -335,7 +435,7 @@ describe('Feature: A saved-token command or provider sources.cjs does not know f
         tokens: {
           'bitbucket token --workspace acme': 'a'.repeat(40),
           'bitbucket token --base-url https://bb.example': 'b'.repeat(40),
-          'bitbucket token --base-url https://gitea.example': 'c'.repeat(40),
+          'gitea token --base-url https://gitea.example': 'c'.repeat(40),
         },
       });
       const rows = await routes.facade.list();
@@ -345,21 +445,19 @@ describe('Feature: A saved-token command or provider sources.cjs does not know f
       assert.deepEqual(savedRows(rows), []);
     },
   );
-});
 
-describe('Feature: A saved-token provider without its own token wiring fails closed', () => {
   it(
-    'Scenario: Given a gitea provider its command owns but whose token command and connect input ' +
-      'were never wired, when listing, then no token is read for it and no connect is attempted',
+    'Scenario: Given a gitea label added to SAVED_TOKEN_NAMES alone and both commands listing a ' +
+      'gitea target, when listing, then no token is read for it and no connect is attempted',
     async t => {
       const routes = savedTokenRoutes(t, {
-        registerSourceRoutes: halfAddedCommand([
-          [
-            "  gitlab: Object.freeze(['gitlab']),\n",
-            "  gitlab: Object.freeze(['gitlab']),\n  gitea: Object.freeze(['gitea']),\n",
-          ],
+        registerSourceRoutes: patchedRoutes([
+          ["  gitlab: 'GitLab',\n};", "  gitlab: 'GitLab',\n  gitea: 'Gitea',\n};"],
         ]),
-        status: { gitea: [{ provider: 'gitea', baseUrl: 'https://gitea.example' }] },
+        status: {
+          bitbucket: [{ provider: 'gitea', baseUrl: 'https://gitea.example' }],
+          gitlab: [{ provider: 'gitea', baseUrl: 'https://gitea.example' }],
+        },
         tokens: {
           'bitbucket token --base-url https://gitea.example': 'c'.repeat(40),
           'gitlab token --base-url https://gitea.example': 'd'.repeat(40),
