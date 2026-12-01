@@ -236,6 +236,31 @@ describe('Feature: verified sessions check organization membership', () => {
     await Promise.all(pending);
     assert.equal(world.state.memberCalls.length, 10000);
   });
+
+  it('Scenario: Given an injected membership cap of 3 when a fourth identity is verified then it throws the organization-unavailable error, and a cached identity still verifies', async t => {
+    const gate = deferred();
+    const world = fakes({ member: () => gate.promise });
+    const sessions = live(t, { ...world.deps, membershipCap: 3 });
+    const pending = [0, 1, 2].map(index =>
+      sessions.verifiedSession(world.signIn(`member${index}`)),
+    );
+    // The refusal comes before any await, so it has settled by the next macrotask; a check that is not
+    // refused waits on the gate, and the race reports it instead of hanging.
+    const late = await Promise.race([
+      sessions.verifiedSession(world.signIn('late')).then(
+        () => 'verified',
+        error => error,
+      ),
+      new Promise(resolve => setImmediate(() => resolve('still pending'))),
+    ]);
+    assert.equal(late.status, 503, String(late));
+    assert.equal(late.code, 'organization_management_unavailable');
+    const cached = sessions.verifiedSession(world.signIn('member0'));
+    gate.resolve(true);
+    assert.equal((await cached).user.id, 'member0');
+    await Promise.all(pending);
+    assert.equal(world.state.memberCalls.length, 3);
+  });
 });
 
 describe('Feature: the tunnel sweep closes sockets that lost their session or role', () => {
