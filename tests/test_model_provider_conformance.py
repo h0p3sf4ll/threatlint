@@ -12,6 +12,7 @@ home is private and the signed-in CLIs are faked: no network, no model call.
 from __future__ import annotations
 
 import argparse
+import ast
 import dataclasses
 import io
 import json
@@ -184,6 +185,31 @@ def test_given_the_registry_when_its_transports_are_collected_then_they_are_exac
     assert {spec.transport for spec in model_providers.REGISTRY.values()} == set(
         model_providers.TRANSPORTS
     )
+
+
+def test_given_the_resolver_table_when_compared_then_it_has_one_resolver_per_row_and_keyed_rows_only_reach_the_key_resolver():
+    assert list(run_context._RESOLVERS) == list(model_providers.REGISTRY)
+    keyed = {name for name, spec in model_providers.REGISTRY.items() if spec.api_base_url}
+    shared = {
+        name
+        for name, resolver in run_context._RESOLVERS.items()
+        if resolver is run_context._resolve_api_key
+    }
+    assert shared <= keyed
+    assert keyed - shared == {"daybreak"}
+    assert run_context._RESOLVERS["daybreak"] is run_context._resolve_daybreak
+
+
+def test_given_the_run_context_source_when_scanned_then_the_resolver_table_is_never_read_with_a_default():
+    tree = ast.parse((ROOT / "src" / "threatlint" / "run_context.py").read_text(encoding="utf-8"))
+    reads = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "_RESOLVERS"
+    ]
+    assert [node.attr for node in reads] == []
 
 
 @pytest.mark.parametrize("name", list(EXPECTED))

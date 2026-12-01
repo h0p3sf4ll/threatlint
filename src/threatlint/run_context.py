@@ -156,6 +156,220 @@ def _build_run_message(
     )
 
 
+_ListModels = Callable[[str], list[str]] | None
+_Resolved = tuple[str, str, str] | None
+
+
+def _resolve_api_key(
+    args: argparse.Namespace,
+    spec: model_providers.ModelProvider,
+    api_key: str,
+    list_models: _ListModels,
+) -> _Resolved:
+    """A keyed API row: an explicit key, else the row's key variables in order, sent to its api_base_url."""
+    provider = spec.name
+    api_key = api_key or next(
+        (value for name in spec.key_envs if (value := os.environ.get(name, ""))), ""
+    )
+    if not api_key:
+        print(
+            _red(f"ERROR: {spec.label} API key required. Pass --api-key or set {spec.key_envs[0]}.")
+        )
+        return None
+    return provider, spec.api_base_url, api_key
+
+
+def _resolve_daybreak(
+    args: argparse.Namespace,
+    spec: model_providers.ModelProvider,
+    api_key: str,
+    list_models: _ListModels,
+) -> _Resolved:
+    provider = spec.name
+    if (
+        _default_run_model(provider, getattr(args, "model", ""))
+        != model_providers.DAYBREAK_OPENAI_MODEL
+    ):
+        print(
+            _red(
+                "ERROR: Daybreak Blue via OpenAI currently uses gpt-6-sol. "
+                "Choose --model gpt-6-sol or omit --model."
+            )
+        )
+        return None
+    return _resolve_api_key(args, spec, api_key, list_models)
+
+
+def _resolve_daybreak_bedrock(
+    args: argparse.Namespace,
+    spec: model_providers.ModelProvider,
+    api_key: str,
+    list_models: _ListModels,
+) -> _Resolved:
+    provider = spec.name
+    from . import bedrock  # noqa: PLC0415
+
+    model = _default_run_model(provider, getattr(args, "model", ""))
+    if model != bedrock.DAYBREAK_BLUE_MODEL:
+        print(
+            _red(f"ERROR: Daybreak Blue on Bedrock requires model {bedrock.DAYBREAK_BLUE_MODEL}.")
+        )
+        return None
+    region = (getattr(args, "bedrock_region", "") or bedrock.DAYBREAK_BLUE_REGION).strip()
+    try:
+        selected = bedrock.configuration(api_key, region)
+        base_url = bedrock.daybreak_blue_endpoint(selected.region)
+    except ValueError as exc:
+        print(_red(f"ERROR: {exc}"))
+        return None
+    return provider, base_url, selected.api_key
+
+
+def _resolve_bedrock(
+    args: argparse.Namespace,
+    spec: model_providers.ModelProvider,
+    api_key: str,
+    list_models: _ListModels,
+) -> _Resolved:
+    provider = spec.name
+    from . import bedrock  # noqa: PLC0415
+
+    if not (getattr(args, "model", "") or "").strip():
+        print(
+            _red(
+                "ERROR: Bedrock requires --model with the exact Bedrock model or inference profile ID. "
+                "Choose one available to your AWS account and region."
+            )
+        )
+        return None
+    if (getattr(args, "model", "") or "").strip().startswith("openai."):
+        print(
+            _red(
+                "ERROR: Use --provider daybreak-bedrock for the Daybreak Blue OpenAI model; "
+                "--provider bedrock uses the Claude Messages API."
+            )
+        )
+        return None
+    try:
+        selected = bedrock.configuration(api_key, getattr(args, "bedrock_region", "") or "")
+    except ValueError as exc:
+        print(_red(f"ERROR: {exc}"))
+        return None
+    return provider, selected.messages_url, selected.api_key
+
+
+def _resolve_claude_code(
+    args: argparse.Namespace,
+    spec: model_providers.ModelProvider,
+    api_key: str,
+    list_models: _ListModels,
+) -> _Resolved:
+    """Uses the signed-in Claude Code; an explicit --api-key is not used."""
+    provider = spec.name
+    from . import claude_code  # noqa: PLC0415
+
+    status = claude_code.login_status()
+    if not status.installed:
+        print(
+            _red(
+                "ERROR: Claude Code is not installed. Install it, run `claude` once to sign in, then retry."
+            )
+        )
+        return None
+    if not status.logged_in:
+        print(
+            _red(
+                "ERROR: Claude Code is not signed in. Run `claude` in a terminal and sign in, then retry."
+            )
+        )
+        return None
+    return provider, "", ""
+
+
+def _resolve_codex(
+    args: argparse.Namespace,
+    spec: model_providers.ModelProvider,
+    api_key: str,
+    list_models: _ListModels,
+) -> _Resolved:
+    provider = spec.name
+    from . import codex_cli  # noqa: PLC0415
+
+    if api_key:
+        print(_red("ERROR: --provider codex uses your Codex login and does not accept --api-key."))
+        return None
+    status = codex_cli.login_status()
+    if not status.installed:
+        print(_red("ERROR: Codex CLI is not installed. Install Codex and sign in, then retry."))
+        return None
+    if not status.logged_in:
+        print(
+            _red(
+                "ERROR: Codex is not signed in. Run `codex login` or open Codex and sign in, then retry."
+            )
+        )
+        return None
+    return provider, "", ""
+
+
+def _resolve_copilot(
+    args: argparse.Namespace,
+    spec: model_providers.ModelProvider,
+    api_key: str,
+    list_models: _ListModels,
+) -> _Resolved:
+    provider = spec.name
+    from . import copilot_cli  # noqa: PLC0415
+
+    if api_key:
+        print(
+            _red(
+                "ERROR: --provider copilot uses the Copilot CLI login and does not accept --api-key."
+            )
+        )
+        return None
+    if not copilot_cli.login_status().installed:
+        print(
+            _red(
+                "ERROR: Copilot CLI is not installed. Install it and run `copilot login`, then retry."
+            )
+        )
+        return None
+    return provider, "", ""
+
+
+def _resolve_lmstudio(
+    args: argparse.Namespace,
+    spec: model_providers.ModelProvider,
+    api_key: str,
+    list_models: _ListModels,
+) -> _Resolved:
+    provider = spec.name
+    base_url = args.base_url.rstrip("/")
+    if not (list_models or _lmstudio_models)(base_url):
+        print(_red("ERROR: LM Studio (Bionic) is not running or no model is loaded."))
+        print("Open LM Studio, load a model, and start the local server")
+        print("(Developer › Local Server › Start Server), then retry.")
+        return None
+    return provider, base_url, api_key
+
+
+# One resolver per registry row, keyed by name (tests/test_model_provider_conformance.py checks the keys).
+# Read only with _RESOLVERS[name] after the registry lookup: there is no default resolver.
+_RESOLVERS: dict[str, Callable[..., _Resolved]] = {
+    "lmstudio": _resolve_lmstudio,
+    "openai": _resolve_api_key,
+    "gemini": _resolve_api_key,
+    "claude": _resolve_api_key,
+    "claude-code": _resolve_claude_code,
+    "codex": _resolve_codex,
+    "copilot": _resolve_copilot,
+    "bedrock": _resolve_bedrock,
+    "daybreak": _resolve_daybreak,
+    "daybreak-bedrock": _resolve_daybreak_bedrock,
+}
+
+
 def _resolve_provider(
     args: argparse.Namespace,
     *,
@@ -167,143 +381,12 @@ def _resolve_provider(
     if getattr(args, "daybreak_blue", False) and provider != "codex":
         print(_red("ERROR: --daybreak-blue is only supported with --provider codex."))
         return None
-    if provider not in _RUN_PROVIDERS:
+    spec = model_providers.find(provider)
+    if spec is None:
         # Fail closed: an unknown or misspelled name never falls through to LM Studio with the caller's key.
         print(_red("ERROR: Unknown model provider."))
         return None
-    if provider == "daybreak-bedrock":
-        from . import bedrock  # noqa: PLC0415
-
-        model = _default_run_model(provider, getattr(args, "model", ""))
-        if model != bedrock.DAYBREAK_BLUE_MODEL:
-            print(
-                _red(
-                    f"ERROR: Daybreak Blue on Bedrock requires model {bedrock.DAYBREAK_BLUE_MODEL}."
-                )
-            )
-            return None
-        region = (getattr(args, "bedrock_region", "") or bedrock.DAYBREAK_BLUE_REGION).strip()
-        try:
-            selected = bedrock.configuration(api_key, region)
-            base_url = bedrock.daybreak_blue_endpoint(selected.region)
-        except ValueError as exc:
-            print(_red(f"ERROR: {exc}"))
-            return None
-        return provider, base_url, selected.api_key
-    if (
-        provider == "daybreak"
-        and _default_run_model(provider, getattr(args, "model", ""))
-        != model_providers.DAYBREAK_OPENAI_MODEL
-    ):
-        print(
-            _red(
-                "ERROR: Daybreak Blue via OpenAI currently uses gpt-6-sol. "
-                "Choose --model gpt-6-sol or omit --model."
-            )
-        )
-        return None
-    if provider == "bedrock":
-        from . import bedrock  # noqa: PLC0415
-
-        if not (getattr(args, "model", "") or "").strip():
-            print(
-                _red(
-                    "ERROR: Bedrock requires --model with the exact Bedrock model or inference profile ID. "
-                    "Choose one available to your AWS account and region."
-                )
-            )
-            return None
-        if (getattr(args, "model", "") or "").strip().startswith("openai."):
-            print(
-                _red(
-                    "ERROR: Use --provider daybreak-bedrock for the Daybreak Blue OpenAI model; "
-                    "--provider bedrock uses the Claude Messages API."
-                )
-            )
-            return None
-        try:
-            selected = bedrock.configuration(api_key, getattr(args, "bedrock_region", "") or "")
-        except ValueError as exc:
-            print(_red(f"ERROR: {exc}"))
-            return None
-        return provider, selected.messages_url, selected.api_key
-    if provider == "claude-code":
-        from . import claude_code  # noqa: PLC0415
-
-        status = claude_code.login_status()
-        if not status.installed:
-            print(
-                _red(
-                    "ERROR: Claude Code is not installed. Install it, run `claude` once to sign in, then retry."
-                )
-            )
-            return None
-        if not status.logged_in:
-            print(
-                _red(
-                    "ERROR: Claude Code is not signed in. Run `claude` in a terminal and sign in, then retry."
-                )
-            )
-            return None
-        return provider, "", ""
-    if provider == "codex":
-        from . import codex_cli  # noqa: PLC0415
-
-        if api_key:
-            print(
-                _red("ERROR: --provider codex uses your Codex login and does not accept --api-key.")
-            )
-            return None
-        status = codex_cli.login_status()
-        if not status.installed:
-            print(_red("ERROR: Codex CLI is not installed. Install Codex and sign in, then retry."))
-            return None
-        if not status.logged_in:
-            print(
-                _red(
-                    "ERROR: Codex is not signed in. Run `codex login` or open Codex and sign in, then retry."
-                )
-            )
-            return None
-        return provider, "", ""
-    if provider == "copilot":
-        from . import copilot_cli  # noqa: PLC0415
-
-        if api_key:
-            print(
-                _red(
-                    "ERROR: --provider copilot uses the Copilot CLI login and does not accept --api-key."
-                )
-            )
-            return None
-        if not copilot_cli.login_status().installed:
-            print(
-                _red(
-                    "ERROR: Copilot CLI is not installed. Install it and run `copilot login`, then retry."
-                )
-            )
-            return None
-        return provider, "", ""
-    spec = model_providers.get(provider)
-    if spec.api_base_url is not None:
-        api_key = api_key or next(
-            (value for name in spec.key_envs if (value := os.environ.get(name, ""))), ""
-        )
-        if not api_key:
-            print(
-                _red(
-                    f"ERROR: {spec.label} API key required. Pass --api-key or set {spec.key_envs[0]}."
-                )
-            )
-            return None
-        return provider, spec.api_base_url, api_key
-    base_url = args.base_url.rstrip("/")
-    if not (list_models or _lmstudio_models)(base_url):
-        print(_red("ERROR: LM Studio (Bionic) is not running or no model is loaded."))
-        print("Open LM Studio, load a model, and start the local server")
-        print("(Developer › Local Server › Start Server), then retry.")
-        return None
-    return provider, base_url, api_key
+    return _RESOLVERS[spec.name](args, spec, api_key, list_models)
 
 
 def _print_run_header(mode: str, provider: str, base_url: str, model: str, target: str) -> None:
