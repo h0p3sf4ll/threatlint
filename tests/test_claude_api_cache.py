@@ -569,7 +569,7 @@ def test_given_the_direct_anthropic_url_when_the_first_request_answers_422_then_
     assert len(script.requests) == 1
 
 
-@pytest.mark.parametrize("status", [401, 403, 429, 500])
+@pytest.mark.parametrize("status", [401, 403, 404, 413, 429, 500])
 def test_given_bedrock_answers_another_status_when_the_first_request_fails_then_nothing_is_retried(
     status,
 ):
