@@ -146,7 +146,40 @@ describe('Feature: Workbench source provider copies match the integration catalo
       catalog.sourceProviders.map(provider => [provider.id, provider.label]),
     );
   });
+
+  it('Scenario: Given review-source.js PROVIDERS, when compared with the catalog, then it names every source provider and each label is a catalog label of that provider', () => {
+    const relative = 'public/review-source.js';
+    const names = entries(
+      declaration(relative, /const PROVIDERS = \{([^}]*)\}/, 'PROVIDERS'),
+      relative,
+      'PROVIDERS',
+    );
+    for (const [id, value] of names) {
+      const provider = sourceProvider(catalog, id);
+      assert.ok(provider, `${relative}: ${id} is not a catalog source provider`);
+      assert.ok(
+        [provider.label, provider.shortLabel].includes(strings(value)[0]),
+        `${relative}: ${id} is labelled ${value}, not a catalog label`,
+      );
+    }
+    assert.deepEqual(
+      names.map(([id]) => id).sort(),
+      sourceProviderIds(catalog).sort(),
+      `${relative}: PROVIDERS must name every catalog source provider once`,
+    );
+  });
 });
+
+/** Keys of a flat object literal, compared with the catalog model providers as a set without duplicates. */
+function assertModelProviderKeys(relative, pattern, what) {
+  const ids = entries(declaration(relative, pattern, what), relative, what).map(([id]) => id);
+  assert.equal(new Set(ids).size, ids.length, `${relative}: duplicate provider in ${what}`);
+  assert.deepEqual(
+    [...ids].sort(),
+    modelProviderIds(catalog).sort(),
+    `${relative}: ${what} must be keyed by exactly the catalog model providers`,
+  );
+}
 
 describe('Feature: Workbench model provider copies match the integration catalog', () => {
   it('Scenario: Given pipeline.cjs PROVIDERS and model-discovery MODEL_PROVIDERS, when compared with the catalog, then both list the model providers in Workbench order', () => {
@@ -165,6 +198,36 @@ describe('Feature: Workbench model provider copies match the integration catalog
     const ids = strings(body);
     assert.equal(new Set(ids).size, ids.length, `${relative}: duplicate provider`);
     assert.deepEqual([...ids].sort(), modelProviderIds(catalog).sort());
+  });
+
+  it('Scenario: Given effort.cjs EFFORT_LEVELS and its app.js mirror, when compared with the catalog, then both are keyed by exactly the model providers', () => {
+    assertModelProviderKeys(
+      'lib/effort.cjs',
+      /const EFFORT_LEVELS = Object\.freeze\(\{([^}]*)\}\)/,
+      'EFFORT_LEVELS',
+    );
+    assertModelProviderKeys('public/app.js', /const EFFORT_LEVELS = \{([^}]*)\}/, 'EFFORT_LEVELS');
+  });
+
+  it('Scenario: Given the app.js updateProviderDisplay label map, when compared with the catalog, then it is keyed by exactly the model providers', () => {
+    assertModelProviderKeys(
+      'public/app.js',
+      /\$\('stat-provider'\)\.textContent =\s*\{([^}]*)\}/,
+      'updateProviderDisplay label map',
+    );
+  });
+
+  it('Scenario: Given the index.html Settings provider radios, when compared with the catalog, then their values are exactly the model providers', () => {
+    const relative = 'public/index.html';
+    const values = [
+      ...read(relative).matchAll(/<input type="radio" name="provider" value="([^"]*)">/g),
+    ].map(match => match[1]);
+    assert.equal(new Set(values).size, values.length, `${relative}: duplicate provider radio`);
+    assert.deepEqual(
+      [...values].sort(),
+      modelProviderIds(catalog).sort(),
+      `${relative}: the provider radios must be exactly the catalog model providers`,
+    );
   });
 });
 
