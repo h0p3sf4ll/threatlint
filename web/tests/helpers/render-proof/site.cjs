@@ -91,6 +91,11 @@ function filesFromFolder(folder) {
   return files;
 }
 
+// web/scripts/format-proof.cjs has its own git(): not shared on purpose. This one returns bytes
+// (blobs are images and fonts as well as text), pipes stdin for cat-file --batch and needs a larger
+// buffer; that one reads text with stdin closed. Each is one execFileSync call whose options differ
+// in every field, so a shared module would add a dependency between a CI tool and the test helpers
+// without removing any logic.
 function git(root, args, input) {
   return execFileSync('git', ['-C', root, ...args], {
     input,

@@ -350,6 +350,9 @@ function compareSources(oldText, newText, parseOptions = parseOptionsFor('file.c
   return { same: true };
 }
 
+// The rendering proof (web/tests/helpers/render-proof/site.cjs) has its own git(): not shared on
+// purpose. That one returns bytes and pipes stdin for cat-file --batch; this one reads text with
+// stdin closed, and this CI tool loads nothing from the test helpers.
 function git(root, args) {
   return execFileSync('git', ['-C', root, ...args], {
     encoding: 'utf8',
