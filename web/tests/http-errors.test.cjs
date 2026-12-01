@@ -8,7 +8,36 @@
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { loadOnFirstUse, HttpError } = require('../lib/http.cjs');
+const { loadOnFirstUse, HttpError, sendError, handle } = require('../lib/http.cjs');
+
+/** A response that records the status and the exact JSON text sendError writes. */
+function recorder() {
+  return {
+    headersSent: false,
+    statusCode: 0,
+    text: undefined,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.text = JSON.stringify(body);
+      this.headersSent = true;
+      return this;
+    },
+    end() {
+      this.headersSent = true;
+      return this;
+    },
+  };
+}
+
+/** What sendError answers for `error`, as [status, JSON text]. */
+function answerFor(error, fallback) {
+  const res = recorder();
+  sendError(res, error, fallback);
+  return [res.statusCode, res.text];
+}
 
 const UNAVAILABLE = 'Fixture support could not be loaded.';
 const MODULE_ERROR = () =>
@@ -78,5 +107,68 @@ describe('Feature: a module loaded on first use', () => {
     assert.equal(load(), exports);
     assert.equal(load(), exports);
     assert.equal(attempts, 2);
+  });
+});
+
+describe('Feature: how a thrown error becomes a JSON answer (pinned as it is today)', () => {
+  it('Scenario: Given an ordinary Error, when it is sent, then it answers 400 with its own message and no code', () => {
+    assert.deepEqual(answerFor(new Error('Unsupported AVIT filter: bad')), [
+      400,
+      '{"error":"Unsupported AVIT filter: bad"}',
+    ]);
+  });
+
+  it('Scenario: Given an ordinary Error with a code, when it is sent, then it answers 400 with its message and that code', () => {
+    const error = Object.assign(new Error('no such file'), { code: 'ENOENT' });
+    assert.deepEqual(answerFor(error), [400, '{"error":"no such file","code":"ENOENT"}']);
+  });
+
+  it('Scenario: Given an HttpError, when it is sent, then it answers its status with its message and no code', () => {
+    assert.deepEqual(answerFor(new HttpError('Composite not found in this workspace', 404)), [
+      404,
+      '{"error":"Composite not found in this workspace"}',
+    ]);
+  });
+
+  it('Scenario: Given a plain object with a status, a message and a code, when it is sent, then it answers that status with both', () => {
+    assert.deepEqual(answerFor({ status: 503, message: 'Busy', code: 'BUSY' }), [
+      503,
+      '{"error":"Busy","code":"BUSY"}',
+    ]);
+  });
+
+  it('Scenario: Given a status outside 400 to 599 or not an integer, when it is sent, then it answers 400', () => {
+    for (const status of [302, 600, 404.5, '404'])
+      assert.deepEqual(answerFor({ status, message: 'x' }), [400, '{"error":"x"}']);
+  });
+
+  it('Scenario: Given an error with no message, or no error at all, when it is sent, then it answers 400 with the fallback, the default one or the caller’s', () => {
+    assert.deepEqual(answerFor(new Error('')), [400, '{"error":"Request could not be processed"}']);
+    assert.deepEqual(answerFor(undefined, 'Report not saved'), [
+      400,
+      '{"error":"Report not saved"}',
+    ]);
+  });
+
+  it('Scenario: Given a module-load error that carries a status, when it is sent, then it answers that status with its message and code', () => {
+    const error = Object.assign(new Error("Cannot find module './x.cjs'"), {
+      code: 'MODULE_NOT_FOUND',
+      status: 404,
+    });
+    assert.deepEqual(answerFor(error), [
+      404,
+      '{"error":"Cannot find module \'./x.cjs\'","code":"MODULE_NOT_FOUND"}',
+    ]);
+  });
+
+  it('Scenario: Given a handler that throws an HttpError, when it runs through handle(), then the answer is the same as sendError gives', async () => {
+    const res = recorder();
+    await handle(() => {
+      throw new HttpError('Only same-origin loopback requests are accepted', 403);
+    })({}, res);
+    assert.deepEqual(
+      [res.statusCode, res.text],
+      [403, '{"error":"Only same-origin loopback requests are accepted"}'],
+    );
   });
 });
