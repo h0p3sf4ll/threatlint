@@ -561,6 +561,179 @@ describe('Feature: only the Stop button cancels a server job', () => {
   );
 });
 
+const textIn = (root, text) => descendants(root, node => node.textContent === text).length > 0;
+const loadoutLoads = page =>
+  page.requests.filter(request => request.url === '/api/sidekick/loadouts').length;
+const historyLoads = page =>
+  page.requests.filter(request => request.url === '/api/sidekick/actions?limit=300').length;
+
+describe('Feature: showing a Sidekick view again while one of its jobs runs', () => {
+  // Defect, pinned as it is today: showing the AVIT view again rebuilds its body, so the closure's
+  // Stop button disappears and its completion summary goes into the detached panel.
+  it(
+    'Scenario: Given a running AVIT closure when its view is shown again then Stop is gone ' +
+      'and the completion summary never reaches the visible body',
+    async () => {
+      let state = 'running';
+      const page = sidekick({
+        routes: {
+          'POST /api/sidekick/jobs': () => ({ jobId: 'job-1' }),
+          'GET /api/sidekick/jobs/job-1': () => ({
+            state,
+            progress: {},
+            log: [],
+            result: { closed: 2, failed: 0 },
+          }),
+        },
+      });
+      await page.show('sk-avit', hasButton('Close all matching'));
+      page.body('sk-avit').querySelector('.sk-textarea').value = 'Accepted risk';
+      page.buttonIn('sk-avit', 'Close all matching').click();
+      await settle(3);
+      await page.tick();
+      await until(() => Boolean(page.buttonIn('sk-avit', 'Stop')));
+      await page.show('sk-avit', hasButton('Close all matching'));
+      assert.equal(page.buttonIn('sk-avit', 'Stop'), undefined);
+      state = 'done';
+      await page.tick();
+      const summary = '2 closed, 0 failed. Reverse it from Actions history if needed.';
+      assert.equal(textIn(page.body('sk-avit'), summary), false);
+      assert.equal(textIn(page.body('sk-avit'), 'Done'), false);
+      assert.equal(cancels(page).length, 0);
+    },
+  );
+
+  // Defect, pinned as it is today: two runs share the vReport result panel when the button is
+  // clicked twice; once the first ends, showing the view again rebuilds it while the second runs.
+  it(
+    'Scenario: Given two vReport runs on one panel when the first ends and the view is shown ' +
+      'again then the body is rebuilt and the second run loses its Stop',
+    async () => {
+      let jobs = 0;
+      const states = { 'job-1': 'running', 'job-2': 'running' };
+      const job = id => () => ({
+        state: states[id],
+        progress: {},
+        log: [],
+        result: { rows: 1, failed: 0, runId: `run-${id}` },
+      });
+      const page = sidekick({
+        routes: {
+          'POST /api/sidekick/jobs': () => ({ jobId: `job-${++jobs}` }),
+          'GET /api/sidekick/jobs/job-1': job('job-1'),
+          'GET /api/sidekick/jobs/job-2': job('job-2'),
+        },
+      });
+      await page.show('sk-vreports', hasButton('Generate vReport'));
+      page.buttonIn('sk-vreports', 'Generate vReport').click();
+      await settle(3);
+      page.buttonIn('sk-vreports', 'Generate vReport').click();
+      await settle(3);
+      await page.tick();
+      assert.equal(page.jobs().length, 2);
+      states['job-1'] = 'done';
+      await page.tick();
+      assert.ok(page.buttonIn('sk-vreports', 'Stop'), 'the second run still shows Stop');
+      const loads = loadoutLoads(page);
+      page.document.dispatchEvent(
+        new DetailEvent('threatlint:view', { detail: { view: 'sk-vreports' } }),
+      );
+      await settle(6);
+      assert.equal(loadoutLoads(page), loads + 1, 'the view is loaded again');
+      assert.equal(page.buttonIn('sk-vreports', 'Stop'), undefined);
+      assert.equal(cancels(page).length, 0);
+    },
+  );
+
+  it(
+    'Scenario: Given a reversal panel removed by a later reload of the history when the view ' +
+      'is shown again then the body is rebuilt',
+    async () => {
+      const page = sidekick({
+        promptAnswer: 'Closed by mistake',
+        routes: {
+          'GET /api/sidekick/actions?limit=300': () => ({
+            actions: [
+              {
+                id: 'action-1',
+                kind: 'avit_close',
+                reversible: true,
+                succeeded: 2,
+                failed: 0,
+                created_at: '2026-01-02T03:04:05Z',
+              },
+            ],
+            stats: { runs: 1 },
+          }),
+          'POST /api/sidekick/jobs': () => ({ jobId: 'job-1' }),
+          'GET /api/sidekick/jobs/job-1': () => ({ state: 'running', progress: {}, log: [] }),
+          'POST /api/sidekick/actions/purge': () => ({ removed: 0 }),
+        },
+      });
+      await page.show('sk-actions', hasButton('Reverse'));
+      page.buttonIn('sk-actions', 'Reverse').click();
+      await settle(3);
+      await page.tick();
+      assert.ok(page.buttonIn('sk-actions', 'Stop'), 'the reversal is running');
+      page.buttonIn('sk-actions', 'Delete older entries').click();
+      await until(() => !page.buttonIn('sk-actions', 'Stop'));
+      const loads = historyLoads(page);
+      await page.show('sk-actions', hasButton('Reverse'));
+      await settle(3);
+      assert.equal(historyLoads(page), loads + 1, 'the history is loaded again');
+    },
+  );
+
+  it(
+    'Scenario: Given a loadout refresh whose completion re-renders the view when the view is ' +
+      'shown again then the body is rebuilt',
+    async () => {
+      const page = sidekick({
+        routes: {
+          'GET /api/sidekick/loadouts': () => ({
+            loadouts: {},
+            powered: { team: { label: 'Team', entries: [] } },
+          }),
+          'POST /api/sidekick/jobs': () => ({ jobId: 'job-1' }),
+          'GET /api/sidekick/jobs/job-1': () => ({ state: 'done', progress: {}, log: [] }),
+        },
+      });
+      await page.show('sk-loadouts', hasButton('Refresh'));
+      const first = loadoutLoads(page);
+      page.buttonIn('sk-loadouts', 'Refresh').click();
+      await settle(3);
+      await page.tick();
+      await until(() => loadoutLoads(page) === first + 1);
+      await settle(3);
+      await page.show('sk-loadouts', hasButton('Refresh'));
+      await until(() => loadoutLoads(page) === first + 2);
+      assert.equal(page.buttonIn('sk-loadouts', 'Stop'), undefined);
+    },
+  );
+
+  it(
+    'Scenario: Given a job whose start was refused when the view is shown again then the ' +
+      'body is rebuilt',
+    async () => {
+      const page = sidekick({
+        routes: {
+          'POST /api/sidekick/jobs': () => {
+            throw new Error('The job could not start.');
+          },
+        },
+      });
+      await page.show('sk-vreports', hasButton('Generate vReport'));
+      page.buttonIn('sk-vreports', 'Generate vReport').click();
+      await settle(3);
+      const loads = loadoutLoads(page);
+      page.document.dispatchEvent(
+        new DetailEvent('threatlint:view', { detail: { view: 'sk-vreports' } }),
+      );
+      await until(() => loadoutLoads(page) === loads + 1);
+    },
+  );
+});
+
 describe('Feature: the Sidekick trend chart', () => {
   const trends = {
     headline: { posture: 'Improving', delta: -2, percent: -10 },
@@ -595,4 +768,15 @@ describe('Feature: the Sidekick trend chart', () => {
       assert.equal(svg.getAttribute('aria-label'), 'totalVulns over time');
     },
   );
+
+  // Defect, pinned as it is today: the trends view draws no tooltip of its own, and the shared
+  // #chart-tooltip sits inside the Metrics view, which is hidden while Sidekick shows.
+  it('Scenario: Given the trends view when it renders then its body holds no tooltip', async () => {
+    const page = sidekick({
+      withCharts: true,
+      routes: { 'GET /api/sidekick/trends*': () => trends },
+    });
+    await page.show('sk-trends', root => Boolean(root.querySelector('.chart-hit')));
+    assert.equal(page.body('sk-trends').querySelector('.chart-tooltip'), null);
+  });
 });
