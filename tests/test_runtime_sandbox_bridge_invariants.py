@@ -515,6 +515,7 @@ def test_given_a_headers_profile_with_its_own_basic_authorization_when_the_decod
         (headers_basic(base64.b64encode(b"dev:s3cre").decode() + "A"), []),
         (headers_basic(base64.b64encode(b"dev:s3cre").decode() + "A==="), []),
         (headers_basic("not*base64!"), []),
+        # An accepted gap, not the right outcome: a lenient server may decode the URL-safe alphabet; both sides skip it.
         (headers_basic(base64.urlsafe_b64encode(b"dev:s3cret??>").decode()), []),
         (headers_basic(base64.b64encode(b"no-colon-synthetic").decode()), []),
         # Bytes that are not valid UTF-8 are read as ISO-8859-1, which reads every byte.
@@ -573,6 +574,29 @@ def test_given_a_headers_profile_whose_basic_pair_is_iso_8859_1_when_its_passwor
     echo = f"welcome back, {LATIN1_PASSWORD}"
     result = bridge.run(scan_config(tmp_path, auth), provider=EchoProvider(echo))
     assert bodies(result) == [f"welcome back, {REDACTED}"]
+
+
+@pytest.mark.parametrize(
+    ("pair", "echoed_as"),
+    [
+        (b"dev:hunter2" + bytes([0xFF]), "replace"),
+        (b"dev:p" + chr(0xE4).encode("utf-8") + b"ss", "latin-1"),
+    ],
+    ids=["not-utf8-echoed-with-replacement-characters", "utf8-echoed-in-its-iso-8859-1-reading"],
+)
+def test_given_a_headers_pair_when_a_server_echoes_a_reading_the_rule_does_not_list_then_it_stays(
+    tmp_path, pair, echoed_as
+):
+    # Accepted gaps, not the right outcome: decoded_pairs lists one reading of the bytes, as the Workbench does.
+    # A server that decodes UTF-8 with replacement characters, or reads valid UTF-8 bytes as ISO-8859-1, may echo
+    # a reading neither side lists. The non-ASCII bytes are built here, never typed into the file.
+    reading = (
+        pair.decode("utf-8", errors="replace") if echoed_as == "replace" else pair.decode("latin-1")
+    )
+    echo = f"welcome back, {reading}"
+    auth = headers_basic(base64.b64encode(pair).decode())
+    result = bridge.run(scan_config(tmp_path, auth), provider=EchoProvider(echo))
+    assert bodies(result) == [echo]
 
 
 def test_given_a_headers_profile_whose_basic_value_is_not_base64_when_the_bridge_runs_then_nothing_changes(

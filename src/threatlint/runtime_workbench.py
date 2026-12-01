@@ -82,15 +82,19 @@ def decoded_pairs(auth: dict) -> list[str]:
     ignored. It is decoded as UTF-8, and as ISO-8859-1 when the bytes are not valid UTF-8. The decoded
     'user:password' and the password (everything after the first ':') are secrets when the decoded text holds a ':'
     and the user and the password are not both empty. They are listed when nonempty, each once; any other value is
-    skipped silently. Other profile types list nothing."""
+    skipped silently. Other profile types list nothing.
+
+    Accepted gaps, the same on both sides: only one reading of the bytes is listed. A server that decodes UTF-8
+    with replacement characters, or that reads valid UTF-8 bytes as ISO-8859-1, may echo a reading that is not
+    listed; so may a server that accepts a pair written in the URL-safe alphabet."""
     if auth.get("type") != "headers":
         return []
     secrets = []
     for pair in _header_basic_pairs(auth):
         unpadded = pair.rstrip("=")
+        # The pair without its own '=', padded back to a multiple of four with just the '=' it needs.
+        padded = unpadded + "=" * (-len(unpadded) % 4)
         try:
-            # The pair without its own '=', padded back to a multiple of four with just the '=' it needs.
-            padded = unpadded + "=" * (-len(unpadded) % 4)
             raw = base64.b64decode(padded, validate=True)
         except ValueError:
             continue
