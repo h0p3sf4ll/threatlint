@@ -527,6 +527,41 @@ def test_given_no_noninteractive_credential_when_checking_out_then_the_hint_name
     )
 
 
+NOT_BITBUCKET_AUTH = sorted(set(AUTH_TEXTS) - {"bitbucket", "bitbucket-server"})
+NOT_BITBUCKET_SETUP = [row for row in SETUP_HINTS if not row[0]["scm"].startswith("bitbucket")]
+
+
+@pytest.mark.parametrize("url", ["", "https://bb.other.example"], ids=["no-url", "url"])
+@pytest.mark.parametrize("scm", NOT_BITBUCKET_AUTH)
+def test_given_a_bitbucket_env_token_when_another_scm_is_rejected_then_no_withheld_hint_is_added(
+    scm, url, monkeypatch
+):
+    monkeypatch.setenv(bl.ENV_TOKEN, "bitbucket-synthetic-token")
+    if url:
+        monkeypatch.setenv(bl.ENV_URL, url)
+    stderr = "fatal: Authentication failed for 'https://example.test/x.git/'"
+    assert checkout_failure(stderr, {"scm": scm, "organization": DC_BASE}) == AUTH_TEXTS[scm]
+
+
+@pytest.mark.parametrize("url", ["", "https://bb.other.example"], ids=["no-url", "url"])
+@pytest.mark.parametrize(
+    "target,hint", NOT_BITBUCKET_SETUP, ids=[row[1] for row in NOT_BITBUCKET_SETUP]
+)
+def test_given_a_bitbucket_env_token_when_another_scm_has_no_credential_then_no_withheld_hint_is_added(
+    target, hint, url, monkeypatch, tmp_path
+):
+    monkeypatch.setenv(bl.ENV_TOKEN, "bitbucket-synthetic-token")
+    if url:
+        monkeypatch.setenv(bl.ENV_URL, url)
+    monkeypatch.setattr(sn, "repository_target", lambda _context: dict(target))
+    monkeypatch.setattr(sn, "git_credential", lambda *a: ("", ""))
+    with pytest.raises(ResolveError) as raised:
+        avit_headless._checkout({"context": {}}, types.SimpleNamespace(), tmp_path / "repo")
+    assert str(raised.value) == (
+        f"No noninteractive read credential for {target['web_url']}; run `{hint}` first"
+    )
+
+
 # ── create_fix_pr: re-derived origin and publisher per scm ──────────────────
 
 AVIT = "AVIT000000000000001"
