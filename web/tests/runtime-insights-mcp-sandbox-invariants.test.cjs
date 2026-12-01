@@ -1100,6 +1100,55 @@ describe('Feature: a sandbox response is joined to its identity by its raw reque
     );
   });
 
+  it('Scenario: Given a credential equal to every request id when the result arrives then each response is read with its raw id and keeps its own identity and path', async () => {
+    const { runtime, children } = harness();
+    const { id } = await runtime.start(
+      config({
+        paths: ['/a', '/b', '/c'],
+        auth: { type: 'basic', username: 'synthetic-user', password: '0' },
+        roles: [
+          { label: 'reader', auth: { type: 'basic', username: 'synthetic-reader', password: '1' } },
+          { label: 'writer', auth: { type: 'bearer', token: '2' } },
+        ],
+      }),
+    );
+    complete(
+      children[0],
+      result({
+        responses: ['0', '1', '2'].map(rid => ({
+          id: rid,
+          status: 200,
+          headers: [],
+          body: 'ok',
+          elapsed_ms: 12,
+        })),
+        identities: {
+          0: { path: '/a', identity: 'primary' },
+          1: { path: '/b', identity: 'reader' },
+          2: { path: '/c', identity: 'writer' },
+        },
+      }),
+    );
+    const scan = runtime.get(id);
+    assert.equal(scan.status, 'complete');
+    assert.deepEqual(
+      scan.requests.map(request => [request.id, request.identity, request.path]),
+      [
+        ['request-0', 'primary', '/a'],
+        ['request-1', 'reader', '/b'],
+        ['request-2', 'writer', '/c'],
+      ],
+    );
+    assert.deepEqual(
+      scan.nodes.map(node => node.label),
+      ['/a · 200', '/b · 200', '/c · 200'],
+    );
+    assert.equal(
+      scan.events.some(item => UNMATCHED.test(item.message)),
+      false,
+    );
+  });
+
   // Until the bridge stops redacting ids, a redacted id is a response that matches no request.
   it('Scenario: Given two digit credentials and a bridge that has redacted the request ids when the result arrives then those two responses are attributed to no one and one event says their comparisons were skipped', async () => {
     const { runtime, children } = harness();
