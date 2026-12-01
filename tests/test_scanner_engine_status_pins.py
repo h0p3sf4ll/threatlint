@@ -330,6 +330,60 @@ def test_given_engine_output_whose_findings_are_not_objects_when_scanned_then_th
     assert [by_id[one]["status"] for one in others] == ["completed", "completed"]
 
 
+# Engine stdout that parses to a value the normaliser cannot turn into a finding line: a line number of 1e999 or
+# Infinity (json.loads gives float('inf'), and int() raises OverflowError), or nesting deeper than json.loads
+# can recurse (RecursionError). Raw stdout, so the exact text reaches json.loads.
+DEEP = "[" * 100000
+ESCAPING = [
+    (
+        "semgrep",
+        '{"results":[{"check_id":"r","path":"a.py","start":{"line":1e999},"extra":{}}]}',
+        OverflowError,
+    ),
+    (
+        "semgrep",
+        '{"results":[{"check_id":"r","path":"a.py","start":{"line":Infinity},"extra":{}}]}',
+        OverflowError,
+    ),
+    (
+        "trivy",
+        '{"Results":[{"Target":"a.py","Misconfigurations":[{"ID":"m","CauseMetadata":{"StartLine":1e999}}]}]}',
+        OverflowError,
+    ),
+    (
+        "trivy",
+        '{"Results":[{"Target":"a.py","Secrets":[{"RuleID":"s","StartLine":1e999}]}]}',
+        OverflowError,
+    ),
+    ("semgrep", DEEP, RecursionError),
+    ("trivy", DEEP, RecursionError),
+    ("mobsf", DEEP, RecursionError),
+]
+
+
+@pytest.mark.parametrize(
+    "engine,stdout,error",
+    ESCAPING,
+    ids=[
+        "semgrep-line-1e999",
+        "semgrep-line-Infinity",
+        "trivy-misconfiguration-StartLine-1e999",
+        "trivy-secret-StartLine-1e999",
+        "semgrep-deep-nesting",
+        "trivy-deep-nesting",
+        "mobsf-deep-nesting",
+    ],
+)
+def test_given_engine_output_with_an_infinite_line_or_deep_nesting_when_scanned_then_the_error_escapes(
+    engine, stdout, error
+):
+    # Defect, pinned as it is today: the OverflowError or RecursionError is neither a ValueError nor a TypeError,
+    # so it escapes external_scans and the other engines' results are lost too. The process boundary is faked.
+    payloads = {**PAYLOADS, engine: stdout}
+    with pytest.raises(error):
+        engines.external_scans(MIXED, ALL, which=_present, runner=_runner(payloads))
+
+
 def test_given_a_non_zero_exit_with_secret_output_when_scanned_then_failed_shows_neither_text():
     def runner(engine, directory, profile=None):
         return subprocess.CompletedProcess([], 2, "stdout-credential", "stderr-credential")
