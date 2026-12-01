@@ -17,6 +17,7 @@ const { createRateLimiter } = require('./lib/gateway/rate-limits.cjs');
 const { createLiveSessions } = require('./lib/gateway/live-sessions.cjs');
 const { registerMemberRoutes } = require('./lib/gateway/member-routes.cjs');
 const { registerAccountRoutes } = require('./lib/gateway/account-routes.cjs');
+const { createWorkerProxy } = require('./lib/gateway/worker-proxy.cjs');
 
 // The install's web/ folder: the sign-in pages and the packaged Auth0 SPA SDK are served from here.
 const webRoot = __dirname;
@@ -146,20 +147,6 @@ function createWebApp(options = {}) {
     if (req.headers.origin && req.headers.origin !== origin.origin) return false;
     return !mutation || req.headers.origin === origin.origin;
   }
-  function workerHeaders(req, worker) {
-    const headers = {
-      ...req.headers,
-      host: `127.0.0.1:${worker.workerPort}`,
-      'x-threatlint-worker': worker.token,
-    };
-    delete headers.cookie;
-    delete headers.authorization;
-    for (const key of Object.keys(headers))
-      if (/^(forwarded|x-forwarded-|x-threatlint-(?!worker$))/.test(key)) delete headers[key];
-    if (headers.origin) headers.origin = `http://127.0.0.1:${worker.workerPort}`;
-    return headers;
-  }
-
   app.use((req, res, next) => {
     res.set({
       'Cache-Control': 'no-store',
@@ -256,73 +243,16 @@ function createWebApp(options = {}) {
     workers,
     integrations: options.integrations || {},
   });
-  app.use(async (req, res, next) => {
-    const session = req.threatlintSession;
-    let lease;
-    try {
-      lease = await workers.acquire(session.user);
-      const { worker } = lease;
-      if (req.aborted || res.destroyed) {
-        lease.release();
-        return;
-      }
-      const currentSession = await verifiedSession(req);
-      if (!currentSession) {
-        lease.release();
-        return res
-          .set('X-Threatlint-Auth', 'required')
-          .status(401)
-          .json({ error: 'Sign in to continue' });
-      }
-      if (
-        req.path.toLowerCase().startsWith('/api/') &&
-        !access.permissionsFor(currentSession.user).permissions[
-          requiredPermission(req.method, req.path)
-        ]
-      ) {
-        lease.release();
-        return res
-          .status(403)
-          .json({ error: 'Your role changed. Reload this page.', code: 'role_forbidden' });
-      }
-      const upstream = http.request(
-        {
-          hostname: '127.0.0.1',
-          port: worker.port,
-          method: req.method,
-          path: req.workbenchPath || req.originalUrl,
-          headers: workerHeaders(req, worker),
-        },
-        response => {
-          const headers = {
-            ...response.headers,
-            'cache-control': 'no-store',
-            'content-security-policy': csp,
-          };
-          delete headers['set-cookie'];
-          res.writeHead(response.statusCode, headers);
-          response.pipe(res);
-        },
-      );
-      const releaseLease = () => {
-        upstream.destroy();
-        lease.release();
-      };
-      upstream.on('error', () => {
-        lease.release();
-        if (!res.headersSent)
-          res.status(502).json({ error: 'Your Workbench is unavailable. Try again.' });
-        else res.destroy();
-      });
-      req.once('aborted', releaseLease);
-      res.once('close', releaseLease);
-      res.once('finish', releaseLease);
-      req.pipe(upstream);
-    } catch (error) {
-      lease?.release();
-      next(error);
-    }
+  const { forward, upgrade } = createWorkerProxy({
+    workers,
+    access,
+    verifiedSession,
+    trackTunnel,
+    allowed,
+    origin,
+    csp,
   });
+  app.use(forward);
   app.use((error, _req, res, _next) => {
     const status =
       Number.isInteger(error.status) && error.status >= 400 && error.status < 600
@@ -348,99 +278,7 @@ function createWebApp(options = {}) {
     });
   });
 
-  server.on('upgrade', async (req, socket, head) => {
-    const reject = status => {
-      if (!socket.destroyed) socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
-    };
-    if (!allowed(req) || req.headers.origin !== origin.origin) return reject('403 Forbidden');
-    let session;
-    try {
-      session = await verifiedSession(req);
-    } catch {
-      return reject('503 Service Unavailable');
-    }
-    if (!session) return reject('401 Unauthorized');
-    try {
-      if (!access.permissionsFor(session.user).permissions.review) return reject('403 Forbidden');
-    } catch {
-      return reject('403 Forbidden');
-    }
-    let socketUrl;
-    try {
-      socketUrl = new URL(req.url, origin);
-    } catch {
-      return reject('400 Bad Request');
-    }
-    if (
-      socketUrl.pathname !== '/' ||
-      [...socketUrl.searchParams.keys()].some(key => key !== 'profile')
-    )
-      return reject('404 Not Found');
-    if (
-      socketUrl.searchParams.has('profile') &&
-      socketUrl.searchParams.get('profile') !== session.user.id
-    )
-      return reject('403 Forbidden');
-    const tunnel = { req, socket, upstream: null, release: null };
-    // Tracked before workers.acquire, so the sweep can close a revoked member's socket during a slow start.
-    const untrack = trackTunnel(tunnel);
-    socket.once('close', () => {
-      tunnel.upstream?.destroy();
-      tunnel.release?.();
-      untrack();
-    });
-    try {
-      const lease = await workers.acquire(session.user);
-      tunnel.release = lease.release;
-      const { worker } = lease;
-      const currentSession = await verifiedSession(req);
-      if (socket.destroyed || !currentSession) {
-        lease.release();
-        return reject('401 Unauthorized');
-      }
-      if (!access.permissionsFor(currentSession.user).permissions.review) {
-        lease.release();
-        return reject('403 Forbidden');
-      }
-      const request = http.request({
-        hostname: '127.0.0.1',
-        port: worker.port,
-        path: '/',
-        headers: workerHeaders(req, worker),
-      });
-      request.on('upgrade', (response, upstream, upstreamHead) => {
-        tunnel.upstream = upstream;
-        if (socket.destroyed) {
-          lease.release();
-          return upstream.destroy();
-        }
-        const headers = Object.entries(response.headers).flatMap(([key, value]) =>
-          (Array.isArray(value) ? value : [value]).map(item => `${key}: ${item}`),
-        );
-        socket.write(`HTTP/1.1 101 Switching Protocols\r\n${headers.join('\r\n')}\r\n\r\n`);
-        if (upstreamHead.length) socket.write(upstreamHead);
-        if (head.length) upstream.write(head);
-        upstream.on('error', () => socket.destroy());
-        socket.on('error', () => upstream.destroy());
-        upstream.once('close', () => socket.destroy());
-        socket.pipe(upstream);
-        upstream.pipe(socket);
-      });
-      request.on('response', response => {
-        response.resume();
-        lease.release();
-        reject('502 Bad Gateway');
-      });
-      request.on('error', () => {
-        lease.release();
-        reject('502 Bad Gateway');
-      });
-      request.end();
-    } catch {
-      tunnel.release?.();
-      reject('503 Service Unavailable');
-    }
-  });
+  server.on('upgrade', upgrade);
 
   let closePromise;
   function close() {
