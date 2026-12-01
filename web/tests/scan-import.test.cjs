@@ -17,6 +17,10 @@ const servicenow = require('../lib/servicenow.cjs');
 const { CONSERVATIVE_NOTE } = require('../lib/finding-disposition.cjs');
 const { convertToPdf } = require('./helpers/pdf.cjs');
 const { makePdf, page } = require('./helpers/pdf-fixture.cjs');
+const { usePython } = require('./helpers/test-python.cjs');
+
+// The real one-page PDF is rendered here (the one-pager command); Python may run nothing else.
+usePython();
 
 const FIXTURES = path.join(__dirname, 'fixtures/scan-import');
 const fixture = name => fs.readFileSync(path.join(FIXTURES, name));
