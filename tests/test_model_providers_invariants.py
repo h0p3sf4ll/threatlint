@@ -382,16 +382,34 @@ def test_given_an_unknown_provider_and_daybreak_blue_when_resolved_then_the_dayb
     )
 
 
-def test_given_an_unknown_provider_when_resolved_then_it_is_treated_as_lm_studio_with_the_callers_key():
-    # Defect, pinned as it is today: a misspelled provider resolves as LM Studio and hands the caller's key to
-    # whatever base URL it was given. argparse choices keep the CLI and DAST from reaching it.
-    probed = []
-    args = _args("opneai", api_key="sk-synthetic", base_url="https://evil.example/v1")
-    resolved = run_context._resolve_provider(
-        args, list_models=lambda url: probed.append(url) or ["m"]
+@pytest.mark.parametrize("provider", ["opneai", "OpenAI", " openai", "lmstudio2", "default"])
+def test_given_an_unknown_provider_when_resolved_then_it_fails_closed_before_any_key_or_url_is_used(
+    provider, monkeypatch, capsys
+):
+    _set_keys(monkeypatch)
+    args = _args(provider, api_key="sk-synthetic", base_url="https://evil.example/v1")
+    assert (
+        run_context._resolve_provider(args, list_models=lambda url: pytest.fail("probed")) is None
     )
-    assert resolved == ("opneai", "https://evil.example/v1", "sk-synthetic")
-    assert probed == ["https://evil.example/v1"]
+    assert capsys.readouterr().out == "ERROR: Unknown model provider.\n"
+
+
+def test_given_an_unknown_provider_from_a_programmatic_caller_when_cmd_run_or_dast_runs_then_no_runner_runs(
+    runners, monkeypatch, tmp_path, capsys
+):
+    _set_keys(monkeypatch)
+    args = _run_argv("openai", tmp_path, "--api-key", "sk-synthetic")
+    args.provider = "opneai"
+    assert cli.cmd_run(args) == 1
+    review = types.SimpleNamespace(
+        review_provider="opneai", api_key="sk-synthetic", base_url=LMSTUDIO_URL, model=None
+    )
+    monkeypatch.setattr(dast, "review_request", lambda state: "Synthetic DAST evidence")
+    state = {"work": str(tmp_path), "checkout": str(tmp_path), "avit": "AVIT-SYNTHETIC"}
+    with pytest.raises(dast.ResolveError, match="^The review model provider is not available$"):
+        dast.step_review(review, state)
+    assert runners == []
+    assert "sk-synthetic" not in capsys.readouterr().out
 
 
 def test_given_claude_code_and_an_explicit_key_when_resolved_then_the_key_is_dropped(capsys):

@@ -209,6 +209,10 @@ def _resolve_provider(
     if getattr(args, "daybreak_blue", False) and provider != "codex":
         print(_red("ERROR: --daybreak-blue is only supported with --provider codex."))
         return None
+    if provider not in _RUN_PROVIDERS:
+        # Fail closed: an unknown or misspelled name never falls through to LM Studio with the caller's key.
+        print(_red("ERROR: Unknown model provider."))
+        return None
     if provider == "daybreak-bedrock":
         from . import bedrock  # noqa: PLC0415
 
