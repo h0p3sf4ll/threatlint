@@ -177,9 +177,14 @@ function compareReports(base, head, { allowAssets = [] } = {}) {
         ),
       );
     }
+    // As a sorted list: the page starts image loads and fetches from different tasks, so the
+    // order in which they are initiated is not fixed (answers are still fulfilled in order).
     push(
       'requests',
-      firstDifference(withoutRequests(a.requests, removed), withoutRequests(b.requests, added)),
+      firstDifference(
+        withoutRequests(a.requests, removed).sort(),
+        withoutRequests(b.requests, added).sort(),
+      ),
     );
     push('socket', firstDifference(a.socket, b.socket));
     push('dom', treeDifference(pruneTree(a.tree, removed), pruneTree(b.tree, added)));
@@ -244,8 +249,42 @@ function colourSchemeProblem(cssTexts) {
     : null;
 }
 
+/**
+ * Headless Chromium sometimes rasters one subpixel edge two ways between page loads: on this
+ * machine 7 pixels of a button border, in about one render in eight, with the DOM, text, every
+ * computed style and every box exactly equal. A screenshot difference is set aside as raster noise
+ * only when it is the render's only difference and at most RASTER_NOISE_PIXELS pixels differ;
+ * anything else stays a difference. pixels: Map of key to { differing } (run.differingPixels).
+ * Returns { same, differences, rasterNoise }.
+ */
+const RASTER_NOISE_PIXELS = 32;
+
+function setAsideRasterNoise(result, pixels) {
+  const differences = [];
+  const rasterNoise = [];
+  for (const difference of result.differences) {
+    const alone = result.differences.every(
+      other => other.key !== difference.key || other === difference,
+    );
+    const count = pixels.get(difference.key)?.differing;
+    if (
+      difference.section === 'screenshot' &&
+      alone &&
+      Number.isInteger(count) &&
+      count <= RASTER_NOISE_PIXELS
+    ) {
+      rasterNoise.push({ key: difference.key, pixels: pixels.get(difference.key) });
+    } else {
+      differences.push(difference);
+    }
+  }
+  return { same: differences.length === 0, differences, rasterNoise };
+}
+
 module.exports = {
   SECTIONS,
+  RASTER_NOISE_PIXELS,
+  setAsideRasterNoise,
   parseAllowAssets,
   compareReports,
   invariantProblems,

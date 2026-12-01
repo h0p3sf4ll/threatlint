@@ -41,6 +41,8 @@
     "format": "prettier --write --ignore-path ../.gitignore --ignore-path ../.prettierignore ../web ../teams-app ../ide/vscode ../docs-site/scripts ../.github/scripts",
     "format:check": "prettier --check --ignore-path ../.gitignore --ignore-path ../.prettierignore ../web ../teams-app ../ide/vscode ../docs-site/scripts ../.github/scripts",
     "format:proof": "node scripts/format-proof.cjs --base HEAD",
+    "render:proof": "node --require ./tests/helpers/no-network.cjs --require ./tests/helpers/no-child-process.cjs tests/helpers/render-proof/cli.cjs",
+    "render:check": "node --require ./tests/helpers/no-network.cjs --require ./tests/helpers/no-child-process.cjs tests/helpers/render-proof/cli.cjs --check",
     "lint": "eslint ../web ../teams-app ../ide/vscode ../docs-site/scripts ../.github/scripts"
   },
   "dependencies": {

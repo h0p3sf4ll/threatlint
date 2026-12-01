@@ -12,6 +12,9 @@ const path = require('node:path');
 const site = require('./helpers/render-proof/site.cjs');
 const compare = require('./helpers/render-proof/compare.cjs');
 const fixtures = require('./helpers/render-proof/fixtures.cjs');
+const mutations = require('./helpers/render-proof/mutations.cjs');
+const pages = require('./helpers/render-proof/pages.cjs');
+const { parseArgs } = require('./helpers/render-proof/cli.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 
 const ORIGIN = site.ORIGIN;
@@ -345,6 +348,28 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
+  it('Scenario: Given screenshot differences when raster noise is set aside then only a lone difference of at most 32 pixels is, and a larger one or one beside another section stays', () => {
+    const shot = report('a', { screenshot: 'bb' });
+    const lone = compare.compareReports([report('a')], [shot]);
+    const small = new Map([['a', { differing: 7 }]]);
+    const large = new Map([['a', { differing: compare.RASTER_NOISE_PIXELS + 1 }]]);
+
+    const setAside = compare.setAsideRasterNoise(lone, small);
+    assert.equal(setAside.same, true);
+    assert.deepEqual(setAside.rasterNoise, [{ key: 'a', pixels: { differing: 7 } }]);
+    assert.equal(compare.setAsideRasterNoise(lone, large).same, false);
+    const withText = compare.compareReports(
+      [report('a')],
+      [report('a', { screenshot: 'bb', text: 'x' })],
+    );
+    const kept = compare.setAsideRasterNoise(withText, small);
+    assert.deepEqual(
+      kept.differences.map(entry => entry.section),
+      ['text', 'screenshot'],
+    );
+    assert.deepEqual(kept.rasterNoise, []);
+  });
+
   it('Scenario: Given breakpoints max-width 740 and 1000 and min-width 1600 when widths are derived then one width falls inside each band', () => {
     const css =
       '@media (max-width: 740px){a{}}@media(max-width:1000px){b{}}@media (min-width:1600px){c{}}';
@@ -358,5 +383,71 @@ describe('Feature: the rendering proof compares two revisions section by section
       compare.colourSchemeProblem(['@media (prefers-color-scheme: light){a{}}']),
       /add a light pass/,
     );
+  });
+});
+
+describe('Feature: the self-test mutations change exactly what they claim', () => {
+  const files = new Map([
+    [
+      'index.html',
+      Buffer.from('<p class="a b" id=x>Find it before it ships.<br><img src="/m.png" alt=""></p>'),
+    ],
+  ]);
+
+  it('Scenario: Given start tags with quoted and bare attributes when attributes are split then each sits on its own line with its value unchanged', () => {
+    assert.equal(
+      mutations.splitAttributes('<a href="x y" class=b>t</a><br>'),
+      '<a\n    href="x y"\n    class=b\n  >t</a><br>',
+    );
+  });
+
+  it('Scenario: Given a revision without an anchor when a mutation runs then it throws instead of mutating nothing', () => {
+    assert.throws(() => mutations.changeColour(files), /the self-test needs styles\.css/);
+    assert.throws(() => mutations.addInlineStyle(files), /anchor is gone from index\.html/);
+    const spaced = mutations.removeRenderedSpace(files);
+    assert.match(spaced.get('index.html').toString(), /beforeit ships/);
+    assert.equal(
+      files.get('index.html').toString().includes('before it'),
+      true,
+      'the input is not changed',
+    );
+  });
+});
+
+describe('Feature: the rendering proof pages and options', () => {
+  it('Scenario: Given index.html when pages are listed then every view, the hosted, desktop, print and Markdown states and four login states are included', () => {
+    const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    const views = pages.viewsOf(html);
+    const names = pages.allPages(html).map(page => page.name);
+    assert.ok(views.length >= 30, `views: ${views.length}`);
+    for (const view of views) assert.ok(names.includes(`local #${view}`), view);
+    for (const name of [
+      'hosted #settings',
+      'desktop #workbench',
+      'local #skills detail',
+      'local #sk-trends print',
+      'login signed out',
+      'login provider-logout notice',
+      'login company /c/proof-co',
+      'login workspace chooser',
+    ]) {
+      assert.ok(names.includes(name), name);
+    }
+    assert.throws(() => pages.pickPages(pages.allPages(html), ['nope']), /no page 'nope'/);
+  });
+
+  it('Scenario: Given the command line when no baseline or two baselines are passed then it refuses, and --check needs none', () => {
+    assert.throws(() => parseArgs([]), /pass exactly one baseline/);
+    assert.throws(
+      () => parseArgs(['--base', 'HEAD', '--base-dir', 'x']),
+      /pass exactly one baseline/,
+    );
+    assert.equal(parseArgs(['--check']).check, true);
+    assert.deepEqual(
+      parseArgs(['--base', 'abc123', '--pages', 'a, b', '--allow-assets', '+/x.js']).pages,
+      ['a', 'b'],
+    );
+    assert.throws(() => parseArgs(['--check', '--allow-assets', 'x.js']), /look like \+\/new\.js/);
+    assert.throws(() => parseArgs(['--check', '--budget', '0']), /--budget is seconds/);
   });
 });

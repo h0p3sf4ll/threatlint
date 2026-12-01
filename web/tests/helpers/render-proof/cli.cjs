@@ -1,0 +1,464 @@
+'use strict';
+
+/**
+ * The rendering proof: does a front-end change leave every page rendering exactly as before?
+ *
+ *   npm --prefix web run render:proof -- --base <commit>      base from git, head = web/public
+ *   npm --prefix web run render:proof -- --base-dir <folder>  base from a web/public folder
+ *   npm --prefix web run render:check                          self-test plus invariants (CI)
+ *
+ * render:check renders no baseline: it runs the self-test (each mutation in mutations.cjs must be
+ * reported as stated, on four pages at 1280 px), then renders every page twice at 1280 px, which
+ * must match and break no invariant. It takes about a minute and a half.
+ *
+ * Options: --head-dir <folder> (default web/public), --pages "<name>,<name>", --widths
+ * default|all|<w>,<w> (default 1280,740,375; all = one per stylesheet breakpoint band), --motion
+ * (also render with reduced motion off at the first width), --allow-assets "+/new.js,-/old.css",
+ * --out <folder> (report.json and the screenshots that differ), --budget <seconds> (default 600),
+ * --list (print the page names).
+ *
+ * The baseline comes only from an explicit commit or folder; when it cannot be read the proof
+ * stops and says so (exit 2). Exit 0: same, and no invariant broken. Exit 1: a difference, a
+ * broken invariant, a failed self-test or the time budget exceeded.
+ *
+ * Processes: the child-process guard is loaded first. Reading a commit runs git three times; then
+ * the guard is restricted to the browser executable and Playwright's own host check (winldd on
+ * Windows, ldd on Linux, none on macOS) before Playwright starts, and the summary lists every
+ * process the run started. The browser is closed through Playwright's handle in a finally block;
+ * nothing is ever ended by name or process id.
+ */
+
+const guard = require('../no-child-process.cjs');
+const fs = require('node:fs');
+const path = require('node:path');
+const site = require('./site.cjs');
+const compare = require('./compare.cjs');
+const pages = require('./pages.cjs');
+const fixtures = require('./fixtures.cjs');
+const mutations = require('./mutations.cjs');
+const { render, differingPixels } = require('./run.cjs');
+
+const WEB = path.resolve(__dirname, '..', '..', '..');
+const DEFAULT_WIDTHS = [1280, 740, 375];
+const CHECK_WIDTH = 1280;
+
+class UsageError extends Error {}
+
+function parseArgs(argv) {
+  const options = { widths: 'default', budget: 600, allowAssets: [], motion: false };
+  const value = (index, name) => {
+    if (index + 1 >= argv.length) throw new UsageError(`${name} needs a value`);
+    return argv[index + 1];
+  };
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index];
+    const list = name =>
+      value(index, name)
+        .split(',')
+        .map(item => item.trim())
+        .filter(Boolean);
+    if (arg === '--base') options.base = value(index++, arg);
+    else if (arg === '--base-dir') options.baseDir = value(index++, arg);
+    else if (arg === '--head-dir') options.headDir = value(index++, arg);
+    else if (arg === '--pages') ((options.pages = list(arg)), index++);
+    else if (arg === '--widths') ((options.widths = value(index, arg)), index++);
+    else if (arg === '--allow-assets') ((options.allowAssets = list(arg)), index++);
+    else if (arg === '--out') options.out = value(index++, arg);
+    else if (arg === '--budget') options.budget = Number(value(index++, arg));
+    else if (arg === '--motion') options.motion = true;
+    else if (arg === '--check') options.check = true;
+    else if (arg === '--list') options.list = true;
+    else throw new UsageError(`unknown option ${arg}`);
+  }
+  if (
+    !options.check &&
+    !options.list &&
+    (options.base === undefined) === (options.baseDir === undefined)
+  ) {
+    throw new UsageError(
+      'pass exactly one baseline: --base <commit> or --base-dir <folder> (or --check)',
+    );
+  }
+  if (!Number.isFinite(options.budget) || options.budget <= 0)
+    throw new UsageError('--budget is seconds');
+  try {
+    compare.parseAllowAssets(options.allowAssets);
+  } catch (error) {
+    throw new UsageError(error.message);
+  }
+  return options;
+}
+
+/** The browser executable and the helpers Playwright itself may start on this platform. */
+function browserPlan() {
+  const { registry } = require('playwright-core/lib/coreBundle').registry;
+  const executablePath =
+    process.env.THREATLINT_BROWSER_EXECUTABLE ||
+    registry.findExecutable('chromium-headless-shell')?.executablePath('javascript');
+  if (!executablePath || !fs.existsSync(executablePath)) {
+    throw new UsageError(
+      'Chromium headless shell is not installed: run npx playwright install chromium (in web/), ' +
+        'or set THREATLINT_BROWSER_EXECUTABLE',
+    );
+  }
+  const helpers = [];
+  // Playwright validates the host's libraries at most once a month (DEPENDENCIES_VALIDATED).
+  if (process.platform === 'win32') {
+    const winldd = registry.findExecutable('winldd')?.executablePath('javascript');
+    if (winldd) helpers.push(winldd);
+  }
+  if (process.platform === 'linux') helpers.push('ldd');
+  return { executablePath, helpers };
+}
+
+async function withBrowser(work) {
+  const { executablePath, helpers } = browserPlan();
+  guard.restrict([executablePath, ...helpers]);
+  const { chromium } = require('playwright');
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath,
+    // Nothing the page could name resolves; every request the page makes is routed in-process.
+    args: ['--host-resolver-rules=MAP * ~NOTFOUND'],
+  });
+  try {
+    return await work(browser);
+  } finally {
+    await browser.close();
+  }
+}
+
+function cssTexts(revision) {
+  return [...revision.files]
+    .filter(([file]) => file.endsWith('.css'))
+    .map(([, body]) => body.toString('utf8'));
+}
+
+function createRenderer(browser, budget) {
+  const started = Date.now();
+  const csp = { workbench: site.workbenchCsp(), gateway: site.gatewayCsp() };
+  const vendor = site.readVendor();
+  let count = 0;
+  return {
+    get count() {
+      return count;
+    },
+    get seconds() {
+      return (Date.now() - started) / 1000;
+    },
+    /**
+     * compareReports, with every differing screenshot measured (pixels and their box) and
+     * raster noise set aside (compare.setAsideRasterNoise). pairs: the reports whose screenshots
+     * still differ, for --out.
+     */
+    async judge(baseReports, headReports, options = {}) {
+      const result = compare.compareReports(baseReports, headReports, options);
+      const pixels = new Map();
+      const shots = new Map();
+      for (const difference of result.differences) {
+        if (difference.section !== 'screenshot') continue;
+        const a = baseReports.find(report => report.key === difference.key);
+        const b = headReports.find(report => report.key === difference.key);
+        difference.detail.pixels = await differingPixels(browser, a.png, b.png);
+        pixels.set(difference.key, difference.detail.pixels);
+        shots.set(difference.key, { base: a, head: b });
+      }
+      const judged = compare.setAsideRasterNoise(result, pixels);
+      judged.pairs = judged.differences
+        .filter(difference => difference.section === 'screenshot')
+        .map(difference => shots.get(difference.key));
+      return judged;
+    },
+    async renderAll(revision, list, widths, { motion = false } = {}) {
+      const reports = [];
+      for (const page of list) {
+        const runs = widths.map(width => ({ width, motion: 'reduce' }));
+        if (motion) runs.push({ width: widths[0], motion: 'no-preference' });
+        for (const run of runs) {
+          if ((Date.now() - started) / 1000 > budget) {
+            throw new Error(
+              `the matrix exceeded its time budget of ${budget} s after ${count} renders`,
+            );
+          }
+          reports.push(
+            await render(browser, {
+              revision,
+              vendor,
+              fixtures: fixtures.forProfile(page.fixtures),
+              csp: csp[page.csp],
+              page,
+              width: run.width,
+              motion: run.motion,
+            }),
+          );
+          count++;
+        }
+      }
+      return reports;
+    },
+  };
+}
+
+function headRevision(options) {
+  return site.readRevision({ folder: options.headDir || path.join(WEB, 'public') });
+}
+
+function chooseWidths(spec, revision) {
+  if (spec === 'default') return DEFAULT_WIDTHS;
+  if (spec === 'all') return compare.widthsFromStylesheets(cssTexts(revision));
+  const widths = spec.split(',').map(Number);
+  if (!widths.length || widths.some(width => !Number.isInteger(width) || width < 200)) {
+    throw new UsageError('--widths is default, all, or whole pixel widths such as 1280,740');
+  }
+  return widths;
+}
+
+function summarizeProcesses() {
+  return guard.calls.map(
+    call => `${call.refused ? 'REFUSED ' : ''}${call.programs.join(', ')} (${call.api})`,
+  );
+}
+
+async function writeOut(out, result, pairs) {
+  if (!out) return;
+  fs.mkdirSync(out, { recursive: true });
+  fs.writeFileSync(path.join(out, 'report.json'), `${JSON.stringify(result, null, 2)}\n`);
+  for (const [index, { base, head }] of pairs.entries()) {
+    fs.writeFileSync(path.join(out, `${index + 1}-base.png`), base.png);
+    fs.writeFileSync(path.join(out, `${index + 1}-head.png`), head.png);
+  }
+}
+
+async function proof(options) {
+  const base =
+    options.base !== undefined
+      ? site.readRevision({ rev: options.base })
+      : site.readRevision({ folder: options.baseDir });
+  const head = headRevision(options);
+  const schemeProblem = compare.colourSchemeProblem(cssTexts(head));
+  if (schemeProblem) throw new Error(schemeProblem);
+  const list = pages.pickPages(pages.allPages(head.files.get('index.html')), options.pages);
+  const widths = chooseWidths(options.widths, head);
+  return withBrowser(async browser => {
+    const renderer = createRenderer(browser, options.budget);
+    const baseReports = await renderer.renderAll(base, list, widths, options);
+    const headReports = await renderer.renderAll(head, list, widths, options);
+    const result = await renderer.judge(baseReports, headReports, {
+      allowAssets: options.allowAssets,
+    });
+    const problems = compare.invariantProblems(headReports);
+    const summary = {
+      base: base.label,
+      head: head.label,
+      vendored: 'marked, DOMPurify and auth0-spa-js come from this checkout for both revisions',
+      renders: renderer.count,
+      seconds: Math.round(renderer.seconds),
+      widths,
+      same: result.same,
+      differences: result.differences,
+      rasterNoise: result.rasterNoise,
+      invariantProblems: problems,
+      baseInvariantProblems: compare.invariantProblems(baseReports),
+      unrouted: [...new Set(headReports.flatMap(report => report.unrouted))].sort(),
+      processes: summarizeProcesses(),
+    };
+    await writeOut(options.out, summary, result.pairs);
+    return summary;
+  });
+}
+
+/** One self-test case: renders the mutated head and states whether the proof saw what it must. */
+async function selfTest(renderer, head) {
+  const pick = names => pages.pickPages(pages.allPages(head.files.get('index.html')), names);
+  const widths = [CHECK_WIDTH];
+  const subset = pick([
+    'local #workbench',
+    'local #skills detail',
+    'login signed out',
+    'local #sk-trends print',
+  ]);
+  const baseline = await renderer.renderAll(head, subset, widths);
+  const again = await renderer.renderAll(head, subset, widths);
+  const cases = [];
+  const record = (name, ok, detail) => cases.push({ name, ok, detail });
+  const sections = result => [...new Set(result.differences.map(entry => entry.section))].sort();
+  const only = key => baseline.filter(report => report.key.startsWith(key));
+
+  const twice = await renderer.judge(baseline, again);
+  record('identical revisions render the same, twice', twice.same, sections(twice));
+
+  async function mutated(name, mutate, pageNames, expect, options = {}) {
+    const files = await mutate(head.files);
+    const reports = await renderer.renderAll({ label: name, files }, pick(pageNames), widths);
+    const base = baseline.filter(report => reports.some(other => other.key === report.key));
+    const result = await renderer.judge(base, reports, options);
+    const problems = compare.invariantProblems(reports);
+    const ok = expect({ sections: sections(result), problems, result });
+    record(name, ok, {
+      sections: sections(result),
+      problems: problems.map(problem => problem.problem),
+    });
+  }
+
+  const has = (list, wanted) => wanted.every(item => list.includes(item));
+  await mutated(
+    'a colour token changed: styles and pixels differ',
+    mutations.changeColour,
+    ['local #workbench'],
+    ({ sections: s }) => has(s, ['screenshot', 'styles']),
+  );
+  await mutated(
+    'stylesheets reformatted by Prettier: the same',
+    mutations.formatStylesheets,
+    ['local #workbench', 'login signed out'],
+    ({ sections: s, problems }) => s.length === 0 && problems.length === 0,
+  );
+  await mutated(
+    'attributes on lines of their own: the same',
+    mutations.splitAttributesOfPages,
+    ['local #workbench', 'login signed out'],
+    ({ sections: s, problems }) => s.length === 0 && problems.length === 0,
+  );
+  await mutated(
+    'a rendered space removed: DOM and pixels differ',
+    mutations.removeRenderedSpace,
+    ['local #workbench'],
+    ({ sections: s }) => has(s, ['dom', 'screenshot']),
+  );
+  await mutated(
+    'a script moved to a new file, allowed: the same',
+    mutations.moveScript,
+    ['local #workbench'],
+    ({ sections: s, problems }) => s.length === 0 && problems.length === 0,
+    { allowAssets: ['+/specialist-workflows-moved.js', '-/specialist-workflows.js'] },
+  );
+  await mutated(
+    'a script moved to a new file, not allowed: assets and requests differ',
+    mutations.moveScript,
+    ['local #workbench'],
+    ({ sections: s }) => has(s, ['assets', 'requests']),
+  );
+  await mutated(
+    'an inline style attribute: a CSP violation',
+    mutations.addInlineStyle,
+    ['local #workbench'],
+    ({ problems }) =>
+      problems.some(problem => problem.problem.startsWith('Content-Security-Policy')),
+  );
+  await mutated(
+    'Markdown without DOMPurify: untrusted markup rendered',
+    mutations.bypassSanitizer,
+    ['local #skills detail'],
+    ({ problems }) => problems.some(problem => problem.problem === 'untrusted markup rendered'),
+  );
+  await mutated(
+    'plain text written as markup: untrusted markup rendered',
+    mutations.textAsMarkup,
+    ['local #workbench'],
+    ({ problems }) => problems.some(problem => problem.problem === 'untrusted markup rendered'),
+  );
+  await mutated(
+    'a print rule changed: the print render differs',
+    mutations.changePrintRule,
+    ['local #sk-trends print'],
+    ({ sections: s }) => has(s, ['screenshot']),
+  );
+
+  const textShown = only('local #workbench')[0]?.injections.shownAsText.length > 0;
+  record('a hostile fixture shown in a plain-text field appears as text', textShown, null);
+  return { cases, baseline };
+}
+
+async function check(options) {
+  const head = headRevision(options);
+  const schemeProblem = compare.colourSchemeProblem(cssTexts(head));
+  const list = pages.pickPages(pages.allPages(head.files.get('index.html')), options.pages);
+  return withBrowser(async browser => {
+    const renderer = createRenderer(browser, options.budget);
+    const test = await selfTest(renderer, head);
+    // Every page twice: settling is deterministic only if the whole matrix renders the same again.
+    const reports = await renderer.renderAll(head, list, [CHECK_WIDTH]);
+    const again = await renderer.renderAll(head, list, [CHECK_WIDTH]);
+    const twice = await renderer.judge(reports, again);
+    test.cases.push({
+      name: `every page (${list.length}) renders the same twice`,
+      ok: twice.same,
+      detail: twice.differences.slice(0, 5),
+    });
+    const problems = compare.invariantProblems(reports);
+    if (schemeProblem) problems.push({ key: 'stylesheets', problem: schemeProblem });
+    const summary = {
+      head: head.label,
+      renders: renderer.count,
+      seconds: Math.round(renderer.seconds),
+      selfTest: test.cases,
+      rasterNoise: twice.rasterNoise,
+      invariantProblems: problems,
+      pages: reports.map(report => report.key),
+      unrouted: [...new Set(reports.flatMap(report => report.unrouted))].sort(),
+      processes: summarizeProcesses(),
+    };
+    summary.same = test.cases.every(entry => entry.ok) && problems.length === 0;
+    await writeOut(options.out, summary, []);
+    return summary;
+  });
+}
+
+function print(summary) {
+  const lines = [];
+  lines.push(`rendering proof: ${summary.renders} renders in ${summary.seconds} s`);
+  if (summary.selfTest) {
+    for (const entry of summary.selfTest) {
+      lines.push(
+        `  ${entry.ok ? 'ok  ' : 'FAIL'} ${entry.name}${entry.ok ? '' : ` ${JSON.stringify(entry.detail)}`}`,
+      );
+    }
+  }
+  for (const difference of summary.differences || []) {
+    lines.push(
+      `  differs: ${difference.key} [${difference.section}] ${JSON.stringify(difference.detail).slice(0, 400)}`,
+    );
+  }
+  for (const noise of summary.rasterNoise || []) {
+    lines.push(`  raster noise (set aside): ${noise.key} ${JSON.stringify(noise.pixels)}`);
+  }
+  for (const problem of summary.invariantProblems) {
+    lines.push(
+      `  broken: ${problem.key}: ${problem.problem} ${JSON.stringify(problem.detail ?? '')}`,
+    );
+  }
+  lines.push(`  processes started: ${summary.processes.join('; ') || 'none'}`);
+  lines.push(summary.same && !summary.invariantProblems.length ? 'SAME' : 'DIFFERENT');
+  process.stdout.write(`${lines.join('\n')}\n`);
+}
+
+async function main(argv = process.argv.slice(2)) {
+  let options;
+  try {
+    options = parseArgs(argv);
+    if (options.list) {
+      const head = headRevision(options);
+      for (const page of pages.allPages(head.files.get('index.html')))
+        process.stdout.write(`${page.name}\n`);
+      return 0;
+    }
+    const summary = options.check ? await check(options) : await proof(options);
+    print(summary);
+    return summary.same && summary.invariantProblems.length === 0 ? 0 : 1;
+  } catch (error) {
+    if (error instanceof UsageError || error instanceof site.BaselineUnreadable) {
+      process.stderr.write(`render-proof: ${error.message}\n`);
+      return 2;
+    }
+    process.stderr.write(`render-proof: ${error.stack || error.message}\n`);
+    return 1;
+  }
+}
+
+module.exports = { parseArgs, main };
+
+if (require.main === module) {
+  main().then(code => {
+    process.exitCode = code;
+  });
+}
