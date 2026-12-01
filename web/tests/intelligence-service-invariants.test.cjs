@@ -255,17 +255,29 @@ describe('Feature: composites are read only through their own workspace', () => 
     assert.ok(read.body.contributors.some(node => node.findingId === findings[2].id));
   });
 
-  it('Scenario: Defect, pinned as it is today: Given a hand-edited composite whose contributor belongs to another repo when HTTP previews it for ServiceNow then the foreign finding key is exported with 200', async t => {
-    const { intelligence, composite, findings } = foreignContributor(t);
+  it('Scenario: Given a hand-edited composite whose contributor belongs to another repo when HTTP previews it for ServiceNow then 404 names the finding and nothing is exported', async t => {
+    const { intelligence, composite } = foreignContributor(t);
     const api = await http(t, intelligence);
     const preview = await api.post(
       `/api/intelligence/composites/${composite.id}/servicenow-preview`,
       { sessionId: 'shop' },
     );
+    assert.deepEqual(preview, { status: 404, body: notFound });
+  });
+
+  it('Scenario: Given a composite whose contributors are all in shop when HTTP previews it for ServiceNow then every contributor is exported', async t => {
+    const { store, composite } = chainStore();
+    const api = await http(t, store);
+    const preview = await api.post(
+      `/api/intelligence/composites/${composite.id}/servicenow-preview`,
+      { sessionId: 'shop' },
+    );
     assert.equal(preview.status, 200);
-    const foreign = preview.body.related.find(item => item.findingId === findings[2].id);
-    assert.equal(foreign.idempotencyKey, `threatlint:finding:${findings[2].id}`);
-    assert.match(foreign.work_notes, /Repository: \/repos\/other/);
+    assert.equal(preview.body.related.length, 3);
+    assert.deepEqual(
+      preview.body.related.map(item => item.findingId),
+      composite.contributors.map(node => node.findingId),
+    );
   });
 });
 

@@ -6,6 +6,7 @@ const { serviceNowPreview, developerRiskPreview } = require('../finding-intellig
 const {
   findingInWorkspace,
   compositeInWorkspace,
+  contributorsInWorkspace,
   workspaceFindings,
 } = require('../finding-intelligence-scope.cjs');
 
@@ -110,7 +111,12 @@ function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
   );
   app.post(
     '/api/intelligence/composites/:id/servicenow-preview',
-    handle(req => serviceNowPreview(composite(req), intelligence.snapshot().findings)),
+    handle(req =>
+      serviceNowPreview(
+        contributorsInWorkspace(intelligence, composite(req), () => session(req).repoPath),
+        intelligence.snapshot().findings,
+      ),
+    ),
   );
   app.post(
     '/api/intelligence/developer-risk-preview',
