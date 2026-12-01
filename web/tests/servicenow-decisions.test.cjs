@@ -239,7 +239,33 @@ describe('Feature: the metrics sync is named stages over its state', () => {
           now: Date.parse('2026-01-02T00:00:00Z'),
         },
       );
-    const original = [...metrics.METRICS_FIELDS];
+    // The literal names, in order, so that removing, adding or reordering a field fails here.
+    const original = [
+      'sys_id',
+      'number',
+      'short_description',
+      'severity',
+      'risk_rating',
+      'priority',
+      'state',
+      'substate',
+      'source',
+      'scanner',
+      'rule',
+      'sys_created_on',
+      'sys_updated_on',
+      'first_found',
+      'last_found',
+      'location',
+      'source_file',
+      'line_number',
+      'application_release',
+      'cmdb_ci',
+      'u_repository',
+      'repository',
+      'u_security_finding_source',
+    ];
+    assert.deepEqual(metrics.METRICS_FIELDS, original);
     await syncOnce();
     const state = { ...sync(), fields: metrics.METRICS_FIELDS };
     assert.throws(() => state.fields.push('password'), TypeError);
