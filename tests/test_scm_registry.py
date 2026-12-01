@@ -111,6 +111,13 @@ def test_given_a_long_unknown_id_when_spec_for_runs_then_the_message_is_cut_to_e
 
 
 @pytest.mark.parametrize("scm_id", list(registry.SCMS))
+def test_given_a_registered_id_when_the_raising_lookup_runs_then_it_returns_that_ids_own_adapter(
+    scm_id,
+):
+    assert registry.spec_for(scm_id) is registry.SCMS[scm_id]
+
+
+@pytest.mark.parametrize("scm_id", list(registry.SCMS))
 def test_given_a_registered_id_when_a_checkout_adapter_is_asked_then_it_is_that_ids_own_adapter(
     scm_id,
 ):
