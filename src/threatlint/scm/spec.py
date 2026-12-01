@@ -17,12 +17,21 @@ UNCONFIGURED_SERVER_NOTE = (
 """Follows a login_hint whose server is a <placeholder>: the ticket named a server the operator has not configured."""
 
 
-def setup_instruction(command: str, purpose: str) -> str:
-    """'run `<command>` <purpose>', followed by UNCONFIGURED_SERVER_NOTE when the command's server is a placeholder.
+def server_placeholders() -> tuple[str, ...]:
+    """The declared placeholders a self-hosted adapter's login_hint ends with when it may not name the server."""
+    from threatlint import gitlab_login  # noqa: PLC0415
+    from threatlint.scm import bitbucket  # noqa: PLC0415
+
+    return (bitbucket.SERVER_PLACEHOLDER, gitlab_login.PLACEHOLDER)
+
+
+def setup_instruction(command: str, rest: str) -> str:
+    """'run `<command>` <rest>', followed by UNCONFIGURED_SERVER_NOTE when the command ends with a declared
+    server placeholder (server_placeholders); other angle brackets in a command add nothing.
 
     Every message that offers a login_hint is built here, so a placeholder never appears without the note."""
-    placeholder = any(word.startswith("<") for word in command.split())
-    return f"run `{command}` {purpose}" + (f". {UNCONFIGURED_SERVER_NOTE}" if placeholder else "")
+    placeholder = command.endswith(server_placeholders())
+    return f"run `{command}` {rest}" + (f". {UNCONFIGURED_SERVER_NOTE}" if placeholder else "")
 
 
 def no_withheld_hint(organization: str = "") -> str:

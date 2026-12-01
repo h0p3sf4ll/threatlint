@@ -212,3 +212,34 @@ def test_given_the_isst_and_integration_url_parsers_when_they_name_an_scm_tool_t
     tools |= {isst._scm_kind(tool) for tool in tools}
     assert tools == {"ADO", "GitHub"}
     assert all(registry.for_tool(tool) is not None for tool in tools)
+
+
+# setup_instruction adds the unconfigured-server note from declared values: the two placeholder constants.
+NOTE = "The AVIT named this server: check that it is yours before you save a token for it"
+
+
+def test_given_a_command_ending_in_a_declared_placeholder_when_the_setup_instruction_is_built_then_the_note_follows():
+    from threatlint import gitlab_login
+    from threatlint.scm import bitbucket
+    from threatlint.scm.spec import setup_instruction
+
+    for placeholder in (bitbucket.SERVER_PLACEHOLDER, gitlab_login.PLACEHOLDER):
+        command = f"threatlint example login --base-url {placeholder}"
+        assert setup_instruction(command, "first") == f"run `{command}` first. {NOTE}"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "threatlint example login --workspace <id>",
+        "threatlint example login --base-url <its URL>",
+        "threatlint example login --base-url https://bb.corp.example",
+        "threatlint example login",
+    ],
+)
+def test_given_a_command_without_a_declared_placeholder_when_the_setup_instruction_is_built_then_no_note_follows(
+    command,
+):
+    from threatlint.scm.spec import setup_instruction
+
+    assert setup_instruction(command, "with write access") == f"run `{command}` with write access"
