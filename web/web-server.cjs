@@ -279,17 +279,14 @@ function createWebApp(options = {}) {
     ];
     closePromise = (async () => {
       const failures = [];
-      try {
-        for (const step of steps) {
-          try {
-            await step();
-          } catch (error) {
-            failures.push(error);
-          }
+      for (const step of steps) {
+        try {
+          await step();
+        } catch (error) {
+          failures.push(error);
         }
-      } finally {
-        release();
       }
+      release();
       if (failures.length) throw failures[0];
     })();
     return closePromise;
