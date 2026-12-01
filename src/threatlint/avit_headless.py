@@ -364,6 +364,24 @@ def _draft(plan: ReviewPlan, call: ModelCall) -> ReviewState:
     return state
 
 
+def _render(plan: ReviewPlan, state: ReviewState) -> tuple[Path, Path]:
+    """Write the final report and its PDF in the work folder; refuse before any write-back if the PDF is missing."""
+    from . import dast
+
+    markdown = Path(plan.work) / f"{plan.avit}-review.md"
+    document = Path(plan.work) / f"{plan.avit}-review.pdf"
+    markdown.write_text(state.output, encoding="utf-8")
+    dast.to_pdf(str(markdown), str(document))
+    if not document.is_file() or not document.stat().st_size:
+        raise ResolveError("The PDF report was not generated; the AVIT was not changed")
+    print(
+        f"  {state.verdict['disposition']} · PDF report ready"
+        + (f" · {state.redacted} credential value(s) redacted" if state.redacted else ""),
+        flush=True,
+    )
+    return markdown, document
+
+
 def _review_one(
     args,
     item: dict,
@@ -376,7 +394,7 @@ def _review_one(
     base_url: str = "",
     api_key: str = "",
 ) -> dict:
-    from . import dast, semgrep_platform as sp
+    from . import semgrep_platform as sp
     from . import runtime_env as rt
 
     call = ModelCall(provider, system_prompt, model, args, base_url, api_key)
@@ -479,17 +497,7 @@ def _review_one(
                 + f"\n\n**Rule tuning status**: Rule not tuned. {state.tuning_reason}\n"
             )
             print(f"  ! Rule not tuned: {state.tuning_reason}", flush=True)
-        markdown = Path(work) / f"{plan.avit}-review.md"
-        document = Path(work) / f"{plan.avit}-review.pdf"
-        markdown.write_text(state.output, encoding="utf-8")
-        dast.to_pdf(str(markdown), str(document))
-        if not document.is_file() or not document.stat().st_size:
-            raise ResolveError("The PDF report was not generated; the AVIT was not changed")
-        print(
-            f"  {state.verdict['disposition']} · PDF report ready"
-            + (f" · {state.redacted} credential value(s) redacted" if state.redacted else ""),
-            flush=True,
-        )
+        markdown, document = _render(plan, state)
         resolve_args = SimpleNamespace(
             number=plan.avit,
             report=str(markdown),
