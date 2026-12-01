@@ -21,6 +21,10 @@ python3 -m pytest -q
 Without an editable installation, use `PYTHONPATH=src python3 -m pytest -q`.
 For focused work, select the affected test files before running the full suite.
 
+One test proves a fixture repair with the real Semgrep CLI. It is skipped unless
+you ask for it with `THREATLINT_TEST_REAL_SEMGREP=1` and Semgrep is installed, so
+a plain run of the suite never starts Semgrep.
+
 For Workbench changes:
 
 ```bash

@@ -121,7 +121,30 @@ def test_failed_fixture_proof_reports_exact_lines_without_source_or_temp_paths(t
     assert str(tmp_path) not in str(failure.value) and repairable_rule_error(failure.value)
 
 
-@pytest.mark.skipif(shutil.which("semgrep") is None, reason="requires the Semgrep CLI")
+REAL_SEMGREP = "THREATLINT_TEST_REAL_SEMGREP"
+
+
+def real_semgrep_skip_reason(environ, which=shutil.which):
+    """Why the proof below is skipped, or None when it runs.
+
+    The proof starts the real Semgrep CLI, so it has to be asked for with THREATLINT_TEST_REAL_SEMGREP=1.
+    Having Semgrep installed is not asking: every other test in the suite uses fakes, and a plain run of the
+    suite must never start a scanner on the developer's machine.
+    """
+    if environ.get(REAL_SEMGREP) != "1":
+        return f"starts the real Semgrep CLI: set {REAL_SEMGREP}=1 to run it"
+    if which("semgrep") is None:
+        return "requires the Semgrep CLI"
+    return None
+
+
+_REAL_SEMGREP_SKIPPED = real_semgrep_skip_reason(os.environ)
+
+
+@pytest.mark.skipif(
+    _REAL_SEMGREP_SKIPPED is not None,
+    reason=_REAL_SEMGREP_SKIPPED or "asked for, and Semgrep is installed",
+)
 def test_real_semgrep_proves_fixture_repair_keeps_positive_control(tmp_path):
     rule = tmp_path / "fixture-proof.yaml"
     fixture = tmp_path / "fixture-proof.py"
@@ -155,6 +178,37 @@ def test_real_semgrep_proves_fixture_repair_keeps_positive_control(tmp_path):
     assert "Matched ok lines 4." in str(failure.value)
     assert "Matched unmarked lines 5 " in str(failure.value)
     prove("record(sample(...))")
+
+
+@pytest.mark.parametrize("asked", [None, "", "0", "true", "yes"])
+def test_given_semgrep_is_installed_but_the_real_proof_is_not_asked_for_when_collected_then_it_is_skipped(
+    asked,
+):
+    environ = {} if asked is None else {REAL_SEMGREP: asked}
+    reason = real_semgrep_skip_reason(environ, which=lambda name: "/opt/tools/semgrep")
+    assert reason == f"starts the real Semgrep CLI: set {REAL_SEMGREP}=1 to run it"
+
+
+def test_given_the_real_proof_is_asked_for_and_semgrep_is_installed_when_collected_then_it_runs():
+    which = lambda name: "/opt/tools/semgrep"  # noqa: E731 - a one-line stand-in for shutil.which
+    assert real_semgrep_skip_reason({REAL_SEMGREP: "1"}, which=which) is None
+
+
+def test_given_the_real_proof_is_asked_for_without_semgrep_when_collected_then_the_missing_cli_skips_it():
+    reason = real_semgrep_skip_reason({REAL_SEMGREP: "1"}, which=lambda name: None)
+    assert reason == "requires the Semgrep CLI"
+
+
+def test_given_the_real_proof_when_collected_then_its_only_skip_mark_is_the_opt_in_rule():
+    marks = [
+        mark
+        for mark in test_real_semgrep_proves_fixture_repair_keeps_positive_control.pytestmark
+        if mark.name == "skipif"
+    ]
+    expected = real_semgrep_skip_reason(os.environ)
+    assert len(marks) == 1
+    assert marks[0].args == (expected is not None,)
+    assert marks[0].kwargs == {"reason": expected or "asked for, and Semgrep is installed"}
 
 
 @pytest.mark.parametrize("deferred", ["todook", "todoruleid"])
