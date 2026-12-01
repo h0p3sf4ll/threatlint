@@ -1050,3 +1050,114 @@ def test_given_a_failing_proof_when_tuned_then_the_legacy_selection_is_never_rea
     world, _ = _err_proof_fails(monkeypatch, tmp_path)
 
     assert world.trace.steps == ["existing_tuning", "validate"]
+
+
+# ── _unified_target: the exact Unified policy and original path to switch ────
+
+
+def _policy(product="code", rules=(BUNDLE_RULE, "unrelated"), *, rulesets=(), exceptions=()):
+    legacy_product = {"code": "PRODUCT_TYPE_SAST", "secrets": "PRODUCT_TYPE_SECRETS"}[product]
+    bundle = World._bundle(product, rules)
+    bundle["rulesets"] = list(rulesets)
+    bundle["exceptions"] = [dict(item) for item in exceptions]
+    return {
+        "id": product,
+        "name": f"Unified {product} detection",
+        "productType": legacy_product,
+        "unified": True,
+        "snapshot": {"bundle": bundle, "state_version": "v1"},
+    }
+
+
+def test_given_a_directly_selected_original_when_targeted_then_the_policy_bundle_path_and_enabled_are_named():
+    policy = _policy()
+
+    target = sp._unified_target([policy], "sast", "r", "org/repo", [], False)
+
+    assert (target.policy, target.original, target.enabled) == (policy, BUNDLE_RULE, True)
+    unpacked_policy, original, enabled = target
+    assert (unpacked_policy, original, enabled) == (policy, BUNDLE_RULE, True)
+
+
+def test_given_two_bundle_rules_matching_the_original_when_targeted_then_the_path_is_ambiguous():
+    with pytest.raises(sp.SemgrepError) as error:
+        sp._unified_target(
+            [_policy(rules=(BUNDLE_RULE, "other.r"))], "sast", "r", "org/repo", [], False
+        )
+
+    assert str(error.value) == (
+        "Several Unified rules match the original; use its unambiguous registry path"
+    )
+
+
+def test_given_the_code_and_secrets_policies_both_selecting_the_original_when_targeted_then_the_product_is_ambiguous():
+    with pytest.raises(sp.SemgrepError) as error:
+        sp._unified_target(
+            [_policy(), _policy("secrets", rules=(BUNDLE_RULE,))],
+            "sast",
+            "r",
+            "org/repo",
+            [],
+            False,
+        )
+
+    assert str(error.value) == (
+        "Several Unified products select this rule; resolve its product before publication"
+    )
+
+
+def test_given_an_original_supplied_only_by_a_ruleset_when_targeted_then_only_a_verified_finding_selects_it():
+    policy = _policy(rules=(), rulesets=("p/synthetic",))
+
+    with pytest.raises(sp.SemgrepError) as error:
+        sp._unified_target([policy], "sast", "r", "org/repo", [], False)
+    target = sp._unified_target([policy], "sast", "r", "org/repo", [], True)
+
+    assert str(error.value) == (
+        "No directly selected Unified rule runs r for org/repo; the rule was not published"
+    )
+    assert target == (policy, "r", True)
+    assert (target.policy, target.original, target.enabled) == (policy, "r", True)
+
+
+def test_given_existing_tuning_that_differs_from_the_snapshot_when_targeted_then_the_proposal_is_stale():
+    policy = _policy(rules=(BUNDLE_RULE, "synthetic.r.tuned"))
+    known = {"policy_id": "code", "tuned": "synthetic.r.tuned", "state_version": "v0"}
+
+    with pytest.raises(sp.SemgrepError) as error:
+        sp._unified_target([policy], "sast", "r", "org/repo", [known], False)
+
+    assert str(error.value) == (
+        "The active Unified tuning changed during review; prepare a new proposal"
+    )
+
+
+@pytest.mark.parametrize(("kind", "project"), [("sca", "org/repo"), ("sast", "  "), ("sast", None)])
+def test_given_no_code_or_secrets_kind_or_no_exact_project_when_targeted_then_no_bundle_is_read(
+    kind, project
+):
+    class Unread:
+        def __iter__(self):
+            raise AssertionError("no policy bundle may be read")
+
+    with pytest.raises(sp.SemgrepError) as error:
+        sp._unified_target(Unread(), kind, "r", project, [], False)
+
+    assert str(error.value) == (
+        "Unified rule tuning requires a Code or Secrets finding and an exact project name"
+    )
+
+
+def test_given_a_live_tuned_rule_and_an_excluded_original_when_targeted_then_the_original_no_longer_runs():
+    exclude = {
+        "project": "org/repo",
+        "rule": BUNDLE_RULE,
+        "rule_type": "rule",
+        "exception_type": "exclude",
+    }
+    policy = _policy(rules=(BUNDLE_RULE, "synthetic.r.tuned"), exceptions=(exclude,))
+    known = {"policy_id": "code", "tuned": "synthetic.r.tuned", "state_version": "v1"}
+
+    target = sp._unified_target([policy], "sast", "r", "org/repo", [known], False)
+
+    assert (target.original, target.enabled) == (BUNDLE_RULE, False)

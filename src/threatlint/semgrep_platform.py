@@ -39,6 +39,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
+from typing import NamedTuple
 
 from threatlint import org_config, parameter_store, semgrep_credentials
 from threatlint import semgrep_rule_text
@@ -463,6 +464,14 @@ def _require_legacy_selection(token, dep, kind, original_rule):
     )
 
 
+class _UnifiedTarget(NamedTuple):
+    """The Unified policy snapshot to switch, the original's exact path in its bundle, and whether it still runs."""
+
+    policy: dict
+    original: str
+    enabled: bool
+
+
 def _unified_target(policies, kind, original, project, already, verified):
     """Return the exact snapshot and original path to switch, and whether the original still runs."""
     if kind not in PRODUCT_POLICY or not isinstance(project, str) or not project.strip():
@@ -505,7 +514,7 @@ def _unified_target(policies, kind, original, project, already, verified):
                 item["rule"] == rule and item["exception_type"] == "exclude" for item in exceptions
             )
         )
-        target = policy, rule, included or eligible_pack
+        target = _UnifiedTarget(policy, rule, included or eligible_pack)
         if live or included:
             direct.append(target)
         elif verified and eligible_pack and policy["productType"] == PRODUCT_POLICY[kind]:
@@ -520,9 +529,9 @@ def _unified_target(policies, kind, original, project, already, verified):
             f"No directly selected Unified rule runs {original} for {project}; the rule was not published"
         )
     semgrep_unified.check_scope(
-        target[0]["snapshot"]["bundle"],
+        target.policy["snapshot"]["bundle"],
         project,
-        [target[1], *(i["tuned"] for i in already)],
+        [target.original, *(i["tuned"] for i in already)],
         same_rule=_same_rule,
         error_type=SemgrepError,
     )
