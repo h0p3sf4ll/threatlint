@@ -385,3 +385,31 @@ def test_given_a_cancelled_runner_when_each_engine_scans_then_cancellation_propa
 
     with pytest.raises(ScannerCancelled):
         engines.external_scans(SNAPSHOT, [name], runner=runner, which=lambda n: "/synthetic/" + n)
+
+
+@pytest.mark.parametrize("name", IDS)
+def test_given_a_completed_engine_when_its_status_is_finished_then_shared_keys_lead_and_fields_merge(
+    monkeypatch, name
+):
+    monkeypatch.delenv("THREATLINT_REVIEWED_TRIVY_POLICY", raising=False)
+    spec = engines.ENGINES[name]
+    payload = ENGINE_FIXTURES[name]["payload"]([("inside", "app/Main.java")])
+
+    def runner(engine, directory, *profile):
+        result = subprocess.CompletedProcess([], 0, json.dumps(payload), "")
+        result.provenance = {"engineVersion": "1.0.0", "engineMode": "oss", "descriptor": "d"}
+        return result
+
+    _findings, statuses = engines.external_scans(
+        SNAPSHOT, [name], runner=runner, which=lambda n: "/synthetic/" + n
+    )
+    status = _status_of(statuses, name)
+    assert list(status)[:5] == ["id", "categories", "status", "findings", "detail"]
+    assert status["status"] == "completed"
+    _findings, excepted = spec.normalize(payload, "/snapshot", SNAPSHOT)
+    if excepted is not None:
+        assert status["provenance"]["reviewedExceptions"] == excepted
+    profile = spec.applies(SNAPSHOT)[0] if spec.applies else None
+    fields = spec.finish(status["provenance"], excepted, profile) if spec.finish else {}
+    for key, value in fields.items():
+        assert status[key] == value

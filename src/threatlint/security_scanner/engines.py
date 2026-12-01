@@ -50,6 +50,8 @@ class EngineSpec:
     # applies(files) returns (profile, status fields, not-applicable detail). When it is set, the
     # engine runs only for a snapshot it applies to, and its runner also receives the profile.
     applies: Callable[[dict], tuple[dict | None, dict, str]] | None = None
+    # finish(provenance, reviewed exceptions, profile) returns status fields merged after a run.
+    finish: Callable[[dict, int | None, dict | None], dict] | None = None
     # Whether an "errors" entry in the engine's JSON means incomplete coverage.
     reports_errors: bool = False
     credential_env: tuple[str, ...] = ()
@@ -408,6 +410,20 @@ def _applies_mobsf(files: dict) -> tuple[dict | None, dict, str]:
     return profile, {"platforms": profile["platforms"]}, ""
 
 
+def _finish_semgrep(provenance: dict, _excepted: int | None, _profile: dict | None) -> dict:
+    return {
+        "mode": provenance.get("engineMode", "unrecorded"),
+        "descriptor": provenance.get("descriptor", "Semgrep engine mode not recorded"),
+    }
+
+
+def _finish_mobsf(_provenance: dict, _excepted: int | None, profile: dict | None) -> dict:
+    platforms = ", ".join(profile["platforms"])
+    return {
+        "detail": f"Scanned {platforms} source with Threatlint's reviewed ruleset; matches require review."
+    }
+
+
 SEMGREP = EngineSpec(
     id="semgrep",
     categories=("sast",),
@@ -417,6 +433,7 @@ SEMGREP = EngineSpec(
     run=_run_semgrep,
     normalize=_normalize_semgrep,
     idle=(("mode", "auto"),),
+    finish=_finish_semgrep,
     reports_errors=True,
     credential_env=("SEMGREP_APP_TOKEN",),
 )
@@ -440,6 +457,7 @@ MOBSF = EngineSpec(
     normalize=_normalize_mobsf,
     idle=(("detail", "Runs for Android and iOS apps; opt-in."),),
     applies=_applies_mobsf,
+    finish=_finish_mobsf,
     reports_errors=True,
     install_hint=" Install it with `pip install mobsfscan`.",
 )
@@ -558,16 +576,10 @@ def external_scans(
                             engine, completed.stdout if engine == "semgrep" else "{}"
                         ),
                     )
-                    if engine == "mobsf":
+                    if excepted is not None:
                         status["provenance"]["reviewedExceptions"] = excepted
-                        status["detail"] = (
-                            f"Scanned {', '.join(profile['platforms'])} source with Threatlint's reviewed ruleset; matches require review."
-                        )
-                    if engine == "semgrep":
-                        status["mode"] = status["provenance"].get("engineMode", "unrecorded")
-                        status["descriptor"] = status["provenance"].get(
-                            "descriptor", "Semgrep engine mode not recorded"
-                        )
+                    if spec.finish is not None:
+                        status.update(spec.finish(status["provenance"], excepted, profile))
             except EngineUnavailable as exc:
                 status.update(status="unavailable", detail=str(exc))
             except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
