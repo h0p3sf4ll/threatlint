@@ -258,7 +258,10 @@ def environment_hint(provider: str, *, base_url: str = "") -> str:
     """Why THREATLINT_BITBUCKET_TOKEN is withheld from this target and how to give it a token; '' otherwise.
 
     base_url usually comes from an AVIT, which is untrusted, so the hint never repeats it and never says to
-    point THREATLINT_BITBUCKET_URL at it or to unset it: following either would send the token to that host."""
+    point THREATLINT_BITBUCKET_URL at it or to unset it: following either would send the token to that host.
+    Any provider other than 'bitbucket' and 'bitbucket-server' gets '' (fail closed: it is not a Bitbucket target)."""
+    if provider not in ("bitbucket", "bitbucket-server"):
+        return ""
     if not os.environ.get(ENV_TOKEN) or _environment_applies(provider, base_url):
         return ""
     if provider == "bitbucket":

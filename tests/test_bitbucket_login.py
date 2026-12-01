@@ -176,6 +176,20 @@ def test_given_a_withheld_env_token_when_a_hint_is_asked_then_it_names_the_varia
 
 
 @pytest.mark.parametrize("configured", ["", "https://bb.corp.example"], ids=["no-url", "url"])
+@pytest.mark.parametrize(
+    "provider", ["gitlab", "github", "azure-devops", "git", "Bitbucket", "bitbucket ", "", None]
+)
+def test_given_a_provider_that_is_not_bitbucket_when_the_hint_is_built_then_it_is_empty(
+    provider, configured, monkeypatch
+):
+    monkeypatch.setenv(bl.ENV_TOKEN, "env-token-1234")
+    if configured:
+        monkeypatch.setenv(bl.ENV_URL, configured)
+    assert bl.environment_hint(provider, base_url="https://bb.other.example") == ""
+    assert bl.environment_hint(provider) == ""
+
+
+@pytest.mark.parametrize("configured", ["", "https://bb.corp.example"], ids=["no-url", "url"])
 def test_given_an_avit_naming_another_server_when_the_hint_is_built_then_it_never_suggests_that_server(
     configured, monkeypatch
 ):
