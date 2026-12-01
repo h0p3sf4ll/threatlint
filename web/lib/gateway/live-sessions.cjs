@@ -8,9 +8,17 @@ const { unavailable } = require('../auth0-management.cjs');
  * once their session or review permission is gone. Revoking a session and closing its sockets is one
  * responsibility, so both live here.
  *
- * isClosing is a function that reads the gateway's closing flag at call time.
+ * isClosing is a function that reads the gateway's closing flag at call time. now is the clock (Date.now,
+ * read at call time, unless a test injects one); the gateway passes none.
  */
-function createLiveSessions({ auth, companies, organizations, access, isClosing }) {
+function createLiveSessions({
+  auth,
+  companies,
+  organizations,
+  access,
+  isClosing,
+  now = () => Date.now(),
+}) {
   const tunnels = new Set();
   const membershipChecks = new Map();
 
@@ -28,17 +36,17 @@ function createLiveSessions({ auth, companies, organizations, access, isClosing 
       organizationId = session.user.company.organizationId;
     const key = JSON.stringify([identity?.issuer, identity?.subject, organizationId]);
     let check = membershipChecks.get(key);
-    if (fresh || !check || check.expires <= Date.now()) {
+    if (fresh || !check || check.expires <= now()) {
       if (!check?.pending) {
         for (const [entry, value] of membershipChecks)
-          if (!value.pending && value.expires <= Date.now()) membershipChecks.delete(entry);
+          if (!value.pending && value.expires <= now()) membershipChecks.delete(entry);
         if (membershipChecks.size >= 10000 && !membershipChecks.has(key)) throw unavailable();
         check = { expires: 0 };
         check.pending = organizations
           .member(identity, organizationId)
           .then(member => {
             check.member = member;
-            check.expires = Date.now() + 5000;
+            check.expires = now() + 5000;
             return member;
           })
           .finally(() => {

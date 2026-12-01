@@ -121,6 +121,34 @@ describe('Feature: verified sessions check organization membership', () => {
     assert.equal(world.state.memberCalls.length, 2);
   });
 
+  it('Scenario: Given an injected clock at T when a member is verified before T+5000 and at T+5000 then Management is asked once and then again', async t => {
+    let time = 1_000_000;
+    const world = fakes();
+    const sessions = live(t, { ...world.deps, now: () => time });
+    const req = world.signIn('bob');
+    await sessions.verifiedSession(req);
+    time += 4999;
+    await sessions.verifiedSession(req);
+    assert.equal(world.state.memberCalls.length, 1);
+    time += 1;
+    await sessions.verifiedSession(req);
+    assert.equal(world.state.memberCalls.length, 2);
+  });
+
+  it('Scenario: Given an injected clock when a cached check has expired and another identity is verified then the expired check is pruned and asked again later', async t => {
+    let time = 0;
+    const world = fakes();
+    const sessions = live(t, { ...world.deps, now: () => time });
+    await sessions.verifiedSession(world.signIn('bob'));
+    time += 5000;
+    await sessions.verifiedSession(world.signIn('carol'));
+    await sessions.verifiedSession(world.signIn('bob'));
+    assert.deepEqual(
+      world.state.memberCalls.map(([subject]) => subject),
+      ['github|bob', 'github|carol', 'github|bob'],
+    );
+  });
+
   it('Scenario: Given concurrent verifications of one member when the check is pending then they share one Management call', async t => {
     const gate = deferred();
     const world = fakes({ member: () => gate.promise });
