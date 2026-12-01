@@ -52,11 +52,11 @@ const FIELDS = [
 ];
 const STATIC_DEFAULT = label =>
   `${label} results are static findings as exported; the reviewed source may differ from the scanned revision, and runtime behaviour was not observed.`;
-/** The source:format keys of PARSERS, read from scan-import.cjs (PARSERS is the only list of supported pairs). */
+/** The source:format keys of PARSERS, read from scan-import/intake.cjs (PARSERS is the only list of supported pairs). */
 function parserKeys() {
-  const source = read('lib/scan-import.cjs');
+  const source = read('lib/scan-import/intake.cjs');
   const block = /\nconst PARSERS = \{\n([\s\S]*?)\n\};\n/.exec(source)?.[1];
-  assert.ok(block, 'PARSERS is declared in scan-import.cjs');
+  assert.ok(block, 'PARSERS is declared in scan-import/intake.cjs');
   return [...block.matchAll(/^\s*'([a-z-]+:[a-z]+)':/gm)].map(match => match[1]);
 }
 /** A `{ key: 'value', ... }` object literal as [key, value] pairs, in source order. */
@@ -142,21 +142,41 @@ describe('Feature: every catalog field is data that something routes on', () => 
       );
   });
 
-  it('Scenario: Given a constant scan-import.cjs derives from SCAN_SOURCES, when the Workbench is read, then something other than its declaration and export reads it', () => {
-    const source = read('lib/scan-import.cjs');
-    const derived = [...source.matchAll(/^const ([A-Z_]+) = [^\n]*\bSCAN_SOURCES\b/gm)].map(
-      match => match[1],
-    );
-    assert.ok(derived.length > 0, 'scan-import.cjs derives at least one constant from the catalog');
-    const exported = /\nmodule\.exports = \{\n([\s\S]*?)\n\};/.exec(source)?.[1] ?? '';
-    const others = libModules()
-      .filter(([file]) => file !== path.join('lib', 'scan-import.cjs'))
-      .map(([, text]) => text);
-    for (const name of derived) {
-      const word = new RegExp(`\\b${name}\\b`, 'g');
-      const ownReads = (source.match(word) ?? []).length - 1 - (exported.match(word) ?? []).length;
-      assert.ok(ownReads > 0 || others.some(text => text.match(word)), `${name} has a reader`);
+  /** The scan-report import: scan-import.cjs and every module under lib/scan-import/. */
+  const importFiles = () => [
+    path.join('lib', 'scan-import.cjs'),
+    ...fs
+      .readdirSync(path.join(WEB, 'lib', 'scan-import'))
+      .filter(name => name.endsWith('.cjs'))
+      .map(name => path.join('lib', 'scan-import', name)),
+  ];
+
+  it('Scenario: Given a constant the scan-report import derives from SCAN_SOURCES, when the Workbench is read, then something other than its declaration and export reads it', () => {
+    const modules = libModules();
+    let derivedCount = 0;
+    for (const file of importFiles()) {
+      const source = read(file);
+      const derived = [...source.matchAll(/^const ([A-Z_]+) = [^\n]*\bSCAN_SOURCES\b/gm)].map(
+        match => match[1],
+      );
+      derivedCount += derived.length;
+      // Multi-line or one-line, as Prettier leaves it.
+      const exported = /\nmodule\.exports = \{\s*([\s\S]*?)\s*\};/.exec(source)?.[1] ?? '';
+      const others = modules.filter(([other]) => other !== file).map(([, text]) => text);
+      for (const name of derived) {
+        const word = new RegExp(`\\b${name}\\b`, 'g');
+        const ownReads =
+          (source.match(word) ?? []).length - 1 - (exported.match(word) ?? []).length;
+        assert.ok(
+          ownReads > 0 || others.some(text => text.match(word)),
+          `${name} in ${file} has a reader`,
+        );
+      }
     }
+    assert.ok(
+      derivedCount > 0,
+      'the scan-report import derives at least one constant from the catalog',
+    );
   });
 });
 
