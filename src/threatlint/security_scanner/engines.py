@@ -38,8 +38,8 @@ class EngineSpec:
     # The key holding the engine version in the JSON engine_provenance reads.
     version_key: str
     # run(snapshot_root, profile) starts the engine through engines._run and returns its
-    # CompletedProcess with .provenance set. It builds its own tool_env() copy and adds only the
-    # credentials named in credential_env.
+    # CompletedProcess with .provenance set. It builds its own tool_env() copy and adds the
+    # credentials it resolves itself.
     run: Callable[[str, dict | None], subprocess.CompletedProcess]
     # normalize(payload, snapshot_root, files) returns (findings, reviewed exceptions applied, or
     # None for an engine that applies none after its scan). Paths outside the snapshot never leak.
@@ -54,6 +54,12 @@ class EngineSpec:
     finish: Callable[[dict, int | None, dict | None], dict] | None = None
     # Whether an "errors" entry in the engine's JSON means incomplete coverage.
     reports_errors: bool = False
+    # The credentials this adapter itself resolves and adds to its environment. Nothing enforces
+    # this at run time; only the conformance suite (tests/test_scanner_engine_conformance.py)
+    # checks it. tool_env() still passes on every exported variable, credentials included, to
+    # every engine: see the defect pin
+    # test_given_an_exported_semgrep_token_when_all_engines_run_then_trivy_and_mobsf_receive_it
+    # in tests/test_scanner_engine_run_pins.py.
     credential_env: tuple[str, ...] = ()
     # Database records that engine_provenance keeps from that JSON (non-secret fields only).
     databases: tuple[str, ...] = ()
