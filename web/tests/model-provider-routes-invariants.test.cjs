@@ -874,9 +874,9 @@ describe('Feature: the settings providers list and effort lookups', () => {
     ]);
   });
 
-  it('Scenario: Defect, pinned as it is today: Given an inherited property name as the provider when an effort is normalised then a TypeError is thrown', () => {
-    for (const provider of ['constructor', '__proto__', 'toString'])
-      assert.throws(() => normalizeEffort(provider, 'low'), TypeError, provider);
+  it('Scenario: Given an inherited property name as the provider when an effort is normalised then it is refused like any unknown provider', () => {
+    for (const provider of ['constructor', '__proto__', 'toString', 'hasOwnProperty'])
+      assert.equal(normalizeEffort(provider, 'low'), null, provider);
     assert.equal(normalizeEffort('gitlab', 'low'), null);
     assert.equal(normalizeEffort('constructor', ''), '');
   });

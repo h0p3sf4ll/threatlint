@@ -23,7 +23,9 @@ function normalizeEffort(provider, value) {
   if (typeof value !== 'string') return null;
   const effort = value.trim().toLowerCase();
   if (!effort) return '';
-  return (EFFORT_LEVELS[provider] || []).includes(effort) ? effort : null;
+  // Own keys only: an inherited name such as 'constructor' is an unknown provider, not a lookup on Object.
+  const levels = Object.hasOwn(EFFORT_LEVELS, provider) ? EFFORT_LEVELS[provider] : [];
+  return levels.includes(effort) ? effort : null;
 }
 
 module.exports = { EFFORT_LEVELS, normalizeEffort };
