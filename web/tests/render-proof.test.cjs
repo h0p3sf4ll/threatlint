@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const site = require('./helpers/render-proof/site.cjs');
+const compare = require('./helpers/render-proof/compare.cjs');
 const fixtures = require('./helpers/render-proof/fixtures.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 
@@ -218,5 +219,144 @@ describe('Feature: the proof fixtures keep the shape of the offline harness answ
       checked.push(url);
     }
     assert.ok(checked.includes('/api/config') && checked.includes('/api/agents'));
+  });
+});
+
+function report(key, overrides = {}) {
+  return {
+    key,
+    assets: { scripts: ['/app.js'], stylesheets: ['http://x/styles.css'] },
+    tree: ['html', [], {}, [['body', [], {}, [' ', ['p', [], {}, ['hello']], ' ']]]],
+    text: 'hello',
+    styles: {
+      body: { box: [0, 0, 10, 10], self: { color: 'red', '--sans': 'A,B' }, before: {}, after: {} },
+    },
+    requests: ['GET /', 'GET /app.js'],
+    socket: [],
+    pageErrors: [],
+    screenshot: 'aa',
+    violations: [],
+    foreign: [],
+    injections: { found: [], shownAsText: [] },
+    running: 0,
+    ...overrides,
+  };
+}
+
+describe('Feature: the rendering proof compares two revisions section by section', () => {
+  it('Scenario: Given two identical reports when they are compared then they are the same', () => {
+    assert.deepEqual(compare.compareReports([report('a')], [report('a')]), {
+      same: true,
+      differences: [],
+    });
+  });
+
+  it('Scenario: Given head with one more script when allowAssets names it then assets, requests and the tree pass, and without it each is listed', () => {
+    const head = report('a', {
+      assets: { scripts: ['/app.js', '/x.js'], stylesheets: ['http://x/styles.css'] },
+      requests: ['GET /', 'GET /app.js', 'GET /x.js'],
+      tree: [
+        'html',
+        [],
+        {},
+        [
+          [
+            'body',
+            [],
+            {},
+            [' ', ['p', [], {}, ['hello']], ' ', ['script', [['src', '/x.js']], {}, []], ' '],
+          ],
+        ],
+      ],
+    });
+    assert.equal(
+      compare.compareReports([report('a')], [head], { allowAssets: ['+/x.js'] }).same,
+      true,
+    );
+    const sections = compare
+      .compareReports([report('a')], [head])
+      .differences.map(entry => entry.section);
+    assert.deepEqual(sections, ['assets', 'requests', 'dom']);
+    assert.throws(() => compare.parseAllowAssets(['x.js']), /look like \+\/new\.js/);
+  });
+
+  it('Scenario: Given the same tree when only the text, one box and the pixels change then exactly those sections are listed', () => {
+    const changed = report('a', {
+      text: 'hello!',
+      screenshot: 'bb',
+      styles: {
+        body: {
+          box: [0, 0, 10, 11],
+          self: { color: 'red', '--sans': 'A,B' },
+          before: {},
+          after: {},
+        },
+      },
+    });
+    const sections = compare
+      .compareReports([report('a')], [changed])
+      .differences.map(entry => entry.section);
+    assert.deepEqual(sections, ['text', 'styles', 'screenshot']);
+  });
+
+  it('Scenario: Given a custom property that differs only in spacing then it passes, while the same spacing in a standard property is listed', () => {
+    const spaced = report('a', {
+      styles: {
+        body: {
+          box: [0, 0, 10, 10],
+          self: { color: 'red', '--sans': 'A, B' },
+          before: {},
+          after: {},
+        },
+      },
+    });
+    assert.equal(compare.compareReports([report('a')], [spaced]).same, true);
+    const font = value => ({
+      body: { box: [0, 0, 10, 10], self: { 'font-family': value }, before: {}, after: {} },
+    });
+    const differences = compare.styleDifferences(font('A,B'), font('A, B'));
+    assert.deepEqual(
+      differences.map(entry => entry.property),
+      ['font-family'],
+    );
+  });
+
+  it('Scenario: Given a render only one revision has when they are compared then it is listed as a render difference', () => {
+    const result = compare.compareReports([report('a'), report('b')], [report('a')]);
+    assert.deepEqual(result.differences, [{ key: 'b', section: 'render', detail: 'only in base' }]);
+  });
+
+  it('Scenario: Given renders with a CSP violation, a foreign request, kept markup or a running animation then each is an invariant problem', () => {
+    const problems = compare.invariantProblems([
+      report('a', { violations: ['style-src (inline)'] }),
+      report('b', { foreign: ['GET https://cdn.example/x.js'] }),
+      report('c', { injections: { found: ['<img onerror>'], shownAsText: [] } }),
+      report('d', { running: 1 }),
+      report('e'),
+    ]);
+    assert.deepEqual(
+      problems.map(problem => [problem.key, problem.problem]),
+      [
+        ['a', 'Content-Security-Policy violation'],
+        ['b', 'request left the origin'],
+        ['c', 'untrusted markup rendered'],
+        ['d', 'animation still running after settling'],
+      ],
+    );
+  });
+
+  it('Scenario: Given breakpoints max-width 740 and 1000 and min-width 1600 when widths are derived then one width falls inside each band', () => {
+    const css =
+      '@media (max-width: 740px){a{}}@media(max-width:1000px){b{}}@media (min-width:1600px){c{}}';
+    assert.deepEqual(compare.widthsFromStylesheets([css]), [375, 870, 1300, 1680]);
+    assert.deepEqual(compare.widthsFromStylesheets(['a{}']), [1280]);
+  });
+
+  it('Scenario: Given stylesheets with no prefers-color-scheme rule then no problem is reported, and one such rule asks for a light pass', () => {
+    assert.equal(compare.colourSchemeProblem([':root{color-scheme:dark}']), null);
+    assert.match(
+      compare.colourSchemeProblem(['@media (prefers-color-scheme: light){a{}}']),
+      /add a light pass/,
+    );
   });
 });
