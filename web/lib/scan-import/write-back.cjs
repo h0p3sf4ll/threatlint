@@ -7,10 +7,15 @@
  * confirmed call that createScanImports makes.
  */
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { providerRequest } = require('../pipeline.cjs');
 const { HttpError } = require('../http.cjs');
 const servicenow = require('../servicenow.cjs');
+const onePager = require('../one-pager.cjs');
 const scanners = require('../scanners.cjs');
+const { sourceEntry } = require('../scan-sources.cjs');
+const { reportDocument, UNAVAILABLE: DOCUMENT_UNAVAILABLE } = require('../report-document.cjs');
 const { dispositionState } = require('../finding-disposition.cjs');
 const { runCli, errorOf, resolveOutcome } = require('../avit-batch.cjs');
 const { fail } = require('./vocabulary.cjs');
@@ -314,10 +319,268 @@ async function reviewSemgrepAvit(avit, { job = {}, body = {}, credentials, integ
   };
 }
 
+/**
+ * The explicit, confirmed posts of a finished import to ServiceNow, DefectDojo or SonarQube.
+ * createScanImports builds them once, with the first post: jobFor(id) returns the job or refuses with
+ * 404, update(job, changes) persists the job and tells its listeners, reports finds the saved report,
+ * and integrations.fetchImpl is the tracker transport.
+ */
+function createPosting({ jobFor, update, reports, integrations }) {
+  /** Attach the report after confirmation. AVITs retain the reviewed verdict workflow. */
+  async function post(id, body = {}) {
+    const job = jobFor(id);
+    if (body.confirm !== true)
+      fail(
+        'Posting to ServiceNow needs confirmation: send {"confirm": true} after the user confirms',
+      );
+    if (job.status !== 'done') fail(`The import is ${job.status}; post once triage is done`, 409);
+    if (body.number && body.avit)
+      fail('Supply either a ServiceNow ticket number or an AVIT mapping');
+    const explicitAvit = body.avit != null && body.avit !== '';
+    const number =
+      body.number == null || body.number === ''
+        ? explicitAvit
+          ? null
+          : job.number
+        : servicenow.parseReviewTicket(body.number);
+    const attachmentOnly = number && !servicenow.AVIT_PATTERN.test(number);
+    const mapping = explicitAvit
+      ? parseAvitMapping(body.avit)
+      : number && !attachmentOnly
+        ? number
+        : job.avit;
+    if (!attachmentOnly && !mapping)
+      fail(
+        'Posting to ServiceNow is disabled: enter an AVIT, ISST, or SCTASK number (or finding-id=AVIT pairs) to post.',
+      );
+    const located = job.reportId && reports.find(job.reportId);
+    if (!located) fail('The triage report is no longer available', 404);
+    const { report } = located;
+    const attachmentNumber = attachmentOnly
+      ? number
+      : !job.findings.length && typeof mapping === 'string'
+        ? mapping
+        : null;
+    const document = reportDocument(report);
+    if (!attachmentNumber && !document) fail(DOCUMENT_UNAVAILABLE, 409);
+    const credentials = servicenow.validateCredentials(body.servicenow);
+    if (attachmentNumber) {
+      const action = await servicenow.attachReview(credentials, attachmentNumber, report, {
+        fetchImpl: integrations.fetchImpl,
+      });
+      update(job, {
+        number: attachmentNumber,
+        servicenow: { postedAt: Date.now(), ok: true, actions: [action] },
+      });
+      return { ok: true, actions: [action] };
+    }
+    const targets = avitTargets(mapping, job.findings);
+    const content = fs.readFileSync(document.path);
+    const actions = [];
+    for (const target of targets) {
+      const name = `${target.avit}-threatlint-fp-review.${document.ext}`;
+      try {
+        const files = [
+          { name, content, type: document.type },
+          await onePager.attachment(report.mdPath, name, {
+            avit: target.avit,
+            findingId: target.findings[0],
+          }),
+        ];
+        const result = await servicenow.resolveAvit(
+          credentials,
+          target.avit,
+          { disposition: target.disposition, unverified: target.unverified, files },
+          {
+            fetchImpl: integrations.fetchImpl,
+            reviewSemgrep: avit =>
+              reviewSemgrepAvit(avit, { job, body, credentials, integrations }),
+          },
+        );
+        const attached = result.attachments
+          .map(item => `${item.name}${item.alreadyAttached ? ' (already attached)' : ''}`)
+          .join(', ');
+        const detail =
+          result.detail ||
+          (result.action === 'closed'
+            ? `Attached ${attached}; closed as false positive${result.substateNote ? ` (${result.substateNote})` : ''}`
+            : result.action === 'noted'
+              ? `Attached ${attached}; ${target.disposition} work note added; left open`
+              : `Attached ${attached}; ServiceNow kept state ${result.state ?? 'unknown'} / ${result.substate ?? 'unknown'} (pending approval?)`);
+        actions.push({ ...result, number: target.avit, detail, findings: target.findings });
+      } catch (error) {
+        // One AVIT: its error is the response. Several: each outcome is reported, so a partial post is never hidden.
+        if (targets.length === 1) throw error;
+        actions.push({
+          avit: target.avit,
+          number: target.avit,
+          action: error.code === 'avit_review_blocked' ? 'blocked' : 'error',
+          disposition: target.disposition,
+          findings: target.findings,
+          detail: error.message,
+          error: error.message,
+          ...(error.code ? { code: error.code } : {}),
+        });
+      }
+    }
+    const ok = actions.every(
+      action => !action.error && (action.disposition !== 'FALSE POSITIVE' || action.closed),
+    );
+    update(job, {
+      avit: mapping,
+      number: null,
+      servicenow: {
+        postedAt: Date.now(),
+        ok,
+        actions: actions.map(({ sysId, ...action }) => action),
+      },
+    });
+    return { ok, actions };
+  }
+
+  /**
+   * The explicit, confirmed post to DefectDojo or SonarQube. Findings imported from that tool map to themselves; others
+   * need a reference for the whole upload or finding-id=reference pairs. DefectDojo gets the PDF report attached;
+   * SonarQube (no attachments) gets a summary comment naming where the report lives.
+   */
+  async function postScanner(id, body = {}) {
+    const job = jobFor(id);
+    const spec = scanners.tool(body.tool);
+    if (body.confirm !== true)
+      fail(
+        `Posting to ${spec.label} needs confirmation: send {"confirm": true} after the user confirms`,
+      );
+    if (job.status !== 'done') fail(`The import is ${job.status}; post once triage is done`, 409);
+    let mapping =
+      body.references != null && body.references !== ''
+        ? parseReferenceMapping(spec.id, body.references)
+        : null;
+    // job.source comes from the persisted index: an unknown, old or prototype-key source has no write-back tool.
+    if (!mapping && sourceEntry(job.source)?.writeBack === spec.id)
+      mapping = Object.fromEntries(job.findings.map(finding => [finding.id, finding.originalId]));
+    if (!mapping)
+      fail(
+        `Posting to ${spec.label} is disabled: this upload did not come from ${spec.label}. Enter the ${spec.label} reference (or finding-id=reference pairs) to post.`,
+      );
+    const located = job.reportId && reports.find(job.reportId);
+    if (!located) fail('The triage report is no longer available', 404);
+    const { report } = located;
+    const document = reportDocument(report);
+    if (spec.attachments && !document) fail(DOCUMENT_UNAVAILABLE, 409);
+    let where = '';
+    if (spec.id === 'sonar') {
+      if (body.reportUrl) {
+        let url;
+        try {
+          url = new URL(String(body.reportUrl));
+        } catch {
+          fail('The report location must be an https:// URL');
+        }
+        if (url.protocol !== 'https:' || url.username || url.password)
+          fail('The report location must be an https:// URL');
+        where = url.href;
+      } else
+        where = `Threatlint Workbench report "${String(job.title).slice(0, 200)}" (Findings; PDF ${document ? path.basename(document.path) : 'unavailable'})`;
+    }
+    const targets = groupTargets(mapping, job.findings);
+    const connection = scanners.connection(spec.id);
+    const content = spec.attachments ? fs.readFileSync(document.path) : null;
+    const actions = [];
+    for (const target of targets) {
+      try {
+        const result =
+          spec.id === 'dojo'
+            ? await scanners.resolveDojo(
+                connection,
+                target.reference,
+                {
+                  disposition: target.disposition,
+                  unverified: target.unverified,
+                  files: [
+                    {
+                      name: `${target.reference}-threatlint-fp-review.${document.ext}`,
+                      content,
+                      type: document.type,
+                    },
+                    await onePager.attachment(
+                      report.mdPath,
+                      `${target.reference}-threatlint-fp-review.${document.ext}`,
+                      { findingId: target.findings[0] },
+                    ),
+                  ],
+                },
+                { fetchImpl: integrations.fetchImpl },
+              )
+            : await scanners.resolveSonar(
+                connection,
+                target.reference,
+                {
+                  disposition: target.disposition,
+                  unverified: target.unverified,
+                  summary: `${target.findings.join(', ')} ${target.disposition} in ${String(job.title).slice(0, 200)}`,
+                  where,
+                },
+                { fetchImpl: integrations.fetchImpl },
+              );
+        const attached = result.attachments
+          .map(item => `${item.name}${item.alreadyAttached ? ' (already attached)' : ''}`)
+          .join(', ');
+        const detail =
+          {
+            closed:
+              spec.id === 'dojo'
+                ? 'marked false positive (inactive)'
+                : 'marked false positive / safe',
+            'close not applied': 'false positive not applied',
+            verified: 'marked verified; left active',
+            confirmed: 'confirmed; left open',
+            noted: `${target.disposition} ${spec.id === 'dojo' ? 'note' : 'comment'} added; left open`,
+            'verify not applied': 'verified not applied',
+          }[result.action] || result.action;
+        actions.push({
+          ...result,
+          number: target.reference,
+          findings: target.findings,
+          detail: `${attached ? `Attached ${attached}; ` : ''}${detail}${result.detail ? ` (${result.detail})` : ''}`,
+        });
+      } catch (error) {
+        if (targets.length === 1) throw error;
+        actions.push({
+          reference: target.reference,
+          number: target.reference,
+          action: 'error',
+          disposition: target.disposition,
+          findings: target.findings,
+          detail: error.message,
+          error: error.message,
+          ...(error.code ? { code: error.code } : {}),
+        });
+      }
+    }
+    const ok = actions.every(
+      action => !action.error && (action.disposition !== 'FALSE POSITIVE' || action.closed),
+    );
+    update(job, {
+      scanners: {
+        ...(job.scanners || {}),
+        [spec.id]: {
+          postedAt: Date.now(),
+          ok,
+          actions: actions.map(({ note, ...action }) => action),
+        },
+      },
+    });
+    return { ok, tool: spec.id, actions };
+  }
+
+  return { post, postScanner };
+}
+
 module.exports = {
   parseAvitMapping,
   avitTargets,
   parseReferenceMapping,
   groupTargets,
   reviewSemgrepAvit,
+  createPosting,
 };
