@@ -26,7 +26,8 @@ const {
 const { replaceReports } = require('./servicenow-attachments.cjs');
 
 // The false-positive codes from the environment, read when a closure is about to be sent (see
-// falsePositiveCodes). Nothing is fetched from ServiceNow; it stays async so callers await it as before.
+// falsePositiveCodes). Nothing is fetched from ServiceNow. It is async because resolveAvit awaits it as one
+// step of the closure, between the report attachments and the update, so the closure's await order is fixed.
 async function falsePositiveChoices() {
   return falsePositiveCodes();
 }
