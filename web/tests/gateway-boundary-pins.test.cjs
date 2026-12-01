@@ -952,7 +952,7 @@ describe('Feature: the gateway shuts down in a fixed order', () => {
     await change;
   });
 
-  it('Scenario: Given workers.close that rejects, when close() is called, then it rejects and gateway.lock is still released, and (pinned as it is today) the HTTP server is left listening', async t => {
+  it('Scenario: Given workers.close that rejects, when close() is called, then the HTTP server is still closed, gateway.lock is released and close() rejects with that error', async t => {
     const gateway = await startGateway(t, {
       workersClose: async () => {
         throw new Error('synthetic workers.close failure');
@@ -960,24 +960,44 @@ describe('Feature: the gateway shuts down in a fixed order', () => {
     });
     await assert.rejects(gateway.web.close(), /synthetic workers.close failure/);
     assert.equal(fs.existsSync(path.join(gateway.directory, 'gateway.lock')), false);
-    assert.equal(gateway.web.server.listening, true);
-    gateway.web.server.closeAllConnections();
-    await new Promise(resolve => gateway.web.server.close(resolve));
+    assert.equal(gateway.web.server.listening, false);
   });
 
-  it('Scenario: Defect, pinned as it is today: Given organizations.close that rejects, when close() is called, then it rejects with that error and gateway.lock is released, but workers.close never runs and the HTTP server is left listening', async t => {
+  it('Scenario: Given organizations.close that rejects, when close() is called, then workers.close still runs while the server listens and the lock is held, the HTTP server is closed, gateway.lock is released and close() rejects with that error', async t => {
+    let during;
     const gateway = await startGateway(t, {
       organizationsClose: async real => {
         await real.close();
         throw new Error('synthetic organizations.close failure');
       },
+      workersClose: async () => {
+        during = {
+          listening: gateway.web.server.listening,
+          locked: fs.existsSync(path.join(gateway.directory, 'gateway.lock')),
+        };
+      },
     });
     await assert.rejects(gateway.web.close(), /synthetic organizations.close failure/);
+    assert.deepEqual(gateway.seen.events, ['workers.close']);
+    assert.deepEqual(during, { listening: true, locked: true });
+    assert.equal(gateway.web.server.listening, false);
     assert.equal(fs.existsSync(path.join(gateway.directory, 'gateway.lock')), false);
-    assert.deepEqual(gateway.seen.events, []);
-    assert.equal(gateway.web.server.listening, true);
-    gateway.web.server.closeAllConnections();
-    await new Promise(resolve => gateway.web.server.close(resolve));
+  });
+
+  it('Scenario: Given organizations.close and workers.close that both reject, when close() is called, then every step runs and close() rejects with the first error', async t => {
+    const gateway = await startGateway(t, {
+      organizationsClose: async real => {
+        await real.close();
+        throw new Error('synthetic organizations.close failure');
+      },
+      workersClose: async () => {
+        throw new Error('synthetic workers.close failure');
+      },
+    });
+    await assert.rejects(gateway.web.close(), /^Error: synthetic organizations.close failure$/);
+    assert.deepEqual(gateway.seen.events, ['workers.close']);
+    assert.equal(gateway.web.server.listening, false);
+    assert.equal(fs.existsSync(path.join(gateway.directory, 'gateway.lock')), false);
   });
 });
 

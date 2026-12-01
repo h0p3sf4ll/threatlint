@@ -265,17 +265,32 @@ function createWebApp(options = {}) {
     authShutdown.abort();
     stopSweep();
     closeTunnels();
-    closePromise = (async () => {
-      try {
-        await organizations.close();
-        await workers.close();
+    // Then in this order, each step even when an earlier one rejected; the lock is released last and
+    // close() rejects with the first error.
+    const steps = [
+      () => organizations.close(),
+      () => workers.close(),
+      async () => {
         if (server.listening) {
           server.closeAllConnections();
           await new Promise(resolve => server.close(resolve));
         }
+      },
+    ];
+    closePromise = (async () => {
+      const failures = [];
+      try {
+        for (const step of steps) {
+          try {
+            await step();
+          } catch (error) {
+            failures.push(error);
+          }
+        }
       } finally {
         release();
       }
+      if (failures.length) throw failures[0];
     })();
     return closePromise;
   }
