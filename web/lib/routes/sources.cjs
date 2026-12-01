@@ -22,6 +22,35 @@ const SAVED_TOKEN_OWNERS = Object.freeze({
   bitbucket: Object.freeze(['bitbucket', 'bitbucket-server']),
   gitlab: Object.freeze(['gitlab']),
 });
+// How each saved-token provider's token is read and connected. A provider missing here is skipped: it never reads
+// another provider's token command or reaches the source manager.
+const SAVED_TOKEN_SOURCES = Object.freeze({
+  __proto__: null,
+  bitbucket: Object.freeze({
+    command: 'bitbucket',
+    tokenArgs: target => ['--workspace', target.workspace],
+    connectInput: (target, token) => ({
+      provider: 'bitbucket',
+      token,
+      organization: target.workspace,
+      ...(target.email ? { email: target.email } : {}),
+    }),
+  }),
+  'bitbucket-server': Object.freeze({
+    command: 'bitbucket',
+    tokenArgs: target => ['--base-url', target.baseUrl],
+    connectInput: (target, token) => ({
+      provider: 'bitbucket-server',
+      token,
+      baseUrl: target.baseUrl,
+    }),
+  }),
+  gitlab: Object.freeze({
+    command: 'gitlab',
+    tokenArgs: target => ['--base-url', target.baseUrl],
+    connectInput: (target, token) => ({ provider: 'gitlab', token, baseUrl: target.baseUrl }),
+  }),
+});
 
 function registerSourceRoutes(app, { store, scm, integrations = {} }) {
   const cli = (...args) =>
@@ -308,8 +337,11 @@ function registerSourceRoutes(app, { store, scm, integrations = {} }) {
       : [];
   }
   async function connectSavedTokens() {
-    savedTokens = [...(await savedStatus('bitbucket')), ...(await savedStatus('gitlab'))];
+    savedTokens = [...(await savedStatus('bitbucket')), ...(await savedStatus('gitlab'))].filter(
+      target => SAVED_TOKEN_SOURCES[target.provider],
+    );
     for (const target of savedTokens) {
+      const source = SAVED_TOKEN_SOURCES[target.provider];
       const key = `${target.provider}:${target.account}`;
       const live = scm
         .list()
@@ -319,26 +351,10 @@ function registerSourceRoutes(app, { store, scm, integrations = {} }) {
         );
       if (live || Date.now() - (failedAt.get(key) || 0) < SAVED_RETRY_MS) continue;
       try {
-        const command = target.provider === 'gitlab' ? 'gitlab' : 'bitbucket';
-        const token = await cli([
-          command,
-          'token',
-          ...(target.provider === 'bitbucket'
-            ? ['--workspace', target.workspace]
-            : ['--base-url', target.baseUrl]),
-        ]);
+        const token = await cli([source.command, 'token', ...source.tokenArgs(target)]);
         if (token.code !== 0)
           throw Object.assign(new Error('no saved token'), { code: 'SAVED_TOKEN_UNREADABLE' });
-        await scm.connect(
-          target.provider === 'bitbucket'
-            ? {
-                provider: 'bitbucket',
-                token: token.stdout.trim(),
-                organization: target.workspace,
-                ...(target.email ? { email: target.email } : {}),
-              }
-            : { provider: target.provider, token: token.stdout.trim(), baseUrl: target.baseUrl },
-        );
+        await scm.connect(source.connectInput(target, token.stdout.trim()));
         failedAt.delete(key);
         failureReasons.delete(key);
       } catch (error) {

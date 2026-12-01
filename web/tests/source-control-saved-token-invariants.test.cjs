@@ -183,3 +183,30 @@ describe('Feature: A saved-token command or provider sources.cjs does not know f
     },
   );
 });
+
+describe('Feature: A saved-token provider without its own token wiring fails closed', () => {
+  it(
+    'Scenario: Given a gitea provider its command owns but whose token command and connect input ' +
+      'were never wired, when listing, then no token is read for it and no connect is attempted',
+    async t => {
+      const routes = savedTokenRoutes(t, {
+        registerSourceRoutes: halfAddedCommand([
+          [
+            "  gitlab: Object.freeze(['gitlab']),\n",
+            "  gitlab: Object.freeze(['gitlab']),\n  gitea: Object.freeze(['gitea']),\n",
+          ],
+        ]),
+        status: { gitea: [{ provider: 'gitea', baseUrl: 'https://gitea.example' }] },
+        tokens: {
+          'bitbucket token --base-url https://gitea.example': 'c'.repeat(40),
+          'gitlab token --base-url https://gitea.example': 'd'.repeat(40),
+          'gitea token --base-url https://gitea.example': 'e'.repeat(40),
+        },
+      });
+      const rows = await routes.facade.list();
+      assert.deepEqual(tokenCommands(routes.commands), []);
+      assert.deepEqual(routes.connects, []);
+      assert.deepEqual(savedRows(rows), []);
+    },
+  );
+});
