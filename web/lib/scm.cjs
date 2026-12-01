@@ -479,9 +479,9 @@ function remember(connection, repositories) {
  * Ownership: an adapter keeps its own paging state under connection.paging; the core owns nextPage, complete,
  * the page cap and every limit. ctx.request(connection, pathname, query, signal, budget) builds the URL on the
  * connection's own origin and apiScope, pins DNS and enforces a named budget: 'api' (15 s, 4 MiB) or, for an
- * adapter with inventoryBudget, 'inventory' (120 s, 32 MiB). A connection whose paging.budget is 'inventory'
- * gets the inventory deadline for each serialized listing. ctx also offers normalize, remember, assertNonsecret
- * and loadPage (one repository page through the core, which applies complete and nextPage).
+ * adapter with inventoryBudget, 'inventory' (120 s, 32 MiB). A connection of such an adapter whose paging.budget
+ * is 'inventory' gets the inventory deadline for each serialized listing. ctx also offers normalize, remember,
+ * assertNonsecret and loadPage (one repository page through the core, which applies complete and nextPage).
  */
 const ADAPTERS = Object.freeze({
   __proto__: null,
@@ -594,14 +594,13 @@ function publicAsync(work, code = 'SCM_PROVIDER_FAILED') {
     }
   };
 }
+// The inventory deadline is gated like the inventory byte budget in requestJson: only an adapter with inventoryBudget.
 function serialized(connection, work) {
-  const job = connection.queue.then(() =>
-    deadline(
-      connection,
-      connection.paging?.budget === 'inventory' ? AZURE_INVENTORY_TIMEOUT_MS : LIST_TIMEOUT_MS,
-      work,
-    ),
-  );
+  const job = connection.queue.then(() => {
+    const inventory =
+      connection.paging?.budget === 'inventory' && adapterFor(connection.provider).inventoryBudget;
+    return deadline(connection, inventory ? AZURE_INVENTORY_TIMEOUT_MS : LIST_TIMEOUT_MS, work);
+  });
   connection.queue = job.catch(() => {});
   return job;
 }

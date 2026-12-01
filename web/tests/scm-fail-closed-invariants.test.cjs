@@ -233,3 +233,52 @@ describe('Feature: Checkout refuses a foreign clone URL before any lookup or dir
     },
   );
 });
+
+describe('Feature: Only an adapter allowed the inventory budget gets the inventory deadline', () => {
+  /** scm.cjs whose Data Center adapter forces paging.budget to 'inventory', optionally with inventoryBudget. */
+  const forcedInventory = inventoryBudget =>
+    loadPatched(SCM, [], {
+      requires: {
+        [SERVER_ADAPTER]: loadPatched(SERVER_ADAPTER, [
+          [
+            'connection.paging ||= { start: 0 };',
+            "connection.paging ||= { start: 0, budget: 'inventory' };",
+          ],
+          ...(inventoryBudget ? [['  inventoryBudget: false,', '  inventoryBudget: true,']] : []),
+        ]),
+      },
+    });
+  /** The setTimeout delays one repositories() call asks for. */
+  async function listingDelays(t, createSourceManagers) {
+    const { manager } = world(t, { createSourceManagers });
+    const { id } = await manager.connect({
+      provider: 'bitbucket-server',
+      token: TOKEN,
+      baseUrl: SERVER,
+    });
+    const timers = t.mock.method(globalThis, 'setTimeout');
+    await manager.repositories(id);
+    const delays = timers.mock.calls.map(call => call.arguments[1]);
+    timers.mock.restore();
+    return delays;
+  }
+
+  it(
+    'Scenario: Given a Data Center connection whose paging.budget is forced to inventory, when ' +
+      'repositories are listed, then the listing gets LIST_TIMEOUT_MS and never the inventory deadline',
+    async t => {
+      const delays = await listingDelays(t, forcedInventory(false).createSourceManagers);
+      assert.ok(delays.includes(30_000), String(delays));
+      assert.equal(delays.includes(120_000), false, String(delays));
+    },
+  );
+
+  it(
+    'Scenario: Given the same connection on an adapter with inventoryBudget, when repositories ' +
+      'are listed, then the listing gets the 120 s inventory deadline',
+    async t => {
+      const delays = await listingDelays(t, forcedInventory(true).createSourceManagers);
+      assert.ok(delays.includes(120_000), String(delays));
+    },
+  );
+});
