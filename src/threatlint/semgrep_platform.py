@@ -639,11 +639,14 @@ def _publish_proven(path, original_rule, token, dep, expected_path):
 
 @dataclass(frozen=True)
 class _Tuning:
-    """What the tuning phases share. The token never appears in repr() or str()."""
+    """What the tuning phases share. The token never appears in repr() or str(), and takes no part in equality.
+
+    It holds the Semgrep token: a _Tuning must never be passed to asdict or vars, or serialised.
+    """
 
     kind: str
     original_rule: str
-    token: str = field(repr=False)
+    token: str = field(repr=False, compare=False)
     dep: dict
     project: str | None
     out: object

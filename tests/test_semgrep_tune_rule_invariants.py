@@ -14,6 +14,7 @@ that differs from the finding's rule id ("r").
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import io
 import json
@@ -1203,6 +1204,13 @@ def test_given_a_tuning_state_when_it_is_printed_then_repr_and_str_hold_no_token
     assert TOKEN not in repr(state)
     assert TOKEN not in str(state)
     assert "token" not in repr(state)
+
+
+def test_given_two_tuning_states_that_differ_only_in_token_when_compared_then_they_are_equal():
+    first = _state("org/repo")
+
+    assert dataclasses.replace(first, token="another-synthetic-token") == first
+    assert "token" not in [f.name for f in dataclasses.fields(first) if f.compare]
 
 
 def test_given_tuning_inputs_when_tuning_starts_then_the_reads_and_policy_choice_are_recorded(
