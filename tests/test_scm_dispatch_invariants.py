@@ -707,6 +707,35 @@ def test_given_the_operators_configuration_when_the_data_center_login_hint_is_bu
     assert bitbucket_scm.server_login_hint(organization) == hint
 
 
+GITLAB_CONFIGURED = f"threatlint gitlab login --base-url {GITLAB_BASE}"
+GITLAB_LOGIN_HINTS = [
+    # Any spelling of GitLab.com is the plain command: its host is fixed.
+    ("nothing", "", "threatlint gitlab login"),
+    ("nothing", "https://GitLab.com/", "threatlint gitlab login"),
+    ("env", "HTTPS://GITLAB.COM", "threatlint gitlab login"),
+    # The configured instance in another spelling is named; a base that fails to normalize never is.
+    ("env", "https://GITLAB.corp.example/", GITLAB_CONFIGURED),
+    ("saved", "https://gitlab.corp.example/", GITLAB_CONFIGURED),
+    ("env", "http://gitlab.corp.example", GITLAB_PLACEHOLDER),
+    ("env", "https://[gitlab.corp.example", GITLAB_PLACEHOLDER),
+    ("env", "https://gitlab.com/acme", GITLAB_PLACEHOLDER),
+    ("nothing", "https://[gitlab.corp.example", GITLAB_PLACEHOLDER),
+]
+
+
+@pytest.mark.parametrize(
+    "way,organization,hint",
+    GITLAB_LOGIN_HINTS,
+    ids=[f"{row[0]}-{row[1] or 'empty'}" for row in GITLAB_LOGIN_HINTS],
+)
+def test_given_another_spelling_or_an_invalid_base_when_the_gitlab_login_hint_is_built_then_it_is_normalized_first(
+    way, organization, hint, monkeypatch
+):
+    if way != "nothing":
+        configure_server("gitlab", way, monkeypatch)
+    assert gl.login_hint(organization) == hint
+
+
 MALFORMED_DC_URL = "https://[x"
 
 
