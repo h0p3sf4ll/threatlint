@@ -461,20 +461,43 @@ describe('Feature: cancelling AWS sign-in stops the whole process tree', () => {
     };
   }
 
-  /** Starts and cancels a sign-in as if on `platform`. Every kill path is a recording fake. */
-  async function cancelSignIn(t, platform) {
+  /**
+   * Starts a sign-in as if on `platform` and ends it with `end` ('cancel' or 'close'). The module's
+   * own spawn and process.kill are recording fakes, so nothing real is started or signalled. By
+   * default the sign-in child comes from the module's own spawn, as in the product, and every later
+   * call to that spawn is the tree kill. With standIn the caller supplies spawnImpl, as a test does.
+   * taskkillFails makes the tree kill emit 'error'; groupSignalFails makes process.kill throw.
+   */
+  async function endSignIn(
+    t,
+    platform,
+    { standIn = false, end = 'cancel', taskkillFails = false, groupSignalFails = false } = {},
+  ) {
     const directory = temporaryDirectory(t, 'threatlint-core-aws-');
     withEnvironment(t, { THREATLINT_HOME: directory });
     const spawned = [];
     const treeKills = [];
     const signals = [];
     const originalKills = [];
+    let child;
+    const startSignIn = (command, args, options) => {
+      spawned.push({ command, args, options });
+      child = fakeChild();
+      child.pid = PID;
+      child.kill = signal => {
+        originalKills.push(signal);
+        return true;
+      };
+      return child;
+    };
     const spawn = (command, args, options) => {
+      if (!standIn && !child) return startSignIn(command, args, options);
       treeKills.push({ command, args, options });
-      return new EventEmitter();
+      const taskkill = new EventEmitter();
+      if (taskkillFails) setImmediate(() => taskkill.emit('error', new Error('spawn ENOENT')));
+      return taskkill;
     };
     const { createAwsParameters } = loadWithChildProcess(AWS_PARAMETERS, { spawn });
-    let child;
     const manager = createAwsParameters({
       directory,
       env: { SystemRoot: 'C:\\Windows' },
@@ -482,16 +505,7 @@ describe('Feature: cancelling AWS sign-in stops the whole process tree', () => {
       pythonPath: directory,
       cli: async () => ({ code: 1, stdout: '' }),
       readParameters: async () => ({}),
-      spawnImpl: (command, args, options) => {
-        spawned.push({ command, args, options });
-        child = fakeChild();
-        child.pid = PID;
-        child.kill = signal => {
-          originalKills.push(signal);
-          return true;
-        };
-        return child;
-      },
+      ...(standIn ? { spawnImpl: startSignIn } : {}),
     });
     t.after(() => manager.close());
     manager.save(settings());
@@ -500,18 +514,22 @@ describe('Feature: cancelling AWS sign-in stops the whole process tree', () => {
     Object.defineProperty(process, 'platform', { ...platformDescriptor, value: platform });
     process.kill = (pid, signal) => {
       signals.push([pid, signal]);
+      if (groupSignalFails) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
       return true;
     };
     try {
       manager.login({});
-      manager.cancel();
+      if (end === 'close') manager.close();
+      else manager.cancel();
+      // A failed taskkill reports its error on the next turn; wait for it while the fakes hold.
+      if (taskkillFails) await new Promise(resolve => setImmediate(resolve));
       // Close settles the run and clears the escalation timer before the fakes are removed.
       child.emit('close', null);
     } finally {
       process.kill = realKill;
       Object.defineProperty(process, 'platform', platformDescriptor);
     }
-    assert.equal(manager.view().state, 'cancelled');
+    if (end === 'cancel') assert.equal(manager.view().state, 'cancelled');
     return { spawned, treeKills, signals, originalKills };
   }
 
@@ -519,7 +537,7 @@ describe('Feature: cancelling AWS sign-in stops the whole process tree', () => {
     'Scenario: Given POSIX, when sign-in is cancelled, then the detached process group is ' +
       'signalled rather than only the Python child',
     async t => {
-      const result = await cancelSignIn(t, 'linux');
+      const result = await endSignIn(t, 'linux');
       assert.equal(result.spawned[0].options.detached, true);
       assert.equal(result.spawned[0].options.windowsHide, true);
       assert.deepEqual(result.signals, [[-PID, 'SIGTERM']]);
@@ -532,7 +550,7 @@ describe('Feature: cancelling AWS sign-in stops the whole process tree', () => {
     'Scenario: Given Windows, when sign-in is cancelled, then taskkill ends the whole tree with ' +
       '/T /F from SystemRoot and a hidden window',
     async t => {
-      const result = await cancelSignIn(t, 'win32');
+      const result = await endSignIn(t, 'win32');
       assert.equal(result.spawned[0].options.detached, false);
       assert.equal(result.spawned[0].options.windowsHide, true);
       assert.deepEqual(result.treeKills, [
@@ -544,6 +562,37 @@ describe('Feature: cancelling AWS sign-in stops the whole process tree', () => {
       ]);
       assert.deepEqual(result.signals, []);
       assert.deepEqual(result.originalKills, []);
+    },
+  );
+
+  it(
+    'Scenario: Given POSIX or Windows, when the manager closes during sign-in, then the same ' +
+      'group signal or taskkill ends the tree',
+    async t => {
+      const posix = await endSignIn(t, 'linux', { end: 'close' });
+      assert.deepEqual(posix.signals, [[-PID, 'SIGTERM']]);
+      assert.deepEqual(posix.treeKills, []);
+      assert.deepEqual(posix.originalKills, []);
+      const windows = await endSignIn(t, 'win32', { end: 'close' });
+      assert.deepEqual(
+        windows.treeKills.map(kill => [kill.command, kill.args]),
+        [['C:\\Windows\\System32\\taskkill.exe', ['/PID', String(PID), '/T', '/F']]],
+      );
+      assert.deepEqual(windows.signals, []);
+      assert.deepEqual(windows.originalKills, []);
+    },
+  );
+
+  it(
+    'Scenario: Given the group signal throws on POSIX or taskkill cannot start on Windows, when ' +
+      "sign-in is cancelled, then the child's own kill is the fallback",
+    async t => {
+      const posix = await endSignIn(t, 'linux', { groupSignalFails: true });
+      assert.deepEqual(posix.signals, [[-PID, 'SIGTERM']]);
+      assert.deepEqual(posix.originalKills, ['SIGTERM']);
+      const windows = await endSignIn(t, 'win32', { taskkillFails: true });
+      assert.equal(windows.treeKills.length, 1);
+      assert.deepEqual(windows.originalKills, ['SIGTERM']);
     },
   );
 });
