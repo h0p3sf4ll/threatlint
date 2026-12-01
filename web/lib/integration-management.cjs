@@ -1,14 +1,14 @@
 'use strict';
 
 /**
- * Organization-scoped connection and ticket registry. Secrets never enter public records. Each token saved
- * by this build is encrypted with the store key and bound to its row (tokenBinding), so it decrypts only for
- * the row it was saved with. A ciphertext saved before tokens were bound has no binding and still decrypts
- * for any row (decrypt's unbound fallback), so a copy of an older file can be pasted back under an edited
- * row. The live file is exposed the same way: loading never saves, so after an upgrade integration-management.json
- * keeps its unbound ciphertexts until its first change is saved, and until then a row can be edited on disk,
- * with its own current ciphertext left alone, and still load through the fallback. Both stay so until the owner
- * decides on a one-way key migration.
+ * Organization-scoped connection and ticket registry. Secrets never enter public records. Each token
+ * saved by this build is encrypted with the store key and bound to its row (tokenBinding), so it decrypts
+ * only for the row it was saved with. A ciphertext saved before tokens were bound has no binding and
+ * still decrypts for any row (decrypt's unbound fallback), so a copy of an older file can be pasted back
+ * under an edited row. The live file is exposed the same way: loading never saves, so after an upgrade
+ * integration-management.json keeps its unbound ciphertexts until its first change is saved, and until
+ * then a row can be edited on disk, with its own current ciphertext left alone, and still load through
+ * the fallback. Both stay so until the owner decides on a one-way key migration.
  */
 const crypto = require('node:crypto');
 const { writeFileAtomic } = require('./atomic-file.cjs');
