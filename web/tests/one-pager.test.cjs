@@ -5,6 +5,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const onePager = require('../lib/one-pager.cjs');
+const { usePython } = require('./helpers/test-python.cjs');
+
+// The renderer scenario runs the real one-pager command; Python may run nothing else.
+usePython();
 
 const EXAMPLE = path.join(__dirname, '../examples/fp-review.md');
 
