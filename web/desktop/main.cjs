@@ -64,7 +64,7 @@ function trustedFrame(event) {
     !mainWindow ||
     event.sender !== mainWindow.webContents ||
     event.senderFrame !== event.sender.mainFrame ||
-    !event.senderFrame.url.startsWith(`${origin}/`)
+    !withinOrigin(event.senderFrame.url, origin)
   )
     throw new Error('Untrusted desktop request');
 }
