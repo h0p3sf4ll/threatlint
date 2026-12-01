@@ -23,6 +23,7 @@ import pytest
 
 from threatlint import semgrep_platform as sp
 from threatlint import semgrep_unified
+from threatlint.avit_tuning import repairable_rule_error
 
 TOKEN = "synthetic-semgrep-token-0123456789"
 VERSION = "r.tl-" + "a" * 32 + ".tuned"
@@ -584,3 +585,468 @@ def test_given_a_verified_ruleset_finding_when_tuned_then_the_finding_rule_id_is
         "unified.apply",
     ]
     assert [item["original"] for item in result] == ["r"]
+
+
+# ── Errors: message, output already printed, flags, and what was written ─────
+
+
+def _unified_snapshot_moves_after(world, seam):
+    """Let a concurrent writer change the code policy right after the named seam returns."""
+    real = getattr(sp, seam)
+
+    def then_move(*args, **kwargs):
+        result = real(*args, **kwargs)
+        world.state["code"]["state_version"] = "concurrent"
+        return result
+
+    world.monkeypatch.setattr(sp, seam, then_move)
+
+
+def _err_legacy_kind(monkeypatch, tmp_path):
+    world = legacy(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        sp, "existing_tuning", world.trace.wrap("existing_tuning", lambda *a, **k: [])
+    )
+    return world, world.tune(LEGACY_REPORT, kind="sca")
+
+
+def _err_legacy_unified_without_project(monkeypatch, tmp_path):
+    world = unified_world(monkeypatch, tmp_path)
+    return world, world.tune(UNIFIED_REPORT)
+
+
+def _err_legacy_not_selected(monkeypatch, tmp_path):
+    world = legacy(monkeypatch, tmp_path)
+    world.legacy_rules = []
+    return world, world.tune(LEGACY_REPORT)
+
+
+def _err_unified_blank_project(monkeypatch, tmp_path):
+    world = unified_world(monkeypatch, tmp_path)
+    return world, world.tune(UNIFIED_REPORT, project="  ")
+
+
+def _err_unified_tuning_changed(monkeypatch, tmp_path):
+    world = unified_world(monkeypatch, tmp_path, live=True)
+    _unified_snapshot_moves_after(world, "existing_tuning")
+    return world, world.tune(UNIFIED_REPORT, project="org/repo")
+
+
+def _err_unified_several_rules(monkeypatch, tmp_path):
+    world = unified_world(monkeypatch, tmp_path)
+    world.code["rules"].append("other.r")
+    return world, world.tune(UNIFIED_REPORT, project="org/repo")
+
+
+def _err_unified_several_products(monkeypatch, tmp_path):
+    world = unified_world(monkeypatch, tmp_path)
+    world.state["secrets"]["bundle"]["rules"] = [BUNDLE_RULE]
+    return world, world.tune(UNIFIED_REPORT, project="org/repo")
+
+
+def _err_unified_not_selected(monkeypatch, tmp_path):
+    world = unified_world(monkeypatch, tmp_path)
+    world.code["rules"] = ["unrelated"]
+    return world, world.tune(UNIFIED_REPORT, project="org/repo")
+
+
+def _err_unified_tag_precedence(monkeypatch, tmp_path):
+    world = unified_world(monkeypatch, tmp_path)
+    world.code["exceptions"].append(
+        {
+            "project_tag_name": "tag",
+            "rule": BUNDLE_RULE,
+            "rule_type": "rule",
+            "exception_type": "exclude",
+        }
+    )
+    return world, world.tune(UNIFIED_REPORT, project="org/repo")
+
+
+def _err_unified_policies_vanished(monkeypatch, tmp_path):
+    world = unified_world(monkeypatch, tmp_path, live=True)
+    real = sp.existing_tuning
+
+    def then_retire(*args, **kwargs):
+        result = real(*args, **kwargs)
+        world.unified = False
+        return result
+
+    monkeypatch.setattr(sp, "existing_tuning", then_retire)
+    return world, world.tune(UNIFIED_REPORT, project="org/repo")
+
+
+def _err_live_check_snapshot_changed(monkeypatch, tmp_path):
+    world = unified_world(monkeypatch, tmp_path, live=True)
+    world.code["exceptions"].append(
+        {
+            "project": "org/repo",
+            "rule": BUNDLE_RULE,
+            "rule_type": "rule",
+            "exception_type": "exclude",
+        }
+    )
+    _unified_snapshot_moves_after(world, "live_rule_matches")
+    return world, world.tune("unused", project="org/repo")
+
+
+def _err_no_tuned_rule_block(monkeypatch, tmp_path):
+    world = legacy(monkeypatch, tmp_path)
+    return world, world.tune("no block")
+
+
+def _err_proposal_drops_exclusions(monkeypatch, tmp_path):
+    world = legacy(monkeypatch, tmp_path, live=LIVE_WITH_SANITIZER)
+    world.live_matches = [10]
+    monkeypatch.setattr(sp, "merge_exclusions", lambda *a: None)
+    return world, world.tune(LEGACY_REPORT)
+
+
+def _err_unified_proposal_id(monkeypatch, tmp_path):
+    world = unified_world(monkeypatch, tmp_path)
+    return world, world.tune(LEGACY_REPORT, project="org/repo")
+
+
+def _err_unified_no_slug(monkeypatch, tmp_path):
+    world = unified_world(monkeypatch, tmp_path)
+    world.code["deployment_slug"] = ""
+    return world, world.tune(UNIFIED_REPORT, project="org/repo")
+
+
+def _err_proof_fails(monkeypatch, tmp_path):
+    world = legacy(monkeypatch, tmp_path)
+    world.proof = sp.SemgrepError("Tuned rule fixtures did not pass: synthetic diagnostic")
+    return world, world.tune(LEGACY_REPORT)
+
+
+def _err_publishing_deployment(monkeypatch, tmp_path):
+    world = unified_world(monkeypatch, tmp_path)
+    world.current_deployment = 8
+    return world, world.tune(UNIFIED_REPORT, project="org/repo")
+
+
+def _err_publish_timeout(monkeypatch, tmp_path):
+    world = unified_world(monkeypatch, tmp_path)
+    world.publish_result = TimeoutError()
+    return world, world.tune(UNIFIED_REPORT, project="org/repo")
+
+
+def _err_publish_rejected(monkeypatch, tmp_path):
+    world = legacy(monkeypatch, tmp_path)
+    world.publish_result = sp.SemgrepError("semgrep publish failed (exit status 1)")
+    return world, world.tune(LEGACY_REPORT)
+
+
+def _err_publish_receipt_differs(monkeypatch, tmp_path):
+    world = unified_world(monkeypatch, tmp_path)
+    world.publish_result = "synthetic.r.tuned"
+    return world, world.tune(UNIFIED_REPORT, project="org/repo")
+
+
+def _err_publish_path_not_tuned(monkeypatch, tmp_path):
+    world = legacy(monkeypatch, tmp_path)
+    world.publish_result = "org.other.tuned"
+    return world, world.tune(LEGACY_REPORT)
+
+
+def _err_live_rule_changed_during_proof(monkeypatch, tmp_path):
+    world = unified_world(monkeypatch, tmp_path, live=True)
+    world.live_matches = [10]
+    world.downloads["synthetic.r.tuned"] = [LIVE_UNIFIED, "revised live body"]
+    return world, world.tune(UNIFIED_REPORT, project="org/repo")
+
+
+def _err_legacy_replace_write(monkeypatch, tmp_path):
+    world = legacy(monkeypatch, tmp_path)
+    world.publish_result = "org.js.rule.tuned"
+    world.fail_put = "js.rule"
+    return world, world.tune(LEGACY_REPORT)
+
+
+def _err_legacy_extension_disable_write(monkeypatch, tmp_path):
+    world = legacy(monkeypatch, tmp_path, live=LIVE_LEGACY, original_mode="MODE_MONITOR")
+    world.live_matches = [10]
+    world.publish_result = "org.js.rule.tuned"
+    world.fail_put = "js.rule"
+    return world, world.tune(LEGACY_REPORT)
+
+
+def _err_legacy_covered_disable_write(monkeypatch, tmp_path):
+    world = legacy(monkeypatch, tmp_path, live=LIVE_LEGACY, original_mode="MODE_MONITOR")
+    world.fail_put = "js.rule"
+    return world, world.tune("no block")
+
+
+EXTENDING_LEGACY = (
+    "  ! The live tuned rule org.js.rule.tuned still reports this line; extending it\n"
+)
+EXTENDING_UNIFIED = (
+    "  ! The live tuned rule synthetic.r.tuned still reports this line; extending it\n"
+)
+COVERS_LEGACY = "  ✓ Global Policy already runs org.js.rule.tuned (MODE_COMMENT), which covers the flagged line\n"
+COVERS_UNIFIED = "  ✓ Unified code detection already runs synthetic.r.tuned (include), which covers the flagged line\n"
+PUBLISHED_LEGACY = "  ✓ Published org-private rule org.js.rule.tuned\n"
+NEW_VERSION = " (new version of the live tuned rule)\n"
+NOT_ROUTED, ROUTED = False, True
+
+# case: (setup, message, output printed before the raise, tuning_write_uncertain,
+#        repairable_rule_error routing, publish attempts, policy writes)
+ERRORS = {
+    "legacy kind without a Code or Secrets rule": (
+        _err_legacy_kind,
+        "Semgrep sca findings do not have a tunable Code or Secrets rule",
+        "",
+        False,
+        NOT_ROUTED,
+        0,
+        0,
+    ),
+    "legacy selection meets a Unified policy": (
+        _err_legacy_unified_without_project,
+        "Unified rule tuning requires a current policy snapshot and an exact project name",
+        "",
+        False,
+        NOT_ROUTED,
+        0,
+        0,
+    ),
+    "legacy original not selected": (
+        _err_legacy_not_selected,
+        "No directly selected rule runs js.rule; the rule was not published",
+        "",
+        False,
+        NOT_ROUTED,
+        0,
+        0,
+    ),
+    "Unified blank project": (
+        _err_unified_blank_project,
+        "Unified rule tuning requires a Code or Secrets finding and an exact project name",
+        "",
+        False,
+        NOT_ROUTED,
+        0,
+        0,
+    ),
+    "Unified tuning changed during review": (
+        _err_unified_tuning_changed,
+        "The active Unified tuning changed during review; prepare a new proposal",
+        "",
+        False,
+        NOT_ROUTED,
+        0,
+        0,
+    ),
+    "Unified several matching rules": (
+        _err_unified_several_rules,
+        "Several Unified rules match the original; use its unambiguous registry path",
+        "",
+        False,
+        NOT_ROUTED,
+        0,
+        0,
+    ),
+    "Unified several products": (
+        _err_unified_several_products,
+        "Several Unified products select this rule; resolve its product before publication",
+        "",
+        False,
+        NOT_ROUTED,
+        0,
+        0,
+    ),
+    "Unified original not selected": (
+        _err_unified_not_selected,
+        "No directly selected Unified rule runs r for org/repo; the rule was not published",
+        "",
+        False,
+        NOT_ROUTED,
+        0,
+        0,
+    ),
+    "Unified project-tag precedence": (
+        _err_unified_tag_precedence,
+        "Cannot resolve project-tag or pack exception precedence for this Unified tuning",
+        "",
+        False,
+        NOT_ROUTED,
+        0,
+        0,
+    ),
+    "Unified policies vanished": (
+        _err_unified_policies_vanished,
+        "Unified policies changed during tuning; prepare a new proposal",
+        "",
+        False,
+        NOT_ROUTED,
+        0,
+        0,
+    ),
+    "Unified policy changed during the live check": (
+        _err_live_check_snapshot_changed,
+        "The active detection policy changed during the live rule check",
+        COVERS_UNIFIED,
+        False,
+        NOT_ROUTED,
+        0,
+        0,
+    ),
+    "report without a tuned rule": (
+        _err_no_tuned_rule_block,
+        "The report has no `**Tuned rule**:` block, so the rule was not changed. Re-run the review: "
+        "a false positive on a SAST or Secrets rule must come with a proven tuned rule",
+        "",
+        False,
+        ROUTED,
+        0,
+        0,
+    ),
+    "proposal drops live exclusions": (
+        _err_proposal_drops_exclusions,
+        "The proposed rule drops 1 exclusion(s) the live tuned rule has; "
+        "it must extend the live tuned rule, not replace it",
+        EXTENDING_LEGACY,
+        False,
+        NOT_ROUTED,
+        0,
+        0,
+    ),
+    "Unified proposal id": (
+        _err_unified_proposal_id,
+        "The tuned rule ID must equal the original rule ID plus .tuned",
+        "",
+        False,
+        NOT_ROUTED,
+        0,
+        0,
+    ),
+    "Unified deployment slug missing": (
+        _err_unified_no_slug,
+        "The Unified policy does not identify a deployment slug for private publication",
+        "",
+        False,
+        NOT_ROUTED,
+        0,
+        0,
+    ),
+    "proof fails": (
+        _err_proof_fails,
+        "Tuned rule fixtures did not pass: synthetic diagnostic",
+        "",
+        False,
+        ROUTED,
+        0,
+        0,
+    ),
+    "publishing token selects another deployment": (
+        _err_publishing_deployment,
+        "The publishing token selects a different Semgrep deployment from the project's policy",
+        PROVEN_UNIFIED,
+        False,
+        NOT_ROUTED,
+        0,
+        0,
+    ),
+    "publish returns no receipt": (
+        _err_publish_timeout,
+        "Semgrep private publication did not return a receipt; verify the registry before retrying",
+        PROVEN_UNIFIED,
+        True,
+        NOT_ROUTED,
+        1,
+        0,
+    ),
+    "publish is rejected": (
+        _err_publish_rejected,
+        "semgrep publish failed (exit status 1)",
+        PROVEN_LEGACY,
+        True,
+        NOT_ROUTED,
+        1,
+        0,
+    ),
+    "publish receipt names another rule": (
+        _err_publish_receipt_differs,
+        "Semgrep returned a different private rule or deployment; no detection policy was changed",
+        PROVEN_UNIFIED,
+        True,
+        NOT_ROUTED,
+        1,
+        0,
+    ),
+    "published path is not the tuned rule": (
+        _err_publish_path_not_tuned,
+        "Semgrep published a rule path that does not identify the expected tuned rule; no policy was changed",
+        PROVEN_LEGACY,
+        True,
+        NOT_ROUTED,
+        1,
+        0,
+    ),
+    "live rule changed during proof": (
+        _err_live_rule_changed_during_proof,
+        "The live tuned rule changed during proof; the new version was not selected",
+        EXTENDING_UNIFIED
+        + PROVEN_UNIFIED
+        + f"  ✓ Published org-private rule synthetic.{VERSION}{NEW_VERSION}",
+        False,
+        NOT_ROUTED,
+        1,
+        0,
+    ),
+    "legacy replacement write fails": (
+        _err_legacy_replace_write,
+        "Semgrep returned HTTP 503 for a policy rule.",
+        PROVEN_LEGACY + PUBLISHED_LEGACY,
+        True,
+        NOT_ROUTED,
+        1,
+        2,
+    ),
+    "legacy extension disable write fails": (
+        _err_legacy_extension_disable_write,
+        "Semgrep returned HTTP 503 for a policy rule.",
+        EXTENDING_LEGACY
+        + PROVEN_LEGACY
+        + f"  ✓ Published org-private rule org.js.rule.tuned{NEW_VERSION}",
+        True,
+        NOT_ROUTED,
+        1,
+        1,
+    ),
+    "legacy covered disable write fails": (
+        _err_legacy_covered_disable_write,
+        "Semgrep returned HTTP 503 for a policy rule.",
+        COVERS_LEGACY,
+        True,
+        NOT_ROUTED,
+        0,
+        1,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(ERRORS))
+def test_given_a_failing_gate_when_tuned_then_the_message_output_flags_and_writes_are_unchanged(
+    monkeypatch, tmp_path, case
+):
+    setup, message, printed, uncertain, repairable, published, writes = ERRORS[case]
+
+    world, (error, out) = setup(monkeypatch, tmp_path)
+
+    assert isinstance(error, sp.SemgrepError), error
+    assert str(error) == message
+    assert out == printed
+    assert error.tuning_write_uncertain is uncertain
+    assert repairable_rule_error(error) is repairable
+    assert len(world.published) == published
+    assert len(world.writes) == writes
+    assert TOKEN not in str(error)
+
+
+def test_given_a_failing_proof_when_tuned_then_the_legacy_selection_is_never_read(
+    monkeypatch, tmp_path
+):
+    world, _ = _err_proof_fails(monkeypatch, tmp_path)
+
+    assert world.trace.steps == ["existing_tuning", "validate"]
