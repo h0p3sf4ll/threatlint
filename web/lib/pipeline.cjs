@@ -15,8 +15,8 @@ const { runCodex } = require('./codex.cjs');
 const { HttpError } = require('./http.cjs');
 const servicenow = require('./servicenow.cjs');
 const { configuredKey } = require('./model-catalog.cjs');
-const { modelProvider, modelRule } = require('./model-providers.cjs');
-const { resolveModelRoute } = require('./model-route.cjs');
+const { HTTP_PROTOCOLS, modelProvider, modelRule } = require('./model-providers.cjs');
+const { resolveModelRoute, NO_ADDRESS } = require('./model-route.cjs');
 const { defaultModel } = require('./model-policy.cjs');
 const { normalizeEffort } = require('./effort.cjs');
 const { designContext } = require('./design-inputs.cjs');
@@ -159,17 +159,16 @@ function runModel({
       // Fail closed: modelProvider refuses a provider outside the registry before any adapter runs, so no
       // default client gets its key. The Daybreak Codex fallback (transport 'codex') runs on the Codex CLI.
       const { protocol } = modelProvider(settings.provider);
-      const runner = settings.transport === 'codex' ? runCodex : PROTOCOL_RUNNERS[protocol];
+      const codexTransport = settings.transport === 'codex';
+      const runner = codexTransport ? runCodex : PROTOCOL_RUNNERS[protocol];
       // An HTTP adapter given no base URL would fall back to its SDK's default host (or the process's
       // ANTHROPIC_BASE_URL) and send this provider's key there; refuse instead.
       if (
-        [runClaude, runOpenAi, runResponses].includes(runner) &&
+        !codexTransport &&
+        HTTP_PROTOCOLS.includes(protocol) &&
         !(typeof settings.baseUrl === 'string' && settings.baseUrl)
       )
-        throw new HttpError(
-          'The model provider resolved no API address; the run was not sent',
-          500,
-        );
+        throw new HttpError(NO_ADDRESS, 500);
       return runner(args);
     },
     { signal },
@@ -577,6 +576,7 @@ function createPipeline({
 
 module.exports = {
   createPipeline,
+  PROTOCOL_RUNNERS,
   runModel,
   providerRequest,
   validateAttachment,

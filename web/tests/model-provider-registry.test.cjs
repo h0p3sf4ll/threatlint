@@ -122,6 +122,24 @@ describe('Feature: each descriptor holds only the fields every provider has', ()
   });
 });
 
+describe('Feature: every protocol has exactly one runner', () => {
+  it('Scenario: Given PROTOCOLS and the PROTOCOL_RUNNERS table when compared then every protocol has a runner and HTTP_PROTOCOLS are exactly the protocols whose runner sends HTTP itself', () => {
+    const { PROTOCOL_RUNNERS } = require('../lib/pipeline.cjs');
+    // The HTTP adapters live in providers.cjs; the CLI runners (claude-code.cjs, codex.cjs) start a process instead.
+    const httpRunners = Object.values(require('../lib/providers.cjs')).filter(
+      value => typeof value === 'function',
+    );
+    assert.ok(Object.isFrozen(PROTOCOL_RUNNERS));
+    assert.deepEqual(Object.keys(PROTOCOL_RUNNERS).sort(), [...PROTOCOLS].sort());
+    for (const protocol of PROTOCOLS)
+      assert.equal(typeof PROTOCOL_RUNNERS[protocol], 'function', protocol);
+    assert.deepEqual(
+      [...HTTP_PROTOCOLS],
+      PROTOCOLS.filter(protocol => httpRunners.includes(PROTOCOL_RUNNERS[protocol])),
+    );
+  });
+});
+
 describe('Feature: the shared model check', () => {
   it('Scenario: Given a blank, non-string or over-long model when checked then it is refused, and Codex may keep an empty model', () => {
     const refused = error => error.message === 'Choose a model in Settings before running';
