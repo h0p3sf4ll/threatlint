@@ -133,7 +133,8 @@ Ratcheted rules, each with an allowlist in the test:
 
 - The cycles counted with lazy edges must equal `ALLOWED_CYCLES`. Today
   there is one: `servicenow.cjs` and the six family modules that load on
-  first use and read its constants back.
+  first use and read its constants back (the allowlisted exception to the
+  split rule below).
 - Only entry files and `lib/management-gateway.cjs` require route modules.
   `ALLOWED_ROUTE_EDGES` lists the two lazy requires in
   `lib/mcp-workflows.cjs` that reuse the design-input and scan-import parsers.
@@ -198,6 +199,9 @@ The allowlists only shrink:
 - A module produced by a verbatim split or rename of a member replaces that
   member in the same commit.
 - A split's pieces import their siblings, not the facade they came from.
+  The Workbench `servicenow.cjs` family is today's allowlisted exception
+  (the one cycle in `ALLOWED_CYCLES` above): its pieces read the facade's
+  constants back. Moving those constants into a sibling module removes it.
 - A new module is domain by default. A new transport module or kernel leaf
   is added to `layerOf` or `KERNEL_LEAVES` in the commit that creates it,
   because the test cannot tell a file's role from its name.
