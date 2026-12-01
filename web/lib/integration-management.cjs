@@ -1,9 +1,11 @@
 'use strict';
 
 /**
- * Organization-scoped connection and ticket registry. Secrets never enter public records. Each saved
- * token is encrypted with the store key and bound to its row (tokenBinding), so it decrypts only for the
- * row it was saved with.
+ * Organization-scoped connection and ticket registry. Secrets never enter public records. Each token saved
+ * by this build is encrypted with the store key and bound to its row (tokenBinding), so it decrypts only for
+ * the row it was saved with. A ciphertext saved before tokens were bound has no binding and still decrypts
+ * for any row (decrypt's unbound fallback), so a copy of an older file can be pasted back under an edited
+ * row; that stays so until the owner decides on a one-way key migration.
  */
 const crypto = require('node:crypto');
 const { writeFileAtomic } = require('./atomic-file.cjs');
@@ -43,13 +45,16 @@ const CURSOR_SCOPE_FIELDS = Object.freeze([
  * it, so appending a field no saved row carries yet is safe, but appending one that saved rows already
  * carry, removing one or reordering them makes those rows' tokens unreadable and the whole file is
  * refused. Every token-holding adapter's scopeFields must be listed here (tracker-registry.test.cjs).
+ * The binding holds only for tokens saved by this build: a ciphertext saved before binding still decrypts
+ * for any row (see decrypt).
  */
 const TOKEN_BINDING_FIELDS = Object.freeze(['baseUrl', 'project', 'repository', 'organization']);
 /**
- * The associated data a saved token is encrypted with. Editing the row's id, provider, kind or a bound
- * field in integration-management.json, adding or deleting a bound field, or pasting one row's
- * encryptedToken into another row makes the token fail authentication, so the whole file is refused
- * before any connection is used.
+ * The associated data a saved token is encrypted with. For a token saved by this build, editing the row's
+ * id, provider, kind or a bound field in integration-management.json, adding or deleting a bound field, or
+ * pasting one row's encryptedToken into another row makes the token fail authentication, so the whole file
+ * is refused before any connection is used. A ciphertext saved before binding is not covered: it still
+ * decrypts for any row until the owner decides on a one-way key migration (see decrypt).
  */
 function tokenBinding(connection) {
   return Buffer.from(
@@ -173,7 +178,9 @@ function createManagementStore(directory = null) {
     try {
       return open(value, tokenBinding(connection));
     } catch {
-      // A token saved before tokens were bound to their row; save() re-encrypts it bound.
+      // A token saved before tokens were bound to their row; save() re-encrypts it bound. Nothing ends this
+      // fallback, so any unbound ciphertext under this key (from an older copy of the file) still decrypts
+      // for any row, also after that save: pinned as a defect in tracker-token-binding.test.cjs.
       return open(value, null);
     }
   }

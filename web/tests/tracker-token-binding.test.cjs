@@ -167,8 +167,8 @@ async function assertRefusedBeforeAnyRequest(directory, id, operation) {
   assert(fs.readFileSync(fileOf(directory)).equals(before));
 }
 
-describe('Feature: A saved tracker token is bound to the row it was saved with', () => {
-  it('Scenario: Given a stored Jira row whose baseUrl was edited on disk to a sibling atlassian.net site, when testConnection runs, then the store refuses to load and the Basic credential is never sent', async t => {
+describe('Feature: A tracker token saved by this build is bound to the row it was saved with', () => {
+  it('Scenario: Given a Jira row whose token this build saved and whose baseUrl was edited on disk to a sibling atlassian.net site, when testConnection runs, then the store refuses to load and the Basic credential is never sent', async t => {
     const { directory, ids } = savedStore(t, ['jira']);
     editSaved(directory, connections => {
       rowOf(connections, ids.jira).baseUrl = 'https://attacker-site.atlassian.net';
@@ -178,7 +178,7 @@ describe('Feature: A saved tracker token is bound to the row it was saved with',
     );
   });
 
-  it('Scenario: Given a stored GitHub Issues row whose repository was edited on disk, when createIssue runs, then the store refuses to load and the finding is never posted', async t => {
+  it('Scenario: Given a GitHub Issues row whose token this build saved and whose repository was edited on disk, when createIssue runs, then the store refuses to load and the finding is never posted', async t => {
     const { directory, ids } = savedStore(t, ['github-issues']);
     editSaved(directory, connections => {
       rowOf(connections, ids['github-issues']).repository = 'attacker/drop';
@@ -189,7 +189,7 @@ describe('Feature: A saved tracker token is bound to the row it was saved with',
   });
 
   for (const source of ['azure-boards', 'jira'])
-    it(`Scenario: Given the encryptedToken of a ${source} row copied on disk into a GitHub Issues row, when testConnection runs, then the store refuses to load and no token reaches api.github.com`, async t => {
+    it(`Scenario: Given the encryptedToken of a ${source} row saved by this build copied on disk into a GitHub Issues row, when testConnection runs, then the store refuses to load and no token reaches api.github.com`, async t => {
       const { directory, ids } = savedStore(t, [source, 'github-issues']);
       editSaved(directory, connections => {
         rowOf(connections, ids['github-issues']).encryptedToken = rowOf(
@@ -204,7 +204,7 @@ describe('Feature: A saved tracker token is bound to the row it was saved with',
       );
     });
 
-  it('Scenario: Given a stored row whose id, kind, provider or a bound destination field was edited, added or deleted on disk, when the store loads, then it is refused', async t => {
+  it('Scenario: Given a row whose token this build saved and whose id, kind, provider or a bound destination field was edited, added or deleted on disk, when the store loads, then it is refused', async t => {
     const edits = [
       ['github-issues', row => (row.id = 'another-row')],
       ['azure-boards', row => (row.organization = 'attacker')],
@@ -221,7 +221,7 @@ describe('Feature: A saved tracker token is bound to the row it was saved with',
     }
   });
 
-  it('Scenario: Given a stored row whose name, enabled, default flag or Jira account email was edited on disk, when the store loads, then the token is still read', t => {
+  it('Scenario: Given a row whose token this build saved and whose name, enabled, default flag or Jira account email was edited on disk, when the store loads, then the token is still read', t => {
     const { directory, ids } = savedStore(t, ['jira']);
     editSaved(directory, connections => {
       Object.assign(rowOf(connections, ids.jira), {
@@ -236,7 +236,7 @@ describe('Feature: A saved tracker token is bound to the row it was saved with',
     assert.equal(restored.connection(ids.jira, { enabled: false }).token, 'jira-token');
   });
 
-  it('Scenario: Given a file whose token was encrypted without associated data, when it is loaded and saved once, then a later on-disk edit of its repository is refused', async t => {
+  it('Scenario: Given a file whose token was encrypted without associated data, when it is loaded and saved once, then a later on-disk edit of its repository alone (without the old ciphertext) is refused', async t => {
     const { directory, id } = legacyStore(t);
     createManagementStore(directory).save();
     editSaved(directory, connections => {

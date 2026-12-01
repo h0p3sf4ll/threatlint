@@ -4,9 +4,11 @@
  * Jira Cloud as an Issue-management tracker adapter. Its contract is documented above the ADAPTERS
  * table in ./registry.cjs. A Jira Cloud site is any HTTPS *.atlassian.net origin, which is exactly what
  * saving a Jira connection accepts; every use runs the save-time site rule again on the stored row
- * (checkStored). That rule alone admits any atlassian.net site: the token is bound to the row's own
- * saved site by the store, which encrypts it with the row's id, provider, kind and destination fields
- * as associated data (tokenBinding in ../integration-management.cjs).
+ * (checkStored). That rule alone admits any atlassian.net site: a token saved by this build is bound to
+ * the row's own saved site by the store, which encrypts it with the row's id, provider, kind and
+ * destination fields as associated data (tokenBinding in ../integration-management.cjs). A ciphertext
+ * saved before binding still decrypts for any row, so it does not pin the site, until the owner decides
+ * on a one-way key migration.
  */
 const { HttpError } = require('../http.cjs');
 const { PAGE_SIZE, httpsHost, text, input, segment, ticketRow, frozen } = require('./shared.cjs');
