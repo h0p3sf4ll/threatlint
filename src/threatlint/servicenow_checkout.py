@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import json
 import os
 import re
@@ -174,63 +173,13 @@ def run_tool(name: str, args: list[str], timeout: int = 60) -> str:
 
 def git_credential(scm: str, organization: str = "", *, run_tool) -> tuple[str, str]:
     """Resolve provider-scoped credentials without putting them into clone URLs."""
-    if scm == "azure-devops":
-        from threatlint.ado_login import load
+    from threatlint.scm import registry  # noqa: PLC0415 - kept off the CLI start-up path
 
-        pat, source = load(organization) if organization else load()
-        if pat:
-            return "Basic " + base64.b64encode(f":{pat}".encode()).decode(), source
-        token = run_tool(
-            "az",
-            [
-                "account",
-                "get-access-token",
-                "--resource",
-                "499b84ac-1321-427f-aa17-267ca6975798",
-                "--query",
-                "accessToken",
-                "-o",
-                "tsv",
-            ],
-        )
-        if token:
-            return f"Bearer {token}", "az login"
-        pat, source = load()
-        return (
-            ("Basic " + base64.b64encode(f":{pat}".encode()).decode(), source) if pat else ("", "")
-        )
-    if scm in ("bitbucket", "bitbucket-server"):
-        from threatlint import bitbucket_login  # noqa: PLC0415
-
-        token, email, source = (
-            bitbucket_login.load(scm, workspace=organization)
-            if scm == "bitbucket"
-            else bitbucket_login.load(scm, base_url=organization)
-        )
-        return (
-            (bitbucket_login.authorization(scm, token, email, git=True), source)
-            if token
-            else ("", "")
-        )
-    if scm == "gitlab":
-        from threatlint import gitlab_login  # noqa: PLC0415
-
-        token, source = gitlab_login.load(
-            organization
-        )  # The target's normalized instance base URL.
-        return (gitlab_login.authorization(token, git=True), source) if token else ("", "")
-    if scm not in ("github", "git"):
-        # Unknown or misspelled: no provider's credential is read for it. 'git' is dast's generic https Git,
-        # which uses the GitHub credential with a header scoped to the configured GitHub host.
-        return "", ""
-    from threatlint.github_repository import token as github_token
-
-    token, source = github_token()
-    return (
-        ("Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode(), source)
-        if token
-        else ("", "")
-    )
+    # 'git' is dast's generic https Git: the GitHub credential, its header scoped to the configured GitHub host.
+    spec = registry.find("github" if scm == "git" else scm)
+    if spec is None:
+        return "", ""  # Unknown or misspelled: no provider's credential is read for it.
+    return spec.credential(organization, run_tool=run_tool)
 
 
 def repository_target(context: dict[str, str], *, error_type) -> dict[str, str]:
