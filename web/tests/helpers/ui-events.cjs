@@ -1,0 +1,417 @@
+'use strict';
+
+/**
+ * Static reader for the Workbench front end's threatlint:* document events, and the check that
+ * holds web/tests/ui-events.json to the code. Pure functions over source text: the caller reads
+ * the files. Scripts are parsed with acorn as classic scripts, the way index.html loads them.
+ *
+ * A site is a literal name in one of three positions: document.dispatchEvent(new
+ * CustomEvent(name, init)), document.addEventListener(name, ...), or a call to a relay the
+ * catalogue declares for that file (relay(name, detail)). Any other threatlint: literal, a name
+ * built at run time, or a site on another receiver is a problem. Only names, files, top-level
+ * detail keys and the bubbles flag are read; what listeners do with the detail is not.
+ */
+
+const acorn = require('acorn');
+
+const CATALOGUE = 'web/tests/ui-events.json';
+const PREFIX = 'threatlint:';
+const EVENT_NAME = /^threatlint:[a-z][a-z0-9-]*$/;
+const CHECK_KINDS = ['input-validation', 'ui-hint'];
+
+function parse(source) {
+  return acorn.parse(source, {
+    ecmaVersion: 'latest',
+    sourceType: 'script',
+    allowHashBang: true,
+    locations: true,
+  });
+}
+
+/** Calls visit(node, ancestors) for every node, ancestors nearest last. */
+function walk(root, visit) {
+  const ancestors = [];
+  const step = node => {
+    visit(node, ancestors);
+    ancestors.push(node);
+    for (const key of Object.keys(node)) {
+      if (key === 'loc') continue;
+      const value = node[key];
+      for (const child of Array.isArray(value) ? value : [value]) {
+        if (child && typeof child.type === 'string') step(child);
+      }
+    }
+    ancestors.pop();
+  };
+  step(root);
+}
+
+/** The text of a string literal or of a template with no expressions, else null. */
+function staticText(node) {
+  if (node?.type === 'Literal' && typeof node.value === 'string') return node.value;
+  if (node?.type === 'TemplateLiteral' && node.expressions.length === 0) {
+    return node.quasis[0].value.cooked;
+  }
+  return null;
+}
+
+const isDocument = node => node?.type === 'Identifier' && node.name === 'document';
+const propertyName = node =>
+  node.computed ? staticText(node.property) : node.property?.name || null;
+const isMethod = (node, name) =>
+  node?.type === 'CallExpression' &&
+  node.callee.type === 'MemberExpression' &&
+  propertyName(node.callee) === name;
+const keyName = property =>
+  property.computed ? staticText(property.key) : (property.key.name ?? String(property.key.value));
+
+/** The detail of a dispatch: none, an object literal's top-level keys, or opaque. */
+function describeDetail(node) {
+  if (!node) return { kind: 'none', keys: [], spread: false };
+  if (
+    node.type === 'CallExpression' &&
+    node.callee.type === 'MemberExpression' &&
+    node.callee.object.name === 'Object' &&
+    propertyName(node.callee) === 'freeze'
+  ) {
+    return describeDetail(node.arguments[0]);
+  }
+  if (node.type !== 'ObjectExpression') return { kind: 'opaque', keys: [], spread: false };
+  const keys = new Set();
+  let spread = false;
+  for (const property of node.properties) {
+    const name = property.type === 'Property' ? keyName(property) : null;
+    if (name === null) spread = true;
+    else keys.add(name);
+  }
+  return { kind: 'object', keys: [...keys].sort(), spread };
+}
+
+/** Reads the init object of new CustomEvent(name, init): its detail and its bubbles flag. */
+function readInit(init) {
+  if (!init) return { detail: describeDetail(null), bubbles: false };
+  if (init.type !== 'ObjectExpression') return { problem: 'its init is not an object literal' };
+  const find = name =>
+    init.properties.find(item => item.type === 'Property' && keyName(item) === name);
+  const bubbles = find('bubbles');
+  if (bubbles && typeof bubbles.value.value !== 'boolean') {
+    return { problem: 'its bubbles flag is not a literal' };
+  }
+  return { detail: describeDetail(find('detail')?.value), bubbles: bubbles?.value.value === true };
+}
+
+/** The name a function node is bound to: a declaration or a const/let/var initializer. */
+function boundName(node, parent) {
+  if (node.type === 'FunctionDeclaration') return node.id?.name || null;
+  if (parent?.type === 'VariableDeclarator' && parent.init === node) return parent.id.name;
+  return null;
+}
+
+const isFunction = node =>
+  ['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'].includes(node?.type);
+
+/**
+ * Scans one front-end script. options.relays names the functions in this file that dispatch
+ * their first argument as the event name with their second as the detail.
+ * Returns { sites, problems }.
+ */
+function scanScript(source, file, { relays = [] } = {}) {
+  const sites = [];
+  const problems = [];
+  let tree;
+  try {
+    tree = parse(source);
+  } catch (error) {
+    return { sites, problems: [`${file}: could not be parsed (${error.message})`] };
+  }
+  const defined = new Set();
+  const at = node => `${file}:${node.loc.start.line}`;
+  walk(tree, (node, ancestors) => {
+    const parent = ancestors.at(-1);
+    if (isFunction(node)) {
+      const name = boundName(node, parent);
+      if (relays.includes(name)) defined.add(name);
+      return;
+    }
+    const insideRelay = () =>
+      ancestors.some(
+        (item, index) => isFunction(item) && relays.includes(boundName(item, ancestors[index - 1])),
+      );
+    if (node.type === 'NewExpression' && node.callee.name === 'CustomEvent') {
+      if (staticText(node.arguments[0]) === null && !insideRelay()) {
+        problems.push(`${at(node)} builds a CustomEvent with a dynamic event name`);
+      }
+      return;
+    }
+    if (node.type === 'TemplateLiteral' && node.expressions.length > 0) {
+      if (node.quasis[0].value.cooked.startsWith(PREFIX)) {
+        problems.push(`${at(node)} builds a dynamic event name from a template`);
+      }
+      return;
+    }
+    if (node.type === 'BinaryExpression' && node.operator === '+') {
+      if (staticText(node.left)?.startsWith(PREFIX)) {
+        problems.push(`${at(node)} builds a dynamic event name by concatenation`);
+      }
+      return;
+    }
+    const name = staticText(node);
+    if (name === null || !name.startsWith(PREFIX)) return;
+    if (parent?.type === 'BinaryExpression' || parent?.type === 'TemplateLiteral') return;
+    const grand = ancestors.at(-2);
+    const first = list => list?.[0] === node;
+    const site = (role, extra) =>
+      sites.push({ name, file, line: node.loc.start.line, role, ...extra });
+    if (
+      parent?.type === 'NewExpression' &&
+      parent.callee.name === 'CustomEvent' &&
+      first(parent.arguments)
+    ) {
+      const onDocument =
+        isMethod(grand, 'dispatchEvent') &&
+        grand.arguments[0] === parent &&
+        isDocument(grand.callee.object);
+      if (!onDocument) {
+        problems.push(`${at(node)} dispatches ${name} not on document`);
+        return;
+      }
+      const init = readInit(parent.arguments[1]);
+      if (init.problem) problems.push(`${at(node)} dispatches ${name}, but ${init.problem}`);
+      else site('dispatch', { detail: init.detail, bubbles: init.bubbles });
+      return;
+    }
+    if (isMethod(parent, 'addEventListener') && first(parent.arguments)) {
+      if (isDocument(parent.callee.object)) site('listen', {});
+      else problems.push(`${at(node)} listens for ${name} not on document`);
+      return;
+    }
+    if (
+      parent?.type === 'CallExpression' &&
+      parent.callee.type === 'Identifier' &&
+      relays.includes(parent.callee.name) &&
+      first(parent.arguments)
+    ) {
+      site('dispatch', { detail: describeDetail(parent.arguments[1]), bubbles: false });
+      return;
+    }
+    problems.push(
+      `${at(node)} uses ${name} in a position that is neither a dispatch nor a listen on ` +
+        `document: dispatch it with document.dispatchEvent(new CustomEvent(...)), or declare ` +
+        `the helper under "relays" in ${CATALOGUE}`,
+    );
+  });
+  for (const relay of relays) {
+    if (!defined.has(relay)) {
+      problems.push(`${file}: relay "${relay}" is declared in ${CATALOGUE} but not defined`);
+    }
+  }
+  return { sites, problems };
+}
+
+/** Desktop IPC channel names: every string literal that is a whole threatlint:name. */
+function scanIpc(source, file) {
+  const channels = [];
+  walk(parse(source), node => {
+    const name = staticText(node);
+    if (name !== null && EVENT_NAME.test(name)) {
+      channels.push({ name, file, line: node.loc.start.line });
+    }
+  });
+  return channels;
+}
+
+const json = list => JSON.stringify(list);
+const sorted = list => [...list].sort();
+const unique = list => sorted(new Set(list));
+const where = sites => sites.map(site => `${site.file}:${site.line}`).join(', ');
+
+function checkFiles(name, entry, field, verb, sites, problems) {
+  const declared = Array.isArray(entry[field]) ? entry[field] : [];
+  if (json(declared) !== json(sorted(declared))) {
+    problems.push(`${name}: "${field}" must be sorted in ${CATALOGUE}`);
+  }
+  const found = unique(sites.map(site => site.file));
+  if (json(unique(declared)) !== json(found)) {
+    problems.push(
+      `${name}: "${field}" is ${json(declared)} in ${CATALOGUE}, but the code ${verb} ` +
+        `${json(found)}${sites.length ? ` (${where(sites)})` : ''}: set "${field}" to ${json(found)}`,
+    );
+  }
+}
+
+function checkDetail(name, entry, dispatches, problems) {
+  const detail = entry.detail;
+  const edit = `edit the "detail" of ${name} in ${CATALOGUE} or the dispatch`;
+  if (detail === null) {
+    for (const site of dispatches) {
+      if (site.detail.kind !== 'none') {
+        problems.push(
+          `${site.file}:${site.line} sends a detail with ${name}, whose entry has none: ${edit}`,
+        );
+      }
+    }
+    return;
+  }
+  if (detail && typeof detail === 'object' && '$passThrough' in detail) {
+    for (const site of dispatches) {
+      if (site.detail.kind === 'object') {
+        problems.push(
+          `${site.file}:${site.line} sends an object literal with ${name}, whose entry is ` +
+            `$passThrough: list its keys instead, or ${edit}`,
+        );
+      } else if (site.detail.kind === 'none') {
+        problems.push(`${site.file}:${site.line} sends no detail with ${name}: ${edit}`);
+      }
+    }
+    return;
+  }
+  const declared = Object.keys(detail || {});
+  const sent = new Set();
+  let spread = false;
+  for (const site of dispatches) {
+    if (site.detail.kind !== 'object') {
+      problems.push(
+        `${site.file}:${site.line} sends ${site.detail.kind === 'none' ? 'no detail' : 'an opaque detail'} ` +
+          `with ${name}, whose entry lists keys: ${edit}`,
+      );
+      continue;
+    }
+    spread ||= site.detail.spread;
+    for (const key of site.detail.keys) {
+      sent.add(key);
+      if (!declared.includes(key)) {
+        problems.push(
+          `${site.file}:${site.line} sends key "${key}" in ${name}, which is not declared: ${edit}`,
+        );
+      }
+    }
+  }
+  if (!spread) {
+    for (const key of declared) {
+      if (!sent.has(key)) {
+        problems.push(
+          `${name} declares detail key "${key}", which no dispatch site sends: ${edit}`,
+        );
+      }
+    }
+  }
+}
+
+function checkPins(name, entry, tests, problems) {
+  for (const file of entry.pinnedBy || []) {
+    if (!Object.hasOwn(tests.names, file)) {
+      problems.push(`${name}: pinnedBy names ${file}, which does not exist in web/tests`);
+    } else if (!tests.names[file].includes(name)) {
+      problems.push(`${name}: pinnedBy names ${file}, but ${file} never names ${name}`);
+    }
+  }
+  for (const item of entry.listenerChecks || []) {
+    if (!CHECK_KINDS.includes(item.kind)) {
+      problems.push(
+        `${name}: check "${item.check}" has kind "${item.kind}"; use ${CHECK_KINDS.join(' or ')}`,
+      );
+    } else if (item.kind === 'ui-hint' && !item.server) {
+      problems.push(
+        `${name}: ui-hint check "${item.check}" must name the server route that enforces it`,
+      );
+    } else if (item.kind === 'input-validation') {
+      const pin = item.pinnedBy || {};
+      const text = tests.text[pin.file];
+      if (typeof text !== 'string' || !pin.scenario || !text.includes(pin.scenario)) {
+        problems.push(
+          `${name}: input-validation check "${item.check}" names scenario "${pin.scenario}" in ` +
+            `${pin.file}, which was not found: point pinnedBy at a scenario that pins it`,
+        );
+      }
+    }
+  }
+}
+
+function checkIpc(catalogue, ipc, problems) {
+  const channels = catalogue.ipcChannels || {};
+  const used = new Map();
+  for (const item of ipc) if (!used.has(item.name)) used.set(item.name, item);
+  for (const [name, item] of used) {
+    if (!Object.hasOwn(channels, name)) {
+      problems.push(
+        `${item.file}:${item.line} uses IPC channel ${name}: add it to "ipcChannels" in ${CATALOGUE}`,
+      );
+    }
+  }
+  for (const name of Object.keys(channels)) {
+    if (!used.has(name)) {
+      problems.push(
+        `"ipcChannels" lists ${name}, which no desktop file uses: remove it from ${CATALOGUE}`,
+      );
+    }
+    const entry = catalogue.events?.[name];
+    if (entry && !entry.ipc) {
+      problems.push(
+        `${name} is also a desktop IPC channel: give its entry an "ipc" note in ${CATALOGUE} ` +
+          'saying that the two only share a name',
+      );
+    }
+  }
+}
+
+/**
+ * Holds the catalogue to the code. found: { scans: scanScript results, ipc: scanIpc results,
+ * tests: { names: { file: [event names] }, text: { file: source } } }. Returns problem lines,
+ * each naming the file:line or entry and what to edit.
+ */
+function checkCatalogue(catalogue, { scans, ipc = [], tests = { names: {}, text: {} } }) {
+  const problems = scans.flatMap(scan => scan.problems);
+  const events = catalogue.events || {};
+  const names = Object.keys(events);
+  if (json(names) !== json(sorted(names))) {
+    problems.push(`"events" must be in alphabetical order in ${CATALOGUE}`);
+  }
+  const byName = new Map();
+  for (const site of scans.flatMap(scan => scan.sites)) {
+    if (!byName.has(site.name)) byName.set(site.name, []);
+    byName.get(site.name).push(site);
+  }
+  for (const [name, sites] of byName) {
+    if (Object.hasOwn(events, name)) continue;
+    for (const site of sites) {
+      problems.push(
+        `${site.file}:${site.line} ${site.role === 'dispatch' ? 'dispatches' : 'listens for'} ` +
+          `${name}, which is not catalogued: add an entry for it under "events" in ${CATALOGUE}`,
+      );
+    }
+  }
+  for (const name of names) {
+    const entry = events[name];
+    const sites = byName.get(name) || [];
+    const dispatches = sites.filter(site => site.role === 'dispatch');
+    const listens = sites.filter(site => site.role === 'listen');
+    if (!dispatches.length)
+      problems.push(`${name} is never dispatched: remove its entry or the event`);
+    if (!listens.length) problems.push(`${name} is never heard: remove its entry or the event`);
+    checkFiles(name, entry, 'dispatchers', 'dispatches it from', dispatches, problems);
+    checkFiles(name, entry, 'listeners', 'listens for it in', listens, problems);
+    checkDetail(name, entry, dispatches, problems);
+    for (const site of dispatches) {
+      if (site.bubbles !== (entry.bubbles === true)) {
+        problems.push(
+          `${site.file}:${site.line} dispatches ${name} with bubbles ${site.bubbles}: set ` +
+            `"bubbles" to ${site.bubbles} in ${CATALOGUE} or change the dispatch`,
+        );
+      }
+    }
+    checkPins(name, entry, tests, problems);
+  }
+  checkIpc(catalogue, ipc, problems);
+  return problems;
+}
+
+module.exports = {
+  CATALOGUE,
+  EVENT_NAME,
+  checkCatalogue,
+  parse,
+  scanIpc,
+  scanScript,
+  staticText,
+  walk,
+};

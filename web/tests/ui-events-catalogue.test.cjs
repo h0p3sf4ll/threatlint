@@ -1,0 +1,359 @@
+'use strict';
+
+// The Workbench front end's threatlint:* document events are documented in
+// web/tests/ui-events.json. These scenarios specify the static scanner that reads the scripts
+// and the check that holds the catalogue to the code.
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { checkCatalogue, scanScript } = require('./helpers/ui-events.cjs');
+
+const only = (source, options) => scanScript(source, 'page.js', options);
+
+describe('Feature: the scanner finds threatlint dispatch and listen sites on document', () => {
+  it(
+    'Scenario: Given a dispatch with an object detail, when scanned, then one dispatch site ' +
+      'records its top-level keys and bubbles false',
+    () => {
+      const scan = only(
+        "document.dispatchEvent(new CustomEvent('threatlint:x', { detail: { a: 1, b } }));",
+      );
+      assert.deepEqual(scan.problems, []);
+      assert.deepEqual(scan.sites, [
+        {
+          name: 'threatlint:x',
+          file: 'page.js',
+          line: 1,
+          role: 'dispatch',
+          detail: { kind: 'object', keys: ['a', 'b'], spread: false },
+          bubbles: false,
+        },
+      ]);
+    },
+  );
+
+  it('Scenario: Given an init with bubbles true, when scanned, then the site bubbles', () => {
+    const scan = only(
+      "document.dispatchEvent(new CustomEvent('threatlint:x', { bubbles: true, detail: {} }));",
+    );
+    assert.equal(scan.sites[0].bubbles, true);
+  });
+
+  it(
+    'Scenario: Given no init, an identifier detail, a frozen object and a spread, when ' +
+      'scanned, then the details read none, opaque, the frozen keys and a spread',
+    () => {
+      const scan = only(
+        [
+          "document.dispatchEvent(new CustomEvent('threatlint:a'));",
+          "document.dispatchEvent(new CustomEvent('threatlint:b', { detail: job }));",
+          "document.dispatchEvent(new CustomEvent('threatlint:c', { detail: Object.freeze({ k }) }));",
+          "document.dispatchEvent(new CustomEvent('threatlint:d', { detail: { ...rest, k: 1 } }));",
+        ].join('\n'),
+      );
+      assert.deepEqual(scan.problems, []);
+      assert.deepEqual(
+        scan.sites.map(site => site.detail),
+        [
+          { kind: 'none', keys: [], spread: false },
+          { kind: 'opaque', keys: [], spread: false },
+          { kind: 'object', keys: ['k'], spread: false },
+          { kind: 'object', keys: ['k'], spread: true },
+        ],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a declared relay, when it is called with a literal name, then the call ' +
+      'is a dispatch whose detail is its second argument',
+    () => {
+      const source = [
+        'const emit = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }));',
+        "emit('threatlint:x', { a: 1 });",
+      ].join('\n');
+      const scan = only(source, { relays: ['emit'] });
+      assert.deepEqual(scan.problems, []);
+      assert.deepEqual(
+        scan.sites.map(site => [site.name, site.line, site.role, site.detail.keys]),
+        [['threatlint:x', 2, 'dispatch', ['a']]],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given the same relay call with no relay declared, when scanned, then the ' +
+      'literal is reported as an unclassified use and so is the relay body',
+    () => {
+      const source = [
+        'const emit = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }));',
+        "emit('threatlint:x', { a: 1 });",
+      ].join('\n');
+      const scan = only(source);
+      assert.deepEqual(scan.sites, []);
+      assert.equal(scan.problems.length, 2);
+      assert.match(scan.problems[0], /^page\.js:1 .*dynamic event name/);
+      assert.match(scan.problems[1], /^page\.js:2 .*threatlint:x.*neither a dispatch nor a listen/);
+    },
+  );
+
+  it('Scenario: Given a declared relay that the file does not define, then a problem', () => {
+    const scan = only("emit('threatlint:x');", { relays: ['emit'] });
+    assert.ok(scan.problems.some(problem => /relay "emit" .*not defined/.test(problem)));
+  });
+
+  it('Scenario: Given a listener on document, when scanned, then one listen site', () => {
+    const scan = only("document.addEventListener('threatlint:x', event => event.detail.a);");
+    assert.deepEqual(scan.problems, []);
+    assert.deepEqual(
+      scan.sites.map(site => [site.name, site.role]),
+      [['threatlint:x', 'listen']],
+    );
+  });
+
+  it(
+    'Scenario: Given a window listener or a dispatch on an element, when scanned, then each ' +
+      'is reported as not on document',
+    () => {
+      const scan = only(
+        [
+          "window.addEventListener('threatlint:x', f);",
+          "node.dispatchEvent(new CustomEvent('threatlint:x'));",
+        ].join('\n'),
+      );
+      assert.deepEqual(scan.sites, []);
+      assert.equal(scan.problems.length, 2);
+      for (const problem of scan.problems) assert.match(problem, /not on document/);
+    },
+  );
+
+  it(
+    'Scenario: Given names built by concatenation, by a template or passed as a variable, ' +
+      'when scanned, then each is reported as a dynamic event name',
+    () => {
+      const scan = only(
+        [
+          "document.addEventListener('threatlint:' + name, f);",
+          'document.addEventListener(`threatlint:${name}`, f);',
+          'document.dispatchEvent(new CustomEvent(name));',
+        ].join('\n'),
+      );
+      assert.deepEqual(scan.sites, []);
+      assert.deepEqual(
+        scan.problems.map(problem => /^page\.js:(\d+) .*dynamic event name/.exec(problem)?.[1]),
+        ['1', '2', '3'],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a threatlint literal in any other position, when scanned, then it is ' +
+      'reported as unclassified',
+    () => {
+      const scan = only("const names = ['threatlint:x'];");
+      assert.equal(scan.problems.length, 1);
+      assert.match(scan.problems[0], /neither a dispatch nor a listen/);
+    },
+  );
+
+  it('Scenario: Given text that is not JavaScript, when scanned, then one parse problem', () => {
+    const scan = only('document.addEventListener(');
+    assert.deepEqual(scan.sites, []);
+    assert.match(scan.problems[0], /^page\.js: could not be parsed/);
+  });
+});
+
+// A catalogue with one documented event, and the sites of code that matches it.
+function fixture() {
+  const catalogue = {
+    relays: {},
+    ipcChannels: {},
+    events: {
+      'threatlint:x': {
+        kind: 'notice',
+        summary: 'Something happened.',
+        dispatchers: ['a.js'],
+        listeners: ['b.js'],
+        detail: { id: 'The id.' },
+        bubbles: false,
+        pinnedBy: ['x.test.cjs'],
+      },
+    },
+  };
+  const scans = [
+    scanScript(
+      "document.dispatchEvent(new CustomEvent('threatlint:x', { detail: { id } }));",
+      'a.js',
+    ),
+    scanScript("document.addEventListener('threatlint:x', event => event.detail.id);", 'b.js'),
+  ];
+  const tests = { names: { 'x.test.cjs': ['threatlint:x'] }, text: { 'x.test.cjs': '' } };
+  return { catalogue, scans, tests };
+}
+
+const check = ({ catalogue, scans, tests, ipc = [] }) =>
+  checkCatalogue(catalogue, { scans, ipc, tests });
+
+describe('Feature: the catalogue check names the entry and the file to edit', () => {
+  it('Scenario: Given code and catalogue that agree, when checked, then no problem', () => {
+    assert.deepEqual(check(fixture()), []);
+  });
+
+  it(
+    'Scenario: Given code dispatching a name with no entry, when checked, then the problem ' +
+      'names file:line and says to add it',
+    () => {
+      const f = fixture();
+      f.scans.push(scanScript("document.dispatchEvent(new CustomEvent('threatlint:y'));", 'c.js'));
+      const problems = check(f);
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /^c\.js:1 dispatches threatlint:y/);
+      assert.match(
+        problems[0],
+        /add an entry for it under "events" in web\/tests\/ui-events\.json/,
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a dispatch from a file the entry does not list, when checked, then the ' +
+      'problem shows the files found next to the files declared',
+    () => {
+      const f = fixture();
+      f.scans[0] = scanScript(
+        "document.dispatchEvent(new CustomEvent('threatlint:x', { detail: { id } }));",
+        'moved.js',
+      );
+      const problems = check(f);
+      assert.deepEqual(problems, [
+        'threatlint:x: "dispatchers" is ["a.js"] in web/tests/ui-events.json, but the code ' +
+          'dispatches it from ["moved.js"] (moved.js:1): set "dispatchers" to ["moved.js"]',
+      ]);
+    },
+  );
+
+  it('Scenario: Given a listener in an undeclared file, when checked, then a problem', () => {
+    const f = fixture();
+    f.scans.push(scanScript("document.addEventListener('threatlint:x', f);", 'c.js'));
+    const problems = check(f);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /"listeners" is \["b\.js"\].*set "listeners" to \["b\.js","c\.js"\]/);
+  });
+
+  it(
+    'Scenario: Given an entry that nothing dispatches or hears, when checked, then a ' +
+      'problem says so',
+    () => {
+      const f = fixture();
+      f.scans = [];
+      const problems = check(f).join('\n');
+      assert.match(problems, /threatlint:x is never dispatched/);
+      assert.match(problems, /threatlint:x is never heard/);
+    },
+  );
+
+  it(
+    'Scenario: Given details that disagree with the entry, when checked, then each ' +
+      'undeclared, unsent, unexpected or literal detail is a problem',
+    () => {
+      const sending = detail =>
+        scanScript(
+          `document.dispatchEvent(new CustomEvent('threatlint:x', { detail: ${detail} }));`,
+          'a.js',
+        );
+      const f = fixture();
+      f.scans[0] = sending('{ id, extra }');
+      assert.match(check(f).join('\n'), /a\.js:1 sends key "extra" in threatlint:x/);
+      f.scans[0] = sending('{}');
+      assert.match(check(f).join('\n'), /declares detail key "id", which no dispatch site sends/);
+      f.catalogue.events['threatlint:x'].detail = null;
+      assert.match(check(f).join('\n'), /a\.js:1 sends a detail with threatlint:x/);
+      f.catalogue.events['threatlint:x'].detail = { $passThrough: 'The job.' };
+      f.scans[0] = sending('{ id }');
+      assert.match(check(f).join('\n'), /a\.js:1 sends an object literal.*\$passThrough/);
+      f.catalogue.events['threatlint:x'].detail = { id: 'The id.' };
+      f.scans[0] = sending('job');
+      assert.match(check(f).join('\n'), /a\.js:1 sends an opaque detail/);
+    },
+  );
+
+  it('Scenario: Given a bubbles flag that differs from the entry, when checked, then a problem', () => {
+    const f = fixture();
+    f.scans[0] = scanScript(
+      "document.dispatchEvent(new CustomEvent('threatlint:x', { bubbles: true, detail: { id } }));",
+      'a.js',
+    );
+    assert.match(check(f).join('\n'), /a\.js:1 dispatches threatlint:x with bubbles true/);
+  });
+
+  it(
+    'Scenario: Given pinnedBy naming a missing test or one that never names the event, when ' +
+      'checked, then each is a problem',
+    () => {
+      const f = fixture();
+      f.catalogue.events['threatlint:x'].pinnedBy = ['gone.test.cjs'];
+      assert.match(check(f).join('\n'), /pinnedBy names gone\.test\.cjs, which does not exist/);
+      f.tests.names['gone.test.cjs'] = ['threatlint:other'];
+      assert.match(check(f).join('\n'), /gone\.test\.cjs never names threatlint:x/);
+    },
+  );
+
+  it(
+    'Scenario: Given listener checks, when an input validation has no pinning scenario, a UI ' +
+      'hint names no server route or a kind is unknown, then each is a problem',
+    () => {
+      const f = fixture();
+      const entry = f.catalogue.events['threatlint:x'];
+      entry.listenerChecks = [
+        { kind: 'input-validation', check: 'A', pinnedBy: { file: 'x.test.cjs', scenario: 'Q' } },
+        { kind: 'ui-hint', check: 'B' },
+        { kind: 'security-control', check: 'C' },
+      ];
+      const problems = check(f).join('\n');
+      assert.match(problems, /input-validation check "A" .*scenario "Q" .*not found/);
+      assert.match(problems, /ui-hint check "B" must name the server route/);
+      assert.match(problems, /check "C" has kind "security-control"/);
+      f.tests.text['x.test.cjs'] = 'it(Q)';
+      entry.listenerChecks = [
+        { kind: 'input-validation', check: 'A', pinnedBy: { file: 'x.test.cjs', scenario: 'Q' } },
+        { kind: 'ui-hint', check: 'B', server: 'POST /api/run' },
+      ];
+      assert.deepEqual(check(f), []);
+    },
+  );
+
+  it(
+    'Scenario: Given unsorted file lists or entries out of order, when checked, then a problem ' +
+      'asks for sorted order',
+    () => {
+      const f = fixture();
+      f.catalogue.events['threatlint:x'].listeners = ['c.js', 'b.js'];
+      f.scans.push(scanScript("document.addEventListener('threatlint:x', f);", 'c.js'));
+      assert.match(check(f).join('\n'), /"listeners" must be sorted/);
+      f.catalogue.events = { 'threatlint:z': {}, ...f.catalogue.events };
+      assert.match(check(f).join('\n'), /"events" must be in alphabetical order/);
+    },
+  );
+
+  it(
+    'Scenario: Given a desktop IPC channel that shares a DOM event name, when checked, then ' +
+      'the entry must say so, and the channel list must match the desktop code',
+    () => {
+      const f = fixture();
+      f.catalogue.ipcChannels = { 'threatlint:x': 'The menu asks for the picker.' };
+      const ipc = [{ name: 'threatlint:x', file: 'main.cjs', line: 3 }];
+      assert.match(
+        check({ ...f, ipc }).join('\n'),
+        /threatlint:x is also a desktop IPC channel: give its entry an "ipc" note/,
+      );
+      f.catalogue.events['threatlint:x'].ipc = 'Shares the name; the IPC path never uses it.';
+      assert.deepEqual(check({ ...f, ipc }), []);
+      const extra = [...ipc, { name: 'threatlint:pick', file: 'preload.cjs', line: 9 }];
+      assert.match(
+        check({ ...f, ipc: extra }).join('\n'),
+        /preload\.cjs:9 uses IPC channel threatlint:pick.*add it to "ipcChannels"/,
+      );
+      assert.match(check(f).join('\n'), /"ipcChannels" lists threatlint:x, which no desktop/);
+    },
+  );
+});
