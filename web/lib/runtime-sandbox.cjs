@@ -39,6 +39,17 @@ function scopeSecrets(scope) {
 const withoutSecrets = (text, secrets) =>
   secrets.reduce((value, secret) => value.split(secret).join(REDACTED), String(text ?? ''));
 
+/** value with the secrets replaced inside its string values; keys, numbers and booleans are kept as they are. */
+function redactValues(value, secrets) {
+  if (typeof value === 'string') return withoutSecrets(value, secrets);
+  if (Array.isArray(value)) return value.map(item => redactValues(item, secrets));
+  if (value && typeof value === 'object')
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, redactValues(item, secrets)]),
+    );
+  return value;
+}
+
 function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn }) {
   const scans = new Map(),
     children = new Map();
@@ -49,14 +60,7 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
     // Secrets are replaced inside string values only, so a short credential or one equal to a key ('1',
     // 'status') cannot rewrite numbers, booleans or the keys this function reads.
     const secrets = scopeSecrets(scope);
-    const redact = value =>
-      typeof value === 'string'
-        ? withoutSecrets(value, secrets)
-        : Array.isArray(value)
-          ? value.map(redact)
-          : value && typeof value === 'object'
-            ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redact(item)]))
-            : value;
+    const redact = value => redactValues(value, secrets);
     // The raw identities key the observed responses by the scope's own path and label, which the lookups
     // below read; a credential that also appears in a path or label would otherwise make every lookup miss.
     const identities = result.identities;
