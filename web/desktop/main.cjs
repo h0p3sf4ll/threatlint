@@ -7,6 +7,7 @@ const { watch, readFileSync, appendFileSync } = require('node:fs');
 const { createSplash, updateOnLaunch } = require('./updater.cjs');
 const { adoptUserPath } = require('./user-path.cjs');
 const { clearAssetCaches } = require('./update-source.cjs');
+const { withinOrigin } = require('./security-policy.cjs');
 
 let mainWindow;
 let workbench;
@@ -94,7 +95,7 @@ async function createWindow() {
     return { action: 'deny' };
   });
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(`${origin}/`)) event.preventDefault();
+    if (!withinOrigin(url, origin)) event.preventDefault();
   });
   mainWindow.webContents.on('will-attach-webview', event => event.preventDefault());
   mainWindow.once('ready-to-show', () => {

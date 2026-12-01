@@ -227,6 +227,8 @@ async function startMain(
       },
     },
     './user-path.cjs': { adoptUserPath: () => state.events.push('adoptUserPath') },
+    // The real policy, never a fake: these scenarios prove the rules main.cjs applies.
+    './security-policy.cjs': require('../desktop/security-policy.cjs'),
     './update-source.cjs': {
       clearAssetCaches: async target => {
         state.events.push('clearCaches');
