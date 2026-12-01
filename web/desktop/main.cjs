@@ -7,7 +7,12 @@ const { watch, readFileSync, appendFileSync } = require('node:fs');
 const { createSplash, updateOnLaunch } = require('./updater.cjs');
 const { adoptUserPath } = require('./user-path.cjs');
 const { clearAssetCaches } = require('./update-source.cjs');
-const { withinOrigin } = require('./security-policy.cjs');
+const {
+  withinOrigin,
+  FINDINGS_EXTENSIONS,
+  FINDINGS_MAX_BYTES,
+  FINDINGS_NAME,
+} = require('./security-policy.cjs');
 
 let mainWindow;
 let workbench;
@@ -157,13 +162,14 @@ function registerIpc() {
     const result = await dialog.showOpenDialog(mainWindow, {
       title: 'Attach scanner findings',
       properties: ['openFile'],
-      filters: [{ name: 'Security findings', extensions: ['sarif', 'json', 'md', 'txt'] }],
+      filters: [{ name: 'Security findings', extensions: [...FINDINGS_EXTENSIONS] }],
     });
     if (result.canceled) return null;
     const filename = result.filePaths[0];
-    if (!/\.(sarif|json|md|txt)$/i.test(filename)) throw new Error('Unsupported findings file');
+    // The name check comes first, so a refused file is never stat-ed or read.
+    if (!FINDINGS_NAME.test(filename)) throw new Error('Unsupported findings file');
     const stats = await fs.stat(filename);
-    if (!stats.isFile() || stats.size > 5 * 1024 * 1024)
+    if (!stats.isFile() || stats.size > FINDINGS_MAX_BYTES)
       throw new Error('Choose a findings file smaller than 5 MB');
     return { name: path.basename(filename), content: await fs.readFile(filename, 'utf8') };
   });
