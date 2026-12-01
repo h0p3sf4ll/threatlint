@@ -182,7 +182,7 @@ const PROFILES = new Set(['local', 'hosted', 'login']);
 
 /**
  * createSite({ files, vendor, fixtures, profile, csp }) -> { answer, foreign, unrouted }.
- * fixtures: { api: { 'GET /api/x': value | { status, body } }, auth: { ...same for /auth } }.
+ * fixtures: { api: { 'GET /api/x': value | { $status, body } }, auth: { ...same for /auth } }.
  * answer({ method, url }) returns { status, headers, body } or { abort: reason }.
  */
 function createSite({ files, vendor, fixtures, profile = 'local', csp }) {
