@@ -1,10 +1,14 @@
 """The ServiceNow identity check and the URLs that carry an identifier.
 
-is_sys_id is the one sys_id check. record_url, attachment_url and attachments_query are the only builders,
-because only these put an identifier into a URL path or an encoded query. Each refuses an identifier that
-is not a sys_id, or a table that is not a plain table name, with ValueError before it returns anything,
-so no request can be made with it. Callers still validate first and report their own messages; the
-builders are the backstop for a call site that forgets.
+is_sys_id is the sys_id check. record_url, attachment_url and attachments_query put an identifier into a
+URL path or an encoded query, and each refuses an identifier that is not a sys_id, or a table that is not
+a plain table name, with ValueError before it returns anything, so no request can be made with it.
+
+These modules go through the guard: avit_resolve, isst and sctask build their record and attachment
+URLs with the builders and check identifiers with is_sys_id first, reporting their own messages (the
+builders are the backstop for a call site that forgets); sidekick.clients checks with is_sys_id at its
+two record-path call sites, ServiceNow.batch_patch and ServiceNow.user_by_id, and builds those paths
+itself. Code elsewhere that requests ServiceNow is not covered by this module.
 
 Builders never sanitise query values: ServiceNow encoded queries cannot be escaped, so every caller keeps
 its own allowlist for the numbers and names it puts into a query. Collection queries stay with urlencode
