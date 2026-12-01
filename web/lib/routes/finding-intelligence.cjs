@@ -3,6 +3,7 @@
 const { handle, HttpError } = require('../http.cjs');
 const { ingestionFromReport, ingestionFromImport, text } = require('../finding-intelligence.cjs');
 const { serviceNowPreview, developerRiskPreview } = require('../finding-intelligence-previews.cjs');
+const { findingInWorkspace } = require('../finding-intelligence-scope.cjs');
 
 function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
   function session(req) {
@@ -20,10 +21,7 @@ function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
     };
   }
   function finding(req) {
-    const selected = intelligence.getFinding(req.params.id);
-    if (!selected || selected.provenance.repo.id !== session(req).repoPath)
-      throw new HttpError('Finding not found in this workspace', 404);
-    return selected;
+    return findingInWorkspace(intelligence, req.params.id, () => session(req).repoPath);
   }
   function composite(req) {
     const selected = intelligence.getComposite(req.params.id);
