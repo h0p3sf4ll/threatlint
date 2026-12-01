@@ -526,6 +526,22 @@ describe('Feature: desktop Workbench boot order', () => {
   );
 
   it(
+    'Scenario: Given a dev or packaged start when it boots' +
+      ' then the user PATH is adopted once, before the update, the cache clear and server.js',
+    async t => {
+      for (const packaged of [false, true]) {
+        const { state } = await started(t, { packaged });
+        const adopted = state.events.filter(name => name === 'adoptUserPath');
+        assert.equal(adopted.length, 1, `packaged=${packaged}: ${state.events.join(', ')}`);
+        const at = name => state.events.indexOf(name);
+        if (packaged) assert.ok(at('adoptUserPath') < at('update'));
+        assert.ok(at('adoptUserPath') < at('clearCaches'));
+        assert.ok(at('clearCaches') < at('require:server'));
+      }
+    },
+  );
+
+  it(
     'Scenario: Given a dev run when the server is required' + ' then bundle-only env is not set',
     async t => {
       const { state, userData } = await started(t);
