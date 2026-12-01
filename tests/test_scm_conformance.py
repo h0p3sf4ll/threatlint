@@ -63,7 +63,42 @@ def _github_other_host(monkeypatch):
     )
 
 
+def _ado_env(monkeypatch):
+    monkeypatch.setenv("THREATLINT_ADO_PAT", SECRET)
+
+
+def _ado_store(monkeypatch):
+    ado_login.save("contoso", SECRET)
+
+
+def _ado_other_organization(monkeypatch):
+    ado_login.save("fabrikam", SECRET)
+
+
 FIXTURES: dict[str, Fixture] = {
+    "azure-devops": Fixture(
+        alias_context={"organization": "contoso", "project": "Platform", "repository": "api"},
+        alias_env={},
+        context={"organization": "contoso", "project": "Platform", "repository": "api"},
+        target={
+            "scm": "azure-devops",
+            "clone_url": "https://dev.azure.com/contoso/Platform/_git/api",
+            "web_url": "https://dev.azure.com/contoso/Platform/_git/api",
+            "branch": "main",
+            "name": "api",
+            "organization": "contoso",
+            "project": "Platform",
+        },
+        own_env=_ado_env,
+        own_store=_ado_store,
+        other_instance="fabrikam",
+        same_kind=_ado_other_organization,
+        multi_host=False,
+        same_kind_defect=(
+            "Defect, pinned as it is today: with no az login, the PAT saved for fabrikam is sent "
+            "for contoso. Every organization shares the dev.azure.com header host."
+        ),
+    ),
     "github": Fixture(
         alias_context={"organization": "acme", "repository": "app"},
         alias_env={},
