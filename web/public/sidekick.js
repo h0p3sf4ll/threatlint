@@ -695,7 +695,7 @@
         chart,
         'line',
         { rows: t.series.map(p => ({ key: p.date, label: p.date, value: p[measure.value] })) },
-        { metric: measure.value, tooltip },
+        { metric: measure.value, label: MEASURE_LABELS[measure.value], tooltip },
       );
       const scope = t.likeForLike
         ? note(

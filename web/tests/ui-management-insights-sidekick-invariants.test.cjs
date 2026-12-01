@@ -787,13 +787,23 @@ describe('Feature: the Sidekick trend chart', () => {
     },
   );
 
-  // Defect, pinned as it is today: the chart is named by its raw measure key.
-  it('Scenario: Given the trend chart when it renders then its label is the raw key', async () => {
-    const page = trendsPage();
-    await page.show('sk-trends', drawn);
-    const svg = page.body('sk-trends').querySelector('.chart-svg');
-    assert.equal(svg.getAttribute('aria-label'), 'totalVulns over time');
-  });
+  it(
+    'Scenario: Given the trend chart when it renders and the measure changes then its label ' +
+      'names the measure',
+    async () => {
+      const page = trendsPage();
+      await page.show('sk-trends', drawn);
+      const body = page.body('sk-trends');
+      const svg = () => body.querySelector('.chart-svg');
+      assert.equal(svg().getAttribute('aria-label'), 'Open vulnerabilities over time');
+      const first = svg();
+      const measure = body.querySelectorAll('select')[2];
+      measure.value = 'criticalOver60d';
+      measure.dispatchEvent(new Event('change'));
+      await until(() => svg() && svg() !== first);
+      assert.equal(svg().getAttribute('aria-label'), 'Critical over 60 days over time');
+    },
+  );
 
   it(
     'Scenario: Given the trends view when the measure changes then the tooltip in the current ' +
