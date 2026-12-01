@@ -10,6 +10,9 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadOnFirstUse, HttpError, sendError, handle } = require('../lib/http.cjs');
 
+const MODULE_LOAD_FAILED =
+  'A Workbench module could not be loaded. Restart the Workbench; if it persists, reinstall Threatlint.';
+
 /** A response that records the status and the exact JSON text sendError writes. */
 function recorder() {
   return {
@@ -169,6 +172,35 @@ describe('Feature: how a thrown error becomes a JSON answer (pinned as it is tod
     assert.deepEqual(
       [res.statusCode, res.text],
       [403, '{"error":"Only same-origin loopback requests are accepted"}'],
+    );
+  });
+});
+
+describe('Feature: a module that failed to load answers a fixed 500 that names no path', () => {
+  const failedLoad = code =>
+    Object.assign(
+      new Error(
+        "Cannot find module 'C:\\Threatlint\\web\\lib\\semgrep-engine.cjs'\nRequire stack:\n- /opt/threatlint/web/lib/routes/workspace.cjs\n- /opt/threatlint/web/node_modules/express/lib/router/index.js",
+      ),
+      { code },
+    );
+
+  for (const code of ['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND'])
+    it(`Scenario: Given a ${code} error with no status (a function-level require that failed), when it is sent, then it answers 500 with the fixed sentence, no code and nothing of the original message`, () => {
+      const [status, text] = answerFor(failedLoad(code), 'Report not saved');
+      assert.equal(status, 500);
+      assert.equal(text, JSON.stringify({ error: MODULE_LOAD_FAILED }));
+      assert.doesNotMatch(text, /Require stack|[A-Za-z]:[\\/]|\/web\/lib\/|node_modules/);
+    });
+
+  it('Scenario: Given a handler whose function-level require fails, when it runs through handle(), then it answers the same fixed 500', async () => {
+    const res = recorder();
+    await handle(async () => {
+      throw failedLoad('MODULE_NOT_FOUND');
+    })({}, res);
+    assert.deepEqual(
+      [res.statusCode, res.text],
+      [500, JSON.stringify({ error: MODULE_LOAD_FAILED })],
     );
   });
 });

@@ -48,7 +48,17 @@ function securityHeaders(server) {
   };
 }
 
+/** What a request answers (500) when a module it needed could not be loaded. */
+const MODULE_LOAD_FAILED =
+  'A Workbench module could not be loaded. Restart the Workbench; if it persists, reinstall Threatlint.';
+const MODULE_LOAD_CODES = new Set(['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND']);
+
 function sendError(res, error, fallback = 'Request could not be processed') {
+  // A failed require names install paths and a require stack, so its own message never reaches a client.
+  if (MODULE_LOAD_CODES.has(error?.code) && !Number.isInteger(error.status)) {
+    res.status(500).json({ error: MODULE_LOAD_FAILED });
+    return;
+  }
   const status =
     Number.isInteger(error?.status) && error.status >= 400 && error.status < 600
       ? error.status
