@@ -1062,6 +1062,88 @@ describe('Feature: the suite policy names what a test may start and how it decla
     assert.deepEqual(run.result.otherInWorkingFolder, windows ? ['made-up-tool'] : []);
   });
 
+  it('Scenario: Given a permitted stub and a stand-in real program of the same name when a call spells only the name then the guard finds the file Node would start: the real one earlier on PATH, the stub when it comes first, a relative folder from the working folder, the extension Windows tries first, and a stub grown after permit stays allowed', t => {
+    // verdict() only: neither file ever starts. 'real' plays a real program of the same name.
+    const windows = process.platform === 'win32';
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-lookup-'));
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const folder = name => {
+      fs.mkdirSync(path.join(base, name));
+      return path.join(base, name);
+    };
+    const write = file => {
+      fs.writeFileSync(file, '');
+      fs.chmodSync(file, 0o755);
+      return file;
+    };
+    const tool = windows ? 'made-up-tool.exe' : 'made-up-tool';
+    const own = folder('own');
+    const real = folder('real');
+    const both = folder('both');
+    const stub = write(path.join(own, tool));
+    write(path.join(real, tool));
+    // Windows tries name.com before name.exe in each folder; elsewhere neither name is the call's.
+    write(path.join(both, 'made-up-tool.com'));
+    const bothStub = write(path.join(both, 'made-up-tool.exe'));
+    const run = runGuarded([
+      `const base = ${JSON.stringify(base)};`,
+      `const own = ${JSON.stringify(own)};`,
+      `const real = ${JSON.stringify(real)};`,
+      `const both = ${JSON.stringify(both)};`,
+      `guard.permit(${JSON.stringify([stub, bothStub])});`,
+      "const p = require('node:path');",
+      'const judge = (name, dirs, cwd) => guard.verdict(name, [], false, { PATH: dirs.join(p.delimiter) }, cwd).refused;',
+      "out.realEarlier = judge('made-up-tool', [real, own], base);",
+      "out.realLater = judge('made-up-tool', [own, real], base);",
+      "out.relative = judge('made-up-tool', ['own'], base);",
+      "out.relativeToReal = judge('made-up-tool', ['real', own], base);",
+      "out.comFirst = judge('made-up-tool', [both], base);",
+      "out.exeSpelled = judge('made-up-tool.exe', [both], base);",
+      `require('node:fs').writeFileSync(${JSON.stringify(stub)}, Buffer.alloc(5000));`,
+      "out.grown = judge('made-up-tool', [own], base);",
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result, {
+      realEarlier: ['made-up-tool'],
+      realLater: [],
+      relative: [],
+      relativeToReal: ['made-up-tool'],
+      comFirst: ['made-up-tool'],
+      exeSpelled: [],
+      // Only Python-named stubs are judged by size: a test that copies a real program over its
+      // own stub does so on purpose.
+      grown: [],
+    });
+  });
+
+  it('Scenario: Given a permitted stub when a call spells only its name with an env that has no PATH, or on Windows with the folder of a stand-in real program quoted earlier on PATH, then (Defect, pinned as it is today:) the stub is allowed although Node would look elsewhere first', t => {
+    // verdict() only. Without PATH, Node (libuv) searches its default folders on macOS and Linux
+    // (/usr/bin and /bin) and the parent's PATH after the working folder on Windows; on Windows it
+    // also reads a quoted PATH folder without its quotes.
+    const windows = process.platform === 'win32';
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-lookup-'));
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const tool = windows ? 'made-up-tool.exe' : 'made-up-tool';
+    for (const name of ['own', 'real']) {
+      fs.mkdirSync(path.join(base, name));
+      fs.writeFileSync(path.join(base, name, tool), '');
+      fs.chmodSync(path.join(base, name, tool), 0o755);
+    }
+    const stub = path.join(base, 'own', tool);
+    const run = runGuarded([
+      `const base = ${JSON.stringify(base)};`,
+      `guard.permit([${JSON.stringify(stub)}]);`,
+      "const p = require('node:path');",
+      "out.noPath = guard.verdict('made-up-tool', [], false, {}, p.join(base, 'own')).refused;",
+      "const quoted = '\"' + p.join(base, 'real') + '\"' + p.delimiter + p.join(base, 'own');",
+      "out.quoted = guard.verdict('made-up-tool', [], false, { PATH: quoted }, base).refused;",
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result, { noPath: [], quoted: [] });
+  });
+
   it('Scenario: Given a Python-named file in the temporary folder when it is a stub it is permitted by path, and when it is or becomes larger than a stub then the Python rule judges it', t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-python-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
