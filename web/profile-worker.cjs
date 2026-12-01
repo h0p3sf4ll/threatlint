@@ -33,6 +33,13 @@ async function main() {
   const workspace = path.join(os.homedir(), 'workspace');
   fs.mkdirSync(workspace, { recursive: true, mode: 0o700 });
   process.chdir(workspace);
+  // A worker keeps the PATH its gateway gave it, plus the usual install locations, and never asks
+  // a login shell: HOME is the profile directory, where the tenant's agents and CLIs also live, and
+  // its shell start-up files must never run. PATH is extended once per process, so the call in
+  // createWorkbench then starts nothing.
+  require('./lib/system-env.cjs').extendPath(process.env, process.platform, {
+    loginShell: false,
+  });
   const workbench = require('./server.js');
   await new Promise(resolve =>
     workbench.server.listen(
