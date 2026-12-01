@@ -1,0 +1,221 @@
+'use strict';
+
+/**
+ * The frozen answers the rendering proof gives the page: synthetic, the same for both revisions,
+ * and shaped like the offline harness Workbench's answers (render-proof.test.cjs compares the keys
+ * so the two cannot drift apart silently).
+ *
+ * Untrusted text carries PAYLOAD: markup a sanitizer must remove (a script, an image with an
+ * onerror handler, a javascript: link, an iframe), each tagged with a proof-* id. Fields the page
+ * renders as plain text must show it as text; fields it renders as Markdown must lose every
+ * dangerous part through DOMPurify. capture.injections() checks both.
+ */
+
+const PAYLOAD =
+  '<script id="proof-script">window.__proofRan=1</script>' +
+  '<img id="proof-img" src="/proof-missing.png" onerror="window.__proofRan=1">' +
+  '<a id="proof-link" href="javascript:window.__proofRan=1">proof link</a>' +
+  '<iframe id="proof-frame" src="javascript:1"></iframe>';
+
+/** The literal text a text-only field shows when it renders PAYLOAD safely. */
+const TEXT_MARKER = '<script id="proof-script">';
+
+const NO_TOKEN = { url: '', hasToken: false, tokenSource: null };
+
+function agent(id, label, category, initials, extra = {}) {
+  return {
+    id,
+    name: id,
+    label,
+    category,
+    initials,
+    description: `Synthetic ${label.toLowerCase()} for the rendering proof.`,
+    deliverable: 'A synthetic deliverable.',
+    contract: {
+      evidenceMode: 'source',
+      inputs: 'Synthetic inputs.',
+      outputs: 'Synthetic outputs.',
+      boundaries: 'Synthetic boundaries.',
+    },
+    color: '#77dcc0',
+    emoji: initials,
+    inputHint: 'Synthetic input hint.',
+    skills: [
+      { id: 'threatlint-evidence-analysis', name: 'evidence analysis', description: 'Synthetic.' },
+    ],
+    ...extra,
+  };
+}
+
+const AGENTS = [
+  agent('appsec-threat-modeler', 'Threat model', 'Analysis', 'TM', {
+    description: `Hostile description ${PAYLOAD}`,
+  }),
+  agent('appsec-code-reviewer', 'Code review', 'Review', 'CR'),
+  agent('appsec-secrets-scanner', 'Secrets', 'Review', 'SS'),
+  agent('appsec-fp-reviewer', 'Finding review', 'Triage', 'FP'),
+];
+
+const SKILLS = [
+  {
+    id: 'threatlint-evidence-analysis',
+    name: 'evidence analysis',
+    description: `Hostile skill description ${PAYLOAD}`,
+    body: `# Evidence analysis\n\nSynthetic **Markdown** body.\n\n${PAYLOAD}\n`,
+    agents: ['appsec-threat-modeler'],
+  },
+  {
+    id: 'threatlint-threat-modeling',
+    name: 'threat modeling',
+    description: 'Synthetic skill.',
+    body: '# Threat modeling\n\n- one\n- two\n',
+    agents: ['appsec-threat-modeler'],
+  },
+];
+
+const CONFIG = {
+  desktop: false,
+  persistent: true,
+  build: { fingerprint: 'source', commit: 'render-proof', version: '1.0.0' },
+  providers: {},
+  modelPolicy: { scan: 'claude-opus-5-5', general: 'claude-opus-5-5' },
+  semgrep: null,
+  semgrepAgents: ['appsec-fp-reviewer'],
+  servicenow: {
+    ssoUrl: '',
+    parameterStoreUrl: '',
+    region: 'us-west-2',
+    clientIdParameter: '',
+    clientSecretParameter: '',
+    semgrepTokenParameter: '',
+    instance: '',
+  },
+};
+
+const ACCESS = {
+  role: 'administrator',
+  permissions: {
+    read: true,
+    manageSettings: true,
+    manageMembers: false,
+    review: true,
+    manageFindings: true,
+  },
+  roles: ['administrator', 'analyst', 'viewer'],
+  members: [],
+  local: true,
+};
+
+/** The Workbench API, by 'METHOD /path'. A value with $status answers that status and body. */
+const API = Object.freeze({
+  'GET /api/config': CONFIG,
+  'GET /api/access': ACCESS,
+  'GET /api/agents': AGENTS,
+  'GET /api/skills': SKILLS,
+  'GET /api/help': {
+    topics: [
+      {
+        id: 'security-scanner',
+        title: `Hostile topic ${PAYLOAD}`,
+        minutes: 3,
+        steps: ['Synthetic first step.', `Hostile step ${PAYLOAD}`],
+      },
+    ],
+  },
+  'GET /api/ui-preferences': { preferences: null },
+  'GET /api/model-preferences': { preferences: null },
+  'GET /api/semgrep/engine': {
+    engine: null,
+    pro_enabled: null,
+    descriptor: 'Semgrep is not installed on this runner',
+  },
+  'GET /api/scanners/dojo/settings': {
+    tool: 'dojo',
+    kind: 'findings-management',
+    label: 'DefectDojo',
+    ...NO_TOKEN,
+    path: '/home/render-proof/.threatlint/defectdojo.json',
+  },
+  'GET /api/scanners/sonar/settings': {
+    tool: 'sonar',
+    kind: 'scanning',
+    label: 'SonarQube',
+    ...NO_TOKEN,
+    path: '/home/render-proof/.threatlint/sonarqube.json',
+  },
+  'GET /api/sessions': [],
+});
+
+const HOSTED_USER = {
+  id: 'auth0|render-proof-user',
+  email: 'analyst@render-proof.test',
+  displayName: `Hostile name ${PAYLOAD}`,
+  company: { name: 'Proof Company', slug: 'proof-co', organizationId: 'org_renderproof' },
+};
+
+const AUTH_CONFIG = {
+  provider: 'auth0',
+  domain: 'tenant.render-proof.test',
+  clientId: 'render-proof-client',
+  audience: 'https://api.render-proof.test',
+  redirectUri: 'http://workbench.render-proof.test/',
+  enabledProviders: ['sso', 'google', 'github'],
+  connections: { google: 'google-oauth2', github: 'github' },
+};
+
+/**
+ * The answers for one profile: { api, auth }.
+ * - local: the Workbench API; no /auth routes (the local server answers index.html there);
+ * - desktop: the same, with /api/config reporting the desktop app;
+ * - hosted: a signed-in analyst of a company with a hostile display name;
+ * - login: signed out (/auth/session 401);
+ * - login-chooser: signed in without a company, two organizations to choose from (one hostile).
+ */
+function forProfile(name) {
+  const api = { ...API };
+  if (name === 'desktop') api['GET /api/config'] = { ...CONFIG, desktop: true };
+  if (name === 'local' || name === 'desktop') return { api, auth: {} };
+  const companyConfig = {
+    ...AUTH_CONFIG,
+    company: HOSTED_USER.company,
+  };
+  const auth = {
+    'GET /auth/config': AUTH_CONFIG,
+    'GET /auth/session': { $status: 401, body: { error: 'Sign in to continue' } },
+  };
+  if (name === 'hosted') {
+    auth['GET /auth/session'] = {
+      user: HOSTED_USER,
+      web: true,
+      role: 'analyst',
+      permissions: {
+        read: true,
+        review: true,
+        manageFindings: true,
+        manageSettings: false,
+        manageMembers: false,
+      },
+    };
+    api['GET /api/access'] = { ...ACCESS, role: 'analyst', local: false };
+  }
+  if (name === 'login-company') auth['GET /auth/config'] = companyConfig;
+  if (name === 'login-chooser') {
+    auth['GET /auth/session'] = {
+      user: { ...HOSTED_USER, company: null },
+      web: true,
+      role: 'analyst',
+      permissions: { read: true },
+    };
+    auth['GET /auth/organizations'] = {
+      managementAvailable: true,
+      canCreate: false,
+      organizations: [
+        { name: 'Proof Company', slug: 'proof-co', organizationId: 'org_renderproof' },
+        { name: `Hostile org ${PAYLOAD}`, slug: 'hostile-org', organizationId: 'org_hostile' },
+      ],
+    };
+  }
+  return { api, auth };
+}
+
+module.exports = { PAYLOAD, TEXT_MARKER, API, AGENTS, SKILLS, forProfile };
