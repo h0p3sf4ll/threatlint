@@ -272,6 +272,60 @@ the fields it marks sensitive or untrusted, and the tests that pin it. Its
   exist today are listed under `listenerChecks`, and the server enforces
   roles, permissions and workspaces.
 
+## Prove a front-end change
+
+`web/public` has two proofs. Neither starts the Workbench, the gateway, the
+desktop app or a browser smoke script, so run them freely. Never run those on
+your machine to check a change: at page load they start the real Semgrep CLI.
+
+- **Behaviour**: the fake-DOM suites (`web/tests/helpers/dom.cjs` and the
+  `web/tests/ui-*-invariants.test.cjs` files) run in `npm --prefix web test`.
+  They see what the scripts do, but no CSP, cascade, layout or pixels.
+- **Rendering**: `npm --prefix web run render:proof -- --base <commit>` (or
+  `--base-dir <folder>` holding an old `web/public`) renders both revisions in
+  headless Chromium from routed static files and frozen fixtures. For each
+  page and width it compares the scripts and stylesheets, the requests, the
+  socket messages, the DOM after load, the visible text, the computed styles and
+  boxes of a fixed list of elements, and a full-page screenshot. It also fails
+  on any CSP violation, any request that leaves the page's origin, untrusted
+  fixture markup that keeps a script, frame, `on*` handler or `javascript:`
+  URL, or an animation still running. The baseline is never guessed: without
+  `--base` or `--base-dir`, or when git cannot read the commit (a shallow CI
+  checkout), it stops with exit 2. `--list` prints its 41 pages, `--widths all`
+  uses one width per stylesheet breakpoint band, and `--out <folder>` keeps
+  the report and the screenshots that differ.
+- `npm --prefix web run render:check` needs no baseline: it runs the proof's
+  self-test, then renders every page twice. The CI smoke job runs it.
+
+Which proof a change needs:
+
+| Change | Proof |
+| --- | --- |
+| JavaScript reformatted | `npm --prefix web run format:proof` |
+| CSS or HTML reformatted | `render:proof` must report `SAME` |
+| A script split or moved | the fake-DOM suites, then `render:proof --allow-assets "+/new.js"` |
+| A `[behaviour]` commit | quote the difference `render:proof` reports |
+
+Adding a deferred script can reorder asynchronous work on the page, and the
+proof reports that as a DOM difference. Headless Chromium sometimes rasters
+the same page two ways. When a screenshot is the only difference, the proof
+renders that page again, up to four times on each side. It is set aside as
+raster noise, and listed, only when both sides once produced the identical
+image.
+
+What the rendering proof cannot see: the Electron preload's real IPC (it uses
+an inert stand-in), the Auth0 redirect and silent sign-in, the gateway's worker
+proxy, live events from a run, and any state that needs a click other than the
+one skill detail it opens. `marked`, DOMPurify and the Auth0 SDK come from this
+checkout for both revisions, so a dependency bump does not show. The
+child-process guard (`web/tests/helpers/no-child-process.cjs`) limits the run
+to the browser and Playwright's own host check, and the report lists every
+process it started.
+
+`index.html`, `login.html` and the stylesheets are shared files. Re-read the
+file from disk immediately before you edit it, change only your own lines,
+and commit at once.
+
 ## Validate workflow contracts and scheduling
 
 The [execution contracts](../src/threatlint/data/agent-contracts.json) define each specialist's
