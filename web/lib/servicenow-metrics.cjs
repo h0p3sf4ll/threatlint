@@ -112,6 +112,112 @@ function validateMetricsScope(input) {
   throw new HttpError('Choose AVIT numbers or a scoped ServiceNow filter before syncing metrics');
 }
 
+/** The AVIT fields a metrics snapshot keeps. */
+const METRICS_FIELDS = [
+  'sys_id',
+  'number',
+  'short_description',
+  'severity',
+  'risk_rating',
+  'priority',
+  'state',
+  'substate',
+  'source',
+  'scanner',
+  'rule',
+  'sys_created_on',
+  'sys_updated_on',
+  'first_found',
+  'last_found',
+  'location',
+  'source_file',
+  'line_number',
+  'application_release',
+  'cmdb_ci',
+  'u_repository',
+  'repository',
+  'u_security_finding_source',
+];
+
+/**
+ * The state of one metrics sync, shared by every scope query.
+ * @typedef {object} MetricsSync
+ * @property {Date} cutoff Records created after this are refused.
+ * @property {string[]} fields The fields requested and kept.
+ * @property {Map<string, { id: string, sysId: string, fields: object }>} items AVITs by sys_id.
+ * @property {Set<string>} numbers The AVIT numbers already kept.
+ */
+
+/** Excludes records created while pagination runs: one minute before `now` (which also absorbs clock skew), in whole seconds. */
+function metricsCutoff(now) {
+  const cutoff = new Date(now - METRICS_CREATION_LAG_MS);
+  cutoff.setUTCMilliseconds(0);
+  return {
+    cutoff,
+    date: cutoff.toISOString().slice(0, 10),
+    time: cutoff.toISOString().slice(11, 19),
+  };
+}
+
+/** A number-list scope is split into numberIN queries of AVIT_QUERY_CHUNK; a filter scope is one query. */
+function scopeQueries(scope) {
+  return scope.type === 'avits'
+    ? chunked(scope.avits).map(chunk => `numberIN${chunk.join(',')}`)
+    : [scope.query];
+}
+
+/** Adds one page of rows to `sync`, refusing an unreadable identity, a row past the cutoff, or a repeat. */
+function acceptMetricsRows(sync, rows) {
+  for (const row of rows) {
+    const number = fieldValue(row?.number).toUpperCase();
+    const sysId = fieldValue(row?.sys_id?.value ?? row?.sys_id);
+    if (!AVIT_PATTERN.test(number) || !/^[0-9a-f]{32}$/i.test(sysId)) {
+      throw new HttpError(
+        'ServiceNow did not return a readable AVIT number and sys_id for every row. Check table field access.',
+        502,
+      );
+    }
+    const created = fieldValue(row?.sys_created_on?.value ?? row?.sys_created_on);
+    const createdAt = Date.parse(
+      /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(created) ? `${created.replace(' ', 'T')}Z` : created,
+    );
+    if (!Number.isFinite(createdAt) || createdAt > sync.cutoff.getTime()) {
+      throw new HttpError(
+        'ServiceNow did not apply the AVIT creation cutoff or hid sys_created_on; metrics were not updated.',
+        502,
+      );
+    }
+    if (sync.items.has(sysId) || sync.numbers.has(number))
+      throw new HttpError('ServiceNow AVIT pages changed during metrics sync; retry', 409);
+    sync.numbers.add(number);
+    sync.items.set(sysId, {
+      id: number,
+      sysId,
+      fields: Object.fromEntries(
+        sync.fields.filter(name => row?.[name] !== undefined).map(name => [name, row[name]]),
+      ),
+    });
+  }
+}
+
+/**
+ * Whether another page of one scope query follows. `cursor.firstTotal` belongs to that query alone:
+ * each numberIN chunk reports its own total. Missing headers and a total that changes are refused.
+ */
+function nextMetricsPage(cursor, headers, offset) {
+  // The Table API applies page limits before ACL filtering. A short visible page is not the end.
+  const { link, total, hasNext } = paginationState(headers, offset);
+  if (!link && total === null)
+    throw new HttpError(
+      'ServiceNow did not return AVIT pagination headers; metrics were not updated.',
+      502,
+    );
+  if (total !== null && cursor.firstTotal !== null && total !== cursor.firstTotal)
+    throw new HttpError('ServiceNow AVIT count changed during metrics sync; retry', 409);
+  if (total !== null) cursor.firstTotal = total;
+  return hasNext;
+}
+
 /** Scoped read-only snapshot for metrics. A failed or oversized sync never replaces the previous snapshot. */
 async function fetchAvitMetrics(
   credentials,
@@ -120,52 +226,18 @@ async function fetchAvitMetrics(
   const validScope = validateMetricsScope(scope);
   const { instance } = credentials;
   const headers = { Authorization: `Bearer ${await accessToken(credentials, fetchImpl, signal)}` };
-  // Exclude records created while pagination runs. The one-minute lag also absorbs clock skew.
-  const cutoff = new Date(now - METRICS_CREATION_LAG_MS);
-  cutoff.setUTCMilliseconds(0);
-  const cutoffDate = cutoff.toISOString().slice(0, 10);
-  const cutoffTime = cutoff.toISOString().slice(11, 19);
-  // A number-list scope is split into numberIN queries of AVIT_QUERY_CHUNK; a filter scope is one query.
-  const scopeQueries =
-    validScope.type === 'avits'
-      ? chunked(validScope.avits).map(chunk => `numberIN${chunk.join(',')}`)
-      : [validScope.query];
-  const fields = [
-    'sys_id',
-    'number',
-    'short_description',
-    'severity',
-    'risk_rating',
-    'priority',
-    'state',
-    'substate',
-    'source',
-    'scanner',
-    'rule',
-    'sys_created_on',
-    'sys_updated_on',
-    'first_found',
-    'last_found',
-    'location',
-    'source_file',
-    'line_number',
-    'application_release',
-    'cmdb_ci',
-    'u_repository',
-    'repository',
-    'u_security_finding_source',
-  ];
-  const items = new Map();
-  const numbers = new Set();
+  const { cutoff, date: cutoffDate, time: cutoffTime } = metricsCutoff(now);
+  /** @type {MetricsSync} */
+  const sync = { cutoff, fields: METRICS_FIELDS, items: new Map(), numbers: new Set() };
   // No row limit: page until ServiceNow reports no next page. The sync timeout bounds a misbehaving instance.
-  /** Every page of one scope query, into `items`. */
+  /** Every page of one scope query, into `sync`. */
   async function syncScope(scopeQuery) {
     const cutoffQuery = `${scopeQuery}^sys_created_on<=javascript:gs.dateGenerate('${cutoffDate}','${cutoffTime}')^ORDERBYsys_id`;
-    let firstTotal = null;
+    const cursor = { firstTotal: null };
     for (let offset = 0; ; offset += METRICS_PAGE_SIZE) {
       const query = new URLSearchParams({
         sysparm_query: cutoffQuery,
-        sysparm_fields: fields.join(','),
+        sysparm_fields: sync.fields.join(','),
         sysparm_display_value: 'all',
         sysparm_exclude_reference_link: 'true',
         sysparm_suppress_pagination_header: 'false',
@@ -182,59 +254,28 @@ async function fetchAvitMetrics(
       );
       if (!Array.isArray(data?.result))
         throw new HttpError('ServiceNow returned an invalid AVIT list', 502);
-      const rows = data.result;
-      for (const row of rows) {
-        const number = fieldValue(row?.number).toUpperCase();
-        const sysId = fieldValue(row?.sys_id?.value ?? row?.sys_id);
-        if (!AVIT_PATTERN.test(number) || !/^[0-9a-f]{32}$/i.test(sysId)) {
-          throw new HttpError(
-            'ServiceNow did not return a readable AVIT number and sys_id for every row. Check table field access.',
-            502,
-          );
-        }
-        const created = fieldValue(row?.sys_created_on?.value ?? row?.sys_created_on);
-        const createdAt = Date.parse(
-          /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(created)
-            ? `${created.replace(' ', 'T')}Z`
-            : created,
-        );
-        if (!Number.isFinite(createdAt) || createdAt > cutoff.getTime()) {
-          throw new HttpError(
-            'ServiceNow did not apply the AVIT creation cutoff or hid sys_created_on; metrics were not updated.',
-            502,
-          );
-        }
-        if (items.has(sysId) || numbers.has(number))
-          throw new HttpError('ServiceNow AVIT pages changed during metrics sync; retry', 409);
-        numbers.add(number);
-        items.set(sysId, {
-          id: number,
-          sysId,
-          fields: Object.fromEntries(
-            fields.filter(name => row?.[name] !== undefined).map(name => [name, row[name]]),
-          ),
-        });
-      }
-      // The Table API applies page limits before ACL filtering. A short visible page is not the end.
-      const { link, total, hasNext } = paginationState(responseHeaders, offset);
-      if (!link && total === null)
-        throw new HttpError(
-          'ServiceNow did not return AVIT pagination headers; metrics were not updated.',
-          502,
-        );
-      if (total !== null && firstTotal !== null && total !== firstTotal)
-        throw new HttpError('ServiceNow AVIT count changed during metrics sync; retry', 409);
-      if (total !== null) firstTotal = total;
-      if (!hasNext) break;
+      acceptMetricsRows(sync, data.result);
+      if (!nextMetricsPage(cursor, responseHeaders, offset)) break;
     }
   }
-  for (const scopeQuery of scopeQueries) await syncScope(scopeQuery);
-  if (validScope.type === 'avits' && !items.size)
+  for (const scopeQuery of scopeQueries(validScope)) await syncScope(scopeQuery);
+  if (validScope.type === 'avits' && !sync.items.size)
     throw new HttpError(
       'No scoped AVITs were readable. Check the numbers and ServiceNow table access.',
       404,
     );
-  return { items: [...items.values()], createdThrough: cutoff.toISOString(), scope: validScope };
+  return {
+    items: [...sync.items.values()],
+    createdThrough: cutoff.toISOString(),
+    scope: validScope,
+  };
 }
 
-module.exports = { validateMetricsScope, fetchAvitMetrics };
+module.exports = {
+  validateMetricsScope,
+  metricsCutoff,
+  scopeQueries,
+  acceptMetricsRows,
+  nextMetricsPage,
+  fetchAvitMetrics,
+};
