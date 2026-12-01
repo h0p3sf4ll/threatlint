@@ -20,7 +20,11 @@ const FINDINGS_EXTENSIONS = Object.freeze(['sarif', 'json', 'md', 'txt']);
 /** Largest findings file the picker reads: 5 MB, as its refusal message says. */
 const FINDINGS_MAX_BYTES = 5 * 1024 * 1024;
 
-/** A findings file name: one of FINDINGS_EXTENSIONS at the end, any case. No g flag. */
-const FINDINGS_NAME = Object.freeze(/\.(sarif|json|md|txt)$/i);
+/**
+ * A findings file name: one of FINDINGS_EXTENSIONS at the end, any case. Built from the list
+ * (plain lowercase words, nothing to escape) so the filter and the check cannot drift apart.
+ * Only the i flag: a g flag would make test() remember lastIndex between calls.
+ */
+const FINDINGS_NAME = Object.freeze(new RegExp(`\\.(${FINDINGS_EXTENSIONS.join('|')})$`, 'i'));
 
 module.exports = { withinOrigin, FINDINGS_EXTENSIONS, FINDINGS_MAX_BYTES, FINDINGS_NAME };

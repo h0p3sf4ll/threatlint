@@ -93,6 +93,8 @@ describe('Feature: desktop findings file rule', () => {
       const { FINDINGS_EXTENSIONS, FINDINGS_MAX_BYTES } = policy();
       assert.ok(Object.isFrozen(FINDINGS_EXTENSIONS));
       assert.deepEqual([...FINDINGS_EXTENSIONS], ['sarif', 'json', 'md', 'txt']);
+      // FINDINGS_NAME is built from these, so each must be a plain word with nothing to escape.
+      for (const extension of FINDINGS_EXTENSIONS) assert.match(extension, /^[a-z0-9]+$/);
       // main.cjs refuses larger files with 'Choose a findings file smaller than 5 MB'.
       assert.equal(FINDINGS_MAX_BYTES, 5 * 1024 * 1024);
     },
