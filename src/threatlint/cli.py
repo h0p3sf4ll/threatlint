@@ -654,8 +654,9 @@ _COMMANDS: tuple[_Command, ...] = (
 )
 # The top-level help line of each fast row, keyed by its first name: a literal copy of the help= its
 # registration function passes, so top-level help lists these commands without importing their modules.
-# A changed help line is edited in the registrar, here and in tests/fixtures/cli-contract.json;
-# test_cli_command_table fails until all three agree.
+# A changed help line is edited in the registrar, here and in tests/fixtures/cli-contract.json.
+# Two tests hold the three copies together: test_cli_command_table (the registrar against this dict)
+# and test_cli_contract (the parser against cli-contract.json).
 _TOP_LEVEL_HELP: dict[str, str] = {
     "install": "Install agents and workflows for Claude Code, Codex, Copilot, or LM Studio",
     "run": "Run an AppSec analysis with a local model or selected cloud provider",

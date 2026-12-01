@@ -352,9 +352,10 @@ def test_given_the_full_parser_when_each_fast_commands_line_is_read_then_it_is_t
     for row in _fast_rows(cli):
         name = row.names[0][0]
         assert listing[name][1] == cli._TOP_LEVEL_HELP[name], (
-            f"The top-level help line of {name!r} changed. It lives in three places: the help= its "
-            "registration function passes to sub.add_parser (the module cli imports for this row), "
-            "_TOP_LEVEL_HELP in src/threatlint/cli.py, and tests/fixtures/cli-contract.json. "
+            f"The top-level help line of {name!r} changed. It lives in three places: the help= "
+            f"that cli.{row.register} passes to sub.add_parser (or the function it calls in the "
+            "module cli imports for this row), _TOP_LEVEL_HELP in src/threatlint/cli.py, and "
+            "tests/fixtures/cli-contract.json (held by test_cli_contract). "
             "Change all three together."
         )
 
