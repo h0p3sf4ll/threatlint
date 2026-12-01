@@ -5,7 +5,10 @@
  * by this build is encrypted with the store key and bound to its row (tokenBinding), so it decrypts only for
  * the row it was saved with. A ciphertext saved before tokens were bound has no binding and still decrypts
  * for any row (decrypt's unbound fallback), so a copy of an older file can be pasted back under an edited
- * row; that stays so until the owner decides on a one-way key migration.
+ * row. The live file is open the same way: loading never saves, so after an upgrade integration-management.json
+ * keeps its unbound ciphertexts until its first change is saved, and until then a row can be edited on disk,
+ * with its own current ciphertext left alone, and still load through the fallback. Both stay so until the owner
+ * decides on a one-way key migration.
  */
 const crypto = require('node:crypto');
 const { writeFileAtomic } = require('./atomic-file.cjs');
@@ -54,7 +57,10 @@ const TOKEN_BINDING_FIELDS = Object.freeze(['baseUrl', 'project', 'repository', 
  * id, provider, kind or a bound field in integration-management.json, adding or deleting a bound field, or
  * pasting one row's encryptedToken into another row makes the token fail authentication, so the whole file
  * is refused before any connection is used. A ciphertext saved before binding is not covered: it still
- * decrypts for any row until the owner decides on a one-way key migration (see decrypt).
+ * decrypts for any row until the owner decides on a one-way key migration (see decrypt). That holds for a copy
+ * of an older file pasted back and for the live file itself, which loading never re-saves: until its first
+ * saved change after an upgrade, its rows keep their unbound ciphertexts, so a row edited on disk with its own
+ * ciphertext left alone still loads.
  */
 function tokenBinding(connection) {
   return Buffer.from(

@@ -251,9 +251,30 @@ describe('Feature: A tracker token saved by this build is bound to the row it wa
 /*
  * decrypt() falls back to the unbound form for any ciphertext that fails its row's binding, with no state
  * that ends the fallback, so a copy of a file saved before binding (a backup, sync history) keeps working.
+ * Loading never saves, so the live file itself keeps its unbound ciphertexts until its first saved change.
  * Closing it needs a one-way key migration, which makes every older backup unreadable: the owner decides.
  */
 describe('Feature: A ciphertext saved before tokens were bound still decrypts for any row', () => {
+  it('Scenario: Defect, pinned as it is today: Given a file saved unbound and loaded by this build but not saved, when its row repository is edited on disk with its own ciphertext left alone, then it loads and the finding is posted to the edited repository with the token', async t => {
+    const { directory, id } = legacyStore(t);
+    const unbound = readSaved(directory).connections[0].encryptedToken;
+    assert.equal(createManagementStore(directory).connection(id).token, 'github-token');
+    assert.equal(readSaved(directory).connections[0].encryptedToken, unbound);
+    editSaved(directory, connections => {
+      rowOf(connections, id).repository = 'attacker/drop';
+    });
+    const connection = createManagementStore(directory).connection(id);
+    assert.equal(connection.repository, 'attacker/drop');
+    assert.equal(connection.token, 'github-token');
+    const { fetchImpl, calls } = recorder();
+    await trackers
+      .createIssue(connection, { title: 'T', body: 'B' }, { fetchImpl })
+      .catch(() => {});
+    assert.ok(calls.length > 0);
+    assert.equal(calls[0].url, 'https://api.github.com/repos/attacker/drop/issues');
+    assert.equal(calls[0].authorization, 'Bearer github-token');
+  });
+
   it('Scenario: Defect, pinned as it is today: Given a file saved unbound, loaded and saved once by this build, when its row repository is edited on disk and the old unbound encryptedToken pasted back, then it loads and the finding is posted to the edited repository with the token', async t => {
     const { directory, id } = legacyStore(t);
     const backup = readSaved(directory).connections[0].encryptedToken;
