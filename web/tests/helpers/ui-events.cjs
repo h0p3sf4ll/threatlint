@@ -220,6 +220,75 @@ function scanIpc(source, file) {
   return channels;
 }
 
+/** The string elements of an array literal, or null when any element is not a literal string. */
+function literalStrings(node) {
+  if (node?.type !== 'ArrayExpression') return null;
+  const texts = node.elements.map(staticText);
+  return texts.includes(null) ? null : texts;
+}
+
+/** Resolves the array a for-of loop variable walks: an array literal or a const bound to one. */
+function loopValues(identifier, ancestors) {
+  const loop = ancestors.findLast(
+    item =>
+      item.type === 'ForOfStatement' &&
+      item.left.type === 'VariableDeclaration' &&
+      item.left.declarations[0].id.name === identifier,
+  );
+  if (!loop) return null;
+  if (loop.right.type !== 'Identifier') return literalStrings(loop.right);
+  for (const scope of ancestors.slice(0, ancestors.indexOf(loop)).reverse()) {
+    for (const statement of Array.isArray(scope.body) ? scope.body : []) {
+      if (statement.type !== 'VariableDeclaration') continue;
+      const found = statement.declarations.find(item => item.id.name === loop.right.name);
+      if (found) return literalStrings(found.init);
+    }
+  }
+  return null;
+}
+
+/**
+ * Event names a test or script uses: every string literal that is a whole threatlint:name,
+ * and every `threatlint:${name}` whose name walks a literal array of short names. Longer
+ * prefixes (threatlint:chain:, threatlint://) are not event names and are skipped.
+ * Returns { names: [{ name, line }], problems }.
+ */
+function scanTestNames(source, file) {
+  const names = [];
+  const problems = [];
+  let tree;
+  try {
+    tree = parse(source);
+  } catch (error) {
+    return { names, problems: [`${file}: could not be parsed (${error.message})`] };
+  }
+  walk(tree, (node, ancestors) => {
+    const line = node.loc.start.line;
+    const text = staticText(node);
+    if (text !== null) {
+      if (EVENT_NAME.test(text)) names.push({ name: text, line });
+      return;
+    }
+    if (node.type !== 'TemplateLiteral' || node.quasis[0].value.cooked !== PREFIX) return;
+    const [expression] = node.expressions;
+    const values =
+      node.quasis.length === 2 &&
+      node.quasis[1].value.cooked === '' &&
+      expression.type === 'Identifier'
+        ? loopValues(expression.name, ancestors)
+        : null;
+    if (!values) {
+      problems.push(
+        `${file}:${line} builds a threatlint: name the check cannot resolve: loop over a const ` +
+          'array of literal short names, or write the full name',
+      );
+      return;
+    }
+    for (const value of values) names.push({ name: `${PREFIX}${value}`, line });
+  });
+  return { names, problems };
+}
+
 const json = list => JSON.stringify(list);
 const sorted = list => [...list].sort();
 const unique = list => sorted(new Set(list));
@@ -405,13 +474,4 @@ function checkCatalogue(catalogue, { scans, ipc = [], tests = { names: {}, text:
   return problems;
 }
 
-module.exports = {
-  CATALOGUE,
-  EVENT_NAME,
-  checkCatalogue,
-  parse,
-  scanIpc,
-  scanScript,
-  staticText,
-  walk,
-};
+module.exports = { CATALOGUE, checkCatalogue, scanIpc, scanScript, scanTestNames };

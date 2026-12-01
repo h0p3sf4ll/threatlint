@@ -6,7 +6,7 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { checkCatalogue, scanScript } = require('./helpers/ui-events.cjs');
+const { checkCatalogue, scanScript, scanTestNames } = require('./helpers/ui-events.cjs');
 
 const only = (source, options) => scanScript(source, 'page.js', options);
 
@@ -354,6 +354,76 @@ describe('Feature: the catalogue check names the entry and the file to edit', ()
         /preload\.cjs:9 uses IPC channel threatlint:pick.*add it to "ipcChannels"/,
       );
       assert.match(check(f).join('\n'), /"ipcChannels" lists threatlint:x, which no desktop/);
+    },
+  );
+});
+
+describe('Feature: the name reader sees the event names tests write and build', () => {
+  const names = source => scanTestNames(source, 'x.test.cjs');
+
+  it(
+    'Scenario: Given whole names in calls, arrays and expectations, when read, then each is ' +
+      'found with its line, while longer prefixes and URIs are skipped',
+    () => {
+      const read = names(
+        [
+          "f.emit('threatlint:navigate', { view: 'settings' });",
+          "const seen = [['threatlint:view', {}]];",
+          "const key = 'threatlint:chain:' + id;",
+          "const uri = 'threatlint://agents';",
+          "const channel = 'ipc:threatlint:select-findings';",
+          'const finding = `threatlint:finding:${id}`;',
+        ].join('\n'),
+      );
+      assert.deepEqual(read, {
+        names: [
+          { name: 'threatlint:navigate', line: 1 },
+          { name: 'threatlint:view', line: 2 },
+        ],
+        problems: [],
+      });
+    },
+  );
+
+  it(
+    'Scenario: Given threatlint:${name} in a loop over a const array of short names, when ' +
+      'read, then each full name is found, from the nearest declaration',
+    () => {
+      const read = names(
+        [
+          "const EVENTS = ['outer'];",
+          "describe('d', () => {",
+          "  const EVENTS = ['workspace', 'runtime-evidence'];",
+          '  for (const name of EVENTS) {',
+          '    document.addEventListener(`threatlint:${name}`, record);',
+          '  }',
+          '});',
+          "for (const short of ['view']) on(`threatlint:${short}`);",
+        ].join('\n'),
+      );
+      assert.deepEqual(read.problems, []);
+      assert.deepEqual(
+        read.names.map(item => item.name),
+        ['threatlint:workspace', 'threatlint:runtime-evidence', 'threatlint:view'],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given threatlint:${name} whose values cannot be resolved, when read, then a ' +
+      'problem names the line',
+    () => {
+      const read = names(
+        [
+          'const make = name => `threatlint:${name}`;',
+          'for (const name of list()) on(`threatlint:${name}`);',
+        ].join('\n'),
+      );
+      assert.deepEqual(read.names, []);
+      assert.deepEqual(
+        read.problems.map(problem => problem.split(' ')[0]),
+        ['x.test.cjs:1', 'x.test.cjs:2'],
+      );
     },
   );
 });

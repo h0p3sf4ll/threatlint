@@ -545,7 +545,7 @@ describe('Feature: saved Settings sources are activated on every listing', () =>
 describe('Feature: the checkout and evidence handoffs are dispatched on document and bubble', () => {
   function bubbling(page, name) {
     const flags = [];
-    page.document.addEventListener(`threatlint:${name}`, event =>
+    page.document.addEventListener(name, event =>
       flags.push([event.bubbles, event.target === page.document]),
     );
     return flags;
@@ -557,7 +557,7 @@ describe('Feature: the checkout and evidence handoffs are dispatched on document
     async () => {
       const payload = { sessionId: 'sess-7', repoPath: '/work/acme-api' };
       const page = checkoutPage(response(payload));
-      const flags = bubbling(page, 'workspace');
+      const flags = bubbling(page, 'threatlint:workspace');
       await openCheckout(page);
       page.node('scm-checkout').click();
       await settle(4);
@@ -570,7 +570,7 @@ describe('Feature: the checkout and evidence handoffs are dispatched on document
       'threatlint:runtime-evidence goes to document with bubbles true',
     async () => {
       const page = runtimePage({ events: ['a'.repeat(100)] });
-      const flags = bubbling(page, 'runtime-evidence');
+      const flags = bubbling(page, 'threatlint:runtime-evidence');
       configure(page);
       authorize(page);
       await submitScan(page);
