@@ -65,7 +65,7 @@ class EngineSpec:
     databases: tuple[str, ...] = ()
 
 
-def engine_spec(engine: str) -> EngineSpec:
+def engine_spec(engine: object) -> EngineSpec:
     """Fail closed: an unknown or misspelled engine, or anything that is not a str, never falls through to
     another engine and is refused with the same ScannerError."""
     spec = ENGINES.get(engine) if isinstance(engine, str) else None
@@ -477,11 +477,11 @@ ENGINES = MappingProxyType({spec.id: spec for spec in (SEMGREP, TRIVY, MOBSF)})
 ENGINE_IDS = tuple(ENGINES)
 
 
-def run_engine(engine: str, root: str, profile: dict | None = None):
+def run_engine(engine: object, root: str, profile: dict | None = None):
     return engine_spec(engine).run(root, profile)
 
 
-def engine_provenance(engine: str, output: str) -> dict:
+def engine_provenance(engine: object, output: str) -> dict:
     """Retain only non-secret version/database fields from engine-owned output."""
     spec = engine_spec(engine)
     provenance = {
