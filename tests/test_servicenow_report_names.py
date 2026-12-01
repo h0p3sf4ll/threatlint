@@ -68,6 +68,19 @@ def test_given_a_number_with_regex_syntax_when_a_pattern_is_built_then_it_is_mat
     )
 
 
+# report_family as it is written today, byte for byte: the Workbench copy in web/lib/servicenow-records.cjs
+# is compared with it, so a respelling here is a change to review there too.
+FAMILY_PATTERN = (
+    r"AVIT0000001-threatlint-(?:fp-review(?:-\d{8}T\d{12}Z)?|review-[0-9a-f]{20})\.(?:pdf|docx|md)"
+    r"|\[ONE\ PAGER\ SUMMARY\]\ AVIT0000001-threatlint-(?:fp-review(?:-\d{8}T\d{12}Z)?"
+    r"|review-[0-9a-f]{20})\.pdf"
+)
+
+
+def test_given_an_avit_when_its_report_family_is_built_then_the_pattern_is_the_recorded_literal():
+    assert names.report_family(AVIT).pattern == FAMILY_PATTERN
+
+
 def test_given_a_number_and_extension_when_a_name_is_produced_then_it_is_the_fixed_name():
     assert names.fp_review_name(AVIT, "pdf") == f"{AVIT}-threatlint-fp-review.pdf"
     assert names.fp_review_name(AVIT, "docx") == f"{AVIT}-threatlint-fp-review.docx"
