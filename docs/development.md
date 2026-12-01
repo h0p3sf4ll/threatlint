@@ -268,8 +268,9 @@ the fields it marks sensitive or untrusted, and the tests that pin it. Its
   entry in the same commit. The test's failure names the file and line or the
   entry, and what to change.
 - These events are not a security control. Any script on the page can
-  dispatch them, so each listener validates what it receives, and the server
-  enforces roles, permissions and workspaces.
+  dispatch them, so a listener must not trust its detail. The checks that
+  exist today are listed under `listenerChecks`, and the server enforces
+  roles, permissions and workspaces.
 
 ## Validate workflow contracts and scheduling
 

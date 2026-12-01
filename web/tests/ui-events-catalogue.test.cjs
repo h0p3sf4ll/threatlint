@@ -517,6 +517,34 @@ describe('Feature: web/tests/ui-events.json documents every front-end event as i
   );
 });
 
+describe('Feature: the catalogue and the developer guide claim only the checks that exist', () => {
+  const flat = text => text.replace(/\s+/g, ' ');
+  const guideSection = () => {
+    const guide = read(path.join(WEB, '..', 'docs', 'development.md'));
+    const start = guide.indexOf('## Workbench front-end events');
+    assert.notEqual(start, -1, 'docs/development.md has no "Workbench front-end events" section');
+    const end = guide.indexOf('\n## ', start + 1);
+    return guide.slice(start, end === -1 ? undefined : end);
+  };
+
+  it(
+    'Scenario: Given the catalogue description and the guide section on events, when read, ' +
+      'then neither says every listener checks its detail, and both say a listener must not ' +
+      'trust it, point to listenerChecks and leave enforcement to the server',
+    () => {
+      for (const [where, text] of [
+        ['web/tests/ui-events.json "description"', flat(catalogue.description)],
+        ['docs/development.md "Workbench front-end events"', flat(guideSection())],
+      ]) {
+        assert.doesNotMatch(text, /\b(each|every|all) listeners? (check|validate)/i, where);
+        assert.match(text, /a listener must not trust its detail/, where);
+        assert.match(text, /listenerChecks/, where);
+        assert.match(text, /the server enforces roles, permissions and workspaces/, where);
+      }
+    },
+  );
+});
+
 describe('Feature: tests and scripts name only catalogued events', () => {
   const small = {
     events: { 'threatlint:view': {} },
