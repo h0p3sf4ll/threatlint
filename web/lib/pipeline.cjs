@@ -218,7 +218,7 @@ function runModel({
         });
       // Fail closed: a provider outside the ten never reaches an adapter, so no default client gets its key.
       if (!PROVIDERS.includes(settings.provider)) throw new HttpError('Unknown model provider');
-      return (
+      const runner =
         settings.transport === 'codex'
           ? runCodex
           : {
@@ -228,8 +228,18 @@ function runModel({
               codex: runCodex,
               daybreak: runResponses,
               'daybreak-bedrock': runResponses,
-            }[settings.provider] || runOpenAi
-      )(args);
+            }[settings.provider] || runOpenAi;
+      // An HTTP adapter given no base URL would fall back to its SDK's default host (or the process's
+      // ANTHROPIC_BASE_URL) and send this provider's key there; refuse instead.
+      if (
+        [runClaude, runOpenAi, runResponses].includes(runner) &&
+        !(typeof settings.baseUrl === 'string' && settings.baseUrl)
+      )
+        throw new HttpError(
+          'The model provider resolved no API address; the run was not sent',
+          500,
+        );
+      return runner(args);
     },
     { signal },
   );

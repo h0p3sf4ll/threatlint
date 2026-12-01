@@ -812,6 +812,44 @@ describe('Feature: each HTTP provider reaches its own endpoint with its own cred
       );
     }
   });
+
+  it('Scenario: Given settings for an HTTP provider with no base URL and no override when runModel runs then it is refused and no request is sent to a default host', async t => {
+    const requests = stubFetch(t, reply);
+    for (const provider of Object.keys(WIRE)) {
+      for (const baseUrl of [null, undefined, '']) {
+        const settings = {
+          ...providerRequest({ ...SESSION, ...ROUTES[provider].message, provider }),
+          baseUrl,
+        };
+        await assert.rejects(
+          runModel(runArgs(settings)),
+          error =>
+            error.message === 'The model provider resolved no API address; the run was not sent' &&
+            error.status === 500,
+          `${provider} ${baseUrl}`,
+        );
+      }
+    }
+    assert.deepEqual(requests, []);
+  });
+
+  it('Scenario: Given settings for a CLI provider or the Daybreak Codex fallback when runModel runs then no base URL is needed', async () => {
+    const { pipeline, calls } = recordingPipeline();
+    for (const message of [
+      { provider: 'claude-code', model: 'm' },
+      { provider: 'codex' },
+      { provider: 'daybreak' },
+    ])
+      await pipeline.runModel(runArgs(providerRequest(message)));
+    assert.deepEqual(
+      calls.map(call => [call.runner, call.args.baseUrl]),
+      [
+        ['runClaudeCode', null],
+        ['runCodex', null],
+        ['runCodex', null],
+      ],
+    );
+  });
 });
 
 describe('Feature: the settings providers list and effort lookups', () => {
