@@ -306,8 +306,10 @@ describe('Feature: servicenow.cjs adds no module to Workbench start-up', () => {
       `,
       inMemory,
     );
+    // Test tooling the suite preloads into every node child (the child-process guard and the
+    // module it requires) is not a Workbench module.
     assert.deepEqual(
-      seen.filter(file => !SERVICENOW_LOADS.includes(file)),
+      seen.filter(file => !SERVICENOW_LOADS.includes(file) && !file.startsWith('tests/helpers/')),
       [],
     );
     assert.ok(seen.includes('lib/servicenow.cjs'));
