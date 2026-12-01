@@ -518,11 +518,18 @@ test(
     occupiedPort.listen(0, '127.0.0.1');
     await new Promise(resolve => occupiedPort.once('listening', resolve));
     t.after(() => new Promise(resolve => occupiedPort.close(resolve)));
+    // SHELL: outside node --test the Workbench asks the login shell for PATH on macOS and Linux
+    // (getDefaultEnvironment passes the developer's SHELL there). It names a file that does not
+    // exist in this test's own folder, so the probe fails to start and no shell profile runs; the
+    // child-process guard allows that one path for the child and no other.
+    const shell = path.join(root, 'no-login-shell');
+    require('./helpers/no-child-process.cjs').permit([shell]);
     const env = {
       ...getDefaultEnvironment(),
       THREATLINT_STATE_DIR: state,
       THREATLINT_HOME: path.join(root, 'home'),
       PORT: String(occupiedPort.address().port),
+      SHELL: shell,
     };
     delete env.NODE_TEST_CONTEXT;
     const transport = new StdioClientTransport({
