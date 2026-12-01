@@ -120,7 +120,7 @@ def command(copilot: str, repo_root: str, model: str = "", *, images=()) -> list
     ]
 
 
-# Like escapeClosing in web/lib/avit-batch.cjs: embedded text cannot close its envelope early, in any case or spacing.
+# Like escapeClosing in web/lib/avit-review-policy.cjs: embedded text cannot close its envelope early, in any case or spacing.
 _ENVELOPE_CLOSING = re.compile(r"<\s*/\s*(threatlint_role|analysis_request)\s*>", re.IGNORECASE)
 
 
