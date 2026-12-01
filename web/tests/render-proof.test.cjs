@@ -14,7 +14,13 @@ const compare = require('./helpers/render-proof/compare.cjs');
 const fixtures = require('./helpers/render-proof/fixtures.cjs');
 const mutations = require('./helpers/render-proof/mutations.cjs');
 const pages = require('./helpers/render-proof/pages.cjs');
-const { parseArgs, readingAllowList, browserAllowance } = require('./helpers/render-proof/cli.cjs');
+const {
+  parseArgs,
+  readingAllowList,
+  browserAllowance,
+  withBrowser,
+  endByHandle,
+} = require('./helpers/render-proof/cli.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 
 const ORIGIN = site.ORIGIN;
@@ -465,11 +471,112 @@ describe('Feature: the rendering proof allows only the processes each stage need
     assert.deepEqual(readingAllowList(parseArgs(['--check'])), []);
   });
 
-  it("Scenario: Given the browser executable when the browser stage's allow-list is made then it holds only that file, with Playwright's tree kill on Windows alone", () => {
+  it("Scenario: Given the browser executable when the browser stage's allow-list is made then it holds only that file and no tree kill, on every platform", () => {
     const exe = path.join(os.tmpdir(), 'chrome-headless-shell');
-    assert.deepEqual(browserAllowance(exe, 'win32'), { allow: [exe], treeKill: true });
-    assert.deepEqual(browserAllowance(exe, 'linux'), { allow: [exe], treeKill: false });
-    assert.deepEqual(browserAllowance(exe, 'darwin'), { allow: [exe], treeKill: false });
+    assert.deepEqual(browserAllowance(exe), { allow: [exe] });
+  });
+});
+
+describe('Feature: the rendering proof ends its own browser through the handle, never a tree kill', () => {
+  const EXE = path.join(os.tmpdir(), 'chrome-headless-shell');
+
+  /**
+   * A stand-in for the guard and a stand-in browser child: launch adds the child to open, close()
+   * removes it unless closeLeavesItOpen. Nothing here starts or signals a real process.
+   */
+  function standIns({ closeLeavesItOpen = false, closeFails = false } = {}) {
+    const events = [];
+    const unrelated = { pid: 1, spawnfile: 'git', kill: () => events.push('unrelated killed') };
+    const open = [unrelated];
+    const child = {
+      pid: 4242,
+      spawnfile: EXE,
+      killed: false,
+      kill(signal) {
+        events.push(`kill ${signal}`);
+        child.killed = true;
+        return true;
+      },
+    };
+    const processGuard = {
+      restrict: (...args) => events.push(['restrict', ...args]),
+      get open() {
+        return Object.freeze([...open]);
+      },
+    };
+    const exitListeners = process.listenerCount('exit');
+    const launch = async options => {
+      events.push(['launch', options.executablePath]);
+      events.push([
+        'exit listeners added before launch',
+        process.listenerCount('exit') - exitListeners,
+      ]);
+      open.push(child);
+      return {
+        close: async () => {
+          events.push('close');
+          if (closeFails) throw new Error('Browser.close failed');
+          if (!closeLeavesItOpen) open.splice(open.indexOf(child), 1);
+        },
+      };
+    };
+    return { events, child, seams: { executablePath: EXE, processGuard, launch }, exitListeners };
+  }
+
+  it('Scenario: Given a browser that closes through Playwright when the work finishes then nothing is ended by handle and the result is unchanged', async () => {
+    const { events, seams, exitListeners } = standIns();
+    const result = await withBrowser(
+      async () => ({ processes: ['chrome-headless-shell (spawn)'] }),
+      seams,
+    );
+    assert.deepEqual(result, { processes: ['chrome-headless-shell (spawn)'] });
+    assert.deepEqual(events, [
+      ['restrict', [EXE]],
+      ['launch', EXE],
+      ['exit listeners added before launch', 1],
+      'close',
+    ]);
+    assert.equal(process.listenerCount('exit'), exitListeners);
+  });
+
+  it('Scenario: Given a stand-in browser child still open after Playwright closes when the work finishes then that exact child is killed through its handle, named, and the run fails', async () => {
+    const { events, child, seams } = standIns({ closeLeavesItOpen: true });
+    const result = await withBrowser(async () => ({ processes: [] }), seams);
+    assert.equal(child.killed, true);
+    assert.deepEqual(events.slice(-2), ['close', 'kill SIGKILL']);
+    assert.equal(events.includes('unrelated killed'), false);
+    assert.deepEqual(result.endedByHandle, ['chrome-headless-shell (pid 4242)']);
+    assert.deepEqual(result.processes, ['ENDED BY HANDLE chrome-headless-shell (pid 4242)']);
+  });
+
+  it('Scenario: Given work that throws and a close that fails when the browser stage ends then the stand-in child is still killed through its handle and the error reaches the caller', async () => {
+    const { events, child, seams, exitListeners } = standIns({ closeFails: true });
+    await assert.rejects(
+      withBrowser(async () => {
+        throw new Error('render failed');
+      }, seams),
+      /Browser\.close failed/,
+    );
+    assert.equal(child.killed, true);
+    assert.equal(events.at(-1), 'kill SIGKILL');
+    assert.equal(process.listenerCount('exit'), exitListeners);
+  });
+
+  it('Scenario: Given children of every kind when endByHandle runs then each is ended only through its own kill and named by its base name and pid', () => {
+    const calls = [];
+    const one = { pid: 7, spawnfile: EXE, kill: signal => calls.push([7, signal]) };
+    const gone = {
+      pid: 8,
+      spawnfile: EXE,
+      kill: () => {
+        throw new Error('ESRCH');
+      },
+    };
+    assert.deepEqual(endByHandle([one, gone]), [
+      'chrome-headless-shell (pid 7)',
+      'chrome-headless-shell (pid 8)',
+    ]);
+    assert.deepEqual(calls, [[7, 'SIGKILL']]);
   });
 
   it('Scenario: Given a test that requires cli.cjs when it loads then the child-process guard is not installed in that process', () => {

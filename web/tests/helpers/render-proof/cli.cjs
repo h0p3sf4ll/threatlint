@@ -19,20 +19,23 @@
  *
  * The baseline comes only from an explicit commit or folder; when it cannot be read the proof
  * stops and says so (exit 2). Exit 0: same, and no invariant broken. Exit 1: a difference, a
- * broken invariant, a failed self-test or the time budget exceeded.
+ * broken invariant, a failed self-test, the time budget exceeded, or a browser that did not close
+ * through Playwright and had to be ended through its own handle.
  *
  * Processes: the child-process guard is loaded first, and allows git only when the baseline is a
  * commit (reading one runs git rev-parse, ls-tree and cat-file, never fetch or a remote); then
  * the guard is restricted to the browser executable before Playwright starts, and the summary
  * lists every process the run started. Playwright 1.65.1, given an explicit executablePath, starts
  * nothing else on Windows, macOS or Linux (its host check, winldd or ldd and ldconfig, runs only
- * for a browser it locates itself), with one exception on Windows: if the browser does not close
- * gracefully, or is still running when node exits, Playwright's killProcessTree runs
- * 'taskkill /pid <browser pid> /T /F' through cmd /d /s /c. The guard allows exactly that
- * command for the pid it saw the browser start (browserAllowance), so a failed close still ends
- * the browser; on macOS and Linux the fallback is process.kill(-pid, 'SIGKILL'), no process. The
- * browser is closed through Playwright's handle in a finally block; this script never ends a
- * process by name or by a process id it found.
+ * for a browser it locates itself). The guard refuses a tree kill always, so Playwright's own
+ * Windows fallback (killProcessTree: 'taskkill /pid <browser pid> /T /F' through cmd, when a
+ * graceful close fails) is refused and named, and fails the run. Instead withBrowser closes the
+ * browser through Playwright first and then, if the browser process is still open (a failed
+ * close, an error path, node exiting), calls kill() on that exact ChildProcess, which the guard
+ * hands out (open): it ends that one process through its handle, with no id lookup and no walk
+ * over parent ids. Its exit listener is added before the launch, so at exit it runs before
+ * Playwright's own, which then sees the child's killed flag and skips its force kill. This script
+ * never ends a process by name or by a process id it found.
  */
 
 const fs = require('node:fs');
@@ -125,32 +128,74 @@ function browserExecutable() {
 
 /**
  * What the browser stage may start. Launched with an explicit executablePath, Playwright 1.65.1
- * skips its host check (winldd, ldd, ldconfig), so it starts the browser alone. Its one other
- * process is on Windows: when the browser does not close gracefully, or is still running when
- * node exits, killProcessTree runs 'taskkill /pid <browser pid> /T /F' through cmd /d /s /c.
- * That is allowed for the browser's own pid only; on macOS and Linux the fallback is
- * process.kill(-pid, 'SIGKILL'), which starts no process.
+ * skips its host check (winldd, ldd, ldconfig), so it starts the browser alone, on every platform.
  */
-function browserAllowance(executablePath, platform = process.platform) {
-  return { allow: [executablePath], treeKill: platform === 'win32' };
+function browserAllowance(executablePath) {
+  return { allow: [executablePath] };
 }
 
-async function withBrowser(work) {
-  const executablePath = browserExecutable();
-  const { allow, treeKill } = browserAllowance(executablePath);
-  guard().restrict(allow, { treeKill });
-  const { chromium } = require('playwright');
-  const browser = await chromium.launch({
-    headless: true,
-    executablePath,
-    // Nothing the page could name resolves; every request the page makes is routed in-process.
-    args: ['--host-resolver-rules=MAP * ~NOTFOUND'],
+/**
+ * Ends each process in children that is still open through its own ChildProcess handle
+ * (kill('SIGKILL'): TerminateProcess on the handle on Windows, a signal to that one pid, still
+ * owned and not yet reaped, elsewhere). Returns how each one is named in the process summary.
+ */
+function endByHandle(children) {
+  return children.map(child => {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // Already gone: there is nothing left to end.
+    }
+    return `${path.basename(String(child.spawnfile))} (pid ${child.pid})`;
   });
+}
+
+/**
+ * Starts the browser, runs work(browser) and always ends the browser again. Seams for tests:
+ * executablePath, processGuard (restrict and open) and launch (Playwright's chromium.launch).
+ * The browser process is the one the guard saw open after the launch and not before it. A browser
+ * still open after Playwright's close is ended through its handle and named on the result
+ * (endedByHandle, and in processes when the result has them); one still open when node exits is
+ * ended the same way by an exit listener added before the launch, which also makes the exit code 1.
+ */
+async function withBrowser(work, seams = {}) {
+  const executablePath = seams.executablePath ?? browserExecutable();
+  const processes = seams.processGuard ?? guard();
+  const launch = seams.launch ?? (options => require('playwright').chromium.launch(options));
+  processes.restrict(browserAllowance(executablePath).allow);
+  const before = new Set(processes.open);
+  const opened = () => processes.open.filter(child => !before.has(child));
+  const atExit = () => {
+    const ended = endByHandle(opened());
+    if (!ended.length) return;
+    process.stderr.write(`render-proof: browser ended through its handle at exit: ${ended}\n`);
+    process.exitCode = 1;
+  };
+  process.on('exit', atExit);
+  let result;
   try {
-    return await work(browser);
+    const browser = await launch({
+      headless: true,
+      executablePath,
+      // Nothing the page could name resolves; every request the page makes is routed in-process.
+      args: ['--host-resolver-rules=MAP * ~NOTFOUND'],
+    });
+    try {
+      result = await work(browser);
+    } finally {
+      await browser.close();
+    }
   } finally {
-    await browser.close();
+    const ended = endByHandle(opened());
+    process.off('exit', atExit);
+    if (ended.length && result && typeof result === 'object') {
+      result.endedByHandle = ended;
+      if (Array.isArray(result.processes)) {
+        result.processes.push(...ended.map(name => `ENDED BY HANDLE ${name}`));
+      }
+    }
   }
+  return result;
 }
 
 function cssTexts(revision) {
@@ -469,6 +514,12 @@ function print(summary) {
     );
   }
   lines.push(`  processes started: ${summary.processes.join('; ') || 'none'}`);
+  if (summary.endedByHandle) {
+    lines.push(
+      `  FAIL the browser did not close through Playwright and was ended through its handle: ` +
+        summary.endedByHandle.join('; '),
+    );
+  }
   lines.push(summary.same && !summary.invariantProblems.length ? 'SAME' : 'DIFFERENT');
   process.stdout.write(`${lines.join('\n')}\n`);
 }
@@ -487,7 +538,7 @@ async function main(argv = process.argv.slice(2)) {
     }
     const summary = options.check ? await check(options) : await proof(options);
     print(summary);
-    return summary.same && summary.invariantProblems.length === 0 ? 0 : 1;
+    return summary.same && summary.invariantProblems.length === 0 && !summary.endedByHandle ? 0 : 1;
   } catch (error) {
     if (error instanceof UsageError || error instanceof site.BaselineUnreadable) {
       process.stderr.write(`render-proof: ${error.message}\n`);
@@ -498,7 +549,7 @@ async function main(argv = process.argv.slice(2)) {
   }
 }
 
-module.exports = { parseArgs, readingAllowList, browserAllowance, main };
+module.exports = { parseArgs, readingAllowList, browserAllowance, withBrowser, endByHandle, main };
 
 if (require.main === module) {
   main().then(code => {

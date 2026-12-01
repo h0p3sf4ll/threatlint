@@ -368,44 +368,57 @@ describe('Feature: a preloaded guard follows the node processes the run starts',
   });
 });
 
-describe("Feature: the guard allows Playwright's Windows tree kill of a browser it let start, and nothing more", () => {
-  it('Scenario: Given restrict with treeKill and a running child the guard let start when taskkill /pid <its pid> /T /F is judged then only that exact command is allowed, and only while the child runs', () => {
+describe('Feature: the guard never allows a tree kill, and hands out the processes it let start', () => {
+  it('Scenario: Given a running child the guard let start and taskkill on the allow-list when taskkill /pid <its pid> /T /F or any other taskkill is judged then each is refused naming taskkill and why', () => {
+    // Only verdict() is asked: nothing here starts taskkill, even if the guard were wrong.
     const run = runGuarded([
-      'guard.restrict([process.execPath], { treeKill: true });',
+      "guard.restrict([process.execPath, 'taskkill', 'cmd']);",
       "const child = cp.spawn(process.execPath, ['-e', 'process.stdin.resume(); process.stdin.on(\"end\", () => process.exit(0))'], { stdio: ['pipe', 'ignore', 'ignore'] });",
       'const pid = child.pid;',
       "const exact = 'taskkill /pid ' + pid + ' /T /F';",
-      'const judge = command => guard.verdict(command, [], true).refused;',
-      'out.running = {',
-      '  exact: judge(exact),',
-      "  direct: guard.verdict('taskkill', ['/pid', String(pid), '/T', '/F'], false).refused,",
-      "  otherPid: judge('taskkill /pid ' + (pid + 100000) + ' /T /F'),",
-      "  noTree: judge('taskkill /pid ' + pid + ' /F'),",
-      "  byImage: judge('taskkill /im chrome-headless-shell.exe /T /F'),",
-      "  chained: judge(exact + ' & semgrep --version'),",
-      '};',
-      'guard.restrict([process.execPath]);',
-      'out.withoutOption = judge(exact);',
-      'guard.restrict([process.execPath], { treeKill: true });',
-      "out.badOption = attempt(() => guard.restrict([], { treeKill: 'yes' }));",
-      "child.on('close', () => {",
-      '  out.afterClose = judge(exact);',
-      '  console.log(JSON.stringify(out));',
-      '});',
+      'const judge = command => guard.verdict(command, [], true);',
+      'out.verdicts = [',
+      '  judge(exact),',
+      "  guard.verdict('taskkill', ['/pid', String(pid), '/T', '/F'], false),",
+      "  guard.verdict('C:\\\\Windows\\\\System32\\\\taskkill.exe', ['/PID', String(pid), '/T', '/F'], false),",
+      "  guard.verdict('cmd.exe', ['/d', '/s', '/c', '\"' + exact + '\"'], false),",
+      "  judge('taskkill /im chrome-headless-shell.exe /T /F'),",
+      '];',
+      'out.treeKillOption = attempt(() => guard.restrict([process.execPath], { treeKill: true }));',
+      'out.allowAfterBadOption = guard.allow;',
+      "child.on('close', () => console.log(JSON.stringify(out)));",
       'child.stdin.end();',
     ]);
     assert.equal(run.status, 0, run.stderr);
-    assert.deepEqual(run.result.running, {
-      exact: [],
-      direct: [],
-      otherPid: ['taskkill'],
-      noTree: ['taskkill'],
-      byImage: ['taskkill'],
-      chained: ['taskkill', 'semgrep'],
+    for (const verdict of run.result.verdicts) {
+      assert.deepEqual(verdict.refused, ['taskkill'], JSON.stringify(verdict));
+      assert.match(verdict.reasons.join(' '), /taskkill, which ends processes by id/);
+    }
+    assert.match(run.result.treeKillOption?.message ?? '', /never allows a tree kill/);
+    assert.equal(run.result.allowAfterBadOption.includes('taskkill'), true);
+  });
+
+  it('Scenario: Given a child the guard let start when open is read before and after it closes then it lists that exact ChildProcess while it runs, read-only, and not after close', () => {
+    const run = runGuarded([
+      "const child = cp.spawn(process.execPath, ['-e', 'process.stdin.resume(); process.stdin.on(\"end\", () => process.exit(0))'], { stdio: ['pipe', 'ignore', 'ignore'] });",
+      'const open = guard.open;',
+      'out.whileRunning = open.length;',
+      'out.same = open[0] === child;',
+      'out.frozen = Object.isFrozen(open);',
+      "out.push = attempt(() => open.push('x')) !== null;",
+      'out.stillOne = guard.open.length;',
+      "child.on('close', () => { out.afterClose = guard.open.length; console.log(JSON.stringify(out)); });",
+      'child.stdin.end();',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result, {
+      whileRunning: 1,
+      same: true,
+      frozen: true,
+      push: true,
+      stillOne: 1,
+      afterClose: 0,
     });
-    assert.deepEqual(run.result.withoutOption, ['taskkill']);
-    assert.match(run.result.badOption?.message ?? '', /treeKill/);
-    assert.deepEqual(run.result.afterClose, ['taskkill']);
   });
 
   it('Scenario: Given an exit listener added after the guard when it starts a refused program then the refusal is still reported and the process exits non-zero', () => {

@@ -324,12 +324,14 @@ run to git while it reads a `--base` commit (`rev-parse`, `ls-tree`,
 `cat-file`) and then to the browser executable, and the report lists every
 process it started. Given an explicit browser path, Playwright starts nothing
 else on Windows, macOS or Linux; its host check (`winldd`, `ldd`, `ldconfig`)
-does not run. On Windows only, if the browser does not close gracefully,
-Playwright runs `taskkill /pid <browser pid> /T /F` through `cmd`. The guard
-allows exactly that command, for the browser's own process id, so a failed
-close still ends the browser. On macOS and Linux that fallback is a signal,
-not a process. One `render:check` takes about 95 seconds on a Windows laptop
-and starts only `chrome-headless-shell`.
+does not run. The guard never allows a tree kill: `taskkill` is refused and
+named, because `/T` ends every process whose recorded parent id matches, and a
+stale id can end an unrelated program. The proof closes the browser through
+Playwright, and if the browser process is still open afterwards, or when node
+exits, it calls `kill()` on that exact child process, which ends that one
+process through its handle. A browser ended that way is named in the report
+and the run exits 1. One `render:check` takes about 95 seconds on a Windows
+laptop and starts only `chrome-headless-shell`.
 
 `index.html`, `login.html` and the stylesheets are shared files. Re-read the
 file from disk immediately before you edit it, change only your own lines,

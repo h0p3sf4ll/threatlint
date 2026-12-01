@@ -36,9 +36,12 @@
  * -O or rebase -x anywhere. verdict(file, args, shell) gives the decision without recording or
  * starting anything.
  *
- * restrict(allow, { treeKill: true }) also allows exactly 'taskkill /pid <pid> /T /F' (started
- * through cmd /d /s /c) for a process this guard let start and that has not closed: Playwright's
- * Windows force-kill of a browser that did not close gracefully. Nothing else ends a process.
+ * taskkill is refused always, even when a caller puts it on the list: it ends processes by id and,
+ * with /T, every process whose recorded parent id matches, so a stale id can end an unrelated
+ * program (the owner's own desktop app was closed that way). A test ends only a process it
+ * started, through that ChildProcess's own kill(), which acts on the process handle with no id
+ * lookup and no walk. open lists the ChildProcess objects this guard let start that have not
+ * closed yet, read-only, so a caller (the render proof) can end its own browser that way.
  *
  * A refused call throws ProcessStartBlocked (code ERR_TEST_PROCESS_BLOCKED) before anything starts,
  * synchronously from the call; the promise versions of exec and execFile (util.promisify) reject
@@ -91,6 +94,10 @@ const ADVICE =
   'tests must fake the process seam (the spawn, execFile or CLI runner the code really uses), ' +
   'never start a real tool';
 const DEFAULT_ALLOW = Object.freeze(['node']);
+// Programs refused whatever the allow-list says, each with the reason the refusal names.
+const NEVER = new Map([
+  ['taskkill', 'taskkill, which ends processes by id and walks their children'],
+]);
 
 // The git subcommands an allowed git may run: they read or write the local repository. Anything
 // else (fetch, clone, push, ls-remote, submodule, remote, credential, difftool, maintenance, an
@@ -408,8 +415,8 @@ function install() {
   const refusals = [];
   const calls = [];
   let allow = [...DEFAULT_ALLOW, process.execPath];
-  let treeKill = false;
   let exiting = false;
+  // The ChildProcess objects the guard let start, until they close.
   const running = new Set();
 
   // Preloaded, the guard is the run's policy: every node process the run starts loads it too
@@ -451,40 +458,23 @@ function install() {
     set(REFUSALS_ENV, () => refusalsFile);
   }
 
-  /**
-   * Playwright's force-kill on Windows (killProcessTree in playwright-core 1.65.1) runs
-   * spawnSync('taskkill /pid <pid> /T /F', { shell: true }) when the browser does not close
-   * gracefully. With treeKill on, exactly that command is allowed, and only for a process this
-   * guard let start that has not closed yet: it ends the browser the run started and its own
-   * children, nothing found by name.
-   */
-  function isTreeKill(commands, problems) {
-    if (!treeKill || problems.length || commands.length !== 1) return false;
-    const [{ name, args }] = commands;
-    return (
-      name === 'taskkill' &&
-      args.length === 4 &&
-      args[0] === '/pid' &&
-      /^\d+$/.test(args[1]) &&
-      running.has(Number(args[1])) &&
-      args[2] === '/T' &&
-      args[3] === '/F'
-    );
-  }
-
   /** What the guard would decide for a call, without recording or starting anything. */
   function verdict(file, args = [], shell = false) {
     const list = Array.isArray(args) ? args.map(String) : [];
     const { commands, problems } = analyse(file, list, shell);
     const programs = commands.map(command => command.name);
-    if (isTreeKill(commands, problems)) return { programs, refused: [], reasons: [] };
     const reasons = [...problems];
     // Only a file started directly can match an absolute entry; a program named inside a shell
     // string matches by name. A script the guard cannot vouch for refuses every program it names,
-    // and an allowed git is refused when its arguments could start another program.
+    // a program on the never list is refused whatever the allow-list says, and an allowed git is
+    // refused when its arguments could start another program.
     const refused = commands
       .filter(command => {
         if (problems.length) return true;
+        if (NEVER.has(command.name)) {
+          reasons.push(NEVER.get(command.name));
+          return true;
+        }
         if (!allowedBy(allow, command.name, command.direct ? file : command.name)) return true;
         const problem = command.name === 'git' ? gitProblem(command.args) : null;
         if (problem) reasons.push(problem);
@@ -549,11 +539,10 @@ function install() {
       if (follow && Array.isArray(options.envPairs)) followPairs(options.envPairs);
     }
     const result = prototypeSpawn.call(this, options);
-    // Remember the processes the guard let start until they close (see isTreeKill).
-    const pid = this.pid;
-    if (Number.isInteger(pid)) {
-      running.add(pid);
-      this.once('close', () => running.delete(pid));
+    // Remember the processes the guard let start until they close (see open).
+    if (Number.isInteger(this.pid)) {
+      running.add(this);
+      this.once('close', () => running.delete(this));
     }
     return result;
   };
@@ -690,23 +679,25 @@ function install() {
     get allow() {
       return [...allow];
     },
-    /**
-     * Replaces the allow-list for the rest of the process: names or absolute paths. treeKill: true
-     * also allows Playwright's Windows force-kill of a process the guard let start (isTreeKill).
-     */
-    restrict(entries, options = {}) {
+    /** Replaces the allow-list for the rest of the process: names or absolute paths. */
+    restrict(entries, ...rest) {
       if (!Array.isArray(entries) || entries.some(entry => typeof entry !== 'string' || !entry)) {
         throw new TypeError('restrict(allow) needs an array of program names or absolute paths');
       }
-      if (
-        !options ||
-        typeof options !== 'object' ||
-        !['undefined', 'boolean'].includes(typeof options.treeKill)
-      ) {
-        throw new TypeError('restrict(allow, options) takes { treeKill: true | false }');
+      if (rest.length) {
+        throw new TypeError(
+          'restrict(allow) takes the list alone: the guard never allows a tree kill; end a ' +
+            'process you started through its own kill() (see open)',
+        );
       }
       allow = [...entries];
-      treeKill = options.treeKill === true;
+    },
+    /**
+     * The ChildProcess objects the guard let start that have not closed, in start order: a new
+     * frozen array on every read, so the guard's own record cannot be changed through it.
+     */
+    get open() {
+      return Object.freeze([...running]);
     },
     get calls() {
       return calls.map(entry => ({ ...entry, programs: [...entry.programs] }));
