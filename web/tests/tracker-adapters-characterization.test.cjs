@@ -508,6 +508,27 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
       assert.equal(calls.length, 0);
     });
 
+  // The operation refusal comes before the stored-row check, so a tampered organization is never looked at for an
+  // operation the probe does not support. No route reaches this: the ticket routes load only kind 'tracker' rows.
+  it('Scenario: Given an azure-devops probe row whose organization was tampered with, when getIssue runs, then it answers Choose a supported issue source before the organization check and any request', async () => {
+    const { fetchImpl, calls } = recorder();
+    for (const organization of ['https://evil.example', 'not a slug', undefined])
+      await assert.rejects(
+        trackers.getIssue({ ...connectionFor('azure-devops'), organization }, '5', { fetchImpl }),
+        { status: 400, message: 'Choose a supported issue source' },
+        String(organization),
+      );
+    // The same row is refused by the organization check for the one operation it supports.
+    await assert.rejects(
+      trackers.testConnection(
+        { ...connectionFor('azure-devops'), organization: 'https://evil.example' },
+        { fetchImpl },
+      ),
+      { status: 400, message: 'Use an organization slug, not a URL' },
+    );
+    assert.equal(calls.length, 0);
+  });
+
   it('Scenario: Given a jira connection whose kind is scm, when testConnection runs, then it is refused before its Basic credential is sent', async () => {
     const { fetchImpl, calls } = recorder(() => Response.json({}));
     await assert.rejects(
