@@ -1081,6 +1081,10 @@ describe('Feature: the suite policy names what a test may start and how it decla
       'out.missing = guard.verdict(later, probe, false).refused;',
       'fs.writeFileSync(later, Buffer.alloc(5000));',
       'out.grown = guard.verdict(later, probe, false).refused;',
+      // With python also permitted by name, the stub's own path entry still decides for it.
+      "guard.permit(['python']);",
+      'out.stubWithName = guard.verdict(stub, probe, false).refused;',
+      'out.grownWithName = guard.verdict(later, probe, false).refused;',
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
@@ -1088,6 +1092,8 @@ describe('Feature: the suite policy names what a test may start and how it decla
     assert.deepEqual(run.result.stub, []);
     assert.deepEqual(run.result.missing, []);
     assert.deepEqual(run.result.grown, ['py']);
+    assert.deepEqual(run.result.stubWithName, []);
+    assert.deepEqual(run.result.grownWithName, ['py']);
   });
 
   it('Scenario: Given python permitted when an interpreter runs md_to_pdf.py, the one-pager command, the CLI otherwise, an inline probe or another script then only the first two are allowed', () => {
