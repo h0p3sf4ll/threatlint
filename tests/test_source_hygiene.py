@@ -97,14 +97,20 @@ NOT_UTF8 = {
     ),
 }
 _UTF16_BYTE_ORDER_MARKS = (bytes((0xFF, 0xFE)), bytes((0xFE, 0xFF)))
+# Source and document types are always read as text, so a NUL byte cannot hide the rest of such a file.
+ALWAYS_TEXT = frozenset(
+    (".py", ".js", ".cjs", ".mjs", ".ts", ".json", ".yml", ".yaml", ".toml", ".cfg", ".ini")
+    + (".md", ".txt", ".html", ".css", ".svg", ".xml", ".sh", ".ps1")
+)
 
 
-def _read_text(data: bytes) -> str | None:
+def _read_text(data: bytes, always_text: bool = False) -> str | None:
     """The text of a tracked file, or None for a binary one, told apart as git does: a NUL byte in
-    the first 8,000 bytes means binary. Raises ValueError for text that cannot be checked."""
+    the first 8,000 bytes means binary, unless the file's type is always text. Raises ValueError
+    for text that cannot be checked."""
     if data.startswith(_UTF16_BYTE_ORDER_MARKS):
         raise ValueError("UTF-16: save it as UTF-8 so that it can be checked")
-    if 0 in data[:8000]:
+    if not always_text and 0 in data[:8000]:
         return None
     try:
         return data.decode("utf-8")
@@ -118,7 +124,8 @@ def test_given_the_tracked_files_when_read_then_none_holds_a_character_a_reviewe
         if name in NOT_UTF8:
             continue
         try:
-            text = _read_text((ROOT / name).read_bytes())
+            data = (ROOT / name).read_bytes()
+            text = _read_text(data, always_text=Path(name).suffix.lower() in ALWAYS_TEXT)
         except OSError:
             continue  # Removed from the working tree.
         except ValueError as problem:
@@ -243,6 +250,15 @@ def test_given_text_that_starts_with_a_utf16_byte_order_mark_when_read_then_it_i
 
 def test_given_a_nul_byte_in_the_first_8000_bytes_when_read_then_the_file_is_binary_and_skipped():
     assert _read_text(b"x" * 7999 + bytes((0,)) + NO_BREAK_SPACE_IN_LATIN_1) is None
+
+
+def test_given_a_nul_byte_in_a_file_type_that_is_always_text_when_read_then_it_is_read_and_reported():
+    text = _read_text(b"x = 1" + bytes((0,)) + chr(0x202E).encode("utf-8"), always_text=True)
+
+    assert _unseen_in(text) == [
+        (1, chr(0), "control character"),
+        (1, chr(0x202E), "format character"),
+    ]
 
 
 def test_given_a_nul_byte_only_after_the_first_8000_bytes_when_read_then_the_file_is_text():
