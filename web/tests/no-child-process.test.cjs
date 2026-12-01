@@ -498,12 +498,14 @@ describe('Feature: an allowed git cannot start other programs or reach the netwo
     ['archive', '--remote=https://example.invalid/repo.git', 'HEAD'],
     ['grep', '-O', 'needle'],
     ['rebase', '-x', 'semgrep', 'main'],
-    ['log', '--upload-pack=semgrep'],
-    ['status', 'ext::sh -c semgrep'],
     ['an-alias-from-config'],
   ];
   const ALLOWED = [
     ['--version'],
+    // git starts nothing for these: log refuses --upload-pack as an unknown option, and status
+    // reads ext:: as a path. Only fetch could use either, and the fetch rule refuses both.
+    ['log', '--upload-pack=semgrep'],
+    ['status', 'ext::sh -c semgrep'],
     ['-C', 'repo', 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'],
     ['-C', 'repo', 'ls-tree', '-r', '-z', '--full-tree', 'HEAD', '--', 'web/public'],
     ['-C', 'repo', 'cat-file', '--batch'],
@@ -544,6 +546,61 @@ describe('Feature: an allowed git cannot start other programs or reach the netwo
       run.result.refused,
       ALLOWED.map(() => []),
     );
+  });
+
+  it('Scenario: Given each git subcommand the suite uses when it is judged with plain arguments then it is allowed, and a subcommand off the list is refused saying where the list lives and how to add one', () => {
+    // verdict() only: nothing here starts git.
+    const listed = [
+      ['add', '--all'],
+      ['cat-file', '--batch'],
+      ['commit', '--no-verify', '-q', '-m', 'x'],
+      ['config', 'core.autocrlf', 'false'],
+      ['diff', '--raw', '--no-renames', '-z'],
+      ['fetch', '--no-tags', '--depth=1', '<local>', 'HEAD'],
+      ['grep', '--no-index', '-n', '-e', 'x', '--', '.'],
+      ['init', '-q'],
+      ['log', '--no-ext-diff', '--no-textconv'],
+      ['ls-tree', '-r', '-z', '--full-tree', 'HEAD'],
+      ['reset', '--hard', 'FETCH_HEAD'],
+      ['rev-parse', '--show-toplevel'],
+      ['show', 'HEAD:web/index.html'],
+      ['status', '--short'],
+      ['update-index', '--chmod=+x', 'a.sh'],
+      ['var', 'GIT_EDITOR'],
+      ['write-tree'],
+    ];
+    const unlisted = [
+      ['rebase', 'main'],
+      ['tag', 'v1'],
+      ['branch'],
+      ['checkout', 'main'],
+      ['stash'],
+      ['merge', 'topic'],
+      ['cherry-pick', 'HEAD'],
+      ['apply', 'x.patch'],
+      ['worktree', 'add', 'x'],
+      ['clone', '<local>'],
+    ];
+    const run = runGuarded([
+      "const local = require('node:os').tmpdir();",
+      "const judge = list => list.map(args => guard.verdict('git', args.map(arg => (arg === '<local>' ? local : arg)), false));",
+      `out.listed = judge(${JSON.stringify(listed)}).map(verdict => verdict.refused);`,
+      `out.unlisted = judge(${JSON.stringify(unlisted)});`,
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(
+      run.result.listed,
+      listed.map(() => []),
+    );
+    for (const [index, verdict] of run.result.unlisted.entries()) {
+      assert.deepEqual(verdict.refused, ['git'], JSON.stringify(unlisted[index]));
+      assert.match(
+        verdict.reasons.join(' '),
+        /not a git subcommand the suite uses: the list is GIT_SUBCOMMANDS in web\/tests\/helpers\/git-policy\.cjs, and a test that needs another subcommand adds it there in the same commit, with the rule for any option of it that starts a program/,
+        JSON.stringify(unlisted[index]),
+      );
+    }
   });
 });
 
@@ -1070,20 +1127,18 @@ describe('Feature: the suite policy names what a test may start and how it decla
       ['rebase', '--exe=calc', 'HEAD~1'],
       ['grep', '--open-files=calc', 'x'],
       ['grep', '-nOcalc', 'x'],
-      ['log', '--upload-pa=calc'],
+      ['commit', '--gpg=KEY', '-m', 'x'],
+      ['log', '--show-sig'],
       ['archive', '--rem=https://example.invalid/repo.git', 'HEAD'],
     ];
     const allowed = [
       ['fetch', '<local>'],
       ['fetch', '--no-tags', '--depth=1', '<local>', 'HEAD'],
       ['fetch', '-q', '--recurse-submodules=no', '--', '<local>', 'main:refs/heads/copy'],
-      ['rebase', '-q', 'main'],
-      ['rebase', '-sours', 'main'],
       ['grep', '-n', '-e', 'Oops'],
       ['grep', '-ne', 'O'],
       ['rev-parse', '--verify', 'HEAD'],
       ['log', '--reverse'],
-      ['branch', '--remotes'],
       ['commit', '--no-verify', '-qm', 'fixture'],
     ];
     const run = runGuarded([
@@ -1126,6 +1181,9 @@ describe('Feature: the suite policy names what a test may start and how it decla
     const refused = [
       ['help', '--web', 'log'],
       ['help', 'log'],
+      ['--help'],
+      ['log', '--help'],
+      ['-C', 'repo', 'commit', '--help'],
       ['verify-commit', 'HEAD'],
       ['verify-tag', 'v1'],
       ['commit', '-S', '-m', 'x'],
@@ -1147,8 +1205,7 @@ describe('Feature: the suite policy names what a test may start and how it decla
     const allowed = [
       ['commit', '--no-gpg-sign', '-qm', 'x'],
       ['commit', '-qmSigned', '--allow-empty'],
-      ['tag', '-a', '-m', 'x', 'v1'],
-      ['tag', '-n5'],
+      ['grep', '-e', '--help'],
       ['log', '--show-notes'],
       ['config', 'user.email', 'fixture@example.invalid'],
       ['config', 'core.fsmonitor', 'false'],

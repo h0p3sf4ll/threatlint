@@ -6,17 +6,19 @@
  * not decide whether git is on the allow-list (no-child-process.cjs); requiring it installs
  * nothing, so test-git.cjs can share its tables.
  *
- * An allowed git is refused when it could start another program or reach the network: a global -c
- * (other than core.fsmonitor=false and core.pager=cat, which only turn programs off) or
- * --config-env, -p or --exec-path, a subcommand that is not a local one (clone, pull, push,
- * ls-remote, submodule, remote, an alias, help (a browser or man), verify-commit and verify-tag
- * (gpg), and fetch unless it fetches from the absolute path of a local directory with only the
- * flags and name=value options the guard lists), --upload-pack, --receive-pack, --exec, --remote,
- * --gpg-sign or --show-signature (or any prefix of them, which git accepts as the option), ext::,
- * grep -O, rebase -x, -S (signing) and tag -s, -u or -v (also inside a bundle such as -qx), merge
- * --verify-signatures, and git config <key> <value> that names a program for git to run (an
+ * Deny by default. An allowed git may run only the subcommands the suite starts (GIT_SUBCOMMANDS,
+ * taken from a per-file log of the whole suite); a test that needs another adds it there in the
+ * same commit, with the rule for any option of it that starts a program. Of those, it is refused
+ * when it could start another program or reach the network: a global -c (other than
+ * core.fsmonitor=false and core.pager=cat, which only turn programs off), --config-env, -p,
+ * --exec-path or --help (a browser or man, also as the first word after the subcommand), fetch
+ * unless it fetches from the absolute path of a local directory with only the flags and name=value
+ * options the fetch rule lists, commit -S or --gpg-sign and log or show --show-signature (gpg),
+ * grep -O (a pager program), and git config <key> <value> that names a program for git to run (an
  * alias, core.fsmonitor, core.pager, an editor, a filter or diff driver, a credential helper,
- * gpg.program, any *.command), unless the value turns it off. Its environment is judged too: one
+ * gpg.program, any *.command), unless the value turns it off. A long option counts by any prefix,
+ * which git accepts as the option, and a short one anywhere in a bundle such as -qS. Its
+ * environment is judged too: one
  * that sets GIT_CONFIG_PARAMETERS, GIT_EXEC_PATH, GIT_SSH, GIT_SSH_COMMAND, GIT_EXTERNAL_DIFF or
  * GIT_ASKPASS (not empty) is refused, unless the value is inherited unchanged from the environment
  * the guard started in (an editor's GIT_ASKPASS in a developer's terminal), which is removed from
@@ -111,25 +113,19 @@ function configProblem(key, value) {
   return `git configuration ${key}=${text}, which makes git run a program`;
 }
 
-// The git subcommands an allowed git may run: they read or write the local repository. Anything
-// else (fetch, clone, push, ls-remote, submodule, remote, credential, difftool, maintenance, an
-// alias from the user's configuration, help, which starts a browser or man, and verify-commit and
-// verify-tag, which start gpg) is refused, because it can reach the network or start a program of
-// its own.
-const GIT_LOCAL = new Set(
+// The git subcommands an allowed git may run: those the suite starts, from a per-file log of the
+// whole suite (THREATLINT_TEST_PROCESS_LOG) and the guard's own scenarios (var). Anything else
+// (clone, push, an alias from the developer's configuration, help, verify-commit, rebase, tag...)
+// is refused. A test that needs another subcommand adds it here in the same commit, with a rule in
+// GIT_RISKY_OPTIONS for any option of it that starts a program.
+const GIT_SUBCOMMANDS = new Set(
   (
-    'add am annotate apply blame branch bundle cat-file check-attr check-ignore check-mailmap ' +
-    'check-ref-format checkout cherry cherry-pick clean column commit commit-graph commit-tree ' +
-    'config count-objects describe diff diff-files diff-index diff-tree fast-export fast-import ' +
-    'for-each-ref format-patch fsck gc grep hash-object index-pack init init-db ' +
-    'interpret-trailers log ls-files ls-tree mailinfo mailsplit merge merge-base merge-file ' +
-    'merge-tree mktag mktree multi-pack-index mv name-rev notes pack-objects pack-refs patch-id ' +
-    'prune range-diff read-tree rebase reflog repack replace rerere reset restore rev-list ' +
-    'rev-parse revert rm shortlog show show-branch show-ref sparse-checkout stash status ' +
-    'stripspace switch symbolic-ref tag unpack-objects update-index update-ref var ' +
-    'verify-pack version whatchanged worktree write-tree'
+    'add cat-file commit config diff fetch grep init log ls-tree reset rev-parse show status ' +
+    'update-index var write-tree'
   ).split(' '),
 );
+// git --help and git <subcommand> --help run git help, which starts a browser or man.
+const HELP = 'git --help, which starts a browser or man';
 // Global options that take the next word as their value.
 const GIT_VALUE_OPTIONS = new Set([
   '-C',
@@ -150,37 +146,16 @@ function isLocalDirectory(source) {
   }
 }
 
-// Long options that make git run a program or reach another repository: everywhere, and for one
-// subcommand. git accepts any unique prefix of a long option (--upload-pac=x is --upload-pack=x),
-// so an option is risky when its name, the text before '=', is the whole name or a prefix of it.
-// gpg-sign and show-signature start gpg.
-const GIT_RISKY_LONG = [
-  'upload-pack',
-  'receive-pack',
-  'exec',
-  'remote',
-  'gpg-sign',
-  'show-signature',
-];
-const GIT_RISKY_LONG_FOR = {
-  grep: ['open-files-in-pager'],
-  merge: ['verify-signatures'],
-  tag: ['sign', 'local-user', 'verify'],
-};
-// Short options that make git run a program, found anywhere in a bundle (-qx calc, -xcalc): risky
-// letters, and the letters that take the rest of the bundle as their value, after which a letter
-// is that value, not an option (-sours is the strategy ours).
-// -S signs (gpg); tag -s, -u and -v sign or verify.
-const GIT_RISKY_SHORT = {
-  rebase: { risky: 'xS', value: 'sXC' },
-  grep: { risky: 'O', value: 'efABCm' },
-  commit: { risky: 'S', value: 'mFcCtu' },
-  merge: { risky: 'S', value: 'mFsX' },
-  'cherry-pick': { risky: 'S', value: 'mXs' },
-  revert: { risky: 'S', value: 'mXs' },
-  'commit-tree': { risky: 'S', value: 'pmF' },
-  am: { risky: 'S', value: 'Cp' },
-  tag: { risky: 'suv', value: 'mFn' },
+// The options of a listed subcommand that make git start a program: long ones (git accepts any
+// unique prefix, so --gpg=KEY is --gpg-sign=KEY: an option is risky when its name, the text before
+// '=', is the whole name or a prefix of it), and short letters found anywhere in a bundle (-qS),
+// before any letter that takes the rest of the bundle as its value (-mS is the message 'S').
+// commit -S and --gpg-sign, and --show-signature, start gpg; grep -O starts a pager program.
+const GIT_RISKY_OPTIONS = {
+  commit: { long: ['gpg-sign'], short: { risky: 'S', value: 'mFcCtu' } },
+  grep: { long: ['open-files-in-pager'], short: { risky: 'O', value: 'efABCm' } },
+  log: { long: ['show-signature'] },
+  show: { long: ['show-signature'] },
 };
 // The only options an allowed fetch may take: flags, and values joined by '='. Anything else may
 // reach another repository (--multiple, --all, submodules) or take the next word as its value,
@@ -249,17 +224,25 @@ function gitProblem(args) {
     if (option === '-p' || option === '--paginate' || option.startsWith('--exec-path')) {
       return `git ${option}, which starts a pager or helper program`;
     }
+    if (option === '--help') return HELP;
     if (GIT_VALUE_OPTIONS.has(option)) at++;
   }
   const subcommand = args[at];
   if (subcommand === undefined) return null;
   const rest = args.slice(at + 1);
+  if (!GIT_SUBCOMMANDS.has(subcommand)) {
+    return (
+      `git ${subcommand}, which is not a git subcommand the suite uses: the list is ` +
+      'GIT_SUBCOMMANDS in web/tests/helpers/git-policy.cjs, and a test that needs another ' +
+      'subcommand adds it there in the same commit, with the rule for any option of it that ' +
+      'starts a program'
+    );
+  }
+  // git <subcommand> --help is git help <subcommand>.
+  if (rest[0] === '--help') return HELP;
   if (subcommand === 'fetch') {
     // A fetch is allowed only from a repository in a local directory, named by absolute path.
-    const problem = fetchProblem(rest);
-    if (problem) return problem;
-  } else if (!GIT_LOCAL.has(subcommand)) {
-    return `git ${subcommand}, which is not a local git subcommand the guard allows`;
+    return fetchProblem(rest);
   }
   if (subcommand === 'config') {
     // git config <key> <value> (also set, --add) writes a key a later git would run.
@@ -269,15 +252,11 @@ function gitProblem(args) {
       if (problem) return problem;
     }
   }
-  const longNames = [...GIT_RISKY_LONG, ...(GIT_RISKY_LONG_FOR[subcommand] ?? [])];
-  const short = GIT_RISKY_SHORT[subcommand];
+  const { long = [], short } = GIT_RISKY_OPTIONS[subcommand] ?? {};
   const risky = rest.find(
-    arg =>
-      riskyLong(arg, longNames) !== null ||
-      arg.includes('ext::') ||
-      (short !== undefined && riskyShort(arg, short)),
+    arg => riskyLong(arg, long) !== null || (short !== undefined && riskyShort(arg, short)),
   );
-  return risky ? `git ${subcommand} ${risky}, which can make git run any program` : null;
+  return risky ? `git ${subcommand} ${risky}, which makes git start a program` : null;
 }
 
 /**
