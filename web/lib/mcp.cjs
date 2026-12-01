@@ -266,7 +266,8 @@ function createMcpServer(dependencies) {
       ...paging,
     },
     ({ sessionId, findingId, section, ...input }) => {
-      // Loaded on first use, like the other finding tools, so requiring mcp.cjs stays light.
+      // Required here, not at the top of mcp.cjs, so requiring mcp.cjs alone stays light. By the time a tool
+      // runs it is already cached: registerFindingTools (mcp-findings.cjs) requires it when the server is built.
       const { findingInWorkspace } = require('./finding-intelligence-scope.cjs');
       const finding = findingInWorkspace(
         intelligence,
