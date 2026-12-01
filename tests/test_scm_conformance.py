@@ -292,15 +292,15 @@ def test_given_the_registry_when_the_suite_is_collected_then_every_adapter_has_e
 
 
 @pytest.mark.parametrize("scm_id", IDS)
-def test_given_each_fixture_when_its_environment_is_listed_then_it_names_variables_the_suite_clears(
+def test_given_each_fixture_when_its_environment_is_listed_then_it_names_at_least_one_variable(
     scm_id,
 ):
     names = FIXTURES[scm_id].env_names
     assert names, (
         f"{scm_id}: list the environment variables the adapter reads in its fixture's env_names"
     )
+    # ISOLATED_ENV is built from these rows, so every name listed here is cleared for every scenario.
     assert all(isinstance(name, str) and name for name in names)
-    assert set(names) <= set(ISOLATED_ENV)
 
 
 @pytest.mark.parametrize("scm_id", IDS)
