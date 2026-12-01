@@ -8,6 +8,10 @@
  * cleared and HOME / USERPROFILE pointed at a decoy folder, so the developer's own keys, Claude
  * settings, Codex login and model policy never take part. Copilot's "no token" case runs in a fresh
  * child process, because the GitHub CLI token cache is module state.
+ *
+ * runModel's dispatch is pinned on a private copy of pipeline.cjs whose adapters are recording fakes
+ * (helpers/patched-module.cjs), so no CLI is started and no request is sent; the HTTP adapters are
+ * also pinned end to end against a stubbed global fetch.
  */
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -15,10 +19,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { providerRequest } = require('../lib/pipeline.cjs');
+const { providerRequest, runModel } = require('../lib/pipeline.cjs');
 const { defaultModel } = require('../lib/model-policy.cjs');
+const { normalizeEffort } = require('../lib/effort.cjs');
+const { credentialSources } = require('../lib/model-catalog.cjs');
+const { loadPatched } = require('./helpers/patched-module.cjs');
 
 const WEB = path.resolve(__dirname, '..');
+const LIB = path.join(WEB, 'lib');
 
 /** Every variable providerRequest, configuredKey, bedrock.cjs or model-policy.cjs reads. */
 const CLEARED = [
@@ -503,5 +511,319 @@ describe('Feature: per-provider model rules', () => {
       providerRequest({ provider: 'daybreak-bedrock', bedrockApiKey: 'k' }).model,
       'openai.gpt-daybreak-blue-5.6-sol',
     );
+  });
+});
+
+/** A private pipeline whose five adapters record their call instead of running. */
+function recordingPipeline() {
+  const calls = [];
+  const fake = runner => async args => {
+    calls.push({ runner, args });
+    return `report from ${runner}`;
+  };
+  const pipeline = loadPatched(path.join(LIB, 'pipeline.cjs'), [], {
+    requires: {
+      [path.join(LIB, 'providers.cjs')]: {
+        ...require('../lib/providers.cjs'),
+        runClaude: fake('runClaude'),
+        runOpenAi: fake('runOpenAi'),
+        runResponses: fake('runResponses'),
+      },
+      [path.join(LIB, 'claude-code.cjs')]: {
+        ...require('../lib/claude-code.cjs'),
+        runClaudeCode: fake('runClaudeCode'),
+      },
+      [path.join(LIB, 'codex.cjs')]: { ...require('../lib/codex.cjs'), runCodex: fake('runCodex') },
+    },
+  });
+  return { pipeline, calls };
+}
+
+const runArgs = (settings, extra = {}) => ({
+  settings,
+  systemPrompt: 'skills',
+  userMessage: 'inspect',
+  repoPath: os.tmpdir(),
+  onEvent: () => {},
+  ...extra,
+});
+const ROUTED = [
+  'key',
+  'bearer',
+  'headers',
+  'model',
+  'effort',
+  'baseUrl',
+  'bedrock',
+  'daybreakBlue',
+  'accessProgram',
+];
+const pick = (args, fields) => Object.fromEntries(fields.map(field => [field, args[field]]));
+
+/** The adapter each provider reaches and the arguments it is given, for the session-key settings. */
+const DISPATCH = {
+  claude: ['runClaude', {}],
+  'claude-code': ['runClaudeCode', {}],
+  bedrock: ['runClaude', { bedrock: true }],
+  daybreak: ['runResponses', {}],
+  'daybreak-bedrock': ['runResponses', { accessProgram: '' }],
+  openai: ['runOpenAi', {}],
+  gemini: ['runOpenAi', {}],
+  copilot: ['runOpenAi', {}],
+  codex: ['runCodex', {}],
+  lmstudio: ['runOpenAi', {}],
+};
+const dispatched = (provider, changes = {}) => ({
+  key: ROUTES[provider].keyless ? null : SESSION_KEY[provider],
+  bearer: false,
+  headers: ROUTES[provider].headers,
+  model: ROUTES[provider].model,
+  effort: '',
+  baseUrl: ROUTES[provider].baseUrl,
+  bedrock: false,
+  daybreakBlue: false,
+  accessProgram: 'daybreak_blue',
+  ...changes,
+});
+
+describe('Feature: runModel sends each provider to its own adapter', () => {
+  it('Scenario: Given session-key settings for each provider and no override when runModel runs then exactly its own adapter is called with its own arguments', async () => {
+    for (const [provider, [runner, changes]] of Object.entries(DISPATCH)) {
+      const { pipeline, calls } = recordingPipeline();
+      const settings = providerRequest({ ...SESSION, ...ROUTES[provider].message, provider });
+      assert.equal(await pipeline.runModel(runArgs(settings)), `report from ${runner}`, provider);
+      assert.equal(calls.length, 1, provider);
+      assert.equal(calls[0].runner, runner, provider);
+      assert.deepEqual(pick(calls[0].args, ROUTED), dispatched(provider, changes), provider);
+    }
+  });
+
+  it('Scenario: Given Daybreak with no key when runModel runs then the Codex adapter is called with no key and no base URL', async () => {
+    const { pipeline, calls } = recordingPipeline();
+    await pipeline.runModel(runArgs(providerRequest({ provider: 'daybreak' })));
+    assert.equal(calls[0].runner, 'runCodex');
+    assert.deepEqual(pick(calls[0].args, ['key', 'baseUrl', 'daybreakBlue', 'model']), {
+      key: null,
+      baseUrl: null,
+      daybreakBlue: true,
+      model: 'gpt-6-sol',
+    });
+  });
+
+  it('Scenario: Given settings for each provider when runModel calls the override seam then it receives the routed arguments plus provider and transport', async () => {
+    for (const provider of Object.keys(DISPATCH)) {
+      const seen = [];
+      const settings = providerRequest({ ...SESSION, ...ROUTES[provider].message, provider });
+      await runModel(
+        runArgs(settings, {
+          agentId: 'agent',
+          purpose: 'review',
+          override: async args => {
+            seen.push(args);
+            return 'report';
+          },
+        }),
+      );
+      assert.deepEqual(
+        pick(seen[0], [...ROUTED, 'provider', 'transport', 'agentId', 'purpose']),
+        {
+          ...dispatched(provider, DISPATCH[provider][1]),
+          provider,
+          transport: undefined,
+          agentId: 'agent',
+          purpose: 'review',
+        },
+        provider,
+      );
+    }
+    const seen = [];
+    await runModel(
+      runArgs(providerRequest({ provider: 'daybreak' }), {
+        override: async args => seen.push(args),
+      }),
+    );
+    assert.deepEqual(pick(seen[0], ['provider', 'transport', 'key', 'baseUrl']), {
+      provider: 'daybreak',
+      transport: 'codex',
+      key: null,
+      baseUrl: null,
+    });
+  });
+
+  it('Scenario: Defect, pinned as it is today: Given settings with an unregistered provider and no override when runModel runs then the Chat Completions adapter is called', async () => {
+    const { pipeline, calls } = recordingPipeline();
+    await pipeline.runModel(
+      runArgs({ provider: 'gitlab', key: 'k', model: 'm', baseUrl: 'https://x.example' }),
+    );
+    assert.deepEqual(
+      calls.map(call => [call.runner, call.args.key]),
+      [['runOpenAi', 'k']],
+    );
+  });
+});
+
+/** Replaces global fetch for one test; every response comes from respond(url). */
+function stubFetch(t, respond) {
+  const original = global.fetch;
+  const requests = [];
+  global.fetch = async (url, init = {}) => {
+    const request = {
+      url: String(url),
+      headers: new Headers(init.headers),
+      body: init.body ? JSON.parse(init.body) : null,
+    };
+    requests.push(request);
+    return respond(request.url);
+  };
+  t.after(() => {
+    global.fetch = original;
+  });
+  return requests;
+}
+const SSE = { 'content-type': 'text/event-stream' };
+const frames = events =>
+  new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+    status: 200,
+    headers: SSE,
+  });
+function claudeReply() {
+  const events = [
+    {
+      type: 'message_start',
+      message: {
+        id: 'msg_pin',
+        type: 'message',
+        role: 'assistant',
+        model: 'm',
+        content: [],
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: 1, output_tokens: 0 },
+      },
+    },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'report' } },
+    { type: 'content_block_stop', index: 0 },
+    {
+      type: 'message_delta',
+      delta: { stop_reason: 'end_turn', stop_sequence: null },
+      usage: { output_tokens: 1 },
+    },
+    { type: 'message_stop' },
+  ];
+  const body = events
+    .map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+    .join('');
+  return new Response(body, { status: 200, headers: SSE });
+}
+const reply = url => {
+  if (url.endsWith('/messages')) return claudeReply();
+  if (url.endsWith('/responses'))
+    return frames([
+      {
+        type: 'response.completed',
+        response: {
+          status: 'completed',
+          output: [
+            {
+              type: 'message',
+              role: 'assistant',
+              content: [{ type: 'output_text', text: 'report' }],
+            },
+          ],
+        },
+      },
+    ]);
+  return new Response(
+    `data: ${JSON.stringify({ choices: [{ delta: { content: 'report' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+    { status: 200, headers: SSE },
+  );
+};
+
+/** Where each HTTP provider's request goes and which credential header it carries. */
+const WIRE = {
+  claude: [
+    'https://api.anthropic.com/v1/messages',
+    { 'x-api-key': null, authorization: `Bearer ${SESSION.apiKey}` },
+  ],
+  bedrock: [
+    `${BEDROCK_US_EAST_1}/v1/messages`,
+    { 'x-api-key': SESSION.bedrockApiKey, authorization: null },
+  ],
+  daybreak: [
+    'https://api.openai.com/v1/responses',
+    { 'x-api-key': null, authorization: `Bearer ${SESSION.openaiApiKey}` },
+  ],
+  'daybreak-bedrock': [
+    `${MANTLE}/responses`,
+    { 'x-api-key': null, authorization: `Bearer ${SESSION.bedrockApiKey}` },
+  ],
+  openai: [
+    'https://api.openai.com/v1/chat/completions',
+    { 'x-api-key': null, authorization: `Bearer ${SESSION.openaiApiKey}` },
+  ],
+  gemini: [
+    'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+    { 'x-api-key': null, authorization: `Bearer ${SESSION.geminiApiKey}` },
+  ],
+  copilot: [
+    'https://api.githubcopilot.com/chat/completions',
+    {
+      'x-api-key': null,
+      authorization: `Bearer ${SESSION.copilotToken}`,
+      'copilot-integration-id': 'vscode-chat',
+    },
+  ],
+  lmstudio: [`${LMSTUDIO}/chat/completions`, { 'x-api-key': null, authorization: null }],
+};
+
+describe('Feature: each HTTP provider reaches its own endpoint with its own credential', () => {
+  it('Scenario: Given session-key settings for each HTTP provider and no override when runModel runs then one request goes to its own path with only its own credential header', async t => {
+    const requests = stubFetch(t, reply);
+    for (const [provider, [url, headers]] of Object.entries(WIRE)) {
+      requests.length = 0;
+      const settings = providerRequest({ ...SESSION, ...ROUTES[provider].message, provider });
+      assert.equal(await runModel(runArgs(settings)), 'report', provider);
+      assert.equal(requests.length, 1, provider);
+      assert.equal(requests[0].url, url, provider);
+      for (const [name, value] of Object.entries(headers))
+        assert.equal(requests[0].headers.get(name), value, `${provider} ${name}`);
+      const programs = requests[0].body.access_programs;
+      assert.deepEqual(
+        programs,
+        provider === 'daybreak' ? { cyber: 'daybreak_blue' } : undefined,
+        provider,
+      );
+    }
+  });
+});
+
+describe('Feature: the settings providers list and effort lookups', () => {
+  it('Scenario: Given no credential anywhere when credential sources are listed then the providers come in their published order', async () => {
+    const sources = await credentialSources({
+      env: {},
+      home: useHome(),
+      run: async () => ({ stdout: '' }),
+      claudeCodeStatus: async () => ({ source: null }),
+      codexStatus: async () => ({ installed: false, loggedIn: false, source: null }),
+    });
+    assert.deepEqual(Object.keys(sources), [
+      'claude',
+      'bedrock',
+      'daybreak',
+      'daybreak-bedrock',
+      'openai',
+      'gemini',
+      'copilot',
+      'claude-code',
+      'codex',
+    ]);
+  });
+
+  it('Scenario: Defect, pinned as it is today: Given an inherited property name as the provider when an effort is normalised then a TypeError is thrown', () => {
+    for (const provider of ['constructor', '__proto__', 'toString'])
+      assert.throws(() => normalizeEffort(provider, 'low'), TypeError, provider);
+    assert.equal(normalizeEffort('gitlab', 'low'), null);
+    assert.equal(normalizeEffort('constructor', ''), '');
   });
 });
