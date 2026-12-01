@@ -327,37 +327,38 @@ describe('Feature: an expired session stops an issue pull', () => {
     assert.deepEqual(page.replaced, ['/login']);
   });
 
-  // Defect, pinned as it is today: app.js redirects only when X-Threatlint-Auth is "required"
-  // and uses profile.loginPath(); management.js redirects every 401 to the personal /login.
+  // Defect, pinned as it is today, and an open question: app.js navigates only when
+  // X-Threatlint-Auth is "required" and otherwise stays on the page with the message, while
+  // Management navigates on every 401 (now to the company login page). Whether to keep this,
+  // match the shell, or have the gateway send the header is a product decision not taken here.
   it(
     'Scenario: Given a company web profile and no auth header when a pull gets 401 then the ' +
-      'page still goes to /login',
+      'page still goes to the company login page',
     async () => {
       const company = { name: 'Acme', slug: 'acme' };
-      // The company login page would be /c/acme/login; management.js never asks for it.
       const { page } = await pullWith(401, { web: true, company });
-      assert.deepEqual(page.replaced, ['/login']);
+      assert.deepEqual(page.replaced, ['/c/acme/login']);
     },
   );
 
-  // Defect, pinned as it is today: even with X-Threatlint-Auth required, which app.js answers
-  // with profile.loginPath(), a company user is sent to the personal /login.
   it(
     'Scenario: Given a company web profile and the auth header when a pull gets 401 then the ' +
-      'page goes to the personal /login',
+      'page goes to the company login page, as app.js does',
     async () => {
       const company = { name: 'Acme', slug: 'acme' };
       const headers = { 'X-Threatlint-Auth': 'required' };
-      const { page } = await pullWith(401, { web: true, company, headers });
-      assert.deepEqual(page.replaced, ['/login']);
+      const { page, after } = await pullWith(401, { web: true, company, headers });
+      assert.deepEqual(page.replaced, ['/c/acme/login']);
+      assert.equal(after.length, 1, 'the pull still stops at the first batch');
     },
   );
 
-  // Defect, pinned as it is today: the gateway's membership-revoked 401 carries no auth header;
-  // the first Management call that gets it sends a company user to the personal /login.
+  // Defect, pinned as it is today, and an open question: the gateway's membership-revoked 401
+  // carries no auth header, so app.js would stay on the page, while Management still navigates
+  // (now to the company login page). Keep, match the shell, or send the header: undecided.
   it(
     'Scenario: Given a company web profile when the access request gets the membership-revoked ' +
-      '401 then the page goes to /login and the message is shown',
+      '401 then the page goes to the company login page and the message is shown',
     async () => {
       const message = 'Your company membership changed. Sign in again.';
       const page = management({
@@ -366,7 +367,7 @@ describe('Feature: an expired session stops an issue pull', () => {
         access: { status: 401, error: message },
       });
       await page.ready();
-      assert.deepEqual(page.replaced, ['/login']);
+      assert.deepEqual(page.replaced, ['/c/acme/login']);
       assert.equal(page.$('management-access-error').textContent, message);
     },
   );

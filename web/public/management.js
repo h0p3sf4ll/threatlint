@@ -112,7 +112,9 @@
       headers: { 'Content-Type': 'application/json', ...options.headers },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
-    if (response.status === 401 && profile?.web) location.replace('/login');
+    // The profile's own login page, as app.js uses: /c/<slug>/login for a company, else /login.
+    if (response.status === 401 && profile?.web)
+      location.replace(profile.loginPath?.() || '/login');
     const result = await response.json();
     if (!response.ok)
       throw Object.assign(new Error(result.error || `Request failed (${response.status})`), {
