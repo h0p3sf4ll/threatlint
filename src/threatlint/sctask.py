@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 import urllib.parse
 
@@ -32,6 +31,7 @@ from threatlint.avit_resolve import (
     _session,
 )
 from threatlint.sctask_text import _SCTASK, closing_comment, parse_sctask_numbers
+from threatlint.servicenow_report_names import FP_REVIEW_STEM, fp_review_pattern
 from threatlint.servicenow_table import attachment_url, attachments_query, is_sys_id, record_url
 from threatlint.sctask_cli import add_sctask_parser
 
@@ -39,7 +39,7 @@ TABLE = "sc_task"
 # Closed Complete; override for instances with a different choice list.
 CLOSED_STATE = os.environ.get("THREATLINT_SNOW_SCTASK_CLOSED_STATE", "3")
 REPORT_SUFFIX = "-threatlint-fp-review.pdf"
-REPORT_STEM = "-threatlint-fp-review"
+REPORT_STEM = FP_REVIEW_STEM
 ACCESS_HELP = (
     "The OAuth client needs read and write access to the sc_task table (and to sys_attachment for it). "
     "Ask the ServiceNow team to add sc_task to the client's ACLs."
@@ -119,11 +119,9 @@ def avit_outcome(instance: str, token: str, avit: str) -> dict:
         raise ResolveError(
             f"ServiceNow did not return a readable report attachment list for {avit}"
         )
-    valid_name = re.compile(
-        rf"{re.escape(avit)}{re.escape(REPORT_STEM)}(?:-(\d{{8}}T\d{{12}}Z))?\.(?:pdf|docx)"
-    )
+    valid_name = fp_review_pattern(avit)
     reports = [
-        (match.group(1) or "", item)
+        (match["stamp"] or "", item)
         for item in attachments
         if isinstance(item, dict)
         if (match := valid_name.fullmatch(str(item.get("file_name", ""))))
