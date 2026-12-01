@@ -527,6 +527,87 @@ def test_given_no_noninteractive_credential_when_checking_out_then_the_hint_name
     )
 
 
+SAVED_TOKEN = "synthetic-saved-token-0123456789"
+
+
+def configure_server(scm, way, monkeypatch):
+    """The operator configures the fixture server: its URL variable ('env') or its one saved login ('saved')."""
+    if scm == "bitbucket-server":
+        if way == "env":
+            monkeypatch.setenv(bl.ENV_URL, DC_BASE)
+        else:
+            bl.save("bitbucket-server", SAVED_TOKEN, base_url=DC_BASE)
+    elif way == "env":
+        monkeypatch.setenv(gl.ENV_URL, GITLAB_BASE)
+    else:
+        gl.save(SAVED_TOKEN, base_url=GITLAB_BASE)
+
+
+CONFIGURED_SETUP = [
+    (DC_TARGET, f"threatlint bitbucket login --base-url {DC_BASE}"),
+    (gitlab_target(GITLAB_BASE), f"threatlint gitlab login --base-url {GITLAB_BASE}"),
+]
+
+
+@pytest.mark.parametrize("way", ["env", "saved"])
+@pytest.mark.parametrize(
+    "target,hint", CONFIGURED_SETUP, ids=[row[0]["scm"] for row in CONFIGURED_SETUP]
+)
+def test_given_the_server_the_operator_configured_when_checking_out_without_a_credential_then_the_hint_names_it(
+    target, hint, way, monkeypatch, tmp_path
+):
+    configure_server(target["scm"], way, monkeypatch)
+    monkeypatch.setattr(sn, "repository_target", lambda _context: dict(target))
+    monkeypatch.setattr(sn, "git_credential", lambda *a: ("", ""))
+    with pytest.raises(ResolveError) as raised:
+        avit_headless._checkout({"context": {}}, types.SimpleNamespace(), tmp_path / "repo")
+    assert str(raised.value) == (
+        f"No noninteractive read credential for {target['web_url']}; run `{hint}` first"
+    )
+
+
+PUBLISH_SETUP = [
+    (
+        BITBUCKET_TARGET,
+        "No Bitbucket token is saved for this repository; run "
+        "`threatlint bitbucket login --workspace acme` with write access",
+    ),
+    (
+        DC_TARGET,
+        "No Bitbucket token is saved for this repository; run "
+        f"`threatlint bitbucket login --base-url {DC_BASE}` with write access",
+    ),
+    (
+        gitlab_target(GITLAB_BASE),
+        f"No GitLab token is saved for {GITLAB_BASE}; run `threatlint gitlab login --base-url {GITLAB_BASE}` "
+        "with a token that has the api and write_repository scopes",
+    ),
+    (
+        gitlab_target(gl.DEFAULT_BASE),
+        f"No GitLab token is saved for {gl.DEFAULT_BASE}; run `threatlint gitlab login` "
+        "with a token that has the api and write_repository scopes",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "target,message",
+    PUBLISH_SETUP,
+    ids=["cloud", "data-center", "gitlab-self-managed", "gitlab-com"],
+)
+def test_given_a_fixed_host_or_the_configured_server_when_a_fix_pr_has_no_token_then_the_message_is_unchanged(
+    target, message, monkeypatch, tmp_path
+):
+    import importlib
+
+    if target["scm"] != "bitbucket":
+        configure_server(target["scm"], "env", monkeypatch)
+    module = importlib.import_module(PUBLISHERS[target["scm"]])
+    with pytest.raises(ResolveError) as raised:
+        module.publish(AVIT, {}, tmp_path, dict(target), "", "", [], "", AVIT)
+    assert str(raised.value) == message
+
+
 NOT_BITBUCKET_AUTH = sorted(set(AUTH_TEXTS) - {"bitbucket", "bitbucket-server"})
 NOT_BITBUCKET_SETUP = [row for row in SETUP_HINTS if not row[0]["scm"].startswith("bitbucket")]
 
