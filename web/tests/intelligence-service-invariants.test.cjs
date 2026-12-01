@@ -313,6 +313,46 @@ describe('Feature: composites are read only through their own workspace', () => 
   });
 });
 
+describe('Feature: the overview shows a chain only through its own workspace', () => {
+  /** The saved chain's own repository is edited to the other workspace; its contributors stay in shop. */
+  function foreignChain(t) {
+    const { store, composite } = chainStore();
+    const state = store.snapshot();
+    state.composites.find(item => item.id === composite.id).provenance.repo.id = OTHER;
+    return { intelligence: handEdited(t, state), composite };
+  }
+
+  it('Scenario: Defect, pinned as it is today: Given a saved chain hand-edited to record another workspace when shop reads its overview over HTTP, or syncs, then the chain is listed and counted', async t => {
+    const { intelligence, composite } = foreignChain(t);
+    const api = await http(t, intelligence);
+    const overview = await api.get('/api/intelligence/overview?sessionId=shop');
+    assert.equal(overview.status, 200);
+    assert.deepEqual(
+      overview.body.composites.map(item => item.id),
+      [composite.id],
+    );
+    assert.equal(overview.body.chainSummary.current, 1);
+    const sync = await api.post('/api/intelligence/sync', { sessionId: 'shop' });
+    assert.deepEqual(
+      sync.body.overview.composites.map(item => item.id),
+      [composite.id],
+    );
+  });
+
+  it('Scenario: Defect, pinned as it is today: Given a saved chain hand-edited to record another workspace when shop lists its findings over MCP then the chain is listed and counted', async t => {
+    const { intelligence, composite } = foreignChain(t);
+    const call = await mcp(t, intelligence);
+    const { result } = await call('list_findings', { sessionId: 'shop' });
+    assert.deepEqual(
+      result.composites.map(item => item.id),
+      [composite.id],
+    );
+    assert.equal(result.chainSummary.current, 1);
+    const section = await call('list_findings', { sessionId: 'shop', section: 'composites' });
+    assert.equal(section.result.items.length, 1);
+  });
+});
+
 describe('Feature: correlation and developer-risk previews take findings from one workspace', () => {
   function withForeignFinding() {
     const fixture = chainStore();
