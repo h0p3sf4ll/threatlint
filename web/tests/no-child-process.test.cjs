@@ -28,8 +28,9 @@ function childEnv(extra = {}) {
  * program goes in a file, not on the command line: some endpoint protection refuses to start a
  * process whose command line spells several CLI invocations.
  */
-function runGuarded(lines, extraEnv, { preload = 'absolute' } = {}) {
+function runGuarded(lines, extraEnv, { preload = 'absolute', before = [] } = {}) {
   const program = [
+    ...before,
     "const cp = require('node:child_process');",
     "const util = require('node:util');",
     `const guard = require(${JSON.stringify(GUARD)});`,
@@ -648,5 +649,92 @@ describe('Feature: the guard refuses a shell string it cannot vouch for', () => 
     ]);
     assert.equal(run.status, 0, run.stderr);
     assert.deepEqual(run.result.refused, [[], [], []]);
+  });
+});
+
+describe('Feature: the guard lets a test signal only its own children, itself, or probe with signal 0', () => {
+  // process.kill is a recording stand-in installed before the guard loads, so the guard wraps the
+  // stand-in: no scenario here can signal a real process, even if the guard let a signal through.
+  const STAND_IN_KILL = [
+    'const sent = [];',
+    'process.kill = (pid, signal) => { sent.push([pid, signal === undefined ? null : signal]); return true; };',
+  ];
+
+  it('Scenario: Given a foreign id, 0, -1 or minus this process id when a test sends SIGKILL or the default signal then each is refused naming the id and the signal, and nothing is sent', () => {
+    const run = runGuarded(
+      [
+        'out.self = process.pid;',
+        "out.refused = [4242, -4242, 0, -1, -process.pid].map(pid => attempt(() => process.kill(pid, 'SIGKILL')));",
+        'out.defaultSignal = attempt(() => process.kill(4242));',
+        'out.sent = sent;',
+        'out.refusals = guard.takeRefusals().map(refusal => refusal.command);',
+        'console.log(JSON.stringify(out));',
+      ],
+      {},
+      { preload: false, before: STAND_IN_KILL },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    const ids = [4242, -4242, 0, -1, -run.result.self];
+    for (const [index, error] of run.result.refused.entries()) {
+      assert.equal(error?.code, CODE, String(ids[index]));
+      assert.deepEqual(error.programs, [`process ${ids[index]}`]);
+      assert.match(error.message, new RegExp(`send SIGKILL to process ${ids[index]}`));
+    }
+    assert.match(run.result.defaultSignal?.message ?? '', /send SIGTERM to process 4242/);
+    assert.deepEqual(run.result.sent, []);
+    assert.deepEqual(run.result.refusals, [
+      ...ids.map(id => `process.kill(${id}, 'SIGKILL')`),
+      "process.kill(4242, 'SIGTERM')",
+    ]);
+  });
+
+  it('Scenario: Given signal 0, this process and a child the guard let start when a test signals them then each reaches process.kill, and the child is refused once it has closed', () => {
+    const run = runGuarded(
+      [
+        "const child = cp.spawn(process.execPath, ['-e', 'process.stdin.resume(); process.stdin.on(\"end\", () => process.exit(0))'], { stdio: ['pipe', 'ignore', 'ignore'] });",
+        'out.child = child.pid; out.self = process.pid;',
+        'process.kill(4242, 0);',
+        "process.kill(process.pid, 'SIGTERM');",
+        "process.kill(child.pid, 'SIGTERM');",
+        "process.kill(-child.pid, 'SIGKILL');",
+        "out.verdicts = [guard.signalVerdict(4242, 0).refused, guard.signalVerdict(child.pid, 'SIGKILL').refused, guard.signalVerdict(4242, 'SIGKILL').refused];",
+        "child.on('close', () => {",
+        "  out.afterClose = attempt(() => process.kill(child.pid, 'SIGTERM'));",
+        '  out.sent = sent;',
+        '  guard.takeRefusals();',
+        '  console.log(JSON.stringify(out));',
+        '});',
+        'child.stdin.end();',
+      ],
+      {},
+      { preload: false, before: STAND_IN_KILL },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    const { child, self } = run.result;
+    assert.deepEqual(run.result.sent, [
+      [4242, 0],
+      [self, 'SIGTERM'],
+      [child, 'SIGTERM'],
+      [-child, 'SIGKILL'],
+    ]);
+    assert.deepEqual(run.result.verdicts, [false, false, true]);
+    assert.equal(run.result.afterClose?.code, CODE);
+    assert.match(run.result.afterClose.message, new RegExp(`send SIGTERM to process ${child}`));
+  });
+
+  it('Scenario: Given a refused signal left on the record when the process exits then it exits non-zero and the report names the id and the signal', () => {
+    const run = runGuarded(
+      [
+        "try { process.kill(4242, 'SIGTERM'); } catch {}",
+        'out.sent = sent;',
+        'console.log(JSON.stringify(out));',
+      ],
+      {},
+      { preload: false, before: STAND_IN_KILL },
+    );
+    assert.notEqual(run.status, 0);
+    assert.deepEqual(run.result.sent, []);
+    assert.match(run.stderr, new RegExp(`${CODE}: .*1 program`));
+    assert.match(run.stderr, /process 4242 \(process\.kill: process\.kill\(4242, 'SIGTERM'\)\)/);
   });
 });

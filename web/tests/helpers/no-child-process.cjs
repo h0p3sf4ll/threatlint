@@ -43,6 +43,15 @@
  * lookup and no walk. open lists the ChildProcess objects this guard let start that have not
  * closed yet, read-only, so a caller (the render proof) can end its own browser that way.
  *
+ * Signals. Ending a process needs no new process, so the guard also wraps process.kill. A test may
+ * send signal 0 (a probe that ends nothing) to any id; any signal to a child this guard let start
+ * that has not closed (its id, or minus its id for its group: Playwright ends its browser's group
+ * that way on macOS and Linux); and any signal to this process itself (no test does today, but a
+ * library re-raising Ctrl+C does, and it can end only this test process). Everything else (another
+ * id, a stale one, 0 or -1, which mean the whole group or every process, minus this process's own
+ * id) is refused before the signal is sent, recorded like a refused start and named by id and
+ * signal. signalVerdict(pid, signal) gives the decision without recording or signalling.
+ *
  * A refused call throws ProcessStartBlocked (code ERR_TEST_PROCESS_BLOCKED) before anything starts,
  * synchronously from the call; the promise versions of exec and execFile (util.promisify) reject
  * with it. The message names every program the call would run and the whole command, so docker,
@@ -70,8 +79,8 @@
  *   browser starting its renderers, a shell script naming a program on a later line it builds);
  * - a node child whose env strips NODE_OPTIONS after the guard added it, a refusal in a node child
  *   still running when the root exits, and any process started by hand outside the run;
- * - a test that replaces ChildProcess.prototype.spawn or a child_process function itself, and
- *   process.binding('spawn_sync') or other internals reached directly;
+ * - a test that replaces ChildProcess.prototype.spawn, a child_process function or process.kill
+ *   itself, and process.binding('spawn_sync'), process._kill or other internals reached directly;
  * - the program a shell resolves by PATH or alias: the guard checks the name the call spells;
  * - what git's own configuration and environment make it run: hooks, core.fsmonitor, core.pager,
  *   diff and filter drivers, credential helpers, GIT_SSH_COMMAND, GIT_EXTERNAL_DIFF and the like.
@@ -185,6 +194,23 @@ class ProcessStartBlocked extends Error {
     this.command = command;
     this.api = api;
     this.reasons = reasons;
+  }
+}
+
+class ProcessSignalBlocked extends Error {
+  constructor(pid, signal, command) {
+    super(
+      `a test tried to send ${signal} to process ${pid} (${command}), which the guard refuses: a ` +
+        'test may signal only a process it started (through its own ChildProcess) or send signal ' +
+        `0 as a probe; ${ADVICE}`,
+    );
+    this.name = 'ProcessSignalBlocked';
+    this.code = CODE;
+    this.programs = [`process ${pid}`];
+    this.command = command;
+    this.api = 'process.kill';
+    this.pid = pid;
+    this.signal = signal;
   }
 }
 
@@ -504,7 +530,7 @@ function install() {
     try {
       fs.writeSync(
         2,
-        `\n${CODE}: this test process tried to start ${refusal.programs.join(', ')} ` +
+        `\n${CODE}: this test process tried to start or signal ${refusal.programs.join(', ')} ` +
           `while the process was exiting (${refusal.api}: ${refusal.command}); ${ADVICE}\n`,
       );
     } catch {
@@ -519,6 +545,49 @@ function install() {
     }
     process.exitCode = process.exitCode || 1;
   }
+
+  /** What the guard would decide for process.kill(pid, signal), without recording or signalling. */
+  function signalVerdict(pid, signal = 'SIGTERM') {
+    const id = Number(pid);
+    if (signal === 0) return { refused: false, reason: 'signal 0 is a probe that ends nothing' };
+    if (
+      Number.isInteger(id) &&
+      id !== 0 &&
+      [...running].some(child => child.pid === Math.abs(id))
+    ) {
+      return { refused: false, reason: 'a child the guard let start that has not closed' };
+    }
+    if (id === process.pid) return { refused: false, reason: 'this process itself' };
+    return {
+      refused: true,
+      reason:
+        id === 0 || id === -1
+          ? `${id} means every process in the group or on the system`
+          : 'not a process this test started, or one that has closed',
+    };
+  }
+
+  const processKill = process.kill;
+  process.kill = function killAllowedOnly(pid, signal) {
+    const shown = signal === undefined ? 'SIGTERM' : signal;
+    const { refused, reason } = signalVerdict(pid, shown);
+    if (!refused) return processKill.apply(process, arguments);
+    const command = `process.kill(${pid}, ${typeof shown === 'string' ? `'${shown}'` : shown})`;
+    const entry = { api: 'process.kill', command, programs: [`process ${pid}`], refused: true };
+    calls.push(entry);
+    const log = process.env.THREATLINT_TEST_PROCESS_LOG;
+    if (log) {
+      try {
+        fs.appendFileSync(log, `${JSON.stringify({ pid: process.pid, ...entry })}\n`);
+      } catch {
+        // The log is a convenience; the record and the exit report still hold every refusal.
+      }
+    }
+    const refusal = { api: entry.api, command, programs: entry.programs, reasons: [reason] };
+    refusals.push(refusal);
+    if (exiting) reportLate(refusal);
+    throw new ProcessSignalBlocked(pid, shown, command);
+  };
 
   // spawn, exec, execFile and fork all end in ChildProcess.prototype.spawn with options Node has
   // normalized: { file, args (args[0] is argv0) }, a shell already turned into sh -c or cmd /c.
@@ -650,7 +719,7 @@ function install() {
       ? 'this test process or a child process it started'
       : 'this test process';
     const message =
-      `\n${CODE}: ${who} tried to start ${lines.length} program(s) that are not ` +
+      `\n${CODE}: ${who} tried to start or signal ${lines.length} program(s) that are not ` +
       `on the allow-list; ${ADVICE}:\n${lines.join('\n')}\n`;
     try {
       fs.writeSync(2, message);
@@ -664,9 +733,11 @@ function install() {
     code: CODE,
     DEFAULT_ALLOW,
     ProcessStartBlocked,
+    ProcessSignalBlocked,
     programName,
     programsOf,
     verdict,
+    signalVerdict,
     preloaded,
     get allow() {
       return [...allow];
