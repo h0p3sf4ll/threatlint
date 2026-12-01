@@ -456,3 +456,26 @@ describe('Feature: runModel cleans what util.inspect prints of a rejected run wh
     assert.deepEqual([error.message, inner.message], ['outer [REDACTED]', 'inner [REDACTED]']);
   });
 });
+
+// Scenarios named 'Defect, pinned as it is today:' record what runModel's comment says it leaves in place: a
+// string entry of an AggregateError's errors and a string field of a plain-object cause are not cleaned, so
+// util.inspect still prints the key. They pin today's behaviour and are expected to change when it is fixed.
+describe('Feature: what runModel leaves in a rejected run that util.inspect still prints', () => {
+  it('Scenario: Defect, pinned as it is today: Given an AggregateError rejection whose errors hold a string that echoes the key when the run rejects then its message is clean but util.inspect still shows the key', async () => {
+    const rejection = new AggregateError([`upstream said ${ENV_KEY}`], 'x');
+    const error = await rejectedWith(rejection);
+    assert.equal(error, rejection);
+    assert.equal(error.message, 'x');
+    assert.deepEqual(error.errors, [`upstream said ${ENV_KEY}`]);
+    assert.equal(inspect(error).includes(ENV_KEY), true);
+  });
+
+  it('Scenario: Defect, pinned as it is today: Given a rejection whose cause is a plain object with a body that echoes the key when the run rejects then its message is clean but util.inspect still shows the key', async () => {
+    const rejection = new Error('x', { cause: { body: `bad key ${ENV_KEY}` } });
+    const error = await rejectedWith(rejection);
+    assert.equal(error, rejection);
+    assert.equal(error.message, 'x');
+    assert.equal(error.cause.body, `bad key ${ENV_KEY}`);
+    assert.equal(inspect(error).includes(ENV_KEY), true);
+  });
+});
