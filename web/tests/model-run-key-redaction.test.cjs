@@ -311,3 +311,59 @@ describe('Feature: runModel replaces the resolved credential in a rejected run m
     );
   });
 });
+
+/** runModel through the override seam, rejecting with this error; resolves to the error it rejected with. */
+const rejectedWith = (rejection, key = ENV_KEY) =>
+  runModel({
+    settings: settings(key),
+    override: async () => {
+      throw rejection;
+    },
+  }).then(
+    () => assert.fail('the run should reject'),
+    value => value,
+  );
+
+describe('Feature: runModel also cleans the errors a rejected run carries one level down', () => {
+  it('Scenario: Given a rejection whose cause echoes the key in its message and stack when the run rejects then the same cause has both redacted and util.inspect shows no key', async () => {
+    const cause = providerError(ENV_KEY);
+    const rejection = new Error('request failed', { cause });
+    const error = await rejectedWith(rejection);
+    assert.equal(error, rejection);
+    assert.equal(error.cause, cause);
+    assert.equal(cause.message, '401 from gateway: [REDACTED] rejected');
+    assert.equal(cause.stack.includes(ENV_KEY), false);
+    assert.equal(cause.stack.includes('401 from gateway: [REDACTED] rejected'), true);
+    assert.equal(require('node:util').inspect(error).includes(ENV_KEY), false);
+  });
+
+  it('Scenario: Given an AggregateError whose errors each echo the key when the run rejects then each of them has its message and stack redacted', async () => {
+    const errors = [providerError(ENV_KEY), new TypeError(`bad header ${ENV_KEY}`)];
+    const rejection = new AggregateError(errors, 'every gateway failed');
+    const error = await rejectedWith(rejection);
+    assert.equal(error, rejection);
+    assert.deepEqual(
+      error.errors.map(item => item.message),
+      ['401 from gateway: [REDACTED] rejected', 'bad header [REDACTED]'],
+    );
+    for (const item of error.errors) assert.equal(item.stack.includes(ENV_KEY), false);
+    assert.equal(require('node:util').inspect(error).includes(ENV_KEY), false);
+  });
+
+  it('Scenario: Given a resolved key shorter than 8 characters when the run rejects with it in a cause then the cause is unchanged', async () => {
+    const cause = providerError('k3y-abc');
+    const stack = cause.stack;
+    await rejectedWith(new Error('request failed', { cause }), 'k3y-abc');
+    assert.equal(cause.message, '401 from gateway: k3y-abc rejected');
+    assert.equal(cause.stack, stack);
+  });
+
+  it('Scenario: Given a frozen cause that echoes the key when the run rejects then the cause is left as it is and the run still rejects with its own error, message redacted', async () => {
+    const cause = Object.freeze(providerError(ENV_KEY));
+    const rejection = new Error(`request failed for ${ENV_KEY}`, { cause });
+    const error = await rejectedWith(rejection);
+    assert.equal(error, rejection);
+    assert.equal(error.message, 'request failed for [REDACTED]');
+    assert.equal(cause.message, `401 from gateway: ${ENV_KEY} rejected`);
+  });
+});

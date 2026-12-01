@@ -188,14 +188,33 @@ function runModel({
     // A rejected run keeps its error object, name, status and code; only the message and stack text change.
     // Each is defined rather than assigned, since some errors (DOMException) inherit a getter-only message. The
     // stack was captured when the error was built, so it still holds the original message.
-    for (const field of ['message', 'stack']) {
-      const text = typeof error?.[field] === 'string' ? withoutCredentials(error[field]) : null;
-      if (text !== null && text !== error[field])
-        Object.defineProperty(error, field, {
-          value: text,
-          writable: true,
-          configurable: true,
-        });
+    const clean = target => {
+      for (const field of ['message', 'stack']) {
+        const text = typeof target?.[field] === 'string' ? withoutCredentials(target[field]) : null;
+        if (text !== null && text !== target[field])
+          Object.defineProperty(target, field, {
+            value: text,
+            writable: true,
+            configurable: true,
+          });
+      }
+    };
+    clean(error);
+    // util.inspect and most loggers also print an error's cause and an AggregateError's errors, where an SDK keeps
+    // the provider's response, so each is cleaned the same way, one level down. One that refuses the change (a
+    // frozen cause) is left as it is: the rejection is never replaced by an error raised here.
+    try {
+      const nested = [error?.cause, ...(Array.isArray(error?.errors) ? error.errors : [])];
+      for (const inner of nested) {
+        if (!inner || typeof inner !== 'object' || inner === error) continue;
+        try {
+          clean(inner);
+        } catch {
+          // Left as it is.
+        }
+      }
+    } catch {
+      // A cause or errors getter that throws is left as it is.
     }
     throw error;
   });
