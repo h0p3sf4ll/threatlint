@@ -1,7 +1,7 @@
 """Feature: tracked files hold no character a reviewer cannot see.
 
-A zero-width space, a byte order mark, a soft hyphen, a bidirectional control, an unusual space or a control
-character changes what code does without showing in a diff or an editor. An editor can silently strip one that a
+A zero-width space, a byte order mark, a soft hyphen, a bidirectional control, an unusual space, a control
+character, a blank filler, a variation selector or a private-use character changes what code does without showing in a diff or an editor. An editor can silently strip one that a
 security control depends on (the GitLab comment poster defuses @-mentions with a zero-width space), and
 bidirectional controls can make code read differently from how it runs. Every such character is therefore written
 as an escape or built in code: a backslash escape or chr(0x200B) in Python, an escape or String.fromCharCode(0x200b)
@@ -29,6 +29,23 @@ REASONS = {
     "Zp": "line or paragraph separator",
     "Zs": "space that is not U+0020",
     "Cc": "control character",
+    "Co": "private-use character",
+}
+
+# Characters a reader cannot see in a category that also holds visible ones, by code point. U+FE0F, the
+# emoji presentation selector, stays allowed: tracked docs use it after emoji.
+_HANGUL_FILLERS = (0x115F, 0x1160, 0x3164, 0xFFA0)
+_VARIATION_SELECTORS = (
+    *range(0x180B, 0x180E),
+    0x180F,
+    *range(0xFE00, 0xFE0F),
+    *range(0xE0100, 0xE01F0),
+)
+UNSEEN = {
+    0x034F: "combining grapheme joiner",
+    **dict.fromkeys(_HANGUL_FILLERS, "Hangul filler"),
+    0x2800: "blank Braille pattern",
+    **dict.fromkeys(_VARIATION_SELECTORS, "variation selector"),
 }
 
 
@@ -36,9 +53,10 @@ def _unseen_in(text: str) -> list[tuple[int, str, str]]:
     """The line number, character and reason for each character in text that a reader cannot see."""
     found = []
     for match in CANDIDATE.finditer(text):
-        reason = REASONS.get(unicodedata.category(match.group()))
+        character = match.group()
+        reason = REASONS.get(unicodedata.category(character)) or UNSEEN.get(ord(character))
         if reason:
-            found.append((text.count("\n", 0, match.start()) + 1, match.group(), reason))
+            found.append((text.count("\n", 0, match.start()) + 1, character, reason))
     return found
 
 
@@ -82,6 +100,21 @@ def test_given_the_tracked_files_when_read_then_none_holds_a_character_a_reviewe
         pytest.param(0x00A0, "space that is not U+0020", id="no-break-space"),
         pytest.param(0x001B, "control character", id="escape"),
         pytest.param(0x0000, "control character", id="null"),
+        pytest.param(0x034F, "combining grapheme joiner", id="combining-grapheme-joiner"),
+        pytest.param(0x115F, "Hangul filler", id="hangul-choseong-filler"),
+        pytest.param(0x1160, "Hangul filler", id="hangul-jungseong-filler"),
+        pytest.param(0x3164, "Hangul filler", id="hangul-filler"),
+        pytest.param(0xFFA0, "Hangul filler", id="halfwidth-hangul-filler"),
+        pytest.param(0x2800, "blank Braille pattern", id="braille-pattern-blank"),
+        pytest.param(0x180B, "variation selector", id="mongolian-selector-first"),
+        pytest.param(0x180D, "variation selector", id="mongolian-selector-third"),
+        pytest.param(0x180F, "variation selector", id="mongolian-selector-fourth"),
+        pytest.param(0xFE00, "variation selector", id="variation-selector-first"),
+        pytest.param(0xFE0E, "variation selector", id="text-presentation-selector"),
+        pytest.param(0xE0100, "variation selector", id="variation-selector-supplement-first"),
+        pytest.param(0xE01EF, "variation selector", id="variation-selector-supplement-last"),
+        pytest.param(0xE000, "private-use character", id="private-use-first"),
+        pytest.param(0xF8FF, "private-use character", id="private-use-last-of-bmp"),
     ],
 )
 def test_given_a_character_a_reader_cannot_see_when_text_is_searched_then_it_is_found_with_its_reason(
