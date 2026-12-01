@@ -52,9 +52,15 @@ class ScmSpec:
     build_target: Callable[..., dict[str, str]]
     """(tool, organization, project, repository, branch, *, error_type) -> target dict."""
     credential: Callable[..., tuple[str, str]]
-    """(organization, *, run_tool) -> (Authorization header value, source); ("", "") when none applies."""
+    """(organization, *, run_tool) -> (Authorization header value, source); ("", "") when no credential of this
+    adapter's own applies, never another adapter's. servicenow.git_credential, its caller, turns only
+    ado_login.AdoLoginError and github_repository.GitHubAppError into ServiceNowError; any other exception escapes
+    the caller's error handling as its own type (the GitLab and Bitbucket login errors do today, pinned in
+    tests/test_scm_dispatch_invariants.py). A new adapter catches its own login errors here."""
     git_host: Callable[[str], str]
-    """(organization) -> the https:// URL prefix, ending in "/", that the Git header is scoped to."""
+    """(organization) -> the https:// URL prefix, ending in "/", that the Git header is scoped to. It is asked only
+    after credential returned a header for the same organization. servicenow._git_auth_env, its caller,
+    turns only github_repository.GitHubAppError into ServiceNowError; a new adapter catches its own errors here."""
     auth_failure_hint: str
     """What a rejected clone tells the user to check."""
     login_hint: Callable[[str], str]
