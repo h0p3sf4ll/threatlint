@@ -25,6 +25,9 @@ const {
   readTuning,
   tuningFailureAction,
   nextTuningAction,
+  resolveArgs,
+  falsePositiveResolution,
+  truePositivePullRequest,
   reviewGuidance,
   reviewAttachment,
   tuningRepairPrompt,
@@ -396,27 +399,17 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
           const createFixPr =
             prepareFix && preparation?.status === 'ready' && disposition === 'TRUE POSITIVE';
           const resolved = await cli(
-            [
-              'avit',
-              'resolve',
+            resolveArgs({
               avit,
-              '--report',
-              report.mdPath,
-              '--pdf',
-              report.pdfPath,
-              '--attachment-name',
-              reviewAttachmentName(avit),
-              '--checkout',
+              report,
+              // Issued here, after the resolving step and inside write-back, so names rise in write-back order.
+              attachmentName: reviewAttachmentName(avit),
               repo,
-              ...(missingSemgrepToken
-                ? ['--skip-semgrep']
-                : tuningReason
-                  ? ['--skip-rule-tuning', '--tuning-reason', tuningReason.slice(0, 1500)]
-                  : []),
-              ...(createFixPr ? ['--keep-checkout'] : []),
-              '--yes',
-              ...profile,
-            ],
+              missingSemgrepToken,
+              tuningReason,
+              createFixPr,
+              profile,
+            }),
             { env },
           );
           const outcome = resolveOutcome(`${resolved.stdout}\n${resolved.stderr}`);
@@ -434,72 +427,25 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
             // Closed with its report; the Semgrep step was logged for repair later (threatlint avit tuning-backlog).
             outcome.triageReason = `Semgrep follow-up logged for repair later: ${outcome.followUp || 'Semgrep did not confirm the scanner update.'}`;
           }
-          if (disposition === 'FALSE POSITIVE' && [0, 3, 4, 5].includes(resolved.code)) {
-            if (!outcome.attached || outcome.closed !== true) {
-              return step(
-                'error',
-                'ServiceNow did not confirm both PDF report attachment and false-positive closure.',
-                { disposition, outcome, done: true },
-              );
-            }
-            if (
-              outcome.tuningReason ||
-              resolved.code === 4 ||
-              (tuning?.status === 'ready' && !outcome.tuned)
-            ) {
-              return step(
-                'rule-not-tuned',
-                outcome.tuningReason ||
-                  (resolved.code === 5 && outcome.triageReason) ||
-                  'Semgrep did not confirm that tuning was applied.',
-                { disposition, outcome, done: true },
-              );
-            }
-            if (outcome.triageReason)
-              return step('triage-not-applied', outcome.triageReason, {
+          if (disposition === 'FALSE POSITIVE') {
+            const verdict = falsePositiveResolution({ code: resolved.code, outcome, tuning });
+            if (verdict)
+              return step(verdict.stage, verdict.detail, { disposition, outcome, done: true });
+          }
+          const pullRequest = truePositivePullRequest({
+            code: resolved.code,
+            disposition,
+            preparation,
+          });
+          if (pullRequest) {
+            outcome.pullRequest = pullRequest.pullRequest;
+            if (pullRequest.terminal)
+              return step(pullRequest.stage, pullRequest.detail, {
                 disposition,
                 outcome,
                 done: true,
               });
-          }
-          if (
-            resolved.code === 0 &&
-            disposition === 'TRUE POSITIVE' &&
-            preparation?.status === 'refine'
-          ) {
-            const reason =
-              preparation.issues.join(' • ') ||
-              'The review could not establish the vulnerability and a safe, applicable fix';
-            outcome.pullRequest = { status: 'blocked', reason };
-            if (preparation.unverified === true) {
-              return step('info', `Report attached. Fix PR blocked pending evidence. ${reason}`, {
-                disposition,
-                outcome,
-                done: true,
-              });
-            }
-            return step(
-              'error',
-              `Report attached, but evidence investigation could not produce a validated fix: ${reason}`,
-              { disposition, outcome, done: true },
-            );
-          }
-          if (
-            resolved.code === 0 &&
-            disposition === 'TRUE POSITIVE' &&
-            preparation?.status === 'skipped'
-          ) {
-            outcome.pullRequest = {
-              status: 'skipped',
-              reason:
-                preparation.reason ||
-                preparation.issues.join('; ') ||
-                'This checkout cannot support an automatic source-fix PR',
-            };
-            step('info', outcome.pullRequest.reason, {
-              pullRequest: outcome.pullRequest,
-              disposition,
-            });
+            step('info', pullRequest.detail, { pullRequest: outcome.pullRequest, disposition });
           }
           if (resolved.code === 0 && createFixPr) {
             step(

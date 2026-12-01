@@ -261,6 +261,105 @@ function nextTuningAction({ tuning, followups, unavailable, branchDeleted }) {
   return { action: 'repair', reason, attempt: followups.tuning + 1 };
 }
 
+/** The `avit resolve` argv: files and the profile only; credentials stay in the environment. */
+function resolveArgs({
+  avit,
+  report,
+  attachmentName,
+  repo,
+  missingSemgrepToken,
+  tuningReason,
+  createFixPr,
+  profile,
+}) {
+  return [
+    'avit',
+    'resolve',
+    avit,
+    '--report',
+    report.mdPath,
+    '--pdf',
+    report.pdfPath,
+    '--attachment-name',
+    attachmentName,
+    '--checkout',
+    repo,
+    ...(missingSemgrepToken
+      ? ['--skip-semgrep']
+      : tuningReason
+        ? ['--skip-rule-tuning', '--tuning-reason', tuningReason.slice(0, 1500)]
+        : []),
+    ...(createFixPr ? ['--keep-checkout'] : []),
+    '--yes',
+    ...profile,
+  ];
+}
+
+/**
+ * The terminal verdict of a false positive that `avit resolve` attached and closed (exit 0, 3, 4 or 5), in order:
+ * an unconfirmed attachment or closure is an error; a tuning reason, exit 4, or a ready proposal resolve did not
+ * verify is rule-not-tuned; any other triage reason is triage-not-applied; otherwise none. `outcome` already carries
+ * the review's tuning reason, the token reason and, at exit 5, the logged follow-up.
+ */
+function falsePositiveResolution({ code, outcome, tuning }) {
+  if (![0, 3, 4, 5].includes(code)) return null;
+  if (!outcome.attached || outcome.closed !== true)
+    return {
+      stage: 'error',
+      detail: 'ServiceNow did not confirm both PDF report attachment and false-positive closure.',
+    };
+  if (outcome.tuningReason || code === 4 || (tuning?.status === 'ready' && !outcome.tuned))
+    return {
+      stage: 'rule-not-tuned',
+      detail:
+        outcome.tuningReason ||
+        (code === 5 && outcome.triageReason) ||
+        'Semgrep did not confirm that tuning was applied.',
+    };
+  if (outcome.triageReason) return { stage: 'triage-not-applied', detail: outcome.triageReason };
+  return null;
+}
+
+/**
+ * What a resolved true positive (exit 0) says about its fix PR: a refinement blocks it (terminal information when
+ * the evidence is unverified, else a terminal error); a skipped preparation is a non-terminal note; else none.
+ */
+function truePositivePullRequest({ code, disposition, preparation }) {
+  if (code !== 0 || disposition !== 'TRUE POSITIVE') return null;
+  if (preparation?.status === 'refine') {
+    const reason =
+      preparation.issues.join(' • ') ||
+      'The review could not establish the vulnerability and a safe, applicable fix';
+    const pullRequest = { status: 'blocked', reason };
+    return preparation.unverified === true
+      ? {
+          terminal: true,
+          stage: 'info',
+          detail: `Report attached. Fix PR blocked pending evidence. ${reason}`,
+          pullRequest,
+        }
+      : {
+          terminal: true,
+          stage: 'error',
+          detail: `Report attached, but evidence investigation could not produce a validated fix: ${reason}`,
+          pullRequest,
+        };
+  }
+  if (preparation?.status === 'skipped') {
+    const reason =
+      preparation.reason ||
+      preparation.issues.join('; ') ||
+      'This checkout cannot support an automatic source-fix PR';
+    return {
+      terminal: false,
+      stage: 'info',
+      detail: reason,
+      pullRequest: { status: 'skipped', reason },
+    };
+  }
+  return null;
+}
+
 /** The review guidance for one AVIT; prepareFix adds the true-positive evidence and fix instruction. */
 function reviewGuidance(avit, prepareFix) {
   return [
@@ -306,6 +405,9 @@ function tuningRepairPrompt(reason, markdown) {
 }
 
 module.exports = {
+  resolveArgs,
+  falsePositiveResolution,
+  truePositivePullRequest,
   readTuning,
   tuningFailureAction,
   nextTuningAction,

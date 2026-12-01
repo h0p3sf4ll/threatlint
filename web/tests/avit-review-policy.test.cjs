@@ -408,3 +408,172 @@ describe('Feature: the next step after a valid tuning check, in order', () => {
     assert.equal(next({ status: 'blocked', disposition: FP, reason: 5 }).reason, DEFAULT);
   });
 });
+
+describe('Feature: the avit resolve arguments', () => {
+  const base = {
+    avit: ID,
+    report: { mdPath: 'r.md', pdfPath: 'r.pdf' },
+    attachmentName: 'name.pdf',
+    repo: 'repo',
+    missingSemgrepToken: false,
+    tuningReason: '',
+    createFixPr: false,
+    profile: ['--aws-profile', 'p'],
+  };
+  const head = [
+    ID,
+    '--report',
+    'r.md',
+    '--pdf',
+    'r.pdf',
+    '--attachment-name',
+    'name.pdf',
+    '--checkout',
+    'repo',
+  ];
+  it('Scenario: Given no flags, when the arguments are built, then they are in the pinned order with the profile last', () => {
+    assert.deepEqual(policy.resolveArgs(base), [
+      'avit',
+      'resolve',
+      ...head,
+      '--yes',
+      '--aws-profile',
+      'p',
+    ]);
+  });
+  it('Scenario: Given a missing token and a tuning reason, when the arguments are built, then --skip-semgrep wins and no tuning flag is sent', () => {
+    assert.deepEqual(
+      policy.resolveArgs({ ...base, missingSemgrepToken: true, tuningReason: 'x' }).slice(11),
+      ['--skip-semgrep', '--yes', '--aws-profile', 'p'],
+    );
+  });
+  it('Scenario: Given a 2,000-character tuning reason, when the arguments are built, then the reason sent is its first 1,500 characters', () => {
+    const reason = 'r'.repeat(2000);
+    assert.deepEqual(policy.resolveArgs({ ...base, tuningReason: reason }).slice(11, 14), [
+      '--skip-rule-tuning',
+      '--tuning-reason',
+      reason.slice(0, 1500),
+    ]);
+  });
+  it('Scenario: Given a fix PR to open, when the arguments are built, then --keep-checkout comes before --yes', () => {
+    assert.deepEqual(policy.resolveArgs({ ...base, createFixPr: true, profile: [] }).slice(11), [
+      '--keep-checkout',
+      '--yes',
+    ]);
+  });
+});
+
+describe('Feature: the false-positive resolve verdict, in order', () => {
+  const closed = extra => ({
+    attached: true,
+    closed: true,
+    tuned: false,
+    tuningReason: '',
+    triageReason: '',
+    ...extra,
+  });
+  const verdict = (code, outcome, tuning = null) =>
+    policy.falsePositiveResolution({ code, outcome, tuning });
+  const DEFAULT = 'Semgrep did not confirm that tuning was applied.';
+  it('Scenario: Given an exit code other than 0, 3, 4 or 5, when the verdict is read, then there is none', () => {
+    assert.equal(verdict(1, closed({ tuningReason: 'x' })), null);
+    assert.equal(verdict(2, { attached: false, closed: false }), null);
+  });
+  for (const code of [0, 3, 4, 5])
+    it(`Scenario: Given exit code ${code} without attachment or closure, when the verdict is read, then it is an error before any tuning verdict`, () => {
+      const error = {
+        stage: 'error',
+        detail: 'ServiceNow did not confirm both PDF report attachment and false-positive closure.',
+      };
+      assert.deepEqual(verdict(code, closed({ attached: false, tuningReason: 'x' })), error);
+      assert.deepEqual(verdict(code, closed({ closed: 'state not applied' })), error);
+    });
+  it('Scenario: Given exit code 5 with a tuning reason, when the verdict is read, then it is rule-not-tuned with the tuning reason, not the follow-up', () => {
+    assert.deepEqual(verdict(5, closed({ tuningReason: 'T', triageReason: 'F' })), {
+      stage: 'rule-not-tuned',
+      detail: 'T',
+    });
+  });
+  it('Scenario: Given exit code 5 with a ready proposal that was not verified, when the verdict is read, then it is rule-not-tuned with the follow-up', () => {
+    assert.deepEqual(verdict(5, closed({ triageReason: 'F' }), { status: 'ready' }), {
+      stage: 'rule-not-tuned',
+      detail: 'F',
+    });
+  });
+  it('Scenario: Given exit code 5 with neither, when the verdict is read, then it is triage-not-applied with the follow-up', () => {
+    assert.deepEqual(verdict(5, closed({ triageReason: 'F' }), { status: 'skipped' }), {
+      stage: 'triage-not-applied',
+      detail: 'F',
+    });
+    assert.deepEqual(verdict(5, closed({ triageReason: 'F', tuned: true }), { status: 'ready' }), {
+      stage: 'triage-not-applied',
+      detail: 'F',
+    });
+  });
+  it('Scenario: Given exit code 4, when the verdict is read, then it is rule-not-tuned with the default text, even with a triage reason', () => {
+    assert.deepEqual(verdict(4, closed({ triageReason: 'F' })), {
+      stage: 'rule-not-tuned',
+      detail: DEFAULT,
+    });
+  });
+  it('Scenario: Given exit code 0 with a ready proposal that was not verified, when the verdict is read, then it is rule-not-tuned with the default text', () => {
+    assert.deepEqual(verdict(0, closed({ triageReason: 'F' }), { status: 'ready' }), {
+      stage: 'rule-not-tuned',
+      detail: DEFAULT,
+    });
+  });
+  it('Scenario: Given exit code 0 with only a triage reason, when the verdict is read, then it is triage-not-applied', () => {
+    assert.deepEqual(verdict(0, closed({ triageReason: 'Token' })), {
+      stage: 'triage-not-applied',
+      detail: 'Token',
+    });
+  });
+  it('Scenario: Given a clean exit code 0 or 3, when the verdict is read, then there is none', () => {
+    assert.equal(verdict(0, closed({ tuned: true }), { status: 'ready' }), null);
+    assert.equal(verdict(3, closed()), null);
+  });
+});
+
+describe('Feature: what a resolved true positive says about its fix PR', () => {
+  const TP = 'TRUE POSITIVE';
+  const BULLET = String.fromCharCode(0x2022);
+  const pr = (code, disposition, preparation) =>
+    policy.truePositivePullRequest({ code, disposition, preparation });
+  it('Scenario: Given an unverified refinement, when the true positive is resolved, then a terminal information blocks the PR pending evidence', () => {
+    const reason = `a ${BULLET} b`;
+    assert.deepEqual(pr(0, TP, { status: 'refine', issues: ['a', 'b'], unverified: true }), {
+      terminal: true,
+      stage: 'info',
+      detail: `Report attached. Fix PR blocked pending evidence. ${reason}`,
+      pullRequest: { status: 'blocked', reason },
+    });
+  });
+  it('Scenario: Given a refinement that is not unverified and has no issues, when the true positive is resolved, then a terminal error gives the default reason', () => {
+    const reason = 'The review could not establish the vulnerability and a safe, applicable fix';
+    assert.deepEqual(pr(0, TP, { status: 'refine', issues: [] }), {
+      terminal: true,
+      stage: 'error',
+      detail: `Report attached, but evidence investigation could not produce a validated fix: ${reason}`,
+      pullRequest: { status: 'blocked', reason },
+    });
+  });
+  for (const [preparation, reason] of [
+    [{ status: 'skipped', issues: [] }, 'This checkout cannot support an automatic source-fix PR'],
+    [{ status: 'skipped', issues: ['a', 'b'] }, 'a; b'],
+    [{ status: 'skipped', reason: 'R', issues: ['a'] }, 'R'],
+  ])
+    it(`Scenario: Given a skipped preparation ${JSON.stringify(preparation)}, when the true positive is resolved, then a non-terminal information names "${reason}"`, () => {
+      assert.deepEqual(pr(0, TP, preparation), {
+        terminal: false,
+        stage: 'info',
+        detail: reason,
+        pullRequest: { status: 'skipped', reason },
+      });
+    });
+  it('Scenario: Given a non-zero exit, another disposition, a ready or no preparation, when the true positive is resolved, then there is nothing to say', () => {
+    assert.equal(pr(1, TP, { status: 'refine', issues: [] }), null);
+    assert.equal(pr(0, 'FALSE POSITIVE', { status: 'skipped', issues: [] }), null);
+    assert.equal(pr(0, TP, { status: 'ready', issues: [] }), null);
+    assert.equal(pr(0, TP, null), null);
+  });
+});
