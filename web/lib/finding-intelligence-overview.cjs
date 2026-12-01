@@ -83,17 +83,8 @@ function summarize(findings) {
     openRiskPoints: open.reduce((sum, finding) => sum + WEIGHTS[finding.severity], 0),
   };
 }
-function overview(state, filters = {}) {
-  const times = observationTimes(state);
-  const entries = scopedEntries(state, filters, times);
-  const selected = entries
-    .filter(({ finding }) => finding.firstObservedAt <= Infinity)
-    .map(({ finding }) => finding);
-  const findingById = new Map();
-  for (const finding of state.findings)
-    if (!findingById.has(finding.id)) findingById.set(finding.id, finding);
-  const findings = latestFindings(state, filters, Infinity, entries);
-  const ingestions = state.ingestions.filter(item => matchesScope(item.provenance, filters));
+/** Each scanned repository, with one summary per branch from its latest scan and current findings. */
+function repositorySummaries(ingestions, findings) {
   const repositories = [];
   for (const id of new Set(ingestions.map(item => item.provenance.repo.id))) {
     const records = ingestions.filter(item => item.provenance.repo.id === id);
@@ -117,6 +108,10 @@ function overview(state, filters = {}) {
       }),
     });
   }
+  return repositories;
+}
+/** One point per scan or review time, ascending, each with the latest findings and scan coverage then. */
+function trendPoints(entries, ingestions, selected) {
   const eventTimes = [
     ...new Set([
       ...ingestions.map(item => item.observedAt),
@@ -125,7 +120,7 @@ function overview(state, filters = {}) {
   ].sort((a, b) => a - b);
   // A stable sort once: the last scan at or before each point is the last one in this order.
   const chronological = [...ingestions].sort((a, b) => a.observedAt - b.observedAt);
-  const trends = eventTimes.map(at => {
+  return eventTimes.map(at => {
     const recent = chronological.findLast(item => item.observedAt <= at);
     // summarize() reads only the severity and disposition of each latest finding.
     const states = latestWinners(entries, at).map(({ finding }) => ({
@@ -140,6 +135,12 @@ function overview(state, filters = {}) {
         'An evidence-backed remediation or false-positive decision closes a finding. Absence is unknown; false positives are not counted as verified fixes.',
     };
   });
+}
+/** The chains whose contributors are all selected, each marked current, historical or needing reassessment. */
+function assessComposites(state, filters, selected, times) {
+  const findingById = new Map();
+  for (const finding of state.findings)
+    if (!findingById.has(finding.id)) findingById.set(finding.id, finding);
   const ids = new Set(selected.map(item => item.id));
   // Selecting an older revision must not promote a historical chain back to current.
   const currentIds = new Set(
@@ -150,7 +151,7 @@ function overview(state, filters = {}) {
       scopedEntries(state, { repoId: filters.repoId, branch: filters.branch }, times),
     ).map(item => item.id),
   );
-  const composites = state.composites
+  return state.composites
     .filter(item => item.contributors.every(node => ids.has(node.findingId)))
     .map(item => ({
       ...item,
@@ -162,8 +163,11 @@ function overview(state, filters = {}) {
           ? 'historical-revision'
           : 'current',
     }));
+}
+/** Counts of the current chains only; the highest priority is reported, never a sum. */
+function summarizeChains(composites) {
   const activeChains = composites.filter(item => item.assessmentStatus === 'current');
-  const chainSummary = {
+  return {
     current: activeChains.length,
     criticalImpact: activeChains.filter(item => item.severity === 'CRITICAL').length,
     highImpact: activeChains.filter(item => item.severity === 'HIGH').length,
@@ -175,9 +179,19 @@ function overview(state, filters = {}) {
     countingPolicy:
       'Highest active chain priority is shown separately; chains and components are never summed together.',
   };
+}
+function overview(state, filters = {}) {
+  const times = observationTimes(state);
+  const entries = scopedEntries(state, filters, times);
+  const selected = entries
+    .filter(({ finding }) => finding.firstObservedAt <= Infinity)
+    .map(({ finding }) => finding);
+  const findings = latestFindings(state, filters, Infinity, entries);
+  const ingestions = state.ingestions.filter(item => matchesScope(item.provenance, filters));
+  const composites = assessComposites(state, filters, selected, times);
   return {
     summary: summarize(findings),
-    repositories,
+    repositories: repositorySummaries(ingestions, findings),
     findings,
     observations: ingestions.map(({ id, provenance, observedAt, coverage }) => ({
       id,
@@ -191,8 +205,8 @@ function overview(state, filters = {}) {
       disposition: effectiveDisposition(item),
     })),
     composites,
-    chainSummary,
-    trends,
+    chainSummary: summarizeChains(composites),
+    trends: trendPoints(entries, ingestions, selected),
     riskModel: {
       label: 'Open finding priority points',
       weights: WEIGHTS,
@@ -210,4 +224,4 @@ function overview(state, filters = {}) {
   };
 }
 
-module.exports = { overview };
+module.exports = { overview, repositorySummaries, trendPoints, assessComposites, summarizeChains };

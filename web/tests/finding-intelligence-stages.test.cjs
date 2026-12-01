@@ -4,7 +4,7 @@
  * Feature: the finding-intelligence ledger is built from named, pure stages.
  *
  * Each stage is specified on synthetic records: normalising provenance and findings, and applying an
- * ingestion to the ledger state.
+ * ingestion to the ledger state, and the overview's repository, trend, composite and chain stages.
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -14,6 +14,12 @@ const {
   normalizeProvenance,
   normalizeFinding,
 } = require('../lib/finding-intelligence-ingestion.cjs');
+const {
+  repositorySummaries,
+  trendPoints,
+  assessComposites,
+  summarizeChains,
+} = require('../lib/finding-intelligence-overview.cjs');
 
 const empty = () => ({ version: 1, ingestions: [], findings: [], composites: [] });
 function ingestion(overrides = {}) {
@@ -206,5 +212,159 @@ describe('Feature: normalizeFinding keys a raw finding by lineage, branch and re
     assert.throws(() => normalizeFinding({ ...raw, evidence }, provenance, 1000), {
       message: 'A finding accepts at most 100 evidence references',
     });
+  });
+});
+
+describe('Feature: the overview is assembled from named stages', () => {
+  const scan = (repo, branch, commit, observedAt, status) => ({
+    id: `in_${repo}_${branch}_${commit}`,
+    provenance: { repo: { id: repo, name: repo }, branch, commit },
+    observedAt,
+    coverage: { status, scope: 'Synthetic' },
+  });
+  const latest = (repo, branch, observedAt, severity = 'HIGH') => ({
+    provenance: { repo: { id: repo }, branch },
+    observedAt,
+    severity,
+    disposition: 'UNREVIEWED',
+  });
+
+  it('Scenario: Given scans of one repository on two branches when summarised then repositories and branches keep first-seen order and the latest scan sets coverage', () => {
+    const ingestions = [
+      scan('A', 'main', 'c2', 2000, 'complete'),
+      scan('A', 'release', 'r1', 1500, 'partial'),
+      scan('A', 'main', 'c1', 1000, 'failed'),
+      scan('B', 'main', 'b1', 500, 'unknown'),
+    ];
+    const findings = [latest('A', 'main', 1000), latest('A', 'main', 2000, 'MEDIUM')];
+    const repositories = repositorySummaries(ingestions, findings);
+    assert.deepEqual(
+      repositories.map(item => [item.repo.id, item.branches.map(branch => branch.branch)]),
+      [
+        ['A', ['main', 'release']],
+        ['B', ['main']],
+      ],
+    );
+    const main = repositories[0].branches[0];
+    assert.deepEqual(main.commits, ['c1', 'c2']);
+    assert.deepEqual(main.coverage, { status: 'complete', scope: 'Synthetic' });
+    assert.equal(main.lastObservedAt, 2000);
+    assert.equal(main.findings, 2);
+    assert.equal(main.high, 1);
+    assert.equal(main.notReobserved, 1);
+    assert.equal(repositories[0].branches[1].findings, 0);
+  });
+
+  function trendFixture(reviewAt) {
+    const finding = {
+      firstObservedAt: 1000,
+      severity: 'MEDIUM',
+      observations: [{ at: 1000, severity: 'MEDIUM' }],
+      reviewHistory: [{ at: reviewAt, disposition: 'FALSE POSITIVE' }],
+    };
+    return {
+      entries: [{ finding, key: 'fl_a|main', times: [1000, 3000] }],
+      ingestions: [
+        { observedAt: 3000, coverage: { status: 'complete' } },
+        { observedAt: 1000, coverage: { status: 'partial' } },
+      ],
+      selected: [finding],
+    };
+  }
+
+  it('Scenario: Given scans at 1000 and 3000 and a review at 2000 when trends are built then each point takes coverage from the last scan at or before it', () => {
+    const { entries, ingestions, selected } = trendFixture(2000);
+    const trends = trendPoints(entries, ingestions, selected);
+    assert.deepEqual(
+      trends.map(point => [point.at, point.coverage, point.open]),
+      [
+        [1000, 'partial', 1],
+        [2000, 'partial', 0],
+        [3000, 'complete', 0],
+      ],
+    );
+  });
+
+  it('Scenario: Given a review before the first scan when trends are built then that point has unknown coverage', () => {
+    const { entries, ingestions, selected } = trendFixture(500);
+    const [first] = trendPoints(entries, ingestions, selected);
+    assert.equal(first.at, 500);
+    assert.equal(first.coverage, 'unknown');
+    assert.equal(first.findings, 0);
+  });
+
+  function compositeState() {
+    let state = empty();
+    const raw = ingestion().findings[0];
+    const old = normalizeIngestion(ingestion({ findings: [raw, second] }));
+    state = applyIngestion(state, old);
+    const newer = normalizeIngestion(
+      ingestion({ sourceId: 'scan-2', commit: 'def456', observedAt: 2000, findings: [raw] }),
+    );
+    state = applyIngestion(state, newer);
+    for (const finding of state.findings) finding.reviewHistory = [{ id: `rv_${finding.id}` }];
+    const [historic, other, current] = state.findings;
+    const node = (finding, reviewId = `rv_${finding.id}`) => ({ findingId: finding.id, reviewId });
+    state.composites = [
+      { id: 'c_current', contributors: [node(other), node(current)] },
+      { id: 'c_historic', contributors: [node(historic), node(other)] },
+      { id: 'c_stale', contributors: [node(historic, 'rv_older'), node(other)] },
+    ];
+    const times = new Map(state.ingestions.map(item => [item.id, [item.observedAt]]));
+    return { state, historic, other, current, times };
+  }
+
+  it('Scenario: Given current, historical and stale chains when assessed then a stale review wins over a historical revision', () => {
+    const { state, times } = compositeState();
+    const assessed = assessComposites(state, {}, state.findings, times);
+    assert.deepEqual(
+      assessed.map(item => [item.id, item.assessmentStatus]),
+      [
+        ['c_current', 'current'],
+        ['c_historic', 'historical-revision'],
+        ['c_stale', 'needs-reassessment'],
+      ],
+    );
+  });
+
+  it('Scenario: Given a chain with a contributor outside the selected findings when assessed then it is omitted', () => {
+    const { state, historic, other, times } = compositeState();
+    const assessed = assessComposites(state, {}, [historic, other], times);
+    assert.deepEqual(
+      assessed.map(item => item.id),
+      ['c_historic', 'c_stale'],
+    );
+  });
+
+  it('Scenario: Given no current chain when chains are summarised then every count and the highest priority are 0', () => {
+    const summary = summarizeChains([
+      {
+        assessmentStatus: 'historical-revision',
+        severity: 'CRITICAL',
+        riskAssessment: { points: 9 },
+      },
+    ]);
+    assert.equal(summary.current, 0);
+    assert.equal(summary.criticalImpact, 0);
+    assert.equal(summary.highImpact, 0);
+    assert.equal(summary.provisional, 0);
+    assert.equal(summary.maxContextualPriorityPoints, 0);
+  });
+
+  it('Scenario: Given current chains when chains are summarised then only they count and provisional follows the risk assessment', () => {
+    const summary = summarizeChains([
+      { assessmentStatus: 'current', severity: 'CRITICAL', riskAssessment: { points: 8 } },
+      {
+        assessmentStatus: 'current',
+        severity: 'HIGH',
+        riskAssessment: { points: 5, provisional: true },
+      },
+      { assessmentStatus: 'needs-reassessment', severity: 'HIGH', riskAssessment: { points: 10 } },
+    ]);
+    assert.deepEqual(
+      [summary.current, summary.criticalImpact, summary.highImpact, summary.provisional],
+      [2, 1, 1, 1],
+    );
+    assert.equal(summary.maxContextualPriorityPoints, 8);
   });
 });
