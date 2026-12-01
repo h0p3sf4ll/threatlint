@@ -411,6 +411,14 @@ def test_a_different_existing_fix_branch_is_never_overwritten(tmp_path, monkeypa
     ],
 )
 def test_a_missing_gitlab_token_names_the_login_command(tmp_path, monkeypatch, canonical, hint):
+    # A private profile, and the operator's own instance in THREATLINT_GITLAB_URL: the configured server.
+    home = tmp_path / "profile"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("THREATLINT_NO_KEYRING", "1")
+    monkeypatch.delenv(gm.gitlab_login.ENV_TOKEN, raising=False)
+    monkeypatch.setenv(gm.gitlab_login.ENV_URL, SELF)
     monkeypatch.setattr(gm.gitlab_login, "load", lambda base: ("", ""))
     with pytest.raises(ResolveError, match="write_repository") as error:
         gm.publish(AVIT, VERDICT, tmp_path, canonical, PATCH, "a" * 40, [], "", AVIT)
