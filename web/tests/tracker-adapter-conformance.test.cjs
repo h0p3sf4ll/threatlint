@@ -242,11 +242,20 @@ function assertOwnRequests(adapter, fixture, calls) {
 }
 
 describe('Feature: Every adapter with operations has a conformance fixture', () => {
-  it('Scenario: Given the registry, when adapters with ticket operations are listed, then each has a ticket fixture here', () => {
-    const withTickets = Object.values(registry.ADAPTERS)
-      .filter(adapter => adapter.operations.includes('getIssue'))
-      .map(adapter => adapter.id);
-    assert.deepEqual(withTickets.sort(), Object.keys(TICKET_FIXTURES).sort());
+  it('Scenario: Given the registry, when adapters with ticket operations are listed, then each ticket adapter has a ticket fixture and each pull-only one a pull-only fixture', () => {
+    const ids = predicate =>
+      Object.values(registry.ADAPTERS)
+        .filter(adapter => adapter.operations.includes('getIssue') && predicate(adapter))
+        .map(adapter => adapter.id)
+        .sort();
+    assert.deepEqual(
+      ids(adapter => !adapter.refusals),
+      Object.keys(TICKET_FIXTURES).sort(),
+    );
+    assert.deepEqual(
+      ids(adapter => !!adapter.refusals),
+      Object.keys(PULL_ONLY_FIXTURES).sort(),
+    );
   });
 });
 
@@ -412,6 +421,132 @@ for (const [id, fixture] of Object.entries(TICKET_FIXTURES)) {
         before,
       );
       assertOwnRequests(adapter, fixture, calls);
+    });
+
+    it('Scenario: Given the fixture, when reviewReference runs, then it equals the golden closure proof and never contains undefined', () => {
+      const reference = adapter.reviewReference(connection, fixture.goodId);
+      assert.equal(reference, fixture.reviewReference);
+      assert.equal(reference.includes('undefined'), false);
+    });
+  });
+}
+
+const SYS_ID = 'a'.repeat(32);
+const INSTANCE = 'https://example.service-now.com';
+const avitRow = (overrides = {}) => ({
+  id: SYS_ID,
+  number: 'AVIT0000001',
+  url: INSTANCE + '/nav_to.do?uri=sn_vul_app_vulnerable_item.do%3Fsys_id%3D' + SYS_ID,
+  title: 'Fixture finding',
+  state: 'Open',
+  riskRating: 'High',
+  ...overrides,
+});
+
+/** One fixture per pull-only adapter. Values are synthetic. */
+const PULL_ONLY_FIXTURES = {
+  'servicenow-avit': {
+    connection: {
+      id: 'servicenow-avit-fixture',
+      provider: 'servicenow-avit',
+      kind: 'tracker',
+      credentialSource: 'servicenow-settings',
+      instance: INSTANCE,
+    },
+    refusals: {
+      getIssue: 'Use Pull issues to refresh ServiceNow AVIT records',
+      testConnection: 'Check the current profile’s ServiceNow connection in Settings',
+      createIssue: 'ServiceNow AVIT is a read-only issue source; use the dedicated AVIT workflow',
+      closeIssue: 'Use the dedicated AVIT review workflow to update ServiceNow',
+    },
+    row: avitRow,
+    goodId: 'AVIT0000001',
+    reviewReference: INSTANCE + '#AVIT0000001',
+    badRows: [
+      avitRow({ number: 'INC0000001' }),
+      avitRow({ id: 'not-a-sys-id' }),
+      avitRow({ url: 'https://evil.example/nav_to.do' }),
+      avitRow({ url: INSTANCE + '/nav_to.do?uri=sn_vul_app_vulnerable_item.do?sys_id=' + SYS_ID }),
+      null,
+    ],
+  },
+};
+
+for (const [id, fixture] of Object.entries(PULL_ONLY_FIXTURES)) {
+  const adapter = registry.ADAPTERS[id];
+  const connection = fixture.connection;
+  const page = items => async () => ({ items, nextOffset: null });
+
+  describe(`Feature: Pull-only adapter conformance for ${id}`, () => {
+    it('Scenario: Given the adapter, when its refusals are read, then reads, probes, creates and closes are refused with the exact 409 messages', () => {
+      assert.equal(adapter.descriptor.pullOnly, true);
+      assert.deepEqual({ ...adapter.refusals }, fixture.refusals);
+      for (const operation of Object.keys(fixture.refusals))
+        assert.throws(() => registry.adapterFor(connection, operation), {
+          status: 409,
+          message: fixture.refusals[operation],
+        });
+    });
+
+    it('Scenario: Given the adapter, when its host policy is asked about any family sample, then it allows nothing through the tracker transport', () => {
+      for (const sample of [...Object.values(FAMILY_SAMPLES), INSTANCE + '/api/now/table'])
+        assert.equal(adapter.hosts.allows(new URL(sample)), false, sample);
+    });
+
+    it('Scenario: Given a page source, when pullPage runs, then the rows are normalized, the cursor is kept and no request goes through the tracker transport', async () => {
+      const { fetchImpl, calls } = recorder(() => json({}));
+      const seen = [];
+      const result = await adapter.pullPage(
+        contextFor(adapter, connection, fetchImpl),
+        connection,
+        {
+          filters: {},
+          position: null,
+          serviceNowPage: async (selected, input) => {
+            seen.push(input.offset);
+            return { items: [fixture.row()], nextOffset: 100 };
+          },
+        },
+      );
+      assert.deepEqual(seen, [0]);
+      assert.equal(result.issues.length, 1);
+      assert.equal(result.issues[0].externalId, fixture.goodId);
+      assert.equal(result.nextPosition, 100);
+      assert.equal(calls.length, 0);
+    });
+
+    it('Scenario: Given no page source, a bad cursor or an invalid page, when pullPage runs, then each is refused', async () => {
+      const ctx = contextFor(adapter, connection, async () => json({}));
+      const run = options =>
+        adapter.pullPage(ctx, connection, { filters: {}, position: null, ...options });
+      await assert.rejects(run({}), { status: 503 });
+      await assert.rejects(run({ position: -1, serviceNowPage: page([]) }), {
+        message: 'Invalid ServiceNow issue cursor',
+      });
+      await assert.rejects(run({ serviceNowPage: async () => ({ items: [], nextOffset: 0 }) }), {
+        status: 502,
+        message: 'ServiceNow returned an invalid issue page',
+      });
+      await assert.rejects(run({ serviceNowPage: page(Array(101).fill(fixture.row())) }), {
+        status: 502,
+      });
+    });
+
+    it('Scenario: Given rows with a foreign identity or destination, when normalize runs, then each is refused with 502; a valid row has the shared shape with clipped, control-free text', () => {
+      for (const row of fixture.badRows)
+        assert.throws(
+          () => adapter.normalize(connection, row),
+          { status: 502 },
+          JSON.stringify(row),
+        );
+      const issue = adapter.normalize(
+        connection,
+        fixture.row({ title: 'T' + CONTROL + 'x'.repeat(400) }),
+      );
+      for (const key of ['externalId', 'title', 'state', 'closed', 'url', 'body', 'severity'])
+        assert.ok(Object.hasOwn(issue, key), key);
+      assert.ok(issue.title.length <= 300);
+      assert.equal(issue.title.includes(CONTROL), false);
     });
 
     it('Scenario: Given the fixture, when reviewReference runs, then it equals the golden closure proof and never contains undefined', () => {

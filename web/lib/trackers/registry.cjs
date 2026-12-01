@@ -20,6 +20,7 @@
  *   operations            The literal list of facade operations it supports; anything else is refused
  *                         with 'Choose a supported issue source'.
  *   refusals?             { operation: message } answered with 409 before any request (pull-only sources).
+ *   ownFilters?           true when pullPage validates the raw pull filters itself (ServiceNow).
  *   checkStored(c)        Re-runs the save-time scope and host rules on a stored row before each use.
  *   validate(value)       The provider's save-time rules and defaults, after the shared ones.
  *   url(c, suffix), authorization(c), extraHeaders
