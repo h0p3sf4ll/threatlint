@@ -39,6 +39,26 @@ def auth_headers(auth: dict) -> dict:
 REDACTED = "<redacted credential>"
 
 
+def encoded_pairs(auth: dict) -> list[str]:
+    """The Base64 pair a profile's Basic Authorization carries, padded and without its '=' padding.
+
+    A basic profile's pair is built from username and password; a headers profile's is the text after 'Basic ' in
+    its own Authorization value. An application may echo the pair alone, with or without its padding."""
+    if auth.get("type") == "basic":
+        pair = basic_pair(auth)
+    elif auth.get("type") == "headers":
+        values = [
+            value
+            for name, value in (auth.get("headers") or {}).items()
+            if str(name).lower() == "authorization" and isinstance(value, str)
+        ]
+        scheme, _, pair = (values[0].strip() if values else "").partition(" ")
+        pair = pair.strip() if scheme.lower() == "basic" else ""
+    else:
+        pair = ""
+    return [form for form in dict.fromkeys((pair, pair.rstrip("="))) if form]
+
+
 def redact(value, secrets):
     """value with every secret (longest first) replaced inside its string values, response ids included.
 
@@ -129,12 +149,8 @@ def run(config: dict, *, provider=None, progress=lambda stage: None) -> dict:
             for key, value in profile["auth"].items()
             if key in ("token", "password", "value", "cookie") and value
         ]
-        # An application may echo only the encoded pair of a Basic profile, not the whole header value.
-        secrets += [
-            basic_pair(profile["auth"])
-            for profile in profiles
-            if profile["auth"].get("type") == "basic"
-        ]
+        # An application may echo only the encoded pair of a Basic Authorization, not the whole header value.
+        secrets += [form for profile in profiles for form in encoded_pairs(profile["auth"])]
         result = {
             "responses": redact(json.loads(json.dumps(responses)), secrets),
             "identities": identities,

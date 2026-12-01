@@ -220,3 +220,49 @@ def test_given_an_application_that_echoes_only_the_encoded_basic_pair_when_the_b
         provider=ScriptedProvider([{"id": "0", "status": 200, "body": f"Basic {pair}"}]),
     )
     assert bodies(echoed) == [REDACTED]
+
+
+@pytest.mark.parametrize("where", ["primary", "role"])
+def test_given_an_application_that_echoes_the_basic_pair_without_padding_when_the_bridge_runs_then_it_is_redacted(
+    tmp_path, where
+):
+    basic = {"type": "basic", "username": "dev-user", "password": "pair-password-synthetic"}
+    pair = base64.b64encode(b"dev-user:pair-password-synthetic").decode()
+    unpadded = pair.rstrip("=")
+    assert unpadded != pair  # the synthetic pair is padded, so the two forms differ
+    auth, roles = (
+        (basic, [])
+        if where == "primary"
+        else ({"type": "bearer", "token": "token-synthetic"}, [{"label": "reader", "auth": basic}])
+    )
+    responses = [
+        {"id": "0", "status": 200, "headers": [["X-Seen", unpadded]], "body": f"seen {unpadded}."},
+        {"id": "1", "status": 200, "headers": [], "body": f"padded {pair}"},
+    ]
+    result = bridge.run(scan_config(tmp_path, auth, roles), provider=ScriptedProvider(responses))
+    first, second = result["responses"]
+    assert first["headers"] == [["X-Seen", REDACTED]]
+    assert first["body"] == f"seen {REDACTED}."
+    # Longest first: the padded form is still one redaction, with no '=' left after the marker.
+    assert second["body"] == f"padded {REDACTED}"
+    assert unpadded not in json.dumps(result)
+
+
+def test_given_a_headers_profile_with_its_own_basic_authorization_when_the_pair_is_echoed_then_it_is_redacted(
+    tmp_path,
+):
+    pair = base64.b64encode(b"hdr-user:hdr-password-synthetic").decode()
+    assert pair.endswith("=")
+    auth = {"type": "headers", "headers": {"Authorization": f"Basic {pair}"}}
+    responses = [
+        {
+            "id": "0",
+            "status": 200,
+            "headers": [["X-Seen", pair]],
+            "body": f"seen {pair} and {pair.rstrip('=')}!",
+        }
+    ]
+    result = bridge.run(scan_config(tmp_path, auth), provider=ScriptedProvider(responses))
+    assert result["responses"][0]["headers"] == [["X-Seen", REDACTED]]
+    assert result["responses"][0]["body"] == f"seen {REDACTED} and {REDACTED}!"
+    assert pair.rstrip("=") not in json.dumps(result)
