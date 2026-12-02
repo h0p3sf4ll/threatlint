@@ -641,9 +641,33 @@
   function selectedConnectionLabel(c) {
     return `${c.name} · ${providerFor(c.provider)?.label || c.provider}${c.isDefault ? ' · default' : ''}`;
   }
+  const SETTINGS_CATEGORIES = Object.freeze([
+    'general',
+    'integrations',
+    'scanners',
+    'access',
+    'aws',
+  ]);
+  // The settings sections that open a category other than general. Any other section that
+  // starts with tracker- opens scanners (unified-workflows.js dispatches tracker-<id>). A Map
+  // compares without coercion, so a section that is not a string never matches a key.
+  const SECTION_CATEGORIES = new Map([
+    ['aws', 'aws'],
+    ['integrations', 'integrations'],
+    ['github', 'integrations'],
+    ['access', 'access'],
+    ['servicenow', 'scanners'],
+    ['semgrep', 'scanners'],
+    ['ado', 'scanners'],
+    ['defectdojo', 'scanners'],
+    ['sonarqube', 'scanners'],
+  ]);
+  function settingsCategoryFor(section) {
+    if (SECTION_CATEGORIES.has(section)) return SECTION_CATEGORIES.get(section);
+    return section?.startsWith('tracker-') ? 'scanners' : 'general';
+  }
   function chooseCategory(category) {
-    if (!['general', 'integrations', 'scanners', 'access', 'aws'].includes(category))
-      category = 'general';
+    if (!SETTINGS_CATEGORIES.includes(category)) category = 'general';
     state.category = category;
     for (const panel of document.querySelectorAll('[data-settings-panel]'))
       panel.hidden = panel.dataset.settingsPanel !== category;
@@ -1668,19 +1692,7 @@
     }
   });
   document.addEventListener('threatlint:settings-section', event => {
-    const section = event.detail.section;
-    chooseCategory(
-      section === 'aws'
-        ? 'aws'
-        : ['integrations', 'github'].includes(section)
-          ? 'integrations'
-          : section === 'access'
-            ? 'access'
-            : ['servicenow', 'semgrep', 'ado', 'defectdojo', 'sonarqube'].includes(section) ||
-                section?.startsWith('tracker-')
-              ? 'scanners'
-              : 'general',
-    );
+    chooseCategory(settingsCategoryFor(event.detail.section));
   });
   document.addEventListener('threatlint:context', event => {
     state.contextSession = event.detail.session?.id || null;
