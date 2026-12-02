@@ -641,6 +641,18 @@
     staleBranches: 'Stale branches',
     repositories: 'Repositories',
   };
+  const record = value => typeof value === 'object' && value !== null;
+  /**
+   * Whether a trends answer is one the view can draw: a headline, both runs with their dates, the
+   * series, the movers, and the attribution when the comparison is like-for-like.
+   */
+  const usableTrends = t =>
+    record(t?.headline) &&
+    typeof t.baseline?.created_at === 'string' &&
+    typeof t.current?.created_at === 'string' &&
+    Array.isArray(t.series) &&
+    Array.isArray(t.movers) &&
+    (!t.likeForLike || record(t.attribution));
   async function renderTrends(body) {
     await loadLoadouts();
     const picker = loadoutPicker();
@@ -661,6 +673,10 @@
         t = await api(
           `/api/sidekick/trends?loadout=${encodeURIComponent(picker.value)}&months=${months.value}`,
         );
+        // A success with nothing to draw (a body that was not JSON, null, a 204, a missing part)
+        // is refused here, so the catch below writes the one note instead of a TypeError going
+        // unhandled.
+        if (!usableTrends(t)) throw new Error('The trends could not be read.');
       } catch (error) {
         out.replaceChildren(note(error.message, true));
         return;
