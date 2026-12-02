@@ -1025,3 +1025,81 @@ describe('Feature: the Sidekick action history when its answer cannot be used', 
     );
   }
 });
+
+// A trends answer the view draws in full, as in the trend chart scenarios above.
+const USABLE_TRENDS = {
+  headline: { posture: 'Improving', delta: -2, percent: -10 },
+  baseline: { created_at: '2026-01-01T00:00:00Z' },
+  current: { created_at: '2026-02-01T00:00:00Z' },
+  likeForLike: false,
+  movers: [],
+  series: [{ date: '2026-01-01', totalVulns: 5 }],
+};
+const { headline: _headline, ...TRENDS_WITHOUT_HEADLINE } = USABLE_TRENDS;
+// Answers of the trends route with a success status that the loader cannot use.
+const UNUSABLE_TRENDS = [
+  ['200 with a body that is not JSON', notJson],
+  ['200 with {}', () => response({})],
+  ['200 with a headline and nothing else', () => response({ headline: USABLE_TRENDS.headline })],
+  ['200 with everything but the headline', () => response(TRENDS_WITHOUT_HEADLINE)],
+  ['200 with null', () => response(null)],
+  ['204', () => response(null, { status: 204 })],
+];
+const trendsShown = root => Boolean(root.querySelector('.sk-trends'));
+const loading = [['P', 'field-note small subtle', 'Loading…']];
+
+describe('Feature: the Sidekick trends when their answer cannot be used', () => {
+  it('Scenario: Given a trends answer with every part, when the trends are shown and shown again, then the trends area draws its headline both times and nothing goes unhandled', async () => {
+    const { shown, unhandled } = await showTwice(
+      'sk-trends',
+      trendsShown,
+      '/api/sidekick/trends?',
+      () => response(USABLE_TRENDS),
+      1,
+    );
+    for (const area of shown) {
+      assert.equal(area[0][1], 'sk-headline good');
+      assert.match(area[0][2], /^Improving: open vulnerabilities/);
+    }
+    assert.equal(shown.length, 2);
+    assert.deepEqual(unhandled, []);
+  });
+
+  for (const [given, answer, text] of FAILED_REQUESTS) {
+    it(
+      `Scenario: Given /api/sidekick/trends fails with ${given}, when the trends are shown and ` +
+        "shown again, then the trends area holds only the warning note with the error's " +
+        'message both times, and nothing goes unhandled',
+      async () => {
+        const { shown, unhandled } = await showTwice(
+          'sk-trends',
+          trendsShown,
+          '/api/sidekick/trends?',
+          answer,
+          1,
+        );
+        assert.deepEqual(shown, [warning(text), warning(text)]);
+        assert.deepEqual(unhandled, []);
+      },
+    );
+  }
+
+  for (const [given, answer] of UNUSABLE_TRENDS) {
+    it(
+      `Scenario: Defect, pinned as it is today: Given /api/sidekick/trends answers ${given}, ` +
+        'when the trends are shown and shown again, then the trends area keeps its Loading… ' +
+        'note both times and each load leaves a TypeError unhandled',
+      async () => {
+        const { shown, unhandled } = await showTwice(
+          'sk-trends',
+          trendsShown,
+          '/api/sidekick/trends?',
+          answer,
+          1,
+        );
+        assert.deepEqual(shown, [loading, loading]);
+        assert.deepEqual(unhandled, ['TypeError', 'TypeError']);
+      },
+    );
+  }
+});
