@@ -396,11 +396,15 @@ returns the parser's normalized href or `''`, and builds nothing.
   second crash: 30 nested `h6` and `b` drew text about 0.0001px high, which
   also crashed the tab.) Right after the sanitised write, before the class
   and link passes and before anything reads layout, an iterative walk (the
-  HTML parser builds up to 512 levels) gives every element 32 levels down
-  that still holds elements its own text in their place: the words stay, in
-  order, and a link or a class below that level goes with its element.
-  Honest reports nest lists and quotes a handful of levels (the deepest
-  tracked Markdown in the repository nests 7).
+  HTML parser builds up to 512 levels) replaces the children of every
+  element 32 levels down that still has element children with that
+  element's text: the words stay, in order, and a link or a class below
+  that level goes with its element. Honest reports nest lists and quotes a
+  handful of levels (the deepest tracked Markdown in the repository nests
+  7). The limit counts elements, and the browser lays some elements out as
+  more than one box (a `fieldset` as two), so the layout the limit lets
+  through is deeper than 32: the rendering proof nests `fieldset` elements
+  to the limit itself and requires the page to render them.
 - Markdown that cannot be rendered is shown as plain text. When marked,
   DOMPurify or one of the kernel's own passes throws (`> ` written 6000
   times makes marked throw `RangeError: Maximum call stack size
@@ -673,11 +677,11 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   a row, text in a `size-*` row whose element computes a font size under
   8px, an element of a row more than 32 levels below its `.markdown`
   article (the kernel's nesting limit; the `depth-*` rows nest 60 `div` and
-  40 `blockquote` elements, and no row nests deeper than 61, so the
-  self-test still finishes when a mutation removes the limit), a `depth-*`
-  row whose text lost the sentence its `title` repeats, a payload that ran,
-  or an
-  animation still running. The baseline is never guessed: without
+  40 `blockquote` elements, and 31 `fieldset` elements that with their row
+  reach the limit exactly and stay whole; no row nests deeper than 61, so
+  the self-test still finishes when a mutation removes the limit), a
+  `depth-*` row whose text lost the sentence its `title` repeats, a payload
+  that ran, or an animation still running. The baseline is never guessed: without
   `--base` or `--base-dir`, or when git cannot read the commit (a shallow CI
   checkout), it stops with exit 2. `--list` prints its 48 pages, `--widths all`
   uses one width per stylesheet breakpoint band, and `--out <folder>` keeps

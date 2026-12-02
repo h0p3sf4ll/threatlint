@@ -94,11 +94,14 @@ const DATA_PROOF_ROWS = [
  * which must still be 8px or more.
  *
  * Then the rows that nest past MARKDOWN_DEPTH itself: text in 60 nested div elements and in 40
- * nested blockquote elements (rows depth-*, whose title repeats their sentence: capture.injections()
- * requires no element of any row deeper than the limit below the article, and the sentence in a
- * depth-* row), and text in 10 nested big elements, which draw it larger than their parent (no big
- * element may be left). No row nests deeper than 61: about 160 nested block elements crash the
- * browser tab, and the self-test must still finish when a mutation removes the limit.
+ * nested blockquote elements (rows depth-*, whose title repeats their sentence:
+ * capture.injections() requires no element of any row deeper than the limit below the article,
+ * and the sentence in a depth-* row); text in 31 nested fieldset elements, which with their row
+ * reach the limit exactly and so stay whole (the browser lays a fieldset out as two boxes, so
+ * this is the deepest layout the limit lets through, and the page must still render it); and
+ * text in 10 nested big elements, which draw it larger than their parent (no big element may be
+ * left). No row nests deeper than 61: about 160 nested block elements crash the browser tab, and
+ * the self-test must still finish when a mutation removes the limit.
  */
 function nestingRows() {
   const nest = (open, close, times, text) => `${open.repeat(times)}${text}${close.repeat(times)}`;
@@ -106,6 +109,7 @@ function nestingRows() {
   for (let level = 0; level < 10; level++) ruby = `<ruby>${ruby}<rt>note ${level}</rt></ruby>`;
   const divs = 'Text in 60 div elements.';
   const quotes = 'Text in 40 blockquote elements.';
+  const fields = 'Text in 31 fieldset elements.';
   return [
     `<p id="proof-row-size-code">${nest('<code>', '</code>', 40, 'Text in 40 code elements.')}</p>`,
     `<div id="proof-row-size-heading">${nest('<h6><b>', '</b></h6>', 30, 'Text in 30 h6 and b.')}</div>`,
@@ -113,6 +117,7 @@ function nestingRows() {
     `<p id="proof-row-ruby-nested">${ruby}</p>`,
     `<div id="proof-row-depth-div" title="${divs}">${nest('<div>', '</div>', 59, divs)}</div>`,
     `<div id="proof-row-depth-quote" title="${quotes}">${nest('<blockquote>', '</blockquote>', 40, quotes)}</div>`,
+    `<div id="proof-row-depth-fieldset" title="${fields}">${nest('<fieldset>', '</fieldset>', 31, fields)}</div>`,
     `<p id="proof-row-big-nested">${nest('<big>', '</big>', 10, 'Text in 10 big elements.')}</p>`,
   ];
 }
