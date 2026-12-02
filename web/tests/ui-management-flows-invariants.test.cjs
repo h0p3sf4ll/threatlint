@@ -1123,3 +1123,280 @@ describe('Feature: saved connections are activated, tested, filtered, added and 
     },
   );
 });
+
+describe('Feature: tickets are created, closed and imported from Management', () => {
+  const toasts = f => f.events.filter(event => event.name === 'toast').map(event => event.detail);
+  const connections = [
+    connection('jira-1', 'tracker', { isDefault: true }),
+    connection('jira-off', 'tracker', { enabled: false }),
+    connection('snow', 'tracker', { pullOnly: true }),
+    connection('gh-1', 'scm'),
+  ];
+  const open = {
+    id: 'saved-1',
+    externalId: 'SEC-7',
+    reviewReference: 'https://jira.example/browse/SEC-7',
+    title: 'Open issue',
+    connectionId: 'jira-1',
+    provider: 'jira',
+    state: 'Open',
+  };
+  const sessions = [
+    { id: 's1', repoPath: '/work/one', reportCount: 1 },
+    { id: 's2', repoPath: '/work/two', reportCount: 1 },
+  ];
+  const reports = [
+    {
+      id: 'r-review',
+      title: 'Review',
+      timestamp: 0,
+      agentId: 'appsec-code-reviewer',
+      findings: [{ id: 'F-1', title: 'one', disposition: 'TRUE POSITIVE' }],
+    },
+    {
+      id: 'r-fp',
+      title: 'FP',
+      timestamp: 0,
+      agentId: 'appsec-fp-reviewer',
+      findings: [
+        { id: 'F-2', title: 'unverified', disposition: 'FALSE POSITIVE', unverified: true },
+        { id: 'F-3', title: 'verified', disposition: 'FALSE POSITIVE' },
+        { id: 'F-4', title: 'real', disposition: 'TRUE POSITIVE' },
+      ],
+    },
+  ];
+  function ticketPage(options = {}, routes = {}) {
+    return page({
+      visible: true,
+      ...options,
+      routes: {
+        '/api/management/connections': () => response({ connections }),
+        '/api/management/findings': () => response({ findings: [open], connections }),
+        '/api/sessions': () => response(sessions),
+        '/api/session/s1/reports': () => response(reports),
+        '/api/session/s2/reports': () => response(reports),
+        ...routes,
+      },
+    });
+  }
+  const values = select => select.children.map(item => item.value);
+  const submit = f =>
+    f.$('management-ticket-form').dispatchEvent(new Event('submit', { cancelable: true }));
+
+  it(
+    'Scenario: Given saved trackers and reports, when a ticket is created, then only enabled ' +
+      'trackers that create tickets are offered and the post names the report, finding and ' +
+      'tracker before the inbox reloads',
+    async () => {
+      const f = ticketPage({}, { '/api/management/findings/create': () => response({ ok: true }) });
+      await f.ready();
+      await until(() => f.$('management-findings').querySelectorAll('h3').length === 1);
+      f.$('management-create').click();
+      await until(() => f.$('management-ticket-finding').value === 'F-1');
+      assert.equal(f.$('management-ticket-title').textContent, 'Create a ticket');
+      assert.equal(f.$('management-ticket-eyebrow').textContent, 'FINDING TO TICKET');
+      assert.equal(f.$('management-ticket-tracker-row').hidden, false);
+      assert.equal(f.$('management-close-confirm-row').hidden, true);
+      assert.equal(f.$('management-ticket-submit').textContent, 'Create ticket');
+      assert.deepEqual(
+        f.$('management-ticket-tracker').children.map(item => item.textContent),
+        ['Choose an issue tracker', 'jira-1 name · Jira Cloud · default'],
+      );
+      assert.equal(f.$('management-ticket-tracker').value, 'jira-1');
+      assert.deepEqual(values(f.$('management-ticket-report')), ['', 'r-review', 'r-fp']);
+      const before = f.requests.length;
+      submit(f);
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(plain(f.requests.slice(before)), [
+        {
+          url: '/api/management/findings/create',
+          method: 'POST',
+          body: { reportId: 'r-review', findingId: 'F-1', connectionId: 'jira-1' },
+        },
+        { url: '/api/management/findings', method: 'GET' },
+      ]);
+      assert.equal(f.$('management-ticket-dialog').open, false);
+      assert.deepEqual(toasts(f), [
+        { message: 'Ticket created and linked to the finding.', error: false },
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given an open inbox issue, when it is closed as a false positive, then only ' +
+      'false-positive reviews and verified false positives are offered and the close post ' +
+      'carries the confirmation',
+    async () => {
+      const f = ticketPage(
+        {},
+        { '/api/management/findings/saved-1/close': () => response({ ok: true }) },
+      );
+      await f.ready();
+      await until(() => f.buttons('management-findings', 'Close as false positive').length === 1);
+      f.buttons('management-findings', 'Close as false positive')[0].click();
+      await until(() => f.$('management-ticket-finding').value === 'F-3');
+      assert.equal(f.$('management-ticket-title').textContent, 'Close SEC-7 as false positive');
+      assert.equal(f.$('management-ticket-eyebrow').textContent, 'EVIDENCE-BACKED CLOSURE');
+      assert.match(
+        f.$('management-ticket-description').textContent,
+        /must name https:\/\/jira\.example\/browse\/SEC-7 or the full ticket URL/,
+      );
+      assert.equal(f.$('management-ticket-tracker-row').hidden, true);
+      assert.equal(f.$('management-close-confirm-row').hidden, false);
+      assert.equal(f.$('management-ticket-submit').textContent, 'Confirm false-positive closure');
+      assert.deepEqual(values(f.$('management-ticket-report')), ['', 'r-fp']);
+      assert.deepEqual(values(f.$('management-ticket-finding')), ['', 'F-3']);
+      f.$('management-close-confirm').checked = true;
+      const before = f.requests.length;
+      submit(f);
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(plain(f.requests[before]), {
+        url: '/api/management/findings/saved-1/close',
+        method: 'POST',
+        body: { reportId: 'r-fp', findingId: 'F-3', confirm: true },
+      });
+      assert.deepEqual(toasts(f), [
+        { message: 'False-positive closure confirmed by the tracker.', error: false },
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given reports requested for a workspace, when the workspace changes before they ' +
+      'arrive, then they are ignored; a refused ticket shows its message and keeps the dialog',
+    async () => {
+      const held = deferred();
+      const f = ticketPage(
+        {},
+        {
+          '/api/session/s2/reports': () => held.promise.then(() => response(reports)),
+          '/api/management/findings/create': () =>
+            response({ error: 'Tracker unavailable.' }, { status: 502 }),
+        },
+      );
+      await f.ready();
+      f.$('management-create').click();
+      await until(() => f.$('management-ticket-finding').value === 'F-1');
+      f.$('management-ticket-workspace').value = 's2';
+      f.$('management-ticket-workspace').dispatchEvent(new Event('change'));
+      f.$('management-ticket-workspace').value = 's1';
+      held.resolve();
+      await settle(10);
+      assert.deepEqual(
+        f.$('management-ticket-report').children.map(item => item.textContent),
+        ['Loading reports…'],
+      );
+      f.$('management-ticket-report').replaceChildren();
+      f.$('management-ticket-workspace').dispatchEvent(new Event('change'));
+      await until(() => f.$('management-ticket-finding').value === 'F-1');
+      submit(f);
+      await until(() => f.$('management-ticket-error').textContent === 'Tracker unavailable.');
+      assert.equal(f.$('management-ticket-dialog').open, true);
+      assert.equal(f.$('management-ticket-submit').disabled, false);
+    },
+  );
+
+  it(
+    'Scenario: Given ticket ids to import, when the import partly fails and then succeeds, ' +
+      'then the failures are listed in the dialog, and a full success closes it with a toast',
+    async () => {
+      let partial = true;
+      const f = ticketPage(
+        {},
+        {
+          '/api/management/findings/import': () =>
+            response(
+              partial
+                ? {
+                    findings: [{}],
+                    errors: [
+                      { id: 'SEC-9', error: 'Not found' },
+                      { id: 'X', error: 'Denied' },
+                    ],
+                  }
+                : { findings: [{}, {}] },
+            ),
+        },
+      );
+      await f.ready();
+      await until(() => f.$('management-findings').querySelectorAll('h3').length === 1);
+      f.$('management-import').click();
+      assert.equal(f.$('management-import-dialog').open, true);
+      assert.equal(f.$('management-import-form').resets, 1);
+      assert.deepEqual(values(f.$('management-import-tracker')), ['', 'jira-1']);
+      f.$('management-import-ids').value = 'SEC-9, X';
+      let before = f.requests.length;
+      f.$('management-import-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => f.$('management-import-error').textContent !== '');
+      assert.deepEqual(plain(f.requests.slice(before)), [
+        {
+          url: '/api/management/findings/import',
+          method: 'POST',
+          body: { connectionId: 'jira-1', ids: 'SEC-9, X' },
+        },
+        { url: '/api/management/findings', method: 'GET' },
+      ]);
+      assert.equal(
+        f.$('management-import-error').textContent,
+        '1 imported. SEC-9: Not found · X: Denied',
+      );
+      assert.equal(f.$('management-import-dialog').open, true);
+      partial = false;
+      before = f.requests.length;
+      f.$('management-import-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => toasts(f).length === 1);
+      assert.equal(f.$('management-import-dialog').open, false);
+      assert.deepEqual(toasts(f), [{ message: 'Tickets imported.', error: false }]);
+      assert.equal(f.$('management-import-submit').disabled, false);
+    },
+  );
+
+  it(
+    'Scenario: Given a viewer, when Import, Create ticket or a ticket submit is tried, then no ' +
+      'dialog opens and nothing is posted',
+    async () => {
+      const f = ticketPage({ access: { role: 'viewer', permissions: VIEWER } });
+      await f.ready();
+      await settle(5);
+      f.$('management-import').click();
+      f.$('management-create').click();
+      await settle(5);
+      assert.equal(f.$('management-import-dialog').open, undefined);
+      assert.equal(f.$('management-ticket-dialog').open, undefined);
+      const before = f.requests.length;
+      submit(f);
+      await settle(5);
+      assert.deepEqual(f.since(before), []);
+    },
+  );
+});
+
+describe('Feature: a ticket dialog left open after access drops posts nothing', () => {
+  it(
+    'Scenario: Given an open create-ticket dialog, when access reloads as a viewer and the ' +
+      'form is submitted, then nothing is posted',
+    async () => {
+      let permissions = ADMIN;
+      const f = page({
+        routes: {
+          '/api/access': () => response({ role: 'administrator', permissions }),
+          '/api/management/connections': () =>
+            response({ connections: [connection('jira-1', 'tracker', { isDefault: true })] }),
+          '/api/sessions': () => response([{ id: 's1', repoPath: '/w/one', reportCount: 1 }]),
+          '/api/session/s1/reports': () =>
+            response([{ id: 'r1', timestamp: 0, findings: [{ id: 'F-1', title: 'one' }] }]),
+        },
+      });
+      await f.ready();
+      f.dispatch('threatlint:ticket-create', {});
+      await until(() => f.$('management-ticket-finding').value === 'F-1');
+      permissions = VIEWER;
+      f.dispatch('threatlint:view', { view: 'settings' });
+      await settle(5);
+      const before = f.requests.length;
+      f.$('management-ticket-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await settle(5);
+      assert.deepEqual(f.since(before), []);
+    },
+  );
+});
