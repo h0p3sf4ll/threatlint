@@ -16,7 +16,7 @@ const {
   loadPublicScript,
   plain,
 } = require('./helpers/dom.cjs');
-const { rowsFor } = require('./helpers/hostile-urls.cjs');
+const { HOSTILE_URLS, rowsFor } = require('./helpers/hostile-urls.cjs');
 
 const SANITIZE_CONFIG = {
   USE_PROFILES: { html: true },
@@ -81,6 +81,7 @@ function page({ markdown, allowInnerHTML = false } = {}) {
   const context = loadPublicScript('ui-kernel.js', {
     document,
     window,
+    URL,
     CustomEvent: DetailEvent,
     ...markdown,
   });
@@ -91,7 +92,7 @@ const anchorsOf = container =>
   Object.fromEntries(container.querySelectorAll('a').map(anchor => [anchor.textContent, anchor]));
 
 describe('Feature: the kernel is one frozen namespace and nothing else', () => {
-  it('Scenario: Given ui-kernel.js loaded into a page, when window is read, then ThreatlintKernel is frozen with exactly el, button, toast and the two Markdown entry points, and no other global appears', () => {
+  it('Scenario: Given ui-kernel.js loaded into a page, when window is read, then ThreatlintKernel is frozen with exactly el, button, toast, the two Markdown entry points and the two URL checks, and no other global appears', () => {
     const document = createDocument();
     const window = {};
     const globals = { document, window, CustomEvent: DetailEvent };
@@ -107,6 +108,8 @@ describe('Feature: the kernel is one frozen namespace and nothing else', () => {
       'toast',
       'renderReportMarkdown',
       'renderChatMarkdown',
+      'checkedHttpsUrl',
+      'checkedPlainHttpsUrl',
     ]);
     assert.equal(Object.hasOwn(kernel, 'fetch'), false);
     assert.throws(() => {
@@ -276,6 +279,33 @@ describe('Feature: Markdown has one implementation and two named entry points', 
     kernel.renderChatMarkdown(document.createElement('div'), 'late');
     assert.equal(markdown.calls.parse.length, 1);
     assert.equal(markdown.calls.sanitize.length, 1);
+  });
+});
+
+describe('Feature: two named URL checks decide which value may become a link target', () => {
+  it('Scenario: Given every row of the hostile-URL table, when checkedHttpsUrl and checkedPlainHttpsUrl check it, then each returns exactly the https and plain columns: the normalized href, or the empty string, and nothing throws', () => {
+    const { kernel } = page();
+    for (const row of HOSTILE_URLS) {
+      assert.equal(kernel.checkedHttpsUrl(row.value), row.https, row.name);
+      assert.equal(kernel.checkedPlainHttpsUrl(row.value), row.plain, row.name);
+    }
+  });
+
+  it("Scenario: Given an object whose toString gives an https URL, when it is checked, then it is accepted as today's checks coerce it, with no type guard", () => {
+    const { kernel } = page();
+    const value = { toString: () => 'https://example.test/x' };
+    assert.equal(kernel.checkedHttpsUrl(value), 'https://example.test/x');
+    assert.equal(kernel.checkedPlainHttpsUrl(value), 'https://example.test/x');
+  });
+
+  it('Scenario: Given a page without document, when the checks run, then they still answer: they use only URL and touch no DOM, storage or network', () => {
+    const window = {};
+    loadPublicScript('ui-kernel.js', { window, URL });
+    const kernel = window.ThreatlintKernel;
+    assert.equal(kernel.checkedHttpsUrl('HTTPS://Example.test'), 'https://example.test/');
+    assert.equal(kernel.checkedPlainHttpsUrl('https://example.test/?q'), '');
+    assert.equal(kernel.checkedHttpsUrl.length, 1);
+    assert.equal(kernel.checkedPlainHttpsUrl.length, 1);
   });
 });
 
