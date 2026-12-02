@@ -44,6 +44,30 @@ const modulesOnDisk = () =>
     .sort();
 const modulesListed = () => scriptsBeforeApp().filter(name => MODULE.test(name));
 
+/**
+ * The [namespace, file] pairs of app.js's MODULES, the list boot() checks before it creates
+ * anything: the first and the last string of each entry, read from the source with acorn.
+ */
+function shellModules(source = publicSource('app.js')) {
+  const lists = [];
+  const visit = node => {
+    if (node.type === 'VariableDeclarator' && node.id.name === 'MODULES') lists.push(node.init);
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'loc') continue;
+      for (const child of [value].flat()) {
+        if (child && typeof child.type === 'string') visit(child);
+      }
+    }
+  };
+  visit(acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'script' }));
+  assert.equal(lists.length, 1, 'app.js declares MODULES once');
+  assert.equal(lists[0]?.type, 'ArrayExpression', 'MODULES is an array literal');
+  return lists[0].elements.map(entry => {
+    const strings = entry.elements.map(item => item.value);
+    return [strings[0], strings.at(-1)];
+  });
+}
+
 /** Free names of a script as ESLint's no-undef sees them with no globals: [{ name, line, column }]. */
 function freeNames(source) {
   const linter = new Linter({ configType: 'flat' });
@@ -320,6 +344,43 @@ describe('Feature: index.html loads every shell module directly before app.js', 
         .map(file => namesFor(file).namespace)
         .sort();
       for (const name of read) assert.ok(defined.includes(name), `${name} has no module`);
+    },
+  );
+
+  it(
+    "Scenario: Given app.js's MODULES and index.html, when compared, then every module index.html " +
+      'lists is in MODULES with its namespace, and MODULES names no module index.html does not list',
+    () => {
+      const byFile = (a, b) => a[1].localeCompare(b[1]);
+      const checked = shellModules().sort(byFile);
+      const listed = modulesListed()
+        .map(file => [namesFor(file).namespace, file])
+        .sort(byFile);
+      for (const [namespace, file] of listed) {
+        assert.ok(
+          checked.some(entry => entry[1] === file),
+          `index.html lists /${file}, but app.js's MODULES does not check it: add ` +
+            `['${namespace}', ..., '${file}'] there, or boot() cannot say that it did not load`,
+        );
+      }
+      assert.deepEqual(checked, listed);
+    },
+  );
+
+  it(
+    'Scenario: Given MODULES entries written with or without a factory name, when read, then ' +
+      'each gives its namespace and its file',
+    () => {
+      const source = [
+        'const MODULES = [',
+        "  ['ThreatlintWorkbenchA', 'createA', 'workbench-a.js'],",
+        "  ['ThreatlintWorkbenchB', 'workbench-b.js'],",
+        '];',
+      ].join('\n');
+      assert.deepEqual(shellModules(source), [
+        ['ThreatlintWorkbenchA', 'workbench-a.js'],
+        ['ThreatlintWorkbenchB', 'workbench-b.js'],
+      ]);
     },
   );
 });

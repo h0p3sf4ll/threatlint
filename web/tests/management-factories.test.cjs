@@ -7,6 +7,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+const acorn = require('acorn');
 const {
   DetailEvent,
   FakeElement,
@@ -511,7 +512,50 @@ describe('Feature: the page entry refuses to start without every part', () => {
     );
     assert.deepEqual(registering, Object.keys(FACTORIES));
   });
+
+  it("Scenario: Given index.html and management.js, when the factories of the parts index.html loads are compared with the page entry's list of required names, then every part's factory is required and every required name is registered by a part index.html loads", () => {
+    const registered = parts
+      .map(name => ({
+        name,
+        factory: /\(window\.ThreatlintManagement \|\|= \{\}\)\.(create[A-Z]\w*) = function/.exec(
+          publicSource(name),
+        )?.[1],
+      }))
+      .filter(part => part.factory);
+    const required = requiredParts();
+    for (const { name, factory } of registered) {
+      assert.ok(
+        required.includes(factory),
+        `index.html loads /${name}, which registers ${factory}, but management.js's page entry ` +
+          'does not require it: add it to the list of names it checks before it starts',
+      );
+    }
+    assert.deepEqual(required, registered.map(part => part.factory).sort());
+  });
 });
+
+/**
+ * The names management.js's page entry requires before it starts: the array literal whose
+ * filter it binds to `missing`, read from the source with acorn, sorted.
+ */
+function requiredParts(source = publicSource('management.js')) {
+  const lists = [];
+  const visit = node => {
+    if (node.type === 'VariableDeclarator' && node.id.name === 'missing') {
+      lists.push(node.init?.callee?.object);
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'loc') continue;
+      for (const child of [value].flat()) {
+        if (child && typeof child.type === 'string') visit(child);
+      }
+    }
+  };
+  visit(acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'script' }));
+  assert.equal(lists.length, 1, 'management.js binds `missing` once');
+  assert.equal(lists[0]?.type, 'ArrayExpression', '`missing` filters an array literal');
+  return lists[0].elements.map(item => item.value).sort();
+}
 
 /**
  * Calls run, waits ten turns and returns the reasons of the unhandled rejections seen meanwhile.

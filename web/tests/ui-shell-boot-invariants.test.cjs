@@ -11,6 +11,7 @@ const path = require('node:path');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { bootShell } = require('./helpers/shell-fixture.cjs');
+const { scriptsBeforeApp } = require('./helpers/shell-loader.cjs');
 
 const GOLDEN = JSON.parse(
   fs.readFileSync(path.join(__dirname, 'fixtures', 'ui-shell-boot.golden.json'), 'utf8'),
@@ -102,11 +103,8 @@ describe('Feature: the shell stops before any request when its profile or storag
     },
   );
 
-  for (const file of [
-    'workbench-integration-settings.js',
-    'workbench-false-positives.js',
-    'workbench-reports.js',
-  ]) {
+  // Every shell module index.html lists, so a module app.js's MODULES forgets fails here too.
+  for (const file of scriptsBeforeApp().filter(name => /^workbench-[a-z-]+\.js$/.test(name))) {
     it(
       `Scenario: Given ${file} did not load, when the page boots, then one visible failure ` +
         'names it, and nothing is requested, opened or wired and no promise is left rejected',
