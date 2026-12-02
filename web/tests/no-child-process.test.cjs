@@ -604,6 +604,93 @@ describe('Feature: an allowed git cannot start other programs or reach the netwo
   });
 });
 
+describe("Feature: an allowed git writes only inside the run's temporary folder", () => {
+  // verdict() only: nothing here starts git, so no write ever reaches a repository.
+  const REPOSITORY = path.resolve(__dirname, '..', '..');
+  const WEB = path.join(REPOSITORY, 'web');
+
+  /** A stand-in repository in this test's temporary folder: a folder holding an empty .git. */
+  function temporaryRepository(t) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-writes-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(dir, 'repo', '.git'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'repo', 'sub'));
+    return { dir, repo: path.join(dir, 'repo') };
+  }
+
+  /**
+   * Judges each [args, cwd, env?] in a guarded child, with <REPO>, <WEB>, <repo> and <tmp> in any
+   * word replaced by the folder places names.
+   */
+  function judged(cases, places, extraEnv) {
+    const run = runGuarded(
+      [
+        `const places = ${JSON.stringify(places)};`,
+        'const fill = value => (typeof value === "string" ? value.replace(/<(REPO|WEB|repo|tmp)>/g, name => places[name]) : value);',
+        `const cases = ${JSON.stringify(cases)};`,
+        'out.verdicts = cases.map(([args, cwd, env]) => guard.verdict("git", args.map(fill), false, env ? { ...process.env, ...Object.fromEntries(Object.entries(env).map(([k, v]) => [k, fill(v)])) } : process.env, fill(cwd)));',
+        'console.log(JSON.stringify(out));',
+      ],
+      extraEnv,
+    );
+    assert.equal(run.status, 0, run.stderr);
+    return run.result.verdicts;
+  }
+
+  it('Scenario: Given read-only git subcommands run in the repository, by its folder or by -C, and writing ones run in a repository in the temporary folder, when each is judged then all are allowed', t => {
+    const { dir, repo } = temporaryRepository(t);
+    const places = { '<REPO>': REPOSITORY, '<WEB>': WEB, '<repo>': repo, '<tmp>': dir };
+    const reads = [
+      [['rev-parse', '--show-toplevel'], '<REPO>'],
+      [['-C', '<REPO>', 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], '<tmp>'],
+      [['-C', '<REPO>', 'ls-tree', '-r', '-z', '--full-tree', 'HEAD', '--', 'web/public'], '<WEB>'],
+      [['-C', '<REPO>', 'cat-file', '--batch'], '<WEB>'],
+      [['show', 'HEAD:web/package.json'], '<WEB>'],
+      [['diff', '--raw', '--no-renames', '-z'], '<REPO>'],
+      [['log', '--oneline', '-1'], '<REPO>'],
+      [['status', '--short'], '<REPO>'],
+      [['grep', '-n', '-e', 'x', '--', '.'], '<REPO>'],
+      [['var', 'GIT_EDITOR'], '<REPO>'],
+      [['config', '--get', 'core.autocrlf'], '<REPO>'],
+      [['config', '--list'], '<REPO>'],
+      [['config', 'core.autocrlf'], '<REPO>'],
+    ];
+    const writes = [
+      [['add', '--all'], '<repo>'],
+      [['commit', '--no-verify', '-qm', 'x'], '<repo>'],
+      [['config', 'user.email', 'fixture@example.invalid'], '<repo>'],
+      [['fetch', '--no-tags', '--depth=1', '<tmp>', 'HEAD'], '<repo>'],
+      [['init', '-q'], '<repo>'],
+      [['reset', '--hard', 'FETCH_HEAD'], '<repo>'],
+      [['update-index', '--chmod=+x', 'a.sh'], '<repo>'],
+      [['write-tree'], '<repo>'],
+      [['-C', '<repo>', 'commit', '-qm', 'x'], '<WEB>'],
+      [['commit', '-qm', 'x'], '<repo>/sub'],
+      [['init', '--quiet', '<repo>'], '<WEB>'],
+    ];
+    const verdicts = judged([...reads, ...writes], places);
+    for (const [index, verdict] of verdicts.entries()) {
+      assert.deepEqual(verdict.refused, [], JSON.stringify([...reads, ...writes][index]));
+    }
+  });
+
+  it('Scenario: Given GIT_DIR and GIT_WORK_TREE inherited from the environment the run started in, naming the repository, when a write is judged in a repository in the temporary folder then it is allowed, because the guard removes the inherited values before git starts', t => {
+    const { repo } = temporaryRepository(t);
+    const verdicts = judged(
+      [
+        [['commit', '--no-verify', '-qm', 'x'], '<repo>'],
+        [['reset', '--hard'], '<repo>'],
+      ],
+      { '<repo>': repo },
+      { GIT_DIR: path.join(REPOSITORY, '.git'), GIT_WORK_TREE: REPOSITORY },
+    );
+    assert.deepEqual(
+      verdicts.map(verdict => verdict.refused),
+      [[], []],
+    );
+  });
+});
+
 describe('Feature: the guard names the programs a call would run', () => {
   // Pure functions: read from a child so this test process does not install the guard itself.
   function names(cases) {
