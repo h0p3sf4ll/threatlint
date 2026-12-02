@@ -1,10 +1,11 @@
 'use strict';
 
-// Characterisation pins for the Workbench shell code the app.js split moves into modules: the
-// integration settings forms (ServiceNow, Semgrep, Azure DevOps, GitHub App), the false-positive
-// action dialog, and the report library and reader; plus the two neighbours that stay in app.js
-// beside them (the Finding triage setup check and startRun's AVIT-list refusal). Every scenario
-// boots the real app.js and drives it only through the page, so the pins hold across the move.
+// Characterisation pins for the Workbench shell code the app.js split moved into modules
+// (workbench-*.js): the integration settings forms (ServiceNow, Semgrep, Azure DevOps, GitHub
+// App), the false-positive action dialog, and the report library and reader; plus the two
+// neighbours that stayed in app.js beside them (the Finding triage setup check and startRun's
+// AVIT-list refusal). Every scenario boots the real app.js with its modules and drives it only
+// through the page, so the pins held across the move and still name no module.
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');

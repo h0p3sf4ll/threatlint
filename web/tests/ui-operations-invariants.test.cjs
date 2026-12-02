@@ -1,7 +1,8 @@
 'use strict';
 
-// Characterization tests for web/public/operations.js (Sources page and Runtime scans page), run
-// from the real browser script against the fake DOM. They pin what a refactor must preserve.
+// Characterization tests for the Sources page and the Runtime scans page (operations-shared.js,
+// sources-page.js, runtime-request.js, runtime-scan.js and operations.js, their composition root),
+// run from the real browser scripts against the fake DOM. They pin what a refactor must preserve.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -88,7 +89,8 @@ function operationsPage(options = {}) {
     document.addEventListener(`threatlint:${name}`, event => emitted.push([name, event.detail]));
   }
   if (options.before) options.before({ document, node });
-  // operations.js orders its polls and pages through poller-pager.js, loaded after the kernel as on the page.
+  // sources-page.js and runtime-scan.js order their polls and pages through poller-pager.js,
+  // loaded after the kernel as on the page.
   const context = loadWithKernel('poller-pager.js', {
     document,
     window,

@@ -3,7 +3,8 @@
 // Characterisation pins for the Workbench shell (web/public/app.js). Every scenario boots the real,
 // unmodified script against the fake DOM, a recording fetch and a fake WebSocket, and drives it
 // only through the page: DOM events, document events and runner messages. No closure name or
-// source line is relied on, so the pins survive the planned split of app.js.
+// source line is relied on, so the pins survived the split of app.js into its modules
+// (workbench-*.js), which the scenarios load with it.
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');

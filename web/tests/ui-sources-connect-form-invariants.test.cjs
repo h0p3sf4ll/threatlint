@@ -147,7 +147,8 @@ function sourcesPage(options = {}) {
     requests.push(request);
     return route(request);
   };
-  // operations.js orders its polls and pages through poller-pager.js, loaded after the kernel as on the page.
+  // sources-page.js and runtime-scan.js order their polls and pages through poller-pager.js,
+  // loaded after the kernel as on the page.
   const context = loadWithKernel('poller-pager.js', {
     document,
     window: new EventTarget(),

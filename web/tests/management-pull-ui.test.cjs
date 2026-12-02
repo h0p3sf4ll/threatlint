@@ -127,7 +127,7 @@ async function fixture({
   const { el, checkedHttpsUrl } = window.ThreatlintKernel;
   const env = { ...globals, node: el, checkedHttpsUrl };
   const parts = window.ThreatlintManagement;
-  // management.js builds every element with the node env hands it, and nothing else (proved by
+  // management.js and its parts build every element with the node env hands it (proved by
   // the env-node spy scenario in management-factories.test.cjs), so the pin reads that one.
   const app = { ...parts.createManagement(env, parts), node: env.node };
   await app.loadAccess();
