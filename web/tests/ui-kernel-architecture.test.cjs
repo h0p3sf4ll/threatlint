@@ -9,11 +9,11 @@
 // load except the sites CAPTURES lists by name. Kernel: ui-kernel.js assigns one frozen
 // window.ThreatlintKernel without fetch, and every script that uses it binds it first, once, by
 // that name, and loads after it; the name is written as a string only in app.js's KERNEL entry,
-// which boot() uses to test that the kernel loaded before createWorkbench binds it. URL sinks: every place a script sets href, src, poster, srcset,
-// formAction or ping, sets one with setAttribute or Object.assign, opens a window or moves
-// location is listed in URL_SINKS for its file with why its URL is safe, so a problem names the
-// file and line of a new sink. A step that moves a sink or a request edits the table in the same
-// commit.
+// which boot() uses to test that the kernel loaded before createWorkbench binds it. URL sinks:
+// every place a script sets href, src, poster, srcset, formAction or ping, sets one with
+// setAttribute or Object.assign, opens a window or moves location is listed in URL_SINKS for its
+// file with why its URL is safe, so a problem names the file and line of a new sink. A step that
+// moves a sink or a request edits the table in the same commit.
 
 const fs = require('node:fs');
 const path = require('node:path');
