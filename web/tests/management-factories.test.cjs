@@ -268,3 +268,27 @@ describe('Feature: the tests load the Management scripts as index.html does', ()
     assert.equal(typeof window.ThreatlintManagement.createManagement, 'function');
   });
 });
+
+describe('Feature: the Management parts are linted without browser globals', () => {
+  it('Scenario: Given the ESLint configuration, when it is resolved for each Management part, then only window and the language built-ins are defined, while management.js keeps the browser globals', async () => {
+    const path = require('node:path');
+    const { ESLint } = require('eslint');
+    const root = path.join(__dirname, '..', '..');
+    const eslint = new ESLint({
+      cwd: root,
+      overrideConfigFile: path.join(root, 'eslint.config.cjs'),
+    });
+    for (const name of managementScripts().filter(file => file !== 'management.js')) {
+      const config = await eslint.calculateConfigForFile(path.join(root, 'web', 'public', name));
+      const { globals } = config.languageOptions;
+      for (const global of ['document', 'fetch', 'confirm', 'location', 'setTimeout', 'console']) {
+        assert.equal(globals[global], 'off', `${name}: ${global}`);
+      }
+      assert.equal(globals.window, 'readonly', name);
+    }
+    const composition = await eslint.calculateConfigForFile(
+      path.join(root, 'web/public/management.js'),
+    );
+    assert.notEqual(composition.languageOptions.globals.document, 'off');
+  });
+});

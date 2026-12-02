@@ -142,6 +142,18 @@ module.exports = [
     rules: RULES,
   },
   {
+    // The Management parts. Each registers one factory on window.ThreatlintManagement and gets
+    // every page global it uses from management.js by name, so no browser global but window is
+    // defined here: no-undef proves each factory's dependency list complete.
+    files: ['web/public/management-*.js'],
+    languageOptions: {
+      globals: {
+        ...Object.fromEntries(Object.keys(globals.browser).map(name => [name, 'off'])),
+        window: 'readonly',
+      },
+    },
+  },
+  {
     // These two scripts also export themselves to the Node tests behind a typeof module guard.
     files: ['web/public/activity-log.js', 'web/public/platform-controls.js'],
     languageOptions: { globals: { module: 'writable' } },
