@@ -778,8 +778,8 @@ describe('Feature: the Sidekick trend chart', () => {
     likeForLike: false,
     movers: [],
     series: [
-      { date: '2026-01-01', totalVulns: 5 },
-      { date: '2026-02-01', totalVulns: 3 },
+      { date: '2026-01-01', totalVulns: 5, criticalOver60d: 2 },
+      { date: '2026-02-01', totalVulns: 3, criticalOver60d: 1 },
     ],
   };
 
@@ -836,14 +836,15 @@ describe('Feature: the Sidekick trend chart', () => {
 
   it(
     'Scenario: Given the trends view when the measure changes then the tooltip in the current ' +
-      'body is the one the redrawn chart fills',
+      "body is the one the redrawn chart fills, with the new measure's value",
     async () => {
       const page = trendsPage();
       await page.show('sk-trends', drawn);
       const body = page.body('sk-trends');
       const first = body.querySelector('.chart-tooltip');
       const measure = body.querySelectorAll('select')[2];
-      measure.value = 'totalVulns';
+      assert.equal(measure.value, 'totalVulns', 'the default measure');
+      measure.value = 'criticalOver60d';
       measure.dispatchEvent(new Event('change'));
       await until(() => {
         const now = body.querySelector('.chart-tooltip');
@@ -853,7 +854,7 @@ describe('Feature: the Sidekick trend chart', () => {
       assert.equal(tooltip.hidden, true);
       body.querySelector('.chart-hit').listeners.pointermove({ clientX: 500, clientY: 50 });
       assert.equal(tooltip.hidden, false);
-      assert.equal(tooltip.children[0].textContent, '3');
+      assert.equal(tooltip.children[0].textContent, '1');
       assert.equal(body.contains(first), false, 'the first tooltip left with its chart');
     },
   );
