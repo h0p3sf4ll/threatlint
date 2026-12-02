@@ -18,6 +18,7 @@ const {
   plain,
   settle,
 } = require('./helpers/dom.cjs');
+const { rowsFor } = require('./helpers/hostile-urls.cjs');
 
 const MB = 1024 * 1024;
 const MASK = '\u2022'.repeat(12);
@@ -488,23 +489,43 @@ describe('Feature: organisation help in the ServiceNow settings comes from /api/
     async () => {
       const { f, note, links } = await accessNote({ ssoUrl: 'https://acme.awsapps.com/start' });
       assert.equal(note.textContent, INTRO);
-      assert.deepEqual(links, {});
+      assert.deepEqual(Object.keys(links), []);
       assert.equal(f.node('snow-read-parameters').disabled, true);
     },
   );
 
   it(
-    'Scenario: Defect, pinned as it is today: Given a javascript: single sign-on URL and a ' +
-      'javascript: Parameter Store URL, when Settings opens, then each becomes the href of its ' +
-      'link unchecked',
+    'Scenario: Given a javascript: single sign-on URL and a Parameter Store URL with a ' +
+      'password, when Settings opens, then both labels are plain text in the same sentence and ' +
+      'the note holds no link',
     async () => {
-      const { links } = await accessNote({
+      const { note, links } = await accessNote({
         ...PARAMETERS,
         ssoUrl: 'javascript:alert(1)',
-        parameterStoreUrl: 'javascript:alert(2)',
+        parameterStoreUrl: 'https://user:pw@us-west-2.console.aws.amazon.com/',
       });
-      assert.equal(links['single sign-on'].getAttribute('href'), 'javascript:alert(1)');
-      assert.equal(links['Parameter Store'].getAttribute('href'), 'javascript:alert(2)');
+      assert.deepEqual(Object.keys(links), []);
+      assert.match(note.textContent, /sign in through single sign-on and request access/);
+      assert.match(note.textContent, /from Parameter Store, or read them/);
+    },
+  );
+
+  it(
+    'Scenario: Given every row of the hostile-URL table as the single sign-on URL, when ' +
+      'Settings opens, then single sign-on links to exactly the https column, normalized, and ' +
+      'is plain text where the column refuses',
+    async () => {
+      for (const row of rowsFor('https')) {
+        const { links } = await accessNote({ ...PARAMETERS, ssoUrl: row.value });
+        const link = links['single sign-on'];
+        if (!row.https || !row.value) {
+          assert.equal(link, undefined, row.name);
+          continue;
+        }
+        assert.equal(link.getAttribute('href'), row.https, row.name);
+        assert.equal(link.target, '_blank', row.name);
+        assert.equal(link.rel, 'noopener noreferrer', row.name);
+      }
     },
   );
 });

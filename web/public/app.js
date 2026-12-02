@@ -1,7 +1,7 @@
 'use strict';
 
 (async () => {
-  const { el, renderReportMarkdown: safeMarkdown } = window.ThreatlintKernel;
+  const { el, renderReportMarkdown: safeMarkdown, checkedHttpsUrl } = window.ThreatlintKernel;
   const $ = id => document.getElementById(id);
   try {
     await window.ThreatlintProfile?.ready;
@@ -1574,13 +1574,17 @@
     );
     if (access.clientIdParameter && access.clientSecretParameter) {
       const code = value => Object.assign(document.createElement('code'), { textContent: value });
-      const link = (href, label) =>
-        Object.assign(document.createElement('a'), {
-          href,
+      // A help link leaves the page only as https without credentials; otherwise its label is text.
+      const link = (href, label) => {
+        const checked = checkedHttpsUrl(href);
+        if (!checked) return document.createTextNode(label);
+        return Object.assign(document.createElement('a'), {
+          href: checked,
           textContent: label,
           target: '_blank',
           rel: 'noopener noreferrer',
         });
+      };
       note.append(` They are stored in AWS Parameter Store (${access.region}): `);
       if (access.ssoUrl)
         note.append(
