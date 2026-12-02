@@ -18,7 +18,10 @@ const {
 } = require('./helpers/dom.cjs');
 
 const ADMIN = { manageFindings: true, manageSettings: true, review: true, manageMembers: true };
+const ANALYST = { review: true, manageFindings: true, manageSettings: false };
+const VIEWER = { review: false, manageFindings: false, manageSettings: false };
 const CATEGORIES = ['general', 'integrations', 'scanners', 'access', 'aws'];
+const CREATED_BY_SCRIPT = ['management-source-role-notice', 'management-role-notice'];
 
 async function until(predicate, turns = 60) {
   for (let turn = 0; turn < turns; turn++) {
@@ -86,6 +89,17 @@ function page({
   const events = [];
   const listeners = new Map();
   const document = createDocument({ autoCreate: true, Element: FormAwareElement });
+  // Elements the script creates itself are absent from index.html, so they are not handed out.
+  const lookup = document.getElementById.bind(document);
+  document.getElementById = id => {
+    if (!CREATED_BY_SCRIPT.includes(id)) return lookup(id);
+    document.autoCreate = false;
+    try {
+      return lookup(id);
+    } finally {
+      document.autoCreate = true;
+    }
+  };
   const addListener = document.addEventListener.bind(document);
   document.addEventListener = (name, listener, options) => {
     if (!listeners.has(name)) listeners.set(name, []);
@@ -446,6 +460,87 @@ describe('Feature: the document events drive Management and Settings', () => {
       f.$('management-create').click();
       await until(() => f.$('management-ticket-finding').children.length > 0);
       assert.equal(f.$('management-ticket-workspace').value, 's1');
+    },
+  );
+});
+
+describe('Feature: access shapes the Sources entry, the role notices and the pull controls', () => {
+  const REVIEW_NOTICE =
+    'You can choose your review model. Ask an administrator to change shared integrations or ' +
+    'saved service credentials.';
+  const VIEWER_NOTICE =
+    'Viewer access can read these settings. Ask an administrator to change organization ' +
+    'configuration.';
+  const SOURCE_NOTICE =
+    'Viewer access allows reading saved findings and reports. Ask an administrator to enable ' +
+    'reviews or source access.';
+  const roles = [
+    ['administrator', ADMIN, REVIEW_NOTICE],
+    ['analyst', ANALYST, REVIEW_NOTICE],
+    ['viewer', VIEWER, VIEWER_NOTICE],
+  ];
+
+  for (const [role, permissions, text] of roles) {
+    it(
+      `Scenario: Given an ${role}, when access loads, then the Sources entry, the source and ` +
+        'role notices, the role label, the viewer class and the pull controls follow the ' +
+        'permissions, and each notice is inserted once',
+      async () => {
+        const f = page({ access: { role, permissions } });
+        await f.ready();
+        const entry = f.$('scm-connection-entry');
+        assert.equal(entry.inert, !permissions.review);
+        const source = f.$('management-source-role-notice');
+        assert.equal(entry.previousElementSibling, source);
+        assert.equal(source.className, 'management-role-notice');
+        assert.equal(source.hidden, permissions.review);
+        assert.equal(source.textContent, SOURCE_NOTICE);
+        const notice = f.$('management-role-notice');
+        const layout = f.document.querySelector('.settings-layout');
+        assert.equal(layout.previousElementSibling, notice);
+        assert.equal(notice.hidden, permissions.manageSettings);
+        assert.equal(notice.textContent, text);
+        assert.equal(f.$('management-current-role').textContent, role);
+        assert.equal(f.document.body.classList.contains('management-viewer'), !permissions.review);
+        assert.equal(f.$('management-pull-state').disabled, !permissions.manageFindings);
+        assert.equal(f.$('management-pull-refresh').disabled, false);
+        f.dispatch('threatlint:view', { view: 'settings' });
+        await settle(5);
+        for (const id of ['management-source-role-notice', 'management-role-notice']) {
+          const copies = f.document
+            .querySelectorAll('.management-role-notice')
+            .filter(item => item.id === id);
+          assert.equal(copies.length, 1, id);
+        }
+      },
+    );
+  }
+
+  it(
+    'Scenario: Given a company workspace and a personal one, when access loads, then the ' +
+      'scope texts name the company or the personal workspace',
+    async () => {
+      const company = page({ company: { name: 'Acme', slug: 'acme' } });
+      await company.ready();
+      assert.equal(
+        company.$('management-scope').textContent,
+        'Shared with Acme. Administrators manage connections; analysts can work with findings.',
+      );
+      assert.equal(
+        company.$('management-access-scope').textContent,
+        'Roles apply within Acme. Access is enforced by the server.',
+      );
+      const personal = page();
+      await personal.ready();
+      assert.equal(
+        personal.$('management-scope').textContent,
+        'Connections are saved in your workspace. Add separate named connections for each team ' +
+          'or account.',
+      );
+      assert.equal(
+        personal.$('management-access-scope').textContent,
+        'This is your personal workspace. You have administrator access.',
+      );
     },
   );
 });
