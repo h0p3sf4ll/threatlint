@@ -480,26 +480,20 @@ describe('Feature: a replay or restore that meets a malformed event', () => {
     f.run.handle({ type: 'avit_item', avit: AVITS[2], stage: 'triage', at: at(9) });
   const storedAgain = f => assert.equal(JSON.parse(f.entries.get(STORE_KEY)).at(-1).avit, AVITS[2]);
 
-  // What a page shows once a malformed event stopped the log: the summary covers everything
-  // applied, the half-applied event included, as its cards already do.
-  const expandingStopped = {
-    counts: '0 / 0 · 0 active · 0 queued · 0 closed · 0 noted · 0 errors',
-    status: 'Reviewing',
-    note: 'Up to 2 reviews at once. Finished findings keep their results while other reviews continue.',
-    tasks: '1 SCTASK · 0 closed · 0 left open · 0 errors',
-    progress: 'Expanding the submitted SCTASKs and ISSTs',
-    hidden: false,
-  };
+  // Until stepwise() stops summarising after a failure (9abf3e3), a stopped replay shows a summary
+  // live application never shows.
+  const TODO = { todo: 'until a stopped replay leaves the summary live application leaves' };
 
   it(
     'Scenario: Given a batch start without AVITs while tasks expand, when it is replayed, then ' +
-      'its TypeError propagates, the summary shows the run reviewing, and events are stored again',
+      'its TypeError propagates, the summary still shows the expansion, and events are stored again',
+    TODO,
     () => {
       const { before, event } = CASES['a batch start without AVITs while tasks expand'];
       const f = client();
       assert.throws(() => f.run.replay(copy([...before, event])), thrownBy('apply'));
-      assert.equal(summary(live(before)).status, 'Expanding SCTASKs and ISSTs');
-      assert.deepEqual(summary(f), expandingStopped);
+      assert.deepEqual(summary(f), summary(live(before)));
+      assert.equal(summary(f).status, 'Expanding SCTASKs and ISSTs');
       later(f)();
       storedAgain(f);
     },
@@ -507,19 +501,16 @@ describe('Feature: a replay or restore that meets a malformed event', () => {
 
   it(
     'Scenario: Given a batch start with two more AVITs and a limit without its skipped list, ' +
-      'when it is replayed, then its own TypeError propagates although the summary meets the ' +
-      'same limit, the summary counts five AVITs up to its note, and later summaries throw',
+      'when it is replayed, then its TypeError propagates, the summary still counts three AVITs, ' +
+      'and every later summary meets the malformed limit',
+    TODO,
     () => {
       const { before, event } =
         CASES['a batch start with two more AVITs and a limit without its skipped list'];
       const f = client();
       assert.throws(() => f.run.replay(copy([...before, event])), thrownBy('apply'));
-      assert.deepEqual(summary(f), {
-        ...summary(live(before)),
-        counts: '1 / 5 · 1 active · 3 queued · 0 closed · 1 noted · 0 errors',
-        status: '1 of 5 reviewed · 1 active',
-        progress: '1 of 5 AVITs done, 1 active, 3 queued',
-      });
+      assert.deepEqual(summary(f), summary(live(before)));
+      assert.match(summary(f).counts, /^1 \/ 3 · 1 active · 1 queued/);
       assert.throws(later(f), thrownBy('summarize'));
       storedAgain(f);
     },
@@ -527,14 +518,73 @@ describe('Feature: a replay or restore that meets a malformed event', () => {
 
   it(
     'Scenario: Given a stored copy whose last event is malformed, when the page restores it, ' +
-      'then the TypeError propagates, the summary shows what was applied, and events are stored again',
+      'then the TypeError propagates, the summary shows the good events, and events are stored again',
+    TODO,
     () => {
       const { before, event } = CASES['a batch start without AVITs while tasks expand'];
       const f = client(new Map([[STORE_KEY, JSON.stringify([...before, event])]]));
       assert.throws(() => f.run.restore(), thrownBy('apply'));
-      assert.deepEqual(summary(f), expandingStopped);
+      assert.deepEqual(summary(f), summary(live(before)));
       later(f)();
       storedAgain(f);
+    },
+  );
+
+  /** Live application stopped by the first event that throws, as a page that received the events one by one. */
+  const liveUntilThrow = (events, f = client()) => {
+    for (const event of copy(events)) {
+      try {
+        f.run.handle(event);
+      } catch (error) {
+        return { f, error };
+      }
+    }
+    return { f, error: null };
+  };
+  const sameError = expected => error => {
+    assert.ok(expected, 'live application throws too');
+    assert.equal(error.name, expected.name);
+    assert.equal(error.message, expected.message);
+    return true;
+  };
+  // reset() hides the section, then the missing list throws before any summary shows it again.
+  const runStartWithoutAvits = { type: 'fp_run_start', at: at(7), sctasks: [] };
+  const STOPPED = {
+    ...Object.fromEntries(
+      Object.entries(CASES).map(([name, { before, event }]) => [name, [...before, event]]),
+    ),
+    'a run start without its AVIT list': [runStartWithoutAvits],
+    'a run start without its AVIT list after a running run': [...running, runStartWithoutAvits],
+  };
+
+  it(
+    'Scenario: Given each malformed log, when it is replayed or restored in a fresh page, then ' +
+      'the same error propagates and the DOM and log scroll equal live application stopped by it',
+    TODO,
+    () => {
+      for (const [name, events] of Object.entries(STOPPED)) {
+        const expected = liveUntilThrow(events);
+        const replayed = client();
+        assert.throws(() => replayed.run.replay(copy(events)), sameError(expected.error), name);
+        assert.deepEqual(picture(replayed), picture(expected.f), name);
+        const restored = client(new Map([[STORE_KEY, JSON.stringify(events)]]));
+        assert.throws(() => restored.run.restore(), sameError(expected.error), name);
+        assert.deepEqual(picture(restored), picture(expected.f), name);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a page showing a running run, when a log whose run start has no AVIT list ' +
+      'is replayed into it, then its TypeError propagates and the section is hidden as live leaves it',
+    TODO,
+    () => {
+      const expected = liveUntilThrow([runStartWithoutAvits], live(running));
+      assert.equal(summary(expected.f).hidden, true);
+      const f = live(running);
+      assert.throws(() => f.run.replay(copy([runStartWithoutAvits])), thrownBy('apply'));
+      assert.equal(summary(f).hidden, true);
+      assert.deepEqual(picture(f).dom, picture(expected.f).dom);
     },
   );
 
