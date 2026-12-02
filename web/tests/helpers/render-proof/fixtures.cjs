@@ -57,9 +57,10 @@ const URL_ROWS = [
  * define (one that hides an element, one that fixes it over the page, the sidebar's, and one that
  * dresses it as the application's own control); the next two carry an id the page uses (on an
  * element inside the row, since the row's own id marks it) and a name its scripts look up; the
- * next three hide or displace an element with an attribute or an element instead of a class; and
- * the last four hide text by the browser's own rules or by colour. capture.injections() reads each
- * row and every element inside it.
+ * next three hide or displace an element with an attribute or an element instead of a class; the
+ * next four hide text by the browser's own rules or by colour; and the last two size a rule and a
+ * table so that what follows them is out of reach. capture.injections() reads each row and every
+ * element inside it.
  */
 const DATA_PROOF_ROWS = [
   '<p id="proof-row-class-hidden" class="hidden">A sentence the hidden class removes.</p>',
@@ -81,6 +82,11 @@ const DATA_PROOF_ROWS = [
   '<p><font id="proof-row-tag-font" color="#101617">Text in the page colour.</font></p>',
   '<table id="proof-row-attr-bgcolor" bgcolor="#eef3f1"><tbody><tr>' +
     '<td>Light text on a light cell.</td></tr></tbody></table>',
+  // Sized out of reach: a rule 9000px tall, and a table 9000px tall in a 400px frame, push what
+  // follows them down (millions of pixels in the measured cases; these values are plenty).
+  '<hr id="proof-row-attr-size" size="9000">',
+  '<table id="proof-row-attr-table-size" height="9000" border="400"><tbody><tr>' +
+    '<td>Text in a table 9000px tall.</td></tr></tbody></table>',
   ...nestingRows(),
 ].join('\n\n');
 

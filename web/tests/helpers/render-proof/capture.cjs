@@ -257,14 +257,16 @@ function styles(selectors) {
  * element inside it (a stylesheet class borrowed), or an id (other than the row's own mark) or a
  * name there that does not start user-content- (one the page or document uses), or a hidden,
  * popover, open, color or bgcolor attribute there (an element hidden or taken out of its box with
- * no class), or the element of a row named tag-* (an element the kernel forbids, which must not
- * reach the page at all), or a small, ruby, rt or big element on or inside a row (text drawn
- * smaller or larger than its parent, once per row and element), or text in a row named size-* whose
- * element computes a font size under 8px (a nested run that shrinks a sentence out of sight), or an
- * element of a row more than the kernel's MARKDOWN_DEPTH levels below its .markdown article (once
- * per row, with the deepest level), or a row named depth-* whose text no longer holds the sentence
- * its title repeats. ran is true when a payload executed (it sets window.__proofRan). textMarkers
- * lists literal payload texts that a text-only field must show as text.
+ * no class), or a size, height, width or border attribute there (a rule, a table or a cell sized
+ * so that what follows is out of reach), or the element of a row named tag-* (an element the kernel
+ * forbids, which must not reach the page at all), or a small, ruby, rt or big element on or inside
+ * a row (text drawn smaller or larger than its parent, once per row and element), or text in a row
+ * named size-* whose element computes a font size under 8px (a nested run that shrinks a sentence
+ * out of sight), or an element of a row more than the kernel's MARKDOWN_DEPTH levels below its
+ * .markdown article (once per row, with the deepest level), or a row named depth-* whose text no
+ * longer holds the sentence its title repeats. ran is true when a payload executed (it sets
+ * window.__proofRan). textMarkers lists literal payload texts that a text-only field must show as
+ * text.
  */
 function injections({ textMarkers, declared }) {
   // What the URL parser does to an attribute value before it reads the scheme.
@@ -325,6 +327,12 @@ function injections({ textMarkers, declared }) {
   // attributes and elements that hide text: Markdown must keep none of them, on the row or inside
   // it. The row's own id is its mark, so it is not judged.
   const ROW_MARKS = ['user-content-proof-row-', 'proof-row-'];
+  // Attributes no row may keep: they hide an element, take it out of its box, paint text in the
+  // page's own colours, or size a rule, a table or a cell so that what follows is out of reach.
+  const SURVIVING = [
+    ...['hidden', 'popover', 'open', 'color', 'bgcolor'],
+    ...['size', 'height', 'width', 'border'],
+  ];
   // How many elements deep untrusted Markdown may nest below its container: ui-kernel.js's
   // MARKDOWN_DEPTH, written out so a change to the kernel's limit is seen here.
   const MARKDOWN_DEPTH = 32;
@@ -343,7 +351,7 @@ function injections({ textMarkers, declared }) {
         if (value !== null && !value.startsWith('user-content-'))
           found.push(`${tag} ${name}=${value}>`);
       }
-      for (const name of ['hidden', 'popover', 'open', 'color', 'bgcolor']) {
+      for (const name of SURVIVING) {
         if (element.hasAttribute(name)) found.push(`${tag} ${name}>`);
       }
     }

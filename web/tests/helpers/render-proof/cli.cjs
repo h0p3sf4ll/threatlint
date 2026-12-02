@@ -851,6 +851,21 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
+    'Markdown keeps size, height, width and border: the sized rule and table are seen',
+    mutations.keepSizingAttributes,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          [
+            '<hr proof-row=attr-size size>',
+            '<table proof-row=attr-table-size height>',
+            '<table proof-row=attr-table-size border>',
+          ].every(entry => problem.detail.includes(entry)),
+      ),
+  );
+  await mutated(
     'a payload that runs: untrusted script ran',
     mutations.payloadRan,
     ['local #workbench'],

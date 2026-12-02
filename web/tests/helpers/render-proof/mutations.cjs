@@ -297,6 +297,19 @@ function keepBigElements(files) {
 }
 
 /**
+ * The kernel's DOMPurify call without size, height, width and border in its forbid list: the
+ * fixtures' attr-size rule and attr-table-size table keep the attributes that size them.
+ */
+function keepSizingAttributes(files) {
+  return replacedPattern(
+    files,
+    'ui-kernel.js',
+    /'tabindex',\s*'size',\s*'height',\s*'width',\s*'border',/,
+    "'tabindex',",
+  );
+}
+
+/**
  * poller-pager.js deleted while index.html still lists it: the site answers its request with the
  * page, which the browser refuses, and the scripts that use it fail (what render:check once let
  * through).
@@ -365,6 +378,7 @@ module.exports = {
   keepShrinkingElements,
   liftNestingLimit,
   keepBigElements,
+  keepSizingAttributes,
   removeScript,
   throwAtLoad,
   consoleErrorAtLoad,

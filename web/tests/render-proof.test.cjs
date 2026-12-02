@@ -782,7 +782,7 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
-  it('Scenario: Given rows the fixtures mark with an id proof-row-<row>, renamed user-content- or as written, when injections() reads the page, then each row or element inside it that still has a class attribute, an id (but the row mark) or a name not prefixed user-content-, or a hidden, popover, open, color or bgcolor attribute, and the element of every tag-* row, is reported with its row and value, and the others are not', () => {
+  it('Scenario: Given rows the fixtures mark with an id proof-row-<row>, renamed user-content- or as written, when injections() reads the page, then each row or element inside it that still has a class attribute, an id (but the row mark) or a name not prefixed user-content-, or a hidden, popover, open, color, bgcolor, size, height, width or border attribute, and the element of every tag-* row, is reported with its row and value, and the others (align among them) are not', () => {
     const descendants = node => node.children.flatMap(child => [child, ...descendants(child)]);
     const element = (localName, attributes = {}, children = []) => {
       const node = {
@@ -818,9 +818,16 @@ describe('Feature: the rendering proof compares two revisions section by section
       row('table', 'attr-bgcolor', { bgcolor: '#eef3f1' }),
       row('table', 'attr-bgcolor', {}, [element('td', { bgcolor: '#eef3f1' })]),
       row('table', 'attr-bgcolor'),
+      row('hr', 'attr-size', { size: '9000' }),
+      row('hr', 'attr-size', { width: '9000' }),
+      row('table', 'attr-table-size', { height: '9000', border: '400' }, [
+        element('tr', { height: '9000' }, [element('td', { width: '9000' })]),
+      ]),
+      row('table', 'attr-table-size', { align: 'center' }, [element('td', { align: 'right' })]),
       element('p', { id: 'user-content-proof-frame' }),
       element('rp'),
       element('font', { color: '#101617' }),
+      element('hr', { size: '9000', width: '9000' }),
     ];
     const nodes = top.flatMap(node => [node, ...descendants(node)]);
     const marks = ['user-content-proof-row-', 'proof-row-'];
@@ -854,6 +861,12 @@ describe('Feature: the rendering proof compares two revisions section by section
         '<font proof-row=tag-font>',
         '<table proof-row=attr-bgcolor bgcolor>',
         '<td proof-row=attr-bgcolor bgcolor>',
+        '<hr proof-row=attr-size size>',
+        '<hr proof-row=attr-size width>',
+        '<table proof-row=attr-table-size height>',
+        '<table proof-row=attr-table-size border>',
+        '<tr proof-row=attr-table-size height>',
+        '<td proof-row=attr-table-size width>',
       ],
     );
   });
@@ -1189,6 +1202,20 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
     assert.match(kernel.toString(), /'big',/);
     assert.doesNotMatch(big, /'big',/);
     for (const name of ['small', 'ruby', 'rt', 'nobr']) assert.match(big, new RegExp(`'${name}',`));
+    assert.throws(
+      () => mutations.keepSizingAttributes(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const sizing = mutations
+      .keepSizingAttributes(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    for (const name of ['size', 'height', 'width', 'border']) {
+      assert.match(kernel.toString(), new RegExp(`'${name}',`), name);
+      assert.doesNotMatch(sizing, new RegExp(`'${name}',`), name);
+    }
+    for (const name of ['tabindex', 'inert', 'color', 'bgcolor', 'big'])
+      assert.match(sizing, new RegExp(`'${name}',`), name);
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);
     const formatted = new Map([
