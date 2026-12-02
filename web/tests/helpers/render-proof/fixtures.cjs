@@ -46,6 +46,17 @@ const URL_ROWS = [
     '<th background="/proof-media/head.png">head</th></tr></tbody></table>',
 ].join('\n\n');
 
+/**
+ * CLASS_ROWS borrow classes the stylesheets define: one that hides an element, one that fixes it
+ * over the page (the sidebar's), and one that dresses it as the application's own control. Each
+ * carries data-proof-row, which the page's own markup never uses.
+ */
+const CLASS_ROWS = [
+  '<p data-proof-row="class-hidden" class="hidden">A sentence the hidden class removes.</p>',
+  '<p data-proof-row="class-fixed" class="sidebar">A paragraph fixed over the navigation.</p>',
+  '<p><span data-proof-row="class-chrome" class="button primary">Approve the fix</span></p>',
+].join('\n\n');
+
 /** The literal text a text-only field shows when it renders PAYLOAD safely. */
 const TEXT_MARKER = '<script id="proof-script">';
 
@@ -90,7 +101,7 @@ const SKILLS = [
     id: 'threatlint-evidence-analysis',
     name: 'evidence analysis',
     description: `Hostile skill description ${PAYLOAD}`,
-    body: `# Evidence analysis\n\nSynthetic **Markdown** body.\n\n${PAYLOAD}\n\nLinks: ${LINK_ROWS}\n\n${URL_ROWS}\n`,
+    body: `# Evidence analysis\n\nSynthetic **Markdown** body.\n\n${PAYLOAD}\n\nLinks: ${LINK_ROWS}\n\n${URL_ROWS}\n\n${CLASS_ROWS}\n`,
     agents: ['appsec-threat-modeler'],
   },
   {
@@ -264,6 +275,7 @@ module.exports = {
   PAYLOAD,
   LINK_ROWS,
   URL_ROWS,
+  CLASS_ROWS,
   TEXT_MARKER,
   API,
   AGENTS,
