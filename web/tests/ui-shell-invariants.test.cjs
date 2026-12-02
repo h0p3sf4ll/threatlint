@@ -425,6 +425,90 @@ describe('Feature: report markdown is sanitised and its links are judged', () =>
   );
 });
 
+describe('Feature: organisation help in the ServiceNow settings comes from /api/config', () => {
+  const PARAMETERS = {
+    region: 'us-west-2',
+    clientIdParameter: '/team/snow/client-id',
+    clientSecretParameter: '/team/snow/client-secret',
+    parameterStoreUrl: 'https://us-west-2.console.aws.amazon.com/systems-manager/parameters',
+  };
+  async function accessNote(servicenow) {
+    const f = await bootShell({ config: { servicenow } });
+    f.emit('threatlint:settings-open', { section: 'servicenow' });
+    await f.flush();
+    const note = f.node('snow-access-note');
+    const links = note.querySelectorAll('a');
+    return { f, note, links: Object.fromEntries(links.map(link => [link.textContent, link])) };
+  }
+  const INTRO =
+    'To triage ServiceNow application vulnerable items (AVITs), enter your instance URL and ' +
+    'OAuth client ID and secret.';
+
+  it(
+    'Scenario: Given both parameters and an https single sign-on URL, when Settings opens, ' +
+      'then the note names the region, links single sign-on and Parameter Store in a new window ' +
+      'without a referrer, and the read button is enabled',
+    async () => {
+      const ssoUrl = 'https://acme.awsapps.com/start';
+      const { f, note, links } = await accessNote({ ...PARAMETERS, ssoUrl });
+      assert.equal(
+        note.textContent,
+        `${INTRO} They are stored in AWS Parameter Store (us-west-2): sign in through single ` +
+          'sign-on and request access if you do not have it, then copy /team/snow/client-id and ' +
+          '/team/snow/client-secret from Parameter Store, or read them with your signed-in AWS CLI.',
+      );
+      assert.deepEqual(Object.keys(links), ['single sign-on', 'Parameter Store']);
+      assert.equal(links['single sign-on'].getAttribute('href'), ssoUrl);
+      assert.equal(links['Parameter Store'].getAttribute('href'), PARAMETERS.parameterStoreUrl);
+      for (const link of Object.values(links)) {
+        assert.equal(link.target, '_blank');
+        assert.equal(link.rel, 'noopener noreferrer');
+      }
+      assert.deepEqual(
+        note.querySelectorAll('code').map(code => code.textContent),
+        ['/team/snow/client-id', '/team/snow/client-secret'],
+      );
+      assert.equal(f.node('snow-read-parameters').disabled, false);
+    },
+  );
+
+  it(
+    'Scenario: Given both parameters and no single sign-on URL, when Settings opens, then only ' +
+      'Parameter Store is linked',
+    async () => {
+      const { note, links } = await accessNote({ ...PARAMETERS, ssoUrl: '' });
+      assert.deepEqual(Object.keys(links), ['Parameter Store']);
+      assert.doesNotMatch(note.textContent, /single sign-on/);
+    },
+  );
+
+  it(
+    'Scenario: Given no parameters, when Settings opens, then the note is the introduction ' +
+      'alone, with no link, and the read button is disabled',
+    async () => {
+      const { f, note, links } = await accessNote({ ssoUrl: 'https://acme.awsapps.com/start' });
+      assert.equal(note.textContent, INTRO);
+      assert.deepEqual(links, {});
+      assert.equal(f.node('snow-read-parameters').disabled, true);
+    },
+  );
+
+  it(
+    'Scenario: Defect, pinned as it is today: Given a javascript: single sign-on URL and a ' +
+      'javascript: Parameter Store URL, when Settings opens, then each becomes the href of its ' +
+      'link unchecked',
+    async () => {
+      const { links } = await accessNote({
+        ...PARAMETERS,
+        ssoUrl: 'javascript:alert(1)',
+        parameterStoreUrl: 'javascript:alert(2)',
+      });
+      assert.equal(links['single sign-on'].getAttribute('href'), 'javascript:alert(1)');
+      assert.equal(links['Parameter Store'].getAttribute('href'), 'javascript:alert(2)');
+    },
+  );
+});
+
 describe('Feature: only report URLs open in the report reader', () => {
   it(
     'Scenario: Given previewUrls outside /api/report/, when open-report arrives, ' +
