@@ -70,7 +70,6 @@ describe('Feature: the activity log reads its streaming entry back only to trunc
   it(
     'Scenario: Given one agent and four thousand chunks of twenty characters, when they are ' +
       'appended, then the text read stays within the budget the two limits give',
-    { todo: 'the activity log reads its entry three times per chunk until it tracks the size' },
     () => {
       const limit = budget(80_000, 20);
       const counted = stream(4_000, 20);
@@ -85,7 +84,6 @@ describe('Feature: the activity log reads its streaming entry back only to trunc
   it(
     'Scenario: Given one agent and twelve thousand chunks of twenty characters crossing the ' +
       'cap many times, when they are appended, then the text read stays within the budget',
-    { todo: 'the activity log reads its entry three times per chunk until it tracks the size' },
     () => {
       const limit = budget(240_000, 20);
       const counted = stream(12_000, 20);
