@@ -949,6 +949,77 @@ describe("Feature: the *-Shell picker's repository pages", () => {
   );
 });
 
+/** Unticks the *-Shell source `id` in the source list, as a click on its box does. */
+function untickSource(page, id) {
+  const box = page.document
+    .querySelectorAll('#twoshell-sources input[type=checkbox]')
+    .find(input => input.value === id);
+  box.checked = false;
+  box.dispatchEvent(new Event('change'));
+}
+
+/**
+ * Gives a fake select the browser's value rule, which the fake DOM models only on insert: the
+ * value is the chosen option's while that option is there, else the first option's, and '' when
+ * the select holds no option.
+ */
+function browserSelect(select) {
+  let chosen = select.value;
+  Object.defineProperty(select, 'value', {
+    configurable: true,
+    get: () =>
+      select.children.some(option => option.value === chosen)
+        ? chosen
+        : (select.children[0]?.value ?? ''),
+    set: value => {
+      chosen = String(value);
+    },
+  });
+}
+
+describe('Feature: what the *-Shell picker lists today when its last ticked source is unticked', () => {
+  it(
+    "Scenario: Given source A's first page still loading in the shown picker, when B and then " +
+      "A are unticked and A's page arrives, then the page is dropped and the list keeps its " +
+      'loading note',
+    async () => {
+      const slow = deferred();
+      const picker = await xshellPicker([[/c-a\/repositories\?page=1$/, () => slow.promise]]);
+      browserSelect(picker.page.node('twoshell-picker-source'));
+      const list = picker.page.node('twoshell-repositories');
+      assert.equal(list.textContent, 'Loading repositories…');
+      untickSource(picker.page, 'c-b');
+      untickSource(picker.page, 'c-a');
+      await settle(2);
+      slow.resolve(repositories('alpha/one'));
+      await settle(4);
+      assert.equal(picker.page.node('twoshell-picker').hidden, false);
+      assert.equal(picker.page.node('twoshell-picker-source').value, '');
+      assert.equal(list.textContent, 'Loading repositories…');
+      assert.deepEqual(picker.asked(), ['c-a/repositories?page=1']);
+    },
+  );
+
+  it(
+    "Scenario: Given source A's repositories listed in the shown picker, when B and then A are " +
+      "unticked, then A's repositories stay listed and More stays shown",
+    async () => {
+      const picker = await xshellPicker([
+        [/c-a\/repositories\?page=1$/, repositories('alpha/one')],
+      ]);
+      browserSelect(picker.page.node('twoshell-picker-source'));
+      assert.deepEqual(picker.listed(), ['alpha/one']);
+      untickSource(picker.page, 'c-b');
+      untickSource(picker.page, 'c-a');
+      await settle(4);
+      assert.equal(picker.page.node('twoshell-picker-source').value, '');
+      assert.deepEqual(picker.listed(), ['alpha/one']);
+      assert.equal(picker.page.node('twoshell-more').hidden, false);
+      assert.deepEqual(picker.asked(), ['c-a/repositories?page=1']);
+    },
+  );
+});
+
 // --- AWS parameters
 
 function awsPage(
