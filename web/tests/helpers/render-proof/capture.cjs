@@ -248,11 +248,16 @@ function styles(selectors) {
  * neutralize, so the check looks at what a sanitizer must remove: every script, iframe, object,
  * embed or frame element that the page's own HTML does not declare (declared: 'tag source' keys,
  * one per element, from site.embedsOf; ids are not trusted, because DOMPurify's
- * SANITIZE_NAMED_PROPS renames them), any on* attribute, and any URL attribute that starts with
- * javascript:. ran is true when a payload executed (it sets window.__proofRan). textMarkers lists
- * literal payload texts that a text-only field must show as text.
+ * SANITIZE_NAMED_PROPS renames them), any on* attribute, and any URL attribute whose scheme a URL
+ * parser reads as javascript: (it strips leading and trailing control characters and spaces and
+ * removes every tab and new line first, so the raw text is not enough). ran is true when a payload
+ * executed (it sets window.__proofRan). textMarkers lists literal payload texts that a text-only
+ * field must show as text.
  */
 function injections({ textMarkers, declared }) {
+  // What the URL parser does to an attribute value before it reads the scheme.
+  const asParsed = value =>
+    value.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, '').replace(/[\t\n\r]/g, '');
   const found = [];
   const left = new Map();
   for (const key of declared) left.set(key, (left.get(key) || 0) + 1);
@@ -272,7 +277,7 @@ function injections({ textMarkers, declared }) {
       if (name.startsWith('on')) found.push(`<${element.localName} ${name}>`);
       if (
         ['href', 'src', 'action', 'formaction', 'xlink:href', 'poster', 'data'].includes(name) &&
-        /^\s*javascript:/i.test(attribute.value)
+        /^javascript:/i.test(asParsed(attribute.value))
       ) {
         found.push(`<${element.localName} ${name}=javascript:>`);
       }

@@ -586,6 +586,17 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
+    'links judged by their raw text, every URI allowed: the obfuscated javascript: link is seen',
+    mutations.judgeRawLinkText,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          problem.detail.includes('<a href=javascript:>'),
+      ),
+  );
+  await mutated(
     'a payload that runs: untrusted script ran',
     mutations.payloadRan,
     ['local #workbench'],

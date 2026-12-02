@@ -170,6 +170,27 @@ function keepRenamedFrame(files) {
   );
 }
 
+/**
+ * DOMPurify told to allow every URI, and the kernel's link pass removing only an href whose raw
+ * text starts with javascript:. The payload's javascript: link written behind a control character
+ * and with a tab in the scheme survives both: only a check that reads the scheme as the URL parser
+ * does (capture.injections) can see it.
+ */
+function judgeRawLinkText(files) {
+  const copy = replaced(
+    files,
+    'ui-kernel.js',
+    'FORBID_ATTR: [',
+    'ALLOWED_URI_REGEXP: /^/, FORBID_ATTR: [',
+  );
+  return replaced(
+    copy,
+    'ui-kernel.js',
+    "} else if (!(policy.fragmentLinks && href.startsWith('#'))) {",
+    '} else if (/^\\s*javascript:/i.test(href)) {',
+  );
+}
+
 /** The page itself sets the flag a payload sets when it runs. */
 function payloadRan(files) {
   const copy = new Map(files);
@@ -191,5 +212,6 @@ module.exports = {
   bypassSanitizer,
   textAsMarkup,
   keepRenamedFrame,
+  judgeRawLinkText,
   payloadRan,
 };

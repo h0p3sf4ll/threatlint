@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const site = require('./helpers/render-proof/site.cjs');
+const capture = require('./helpers/render-proof/capture.cjs');
 const compare = require('./helpers/render-proof/compare.cjs');
 const fixtures = require('./helpers/render-proof/fixtures.cjs');
 const mutations = require('./helpers/render-proof/mutations.cjs');
@@ -482,6 +483,46 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
+  it('Scenario: Given URL attributes a URL parser reads as javascript: (a control character or space before the scheme, a tab or new line inside it, upper case) when injections() reads the page then each is reported, and javascript: after other text or in a non-URL attribute is not', () => {
+    const c = String.fromCharCode;
+    const elements = [
+      ['a', { href: `${c(1)}java${c(9)}script:x()` }],
+      ['a', { href: ` JAVA${c(10)}SCRIPT:x()` }],
+      ['area', { href: `javascript${c(13)}:x()${c(0x20)}` }],
+      ['video', { poster: `${c(0x1f)}javascript:x()` }],
+      ['a', { href: 'https://x.test/?javascript:x()' }],
+      ['a', { title: 'javascript:x()' }],
+      ['a', { href: `${c(0xa0)}javascript:x()` }],
+    ];
+    const nodes = elements.map(([localName, attributes]) => ({
+      localName,
+      id: '',
+      attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })),
+      getAttribute: name => attributes[name] ?? null,
+    }));
+    const document = {
+      querySelectorAll: selector =>
+        selector === '*'
+          ? nodes
+          : nodes.filter(node => selector.split(', ').includes(node.localName)),
+      body: { textContent: '' },
+    };
+    const result = require('node:vm').runInNewContext(`(${capture.injections})(input)`, {
+      document,
+      window: {},
+      input: { textMarkers: [], declared: [] },
+    });
+    assert.deepEqual(
+      [...result.found],
+      [
+        '<a href=javascript:>',
+        '<a href=javascript:>',
+        '<area href=javascript:>',
+        '<video poster=javascript:>',
+      ],
+    );
+  });
+
   it("Scenario: Given a page's HTML when its embeds are listed then each script, iframe, object, embed and frame is one 'tag source' key, whatever its attribute order, and a commented-out one is not", () => {
     const html = [
       '<!doctype html><head><script src="/a.js" defer></script>',
@@ -567,6 +608,17 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       () => mutations.keepRenamedFrame(new Map([['ui-kernel.js', Buffer.from('x')]])),
       /anchor is gone from ui-kernel\.js/,
     );
+    assert.throws(
+      () => mutations.judgeRawLinkText(new Map([['ui-kernel.js', Buffer.from('FORBID_ATTR: [')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const kernel = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui-kernel.js'));
+    const judged = mutations
+      .judgeRawLinkText(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    assert.match(judged, /ALLOWED_URI_REGEXP: \/\^\/, FORBID_ATTR: \[/);
+    assert.match(judged, /\} else if \(\/\^\\s\*javascript:\/i\.test\(href\)\) \{/);
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);
     const formatted = new Map([

@@ -6,15 +6,17 @@
  * so the two cannot drift apart silently).
  *
  * Untrusted text carries PAYLOAD: markup a sanitizer must remove (a script, an image with an
- * onerror handler, a javascript: link, an iframe), each tagged with a proof-* id. Fields the page
- * renders as plain text must show it as text; fields it renders as Markdown must lose every
- * dangerous part through DOMPurify. capture.injections() checks both.
+ * onerror handler, a javascript: link, the same link with a control character before the scheme
+ * and a tab inside it, written as character references, and an iframe), each tagged with a
+ * proof-* id. Fields the page renders as plain text must show it as text; fields it renders as
+ * Markdown must lose every dangerous part through DOMPurify. capture.injections() checks both.
  */
 
 const PAYLOAD =
   '<script id="proof-script">window.__proofRan=1</script>' +
   '<img id="proof-img" src="/proof-missing.png" onerror="window.__proofRan=1">' +
   '<a id="proof-link" href="javascript:window.__proofRan=1">proof link</a>' +
+  '<a id="proof-link-obfuscated" href="&#1;java&#9;script:window.__proofRan=1">proof link 2</a>' +
   '<iframe id="proof-frame" src="javascript:1"></iframe>';
 
 /** The literal text a text-only field shows when it renders PAYLOAD safely. */
