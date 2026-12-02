@@ -331,7 +331,7 @@ function metrics({ routes = {}, Element = FormAwareElement } = {}) {
     storage: createStorage(stored),
   };
   const window = { ThreatlintProfile: profile, innerWidth: 1000 };
-  loadPublicScript('insights.js', {
+  loadWithKernel('insights.js', {
     document,
     window,
     fetch: () => {
