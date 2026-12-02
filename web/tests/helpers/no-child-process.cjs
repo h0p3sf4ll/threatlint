@@ -631,12 +631,15 @@ function install() {
         if (entry === undefined || (lookedUp && !stub)) return true;
         let problem = null;
         if (command.name === 'git') {
+          // A NAME=value word in front of git in a shell string is always set by the call, and wins
+          // over the call's env.
+          const prefix = envView(command.env ?? {});
           problem =
             gitProblem(command.args) ??
             gitEnvProblem(envView(env), startEnv, command.env) ??
             gitWriteProblem(command.args, {
               cwd: folderOf(cwd),
-              callValue: name => setByCall(envView(env), name),
+              callValue: name => prefix.get(name) ?? setByCall(envView(env), name),
               temporary: temporaryFolder(),
               checkout: realLocation(REPOSITORY),
             });

@@ -44,9 +44,9 @@
  * Where it writes. A subcommand or option that changes a repository (the working tree, the index,
  * refs, the configuration, the object store; GIT_SUBCOMMANDS says which) is allowed only when every
  * place it would act on, resolved to a real path from the call's cwd, -C, --git-dir, --work-tree
- * and a GIT_DIR or GIT_WORK_TREE the call sets (init's directory, config's --file, and the working
- * folder, which git takes as the work tree when only a git directory is named), lies inside the
- * run's temporary folder and outside the checkout that holds the guard (gitWriteProblem). So a
+ * and a GIT_DIR or GIT_WORK_TREE the call sets in its env or in front of git in a shell string
+ * (init's directory, config's --file, and the working folder, which git takes as the work tree
+ * when only a git directory is named), lies inside the run's temporary folder and outside the checkout that holds the guard (gitWriteProblem). So a
  * test or an updater change that drops its cwd cannot reset, commit or configure the developer's
  * own checkout. Reads stay allowed anywhere. The guard does not read a repository's own
  * configuration, so a core.worktree there is not judged.
@@ -427,9 +427,9 @@ function inside(folder, target) {
  * as the work tree; init's directory and --separate-git-dir; config's --file, and never the global
  * or system configuration. A relative --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE is resolved
  * against the working folder after every -C, as git resolves it. callValue(name) is a variable the
- * call's env sets itself (one inherited unchanged from the run's start is removed before git
- * starts, so it is not one); temporary and checkout are real paths (temporary null: nothing is
- * inside it). A read is never refused here. Not seen: a
+ * call sets itself, in front of git in a shell string or else in its env (one inherited unchanged
+ * from the run's start is removed before git starts, so it is not one); temporary and checkout are
+ * real paths (temporary null: nothing is inside it). A read is never refused here. Not seen: a
  * core.worktree in the named repository's own configuration.
  */
 function gitWriteProblem(args, { cwd, callValue, temporary, checkout }) {

@@ -826,6 +826,10 @@ describe("Feature: an allowed git writes only inside the run's temporary folder"
       // A relative --git-dir or --work-tree is resolved after every -C, as git resolves it.
       [['--git-dir=.git', '-C', '<REPO>', 'reset', '--hard'], '<repo>'],
       [['--git-dir=<repo>/.git', '--work-tree=.', '-C', '<WEB>', 'reset', '--hard'], '<repo>'],
+      // GIT_WORK_TREE or GIT_DIR in front of git in a shell string: set by the call.
+      ['GIT_WORK_TREE="<REPO>" git reset --hard', '<repo>'],
+      ['GIT_DIR="<REPO>/.git" git commit -qm x', '<repo>'],
+      ['GIT_DIR="<repo>/.git" git reset --hard', '<WEB>'],
     ];
     const verdicts = judged(refused, places);
     for (const [index, verdict] of verdicts.entries()) {
