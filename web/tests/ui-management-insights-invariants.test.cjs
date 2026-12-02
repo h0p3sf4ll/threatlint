@@ -523,9 +523,9 @@ const WIDGET_CLASSES = {
   2: 'panel dashboard-widget size-2 is-kpi',
   4: 'panel dashboard-widget size-4 is-kpi',
   none: 'panel dashboard-widget size-2 is-kpi',
-  // Defect, pinned as it is today: any other saved size becomes part of the class.
-  3: 'panel dashboard-widget size-3 is-kpi',
-  '2 hidden': 'panel dashboard-widget size-2 hidden is-kpi',
+  // Any other saved size names no size class (size-3 had no rule, so it looks the same).
+  3: 'panel dashboard-widget is-kpi',
+  '2 hidden': 'panel dashboard-widget is-kpi',
 };
 
 describe('Feature: a dashboard widget takes its class from its saved size', () => {
