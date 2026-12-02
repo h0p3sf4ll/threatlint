@@ -73,6 +73,7 @@ async function fixture(preferences) {
   const app = window.modelFixture;
   document.addEventListener('threatlint:request-context', () => app.publishContext());
   loadWithKernel('chat.js', context);
+  loadWithKernel('poller-pager.js', context);
   loadWithKernel('scan-import.js', context);
   node('view-scanimport').hidden = true;
   document.dispatchEvent(new Event('DOMContentLoaded'));

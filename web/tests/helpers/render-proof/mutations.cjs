@@ -159,14 +159,36 @@ function textAsMarkup(files) {
 
 /**
  * The kernel's DOMPurify call told to keep iframes and to rename ids (SANITIZE_NAMED_PROPS): the
- * payload's iframe survives as user-content-proof-frame, which no id check would recognise.
+ * payload's iframe survives as user-content-proof-frame, which no id check would recognise. The
+ * anchor is a pattern over the whole forbid list, so it survives Prettier's layout of the array.
  */
 function keepRenamedFrame(files) {
-  return replaced(
+  return replacedPattern(
     files,
     'ui-kernel.js',
-    "FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'iframe', 'object'],",
+    /FORBID_TAGS: \[[^\]]*'iframe'[^\]]*\],/,
     "FORBID_TAGS: ['img'], ADD_TAGS: ['iframe'], SANITIZE_NAMED_PROPS: true,",
+  );
+}
+
+/**
+ * DOMPurify told to allow every URI, and the kernel's link pass removing only an href whose raw
+ * text starts with javascript:. The payload's javascript: link written behind a control character
+ * and with a tab in the scheme survives both: only a check that reads the scheme as the URL parser
+ * does (capture.injections) can see it.
+ */
+function judgeRawLinkText(files) {
+  const copy = replaced(
+    files,
+    'ui-kernel.js',
+    'FORBID_ATTR: [',
+    'ALLOWED_URI_REGEXP: /^/, FORBID_ATTR: [',
+  );
+  return replaced(
+    copy,
+    'ui-kernel.js',
+    "} else if (!(policy.fragmentLinks && href.startsWith('#'))) {",
+    '} else if (/^\\s*javascript:/i.test(href)) {',
   );
 }
 
@@ -191,5 +213,6 @@ module.exports = {
   bypassSanitizer,
   textAsMarkup,
   keepRenamedFrame,
+  judgeRawLinkText,
   payloadRan,
 };

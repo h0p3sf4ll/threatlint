@@ -43,11 +43,6 @@ const EXISTING_EXCEPTIONS = [
     message: "'reviews' is assigned a value but never used.",
   },
   {
-    file: 'web/public/sidekick.js',
-    rule: 'no-unused-vars',
-    message: "'link' is defined but never used.",
-  },
-  {
     file: 'web/tests/api.test.cjs',
     rule: 'no-unused-vars',
     message: "'path' is assigned a value but never used.",
@@ -154,8 +149,12 @@ module.exports = [
     },
   },
   {
-    // These two scripts also export themselves to the Node tests behind a typeof module guard.
-    files: ['web/public/activity-log.js', 'web/public/platform-controls.js'],
+    // These scripts also export themselves to the Node tests behind a typeof module guard.
+    files: [
+      'web/public/activity-log.js',
+      'web/public/platform-controls.js',
+      'web/public/poller-pager.js',
+    ],
     languageOptions: { globals: { module: 'writable' } },
   },
   {

@@ -1,6 +1,6 @@
 'use strict';
 
-const { test } = require('node:test');
+const { describe, it, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -384,4 +384,39 @@ test('an open company tab follows canonical renamed slugs without losing its act
   assert.equal(await client.profile.check(), false);
   assert.deepEqual(client.navigations, ['/c/acme-renamed/#settings']);
   assert.equal(client.profile.loginPath(), '/c/acme-renamed/login');
+});
+
+describe('Feature: the sign-in path names a company only by a slug of the company pattern', () => {
+  async function loginPathFor(slug, pathname = '/') {
+    const company = slug === undefined ? null : { slug, name: 'Acme', organizationId: 'org_acme' };
+    const user = { id: 'login-path', email: 'a@example.test', displayName: 'A', company };
+    const client = start(async () => response(200, { web: true, user }), { pathname });
+    await client.profile.ready;
+    return client.profile.loginPath();
+  }
+
+  it("Scenario: Given the profile's company slug acme, when the sign-in path is read, then it is /c/acme/login, whatever the page path", async () => {
+    assert.equal(await loginPathFor('acme'), '/c/acme/login');
+    assert.equal(await loginPathFor('acme', '/c/other-co/'), '/c/acme/login');
+  });
+
+  it('Scenario: Given no company in the profile, when the sign-in path is read, then a page path /c/<slug>/ of the pattern names the company and anything else gives /login', async () => {
+    assert.equal(await loginPathFor(undefined, '/c/acme/'), '/c/acme/login');
+    assert.equal(await loginPathFor(undefined, '/c/acme'), '/c/acme/login');
+    assert.equal(await loginPathFor(undefined, '/'), '/login');
+    assert.equal(await loginPathFor(undefined, '/c/-acme/'), '/login');
+    assert.equal(await loginPathFor(undefined, '/c/Acme/'), '/login');
+    assert.equal(await loginPathFor(undefined, '/c/a/'), '/login');
+  });
+
+  it('Scenario: Given a profile company slug outside the pattern, when the sign-in path is read, then it is ignored and the page path decides, exactly as with no company', async () => {
+    assert.equal(await loginPathFor('../../evil'), '/login');
+    assert.equal(await loginPathFor('a/b'), '/login');
+    assert.equal(await loginPathFor('/evil.example'), '/login');
+    assert.equal(await loginPathFor('Acme'), '/login');
+    assert.equal(await loginPathFor('-acme', '/c/acme/'), '/c/acme/login');
+    assert.equal(await loginPathFor('../../evil', '/c/acme/'), '/c/acme/login');
+    assert.equal(await loginPathFor(42), '/login');
+    assert.equal(await loginPathFor('', '/c/acme/'), '/c/acme/login');
+  });
 });

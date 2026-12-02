@@ -1,10 +1,11 @@
 'use strict';
-const { test } = require('node:test');
+const { describe, it, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { participant, buildEnsemble, integer } = require('../public/platform-controls.js');
+const { SESSION_KEY_FIELDS, modelProvider } = require('../lib/model-providers.cjs');
 
 test('independent providers require explicit consent and provider-specific credentials', () => {
   assert.throws(
@@ -26,6 +27,28 @@ test('independent providers require explicit consent and provider-specific crede
     () => participant('second', { provider: 'claude', consent: true }),
     /explicit model/,
   );
+});
+
+describe("Feature: independent-review participants route a key by the server's registry", () => {
+  const INDEPENDENT = ['openai', 'gemini', 'claude', 'codex', 'claude-code', 'lmstudio', 'bedrock'];
+  for (const provider of INDEPENDENT) {
+    const field = modelProvider(provider).sessionKeyField;
+    it(`Scenario: Given a ${provider} participant with a key, when it is built, then ${
+      field ? `only ${field} carries the key` : 'no key field is set'
+    }`, () => {
+      const { settings } = participant('second', {
+        provider,
+        model: 'fixture',
+        key: 'synthetic-participant-key',
+        url: 'http://localhost:1234/v1',
+        region: 'us-east-1',
+        consent: true,
+      });
+      const carrying = SESSION_KEY_FIELDS.filter(name => Object.hasOwn(settings, name));
+      assert.deepEqual(carrying, field ? [field] : []);
+      if (field) assert.equal(settings[field], 'synthetic-participant-key');
+    });
+  }
 });
 
 test('ensemble refuses duplicate providers and never copies a primary key to another participant', () => {

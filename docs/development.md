@@ -313,6 +313,23 @@ only through `textContent`), the four-argument `button`, `toast` (sends the
 with two named entry points: `renderReportMarkdown` keeps in-page `#` links,
 `renderChatMarkdown` removes them. Each is bound to a frozen policy record
 that carries its name, so anything that caches rendered output keys on it.
+It also holds the only rules for which value may become the target of a
+link that leaves the page: `checkedHttpsUrl` (https, no username or
+password) and `checkedPlainHttpsUrl` (also no query or fragment). Each
+returns the parser's normalized href or `''`, and builds nothing.
+
+- A link to a value from outside (a finding, a ticket, organisation
+  configuration, a status) takes its `href` from one of those two checks.
+  A rule with one user stays in the script that owns it (the ServiceNow
+  record and fix pull request links in `fpreview-run.js`). Markdown keeps a
+  link written `https://` only when `checkedHttpsUrl` accepts it too, and
+  forbids the media elements and the `background` attribute, which request
+  their URLs at load; `web/tests/ui-kernel.test.cjs` lists every URL-bearing
+  attribute that still survives the sanitizer and what it can do.
+- Every place a script sets `href` or `src`, opens a window or moves
+  `location` is listed in `URL_SINKS` in
+  `web/tests/ui-kernel-architecture.test.cjs` with why its URL is safe.
+  Counted over all scripts, so moving code between files changes nothing.
 
 - A script binds what it uses once, as the first statement of its own
   function: `const { el } = window.ThreatlintKernel;`. Never the bare
@@ -323,7 +340,7 @@ that carries its name, so anything that caches rendered output keys on it.
   that capture the profile at load are listed by name.
 - What stays local, on purpose: each script's API wrapper and its error
   policy, buttons with other signatures, management.js's `toast` (it sends
-  `error: false`) and `node`, the `node(tag, text, className)` builders, and
+  `error: false`), the `node(tag, text, className)` builders, and
   everything login.html loads, which has no kernel.
 - `web/tests/ui-kernel-architecture.test.cjs` enforces all of this with
   acorn, and only `ui-kernel.js` may write `innerHTML`, `outerHTML` or
@@ -372,10 +389,48 @@ Which proof a change needs:
 | Change | Proof |
 | --- | --- |
 | JavaScript reformatted | `npm --prefix web run format:proof` |
-| CSS or HTML reformatted, or Prettier upgraded | `render:proof --base <commit>` must report `SAME`, and the commit names any element not laid out |
+| CSS or HTML reformatted, or Prettier upgraded | `render:proof --base <commit>` must report `SAME`, and the commit names any element not laid out; for a stylesheet, also the static half below (the same rules as the base) |
 | A script split or moved | the fake-DOM suites, then `render:proof --allow-assets "+/new.js"` |
-| A stylesheet rule removed, or a value replaced by a custom property | `render:proof --base <commit>` must report `SAME`; a custom property added to or dropped from the sheets is named with `--allow-custom-properties "+--new,---old"`, because custom properties inherit and so appear in every element's computed style |
+| A stylesheet rule removed, or a value replaced by a custom property | both halves: the static half below (no producer for a removed selector, or the tokens expanding back to the base), and `render:proof --base <commit>` reporting `SAME`, for a token with some page rendering each changed rule's state; a custom property added to or dropped from the sheets is named with `--allow-custom-properties "+--new,---old"`, because custom properties inherit and so appear in every element's computed style |
 | A `[behaviour]` commit | quote the difference `render:proof` reports |
+
+`render:proof` alone proves only the states it renders. It compares the
+computed styles of its listed elements on its pages, so a rule whose only user
+is a state no page reaches (a click, a live run event, a mode no fixture sets)
+can be deleted or rewritten and the proof still reports `SAME`. A stylesheet
+change therefore also has a static half, run with the CSS reader
+(`web/tests/helpers/css-reader.cjs`) against the base revision's sheets
+(`git show <commit>:web/public/<sheet>.css`) and covering every rule, rendered
+or not. For `index.html` and `login.html` the proof's tree comparison of the
+whole file is already that static half.
+
+- **Reformat**: `parseCss` of each of the four sheets gives the base's rules in
+  the same order, each with the same at-rule context, selector and
+  declarations. The reader already reads Prettier's spacing, attribute quotes
+  and leading zeros as the same.
+- **Rule removed**: no producer. Search `index.html`, `login.html` and
+  `web/public/*.js` for each class or id the removed selector names: class
+  attributes and markup templates, `classList` calls, `className` strings, and
+  helpers that build a class name from a prefix at run time (a
+  `'tone-' + kind` would produce every `tone-*` class). The commit names each
+  hit and says why it is not a producer. A selector pinned as public surface
+  stays even when nothing uses it.
+- **Value replaced by a custom property**: `expandTokens(newSheets, names)`,
+  with `names` the tokens the commit adds, equals `expandTokens(baseSheets, [])`
+  rule for rule apart from the new declarations on `:root` (and on
+  `.login-page`, where `login.css` defines a token again: a rule under that
+  scope takes its value, and a rule only partly under it throws). Only
+  colours that are the same on purpose become one token.
+- **Rendered state**: for a token, some page must render the state of each
+  rule that changed: check `--list` and the styles entries in
+  `web/tests/helpers/render-proof/pages.cjs`. (A selector nothing produces has
+  no state to render: for a removal the producer search is the proof, and
+  `render:proof` shows the rest of its rule and the rules around it
+  unchanged.) When no page renders a token's rule, first add the
+  state to the `local tone specimens` page (`TONE_SPECIMENS`, whose coverage
+  scenario in `web/tests/render-proof.test.cjs` checks each rule holding a tone
+  or inset colour is captured), in its own commit, or leave the rule alone and
+  list it in the commit.
 
 Adding a deferred script can reorder asynchronous work on the page, and the
 proof reports that as a DOM difference. Headless Chromium sometimes rasters

@@ -3,7 +3,8 @@
 /**
  * Reasoning effort levels each provider accepts. An empty or missing effort means "use the provider or model default",
  * so nothing is sent. Each provider's levels are the efforts of its descriptor in model-providers.cjs; keep
- * EFFORT_LEVELS in public/app.js in sync with them (tests/effort.test.cjs checks it).
+ * EFFORT_LEVELS in public/app.js in sync with them (tests/ui-shell-invariants.test.cjs compares the
+ * #model-effort options with them).
  *
  * - Claude API / Bedrock: output_config.effort (with adaptive thinking so the higher levels take effect)
  * - Claude Code: --effort

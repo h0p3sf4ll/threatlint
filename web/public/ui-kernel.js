@@ -15,8 +15,16 @@
  * - renderReportMarkdown(container, text) and renderChatMarkdown(container, text): the only
  *   place model or report Markdown becomes markup. One implementation, two named entry points,
  *   each bound to a frozen policy record that carries its name: the report reader keeps in-page
- *   # links, chat removes them. https links open in a new window without a referrer; every other
- *   link loses its href. Without marked or DOMPurify the text is shown as text.
+ *   # links, chat removes them. A link written https:// that checkedHttpsUrl also accepts opens
+ *   in a new window without a referrer; every other link loses its href. Without marked or
+ *   DOMPurify the text is shown as text.
+ * - checkedHttpsUrl(value) and checkedPlainHttpsUrl(value): the only rules for which value may
+ *   become the target of a link that leaves the page. Each returns the URL parser's normalized
+ *   href, or '' when it refuses: the first accepts an absolute https URL with no username or
+ *   password, the second also refuses a query and a fragment. They build nothing and use only
+ *   URL, and the value is coerced by new URL(value) exactly as the checks they replace did (an
+ *   array from JSON is accepted). Rules with one user (the ServiceNow record path, the fix pull
+ *   request path) stay in the script that owns them.
  *
  * Everything reads document, window, marked and DOMPurify when it is called, never at load.
  * Scripts name the namespace as window.ThreatlintKernel and bind what they use once, as the
@@ -50,19 +58,35 @@
       container.textContent = text;
       return;
     }
-    // A fresh configuration object on every call: nothing DOMPurify keeps can be shared.
+    // A fresh configuration object on every call: nothing DOMPurify keeps can be shared. Media
+    // elements and the background attribute are forbidden because they request their URLs at
+    // load, with no user action.
     container.innerHTML = DOMPurify.sanitize(
       marked.parse(String(text), { gfm: true, breaks: false }),
       {
         USE_PROFILES: { html: true },
-        FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'iframe', 'object'],
-        FORBID_ATTR: ['style', 'srcset'],
+        FORBID_TAGS: [
+          'img',
+          'style',
+          'form',
+          'input',
+          'button',
+          'iframe',
+          'object',
+          'audio',
+          'video',
+          'source',
+          'track',
+        ],
+        FORBID_ATTR: ['style', 'srcset', 'background'],
       },
     );
-    // Evidence links are not arbitrary filesystem/navigation capabilities.
+    // Evidence links are not arbitrary filesystem/navigation capabilities. The literal prefix
+    // keeps HTTPS:// and a leading control character refused; checkedHttpsUrl then refuses a
+    // username, a password and what the parser cannot read. The href stays as written.
     for (const anchor of container.querySelectorAll('a')) {
       const href = anchor.getAttribute('href') || '';
-      if (href.startsWith('https://')) {
+      if (href.startsWith('https://') && checkedHttpsUrl(href)) {
         anchor.target = '_blank';
         anchor.rel = 'noopener noreferrer';
       } else if (!(policy.fragmentLinks && href.startsWith('#'))) {
@@ -77,11 +101,36 @@
     return Object.freeze(render);
   }
 
+  // The two link-target checks, each copied unchanged from the check it replaces (management.js
+  // safeLink and operations.js externalUrl), so every caller keeps today's answers.
+  function checkedHttpsUrl(url) {
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return '';
+    }
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return '';
+    return parsed.href;
+  }
+  function checkedPlainHttpsUrl(value) {
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
+        return '';
+      return url.href;
+    } catch {
+      return '';
+    }
+  }
+
   window.ThreatlintKernel = Object.freeze({
     el,
     button,
     toast,
     renderReportMarkdown: boundTo(REPORT),
     renderChatMarkdown: boundTo(CHAT),
+    checkedHttpsUrl,
+    checkedPlainHttpsUrl,
   });
 })();

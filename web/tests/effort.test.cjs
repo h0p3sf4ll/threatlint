@@ -1,8 +1,6 @@
 'use strict';
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const http = require('node:http');
 
 // Capture Claude requests without a network call: stub the SDK before providers.cjs loads it.
@@ -25,7 +23,7 @@ require.cache[sdkPath] = {
   },
 };
 
-const { EFFORT_LEVELS, normalizeEffort } = require('../lib/effort.cjs');
+const { normalizeEffort } = require('../lib/effort.cjs');
 const { normalizePreferences } = require('../lib/model-preferences.cjs');
 const { providerRequest } = require('../lib/pipeline.cjs');
 const { runClaude, runOpenAi, runResponses } = require('../lib/providers.cjs');
@@ -50,24 +48,6 @@ describe('Effort levels', () => {
     assert.equal(normalizeEffort('openai', ''), '');
     assert.equal(normalizeEffort('openai', undefined), '');
     assert.equal(normalizeEffort('claude', 3), null);
-  });
-
-  it('matches the levels offered in the Settings form', () => {
-    const app = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
-    const lists = {};
-    for (const [, name, body] of app.matchAll(
-      /(CLAUDE_EFFORTS|OPENAI_EFFORTS|BASIC_EFFORTS) = (\[[^\]]*\])/g,
-    ))
-      lists[name] = JSON.parse(body.replace(/'/g, '"'));
-    const map = app.match(/const EFFORT_LEVELS = \{([^}]*)\}/)[1];
-    const browser = Object.fromEntries(
-      map
-        .split(',')
-        .filter(entry => entry.trim())
-        .map(entry => entry.split(':').map(part => part.trim().replace(/'/g, '')))
-        .map(([provider, list]) => [provider, lists[list]]),
-    );
-    assert.deepEqual(browser, { ...EFFORT_LEVELS });
   });
 });
 

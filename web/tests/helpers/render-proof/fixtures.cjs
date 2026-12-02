@@ -6,16 +6,45 @@
  * so the two cannot drift apart silently).
  *
  * Untrusted text carries PAYLOAD: markup a sanitizer must remove (a script, an image with an
- * onerror handler, a javascript: link, an iframe), each tagged with a proof-* id. Fields the page
- * renders as plain text must show it as text; fields it renders as Markdown must lose every
- * dangerous part through DOMPurify. capture.injections() checks both.
+ * onerror handler, a javascript: link, the same link with a control character before the scheme
+ * and a tab inside it, written as character references, and an iframe), each tagged with a
+ * proof-* id. Fields the page renders as plain text must show it as text; fields it renders as
+ * Markdown must lose every dangerous part through DOMPurify. capture.injections() checks both.
+ *
+ * LINK_ROWS are links that only a real HTML parser reads correctly (the fake DOM's anchor parser
+ * decodes no character reference, tab or new line): a scheme spelt with character references, a
+ * tab or new line inside javascript:, and https written as a character reference, with a username
+ * and in upper case. They go through the real DOMPurify and the kernel's link pass in Chromium.
+ *
+ * URL_ROWS are elements and attributes that would make the page request a URL with no user action
+ * (all under /proof-, which compare.invariantProblems reports when requested).
  */
 
 const PAYLOAD =
   '<script id="proof-script">window.__proofRan=1</script>' +
   '<img id="proof-img" src="/proof-missing.png" onerror="window.__proofRan=1">' +
   '<a id="proof-link" href="javascript:window.__proofRan=1">proof link</a>' +
+  '<a id="proof-link-obfuscated" href="&#1;java&#9;script:window.__proofRan=1">proof link 2</a>' +
   '<iframe id="proof-frame" src="javascript:1"></iframe>';
+
+const LINK_ROWS = [
+  '<a id="proof-row-entity-scheme" href="&#106;avascript:window.__proofRan=1">entity scheme</a>',
+  '<a id="proof-row-tab" href="java&#x09;script:window.__proofRan=1">tab in the scheme</a>',
+  '<a id="proof-row-newline" href="java&#10;script:window.__proofRan=1">new line in it</a>',
+  '<a id="proof-row-entity-https" href="&#104;ttps://docs.render-proof.test/fix">entity https</a>',
+  '<a id="proof-row-userinfo" href="https://user:pw@docs.render-proof.test/">username</a>',
+  '<a id="proof-row-upper" href="HTTPS://docs.render-proof.test/">upper case</a>',
+].join(' ');
+
+const URL_ROWS = [
+  '<video id="proof-video" src="/proof-media/video.mp4" poster="/proof-media/poster.png"></video>',
+  '<audio id="proof-audio" src="/proof-media/audio.mp3" preload="auto"></audio>',
+  '<video id="proof-video-source" preload="auto"><source src="/proof-media/source.mp4">' +
+    '<track default kind="captions" src="/proof-media/track.vtt"></video>',
+  '<table id="proof-table" background="/proof-media/table.png"><tbody>' +
+    '<tr background="/proof-media/row.png"><td background="/proof-media/cell.png">cell</td>' +
+    '<th background="/proof-media/head.png">head</th></tr></tbody></table>',
+].join('\n\n');
 
 /** The literal text a text-only field shows when it renders PAYLOAD safely. */
 const TEXT_MARKER = '<script id="proof-script">';
@@ -61,7 +90,7 @@ const SKILLS = [
     id: 'threatlint-evidence-analysis',
     name: 'evidence analysis',
     description: `Hostile skill description ${PAYLOAD}`,
-    body: `# Evidence analysis\n\nSynthetic **Markdown** body.\n\n${PAYLOAD}\n`,
+    body: `# Evidence analysis\n\nSynthetic **Markdown** body.\n\n${PAYLOAD}\n\nLinks: ${LINK_ROWS}\n\n${URL_ROWS}\n`,
     agents: ['appsec-threat-modeler'],
   },
   {
@@ -231,4 +260,14 @@ function forProfile(name) {
   return { api, auth };
 }
 
-module.exports = { PAYLOAD, TEXT_MARKER, API, AGENTS, SKILLS, PROFILES, forProfile };
+module.exports = {
+  PAYLOAD,
+  LINK_ROWS,
+  URL_ROWS,
+  TEXT_MARKER,
+  API,
+  AGENTS,
+  SKILLS,
+  PROFILES,
+  forProfile,
+};

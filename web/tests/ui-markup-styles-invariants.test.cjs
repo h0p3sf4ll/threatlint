@@ -155,6 +155,7 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/ui-kernel.js',
         '/fpreview-run.js',
         '/activity-log.js',
+        '/poller-pager.js',
         '/platform-controls.js',
         '/app.js',
         '/operations.js',

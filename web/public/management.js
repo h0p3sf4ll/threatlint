@@ -7,6 +7,8 @@
 (window.ThreatlintManagement ||= {}).createManagement = function createManagement(env, parts) {
   const { document, window, location, confirm, FormData, CustomEvent, setTimeout, clearTimeout } =
     env;
+  // The kernel's el (as node) and checkedHttpsUrl, which the page entry binds and passes by name.
+  const { node, checkedHttpsUrl } = env;
   const $ = id => document.getElementById(id);
   const profile = window.ThreatlintProfile;
   const state = {
@@ -82,13 +84,6 @@
       fields: [{ name: 'organization', label: 'Organization', required: true }],
     },
   ];
-  // Not the kernel el: a null value renders as the text null here, where el leaves the node empty.
-  const node = (tag, cls, value) => {
-    const n = document.createElement(tag);
-    if (cls) n.className = cls;
-    if (value !== undefined) n.textContent = value;
-    return n;
-  };
   function button(label, action, cls = 'button secondary small-button') {
     const b = node('button', cls, label);
     b.type = 'button';
@@ -736,16 +731,10 @@
     );
   }
   function safeLink(url, label) {
-    let parsed;
-    try {
-      parsed = new URL(url);
-    } catch {
-      return node('span', '', label);
-    }
-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password)
-      return node('span', '', label);
+    const href = checkedHttpsUrl(url);
+    if (!href) return node('span', '', label);
     const a = node('a', '', label);
-    a.href = parsed.href;
+    a.href = href;
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
     return a;
@@ -1011,6 +1000,7 @@
 // change them; Management is created once, after the profile is ready. Without every part it
 // starts nothing at all, so the page is never half wired, and says why in the console.
 (async () => {
+  const { el: node, checkedHttpsUrl } = window.ThreatlintKernel;
   const parts = Object.freeze(window.ThreatlintManagement);
   const missing = ['createAccessPanel', 'createConnections', 'createTicketDialogs'].filter(
     name => typeof parts[name] !== 'function',
@@ -1034,6 +1024,8 @@
     CustomEvent,
     setTimeout,
     clearTimeout,
+    node,
+    checkedHttpsUrl,
   };
   await parts.createManagement(env, parts).boot();
 })();

@@ -1,8 +1,9 @@
 'use strict';
 
-const { it } = require('node:test');
+const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { DetailEvent, createDocument, plain, settle } = require('./helpers/dom.cjs');
+const { rowsFor } = require('./helpers/hostile-urls.cjs');
 const { loadManagementPage } = require('./helpers/management.cjs');
 
 const tracker = (id, provider = 'github-issues', extra = {}) => ({
@@ -121,12 +122,39 @@ async function fixture({
   };
   loadManagementPage(globals);
   await settle();
-  // The page's globals are its env, as the page entry passes them.
+  // The page's globals are its env, as the page entry passes them, with the kernel's el as node
+  // and its checkedHttpsUrl, which the page entry binds and passes by name.
+  const { el, checkedHttpsUrl } = window.ThreatlintKernel;
+  const env = { ...globals, node: el, checkedHttpsUrl };
   const parts = window.ThreatlintManagement;
-  const app = parts.createManagement(globals, parts);
+  // management.js builds every element with the node env hands it, so the pin reads that one.
+  const app = { ...parts.createManagement(env, parts), node: env.node };
   await app.loadAccess();
   return { app, node, requests, saved, sources, document };
 }
+
+describe('Feature: management.js builds elements whose text is only ever text', () => {
+  it("Scenario: Given node(tag, cls, value) with null, undefined, '' or no value, then no child; given 0 or text, then one text node; given class '' or undefined, then no class", async () => {
+    const { app } = await fixture();
+    for (const value of [null, undefined, '']) {
+      const empty = app.node('span', 'c', value);
+      assert.equal(empty.tagName, 'SPAN');
+      assert.equal(empty.className, 'c');
+      assert.equal(empty.childNodes.length, 0, String(value));
+      assert.equal(empty.textContent, '');
+    }
+    assert.equal(app.node('span', 'c').childNodes.length, 0);
+    const zero = app.node('span', 'c', 0);
+    assert.equal(zero.childNodes.length, 1);
+    assert.equal(zero.textContent, '0');
+    const text = app.node('p', 'x', 'a<b>');
+    assert.equal(text.childNodes.length, 1);
+    assert.equal(text.textContent, 'a<b>');
+    assert.equal(text.children.length, 0);
+    assert.equal(app.node('span', '', 'x').hasAttribute('class'), false);
+    assert.equal(app.node('span', undefined, 'x').hasAttribute('class'), false);
+  });
+});
 
 it('loads available saved sources, offers only relevant type overrides, and keeps incomplete ServiceNow unselectable', async () => {
   const f = await fixture({
@@ -370,6 +398,25 @@ it('enforces viewer controls and keeps automatic ServiceNow out of legacy ticket
   assert.equal(safe.tagName, 'A');
   assert.equal(safe.textContent, '<img src=x>');
   assert.equal(safe.children.length, 0);
+});
+
+describe('Feature: ticket links leave the page only as https without credentials', () => {
+  it('Scenario: Given every row of the hostile-URL table, when safeLink builds the link, then a row the https column accepts becomes a new-window link to that normalized href with the label as text, and every other row is a span holding the label', async () => {
+    const f = await fixture();
+    for (const row of rowsFor('https')) {
+      const built = f.app.safeLink(row.value, '<b>label</b>');
+      assert.equal(built.tagName, row.https ? 'A' : 'SPAN', row.name);
+      assert.equal(built.textContent, '<b>label</b>', row.name);
+      assert.equal(built.children.length, 0, row.name);
+      if (!row.https) {
+        assert.equal(built.hasAttribute('href'), false, row.name);
+        continue;
+      }
+      assert.equal(built.getAttribute('href'), row.https, row.name);
+      assert.equal(built.target, '_blank', row.name);
+      assert.equal(built.rel, 'noopener noreferrer', row.name);
+    }
+  });
 });
 
 it('guides ServiceNow status refresh back to Pull issues and reports global read-only skips once', async () => {

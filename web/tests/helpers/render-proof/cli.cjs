@@ -27,8 +27,8 @@
  * --out <folder> (report.json and the screenshots that differ), --budget <seconds> (default 600),
  * --list (print the page names).
  *
- * The baseline comes only from an explicit commit or folder; when it cannot be read the proof
- * stops and says so (exit 2). Exit 0: same, and no invariant broken. Exit 1: a difference, a
+ * The baseline comes only from an explicit commit or folder; when it or the head cannot be read
+ * the proof stops and says which (exit 2). Exit 0: same, and no invariant broken. Exit 1: a difference, a
  * broken invariant, a failed self-test, the time budget exceeded, or a browser that did not close
  * through Playwright and had to be ended through its own handle.
  *
@@ -403,8 +403,9 @@ function createRenderer(browser, budget) {
 
 /** The head: the commit --head names, read from git as the baseline is, else a web/public folder. */
 function headRevision(options, { root } = {}) {
-  if (options.head !== undefined) return site.readRevision({ rev: options.head, root });
-  return site.readRevision({ folder: options.headDir || path.join(WEB, 'public') });
+  if (options.head !== undefined)
+    return site.readRevision({ rev: options.head, root, side: 'head' });
+  return site.readRevision({ folder: options.headDir || path.join(WEB, 'public'), side: 'head' });
 }
 
 function chooseWidths(spec, revision) {
@@ -582,6 +583,17 @@ async function selfTest(renderer, head) {
         problem =>
           problem.problem === 'untrusted markup rendered' &&
           problem.detail.some(entry => entry.startsWith('<iframe id=user-content-proof-frame')),
+      ),
+  );
+  await mutated(
+    'links judged by their raw text, every URI allowed: the obfuscated javascript: link is seen',
+    mutations.judgeRawLinkText,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          problem.detail.includes('<a href=javascript:>'),
       ),
   );
   await mutated(

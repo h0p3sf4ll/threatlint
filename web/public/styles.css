@@ -32,6 +32,12 @@
     --accent: #8ce5c7;
     --red: #efa19b;
     --amber: #e6c58b;
+    --surface-inset: #111914;
+    --tone-danger-fg: #f5c2bb;
+    --tone-danger-border: #96645a;
+    --tone-danger-bg: #482d28;
+    --tone-warn-border: #655a3d;
+    --tone-warn-bg: #332e21;
     --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   }
@@ -1480,7 +1486,7 @@
     display: flex;
     gap: 9px;
     align-items: center;
-    background: #111914;
+    background: var(--surface-inset);
     margin: 0;
     cursor: pointer;
   }
@@ -1860,8 +1866,8 @@
   }
   .severity-MEDIUM {
     color: var(--amber);
-    border-color: #655a3d;
-    background: #332e21;
+    border-color: var(--tone-warn-border);
+    background: var(--tone-warn-bg);
   }
   .severity-INFO,
   .severity-LOW {
@@ -1885,9 +1891,9 @@
     max-width: min(600px, 85vw);
   }
   .toast.error {
-    color: #f5c2bb;
-    background: #482d28;
-    border-color: #96645a;
+    color: var(--tone-danger-fg);
+    background: var(--tone-danger-bg);
+    border-color: var(--tone-danger-border);
   }
   @keyframes appear {
     from {
@@ -5079,7 +5085,7 @@
     padding: 28px 20px;
     border: 1px dashed #3c5348;
     border-radius: 10px;
-    background: #111914;
+    background: var(--surface-inset);
     text-align: center;
     transition:
       border-color 0.15s,
@@ -5176,7 +5182,7 @@
     padding: 9px 11px;
     border: 1px solid var(--border);
     border-radius: 7px;
-    background: #111914;
+    background: var(--surface-inset);
     font: 11px var(--mono);
     letter-spacing: 0.4px;
     text-transform: uppercase;
@@ -5207,12 +5213,12 @@
     background: var(--accent);
   }
   .scanimport-steps li.error {
-    color: #f5c2bb;
-    border-color: #96645a;
-    background: #482d28;
+    color: var(--tone-danger-fg);
+    border-color: var(--tone-danger-border);
+    background: var(--tone-danger-bg);
   }
   .scanimport-steps li.error .scanimport-step-mark {
-    background: #f5c2bb;
+    background: var(--tone-danger-fg);
   }
   .scanimport-status {
     margin: 0 21px 18px;
@@ -5220,12 +5226,12 @@
   .scanimport-status.scanimport-status-error {
     border-color: #70423d;
     background: #3b2524;
-    color: #f5c2bb;
+    color: var(--tone-danger-fg);
   }
   .scanimport-pill-error {
-    color: #f5c2bb;
-    border-color: #96645a;
-    background: #482d28;
+    color: var(--tone-danger-fg);
+    border-color: var(--tone-danger-border);
+    background: var(--tone-danger-bg);
   }
   .scanimport-pill-done {
     color: var(--accent);
@@ -5267,8 +5273,8 @@
   }
   .scanimport-disposition-ambiguous {
     color: var(--amber);
-    border-color: #655a3d;
-    background: #332e21;
+    border-color: var(--tone-warn-border);
+    background: var(--tone-warn-bg);
   }
   .scanimport-history {
     list-style: none;
@@ -5490,7 +5496,7 @@
   display: flex;
   gap: 9px;
   align-items: center;
-  background: #111914;
+  background: var(--surface-inset);
   margin: 0;
   cursor: pointer;
 }
@@ -5540,7 +5546,7 @@
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #111914;
+  background: var(--surface-inset);
 }
 .fpreview-results {
   display: flex;
@@ -5585,16 +5591,16 @@
 }
 .avit-card .stage-error,
 .fp-run .stage-error {
-  color: #f5c2bb;
-  border-color: #96645a;
-  background: #482d28;
+  color: var(--tone-danger-fg);
+  border-color: var(--tone-danger-border);
+  background: var(--tone-danger-bg);
 }
 .avit-card .stage-out-of-scope,
 .avit-card .stage-cancelled,
 .fp-run .stage-cancelled {
   color: var(--amber);
-  border-color: #655a3d;
-  background: #332e21;
+  border-color: var(--tone-warn-border);
+  background: var(--tone-warn-bg);
 }
 .avit-card .avit-detail {
   margin-top: 8px;
@@ -5803,7 +5809,7 @@
 }
 .fp-history-entry.error .fp-history-stage,
 .fp-history-entry.error .fp-history-detail {
-  color: #f5c2bb;
+  color: var(--tone-danger-fg);
 }
 .fp-history-entry.warning .fp-history-stage {
   color: var(--amber);
@@ -5831,8 +5837,8 @@
 .avit-card
   .avit-stage:is(.stage-blocked, .stage-skipped, .stage-rule-not-tuned, .stage-triage-not-applied) {
   color: var(--amber);
-  border-color: #655a3d;
-  background: #332e21;
+  border-color: var(--tone-warn-border);
+  background: var(--tone-warn-bg);
 }
 .avit-card[data-result="error"] {
   border-color: #6b4640;
@@ -5881,12 +5887,12 @@
   color: #a9cde6;
 }
 .chip-error {
-  border-color: #96645a;
-  color: #f5c2bb;
+  border-color: var(--tone-danger-border);
+  color: var(--tone-danger-fg);
 }
 .chip-blocked,
 .chip-skipped {
-  border-color: #655a3d;
+  border-color: var(--tone-warn-border);
   color: var(--amber);
 }
 @media (max-width: 740px) {
@@ -6050,7 +6056,7 @@
   color: var(--accent);
 }
 .sk-headline.bad strong {
-  color: #f5c2bb;
+  color: var(--tone-danger-fg);
 }
 .sk-chart {
   max-width: 640px;
@@ -6513,7 +6519,7 @@
   border: 1px solid var(--border);
   border-radius: 9px;
   padding: 17px;
-  background: #111914;
+  background: var(--surface-inset);
 }
 .management-connection-heading {
   display: flex;
@@ -6649,7 +6655,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 22px;
-  background: #111914;
+  background: var(--surface-inset);
   border: 1px solid var(--border);
   border-radius: 9px;
   padding: 18px;
@@ -6718,7 +6724,7 @@
   padding: 15px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #111914;
+  background: var(--surface-inset);
 }
 .management-role-grid h3 {
   font-size: 14px;
@@ -6976,7 +6982,7 @@
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 15px;
-  background: #111914;
+  background: var(--surface-inset);
 }
 .management-pull-source:has(input:checked) {
   border-color: #4a7758;
@@ -7087,7 +7093,7 @@
   padding: 13px 15px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #111914;
+  background: var(--surface-inset);
 }
 .management-pull-result > div {
   min-width: 0;

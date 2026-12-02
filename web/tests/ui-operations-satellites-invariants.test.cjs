@@ -18,6 +18,7 @@ const {
   response,
   settle,
 } = require('./helpers/dom.cjs');
+const { rowsFor } = require('./helpers/hostile-urls.cjs');
 
 const IDS = idsFromIndexHtml();
 
@@ -58,6 +59,66 @@ const fakeTimers = () => ({
   setInterval: () => 0,
   clearInterval() {},
 });
+
+/** Timers a scenario runs by hand: every pending timeout and interval is listed with its delay. */
+function recordingTimers() {
+  const pending = new Map();
+  let next = 1;
+  const add = kind => (callback, ms) => {
+    const id = next++;
+    pending.set(id, { kind, callback, ms });
+    return id;
+  };
+  const remove = id => {
+    pending.delete(id);
+  };
+  return {
+    globals: {
+      setTimeout: add('timeout'),
+      clearTimeout: remove,
+      setInterval: add('interval'),
+      clearInterval: remove,
+    },
+    list: () => [...pending.values()].map(({ kind, ms }) => `${kind} ${ms}`),
+    /** Runs each pending callback once, as the clock would; a timeout is then gone. */
+    fire() {
+      for (const [id, timer] of [...pending]) {
+        if (timer.kind === 'timeout') pending.delete(id);
+        timer.callback();
+      }
+    },
+  };
+}
+
+/** Requests answered in order by promises the scenario settles; `route` is a router reply. */
+function heldReplies() {
+  const answers = [];
+  const route = () => {
+    const held = deferred();
+    answers.push(held);
+    return held.promise;
+  };
+  return { answers, route };
+}
+
+/**
+ * Runs `body` with Node's unhandled-rejection listeners (node:test's among them) set aside, and
+ * hands it the reasons that went unhandled meanwhile.
+ */
+async function collectUnhandledRejections(body) {
+  const seen = [];
+  const saved = process.listeners('unhandledRejection');
+  const listener = reason => seen.push(reason);
+  process.removeAllListeners('unhandledRejection');
+  process.on('unhandledRejection', listener);
+  try {
+    await body(seen);
+  } finally {
+    process.off('unhandledRejection', listener);
+    for (const handler of saved) process.on('unhandledRejection', handler);
+  }
+  return seen;
+}
 const posts = (requests, url) =>
   requests.filter(item => item.url === url && item.method === 'POST');
 const unbound = () => assert.fail('the unbound global fetch was used');
@@ -175,6 +236,7 @@ async function openPicker(route) {
     select.dispatchEvent(new Event('change'));
   };
   return {
+    root,
     requests,
     repositories: () => labels(repositoryList),
     branches: () => labels(branchList),
@@ -228,11 +290,43 @@ describe('Feature: the in-page repository picker keeps only the latest answer', 
       assert.deepEqual(picker.branches(), ['web-main']);
     },
   );
+
+  it(
+    'Scenario: Defect, pinned as it is today: Given a branch list in flight, when More ' +
+      'repositories is clicked, then the branch answer is discarded, because both lists share ' +
+      'one counter',
+    async () => {
+      const slow = deferred();
+      const picker = await openPicker([
+        [
+          /\/c1\/repositories\?page=1$/,
+          response({
+            repositories: [{ id: 'r1', name: 'api', defaultBranch: 'main' }],
+            hasMore: true,
+          }),
+        ],
+        [/\/c1\/repositories\?page=2$/, response({ repositories: [{ id: 'r2', name: 'web' }] })],
+        [/repositoryId=r1/, () => slow.promise],
+      ]);
+      picker.choose('api');
+      await settle(2);
+      const more = picker.root
+        .querySelectorAll('button')
+        .find(item => item.textContent === 'Load more repositories');
+      assert.equal(more.hidden, false);
+      more.click();
+      await settle(4);
+      assert.deepEqual(picker.repositories(), ['api', 'web']);
+      slow.resolve(response({ branches: [{ name: 'main' }] }));
+      await settle(4);
+      assert.deepEqual(picker.branches(), []);
+    },
+  );
 });
 
 // --- *-Shell fleet scan
 
-function twoShellPage({ route, profile, sources } = {}) {
+function twoShellPage({ route, profile, sources, timers } = {}) {
   const document = createDocument({ ids: IDS });
   const node = id => document.getElementById(id);
   // The fake DOM has no :not(); filter the one selector two-shell uses the way a browser would.
@@ -261,15 +355,17 @@ function twoShellPage({ route, profile, sources } = {}) {
   const window = {};
   if (profile) window.ThreatlintProfile = { ...profile, fetch };
   if (sources) window.ThreatlintSources = { activateSaved: sources };
-  loadPublicScript('two-shell.js', {
+  // two-shell.js orders its polls and pages through poller-pager.js, loaded first as on the page.
+  const context = loadPublicScript('poller-pager.js', {
     document,
     window,
     fetch: profile ? unbound : fetch,
     CustomEvent: DetailEvent,
     URLSearchParams,
     location: { hash: '' },
-    ...fakeTimers(),
+    ...(timers ? timers.globals : fakeTimers()),
   });
+  loadPublicScript('two-shell.js', context);
   const pick = (name, value) => {
     for (const [key, input] of Object.entries(radios)) {
       if (key.startsWith(`${name}:`)) input.checked = key === `${name}:${value}`;
@@ -427,20 +523,410 @@ describe('Feature: the *-Shell fleet scan', () => {
   );
 });
 
+// --- *-Shell scan polling and the repository picker's pages
+
+const XSHELL_SCAN = '/api/detect-xshell/scans/x-1';
+const XSHELL_RUNNING = {
+  status: 'running',
+  phase: 'collecting',
+  progress: { done: 1, total: 4 },
+};
+const XSHELL_RUNNING_TEXT = 'Collecting lockfiles and build files… 1 of 4 repository branches.';
+const XSHELL_COMPLETED = {
+  status: 'completed',
+  progress: { done: 4, total: 4 },
+  summary: { collected: 4, errors: 0 },
+  reports: [{ findingCount: 2, topSeverity: 'HIGH', previewUrl: '/preview/x-1' }],
+};
+const XSHELL_COMPLETED_TEXT =
+  "The model's report has 2 findings, highest HIGH. Open the report for upgrade paths.";
+const xshellPolls = page => page.requests.filter(request => request.url === XSHELL_SCAN);
+const xshellStatus = page => ({
+  text: page.node('twoshell-status').textContent,
+  busy: page.node('twoshell-status').classList.contains('busy'),
+  error: page.node('twoshell-status').classList.contains('error'),
+});
+const xshellControls = page => ({
+  start: page.node('twoshell-start').disabled,
+  cancel: page.node('twoshell-cancel').hidden,
+});
+
+/** Opens the *-Shell page with one ready source; `list` answers the retained-scans request. */
+async function xshellPage({ list = response([]), extra = [] } = {}) {
+  const timers = recordingTimers();
+  const polls = heldReplies();
+  const page = twoShellPage({
+    timers,
+    route: router([
+      ...extra,
+      ['/api/scm/connections', response([{ id: 'c-gh', provider: 'github', account: 'acme' }])],
+      [
+        '/api/detect-xshell/scans',
+        request =>
+          request.method === 'POST'
+            ? response({ id: 'x-1' })
+            : typeof list === 'function'
+              ? list()
+              : list,
+      ],
+      [XSHELL_SCAN, polls.route],
+      [/\/x-1\/cancel$/, response({})],
+    ]),
+  });
+  page.open();
+  await settle(6);
+  const settings = { provider: 'openai', model: 'gpt-x' };
+  page.document.dispatchEvent(
+    new DetailEvent('threatlint:context', { detail: { ready: true, settings } }),
+  );
+  const start = async () => {
+    page.node('twoshell-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle(4);
+  };
+  return { page, timers, answers: polls.answers, start };
+}
+
+describe('Feature: the *-Shell scan is polled until it ends', () => {
+  it(
+    'Scenario: Given a started scan, when the start answer arrives, then one poll leaves at ' +
+      'once, and only its running answer schedules the next one 1500 ms later',
+    async () => {
+      const { page, timers, answers, start } = await xshellPage();
+      await start();
+      assert.equal(xshellPolls(page).length, 1);
+      assert.deepEqual(timers.list(), []);
+      answers[0].resolve(response(XSHELL_RUNNING));
+      await settle(4);
+      assert.deepEqual(timers.list(), ['timeout 1500']);
+      timers.fire();
+      await settle(2);
+      assert.equal(xshellPolls(page).length, 2);
+    },
+  );
+
+  it(
+    'Scenario: Given the start answer has arrived, while the first poll is in flight, then ' +
+      'Start is disabled, Cancel is shown and the branch list is locked',
+    async () => {
+      const { page, start } = await xshellPage();
+      page.pick('twoshell-branch-scope', 'named');
+      page.node('twoshell-branch-list').value = 'main';
+      page.node('twoshell-branch-list').dispatchEvent(new Event('input'));
+      assert.equal(page.node('twoshell-branch-list').disabled, false);
+      await start();
+      assert.deepEqual(xshellControls(page), { start: true, cancel: false });
+      assert.equal(page.node('twoshell-branch-list').disabled, true);
+    },
+  );
+
+  it(
+    'Scenario: Given a poll answer held for a long time, when time passes, then no second poll ' +
+      'is sent while the first is pending',
+    async () => {
+      const { page, timers, start } = await xshellPage();
+      await start();
+      timers.fire();
+      timers.fire();
+      await settle(2);
+      assert.equal(xshellPolls(page).length, 1);
+    },
+  );
+
+  it(
+    "Scenario: Given a 'running' answer and then a 'completed' one, when they arrive in turn, " +
+      'then the completed state stands with Cancel hidden and Start enabled, and nothing is ' +
+      'scheduled',
+    async () => {
+      const { page, timers, answers, start } = await xshellPage();
+      await start();
+      answers[0].resolve(response(XSHELL_RUNNING));
+      await settle(4);
+      assert.deepEqual(xshellControls(page), { start: true, cancel: false });
+      timers.fire();
+      await settle(2);
+      answers[1].resolve(response(XSHELL_COMPLETED));
+      await settle(4);
+      assert.equal(answers.length, 2);
+      assert.deepEqual(xshellStatus(page), {
+        text: XSHELL_COMPLETED_TEXT,
+        busy: false,
+        error: true,
+      });
+      assert.deepEqual(xshellControls(page), { start: false, cancel: true });
+      assert.deepEqual(timers.list(), []);
+    },
+  );
+
+  it(
+    'Scenario: Given a completed answer, when it arrives, then the report text is shown, ' +
+      'nothing else is scheduled and Start is enabled again',
+    async () => {
+      const { page, timers, answers, start } = await xshellPage();
+      await start();
+      answers[0].resolve(response(XSHELL_COMPLETED));
+      await settle(4);
+      assert.deepEqual(xshellStatus(page), {
+        text: XSHELL_COMPLETED_TEXT,
+        busy: false,
+        error: true,
+      });
+      assert.deepEqual(timers.list(), []);
+      assert.deepEqual(xshellControls(page), { start: false, cancel: true });
+      assert.equal(page.node('twoshell-download-json').disabled, false);
+    },
+  );
+
+  it(
+    'Scenario: Given a poll error, when it arrives, then its text is shown as an error and ' +
+      'polling stops',
+    async () => {
+      const { page, timers, answers, start } = await xshellPage();
+      await start();
+      answers[0].resolve(response({ error: 'The scan record is gone.' }, { status: 404 }));
+      await settle(4);
+      assert.deepEqual(xshellStatus(page), {
+        text: 'The scan record is gone.',
+        busy: false,
+        error: true,
+      });
+      assert.deepEqual(timers.list(), []);
+      assert.deepEqual(xshellControls(page), { start: false, cancel: true });
+    },
+  );
+
+  it(
+    "Scenario: Given Cancel was accepted, when the next poll answers 'running', then " +
+      "'Cancelling…' is replaced by the running text",
+    async () => {
+      const { page, timers, answers, start } = await xshellPage();
+      await start();
+      answers[0].resolve(response(XSHELL_RUNNING));
+      await settle(4);
+      page.node('twoshell-cancel').click();
+      await settle(4);
+      assert.equal(posts(page.requests, `${XSHELL_SCAN}/cancel`).length, 1);
+      assert.equal(xshellStatus(page).text, 'Cancelling…');
+      timers.fire();
+      await settle(2);
+      answers.at(-1).resolve(response(XSHELL_RUNNING));
+      await settle(4);
+      assert.deepEqual(xshellStatus(page), { text: XSHELL_RUNNING_TEXT, busy: true, error: false });
+    },
+  );
+
+  it(
+    'Scenario: Given the latest retained scan is running, when the view opens, then it is ' +
+      'polled at once, Cancel is shown, and a running answer schedules the next poll 1500 ms later',
+    async () => {
+      const { page, timers, answers } = await xshellPage({
+        list: response([{ id: 'x-1', status: 'running' }]),
+      });
+      assert.equal(xshellPolls(page).length, 1);
+      assert.deepEqual(timers.list(), []);
+      assert.equal(page.node('twoshell-cancel').hidden, false);
+      answers[0].resolve(response(XSHELL_RUNNING));
+      await settle(4);
+      assert.deepEqual(timers.list(), ['timeout 1500']);
+    },
+  );
+
+  it(
+    'Scenario: Given the latest retained scan has completed, when the view opens, then exactly ' +
+      'one poll is sent and nothing is scheduled',
+    async () => {
+      const { page, timers, answers } = await xshellPage({
+        list: response([{ id: 'x-1', status: 'completed' }]),
+      });
+      answers[0].resolve(response(XSHELL_COMPLETED));
+      await settle(4);
+      assert.equal(xshellPolls(page).length, 1);
+      assert.deepEqual(timers.list(), []);
+      assert.equal(xshellStatus(page).text, XSHELL_COMPLETED_TEXT);
+    },
+  );
+
+  it(
+    'Scenario: Given a scan started while the retained list was loading, when the list ' +
+      'arrives, then the retained scan is not followed',
+    async () => {
+      const held = deferred();
+      const { page, answers, start } = await xshellPage({ list: () => held.promise });
+      await start();
+      held.resolve(response([{ id: 'x-old', status: 'running' }]));
+      await settle(4);
+      assert.equal(page.requests.filter(request => request.url.includes('x-old')).length, 0);
+      answers[0].resolve(response(XSHELL_RUNNING));
+      await settle(4);
+      assert.equal(xshellStatus(page).text, XSHELL_RUNNING_TEXT);
+    },
+  );
+});
+
+/** The *-Shell picker over two sources, with their repository pages answered by `extra`. */
+async function xshellPicker(extra) {
+  const page = twoShellPage({
+    route: router([
+      ...extra,
+      [
+        '/api/scm/connections',
+        response([
+          { id: 'c-a', provider: 'github', account: 'alpha' },
+          { id: 'c-b', provider: 'gitlab', account: 'beta' },
+        ]),
+      ],
+      [
+        '/api/detect-xshell/scans',
+        request => (request.method === 'POST' ? response({ id: 'x-1' }) : response([])),
+      ],
+      [XSHELL_SCAN, response(XSHELL_RUNNING)],
+    ]),
+  });
+  page.open();
+  await settle(6);
+  page.pick('twoshell-repo-scope', 'selected');
+  await settle(4);
+  const source = value => {
+    page.node('twoshell-picker-source').value = value;
+    page.node('twoshell-picker-source').dispatchEvent(new Event('change'));
+  };
+  const listed = () =>
+    page
+      .node('twoshell-repositories')
+      .querySelectorAll('strong')
+      .map(item => item.textContent);
+  const asked = () =>
+    page.requests
+      .filter(request => request.url.includes('/repositories?'))
+      .map(request => request.url.replace('/api/scm/connections/', ''));
+  return { page, source, listed, asked };
+}
+const repositories = (...names) =>
+  response({ repositories: names.map(fullName => ({ fullName })), hasMore: true });
+
+describe("Feature: the *-Shell picker's repository pages", () => {
+  it(
+    "Scenario: Given a slow page for source A, when source B is chosen and A's page arrives " +
+      "late, then it is dropped, B's repositories stay listed and a box ticked there is sent " +
+      "under B's connection",
+    async () => {
+      const slow = deferred();
+      const picker = await xshellPicker([
+        [/c-a\/repositories\?page=1$/, () => slow.promise],
+        [/c-b\/repositories\?page=1$/, repositories('beta/one')],
+      ]);
+      picker.source('c-b');
+      await settle(4);
+      assert.deepEqual(picker.listed(), ['beta/one']);
+      slow.resolve(repositories('alpha/secret'));
+      await settle(4);
+      assert.equal(picker.page.node('twoshell-picker-source').value, 'c-b');
+      assert.deepEqual(picker.listed(), ['beta/one']);
+      const box = picker.page.node('twoshell-repositories').querySelector('input');
+      box.checked = true;
+      box.dispatchEvent(new Event('change'));
+      picker.page.document.dispatchEvent(
+        new DetailEvent('threatlint:context', {
+          detail: { ready: true, settings: { provider: 'openai', model: 'gpt-x' } },
+        }),
+      );
+      picker.page.node('twoshell-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await settle(4);
+      const [scan] = posts(picker.page.requests, '/api/detect-xshell/scans');
+      assert.deepEqual(
+        scan.body.connections.map(item => [item.connectionId, item.repositories]),
+        [['c-b', ['beta/one']]],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given page 2 fails, when More is clicked again, then page 2 is requested ' +
+      'again; and a search asks for page 1',
+    async () => {
+      const picker = await xshellPicker([
+        [/c-a\/repositories\?page=1$/, repositories('alpha/one')],
+        [/c-a\/repositories\?page=2$/, response({ error: 'Rate limited.' }, { status: 429 })],
+        [/c-a\/repositories\?page=1&search=api$/, repositories('alpha/api')],
+      ]);
+      picker.page.node('twoshell-more').click();
+      await settle(4);
+      assert.deepEqual(picker.listed(), []);
+      assert.equal(picker.page.node('twoshell-repositories').textContent, 'Rate limited.');
+      picker.page.node('twoshell-more').click();
+      await settle(4);
+      picker.page.node('twoshell-search').value = 'api';
+      picker.page.node('twoshell-search-button').click();
+      await settle(4);
+      assert.deepEqual(picker.asked(), [
+        'c-a/repositories?page=1',
+        'c-a/repositories?page=2',
+        'c-a/repositories?page=2',
+        'c-a/repositories?page=1&search=api',
+      ]);
+      assert.deepEqual(picker.listed(), ['alpha/api']);
+    },
+  );
+
+  it(
+    'Scenario: Given a second page, when More is double-clicked, then page 2 is requested ' +
+      'twice and only the second answer is appended',
+    async () => {
+      const picker = await xshellPicker([
+        [/c-a\/repositories\?page=1$/, repositories('alpha/one')],
+        [/c-a\/repositories\?page=2$/, repositories('alpha/two')],
+        [/c-a\/repositories\?page=3$/, repositories('alpha/three')],
+      ]);
+      picker.page.node('twoshell-more').click();
+      picker.page.node('twoshell-more').click();
+      await settle(4);
+      assert.deepEqual(picker.asked(), [
+        'c-a/repositories?page=1',
+        'c-a/repositories?page=2',
+        'c-a/repositories?page=2',
+      ]);
+      assert.deepEqual(picker.listed(), ['alpha/one', 'alpha/two']);
+    },
+  );
+
+  it(
+    "Scenario: Given source A's list has more, when source B is chosen, then More is hidden " +
+      "during B's first load and a click on it sends nothing",
+    async () => {
+      const picker = await xshellPicker([
+        [/c-a\/repositories\?page=1$/, repositories('alpha/one')],
+        [/c-b\/repositories\?page=1$/, () => deferred().promise],
+        [/c-b\/repositories\?page=2$/, repositories('beta/two')],
+      ]);
+      assert.equal(picker.page.node('twoshell-more').hidden, false);
+      picker.source('c-b');
+      await settle(2);
+      assert.equal(picker.page.node('twoshell-more').hidden, true);
+      picker.page.node('twoshell-more').dispatchEvent(new Event('click'));
+      await settle(4);
+      assert.deepEqual(picker.asked(), ['c-a/repositories?page=1', 'c-b/repositories?page=1']);
+    },
+  );
+});
+
 // --- AWS parameters
 
-function awsPage(ready, hash) {
+function awsPage(
+  ready,
+  hash,
+  { route, timers, settings = { available: false, state: 'idle' } } = {},
+) {
   const document = createDocument({ ids: IDS });
   const { requests, fetch } = recorder(
-    router([['/api/aws/settings', response({ available: false, state: 'idle' })]]),
+    route || router([['/api/aws/settings', response(settings)]]),
   );
-  const script = loadPublicScript('aws-parameters.js', {
+  const script = loadWithKernel('aws-parameters.js', {
     document,
     window: { ThreatlintProfile: { ready, fetch } },
     fetch: unbound,
+    URL,
     CustomEvent: DetailEvent,
     location: { hash },
-    ...fakeTimers(),
+    ...(timers ? timers.globals : fakeTimers()),
   });
   const view = () =>
     document.dispatchEvent(new DetailEvent('threatlint:view', { detail: { view: 'settings' } }));
@@ -481,6 +967,111 @@ describe('Feature: AWS parameter loading waits for the profile', () => {
       page.view();
       await settle(4);
       assert.deepEqual(page.requests, []);
+    },
+  );
+});
+
+describe('Feature: AWS sign-in polls its state', () => {
+  it(
+    "Scenario: Defect, pinned as it is today: Given a parameter load, when the local 'loading' " +
+      'state is shown, then a GET /api/aws/login is scheduled 1500 ms out while the load POST ' +
+      'is still in flight',
+    async () => {
+      const timers = recordingTimers();
+      const load = deferred();
+      const settings = {
+        available: true,
+        cliAvailable: true,
+        state: 'idle',
+        settings: { profile: 'dev', region: 'eu-west-1', autoLoad: false, parameters: {} },
+        fields: [],
+      };
+      const page = awsPage(Promise.resolve(), '#settings', {
+        timers,
+        route: router([
+          ['/api/aws/settings', response(settings)],
+          ['/api/aws/parameters/load', () => load.promise],
+          ['/api/aws/login', response({ state: 'idle', message: '' })],
+        ]),
+      });
+      await settle(4);
+      assert.equal(page.node('aws-load').disabled, false);
+      page.node('aws-load').click();
+      await settle(4);
+      assert.deepEqual(
+        page.requests.map(request => [request.method, request.url]),
+        [
+          ['GET', '/api/aws/settings'],
+          ['PUT', '/api/aws/settings'],
+          ['POST', '/api/aws/parameters/load'],
+        ],
+      );
+      assert.deepEqual(timers.list(), ['timeout 1500']);
+      timers.fire();
+      await settle(2);
+      assert.deepEqual(page.requests.at(-1).url, '/api/aws/login');
+      assert.equal(page.requests.at(-1).method, 'GET');
+    },
+  );
+});
+
+describe('Feature: the manual AWS sign-in link shows the verification URL', () => {
+  async function signIn(verificationUrl) {
+    const settings = {
+      available: false,
+      state: 'idle',
+      ...(verificationUrl && { verificationUrl }),
+    };
+    const page = awsPage(Promise.resolve(), '#settings', { settings });
+    page.view();
+    await settle(6);
+    return {
+      shown: !page.node('aws-manual-sign-in').hidden,
+      link: page.node('aws-verification-url'),
+    };
+  }
+
+  it(
+    'Scenario: Given a status with an AWS device verification URL, when it renders, then the ' +
+      'manual sign-in shows and links that URL',
+    async () => {
+      const url = 'https://acme.awsapps.com/start/#/device?user_code=ABCD-EFGH';
+      const { shown, link } = await signIn(url);
+      assert.equal(shown, true);
+      assert.equal(link.getAttribute('href'), url);
+    },
+  );
+
+  it(
+    'Scenario: Given a status with no verification URL, when it renders, then the manual ' +
+      'sign-in is hidden and the link has no href',
+    async () => {
+      const { shown, link } = await signIn('');
+      assert.equal(shown, false);
+      assert.equal(link.hasAttribute('href'), false);
+    },
+  );
+
+  it(
+    'Scenario: Given a status whose verification URL is javascript:alert(1), when it renders, ' +
+      'then the manual sign-in is hidden and the link has no href',
+    async () => {
+      const { shown, link } = await signIn('javascript:alert(1)');
+      assert.equal(shown, false);
+      assert.equal(link.hasAttribute('href'), false);
+    },
+  );
+
+  it(
+    'Scenario: Given every row of the hostile-URL table as the verification URL, when it ' +
+      'renders, then the manual sign-in shows exactly for the rows the https column accepts, ' +
+      'linking that normalized href, and is hidden with no href otherwise',
+    async () => {
+      for (const row of rowsFor('https')) {
+        const { shown, link } = await signIn(row.value);
+        assert.equal(shown, Boolean(row.https), row.name);
+        assert.equal(link.getAttribute('href'), row.https || null, row.name);
+      }
     },
   );
 });
@@ -876,7 +1467,8 @@ function scanImportPage(table = [], globals = {}) {
       batchOptions: () => ({}),
     },
   });
-  loadWithKernel('scan-import.js', {
+  // scan-import.js follows a job through poller-pager.js, loaded after the kernel as on the page.
+  const context = loadWithKernel('poller-pager.js', {
     document,
     window,
     fetch,
@@ -885,6 +1477,7 @@ function scanImportPage(table = [], globals = {}) {
     ...fakeTimers(),
     ...globals,
   });
+  loadWithKernel('scan-import.js', context);
   const post = async ticket => {
     node('scanimport-snow-avit').value = ticket;
     node('scanimport-snow-form').dispatchEvent(new Event('submit', { cancelable: true }));
@@ -1111,6 +1704,177 @@ describe('Feature: scan-import jobs are labelled by their source', () => {
         eyebrows.push(page.node('scanimport-job-eyebrow').textContent);
       }
       assert.deepEqual(eyebrows, ['SCANNER PDF IMPORT', 'CODESONAR IMPORT']);
+    },
+  );
+});
+
+// --- Scan import job polling
+
+const IMPORT_QUEUED = { id: 'job-1', status: 'queued', source: 'generic', title: 'scan.pdf' };
+const importAnswer = (status, extra = {}) =>
+  response({ id: 'job-1', source: 'generic', title: 'scan.pdf', status, counts: {}, ...extra });
+
+/** A scan-import page whose job-1 and job-2 polls are each held until the scenario answers. */
+async function importPolling() {
+  const timers = recordingTimers();
+  const first = heldReplies();
+  const second = heldReplies();
+  const page = scanImportPage(
+    [
+      ['/api/scan-import/job-1', first.route],
+      ['/api/scan-import/job-2', second.route],
+    ],
+    timers.globals,
+  );
+  const published = [];
+  page.document.addEventListener('threatlint:scanimport-job', event =>
+    published.push(event.detail),
+  );
+  await settle(4);
+  const follow = (job = IMPORT_QUEUED) =>
+    page.document.dispatchEvent(new DetailEvent('threatlint:triage-accepted', { detail: job }));
+  const polls = (id = 'job-1') =>
+    page.requests.filter(request => request.url === `/api/scan-import/${id}`).length;
+  const history = () =>
+    page.requests.filter(request => request.url === '/api/scan-import' && !request.method).length;
+  const status = () => page.node('scanimport-status').textContent;
+  return {
+    page,
+    timers,
+    answers: first.answers,
+    others: second.answers,
+    follow,
+    polls,
+    history,
+    status,
+    published,
+  };
+}
+
+describe('Feature: a scan import is followed until it ends', () => {
+  it(
+    'Scenario: Given a live job, when each answer arrives, then the next poll comes 1000 ms ' +
+      'later until a terminal status, after which the history is loaded once',
+    async () => {
+      const job = await importPolling();
+      job.follow();
+      await settle(2);
+      assert.equal(job.polls(), 1);
+      job.answers[0].resolve(importAnswer('parsing'));
+      await settle(4);
+      assert.deepEqual(job.timers.list(), ['timeout 1000']);
+      assert.equal(job.status(), 'Parsing the report into findings…');
+      const history = job.history();
+      job.timers.fire();
+      await settle(2);
+      assert.equal(job.polls(), 2);
+      job.answers[1].resolve(importAnswer('done', { counts: { total: 0 }, reviewedCount: 0 }));
+      await settle(6);
+      assert.deepEqual(job.timers.list(), []);
+      assert.equal(job.history(), history + 1);
+      assert.equal(job.published.length, 1);
+    },
+  );
+
+  it(
+    "Scenario: Given a poll that fails with a 500, then the status reads 'Could not read the " +
+      "import status: … Retrying…' and the retry comes 3000 ms later",
+    async () => {
+      const job = await importPolling();
+      job.follow();
+      await settle(2);
+      job.answers[0].resolve(response({ error: 'Runner busy.' }, { status: 500 }));
+      await settle(4);
+      assert.equal(job.status(), 'Could not read the import status: Runner busy. Retrying…');
+      assert.deepEqual(job.timers.list(), ['timeout 3000']);
+      job.timers.fire();
+      await settle(2);
+      assert.equal(job.polls(), 2);
+    },
+  );
+
+  it(
+    'Scenario: Given every poll answers 401, 403 or 409, then polling keeps retrying every ' +
+      '3000 ms with the server text',
+    async () => {
+      const job = await importPolling();
+      job.follow();
+      await settle(2);
+      const refusals = [
+        [401, 'Sign in again.'],
+        [403, 'This profile may not read imports.'],
+        [409, 'Your active profile changed.'],
+      ];
+      for (const [index, [code, message]] of refusals.entries()) {
+        job.answers[index].resolve(response({ error: message }, { status: code }));
+        await settle(4);
+        assert.equal(job.status(), `Could not read the import status: ${message} Retrying…`);
+        assert.deepEqual(job.timers.list(), ['timeout 3000'], String(code));
+        job.timers.fire();
+        await settle(2);
+      }
+      assert.equal(job.polls(), 4);
+    },
+  );
+
+  it(
+    'Scenario: Given a poll in flight, when the same job is followed again, then one chain ' +
+      'polls it, the superseded answer is dropped and threatlint:scanimport-job fires once',
+    async () => {
+      const job = await importPolling();
+      job.follow();
+      await settle(2);
+      job.follow();
+      await settle(2);
+      assert.equal(job.polls(), 2);
+      job.answers[0].resolve(importAnswer('parsing'));
+      job.answers[1].resolve(importAnswer('parsing'));
+      await settle(4);
+      assert.deepEqual(job.timers.list(), ['timeout 1000']);
+      job.timers.fire();
+      await settle(2);
+      assert.equal(job.polls(), 3);
+      job.answers[2].resolve(importAnswer('done', { counts: { total: 0 } }));
+      await settle(6);
+      assert.equal(job.published.length, 1);
+      assert.deepEqual(job.timers.list(), []);
+    },
+  );
+
+  it(
+    "Scenario: Given another job is followed while a poll is in flight, when the first job's " +
+      'answer arrives late, then it is not rendered and does not poll again',
+    async () => {
+      const job = await importPolling();
+      job.follow();
+      await settle(2);
+      job.follow({ ...IMPORT_QUEUED, id: 'job-2', title: 'second.pdf' });
+      await settle(2);
+      assert.equal(job.polls('job-2'), 1);
+      job.answers[0].resolve(importAnswer('parsing', { title: 'late.pdf' }));
+      await settle(4);
+      assert.equal(job.page.node('scanimport-job-title').textContent, 'second.pdf');
+      assert.deepEqual(job.timers.list(), []);
+    },
+  );
+
+  it(
+    'Scenario: Given a poll answer that makes the render throw, then polling stops, the ' +
+      'status text is unchanged and nothing goes unhandled',
+    async () => {
+      let job;
+      const unhandled = await collectUnhandledRejections(async () => {
+        job = await importPolling();
+        job.follow();
+        await settle(2);
+        assert.equal(job.status(), 'Queued. The runner starts it shortly.');
+        job.answers[0].resolve(response(null));
+        await settle(6);
+      });
+      assert.equal(job.polls(), 1);
+      assert.deepEqual(job.timers.list(), []);
+      assert.equal(job.status(), 'Queued. The runner starts it shortly.');
+      assert.deepEqual(unhandled, []);
     },
   );
 });

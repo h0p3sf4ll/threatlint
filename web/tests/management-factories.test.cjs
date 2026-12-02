@@ -132,7 +132,7 @@ function load(page) {
   return globals;
 }
 
-/** env as the page entry builds it, from a page's globals. */
+/** env as the page entry builds it, from a page's globals and the kernel it loaded. */
 const envOf = globals => ({
   document: globals.document,
   window: globals.window,
@@ -142,6 +142,8 @@ const envOf = globals => ({
   CustomEvent: globals.CustomEvent,
   setTimeout: globals.setTimeout,
   clearTimeout: globals.clearTimeout,
+  node: globals.window.ThreatlintKernel.el,
+  checkedHttpsUrl: globals.window.ThreatlintKernel.checkedHttpsUrl,
 });
 
 describe('Feature: management.js registers createManagement and freezes its namespace', () => {

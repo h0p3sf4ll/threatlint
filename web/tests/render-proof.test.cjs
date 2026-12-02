@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const site = require('./helpers/render-proof/site.cjs');
+const capture = require('./helpers/render-proof/capture.cjs');
 const compare = require('./helpers/render-proof/compare.cjs');
 const fixtures = require('./helpers/render-proof/fixtures.cjs');
 const mutations = require('./helpers/render-proof/mutations.cjs');
@@ -461,7 +462,7 @@ describe('Feature: the rendering proof compares two revisions section by section
     assert.deepEqual(result.differences, [{ key: 'b', section: 'render', detail: 'only in base' }]);
   });
 
-  it('Scenario: Given renders with a CSP violation, a foreign request, kept markup or a running animation then each is an invariant problem', () => {
+  it('Scenario: Given renders with a CSP violation, a foreign request, kept markup, a request for a /proof- URL or a running animation then each is an invariant problem', () => {
     const problems = compare.invariantProblems([
       report('a', { violations: ['style-src (inline)'] }),
       report('b', { foreign: ['GET https://cdn.example/x.js'] }),
@@ -469,6 +470,7 @@ describe('Feature: the rendering proof compares two revisions section by section
       report('d', { running: 1 }),
       report('e'),
       report('f', { injections: { found: [], shownAsText: [], ran: true } }),
+      report('g', { requests: ['GET /', 'GET /proof-media/video.mp4', 'GET /api/proof'] }),
     ]);
     assert.deepEqual(
       problems.map(problem => [problem.key, problem.problem]),
@@ -478,6 +480,48 @@ describe('Feature: the rendering proof compares two revisions section by section
         ['c', 'untrusted markup rendered'],
         ['d', 'animation still running after settling'],
         ['f', 'untrusted script ran'],
+        ['g', 'untrusted markup requested a URL'],
+      ],
+    );
+    assert.deepEqual(problems.at(-1).detail, ['GET /proof-media/video.mp4']);
+  });
+
+  it('Scenario: Given URL attributes a URL parser reads as javascript: (a control character or space before the scheme, a tab or new line inside it, upper case) when injections() reads the page then each is reported, and javascript: after other text or in a non-URL attribute is not', () => {
+    const c = String.fromCharCode;
+    const elements = [
+      ['a', { href: `${c(1)}java${c(9)}script:x()` }],
+      ['a', { href: ` JAVA${c(10)}SCRIPT:x()` }],
+      ['area', { href: `javascript${c(13)}:x()${c(0x20)}` }],
+      ['video', { poster: `${c(0x1f)}javascript:x()` }],
+      ['a', { href: 'https://x.test/?javascript:x()' }],
+      ['a', { title: 'javascript:x()' }],
+      ['a', { href: `${c(0xa0)}javascript:x()` }],
+    ];
+    const nodes = elements.map(([localName, attributes]) => ({
+      localName,
+      id: '',
+      attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })),
+      getAttribute: name => attributes[name] ?? null,
+    }));
+    const document = {
+      querySelectorAll: selector =>
+        selector === '*'
+          ? nodes
+          : nodes.filter(node => selector.split(', ').includes(node.localName)),
+      body: { textContent: '' },
+    };
+    const result = require('node:vm').runInNewContext(`(${capture.injections})(input)`, {
+      document,
+      window: {},
+      input: { textMarkers: [], declared: [] },
+    });
+    assert.deepEqual(
+      [...result.found],
+      [
+        '<a href=javascript:>',
+        '<a href=javascript:>',
+        '<area href=javascript:>',
+        '<video poster=javascript:>',
       ],
     );
   });
@@ -487,7 +531,7 @@ describe('Feature: the rendering proof compares two revisions section by section
       '<!doctype html><head><script src="/a.js" defer></script>',
       '<script\n  defer\n  src="/b.js"\n></script><!-- <script src="/old.js"></script> -->',
       "</head><body><iframe title=x src='/frame.html'></iframe><object data=/d.pdf></object>",
-      '<embed src="/e.svg"><frame src="/f.html"><script>inline()</script></body>',
+      '<embed src="/e.svg"><frame src="/f.html"></frame><script>inline()</script></body>',
     ].join('');
     assert.deepEqual(site.embedsOf(html), [
       'script /a.js',
@@ -497,6 +541,23 @@ describe('Feature: the rendering proof compares two revisions section by section
       'embed /e.svg',
       'frame /f.html',
       'script ',
+    ]);
+  });
+
+  it('Scenario: Given tag text inside an attribute value or a script, and embeds inside template or noscript, when the embeds are listed, then none of them is declared: only elements the page itself would create count', () => {
+    const html = [
+      '<!doctype html><body><div title="<script src=/x.js>" data-x=\'<iframe src=/y.html>\'></div>',
+      '<template><script src="/t.js"></script></template>',
+      '<noscript><iframe src="/n.html"></iframe></noscript>',
+      '<script>document.write(\'<iframe src="/w.html">\')</script>',
+      '<script src="/real.js" defer></script></body>',
+    ].join('');
+    assert.deepEqual(site.embedsOf(html), ['script ', 'script /real.js']);
+  });
+
+  it('Scenario: Given an attribute value written with character references, when the embeds are listed, then the key holds the value the browser reads, as getAttribute gives it', () => {
+    assert.deepEqual(site.embedsOf('<script src="/a.js?x=1&amp;y=2"></script>'), [
+      'script /a.js?x=1&y=2',
     ]);
   });
 
@@ -567,6 +628,17 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       () => mutations.keepRenamedFrame(new Map([['ui-kernel.js', Buffer.from('x')]])),
       /anchor is gone from ui-kernel\.js/,
     );
+    assert.throws(
+      () => mutations.judgeRawLinkText(new Map([['ui-kernel.js', Buffer.from('FORBID_ATTR: [')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const kernel = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui-kernel.js'));
+    const judged = mutations
+      .judgeRawLinkText(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    assert.match(judged, /ALLOWED_URI_REGEXP: \/\^\/, FORBID_ATTR: \[/);
+    assert.match(judged, /\} else if \(\/\^\\s\*javascript:\/i\.test\(href\)\) \{/);
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);
     const formatted = new Map([
@@ -673,7 +745,8 @@ describe('Feature: the rendering proof pages and options', () => {
     const tone = /#(f5c2bb|96645a|482d28|655a3d|332e21|111914)\b|var\(--(tone-|surface-inset)/i;
     const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'styles.css'), 'utf8');
     const ruleSelectors = parseCss(css)
-      .rules.filter(rule => rule.declarations.some(declaration => tone.test(declaration.value)))
+      .rules.filter(rule => rule.selector !== ':root')
+      .filter(rule => rule.declarations.some(declaration => tone.test(declaration.value)))
       .flatMap(rule => rule.selector.split(/,(?![^(]*\))/))
       .flatMap(selector => {
         const is = /:is\(([^)]*)\)/.exec(selector);
@@ -732,7 +805,50 @@ describe('Feature: the rendering proof pages and options', () => {
       () => parseArgs(['--base', first, '--head', first, '--head-dir', 'x']),
       /pass at most one head: --head <commit> or --head-dir <folder>/,
     );
-    assert.throws(() => headRevision({ head: 'HEAD~5' }, { root: repo }), /cannot be read/);
+    assert.throws(
+      () => headRevision({ head: 'HEAD~5' }, { root: repo }),
+      error =>
+        error instanceof site.BaselineUnreadable &&
+        error.message ===
+          "The head commit 'HEAD~5' cannot be read: git does not have it here " +
+            '(a shallow checkout has no history: fetch it, or pass --head-dir)',
+    );
+  });
+
+  it('Scenario: Given a head the proof cannot read (a commit git lacks, a checkout git refuses for its ownership, a missing folder), when it is read, then the error calls it the head and a missing commit points to --head-dir, while the same failures for the baseline keep their messages', t => {
+    const failing = stderr => () => {
+      const error = new Error('Command failed: git rev-parse');
+      error.stderr = Buffer.from(stderr);
+      throw error;
+    };
+    const missing = failing('fatal: Needed a single revision\n');
+    const read = (rev, git, side) => () => site.readRevision({ rev, root: '/srv/repo', git, side });
+    assert.throws(read('abc123', missing, 'head'), {
+      name: 'BaselineUnreadable',
+      message:
+        "The head commit 'abc123' cannot be read: git does not have it here " +
+        '(a shallow checkout has no history: fetch it, or pass --head-dir)',
+    });
+    assert.throws(read('abc123', missing), {
+      message:
+        "The baseline commit 'abc123' cannot be read: git does not have it here " +
+        '(a shallow checkout has no history: fetch it, or pass --base-dir)',
+    });
+    const ownership = failing(
+      "fatal: detected dubious ownership in repository at '/srv/repo'\n" +
+        '    git config --global --add safe.directory /srv/repo\n',
+    );
+    assert.throws(read('abc123', ownership, 'head'), error =>
+      error.message.startsWith("The head commit 'abc123' cannot be read: git refuses"),
+    );
+    const folder = path.join(temporary(t, 'render-proof-head-dir-'), 'missing');
+    assert.throws(
+      () => headRevision({ headDir: folder }),
+      error =>
+        error instanceof site.BaselineUnreadable &&
+        error.message.startsWith(`The head folder ${folder} cannot be read: ENOENT`),
+    );
+    assert.throws(read('abc123', missing, 'tip'), /side is 'baseline' or 'head'/);
   });
 });
 

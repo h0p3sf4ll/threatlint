@@ -17,8 +17,13 @@ const {
   response,
   settle,
 } = require('./helpers/dom.cjs');
+const { AVIT_INSTANCE, rowsFor } = require('./helpers/hostile-urls.cjs');
 
 const INSTANCE = 'https://acme.service-now.com';
+// The record link fpreview-run.js builds from the instance for AVIT0000001.
+const TEMPLATE =
+  `${INSTANCE}/nav_to.do?uri=sn_vul_app_vulnerable_item.do` +
+  '%3Fsysparm_query%3Dnumber%3DAVIT0000001';
 const HOSTILE = '<img src=x onerror=alert(1)>';
 
 // A copy of the helper in the sibling invariants files; shared helpers are not edited here.
@@ -164,6 +169,35 @@ describe('Feature: AVIT record links in the false-positive run view', () => {
       });
       assert.equal(view.idOf('AVIT0000001').href, 'https://other-host.example/nav_to.do?uri=x');
       assert.equal(view.idOf('AVIT0000001').rel, 'noopener noreferrer');
+    },
+  );
+
+  // Pinned as it is today: a protocol-relative or slash-backslash record URL resolves against the
+  // instance to another host, which the any-host rule above then accepts.
+  it(
+    'Scenario: Given every row of the hostile-URL table as the record URL of an item event ' +
+      'with the instance set, when linked, then the AVIT links to exactly the href the avit ' +
+      'column holds, and stays plain text where the column refuses',
+    () => {
+      for (const row of rowsFor('avit')) {
+        const view = runView(AVIT_INSTANCE);
+        view.run.start({ avits: ['AVIT0000001'], sctasks: [] });
+        view.run.handle({
+          type: 'avit_item',
+          avit: 'AVIT0000001',
+          stage: 'triage',
+          url: row.value,
+        });
+        const id = view.idOf('AVIT0000001');
+        if (!row.avit) {
+          // A refused record URL keeps the link the instance already gave the card.
+          assert.equal(id.getAttribute('href'), TEMPLATE, row.name);
+          continue;
+        }
+        assert.equal(id.tagName, 'A', row.name);
+        assert.equal(id.getAttribute('href'), row.avit, row.name);
+        assert.equal(id.rel, 'noopener noreferrer', row.name);
+      }
     },
   );
 });

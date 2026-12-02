@@ -7,10 +7,8 @@
     sources: [],
     unavailable: [],
     chosen: new Map(),
-    page: 1,
     search: '',
     scanId: null,
-    timer: null,
     loaded: false,
     context: null,
     job: null,
@@ -67,7 +65,7 @@
     [
       ...document.querySelectorAll('#twoshell-sources input[type=checkbox]:checked:not(:disabled)'),
     ].map(input => input.value);
-  const running = () => !!state.timer;
+  const running = () => jobPoller.active;
 
   function controls() {
     const sources = selectedSources();
@@ -201,10 +199,7 @@
         }),
     );
     if (ids.includes(previous)) select.value = previous;
-    if (select.value !== previous) {
-      state.page = 1;
-      void loadRepositories(true);
-    }
+    if (select.value !== previous) void loadRepositories(true);
   }
 
   async function loadSources() {
@@ -254,20 +249,28 @@
     controls();
   }
 
+  // Only the latest page is shown, and the page number moves only when a page is kept. A source
+  // change or a search resets it; More asks for the next page only while the list has more.
+  const repositoryPager = window.ThreatlintPollerPager.createPager();
   async function loadRepositories(reset) {
     const sourceId = $('twoshell-picker-source').value;
     const list = $('twoshell-repositories');
+    if (reset) repositoryPager.reset();
     if (!sourceId || $('twoshell-picker').hidden) return;
     if (reset) {
-      state.page = 1;
       list.replaceChildren(node('li', 'Loading repositories…', 'operations-empty-note'));
+      $('twoshell-more').hidden = true;
     }
     try {
-      const query = new URLSearchParams({ page: String(state.page) });
-      if (state.search) query.set('search', state.search);
-      const result = await request(
-        `/api/scm/connections/${encodeURIComponent(sourceId)}/repositories?${query}`,
-      );
+      const loaded = await repositoryPager.load(!reset, page => {
+        const query = new URLSearchParams({ page: String(page) });
+        if (state.search) query.set('search', state.search);
+        return request(
+          `/api/scm/connections/${encodeURIComponent(sourceId)}/repositories?${query}`,
+        );
+      });
+      if (loaded.stale) return;
+      const result = loaded.payload;
       if (reset) list.replaceChildren();
       const chosen = state.chosen.get(sourceId) || new Set();
       state.chosen.set(sourceId, chosen);
@@ -297,6 +300,7 @@
       }
       if (!list.children.length)
         list.append(node('li', 'No repositories match.', 'operations-empty-note'));
+      repositoryPager.commit(loaded.page, !!result.hasMore);
       $('twoshell-more').hidden = !result.hasMore;
     } catch (error) {
       list.replaceChildren(node('li', error.message, 'operations-empty-note'));
@@ -432,43 +436,56 @@
     return row;
   }
 
-  async function poll() {
-    if (!state.scanId) return;
-    try {
-      const job = await request(`/api/detect-xshell/scans/${encodeURIComponent(state.scanId)}`);
-      renderJob(job);
-      if (job.status === 'running') {
-        status(
-          job.phase === 'analysing'
-            ? `${PHASE_LABEL.analysing} the files from ${job.summary?.collected ?? '…'} repository branches.`
-            : `${PHASE_LABEL.collecting}… ${job.progress.done} of ${job.progress.total || '…'} repository branches.`,
-          'busy',
-        );
-        return;
-      }
-      clearInterval(state.timer);
-      state.timer = null;
-      if (job.status === 'completed') {
-        const report = job.reports?.[0];
-        const gaps = job.summary?.errors
-          ? ` ${job.summary.errors} branch${job.summary.errors === 1 ? '' : 'es'} could not be read; the report lists them as coverage gaps.`
-          : '';
-        if (!report)
-          status(job.note || 'Nothing was sent to the model.', job.summary?.errors ? 'error' : '');
-        else
-          status(
-            report.findingCount
-              ? `The model's report has ${report.findingCount} finding${report.findingCount === 1 ? '' : 's'}${report.topSeverity ? `, highest ${report.topSeverity}` : ''}. Open the report for upgrade paths.${gaps}`
-              : `The model's report has no findings. Open it to check its coverage notes.${gaps}`,
-            report.findingCount || gaps ? 'error' : '',
-          );
-      } else status(job.error || `Review ${job.status}.`, 'error');
-    } catch (error) {
-      clearInterval(state.timer);
-      state.timer = null;
-      status(error.message, 'error');
+  const scanUrl = () => `/api/detect-xshell/scans/${encodeURIComponent(state.scanId)}`;
+  /** Shows one poll answer; true while the scan is still running. */
+  function showJob(job) {
+    renderJob(job);
+    if (job.status === 'running') {
+      status(
+        job.phase === 'analysing'
+          ? `${PHASE_LABEL.analysing} the files from ${job.summary?.collected ?? '…'} repository branches.`
+          : `${PHASE_LABEL.collecting}… ${job.progress.done} of ${job.progress.total || '…'} repository branches.`,
+        'busy',
+      );
+      return true;
     }
-    controls();
+    if (job.status === 'completed') {
+      const report = job.reports?.[0];
+      const gaps = job.summary?.errors
+        ? ` ${job.summary.errors} branch${job.summary.errors === 1 ? '' : 'es'} could not be read; the report lists them as coverage gaps.`
+        : '';
+      if (!report)
+        status(job.note || 'Nothing was sent to the model.', job.summary?.errors ? 'error' : '');
+      else
+        status(
+          report.findingCount
+            ? `The model's report has ${report.findingCount} finding${report.findingCount === 1 ? '' : 's'}${report.topSeverity ? `, highest ${report.topSeverity}` : ''}. Open the report for upgrade paths.${gaps}`
+            : `The model's report has no findings. Open it to check its coverage notes.${gaps}`,
+          report.findingCount || gaps ? 'error' : '',
+        );
+    } else status(job.error || `Review ${job.status}.`, 'error');
+    return false;
+  }
+  // One poll at a time: the next one leaves 1.5 s after each answer while the scan runs.
+  const jobPoller = window.ThreatlintPollerPager.createPoller({
+    request: () => request(scanUrl()),
+    onResult: job => (showJob(job) ? 1500 : null),
+    onError(error) {
+      status(error.message, 'error');
+      return null;
+    },
+    onSettle: () => {
+      if (!jobPoller.active) controls();
+    },
+  });
+  /** A finished scan shown when the view opens is read once, not polled. */
+  async function pollOnce() {
+    try {
+      if (!showJob(await request(scanUrl()))) controls();
+    } catch (error) {
+      status(error.message, 'error');
+      controls();
+    }
   }
 
   async function start(event) {
@@ -478,10 +495,8 @@
       status('Starting the scan…', 'busy');
       const { id } = await request('/api/detect-xshell/scans', selection());
       state.scanId = id;
-      clearInterval(state.timer);
-      state.timer = setInterval(() => void poll(), 1500);
+      jobPoller.start(0);
       controls();
-      await poll();
     } catch (error) {
       status(error.message, 'error');
       controls();
@@ -524,11 +539,8 @@
       const latest = Array.isArray(jobs) ? jobs[0] : null;
       if (!latest || state.scanId) return;
       state.scanId = latest.id;
-      if (latest.status === 'running') {
-        clearInterval(state.timer);
-        state.timer = setInterval(() => void poll(), 1500);
-      }
-      await poll();
+      if (latest.status === 'running') jobPoller.start(0);
+      else await pollOnce();
     } catch {
       /* No retained scans yet. */
     }
@@ -565,8 +577,7 @@
       }
     });
     $('twoshell-more').addEventListener('click', () => {
-      state.page += 1;
-      void loadRepositories(false);
+      if (repositoryPager.hasMore) void loadRepositories(false);
     });
     $('twoshell-cancel').addEventListener('click', async () => {
       if (!state.scanId) return;
