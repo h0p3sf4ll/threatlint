@@ -47,6 +47,21 @@ async function capturingRejections(boot) {
   }
 }
 
+/**
+ * The boot stopped on `file`: the status reads Unavailable, the summary names the file, one
+ * console error holds the same sentence, and nothing was requested, opened, wired or left rejected.
+ */
+function assertBootRefused({ f, reasons }, file) {
+  const sentence = `Workbench could not initialize: ${file} did not load. Reload the page.`;
+  assert.equal(f.node('connection-status').textContent, 'Unavailable');
+  assert.equal(f.node('run-summary').textContent, sentence);
+  assert.deepEqual(f.errors, [sentence]);
+  assert.deepEqual(reasons, []);
+  assert.deepEqual(f.timeline, []);
+  assert.deepEqual(f.registrations, []);
+  assert.equal(f.sockets.length, 0);
+}
+
 describe('Feature: the shell boots in a fixed order and opens the runner socket last', () => {
   it(
     'Scenario: Given a reviewer with a remembered workspace, when the page boots, then the ' +
@@ -115,47 +130,36 @@ describe('Feature: the shell stops before any request when its profile or storag
   for (const file of scriptsBeforeApp().filter(name => /^workbench-[a-z-]+\.js$/.test(name))) {
     it(
       `Scenario: Given ${file} did not load, when the page boots, then one visible failure ` +
-        'names it, and nothing is requested, opened or wired and no promise is left rejected',
+        'names it, one console error says the same, and nothing is requested, opened or wired ' +
+        'and no promise is left rejected',
       async () => {
-        const { f, reasons } = await capturingRejections(() => bootReviewer({ without: [file] }));
-        assert.equal(f.node('connection-status').textContent, 'Unavailable');
-        assert.equal(
-          f.node('run-summary').textContent,
-          `Workbench could not initialize: ${file} did not load. Reload the page.`,
-        );
-        assert.deepEqual(reasons, []);
-        assert.deepEqual(f.timeline, []);
-        assert.deepEqual(f.registrations, []);
+        assertBootRefused(await capturingRejections(() => bootReviewer({ without: [file] })), file);
       },
     );
   }
 
   it(
-    'Scenario: Given ui-kernel.js did not load, when the page boots, then the status lines stay ' +
-      'empty, nothing is requested, opened or wired, and the boot rejects with a TypeError',
+    'Scenario: Given ui-kernel.js did not load, when the page boots, then one visible failure ' +
+      'names it, one console error says the same, and nothing is requested, opened or wired ' +
+      'and no promise is left rejected',
     async () => {
-      const { f, reasons } = await capturingRejections(() =>
-        bootReviewer({ beforeShell: window => delete window.ThreatlintKernel }),
+      assertBootRefused(
+        await capturingRejections(() =>
+          bootReviewer({ beforeShell: window => delete window.ThreatlintKernel }),
+        ),
+        'ui-kernel.js',
       );
-      assert.equal(f.node('connection-status').textContent, '');
-      assert.equal(f.node('run-summary').textContent, '');
-      assert.equal(reasons.length, 1);
-      assert.match(String(reasons[0]), /^TypeError: .*ThreatlintKernel/);
-      assert.deepEqual(f.errors, []);
-      assert.deepEqual(f.timeline, []);
-      assert.deepEqual(f.registrations, []);
-      assert.equal(f.sockets.length, 0);
     },
   );
 
   for (const file of scriptsBeforeApp().filter(name => /^workbench-[a-z-]+\.js$/.test(name))) {
     it(
       `Scenario: Given ${file} registered its namespace without its factory, when the page ` +
-        'boots, then the status lines stay empty, nothing is requested, opened or wired, and ' +
-        'the boot rejects with a TypeError naming the factory',
+        'boots, then one visible failure names it, one console error says the same, and ' +
+        'nothing is requested, opened or wired and no promise is left rejected',
       async () => {
         const namespace = shellNamespace(file);
-        const { f, reasons } = await capturingRejections(() =>
+        const booted = await capturingRejections(() =>
           bootReviewer({
             without: [file],
             beforeShell: window => {
@@ -163,14 +167,7 @@ describe('Feature: the shell stops before any request when its profile or storag
             },
           }),
         );
-        assert.equal(f.node('connection-status').textContent, '');
-        assert.equal(f.node('run-summary').textContent, '');
-        assert.equal(reasons.length, 1);
-        assert.match(String(reasons[0]), /^TypeError: .*\.create[A-Z]\w* is not a function$/);
-        assert.deepEqual(f.errors, []);
-        assert.deepEqual(f.timeline, []);
-        assert.deepEqual(f.registrations, []);
-        assert.equal(f.sockets.length, 0);
+        assertBootRefused(booted, file);
       },
     );
   }

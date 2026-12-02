@@ -450,8 +450,14 @@ group 4, immediately before `/app.js`:
   `no-undef` proves each dependency list, and
   `web/tests/ui-workbench-architecture.test.cjs` checks the shape, the
   namespace, the free names and the load order.
-- If a module does not load, boot stops with one visible failure ("Workbench
-  could not initialize: <file> did not load") before anything is requested.
+- boot() looks up `ui-kernel.js` and every entry of app.js's `MODULES`
+  (namespace, factory, file) before it creates anything. If one did not load,
+  or a module's namespace lacks its factory, boot stops with one visible
+  failure ("Workbench could not initialize: <file> did not load") and one
+  console error with the same sentence, before anything is requested. A new
+  module needs its `MODULES` entry:
+  `web/tests/ui-workbench-architecture.test.cjs` compares that list with the
+  modules index.html loads, in both directions.
 - The fake-DOM suites load the shell through
   `web/tests/helpers/shell-loader.cjs`, in index.html's order;
   `web/tests/ui-workbench-modules.test.cjs` specifies each factory on its

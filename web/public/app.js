@@ -7,11 +7,18 @@
 // settings, false-positive actions, and the report library and reader (workbench-*.js). See
 // docs/development.md, "The Workbench shell and its modules", for what each owns and receives.
 (createWorkbench => {
-  // The shell's modules, which index.html loads just before app.js: [namespace, file].
+  // What boot() looks up before it creates anything, as [namespace, function it holds, file]: the
+  // kernel, which createWorkbench binds as its first statement, and the shell's modules, which
+  // index.html loads just before app.js.
+  const KERNEL = ['ThreatlintKernel', 'el', 'ui-kernel.js'];
   const MODULES = [
-    ['ThreatlintWorkbenchIntegrationSettings', 'workbench-integration-settings.js'],
-    ['ThreatlintWorkbenchFalsePositives', 'workbench-false-positives.js'],
-    ['ThreatlintWorkbenchReports', 'workbench-reports.js'],
+    [
+      'ThreatlintWorkbenchIntegrationSettings',
+      'createIntegrationSettings',
+      'workbench-integration-settings.js',
+    ],
+    ['ThreatlintWorkbenchFalsePositives', 'createFalsePositives', 'workbench-false-positives.js'],
+    ['ThreatlintWorkbenchReports', 'createReports', 'workbench-reports.js'],
   ];
   async function boot(env) {
     const $ = id => env.document.getElementById(id);
@@ -22,12 +29,16 @@
       $('run-summary').textContent = error.message;
       return;
     }
-    // A module that did not load (missing, blocked) stops the boot visibly, before anything runs.
-    const missing = MODULES.filter(([namespace]) => !env.window[namespace]).map(([, file]) => file);
+    // A script that did not load (missing, blocked), or a module of another shape (its namespace
+    // without its factory), stops the boot visibly, once, before anything runs.
+    const missing = [KERNEL, ...MODULES]
+      .filter(([namespace, name]) => typeof env.window[namespace]?.[name] !== 'function')
+      .map(([, , file]) => file);
     if (missing.length) {
+      const reason = `Workbench could not initialize: ${missing.join(', ')} did not load. Reload the page.`;
       $('connection-status').textContent = 'Unavailable';
-      $('run-summary').textContent =
-        `Workbench could not initialize: ${missing.join(', ')} did not load. Reload the page.`;
+      $('run-summary').textContent = reason;
+      console.error(reason);
       return;
     }
     createWorkbench(env).start();

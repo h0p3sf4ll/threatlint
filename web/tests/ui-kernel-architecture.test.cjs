@@ -8,7 +8,8 @@
 // request resolves the profile's transport when it is made, and nothing captures the profile at
 // load except the sites CAPTURES lists by name. Kernel: ui-kernel.js assigns one frozen
 // window.ThreatlintKernel without fetch, and every script that uses it binds it first, once, by
-// that name, and loads after it. URL sinks: every place a script sets href, src, poster, srcset,
+// that name, and loads after it; the name is written as a string only in app.js's KERNEL entry,
+// which boot() uses to test that the kernel loaded before createWorkbench binds it. URL sinks: every place a script sets href, src, poster, srcset,
 // formAction or ping, sets one with setAttribute or Object.assign, opens a window or moves
 // location is listed in URL_SINKS for its file with why its URL is safe, so a problem names the
 // file and line of a new sink. A step that moves a sink or a request edits the table in the same
@@ -562,6 +563,25 @@ describe('Feature: the kernel is one frozen namespace that scripts bind first an
       kernelRules(KERNEL, kernel('Object.freeze({ fetch })')).problems.join('\n'),
       /must not hold a function named fetch/,
     );
+  });
+
+  it("Scenario: Given every script in web/public, when its string literals are read, then 'ThreatlintKernel' is written only once, as the namespace of app.js's KERNEL entry, the presence test boot() makes before createWorkbench binds the kernel", () => {
+    const sites = [];
+    for (const file of scripts()) {
+      walk(parse(read(file)), (node, ancestors) => {
+        if (node.type !== 'Literal' || node.value !== 'ThreatlintKernel') return;
+        const list = ancestors.at(-1);
+        const declarator = ancestors.at(-2);
+        const entry =
+          list?.type === 'ArrayExpression' &&
+          list.elements[0] === node &&
+          declarator?.type === 'VariableDeclarator' &&
+          declarator.id.name === 'KERNEL';
+        sites.push(`${file}:${node.loc.start.line}${entry ? ' KERNEL' : ''}`);
+      });
+    }
+    assert.equal(sites.length, 1, sites.join(', '));
+    assert.match(sites[0], /^app\.js:\d+ KERNEL$/);
   });
 });
 

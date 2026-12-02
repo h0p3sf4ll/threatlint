@@ -49,6 +49,11 @@ const modulesListed = () => scriptsBeforeApp().filter(name => MODULE.test(name))
  * anything: the first and the last string of each entry, read from the source with acorn.
  */
 function shellModules(source = publicSource('app.js')) {
+  return shellModuleEntries(source).map(strings => [strings[0], strings.at(-1)]);
+}
+
+/** Every entry of app.js's MODULES as the list of its strings. */
+function shellModuleEntries(source) {
   const lists = [];
   const visit = node => {
     if (node.type === 'VariableDeclarator' && node.id.name === 'MODULES') lists.push(node.init);
@@ -62,10 +67,7 @@ function shellModules(source = publicSource('app.js')) {
   visit(acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'script' }));
   assert.equal(lists.length, 1, 'app.js declares MODULES once');
   assert.equal(lists[0]?.type, 'ArrayExpression', 'MODULES is an array literal');
-  return lists[0].elements.map(entry => {
-    const strings = entry.elements.map(item => item.value);
-    return [strings[0], strings.at(-1)];
-  });
+  return lists[0].elements.map(entry => entry.elements.map(item => item.value));
 }
 
 /** Free names of a script as ESLint's no-undef sees them with no globals: [{ name, line, column }]. */
@@ -364,6 +366,18 @@ describe('Feature: index.html loads every shell module directly before app.js', 
         );
       }
       assert.deepEqual(checked, listed);
+    },
+  );
+
+  it(
+    "Scenario: Given app.js's MODULES, when each entry is read, then it names its module's " +
+      'namespace, the factory boot() requires that namespace to hold, and its file',
+    () => {
+      for (const entry of shellModuleEntries(publicSource('app.js'))) {
+        const file = entry.at(-1);
+        const { namespace, factory } = namesFor(file);
+        assert.deepEqual(entry, [namespace, factory, file]);
+      }
     },
   );
 
