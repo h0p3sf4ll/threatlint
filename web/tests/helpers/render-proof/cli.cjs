@@ -745,7 +745,7 @@ async function main(argv = process.argv.slice(2)) {
     print(summary);
     return summary.same && summary.invariantProblems.length === 0 && !summary.endedByHandle ? 0 : 1;
   } catch (error) {
-    if (error instanceof UsageError || error instanceof site.BaselineUnreadable) {
+    if (error instanceof UsageError || error instanceof site.RevisionUnreadable) {
       process.stderr.write(`render-proof: ${error.message}\n`);
       return 2;
     }

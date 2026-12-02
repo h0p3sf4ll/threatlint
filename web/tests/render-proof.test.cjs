@@ -94,7 +94,7 @@ describe('Feature: the rendering proof reads a baseline only from an explicit co
     assert.throws(
       () => site.readRevision({ rev: 'HEAD~1', root: repo }),
       error =>
-        error instanceof site.BaselineUnreadable &&
+        error instanceof site.RevisionUnreadable &&
         /The baseline commit 'HEAD~1' cannot be read: git does not have it here/.test(
           error.message,
         ),
@@ -115,7 +115,7 @@ describe('Feature: the rendering proof reads a baseline only from an explicit co
     assert.throws(
       () => site.readRevision({ rev: 'abc123', root: '/srv/repo', git: ownership }),
       error =>
-        error instanceof site.BaselineUnreadable &&
+        error instanceof site.RevisionUnreadable &&
         error.message.startsWith("The baseline commit 'abc123' cannot be read: git refuses") &&
         /runs git without your global git configuration/.test(error.message) &&
         /safe\.directory/.test(error.message) &&
@@ -868,7 +868,7 @@ describe('Feature: the rendering proof pages and options', () => {
     assert.throws(
       () => headRevision({ head: 'HEAD~5' }, { root: repo }),
       error =>
-        error instanceof site.BaselineUnreadable &&
+        error instanceof site.RevisionUnreadable &&
         error.message ===
           "The head commit 'HEAD~5' cannot be read: git does not have it here " +
             '(a shallow checkout has no history: fetch it, or pass --head-dir)',
@@ -884,7 +884,7 @@ describe('Feature: the rendering proof pages and options', () => {
     const missing = failing('fatal: Needed a single revision\n');
     const read = (rev, git, side) => () => site.readRevision({ rev, root: '/srv/repo', git, side });
     assert.throws(read('abc123', missing, 'head'), {
-      name: 'BaselineUnreadable',
+      name: 'RevisionUnreadable',
       message:
         "The head commit 'abc123' cannot be read: git does not have it here " +
         '(a shallow checkout has no history: fetch it, or pass --head-dir)',
@@ -905,7 +905,7 @@ describe('Feature: the rendering proof pages and options', () => {
     assert.throws(
       () => headRevision({ headDir: folder }),
       error =>
-        error instanceof site.BaselineUnreadable &&
+        error instanceof site.RevisionUnreadable &&
         error.message.startsWith(`The head folder ${folder} cannot be read: ENOENT`),
     );
     assert.throws(read('abc123', missing, 'tip'), /side is 'baseline' or 'head'/);
