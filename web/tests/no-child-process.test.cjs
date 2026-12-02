@@ -1627,7 +1627,7 @@ describe('Feature: the environment an allowed git starts with', () => {
     });
   });
 
-  it("Scenario: Given GIT_DIR, GIT_WORK_TREE and GIT_ASKPASS inherited by the root of a run when a followed node child started in another repository runs git then (Defect, pinned as it is today:) a GIT_DIR or GIT_ASKPASS the test gave the child counts as inherited, so git works on the child's working folder", t => {
+  it("Scenario: Given GIT_DIR, GIT_WORK_TREE and GIT_ASKPASS inherited by the root of a run when a followed node child started in another repository runs git then git works on the repository the test gave the child, the root's inherited values are still removed, and a GIT_ASKPASS the test gave the child is refused", t => {
     // Stand-in repositories in this test's own temporary folder: 'inherited' plays the
     // developer's real repository, 'chosen' the one the test points the child's GIT_DIR at, and
     // 'cwd' the child's working folder (in the suite, web/ inside the real checkout). Only git
@@ -1673,10 +1673,10 @@ describe('Feature: the environment an allowed git starts with', () => {
     );
     assert.equal(run.status, 0, run.stderr);
     assert.deepEqual(run.result, {
-      chosen: { refused: [], marker: 'cwd' },
+      chosen: { refused: [], marker: 'chosen' },
       copy: { refused: [], marker: 'cwd' },
-      askpass: { refused: [], marker: 'cwd' },
-      named: { refused: [], marker: 'cwd' },
+      askpass: { refused: ['git'], marker: null },
+      named: { refused: [], marker: 'chosen' },
       refusals: 0,
     });
   });

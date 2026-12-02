@@ -20,7 +20,7 @@
  * which git accepts as the option, and a short one anywhere in a bundle such as -qS. Its
  * environment is judged too: one that sets GIT_CONFIG_PARAMETERS, GIT_EXEC_PATH, GIT_SSH,
  * GIT_SSH_COMMAND, GIT_EXTERNAL_DIFF or GIT_ASKPASS (not empty) is refused, unless the value is
- * inherited unchanged from the environment the guard started in (an editor's GIT_ASKPASS in a
+ * inherited unchanged from the environment the run started in (an editor's GIT_ASKPASS in a
  * developer's terminal), which is removed from the git's env instead; so is a GIT_CONFIG_KEY_n
  * that names such a key, and a shell string that sets one of these or the guard's own variables in
  * front of git (GIT_PAGER=less git log).
@@ -33,9 +33,11 @@
  * developer's hooks, signing, fsmonitor, editor and credential helpers never run in a test. It
  * also starts without GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY,
  * GIT_ALTERNATE_OBJECT_DIRECTORIES, GIT_COMMON_DIR, GIT_NAMESPACE and GIT_PREFIX where the value
- * is inherited unchanged from the environment the guard started in (a git hook that runs the
+ * is inherited unchanged from the environment the run started in (a git hook that runs the
  * suite sets them to the developer's real repository); a value the call or the test set itself
- * stays, so a git never works on a repository the run did not choose.
+ * stays, so a git never works on a repository the run did not choose. The environment the run
+ * started in is the root's: a node child the guard follows judges by the values the root hands
+ * down (gitStartValues), not by its own start environment, which holds what the test gave it.
  *
  * This reaches the code under test's own git too, on purpose: what git starts (a hook, fsmonitor,
  * gpg, an editor, a credential helper) is invisible to the guard and the developer's
@@ -75,7 +77,7 @@ const GIT_NEUTRAL_CONFIG = Object.freeze([
   ['tag.gpgSign', 'false'],
 ]);
 // Variables that make git run a program. A git whose env sets one (not empty) is refused; the same
-// value inherited unchanged from the environment the guard started in (a developer's terminal, such
+// value inherited unchanged from the environment the run started in (a developer's terminal, such
 // as an editor's GIT_ASKPASS) is removed from the git's env instead.
 const GIT_RUNNER_ENV = [
   'GIT_CONFIG_PARAMETERS',
@@ -87,7 +89,7 @@ const GIT_RUNNER_ENV = [
 ];
 // Variables that point git at a repository whatever its working folder. Inherited from a git hook
 // (or any tool that runs the suite with them set) they name the developer's real repository, so
-// each one whose value is inherited unchanged from the environment the guard started in is
+// each one whose value is inherited unchanged from the environment the run started in is
 // removed from an allowed git's env; a value the call or the test set itself stays.
 const GIT_LOCATION_ENV = [
   'GIT_DIR',
@@ -299,12 +301,24 @@ function neutralGit(get) {
     ...config,
   };
 }
+/**
+ * The runner and repository-location variables an environment sets, read through get, as a plain
+ * object of name and value: what the run started with, against which gitEnvProblem and
+ * gitEnvChanges judge a call's env.
+ */
+function gitStartValues(get) {
+  return Object.fromEntries(
+    [...GIT_RUNNER_ENV, ...GIT_LOCATION_ENV]
+      .map(name => [name, get(name)])
+      .filter(([, value]) => typeof value === 'string'),
+  );
+}
 /** The GIT_RUNNER_ENV variables to take out of an allowed git's env: those set and not empty. */
 const runnersIn = get => GIT_RUNNER_ENV.filter(name => get(name) !== undefined && get(name) !== '');
 
 /**
  * Why an allowed git's env, or the NAME=value words a shell puts before it, could make it run a
- * program. view and startEnv read the call's env and the environment the guard started in (a
+ * program. view and startEnv read the call's env and the environment the run started in (a
  * runner variable inherited unchanged from it is removed from git's env instead of refused).
  */
 function gitEnvProblem(view, startEnv, prefix = {}) {
@@ -332,7 +346,7 @@ function gitEnvProblem(view, startEnv, prefix = {}) {
 
 /**
  * How an allowed git's env changes before it starts, read through get (the call's env) and
- * startEnv (the environment the guard started in): remove names the runner variables, which
+ * startEnv (the environment the run started in): remove names the runner variables, which
  * gitEnvProblem has already found inherited, and the repository-location variables inherited
  * unchanged; set is the neutral configuration (neutralGit).
  */
@@ -343,4 +357,4 @@ function gitEnvChanges(get, startEnv) {
   return { remove: [...runnersIn(get), ...inherited], set: neutralGit(get) };
 }
 
-module.exports = { gitProblem, gitEnvProblem, gitEnvChanges, neutralGit };
+module.exports = { gitProblem, gitEnvProblem, gitEnvChanges, gitStartValues, neutralGit };

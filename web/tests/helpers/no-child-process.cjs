@@ -79,14 +79,16 @@
  * every node process the run starts: it adds --require <its absolute path> to NODE_OPTIONS, in
  * process.env and in any env a call passes itself, so spawn('node', ['cli.js']), execFile(
  * process.execPath, ...), a fork given execArgv: [] and a node started by a shell all load it with
- * the default list. It makes a relative --require in process.execArgv absolute, so a fork with
- * another cwd finds its preloads. A guarded child hands the refusals it still holds at exit to the
- * root of the run through the file named in THREATLINT_TEST_PROCESS_REFUSALS, and the root reports
- * them with its own and exits non-zero, even when the code under test ignored the child's exit code;
- * takeRefusals() in the root takes them too. The one exception is a call whose own env sets
- * THREATLINT_TEST_PROCESS_REFUSALS to 'own-run': that node child is not followed, must load the
- * guard itself and is the root of a run of its own, judged by its exit code. Only the guard's own
- * tests use it, to see how a fresh run behaves.
+ * the default list. It hands such a child the GIT_* values the root started with, in
+ * THREATLINT_TEST_PROCESS_GIT_START, so an allowed git there loses only what the run inherited
+ * (git-policy.cjs), never a GIT_DIR the test gave the child. It makes a relative --require in
+ * process.execArgv absolute, so a fork with another cwd finds its preloads. A guarded child hands
+ * the refusals it still holds at exit to the root of the run through the file named in
+ * THREATLINT_TEST_PROCESS_REFUSALS, and the root reports them with its own and exits non-zero, even
+ * when the code under test ignored the child's exit code; takeRefusals() in the root takes them too.
+ * The one exception is a call whose own env sets THREATLINT_TEST_PROCESS_REFUSALS to 'own-run':
+ * that node child is not followed, must load the guard itself and is the root of a run of its own,
+ * judged by its exit code. Only the guard's own tests use it, to see how a fresh run behaves.
  *
  * Not covered:
  * - non-node grandchildren: an allowed program that starts another one (git running a hook, a
@@ -104,7 +106,7 @@ const path = require('node:path');
 const util = require('node:util');
 const { programName, isAbsoluteEntry } = require('./program-name.cjs');
 const { analyse, programsOf } = require('./shell-words.cjs');
-const { gitProblem, gitEnvProblem, gitEnvChanges } = require('./git-policy.cjs');
+const { gitProblem, gitEnvProblem, gitEnvChanges, gitStartValues } = require('./git-policy.cjs');
 
 const REFUSALS_ENV = 'THREATLINT_TEST_PROCESS_REFUSALS';
 // Quoted as NODE_OPTIONS reads it: double quotes, with backslashes escaped.
@@ -145,6 +147,9 @@ const PERMIT_ENV = 'THREATLINT_TEST_PROCESS_ALLOW';
 // The one that carries the real path of the root's temporary folder to them, always the guard's
 // own value, never a call's.
 const TEMP_ENV = 'THREATLINT_TEST_PROCESS_TEMP';
+// The one that carries the GIT_* values the root started with to them (JSON, gitStartValues), the
+// same way: always the guard's own value, never a call's.
+const GIT_START_ENV = 'THREATLINT_TEST_PROCESS_GIT_START';
 // A call's env with this value for the refusals variable starts a node child the guard does not
 // follow: it must load the guard itself and is the root of a run of its own (the guard's tests).
 const OWN_RUN = 'own-run';
@@ -247,6 +252,16 @@ function acceptedPermits(text) {
     return Array.isArray(entries) ? entries.filter(entry => permitProblem(entry) === null) : [];
   } catch {
     return [];
+  }
+}
+
+/** The GIT_* values the root handed down in THREATLINT_TEST_PROCESS_GIT_START (a JSON object). */
+function handedDownGitStart(text) {
+  try {
+    const values = JSON.parse(text);
+    return values && typeof values === 'object' && !Array.isArray(values) ? values : {};
+  } catch {
+    return {};
   }
 }
 
@@ -454,6 +469,20 @@ function install() {
   const permitted = acceptedPermits(process.env[PERMIT_ENV]);
   allow.push(...permitted);
   const permitText = () => JSON.stringify(permitted);
+  // The environment the run started in: a runner or repository-location variable a call's env
+  // still carries unchanged from it is the developer's terminal or hook speaking, not the test, so
+  // it is removed from an allowed git's env (a runner variable the test set is refused instead).
+  // Only the root decides it, from its own environment; a node process the guard follows takes
+  // the root's values, handed down in GIT_START_ENV, because its own start environment already
+  // holds what the test gave it (a GIT_DIR naming the test's fixture). None handed down: nothing
+  // counts as inherited.
+  const startValues = gitStartValues(
+    envView(inherited ? handedDownGitStart(process.env[GIT_START_ENV]) : process.env).get,
+  );
+  const startEnv = envView(startValues);
+  const gitStartText = JSON.stringify(startValues);
+  if (follow) process.env[GIT_START_ENV] = gitStartText;
+  else if (!inherited) delete process.env[GIT_START_ENV];
 
   const followEnv = env =>
     env[REFUSALS_ENV] === OWN_RUN
@@ -463,6 +492,7 @@ function install() {
           NODE_OPTIONS: withGuardOption(env.NODE_OPTIONS),
           [REFUSALS_ENV]: refusalsFile,
           [TEMP_ENV]: temporaryFolder() ?? '',
+          [GIT_START_ENV]: gitStartText,
           ...(permitted.length ? { [PERMIT_ENV]: permitText() } : {}),
         };
   /** Node's envPairs ('NAME=value' strings): read, or set through value(current). */
@@ -497,6 +527,7 @@ function install() {
     set('NODE_OPTIONS', withGuardOption);
     set(REFUSALS_ENV, () => refusalsFile);
     set(TEMP_ENV, () => temporaryFolder() ?? '');
+    set(GIT_START_ENV, () => gitStartText);
     if (permitted.length) set(PERMIT_ENV, permitText);
   }
   /** Gives an allowed git started through Node's envPairs the environment git-policy.cjs decides. */
@@ -506,10 +537,6 @@ function install() {
     for (const name of changes.remove) remove(name);
     for (const [name, value] of Object.entries(changes.set)) set(name, () => value);
   }
-  // The environment the guard started in: a runner or repository-location variable inherited
-  // unchanged from it is the developer's terminal or hook speaking, not the test, so it is removed
-  // from an allowed git's env (a runner variable the test set is refused instead).
-  const startEnv = envView({ ...process.env });
 
   /**
    * What the guard would decide for a call, without recording or starting anything. env is the
