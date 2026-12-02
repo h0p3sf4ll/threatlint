@@ -122,24 +122,24 @@
     return el('span', `scm-provider-mark${variant}`, label);
   }
   const HTTPS_SERVER_URL = /^https:\/\/[^\s/?#@]+(?:\/[^\s?#]*)?$/i;
-  // The connect form's optional fields, in the order they are checked and sent, with the request
-  // field each is sent as. Only the organization and base-URL fields are reworded per provider; a
-  // hidden one keeps the wording of the provider named by hiddenWording. The email field's label
-  // (which holds a hint span), note, placeholder and required attribute stay as index.html writes
-  // them.
+  // The connect form's per-provider fields, in the order they are checked and sent, with the
+  // request field each is sent as (requestField). Only the organization and base-URL fields are
+  // reworded per provider; a hidden one keeps the wording of the provider named by hiddenWording.
+  // The email field's label (which holds a hint span), note, placeholder and required attribute
+  // stay as index.html writes them.
   const SOURCE_FORM_FIELDS = [
     {
       id: 'scm-organization',
-      body: 'organization',
+      requestField: 'organization',
       container: 'scm-organization-field',
       label: 'scm-organization-label',
       note: 'scm-organization-note',
       hiddenWording: 'azure-devops',
     },
-    { id: 'scm-email', body: 'email', container: 'scm-email-field' },
+    { id: 'scm-email', requestField: 'email', container: 'scm-email-field' },
     {
       id: 'scm-base-url',
-      body: 'baseUrl',
+      requestField: 'baseUrl',
       container: 'scm-base-url-field',
       label: 'scm-base-url-label',
       note: 'scm-base-url-note',
@@ -253,7 +253,7 @@
     // The request carries provider and token, then each used, non-empty field in form order.
     const entered = fields
       .filter(({ value }) => value)
-      .map(({ slot, value }) => [slot.body, value]);
+      .map(({ slot, value }) => [slot.requestField, value]);
     scm.connecting = true;
     $('scm-token').value = '';
     syncSourceControls();
