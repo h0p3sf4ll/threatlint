@@ -358,7 +358,7 @@
         "$passThrough": "The import job as the server returned it: { id, status, sessionId, reportId, ... }."
       },
       "bubbles": false,
-      "repeats": "Once per rendered import result.",
+      "repeats": "Once per rendered import result, that is once per finished answer for the followed job. Following the job already followed replaces its poll, so a finished import is no longer published twice.",
       "untrusted": ["the whole job"],
       "pinnedBy": ["ui-operations-satellites-invariants.test.cjs"]
     },

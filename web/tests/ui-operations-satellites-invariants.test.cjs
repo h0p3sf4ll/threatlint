@@ -1399,7 +1399,8 @@ function scanImportPage(table = [], globals = {}) {
       batchOptions: () => ({}),
     },
   });
-  loadPublicScript('scan-import.js', {
+  // scan-import.js follows a job through poller-pager.js, loaded first as on the page.
+  const context = loadPublicScript('poller-pager.js', {
     document,
     window,
     fetch,
@@ -1408,6 +1409,7 @@ function scanImportPage(table = [], globals = {}) {
     ...fakeTimers(),
     ...globals,
   });
+  loadPublicScript('scan-import.js', context);
   const post = async ticket => {
     node('scanimport-snow-avit').value = ticket;
     node('scanimport-snow-form').dispatchEvent(new Event('submit', { cancelable: true }));
@@ -1748,8 +1750,8 @@ describe('Feature: a scan import is followed until it ends', () => {
   );
 
   it(
-    'Scenario: Defect, pinned as it is today: Given a poll in flight, when the same job is ' +
-      'followed again, then two chains poll it and threatlint:scanimport-job fires twice',
+    'Scenario: Given a poll in flight, when the same job is followed again, then one chain ' +
+      'polls it, the superseded answer is dropped and threatlint:scanimport-job fires once',
     async () => {
       const job = await importPolling();
       job.follow();
@@ -1760,14 +1762,13 @@ describe('Feature: a scan import is followed until it ends', () => {
       job.answers[0].resolve(importAnswer('parsing'));
       job.answers[1].resolve(importAnswer('parsing'));
       await settle(4);
-      assert.deepEqual(job.timers.list(), ['timeout 1000', 'timeout 1000']);
+      assert.deepEqual(job.timers.list(), ['timeout 1000']);
       job.timers.fire();
       await settle(2);
-      assert.equal(job.polls(), 4);
+      assert.equal(job.polls(), 3);
       job.answers[2].resolve(importAnswer('done', { counts: { total: 0 } }));
-      job.answers[3].resolve(importAnswer('done', { counts: { total: 0 } }));
       await settle(6);
-      assert.equal(job.published.length, 2);
+      assert.equal(job.published.length, 1);
       assert.deepEqual(job.timers.list(), []);
     },
   );
@@ -1790,8 +1791,8 @@ describe('Feature: a scan import is followed until it ends', () => {
   );
 
   it(
-    'Scenario: Given a poll answer that makes the render throw, then polling stops and the ' +
-      'status text is unchanged, the failure surfacing as an unhandled rejection',
+    'Scenario: Given a poll answer that makes the render throw, then polling stops, the ' +
+      'status text is unchanged and nothing goes unhandled',
     async () => {
       let job;
       const unhandled = await collectUnhandledRejections(async () => {
@@ -1805,8 +1806,7 @@ describe('Feature: a scan import is followed until it ends', () => {
       assert.equal(job.polls(), 1);
       assert.deepEqual(job.timers.list(), []);
       assert.equal(job.status(), 'Queued. The runner starts it shortly.');
-      assert.equal(unhandled.length, 1);
-      assert.match(String(unhandled[0]), /TypeError/);
+      assert.deepEqual(unhandled, []);
     },
   );
 });

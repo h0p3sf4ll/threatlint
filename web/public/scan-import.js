@@ -48,7 +48,6 @@
     context: null,
     job: null,
     jobId: null,
-    pollTimer: null,
     lastStep: 'queued',
     report: null,
     submitting: false,
@@ -312,7 +311,7 @@
     return ['queued', 'parsing', 'triaging'].includes(status);
   }
   function startJob(job, fresh) {
-    clearTimeout(state.pollTimer);
+    jobPoller.stop();
     state.jobId = job.id;
     state.job = job;
     state.report = null;
@@ -320,30 +319,31 @@
     renderJob(job);
     $('scanimport-job').hidden = false;
     if (fresh) $('scanimport-job').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    void poll(job.id);
+    jobPoller.start(0); // following the same job again replaces its poll and drops the old answer
   }
-  async function poll(id) {
-    if (id !== state.jobId) return;
-    let job;
-    try {
-      job = await api(`/api/scan-import/${encodeURIComponent(id)}`);
-    } catch (error) {
-      if (id !== state.jobId) return;
+  // One chain per followed job: the next poll leaves POLL_MS after a live answer, three times that
+  // after a failed one. An answer for a job no longer followed is dropped by the poller.
+  const jobPoller = window.ThreatlintPollerPager.createPoller({
+    request: () => api(`/api/scan-import/${encodeURIComponent(state.jobId)}`),
+    onResult(job) {
+      try {
+        state.job = job;
+        renderJob(job);
+        if (isLive(job.status)) return POLL_MS;
+        updateControls();
+        void loadHistory();
+        if (job.status === 'done') void resolveReport(job);
+      } catch {
+        // An answer the page cannot render stops polling, as it always has; it is not retried.
+      }
+      return null;
+    },
+    onError(error) {
       $('scanimport-status').textContent =
         `Could not read the import status: ${error.message} Retrying…`;
-      state.pollTimer = setTimeout(() => poll(id), POLL_MS * 3);
-      return;
-    }
-    if (id !== state.jobId) return;
-    state.job = job;
-    renderJob(job);
-    if (isLive(job.status)) state.pollTimer = setTimeout(() => poll(id), POLL_MS);
-    else {
-      updateControls();
-      void loadHistory();
-      if (job.status === 'done') void resolveReport(job);
-    }
-  }
+      return POLL_MS * 3;
+    },
+  });
   function renderSteps(status) {
     if (STEPS.includes(status)) state.lastStep = status;
     const reached = STEPS.indexOf(state.lastStep);
