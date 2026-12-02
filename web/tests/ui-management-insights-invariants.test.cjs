@@ -516,6 +516,49 @@ describe('Feature: Metrics, Learn and help render server text as text', () => {
   );
 });
 
+// The class each dashboard widget gets from the size saved with it, by that size. The editor
+// offers 1, 2 and 4; a widget without a size is medium.
+const WIDGET_CLASSES = {
+  1: 'panel dashboard-widget size-1 is-kpi',
+  2: 'panel dashboard-widget size-2 is-kpi',
+  4: 'panel dashboard-widget size-4 is-kpi',
+  none: 'panel dashboard-widget size-2 is-kpi',
+  // Defect, pinned as it is today: any other saved size becomes part of the class.
+  3: 'panel dashboard-widget size-3 is-kpi',
+  '2 hidden': 'panel dashboard-widget size-2 hidden is-kpi',
+};
+
+describe('Feature: a dashboard widget takes its class from its saved size', () => {
+  it(
+    'Scenario: Given a saved dashboard whose widgets carry each size of WIDGET_CLASSES, when ' +
+      'Metrics renders it, then each widget has exactly the class the table holds',
+    async () => {
+      const sizes = Object.keys(WIDGET_CLASSES);
+      const widgets = sizes.map(size => ({
+        id: `w-${size}`,
+        title: `widget ${size}`,
+        chart: 'kpi',
+        metric: 'findings',
+        ...(size === 'none' ? {} : { size: /^\d$/.test(size) ? Number(size) : size }),
+      }));
+      const routes = { ...HOSTILE_METRICS, '/api/dashboards': [{ id: 'd', name: 'D', widgets }] };
+      const page = metrics({ routes, Element: HelpAwareElement });
+      page.window.ThreatlintCharts = { render() {}, table() {} };
+      page.ready();
+      await until(() => page.document.getElementById('help-topics').children.length > 0);
+      page.document.dispatchEvent(
+        new DetailEvent('threatlint:view', { detail: { view: 'metrics' } }),
+      );
+      const grid = page.document.getElementById('dashboard-grid');
+      await until(() => grid.children.length === sizes.length);
+      const classes = Object.fromEntries(
+        grid.children.map(card => [card.querySelector('h3').textContent.slice(7), card.className]),
+      );
+      assert.deepEqual(classes, WIDGET_CLASSES);
+    },
+  );
+});
+
 class ChartElement extends FakeElement {
   getBoundingClientRect() {
     return { left: 0, top: 0, width: 520, height: 220 };

@@ -74,7 +74,7 @@ class MarkupElement extends FakeElement {
 }
 
 describe('Feature: chat answers are sanitised and questions carry the shared settings', () => {
-  function chatPage({ markdown } = {}) {
+  function chatPage({ markdown, fetch = async () => response([]) } = {}) {
     const document = createDocument({
       ids: idsFromIndexHtml(),
       autoCreate: true,
@@ -89,7 +89,7 @@ describe('Feature: chat answers are sanitised and questions carry the shared set
     const globals = {
       document,
       window,
-      fetch: async () => response([]),
+      fetch,
       URL,
       CustomEvent: DetailEvent,
       Event,
@@ -211,6 +211,42 @@ describe('Feature: chat answers are sanitised and questions carry the shared set
       });
       assert.equal(page.assistantBody().textContent, hostile);
       await page.drain();
+    },
+  );
+
+  // The class each saved message gets from the role the server stores with it.
+  const ROLE_CLASSES = {
+    user: 'chat-message user',
+    assistant: 'chat-message assistant',
+    // Defect, pinned as it is today: any other role becomes part of the class.
+    'assistant hidden': 'chat-message assistant hidden',
+    toast: 'chat-message toast',
+  };
+
+  it(
+    'Scenario: Given a saved conversation whose messages carry each role of ROLE_CLASSES, ' +
+      'when it is opened, then each message has exactly the class the table holds',
+    async () => {
+      const roles = Object.keys(ROLE_CLASSES);
+      const messages = roles.map((role, index) => ({ role, content: `message ${index}` }));
+      const fetch = async url =>
+        String(url).startsWith('/api/conversations?')
+          ? response([{ id: 't1', title: 'Saved', messageCount: messages.length }])
+          : String(url) === '/api/conversations/t1'
+            ? response({ id: 't1', messages })
+            : response([]);
+      const page = chatPage({ fetch });
+      await page.drain();
+      page.node('chat-thread-list').querySelector('.chat-thread-open').click();
+      await page.drain();
+      const items = page.node('chat-messages').querySelectorAll('.chat-message');
+      const classes = Object.fromEntries(
+        items.map(item => [
+          roles[Number(/message (\d+)/.exec(item.textContent)[1])],
+          item.className,
+        ]),
+      );
+      assert.deepEqual(classes, ROLE_CLASSES);
     },
   );
 });
