@@ -21,9 +21,11 @@
   if (!shared) return;
   const { InputError, status } = shared;
   const $ = id => document.getElementById(id);
-  // Borrowed from the Runtime page; create() sets them once.
-  let runtime = null;
-  let syncRuntimeControls = null;
+  // Borrowed from the Runtime page, set once by create(): browser() reads the form's manual
+  // browser session, forgetBrowser() drops it, and changed() lets the page sync its controls.
+  let browser = null;
+  let forgetBrowser = null;
+  let changed = null;
   const AUTH = {
     none: { help: 'No credentials are sent. Requests use the anonymous identity.', fields: [] },
     bearer: {
@@ -279,7 +281,7 @@
     $('runtime-auth-fields').replaceChildren(...definition.fields.map(authField));
     $('runtime-browser-auth').hidden = type !== 'browser-session';
     if (type === 'none') $('runtime-compare-anonymous').checked = false;
-    syncRuntimeControls();
+    changed();
   }
   function configureWebAuthentication() {
     if (!window.ThreatlintProfile?.web) return;
@@ -306,7 +308,7 @@
     for (const input of $('runtime-auth-fields').querySelectorAll('input, textarea'))
       input.value = '';
     if (resetBrowser) {
-      runtime.browser = null;
+      forgetBrowser();
       $('runtime-browser-status').textContent =
         'Browser session cleared from this form. Runner-held sessions expire separately; close any sign-in window you no longer need.';
     }
@@ -579,12 +581,12 @@
     };
   }
   function browserSessionAuth(type, config) {
-    if (!runtime.browser?.ready || runtime.browser.scope !== browserScope(config))
+    if (!browser()?.ready || browser().scope !== browserScope(config))
       throw new InputError(
         'Finish manual browser sign-in for this exact target and authorization first.',
         'runtime-browser-start',
       );
-    return { type, sessionId: runtime.browser.id };
+    return { type, sessionId: browser().id };
   }
   const AUTH_BUILDERS = {
     none: type => ({ type }),
@@ -830,7 +832,7 @@
   function create(seams) {
     if (created) throw new Error('runtime-request.js is already created.');
     created = true;
-    ({ runtime, syncRuntimeControls } = seams);
+    ({ browser, forgetBrowser, changed } = seams);
     return Object.freeze({
       renderAuthFields,
       configureWebAuthentication,

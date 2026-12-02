@@ -195,13 +195,16 @@ describe('Feature: sources-page.js is the Sources page and wires nothing until a
 function requestPage(type = 'none') {
   const page = modulePage(['operations-shared.js', 'runtime-request.js']);
   page.node('runtime-auth-type').value = type;
-  const runtime = { browser: { id: 'b-1', scope: 'old', ready: true } };
+  const session = { browser: { id: 'b-1', scope: 'old', ready: true }, forgotten: 0 };
   const changed = [];
   const request = page.window.ThreatlintRuntimeRequest.create({
-    runtime,
-    syncRuntimeControls: () => changed.push(page.node('runtime-auth-type').value),
+    browser: () => session.browser,
+    forgetBrowser: () => {
+      session.forgotten += 1;
+    },
+    changed: () => changed.push(page.node('runtime-auth-type').value),
   });
-  return { ...page, request, runtime, changed };
+  return { ...page, request, session, changed };
 }
 
 describe('Feature: runtime-request.js builds the scan request through create', () => {
@@ -261,13 +264,71 @@ describe('Feature: runtime-request.js builds the scan request through create', (
       [page.node('runtime-auth-username').value, page.node('runtime-auth-password').value],
       ['', ''],
     );
-    assert.notEqual(page.runtime.browser, null);
+    assert.equal(page.session.forgotten, 0);
     page.request.clearAuthInputs();
-    assert.equal(page.runtime.browser, null);
+    assert.equal(page.session.forgotten, 1);
     assert.equal(
       page.node('runtime-browser-status').textContent,
       'Browser session cleared from this form. Runner-held sessions expire separately; close ' +
         'any sign-in window you no longer need.',
     );
+  });
+});
+
+describe('Feature: runtime-request.js sees the manual browser session only through browser()', () => {
+  function sessionForm() {
+    const page = requestPage('browser-session');
+    const fields = {
+      'runtime-target': 'https://staging.example.com',
+      'runtime-authorization-reason': 'Change 42',
+      'runtime-paths': '["/"]',
+      'runtime-assertions': '',
+      'runtime-max-requests': '20',
+      'runtime-timeout': '10000',
+      'runtime-delay': '150',
+    };
+    for (const [id, value] of Object.entries(fields)) page.node(id).value = value;
+    page.node('runtime-authorized').checked = true;
+    page.request.renderAuthFields();
+    return page;
+  }
+
+  it('Scenario: Given a ready session for exactly this scope, when scanRequest runs, then the auth carries only its id', () => {
+    const page = sessionForm();
+    page.session.browser = {
+      id: 'b1',
+      ready: true,
+      scope: page.request.browserScope(page.request.authorization()),
+    };
+    assert.deepEqual(JSON.parse(JSON.stringify(page.request.scanRequest().auth)), {
+      type: 'browser-session',
+      sessionId: 'b1',
+    });
+  });
+
+  for (const [what, browser] of [
+    ['a session for another scope', { id: 'b1', ready: true, scope: '["other"]' }],
+    ['a session not yet finished', null],
+  ]) {
+    it(`Scenario: Given ${what}, when scanRequest runs, then it refuses at #runtime-browser-start`, () => {
+      const page = sessionForm();
+      page.session.browser = browser;
+      assert.throws(
+        () => page.request.scanRequest(),
+        error =>
+          error.field === 'runtime-browser-start' &&
+          error.message ===
+            'Finish manual browser sign-in for this exact target and authorization first.',
+      );
+    });
+  }
+
+  it('Scenario: Given a scope, when browserScope builds its key, then it is the JSON of target, private access and reason', () => {
+    const { request } = requestPage();
+    const scope = {
+      target: 'https://a.example/',
+      authorization: { allowPrivate: false, reason: 'r' },
+    };
+    assert.equal(request.browserScope(scope), '["https://a.example/",false,"r"]');
   });
 });

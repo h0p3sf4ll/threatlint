@@ -74,7 +74,13 @@
     scanRequest,
     addRole,
     clearRoleSecrets,
-  } = window.ThreatlintRuntimeRequest.create({ runtime, syncRuntimeControls });
+  } = window.ThreatlintRuntimeRequest.create({
+    browser: () => runtime.browser,
+    forgetBrowser: () => {
+      runtime.browser = null;
+    },
+    changed: syncRuntimeControls,
+  });
   const SENSITIVE_KEYS = [
     /auth|cookie|token|password|secret|credential/i,
     /api.?key|storage.?state/i,
