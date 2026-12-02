@@ -34,12 +34,20 @@ npm --prefix web test
 
 Every Workbench test script preloads the child-process guard
 (`web/tests/helpers/no-child-process.cjs`), which follows every node process
-the run starts. A test may start node and git: local git subcommands only,
-run with no system or global configuration, no hooks, editor, pager or commit
-signing, and refused when an option, a configuration key or an environment
-variable would make git start another program; a program named in a
-repository's own configuration file that a test writes by hand is beyond the
-guard. This applies to the code under test's own git as well. It may send a
+the run starts. It is accident prevention, not a sandbox: it stops what a
+test, the code under test, a library or your own configuration would start or
+signal by mistake or by default, and it does not try to defeat a test written
+to get around it. A test may start node and git. git may run only the
+subcommands the suite uses, listed in `GIT_SUBCOMMANDS` in
+`web/tests/helpers/git-policy.cjs`; a test that needs another adds it there in
+the same commit, with the rule for any option of it that starts a program.
+git runs with no system or global configuration, no hooks, editor, pager or
+commit signing, without a `GIT_DIR`, `GIT_WORK_TREE` or other repository
+variable inherited from a git hook, and is refused when an option, a
+configuration key or an environment variable would make it start another
+program; a program named in a repository's own configuration file that a test
+writes by hand is beyond the guard. This applies to the code under test's own
+git as well, so a guarded run differs from an unguarded one. It may send a
 signal only to a process it started that is still running, to itself, or
 signal 0 as a probe. It never starts `taskkill` or any other tree kill, and it
 never starts semgrep, docker, gh, aws, az, claude, codex, copilot, trivy,
@@ -50,7 +58,11 @@ command, and a made-up executable in the test's own temporary folder is
 permitted by its absolute path. Fake the process seam for everything else. A
 refused start or signal fails the run, even when the code under test catches
 the error. The guard cannot see what a non-node child starts: what git,
-Python or a browser starts in turn is invisible to it.
+Python or a browser starts in turn is invisible to it. It has three parts: the
+preload intercepts and records every start and signal, `shell-words.cjs` reads
+a call into the programs it would run, and `git-policy.cjs` decides what git
+may do and the environment it starts with (`test-git.cjs` takes the same
+neutral environment from it).
 
 Desktop and browser smoke checks are separate:
 
