@@ -313,6 +313,23 @@ only through `textContent`), the four-argument `button`, `toast` (sends the
 with two named entry points: `renderReportMarkdown` keeps in-page `#` links,
 `renderChatMarkdown` removes them. Each is bound to a frozen policy record
 that carries its name, so anything that caches rendered output keys on it.
+It also holds the only rules for which value may become the target of a
+link that leaves the page: `checkedHttpsUrl` (https, no username or
+password) and `checkedPlainHttpsUrl` (also no query or fragment). Each
+returns the parser's normalized href or `''`, and builds nothing.
+
+- A link to a value from outside (a finding, a ticket, organisation
+  configuration, a status) takes its `href` from one of those two checks.
+  A rule with one user stays in the script that owns it (the ServiceNow
+  record and fix pull request links in `fpreview-run.js`). Markdown keeps a
+  link written `https://` only when `checkedHttpsUrl` accepts it too, and
+  forbids the media elements and the `background` attribute, which request
+  their URLs at load; `web/tests/ui-kernel.test.cjs` lists every URL-bearing
+  attribute that still survives the sanitizer and what it can do.
+- Every place a script sets `href` or `src`, opens a window or moves
+  `location` is listed in `URL_SINKS` in
+  `web/tests/ui-kernel-architecture.test.cjs` with why its URL is safe.
+  Counted over all scripts, so moving code between files changes nothing.
 
 - A script binds what it uses once, as the first statement of its own
   function: `const { el } = window.ThreatlintKernel;`. Never the bare
