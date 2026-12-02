@@ -1115,6 +1115,92 @@ describe("Feature: the Settings model form follows the server's model-provider r
       },
     );
   }
+
+  it(
+    'Scenario: Given saved preferences naming each registered provider or an unknown one, when ' +
+      'the page boots, then a registered provider is kept and gitlab, constructor and __proto__ ' +
+      'fall back to lmstudio',
+    async () => {
+      const cases = [
+        ...MODEL_PROVIDERS.map(provider => [provider, provider]),
+        ['gitlab', 'lmstudio'],
+        ['constructor', 'lmstudio'],
+        ['__proto__', 'lmstudio'],
+      ];
+      for (const [saved, expected] of cases) {
+        const f = await bootShell({ preferences: { provider: saved, models: {} } });
+        const cached = JSON.parse(f.entries.get('threatlint.preferences.v2'));
+        assert.equal(cached.provider, expected, saved);
+        f.emit('threatlint:navigate', { view: 'settings' });
+        await f.flush();
+        const checked = f.document.querySelectorAll('input[name=provider]').filter(r => r.checked);
+        assert.deepEqual(
+          checked.map(radio => radio.value),
+          [expected],
+          saved,
+        );
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given saved models and efforts in any order, when the page caches them and ' +
+      'Settings are saved, then models and efforts serialize in the order pinned today',
+    async () => {
+      const preferences = {
+        provider: 'openai',
+        models: { gemini: 'g', openai: 'fixture-model' },
+        efforts: { gemini: 'low', openai: 'high', claude: 'max' },
+      };
+      const f = await bootShell({ preferences });
+      const models = {
+        lmstudio: '',
+        claude: '',
+        'claude-code': '',
+        bedrock: '',
+        daybreak: 'gpt-6-sol',
+        'daybreak-bedrock': 'openai.gpt-daybreak-blue-5.6-sol',
+        openai: 'fixture-model',
+        gemini: 'g',
+        codex: '',
+        copilot: '',
+      };
+      const restored = { claude: 'max', openai: 'high', gemini: 'low' };
+      const tail = {
+        codexDaybreak: false,
+        bedrockRegion: '',
+        lmstudioUrl: 'http://localhost:1234/v1',
+      };
+      assert.equal(
+        f.entries.get('threatlint.preferences.v2'),
+        JSON.stringify({
+          provider: 'openai',
+          models,
+          efforts: restored,
+          ...tail,
+          snowInstance: '',
+        }),
+      );
+      f.emit('threatlint:navigate', { view: 'settings' });
+      await f.flush();
+      await chooseProvider(f, 'copilot');
+      f.node('model-id').value = 'fixture-model';
+      f.node('model-effort').value = 'low';
+      f.submit('settings-form');
+      await f.flush();
+      const saved = { ...models, copilot: 'fixture-model' };
+      const efforts = { ...restored, copilot: 'low' };
+      const [put] = posts(f, '/api/model-preferences');
+      assert.equal(
+        JSON.stringify(put.body),
+        JSON.stringify({ provider: 'copilot', models: saved, efforts, ...tail }),
+      );
+      assert.equal(
+        f.entries.get('threatlint.preferences.v2'),
+        JSON.stringify({ provider: 'copilot', models: saved, efforts, ...tail, snowInstance: '' }),
+      );
+    },
+  );
 });
 
 describe("Feature: boot retires the old UI's secret-bearing browser keys", () => {
