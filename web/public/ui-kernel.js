@@ -92,7 +92,9 @@
     // document, form or window property answers to (marked itself writes neither). An attribute
     // that names an element by its id keeps its value as written, so for and headers are forbidden
     // and aria-* is not allowed (ALLOW_ARIA_ATTR): a label for a page control would act on it when
-    // clicked. marked writes none of them.
+    // clicked. No data-* is allowed either (ALLOW_DATA_ATTR): the page's scripts select by
+    // [data-view], [data-go-view] and [data-tip], so a fragment's span would act as a navigation
+    // item or a help anchor. marked writes none of them.
     container.innerHTML = DOMPurify.sanitize(
       marked.parse(String(text), { gfm: true, breaks: false }),
       {
@@ -149,6 +151,7 @@
           'tabindex',
         ],
         ALLOW_ARIA_ATTR: false,
+        ALLOW_DATA_ATTR: false,
         SANITIZE_NAMED_PROPS: true,
       },
     );

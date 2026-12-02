@@ -15,10 +15,11 @@
  *   FORBID_ATTR, then for on any element but label and output (DOMPurify's patch-linkage rule),
  *   then SANITIZE_DOM removes an id or a name whose value is a property of document or of a form
  *   element (CLOBBERING_NAMES holds the ones the tests use), then the profile's attribute
- *   allowlist with data-* allowed, and aria-* unless ALLOW_ARIA_ATTR is false. A tag outside the
- *   allowlist or in FORBID_TAGS is removed and its content kept, as DOMPurify's KEEP_CONTENT does,
- *   except the elements of its FORBID_CONTENTS default (audio, video, template, svg, math and the
- *   others it lists), whose content DOMPurify drops with them. URL values are not judged here:
+ *   allowlist, with data-* unless ALLOW_DATA_ATTR is false and aria-* unless ALLOW_ARIA_ATTR is
+ *   false. A tag outside the allowlist or in FORBID_TAGS is removed and its content kept, as
+ *   DOMPurify's KEEP_CONTENT does, except the elements of its FORBID_CONTENTS default (audio,
+ *   video, template, svg, math and the others it lists), whose content DOMPurify drops with them.
+ *   URL values are not judged here:
  *   the kernel's link pass and the hostile-URL table cover them, and the rendering proof runs the
  *   real DOMPurify in Chromium.
  * - parseMarkup(html) and toFake(document, nodes): the small markup reader both use, for the
@@ -169,7 +170,8 @@ function keptAttributes(tag, attributes, config, allowed) {
     if (name === 'for' && tag !== 'label' && tag !== 'output') continue;
     if (config.SANITIZE_DOM !== false && named && CLOBBERING_NAMES.includes(value)) continue;
     const aria = config.ALLOW_ARIA_ATTR !== false && /^aria-[\w-]+$/.test(name);
-    if (!allowed.has(name) && !/^data-[\w.-]+$/.test(name) && !aria) continue;
+    const data = config.ALLOW_DATA_ATTR !== false && /^data-[\w.-]+$/.test(name);
+    if (!allowed.has(name) && !data && !aria) continue;
     kept.push([name, value]);
   }
   return kept;
@@ -278,6 +280,7 @@ const KERNEL_SANITIZE_CONFIG = Object.freeze({
     'tabindex',
   ]),
   ALLOW_ARIA_ATTR: false,
+  ALLOW_DATA_ATTR: false,
   SANITIZE_NAMED_PROPS: true,
 });
 

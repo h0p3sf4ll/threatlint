@@ -532,16 +532,14 @@ const SURVIVOR_ELEMENT_ROWS = [
   ],
 ];
 // Whether each row's attribute or element reaches the DOM, in both entry points. The kernel forbids
-// role, inert, tabindex and nobr (its text stays). data-* still reaches it: forbidding it
-// (ALLOW_DATA_ATTR: false) would also strip the data-proof-row by which the rendering proof
-// (helpers/render-proof/capture.cjs) finds its Markdown fixture rows, so that proof must find them
-// another way first; the change is left to the owner.
+// role, inert, tabindex and nobr (its text stays), and allows no data-* (ALLOW_DATA_ATTR: false);
+// the rendering proof finds its Markdown fixture rows by their user-content- ids instead.
 const SURVIVOR_KEPT = {
   role: false,
   tabindex: false,
   inert: false,
-  'data-go-view': true,
-  'data-tip': true,
+  'data-go-view': false,
+  'data-tip': false,
   nobr: false,
 };
 
