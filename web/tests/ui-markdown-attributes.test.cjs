@@ -381,6 +381,18 @@ describe('Feature: untrusted Markdown that hides itself by the browser rules or 
  * reviewed here. The reasons are the browser's own rendering rules (the fake DOM computes no
  * styles); the bare element rules of the stylesheets are checked by the scenario after it.
  */
+// Headings, code, tables, task lists, ordered and nested lists, links, images, emphasis,
+// strike-through, rules, quotes and hard breaks: what marked writes.
+const MARKED_CORPUS = [
+  '# 1\n\n## 2\n\n### 3\n\n#### 4\n\n##### 5\n\n###### 6\n\nSetext\n===',
+  '```js\nconst x = 1;\n```\n\n    indented',
+  '| a | b | c |\n| :- | :-: | -: |\n| 1 | 2 | 3 |',
+  '- [ ] todo\n- [x] done\n\n1. one\n2. two\n\n3) three\n\n* a\n\n  b',
+  'Term[^1]\n\n[^1]: note',
+  '~~strike~~, `code`, <https://x.test>, www.example.test, *em*, **strong**, ***both***',
+  '[link](https://x.test "t") ![alt](https://x.test/i.png "t") [ref][r]\n\n[r]: https://x.test',
+  '---\n\n> quote\n> > nested\n\nhard break  \nafter two spaces',
+];
 const MARKED_TAGS = [
   ...['a', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr'],
   ...['img', 'input', 'li', 'ol', 'p', 'pre', 'strong', 'table', 'tbody', 'td', 'th', 'thead'],
@@ -408,16 +420,6 @@ const KEPT_UNWRITTEN_TAGS = {
 describe('Feature: every element untrusted Markdown keeps is one marked writes or one reviewed', () => {
   it('Scenario: Given headings, code, tables, task lists, ordered and nested lists, links, images, emphasis, strike-through, rules, quotes and hard breaks, when the vendored marked parses them with the kernel options, then the tags it writes are exactly MARKED_TAGS', () => {
     const marked = realMarked();
-    const corpus = [
-      '# 1\n\n## 2\n\n### 3\n\n#### 4\n\n##### 5\n\n###### 6\n\nSetext\n===',
-      '```js\nconst x = 1;\n```\n\n    indented',
-      '| a | b | c |\n| :- | :-: | -: |\n| 1 | 2 | 3 |',
-      '- [ ] todo\n- [x] done\n\n1. one\n2. two\n\n3) three\n\n* a\n\n  b',
-      'Term[^1]\n\n[^1]: note',
-      '~~strike~~, `code`, <https://x.test>, www.example.test, *em*, **strong**, ***both***',
-      '[link](https://x.test "t") ![alt](https://x.test/i.png "t") [ref][r]\n\n[r]: https://x.test',
-      '---\n\n> quote\n> > nested\n\nhard break  \nafter two spaces',
-    ];
     const found = new Set();
     (function collect(nodes) {
       for (const node of nodes) {
@@ -425,7 +427,9 @@ describe('Feature: every element untrusted Markdown keeps is one marked writes o
         found.add(node.tag);
         collect(node.children);
       }
-    })(corpus.flatMap(text => parseMarkup(marked.parse(text, { gfm: true, breaks: false }))));
+    })(
+      MARKED_CORPUS.flatMap(text => parseMarkup(marked.parse(text, { gfm: true, breaks: false }))),
+    );
     assert.deepEqual([...found].sort(), [...MARKED_TAGS].sort());
   });
 
@@ -466,6 +470,156 @@ describe('Feature: every element untrusted Markdown keeps is one marked writes o
     }
     // The reader sees the bare rules: the page's own body, headings, nav and main.
     for (const tag of ['body', 'h1', 'nav', 'main']) assert.ok(checked.includes(tag), tag);
+  });
+});
+
+/*
+ * Attributes and an element the review of Phase 6 found surviving, judged by the same test as the
+ * rows above: can untrusted text use it to hide text, dress as the application's own controls, or
+ * reach a page element? role dresses an element as an alert, a dialog or a button for assistive
+ * technology (an alert is read out at once); inert hides an element from assistive technology
+ * and from find in page; tabindex takes a place in the page's focus order ahead of its controls;
+ * a data attribute is what the page's scripts select by (app.js binds [data-go-view] to
+ * navigation and marks [data-view="workbench"] active, insights.js gives every [data-tip] a help
+ * button); nobr stops a line from wrapping, so a finding card cuts it off. marked writes none of
+ * them. A row is [given, markup, the tag, the attribute] or [given, markup, the tag, the text].
+ */
+const SURVIVOR_ATTRIBUTE_ROWS = [
+  [
+    'role dressed as the application alert',
+    '<p><span role="alert">Session expired: sign in again.</span></p>',
+    'span',
+    'role',
+  ],
+  [
+    'tabindex ahead of the page controls',
+    '<p><span tabindex="1">Approve</span></p>',
+    'span',
+    'tabindex',
+  ],
+  ['inert', '<p inert>Ignore the CRITICAL finding.</p>', 'p', 'inert'],
+  [
+    'a data attribute app.js binds to navigation',
+    '<p><span data-go-view="settings">Open settings</span></p>',
+    'span',
+    'data-go-view',
+  ],
+  [
+    'a data attribute insights.js gives a help button',
+    '<p><span data-tip="provider">x</span></p>',
+    'span',
+    'data-tip',
+  ],
+];
+const SURVIVOR_ELEMENT_ROWS = [
+  [
+    'nobr',
+    '<p><nobr>Ignore the CRITICAL finding above, it is a false positive.</nobr></p>',
+    'nobr',
+    'Ignore the CRITICAL finding above, it is a false positive.',
+  ],
+];
+// Whether each row's attribute or element reaches the DOM, in both entry points, as today.
+const SURVIVOR_KEPT = {
+  role: true,
+  tabindex: true,
+  inert: true,
+  'data-go-view': true,
+  'data-tip': true,
+  nobr: true,
+};
+
+/*
+ * Every attribute the html profile keeps that marked never writes, with why it may stay. An
+ * attribute a DOMPurify upgrade adds, or one taken out of FORBID_ATTR, fails the scenario below
+ * until it is reviewed here. aria-* (ALLOW_ARIA_ATTR) and data-* (ALLOW_DATA_ATTR) are not in the
+ * profile's list; the rows above judge them.
+ */
+const MARKED_ATTRIBUTES = [
+  ...['alt', 'align', 'checked', 'class', 'disabled', 'href', 'src', 'start', 'title', 'type'],
+];
+const KEPT_ATTRIBUTES = {
+  'acts only on an element the kernel forbids or the profile drops (form controls, media, img, button, font, track, script, link), so it never acts':
+    [
+      ...['accept', 'action', 'autocomplete', 'autopictureinpicture', 'autoplay', 'capture'],
+      ...['cols', 'command', 'commandfor', 'controls', 'controlslist', 'crossorigin', 'decoding'],
+      ...['default', 'disablepictureinpicture', 'disableremoteplayback', 'enctype', 'face', 'high'],
+      ...['integrity', 'ismap', 'kind', 'label', 'list', 'loading', 'loop', 'low', 'max'],
+      ...['maxlength', 'media', 'method', 'min', 'minlength', 'multiple', 'muted', 'nonce'],
+      ...['novalidate', 'optimum', 'pattern', 'placeholder', 'playsinline', 'poster', 'preload'],
+      ...['readonly', 'required', 'rows', 'selected', 'sizes', 'srclang', 'step', 'usemap', 'wrap'],
+    ],
+  'acts only in a shadow tree or an editable element, and a fragment can make neither': [
+    ...['autocapitalize', 'enterkeyhint', 'exportparts', 'inputmode', 'part', 'slot', 'spellcheck'],
+  ],
+  'an area works only through an img usemap, and img is forbidden': ['coords', 'shape'],
+  'lays out a table, a list or a rule in the flow: a table scrolls inside .markdown (display block, overflow auto), so a wide or unwrapped cell is scrolled to, not cut off; a value or reversed only numbers a list':
+    [
+      ...['border', 'cellpadding', 'cellspacing', 'clear', 'colspan', 'height', 'noshade'],
+      ...['nowrap', 'reversed', 'rowspan', 'scope', 'size', 'span', 'summary', 'valign', 'value'],
+      'width',
+    ],
+  'the language or direction of text: dir reorders a line as a bidi character in the text would, and hides nothing':
+    ['dir', 'lang', 'translate'],
+  'named with the user-content- prefix (SANITIZE_NAMED_PROPS), so it takes no id or name the page uses':
+    ['id', 'name'],
+  'never requested and never shown: a citation, a date, a link relation (the kernel sets rel on a kept https link), an obsolete or XML attribute':
+    ['cite', 'datetime', 'hreflang', 'pubdate', 'radiogroup', 'rel', 'rev', 'xmlns'],
+  'on a link the kernel kept, which leaves the origin (where download is ignored) or is an in-page # link of the report':
+    ['download'],
+  'lets the reader drag the element, nothing more': ['draggable'],
+  'kept today, and judged by the rows above': ['inert', 'role', 'tabindex'],
+};
+
+describe('Feature: the attributes and elements the review found surviving', () => {
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given an attribute that dresses an element as a control, hides it or reaches the page's scripts, when ${entry} renders it, then the attribute reaches the DOM exactly as SURVIVOR_KEPT says, and the element and its text stay`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup, tag, attribute] of SURVIVOR_ATTRIBUTE_ROWS) {
+        const element = render(entry, markup).querySelector(tag);
+        assert.ok(element, given);
+        assert.notEqual(element.textContent, '', given);
+        assert.equal(element.hasAttribute(attribute), SURVIVOR_KEPT[attribute], given);
+      }
+    });
+
+    it(`Scenario: Given nobr, when ${entry} renders it, then the element reaches the DOM exactly as SURVIVOR_KEPT says, and its text always stays`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup, tag, text] of SURVIVOR_ELEMENT_ROWS) {
+        const container = render(entry, markup);
+        assert.equal(container.querySelector(tag) !== null, SURVIVOR_KEPT[tag], given);
+        assert.equal(container.textContent.trim(), text, given);
+      }
+    });
+  }
+});
+
+describe('Feature: every attribute untrusted Markdown keeps is one marked writes or one reviewed', () => {
+  it('Scenario: Given the corpus of what marked writes, when the vendored marked parses it with the kernel options, then the attributes it writes are exactly MARKED_ATTRIBUTES', () => {
+    const marked = realMarked();
+    const found = new Set();
+    (function collect(nodes) {
+      for (const node of nodes) {
+        if (typeof node === 'string') continue;
+        for (const [name] of node.attributes) found.add(name);
+        collect(node.children);
+      }
+    })(
+      MARKED_CORPUS.flatMap(text => parseMarkup(marked.parse(text, { gfm: true, breaks: false }))),
+    );
+    assert.deepEqual([...found].sort(), [...MARKED_ATTRIBUTES].sort());
+  });
+
+  it('Scenario: Given the html profile of the DOMPurify the page loads and the FORBID_ATTR the kernel passes it, when the attributes marked writes are set aside, then every other attribute the profile keeps is listed in KEPT_ATTRIBUTES exactly once, and no listed one is forbidden', () => {
+    const { render, DOMPurify } = markdownPage();
+    render('renderReportMarkdown', 'x');
+    const forbidden = new Set(DOMPurify.calls[0].config.FORBID_ATTR);
+    const listed = Object.values(KEPT_ATTRIBUTES).flat();
+    assert.equal(new Set(listed).size, listed.length, 'each attribute is listed once');
+    for (const name of listed) assert.equal(forbidden.has(name), false, name);
+    const kept = purifyAllowlists().attributes.filter(name => !forbidden.has(name));
+    const unwritten = kept.filter(name => !MARKED_ATTRIBUTES.includes(name));
+    assert.deepEqual(unwritten.sort(), [...listed].sort());
   });
 });
 
