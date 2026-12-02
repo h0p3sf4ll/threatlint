@@ -2,13 +2,8 @@
 
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
-const {
-  DetailEvent,
-  createDocument,
-  loadPublicScript,
-  plain,
-  settle,
-} = require('./helpers/dom.cjs');
+const { DetailEvent, createDocument, plain, settle } = require('./helpers/dom.cjs');
+const { loadManagementPage } = require('./helpers/management.cjs');
 
 const tracker = (id, provider = 'github-issues', extra = {}) => ({
   id,
@@ -124,7 +119,7 @@ async function fixture({
     setTimeout,
     clearTimeout,
   };
-  loadPublicScript('management.js', globals);
+  loadManagementPage(globals);
   await settle();
   // The page's globals are its env, as the page entry passes them.
   const parts = window.ThreatlintManagement;

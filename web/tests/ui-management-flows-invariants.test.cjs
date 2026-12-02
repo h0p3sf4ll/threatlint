@@ -11,11 +11,11 @@ const {
   DetailEvent,
   FakeElement,
   createDocument,
-  loadPublicScript,
   plain,
   response,
   settle,
 } = require('./helpers/dom.cjs');
+const { loadManagementPage } = require('./helpers/management.cjs');
 
 const ADMIN = { manageFindings: true, manageSettings: true, review: true, manageMembers: true };
 const ANALYST = { review: true, manageFindings: true, manageSettings: false };
@@ -154,7 +154,7 @@ function page({
     confirms.push(message);
     return confirmAnswer;
   };
-  loadPublicScript('management.js', {
+  loadManagementPage({
     document,
     window: { ThreatlintProfile: profile, confirm: ask },
     confirm: ask,

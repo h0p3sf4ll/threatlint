@@ -6,14 +6,8 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const {
-  DetailEvent,
-  FakeElement,
-  createDocument,
-  loadPublicScript,
-  response,
-  settle,
-} = require('./helpers/dom.cjs');
+const { DetailEvent, FakeElement, createDocument, response, settle } = require('./helpers/dom.cjs');
+const { loadManagementPage, managementScripts } = require('./helpers/management.cjs');
 
 const HANDLE = [
   'boot',
@@ -123,7 +117,7 @@ function load(page) {
     console,
     ...page,
   };
-  loadPublicScript('management.js', globals);
+  loadManagementPage(globals);
   return globals;
 }
 
@@ -253,5 +247,24 @@ describe('Feature: the page entry creates Management once, after the profile', (
     await settle(10);
     assert.deepEqual(page.listeners, []);
     assert.deepEqual(requests, []);
+  });
+});
+
+describe('Feature: the tests load the Management scripts as index.html does', () => {
+  it('Scenario: Given index.html, when its Management scripts are listed, then they are its /management*.js tags in document order, and the loader runs the kernel before them', () => {
+    const html = [
+      '<script src="/ui-kernel.js" defer></script>',
+      '<script src="/management-b.js" defer></script>',
+      '<script src="/review-source.js" defer></script>',
+      '<script src="/management.js" defer></script>',
+      '<script src="/vendor/management-x.js" defer></script>',
+    ].join('\n');
+    assert.deepEqual(managementScripts(html), ['management-b.js', 'management.js']);
+    assert.equal(managementScripts().at(-1), 'management.js');
+    const { document } = pageDocument({ absent: ['view-management'] });
+    const window = { ThreatlintProfile: profileWith([]) };
+    load({ document, window });
+    assert.equal(Object.isFrozen(window.ThreatlintKernel), true);
+    assert.equal(typeof window.ThreatlintManagement.createManagement, 'function');
   });
 });
