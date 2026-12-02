@@ -7,7 +7,6 @@
     sources: [],
     unavailable: [],
     chosen: new Map(),
-    page: 1,
     search: '',
     scanId: null,
     timer: null,
@@ -201,10 +200,7 @@
         }),
     );
     if (ids.includes(previous)) select.value = previous;
-    if (select.value !== previous) {
-      state.page = 1;
-      void loadRepositories(true);
-    }
+    if (select.value !== previous) void loadRepositories(true);
   }
 
   async function loadSources() {
@@ -254,20 +250,28 @@
     controls();
   }
 
+  // Only the latest page is shown, and the page number moves only when a page is kept. A source
+  // change or a search resets it; More asks for the next page only while the list has more.
+  const repositoryPager = window.ThreatlintPollerPager.createPager();
   async function loadRepositories(reset) {
     const sourceId = $('twoshell-picker-source').value;
     const list = $('twoshell-repositories');
+    if (reset) repositoryPager.reset();
     if (!sourceId || $('twoshell-picker').hidden) return;
     if (reset) {
-      state.page = 1;
       list.replaceChildren(node('li', 'Loading repositories…', 'operations-empty-note'));
+      $('twoshell-more').hidden = true;
     }
     try {
-      const query = new URLSearchParams({ page: String(state.page) });
-      if (state.search) query.set('search', state.search);
-      const result = await request(
-        `/api/scm/connections/${encodeURIComponent(sourceId)}/repositories?${query}`,
-      );
+      const loaded = await repositoryPager.load(!reset, page => {
+        const query = new URLSearchParams({ page: String(page) });
+        if (state.search) query.set('search', state.search);
+        return request(
+          `/api/scm/connections/${encodeURIComponent(sourceId)}/repositories?${query}`,
+        );
+      });
+      if (loaded.stale) return;
+      const result = loaded.payload;
       if (reset) list.replaceChildren();
       const chosen = state.chosen.get(sourceId) || new Set();
       state.chosen.set(sourceId, chosen);
@@ -297,6 +301,7 @@
       }
       if (!list.children.length)
         list.append(node('li', 'No repositories match.', 'operations-empty-note'));
+      repositoryPager.commit(loaded.page, !!result.hasMore);
       $('twoshell-more').hidden = !result.hasMore;
     } catch (error) {
       list.replaceChildren(node('li', error.message, 'operations-empty-note'));
@@ -565,8 +570,7 @@
       }
     });
     $('twoshell-more').addEventListener('click', () => {
-      state.page += 1;
-      void loadRepositories(false);
+      if (repositoryPager.hasMore) void loadRepositories(false);
     });
     $('twoshell-cancel').addEventListener('click', async () => {
       if (!state.scanId) return;

@@ -353,7 +353,8 @@ function twoShellPage({ route, profile, sources, timers } = {}) {
   const window = {};
   if (profile) window.ThreatlintProfile = { ...profile, fetch };
   if (sources) window.ThreatlintSources = { activateSaved: sources };
-  loadPublicScript('two-shell.js', {
+  // two-shell.js orders its polls and pages through poller-pager.js, loaded first as on the page.
+  const context = loadPublicScript('poller-pager.js', {
     document,
     window,
     fetch: profile ? unbound : fetch,
@@ -362,6 +363,7 @@ function twoShellPage({ route, profile, sources, timers } = {}) {
     location: { hash: '' },
     ...(timers ? timers.globals : fakeTimers()),
   });
+  loadPublicScript('two-shell.js', context);
   const pick = (name, value) => {
     for (const [key, input] of Object.entries(radios)) {
       if (key.startsWith(`${name}:`)) input.checked = key === `${name}:${value}`;
@@ -785,9 +787,9 @@ const repositories = (...names) =>
 
 describe("Feature: the *-Shell picker's repository pages", () => {
   it(
-    'Scenario: Defect, pinned as it is today: Given a slow page for source A, when source B is ' +
-      "chosen and A's page arrives late, then A's repositories are listed under B and a box " +
-      "ticked there is sent under A's connection",
+    "Scenario: Given a slow page for source A, when source B is chosen and A's page arrives " +
+      "late, then it is dropped, B's repositories stay listed and a box ticked there is sent " +
+      "under B's connection",
     async () => {
       const slow = deferred();
       const picker = await xshellPicker([
@@ -800,7 +802,7 @@ describe("Feature: the *-Shell picker's repository pages", () => {
       slow.resolve(repositories('alpha/secret'));
       await settle(4);
       assert.equal(picker.page.node('twoshell-picker-source').value, 'c-b');
-      assert.deepEqual(picker.listed(), ['alpha/secret']);
+      assert.deepEqual(picker.listed(), ['beta/one']);
       const box = picker.page.node('twoshell-repositories').querySelector('input');
       box.checked = true;
       box.dispatchEvent(new Event('change'));
@@ -814,19 +816,18 @@ describe("Feature: the *-Shell picker's repository pages", () => {
       const [scan] = posts(picker.page.requests, '/api/detect-xshell/scans');
       assert.deepEqual(
         scan.body.connections.map(item => [item.connectionId, item.repositories]),
-        [['c-a', ['alpha/secret']]],
+        [['c-b', ['beta/one']]],
       );
     },
   );
 
   it(
-    'Scenario: Defect, pinned as it is today: Given page 2 fails, when More is clicked again, ' +
-      'then page 3 is requested; and a search asks for page 1',
+    'Scenario: Given page 2 fails, when More is clicked again, then page 2 is requested ' +
+      'again; and a search asks for page 1',
     async () => {
       const picker = await xshellPicker([
         [/c-a\/repositories\?page=1$/, repositories('alpha/one')],
         [/c-a\/repositories\?page=2$/, response({ error: 'Rate limited.' }, { status: 429 })],
-        [/c-a\/repositories\?page=3$/, repositories('alpha/three')],
         [/c-a\/repositories\?page=1&search=api$/, repositories('alpha/api')],
       ]);
       picker.page.node('twoshell-more').click();
@@ -841,7 +842,7 @@ describe("Feature: the *-Shell picker's repository pages", () => {
       assert.deepEqual(picker.asked(), [
         'c-a/repositories?page=1',
         'c-a/repositories?page=2',
-        'c-a/repositories?page=3',
+        'c-a/repositories?page=2',
         'c-a/repositories?page=1&search=api',
       ]);
       assert.deepEqual(picker.listed(), ['alpha/api']);
@@ -849,8 +850,8 @@ describe("Feature: the *-Shell picker's repository pages", () => {
   );
 
   it(
-    'Scenario: Given a second page, when More is double-clicked, then pages 2 and 3 are ' +
-      'requested and both are appended',
+    'Scenario: Given a second page, when More is double-clicked, then page 2 is requested ' +
+      'twice and only the second answer is appended',
     async () => {
       const picker = await xshellPicker([
         [/c-a\/repositories\?page=1$/, repositories('alpha/one')],
@@ -863,31 +864,28 @@ describe("Feature: the *-Shell picker's repository pages", () => {
       assert.deepEqual(picker.asked(), [
         'c-a/repositories?page=1',
         'c-a/repositories?page=2',
-        'c-a/repositories?page=3',
+        'c-a/repositories?page=2',
       ]);
-      assert.deepEqual(picker.listed(), ['alpha/one', 'alpha/two', 'alpha/three']);
+      assert.deepEqual(picker.listed(), ['alpha/one', 'alpha/two']);
     },
   );
 
   it(
-    "Scenario: Given More still shown from source A, when it is clicked during source B's " +
-      "first load, then B's page 2 is requested",
+    "Scenario: Given source A's list has more, when source B is chosen, then More is hidden " +
+      "during B's first load and a click on it sends nothing",
     async () => {
       const picker = await xshellPicker([
         [/c-a\/repositories\?page=1$/, repositories('alpha/one')],
         [/c-b\/repositories\?page=1$/, () => deferred().promise],
         [/c-b\/repositories\?page=2$/, repositories('beta/two')],
       ]);
+      assert.equal(picker.page.node('twoshell-more').hidden, false);
       picker.source('c-b');
       await settle(2);
-      assert.equal(picker.page.node('twoshell-more').hidden, false);
-      picker.page.node('twoshell-more').click();
+      assert.equal(picker.page.node('twoshell-more').hidden, true);
+      picker.page.node('twoshell-more').dispatchEvent(new Event('click'));
       await settle(4);
-      assert.deepEqual(picker.asked(), [
-        'c-a/repositories?page=1',
-        'c-b/repositories?page=1',
-        'c-b/repositories?page=2',
-      ]);
+      assert.deepEqual(picker.asked(), ['c-a/repositories?page=1', 'c-b/repositories?page=1']);
     },
   );
 });
