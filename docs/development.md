@@ -47,9 +47,13 @@ inside the run's temporary folder and outside your checkout, judged from its
 working folder, `-C`, `--git-dir`, `--work-tree` and a `GIT_DIR` or
 `GIT_WORK_TREE` the call sets (in its env or in front of git in a shell
 string); when only a git directory is named, the working folder counts as the
-work tree, as it does for git. So a test that loses its `cwd` cannot reset or
-commit your work; a `core.worktree` in a repository's own configuration is not
-read. A git that only reads may read any repository.
+work tree, as it does for git. In a shell string, a write whose place the
+shell would expand (`$NAME`, a leading `~`, a glob, `%NAME%` in cmd) or whose
+`GIT_DIR` or `GIT_WORK_TREE` is set by a command of its own is refused whatever
+it holds, because the guard expands nothing; write the literal path instead.
+So a test that loses its `cwd` cannot reset or commit your work; a
+`core.worktree` in a repository's own configuration is not read. A git that
+only reads may read any repository.
 git runs with no system or global configuration, no hooks, editor, pager,
 commit signing or signature display, without a `GIT_DIR`, `GIT_WORK_TREE` or
 other repository variable inherited from a git hook, and is refused when an
