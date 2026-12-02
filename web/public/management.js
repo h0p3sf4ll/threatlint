@@ -2,7 +2,7 @@
 
 // Organization integrations and ticket lifecycle. Secrets stay out of browser storage.
 (async () => {
-  const { el: node } = window.ThreatlintKernel;
+  const { el: node, checkedHttpsUrl } = window.ThreatlintKernel;
   const $ = id => document.getElementById(id);
   if (!$('view-management')) return;
   try {
@@ -1210,16 +1210,10 @@
     );
   }
   function safeLink(url, label) {
-    let parsed;
-    try {
-      parsed = new URL(url);
-    } catch {
-      return node('span', '', label);
-    }
-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password)
-      return node('span', '', label);
+    const href = checkedHttpsUrl(url);
+    if (!href) return node('span', '', label);
     const a = node('a', '', label);
-    a.href = parsed.href;
+    a.href = href;
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
     return a;
