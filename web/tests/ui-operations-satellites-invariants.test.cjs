@@ -587,12 +587,18 @@ async function xshellPage({ list = response([]), extra = [] } = {}) {
 describe('Feature: the *-Shell scan is polled until it ends', () => {
   it(
     'Scenario: Given a started scan, when the start answer arrives, then one poll leaves at ' +
-      'once and a 1500 ms interval is registered',
+      'once, and only its running answer schedules the next one 1500 ms later',
     async () => {
-      const { page, timers, start } = await xshellPage();
+      const { page, timers, answers, start } = await xshellPage();
       await start();
       assert.equal(xshellPolls(page).length, 1);
-      assert.deepEqual(timers.list(), ['interval 1500']);
+      assert.deepEqual(timers.list(), []);
+      answers[0].resolve(response(XSHELL_RUNNING));
+      await settle(4);
+      assert.deepEqual(timers.list(), ['timeout 1500']);
+      timers.fire();
+      await settle(2);
+      assert.equal(xshellPolls(page).length, 2);
     },
   );
 
@@ -612,34 +618,40 @@ describe('Feature: the *-Shell scan is polled until it ends', () => {
   );
 
   it(
-    'Scenario: Defect, pinned as it is today: Given a poll answer held past the interval, when ' +
-      'the interval fires twice, then two more polls are sent while the first is pending',
+    'Scenario: Given a poll answer held for a long time, when time passes, then no second poll ' +
+      'is sent while the first is pending',
     async () => {
       const { page, timers, start } = await xshellPage();
       await start();
       timers.fire();
       timers.fire();
       await settle(2);
-      assert.equal(xshellPolls(page).length, 3);
+      assert.equal(xshellPolls(page).length, 1);
     },
   );
 
   it(
-    "Scenario: Defect, pinned as it is today: Given a later poll answers 'completed', when the " +
-      "earlier 'running' answer arrives afterwards, then the running text is shown while Cancel " +
-      'is hidden and Start is enabled',
+    "Scenario: Given a 'running' answer and then a 'completed' one, when they arrive in turn, " +
+      'then the completed state stands with Cancel hidden and Start enabled, and nothing is ' +
+      'scheduled',
     async () => {
       const { page, timers, answers, start } = await xshellPage();
       await start();
+      answers[0].resolve(response(XSHELL_RUNNING));
+      await settle(4);
+      assert.deepEqual(xshellControls(page), { start: true, cancel: false });
       timers.fire();
       await settle(2);
       answers[1].resolve(response(XSHELL_COMPLETED));
       await settle(4);
-      assert.equal(xshellStatus(page).text, XSHELL_COMPLETED_TEXT);
-      answers[0].resolve(response(XSHELL_RUNNING));
-      await settle(4);
-      assert.deepEqual(xshellStatus(page), { text: XSHELL_RUNNING_TEXT, busy: true, error: false });
+      assert.equal(answers.length, 2);
+      assert.deepEqual(xshellStatus(page), {
+        text: XSHELL_COMPLETED_TEXT,
+        busy: false,
+        error: true,
+      });
       assert.deepEqual(xshellControls(page), { start: false, cancel: true });
+      assert.deepEqual(timers.list(), []);
     },
   );
 
@@ -702,13 +714,17 @@ describe('Feature: the *-Shell scan is polled until it ends', () => {
 
   it(
     'Scenario: Given the latest retained scan is running, when the view opens, then it is ' +
-      'polled at once and a 1500 ms interval is registered',
+      'polled at once, Cancel is shown, and a running answer schedules the next poll 1500 ms later',
     async () => {
-      const { page, timers } = await xshellPage({
+      const { page, timers, answers } = await xshellPage({
         list: response([{ id: 'x-1', status: 'running' }]),
       });
       assert.equal(xshellPolls(page).length, 1);
-      assert.deepEqual(timers.list(), ['interval 1500']);
+      assert.deepEqual(timers.list(), []);
+      assert.equal(page.node('twoshell-cancel').hidden, false);
+      answers[0].resolve(response(XSHELL_RUNNING));
+      await settle(4);
+      assert.deepEqual(timers.list(), ['timeout 1500']);
     },
   );
 
