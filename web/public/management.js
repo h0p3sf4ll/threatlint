@@ -1,14 +1,13 @@
 'use strict';
 
 // Organization integrations and ticket lifecycle. Secrets stay out of browser storage.
-(async () => {
+// createManagement builds the page from env, the page's globals, and parts, the factories the
+// management-*.js scripts register on window.ThreatlintManagement. The page entry at the end of
+// this file calls it once; the tests call it with their own env.
+(window.ThreatlintManagement ||= {}).createManagement = function createManagement(env, parts) {
+  const { document, window, location, confirm, FormData, CustomEvent, setTimeout, clearTimeout } =
+    env;
   const $ = id => document.getElementById(id);
-  if (!$('view-management')) return;
-  try {
-    await window.ThreatlintProfile?.ready;
-  } catch {
-    return;
-  }
   const profile = window.ThreatlintProfile;
   const state = {
     connections: [],
@@ -1690,12 +1689,55 @@
     await loadConnections();
     await openTicket('create', event.detail);
   });
-  initializeAvits();
-  await loadAccess();
-  if (!state.providers.length) state.providers = fallbackProviders;
-  applyAccess();
-  chooseCategory(state.category);
-  if (!$('view-management').hidden) {
-    await Promise.all([loadConnections(), loadFindings(), loadIssueSources()]);
+  async function boot() {
+    initializeAvits();
+    await loadAccess();
+    if (!state.providers.length) state.providers = fallbackProviders;
+    applyAccess();
+    chooseCategory(state.category);
+    if (!$('view-management').hidden) {
+      await Promise.all([loadConnections(), loadFindings(), loadIssueSources()]);
+    }
   }
+  // boot runs the page; the rest is what web/tests/management-pull-ui.test.cjs drives directly.
+  return {
+    boot,
+    state,
+    issuePull,
+    loadIssueSources,
+    loadFindings,
+    loadAccess,
+    pullIssues,
+    invalidateIssuePull,
+    renderFindings,
+    renderConnections,
+    trackerConnections,
+    openConnection,
+    openTicket,
+    safeLink,
+    syncFindings,
+  };
+};
+
+// The page entry. The parts are read and frozen before the first await, so no later script can
+// change them; Management is created once, after the profile is ready.
+(async () => {
+  const parts = Object.freeze(window.ThreatlintManagement);
+  if (!document.getElementById('view-management')) return;
+  try {
+    await window.ThreatlintProfile?.ready;
+  } catch {
+    return;
+  }
+  const env = {
+    document,
+    window,
+    location,
+    confirm,
+    FormData,
+    CustomEvent,
+    setTimeout,
+    clearTimeout,
+  };
+  await parts.createManagement(env, parts).boot();
 })();

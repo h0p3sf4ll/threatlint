@@ -26,32 +26,6 @@ const providers = ['jira', 'azure-boards', 'github-issues', 'servicenow-avit'].m
   ...(id === 'servicenow-avit' ? { pullOnly: true } : {}),
 }));
 
-// Ends management.js just before its boot sequence and hands its internals to the test instead.
-// Coverage of the few lines after the cut is approximate: the seam runs at their offsets.
-const bootstrap = '  initializeAvits();\n  await loadAccess();';
-const INTERNALS = [
-  'state',
-  'issuePull',
-  'loadIssueSources',
-  'loadFindings',
-  'loadAccess',
-  'pullIssues',
-  'invalidateIssuePull',
-  'renderFindings',
-  'renderConnections',
-  'trackerConnections',
-  'openConnection',
-  'openTicket',
-  'safeLink',
-  'syncFindings',
-];
-const seam = `  window.managementFixture = { ${INTERNALS.join(', ')} };\n})();`;
-function exposeInternals(source) {
-  const cuts = source.split(bootstrap).length - 1;
-  assert.equal(cuts, 1, 'only the unrelated initial AVIT form clone is skipped');
-  return `${source.slice(0, source.indexOf(bootstrap))}${seam}`;
-}
-
 async function fixture({
   sources = [tracker('github')],
   permissions = { manageFindings: true, manageSettings: true, review: true },
@@ -126,7 +100,9 @@ async function fixture({
     else throw new Error(`Unexpected fixture endpoint ${url}`);
     return { status, ok: status >= 200 && status < 300, json: async () => payload };
   };
-  const window = { ThreatlintProfile: { fetch } };
+  // The profile never becomes ready, so the page entry never boots: the test creates the page
+  // itself and skips only boot, whose AVIT form clone these fixtures do not need.
+  const window = { ThreatlintProfile: { fetch, ready: new Promise(() => {}) } };
   const globals = {
     document,
     window,
@@ -148,9 +124,11 @@ async function fixture({
     setTimeout,
     clearTimeout,
   };
-  loadPublicScript('management.js', globals, { transform: exposeInternals });
+  loadPublicScript('management.js', globals);
   await settle();
-  const app = window.managementFixture;
+  // The page's globals are its env, as the page entry passes them.
+  const parts = window.ThreatlintManagement;
+  const app = parts.createManagement(globals, parts);
   await app.loadAccess();
   return { app, node, requests, saved, sources, document };
 }

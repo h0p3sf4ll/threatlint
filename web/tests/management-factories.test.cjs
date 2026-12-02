@@ -1,0 +1,257 @@
+'use strict';
+
+// Specifications for the composition of the Management page: management.js registers
+// createManagement(env, parts) on window.ThreatlintManagement, and its page entry calls it once,
+// after the profile is ready, with the page's own globals as env.
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  DetailEvent,
+  FakeElement,
+  createDocument,
+  loadPublicScript,
+  response,
+  settle,
+} = require('./helpers/dom.cjs');
+
+const HANDLE = [
+  'boot',
+  'state',
+  'issuePull',
+  'loadIssueSources',
+  'loadFindings',
+  'loadAccess',
+  'pullIssues',
+  'invalidateIssuePull',
+  'renderFindings',
+  'renderConnections',
+  'trackerConnections',
+  'openConnection',
+  'openTicket',
+  'safeLink',
+  'syncFindings',
+];
+const ADMIN = { manageFindings: true, manageSettings: true, review: true };
+
+class FormAwareElement extends FakeElement {
+  get elements() {
+    return { namedItem: name => this.querySelector(`[name="${name}"]`) };
+  }
+}
+
+/**
+ * A page document: every id is handed out except those in `absent`. It counts document
+ * listeners and clones of the Metrics AVIT form, and holds that form with the fields the clone
+ * reads.
+ */
+function pageDocument({ absent = [], visible = true } = {}) {
+  const document = createDocument({ autoCreate: true, Element: FormAwareElement });
+  const lookup = document.getElementById.bind(document);
+  document.getElementById = id => (absent.includes(id) ? null : lookup(id));
+  const listeners = [];
+  const add = document.addEventListener.bind(document);
+  document.addEventListener = (name, ...rest) => {
+    listeners.push(name);
+    return add(name, ...rest);
+  };
+  document.register('view-management').hidden = !visible;
+  const form = document.register('avit-aggregate-form', 'form');
+  const clones = [];
+  const clone = form.cloneNode.bind(form);
+  form.cloneNode = deep => {
+    const copy = clone(deep);
+    clones.push(copy);
+    return copy;
+  };
+  for (const name of ['scm', 'organization', 'project', 'repository', 'branch']) {
+    const label = document.createElement('label');
+    const input = document.createElement(name === 'scm' ? 'select' : 'input');
+    input.setAttribute('name', name);
+    label.append(input);
+    form.append(label);
+  }
+  for (const [tag, attributes] of [
+    ['button', { type: 'submit' }],
+    ['p', { id: 'avit-aggregate-dirty' }],
+    ['button', { id: 'avit-aggregate-configure' }],
+  ]) {
+    const element = document.createElement(tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    form.append(element);
+  }
+  return { document, listeners, clones };
+}
+
+/** A profile whose transport records each request; ready never settles unless given. */
+function profileWith(requests, ready = new Promise(() => {})) {
+  return {
+    ready,
+    user: null,
+    fetch: async url => {
+      requests.push(url);
+      if (url === '/api/access') return response({ role: 'administrator', permissions: ADMIN });
+      if (url === '/api/management/connections') return response({ connections: [] });
+      if (url === '/api/management/findings') return response({ findings: [] });
+      if (url === '/api/management/issue-sources') return response({ sources: [] });
+      return response({});
+    },
+  };
+}
+
+const unscoped = () => {
+  throw new Error('Unscoped transport must not be used');
+};
+
+/** Loads management.js into a page whose globals are `page`, as index.html runs it. */
+function load(page) {
+  const globals = {
+    location: { replace() {} },
+    confirm: () => true,
+    fetch: unscoped,
+    FormData: class {
+      [Symbol.iterator]() {
+        return [][Symbol.iterator]();
+      }
+    },
+    CustomEvent: DetailEvent,
+    URL,
+    URLSearchParams,
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    console,
+    ...page,
+  };
+  loadPublicScript('management.js', globals);
+  return globals;
+}
+
+/** env as the page entry builds it, from a page's globals. */
+const envOf = globals => ({
+  document: globals.document,
+  window: globals.window,
+  location: globals.location,
+  confirm: globals.confirm,
+  FormData: globals.FormData,
+  CustomEvent: globals.CustomEvent,
+  setTimeout: globals.setTimeout,
+  clearTimeout: globals.clearTimeout,
+});
+
+describe('Feature: management.js registers createManagement and freezes its namespace', () => {
+  it('Scenario: Given the page scripts have run, when the namespace is read, then it is frozen and holds createManagement', () => {
+    const requests = [];
+    const { document } = pageDocument();
+    const window = { ThreatlintProfile: profileWith(requests) };
+    load({ document, window });
+    assert.equal(Object.isFrozen(window.ThreatlintManagement), true);
+    assert.equal(typeof window.ThreatlintManagement.createManagement, 'function');
+    assert.deepEqual(Object.keys(window.ThreatlintManagement), ['createManagement']);
+  });
+});
+
+describe('Feature: createManagement builds the page without side effects', () => {
+  it('Scenario: Given a fake env, when createManagement is called, then no request is sent, the AVIT form is not cloned, and the handle exposes boot and the fourteen names the pull tests read', () => {
+    const requests = [];
+    const page = pageDocument();
+    const window = { ThreatlintProfile: profileWith(requests) };
+    const globals = load({ document: page.document, window });
+    const before = page.listeners.length;
+    const handle = window.ThreatlintManagement.createManagement(
+      envOf(globals),
+      window.ThreatlintManagement,
+    );
+    assert.deepEqual(requests, []);
+    assert.equal(page.clones.length, 0);
+    assert.deepEqual(Object.keys(handle), HANDLE);
+    assert.deepEqual(page.listeners.slice(before), [
+      'threatlint:view',
+      'threatlint:settings-section',
+      'threatlint:context',
+      'threatlint:ticket-create',
+    ]);
+  });
+
+  it('Scenario: Given env whose document and window are not the page globals, when the page is created and booted, then only env is used', async () => {
+    const requests = [];
+    const global = pageDocument({ absent: ['view-management'] });
+    const globals = load({
+      document: global.document,
+      window: { ThreatlintProfile: { ready: Promise.resolve(), fetch: unscoped } },
+    });
+    const own = pageDocument();
+    const env = {
+      ...envOf(globals),
+      document: own.document,
+      window: { ThreatlintProfile: profileWith(requests) },
+    };
+    const handle = globals.window.ThreatlintManagement.createManagement(env, {});
+    await handle.boot();
+    assert.deepEqual(global.listeners, []);
+    assert.equal(own.listeners.includes('threatlint:view'), true);
+    assert.equal(own.clones.length, 1);
+    assert.equal(requests[0], '/api/access');
+  });
+
+  for (const visible of [true, false]) {
+    it(`Scenario: Given a created handle and a ${visible ? 'visible' : 'hidden'} Management view, when boot runs, then access is requested first${visible ? ' and connections, findings and issue sources follow' : ' and nothing else'}`, async () => {
+      const requests = [];
+      const page = pageDocument({ visible });
+      const window = { ThreatlintProfile: profileWith(requests) };
+      const globals = load({ document: page.document, window });
+      const handle = window.ThreatlintManagement.createManagement(envOf(globals), {});
+      await handle.boot();
+      assert.equal(requests[0], '/api/access');
+      assert.deepEqual(
+        requests.slice(1),
+        visible
+          ? [
+              '/api/management/connections',
+              '/api/management/findings',
+              '/api/management/issue-sources',
+            ]
+          : [],
+      );
+    });
+  }
+});
+
+describe('Feature: the page entry creates Management once, after the profile', () => {
+  it('Scenario: Given the Management view and a ready profile, when the script runs, then the page is created once and booted', async () => {
+    const requests = [];
+    const page = pageDocument();
+    load({
+      document: page.document,
+      window: { ThreatlintProfile: profileWith(requests, Promise.resolve()) },
+    });
+    await settle(10);
+    assert.equal(page.listeners.filter(name => name === 'threatlint:view').length, 1);
+    assert.equal(page.clones.length, 1);
+    assert.equal(requests.filter(url => url === '/api/access').length, 1);
+  });
+
+  it('Scenario: Given no Management view, when the script runs, then nothing is created and nothing is requested', async () => {
+    const requests = [];
+    const page = pageDocument({ absent: ['view-management'] });
+    load({
+      document: page.document,
+      window: { ThreatlintProfile: profileWith(requests, Promise.resolve()) },
+    });
+    await settle(10);
+    assert.deepEqual(page.listeners, []);
+    assert.deepEqual(requests, []);
+  });
+
+  it('Scenario: Given a profile whose ready promise rejects, when the script runs, then nothing is created and nothing is requested', async () => {
+    const requests = [];
+    const page = pageDocument();
+    load({
+      document: page.document,
+      window: { ThreatlintProfile: profileWith(requests, Promise.reject(new Error('signed out'))) },
+    });
+    await settle(10);
+    assert.deepEqual(page.listeners, []);
+    assert.deepEqual(requests, []);
+  });
+});
