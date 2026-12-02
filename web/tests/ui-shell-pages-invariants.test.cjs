@@ -19,6 +19,7 @@ const {
   createStorage,
   idsFromIndexHtml,
   loadPublicScript,
+  loadWithKernel,
   plain,
   publicSource,
   response,
@@ -81,7 +82,7 @@ describe('Feature: chat answers are sanitised and questions carry the shared set
       console,
       ...markdown,
     };
-    loadPublicScript('chat.js', globals);
+    loadWithKernel('chat.js', globals);
     const emit = (name, detail) => document.dispatchEvent(new DetailEvent(name, { detail }));
     emit('threatlint:context', {
       session: { id: 's1', repoPath: '/repos/app' },
