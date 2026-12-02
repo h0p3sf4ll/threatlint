@@ -41,13 +41,22 @@ to get around it. A test may start node and git. git may run only the
 subcommands the suite uses, listed in `GIT_SUBCOMMANDS` in
 `web/tests/helpers/git-policy.cjs`; a test that needs another adds it there in
 the same commit, with the rule for any option of it that starts a program.
-git runs with no system or global configuration, no hooks, editor, pager or
-commit signing, without a `GIT_DIR`, `GIT_WORK_TREE` or other repository
-variable inherited from a git hook, and is refused when an option, a
-configuration key or an environment variable would make it start another
-program; a program named in a repository's own configuration file that a test
-writes by hand is beyond the guard. This applies to the code under test's own
-git as well, so a guarded run differs from an unguarded one. It may send a
+The same table says which subcommands write: a git that changes a repository
+(its working tree, index, refs, configuration or objects) may act only on one
+inside the run's temporary folder and outside your checkout, judged from its
+working folder, `-C`, `--git-dir`, `--work-tree` and a `GIT_DIR` the call
+sets, so a test that loses its `cwd` cannot reset or commit your work; a git
+that only reads may read any repository.
+git runs with no system or global configuration, no hooks, editor, pager,
+commit signing or signature display, without a `GIT_DIR`, `GIT_WORK_TREE` or
+other repository variable inherited from a git hook, and is refused when an
+option, a configuration key or an environment variable would make it start
+another program; a program named in a repository's own configuration file that
+a test writes by hand is beyond the guard. This applies to the code under
+test's own git as well, so a guarded run differs from an unguarded one. A
+shell started so that it runs your own start-up files first (a login or
+interactive shell such as `bash -lc`, `zsh` without `-f`, `cmd /c` without
+`/d`, `bash` with `BASH_ENV` set) is refused whatever its script. It may send a
 signal only to a process it started that is still running, to itself, or
 signal 0 as a probe. It never starts `taskkill` or any other tree kill, and it
 never starts semgrep, docker, gh, aws, az, claude, codex, copilot, trivy,
@@ -466,22 +475,30 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   comments, with whitespace allowed to differ only at a block boundary, never
   in an inline run or inside `option`, `output`, `pre`, `textarea` or `title`.
   It lists every element holding whitespace that had no box even in the second
-  pass. It also fails
-  on any CSP violation, any request that leaves the page's origin, an element
+  pass. It reports every difference of a section and page (the first 20, and
+  how many more), and the tree comparison pairs children, so an added comment
+  or element is one difference and the rest of its parent is still compared.
+  It also fails, naming the page, when the head
+  shows an uncaught error in the page, a script or stylesheet that did not load,
+  a console error, any CSP violation, any request that leaves the page's origin, an element
   that runs or embeds content (script, frame, object, embed) the page's own
-  HTML does not declare, an `on*` handler or `javascript:` URL from the
-  fixtures, a class, an id or name not prefixed `user-content-`, or a
+  HTML does not declare, an `on*` handler or `javascript:` URL, a URL on
+  fixture markup that is neither https nor an in-page fragment, a class, an id
+  or name not prefixed `user-content-`, or a
   `hidden`, `popover`, `open`, `color` or `bgcolor` attribute left on a
   fixture's marked row, any element of a `tag-*` row (a forbidden element), a
   payload that ran, or an
   animation still running. The baseline is never guessed: without
   `--base` or `--base-dir`, or when git cannot read the commit (a shallow CI
-  checkout), it stops with exit 2. `--list` prints its 42 pages, `--widths all`
+  checkout), it stops with exit 2. `--list` prints its 48 pages, `--widths all`
   uses one width per stylesheet breakpoint band, and `--out <folder>` keeps
   the report and the screenshots that differ.
   `--head <commit>` reads the head from git exactly as `--base` is read, so `--base <parent> --head <commit>` proves a commit against its parent, whatever uncommitted work the checkout holds.
 - `npm --prefix web run render:check` needs no baseline: it runs the proof's
-  self-test, then renders every page twice (without the second pass). The CI
+  self-test, then renders every page twice (without the second pass). Because
+  it compares the head with itself, a failure the same on both sides is caught
+  only by the checks above (a page error, a missing script, a console error);
+  the self-test proves each of them. The CI
   smoke job runs it. CI never runs `render:proof` against a base, because an
   intended change to a page would fail it.
 
@@ -493,7 +510,7 @@ Which proof a change needs:
 | CSS or HTML reformatted, or Prettier upgraded | `render:proof --base <commit>` must report `SAME`, and the commit names any element not laid out; for a stylesheet, also the static half below (the same rules as the base) |
 | A script split or moved | the fake-DOM suites, then `render:proof --allow-assets "+/new.js"` (in Git Bash, prefix the command with `MSYS_NO_PATHCONV=1`, or the `+/path` value is rewritten to a Windows path and refused) |
 | A stylesheet rule removed, or a value replaced by a custom property | both halves: the static half below (no producer for a removed selector, or the tokens expanding back to the base), and `render:proof --base <commit>` reporting `SAME`, for a token with some page rendering each changed rule's state; a custom property added to or dropped from the sheets is named with `--allow-custom-properties "+--new,---old"`, because custom properties inherit and so appear in every element's computed style |
-| A `[behaviour]` commit | quote the difference `render:proof` reports |
+| A `[behaviour]` commit | quote the differences `render:proof` reports (every one, up to 20 per section and page) |
 
 `render:proof` alone proves only the states it renders. It compares the
 computed styles of its listed elements on its pages, so a rule whose only user
@@ -574,7 +591,12 @@ failed graceful close waits for the refused tree kill forever), if the browser
 process is still open afterwards, or when node exits, it calls `kill()` on
 that exact child process, which ends that one
 process through its handle. A browser ended that way is named in the report
-and the run exits 1. One `render:check` takes two to three minutes on a Windows
+and the run exits 1. `--budget` (default 600 seconds) is checked before each
+render, and a watchdog ends the run 120 seconds past it whatever the page or
+the browser is doing (a page script that loops forever, a browser that never
+answers at start); Ctrl+C, SIGTERM and SIGHUP end it the same way. Either
+ends the browser through its own handle, names the page it was on and exits
+1. One `render:check` takes two to three minutes on a Windows
 laptop, and a `render:proof` at the default widths about six minutes; both
 start only `chrome-headless-shell`.
 
