@@ -334,11 +334,12 @@ returns the parser's normalized href or `''`, and builds nothing.
   `bgcolor`, `role`, `inert` and `tabindex` attributes, and the `dialog`,
   `textarea`, `select`, `datalist`, `option`, `optgroup`, `details`,
   `summary`, `rp`, `canvas`, `meter`, `progress`, `template`, `marquee`,
-  `font`, `small`, `sub`, `sup` and `nobr` elements. A forbidden element's
-  text stays, in its line, except a template's, an audio's and a video's,
-  which DOMPurify drops with them and the browser never showed. So raw
-  `<sub>`, `<sup>` and `<small>` in a model answer or report read at the
-  size of the text around them (H2O written with `sub` reads H2O).
+  `font`, `small`, `sub`, `sup`, `nobr`, `ruby` and `rt` elements. A
+  forbidden element's text stays, in its line, except a template's, an
+  audio's and a video's, which DOMPurify drops with them and the browser
+  never showed. So raw `<sub>`, `<sup>` and `<small>` in a model answer or
+  report read at the size of the text around them (H2O written with `sub`
+  reads H2O), and a ruby annotation reads inline after its base text.
   Every other element and attribute the html profile keeps and marked never
   writes is listed, with why it may stay, in `KEPT_UNWRITTEN_TAGS` and
   `KEPT_ATTRIBUTES`. `data-*` attributes still pass, although page scripts
@@ -347,8 +348,8 @@ returns the parser's normalized href or `''`, and builds nothing.
   that. Nesting cannot shrink text out of sight: a `code` inside a `code`
   keeps its parent's size, and `.markdown code`, `h5` and `h6` keep their
   ratio with an 8px floor, under every size honest Markdown has (the test
-  works the sizes out from `styles.css` with the CSS reader; `ruby`/`rt`
-  is not floored yet). Every `id` and `name` starts
+  works the sizes out from `styles.css` with the CSS reader). Every `id`
+  and `name` starts
   `user-content-` (DOMPurify's `SANITIZE_NAMED_PROPS`), so none takes an id
   the page's scripts look up, and nothing names a page element by its id:
   `for` and `headers` are forbidden and `aria-*` is not allowed
