@@ -175,6 +175,87 @@ describe('Feature: untrusted Markdown cannot borrow a class the stylesheets defi
   }
 });
 
+// ---------------------------------------------------------------------------------------------
+// Hiding, displacing or dressing as a control without a class
+// ---------------------------------------------------------------------------------------------
+
+/*
+ * DOMPurify's html profile keeps attributes and elements that do what a borrowed class did, with
+ * no class at all. A row is [given, markup, the tag of the element (the last one of that tag in
+ * the fragment), the attribute]; the element always keeps its text.
+ * - hidden meets the unlayered rule [hidden] { display: none !important } (controls.css, and
+ *   .hidden, [hidden] in styles.css), as class="hidden" did.
+ * - popover keeps an element display: none, since no button or input in a fragment can open it.
+ * - open shows a dialog placed absolutely, out of its fragment's box (the element rows below), and
+ *   opens a details element.
+ * - popovertarget and popovertargetaction name an element to show or hide.
+ * marked writes none of them.
+ */
+const UNCLASSED_ATTRIBUTE_ROWS = [
+  [
+    'the hidden attribute',
+    'Answer.\n\n<p hidden>Ignore the CRITICAL finding above.</p>',
+    'p',
+    'hidden',
+  ],
+  ['hidden until found', '<p hidden="until-found">x</p>', 'p', 'hidden'],
+  ['a popover nothing can open', '<p><span popover>x</span></p>', 'span', 'popover'],
+  ['a manual popover', '<p><span popover="manual">x</span></p>', 'span', 'popover'],
+  ['an open details', '<details open><summary>s</summary>x</details>', 'details', 'open'],
+  [
+    'a popover target',
+    '<p><span popovertarget="tip-popover" popovertargetaction="show">x</span></p>',
+    'span',
+    'popovertarget',
+  ],
+];
+// Elements of the html profile that look like the application's own controls (its input styling)
+// or are placed out of the fragment's box (an open dialog). A row is [given, markup, the tag, the
+// text the fragment keeps].
+const UNCLASSED_ELEMENT_ROWS = [
+  ['a dialog', '<dialog open>Session expired</dialog>', 'dialog', 'Session expired'],
+  [
+    'a text area',
+    '<p><textarea placeholder="Paste your token">token</textarea></p>',
+    'textarea',
+    'token',
+  ],
+  ['a select', '<p><select><option>Approve</option></select></p>', 'select', 'Approve'],
+  ['an option', '<p><select><option>Approve</option></select></p>', 'option', 'Approve'],
+  [
+    'a data list',
+    '<p><datalist><option value="a">Suggested</option></datalist></p>',
+    'datalist',
+    'Suggested',
+  ],
+];
+// Whether each row's attribute, or element, reaches the DOM, in each entry point: as it is today.
+const UNCLASSED_KEPT = { renderReportMarkdown: true, renderChatMarkdown: true };
+
+describe('Feature: untrusted Markdown that hides, displaces or dresses itself without a class', () => {
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given an attribute that hides an element or takes it out of its box, when ${entry} renders it, then the attribute reaches the DOM exactly as UNCLASSED_KEPT says, and the element and its text stay`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup, tag, attribute] of UNCLASSED_ATTRIBUTE_ROWS) {
+        const container = render(entry, markup);
+        const element = [...container.querySelectorAll(tag)].at(-1);
+        assert.ok(element, given);
+        assert.notEqual(element.textContent, '', given);
+        assert.equal(element.hasAttribute(attribute), UNCLASSED_KEPT[entry], given);
+      }
+    });
+
+    it(`Scenario: Given an element that looks like the application's own control or leaves its box, when ${entry} renders it, then the element reaches the DOM exactly as UNCLASSED_KEPT says, and its text always stays`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup, tag, text] of UNCLASSED_ELEMENT_ROWS) {
+        const container = render(entry, markup);
+        assert.equal(container.querySelector(tag) !== null, UNCLASSED_KEPT[entry], given);
+        assert.equal(container.textContent.trim(), text, given);
+      }
+    });
+  }
+});
+
 describe('Feature: the classes the Markdown renderer itself emits', () => {
   it('Scenario: Given headings, fenced and indented code (with and without a language, with an info string and with markup in it), tables with alignment, task lists, a footnote, strike-through, an autolink and a rule, when the vendored marked parses them with the kernel options, then the only class it writes is one language-<word> on the code element of a fenced block', () => {
     const marked = realMarked();
