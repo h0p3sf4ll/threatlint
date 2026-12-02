@@ -768,9 +768,9 @@ const XSHELL_ROW_CLASSES = {
   collected: 'two-shell-row status-collected',
   error: 'two-shell-row status-error',
   'not-applicable': 'two-shell-row status-not-applicable',
-  // Defect, pinned as it is today: any other status becomes part of the class.
-  'collected hidden': 'two-shell-row status-collected hidden',
-  constructor: 'two-shell-row status-constructor',
+  // Any other status, an inherited property name included, names no class.
+  'collected hidden': 'two-shell-row',
+  constructor: 'two-shell-row',
 };
 
 describe('Feature: a *-Shell result row takes its class from its status', () => {
