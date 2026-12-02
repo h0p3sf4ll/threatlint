@@ -17,6 +17,7 @@ const {
   settle,
 } = require('./helpers/dom.cjs');
 const { rowsFor } = require('./helpers/hostile-urls.cjs');
+const { loadOperations } = require('./helpers/operations-scripts.cjs');
 
 const IDS = idsFromIndexHtml();
 // The server's SCM catalogue: [status, fixed sentence] by code.
@@ -49,14 +50,10 @@ function router(table) {
   };
 }
 
-/** Runs the Operations scripts into a page that already holds the kernel and poller-pager.js. */
-function loadOperations(context) {
-  loadWithKernel('operations.js', context);
-}
-
 /**
- * Loads operations.js on a page built from index.html's ids. `transport: 'profile'` installs a
- * profile-bound fetch and makes the global fetch throw. `before` runs before the script loads.
+ * Loads the Operations scripts on a page built from index.html's ids. `transport: 'profile'`
+ * installs a profile-bound fetch and makes the global fetch throw. `before` runs before the
+ * scripts load.
  * `ids` replaces the page's ids, `readyState` the document's, `twice` evaluates the scripts a
  * second time, and `resizeObserver` installs a ResizeObserver. The page records each
  * MutationObserver (`observers`), each requested animation frame (`frames`) and each element a

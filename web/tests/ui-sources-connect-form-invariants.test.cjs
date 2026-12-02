@@ -15,6 +15,7 @@ const {
   settle,
 } = require('./helpers/dom.cjs');
 const { SOURCE_MANAGER_CAPABILITIES } = require('../lib/scm.cjs');
+const { loadOperations } = require('./helpers/operations-scripts.cjs');
 
 const IDS = idsFromIndexHtml();
 const PROVIDERS = ['github', 'azure-devops', 'bitbucket', 'bitbucket-server', 'gitlab'];
@@ -132,7 +133,7 @@ function addEmailMarkup(document) {
   return { label, hint, note };
 }
 
-/** Loads operations.js on a page built from index.html's ids; the Sources view is hidden. */
+/** Loads the Operations scripts on a page built from index.html's ids; Sources is hidden. */
 function sourcesPage(options = {}) {
   const document = createDocument({ ids: IDS });
   const node = id => document.getElementById(id);
@@ -163,7 +164,7 @@ function sourcesPage(options = {}) {
     setTimeout: () => 0,
     clearTimeout() {},
   });
-  loadWithKernel('operations.js', context);
+  loadOperations(context);
   return { document, node, requests, email };
 }
 
