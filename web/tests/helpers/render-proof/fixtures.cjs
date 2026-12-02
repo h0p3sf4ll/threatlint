@@ -81,7 +81,27 @@ const DATA_PROOF_ROWS = [
   '<p><font id="proof-row-tag-font" color="#101617">Text in the page colour.</font></p>',
   '<table id="proof-row-attr-bgcolor" bgcolor="#eef3f1"><tbody><tr>' +
     '<td>Light text on a light cell.</td></tr></tbody></table>',
+  ...nestingRows(),
 ].join('\n\n');
+
+/**
+ * Rows that nest what sizes text against its parent, so a long enough run would shrink a sentence
+ * out of sight: 40 code elements, 30 h6 each with a b inside it (an h6 opens inside the b, so they
+ * really nest), 30 small elements (rows size-*, whose text capture.injections() requires at 8px or
+ * more, with no small element left), and ruby with its annotation rt nested ten deep (no ruby or
+ * rt element may be left). The row's mark is on a wrapper the kernel keeps.
+ */
+function nestingRows() {
+  const nest = (open, close, times, text) => `${open.repeat(times)}${text}${close.repeat(times)}`;
+  let ruby = 'Annotated text.';
+  for (let level = 0; level < 10; level++) ruby = `<ruby>${ruby}<rt>note ${level}</rt></ruby>`;
+  return [
+    `<p id="proof-row-size-code">${nest('<code>', '</code>', 40, 'Text in 40 code elements.')}</p>`,
+    `<div id="proof-row-size-heading">${nest('<h6><b>', '</b></h6>', 30, 'Text in 30 h6 and b.')}</div>`,
+    `<p id="proof-row-size-small">${nest('<small>', '</small>', 30, 'Text in 30 small elements.')}</p>`,
+    `<p id="proof-row-ruby-nested">${ruby}</p>`,
+  ];
+}
 
 /** The literal text a text-only field shows when it renders PAYLOAD safely. */
 const TEXT_MARKER = '<script id="proof-script">';

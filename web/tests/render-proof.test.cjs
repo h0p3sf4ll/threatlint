@@ -822,6 +822,70 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
+  it('Scenario: Given rows holding small, ruby or rt and size-* rows whose text computes under or at 8px, when injections() reads the page, then each shrinking element is reported once per row, and each size-* text under 8px with its element and size, and the rest are not', () => {
+    const descendants = node => node.children.flatMap(child => [child, ...descendants(child)]);
+    // [tag, attributes, children (elements, or a string for a text node), computed font size]
+    const element = (localName, attributes = {}, children = [], fontSize = '13px') => {
+      const node = {
+        localName,
+        children: children.filter(child => typeof child !== 'string'),
+        childNodes: children.map(child =>
+          typeof child === 'string' ? { nodeType: 3, textContent: child } : child,
+        ),
+        nodeType: 1,
+        fontSize,
+        attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })),
+        getAttribute: name => attributes[name] ?? null,
+        hasAttribute: name => name in attributes,
+        closest: () => null,
+      };
+      node.querySelectorAll = selector => (selector === '*' ? descendants(node) : []);
+      return node;
+    };
+    const row = (localName, name, children) =>
+      element(localName, { id: `user-content-proof-row-${name}` }, children);
+    const nested = (tag, times, text, fontSize) => {
+      let node = element(tag, {}, [text], fontSize);
+      for (let level = 1; level < times; level++) node = element(tag, {}, [node]);
+      return node;
+    };
+    const top = [
+      row('p', 'size-small', [nested('small', 3, 'Shrunk.', '4.5px')]),
+      row('p', 'size-code', [nested('code', 4, 'Floored.', '8px')]),
+      row('p', 'size-plain', ['  ', 'Plain text.']),
+      row('p', 'size-blank', [element('b', {}, ['   '], '2px')]),
+      row('p', 'ruby-nested', [element('ruby', {}, ['Base', element('rt', {}, ['note'])])]),
+      row('p', 'class-fixed', [element('small', {}, ['Small, not a size row.'], '6px')]),
+      element('small', {}, ['Outside every row.'], '2px'),
+    ];
+    const nodes = top.flatMap(node => [node, ...descendants(node)]);
+    const document = {
+      querySelectorAll: selector =>
+        selector.includes('proof-row-')
+          ? nodes.filter(node => node.getAttribute('id')?.startsWith('user-content-proof-row-'))
+          : selector === '*'
+            ? nodes
+            : [],
+      body: { textContent: '' },
+    };
+    const result = require('node:vm').runInNewContext(`(${capture.injections})(input)`, {
+      document,
+      window: {},
+      getComputedStyle: node => ({ fontSize: node.fontSize }),
+      input: { textMarkers: [], declared: [] },
+    });
+    assert.deepEqual(
+      [...result.found],
+      [
+        '<small proof-row=size-small>',
+        '<small proof-row=size-small font-size=4.5px>',
+        '<ruby proof-row=ruby-nested>',
+        '<rt proof-row=ruby-nested>',
+        '<small proof-row=class-fixed>',
+      ],
+    );
+  });
+
   it("Scenario: Given a page's HTML when its embeds are listed then each script, iframe, object, embed and frame is one 'tag source' key, whatever its attribute order, and a commented-out one is not", () => {
     const html = [
       '<!doctype html><head><script src="/a.js" defer></script>',
@@ -993,6 +1057,20 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
     }
     for (const name of ['option', 'dialog', 'hidden', 'open', 'headers', 'background'])
       assert.match(browserHidden, new RegExp(`'${name}',`), name);
+    assert.throws(
+      () => mutations.keepShrinkingElements(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const shrinking = mutations
+      .keepShrinkingElements(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    for (const name of ['small', 'ruby', 'rt']) {
+      assert.doesNotMatch(shrinking, new RegExp(`'${name}',`), name);
+      assert.match(kernel.toString(), new RegExp(`'${name}',`), name);
+    }
+    for (const name of ['sub', 'sup', 'nobr', 'font', 'style'])
+      assert.match(shrinking, new RegExp(`'${name}',`), name);
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);
     const formatted = new Map([

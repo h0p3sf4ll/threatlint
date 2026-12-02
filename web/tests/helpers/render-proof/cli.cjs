@@ -801,6 +801,22 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
+    'Markdown keeps small, ruby and rt: the shrunk text and the annotation elements are seen',
+    mutations.keepShrinkingElements,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          [
+            '<small proof-row=size-small>',
+            '<ruby proof-row=ruby-nested>',
+            '<rt proof-row=ruby-nested>',
+          ].every(entry => problem.detail.includes(entry)) &&
+          problem.detail.some(entry => entry.startsWith('<small proof-row=size-small font-size=')),
+      ),
+  );
+  await mutated(
     'a payload that runs: untrusted script ran',
     mutations.payloadRan,
     ['local #workbench'],

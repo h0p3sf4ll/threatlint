@@ -260,6 +260,20 @@ function keepBrowserHiddenElements(files) {
 }
 
 /**
+ * The kernel's DOMPurify call without small, ruby and rt in its forbid list: the fixtures'
+ * size-small row keeps its 30 nested small elements, which shrink its text under 8px, and the
+ * ruby-nested row keeps its ruby and rt elements.
+ */
+function keepShrinkingElements(files) {
+  return replacedPattern(
+    files,
+    'ui-kernel.js',
+    /'small',(\s*'sub',\s*'sup',\s*'nobr',)\s*'ruby',\s*'rt',/,
+    '$1',
+  );
+}
+
+/**
  * poller-pager.js deleted while index.html still lists it: the site answers its request with the
  * page, which the browser refuses, and the scripts that use it fail (what render:check once let
  * through).
@@ -325,6 +339,7 @@ module.exports = {
   keepNamesAsWritten,
   keepHidingAttributes,
   keepBrowserHiddenElements,
+  keepShrinkingElements,
   removeScript,
   throwAtLoad,
   consoleErrorAtLoad,

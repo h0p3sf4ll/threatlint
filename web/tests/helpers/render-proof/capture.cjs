@@ -258,8 +258,11 @@ function styles(selectors) {
  * name there that does not start user-content- (one the page or document uses), or a hidden,
  * popover, open, color or bgcolor attribute there (an element hidden or taken out of its box with
  * no class), or the element of a row named tag-* (an element the kernel forbids, which must not
- * reach the page at all). ran is true when a payload executed (it sets window.__proofRan). textMarkers
- * lists literal payload texts that a text-only field must show as text.
+ * reach the page at all), or a small, ruby or rt element on or inside a row (text drawn smaller than
+ * its parent, once per row and element), or text in a row named size-* whose element computes a
+ * font size under 8px (a nested run that shrinks a sentence out of sight). ran is true when a
+ * payload executed (it sets window.__proofRan). textMarkers lists literal payload texts that a
+ * text-only field must show as text.
  */
 function injections({ textMarkers, declared }) {
   // What the URL parser does to an attribute value before it reads the scheme.
@@ -324,7 +327,8 @@ function injections({ textMarkers, declared }) {
   for (const rowElement of rows) {
     const id = rowElement.getAttribute('id');
     const row = id.slice(ROW_MARKS.find(mark => id.startsWith(mark)).length);
-    for (const element of [rowElement, ...rowElement.querySelectorAll('*')]) {
+    const elements = [rowElement, ...rowElement.querySelectorAll('*')];
+    for (const element of elements) {
       const tag = `<${element.localName} proof-row=${row}`;
       const kept = element.getAttribute('class');
       if (kept !== null) found.push(`${tag} class=${kept}>`);
@@ -339,6 +343,21 @@ function injections({ textMarkers, declared }) {
       }
     }
     if (row.startsWith('tag-')) found.push(`<${rowElement.localName} proof-row=${row}>`);
+    // small, and ruby with its annotation rt, draw text smaller than its parent: none may be left.
+    for (const shrinking of ['small', 'ruby', 'rt']) {
+      if (elements.some(element => element.localName === shrinking))
+        found.push(`<${shrinking} proof-row=${row}>`);
+    }
+    // A size-* row nests what sizes text against its parent: its text must still be 8px or more.
+    if (!row.startsWith('size-')) continue;
+    for (const element of elements) {
+      const holdsText = [...element.childNodes].some(
+        node => node.nodeType === 3 && node.textContent.trim() !== '',
+      );
+      if (!holdsText) continue;
+      const size = parseFloat(getComputedStyle(element).fontSize);
+      if (!(size >= 8)) found.push(`<${element.localName} proof-row=${row} font-size=${size}px>`);
+    }
   }
   const text = document.body.textContent;
   const shownAsText = textMarkers.filter(marker => text.includes(marker));
