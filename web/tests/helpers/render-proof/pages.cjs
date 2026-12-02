@@ -62,7 +62,7 @@ const HOSTED_SELECTORS = Object.freeze([
 /**
  * Tone and surface states no fixture reaches at load (an error toast, scan-import errors, run
  * stages, chips, history entries, Sidekick's bad headline, a medium severity, the management
- * cards and the provider options), as the proof's own markup: [tag, className, children]. Each
+ * cards and stats and the provider options), as the proof's own markup: [tag, className, children]. Each
  * styles entry below is matched inside #render-proof-specimens, so a step that writes one of
  * these rules' colours as a token is compared on a real computed style, not only on a page that
  * never shows it. The markup is synthetic: it proves what the stylesheets give these selectors,
@@ -130,6 +130,8 @@ const TONE_SPECIMENS = Object.freeze([
   ['div', 'management-role-grid', [['article', '', 'Role']]],
   ['div', 'management-pull-source', 'Source'],
   ['div', 'management-pull-result', 'Result'],
+  // A token step's neighbour: font-family var(--serif), a token no sheet defines.
+  ['div', 'management-stats', [['article', '', [['strong', '', '42']]]]],
 ]);
 
 const TONE_SPECIMEN_SELECTORS = Object.freeze(
@@ -166,6 +168,7 @@ const TONE_SPECIMEN_SELECTORS = Object.freeze(
     '.management-role-grid article',
     '.management-pull-source',
     '.management-pull-result',
+    '.management-stats strong',
   ].map(selector => `#render-proof-specimens ${selector}`),
 );
 
