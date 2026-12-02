@@ -8,10 +8,9 @@ const {
   createDocument,
   createStorage,
   loadWithKernel,
-  publicSource,
-  replaceOnce,
   settle,
 } = require('./helpers/dom.cjs');
+const { loadShell } = require('./helpers/shell-loader.cjs');
 
 // Local extension: app.js wires far more of the page than these scenarios touch, so whatever it
 // selects inside an element simply exists, and lists it would loop over are empty.
@@ -62,15 +61,11 @@ async function fixture(preferences) {
     location: { hash: '' },
     console,
   };
-  // Expose the actual state transitions while skipping unrelated boot-time integrations and sockets.
-  const bootstrap =
-    '  initialize().catch(error => toast(`Workbench initialization failed: ${error.message}`, true));';
-  assert.ok(publicSource('app.js').includes(bootstrap));
-  const seam = '  window.modelFixture = { state, publishContext, saveSettings, startRun };';
-  const transform = source => replaceOnce(source, bootstrap, seam);
-  const context = loadWithKernel('app.js', globals, { transform });
+  // Use the actual state transitions while skipping unrelated boot-time integrations and sockets:
+  // the Workbench is created from app.js's exports and never started.
+  const { context, workbench } = loadShell(globals, { exports: true });
+  const app = workbench.createWorkbench(context);
   await settle();
-  const app = window.modelFixture;
   document.addEventListener('threatlint:request-context', () => app.publishContext());
   loadWithKernel('chat.js', context);
   loadWithKernel('poller-pager.js', context);

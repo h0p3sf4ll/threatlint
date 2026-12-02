@@ -1,17 +1,31 @@
 'use strict';
 
-(async () => {
-  const { el, renderReportMarkdown: safeMarkdown, checkedHttpsUrl } = window.ThreatlintKernel;
-  const $ = id => document.getElementById(id);
-  try {
-    await window.ThreatlintProfile?.ready;
-  } catch (error) {
-    $('connection-status').textContent = 'Profile unavailable';
-    $('run-summary').textContent = error.message;
-    return;
+// The Workbench shell. boot(env) waits for the profile, then creates and starts the Workbench;
+// createWorkbench(env) takes the page's capabilities from env, which is the global object in the
+// page. Where `module` is defined (the Node tests only) the two are exported and nothing starts.
+(createWorkbench => {
+  async function boot(env) {
+    const $ = id => env.document.getElementById(id);
+    try {
+      await env.window.ThreatlintProfile?.ready;
+    } catch (error) {
+      $('connection-status').textContent = 'Profile unavailable';
+      $('run-summary').textContent = error.message;
+      return;
+    }
+    createWorkbench(env).start();
   }
+  if (typeof module !== 'undefined' && module.exports) module.exports = { createWorkbench, boot };
+  else void boot(globalThis);
+})(function createWorkbench(env) {
+  const { el, renderReportMarkdown: safeMarkdown, checkedHttpsUrl } = env.window.ThreatlintKernel;
+  // fetch stays global: a request names it at the call, after the profile's own transport. So do
+  // CustomEvent, Option, URL, Blob, TextEncoder and console. localStorage is read from env only
+  // where it is used, so a page whose storage is blocked still boots on a profile.
+  const { document, window, WebSocket, location, history, setTimeout, clearTimeout, confirm } = env;
+  const $ = id => document.getElementById(id);
   const profile = window.ThreatlintProfile;
-  const preferencesStorage = profile?.storage || localStorage;
+  const preferencesStorage = profile?.storage || env.localStorage;
   const desktop = window.threatlintDesktop;
   const PRESETS = [
     {
@@ -3294,8 +3308,8 @@
       /* durable model settings also work when browser storage is unavailable */
     }
     try {
-      if (preferencesStorage !== localStorage)
-        for (const key of legacyKeys) localStorage.removeItem(key);
+      if (preferencesStorage !== env.localStorage)
+        for (const key of legacyKeys) env.localStorage.removeItem(key);
     } catch {
       /* durable model settings also work when browser storage is unavailable */
     }
@@ -3368,5 +3382,19 @@
     }
     showView(location.hash.slice(1) || 'workbench');
   }
-  initialize().catch(error => toast(`Workbench initialization failed: ${error.message}`, true));
-})();
+  function start() {
+    initialize().catch(error => toast(`Workbench initialization failed: ${error.message}`, true));
+  }
+
+  return {
+    start,
+    state,
+    publishContext,
+    saveSettings,
+    startRun,
+    startAvitBatch,
+    handleEvent,
+    fpreviewRunning,
+    showView,
+  };
+});

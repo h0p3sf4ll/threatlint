@@ -13,9 +13,9 @@ const {
   createStorage,
   descendants,
   idsFromIndexHtml,
-  loadWithKernel,
   settle,
 } = require('./dom.cjs');
+const { loadShell } = require('./shell-loader.cjs');
 
 const PROVIDERS = [
   'lmstudio',
@@ -185,6 +185,8 @@ function addPageMarkup(document) {
  * socket, #id, or for an element without an id its tag, classes and name with its index among
  * the elements of that description (input[name=provider]:0).
  * f.timeline lists every request as "METHOD url" and every socket opened as "WS url", in order.
+ * seam loads app.js with `module` defined, so it exports { createWorkbench, boot } (f.workbench),
+ * and then calls createWorkbench(context).start() itself instead of letting the page boot.
  */
 async function bootShell(options = {}) {
   const document = createDocument({
@@ -301,21 +303,30 @@ async function bootShell(options = {}) {
     ...options.markdown,
   };
   if (options.record) recordListeners(document, window, registrations);
-  // The kernel runs with activity-log.js, before the snapshot, as index.html loads it before app.js:
-  // "defined no global" below still speaks of app.js alone.
-  const context = loadWithKernel('activity-log.js', globals);
-  if (options.localStorageThrows) {
-    // A getter on the sandbox object is not seen through the context, so it is defined inside.
-    vm.runInContext(
-      "Object.defineProperty(globalThis, 'localStorage', { enumerable: true, get() { " +
-        "throw new Error('synthetic: browser storage is blocked'); } });",
-      context,
-    );
-  }
-  const globalsBefore = Object.keys(context).sort();
-  const windowBefore = Object.keys(window).sort();
-  registrations.length = 0;
-  loadWithKernel('app.js', context);
+  // The kernel runs with activity-log.js, before the snapshots, as index.html loads it before the
+  // shell: "defined no global" speaks of the shell scripts alone (the workbench modules and app.js).
+  let globalsBefore;
+  let windowBefore;
+  const { context, workbench } = loadShell(globals, {
+    helpers: ['activity-log.js'],
+    exports: options.seam === true || options.seam === 'load',
+    onShell: page => {
+      if (options.localStorageThrows) {
+        // A getter on the sandbox object is not seen through the context, so it is defined inside.
+        vm.runInContext(
+          "Object.defineProperty(globalThis, 'localStorage', { enumerable: true, get() { " +
+            "throw new Error('synthetic: browser storage is blocked'); } });",
+          page,
+        );
+      }
+      globalsBefore = Object.keys(page).sort();
+      windowBefore = Object.keys(window).sort();
+      registrations.length = 0;
+    },
+  });
+  // seam: app.js exports instead of booting, and the fixture creates and starts the Workbench
+  // ('load' only loads it, for a test that calls the exports itself).
+  if (workbench && options.seam !== 'load') workbench.createWorkbench(context).start();
   await settle(25);
   const events = name => {
     const seen = [];
@@ -346,6 +357,7 @@ async function bootShell(options = {}) {
     reconnects,
     profileEntries,
     viaProfile,
+    workbench,
     timeline,
     registrations,
     listeners: () => groupListeners(registrations),

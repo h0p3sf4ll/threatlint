@@ -22,11 +22,9 @@ const {
   FakeElement,
   createDocument,
   createStorage,
-  loadWithKernel,
-  publicSource,
-  replaceOnce,
   settle,
 } = require('./helpers/dom.cjs');
+const { loadShell } = require('./helpers/shell-loader.cjs');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const SDK = path.join(
@@ -200,9 +198,9 @@ class AppElement extends FakeElement {
 const VIEWS = ['workbench', 'fpreview', 'dojoreview', 'sonarreview', 'settings'];
 
 /**
- * app.js in the fake DOM. By default its start-up is replaced by a seam that hands out showView;
- * with { boot: true } the real initialize() runs against a refused fetch and the given hash, and
- * one [data-go-view] card is offered to its binding.
+ * app.js in the fake DOM. By default the Workbench is created from app.js's exports, not started,
+ * and hands out showView; with { boot: true } app.js boots as in the page, against a refused
+ * fetch and the given hash, and one [data-go-view] card is offered to its binding.
  */
 async function appWithViews({ boot = false, hash = '', goView = 'sonarreview' } = {}) {
   const document = createDocument({ autoCreate: true, readyState: 'loading', Element: AppElement });
@@ -246,21 +244,17 @@ async function appWithViews({ boot = false, hash = '', goView = 'sonarreview' } 
     history,
     console,
   };
-  const bootstrap =
-    '  initialize().catch(error => toast(`Workbench initialization failed: ' +
-    '${error.message}`, true));';
-  const seam = '  window.viewFixture = { showView };';
-  assert.ok(publicSource('app.js').includes(bootstrap), 'app.js still boots this way');
-  const transform = source => (boot ? source : replaceOnce(source, bootstrap, seam));
   const events = [];
   for (const type of ['threatlint:triage-source', 'threatlint:view']) {
     document.addEventListener(type, event => events.push([type, { ...event.detail }]));
   }
-  loadWithKernel('app.js', globals, { transform });
+  // Booting, app.js runs as the page loads it; otherwise the Workbench is created from its
+  // exports and never started.
+  const { context, workbench } = loadShell(globals, { exports: !boot });
   // Start-up ends by showing a view; each turn lets one refused request settle.
   for (let turn = 0; turn < 100 && boot && hashes.length === 0; turn += 1) await settle();
   await settle();
-  const showView = window.viewFixture?.showView;
+  const showView = workbench?.createWorkbench(context).showView;
   return { showView, node, events, hashes, card, requests };
 }
 

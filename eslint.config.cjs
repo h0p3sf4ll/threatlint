@@ -140,6 +140,7 @@ module.exports = [
     // These scripts also export themselves to the Node tests behind a typeof module guard.
     files: [
       'web/public/activity-log.js',
+      'web/public/app.js',
       'web/public/platform-controls.js',
       'web/public/poller-pager.js',
     ],
