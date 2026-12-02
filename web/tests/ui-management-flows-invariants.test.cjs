@@ -1,6 +1,6 @@
 'use strict';
 
-// Characterization tests for the Management and Settings flows of web/public/management.js that
+// Characterization tests for the Management and Settings flows of web/public/management*.js that
 // the sibling suites leave unpinned: settings navigation, the document events, access effects,
 // members, connections, tickets and import, the AVIT browser, sync and the inbox. Each runs the
 // real script in the fake DOM against a profile transport that records every request.
