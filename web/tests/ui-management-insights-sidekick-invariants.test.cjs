@@ -921,3 +921,105 @@ describe('Feature: the Sidekick action history when its load fails', () => {
     },
   );
 });
+
+/** A 200 whose body is not JSON: api() reads it as {}. */
+const notJson = () => ({
+  ok: true,
+  status: 200,
+  json: async () => {
+    throw new SyntaxError('Unexpected token < in JSON at position 0');
+  },
+});
+const asShown = area => area.children.map(item => [item.tagName, item.className, item.textContent]);
+
+/**
+ * Shows `view` twice with `url` answered by `answer`, and returns what its result area (the body's
+ * child at `area`) holds after each showing and the reasons left unhandled meanwhile.
+ */
+async function showTwice(view, ready, url, answer, area) {
+  const page = sidekick();
+  const previous = page.profile.fetch;
+  let loads = 0;
+  page.profile.fetch = async (requested, init) => {
+    if (!requested.startsWith(url)) return previous(requested, init);
+    loads += 1;
+    return answer();
+  };
+  const shown = [];
+  const unhandled = await collectUnhandledRejections(async () => {
+    for (let showing = 1; showing <= 2; showing++) {
+      await page.show(view, ready);
+      await until(() => loads === showing);
+      await settle(6);
+      shown.push(asShown(page.body(view).children[area]));
+    }
+  });
+  return { shown, unhandled: unhandled.map(reason => reason?.name) };
+}
+
+// Answers of the history route with a success status that the loader cannot use: no actions
+// list or no stats object.
+const UNUSABLE_HISTORY = [
+  ['200 with a body that is not JSON', notJson],
+  ['200 with {}', () => response({})],
+  ['200 with actions but no stats', () => response({ actions: [] })],
+  ['200 with stats but no actions', () => response({ stats: { runs: 0, oldest: null } })],
+  ['200 with null', () => response(null)],
+  ['204', () => response(null, { status: 204 })],
+];
+
+// Failed requests, and the warning note each one writes today: the error's own message.
+const FAILED_REQUESTS = [
+  [
+    'a fetch that rejects',
+    () => Promise.reject(new TypeError('Failed to fetch')),
+    'Failed to fetch',
+  ],
+  [
+    'a 404 with an error',
+    () => response({ error: 'Unknown API route' }, { status: 404 }),
+    'Unknown API route',
+  ],
+  ['a 500 with no error', () => response({}, { status: 500 }), 'Request failed (500)'],
+];
+const warning = text => [['P', 'field-note small fp-status-warn', text]];
+
+describe('Feature: the Sidekick action history when its answer cannot be used', () => {
+  for (const [given, answer, text] of FAILED_REQUESTS) {
+    it(
+      `Scenario: Given /api/sidekick/actions fails with ${given}, when the Actions history is ` +
+        'shown and shown again, then the history area holds only the warning note with the ' +
+        "error's message both times, and nothing goes unhandled",
+      async () => {
+        const { shown, unhandled } = await showTwice(
+          'sk-actions',
+          hasButton('Delete older entries'),
+          '/api/sidekick/actions?limit=300',
+          answer,
+          1,
+        );
+        assert.deepEqual(shown, [warning(text), warning(text)]);
+        assert.deepEqual(unhandled, []);
+      },
+    );
+  }
+
+  for (const [given, answer] of UNUSABLE_HISTORY) {
+    it(
+      `Scenario: Defect, pinned as it is today: Given /api/sidekick/actions answers ${given}, ` +
+        'when the Actions history is shown and shown again, then the history area stays blank ' +
+        'both times and each load leaves a TypeError unhandled',
+      async () => {
+        const { shown, unhandled } = await showTwice(
+          'sk-actions',
+          hasButton('Delete older entries'),
+          '/api/sidekick/actions?limit=300',
+          answer,
+          1,
+        );
+        assert.deepEqual(shown, [[], []]);
+        assert.deepEqual(unhandled, ['TypeError', 'TypeError']);
+      },
+    );
+  }
+});
