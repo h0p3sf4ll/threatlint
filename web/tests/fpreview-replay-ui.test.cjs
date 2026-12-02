@@ -433,20 +433,29 @@ describe('Feature: replay and restore leave the run view exactly as live events 
 });
 
 describe('Feature: a replay or restore that meets a malformed event', () => {
-  const malformed = {
-    'a batch start without AVITs': { type: 'avit_batch_start', at: at(5) },
-    'a truncated batch with no skipped list': {
-      type: 'avit_batch_start',
-      at: at(5),
-      avits: AVITS,
-      truncated: {},
-    },
-  };
-  const before = stamp([
+  const expanding = stamp(opening.slice(0, 2));
+  const running = stamp([
     ...opening,
     { type: 'avit_item', avit: AVITS[0], stage: 'triage' },
     { type: 'avit_item', avit: AVITS[1], stage: 'done', done: true, result: 'noted' },
   ]);
+  // Each malformed event changes the run before it throws, so a summary taken after it differs
+  // from the summary of the good events before it.
+  const CASES = {
+    'a batch start without AVITs while tasks expand': {
+      before: expanding,
+      event: { type: 'avit_batch_start', at: at(5) },
+    },
+    'a batch start with two more AVITs and a limit without its skipped list': {
+      before: running,
+      event: {
+        type: 'avit_batch_start',
+        at: at(5),
+        avits: [...AVITS, 'AVIT0000004', 'AVIT0000005'],
+        truncated: {},
+      },
+    },
+  };
   const summary = f => ({
     counts: f.node('fpreview-counts').textContent,
     status: f.node('fpreview-run-status').textContent,
@@ -458,47 +467,57 @@ describe('Feature: a replay or restore that meets a malformed event', () => {
   // The event's own error, thrown while it is applied: the summary's walk over the same malformed
   // value would throw the same message, so the frame tells the two apart. The error comes from the
   // page's realm, so it is no instance of this realm's TypeError.
-  const thrownByApply = error => {
+  const thrownBy = name => error => {
     assert.equal(error.name, 'TypeError');
     assert.equal(error.message, "Cannot read properties of undefined (reading 'length')");
-    assert.match(
-      error.stack.split('\n').find(line => line.trim().startsWith('at ')),
-      /at apply /,
-    );
+    const frame = error.stack.split('\n').find(line => line.trim().startsWith('at '));
+    assert.match(frame, new RegExp(`at ${name} `));
     return true;
   };
+  const later = f => () =>
+    f.run.handle({ type: 'avit_item', avit: AVITS[2], stage: 'triage', at: at(9) });
+  const storedAgain = f => assert.equal(JSON.parse(f.entries.get(STORE_KEY)).at(-1).avit, AVITS[2]);
 
-  for (const [name, event] of Object.entries(malformed)) {
-    it(
-      `Scenario: Given ${name} after five good events, when it is replayed, then its TypeError ` +
-        'propagates, the summary still shows the five good events, and the page stores events again',
-      () => {
-        const f = client();
-        assert.throws(() => f.run.replay(copy([...before, event])), thrownByApply);
-        assert.deepEqual(summary(f), summary(live(before)));
-        const later = () =>
-          f.run.handle({ type: 'avit_item', avit: AVITS[2], stage: 'triage', at: at(9) });
-        // The malformed limit stays in the run, so every later summary meets it too.
-        if (event.truncated)
-          assert.throws(later, error => /at summarize /.test(error.stack.split('\n')[1]));
-        else later();
-        assert.equal(JSON.parse(f.entries.get(STORE_KEY)).at(-1).avit, AVITS[2]);
-      },
-    );
-  }
+  it(
+    'Scenario: Given a batch start without AVITs while tasks expand, when it is replayed, then ' +
+      'its TypeError propagates, the summary still shows the expansion, and events are stored again',
+    () => {
+      const { before, event } = CASES['a batch start without AVITs while tasks expand'];
+      const f = client();
+      assert.throws(() => f.run.replay(copy([...before, event])), thrownBy('apply'));
+      assert.deepEqual(summary(f), summary(live(before)));
+      assert.equal(summary(f).status, 'Expanding SCTASKs and ISSTs');
+      later(f)();
+      storedAgain(f);
+    },
+  );
+
+  it(
+    'Scenario: Given a batch start with two more AVITs and a limit without its skipped list, ' +
+      'when it is replayed, then its TypeError propagates, the summary still counts three AVITs, ' +
+      'and every later summary meets the malformed limit',
+    () => {
+      const { before, event } =
+        CASES['a batch start with two more AVITs and a limit without its skipped list'];
+      const f = client();
+      assert.throws(() => f.run.replay(copy([...before, event])), thrownBy('apply'));
+      assert.deepEqual(summary(f), summary(live(before)));
+      assert.match(summary(f).counts, /^1 \/ 3 · 1 active · 1 queued/);
+      assert.throws(later(f), thrownBy('summarize'));
+      storedAgain(f);
+    },
+  );
 
   it(
     'Scenario: Given a stored copy whose last event is malformed, when the page restores it, ' +
       'then the TypeError propagates, the summary shows the good events, and events are stored again',
     () => {
-      const entries = new Map([
-        [STORE_KEY, JSON.stringify([...before, malformed['a batch start without AVITs']])],
-      ]);
-      const f = client(entries);
-      assert.throws(() => f.run.restore(), thrownByApply);
+      const { before, event } = CASES['a batch start without AVITs while tasks expand'];
+      const f = client(new Map([[STORE_KEY, JSON.stringify([...before, event])]]));
+      assert.throws(() => f.run.restore(), thrownBy('apply'));
       assert.deepEqual(summary(f), summary(live(before)));
-      f.run.handle({ type: 'avit_item', avit: AVITS[2], stage: 'triage', at: at(9) });
-      assert.equal(JSON.parse(f.entries.get(STORE_KEY)).at(-1).avit, AVITS[2]);
+      later(f)();
+      storedAgain(f);
     },
   );
 });
