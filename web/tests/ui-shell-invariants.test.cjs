@@ -9,6 +9,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { plain } = require('./helpers/dom.cjs');
 const { PROVIDERS, bootShell, buttonIn, posts, reply } = require('./helpers/shell-fixture.cjs');
+const { WORKBENCH_NAMESPACES } = require('./helpers/shell-loader.cjs');
 const { EFFORT_LEVELS } = require('../lib/effort.cjs');
 const {
   MODEL_PROVIDERS,
@@ -838,8 +839,13 @@ describe('Feature: session keys reach the shared context but no global and no st
       'defined no global and the key is in no global, storage, request, console or log',
     async () => {
       const f = await savedOpenAiKey();
+      // The snapshots precede every shell script: the modules add only their namespaces, to the
+      // window, and app.js nothing; a name declared outside an IIFE would land on the context.
       assert.deepEqual(Object.keys(f.context).sort(), f.globalsBefore);
-      assert.deepEqual(Object.keys(f.window).sort(), f.windowBefore);
+      assert.deepEqual(
+        Object.keys(f.window).sort(),
+        [...f.windowBefore, ...WORKBENCH_NAMESPACES].sort(),
+      );
       assert.ok(f.windowBefore.includes('ThreatlintKernel'), 'the snapshot follows the kernel');
       for (const name of Object.keys(f.window)) {
         let text = '';

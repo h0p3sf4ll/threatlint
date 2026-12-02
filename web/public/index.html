@@ -28,7 +28,10 @@
     <script src="/activity-log.js" defer></script>
     <script src="/poller-pager.js" defer></script>
     <script src="/platform-controls.js" defer></script>
-    <!-- 4. The shell. -->
+    <!-- 4. The shell: its modules (workbench-*.js), then app.js, which creates them. -->
+    <script src="/workbench-integration-settings.js" defer></script>
+    <script src="/workbench-false-positives.js" defer></script>
+    <script src="/workbench-reports.js" defer></script>
     <script src="/app.js" defer></script>
     <!-- 5. Feature modules, each after the shell and the helpers it uses. -->
     <script src="/operations.js" defer></script>

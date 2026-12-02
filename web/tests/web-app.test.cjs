@@ -157,6 +157,9 @@ it('protects the full workbench and rejects incorrect hosts and cross-origin mut
   assert.equal((await fixture.call('/auth/session')).status, 401);
   assert.equal((await fixture.call('/api/sessions')).status, 401);
   for (const route of [
+    '/workbench-integration-settings.js',
+    '/workbench-false-positives.js',
+    '/workbench-reports.js',
     '/app.js',
     '/styles.css',
     '/controls.css',
@@ -191,6 +194,9 @@ it('protects the full workbench and rejects incorrect hosts and cross-origin mut
   assert.match(account.headers.get('set-cookie'), /HttpOnly; SameSite=Lax/);
   assert.equal((await fixture.call('/', { cookie: account.cookie })).status, 200);
   for (const route of [
+    '/workbench-integration-settings.js',
+    '/workbench-false-positives.js',
+    '/workbench-reports.js',
     '/app.js',
     '/controls.css',
     '/specialist-workflows.js',

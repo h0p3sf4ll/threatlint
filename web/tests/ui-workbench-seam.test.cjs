@@ -15,6 +15,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createStorage, settle } = require('./helpers/dom.cjs');
 const { FakeSocket, bootShell } = require('./helpers/shell-fixture.cjs');
+const { WORKBENCH_NAMESPACES } = require('./helpers/shell-loader.cjs');
 
 const GOLDEN = JSON.parse(
   fs.readFileSync(path.join(__dirname, 'fixtures', 'ui-shell-boot.golden.json'), 'utf8'),
@@ -68,7 +69,10 @@ describe('Feature: app.js exports its seam to Node and starts nothing there', ()
       assert.deepEqual(f.timeline, []);
       assert.deepEqual(f.registrations, []);
       assert.deepEqual(Object.keys(f.context).sort(), f.globalsBefore);
-      assert.deepEqual(Object.keys(f.window).sort(), f.windowBefore);
+      assert.deepEqual(
+        Object.keys(f.window).sort(),
+        [...f.windowBefore, ...WORKBENCH_NAMESPACES].sort(),
+      );
     },
   );
 

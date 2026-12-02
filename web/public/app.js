@@ -4,6 +4,12 @@
 // createWorkbench(env) takes the page's capabilities from env, which is the global object in the
 // page. Where `module` is defined (the Node tests only) the two are exported and nothing starts.
 (createWorkbench => {
+  // The shell's modules, which index.html loads just before app.js: [namespace, file].
+  const MODULES = [
+    ['ThreatlintWorkbenchIntegrationSettings', 'workbench-integration-settings.js'],
+    ['ThreatlintWorkbenchFalsePositives', 'workbench-false-positives.js'],
+    ['ThreatlintWorkbenchReports', 'workbench-reports.js'],
+  ];
   async function boot(env) {
     const $ = id => env.document.getElementById(id);
     try {
@@ -11,6 +17,14 @@
     } catch (error) {
       $('connection-status').textContent = 'Profile unavailable';
       $('run-summary').textContent = error.message;
+      return;
+    }
+    // A module that did not load (missing, blocked) stops the boot visibly, before anything runs.
+    const missing = MODULES.filter(([namespace]) => !env.window[namespace]).map(([, file]) => file);
+    if (missing.length) {
+      $('connection-status').textContent = 'Unavailable';
+      $('run-summary').textContent =
+        `Workbench could not initialize: ${missing.join(', ')} did not load. Reload the page.`;
       return;
     }
     createWorkbench(env).start();
@@ -3399,6 +3413,12 @@
   function start() {
     initialize().catch(error => toast(`Workbench initialization failed: ${error.message}`, true));
   }
+
+  // The slices in their own scripts (workbench-*.js), created after every constant above; each
+  // factory receives env and, listed in the call, the shell names it needs.
+  window.ThreatlintWorkbenchIntegrationSettings.createIntegrationSettings(env, {});
+  window.ThreatlintWorkbenchFalsePositives.createFalsePositives(env, {});
+  window.ThreatlintWorkbenchReports.createReports(env, {});
 
   return {
     start,

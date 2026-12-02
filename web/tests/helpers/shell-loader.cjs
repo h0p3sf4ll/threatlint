@@ -8,7 +8,8 @@
  *      activity-log.js), with ui-kernel.js first as loadWithKernel does;
  *   2. onShell(context), where a test takes its snapshots of the context and the window;
  *   3. every /workbench-*.js listed before /app.js (app.js creates its modules from them, so they
- *      always load, and a missing one is a missing namespace, as in the page);
+ *      always load) except those named in `without`, which stand for a file that did not load
+ *      (missing or blocked): its namespace is then missing, as in the page;
  *   4. app.js. With exports: true, `module` is defined only while app.js runs, so app.js hands
  *      back { createWorkbench, boot } instead of booting itself.
  *
@@ -31,11 +32,23 @@ function scriptsBeforeApp() {
 
 const isWorkbenchModule = name => /^workbench-[a-z-]+\.js$/.test(name);
 
-function loadShell(globals, { helpers = [], exports = false, onShell } = {}) {
+/** The window namespaces the shell modules add, and the only names the shell scripts may add. */
+const WORKBENCH_NAMESPACES = Object.freeze([
+  'ThreatlintWorkbenchFalsePositives',
+  'ThreatlintWorkbenchIntegrationSettings',
+  'ThreatlintWorkbenchReports',
+]);
+
+function loadShell(globals, { helpers = [], exports = false, onShell, without = [] } = {}) {
   const before = scriptsBeforeApp();
   for (const name of helpers) {
     if (!before.includes(name) || isWorkbenchModule(name)) {
       throw new Error(`${name} is not a helper index.html lists before /app.js`);
+    }
+  }
+  for (const name of without) {
+    if (!before.includes(name) || !isWorkbenchModule(name)) {
+      throw new Error(`${name} is not a shell module index.html lists before /app.js`);
     }
   }
   let context = vm.isContext(globals) ? globals : vm.createContext(globals);
@@ -43,7 +56,9 @@ function loadShell(globals, { helpers = [], exports = false, onShell } = {}) {
     context = loadWithKernel(name, context);
   }
   onShell?.(context);
-  for (const name of before.filter(isWorkbenchModule)) context = loadWithKernel(name, context);
+  for (const name of before.filter(isWorkbenchModule)) {
+    if (!without.includes(name)) context = loadWithKernel(name, context);
+  }
   if (!exports) return { context: loadWithKernel('app.js', context), workbench: undefined };
   const module = { exports: {} };
   context.module = module;
@@ -55,4 +70,4 @@ function loadShell(globals, { helpers = [], exports = false, onShell } = {}) {
   return { context, workbench: module.exports };
 }
 
-module.exports = { loadShell, scriptsBeforeApp };
+module.exports = { WORKBENCH_NAMESPACES, loadShell, scriptsBeforeApp };

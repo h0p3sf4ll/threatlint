@@ -102,6 +102,28 @@ describe('Feature: the shell stops before any request when its profile or storag
     },
   );
 
+  for (const file of [
+    'workbench-integration-settings.js',
+    'workbench-false-positives.js',
+    'workbench-reports.js',
+  ]) {
+    it(
+      `Scenario: Given ${file} did not load, when the page boots, then one visible failure ` +
+        'names it, and nothing is requested, opened or wired and no promise is left rejected',
+      async () => {
+        const { f, reasons } = await capturingRejections(() => bootReviewer({ without: [file] }));
+        assert.equal(f.node('connection-status').textContent, 'Unavailable');
+        assert.equal(
+          f.node('run-summary').textContent,
+          `Workbench could not initialize: ${file} did not load. Reload the page.`,
+        );
+        assert.deepEqual(reasons, []);
+        assert.deepEqual(f.timeline, []);
+        assert.deepEqual(f.registrations, []);
+      },
+    );
+  }
+
   it(
     'Scenario: Given a web profile and a localStorage global that throws, when the page boots, ' +
       'then it boots fully on the profile storage and only the plain-storage clean-up is skipped',

@@ -185,6 +185,7 @@ function addPageMarkup(document) {
  * socket, #id, or for an element without an id its tag, classes and name with its index among
  * the elements of that description (input[name=provider]:0).
  * f.timeline lists every request as "METHOD url" and every socket opened as "WS url", in order.
+ * without lists shell modules (workbench-*.js) that stand for files that did not load.
  * seam loads app.js with `module` defined, so it exports { createWorkbench, boot } (f.workbench),
  * and then calls createWorkbench(context).start() itself instead of letting the page boot.
  */
@@ -309,6 +310,7 @@ async function bootShell(options = {}) {
   let windowBefore;
   const { context, workbench } = loadShell(globals, {
     helpers: ['activity-log.js'],
+    without: options.without,
     exports: options.seam === true || options.seam === 'load',
     onShell: page => {
       if (options.localStorageThrows) {
