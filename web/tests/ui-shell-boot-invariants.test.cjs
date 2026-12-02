@@ -167,10 +167,14 @@ describe('Feature: the shell stops before any request when its profile or storag
     );
   }
 
+  // The shell's own refusal only: the kernel is removed after the group-3 helpers have run. In a
+  // browser where ui-kernel.js did not load, fpreview-run.js and the feature scripts that read the
+  // kernel as they load throw their own errors as well; only the shell's sentence is one and
+  // visible.
   it(
-    'Scenario: Given ui-kernel.js did not load, when the page boots, then one visible failure ' +
-      'names it, one console error says the same, and nothing is requested, opened or wired ' +
-      'and no promise is left rejected',
+    'Scenario: Given the kernel is gone once the helpers have run, when the shell boots, then ' +
+      "the shell's one visible failure names ui-kernel.js, the shell writes one console error " +
+      'saying the same, and nothing is requested, opened or wired and no promise is left rejected',
     async () => {
       assertBootRefused(
         await capturingRejections(() =>

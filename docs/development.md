@@ -479,7 +479,10 @@ group 4, immediately before `/app.js`:
   (namespace, factory, file) before it creates anything. If one did not load,
   or a module's namespace lacks its factory, boot stops with one visible
   failure ("Workbench could not initialize: <file> did not load") and one
-  console error with the same sentence, before anything is requested. A new
+  console error with the same sentence, before anything is requested. For a
+  missing shell module that is the page's only error. For a missing kernel it
+  is only the shell's: `fpreview-run.js` and the feature scripts that read
+  the kernel as they load throw their own errors too. A new
   module needs its `MODULES` entry:
   `web/tests/ui-workbench-architecture.test.cjs` compares that list with the
   modules index.html loads, in both directions.

@@ -30,7 +30,8 @@
       return;
     }
     // A script that did not load (missing, blocked), or a module of another shape (its namespace
-    // without its factory), stops the boot visibly, once, before anything runs.
+    // without its factory), stops the boot visibly, once, before anything runs. Without the kernel
+    // this is only the shell's error: the scripts that read it as they load throw their own.
     const missing = [KERNEL, ...MODULES]
       .filter(([namespace, name]) => typeof env.window[namespace]?.[name] !== 'function')
       .map(([, , file]) => file);
