@@ -571,7 +571,7 @@ describe('Feature: the rendering proof compares two revisions section by section
     const result = compare.markupComparison(base, spaced);
     assert.deepEqual(
       result['index.html'].differences.map(entry => entry.what),
-      ['children'],
+      ['added'],
     );
     assert.equal(result['login.html'].differences[0].what, 'parse');
     assert.match(result['login.html'].differences[0].after, /<p> is never closed/);

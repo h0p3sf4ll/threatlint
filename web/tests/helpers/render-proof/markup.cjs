@@ -25,7 +25,10 @@
  * Each such gap is reported as a site. Everything else is a difference: whitespace between two
  * inline neighbours, any change inside option, output, pre, textarea, title, script or style (EXACT,
  * because the whitespace is kept or a script reads the text as a value), and an
- * element that gains or loses all its child nodes (:empty would change). What author CSS changes
+ * element that gains or loses all its child nodes (:empty would change). Children are paired by
+ * align() (by name and id, then by type), so a child only one side has (an added comment, a moved
+ * or added element) is one added or removed difference, the rest of the subtree is still compared,
+ * and whitespace is judged in every gap between two paired neighbours. What author CSS changes
  * (an element made inline-block, white-space: pre-wrap) is for the rendering passes to prove.
  */
 
@@ -361,6 +364,35 @@ function neighbour(contents, from, step) {
   return null;
 }
 
+const attributeOf = (element, wanted) =>
+  element.attributes.find(([name]) => name === wanted)?.[1] ?? '';
+const idOf = element => attributeOf(element, 'id');
+/**
+ * How content items pair first: an element by name and id (a script or link also by its src or
+ * href, so a moved asset tag is one removed and one added item), anything else by its type.
+ */
+function contentKey(item) {
+  if (item.type !== 'element') return item.type;
+  const asset = ASSET_TAGS[item.name];
+  return `<${item.name}#${idOf(item)} ${asset ? attributeOf(item, asset) : ''}`;
+}
+const ASSET_TAGS = Object.freeze({ script: 'src', link: 'href' });
+/** How the items left in a gap pair: by type (a renamed element meets its old self), assets by tag. */
+const looseKey = item =>
+  item.type === 'element' && Object.hasOwn(ASSET_TAGS, item.name) ? item.name : item.type;
+/** Each content item's position among the element items (label's nth-child). */
+function elementPositions(contents) {
+  let position = 0;
+  return contents.map(item => (item.type === 'element' ? ++position : position));
+}
+/** A content item as an added or removed difference names it, never a whole subtree. */
+function shownItem(item) {
+  if (item.type === 'element') return `<${item.name}${idOf(item) && `#${idOf(item)}`}>`;
+  if (item.type === 'comment') return `<!--${fold(item.value)}-->`;
+  if (item.type === 'doctype') return `<!${fold(item.value)}>`;
+  return item.value;
+}
+
 function compareChildren(before, after, where, out) {
   if (EXACT.has(before.name)) {
     const was = before.children.map(exactText).join('');
@@ -380,17 +412,13 @@ function compareChildren(before, after, where, out) {
   }
   const a = layout(before.children);
   const b = layout(after.children);
-  if (a.contents.length !== b.contents.length) {
-    out.differences.push({
-      what: 'children',
-      path: where,
-      before: a.contents.length,
-      after: b.contents.length,
-    });
-    return;
-  }
-  for (let gap = 0; gap < a.gaps.length; gap++) {
-    if (a.gaps[gap] === b.gaps[gap]) continue;
+  // Content pairs by type, name and id, then by type (markup.align): an item only one side has
+  // is one added or removed difference, and every other item is still compared with its twin.
+  const pairs = align(a.contents, b.contents, contentKey, looseKey);
+  // A gap is judged only between two paired neighbours, or a paired item and the edge: beside an
+  // added or removed item the item itself is the difference.
+  const judgeGap = (gap, headGap) => {
+    if (a.gaps[gap] === b.gaps[headGap]) return;
     const left = neighbour(a.contents, gap - 1, -1);
     const right = neighbour(a.contents, gap, 1);
     const edge = CONTAINER.has(before.name);
@@ -402,17 +430,44 @@ function compareChildren(before, after, where, out) {
         path: where,
         gap,
         before: a.gaps[gap],
-        after: b.gaps[gap],
+        after: b.gaps[headGap],
       });
     }
+  };
+  let paired = true;
+  for (const [i, j] of pairs) {
+    if (i !== null && j !== null && paired) judgeGap(i, j);
+    paired = i !== null && j !== null;
   }
-  let position = 0;
-  for (let index = 0; index < a.contents.length; index++) {
-    const x = a.contents[index];
-    const y = b.contents[index];
-    if (x.type === 'element') position++;
-    const here =
-      x.type === 'element' ? `${where ? `${where} > ` : ''}${label(x, position)}` : where;
+  if (paired) judgeGap(a.contents.length, b.contents.length);
+  const positionsA = elementPositions(a.contents);
+  const positionsB = elementPositions(b.contents);
+  const pathOf = (item, position) =>
+    item.type === 'element' ? `${where ? `${where} > ` : ''}${label(item, position)}` : where;
+  for (const [i, j] of pairs) {
+    if (j === null) {
+      const item = a.contents[i];
+      out.differences.push({
+        what: 'removed',
+        path: pathOf(item, positionsA[i]),
+        before: shownItem(item),
+        after: null,
+      });
+      continue;
+    }
+    if (i === null) {
+      const item = b.contents[j];
+      out.differences.push({
+        what: 'added',
+        path: pathOf(item, positionsB[j]),
+        before: null,
+        after: shownItem(item),
+      });
+      continue;
+    }
+    const x = a.contents[i];
+    const y = b.contents[j];
+    const here = pathOf(x, positionsA[i]);
     if (x.type !== y.type) {
       out.differences.push({ what: 'node', path: here, before: x.type, after: y.type });
     } else if (x.type === 'text') {

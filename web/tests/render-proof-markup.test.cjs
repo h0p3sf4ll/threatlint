@@ -132,7 +132,14 @@ describe('Feature: the markup comparison accepts only whitespace no default disp
         'p',
         'section',
       ],
-      ['<div id="x"><p>a</p><p>b</p></div>', '<div id="x"><p>a</p></div>', 'children', '2', '1'],
+      [
+        '<div id="x"><p>a</p><p>b</p></div>',
+        '<div id="x"><p>a</p></div>',
+        'removed',
+        '<p>',
+        'null',
+      ],
+      ['<div id="x"><p>a</p></div>', '<div id="x"><hr><p>a</p></div>', 'added', 'null', '<hr>'],
     ];
     for (const [before, after, what, was, now] of cases) {
       const [difference, ...rest] = compare(before, after).differences;
@@ -180,8 +187,81 @@ describe('Feature: the markup comparison accepts only whitespace no default disp
       [],
     );
     assert.deepEqual(whats(compare('<div><!-- a --><p>x</p></div>', '<div><p>x</p></div>')), [
-      'children',
+      'removed',
     ]);
+  });
+
+  it('Scenario: Given a comment added beside a form whose id, a button class and a text change beneath it when compared then the comment is one added difference and the three changes are still reported', () => {
+    const before =
+      '<section id="v"><form id="f"><button class="a">Go</button><p>Old text</p></form></section>';
+    const after =
+      '<section id="v"><!-- prettier-ignore --><form id="g"><button class="b">Go</button><p>New text</p></form></section>';
+    assert.deepEqual(compare(before, after).differences, [
+      {
+        what: 'added',
+        path: 'html > body > section#v',
+        before: null,
+        after: '<!--prettier-ignore-->',
+      },
+      {
+        what: 'attributes',
+        path: 'html > body > section#v > form#f',
+        before: 'id="f"',
+        after: 'id="g"',
+      },
+      {
+        what: 'attributes',
+        path: 'html > body > section#v > form#f > button:nth-child(1)',
+        before: 'class="a"',
+        after: 'class="b"',
+      },
+      {
+        what: 'text',
+        path: 'html > body > section#v > form#f > p:nth-child(2)',
+        before: 'Old text',
+        after: 'New text',
+      },
+    ]);
+  });
+
+  it('Scenario: Given an element added among siblings and a script tag added to head when compared then each is one added difference, a change in a later sibling is still reported and whitespace between paired neighbours is still judged', () => {
+    const result = markup.compareMarkup(
+      '<!doctype html><html><head><title>t</title></head><body><ul id="u"><li>a</li><li>b</li></ul></body></html>',
+      '<!doctype html><html><head><title>t</title><script src="/x.js" defer></script></head><body><ul id="u"><li>a</li><li id="n">new</li><li>b!</li></ul></body></html>',
+    );
+    assert.deepEqual(
+      result.differences.map(entry => [entry.what, entry.path, entry.before, entry.after]),
+      [
+        ['added', 'html > head > script:nth-child(2)', null, '<script>'],
+        ['added', 'html > body > ul#u > li#n', null, '<li#n>'],
+        ['text', 'html > body > ul#u > li:nth-child(2)', 'b', 'b!'],
+      ],
+    );
+    assert.deepEqual(
+      whats(compare('<p><b>a</b><b>b</b><i>c</i></p>', '<p><b>a</b> <b>b</b><i>c</i><hr></p>')),
+      ['whitespace in an inline run', 'added'],
+    );
+  });
+
+  it('Scenario: Given two lists when they are aligned then items pair by strong key in order, leftovers in a gap pair by weak key, and an item only one side has is unpaired', () => {
+    const strong = item => item;
+    assert.deepEqual(markup.align(['a', 'b', 'c'], ['a', 'x', 'b', 'c'], strong), [
+      [0, 0],
+      [null, 1],
+      [1, 2],
+      [2, 3],
+    ]);
+    assert.deepEqual(markup.align(['a', 'b'], ['b'], strong), [
+      [0, null],
+      [1, 0],
+    ]);
+    const tag = item => item.split('#')[0];
+    assert.deepEqual(markup.align(['p', 'div#old', 'p'], ['p', 'div#new', 'p'], strong, tag), [
+      [0, 0],
+      [1, 1],
+      [2, 2],
+    ]);
+    assert.deepEqual(markup.align([], ['a'], strong), [[null, 0]]);
   });
 
   it('Scenario: Given a page written two ways that parse alike (doctype case, void slash, quote style, entity form) when compared then it is equal', () => {
