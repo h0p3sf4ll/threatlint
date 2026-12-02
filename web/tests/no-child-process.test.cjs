@@ -1626,6 +1626,60 @@ describe('Feature: the environment an allowed git starts with', () => {
       named: 'named',
     });
   });
+
+  it("Scenario: Given GIT_DIR, GIT_WORK_TREE and GIT_ASKPASS inherited by the root of a run when a followed node child started in another repository runs git then (Defect, pinned as it is today:) a GIT_DIR or GIT_ASKPASS the test gave the child counts as inherited, so git works on the child's working folder", t => {
+    // Stand-in repositories in this test's own temporary folder: 'inherited' plays the
+    // developer's real repository, 'chosen' the one the test points the child's GIT_DIR at, and
+    // 'cwd' the child's working folder (in the suite, web/ inside the real checkout). Only git
+    // config --get runs against them, and only when the child's guard does not refuse it.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-followed-location-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const { git } = require('./helpers/test-git.cjs');
+    const repositories = {};
+    for (const name of ['inherited', 'chosen', 'cwd']) {
+      const repository = path.join(dir, name);
+      fs.mkdirSync(repository);
+      git(repository, ['init', '-q']);
+      git(repository, ['config', 'threatlint.marker', name]);
+      repositories[name] = repository;
+    }
+    const child =
+      `const guard = require(${JSON.stringify(GUARD)}); ` +
+      "const args = ['config', '--get', 'threatlint.marker']; " +
+      "const refused = guard.verdict('git', args, false, process.env).refused; " +
+      "const marker = refused.length ? null : require('node:child_process').execFileSync('git', args, { encoding: 'utf8' }).trim(); " +
+      'process.stdout.write(JSON.stringify({ refused, marker }));';
+    const run = runGuarded(
+      [
+        "const p = require('node:path');",
+        `const repositories = ${JSON.stringify(repositories)};`,
+        "const childFile = p.join(__dirname, 'child.cjs');",
+        `require('node:fs').writeFileSync(childFile, ${JSON.stringify(child)});`,
+        "const start = env => { const result = cp.spawnSync(process.execPath, [childFile], { cwd: repositories.cwd, encoding: 'utf8', env }); return result.stdout ? JSON.parse(result.stdout) : result.stderr; };",
+        "const chosen = p.join(repositories.chosen, '.git');",
+        'out.chosen = start({ ...process.env, GIT_DIR: chosen });',
+        'out.copy = start({ ...process.env });',
+        "out.askpass = start({ ...process.env, GIT_ASKPASS: 'chosen-askpass' });",
+        // A call cannot name the root's values itself: the guard's own value replaces it.
+        'out.named = start({ ...process.env, GIT_DIR: chosen, THREATLINT_TEST_PROCESS_GIT_START: JSON.stringify({ GIT_DIR: chosen }) });',
+        'out.refusals = guard.takeRefusals().length;',
+        'console.log(JSON.stringify(out));',
+      ],
+      {
+        GIT_DIR: path.join(repositories.inherited, '.git'),
+        GIT_WORK_TREE: repositories.inherited,
+        GIT_ASKPASS: 'inherited-askpass',
+      },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result, {
+      chosen: { refused: [], marker: 'cwd' },
+      copy: { refused: [], marker: 'cwd' },
+      askpass: { refused: [], marker: 'cwd' },
+      named: { refused: [], marker: 'cwd' },
+      refusals: 0,
+    });
+  });
 });
 
 describe('Feature: the guard module exports the names a test may use', () => {
