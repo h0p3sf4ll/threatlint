@@ -716,7 +716,8 @@ describe("Feature: an allowed git writes only inside the run's temporary folder"
 
   /**
    * Judges each [args, cwd, env?] in a guarded child, with <REPO>, <WEB>, <repo> and <tmp> in any
-   * word replaced by the folder places names.
+   * word replaced by the folder places names. args is git's arguments, or a string: a shell string
+   * judged as exec judges it.
    */
   function judged(cases, places, extraEnv) {
     const run = runGuarded(
@@ -724,7 +725,8 @@ describe("Feature: an allowed git writes only inside the run's temporary folder"
         `const places = ${JSON.stringify(places)};`,
         'const fill = value => (typeof value === "string" ? value.replace(/<(REPO|WEB|repo|tmp)>/g, name => places[name]) : value);',
         `const cases = ${JSON.stringify(cases)};`,
-        'out.verdicts = cases.map(([args, cwd, env]) => guard.verdict("git", args.map(fill), false, env ? { ...process.env, ...Object.fromEntries(Object.entries(env).map(([k, v]) => [k, fill(v)])) } : process.env, fill(cwd)));',
+        'const envOf = env => (env ? { ...process.env, ...Object.fromEntries(Object.entries(env).map(([k, v]) => [k, fill(v)])) } : process.env);',
+        'out.verdicts = cases.map(([args, cwd, env]) => (typeof args === "string" ? guard.verdict(fill(args), [], true, envOf(env), fill(cwd)) : guard.verdict("git", args.map(fill), false, envOf(env), fill(cwd))));',
         'console.log(JSON.stringify(out));',
       ],
       extraEnv,
@@ -767,6 +769,25 @@ describe("Feature: an allowed git writes only inside the run's temporary folder"
     const verdicts = judged([...reads, ...writes], places);
     for (const [index, verdict] of verdicts.entries()) {
       assert.deepEqual(verdict.refused, [], JSON.stringify([...reads, ...writes][index]));
+    }
+  });
+
+  it('Scenario: Given a write whose git directory is named by --git-dir, a GIT_DIR the call sets or a GIT_DIR in front of git in a shell string, with the working folder and every -C also in the temporary folder, when it is judged then it is allowed', t => {
+    const { repo } = temporaryRepository(t);
+    const places = { '<repo>': repo };
+    const writes = [
+      [['reset', '--hard'], '<repo>', { GIT_DIR: '<repo>/.git' }],
+      [['commit', '--no-verify', '-qm', 'x'], '<repo>/sub', { GIT_DIR: '<repo>/.git' }],
+      [['--git-dir', '<repo>/.git', 'reset', '--hard'], '<repo>/sub'],
+      [['--git-dir=.git', 'reset', '--hard'], '<repo>'],
+      [['-C', '<repo>', '--git-dir=.git', '--work-tree=sub', 'reset', '--hard'], '<repo>/sub'],
+      [['reset', '--hard'], '<repo>', { GIT_DIR: '<repo>/.git', GIT_WORK_TREE: '<repo>/sub' }],
+      ['GIT_DIR="<repo>/.git" git commit -qm x', '<repo>'],
+      ['GIT_WORK_TREE="<repo>/sub" git reset --hard', '<repo>'],
+    ];
+    const verdicts = judged(writes, places);
+    for (const [index, verdict] of verdicts.entries()) {
+      assert.deepEqual(verdict.refused, [], JSON.stringify(writes[index]));
     }
   });
 
