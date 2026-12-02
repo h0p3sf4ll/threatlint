@@ -644,16 +644,7 @@
   function providerFor(id) {
     return state.providers.find(p => p.id === id) || fallbackProviders.find(p => p.id === id);
   }
-  const {
-    trackerConnections,
-    openTicket,
-    loadTicketReports,
-    fillTicketFindings,
-    updateTicketPreview,
-    submitTicket,
-    openImport,
-    submitImport,
-  } = parts.createTicketDialogs({
+  const { trackerConnections, openTicket } = parts.createTicketDialogs({
     $,
     state,
     api,
@@ -962,13 +953,6 @@
   $('management-pull-snow-filters').addEventListener('click', () =>
     $('management-avits-title').scrollIntoView({ behavior: 'smooth', block: 'start' }),
   );
-  $('management-create').addEventListener('click', () => openTicket('create'));
-  $('management-ticket-workspace').addEventListener('change', loadTicketReports);
-  $('management-ticket-report').addEventListener('change', fillTicketFindings);
-  $('management-ticket-finding').addEventListener('change', updateTicketPreview);
-  $('management-ticket-form').addEventListener('submit', submitTicket);
-  $('management-import').addEventListener('click', openImport);
-  $('management-import-form').addEventListener('submit', submitImport);
   document.addEventListener('threatlint:view', event => {
     if (event.detail.view === 'settings') {
       chooseCategory(state.category);

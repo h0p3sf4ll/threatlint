@@ -562,7 +562,7 @@ describe('Feature: createConnections owns the integrations list and the connecti
 });
 
 describe('Feature: createTicketDialogs owns the ticket and import dialogs', () => {
-  it('Scenario: Given its dependencies, when it is constructed, then it calls none of them, adds no document listener and returns what the page wires and the pull tests read', () => {
+  it('Scenario: Given its dependencies, when it is constructed, then it only looks up its seven controls to wire them, sends no request, adds no document listener and returns what the page and the pull tests call', () => {
     const { part, calls, listeners } = construct(
       'createTicketDialogs',
       { state: { connections: [], reports: [], ticket: null, contextSession: null } },
@@ -578,17 +578,8 @@ describe('Feature: createTicketDialogs owns the ticket and import dialogs', () =
         'loadFindings',
       ],
     );
-    assert.deepEqual(Object.keys(part), [
-      'trackerConnections',
-      'openTicket',
-      'loadTicketReports',
-      'fillTicketFindings',
-      'updateTicketPreview',
-      'submitTicket',
-      'openImport',
-      'submitImport',
-    ]);
-    assert.deepEqual(calls, []);
+    assert.deepEqual(Object.keys(part), ['trackerConnections', 'openTicket']);
+    assert.deepEqual(calls, Array(7).fill('$'));
     assert.deepEqual(listeners, []);
   });
 });

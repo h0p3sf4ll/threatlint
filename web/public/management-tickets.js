@@ -232,14 +232,12 @@
       b.disabled = false;
     }
   }
-  return {
-    trackerConnections,
-    openTicket,
-    loadTicketReports,
-    fillTicketFindings,
-    updateTicketPreview,
-    submitTicket,
-    openImport,
-    submitImport,
-  };
+  $('management-create').addEventListener('click', () => openTicket('create'));
+  $('management-ticket-workspace').addEventListener('change', loadTicketReports);
+  $('management-ticket-report').addEventListener('change', fillTicketFindings);
+  $('management-ticket-finding').addEventListener('change', updateTicketPreview);
+  $('management-ticket-form').addEventListener('submit', submitTicket);
+  $('management-import').addEventListener('click', openImport);
+  $('management-import-form').addEventListener('submit', submitImport);
+  return { trackerConnections, openTicket };
 };
