@@ -6,7 +6,7 @@ const {
   DetailEvent,
   createDocument,
   createStorage,
-  loadPublicScript,
+  loadWithKernel,
   plain,
   response,
   settle,
@@ -18,7 +18,7 @@ function helpers() {
   const document = createDocument();
   const window = {};
   const globals = { document, window, CustomEvent: DetailEvent, URLSearchParams };
-  loadPublicScript('review-source.js', globals);
+  loadWithKernel('review-source.js', globals);
   return window.ThreatlintReviewSource.helpers;
 }
 const checkout = (id, repository, branch, provider = 'github') => ({
@@ -119,7 +119,7 @@ describe('Feature: the repository picker draws the selection and applies a choic
       const record = event => emitted.push([name, plain(event.detail)]);
       document.addEventListener(`threatlint:${name}`, record);
     }
-    loadPublicScript('review-source.js', {
+    loadWithKernel('review-source.js', {
       document,
       window: { localStorage: createStorage(entries) },
       fetch,

@@ -106,7 +106,7 @@ describe('Feature: the in-page repository picker uses the hardened transport', (
       root.id = 'review-source';
       root.dataset.reviewSource = 'multiple';
       document.body.append(root);
-      loadPublicScript('review-source.js', {
+      loadWithKernel('review-source.js', {
         document,
         window: { ThreatlintProfile: { fetch }, localStorage: null },
         fetch: unbound,
@@ -147,7 +147,7 @@ async function openPicker(route) {
   root.id = 'review-source';
   root.dataset.reviewSource = 'multiple';
   document.body.append(root);
-  loadPublicScript('review-source.js', {
+  loadWithKernel('review-source.js', {
     document,
     window: { localStorage: null },
     fetch,
