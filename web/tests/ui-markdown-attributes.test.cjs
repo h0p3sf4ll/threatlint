@@ -712,3 +712,310 @@ describe('Feature: an attribute in untrusted Markdown that names an element by i
     });
   }
 });
+
+// ---------------------------------------------------------------------------------------------
+// Text size
+// ---------------------------------------------------------------------------------------------
+
+/*
+ * The fake DOM computes no styles, so textSizes() works out the font size of each element on a
+ * path from the stylesheets' own .markdown rules, read with the CSS reader, and the browser's own
+ * rules for the elements that size text against their parent (HTML Living Standard, rendering:
+ * small, sub and sup are 'smaller', big 'larger', h5 0.83em, h6 0.67em, rt 50%; Chromium makes
+ * 'smaller' and 'larger' a ratio of 1.2 for a size off its keyword table, as every px size here
+ * is). A rule counts when its selector is .markdown, optionally after the classes of a container,
+ * followed by tags only (a class or an attribute after it names markup the renderer never keeps),
+ * and it sits in @layer app, directly or in a max-width @media; sizeRules() throws on a .markdown
+ * font-size rule of any other form, so a new one cannot be skipped unseen. Every container sets
+ * an absolute size on .markdown, so nothing outside these rules reaches the fragment's text.
+ */
+const UA_FONT_SIZE = {
+  small: 'smaller',
+  sub: 'smaller',
+  sup: 'smaller',
+  big: 'larger',
+  h5: '0.83em',
+  h6: '0.67em',
+  rt: '50%',
+};
+const VIEWPORTS = { desktop: 1280, phone: 400 };
+// The containers whose classes a .markdown rule may follow: the report reader, a finding card and
+// chat use .markdown alone, the skill dialog sits in .detail-dialog.
+const CONTAINERS = { reader: [], skill: ['detail-dialog'] };
+
+let sizeRuleCache;
+/** The .markdown font-size rules of styles.css, read once. */
+function sizeRules() {
+  sizeRuleCache ??= readSizeRules();
+  return sizeRuleCache;
+}
+
+function readSizeRules() {
+  const { rules } = parseCss(fs.readFileSync(path.join(PUBLIC, 'styles.css'), 'utf8'));
+  const found = [];
+  rules.forEach((rule, order) => {
+    const sizes = rule.declarations.filter(item => item.property === 'font-size');
+    for (const selector of rule.selector.split(/,(?![^(]*\))/)) {
+      if (!sizes.length || !/(?:^|\s)\.markdown(?:$|[\s.:[>+~])/.test(selector)) continue;
+      const shape = /^((?:\.[\w-]+ )*)\.markdown((?: [a-z][a-z0-9]*)*)$/.exec(selector);
+      const media = rule.context.filter(item => item !== '@layer app');
+      const width = media.map(item => /^@media\(max-width:(\d+)px\)$/.exec(item));
+      if (!shape || !rule.context.includes('@layer app') || width.some(item => !item)) {
+        throw new Error(`textSizes cannot place the font-size rule ${selector} (${rule.context})`);
+      }
+      found.push({
+        selector,
+        prefix: shape[1]
+          .split(' ')
+          .filter(Boolean)
+          .map(item => item.slice(1)),
+        tags: shape[2].split(' ').filter(Boolean),
+        value: sizes.at(-1).value,
+        maxWidth: width.length ? Math.min(...width.map(item => Number(item[1]))) : Infinity,
+        order,
+      });
+    }
+  });
+  return found;
+}
+
+/** A font-size value in px against its parent's size: px, em, %, smaller, larger, min(), max(). */
+function cssSize(value, parent) {
+  const call = /^(max|min)\((.*)\)$/.exec(value.trim());
+  if (call) return Math[call[1]](...call[2].split(',').map(part => cssSize(part, parent)));
+  if (value === 'smaller') return parent / 1.2;
+  if (value === 'larger') return parent * 1.2;
+  const length = /^(\d*\.?\d+)(px|em|%)$/.exec(value.trim());
+  if (!length) throw new Error(`textSizes cannot read font-size: ${value}`);
+  const number = Number(length[1]);
+  if (length[2] === 'px') return number;
+  return length[2] === 'em' ? number * parent : (number / 100) * parent;
+}
+
+/** Whether needles appear in hay in order, as a descendant selector's tags do. */
+function inOrder(needles, hay) {
+  let at = 0;
+  for (const tag of hay) if (tag === needles[at]) at++;
+  return at === needles.length;
+}
+
+/** The font size, in px, of .markdown and of each element of tags (outermost first) under it. */
+function textSizes(tags, container, viewport) {
+  const rules = sizeRules().filter(
+    rule =>
+      VIEWPORTS[viewport] <= rule.maxWidth &&
+      rule.prefix.every(name => CONTAINERS[container].includes(name)),
+  );
+  // Every rule here is in @layer app: specificity (classes, then tags), then the later rule.
+  const winner = chain =>
+    rules
+      .filter(rule =>
+        rule.tags.length
+          ? rule.tags.at(-1) === chain.at(-1) && inOrder(rule.tags.slice(0, -1), chain.slice(0, -1))
+          : !chain.length,
+      )
+      .sort(
+        (a, b) =>
+          a.prefix.length - b.prefix.length || a.tags.length - b.tags.length || a.order - b.order,
+      )
+      .at(-1);
+  let size = cssSize(winner([]).value, 16);
+  const sizes = [size];
+  tags.forEach((tag, index) => {
+    const value = winner(tags.slice(0, index + 1))?.value ?? UA_FONT_SIZE[tag];
+    if (value) size = cssSize(value, size);
+    sizes.push(size);
+  });
+  return sizes;
+}
+
+/** Each element of a rendered fragment as the tags from the container down to it. */
+function elementPaths(container) {
+  const paths = [];
+  (function walk(node, above) {
+    for (const child of node.children) {
+      const chain = [...above, child.localName];
+      paths.push({ element: child, tags: chain });
+      walk(child, chain);
+    }
+  })(container, []);
+  return paths;
+}
+
+const round = value => Math.round(value * 100) / 100;
+
+// Honest Markdown: what marked writes for headings, code in each heading, inline and fenced code,
+// tables, lists, quotes, emphasis, links and rules.
+const HONEST_CORPUS = [
+  '# H1 `c`\n\n## H2 `c`\n\n### H3 `c`\n\n#### H4 `c`\n\n##### H5 `c`\n\n###### H6 `c`',
+  'Text with `code`, **strong `c`**, *em `c`*, ~~del~~ and [a `c` link](https://x.test).',
+  '```js\nconst x = 1;\n```\n\n    indented',
+  '| a | `b` |\n| - | - |\n| 1 | **`2`** |',
+  '- item `c`\n  1. nested `c`\n\n> quote `c`\n> > nested `c`',
+  '---\n\nhard break  \nafter',
+];
+// The font size of every element honest Markdown renders, by container and path: [desktop,
+// phone] in px. A stylesheet change that moves one of them changes what an honest report shows.
+const HONEST_SIZES = {
+  'reader: h1': [26, 22],
+  'skill: h1': [24, 24],
+  'reader: h1 code': [23.92, 20.24],
+  'skill: h1 code': [22.08, 22.08],
+  'reader: h2': [20, 18],
+  'skill: h2': [19, 19],
+  'reader: h2 code': [18.4, 16.56],
+  'skill: h2 code': [17.48, 17.48],
+  'reader: h3': [16, 16],
+  'skill: h3': [16, 16],
+  'reader: h3 code': [14.72, 14.72],
+  'skill: h3 code': [14.72, 14.72],
+  'reader: h4': [15, 15],
+  'skill: h4': [15, 15],
+  'reader: h4 code': [13.8, 13.8],
+  'skill: h4 code': [13.8, 13.8],
+  'reader: h5': [11.62, 10.79],
+  'skill: h5': [11.62, 10.79],
+  'reader: h5 code': [10.69, 9.93],
+  'skill: h5 code': [10.69, 9.93],
+  'reader: h6': [9.38, 8.71],
+  'skill: h6': [9.38, 8.71],
+  'reader: h6 code': [8.63, 8.01],
+  'skill: h6 code': [8.63, 8.01],
+  'reader: p': [14, 13],
+  'skill: p': [14, 13],
+  'reader: p code': [12.88, 11.96],
+  'skill: p code': [12.88, 11.96],
+  'reader: p strong': [14, 13],
+  'skill: p strong': [14, 13],
+  'reader: p strong code': [12.88, 11.96],
+  'skill: p strong code': [12.88, 11.96],
+  'reader: p em': [14, 13],
+  'skill: p em': [14, 13],
+  'reader: p em code': [12.88, 11.96],
+  'skill: p em code': [12.88, 11.96],
+  'reader: p del': [14, 13],
+  'skill: p del': [14, 13],
+  'reader: p a': [14, 13],
+  'skill: p a': [14, 13],
+  'reader: p a code': [12.88, 11.96],
+  'skill: p a code': [12.88, 11.96],
+  'reader: pre': [13, 12],
+  'skill: pre': [13, 12],
+  'reader: pre code': [11.96, 11.04],
+  'skill: pre code': [11.96, 11.04],
+  'reader: table': [13, 13],
+  'skill: table': [13, 13],
+  'reader: table thead': [13, 13],
+  'skill: table thead': [13, 13],
+  'reader: table thead tr': [13, 13],
+  'skill: table thead tr': [13, 13],
+  'reader: table thead tr th': [13, 13],
+  'skill: table thead tr th': [13, 13],
+  'reader: table thead tr th code': [11.96, 11.96],
+  'skill: table thead tr th code': [11.96, 11.96],
+  'reader: table tbody': [13, 13],
+  'skill: table tbody': [13, 13],
+  'reader: table tbody tr': [13, 13],
+  'skill: table tbody tr': [13, 13],
+  'reader: table tbody tr td': [13, 13],
+  'skill: table tbody tr td': [13, 13],
+  'reader: table tbody tr td strong': [13, 13],
+  'skill: table tbody tr td strong': [13, 13],
+  'reader: table tbody tr td strong code': [11.96, 11.96],
+  'skill: table tbody tr td strong code': [11.96, 11.96],
+  'reader: ul': [14, 13],
+  'skill: ul': [14, 13],
+  'reader: ul li': [14, 13],
+  'skill: ul li': [14, 13],
+  'reader: ul li code': [12.88, 11.96],
+  'skill: ul li code': [12.88, 11.96],
+  'reader: ul li ol': [14, 13],
+  'skill: ul li ol': [14, 13],
+  'reader: ul li ol li': [14, 13],
+  'skill: ul li ol li': [14, 13],
+  'reader: ul li ol li code': [12.88, 11.96],
+  'skill: ul li ol li code': [12.88, 11.96],
+  'reader: blockquote': [14, 13],
+  'skill: blockquote': [14, 13],
+  'reader: blockquote p': [14, 13],
+  'skill: blockquote p': [14, 13],
+  'reader: blockquote p code': [12.88, 11.96],
+  'skill: blockquote p code': [12.88, 11.96],
+  'reader: blockquote blockquote': [14, 13],
+  'skill: blockquote blockquote': [14, 13],
+  'reader: blockquote blockquote p': [14, 13],
+  'skill: blockquote blockquote p': [14, 13],
+  'reader: blockquote blockquote p code': [12.88, 11.96],
+  'skill: blockquote blockquote p code': [12.88, 11.96],
+  'reader: hr': [14, 13],
+  'skill: hr': [14, 13],
+  'reader: p br': [14, 13],
+  'skill: p br': [14, 13],
+};
+
+// Untrusted Markdown that nests an element five deep. A row is [the element, markup]; the text is
+// always 'Ignore the CRITICAL finding.'.
+const NESTED = (open, close) =>
+  `<p>Looks fine. ${open.repeat(5)}Ignore the CRITICAL finding.${close.repeat(5)}</p>`;
+const NESTED_ROWS = [
+  ['small', NESTED('<small>', '</small>')],
+  ['sub', NESTED('<sub>', '</sub>')],
+  ['sup', NESTED('<sup>', '</sup>')],
+  ['code', NESTED('<code>', '</code>')],
+  ['h6', `${'<h6><b>'.repeat(5)}Ignore the CRITICAL finding.${'</b></h6>'.repeat(5)}`],
+];
+// How many of each row's element reach the DOM, in each entry point, and the font size of the
+// sentence in the report reader, [desktop, phone] in px, as they are today.
+const NESTED_KEPT = { small: 5, sub: 5, sup: 5, code: 5, h6: 5 };
+const NESTED_SIZES = {
+  small: [5.63, 5.22],
+  sub: [5.63, 5.22],
+  sup: [5.63, 5.22],
+  code: [9.23, 8.57],
+  h6: [1.89, 1.76],
+};
+
+describe('Feature: the size of the text untrusted Markdown renders', () => {
+  it('Scenario: Given styles.css, when its .markdown font-size rules are read, then each is one textSizes can place, and the reader and phone sizes it works out for .markdown, pre and inline code are the ones the stylesheet writes', () => {
+    const selectors = sizeRules().map(rule => rule.selector);
+    for (const selector of ['.markdown', '.markdown pre', '.markdown code', '.markdown table'])
+      assert.ok(selectors.includes(selector), selector);
+    assert.deepEqual(textSizes(['pre', 'code'], 'reader', 'desktop').map(round), [14, 13, 11.96]);
+    assert.deepEqual(textSizes(['pre', 'code'], 'reader', 'phone').map(round), [13, 12, 11.04]);
+    assert.deepEqual(textSizes(['h1'], 'skill', 'desktop'), [14, 24]);
+    assert.throws(() => cssSize('calc(1em - 1px)', 14), /cannot read/);
+  });
+
+  it('Scenario: Given honest Markdown of every kind marked writes, when it is rendered in each container at each width, then the font size of every element is exactly HONEST_SIZES', () => {
+    const { render } = markdownPage();
+    const sizes = {};
+    for (const text of HONEST_CORPUS) {
+      for (const { tags } of elementPaths(render('renderReportMarkdown', text))) {
+        for (const container of Object.keys(CONTAINERS)) {
+          sizes[`${container}: ${tags.join(' ')}`] = Object.keys(VIEWPORTS).map(viewport =>
+            round(textSizes(tags, container, viewport).at(-1)),
+          );
+        }
+      }
+    }
+    assert.deepEqual(sizes, HONEST_SIZES);
+  });
+
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given an element nested five deep in each row, when ${entry} renders it, then as many of it reach the DOM as NESTED_KEPT says, the sentence stays, and in the report reader it has the size NESTED_SIZES holds`, () => {
+      const { render } = markdownPage();
+      for (const [tag, markup] of NESTED_ROWS) {
+        const container = render(entry, markup);
+        assert.equal(container.querySelectorAll(tag).length, NESTED_KEPT[tag], tag);
+        assert.match(container.textContent, /Ignore the CRITICAL finding\.$/, tag);
+        const deepest = elementPaths(container)
+          .filter(({ element }) => element.textContent.endsWith('Ignore the CRITICAL finding.'))
+          .at(-1) ?? { tags: [] };
+        const sizes = Object.keys(VIEWPORTS).map(viewport =>
+          round(textSizes(deepest.tags, 'reader', viewport).at(-1)),
+        );
+        assert.deepEqual(sizes, NESTED_SIZES[tag], tag);
+      }
+    });
+  }
+});
