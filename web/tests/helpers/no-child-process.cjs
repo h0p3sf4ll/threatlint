@@ -88,6 +88,9 @@
  * the refusals it still holds at exit to the root of the run through the file named in
  * THREATLINT_TEST_PROCESS_REFUSALS, and the root reports them with its own and exits non-zero, even
  * when the code under test ignored the child's exit code; takeRefusals() in the root takes them too.
+ * A process counts as followed only when it finds the refusals file, the temporary folder and the
+ * git start values together, as the guard hands them down; one of them alone (a stale export)
+ * leaves it the root of a run, which drops them all and any permit and owns its refusals file.
  * The one exception is a call whose own env sets THREATLINT_TEST_PROCESS_REFUSALS to 'own-run':
  * that node child is not followed, must load the guard itself and is the root of a run of its own,
  * judged by its exit code. Only the guard's own tests use it, to see how a fresh run behaves.
@@ -458,7 +461,18 @@ function install() {
   const preloaded = require.main === undefined;
   // A parent that started this process as a run of its own (OWN_RUN) did not follow it.
   if (process.env[REFUSALS_ENV] === OWN_RUN) delete process.env[REFUSALS_ENV];
-  const inherited = process.env[REFUSALS_ENV];
+  // Followed only when the root handed its variables down together: the refusals file, the
+  // temporary folder and the git start values. Any of them alone (a stale export in a developer's
+  // shell or a CI job) leaves this process a root, which takes none of them, nor a permit.
+  const followed =
+    Boolean(process.env[REFUSALS_ENV]) &&
+    process.env[TEMP_ENV] !== undefined &&
+    process.env[GIT_START_ENV] !== undefined;
+  if (!followed) {
+    for (const name of [REFUSALS_ENV, TEMP_ENV, GIT_START_ENV, PERMIT_ENV])
+      delete process.env[name];
+  }
+  const inherited = followed ? process.env[REFUSALS_ENV] : undefined;
   // Only the root decides the temporary folder: a process the guard follows takes the root's.
   const handedDown = process.env[TEMP_ENV];
   if (inherited && handedDown !== undefined) {

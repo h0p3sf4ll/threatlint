@@ -30,7 +30,7 @@ function childEnv(extra = {}) {
  * program goes in a file, not on the command line: some endpoint protection refuses to start a
  * process whose command line spells several CLI invocations.
  */
-function runGuarded(lines, extraEnv, { preload = 'absolute', before = [] } = {}) {
+function runGuarded(lines, extraEnv, { preload = 'absolute', before = [], setup = null } = {}) {
   const program = [
     ...before,
     "const cp = require('node:child_process');",
@@ -52,9 +52,17 @@ function runGuarded(lines, extraEnv, { preload = 'absolute', before = [] } = {})
     absolute: ['--require', GUARD],
     relative: ['--require', './no-child-process.cjs'],
   };
+  // setup: lines preloaded before the guard, so the environment it installs with is theirs (a
+  // value a call's env carries would be the test's own guard speaking, which follows the child).
+  const setupFlags = [];
+  if (setup) {
+    const setupFile = path.join(dir, 'setup.cjs');
+    fs.writeFileSync(setupFile, setup.join('\n'));
+    setupFlags.push('--require', setupFile);
+  }
   let child;
   try {
-    child = spawnSync(process.execPath, [...(flags[preload] || []), file], {
+    child = spawnSync(process.execPath, [...setupFlags, ...(flags[preload] || []), file], {
       cwd: preload === 'relative' ? path.dirname(GUARD) : undefined,
       encoding: 'utf8',
       env: childEnv(extraEnv),
@@ -393,6 +401,91 @@ describe('Feature: a preloaded guard follows the node processes the run starts',
     const [installed, nodeOptions] = child.stdout.split('|');
     assert.equal(installed, 'true');
     assert.ok(nodeOptions.includes(`--require ${JSON.stringify(copy)}`), nodeOptions);
+  });
+
+  /** Setup lines that leave exactly these guard variables in the environment the guard installs with. */
+  const staleExport = values => [
+    ...[
+      'THREATLINT_TEST_PROCESS_REFUSALS',
+      'THREATLINT_TEST_PROCESS_TEMP',
+      'THREATLINT_TEST_PROCESS_GIT_START',
+      'THREATLINT_TEST_PROCESS_ALLOW',
+    ].map(name => `delete process.env.${name};`),
+    `Object.assign(process.env, ${JSON.stringify(values)});`,
+  ];
+
+  it('Scenario: Given only THREATLINT_TEST_PROCESS_REFUSALS exported, stale, with an inherited permit, when the root of a run installs the guard then it stays a root: it owns a refusals file of its own, refuses what the permit names, reports its own refusal at exit and writes nothing to the stale file', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-stale-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const stale = path.join(dir, 'stale-refusals.jsonl');
+    const run = runGuarded(
+      [
+        'out.refusalsFile = process.env.THREATLINT_TEST_PROCESS_REFUSALS;',
+        'out.permit = process.env.THREATLINT_TEST_PROCESS_ALLOW ?? null;',
+        "out.python = guard.verdict('python3', ['-c', 'from threatlint.cli import main; main()', 'one-pager'], false).refused;",
+        "out.semgrep = ifRefused(guard.verdict('semgrep', ['--version'], false), () => cp.spawnSync('semgrep', ['--version']));",
+        'console.log(JSON.stringify(out));',
+      ],
+      {},
+      {
+        setup: staleExport({
+          THREATLINT_TEST_PROCESS_REFUSALS: stale,
+          THREATLINT_TEST_PROCESS_ALLOW: JSON.stringify(['python']),
+        }),
+      },
+    );
+    assert.notEqual(run.status, 0, 'the refusal left on record fails the run');
+    assert.match(run.stderr, /ERR_TEST_PROCESS_BLOCKED: this test process tried to start/);
+    assert.match(run.stderr, /semgrep/);
+    assert.equal(run.result.semgrep.code, CODE);
+    assert.notEqual(run.result.refusalsFile, stale);
+    assert.match(path.basename(run.result.refusalsFile), /^threatlint-process-refusals-/);
+    assert.equal(run.result.permit, null);
+    assert.deepEqual(run.result.python, ['python3']);
+    assert.equal(fs.existsSync(stale), false);
+  });
+
+  it('Scenario: Given the refusals file handed down with the temporary folder but no git start values, or with git start values but no temporary folder, when the root of a run installs the guard then it ignores what it was given and judges by its own temporary folder and start environment', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-partial-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const stale = path.join(dir, 'stale-refusals.jsonl');
+    const stub = path.join(dir, 'made-up-tool.exe');
+    fs.writeFileSync(stub, '');
+    // A temporary folder that is not an absolute path: a follower would find nothing inside it.
+    const withTemp = runGuarded(
+      [
+        `out.permit = attempt(() => guard.permit([${JSON.stringify(stub)}]));`,
+        'console.log(JSON.stringify(out));',
+      ],
+      {},
+      {
+        setup: staleExport({
+          THREATLINT_TEST_PROCESS_REFUSALS: stale,
+          THREATLINT_TEST_PROCESS_TEMP: 'not-an-absolute-folder',
+        }),
+      },
+    );
+    assert.equal(withTemp.status, 0, withTemp.stderr);
+    assert.equal(withTemp.result.permit, null);
+    // Start values that claim nothing was inherited: a follower would judge GIT_ASKPASS as the
+    // test's own and refuse it; a root sees it inherited and removes it from git instead.
+    const withGitStart = runGuarded(
+      [
+        "out.askpass = guard.verdict('git', ['status'], false, process.env).refused;",
+        'console.log(JSON.stringify(out));',
+      ],
+      {},
+      {
+        setup: staleExport({
+          THREATLINT_TEST_PROCESS_REFUSALS: stale,
+          THREATLINT_TEST_PROCESS_GIT_START: JSON.stringify({}),
+          GIT_ASKPASS: 'inherited-askpass',
+        }),
+      },
+    );
+    assert.equal(withGitStart.status, 0, withGitStart.stderr);
+    assert.deepEqual(withGitStart.result.askpass, []);
+    assert.equal(fs.existsSync(stale), false);
   });
 
   it('Scenario: Given a test file that requires the guard instead of preloading it when it loads then NODE_OPTIONS and execArgv are left alone', () => {
