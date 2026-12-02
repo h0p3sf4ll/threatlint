@@ -6,7 +6,16 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { DetailEvent, FakeElement, createDocument, response, settle } = require('./helpers/dom.cjs');
+const vm = require('node:vm');
+const {
+  DetailEvent,
+  FakeElement,
+  createDocument,
+  loadPublicScript,
+  publicSource,
+  response,
+  settle,
+} = require('./helpers/dom.cjs');
 const { loadManagementPage, managementScripts } = require('./helpers/management.cjs');
 
 const HANDLE = [
@@ -27,6 +36,8 @@ const HANDLE = [
   'syncFindings',
 ];
 const ADMIN = { manageFindings: true, manageSettings: true, review: true };
+// What window.ThreatlintManagement holds once every Management script has run, sorted.
+const PARTS = ['createAccessPanel', 'createManagement'];
 
 class FormAwareElement extends FakeElement {
   get elements() {
@@ -134,14 +145,14 @@ const envOf = globals => ({
 });
 
 describe('Feature: management.js registers createManagement and freezes its namespace', () => {
-  it('Scenario: Given the page scripts have run, when the namespace is read, then it is frozen and holds createManagement', () => {
+  it('Scenario: Given the page scripts have run, when the namespace is read, then it is frozen and holds createManagement and the factories of the parts', () => {
     const requests = [];
     const { document } = pageDocument();
     const window = { ThreatlintProfile: profileWith(requests) };
     load({ document, window });
     assert.equal(Object.isFrozen(window.ThreatlintManagement), true);
     assert.equal(typeof window.ThreatlintManagement.createManagement, 'function');
-    assert.deepEqual(Object.keys(window.ThreatlintManagement), ['createManagement']);
+    assert.deepEqual(Object.keys(window.ThreatlintManagement).sort(), PARTS);
   });
 });
 
@@ -180,7 +191,10 @@ describe('Feature: createManagement builds the page without side effects', () =>
       document: own.document,
       window: { ThreatlintProfile: profileWith(requests) },
     };
-    const handle = globals.window.ThreatlintManagement.createManagement(env, {});
+    const handle = globals.window.ThreatlintManagement.createManagement(
+      env,
+      globals.window.ThreatlintManagement,
+    );
     await handle.boot();
     assert.deepEqual(global.listeners, []);
     assert.equal(own.listeners.includes('threatlint:view'), true);
@@ -194,7 +208,10 @@ describe('Feature: createManagement builds the page without side effects', () =>
       const page = pageDocument({ visible });
       const window = { ThreatlintProfile: profileWith(requests) };
       const globals = load({ document: page.document, window });
-      const handle = window.ThreatlintManagement.createManagement(envOf(globals), {});
+      const handle = window.ThreatlintManagement.createManagement(
+        envOf(globals),
+        window.ThreatlintManagement,
+      );
       await handle.boot();
       assert.equal(requests[0], '/api/access');
       assert.deepEqual(
@@ -290,5 +307,195 @@ describe('Feature: the Management parts are linted without browser globals', () 
       path.join(root, 'web/public/management.js'),
     );
     assert.notEqual(composition.languageOptions.globals.document, 'off');
+  });
+});
+
+/** Stand-ins for the helpers management.js passes to its parts, built on a fake document. */
+function helpers(document) {
+  const node = (tag, cls, value) => {
+    const element = document.createElement(tag);
+    if (cls) element.className = cls;
+    if (value !== undefined) element.textContent = value;
+    return element;
+  };
+  const button = (label, action, cls = 'button') => {
+    const element = node('button', cls, label);
+    element.type = 'button';
+    element.addEventListener('click', () => action(element));
+    return element;
+  };
+  const option = (value, label) => {
+    const element = node('option', '', label);
+    element.value = value;
+    return element;
+  };
+  return { node, button, option };
+}
+
+/** The namespace the page scripts register, read from a page whose profile never gets ready. */
+function namespace() {
+  const { document } = pageDocument();
+  const window = { ThreatlintProfile: profileWith([]) };
+  load({ document, window });
+  return window.ThreatlintManagement;
+}
+
+/** Runs the kernel and the Management scripts except `missing`, with console.error recorded. */
+function loadWithout(missing, page) {
+  const errors = [];
+  const context = vm.createContext({
+    location: { replace() {} },
+    confirm: () => true,
+    fetch: unscoped,
+    FormData: class {},
+    CustomEvent: DetailEvent,
+    setTimeout,
+    clearTimeout,
+    console: { error: (...items) => errors.push(items.join(' ')) },
+    ...page,
+  });
+  loadPublicScript('ui-kernel.js', context);
+  for (const name of managementScripts()) {
+    if (!missing.includes(name)) loadPublicScript(name, context);
+  }
+  return errors;
+}
+
+describe('Feature: the page entry refuses to start without every part', () => {
+  it('Scenario: Given a page whose management-access.js did not load, when management.js runs, then nothing is created, nothing is requested and one console error names the missing part', async () => {
+    const requests = [];
+    const page = pageDocument();
+    const errors = loadWithout(['management-access.js'], {
+      document: page.document,
+      window: { ThreatlintProfile: profileWith(requests, Promise.resolve()) },
+    });
+    await settle(10);
+    assert.deepEqual(page.listeners, []);
+    assert.deepEqual(requests, []);
+    assert.equal(page.clones.length, 0);
+    assert.deepEqual(errors, ['Management did not start: createAccessPanel did not load.']);
+  });
+});
+
+describe('Feature: createAccessPanel owns roles, members and the page gating', () => {
+  function accessPanel(answer) {
+    const { document, listeners } = pageDocument();
+    const requests = [];
+    const refreshes = [];
+    const state = { access: null };
+    const panel = namespace().createAccessPanel({
+      $: id => document.getElementById(id),
+      document,
+      window: { confirm: () => true },
+      location: { replace() {} },
+      profile: { user: null },
+      state,
+      api: async path => {
+        requests.push(path);
+        return answer(path);
+      },
+      ...helpers(document),
+      toast() {},
+      refreshPullControls: () => refreshes.push(true),
+    });
+    return { panel, document, listeners, requests, refreshes, state };
+  }
+  const PERMISSIONS = ['review', 'manageFindings', 'manageSettings', 'manageMembers'];
+
+  it('Scenario: Given its dependencies, when it is constructed, then it sends no request, renders nothing, adds no document listener and returns can, applyAccess and loadAccess', () => {
+    const f = accessPanel(() => ({}));
+    assert.deepEqual(Object.keys(f.panel), ['can', 'applyAccess', 'loadAccess']);
+    assert.deepEqual(f.requests, []);
+    assert.deepEqual(f.listeners, []);
+    assert.deepEqual(f.refreshes, []);
+    assert.equal(f.document.getElementById('management-members').children.length, 0);
+  });
+
+  it('Scenario: Given access has not loaded, when any permission is asked, then can answers false, prototype names included', () => {
+    const f = accessPanel(() => ({}));
+    for (const name of [...PERMISSIONS, '__proto__', 'constructor', 'toString']) {
+      assert.equal(f.panel.can(name), false, name);
+    }
+  });
+
+  it('Scenario: Given the access request fails, when access loads, then can stays false, the error is shown and the gating is not applied', async () => {
+    const f = accessPanel(() => {
+      throw new Error('Access unavailable');
+    });
+    await f.panel.loadAccess();
+    assert.deepEqual(f.requests, ['/api/access']);
+    for (const name of PERMISSIONS) assert.equal(f.panel.can(name), false, name);
+    assert.equal(
+      f.document.getElementById('management-access-error').textContent,
+      'Access unavailable',
+    );
+    assert.deepEqual(f.refreshes, []);
+  });
+
+  it('Scenario: Given an analyst, when access loads, then review and findings are allowed, settings are not, and the injected pull refresh runs once', async () => {
+    const f = accessPanel(() => ({
+      role: 'analyst',
+      permissions: { review: true, manageFindings: true, manageSettings: false },
+    }));
+    await f.panel.loadAccess();
+    assert.equal(f.panel.can('review'), true);
+    assert.equal(f.panel.can('manageFindings'), true);
+    assert.equal(f.panel.can('manageSettings'), false);
+    assert.equal(f.state.access.role, 'analyst');
+    assert.deepEqual(f.refreshes, [true]);
+  });
+});
+
+describe('Feature: each Management part registers one factory and takes window as a parameter', () => {
+  /** The problems of one part script's source, as text. */
+  function partProblems(name, source) {
+    const acorn = require('acorn');
+    const problems = [];
+    const tree = acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'script' });
+    const statements = tree.body.filter(statement => !statement.directive);
+    if (statements.length > 1) problems.push(`${name} has ${statements.length} statements`);
+    for (const statement of statements) {
+      const assignment = statement.expression;
+      const target = assignment?.left;
+      const registry = target?.object;
+      const factory = assignment?.right;
+      const registers =
+        assignment?.type === 'AssignmentExpression' &&
+        assignment.operator === '=' &&
+        registry?.type === 'AssignmentExpression' &&
+        registry.operator === '||=' &&
+        source.slice(registry.left.start, registry.left.end) === 'window.ThreatlintManagement' &&
+        registry.right.type === 'ObjectExpression' &&
+        registry.right.properties.length === 0 &&
+        factory?.type === 'FunctionExpression' &&
+        factory.id?.name === target.property.name &&
+        factory.params.length === 1 &&
+        factory.params[0].type === 'ObjectPattern';
+      if (!registers) {
+        problems.push(
+          `${name} must only register (window.ThreatlintManagement ||= {}).f = function f({ ... })`,
+        );
+        continue;
+      }
+      const takesWindow = factory.params[0].properties.some(item => item.key?.name === 'window');
+      const usesWindow = /\bwindow\b/.test(source.slice(factory.body.start, factory.body.end));
+      if (usesWindow && !takesWindow) problems.push(`${name} uses window without taking it`);
+    }
+    return problems;
+  }
+
+  it('Scenario: Given each part script, when parsed, then it at most registers one factory, and a factory that uses window takes it as a parameter', () => {
+    const parts = managementScripts().filter(name => name !== 'management.js');
+    assert.equal(parts.length, 3);
+    for (const name of parts) assert.deepEqual(partProblems(name, publicSource(name)), [], name);
+  });
+
+  it('Scenario: Given synthetic parts that write a global, register twice or read window without taking it, when checked, then each is reported', () => {
+    const register = body =>
+      `'use strict';\n(window.ThreatlintManagement ||= {}).f = function f({ a }) {\n${body}\n};`;
+    assert.match(partProblems('a.js', register('  return window.confirm;')).join(), /uses window/);
+    assert.match(partProblems('b.js', "'use strict';\nwindow.f = 1;").join(), /must only register/);
+    assert.match(partProblems('c.js', `${register('')}\nwindow.g = 1;`).join(), /2 statements/);
+    assert.deepEqual(partProblems('d.js', register('  return a;')), []);
   });
 });
