@@ -480,14 +480,9 @@ describe('Feature: a replay or restore that meets a malformed event', () => {
     f.run.handle({ type: 'avit_item', avit: AVITS[2], stage: 'triage', at: at(9) });
   const storedAgain = f => assert.equal(JSON.parse(f.entries.get(STORE_KEY)).at(-1).avit, AVITS[2]);
 
-  // Until stepwise() stops summarising after a failure (9abf3e3), a stopped replay shows a summary
-  // live application never shows.
-  const TODO = { todo: 'until a stopped replay leaves the summary live application leaves' };
-
   it(
     'Scenario: Given a batch start without AVITs while tasks expand, when it is replayed, then ' +
       'its TypeError propagates, the summary still shows the expansion, and events are stored again',
-    TODO,
     () => {
       const { before, event } = CASES['a batch start without AVITs while tasks expand'];
       const f = client();
@@ -503,7 +498,6 @@ describe('Feature: a replay or restore that meets a malformed event', () => {
     'Scenario: Given a batch start with two more AVITs and a limit without its skipped list, ' +
       'when it is replayed, then its TypeError propagates, the summary still counts three AVITs, ' +
       'and every later summary meets the malformed limit',
-    TODO,
     () => {
       const { before, event } =
         CASES['a batch start with two more AVITs and a limit without its skipped list'];
@@ -519,7 +513,6 @@ describe('Feature: a replay or restore that meets a malformed event', () => {
   it(
     'Scenario: Given a stored copy whose last event is malformed, when the page restores it, ' +
       'then the TypeError propagates, the summary shows the good events, and events are stored again',
-    TODO,
     () => {
       const { before, event } = CASES['a batch start without AVITs while tasks expand'];
       const f = client(new Map([[STORE_KEY, JSON.stringify([...before, event])]]));
@@ -560,7 +553,6 @@ describe('Feature: a replay or restore that meets a malformed event', () => {
   it(
     'Scenario: Given each malformed log, when it is replayed or restored in a fresh page, then ' +
       'the same error propagates and the DOM and log scroll equal live application stopped by it',
-    TODO,
     () => {
       for (const [name, events] of Object.entries(STOPPED)) {
         const expected = liveUntilThrow(events);
@@ -577,7 +569,6 @@ describe('Feature: a replay or restore that meets a malformed event', () => {
   it(
     'Scenario: Given a page showing a running run, when a log whose run start has no AVIT list ' +
       'is replayed into it, then its TypeError propagates and the section is hidden as live leaves it',
-    TODO,
     () => {
       const expected = liveUntilThrow([runStartWithoutAvits], live(running));
       assert.equal(summary(expected.f).hidden, true);
