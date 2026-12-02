@@ -1279,6 +1279,32 @@ function treeMarkup(node) {
     .join('');
 }
 
+// How many elements deep untrusted Markdown may nest below its container (MARKDOWN_DEPTH in
+// ui-kernel.js). Written out here, so a change to the kernel's limit fails these rows until it is
+// made here too.
+const MARKDOWN_DEPTH = 32;
+
+// Untrusted Markdown nested far past the limit. Each row is [given, Markdown, the words the
+// container must still hold, in order]. The fake DOM's parser takes 600 levels, more than the 512
+// a browser's parser builds.
+const DEEP_NESTING = [
+  ['a quote nested 200 levels', `${'> '.repeat(200)}word`, ['word']],
+  [
+    'a list nested 100 levels',
+    Array.from({ length: 100 }, (_, level) => `${'  '.repeat(level)}- level ${level + 1}`).join(
+      '\n',
+    ),
+    Array.from({ length: 100 }, (_, level) => ['level', String(level + 1)]).flat(),
+  ],
+  ['raw div nested 200 deep', nest('<div>', '</div>', 200, 'word'), ['word']],
+  ['raw div nested 600 deep', nest('<div>', '</div>', 600, 'word'), ['word']],
+  [
+    'a table nested 20 deep (80 elements)',
+    nest('<table><tbody><tr><td>', '</td></tr></tbody></table>', 20, 'word'),
+    ['word'],
+  ],
+];
+
 // Honest Markdown that nests: what a report or an answer really writes. Each row is [given,
 // Markdown, the markup both entry points render], and stays byte for byte the same.
 const HONEST_NESTING = [
@@ -1337,15 +1363,64 @@ const HONEST_NESTING = [
 
 describe('Feature: how deep untrusted Markdown nests below its container', () => {
   for (const entry of ENTRIES) {
-    it(`Scenario: Given a quote nested 200 levels and raw div nested 200 deep, when ${entry} renders them, then every level reaches the DOM and the word stays`, () => {
-      // Defect, pinned as it is today: about 160 to 200 nested block elements crash the browser tab.
+    it(`Scenario: Given a quote nested 200 levels, a list nested 100, raw div nested 200 and 600 deep and a table nested 20 deep (80 elements), when ${entry} renders them, then no element lies deeper than MARKDOWN_DEPTH below the container and every word stays`, () => {
       const { render } = markdownPage();
-      const quote = render(entry, `${'> '.repeat(200)}word`);
-      assert.equal(depthBelow(quote), 201, 'blockquote x200 and its paragraph');
-      assert.equal(quote.textContent.trim(), 'word');
-      const div = render(entry, nest('<div>', '</div>', 200, 'word'));
-      assert.equal(depthBelow(div), 200);
-      assert.equal(div.textContent.trim(), 'word');
+      for (const [given, text, words] of DEEP_NESTING) {
+        const container = render(entry, text);
+        assert.equal(depthBelow(container), MARKDOWN_DEPTH, given);
+        assert.deepEqual(container.textContent.match(/\S+/g), words, given);
+      }
+    });
+
+    it(`Scenario: Given div nested exactly MARKDOWN_DEPTH levels, and one level more, when ${entry} renders them, then the first is untouched and in the second the deepest div kept holds the text of the one below it, as text`, () => {
+      const { render } = markdownPage();
+      const exact = nest('<div>', '</div>', MARKDOWN_DEPTH - 2, '<div><b>at</b> the limit</div>');
+      const untouched = render(entry, exact);
+      assert.equal(depthBelow(untouched), MARKDOWN_DEPTH);
+      assert.equal(treeMarkup(untouched), exact);
+      const over = render(entry, nest('<div>', '</div>', MARKDOWN_DEPTH, '<span>over</span> it'));
+      assert.equal(depthBelow(over), MARKDOWN_DEPTH);
+      let deepest = over;
+      while (deepest.firstElementChild) deepest = deepest.firstElementChild;
+      assert.equal(deepest.localName, 'div');
+      assert.equal(deepest.childNodes.length, 1);
+      assert.equal(deepest.childNodes[0].nodeType, 3);
+      assert.equal(deepest.textContent, 'over it');
+      assert.equal(over.querySelector('span'), null);
+    });
+
+    it(`Scenario: Given text at every level of a run nested 40 deep, when ${entry} renders it, then the text of every level is still in the container, in order`, () => {
+      const { render } = markdownPage();
+      const levels = Array.from({ length: 40 }, (_, level) => `t${level + 1}`);
+      const text = `${levels.map(word => `<div>${word} `).join('')}${'</div>'.repeat(40)}`;
+      const container = render(entry, text);
+      assert.equal(depthBelow(container), MARKDOWN_DEPTH);
+      assert.deepEqual(container.textContent.match(/\S+/g), levels);
+    });
+
+    it(`Scenario: Given a link and a class below MARKDOWN_DEPTH and a link and a class above it, when ${entry} renders them, then the deep ones are gone with their elements and their text stays, while the shallow link and class meet the existing passes`, () => {
+      const { render } = markdownPage();
+      const deep = nest(
+        '<div>',
+        '</div>',
+        40,
+        '<a href="https://docs.example.test/deep" class="hidden">deep link</a>',
+      );
+      const shallow =
+        '<div class="toast"><a href="https://docs.example.test/fix" class="button">fix</a> ' +
+        '<a href="#finding-1">fragment</a></div>';
+      const container = render(entry, `${shallow}\n\n${deep}`);
+      const anchors = container.querySelectorAll('a');
+      assert.deepEqual(
+        anchors.map(anchor => anchor.textContent),
+        ['fix', 'fragment'],
+      );
+      assert.match(container.textContent, /deep link/);
+      assert.equal(container.querySelectorAll('[class]').length, 0);
+      assert.equal(anchors[0].getAttribute('target'), '_blank');
+      assert.equal(anchors[0].getAttribute('rel'), 'noopener noreferrer');
+      const fragmentKept = entry === 'renderReportMarkdown';
+      assert.equal(anchors[1].getAttribute('href'), fragmentKept ? '#finding-1' : null);
     });
 
     it(`Scenario: Given big nested 10 deep, when ${entry} renders it, then all ten big elements reach the DOM with the word`, () => {

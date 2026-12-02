@@ -19,7 +19,8 @@
  *   in a new window without a referrer; every other link loses its href. No element keeps a
  *   class except the language-<word> marked writes on the code of a fenced block, so untrusted
  *   text cannot borrow the stylesheets' classes, and every id and name starts user-content-.
- *   Without marked or DOMPurify the text is shown as text.
+ *   No element lies more than MARKDOWN_DEPTH levels below the container: deeper structure becomes
+ *   the text of the element at that level. Without marked or DOMPurify the text is shown as text.
  * - checkedHttpsUrl(value) and checkedPlainHttpsUrl(value): the only rules for which value may
  *   become the target of a link that leaves the page. Each returns the URL parser's normalized
  *   href, or '' when it refuses: the first accepts an absolute https URL with no username or
@@ -62,6 +63,32 @@
   /** Whether element carries exactly the class the renderer itself writes, and on its element. */
   function rendererClass(element) {
     return element.localName === 'code' && RENDERER_CLASS.test(element.getAttribute('class'));
+  }
+
+  // How many elements deep untrusted Markdown may nest below its container. Chromium crashes the
+  // tab somewhere between about 160 and 200 nested block elements, with or without the
+  // stylesheets: "> " written 200 times and a word (411 bytes) is enough, and so are a list nested
+  // 100 levels and raw div nested 200 deep. Honest reports nest lists and quotes a handful of levels.
+  const MARKDOWN_DEPTH = 32;
+
+  /**
+   * Gives every element MARKDOWN_DEPTH levels below container that still holds elements its own
+   * text in their place, so the words stay and the structure below ends. The walk is iterative,
+   * since a fragment may nest as deep as the HTML parser allows (512 levels), and reads no layout.
+   */
+  function endNestingAtDepth(container) {
+    const pending = [[container, 0]];
+    while (pending.length) {
+      const [parent, level] = pending.pop();
+      for (const child of parent.children) {
+        if (level + 1 < MARKDOWN_DEPTH) {
+          pending.push([child, level + 1]);
+        } else if (child.firstElementChild) {
+          const words = child.textContent;
+          child.textContent = words;
+        }
+      }
+    }
   }
 
   function renderMarkdown(policy, container, text) {
@@ -155,9 +182,12 @@
         SANITIZE_NAMED_PROPS: true,
       },
     );
+    // The fragment ends at MARKDOWN_DEPTH before the browser lays it out: nothing here reads layout.
+    endNestingAtDepth(container);
     // Untrusted Markdown keeps no class but the one the renderer writes, so it cannot borrow a rule
     // of the stylesheets: hidden, a fixed position, or the look of the application's own controls.
-    // The element and its text stay. Nothing runs between the write above and this pass.
+    // The element and its text stay. Only the depth walk runs between the write above and this
+    // pass, and it removes elements, never adds one or a class.
     for (const element of container.querySelectorAll('[class]')) {
       if (!rendererClass(element)) element.removeAttribute('class');
     }
