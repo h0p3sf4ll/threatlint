@@ -261,6 +261,7 @@ const KERNEL_SANITIZE_CONFIG = Object.freeze({
     'nobr',
     'ruby',
     'rt',
+    'big',
   ]),
   FORBID_ATTR: Object.freeze([
     'style',

@@ -124,7 +124,9 @@
     // application's own disclosure control); marquee and font; small, sub and sup, and ruby with
     // its annotation rt (half its parent's size), which the browser draws smaller than their
     // parent, so a nested run shrinks a sentence out of sight (the stylesheet floors code, h5 and
-    // h6 the same way); nobr, whose line never wraps, so a finding card cuts it off; role (an
+    // h6 the same way); big, which the browser draws larger than its parent, so a nested run blows a
+    // sentence up to the browser's largest size (60 deep drew text 10,000px high); nobr, whose
+    // line never wraps, so a finding card cuts it off; role (an
     // alert, a dialog or a button to assistive technology),
     // inert (hidden from assistive technology and from find in page) and tabindex (a place in
     // the page's focus order ahead of its controls). A forbidden element's text stays, except
@@ -177,6 +179,7 @@
           'nobr',
           'ruby',
           'rt',
+          'big',
         ],
         FORBID_ATTR: [
           'style',

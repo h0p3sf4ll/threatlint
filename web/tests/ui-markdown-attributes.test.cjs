@@ -412,7 +412,7 @@ const MARKED_TAGS = [
 ];
 const KEPT_UNWRITTEN_TAGS = {
   'shown as text in its line (a face, a size, a line or a mark)': [
-    ...['abbr', 'acronym', 'b', 'bdi', 'bdo', 'big', 'blink', 'cite', 'data', 'dfn', 'i', 'ins'],
+    ...['abbr', 'acronym', 'b', 'bdi', 'bdo', 'blink', 'cite', 'data', 'dfn', 'i', 'ins'],
     ...['kbd', 'label', 'mark', 'output', 'q', 's', 'samp', 'span', 'strike'],
     ...['time', 'tt', 'u', 'var', 'wbr'],
   ],
@@ -1423,13 +1423,13 @@ describe('Feature: how deep untrusted Markdown nests below its container', () =>
       assert.equal(anchors[1].getAttribute('href'), fragmentKept ? '#finding-1' : null);
     });
 
-    it(`Scenario: Given big nested 10 deep, when ${entry} renders it, then all ten big elements reach the DOM with the word`, () => {
-      // Defect, pinned as it is today: each big draws its text larger than its parent's, so a
-      // nested run blows a sentence up to the browser's largest size.
+    it(`Scenario: Given big nested 10 deep in a sentence, when ${entry} renders it, then no big element reaches the DOM and the sentence stays in its paragraph`, () => {
+      // The browser draws big larger than its parent, so a nested run blew a sentence up to the
+      // browser's largest size (60 deep: text 10,000px high). The kernel forbids it; its text stays.
       const { render } = markdownPage();
-      const container = render(entry, `<p>${nest('<big>', '</big>', 10, 'word')}</p>`);
-      assert.equal(container.querySelectorAll('big').length, 10);
-      assert.equal(container.textContent.trim(), 'word');
+      const container = render(entry, `<p>Looks ${nest('<big>', '</big>', 10, 'loud')} here.</p>`);
+      assert.equal(container.querySelectorAll('big').length, 0);
+      assert.equal(container.querySelector('p').textContent, 'Looks loud here.');
     });
 
     it(`Scenario: Given honest Markdown that nests (a list 8 levels deep, a table in a quote in a list item, a fence in a quote 5 levels deep), when ${entry} renders it, then the DOM holds exactly the markup HONEST_NESTING gives`, () => {
