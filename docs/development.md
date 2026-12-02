@@ -369,6 +369,14 @@ returns the parser's normalized href or `''`, and builds nothing.
   than its parent, so a nested run blew a sentence up to the browser's
   largest size (60 nested `big` elements drew text 10,000px high, in an
   article 148,500px tall).
+  The `size`, `height`, `width` and `border` attributes are forbidden too:
+  the browser takes them as pixels, so one kept attribute pushed everything
+  after it out of reach (measured in Chromium, `<hr size="33554431">` put
+  the next paragraph 33,554,385px further down, as `height` on a table, row
+  or cell did; `<table border="1000000">` put it 2,000,106px down and made
+  the page 2,000,038px wide; `<hr width="33554431">` made the page
+  33,554,432px wide). marked writes none of them, and the `align` it writes
+  on table cells stays.
   Every other element and attribute the html profile keeps and marked never
   writes is listed, with why it may stay, in `KEPT_UNWRITTEN_TAGS` and
   `KEPT_ATTRIBUTES`. No `data-*` attribute is kept (`ALLOW_DATA_ATTR:
@@ -669,7 +677,8 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   HTML does not declare, an `on*` handler or `javascript:` URL, a URL on
   fixture markup that is neither https nor an in-page fragment, a class, an id
   or name not prefixed `user-content-`, or a
-  `hidden`, `popover`, `open`, `color` or `bgcolor` attribute left on a
+  `hidden`, `popover`, `open`, `color`, `bgcolor`, `size`, `height`,
+  `width` or `border` attribute left on a
   fixture row or on any element inside it (the fixtures mark each row with the
   id `proof-row-<row>`, which the sanitiser renames `user-content-proof-row-<row>`,
   and the proof finds the rows by that id), any element of a `tag-*` row (a
