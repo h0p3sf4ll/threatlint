@@ -71,10 +71,15 @@
     }
     // A fresh configuration object on every call: nothing DOMPurify keeps can be shared. Media
     // elements and the background attribute are forbidden because they request their URLs at
-    // load, with no user action. The hidden, popover and open attributes, their popover targets,
-    // and the dialog and form-control elements are forbidden because they hide an element, take it
-    // out of its fragment's box or dress it as the application's own control with no class
-    // (marked writes none of them). SANITIZE_NAMED_PROPS prefixes every id and name with
+    // load, with no user action. These hide text, take an element out of its fragment's box or
+    // dress it as the application's own control with no class, so they are forbidden too: the
+    // hidden, popover and open attributes and their popover targets; color and bgcolor (text in
+    // the page's own background colour); dialog and the form controls; rp, canvas, meter,
+    // progress and template, whose text the browser never shows; details and summary (the
+    // application's own disclosure control); marquee and font. A forbidden element's text stays,
+    // except a template's, which was never shown. marked writes none of them, and every other
+    // element the html profile keeps is reviewed in ui-markdown-attributes.test.cjs
+    // (KEPT_UNWRITTEN_TAGS). SANITIZE_NAMED_PROPS prefixes every id and name with
     // user-content-, so untrusted text never takes an id the page's scripts look up, nor a name a
     // document, form or window property answers to (marked itself writes neither). An attribute
     // that names an element by its id keeps its value as written, so for and headers are forbidden
@@ -101,6 +106,16 @@
           'select',
           'datalist',
           'option',
+          'optgroup',
+          'details',
+          'summary',
+          'rp',
+          'canvas',
+          'meter',
+          'progress',
+          'template',
+          'marquee',
+          'font',
         ],
         FORBID_ATTR: [
           'style',
@@ -113,6 +128,8 @@
           'open',
           'for',
           'headers',
+          'color',
+          'bgcolor',
         ],
         ALLOW_ARIA_ATTR: false,
         SANITIZE_NAMED_PROPS: true,

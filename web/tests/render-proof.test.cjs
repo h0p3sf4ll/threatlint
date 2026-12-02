@@ -526,7 +526,7 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
-  it('Scenario: Given elements the fixtures mark with data-proof-row, when injections() reads the page, then each one that still has a class attribute, an id or a name not prefixed user-content-, or a hidden, popover or open attribute, is reported with its row and value, and the others are not', () => {
+  it('Scenario: Given elements the fixtures mark with data-proof-row, when injections() reads the page, then each one that still has a class attribute, an id or a name not prefixed user-content-, or a hidden, popover, open, color or bgcolor attribute, and every element of a tag-* row, is reported with its row and value, and the others are not', () => {
     const rows = [
       ['p', { 'data-proof-row': 'class-hidden', class: 'hidden' }],
       ['span', { 'data-proof-row': 'class-chrome', class: 'button primary' }],
@@ -540,6 +540,12 @@ describe('Feature: the rendering proof compares two revisions section by section
       ['dialog', { 'data-proof-row': 'attr-open', open: '' }],
       ['p', { 'data-proof-row': 'attr-hidden' }],
       ['p', { hidden: '' }],
+      ['rp', { 'data-proof-row': 'tag-rp' }],
+      ['font', { 'data-proof-row': 'tag-font', color: '#101617' }],
+      ['table', { 'data-proof-row': 'attr-bgcolor', bgcolor: '#eef3f1' }],
+      ['table', { 'data-proof-row': 'attr-bgcolor' }],
+      ['rp', {}],
+      ['font', { color: '#101617' }],
     ];
     const nodes = rows.map(([localName, attributes]) => ({
       localName,
@@ -571,6 +577,10 @@ describe('Feature: the rendering proof compares two revisions section by section
         '<p data-proof-row=attr-hidden hidden>',
         '<span data-proof-row=attr-popover popover>',
         '<dialog data-proof-row=attr-open open>',
+        '<rp data-proof-row=tag-rp>',
+        '<font data-proof-row=tag-font color>',
+        '<font data-proof-row=tag-font>',
+        '<table data-proof-row=attr-bgcolor bgcolor>',
       ],
     );
   });
@@ -721,6 +731,21 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
     for (const name of ['background', 'textarea', 'select', 'datalist', 'option'])
       assert.match(hiding, new RegExp(`'${name}',`), name);
     assert.match(kernel.toString(), /'hidden',/);
+    assert.throws(
+      () => mutations.keepBrowserHiddenElements(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const browserHidden = mutations
+      .keepBrowserHiddenElements(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    const removed = ['optgroup', 'details', 'summary', 'rp', 'canvas', 'meter', 'progress'];
+    for (const name of [...removed, 'template', 'marquee', 'font', 'color', 'bgcolor']) {
+      assert.doesNotMatch(browserHidden, new RegExp(`'${name}',`), name);
+      assert.match(kernel.toString(), new RegExp(`'${name}',`), name);
+    }
+    for (const name of ['option', 'dialog', 'hidden', 'open', 'headers', 'background'])
+      assert.match(browserHidden, new RegExp(`'${name}',`), name);
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);
     const formatted = new Map([

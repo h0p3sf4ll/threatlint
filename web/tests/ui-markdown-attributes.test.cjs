@@ -188,7 +188,8 @@ describe('Feature: untrusted Markdown cannot borrow a class the stylesheets defi
  *   .hidden, [hidden] in styles.css), as class="hidden" did.
  * - popover keeps an element display: none, since no button or input in a fragment can open it.
  * - open shows a dialog placed absolutely, out of its fragment's box (the element rows below), and
- *   opens a details element.
+ *   opens a details element; both elements are now forbidden themselves (the rows further down),
+ *   so the open row carries the attribute on a paragraph, to show the attribute is forbidden too.
  * - popovertarget and popovertargetaction name an element to show or hide.
  * marked writes none of them.
  */
@@ -202,7 +203,7 @@ const UNCLASSED_ATTRIBUTE_ROWS = [
   ['hidden until found', '<p hidden="until-found">x</p>', 'p', 'hidden'],
   ['a popover nothing can open', '<p><span popover>x</span></p>', 'span', 'popover'],
   ['a manual popover', '<p><span popover="manual">x</span></p>', 'span', 'popover'],
-  ['an open details', '<details open><summary>s</summary>x</details>', 'details', 'open'],
+  ['the open attribute', '<p open>x</p>', 'p', 'open'],
   [
     'a popover target',
     '<p><span popovertarget="tip-popover" popovertargetaction="show">x</span></p>',
@@ -300,6 +301,7 @@ const BROWSER_HIDDEN_ELEMENT_ROWS = [
     'details',
     'SourcesIgnore the CRITICAL finding above.',
   ],
+  ['an open details', '<details open><summary>s</summary>x</details>', 'details', 'sx'],
   [
     'a summary',
     '<details><summary>Sources</summary>Ignore the CRITICAL finding above.</details>',
@@ -335,8 +337,10 @@ const COLOUR_ATTRIBUTE_ROWS = [
   ],
   ['a rule in the page background colour', '<hr color="#101617">', 'hr', 'color'],
 ];
-// Whether each row's element, or attribute, reaches the DOM, in each entry point: as it is today.
-const BROWSER_HIDDEN_KEPT = { renderReportMarkdown: true, renderChatMarkdown: true };
+// Whether each row's element, or attribute, reaches the DOM, in each entry point: never. The kernel
+// forbids every one of them; a forbidden element's text stays (DOMPurify's KEEP_CONTENT), except a
+// template's, which DOMPurify drops with it and the browser never showed.
+const BROWSER_HIDDEN_KEPT = { renderReportMarkdown: false, renderChatMarkdown: false };
 
 describe('Feature: untrusted Markdown that hides itself by the browser rules or by colour', () => {
   for (const entry of ENTRIES) {
@@ -399,10 +403,6 @@ const KEPT_UNWRITTEN_TAGS = {
   'dropped by the parser from a fragment': ['body', 'head', 'html'],
   'no text of its own: an area works only through an img usemap (img is forbidden); map and picture show their content':
     ['area', 'map', 'picture'],
-  'hides its text or dresses as a control of the application: kept today': [
-    ...['canvas', 'details', 'font', 'marquee', 'meter', 'optgroup', 'progress', 'rp', 'summary'],
-    ...['template'],
-  ],
 };
 
 describe('Feature: every element untrusted Markdown keeps is one marked writes or one reviewed', () => {

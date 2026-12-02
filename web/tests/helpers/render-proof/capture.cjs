@@ -252,10 +252,11 @@ function styles(selectors) {
  * parser reads as javascript: (it strips leading and trailing control characters and spaces and
  * removes every tab and new line first, so the raw text is not enough), and any class left on an
  * element the fixtures mark with data-proof-row (a stylesheet class borrowed), or an id or a name
- * there that does not start user-content- (one the page or document uses), or a hidden, popover or
- * open attribute there (an element hidden or taken out of its box with no class). ran is true
- * when a payload executed (it sets window.__proofRan). textMarkers lists literal payload texts that a text-only
- * field must show as text.
+ * there that does not start user-content- (one the page or document uses), or a hidden, popover,
+ * open, color or bgcolor attribute there (an element hidden or taken out of its box with no
+ * class), or any element of a row named tag-* (an element the kernel forbids, which must not reach
+ * the page at all). ran is true when a payload executed (it sets window.__proofRan). textMarkers
+ * lists literal payload texts that a text-only field must show as text.
  */
 function injections({ textMarkers, declared }) {
   // What the URL parser does to an attribute value before it reads the scheme.
@@ -297,10 +298,11 @@ function injections({ textMarkers, declared }) {
       if (value !== null && !value.startsWith('user-content-'))
         found.push(`<${element.localName} data-proof-row=${row} ${name}=${value}>`);
     }
-    for (const name of ['hidden', 'popover', 'open']) {
+    for (const name of ['hidden', 'popover', 'open', 'color', 'bgcolor']) {
       if (element.hasAttribute(name))
         found.push(`<${element.localName} data-proof-row=${row} ${name}>`);
     }
+    if (row.startsWith('tag-')) found.push(`<${element.localName} data-proof-row=${row}>`);
   }
   const text = document.body.textContent;
   const shownAsText = textMarkers.filter(marker => text.includes(marker));

@@ -228,6 +228,19 @@ function keepHidingAttributes(files) {
   return replacedPattern(copy, 'ui-kernel.js', /'dialog',\s*'textarea',/, "'textarea',");
 }
 
+/**
+ * The kernel's DOMPurify call without the elements whose text the browser hides or that dress as
+ * the application's controls (optgroup to font, rp among them) and without color and bgcolor: the
+ * fixtures' tag-rp, tag-canvas, tag-font and attr-bgcolor rows reach the page.
+ */
+function keepBrowserHiddenElements(files) {
+  const elements = ['optgroup', 'details', 'summary', 'rp', 'canvas', 'meter', 'progress'];
+  elements.push('template', 'marquee', 'font');
+  const anchor = new RegExp(elements.map(name => `'${name}',`).join(String.raw`\s*`));
+  const copy = replacedPattern(files, 'ui-kernel.js', anchor, '');
+  return replacedPattern(copy, 'ui-kernel.js', /'color',\s*'bgcolor',/, '');
+}
+
 /** The page itself sets the flag a payload sets when it runs. */
 function payloadRan(files) {
   const copy = new Map(files);
@@ -253,5 +266,6 @@ module.exports = {
   keepEveryClass,
   keepNamesAsWritten,
   keepHidingAttributes,
+  keepBrowserHiddenElements,
   payloadRan,
 };

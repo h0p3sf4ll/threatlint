@@ -328,14 +328,19 @@ returns the parser's normalized href or `''`, and builds nothing.
   attribute that still survives the sanitizer and what it can do.
 - Markdown keeps no `class` except the `language-<word>` marked writes on
   the code element of a fenced block, so untrusted text cannot borrow a
-  stylesheet class (`hidden`, a fixed position, the look of a button). The
-  same effects without a class are forbidden too: the `hidden`, `popover`,
-  `popovertarget`, `popovertargetaction` and `open` attributes and the
-  `dialog`, `textarea`, `select`, `datalist` and `option` elements (their
-  text stays). Every `id` and `name` starts `user-content-` (DOMPurify's
-  `SANITIZE_NAMED_PROPS`), so none takes an id the page's scripts look up,
-  and nothing names a page element by its id: `for` and `headers` are
-  forbidden and `aria-*` is not allowed (`ALLOW_ARIA_ATTR: false`).
+  stylesheet class (`hidden`, a fixed position, the look of a button).
+  These do the same without a class and are forbidden too: the `hidden`,
+  `popover`, `popovertarget`, `popovertargetaction`, `open`, `color` and
+  `bgcolor` attributes, and the `dialog`, `textarea`, `select`, `datalist`,
+  `option`, `optgroup`, `details`, `summary`, `rp`, `canvas`, `meter`,
+  `progress`, `template`, `marquee` and `font` elements (their text stays,
+  except a template's, which was never shown). Every other element the
+  html profile keeps and marked never writes is listed, with why it may
+  stay, in `KEPT_UNWRITTEN_TAGS`. Every `id` and `name` starts
+  `user-content-` (DOMPurify's `SANITIZE_NAMED_PROPS`), so none takes an id
+  the page's scripts look up, and nothing names a page element by its id:
+  `for` and `headers` are forbidden and `aria-*` is not allowed
+  (`ALLOW_ARIA_ATTR: false`).
   `web/tests/ui-markdown-attributes.test.cjs` builds its table from the
   stylesheets, so a new rule joins it.
 - Every place a script sets `href` or `src`, opens a window or moves
@@ -386,7 +391,8 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   that runs or embeds content (script, frame, object, embed) the page's own
   HTML does not declare, an `on*` handler or `javascript:` URL from the
   fixtures, a class, an id or name not prefixed `user-content-`, or a
-  `hidden`, `popover` or `open` attribute left on a fixture's marked row, a
+  `hidden`, `popover`, `open`, `color` or `bgcolor` attribute left on a
+  fixture's marked row, any element of a `tag-*` row (a forbidden element), a
   payload that ran, or an
   animation still running. The baseline is never guessed: without
   `--base` or `--base-dir`, or when git cannot read the commit (a shallow CI

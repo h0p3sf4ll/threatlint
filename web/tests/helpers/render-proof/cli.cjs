@@ -639,6 +639,22 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
+    'Markdown keeps rp, canvas, font and bgcolor: the rows the browser or a colour hides are seen',
+    mutations.keepBrowserHiddenElements,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          [
+            '<rp data-proof-row=tag-rp>',
+            '<canvas data-proof-row=tag-canvas>',
+            '<font data-proof-row=tag-font color>',
+            '<table data-proof-row=attr-bgcolor bgcolor>',
+          ].every(entry => problem.detail.includes(entry)),
+      ),
+  );
+  await mutated(
     'a payload that runs: untrusted script ran',
     mutations.payloadRan,
     ['local #workbench'],
