@@ -402,9 +402,15 @@ The Sources and Runtime pages load five scripts in this order, just before
 - `runtime-scan.js`: the Runtime page: scan state, polling, the manual
   browser session, rendering and the handoffs.
 - `operations.js` (its URL is frozen): the composition root. It reads each
-  module's namespace once, at start-up, refuses to start with one error
-  naming any that is missing, and owns only what touches both pages: the
-  view observer, resize, `pagehide` and `pageshow`.
+  module's namespace once, at start-up, and owns only what touches both
+  pages: the view observer, resize, `pagehide` and `pageshow`. When a module
+  is missing it starts nothing: one console error names `poller-pager.js`
+  or `operations-shared.js` when that is what did not load (the modules that
+  read it define nothing), or else each module whose namespace is missing,
+  and both views show one fixed sentence in place of their content. A new
+  module goes between `/app.js` and `/operations.js` in index.html and in
+  the `loaded` table of `operations.js`; the architecture test compares the
+  two.
 
 Each module says in its header what it reads and exposes.
 `web/tests/ui-operations-architecture.test.cjs` holds them to that: one

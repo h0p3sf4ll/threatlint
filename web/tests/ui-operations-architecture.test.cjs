@@ -40,6 +40,7 @@ const READS = {
   ],
   'operations.js': [
     'ThreatlintOperationsShared',
+    'ThreatlintPollerPager',
     'ThreatlintProfile',
     'ThreatlintRuntimeRequest',
     'ThreatlintRuntimeScan',
@@ -223,7 +224,7 @@ describe('Feature: the Operations scripts keep their boundaries', () => {
         '  const { el } = window.ThreatlintKernel;\n  const s = window.ThreatlintOperationsShared;\n  window.ThreatlintPollerPager.createPoller();\n  window.ThreatlintProfile?.url;\n  window.ThreatlintRuntimeScan = Object.freeze({});',
       ),
       'operations.js': iife(
-        '  const a = [window.ThreatlintOperationsShared, window.ThreatlintSourcesPage, window.ThreatlintRuntimeRequest, window.ThreatlintRuntimeScan, window.ThreatlintProfile];',
+        '  const a = [window.ThreatlintOperationsShared, window.ThreatlintSourcesPage, window.ThreatlintRuntimeRequest, window.ThreatlintRuntimeScan, window.ThreatlintProfile, window.ThreatlintPollerPager];',
       ),
     };
     const order = [
