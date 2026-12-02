@@ -678,6 +678,77 @@
       TOKEN_NOTES[provider] || 'Use a token with repository read access for this session.';
     $('scm-token').value = '';
   }
+  async function connectSource(event) {
+    event.preventDefault();
+    if ($('scm-connection-fields').disabled) return;
+    const provider = $('scm-provider').value;
+    const token = $('scm-token').value.trim();
+    const form = SOURCE_PROVIDER_FORMS[provider] || {};
+    // Only the fields this provider lists are read; a stale value in a hidden field is ignored.
+    const fields = SOURCE_FORM_FIELDS.filter(slot => form[slot.id]).map(slot => ({
+      slot,
+      field: form[slot.id],
+      value: $(slot.id).value.trim(),
+    }));
+    if (!token) {
+      localError(new InputError('Enter a repository-read token.', 'scm-token'), 'scm-status');
+      return;
+    }
+    for (const { slot, field, value } of fields) {
+      if (!value && field.mode === 'optional') continue;
+      if (!value || !field.valid(value)) {
+        localError(new InputError(field.message, slot.id), 'scm-status');
+        return;
+      }
+    }
+    // The request carries provider and token, then each used, non-empty field in form order.
+    const entered = fields
+      .filter(({ value }) => value)
+      .map(({ slot, value }) => [slot.body, value]);
+    scm.connecting = true;
+    $('scm-token').value = '';
+    syncSourceControls();
+    status('scm-status', 'Connecting to the selected source provider…', 'busy');
+    try {
+      const payload = await api('/api/scm/connections', {
+        method: 'POST',
+        body: { provider, token, ...Object.fromEntries(entered) },
+      });
+      const item = connection(payload);
+      if (!item) throw new Error('Invalid connection.');
+      // A reconnected saved source replaces its "not connected" row instead of appearing beside it.
+      scm.connections = [
+        ...scm.connections.filter(
+          existing =>
+            existing.id !== item.id &&
+            !(
+              existing.connected === false &&
+              existing.provider === item.provider &&
+              existing.account.toLowerCase() === item.account.toLowerCase()
+            ),
+        ),
+        item,
+      ];
+      scm.initialized = true;
+      scm.connecting = false;
+      selectConnection(item.id, true);
+    } catch (error) {
+      // Only a catalogued, fixed client sentence is appended (for example a private Data Center or
+      // GitLab address); server text, the generic transport sentence and local errors are not.
+      const detail = Object.hasOwn(SOURCE_ERRORS, error?.code)
+        ? ` ${SOURCE_ERRORS[error.code]}`
+        : '';
+      status(
+        'scm-status',
+        `The source connection was not accepted. Check the provider, organization, workspace or group, token permissions, and runner availability before retrying.${detail}`,
+        'error',
+      );
+    } finally {
+      $('scm-token').value = '';
+      scm.connecting = false;
+      syncSourceControls();
+    }
+  }
   function closeConnectionEntry() {
     scm.addingConnection = false;
     $('scm-organization').value = '';
@@ -895,77 +966,6 @@
       );
     } finally {
       scm.refreshing = false;
-      syncSourceControls();
-    }
-  }
-  async function connectSource(event) {
-    event.preventDefault();
-    if ($('scm-connection-fields').disabled) return;
-    const provider = $('scm-provider').value;
-    const token = $('scm-token').value.trim();
-    const form = SOURCE_PROVIDER_FORMS[provider] || {};
-    // Only the fields this provider lists are read; a stale value in a hidden field is ignored.
-    const fields = SOURCE_FORM_FIELDS.filter(slot => form[slot.id]).map(slot => ({
-      slot,
-      field: form[slot.id],
-      value: $(slot.id).value.trim(),
-    }));
-    if (!token) {
-      localError(new InputError('Enter a repository-read token.', 'scm-token'), 'scm-status');
-      return;
-    }
-    for (const { slot, field, value } of fields) {
-      if (!value && field.mode === 'optional') continue;
-      if (!value || !field.valid(value)) {
-        localError(new InputError(field.message, slot.id), 'scm-status');
-        return;
-      }
-    }
-    // The request carries provider and token, then each used, non-empty field in form order.
-    const entered = fields
-      .filter(({ value }) => value)
-      .map(({ slot, value }) => [slot.body, value]);
-    scm.connecting = true;
-    $('scm-token').value = '';
-    syncSourceControls();
-    status('scm-status', 'Connecting to the selected source provider…', 'busy');
-    try {
-      const payload = await api('/api/scm/connections', {
-        method: 'POST',
-        body: { provider, token, ...Object.fromEntries(entered) },
-      });
-      const item = connection(payload);
-      if (!item) throw new Error('Invalid connection.');
-      // A reconnected saved source replaces its "not connected" row instead of appearing beside it.
-      scm.connections = [
-        ...scm.connections.filter(
-          existing =>
-            existing.id !== item.id &&
-            !(
-              existing.connected === false &&
-              existing.provider === item.provider &&
-              existing.account.toLowerCase() === item.account.toLowerCase()
-            ),
-        ),
-        item,
-      ];
-      scm.initialized = true;
-      scm.connecting = false;
-      selectConnection(item.id, true);
-    } catch (error) {
-      // Only a catalogued, fixed client sentence is appended (for example a private Data Center or
-      // GitLab address); server text, the generic transport sentence and local errors are not.
-      const detail = Object.hasOwn(SOURCE_ERRORS, error?.code)
-        ? ` ${SOURCE_ERRORS[error.code]}`
-        : '';
-      status(
-        'scm-status',
-        `The source connection was not accepted. Check the provider, organization, workspace or group, token permissions, and runner availability before retrying.${detail}`,
-        'error',
-      );
-    } finally {
-      $('scm-token').value = '';
-      scm.connecting = false;
       syncSourceControls();
     }
   }
