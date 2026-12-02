@@ -8,6 +8,7 @@ const {
   createDocument,
   createStorage,
   loadPublicScript,
+  loadWithKernel,
   publicSource,
   replaceOnce,
   settle,
@@ -73,7 +74,7 @@ async function fixture(preferences) {
   const app = window.modelFixture;
   document.addEventListener('threatlint:request-context', () => app.publishContext());
   loadPublicScript('chat.js', context);
-  loadPublicScript('scan-import.js', context);
+  loadWithKernel('scan-import.js', context);
   node('view-scanimport').hidden = true;
   document.dispatchEvent(new Event('DOMContentLoaded'));
   Object.assign(app.state, {

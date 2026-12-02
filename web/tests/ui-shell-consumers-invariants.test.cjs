@@ -13,6 +13,7 @@ const {
   createDocument,
   idsFromIndexHtml,
   loadPublicScript,
+  loadWithKernel,
   plain,
   response,
   settle,
@@ -143,7 +144,7 @@ describe('Feature: scan report upload sends the session key only through the pro
         this.onload();
       }
     }
-    loadPublicScript('scan-import.js', {
+    loadWithKernel('scan-import.js', {
       document,
       window,
       fetch: unbound,

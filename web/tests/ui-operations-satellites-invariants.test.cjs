@@ -876,7 +876,7 @@ function scanImportPage(table = [], globals = {}) {
       batchOptions: () => ({}),
     },
   });
-  loadPublicScript('scan-import.js', {
+  loadWithKernel('scan-import.js', {
     document,
     window,
     fetch,
