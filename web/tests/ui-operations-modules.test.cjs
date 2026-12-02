@@ -15,7 +15,7 @@ const {
   response,
   settle,
 } = require('./helpers/dom.cjs');
-const { OPERATIONS_SCRIPTS } = require('./helpers/operations-scripts.cjs');
+const { OPERATIONS_SCRIPTS, loadOperations } = require('./helpers/operations-scripts.cjs');
 
 /** A page with index.html's ids and only `files` loaded; `fetch` answers every request. */
 function pageWith(files, fetch = async () => response({})) {
@@ -331,4 +331,102 @@ describe('Feature: runtime-request.js sees the manual browser session only throu
     };
     assert.equal(request.browserScope(scope), '["https://a.example/",false,"r"]');
   });
+});
+
+describe('Feature: runtime-scan.js is the Runtime page and wires nothing until operations.js creates it', () => {
+  const fakeRequest = () =>
+    Object.fromEntries(
+      [
+        'authorization',
+        'browserScope',
+        'scanRequest',
+        'clearAuthInputs',
+        'clearRoleSecrets',
+        'renderAuthFields',
+        'addRole',
+      ].map(name => [name, () => {}]),
+    );
+
+  it('Scenario: Given runtime-scan.js loaded without operations.js, when the demonstration is clicked, then nothing is sent; create returns the frozen eight functions once and refuses a second call', async () => {
+    const page = modulePage(['operations-shared.js', 'runtime-scan.js']);
+    page.node('runtime-demo').click();
+    await settle(2);
+    assert.deepEqual(page.requests, []);
+    assert.equal(Object.isFrozen(page.window.ThreatlintRuntimeScan), true);
+    assert.deepEqual(Object.keys(page.window.ThreatlintRuntimeScan), ['create']);
+    const scan = page.window.ThreatlintRuntimeScan.create({ request: fakeRequest() });
+    assert.equal(Object.isFrozen(scan), true);
+    assert.deepEqual(Object.keys(scan), [
+      'wire',
+      'renderScan',
+      'scheduleEdges',
+      'stopPolling',
+      'pageShown',
+      'browser',
+      'forgetBrowser',
+      'syncRuntimeControls',
+    ]);
+    assert.throws(
+      () => page.window.ThreatlintRuntimeScan.create({ request: fakeRequest() }),
+      /runtime-scan\.js is already created\./,
+    );
+  });
+
+  it('Scenario: Given runtime-scan.js without operations-shared.js, when it loads, then it throws nothing and defines no namespace', () => {
+    assert.equal(modulePage(['runtime-scan.js']).window.ThreatlintRuntimeScan, undefined);
+  });
+
+  it('Scenario: Given a created Runtime page, when the form has no session, then browser() is null, and forgetBrowser keeps it null', () => {
+    const page = modulePage(['operations-shared.js', 'runtime-scan.js']);
+    const scan = page.window.ThreatlintRuntimeScan.create({ request: fakeRequest() });
+    assert.equal(scan.browser(), null);
+    scan.forgetBrowser();
+    assert.equal(scan.browser(), null);
+  });
+});
+
+describe('Feature: operations.js composes the pages and fails in one place when a module is missing', () => {
+  for (const file of OPERATIONS_SCRIPTS.slice(0, -1)) {
+    it(`Scenario: Given ${file} missing from the page, when operations.js loads, then it throws one error naming every missing namespace's script, marks nothing ready and wires nothing`, async () => {
+      const document = createDocument({ ids: idsFromIndexHtml() });
+      const requests = [];
+      const observers = [];
+      const context = {
+        document,
+        window: new EventTarget(),
+        fetch: async url => {
+          requests.push(url);
+          return response([]);
+        },
+        CustomEvent: DetailEvent,
+        URL,
+        URLSearchParams,
+        AbortController,
+        TextEncoder,
+        MutationObserver: class {
+          constructor() {
+            observers.push(this);
+          }
+          observe() {}
+        },
+        requestAnimationFrame: () => 1,
+        setTimeout: () => 0,
+        clearTimeout() {},
+      };
+      loadWithKernel('poller-pager.js', context);
+      const expected =
+        file === 'operations-shared.js' ? OPERATIONS_SCRIPTS.slice(0, -1).join(', ') : file;
+      assert.throws(
+        () => loadOperations(context, { skip: [file] }),
+        error =>
+          error.message === `The Sources and Runtime pages did not start. Missing: ${expected}.`,
+      );
+      document.getElementById('scm-refresh-connections').click();
+      document.getElementById('runtime-demo').click();
+      await settle(2);
+      assert.deepEqual(requests, []);
+      assert.equal(document.getElementById('runtime-scan-form').dataset.operationsReady, undefined);
+      assert.equal(observers.length, 0);
+    });
+  }
 });

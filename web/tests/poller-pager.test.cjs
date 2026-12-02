@@ -413,7 +413,7 @@ describe('Feature: poller-pager.js runs as a classic browser script', () => {
     assert.match(tags[own], /\sdefer\b/);
     for (const consumer of [
       '/sources-page.js',
-      '/operations.js',
+      '/runtime-scan.js',
       '/scan-import.js',
       '/two-shell.js',
     ]) {
