@@ -5,6 +5,7 @@
 // Moved verbatim from ui-shell-invariants.test.cjs.
 
 const assert = require('node:assert/strict');
+const vm = require('node:vm');
 const {
   DetailEvent,
   FakeElement,
@@ -64,6 +65,12 @@ class ShellElement extends FakeElement {
       this.append(anchor);
     }
   }
+
+  // bootShell({ record: true }) hears every registration through the document's onListen.
+  addEventListener(type, listener, options) {
+    this.ownerDocument?.onListen?.(this, type, listener);
+    return super.addEventListener(type, listener, options);
+  }
 }
 
 class FakeSocket extends EventTarget {
@@ -73,6 +80,11 @@ class FakeSocket extends EventTarget {
     this.sent = [];
     this.readyState = 0;
     sockets.push(this);
+  }
+
+  addEventListener(type, listener, options) {
+    this.onListen?.(this, type, listener);
+    return super.addEventListener(type, listener, options);
   }
 
   send(data) {
@@ -165,7 +177,14 @@ function addPageMarkup(document) {
  * route (request => reply | undefined), confirm (answer), markdown ({ marked, DOMPurify }),
  * allowInnerHTML, hidden, stored (entries already in localStorage), profileStored (entries
  * already in the profile's own storage, kept apart from localStorage). profile.storage replaces
- * the profile's storage outright.
+ * the profile's storage outright, and profile.ready replaces the resolved ready promise.
+ * localStorageThrows makes reading the localStorage global throw, as blocked site data does.
+ * record lists every listener app.js registers on the document, the window, the socket and the
+ * elements of the page (not on elements a renderer is still building): f.registrations, and
+ * f.listeners() grouped by "target type" in registration order. A target is document, window,
+ * socket, #id, or for an element without an id its tag, classes and name with its index among
+ * the elements of that description (input[name=provider]:0).
+ * f.timeline lists every request as "METHOD url" and every socket opened as "WS url", in order.
  */
 async function bootShell(options = {}) {
   const document = createDocument({
@@ -188,8 +207,11 @@ async function bootShell(options = {}) {
   const errors = [];
   const confirmations = [];
   const frames = [];
+  const timeline = [];
+  const registrations = [];
   const fetch = async (url, init = {}) => {
     const method = init.method || 'GET';
+    timeline.push(`${method} ${url}`);
     let body = init.body;
     try {
       body = body === undefined ? undefined : JSON.parse(body);
@@ -227,7 +249,7 @@ async function bootShell(options = {}) {
   let profile;
   if (options.profile) {
     profile = {
-      ready: Promise.resolve(),
+      ready: options.profile.ready ?? Promise.resolve(),
       web: true,
       user: { id: options.profile.id || 'profile-1', company: options.profile.company || null },
       role: options.profile.review === false ? 'viewer' : 'member',
@@ -264,7 +286,10 @@ async function bootShell(options = {}) {
       return option;
     },
     WebSocket: function WebSocket(url) {
-      return new FakeSocket(url, sockets);
+      timeline.push(`WS ${url}`);
+      const socket = new FakeSocket(url, sockets);
+      socket.onListen = document.onListen;
+      return socket;
     },
     setTimeout: (callback, delay) => timers.push({ callback, delay }),
     clearTimeout() {},
@@ -275,11 +300,21 @@ async function bootShell(options = {}) {
     console: { error: (...args) => errors.push(args.join(' ')), log() {}, warn() {} },
     ...options.markdown,
   };
+  if (options.record) recordListeners(document, window, registrations);
   // The kernel runs with activity-log.js, before the snapshot, as index.html loads it before app.js:
   // "defined no global" below still speaks of app.js alone.
   const context = loadWithKernel('activity-log.js', globals);
+  if (options.localStorageThrows) {
+    // A getter on the sandbox object is not seen through the context, so it is defined inside.
+    vm.runInContext(
+      "Object.defineProperty(globalThis, 'localStorage', { enumerable: true, get() { " +
+        "throw new Error('synthetic: browser storage is blocked'); } });",
+      context,
+    );
+  }
   const globalsBefore = Object.keys(context).sort();
   const windowBefore = Object.keys(window).sort();
+  registrations.length = 0;
   loadWithKernel('app.js', context);
   await settle(25);
   const events = name => {
@@ -311,11 +346,60 @@ async function bootShell(options = {}) {
     reconnects,
     profileEntries,
     viaProfile,
+    timeline,
+    registrations,
+    listeners: () => groupListeners(registrations),
     toast: () => node('toast').textContent,
     flush: () => settle(25),
     emit: (name, detail) => document.dispatchEvent(new DetailEvent(name, { detail })),
     submit: id => node(id).dispatchEvent(new Event('submit', { cancelable: true })),
   };
+}
+
+/** Sends every registration on the page to `registrations` as { target, type, handler }. */
+function recordListeners(document, window, registrations) {
+  const seen = new Map();
+  const describe = target => {
+    if (target === document) return 'document';
+    if (target === window) return 'window';
+    if (target instanceof FakeSocket) return 'socket';
+    let root = target;
+    while (root.parentNode) root = root.parentNode;
+    if (!document.holds(root)) return null;
+    if (target.id) return `#${target.id}`;
+    const classes = String(target.className || '')
+      .split(/\s+/)
+      .filter(Boolean)
+      .map(name => `.${name}`)
+      .join('');
+    const name = target.getAttribute('name');
+    const description = `${target.localName}${classes}${name ? `[name=${name}]` : ''}`;
+    if (!seen.has(description)) seen.set(description, []);
+    const same = seen.get(description);
+    if (!same.includes(target)) same.push(target);
+    return `${description}:${same.indexOf(target)}`;
+  };
+  const record = (target, type, listener) => {
+    const where = describe(target);
+    if (where) registrations.push({ target: where, type, handler: listener?.name || '' });
+  };
+  document.onListen = record;
+  for (const target of [document, window]) {
+    const own = target.addEventListener;
+    target.addEventListener = function addEventListener(type, listener, options) {
+      record(target, type, listener);
+      return own.call(this, type, listener, options);
+    };
+  }
+}
+
+/** { "target type": [handler name or "", ...] } in registration order. */
+function groupListeners(registrations) {
+  const groups = {};
+  for (const { target, type, handler } of registrations) {
+    (groups[`${target} ${type}`] ||= []).push(handler);
+  }
+  return groups;
 }
 
 function buttonIn(container, text) {
