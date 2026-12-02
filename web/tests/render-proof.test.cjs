@@ -23,6 +23,7 @@ const {
   withBrowser,
   endByHandle,
   headRevision,
+  deadlineFor,
 } = require('./helpers/render-proof/cli.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 const { git } = require('./helpers/test-git.cjs');
@@ -1404,5 +1405,125 @@ describe('Feature: the rendering proof ends its own browser through the handle, 
       'chrome-headless-shell (pid 8)',
     ]);
     assert.deepEqual(calls, [[7, 'SIGKILL']]);
+  });
+});
+
+describe('Feature: the rendering proof has a watchdog that ends its own browser whatever it is doing', () => {
+  const EXE = path.join(os.tmpdir(), 'chrome-headless-shell');
+  const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+
+  /** The stand-ins of the feature above, with a stand-in for process signals. */
+  function watched(options) {
+    const events = [];
+    const unrelated = { pid: 1, spawnfile: 'git', kill: () => events.push('unrelated killed') };
+    const open = [unrelated];
+    const child = {
+      pid: 4343,
+      spawnfile: EXE,
+      killed: false,
+      kill(signal) {
+        events.push(`kill ${signal}`);
+        child.killed = true;
+        if (open.includes(child)) open.splice(open.indexOf(child), 1);
+        return true;
+      },
+    };
+    const processGuard = { restrict: () => {}, open: [] };
+    Object.defineProperty(processGuard, 'open', { get: () => Object.freeze([...open]) });
+    const launch = async () => {
+      if (options.launch === 'hangs') return new Promise(() => {});
+      open.push(child);
+      if (options.launch === 'opens then hangs') return new Promise(() => {});
+      return {
+        close: async () => {
+          events.push('close');
+          if (open.includes(child)) open.splice(open.indexOf(child), 1);
+        },
+      };
+    };
+    const signals = new (require('node:events'))();
+    return {
+      events,
+      child,
+      signals,
+      exitListeners: process.listenerCount('exit'),
+      seams: { executablePath: EXE, processGuard, launch, closeTimeoutMs: 20, signals },
+    };
+  }
+
+  /** A work that says which page it renders and then never settles, like a page that loops. */
+  const hangsOn = page => async (_browser, progress) => {
+    progress.doing = `rendering ${page}`;
+    return new Promise(() => {});
+  };
+
+  it('Scenario: Given a work that never settles after the browser started when the deadline passes then the proof rejects naming the budget and the page, ends that exact browser once through its handle and leaves no listener behind', async () => {
+    const { events, child, signals, exitListeners, seams } = watched({});
+    await assert.rejects(
+      withBrowser(hangsOn('local #workbench @1280'), { ...seams, deadlineMs: 50 }),
+      error =>
+        error.name === 'ProofStopped' &&
+        /exceeded its time budget of 0\.05 s while rendering local #workbench @1280/.test(
+          error.message,
+        ) &&
+        /ended through its handle: chrome-headless-shell \(pid 4343\)/.test(error.message),
+    );
+    assert.equal(child.killed, true);
+    assert.deepEqual(
+      events.filter(event => event.startsWith('kill')),
+      ['kill SIGKILL'],
+    );
+    assert.equal(events.includes('unrelated killed'), false);
+    assert.equal(process.listenerCount('exit'), exitListeners);
+    for (const signal of SIGNALS) assert.equal(signals.listenerCount(signal), 0, signal);
+  });
+
+  it('Scenario: Given a browser that never answers at start, before or after its process started, when the deadline passes then the proof rejects saying it was starting the browser, and ends the process only when one was started', async () => {
+    const before = watched({ launch: 'hangs' });
+    await assert.rejects(
+      withBrowser(hangsOn('never reached'), { ...before.seams, deadlineMs: 30 }),
+      /exceeded its time budget of 0\.03 s while starting the browser.*none was open/,
+    );
+    assert.deepEqual(before.events, []);
+    const after = watched({ launch: 'opens then hangs' });
+    await assert.rejects(
+      withBrowser(hangsOn('never reached'), { ...after.seams, deadlineMs: 30 }),
+      /while starting the browser.*chrome-headless-shell \(pid 4343\)/,
+    );
+    assert.equal(after.child.killed, true);
+    assert.equal(after.events.includes('unrelated killed'), false);
+  });
+
+  it('Scenario: Given a work that never settles when the run is interrupted by SIGINT, SIGTERM or SIGHUP then the proof rejects naming the signal and the page and ends its browser through its handle', async () => {
+    for (const signal of SIGNALS) {
+      const { child, signals, seams } = watched({});
+      const running = withBrowser(hangsOn('login signed out @1280'), seams);
+      await new Promise(resolve => setImmediate(resolve));
+      signals.emit(signal, signal);
+      await assert.rejects(
+        running,
+        new RegExp(`was interrupted by ${signal} while rendering login signed out @1280`),
+      );
+      assert.equal(child.killed, true, signal);
+      for (const name of SIGNALS) assert.equal(signals.listenerCount(name), 0, name);
+    }
+  });
+
+  it('Scenario: Given a work that finishes before the deadline when the proof runs then nothing is ended, the result is returned and the timer is cleared', async () => {
+    const { events, child, seams } = watched({});
+    const started = Date.now();
+    const result = await withBrowser(async () => ({ processes: [] }), {
+      ...seams,
+      deadlineMs: 60_000,
+    });
+    assert.deepEqual(result, { processes: [] });
+    assert.equal(child.killed, false);
+    assert.deepEqual(events, ['close']);
+    assert.ok(Date.now() - started < 30_000);
+  });
+
+  it('Scenario: Given the command line budget when the proof chooses its deadline then it is the budget plus the margin for the last render and comparison', () => {
+    assert.equal(deadlineFor(600), (600 + 120) * 1000);
+    assert.equal(deadlineFor(1), 121_000);
   });
 });
