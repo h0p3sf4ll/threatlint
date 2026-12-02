@@ -536,7 +536,7 @@ function construct(factory, values = {}, functions = []) {
 }
 
 describe('Feature: createConnections owns the integrations list and the connection dialog', () => {
-  it('Scenario: Given its dependencies, when it is constructed, then it calls none of them, adds no document listener and returns its five functions', () => {
+  it('Scenario: Given its dependencies, when it is constructed, then it only looks up its six controls to wire them, sends no request, adds no document listener and returns the three functions the page calls', () => {
     const { part, calls, listeners } = construct(
       'createConnections',
       { state: { connections: [], providers: [] }, fallbackProviders: [] },
@@ -555,14 +555,8 @@ describe('Feature: createConnections owns the integrations list and the connecti
         'fillTrackerFilters',
       ],
     );
-    assert.deepEqual(Object.keys(part), [
-      'loadConnections',
-      'renderConnections',
-      'openConnection',
-      'renderConnectionFields',
-      'saveConnection',
-    ]);
-    assert.deepEqual(calls, []);
+    assert.deepEqual(Object.keys(part), ['loadConnections', 'renderConnections', 'openConnection']);
+    assert.deepEqual(calls, Array(6).fill('$'));
     assert.deepEqual(listeners, []);
   });
 });

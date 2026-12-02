@@ -312,11 +312,13 @@
       submit.disabled = false;
     }
   }
-  return {
-    loadConnections,
-    renderConnections,
-    openConnection,
-    renderConnectionFields,
-    saveConnection,
-  };
+  $('management-add-connection').addEventListener('click', () => openConnection());
+  $('management-refresh-connections').addEventListener('click', loadConnections);
+  $('management-connection-kind').addEventListener('change', renderConnections);
+  $('management-connection-dialog').addEventListener('close', () => {
+    $('management-connection-token').value = '';
+  });
+  $('management-connection-provider').addEventListener('change', () => renderConnectionFields());
+  $('management-connection-form').addEventListener('submit', saveConnection);
+  return { loadConnections, renderConnections, openConnection };
 };

@@ -702,13 +702,7 @@
     if (category === 'integrations') void loadConnections();
     if (category === 'access') void loadAccess();
   }
-  const {
-    loadConnections,
-    renderConnections,
-    openConnection,
-    renderConnectionFields,
-    saveConnection,
-  } = parts.createConnections({
+  const { loadConnections, renderConnections, openConnection } = parts.createConnections({
     $,
     document,
     confirm,
@@ -949,14 +943,6 @@
   }
   for (const item of document.querySelectorAll('[data-settings-category]'))
     item.addEventListener('click', () => chooseCategory(item.dataset.settingsCategory));
-  $('management-add-connection').addEventListener('click', () => openConnection());
-  $('management-refresh-connections').addEventListener('click', loadConnections);
-  $('management-connection-kind').addEventListener('change', renderConnections);
-  $('management-connection-dialog').addEventListener('close', () => {
-    $('management-connection-token').value = '';
-  });
-  $('management-connection-provider').addEventListener('change', () => renderConnectionFields());
-  $('management-connection-form').addEventListener('submit', saveConnection);
   $('management-configure').addEventListener('click', () => {
     navigate('settings');
     chooseCategory('integrations');
