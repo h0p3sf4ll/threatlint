@@ -336,6 +336,7 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   checkout), it stops with exit 2. `--list` prints its 42 pages, `--widths all`
   uses one width per stylesheet breakpoint band, and `--out <folder>` keeps
   the report and the screenshots that differ.
+  `--head <commit>` reads the head from git exactly as `--base` is read, so `--base <parent> --head <commit>` proves a commit against its parent, whatever uncommitted work the checkout holds.
 - `npm --prefix web run render:check` needs no baseline: it runs the proof's
   self-test, then renders every page twice (without the second pass). The CI
   smoke job runs it. CI never runs `render:proof` against a base, because an

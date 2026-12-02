@@ -21,6 +21,7 @@ const {
   browserAllowance,
   withBrowser,
   endByHandle,
+  headRevision,
 } = require('./helpers/render-proof/cli.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 const { git } = require('./helpers/test-git.cjs');
@@ -680,6 +681,30 @@ describe('Feature: the rendering proof pages and options', () => {
     );
     assert.throws(() => parseArgs(['--check', '--allow-assets', 'x.js']), /look like \+\/new\.js/);
     assert.throws(() => parseArgs(['--check', '--budget', '0']), /--budget is seconds/);
+  });
+
+  it('Scenario: Given --head <commit> when the proof reads its head then it reads that commit from git as --base does, not the working tree, and refuses --head with --head-dir', t => {
+    const repo = temporary(t, 'render-proof-head-');
+    git(repo, ['init', '-q']);
+    git(repo, ['config', 'core.autocrlf', 'false']);
+    write(repo, { 'web/public/index.html': '<p>committed</p>\n' });
+    git(repo, ['add', '--all']);
+    git(repo, ['commit', '-q', '-m', 'first']);
+    const first = git(repo, ['rev-parse', 'HEAD']).trim();
+    write(repo, { 'web/public/index.html': '<p>uncommitted</p>\n', 'web/public/new.js': '' });
+
+    const options = parseArgs(['--base', first, '--head', first]);
+    assert.equal(options.head, first);
+    const head = headRevision(options, { root: repo });
+    assert.equal(head.label, first);
+    assert.deepEqual([...head.files.keys()], ['index.html']);
+    assert.equal(head.files.get('index.html').toString(), '<p>committed</p>\n');
+    assert.deepEqual(readingAllowList(parseArgs(['--base-dir', 'x', '--head', first])), ['git']);
+    assert.throws(
+      () => parseArgs(['--base', first, '--head', first, '--head-dir', 'x']),
+      /pass at most one head: --head <commit> or --head-dir <folder>/,
+    );
+    assert.throws(() => headRevision({ head: 'HEAD~5' }, { root: repo }), /cannot be read/);
   });
 });
 
