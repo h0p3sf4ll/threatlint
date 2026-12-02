@@ -11,7 +11,7 @@ const {
   DetailEvent,
   createDocument,
   idsFromIndexHtml,
-  loadPublicScript,
+  loadWithKernel,
   plain,
   response,
   settle,
@@ -78,7 +78,7 @@ function operationsPage(options = {}) {
     document.addEventListener(`threatlint:${name}`, event => emitted.push([name, event.detail]));
   }
   if (options.before) options.before({ document, node });
-  loadPublicScript('operations.js', {
+  loadWithKernel('operations.js', {
     document,
     window,
     fetch: transport === 'profile' ? () => assert.fail('unbound fetch used') : recorder,
