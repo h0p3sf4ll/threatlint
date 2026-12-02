@@ -589,7 +589,16 @@ function install() {
    */
   function verdict(file, args = [], shell = false, env = process.env, cwd = process.cwd()) {
     const list = Array.isArray(args) ? args.map(String) : [];
-    const { commands, problems } = analyse(file, list, shell);
+    const analysis = analyse(file, list, shell);
+    const commands = [...analysis.commands];
+    const problems = [...analysis.problems];
+    // bash runs the file BASH_ENV names before a script: the developer's, when it is exported.
+    if (analysis.shell === 'bash' && envView(env).get('BASH_ENV')) {
+      problems.push("bash with BASH_ENV set, which runs that file (the developer's) first");
+      if (!commands.some(command => command.name === 'bash')) {
+        commands.unshift({ name: 'bash', args: list, direct: !shell });
+      }
+    }
     const programs = commands.map(command => command.name);
     const reasons = [...problems];
     // Only a file started directly can match an absolute entry; a program named inside a shell

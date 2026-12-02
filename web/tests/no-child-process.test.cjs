@@ -861,7 +861,8 @@ describe('Feature: the guard names the programs a call would run', () => {
         ['pwsh', ['-NoProfile', '-Command', 'codex login status'], false],
         ['bash', ['script.sh'], false],
       ]),
-      [['git', 'gh'], ['aws', 'python3'], ['docker', 'semgrep'], ['codex'], ['bash']],
+      // A login shell is named too: it runs the developer's start-up files before the script.
+      [['git', 'gh'], ['aws', 'python3'], ['bash', 'docker', 'semgrep'], ['codex'], ['bash']],
     );
   });
 
@@ -883,7 +884,8 @@ describe('Feature: the guard names the programs a call would run', () => {
         ['git', 'node'],
         ['node', 'git'],
         ['node', 'git'],
-        ['echo', 'node'],
+        // cmd /c without /d is named too: it runs the AutoRun commands before the script.
+        ['cmd', 'echo', 'node'],
       ],
     );
   });
@@ -913,6 +915,60 @@ describe('Feature: the guard names the programs a call would run', () => {
 });
 
 describe('Feature: the guard refuses a shell string it cannot vouch for', () => {
+  it("Scenario: Given a shell started directly as a login or interactive shell, zsh without -f, cmd /c without /d, or bash with BASH_ENV set, whose script names only node, when it is judged then it is refused naming the shell and the developer's start-up files, and the same script in a plain shell is allowed", () => {
+    // verdict() only: no shell starts.
+    const script = 'node -v';
+    const refused = [
+      ['bash', ['-lc', script]],
+      ['zsh', ['-ilc', script]],
+      ['sh', ['-i', '-c', script]],
+      ['bash', ['--login', '-c', script]],
+      ['dash', ['-l', '-c', script]],
+      ['zsh', ['-c', script]],
+      ['cmd', ['/c', script]],
+      ['cmd.exe', ['/s', '/c', `"${script}"`]],
+      ['cmd', ['/k', script]],
+    ];
+    const allowed = [
+      ['sh', ['-c', script]],
+      ['bash', ['-c', script]],
+      ['zsh', ['-f', '-c', script]],
+      ['zsh', ['-fc', script]],
+      ['cmd.exe', ['/d', '/s', '/c', `"${script}"`]],
+    ];
+    const run = runGuarded([
+      "guard.restrict(['node', process.execPath]);",
+      `out.refused = ${JSON.stringify(refused)}.map(([file, args]) => guard.verdict(file, args, false));`,
+      `out.allowed = ${JSON.stringify(allowed)}.map(([file, args]) => guard.verdict(file, args, false).refused);`,
+      "const bashEnv = { ...process.env, BASH_ENV: '/home/someone/.bash_env' };",
+      `out.bashEnv = guard.verdict('bash', ['-c', ${JSON.stringify(script)}], false, bashEnv);`,
+      `out.bashOption = guard.verdict(${JSON.stringify(script)}, [], '/bin/bash', bashEnv);`,
+      `out.emptyBashEnv = guard.verdict('bash', ['-c', ${JSON.stringify(script)}], false, { ...process.env, BASH_ENV: '' }).refused;`,
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    for (const [index, verdict] of run.result.refused.entries()) {
+      const label = JSON.stringify(refused[index]);
+      const shell = refused[index][0].replace(/\.exe$/, '');
+      assert.ok(verdict.refused.includes(shell), `${label} ${JSON.stringify(verdict)}`);
+      assert.ok(verdict.programs.includes(shell), label);
+      assert.match(
+        verdict.reasons.join(' '),
+        /login or interactive shell|reads the developer's \.zshenv|AutoRun commands in the developer's registry/,
+        label,
+      );
+    }
+    assert.deepEqual(
+      run.result.allowed,
+      allowed.map(() => []),
+    );
+    for (const verdict of [run.result.bashEnv, run.result.bashOption]) {
+      assert.ok(verdict.refused.includes('bash'), JSON.stringify(verdict));
+      assert.match(verdict.reasons.join(' '), /BASH_ENV/);
+    }
+    assert.deepEqual(run.result.emptyBashEnv, []);
+  });
+
   it('Scenario: Given exec, execSync, shell: true or a shell started directly with a substitution inside an allowed command when it runs then it is refused and names semgrep, gh or docker', () => {
     const run = runGuarded([
       "guard.restrict(['node', 'git', process.execPath]);",

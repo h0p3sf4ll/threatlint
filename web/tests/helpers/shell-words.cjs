@@ -15,6 +15,11 @@
  *   spawn('git status && docker ps', { shell: true }) runs git and docker, and
  *   exec('node -e "a();b()"') runs node alone.
  *
+ * A shell started directly so that it runs the developer's start-up files before its script (a
+ * login or interactive shell such as bash -lc or zsh -ilc, zsh without -f, cmd /c without /d) is a
+ * program of the call too, and a problem: those files can start anything. bash with BASH_ENV set is
+ * the same, which the guard judges from the env (analyse names the shell).
+ *
  * A shell string the guard cannot vouch for is one with a backtick, $(, <( or >( anywhere (quoted
  * or not), a quote that is never closed, or, for PowerShell, (, & or Invoke-Expression (iex):
  * analyse() names its problems, and the guard refuses it whatever programs it names. Its programs
@@ -184,6 +189,43 @@ function shellScript(name, args) {
   return at === -1 ? null : String(args[at + 1] ?? '');
 }
 
+/**
+ * Why a shell started directly runs the developer's own start-up files before its script, or
+ * null: a login or interactive posix shell (-l, --login, -i, or a bundle such as -ilc or -lc
+ * before the script), zsh without -f (it reads ~/.zshenv even for zsh -c), and cmd /c or /k
+ * without /d before it (cmd then runs the AutoRun commands in the developer's registry; Node's
+ * own shell option passes /d). Those files can start any program, which the guard never sees.
+ */
+function startupProblem(name, args) {
+  if (name === 'cmd') {
+    const at = args.findIndex(arg => /^\/[ck]$/i.test(arg));
+    const before = at === -1 ? args : args.slice(0, at);
+    if (before.some(arg => /^\/d$/i.test(arg))) return null;
+    return `cmd ${args[at] ?? ''} without /d, which runs the AutoRun commands in the developer's registry`;
+  }
+  if (SHELLS.get(name) !== 'posix') return null;
+  // The options in front of the script: up to and including the bundle that holds c.
+  const options = [];
+  for (const arg of args) {
+    if (!/^[-+]/.test(arg)) break;
+    options.push(arg);
+    if (/^-[A-Za-z]*c[A-Za-z]*$/.test(arg)) break;
+  }
+  const login = options.find(
+    arg => arg === '--login' || arg === '--interactive' || /^-[A-Za-z]*[li][A-Za-z]*$/.test(arg),
+  );
+  if (login) {
+    return `a login or interactive shell (${name} ${login}), which runs the developer's start-up files`;
+  }
+  const noStartupFiles = options.some(
+    arg => arg === '--no-rcs' || /^-[A-Za-z]*f[A-Za-z]*$/.test(arg),
+  );
+  if (name === 'zsh' && !noStartupFiles) {
+    return "zsh without -f, which reads the developer's .zshenv before any script";
+  }
+  return null;
+}
+
 /** The kind of shell the shell option names: true is /bin/sh, or cmd.exe on Windows. */
 function shellKind(shell) {
   if (typeof shell === 'string') return SHELLS.get(programName(shell)) ?? 'posix';
@@ -191,26 +233,39 @@ function shellKind(shell) {
 }
 
 /**
- * What a call would run: { commands: [{ name, args, direct }], problems }. file and args as spawn
- * takes them; shell is true (or a shell's name) for exec, execSync and the shell option. A shell
- * that runs a script (sh -c, cmd /c, pwsh -Command) is only the vehicle: the commands are the
- * script's. direct is true when the command is file itself. problems says why the guard cannot
- * vouch for a script (a substitution, an unclosed quote, a PowerShell construct).
+ * What a call would run: { commands: [{ name, args, direct }], problems, shell }. file and args as
+ * spawn takes them; shell is true (or a shell's name) for exec, execSync and the shell option. A
+ * shell that runs a script (sh -c, cmd /c, pwsh -Command) is only the vehicle: the commands are
+ * the script's, and shell names it (the guard refuses bash when the env sets BASH_ENV, which bash
+ * reads first). A shell started so that it runs the developer's start-up files first
+ * (startupProblem: a login or interactive shell, zsh without -f, cmd /c without /d) is a command
+ * too, and a problem. direct is true when the command is file itself. problems says why the guard
+ * cannot vouch for a call (a substitution, an unclosed quote, a PowerShell construct, start-up
+ * files).
  */
 function analyse(file, args = [], shell = false) {
   const list = args.map(String);
   if (shell) {
     const named = typeof shell === 'string' ? programName(shell) : null;
-    const read = readScript([file, ...list].join(' '), shellKind(shell));
+    const kind = shellKind(shell);
+    const read = readScript([file, ...list].join(' '), kind);
     // A shell option that names something other than a shell is a program of its own.
     if (named && !SHELLS.has(named))
       read.commands.unshift({ name: named, args: [], direct: false });
+    read.shell = named ?? (kind === 'cmd' ? 'cmd' : 'sh');
     return read;
   }
   const name = programName(file);
   const script = SHELLS.has(name) ? shellScript(name, list) : null;
   if (script === null) return { commands: [{ name, args: list, direct: true }], problems: [] };
-  return readScript(script.replace(/^"(.*)"$/s, '$1'), SHELLS.get(name));
+  const read = readScript(script.replace(/^"(.*)"$/s, '$1'), SHELLS.get(name));
+  read.shell = name;
+  const startup = startupProblem(name, list);
+  if (startup) {
+    read.problems.push(startup);
+    read.commands.unshift({ name, args: list, direct: true });
+  }
+  return read;
 }
 
 /** Every program a call would run, by name. */
