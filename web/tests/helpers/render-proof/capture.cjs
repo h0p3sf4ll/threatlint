@@ -251,7 +251,8 @@ function styles(selectors) {
  * SANITIZE_NAMED_PROPS renames them), any on* attribute, and any URL attribute whose scheme a URL
  * parser reads as javascript: (it strips leading and trailing control characters and spaces and
  * removes every tab and new line first, so the raw text is not enough), and any class left on an
- * element the fixtures mark with data-proof-row (a stylesheet class borrowed). ran is true when a payload
+ * element the fixtures mark with data-proof-row (a stylesheet class borrowed), or an id or a name
+ * there that does not start user-content- (one the page or document uses). ran is true when a payload
  * executed (it sets window.__proofRan). textMarkers lists literal payload texts that a text-only
  * field must show as text.
  */
@@ -290,6 +291,11 @@ function injections({ textMarkers, declared }) {
     const row = element.getAttribute('data-proof-row');
     const kept = element.getAttribute('class');
     if (kept !== null) found.push(`<${element.localName} data-proof-row=${row} class=${kept}>`);
+    for (const name of ['id', 'name']) {
+      const value = element.getAttribute(name);
+      if (value !== null && !value.startsWith('user-content-'))
+        found.push(`<${element.localName} data-proof-row=${row} ${name}=${value}>`);
+    }
   }
   const text = document.body.textContent;
   const shownAsText = textMarkers.filter(marker => text.includes(marker));

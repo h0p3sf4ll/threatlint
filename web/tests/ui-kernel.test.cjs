@@ -35,6 +35,7 @@ const SANITIZE_CONFIG = {
     'track',
   ],
   FORBID_ATTR: ['style', 'srcset', 'background'],
+  SANITIZE_NAMED_PROPS: true,
 };
 const LINKS = {
   https: 'https://docs.example.test/fix',

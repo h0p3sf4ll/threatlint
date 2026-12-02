@@ -205,6 +205,14 @@ function keepEveryClass(files) {
   );
 }
 
+/**
+ * The kernel's DOMPurify call without SANITIZE_NAMED_PROPS: the fixtures' id row keeps
+ * id="detail-footer" as written, and the skill dialog's footer is built inside the Markdown.
+ */
+function keepNamesAsWritten(files) {
+  return replacedPattern(files, 'ui-kernel.js', /SANITIZE_NAMED_PROPS: true,/, '');
+}
+
 /** The page itself sets the flag a payload sets when it runs. */
 function payloadRan(files) {
   const copy = new Map(files);
@@ -228,5 +236,6 @@ module.exports = {
   keepRenamedFrame,
   judgeRawLinkText,
   keepEveryClass,
+  keepNamesAsWritten,
   payloadRan,
 };

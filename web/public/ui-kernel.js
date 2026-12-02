@@ -18,8 +18,8 @@
  *   # links, chat removes them. A link written https:// that checkedHttpsUrl also accepts opens
  *   in a new window without a referrer; every other link loses its href. No element keeps a
  *   class except the language-<word> marked writes on the code of a fenced block, so untrusted
- *   text cannot borrow the stylesheets' classes. Without marked or DOMPurify the text is shown as
- *   text.
+ *   text cannot borrow the stylesheets' classes, and every id and name starts user-content-.
+ *   Without marked or DOMPurify the text is shown as text.
  * - checkedHttpsUrl(value) and checkedPlainHttpsUrl(value): the only rules for which value may
  *   become the target of a link that leaves the page. Each returns the URL parser's normalized
  *   href, or '' when it refuses: the first accepts an absolute https URL with no username or
@@ -70,7 +70,9 @@
     }
     // A fresh configuration object on every call: nothing DOMPurify keeps can be shared. Media
     // elements and the background attribute are forbidden because they request their URLs at
-    // load, with no user action.
+    // load, with no user action. SANITIZE_NAMED_PROPS prefixes every id and name with
+    // user-content-, so untrusted text never takes an id the page's scripts look up, nor a name a
+    // document, form or window property answers to (marked itself writes neither).
     container.innerHTML = DOMPurify.sanitize(
       marked.parse(String(text), { gfm: true, breaks: false }),
       {
@@ -89,6 +91,7 @@
           'track',
         ],
         FORBID_ATTR: ['style', 'srcset', 'background'],
+        SANITIZE_NAMED_PROPS: true,
       },
     );
     // Untrusted Markdown keeps no class but the one the renderer writes, so it cannot borrow a rule

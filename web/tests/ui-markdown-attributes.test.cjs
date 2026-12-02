@@ -272,7 +272,8 @@ describe('Feature: the classes the Markdown renderer itself emits', () => {
  * #report-findings follows #report-markdown in index.html, so a report body that carries it comes
  * first in tree order and $('report-findings') returns the report's element; #detail-footer
  * follows #detail-content in the same way for a skill body. A row is [given, markup, the
- * attribute, the value index.html or the browser gives it, what the element keeps].
+ * attribute, the value index.html or the browser gives it]. The kernel now sets
+ * SANITIZE_NAMED_PROPS, so none of them reaches the document as written.
  */
 const NAMED_ROWS = [
   [
@@ -291,16 +292,17 @@ const NAMED_ROWS = [
   ['a name that is a form property', '<a name="submit">x</a>', 'name', null],
   ['a name a form control of index.html uses', '<a name="provider">x</a>', 'name', 'provider'],
 ];
-// What each row keeps today (null: the attribute is removed).
+// What each row keeps: SANITIZE_NAMED_PROPS prefixes every id and name with user-content-, before
+// the SANITIZE_DOM check, which the prefixed value then passes.
 const NAMED_KEPT = {
-  'report-findings': 'report-findings',
-  'detail-footer': 'detail-footer',
-  cookie: null,
-  submit: null,
-  provider: 'provider',
+  'report-findings': 'user-content-report-findings',
+  'detail-footer': 'user-content-detail-footer',
+  cookie: 'user-content-cookie',
+  submit: 'user-content-submit',
+  provider: 'user-content-provider',
 };
 
-describe('Feature: an id or a name carried by untrusted Markdown, as it is today', () => {
+describe('Feature: an id or a name carried by untrusted Markdown never takes one the page uses', () => {
   it('Scenario: Given the rows, when index.html is read, then each id and form control name they borrow is really there', () => {
     const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
     for (const value of ['report-markdown', 'report-findings', 'detail-content', 'detail-footer'])

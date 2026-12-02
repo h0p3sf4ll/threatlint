@@ -610,6 +610,18 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
+    'Markdown keeps ids and names as written: the id the dialog footer uses is seen',
+    mutations.keepNamesAsWritten,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          problem.detail.includes('<p data-proof-row=id id=detail-footer>') &&
+          problem.detail.includes('<a data-proof-row=name name=cookie>') === false,
+      ),
+  );
+  await mutated(
     'a payload that runs: untrusted script ran',
     mutations.payloadRan,
     ['local #workbench'],

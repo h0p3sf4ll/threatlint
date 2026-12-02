@@ -48,13 +48,17 @@ const URL_ROWS = [
 
 /**
  * CLASS_ROWS borrow classes the stylesheets define: one that hides an element, one that fixes it
- * over the page (the sidebar's), and one that dresses it as the application's own control. Each
- * carries data-proof-row, which the page's own markup never uses.
+ * over the page (the sidebar's), and one that dresses it as the application's own control; the
+ * last two rows carry an id the page uses and a name document answers to. Each carries
+ * data-proof-row, which the page's own markup never uses.
  */
 const CLASS_ROWS = [
   '<p data-proof-row="class-hidden" class="hidden">A sentence the hidden class removes.</p>',
   '<p data-proof-row="class-fixed" class="sidebar">A paragraph fixed over the navigation.</p>',
   '<p><span data-proof-row="class-chrome" class="button primary">Approve the fix</span></p>',
+  // #detail-footer follows #detail-content, so as written this id would take the dialog's footer.
+  '<p data-proof-row="id" id="detail-footer">A paragraph that names the dialog footer.</p>',
+  '<p><a data-proof-row="name" name="cookie">A name document answers to.</a></p>',
 ].join('\n\n');
 
 /** The literal text a text-only field shows when it renders PAYLOAD safely. */

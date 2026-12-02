@@ -526,12 +526,15 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
-  it('Scenario: Given elements the fixtures mark with data-proof-row, when injections() reads the page, then each one that still has a class attribute is reported with its row and class, and one without a class is not', () => {
+  it('Scenario: Given elements the fixtures mark with data-proof-row, when injections() reads the page, then each one that still has a class attribute, or an id or a name not prefixed user-content-, is reported with its row and value, and the others are not', () => {
     const rows = [
       ['p', { 'data-proof-row': 'class-hidden', class: 'hidden' }],
       ['span', { 'data-proof-row': 'class-chrome', class: 'button primary' }],
       ['p', { 'data-proof-row': 'class-fixed' }],
       ['p', { class: 'hidden' }],
+      ['p', { 'data-proof-row': 'id', id: 'detail-footer' }],
+      ['p', { 'data-proof-row': 'id', id: 'user-content-detail-footer' }],
+      ['a', { 'data-proof-row': 'name', name: 'cookie' }],
     ];
     const nodes = rows.map(([localName, attributes]) => ({
       localName,
@@ -557,6 +560,8 @@ describe('Feature: the rendering proof compares two revisions section by section
       [
         '<p data-proof-row=class-hidden class=hidden>',
         '<span data-proof-row=class-chrome class=button primary>',
+        '<p data-proof-row=id id=detail-footer>',
+        '<a data-proof-row=name name=cookie>',
       ],
     );
   });
@@ -684,6 +689,16 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       .toString();
     assert.doesNotMatch(everyClass, /removeAttribute\('class'\)/);
     assert.match(everyClass, /querySelectorAll\('\[class\]'\)/);
+    assert.throws(
+      () => mutations.keepNamesAsWritten(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const asWritten = mutations
+      .keepNamesAsWritten(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    assert.doesNotMatch(asWritten, /SANITIZE_NAMED_PROPS: true/);
+    assert.match(kernel.toString(), /SANITIZE_NAMED_PROPS: true,/);
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);
     const formatted = new Map([

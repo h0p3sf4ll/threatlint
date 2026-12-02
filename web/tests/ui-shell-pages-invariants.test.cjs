@@ -43,6 +43,7 @@ const SANITIZE_CONFIG = {
     'track',
   ],
   FORBID_ATTR: ['style', 'srcset', 'background'],
+  SANITIZE_NAMED_PROPS: true,
 };
 const SANITISED_LINKS = [
   '<p>',
