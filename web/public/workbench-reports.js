@@ -202,7 +202,7 @@
       ['download-pdf', report.pdfUrl || report.docxUrl],
       ['download-onepager', onePagerUrl(report)],
     ]) {
-      $(id).classList.toggle('hidden', !url || report.example);
+      $(id).classList.toggle('hidden', !url || !!report.example);
       if (url) $(id).href = profile?.url?.(url) || url;
       else $(id).removeAttribute('href');
     }

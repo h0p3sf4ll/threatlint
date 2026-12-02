@@ -779,11 +779,11 @@ describe('Feature: the report reader links, filters and hands off findings', () 
   );
 
   // Whether the reader's download links are hidden after each of three openings of the same saved
-  // report. openReport passes `!url || report.example` as the toggle's force, which is undefined
-  // for a saved report, so each opening flips them, as they are today. The shell fixture builds the
-  // links from index.html's ids without its hidden class, so here the first opening hides them; in
-  // the page, which starts them hidden, the first opening shows them and the second hides them.
-  const DOWNLOADS_HIDDEN = [true, false, true];
+  // report: never, since openReport passes a boolean as the toggle's force. Before, it passed
+  // `!url || report.example`, undefined for a saved report, so each opening flipped them
+  // ([true, false, true] here, where the shell fixture builds the links without index.html's
+  // hidden class; shown, hidden, shown in the page).
+  const DOWNLOADS_HIDDEN = [false, false, false];
 
   it(
     'Scenario: Given a saved report with findings, when it is opened three times, then after ' +
