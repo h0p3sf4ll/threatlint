@@ -218,9 +218,9 @@ describe('Feature: chat answers are sanitised and questions carry the shared set
   const ROLE_CLASSES = {
     user: 'chat-message user',
     assistant: 'chat-message assistant',
-    // Defect, pinned as it is today: any other role becomes part of the class.
-    'assistant hidden': 'chat-message assistant hidden',
-    toast: 'chat-message toast',
+    // Any other role names no class.
+    'assistant hidden': 'chat-message',
+    toast: 'chat-message',
   };
 
   it(
