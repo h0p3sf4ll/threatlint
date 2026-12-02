@@ -1965,7 +1965,8 @@ describe('Feature: the issue inbox counts, filters and offers closure', () => {
     },
   );
 
-  // [the issue's severity, the class of its severity badge]. The badge's text is the severity.
+  // [the issue's severity, the class of its severity badge]. The badge's text is the severity. A
+  // severity outside the known five, in any case, names severity-unspecified.
   const SEVERITY_BADGES = [
     ['CRITICAL', 'management-severity severity-critical'],
     ['HIGH', 'management-severity severity-high'],
@@ -1973,8 +1974,9 @@ describe('Feature: the issue inbox counts, filters and offers closure', () => {
     ['LOW', 'management-severity severity-low'],
     ['INFO', 'management-severity severity-info'],
     ['Critical', 'management-severity severity-critical'],
-    ['low hidden', 'management-severity severity-low hidden'],
-    ['Highest', 'management-severity severity-highest'],
+    ['low hidden', 'management-severity severity-unspecified'],
+    ['Highest', 'management-severity severity-unspecified'],
+    ['INFORMATIONAL', 'management-severity severity-unspecified'],
   ];
   it(
     'Scenario: Given issues whose severities are each of SEVERITY_BADGES, when the inbox ' +

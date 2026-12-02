@@ -766,6 +766,10 @@
       $('management-findings').setAttribute('aria-busy', 'false');
     }
   }
+  // The severities an issue's badge names as a class (lower-cased, as the badge always wrote them);
+  // any other value, a tracker's own word or untrusted text, names severity-unspecified. The
+  // report reader and scan-import keep the same list in their own scripts, unshared.
+  const SEVERITY_CLASSES = new Set(['critical', 'high', 'medium', 'low', 'info']);
   function renderFindings() {
     $('management-count-total').textContent = state.findings.length;
     $('management-count-open').textContent = state.findings.filter(item => !isClosed(item)).length;
@@ -853,14 +857,16 @@
       );
       if (finding.issueType)
         details.append(node('span', 'management-badge muted', finding.issueType));
-      if (finding.severity && finding.severity !== 'UNSPECIFIED')
+      if (finding.severity && finding.severity !== 'UNSPECIFIED') {
+        const severity = String(finding.severity).toLowerCase();
         details.append(
           node(
             'span',
-            `management-severity severity-${String(finding.severity).toLowerCase()}`,
+            `management-severity severity-${SEVERITY_CLASSES.has(severity) ? severity : 'unspecified'}`,
             finding.severity,
           ),
         );
+      }
       if (finding.updatedAt) {
         const date = new Date(finding.updatedAt);
         if (!Number.isNaN(date.getTime()))
