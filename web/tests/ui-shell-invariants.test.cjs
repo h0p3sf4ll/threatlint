@@ -608,6 +608,32 @@ describe('Feature: only report URLs open in the report reader', () => {
 
   // previewUrl -> the path the URL parser (and so fetch) resolves it to.
   const BACKSLASH = String.fromCharCode(0x5c);
+
+  it(
+    'Scenario: Given previewUrls that a URL parser resolves to another host (two slashes, ' +
+      'slash and backslash, a tab or a new line between the slashes, three slashes), when ' +
+      'each arrives, then nothing is requested, because only a literal /api/report/ prefix is',
+    async () => {
+      const TAB = String.fromCharCode(9);
+      const NEWLINE = String.fromCharCode(10);
+      const elsewhere = [
+        '//evil.example/api/report/r1/json',
+        `/${BACKSLASH}evil.example/api/report/r1/json`,
+        `/${TAB}/evil.example/api/report/r1/json`,
+        `/${NEWLINE}/evil.example/api/report/r1/json`,
+        `${BACKSLASH}${BACKSLASH}evil.example/api/report/r1/json`,
+        '///evil.example/api/report/r1/json',
+      ];
+      for (const previewUrl of elsewhere) {
+        const f = await bootShell();
+        const since = f.requests.length;
+        f.emit('threatlint:open-report', { previewUrl });
+        await f.flush();
+        assert.deepEqual(f.after(since), [], previewUrl);
+        assert.equal(f.node('report-dialog').open, undefined, previewUrl);
+      }
+    },
+  );
   const PREFIXED = [
     ['/api/report/%2e%2e/sessions', '/api/sessions'],
     ['/api/report/%2E%2E/sessions', '/api/sessions'],

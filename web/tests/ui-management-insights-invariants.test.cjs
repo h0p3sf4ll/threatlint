@@ -200,6 +200,48 @@ describe('Feature: AVIT record links in the false-positive run view', () => {
       }
     },
   );
+
+  // The fix pull request link parses its URL with no base, so a relative value never resolves.
+  it(
+    'Scenario: Given every string row of the hostile-URL table that is not itself an absolute ' +
+      'URL as the fix pull request URL of an item, when it is rendered, then no link is built',
+    () => {
+      const relative = rowsFor('avit').filter(row => {
+        if (typeof row.value !== 'string') return false;
+        try {
+          new URL(row.value);
+          return false;
+        } catch {
+          return true;
+        }
+      });
+      assert.ok(relative.length >= 10, 'the table holds relative spellings');
+      for (const row of relative) {
+        const view = runView(AVIT_INSTANCE);
+        view.run.start({ avits: ['AVIT0000001'], sctasks: [] });
+        view.run.handle({
+          type: 'avit_item',
+          avit: 'AVIT0000001',
+          stage: 'fix-pr',
+          target: { scm: 'github', web_url: 'https://github.com/acme/app' },
+          pullRequest: { status: 'created', url: row.value },
+        });
+        const actions = view.cardOf('AVIT0000001').querySelector('.avit-actions');
+        assert.equal(actions.querySelector('a'), null, row.name);
+      }
+      const view = runView(AVIT_INSTANCE);
+      view.run.start({ avits: ['AVIT0000001'], sctasks: [] });
+      view.run.handle({
+        type: 'avit_item',
+        avit: 'AVIT0000001',
+        stage: 'fix-pr',
+        target: { scm: 'github', web_url: 'https://github.com/acme/app' },
+        pullRequest: { status: 'created', url: 'https://github.com/acme/app/pull/7' },
+      });
+      const link = view.cardOf('AVIT0000001').querySelector('.avit-actions a');
+      assert.equal(link.href, 'https://github.com/acme/app/pull/7', 'the control builds a link');
+    },
+  );
 });
 
 function intelligence(fetch) {
