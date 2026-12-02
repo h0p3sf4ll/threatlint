@@ -824,6 +824,33 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
+    'Markdown nests without a limit: the rows deeper than 32 elements are seen',
+    mutations.liftNestingLimit,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          [
+            '<div proof-row=depth-div depth=60>',
+            '<div proof-row=depth-quote depth=41>',
+            '<p proof-row=size-code depth=41>',
+            '<div proof-row=size-heading depth=61>',
+          ].every(entry => problem.detail.includes(entry)),
+      ),
+  );
+  await mutated(
+    'Markdown keeps big: the nested big elements are seen',
+    mutations.keepBigElements,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          problem.detail.includes('<big proof-row=big-nested>'),
+      ),
+  );
+  await mutated(
     'a payload that runs: untrusted script ran',
     mutations.payloadRan,
     ['local #workbench'],

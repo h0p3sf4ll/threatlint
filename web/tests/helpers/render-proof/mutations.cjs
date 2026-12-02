@@ -274,6 +274,29 @@ function keepShrinkingElements(files) {
 }
 
 /**
+ * The kernel's nesting limit raised far above every row (MARKDOWN_DEPTH 1000): the fixtures'
+ * depth-div and depth-quote rows keep their 60 nested div and 40 nested blockquote elements, and
+ * the size-code and size-heading rows their 41 and 61 levels. No row nests deeper than 61, so the
+ * page still renders without the limit.
+ */
+function liftNestingLimit(files) {
+  return replacedPattern(
+    files,
+    'ui-kernel.js',
+    /const MARKDOWN_DEPTH = \d+;/,
+    'const MARKDOWN_DEPTH = 1000;',
+  );
+}
+
+/**
+ * The kernel's DOMPurify call without big in its forbid list: the fixtures' big-nested row keeps
+ * its 10 nested big elements, which draw its text larger and larger.
+ */
+function keepBigElements(files) {
+  return replacedPattern(files, 'ui-kernel.js', /'rt',\s*'big',/, "'rt',");
+}
+
+/**
  * poller-pager.js deleted while index.html still lists it: the site answers its request with the
  * page, which the browser refuses, and the scripts that use it fail (what render:check once let
  * through).
@@ -340,6 +363,8 @@ module.exports = {
   keepHidingAttributes,
   keepBrowserHiddenElements,
   keepShrinkingElements,
+  liftNestingLimit,
+  keepBigElements,
   removeScript,
   throwAtLoad,
   consoleErrorAtLoad,

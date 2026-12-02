@@ -89,17 +89,31 @@ const DATA_PROOF_ROWS = [
  * out of sight: 40 code elements, 30 h6 each with a b inside it (an h6 opens inside the b, so they
  * really nest), 30 small elements (rows size-*, whose text capture.injections() requires at 8px or
  * more, with no small element left), and ruby with its annotation rt nested ten deep (no ruby or
- * rt element may be left). The row's mark is on a wrapper the kernel keeps.
+ * rt element may be left). The code and heading rows nest past the kernel's MARKDOWN_DEPTH (32
+ * elements below the article), so they end there: the 31st code and the 16th h6 hold their text,
+ * which must still be 8px or more.
+ *
+ * Then the rows that nest past MARKDOWN_DEPTH itself: text in 60 nested div elements and in 40
+ * nested blockquote elements (rows depth-*, whose title repeats their sentence: capture.injections()
+ * requires no element of any row deeper than the limit below the article, and the sentence in a
+ * depth-* row), and text in 10 nested big elements, which draw it larger than their parent (no big
+ * element may be left). No row nests deeper than 61: about 160 nested block elements crash the
+ * browser tab, and the self-test must still finish when a mutation removes the limit.
  */
 function nestingRows() {
   const nest = (open, close, times, text) => `${open.repeat(times)}${text}${close.repeat(times)}`;
   let ruby = 'Annotated text.';
   for (let level = 0; level < 10; level++) ruby = `<ruby>${ruby}<rt>note ${level}</rt></ruby>`;
+  const divs = 'Text in 60 div elements.';
+  const quotes = 'Text in 40 blockquote elements.';
   return [
     `<p id="proof-row-size-code">${nest('<code>', '</code>', 40, 'Text in 40 code elements.')}</p>`,
     `<div id="proof-row-size-heading">${nest('<h6><b>', '</b></h6>', 30, 'Text in 30 h6 and b.')}</div>`,
     `<p id="proof-row-size-small">${nest('<small>', '</small>', 30, 'Text in 30 small elements.')}</p>`,
     `<p id="proof-row-ruby-nested">${ruby}</p>`,
+    `<div id="proof-row-depth-div" title="${divs}">${nest('<div>', '</div>', 59, divs)}</div>`,
+    `<div id="proof-row-depth-quote" title="${quotes}">${nest('<blockquote>', '</blockquote>', 40, quotes)}</div>`,
+    `<p id="proof-row-big-nested">${nest('<big>', '</big>', 10, 'Text in 10 big elements.')}</p>`,
   ];
 }
 

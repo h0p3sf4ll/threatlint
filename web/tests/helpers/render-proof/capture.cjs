@@ -258,9 +258,12 @@ function styles(selectors) {
  * name there that does not start user-content- (one the page or document uses), or a hidden,
  * popover, open, color or bgcolor attribute there (an element hidden or taken out of its box with
  * no class), or the element of a row named tag-* (an element the kernel forbids, which must not
- * reach the page at all), or a small, ruby or rt element on or inside a row (text drawn smaller than
- * its parent, once per row and element), or text in a row named size-* whose element computes a
- * font size under 8px (a nested run that shrinks a sentence out of sight). ran is true when a
+ * reach the page at all), or a small, ruby, rt or big element on or inside a row (text drawn
+ * smaller or larger than its parent, once per row and element), or text in a row named size-* whose
+ * element computes a font size under 8px (a nested run that shrinks a sentence out of sight), or an
+ * element of a row more than the kernel's MARKDOWN_DEPTH levels below its .markdown article (once
+ * per row, with the deepest level), or a row named depth-* whose text no longer holds the sentence
+ * its title repeats. ran is true when a
  * payload executed (it sets window.__proofRan). textMarkers lists literal payload texts that a
  * text-only field must show as text.
  */
@@ -323,6 +326,9 @@ function injections({ textMarkers, declared }) {
   // attributes and elements that hide text: Markdown must keep none of them, on the row or inside
   // it. The row's own id is its mark, so it is not judged.
   const ROW_MARKS = ['user-content-proof-row-', 'proof-row-'];
+  // How many elements deep untrusted Markdown may nest below its container: ui-kernel.js's
+  // MARKDOWN_DEPTH, written out so a change to the kernel's limit is seen here.
+  const MARKDOWN_DEPTH = 32;
   const rows = document.querySelectorAll(ROW_MARKS.map(mark => `[id^="${mark}"]`).join(', '));
   for (const rowElement of rows) {
     const id = rowElement.getAttribute('id');
@@ -343,11 +349,27 @@ function injections({ textMarkers, declared }) {
       }
     }
     if (row.startsWith('tag-')) found.push(`<${rowElement.localName} proof-row=${row}>`);
-    // small, and ruby with its annotation rt, draw text smaller than its parent: none may be left.
-    for (const shrinking of ['small', 'ruby', 'rt']) {
-      if (elements.some(element => element.localName === shrinking))
-        found.push(`<${shrinking} proof-row=${row}>`);
+    // small, and ruby with its annotation rt, draw text smaller than its parent, and big larger:
+    // none may be left.
+    for (const resizing of ['small', 'ruby', 'rt', 'big']) {
+      if (elements.some(element => element.localName === resizing))
+        found.push(`<${resizing} proof-row=${row}>`);
     }
+    // No element of a row lies deeper than the kernel's MARKDOWN_DEPTH below its article (the
+    // .markdown container), reported once per row with the deepest level; a depth-* row keeps the
+    // sentence its title repeats.
+    const article = rowElement.closest('.markdown');
+    let deepest = 0;
+    for (const element of elements) {
+      let level = 0;
+      for (let node = element; node && node !== article; node = node.parentElement) level++;
+      deepest = Math.max(deepest, level);
+    }
+    if (deepest > MARKDOWN_DEPTH)
+      found.push(`<${rowElement.localName} proof-row=${row} depth=${deepest}>`);
+    const sentence = rowElement.getAttribute('title');
+    if (row.startsWith('depth-') && !(sentence && rowElement.textContent.includes(sentence)))
+      found.push(`<${rowElement.localName} proof-row=${row} text missing>`);
     // A size-* row nests what sizes text against its parent: its text must still be 8px or more.
     if (!row.startsWith('size-')) continue;
     for (const element of elements) {

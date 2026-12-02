@@ -922,6 +922,66 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
+  it('Scenario: Given rows nested in a .markdown article, a big element in a row and depth-* rows with and without their title sentence, when injections() reads the page, then a row with an element more than 32 levels below the article is reported once with its deepest level, each big once per row, and each depth-* row whose text lost its sentence, and the rest are not', () => {
+    const article = { localName: 'article', parentElement: null };
+    // A row with elements nested `levels` deep below the article (the row is level 1), the
+    // innermost holding text.
+    const row = (localName, name, levels, text, attributes = {}, inner = 'div') => {
+      const all = { id: `user-content-proof-row-${name}`, ...attributes };
+      const node = {
+        localName,
+        parentElement: article,
+        textContent: text,
+        attributes: Object.entries(all).map(([key, value]) => ({ name: key, value })),
+        getAttribute: key => all[key] ?? null,
+        hasAttribute: key => key in all,
+        closest: selector => (selector === '.markdown' ? article : null),
+      };
+      const below = [];
+      let parent = node;
+      for (let level = 2; level <= levels; level++) {
+        const child = {
+          localName: inner,
+          parentElement: parent,
+          attributes: [],
+          getAttribute: () => null,
+          hasAttribute: () => false,
+        };
+        below.push(child);
+        parent = child;
+      }
+      node.querySelectorAll = selector => (selector === '*' ? below : []);
+      return node;
+    };
+    const rows = [
+      row('div', 'depth-div', 60, 'Text in 60.', { title: 'Text in 60.' }),
+      row('div', 'depth-quote', 32, 'Text in 40.', { title: 'Text in 40.' }, 'blockquote'),
+      row('div', 'depth-lost', 32, '', { title: 'Lost text.' }),
+      row('div', 'depth-untitled', 3, 'Some text.'),
+      row('p', 'nested-code', 33, 'Code.', {}, 'code'),
+      row('p', 'big-nested', 4, 'Big.', {}, 'big'),
+    ];
+    const document = {
+      querySelectorAll: selector => (selector.includes('proof-row-') ? rows : []),
+      body: { textContent: '' },
+    };
+    const result = require('node:vm').runInNewContext(`(${capture.injections})(input)`, {
+      document,
+      window: {},
+      input: { textMarkers: [], declared: [] },
+    });
+    assert.deepEqual(
+      [...result.found],
+      [
+        '<div proof-row=depth-div depth=60>',
+        '<div proof-row=depth-lost text missing>',
+        '<div proof-row=depth-untitled text missing>',
+        '<p proof-row=nested-code depth=33>',
+        '<big proof-row=big-nested>',
+      ],
+    );
+  });
+
   it("Scenario: Given a page's HTML when its embeds are listed then each script, iframe, object, embed and frame is one 'tag source' key, whatever its attribute order, and a commented-out one is not", () => {
     const html = [
       '<!doctype html><head><script src="/a.js" defer></script>',
@@ -1107,6 +1167,28 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
     }
     for (const name of ['sub', 'sup', 'nobr', 'font', 'style'])
       assert.match(shrinking, new RegExp(`'${name}',`), name);
+    assert.throws(
+      () => mutations.liftNestingLimit(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const lifted = mutations
+      .liftNestingLimit(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    assert.match(kernel.toString(), /const MARKDOWN_DEPTH = 32;/);
+    assert.match(lifted, /const MARKDOWN_DEPTH = 1000;/);
+    assert.match(lifted, /endNestingAtDepth\(container\);/);
+    assert.throws(
+      () => mutations.keepBigElements(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const big = mutations
+      .keepBigElements(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    assert.match(kernel.toString(), /'big',/);
+    assert.doesNotMatch(big, /'big',/);
+    for (const name of ['small', 'ruby', 'rt', 'nobr']) assert.match(big, new RegExp(`'${name}',`));
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);
     const formatted = new Map([
