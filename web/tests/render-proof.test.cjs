@@ -564,8 +564,8 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
     assert.throws(() => mutations.addInlineStyle(files), /anchor is gone from index\.html/);
     assert.throws(() => mutations.payloadRan(files), /the self-test needs app\.js/);
     assert.throws(
-      () => mutations.keepRenamedFrame(new Map([['app.js', Buffer.from('x')]])),
-      /anchor is gone from app\.js/,
+      () => mutations.keepRenamedFrame(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
     );
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);

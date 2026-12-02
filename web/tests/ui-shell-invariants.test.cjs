@@ -14,7 +14,7 @@ const {
   createStorage,
   descendants,
   idsFromIndexHtml,
-  loadPublicScript,
+  loadWithKernel,
   plain,
   settle,
 } = require('./helpers/dom.cjs');
@@ -298,10 +298,12 @@ async function bootShell(options = {}) {
     console: { error: (...args) => errors.push(args.join(' ')), log() {}, warn() {} },
     ...options.markdown,
   };
-  const context = loadPublicScript('activity-log.js', globals);
+  // The kernel runs with activity-log.js, before the snapshot, as index.html loads it before app.js:
+  // "defined no global" below still speaks of app.js alone.
+  const context = loadWithKernel('activity-log.js', globals);
   const globalsBefore = Object.keys(context).sort();
   const windowBefore = Object.keys(window).sort();
-  loadPublicScript('app.js', context);
+  loadWithKernel('app.js', context);
   await settle(25);
   const events = name => {
     const seen = [];
@@ -999,6 +1001,7 @@ describe('Feature: session keys reach the shared context but no global and no st
       const f = await savedOpenAiKey();
       assert.deepEqual(Object.keys(f.context).sort(), f.globalsBefore);
       assert.deepEqual(Object.keys(f.window).sort(), f.windowBefore);
+      assert.ok(f.windowBefore.includes('ThreatlintKernel'), 'the snapshot follows the kernel');
       for (const name of Object.keys(f.window)) {
         let text = '';
         try {

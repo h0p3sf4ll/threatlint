@@ -22,7 +22,7 @@ const {
   FakeElement,
   createDocument,
   createStorage,
-  loadPublicScript,
+  loadWithKernel,
   publicSource,
   replaceOnce,
   settle,
@@ -256,7 +256,7 @@ async function appWithViews({ boot = false, hash = '', goView = 'sonarreview' } 
   for (const type of ['threatlint:triage-source', 'threatlint:view']) {
     document.addEventListener(type, event => events.push([type, { ...event.detail }]));
   }
-  loadPublicScript('app.js', globals, { transform });
+  loadWithKernel('app.js', globals, { transform });
   // Start-up ends by showing a view; each turn lets one refused request settle.
   for (let turn = 0; turn < 100 && boot && hashes.length === 0; turn += 1) await settle();
   await settle();

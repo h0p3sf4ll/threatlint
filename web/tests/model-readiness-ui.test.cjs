@@ -7,7 +7,6 @@ const {
   FakeElement,
   createDocument,
   createStorage,
-  loadPublicScript,
   loadWithKernel,
   publicSource,
   replaceOnce,
@@ -69,7 +68,7 @@ async function fixture(preferences) {
   assert.ok(publicSource('app.js').includes(bootstrap));
   const seam = '  window.modelFixture = { state, publishContext, saveSettings, startRun };';
   const transform = source => replaceOnce(source, bootstrap, seam);
-  const context = loadPublicScript('app.js', globals, { transform });
+  const context = loadWithKernel('app.js', globals, { transform });
   await settle();
   const app = window.modelFixture;
   document.addEventListener('threatlint:request-context', () => app.publishContext());

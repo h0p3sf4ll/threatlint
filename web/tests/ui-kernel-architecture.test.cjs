@@ -17,7 +17,6 @@ const PUBLIC = path.join(__dirname, '..', 'public');
 
 /** The files allowed to hold a markup sink or the Markdown libraries, and why. */
 const MARKUP = {
-  'app.js': 'safeMarkdown renders report Markdown through DOMPurify (keeps # links)',
   'ui-kernel.js': 'renderMarkdown, behind renderReportMarkdown and renderChatMarkdown',
 };
 

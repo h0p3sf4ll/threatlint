@@ -1,7 +1,7 @@
-/* global marked, DOMPurify */
 'use strict';
 
 (async () => {
+  const { el, renderReportMarkdown: safeMarkdown } = window.ThreatlintKernel;
   const $ = id => document.getElementById(id);
   try {
     await window.ThreatlintProfile?.ready;
@@ -198,12 +198,6 @@
     intentionalClose: false,
   };
 
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = text;
-    return node;
-  }
   function button(text, className, action, title) {
     const node = el('button', className, text);
     node.type = 'button';
@@ -237,29 +231,6 @@
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
     return payload;
-  }
-  function safeMarkdown(container, text) {
-    if (!window.marked || !window.DOMPurify) {
-      container.textContent = text;
-      return;
-    }
-    container.innerHTML = DOMPurify.sanitize(
-      marked.parse(String(text), { gfm: true, breaks: false }),
-      {
-        USE_PROFILES: { html: true },
-        FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'iframe', 'object'],
-        FORBID_ATTR: ['style', 'srcset'],
-      },
-    );
-    // Evidence links are not arbitrary filesystem/navigation capabilities.
-    for (const anchor of container.querySelectorAll('a')) {
-      const href = anchor.getAttribute('href') || '';
-      if (!href.startsWith('https://') && !href.startsWith('#')) anchor.removeAttribute('href');
-      else if (href.startsWith('https://')) {
-        anchor.target = '_blank';
-        anchor.rel = 'noopener noreferrer';
-      }
-    }
   }
   function agentById(id) {
     return state.agents.find(agent => agent.id === id);
