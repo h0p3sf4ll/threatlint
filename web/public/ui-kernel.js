@@ -71,7 +71,10 @@
     }
     // A fresh configuration object on every call: nothing DOMPurify keeps can be shared. Media
     // elements and the background attribute are forbidden because they request their URLs at
-    // load, with no user action. SANITIZE_NAMED_PROPS prefixes every id and name with
+    // load, with no user action. The hidden, popover and open attributes, their popover targets,
+    // and the dialog and form-control elements are forbidden because they hide an element, take it
+    // out of its fragment's box or dress it as the application's own control with no class
+    // (marked writes none of them). SANITIZE_NAMED_PROPS prefixes every id and name with
     // user-content-, so untrusted text never takes an id the page's scripts look up, nor a name a
     // document, form or window property answers to (marked itself writes neither).
     container.innerHTML = DOMPurify.sanitize(
@@ -90,8 +93,22 @@
           'video',
           'source',
           'track',
+          'dialog',
+          'textarea',
+          'select',
+          'datalist',
+          'option',
         ],
-        FORBID_ATTR: ['style', 'srcset', 'background'],
+        FORBID_ATTR: [
+          'style',
+          'srcset',
+          'background',
+          'hidden',
+          'popover',
+          'popovertarget',
+          'popovertargetaction',
+          'open',
+        ],
         SANITIZE_NAMED_PROPS: true,
       },
     );

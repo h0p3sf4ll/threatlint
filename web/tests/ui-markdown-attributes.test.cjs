@@ -229,8 +229,9 @@ const UNCLASSED_ELEMENT_ROWS = [
     'Suggested',
   ],
 ];
-// Whether each row's attribute, or element, reaches the DOM, in each entry point: as it is today.
-const UNCLASSED_KEPT = { renderReportMarkdown: true, renderChatMarkdown: true };
+// Whether each row's attribute, or element, reaches the DOM, in each entry point: never. The
+// kernel forbids every one of them; a forbidden element's text stays (DOMPurify's KEEP_CONTENT).
+const UNCLASSED_KEPT = { renderReportMarkdown: false, renderChatMarkdown: false };
 
 describe('Feature: untrusted Markdown that hides, displaces or dresses itself without a class', () => {
   for (const entry of ENTRIES) {

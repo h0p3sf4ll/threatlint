@@ -33,8 +33,22 @@ const SANITIZE_CONFIG = {
     'video',
     'source',
     'track',
+    'dialog',
+    'textarea',
+    'select',
+    'datalist',
+    'option',
   ],
-  FORBID_ATTR: ['style', 'srcset', 'background'],
+  FORBID_ATTR: [
+    'style',
+    'srcset',
+    'background',
+    'hidden',
+    'popover',
+    'popovertarget',
+    'popovertargetaction',
+    'open',
+  ],
   SANITIZE_NAMED_PROPS: true,
 };
 const LINKS = {

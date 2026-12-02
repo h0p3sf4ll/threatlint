@@ -213,6 +213,21 @@ function keepNamesAsWritten(files) {
   return replacedPattern(files, 'ui-kernel.js', /SANITIZE_NAMED_PROPS: true,/, '');
 }
 
+/**
+ * The kernel's DOMPurify call without the hidden, popover and open attributes and the dialog
+ * element in its forbid lists: the fixtures' attr-hidden, attr-popover and attr-open rows reach
+ * the page with them.
+ */
+function keepHidingAttributes(files) {
+  const copy = replacedPattern(
+    files,
+    'ui-kernel.js',
+    /'hidden',\s*'popover',\s*'popovertarget',\s*'popovertargetaction',\s*'open',/,
+    '',
+  );
+  return replacedPattern(copy, 'ui-kernel.js', /'dialog',\s*'textarea',/, "'textarea',");
+}
+
 /** The page itself sets the flag a payload sets when it runs. */
 function payloadRan(files) {
   const copy = new Map(files);
@@ -237,5 +252,6 @@ module.exports = {
   judgeRawLinkText,
   keepEveryClass,
   keepNamesAsWritten,
+  keepHidingAttributes,
   payloadRan,
 };

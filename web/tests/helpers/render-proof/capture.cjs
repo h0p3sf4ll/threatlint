@@ -252,8 +252,9 @@ function styles(selectors) {
  * parser reads as javascript: (it strips leading and trailing control characters and spaces and
  * removes every tab and new line first, so the raw text is not enough), and any class left on an
  * element the fixtures mark with data-proof-row (a stylesheet class borrowed), or an id or a name
- * there that does not start user-content- (one the page or document uses). ran is true when a payload
- * executed (it sets window.__proofRan). textMarkers lists literal payload texts that a text-only
+ * there that does not start user-content- (one the page or document uses), or a hidden, popover or
+ * open attribute there (an element hidden or taken out of its box with no class). ran is true
+ * when a payload executed (it sets window.__proofRan). textMarkers lists literal payload texts that a text-only
  * field must show as text.
  */
 function injections({ textMarkers, declared }) {
@@ -295,6 +296,10 @@ function injections({ textMarkers, declared }) {
       const value = element.getAttribute(name);
       if (value !== null && !value.startsWith('user-content-'))
         found.push(`<${element.localName} data-proof-row=${row} ${name}=${value}>`);
+    }
+    for (const name of ['hidden', 'popover', 'open']) {
+      if (element.hasAttribute(name))
+        found.push(`<${element.localName} data-proof-row=${row} ${name}>`);
     }
   }
   const text = document.body.textContent;

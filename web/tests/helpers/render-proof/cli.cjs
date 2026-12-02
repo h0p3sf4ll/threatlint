@@ -624,6 +624,21 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
+    'Markdown keeps hidden, popover and an open dialog: the rows hidden without a class are seen',
+    mutations.keepHidingAttributes,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          [
+            '<p data-proof-row=attr-hidden hidden>',
+            '<span data-proof-row=attr-popover popover>',
+            '<dialog data-proof-row=attr-open open>',
+          ].every(entry => problem.detail.includes(entry)),
+      ),
+  );
+  await mutated(
     'a payload that runs: untrusted script ran',
     mutations.payloadRan,
     ['local #workbench'],

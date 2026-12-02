@@ -73,8 +73,22 @@ const SANITIZE_CONFIG = {
     'video',
     'source',
     'track',
+    'dialog',
+    'textarea',
+    'select',
+    'datalist',
+    'option',
   ],
-  FORBID_ATTR: ['style', 'srcset', 'background'],
+  FORBID_ATTR: [
+    'style',
+    'srcset',
+    'background',
+    'hidden',
+    'popover',
+    'popovertarget',
+    'popovertargetaction',
+    'open',
+  ],
   SANITIZE_NAMED_PROPS: true,
 };
 // What a sanitiser could hand back: anchors of every scheme the shell has to judge.
