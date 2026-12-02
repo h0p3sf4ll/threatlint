@@ -818,6 +818,14 @@ describe("Feature: an allowed git writes only inside the run's temporary folder"
       [['--work-tree', '<REPO>', 'reset', '--hard'], '<repo>'],
       [['commit', '-qm', 'x'], '<repo>', { GIT_DIR: '<REPO>/.git' }],
       [['reset', '--hard'], '<repo>', { GIT_WORK_TREE: '<REPO>' }],
+      // A git directory in the temporary folder and no work tree: git's working folder, after
+      // every -C, is the work tree.
+      [['reset', '--hard'], '<WEB>', { GIT_DIR: '<repo>/.git' }],
+      [['--git-dir', '<repo>/.git', 'reset', '--hard'], '<WEB>'],
+      [['--git-dir', '<repo>/.git', '-C', '<WEB>', 'reset', '--hard'], '<repo>'],
+      // A relative --git-dir or --work-tree is resolved after every -C, as git resolves it.
+      [['--git-dir=.git', '-C', '<REPO>', 'reset', '--hard'], '<repo>'],
+      [['--git-dir=<repo>/.git', '--work-tree=.', '-C', '<WEB>', 'reset', '--hard'], '<repo>'],
     ];
     const verdicts = judged(refused, places);
     for (const [index, verdict] of verdicts.entries()) {

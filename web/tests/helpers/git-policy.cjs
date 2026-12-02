@@ -44,10 +44,12 @@
  * Where it writes. A subcommand or option that changes a repository (the working tree, the index,
  * refs, the configuration, the object store; GIT_SUBCOMMANDS says which) is allowed only when every
  * place it would act on, resolved to a real path from the call's cwd, -C, --git-dir, --work-tree
- * and a GIT_DIR or GIT_WORK_TREE the call sets (init's directory, config's --file), lies inside the
+ * and a GIT_DIR or GIT_WORK_TREE the call sets (init's directory, config's --file, and the working
+ * folder, which git takes as the work tree when only a git directory is named), lies inside the
  * run's temporary folder and outside the checkout that holds the guard (gitWriteProblem). So a
  * test or an updater change that drops its cwd cannot reset, commit or configure the developer's
- * own checkout. Reads stay allowed anywhere.
+ * own checkout. Reads stay allowed anywhere. The guard does not read a repository's own
+ * configuration, so a core.worktree there is not judged.
  *
  * This reaches the code under test's own git too, on purpose: what git starts (a hook, fsmonitor,
  * gpg, an editor, a credential helper) is invisible to the guard and the developer's
@@ -421,15 +423,21 @@ function inside(folder, target) {
  * checkout that holds the guard (which may itself sit in the temporary folder, as a worktree
  * there does). The places: the repository git finds from its working folder (cwd, then each -C in
  * turn) unless --git-dir or a GIT_DIR the call sets itself names one; a --work-tree or
- * GIT_WORK_TREE; init's directory and --separate-git-dir; config's --file, and never the global or
- * system configuration. callValue(name) is a variable the call's env sets itself (one inherited
- * unchanged from the run's start is removed before git starts, so it is not one); temporary and
- * checkout are real paths (temporary null: nothing is inside it). A read is never refused here.
+ * GIT_WORK_TREE, or else, when a git directory is named, the working folder, which git then takes
+ * as the work tree; init's directory and --separate-git-dir; config's --file, and never the global
+ * or system configuration. A relative --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE is resolved
+ * against the working folder after every -C, as git resolves it. callValue(name) is a variable the
+ * call's env sets itself (one inherited unchanged from the run's start is removed before git
+ * starts, so it is not one); temporary and checkout are real paths (temporary null: nothing is
+ * inside it). A read is never refused here. Not seen: a
+ * core.worktree in the named repository's own configuration.
  */
 function gitWriteProblem(args, { cwd, callValue, temporary, checkout }) {
   let folder = path.resolve(cwd);
-  let gitDir;
-  let workTree;
+  // git keeps --git-dir and --work-tree as given (it sets GIT_DIR and GIT_WORK_TREE) and resolves
+  // a relative one only after every -C has changed its folder, so they are resolved below.
+  let gitDirOption;
+  let workTreeOption;
   let at = 0;
   for (; at < args.length && args[at].startsWith('-'); at++) {
     const equals = args[at].indexOf('=');
@@ -442,19 +450,16 @@ function gitWriteProblem(args, { cwd, callValue, temporary, checkout }) {
     const value = equals === -1 ? args[++at] : args[at].slice(equals + 1);
     if (value === undefined) break;
     if (name === '-C' && value !== '') folder = path.resolve(folder, value);
-    if (name === '--git-dir') gitDir = path.resolve(folder, value);
-    if (name === '--work-tree') workTree = path.resolve(folder, value);
+    if (name === '--git-dir') gitDirOption = value;
+    if (name === '--work-tree') workTreeOption = value;
   }
   const subcommand = args[at];
   const rest = args.slice(at + 1);
   const effect = GIT_SUBCOMMANDS.get(subcommand);
   if (!(typeof effect === 'function' ? effect(rest) : effect === 'writes')) return null;
-  const fromEnv = name => {
-    const value = callValue(name);
-    return value ? path.resolve(folder, value) : undefined;
-  };
-  gitDir ??= fromEnv('GIT_DIR');
-  workTree ??= fromEnv('GIT_WORK_TREE');
+  const resolved = value => (value ? path.resolve(folder, value) : undefined);
+  const gitDir = resolved(gitDirOption ?? callValue('GIT_DIR'));
+  const workTree = resolved(workTreeOption ?? callValue('GIT_WORK_TREE'));
   const targets = [];
   if (subcommand === 'init') {
     const directory = initDirectory(rest);
@@ -470,6 +475,10 @@ function gitWriteProblem(args, { cwd, callValue, temporary, checkout }) {
     targets.push(gitDir ?? repositoryOf(folder));
   }
   if (workTree) targets.push(workTree);
+  // A git directory named with no work tree: git takes its working folder as the top of the work
+  // tree (a reset --hard writes the repository's files there). core.worktree in that repository's
+  // configuration could name another, which the guard does not read.
+  else if (gitDir && subcommand !== 'init') targets.push(folder);
   const advice =
     'a git that writes may run only on a repository the test made in the temporary folder';
   for (const target of targets) {
