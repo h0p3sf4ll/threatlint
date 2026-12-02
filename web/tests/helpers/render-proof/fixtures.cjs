@@ -204,6 +204,17 @@ const API = Object.freeze({
 });
 
 /**
+ * Answers the Workbench takes from the Python CLI (the Sidekick history), which the offline harness
+ * never runs, so render-proof.test.cjs cannot compare their keys with it: shaped like the CLI's own
+ * answer as ui-management-insights-sidekick-invariants.test.cjs fakes it. Without one the
+ * #sk-actions page's load fails with an uncaught rejection (the site answers 404), which the proof
+ * reports as an uncaught error in the page.
+ */
+const CLI_API = Object.freeze({
+  'GET /api/sidekick/actions': { actions: [], stats: { runs: 0, oldest: null } },
+});
+
+/**
  * The extra answers of the local-findings profile: one workspace with two saved reports, a
  * saved finding-review report with a FALSE POSITIVE Semgrep finding, the example report, and a
  * Finding triage setup check with missing items. Untrusted fields carry PAYLOAD.
@@ -325,7 +336,7 @@ function forProfile(name) {
   if (!PROFILES.includes(name)) {
     throw new TypeError(`unknown fixture profile '${name}'; profiles are: ${PROFILES.join(', ')}`);
   }
-  const api = { ...API };
+  const api = { ...API, ...CLI_API };
   if (name === 'desktop') api['GET /api/config'] = { ...CONFIG, desktop: true };
   if (name === 'local-findings') Object.assign(api, FINDINGS_API);
   if (name === 'local' || name === 'desktop' || name === 'local-findings') return { api, auth: {} };
@@ -379,6 +390,7 @@ module.exports = {
   CLASS_ROWS,
   TEXT_MARKER,
   API,
+  CLI_API,
   AGENTS,
   SKILLS,
   PROFILES,

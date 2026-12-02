@@ -263,6 +263,22 @@ describe('Feature: the proof fixtures answer only the profiles they know', () =>
   });
 });
 
+describe('Feature: the proof fixtures answer what the pages load from the Python CLI', () => {
+  it('Scenario: Given every profile when its fixtures are read then the Sidekick history is answered with the actions list and stats sidekick.js reads, so #sk-actions loads instead of failing on a 404', () => {
+    const sidekick = fs.readFileSync(path.join(__dirname, '..', 'public', 'sidekick.js'), 'utf8');
+    assert.match(
+      sidekick,
+      /const \{ actions, stats \} = await api\('\/api\/sidekick\/actions\?limit=300'\)/,
+    );
+    for (const profile of fixtures.PROFILES) {
+      const answer = fixtures.forProfile(profile).api['GET /api/sidekick/actions'];
+      assert.ok(Array.isArray(answer.actions), profile);
+      assert.equal(typeof answer.stats.runs, 'number', profile);
+    }
+    assert.equal(Object.hasOwn(fixtures.API, 'GET /api/sidekick/actions'), false);
+  });
+});
+
 describe('Feature: the proof fixtures keep the shape of the offline harness answers', () => {
   const keys = value =>
     Array.isArray(value) ? keys(value[0] ?? {}) : Object.keys(value ?? {}).sort();
