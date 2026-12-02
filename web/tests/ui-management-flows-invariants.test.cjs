@@ -1830,3 +1830,193 @@ describe('Feature: Sync reads ticket status page by page', () => {
     },
   );
 });
+
+describe('Feature: the issue inbox counts, filters and offers closure', () => {
+  const connections = [
+    connection('jira-1', 'tracker', { name: 'Team Jira' }),
+    connection('jira-off', 'tracker', { name: 'Old Jira', enabled: false }),
+    connection('snow-1', 'tracker', { name: 'Snow', provider: 'servicenow-avit', pullOnly: true }),
+    connection('servicenow-avit', 'tracker', { name: 'Alias' }),
+  ];
+  const finding = (id, extra = {}) => ({
+    id,
+    externalId: id,
+    title: `${id} title`,
+    connectionId: 'jira-1',
+    provider: 'jira',
+    state: 'Open',
+    ...extra,
+  });
+  const findings = [
+    finding('OPEN-1', {
+      issueType: 'Bug',
+      severity: 'HIGH',
+      findingId: 'F-9',
+      generated: true,
+      updatedAt: '2026-05-01T12:00:00Z',
+    }),
+    finding('DONE-2', { state: 'Done', connectionId: 'jira-off' }),
+    finding('FP-3', { disposition: 'False positive' }),
+    finding('RES-4', { disposition: 'RESOLVED', connectionId: 'gone' }),
+    finding('OFF-5', { connectionId: 'jira-off', severity: 'UNSPECIFIED' }),
+    finding('SNOW-6', { connectionId: 'snow-1', provider: 'github-issues' }),
+  ];
+  async function inbox(list = findings, options = {}) {
+    const f = page({
+      visible: true,
+      ...options,
+      routes: {
+        '/api/management/connections': () => response({ connections }),
+        '/api/management/findings': () => response({ findings: list, connections }),
+      },
+    });
+    await f.ready();
+    await until(() => f.$('management-count-total').textContent === String(list.length));
+    const ids = () =>
+      f
+        .$('management-findings')
+        .querySelectorAll('h3')
+        .map(title => title.textContent.split(' · ')[0]);
+    const filter = (id, value, event) => {
+      f.$(id).value = value;
+      f.$(id).dispatchEvent(new Event(event));
+    };
+    return { f, ids, filter };
+  }
+
+  it(
+    'Scenario: Given saved issues in every state, when the inbox renders, then the counts, the ' +
+      'rows in order, their source line and badges, and the closure buttons follow each issue',
+    async () => {
+      const { f, ids } = await inbox();
+      assert.equal(f.$('management-count-total').textContent, '6');
+      assert.equal(f.$('management-count-open').textContent, '3');
+      assert.equal(f.$('management-count-fp').textContent, '1');
+      assert.deepEqual(ids(), ['OPEN-1', 'DONE-2', 'FP-3', 'RES-4', 'OFF-5', 'SNOW-6']);
+      const rows = f.$('management-findings').querySelectorAll('article');
+      assert.equal(
+        rows[0].querySelector('p').textContent,
+        'Team Jira · Jira Cloud · F-9 · Created by Threatlint',
+      );
+      assert.deepEqual(
+        rows[0]
+          .querySelector('.management-finding-meta')
+          .children.map(item => [item.className, item.textContent]),
+        [
+          ['management-badge', 'Open'],
+          ['management-badge muted', 'Bug'],
+          ['management-severity severity-high', 'HIGH'],
+          ['small subtle', `Updated ${new Date('2026-05-01T12:00:00Z').toLocaleDateString()}`],
+        ],
+      );
+      assert.equal(rows[2].querySelector('.management-badge').textContent, 'False positive');
+      assert.equal(
+        rows[3].querySelector('p').textContent,
+        'Removed connection · Jira Cloud · Read from source',
+      );
+      assert.equal(rows[4].querySelector('.management-finding-meta').children.length, 1);
+      const close = rows.map(row => {
+        const button = row.querySelector('button');
+        return button ? [button.textContent, button.disabled] : null;
+      });
+      assert.deepEqual(close, [
+        ['Close as false positive', false],
+        null,
+        null,
+        null,
+        ['Close as false positive', true],
+        null,
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given the search, tracker and state filters, when each is used, then only the ' +
+      'matching rows show, in their saved order',
+    async () => {
+      const { f, ids, filter } = await inbox();
+      assert.deepEqual(
+        f.$('management-tracker-filter').children.map(item => item.value),
+        ['', 'jira-1', 'jira-off', 'snow-1'],
+      );
+      filter('management-search', '  OLD JIRA ', 'input');
+      assert.deepEqual(ids(), ['DONE-2', 'OFF-5']);
+      filter('management-search', 'bug', 'input');
+      assert.deepEqual(ids(), ['OPEN-1']);
+      filter('management-search', 'f-9', 'input');
+      assert.deepEqual(ids(), ['OPEN-1']);
+      filter('management-search', 'github-issues', 'input');
+      assert.deepEqual(ids(), ['SNOW-6']);
+      filter('management-search', '', 'input');
+      filter('management-tracker-filter', 'jira-off', 'change');
+      assert.deepEqual(ids(), ['DONE-2', 'OFF-5']);
+      filter('management-tracker-filter', '', 'change');
+      filter('management-state-filter', 'open', 'change');
+      assert.deepEqual(ids(), ['OPEN-1', 'OFF-5', 'SNOW-6']);
+      filter('management-state-filter', 'closed', 'change');
+      assert.deepEqual(ids(), ['DONE-2', 'FP-3', 'RES-4']);
+      filter('management-state-filter', 'false-positive', 'change');
+      assert.deepEqual(ids(), ['FP-3']);
+      filter('management-search', 'nothing matches', 'input');
+      assert.deepEqual(ids(), ['No issues match these filters.']);
+      assert.match(
+        f.$('management-findings').textContent,
+        /Try another source, status, or search term\.$/,
+      );
+      assert.equal(f.$('management-findings').querySelectorAll('button').length, 0);
+    },
+  );
+
+  it(
+    'Scenario: Given a chosen tracker filter, when the inbox reloads, then the choice is kept ' +
+      'while that tracker exists and cleared once it is gone',
+    async () => {
+      let list = connections;
+      const f = page({
+        visible: true,
+        routes: {
+          '/api/management/findings': () => response({ findings, connections: list }),
+        },
+      });
+      await f.ready();
+      await until(() => f.$('management-tracker-filter').children.length === 4);
+      f.$('management-tracker-filter').value = 'jira-off';
+      f.$('management-refresh').click();
+      await settle(5);
+      assert.equal(f.$('management-tracker-filter').value, 'jira-off');
+      list = connections.filter(item => item.id !== 'jira-off');
+      f.$('management-refresh').click();
+      await until(() => f.$('management-tracker-filter').children.length === 3);
+      assert.equal(f.$('management-tracker-filter').value, '');
+    },
+  );
+
+  it(
+    'Scenario: Given an empty inbox, when Manage integrations or Configure is clicked, then ' +
+      'Settings is shown first and the integrations category opens and loads connections',
+    async () => {
+      const { f } = await inbox([]);
+      assert.match(f.$('management-findings').textContent, /^Your issue inbox is ready\./);
+      const seen = [];
+      f.document.addEventListener('threatlint:navigate', () => seen.push(f.panels()));
+      let before = f.requests.length;
+      f.buttons('management-findings', 'Manage integrations')[0].click();
+      assert.deepEqual(f.panels(), ['integrations']);
+      assert.deepEqual(f.since(before), ['/api/management/connections']);
+      await settle(5);
+      f.nav.querySelectorAll('[data-settings-category="general"]')[0].click();
+      before = f.requests.length;
+      f.$('management-configure').click();
+      assert.deepEqual(f.panels(), ['integrations']);
+      assert.deepEqual(f.since(before), ['/api/management/connections']);
+      assert.deepEqual(seen, [['general'], ['general']]);
+      assert.deepEqual(
+        f.events.filter(event => event.name === 'navigate'),
+        [
+          { name: 'navigate', detail: { view: 'settings' } },
+          { name: 'navigate', detail: { view: 'settings' } },
+        ],
+      );
+    },
+  );
+});
