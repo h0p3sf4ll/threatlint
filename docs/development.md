@@ -330,23 +330,38 @@ returns the parser's normalized href or `''`, and builds nothing.
   the code element of a fenced block, so untrusted text cannot borrow a
   stylesheet class (`hidden`, a fixed position, the look of a button).
   These do the same without a class and are forbidden too: the `hidden`,
-  `popover`, `popovertarget`, `popovertargetaction`, `open`, `color` and
-  `bgcolor` attributes, and the `dialog`, `textarea`, `select`, `datalist`,
-  `option`, `optgroup`, `details`, `summary`, `rp`, `canvas`, `meter`,
-  `progress`, `template`, `marquee` and `font` elements (their text stays,
-  except a template's, which was never shown). Every other element the
-  html profile keeps and marked never writes is listed, with why it may
-  stay, in `KEPT_UNWRITTEN_TAGS`. Every `id` and `name` starts
+  `popover`, `popovertarget`, `popovertargetaction`, `open`, `color`,
+  `bgcolor`, `role`, `inert` and `tabindex` attributes, and the `dialog`,
+  `textarea`, `select`, `datalist`, `option`, `optgroup`, `details`,
+  `summary`, `rp`, `canvas`, `meter`, `progress`, `template`, `marquee`,
+  `font`, `small`, `sub`, `sup` and `nobr` elements. A forbidden element's
+  text stays, in its line, except a template's, an audio's and a video's,
+  which DOMPurify drops with them and the browser never showed. So raw
+  `<sub>`, `<sup>` and `<small>` in a model answer or report read at the
+  size of the text around them (H2O written with `sub` reads H2O).
+  Every other element and attribute the html profile keeps and marked never
+  writes is listed, with why it may stay, in `KEPT_UNWRITTEN_TAGS` and
+  `KEPT_ATTRIBUTES`. `data-*` attributes still pass, although page scripts
+  select by some (`[data-go-view]`, `[data-tip]`): the rendering proof finds
+  its Markdown fixture rows by `data-proof-row`, so forbidding them waits on
+  that. Nesting cannot shrink text out of sight: a `code` inside a `code`
+  keeps its parent's size, and `.markdown code`, `h5` and `h6` keep their
+  ratio with an 8px floor, under every size honest Markdown has (the test
+  works the sizes out from `styles.css` with the CSS reader; `ruby`/`rt`
+  is not floored yet). Every `id` and `name` starts
   `user-content-` (DOMPurify's `SANITIZE_NAMED_PROPS`), so none takes an id
   the page's scripts look up, and nothing names a page element by its id:
   `for` and `headers` are forbidden and `aria-*` is not allowed
-  (`ALLOW_ARIA_ATTR: false`).
+  (`ALLOW_ARIA_ATTR: false`). The prefix also means an in-report `#` link
+  to an id written in raw HTML no longer resolves: `<a href="#fix">`
+  points at `fix`, while the element is now `user-content-fix`.
   `web/tests/ui-markdown-attributes.test.cjs` builds its table from the
   stylesheets, so a new rule joins it.
-- Every place a script sets `href` or `src`, opens a window or moves
-  `location` is listed in `URL_SINKS` in
-  `web/tests/ui-kernel-architecture.test.cjs` with why its URL is safe.
-  Counted over all scripts, so moving code between files changes nothing.
+- Every place a script sets `href`, `src`, `poster`, `srcset`, `formAction`
+  or `ping`, opens a window or moves `location` is listed in `URL_SINKS` in
+  `web/tests/ui-kernel-architecture.test.cjs` for its file, with why its
+  URL is safe. A new sink is reported at its own file and line, and a step
+  that moves a sink to another file moves its entry.
 
 - A script binds what it uses once, as the first statement of its own
   function: `const { el } = window.ThreatlintKernel;`. A factory that takes
@@ -363,8 +378,11 @@ returns the parser's normalized href or `''`, and builds nothing.
   `error: false`), the `node(tag, text, className)` builders, and
   everything login.html loads, which has no kernel.
 - `web/tests/ui-kernel-architecture.test.cjs` enforces all of this with
-  acorn, and only `ui-kernel.js` may write `innerHTML`, `outerHTML` or
-  `insertAdjacentHTML`, or name `DOMPurify` or `marked`.
+  acorn, and only `ui-kernel.js` may hand the browser markup to parse
+  (`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `setHTML`,
+  `setHTMLUnsafe`, `parseHTMLUnsafe`, `createContextualFragment`,
+  `parseFromString`, `srcdoc` or `document.write`, also through a string
+  key or `Object.assign`), or name `DOMPurify`, `marked` or `DOMParser`.
 
 ## The Sources and Runtime scripts
 
