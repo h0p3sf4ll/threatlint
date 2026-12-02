@@ -659,6 +659,41 @@ describe('Feature: the rendering proof compares two revisions section by section
     ]);
   });
 
+  it('Scenario: Given a render whose missing scripts and stylesheets the browser also refused for their MIME type when its invariants are read then each is reported once, as did not load, while a MIME refusal of a file not missing and an unreadable one stay console errors', () => {
+    const refusedScript = file =>
+      `Refused to execute script from '${ORIGIN}${file}' because its MIME type ('text/html') ` +
+      'is not executable, and strict MIME type checking is enabled.';
+    const refusedStyle = file =>
+      `Refused to apply style from '${ORIGIN}${file}' because its MIME type ('text/html') is ` +
+      'not a supported stylesheet MIME type, and strict MIME checking is enabled.';
+    const unreadable =
+      "Refused to execute script from 'not a url' because its MIME type ('text/html') is not " +
+      'executable, and strict MIME type checking is enabled.';
+    const problems = compare.invariantProblems([
+      report('local #workbench @1280', {
+        missing: ['GET /poller-pager.js', 'GET /controls.css'],
+        consoleErrors: [
+          refusedScript('/poller-pager.js'),
+          refusedStyle('/controls.css'),
+          refusedScript('/app.js'),
+          unreadable,
+        ],
+      }),
+    ]);
+    assert.deepEqual(problems, [
+      {
+        key: 'local #workbench @1280',
+        problem: 'a script or stylesheet did not load (the page was answered instead)',
+        detail: ['GET /poller-pager.js', 'GET /controls.css'],
+      },
+      {
+        key: 'local #workbench @1280',
+        problem: 'console error',
+        detail: [refusedScript('/app.js'), unreadable],
+      },
+    ]);
+  });
+
   it('Scenario: Given URL attributes a URL parser reads as javascript: (a control character or space before the scheme, a tab or new line inside it, upper case) when injections() reads the page then each is reported, and javascript: after other text or in a non-URL attribute is not', () => {
     const c = String.fromCharCode;
     const elements = [

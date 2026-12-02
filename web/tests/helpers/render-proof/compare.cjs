@@ -351,10 +351,26 @@ const REPORTED_ELSEWHERE = [
   /violates the following Content Security Policy directive/,
 ];
 
+// The browser's refusal of a script or stylesheet answered with the wrong MIME type: for a file
+// the revision does not have, the site answers the page, and missing already names that request.
+// A refusal is set aside only when the URL it names is one missing lists.
+const MIME_REFUSAL =
+  /^Refused to (?:execute script|apply style) from '([^']*)' because its MIME type\b/;
+function reportedAsMissing(text, missing) {
+  const match = MIME_REFUSAL.exec(text);
+  if (!match) return false;
+  try {
+    return missing.includes(`GET ${new URL(match[1]).pathname}`);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * What one render must never show, whatever the other revision does: an uncaught error in the
  * page, a script or stylesheet the revision does not have (answered with the page, which the
- * browser refuses), a console error (other than those another invariant reports), a CSP
+ * browser refuses), a console error (other than those another invariant reports, the MIME
+ * refusal of such a missing script or stylesheet among them), a CSP
  * violation, a request for another origin, untrusted markup that kept a dangerous part, a request
  * for a URL only the fixtures' untrusted markup names (a path under /proof-), a payload that ran,
  * or an animation still running after settling. render:check renders the head against itself, so
@@ -369,7 +385,9 @@ function invariantProblems(reports) {
       add('a script or stylesheet did not load (the page was answered instead)', report.missing);
     }
     const consoleErrors = (report.consoleErrors ?? []).filter(
-      text => !REPORTED_ELSEWHERE.some(pattern => pattern.test(text)),
+      text =>
+        !REPORTED_ELSEWHERE.some(pattern => pattern.test(text)) &&
+        !reportedAsMissing(text, report.missing ?? []),
     );
     if (consoleErrors.length) add('console error', consoleErrors);
     if (report.violations.length) add('Content-Security-Policy violation', report.violations);
