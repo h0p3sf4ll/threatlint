@@ -1400,3 +1400,322 @@ describe('Feature: a ticket dialog left open after access drops posts nothing', 
     },
   );
 });
+
+describe('Feature: the ServiceNow AVIT browser loads, pages, refuses and suggests', () => {
+  const ITEMS = '/api/trackers/servicenow-avit/items';
+  const item = (id, extra = {}) => ({
+    id,
+    number: `AVIT${id}`,
+    title: `title ${id}`,
+    url: `https://sn.example/${id}`,
+    ...extra,
+  });
+
+  async function avitPage(routes = {}, options = {}) {
+    const f = page({ ...options, routes });
+    await f.ready();
+    const form = f.$('management-avit-form');
+    const field = name => form.elements.namedItem(name);
+    const submit = () => form.dispatchEvent(new Event('submit', { cancelable: true }));
+    const rows = () => f.$('management-avits').querySelectorAll('article');
+    const posts = () => f.requests.filter(request => request.url === ITEMS);
+    return { f, form, field, submit, rows, posts };
+  }
+
+  it(
+    'Scenario: Given typed filters, when AVITs load, then the post carries the trimmed ' +
+      'non-empty filters without project for a non-Azure scm at offset 0, and the rows render ' +
+      'as text with only https links',
+    async () => {
+      const a = await avitPage({
+        [ITEMS]: () =>
+          response({
+            items: [
+              item('1', {
+                title: '<img src=x>',
+                organization: 'acme',
+                repository: 'repo',
+                riskRating: 'High',
+                state: 'Open',
+              }),
+              item('2', { url: 'javascript:alert(1)' }),
+            ],
+            filters: { scm: 'github' },
+            nextOffset: 2,
+          }),
+      });
+      assert.equal(a.form.querySelector('[type="submit"]').textContent, 'Load AVITs');
+      assert.equal(
+        a.f.$('management-avit-aggregate-dirty').textContent,
+        'Filters apply to AVIT records in ServiceNow.',
+      );
+      a.field('scm').value = 'github';
+      a.field('organization').value = ' acme ';
+      a.field('project').value = 'left-over';
+      a.field('repository').value = 'repo';
+      a.field('state').value = ' 101 ';
+      a.submit();
+      await until(() => a.rows().length === 2);
+      assert.deepEqual(plain(a.posts()[0].body), {
+        filters: { scm: 'github', organization: 'acme', repository: 'repo', state: '101' },
+        offset: 0,
+      });
+      const [first, second] = a.rows().map(row => row.querySelector('h3').children[0]);
+      assert.equal(first.tagName, 'A');
+      assert.equal(first.href, 'https://sn.example/1');
+      assert.equal(first.textContent, 'AVIT1 · <img src=x>');
+      assert.equal(second.tagName, 'SPAN');
+      assert.equal(a.rows()[0].querySelectorAll('p')[0].textContent, 'acme / repo');
+      assert.equal(a.rows()[0].querySelectorAll('p')[1].textContent, 'High · Open');
+      assert.equal(
+        a.f.$('management-avit-status').textContent,
+        '2 AVITs loaded · more records available.',
+      );
+      assert.equal(a.f.$('management-avits-more').hidden, false);
+      assert.equal(a.f.$('management-avits-more').disabled, false);
+      assert.equal(
+        a.f.$('management-avit-aggregate-dirty').textContent,
+        'Showing AVITs for the last loaded filters.',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a loaded first page, when Load more is clicked, then it posts the filters ' +
+      'the server echoed at the next offset, drops project for a non-Azure scm, and appends the ' +
+      'rows deduplicated by id',
+    async () => {
+      let page2 = false;
+      const a = await avitPage({
+        [ITEMS]: () =>
+          response(
+            page2
+              ? {
+                  items: [item('2', { title: 'updated' }), item('3')],
+                  filters: {},
+                  nextOffset: null,
+                }
+              : {
+                  items: [item('1'), item('2')],
+                  filters: { scm: 'github', project: 'echoed', state: '101' },
+                  nextOffset: 2,
+                },
+          ),
+      });
+      a.submit();
+      await until(() => a.rows().length === 2);
+      page2 = true;
+      a.f.$('management-avits-more').click();
+      await until(() => a.rows().length === 3);
+      assert.deepEqual(plain(a.posts()[1].body), {
+        filters: { scm: 'github', state: '101' },
+        offset: 2,
+      });
+      assert.deepEqual(
+        a.rows().map(row => row.querySelector('h3').textContent),
+        ['AVIT1 · title 1', 'AVIT2 · updated', 'AVIT3 · title 3'],
+      );
+      assert.equal(a.f.$('management-avit-status').textContent, '3 AVITs loaded.');
+      assert.equal(a.f.$('management-avits-more').hidden, true);
+      const before = a.posts().length;
+      a.f.$('management-avits-more').disabled = false;
+      a.f.$('management-avits-more').click();
+      await settle(5);
+      assert.equal(a.posts().length, before, 'no more pages, no request');
+    },
+  );
+
+  it('Scenario: Given an Azure DevOps echo, when Load more is clicked, then project is kept', async () => {
+    const a = await avitPage({
+      [ITEMS]: ({ body }) =>
+        response({
+          items: [item(String(body.offset + 1))],
+          filters: { scm: 'ado', project: 'web' },
+          nextOffset: body.offset + 1,
+        }),
+    });
+    a.submit();
+    await until(() => a.rows().length === 1);
+    a.f.$('management-avits-more').click();
+    await until(() => a.rows().length === 2);
+    assert.deepEqual(plain(a.posts()[1].body.filters), { scm: 'ado', project: 'web' });
+  });
+
+  it(
+    'Scenario: Given a request in flight, when it is pending and then fails, then the filter ' +
+      'inputs are locked while it runs, and the failure keeps the rows with its message',
+    async () => {
+      let fail = false;
+      const held = deferred();
+      const a = await avitPage({
+        [ITEMS]: () =>
+          fail
+            ? held.promise.then(() => response({ error: 'ServiceNow timed out' }, { status: 504 }))
+            : response({ items: [item('1')], filters: {}, nextOffset: null }),
+      });
+      a.submit();
+      await until(() => a.rows().length === 1);
+      fail = true;
+      a.submit();
+      assert.equal(a.f.$('management-avit-status').textContent, 'Loading AVITs from ServiceNow…');
+      assert.equal(
+        a.form.querySelectorAll('input, select').every(input => input.disabled),
+        true,
+      );
+      assert.equal(a.form.querySelector('[type="submit"]').disabled, true);
+      assert.equal(a.f.$('management-avits-more').disabled, true);
+      a.submit();
+      assert.equal(a.posts().length, 2, 'a second load is refused while one runs');
+      held.resolve();
+      await until(() => a.f.$('management-avit-error').textContent !== '');
+      assert.equal(
+        a.f.$('management-avit-error').textContent,
+        'ServiceNow timed out. Previously loaded AVITs remain visible.',
+      );
+      assert.equal(a.f.$('management-avit-status').textContent, 'AVIT refresh failed.');
+      assert.equal(a.rows().length, 1);
+      assert.equal(
+        a.form.querySelectorAll('input, select').some(input => input.disabled),
+        false,
+      );
+      assert.equal(a.form.querySelector('[type="submit"]').disabled, false);
+    },
+  );
+
+  it(
+    'Scenario: Given a ServiceNow pull in flight, when AVITs are loaded, then nothing is ' +
+      'requested; and editing the filters marks them changed, locks Load more and clears the ' +
+      'pull results',
+    async () => {
+      const held = deferred();
+      const snow = {
+        id: 'servicenow-avit',
+        name: 'ServiceNow',
+        kind: 'tracker',
+        provider: 'servicenow-avit',
+        available: true,
+        credentialSource: 'servicenow-settings',
+        pullOnly: true,
+      };
+      const a = await avitPage(
+        {
+          '/api/management/issue-sources': () => response({ sources: [snow], providers: [] }),
+          '/api/management/findings/pull': ({ body }) =>
+            held.promise.then(() =>
+              response({
+                sources: body.sources.map(source => ({
+                  connectionId: source.connectionId,
+                  imported: 1,
+                })),
+              }),
+            ),
+          [ITEMS]: () => response({ items: [item('1')], filters: {}, nextOffset: 1 }),
+        },
+        { visible: true },
+      );
+      await until(() => a.f.$('management-pull-all').disabled === false);
+      a.f.$('management-pull-all').click();
+      a.f.$('management-pull-start').click();
+      await settle(2);
+      a.submit();
+      await settle(5);
+      assert.equal(a.posts().length, 0);
+      held.resolve();
+      await until(() => /Pull finished/.test(a.f.$('management-pull-status').textContent));
+      assert.equal(a.f.$('management-pull-results').children.length, 1);
+      a.submit();
+      await until(() => a.rows().length === 1);
+      assert.equal(a.f.$('management-avits-more').disabled, false);
+      a.field('organization').dispatchEvent(new Event('input', { bubbles: true }));
+      assert.equal(a.f.$('management-avits-more').disabled, true);
+      assert.equal(
+        a.f.$('management-avit-aggregate-dirty').textContent,
+        'Filters changed. Load AVITs to update the records.',
+      );
+      assert.equal(a.f.$('management-pull-results').children.length, 0);
+      assert.equal(
+        a.f.$('management-pull-status').textContent,
+        'Sources or filters changed. Pull selected sources to refresh the inbox.',
+      );
+      a.f.$('management-avits-more').disabled = false;
+      a.f.$('management-avits-more').click();
+      await settle(5);
+      assert.equal(a.posts().length, 1, 'changed filters are never paged');
+    },
+  );
+
+  it(
+    'Scenario: Given the suggestion fields, when one gains focus or is typed into, then it asks ' +
+      'for its own values with the other non-empty fields, keeps only the newest answer, waits ' +
+      'for typing to pause, and empties its list on an error',
+    async () => {
+      const VALUES = '/api/trackers/servicenow-avit/context-values';
+      const answers = [];
+      const a = await avitPage({});
+      a.f.profile.fetch = (original => async (url, init) => {
+        if (!url.startsWith(VALUES)) return original(url, init);
+        a.f.requests.push({ url, method: 'GET' });
+        const next = answers.shift();
+        return next ? next() : response({ values: [] });
+      })(a.f.profile.fetch);
+      const list = () =>
+        a.f.$('management-avit-sg-organization').children.map(option => option.value);
+      a.field('scm').value = 'github';
+      a.field('organization').value = ' ac ';
+      a.field('repository').value = 'repo';
+      const slow = deferred();
+      answers.push(
+        () => slow.promise.then(() => response({ values: ['old'] })),
+        () => response({ values: ['acme', 'acorn'] }),
+      );
+      a.field('organization').dispatchEvent(new Event('focus'));
+      a.field('organization').dispatchEvent(new Event('focus'));
+      await until(() => list().length === 2);
+      slow.resolve();
+      await settle(5);
+      assert.deepEqual(list(), ['acme', 'acorn']);
+      const asked = a.f.requests.filter(request => request.url.startsWith(VALUES));
+      assert.deepEqual(
+        asked.map(request => request.url),
+        [
+          `${VALUES}?field=organization&q=ac&scm=github&repository=repo`,
+          `${VALUES}?field=organization&q=ac&scm=github&repository=repo`,
+        ],
+      );
+      a.field('organization').dispatchEvent(new Event('input'));
+      a.field('organization').dispatchEvent(new Event('input'));
+      await new Promise(resolve => setTimeout(resolve, 120));
+      assert.equal(a.f.requests.filter(request => request.url.startsWith(VALUES)).length, 2);
+      answers.push(() => response({ error: 'down' }, { status: 502 }));
+      await new Promise(resolve => setTimeout(resolve, 260));
+      await settle(5);
+      assert.equal(a.f.requests.filter(request => request.url.startsWith(VALUES)).length, 3);
+      assert.deepEqual(list(), []);
+    },
+  );
+
+  it(
+    'Scenario: Given the AVIT form, when the scm changes, Configure is clicked or the pull ' +
+      'note asks for the filters, then project shows only for Azure DevOps, Settings opens at ' +
+      'servicenow and the AVIT title scrolls into view',
+    async () => {
+      const a = await avitPage({});
+      const label = a.field('project').closest('label');
+      assert.equal(label.hidden, true);
+      a.field('scm').value = 'ado';
+      a.field('scm').dispatchEvent(new Event('change'));
+      assert.equal(label.hidden, false);
+      a.field('project').value = 'web';
+      a.field('scm').value = 'github';
+      a.field('scm').dispatchEvent(new Event('change'));
+      assert.equal(label.hidden, true);
+      assert.equal(a.field('project').value, '');
+      a.f.$('management-avit-aggregate-configure').click();
+      assert.deepEqual(a.f.events, [{ name: 'settings-open', detail: { section: 'servicenow' } }]);
+      const scrolls = [];
+      a.f.$('management-avits-title').scrollIntoView = options => scrolls.push(plain(options));
+      a.f.$('management-pull-snow-filters').click();
+      assert.deepEqual(scrolls, [{ behavior: 'smooth', block: 'start' }]);
+    },
+  );
+});
