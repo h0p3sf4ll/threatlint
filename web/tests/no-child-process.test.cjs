@@ -1944,6 +1944,50 @@ describe('Feature: the environment an allowed git starts with', () => {
     }
     assert.deepEqual(run.result.child.refused, []);
   });
+
+  it('Scenario: Given a followed node child started through spawn, which builds its env as envPairs, when it reads THREATLINT_TEST_PROCESS_GIT_START then it holds the same digests as one started through spawnSync, with its own env or none', () => {
+    const run = runGuarded(
+      [
+        '(async () => {',
+        "const childFile = require('node:path').join(__dirname, 'reporter.cjs');",
+        `require('node:fs').writeFileSync(childFile, ${JSON.stringify(REPORTER)});`,
+        "const read = options => new Promise(resolve => { const child = cp.spawn(process.execPath, [childFile], options); let text = ''; child.stdout.on('data', data => (text += data)); child.on('close', () => resolve(JSON.parse(text))); });",
+        'out.spawn = await read({});',
+        'out.spawnOwnEnv = await read({ env: { ...process.env } });',
+        "out.spawnSync = JSON.parse(cp.spawnSync(process.execPath, [childFile], { encoding: 'utf8' }).stdout);",
+        'console.log(JSON.stringify(out));',
+        '})();',
+      ],
+      INHERITED,
+    );
+    assert.equal(run.status, 0, run.stderr);
+    const expected = {
+      GIT_CONFIG_PARAMETERS: sha256(INHERITED.GIT_CONFIG_PARAMETERS),
+      GIT_ASKPASS: sha256(INHERITED.GIT_ASKPASS),
+    };
+    for (const name of ['spawn', 'spawnOwnEnv', 'spawnSync']) {
+      assert.deepEqual(JSON.parse(run.result[name].start), expected, name);
+      assert.deepEqual(run.result[name].refused, [], name);
+    }
+  });
+
+  it('Scenario: Given a root of its own run started with THREATLINT_TEST_PROCESS_GIT_START naming values it did not start with when it installs the guard then it hands down the digests of its own start environment and judges by them', () => {
+    const run = runGuarded(
+      [
+        'out.start = process.env.THREATLINT_TEST_PROCESS_GIT_START;',
+        "out.askpass = guard.verdict('git', ['status'], false, process.env).refused;",
+        'console.log(JSON.stringify(out));',
+      ],
+      {
+        GIT_ASKPASS: INHERITED.GIT_ASKPASS,
+        // Claims nothing was inherited; honoured, it would make GIT_ASKPASS the test's own.
+        THREATLINT_TEST_PROCESS_GIT_START: JSON.stringify({}),
+      },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(JSON.parse(run.result.start), { GIT_ASKPASS: sha256(INHERITED.GIT_ASKPASS) });
+    assert.deepEqual(run.result.askpass, []);
+  });
 });
 
 describe('Feature: the guard module exports the names a test may use', () => {
