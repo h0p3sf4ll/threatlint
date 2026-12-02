@@ -7,6 +7,7 @@
  * CSP-safe: DOM nodes and textContent only.
  */
 (() => {
+  const { el, toast } = window.ThreatlintKernel;
   const $ = id => document.getElementById(id);
   const MAX_FILES = 20,
     MAX_FILE = 10 * 1024 * 1024,
@@ -14,14 +15,6 @@
   const IDLE_NOTE = 'Up to 20 files · 10 MB each · 25 MB total · images 5 MB each';
   const state = { files: [], bundle: null, busy: false, locked: false };
 
-  const toast = (message, error) =>
-    document.dispatchEvent(new CustomEvent('threatlint:toast', { detail: { message, error } }));
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = String(text);
-    return node;
-  }
   const base64 = file =>
     new Promise((resolve, reject) => {
       const reader = new FileReader();

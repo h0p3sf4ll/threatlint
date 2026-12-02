@@ -5,7 +5,7 @@ const { describe, it } = require('node:test');
 const {
   DetailEvent,
   createDocument,
-  loadPublicScript,
+  loadWithKernel,
   plain,
   response,
   settle,
@@ -33,7 +33,7 @@ function fixture(fetch) {
     }
   }
   const globals = { document, window, FileReader, fetch, CustomEvent: DetailEvent };
-  loadPublicScript('design-inputs.js', globals);
+  loadWithKernel('design-inputs.js', globals);
   const toasts = [];
   document.addEventListener('threatlint:toast', event => toasts.push(plain(event.detail)));
   document.dispatchEvent(new Event('DOMContentLoaded'));
