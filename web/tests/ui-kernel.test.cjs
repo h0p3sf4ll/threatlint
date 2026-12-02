@@ -309,6 +309,109 @@ describe('Feature: two named URL checks decide which value may become a link tar
   });
 });
 
+// The HTML attributes that hold a URL, by the elements on which they do (HTML Living Standard,
+// including obsolete ones a browser still honours, such as background).
+const URL_ATTRIBUTES = {
+  href: ['a', 'area', 'base', 'link'],
+  src: ['audio', 'embed', 'frame', 'iframe', 'img', 'input', 'script', 'source', 'track', 'video'],
+  srcset: ['img', 'source'],
+  poster: ['video'],
+  background: ['body', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr'],
+  action: ['form'],
+  formaction: ['button', 'input'],
+  cite: ['blockquote', 'del', 'ins', 'q'],
+  data: ['object'],
+  codebase: ['object'],
+  ping: ['a', 'area'],
+  longdesc: ['frame', 'iframe', 'img'],
+  manifest: ['html'],
+};
+
+// Every URL-bearing attribute that survives the kernel's DOMPurify configuration today, and what
+// it can make the page do. 'at load' means a request with no user action (img-src and media-src
+// 'self' keep it on this origin, where it carries the session); a row that says so is to be
+// closed. Relative URLs and http(s) pass DOMPurify's URI check; only <a> goes through the link pass.
+const SURVIVING_URL_ATTRIBUTES = {
+  'a href': 'on click; judged by the kernel link pass',
+  'area href': 'unreachable: an area works only through an img usemap, and img is forbidden',
+  'audio src': 'at load',
+  'body background': 'unreachable: DOMPurify returns the body content, never a body element',
+  'blockquote cite': 'never requested',
+  'del cite': 'never requested',
+  'ins cite': 'never requested',
+  'q cite': 'never requested',
+  'source src': 'at load, inside audio or video',
+  'table background': 'at load',
+  'tbody background': 'at load',
+  'td background': 'at load',
+  'tfoot background': 'at load',
+  'th background': 'at load',
+  'thead background': 'at load',
+  'tr background': 'at load',
+  'track src': 'at load, for a default track',
+  'video poster': 'at load',
+  'video src': 'at load',
+};
+
+/** The html profile's tag and attribute allowlists, read from the DOMPurify the page loads. */
+function purifyAllowlists() {
+  const acorn = require('acorn');
+  const file = path.join(__dirname, '..', 'node_modules', 'dompurify', 'dist', 'purify.min.js');
+  const tree = acorn.parse(fs.readFileSync(file, 'utf8'), { ecmaVersion: 'latest' });
+  const lists = [];
+  // The minified build writes its strings as quoted or plain template literals, and a long list
+  // as one string split on a separator (`a.abbr.acronym`.split(`.`)).
+  const text = item =>
+    item?.type === 'Literal' && typeof item.value === 'string'
+      ? item.value
+      : item?.type === 'TemplateLiteral' && !item.expressions.length
+        ? item.quasis[0].value.cooked
+        : null;
+  (function walk(node) {
+    if (!node || typeof node.type !== 'string') return;
+    if (node.type === 'ArrayExpression' && node.elements.every(item => text(item) !== null)) {
+      lists.push(node.elements.map(text));
+    }
+    const split =
+      node.type === 'CallExpression' &&
+      node.callee.type === 'MemberExpression' &&
+      node.callee.property.name === 'split' &&
+      text(node.callee.object) !== null &&
+      text(node.arguments[0]) !== null;
+    if (split) lists.push(text(node.callee.object).split(text(node.arguments[0])));
+    for (const value of Object.values(node)) {
+      for (const child of Array.isArray(value) ? value : [value]) walk(child);
+    }
+  })(tree);
+  const find = (...names) => {
+    const found = lists.filter(list => names.every(name => list.includes(name)));
+    assert.equal(found.length, 1, `one DOMPurify list holds ${names}`);
+    return found[0];
+  };
+  return { tags: find('a', 'abbr', 'acronym'), attributes: find('accept', 'autocapitalize') };
+}
+
+describe('Feature: the URL-bearing attributes Markdown can still carry are listed, as they are', () => {
+  it('Scenario: Given the DOMPurify the page loads and the configuration the kernel passes it, when every URL-bearing attribute is matched against them, then the pairs that survive are exactly SURVIVING_URL_ATTRIBUTES', () => {
+    const markdown = libraries();
+    const { document, kernel } = page({ markdown, allowInnerHTML: true });
+    kernel.renderReportMarkdown(document.createElement('div'), 'x');
+    const config = markdown.calls.sanitize[0].config;
+    assert.deepEqual(plain(config.USE_PROFILES), { html: true });
+    const { tags, attributes } = purifyAllowlists();
+    const surviving = [];
+    for (const [attribute, elements] of Object.entries(URL_ATTRIBUTES)) {
+      if (!attributes.includes(attribute) || config.FORBID_ATTR.includes(attribute)) continue;
+      for (const tag of elements) {
+        if (tags.includes(tag) && !config.FORBID_TAGS.includes(tag)) {
+          surviving.push(`${tag} ${attribute}`);
+        }
+      }
+    }
+    assert.deepEqual(surviving.sort(), Object.keys(SURVIVING_URL_ATTRIBUTES).sort());
+  });
+});
+
 describe('Feature: line breaks off is what marked does anyway', () => {
   it('Scenario: Given a corpus of single newlines, hard breaks, tables, autolinks and inline HTML, when the marked the page loads parses it with gfm and with gfm and breaks false, then the output is byte for byte the same', () => {
     // The file /vendor/marked.js serves (web/tests/helpers/render-proof/site.cjs VENDOR), run as
