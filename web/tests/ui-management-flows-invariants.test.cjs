@@ -802,3 +802,324 @@ describe('Feature: organization members are listed, changed, removed and added',
     },
   );
 });
+
+describe('Feature: saved connections are activated, tested, filtered, added and saved', () => {
+  const tracker = connection('jira-1', 'tracker', { baseUrl: 'https://jira.example' });
+  const scm = connection('gh-1', 'scm');
+  const disabled = connection('gh-2', 'scm', { enabled: false });
+  const toasts = f => f.events.filter(event => event.name === 'toast').map(event => event.detail);
+
+  async function integrations(options = {}, extraRoutes = {}) {
+    const list = options.connections || [tracker, scm, disabled];
+    const f = page({
+      ...options,
+      routes: {
+        '/api/management/connections': ({ init }) =>
+          init.method === 'POST' ? response({ ok: true }) : response({ connections: list }),
+        ...extraRoutes,
+      },
+    });
+    await f.ready();
+    f.dispatch('threatlint:settings-section', { section: 'integrations' });
+    await until(() => f.$('management-connections').children.length > 0);
+    const card = id =>
+      f
+        .$('management-connections')
+        .querySelectorAll('article')
+        .find(item => item.querySelector('strong').textContent === `${id} name`);
+    const action = (id, label) =>
+      card(id)
+        .querySelectorAll('button')
+        .find(item => item.textContent === label);
+    return { f, card, action };
+  }
+
+  it(
+    'Scenario: Given an enabled source-control connection, when Use in Connect source succeeds, ' +
+      'then it posts activate, shows Sources, announces the live connection and toasts; a ' +
+      'disabled one cannot be used',
+    async () => {
+      const { f, action } = await integrations(
+        {},
+        {
+          '/api/management/connections/gh-1/activate': () =>
+            response({ connection: { id: 'live-1' } }),
+        },
+      );
+      assert.equal(action('gh-2', 'Use in Connect source').disabled, true);
+      assert.equal(action('jira-1', 'Use in Connect source'), undefined);
+      const use = action('gh-1', 'Use in Connect source');
+      assert.equal(use.disabled, false);
+      const before = f.requests.length;
+      use.click();
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(plain(f.requests[before]), {
+        url: '/api/management/connections/gh-1/activate',
+        method: 'POST',
+        body: {},
+      });
+      assert.deepEqual(f.events, [
+        { name: 'navigate', detail: { view: 'sources' } },
+        { name: 'source-activated', detail: { connectionId: 'live-1' } },
+        {
+          name: 'toast',
+          detail: { message: 'gh-1 name is ready in Connect source.', error: false },
+        },
+      ]);
+      assert.equal(use.disabled, false);
+    },
+  );
+
+  it(
+    'Scenario: Given a viewer or a failing activation, when the connections render or the ' +
+      'activation fails, then a viewer cannot use it and a failure toasts the error only',
+    async () => {
+      const viewer = await integrations({ access: { role: 'viewer', permissions: VIEWER } });
+      assert.equal(viewer.action('gh-1', 'Use in Connect source').disabled, true);
+      assert.equal(viewer.action('gh-1', 'Test').disabled, true);
+      const { f, action } = await integrations(
+        {},
+        {
+          '/api/management/connections/gh-1/activate': () =>
+            response({ error: 'Token expired.' }, { status: 400 }),
+        },
+      );
+      action('gh-1', 'Use in Connect source').click();
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(f.events, [
+        { name: 'toast', detail: { message: 'Token expired.', error: true } },
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given a connection test that succeeds and one that fails, when Test is clicked, ' +
+      'then each toasts its result and the button unlocks again',
+    async () => {
+      let fail = false;
+      const { f, action } = await integrations(
+        {},
+        {
+          '/api/management/connections/jira-1/test': () =>
+            fail ? response({ error: 'Unauthorized.' }, { status: 401 }) : response({ ok: true }),
+        },
+      );
+      const test = action('jira-1', 'Test');
+      test.click();
+      await until(() => toasts(f).length === 1);
+      fail = true;
+      test.click();
+      await until(() => toasts(f).length === 2);
+      assert.deepEqual(toasts(f), [
+        { message: 'jira-1 name connected successfully.', error: false },
+        { message: 'Unauthorized.', error: true },
+      ]);
+      assert.equal(test.disabled, false);
+      assert.deepEqual(
+        plain(
+          f.requests.filter(request => request.url.endsWith('/test')).map(request => request.body),
+        ),
+        [{}, {}],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given the kind filter and the refresh button, when the kind changes or refresh ' +
+      'is clicked, then the list renders again for that kind or the connections reload; no ' +
+      'connection shows the empty state',
+    async () => {
+      const { f } = await integrations();
+      f.$('management-connection-kind').value = 'scm';
+      f.$('management-connection-kind').dispatchEvent(new Event('change'));
+      assert.deepEqual(
+        f
+          .$('management-connections')
+          .querySelectorAll('strong')
+          .map(item => item.textContent),
+        ['gh-1 name', 'gh-2 name'],
+      );
+      const before = f.requests.length;
+      f.$('management-refresh-connections').click();
+      assert.deepEqual(f.since(before), ['/api/management/connections']);
+      await settle(5);
+      const empty = await integrations({ connections: [] });
+      assert.match(
+        empty.f.$('management-connections').textContent,
+        /^Connect the tools your teams use\./,
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a new connection, when the dialog opens, then GitHub App is offered under ' +
+      'Source control with the fallback providers; editing a saved one offers no GitHub App',
+    async () => {
+      const { f, action } = await integrations();
+      f.$('management-add-connection').click();
+      assert.equal(f.$('management-connection-dialog').open, true);
+      assert.equal(f.$('management-connection-title').textContent, 'Add a connection');
+      const groups = f.$('management-connection-provider').children;
+      assert.deepEqual(
+        groups.map(group => [group.label, group.children.map(item => item.value)]),
+        [
+          ['Issue trackers', ['jira', 'azure-boards', 'github-issues']],
+          ['Source control', ['github-app', 'github', 'azure-devops']],
+        ],
+      );
+      assert.equal(f.$('management-connection-provider').value, 'jira');
+      assert.equal(f.$('management-connection-token').required, true);
+      action('jira-1', 'Edit').click();
+      const values = f
+        .$('management-connection-provider')
+        .children.flatMap(group => group.children.map(item => item.value));
+      assert.equal(values.includes('github-app'), false);
+      assert.equal(f.$('management-connection-provider').disabled, true);
+    },
+  );
+
+  async function githubApp(routes) {
+    const { f } = await integrations({}, routes);
+    f.$('management-add-connection').click();
+    f.$('management-connection-provider').value = 'github-app';
+    f.$('management-connection-provider').dispatchEvent(new Event('change'));
+    return f;
+  }
+
+  it(
+    'Scenario: Given GitHub App chosen and the App not configured, when saved, then the dialog ' +
+      'closes and Settings opens at github without a reconnect',
+    async () => {
+      const f = await githubApp({ '/api/github/settings': () => response({ configured: false }) });
+      assert.equal(f.$('management-connection-name-row').hidden, true);
+      assert.equal(f.$('management-connection-token-row').hidden, true);
+      assert.equal(f.$('management-save-connection').textContent, 'Use or configure GitHub App');
+      const before = f.requests.length;
+      f.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => f.events.length === 1);
+      assert.deepEqual(f.since(before), ['/api/github/settings']);
+      assert.deepEqual(f.events, [{ name: 'settings-open', detail: { section: 'github' } }]);
+      assert.equal(f.$('management-connection-dialog').open, false);
+    },
+  );
+
+  it(
+    'Scenario: Given GitHub App chosen and configured, when saved, then it reconnects, shows ' +
+      'Sources and announces the App connection; without a connected App it opens Settings',
+    async () => {
+      const app = [
+        { source: 'GitHub App', connected: false, id: 'stale' },
+        { source: 'GitHub App', id: 'app-1' },
+      ];
+      const f = await githubApp({
+        '/api/github/settings': () => response({ configured: true }),
+        '/api/scm/reconnect': () => response(app),
+      });
+      const before = f.requests.length;
+      f.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(plain(f.requests.slice(before)), [
+        { url: '/api/github/settings', method: 'GET' },
+        { url: '/api/scm/reconnect', method: 'POST', body: { provider: 'github' } },
+      ]);
+      assert.deepEqual(f.events, [
+        { name: 'navigate', detail: { view: 'sources' } },
+        { name: 'source-activated', detail: { connectionId: 'app-1' } },
+        {
+          name: 'toast',
+          detail: { message: 'Connected using the saved GitHub App.', error: false },
+        },
+      ]);
+      const none = await githubApp({
+        '/api/github/settings': () => response({ configured: true }),
+        '/api/scm/reconnect': () => response([{ source: 'GitHub App', connected: false }]),
+      });
+      none.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => none.events.length === 1);
+      assert.deepEqual(none.events, [{ name: 'settings-open', detail: { section: 'github' } }]);
+    },
+  );
+
+  it(
+    'Scenario: Given a new Jira connection, when saved, then the post carries the trimmed ' +
+      'fields and token, the dialog closes, connections reload and a success toast is sent; a ' +
+      'refused save shows its message',
+    async () => {
+      let refuse = false;
+      const { f } = await integrations(
+        {},
+        {
+          '/api/management/connections': ({ init }) => {
+            if (init.method !== 'POST') return response({ connections: [tracker] });
+            return refuse
+              ? response({ error: 'Name taken.' }, { status: 409 })
+              : response({ ok: true });
+          },
+        },
+      );
+      f.$('management-add-connection').click();
+      f.$('management-connection-name').value = '  Team Jira ';
+      const fields = f.$('management-connection-fields').querySelectorAll('input');
+      assert.deepEqual(
+        fields.map(input => [input.name, input.type, input.required]),
+        [
+          ['baseUrl', 'url', true],
+          ['username', 'email', true],
+          ['project', 'text', true],
+          ['issueType', 'text', false],
+          ['closeTransitionId', 'text', false],
+        ],
+      );
+      for (const input of fields) input.value = ` ${input.name}-value `;
+      f.$('management-connection-token').value = ' secret-token ';
+      const before = f.requests.length;
+      f.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(plain(f.requests[before]), {
+        url: '/api/management/connections',
+        method: 'POST',
+        body: {
+          name: 'Team Jira',
+          provider: 'jira',
+          kind: 'tracker',
+          enabled: true,
+          isDefault: false,
+          baseUrl: 'baseUrl-value',
+          username: 'username-value',
+          project: 'project-value',
+          issueType: 'issueType-value',
+          closeTransitionId: 'closeTransitionId-value',
+          token: 'secret-token',
+        },
+      });
+      assert.deepEqual(f.since(before + 1), ['/api/management/connections']);
+      assert.equal(f.$('management-connection-dialog').open, false);
+      assert.equal(f.$('management-connection-token').value, '');
+      assert.deepEqual(toasts(f), [{ message: 'Connection saved.', error: false }]);
+      refuse = true;
+      f.$('management-add-connection').click();
+      f.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => f.$('management-connection-error').textContent === 'Name taken.');
+      assert.equal(f.$('management-connection-dialog').open, true);
+      assert.equal(f.$('management-save-connection').disabled, false);
+      assert.equal(toasts(f).length, 1);
+    },
+  );
+
+  it(
+    'Scenario: Given an analyst, when Add connection is clicked or the form is submitted, then ' +
+      'no dialog opens and nothing is posted',
+    async () => {
+      const { f } = await integrations({ access: { role: 'analyst', permissions: ANALYST } });
+      f.$('management-add-connection').click();
+      assert.equal(f.$('management-connection-dialog').open, undefined);
+      // A provider is chosen, so only the permission check stands between the submit and a post.
+      f.$('management-connection-provider').value = 'jira';
+      const before = f.requests.length;
+      f.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await settle(5);
+      assert.deepEqual(f.since(before), []);
+      assert.equal(f.$('management-connection-error').textContent, '');
+    },
+  );
+});
