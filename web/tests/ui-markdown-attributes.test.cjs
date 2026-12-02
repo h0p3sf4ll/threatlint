@@ -1239,3 +1239,129 @@ describe('Feature: the size of the text untrusted Markdown renders', () => {
     assert.ok(TEXT_FLOOR <= least);
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// Nesting depth
+// ---------------------------------------------------------------------------------------------
+
+/*
+ * How deep untrusted Markdown nests below its container. The fake DOM lays nothing out, so these
+ * rows say how many levels reach the DOM; the rendering proof's depth rows show the effect in
+ * Chromium, where about 160 to 200 nested block elements crash the tab.
+ */
+const nest = (open, close, times, text) => `${open.repeat(times)}${text}${close.repeat(times)}`;
+
+/** The deepest element below container, counted iteratively: a child of container is level 1. */
+function depthBelow(container) {
+  let deepest = 0;
+  const stack = [[container, 0]];
+  while (stack.length) {
+    const [node, level] = stack.pop();
+    deepest = Math.max(deepest, level);
+    for (const child of node.children) stack.push([child, level + 1]);
+  }
+  return deepest;
+}
+
+/** A rendered fragment as markup, read from the fake DOM's tree (innerHTML keeps only the write). */
+function treeMarkup(node) {
+  return node.childNodes
+    .map(child => {
+      if (child.nodeType === 3)
+        return child.textContent.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+      const attributes = [
+        ...(child.className ? [['class', child.className]] : []),
+        ...child.attributes,
+      ];
+      const written = attributes.map(([name, value]) => ` ${name}="${value}"`).join('');
+      return `<${child.localName}${written}>${treeMarkup(child)}</${child.localName}>`;
+    })
+    .join('');
+}
+
+// Honest Markdown that nests: what a report or an answer really writes. Each row is [given,
+// Markdown, the markup both entry points render], and stays byte for byte the same.
+const HONEST_NESTING = [
+  [
+    'a list nested 8 levels with a code span and a link in its innermost item',
+    [
+      ...Array.from({ length: 7 }, (_, level) => `${'  '.repeat(level)}- level ${level + 1}`),
+      '              - level 8 with `code` and [a link](https://docs.example.test/fix)',
+    ].join('\n'),
+    [
+      '<ul>',
+      ...Array.from({ length: 7 }, (_, level) => `<li>level ${level + 1}<ul>`),
+      '<li>level 8 with <code>code</code> and <a href="https://docs.example.test/fix" target="_blank" rel="noopener noreferrer">a link</a></li>',
+      ...Array.from({ length: 7 }, () => '</ul>\n</li>'),
+      '</ul>',
+      '',
+    ].join('\n'),
+  ],
+  [
+    'a table inside a quote inside a list item',
+    '- item\n\n  > | a | b |\n  > | - | - |\n  > | 1 | 2 |\n',
+    [
+      '<ul>',
+      '<li><p>item</p>',
+      '<blockquote>',
+      '<table>',
+      '<thead>',
+      '<tr>',
+      '<th>a</th>',
+      '<th>b</th>',
+      '</tr>',
+      '</thead>',
+      '<tbody><tr>',
+      '<td>1</td>',
+      '<td>2</td>',
+      '</tr>',
+      '</tbody></table>',
+      '</blockquote>',
+      '</li>',
+      '</ul>',
+      '',
+    ].join('\n'),
+  ],
+  [
+    'a fenced block inside a quote nested 5 levels',
+    ['```js', 'const x = 1;', '```'].map(line => `${'> '.repeat(5)}${line}`).join('\n'),
+    [
+      ...Array.from({ length: 5 }, () => '<blockquote>'),
+      '<pre><code class="language-js">const x = 1;',
+      '</code></pre>',
+      ...Array.from({ length: 5 }, () => '</blockquote>'),
+      '',
+    ].join('\n'),
+  ],
+];
+
+describe('Feature: how deep untrusted Markdown nests below its container', () => {
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given a quote nested 200 levels and raw div nested 200 deep, when ${entry} renders them, then every level reaches the DOM and the word stays`, () => {
+      // Defect, pinned as it is today: about 160 to 200 nested block elements crash the browser tab.
+      const { render } = markdownPage();
+      const quote = render(entry, `${'> '.repeat(200)}word`);
+      assert.equal(depthBelow(quote), 201, 'blockquote x200 and its paragraph');
+      assert.equal(quote.textContent.trim(), 'word');
+      const div = render(entry, nest('<div>', '</div>', 200, 'word'));
+      assert.equal(depthBelow(div), 200);
+      assert.equal(div.textContent.trim(), 'word');
+    });
+
+    it(`Scenario: Given big nested 10 deep, when ${entry} renders it, then all ten big elements reach the DOM with the word`, () => {
+      // Defect, pinned as it is today: each big draws its text larger than its parent's, so a
+      // nested run blows a sentence up to the browser's largest size.
+      const { render } = markdownPage();
+      const container = render(entry, `<p>${nest('<big>', '</big>', 10, 'word')}</p>`);
+      assert.equal(container.querySelectorAll('big').length, 10);
+      assert.equal(container.textContent.trim(), 'word');
+    });
+
+    it(`Scenario: Given honest Markdown that nests (a list 8 levels deep, a table in a quote in a list item, a fence in a quote 5 levels deep), when ${entry} renders it, then the DOM holds exactly the markup HONEST_NESTING gives`, () => {
+      const { render } = markdownPage();
+      for (const [given, text, markup] of HONEST_NESTING) {
+        assert.equal(treeMarkup(render(entry, text)), markup, given);
+      }
+    });
+  }
+});

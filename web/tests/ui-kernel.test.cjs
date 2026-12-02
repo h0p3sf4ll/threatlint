@@ -268,6 +268,32 @@ describe('Feature: Markdown has one implementation and two named entry points', 
     assert.equal(kernel.renderChatMarkdown.length, 2);
   });
 
+  for (const entry of ['renderReportMarkdown', 'renderChatMarkdown']) {
+    it(`Scenario: Given a marked whose parse throws RangeError, or a DOMPurify whose sanitize throws, when ${entry} renders, then the error escapes to its caller`, () => {
+      // Defect, pinned as it is today: "> " repeated 6000 times makes marked overflow its stack,
+      // and the kernel lets the error escape. A stand-in throws: a real overflow's depth differs
+      // by platform and Node version.
+      const parsing = libraries();
+      parsing.marked.parse = () => {
+        throw new RangeError('Maximum call stack size exceeded');
+      };
+      const parsed = page({ markdown: parsing, allowInnerHTML: true });
+      assert.throws(
+        () => parsed.kernel[entry](parsed.document.createElement('div'), 'quote'),
+        RangeError,
+      );
+      const sanitizing = libraries();
+      sanitizing.DOMPurify.sanitize = () => {
+        throw new TypeError('the sanitizer failed');
+      };
+      const sanitized = page({ markdown: sanitizing, allowInnerHTML: true });
+      assert.throws(
+        () => sanitized.kernel[entry](sanitized.document.createElement('div'), 'quote'),
+        /the sanitizer failed/,
+      );
+    });
+  }
+
   it('Scenario: Given marked and DOMPurify installed after ui-kernel.js loaded, when Markdown renders, then it uses them', () => {
     const { document, window, context, kernel } = page({ allowInnerHTML: true });
     const markdown = libraries();
