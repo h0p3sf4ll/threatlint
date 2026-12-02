@@ -434,6 +434,86 @@ function compareChildren(before, after, where, out) {
   }
 }
 
+// Above this many table cells two lists are paired by position instead (a list that long is not a
+// page's children or its requests).
+const ALIGN_LIMIT = 25_000_000;
+
+/**
+ * Pairs the items of two lists in order, so an item one side adds or drops is one unpaired entry
+ * and everything after it still meets its twin: first by strong key, as a longest common
+ * subsequence, then, inside each gap between two such pairs, the items left over by weak key, in
+ * order (an element whose id changed pairs with its old self by tag). Pure. Returns [[i, j]] in
+ * list order, with null for an item only one side has. compare.cjs uses it for the rendered tree,
+ * the text lines and the asset and request lists.
+ */
+function align(left, right, strong, weak = strong) {
+  const a = left.map(strong);
+  const b = right.map(strong);
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
+  }
+  const n = endA - start;
+  const m = endB - start;
+  const pairs = [];
+  for (let index = 0; index < start; index++) pairs.push([index, index]);
+  if (n * m > ALIGN_LIMIT) {
+    for (let index = 0; index < Math.max(n, m); index++) {
+      pairs.push([index < n ? start + index : null, index < m ? start + index : null]);
+    }
+  } else {
+    // table[i][j]: the longest common subsequence of a[start + i..] and b[start + j..].
+    const table = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        table[i][j] =
+          a[start + i] === b[start + j]
+            ? table[i + 1][j + 1] + 1
+            : Math.max(table[i + 1][j], table[i][j + 1]);
+      }
+    }
+    let gapA = [];
+    let gapB = [];
+    const flush = () => {
+      let next = 0;
+      for (const x of gapA) {
+        let found = -1;
+        for (let k = next; k < gapB.length && found === -1; k++) {
+          if (weak(left[x]) === weak(right[gapB[k]])) found = k;
+        }
+        if (found === -1) {
+          pairs.push([x, null]);
+          continue;
+        }
+        while (next < found) pairs.push([null, gapB[next++]]);
+        pairs.push([x, gapB[next++]]);
+      }
+      while (next < gapB.length) pairs.push([null, gapB[next++]]);
+      gapA = [];
+      gapB = [];
+    };
+    let i = 0;
+    let j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && a[start + i] === b[start + j]) {
+        flush();
+        pairs.push([start + i++, start + j++]);
+      } else if (j >= m || (i < n && table[i + 1][j] >= table[i][j + 1])) {
+        gapA.push(start + i++);
+      } else {
+        gapB.push(start + j++);
+      }
+    }
+    flush();
+  }
+  for (let index = 0; index < a.length - endA; index++) pairs.push([endA + index, endB + index]);
+  return pairs;
+}
+
 /** { differences: [{ what, path, before, after }], sites: [{ path, gap, kind }] }. */
 function compareTrees(before, after) {
   const out = { differences: [], sites: [] };
@@ -445,4 +525,13 @@ function compareMarkup(before, after) {
   return compareTrees(parseMarkup(before), parseMarkup(after));
 }
 
-module.exports = { parseMarkup, compareTrees, compareMarkup, BLOCK, UNRENDERED, CONTAINER, EXACT };
+module.exports = {
+  parseMarkup,
+  compareTrees,
+  compareMarkup,
+  align,
+  BLOCK,
+  UNRENDERED,
+  CONTAINER,
+  EXACT,
+};

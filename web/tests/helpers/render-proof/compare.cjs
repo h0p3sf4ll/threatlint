@@ -87,48 +87,106 @@ function pruneTree(node, assets) {
   return [tag, attributes, state, kept];
 }
 
-/** The first index where two arrays differ, with both values, or null. */
-function firstDifference(left, right) {
-  const length = Math.max(left.length, right.length);
-  for (let index = 0; index < length; index++) {
-    if (JSON.stringify(left[index]) !== JSON.stringify(right[index])) {
-      return { index, base: left[index], head: right[index] };
-    }
-  }
-  return null;
+// How many differences of one section and render the proof lists; the count covers every one.
+const LISTED = 20;
+
+/**
+ * Every difference of one section and render, bounded: null when there is none, else { count,
+ * first: the first LISTED, more: how many were cut } (more only when some were), so a declared
+ * difference never hides an undeclared one behind it.
+ */
+function bounded(list) {
+  if (!list.length) return null;
+  const detail = { count: list.length, first: list.slice(0, LISTED) };
+  if (list.length > LISTED) detail.more = list.length - LISTED;
+  return detail;
 }
 
-/** The path to the first difference between two rendered DOM trees, or null. */
-function treeDifference(left, right, where = 'html') {
-  if (typeof left === 'string' || typeof right === 'string') {
-    return left === right ? null : { where, base: left, head: right };
-  }
+/** Each item only one list has, paired in order (markup.align): [{ base, head }], null opposite. */
+function listDifferences(left, right) {
+  return markup
+    .align(left, right, item => JSON.stringify(item))
+    .filter(([i, j]) => i === null || j === null)
+    .map(([i, j]) => ({ base: i === null ? null : left[i], head: j === null ? null : right[j] }));
+}
+
+const nodeTag = node => (Array.isArray(node) ? node[0] : '#text');
+function nodeId(node) {
+  const id = Array.isArray(node) ? node[1].find(([name]) => name === 'id') : undefined;
+  return id ? id[1] : '';
+}
+/** A node as a difference names it: its text, or <tag#id> (never a whole subtree). */
+const shown = node =>
+  Array.isArray(node) ? `<${node[0]}${nodeId(node) && `#${nodeId(node)}`}>` : node;
+
+/**
+ * Every difference between two rendered DOM trees, each { where, base, head }: a changed tag (not
+ * looked into further), attributes or state (the children are still compared), changed text, and
+ * a child only one side has (base or head null; the children are paired by tag and id, then by
+ * tag, so everything after an added or removed child is still compared with its twin).
+ */
+function treeDifferences(left, right, where = 'html', out = []) {
   if (!Array.isArray(left) || !Array.isArray(right)) {
-    return left === right ? null : { where, base: left, head: right };
+    if (left !== right) out.push({ where, base: shown(left), head: shown(right) });
+    return out;
   }
   const [tag, attributes, state, children] = left;
   const [headTag, headAttributes, headState, headChildren] = right;
-  if (tag !== headTag) return { where, base: tag, head: headTag };
+  if (tag !== headTag) {
+    out.push({ where, base: tag, head: headTag });
+    return out;
+  }
   if (JSON.stringify(attributes) !== JSON.stringify(headAttributes)) {
-    return { where: `${where} attributes`, base: attributes, head: headAttributes };
+    out.push({ where: `${where} attributes`, base: attributes, head: headAttributes });
   }
   if (JSON.stringify(state) !== JSON.stringify(headState)) {
-    return { where: `${where} state`, base: state, head: headState };
+    out.push({ where: `${where} state`, base: state, head: headState });
   }
-  const length = Math.max(children.length, headChildren.length);
-  for (let index = 0; index < length; index++) {
-    const child = children[index];
-    const label = Array.isArray(child) ? child[0] : '#text';
-    const found = treeDifference(child, headChildren[index], `${where} > ${label}[${index}]`);
-    if (found) return found;
+  const pairs = markup.align(children, headChildren, n => `${nodeTag(n)}#${nodeId(n)}`, nodeTag);
+  for (const [i, j] of pairs) {
+    if (j === null) {
+      const child = children[i];
+      out.push({ where: `${where} > ${nodeTag(child)}[${i}]`, base: shown(child), head: null });
+    } else if (i === null) {
+      const child = headChildren[j];
+      out.push({
+        where: `${where} > ${nodeTag(child)}[${j} in head]`,
+        base: null,
+        head: shown(child),
+      });
+    } else {
+      treeDifferences(
+        children[i],
+        headChildren[j],
+        `${where} > ${nodeTag(children[i])}[${i}]`,
+        out,
+      );
+    }
   }
-  return null;
+  return out;
 }
 
-function textDifference(left, right) {
-  if (left === right) return null;
-  const found = firstDifference(left.split('\n'), right.split('\n'));
-  return { line: found.index + 1, base: found.base ?? null, head: found.head ?? null };
+/**
+ * Every differing line of two texts: a changed line { line, base, head }, a line only base has
+ * { line, base, head: null } and one only head has { headLine, base: null, head } (lines paired by
+ * markup.align, so one added line shifts nothing after it).
+ */
+function textDifferences(left, right) {
+  if (left === right) return [];
+  const a = left.split('\n');
+  const b = right.split('\n');
+  const out = [];
+  for (const [i, j] of markup.align(
+    a,
+    b,
+    line => line,
+    () => '',
+  )) {
+    if (i === null) out.push({ headLine: j + 1, base: null, head: b[j] });
+    else if (j === null) out.push({ line: i + 1, base: a[i], head: null });
+    else if (a[i] !== b[j]) out.push({ line: i + 1, base: a[i], head: b[j] });
+  }
+  return out;
 }
 
 /**
@@ -186,7 +244,9 @@ function styleDifferences(left, right, allowed = parseAllowCustomProperties()) {
  * excuses scripts and stylesheets a step adds or removes on purpose, in the asset lists, the
  * request log and the rendered tree alike. allowCustomProperties ('+--x', '---y') excuses custom
  * properties a step adds to or drops from the stylesheets on purpose, in the computed styles only.
- * Returns { same, differences: [{ key, section, detail }] }.
+ * Returns { same, differences: [{ key, section, detail }] }: one entry per section and render,
+ * whose detail lists every difference of that section, bounded (bounded()), except the
+ * screenshot's, which is the two hashes.
  */
 function compareReports(base, head, { allowAssets = [], allowCustomProperties = [] } = {}) {
   const { added, removed } = parseAllowAssets(allowAssets);
@@ -207,9 +267,11 @@ function compareReports(base, head, { allowAssets = [], allowCustomProperties = 
     for (const kind of ['scripts', 'stylesheets']) {
       push(
         'assets',
-        firstDifference(
-          withoutAssets(a.assets[kind], removed),
-          withoutAssets(b.assets[kind], added),
+        bounded(
+          listDifferences(
+            withoutAssets(a.assets[kind], removed),
+            withoutAssets(b.assets[kind], added),
+          ),
         ),
       );
     }
@@ -217,26 +279,32 @@ function compareReports(base, head, { allowAssets = [], allowCustomProperties = 
     // order in which they are initiated is not fixed (answers are still fulfilled in order).
     push(
       'requests',
-      firstDifference(
-        withoutRequests(a.requests, removed).sort(),
-        withoutRequests(b.requests, added).sort(),
+      bounded(
+        listDifferences(
+          withoutRequests(a.requests, removed).sort(),
+          withoutRequests(b.requests, added).sort(),
+        ),
       ),
     );
-    push('socket', firstDifference(a.socket, b.socket));
-    push('dom', treeDifference(pruneTree(a.tree, removed), pruneTree(b.tree, added)));
-    push('text', textDifference(a.text, b.text));
-    const styles = styleDifferences(a.styles, b.styles, customProperties);
-    if (styles.length) push('styles', { count: styles.length, first: styles.slice(0, 5) });
+    push('socket', bounded(listDifferences(a.socket, b.socket)));
+    push('dom', bounded(treeDifferences(pruneTree(a.tree, removed), pruneTree(b.tree, added))));
+    push('text', bounded(textDifferences(a.text, b.text)));
+    push('styles', bounded(styleDifferences(a.styles, b.styles, customProperties)));
     if (a.screenshot !== b.screenshot)
       push('screenshot', { base: a.screenshot, head: b.screenshot });
-    push('pageErrors', firstDifference(a.pageErrors, b.pageErrors));
+    push('pageErrors', bounded(listDifferences(a.pageErrors, b.pageErrors)));
     // The pass with everything hidden laid out (run.cjs): whitespace in content not shown at load.
     if (a.revealed || b.revealed) {
       push(
         'revealed dom',
-        treeDifference(pruneTree(a.revealed?.tree, removed), pruneTree(b.revealed?.tree, added)),
+        bounded(
+          treeDifferences(pruneTree(a.revealed?.tree, removed), pruneTree(b.revealed?.tree, added)),
+        ),
       );
-      push('revealed text', textDifference(a.revealed?.text ?? '', b.revealed?.text ?? ''));
+      push(
+        'revealed text',
+        bounded(textDifferences(a.revealed?.text ?? '', b.revealed?.text ?? '')),
+      );
     }
   }
   return { same: differences.length === 0, differences };
@@ -394,6 +462,8 @@ module.exports = {
   invariantProblems,
   widthsFromStylesheets,
   colourSchemeProblem,
-  treeDifference,
+  treeDifferences,
+  textDifferences,
   styleDifferences,
+  LISTED,
 };

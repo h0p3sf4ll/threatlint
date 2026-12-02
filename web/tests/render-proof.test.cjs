@@ -438,6 +438,107 @@ describe('Feature: the rendering proof compares two revisions section by section
     assert.equal(compare.compareReports([report('a')], [report('a')]).same, true);
   });
 
+  it('Scenario: Given a head with a declared class change and an undeclared id change in a later sibling, and two changed text lines, when compared then the dom section lists both differences and the text section both lines', () => {
+    const page = (className, id, text) =>
+      report('a', {
+        tree: [
+          'html',
+          [],
+          {},
+          [
+            [
+              'body',
+              [],
+              {},
+              [
+                ['p', [['class', className]], {}, ['one']],
+                ['div', [['id', id]], {}, ['two']],
+              ],
+            ],
+          ],
+        ],
+        text,
+      });
+    const result = compare.compareReports(
+      [page('lead', 'detail-footer', 'one\ntwo\nthree')],
+      [page('lead moved', 'renamed', 'one!\ntwo\nthree!')],
+    );
+    const dom = result.differences.find(entry => entry.section === 'dom').detail;
+    assert.deepEqual(dom, {
+      count: 2,
+      first: [
+        {
+          where: 'html > body[0] > p[0] attributes',
+          base: [['class', 'lead']],
+          head: [['class', 'lead moved']],
+        },
+        {
+          where: 'html > body[0] > div[1] attributes',
+          base: [['id', 'detail-footer']],
+          head: [['id', 'renamed']],
+        },
+      ],
+    });
+    const text = result.differences.find(entry => entry.section === 'text').detail;
+    assert.deepEqual(text, {
+      count: 2,
+      first: [
+        { line: 1, base: 'one', head: 'one!' },
+        { line: 3, base: 'three', head: 'three!' },
+      ],
+    });
+  });
+
+  it('Scenario: Given an element added among siblings, an extra request and a lost script when compared then each is one added or removed entry, and a changed sibling after the added element is still compared', () => {
+    const list = items => report('a', { tree: ['html', [], {}, [['ul', [], {}, items]]] });
+    const li = text => ['li', [], {}, [text]];
+    const result = compare.compareReports(
+      [
+        list([li('a'), li('b'), li('c')]),
+        report('b', {
+          requests: ['GET /', 'GET /app.js'],
+          assets: { scripts: ['/a.js', '/b.js'], stylesheets: [] },
+        }),
+      ],
+      [
+        list([li('a'), ['span', [['id', 'new']], {}, []], li('b'), li('c!')]),
+        report('b', {
+          requests: ['GET /', 'GET /api/x', 'GET /app.js'],
+          assets: { scripts: ['/b.js'], stylesheets: [] },
+        }),
+      ],
+    );
+    const detail = section => result.differences.find(entry => entry.section === section).detail;
+    assert.deepEqual(detail('dom').first, [
+      { where: 'html > ul[0] > span[1 in head]', base: null, head: '<span#new>' },
+      { where: 'html > ul[0] > li[2] > #text[0]', base: 'c', head: 'c!' },
+    ]);
+    assert.deepEqual(detail('requests'), {
+      count: 1,
+      first: [{ base: null, head: 'GET /api/x' }],
+    });
+    assert.deepEqual(detail('assets'), { count: 1, first: [{ base: '/a.js', head: null }] });
+  });
+
+  it('Scenario: Given more differences in one section than the proof lists when compared then it lists the first ones, counts them all and says how many more there are', () => {
+    const lines = count => Array.from({ length: count }, (_, index) => `line ${index}`);
+    const result = compare.compareReports(
+      [report('a', { text: lines(30).join('\n') })],
+      [
+        report('a', {
+          text: lines(30)
+            .map(line => `${line}!`)
+            .join('\n'),
+        }),
+      ],
+    );
+    const { detail } = result.differences[0];
+    assert.equal(detail.count, 30);
+    assert.equal(detail.first.length, compare.LISTED);
+    assert.equal(detail.more, 30 - compare.LISTED);
+    assert.deepEqual(detail.first[0], { line: 1, base: 'line 0', head: 'line 0!' });
+  });
+
   it('Scenario: Given reports that list elements never laid out when they are gathered then each path is listed once, sorted', () => {
     assert.deepEqual(
       compare.notLaidOut([

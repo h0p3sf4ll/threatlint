@@ -759,9 +759,19 @@ function print(summary) {
     }
   }
   for (const difference of summary.differences || []) {
+    const { detail } = difference;
+    if (!Array.isArray(detail?.first)) {
+      lines.push(
+        `  differs: ${difference.key} [${difference.section}] ${JSON.stringify(detail).slice(0, 400)}`,
+      );
+      continue;
+    }
+    // Every difference of the section, one line each, as compare.cjs bounded() lists them.
     lines.push(
-      `  differs: ${difference.key} [${difference.section}] ${JSON.stringify(difference.detail).slice(0, 400)}`,
+      `  differs: ${difference.key} [${difference.section}] ${detail.count} difference(s)`,
     );
+    for (const entry of detail.first) lines.push(`    ${JSON.stringify(entry).slice(0, 400)}`);
+    if (detail.more) lines.push(`    ... and ${detail.more} more`);
   }
   for (const [file, page] of Object.entries(summary.markup || {})) {
     lines.push(
