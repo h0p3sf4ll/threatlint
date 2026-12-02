@@ -1,4 +1,7 @@
-/* Security platform views extend the existing Workbench tokens. */
+/*
+ * Security platform views extend the existing Workbench tokens. Cascade: unlayered, loaded after
+ * styles.css and login.css and before controls.css (see the top of styles.css).
+ */
 body[data-experience="guided"] .advanced-only {
   display: none;
 }

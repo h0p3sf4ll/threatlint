@@ -1,3 +1,10 @@
+/*
+ * The sign-in page's own styles and tokens (on .login-page), plus the hosted Workbench's profile
+ * chip and sign-out (.web-profile, .web-signout, body.web-workbench). login.html loads this sheet
+ * alone, so it forces [hidden] and resets motion itself. On the Workbench it is unlayered and
+ * loaded after styles.css and before platform.css (see the top of styles.css); no Workbench
+ * element has .login-page, so the token overrides below match nothing there.
+ */
 .login-page {
   color-scheme: dark;
   --bg: #101617;

@@ -1,4 +1,10 @@
-/* Shared controls for browser and desktop. Keep spacing independent of workflow modules. */
+/*
+ * Shared controls for browser and desktop. Keep spacing independent of workflow modules.
+ * Cascade: unlayered and loaded last (see the top of styles.css), so these rules win over every
+ * rule in styles.css's @layer app, however specific: the .button padding and the button-row
+ * gaps here override, for example, .reader-actions .button and .input-row .button there.
+ * [hidden] is forced so that no component display rule reveals a hidden element.
+ */
 [hidden] {
   display: none !important;
 }

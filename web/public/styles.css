@@ -1,4 +1,21 @@
-/* App styles live in one cascade layer so the unlayered utilities at the end always win, without forced priority. */
+/*
+ * The cascade of the Workbench, as it is (index.html loads styles.css, login.css, platform.css
+ * and controls.css, in that order; login.html loads login.css alone):
+ *
+ * 1. @layer app below: tokens, base and most component rules. Every unlayered rule beats every
+ *    rule in this layer, whatever the specificity.
+ * 2. Unlayered, later sheet wins at equal specificity: the rest of this file (from the hiding
+ *    utility to the end: settings, finding review, Sidekick, review source, management), then
+ *    login.css (on the Workbench only its .web-profile, .web-signout and body.web-workbench
+ *    rules match), then platform.css, then controls.css.
+ *
+ * !important appears only in unlayered rules; inside @layer app it would outrank every unlayered
+ * rule, so never put it there. It forces hiding: .hidden and [hidden] here, [hidden] in
+ * controls.css and .login-page [hidden] in login.css (no component display rule may reveal a
+ * hidden element), .review-source [hidden] and .settings-sections > [hidden]; the Sidekick print
+ * rules (body.sk-printing); and a few spacing and border overrides in the unlayered part.
+ * ui-markup-styles-css-invariants.test.cjs pins the layer, the order and every !important.
+ */
 @layer app {
   :root {
     color-scheme: dark;
@@ -5337,7 +5354,11 @@
   }
 }
 
-/* Utilities: unlayered, so they override any layered rule regardless of specificity. */
+/*
+ * Unlayered from here to the end of the file: the forced hiding utility, the reduced-motion reset,
+ * then feature rules. Each beats any rule in @layer app regardless of specificity, and loses to
+ * an equally specific rule in login.css, platform.css or controls.css.
+ */
 .hidden,
 [hidden] {
   display: none !important;
