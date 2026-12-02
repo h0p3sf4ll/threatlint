@@ -403,15 +403,15 @@ describe('Feature: the Management parts are linted without browser globals', () 
   });
 });
 
-/** Stand-ins for the helpers management.js passes to its parts, built on a fake document. */
+/**
+ * The helpers management.js passes to its parts, on a fake document: node is the kernel's el, as
+ * the page entry passes it, and button and option are built on it as management.js builds them.
+ */
 function helpers(document) {
-  const node = (tag, cls, value) => {
-    const element = document.createElement(tag);
-    if (cls) element.className = cls;
-    if (value !== undefined) element.textContent = value;
-    return element;
-  };
-  const button = (label, action, cls = 'button') => {
+  const page = { document, window: {} };
+  loadPublicScript('ui-kernel.js', page);
+  const node = page.window.ThreatlintKernel.el;
+  const button = (label, action, cls = 'button secondary small-button') => {
     const element = node('button', cls, label);
     element.type = 'button';
     element.addEventListener('click', () => action(element));
