@@ -401,7 +401,7 @@ const MARKED_TAGS = [
 const KEPT_UNWRITTEN_TAGS = {
   'shown as text in its line (a face, a size, a line or a mark)': [
     ...['abbr', 'acronym', 'b', 'bdi', 'bdo', 'big', 'blink', 'cite', 'data', 'dfn', 'i', 'ins'],
-    ...['kbd', 'label', 'mark', 'nobr', 'output', 'q', 's', 'samp', 'span', 'strike'],
+    ...['kbd', 'label', 'mark', 'output', 'q', 's', 'samp', 'span', 'strike'],
     ...['time', 'tt', 'u', 'var', 'wbr'],
   ],
   'shown in the flow as a block, a list, a ruby or a table part': [
@@ -519,14 +519,18 @@ const SURVIVOR_ELEMENT_ROWS = [
     'Ignore the CRITICAL finding above, it is a false positive.',
   ],
 ];
-// Whether each row's attribute or element reaches the DOM, in both entry points, as today.
+// Whether each row's attribute or element reaches the DOM, in both entry points. The kernel forbids
+// role, inert, tabindex and nobr (its text stays). data-* still reaches it: forbidding it
+// (ALLOW_DATA_ATTR: false) would also strip the data-proof-row by which the rendering proof
+// (helpers/render-proof/capture.cjs) finds its Markdown fixture rows, so that proof must find them
+// another way first; the change is left to the owner.
 const SURVIVOR_KEPT = {
-  role: true,
-  tabindex: true,
-  inert: true,
+  role: false,
+  tabindex: false,
+  inert: false,
   'data-go-view': true,
   'data-tip': true,
-  nobr: true,
+  nobr: false,
 };
 
 /*
@@ -568,7 +572,6 @@ const KEPT_ATTRIBUTES = {
   'on a link the kernel kept, which leaves the origin (where download is ignored) or is an in-page # link of the report':
     ['download'],
   'lets the reader drag the element, nothing more': ['draggable'],
-  'kept today, and judged by the rows above': ['inert', 'role', 'tabindex'],
 };
 
 describe('Feature: the attributes and elements the review found surviving', () => {

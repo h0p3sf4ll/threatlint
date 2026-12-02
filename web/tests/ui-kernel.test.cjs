@@ -51,6 +51,7 @@ const SANITIZE_CONFIG = {
     'small',
     'sub',
     'sup',
+    'nobr',
   ],
   FORBID_ATTR: [
     'style',
@@ -65,6 +66,9 @@ const SANITIZE_CONFIG = {
     'headers',
     'color',
     'bgcolor',
+    'role',
+    'inert',
+    'tabindex',
   ],
   ALLOW_ARIA_ATTR: false,
   SANITIZE_NAMED_PROPS: true,
