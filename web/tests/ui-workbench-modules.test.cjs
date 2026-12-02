@@ -42,8 +42,21 @@ function fakes(document, state, answers = {}) {
     toast: message => calls.toasts.push(message),
     button: () => document.createElement('button'),
     cachePreferences: () => calls.writes.push('cachePreferences'),
+    repoName: path => path.split('/').pop(),
+    servicenowReady: () => false,
   };
   return { calls, shell };
+}
+
+/** env over the module's page: its kernel, a refusing confirm and a recording setTimeout. */
+function envFor(loaded, calls) {
+  const confirm = () => false;
+  return {
+    document: loaded.document,
+    window: { ThreatlintKernel: loaded.kernel, confirm },
+    confirm,
+    setTimeout: (callback, delay) => calls.writes.push(`setTimeout ${delay}`),
+  };
 }
 
 const freshState = () => ({
@@ -79,6 +92,24 @@ const MODULES = [
       ['snow-read-parameters', 'click'],
     ],
   },
+  {
+    file: 'workbench-false-positives.js',
+    namespace: 'ThreatlintWorkbenchFalsePositives',
+    factory: 'createFalsePositives',
+    returns: ['openFalsePositiveActions', 'tuneSourceScanner', 'wireFalsePositiveActions'],
+    wire: 'wireFalsePositiveActions',
+    wired: [
+      ['fp-close-avit', 'click'],
+      ['fp-semgrep-find', 'click'],
+      ['fp-ignore-semgrep', 'click'],
+      ['fp-action-form', 'submit'],
+      ['fp-semgrep-rule', 'input'],
+      ['fp-semgrep-repo', 'input'],
+      ['fp-semgrep-path', 'input'],
+      ['fp-semgrep-line', 'input'],
+      ['fp-semgrep-deployment', 'input'],
+    ],
+  },
 ];
 
 for (const spec of MODULES) {
@@ -86,8 +117,7 @@ for (const spec of MODULES) {
     const make = (state = freshState(), answers = {}) => {
       const loaded = loadModule(spec.file, spec.namespace, spec.factory);
       const { calls, shell } = fakes(loaded.document, state, answers);
-      const env = { window: { ThreatlintKernel: loaded.kernel }, confirm: () => false };
-      return { instance: loaded.create(env, shell), calls, state };
+      return { instance: loaded.create(envFor(loaded, calls), shell), calls, state };
     };
 
     it(
