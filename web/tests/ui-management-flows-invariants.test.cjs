@@ -1719,3 +1719,114 @@ describe('Feature: the ServiceNow AVIT browser loads, pages, refuses and suggest
     },
   );
 });
+
+describe('Feature: Sync reads ticket status page by page', () => {
+  const SYNC = '/api/management/findings/sync';
+  const syncs = f => f.requests.filter(request => request.url === SYNC);
+
+  it(
+    'Scenario: Given a tracker that always has another page, when Sync runs, then it stops ' +
+      'after 100 pages, says more tickets remain, and reloads the inbox',
+    async () => {
+      const f = page({
+        routes: { [SYNC]: () => response({ findings: [{}], nextCursor: 'next', total: 500 }) },
+      });
+      await f.ready();
+      f.$('management-sync').click();
+      await until(() => /Sync finished/.test(f.$('management-sync-status').textContent), 2000);
+      assert.equal(syncs(f).length, 100);
+      assert.deepEqual(plain(syncs(f)[0].body), {});
+      assert.deepEqual(plain(syncs(f)[1].body), { cursor: 'next' });
+      assert.equal(f.requests.at(-1).url, '/api/management/findings');
+      assert.equal(
+        f.$('management-sync-status').textContent,
+        'Sync finished with 1 ticket requiring attention. Successful updates are shown.',
+      );
+      assert.equal(
+        f.$('management-findings-error').textContent,
+        'Sync: More tickets remain. Run sync again to continue.',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given pages that skip read-only ServiceNow records and report ticket errors, ' +
+      'when Sync runs for one tracker, then the largest skip count is reported once and every ' +
+      'error is listed',
+    async () => {
+      const pages = [
+        { findings: [{}, {}], skippedReadOnly: 2, nextCursor: 'a', total: 5 },
+        {
+          findings: [{}],
+          skippedReadOnly: 5,
+          nextCursor: 'b',
+          errors: [{ id: 'SEC-1', error: 'Gone' }],
+        },
+        { findings: [], skippedReadOnly: 3, errors: [{ error: 'Denied' }, { id: 'SEC-3' }] },
+      ];
+      const held = deferred();
+      const f = page({
+        routes: {
+          [SYNC]: ({ requests }) => {
+            const index = requests.filter(request => request.url === SYNC).length - 1;
+            const answer = response(pages[index]);
+            return index === 1 ? held.promise.then(() => answer) : answer;
+          },
+        },
+      });
+      await f.ready();
+      f.$('management-tracker-filter').value = 'jira-1';
+      f.$('management-sync').click();
+      assert.equal(f.$('management-sync').disabled, true);
+      await until(() => syncs(f).length === 2);
+      assert.equal(f.$('management-sync-status').textContent, 'Synced 2 tickets of 5…');
+      held.resolve();
+      await until(() => !f.$('management-sync').disabled);
+      assert.deepEqual(
+        syncs(f).map(request => plain(request.body)),
+        [
+          { connectionId: 'jira-1' },
+          { connectionId: 'jira-1', cursor: 'a' },
+          { connectionId: 'jira-1', cursor: 'b' },
+        ],
+      );
+      assert.equal(
+        f.$('management-sync-status').textContent,
+        'Sync finished with 3 tickets requiring attention. Successful updates are shown. 5 ' +
+          'ServiceNow AVIT records are refreshed with Pull issues.',
+      );
+      assert.equal(
+        f.$('management-findings-error').textContent,
+        'SEC-1: Gone · Ticket: Denied · SEC-3: Could not sync',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a viewer and a failing sync, when Sync runs, then the viewer ends with the ' +
+      'button locked, and a failure clears the status and shows its message',
+    async () => {
+      const viewer = page({
+        access: { role: 'viewer', permissions: VIEWER },
+        routes: { [SYNC]: () => response({ findings: [] }) },
+      });
+      await viewer.ready();
+      viewer.$('management-sync').click();
+      await until(
+        () =>
+          viewer.$('management-sync-status').textContent !== 'Reading the latest ticket status…',
+      );
+      await settle(5);
+      assert.equal(viewer.$('management-sync-status').textContent, 'Ticket status is up to date.');
+      assert.equal(viewer.$('management-sync').disabled, true);
+      const f = page({
+        routes: { [SYNC]: () => response({ error: 'Tracker down.' }, { status: 502 }) },
+      });
+      await f.ready();
+      f.$('management-sync').click();
+      await until(() => f.$('management-findings-error').textContent === 'Tracker down.');
+      assert.equal(f.$('management-sync-status').textContent, '');
+      assert.equal(f.$('management-sync').disabled, false);
+    },
+  );
+});
