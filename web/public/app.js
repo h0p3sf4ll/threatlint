@@ -371,12 +371,7 @@
           `workflow-card${state.preset === preset.id ? ' selected' : ''}`,
           () => {
             if (state.running) return;
-            state.pipeline = [...preset.agents];
-            state.statuses = {};
-            state.preset = preset.id;
-            renderPipeline();
-            renderPresets();
-            renderAgents();
+            choosePipeline([...preset.agents], preset.id);
             if (preset.id === 'triage' && !state.attachment)
               toast(
                 'Attach scanner findings, enter ServiceNow AVITs, or specify a findings path in the review scope.',
@@ -457,9 +452,7 @@
           if (state.running) return;
           state.pipeline.splice(index, 1);
           state.preset = '';
-          renderPipeline();
-          renderPresets();
-          renderAgents();
+          renderPipelineViews();
         },
         `Remove ${agent?.label}`,
       );
@@ -473,6 +466,19 @@
       $('pipeline-list').append(item);
     });
     updateRunControls();
+  }
+  /** Re-renders the pipeline, the presets and the agent cards, in that order. */
+  function renderPipelineViews() {
+    renderPipeline();
+    renderPresets();
+    renderAgents();
+  }
+  /** Makes `agents` the pipeline under `preset` ('' for none), clears the run statuses and renders. */
+  function choosePipeline(agents, preset) {
+    state.pipeline = agents;
+    state.statuses = {};
+    state.preset = preset;
+    renderPipelineViews();
   }
   function publicWorkspace(session) {
     return { id: session.id, repoPath: session.repoPath, provenance: session.provenance || null };
@@ -571,11 +577,7 @@
     const index = state.pipeline.indexOf(id);
     if (index >= 0) state.pipeline.splice(index, 1);
     else state.pipeline.push(id);
-    state.statuses = {};
-    state.preset = '';
-    renderPipeline();
-    renderPresets();
-    renderAgents();
+    choosePipeline(state.pipeline, '');
     toast(index < 0 ? `${agentById(id)?.label} added to your pipeline.` : 'Specialist removed.');
   }
   function renderAgents() {
@@ -1086,12 +1088,7 @@
                 name: `${finding.id}-finding.md`,
                 content: `# Finding to review\n\nSource report: ${report.id}\n\n## [${finding.id}] ${finding.title}\n${finding.body}`,
               });
-              state.pipeline = [FP_REVIEWER];
-              state.statuses = {};
-              state.preset = '';
-              renderPipeline();
-              renderPresets();
-              renderAgents();
+              choosePipeline([FP_REVIEWER], '');
               $('report-dialog').close();
               showView('workbench');
               toast('Finding attached for triage. Review the context and start when ready.');
@@ -2372,9 +2369,7 @@
         : 'Completed reports remain available. Incomplete reviews are not saved as final reports.';
     const logKind = { complete: 'success', error: 'error' }[result] || '';
     log(label, logKind);
-    renderPipeline();
-    renderPresets();
-    renderAgents();
+    renderPipelineViews();
     refreshReports().catch(error => toast(error.message, true));
     refreshSessions().catch(() => {});
   }
@@ -2905,9 +2900,7 @@
       finishRun('error');
       toast(error.message, true);
     }
-    renderPipeline();
-    renderPresets();
-    renderAgents();
+    renderPipelineViews();
   }
 
   function wireEvents() {
@@ -3062,12 +3055,7 @@
     $('browse-agents').addEventListener('click', () => showView('agents'));
     $('clear-pipeline').addEventListener('click', () => {
       if (state.running) return;
-      state.pipeline = [];
-      state.statuses = {};
-      state.preset = '';
-      renderPipeline();
-      renderPresets();
-      renderAgents();
+      choosePipeline([], '');
     });
     $('agent-search').addEventListener('input', renderAgents);
     $('agent-category').addEventListener('change', renderAgents);
@@ -3132,12 +3120,7 @@
     document.addEventListener('threatlint:runtime-evidence', event => {
       // A refused attachment changes nothing else: no pipeline, preset or view switch.
       if (state.running || !setAttachment(event.detail)) return;
-      state.pipeline = ['appsec-runtime-reviewer'];
-      state.statuses = {};
-      state.preset = 'runtime';
-      renderPipeline();
-      renderPresets();
-      renderAgents();
+      choosePipeline(['appsec-runtime-reviewer'], 'runtime');
       showView('workbench');
       if (!state.session)
         toast(
@@ -3158,12 +3141,7 @@
         toast('Choose an available specialist.', true);
         return;
       }
-      state.pipeline = [...new Set(agents)];
-      state.statuses = {};
-      state.preset = '';
-      renderPipeline();
-      renderPresets();
-      renderAgents();
+      choosePipeline([...new Set(agents)], '');
       showView('workbench');
       $('pipeline-title').scrollIntoView({ block: 'start' });
       $('target').focus({ preventScroll: true });
