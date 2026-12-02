@@ -290,24 +290,17 @@
     repositories: [],
     repository: null,
     branches: [],
-    repositoryPage: 0,
-    repositoryHasMore: false,
-    branchPage: 0,
-    branchHasMore: false,
     search: '',
     initialized: false,
     addingConnection: false,
     connecting: false,
     refreshing: false,
     checkout: false,
-    repositoryBusy: false,
-    branchBusy: false,
     connectionBusy: false,
-    repositoryVersion: 0,
-    branchVersion: 0,
-    repositoryController: null,
-    branchController: null,
   };
+  // The latest repository or branch load wins; each list's page moves only when a page is kept.
+  const repositoryPager = window.ThreatlintPollerPager.createPager();
+  const branchPager = window.ThreatlintPollerPager.createPager();
   const runtime = {
     scan: null,
     scanId: '',
@@ -522,25 +515,25 @@
     $('scm-refresh-connections').disabled = locked || scm.refreshing;
     $('scm-repository-search').disabled = locked || !scm.connectionId;
     $('scm-search').disabled = locked || !scm.connectionId;
-    $('scm-repositories-more').hidden = !scm.repositoryHasMore;
-    $('scm-repositories-more').disabled = locked || scm.repositoryBusy;
-    $('scm-branches-more').hidden = !scm.branchHasMore;
-    $('scm-branches-more').disabled = locked || scm.branchBusy;
-    $('scm-branch').disabled = locked || scm.branchBusy || !scm.branches.length;
+    $('scm-repositories-more').hidden = !repositoryPager.hasMore;
+    $('scm-repositories-more').disabled = locked || repositoryPager.busy;
+    $('scm-branches-more').hidden = !branchPager.hasMore;
+    $('scm-branches-more').disabled = locked || branchPager.busy;
+    $('scm-branch').disabled = locked || branchPager.busy || !scm.branches.length;
     $('scm-checkout').disabled =
-      locked || scm.branchBusy || !scm.repository || !$('scm-branch').value;
+      locked || branchPager.busy || !scm.repository || !$('scm-branch').value;
     $('scm-checkout').textContent = scm.checkout
       ? 'Preparing checkout…'
       : 'Check out & open workspace →';
     $('scm-connect').textContent = scm.connecting ? 'Connecting…' : 'Connect source';
     const countPill = $('scm-repository-count');
-    countPill.classList.toggle('is-running', scm.repositoryBusy);
-    countPill.textContent = scm.repositoryBusy
+    countPill.classList.toggle('is-running', repositoryPager.busy);
+    countPill.textContent = repositoryPager.busy
       ? 'LOADING…'
       : scm.connectionId
         ? `${scm.repositories.length} LOADED`
         : 'NO CONNECTION';
-    $('scm-repositories').setAttribute('aria-busy', String(scm.repositoryBusy));
+    $('scm-repositories').setAttribute('aria-busy', String(repositoryPager.busy));
     $('scm-connections').setAttribute('aria-busy', String(scm.refreshing || scm.connectionBusy));
     for (const node of $('scm-connections').querySelectorAll('button')) node.disabled = locked;
     for (const node of $('scm-repositories').querySelectorAll('button')) node.disabled = locked;
@@ -988,12 +981,8 @@
     }
   }
   function clearBranches() {
-    scm.branchController?.abort();
-    scm.branchVersion += 1;
-    scm.branchBusy = false;
+    branchPager.reset();
     scm.branches = [];
-    scm.branchPage = 0;
-    scm.branchHasMore = false;
     const option = el('option', '', 'Choose a repository first');
     option.value = '';
     $('scm-branch').replaceChildren(option);
@@ -1002,14 +991,10 @@
   function selectConnection(id, focus = false) {
     if (sourceLocked()) return;
     if (id) closeConnectionEntry();
-    scm.repositoryController?.abort();
-    scm.repositoryVersion += 1;
-    scm.repositoryBusy = false;
+    repositoryPager.reset();
     scm.connectionId = id;
     scm.repositories = [];
     scm.repository = null;
-    scm.repositoryPage = 0;
-    scm.repositoryHasMore = false;
     scm.search = '';
     $('scm-repository-search').value = '';
     clearBranches();
@@ -1052,7 +1037,7 @@
   }
   function repositoriesEmptyState() {
     let heading = 'Source, without the copy-paste.';
-    if (scm.repositoryBusy) heading = 'Loading connected source…';
+    if (repositoryPager.busy) heading = 'Loading connected source…';
     else if (scm.connectionId) heading = 'No repositories in this view.';
     const empty = el('li', 'operations-empty-state');
     empty.append(
@@ -1107,7 +1092,6 @@
   function resetRepositories() {
     scm.repositories = [];
     scm.repository = null;
-    scm.repositoryHasMore = false;
     clearBranches();
   }
   function applyRepositoryPage(payload, append, page) {
@@ -1115,8 +1099,7 @@
     const items = payload.repositories.filter(item => item && idOf(item.id)).map(repositoryItem);
     const existing = append ? scm.repositories : [];
     scm.repositories = [...new Map([...existing, ...items].map(item => [item.id, item])).values()];
-    scm.repositoryPage = pageOf(payload, page);
-    scm.repositoryHasMore = payload.hasMore === true;
+    repositoryPager.commit(pageOf(payload, page), payload.hasMore === true);
   }
   function applyBranchPage(payload, append, page) {
     if (!Array.isArray(payload?.branches)) throw new Error('Invalid branches.');
@@ -1124,29 +1107,28 @@
     scm.branches = [
       ...new Set([...existing, ...payload.branches.map(item => text(item?.name)).filter(Boolean)]),
     ];
-    scm.branchPage = pageOf(payload, page);
-    scm.branchHasMore = payload.hasMore === true;
+    branchPager.commit(pageOf(payload, page), payload.hasMore === true);
   }
+  // A superseded load resolves { stale: true } and changes nothing. pagehide's abort() leaves a load
+  // current, so its AbortError skips the error text and the finally still clears the busy state.
   async function loadRepositories(append) {
     if (!scm.connectionId || sourceLocked()) return;
-    scm.repositoryController?.abort();
-    const controller = new AbortController();
-    scm.repositoryController = controller;
-    const version = ++scm.repositoryVersion;
     const connectionId = scm.connectionId;
-    const page = append ? scm.repositoryPage + 1 : 1;
-    scm.repositoryBusy = true;
-    if (!append) resetRepositories();
-    renderRepositories();
-    status('scm-status', 'Loading repositories from the selected connection…', 'busy');
+    if (!append) repositoryPager.reset(); // hides More until a page of the new list is kept
+    let loaded;
     try {
-      const query = new URLSearchParams({ search: scm.search, page: String(page) });
-      const payload = await api(
-        `/api/scm/connections/${encodeURIComponent(connectionId)}/repositories?${query}`,
-        { signal: controller.signal },
-      );
-      if (version !== scm.repositoryVersion) return;
-      applyRepositoryPage(payload, append, page);
+      loaded = await repositoryPager.load(append, (page, signal) => {
+        if (!append) resetRepositories();
+        renderRepositories();
+        status('scm-status', 'Loading repositories from the selected connection…', 'busy');
+        const query = new URLSearchParams({ search: scm.search, page: String(page) });
+        return api(
+          `/api/scm/connections/${encodeURIComponent(connectionId)}/repositories?${query}`,
+          { signal },
+        );
+      });
+      if (loaded.stale) return;
+      applyRepositoryPage(loaded.payload, append, loaded.page);
       renderRepositories();
       status(
         'scm-status',
@@ -1155,17 +1137,14 @@
           : 'No repositories matched. Try a different search or connection.',
       );
     } catch (error) {
-      if (error.name !== 'AbortError' && version === scm.repositoryVersion)
+      if (error.name !== 'AbortError')
         status(
           'scm-status',
           'Repositories could not be loaded. Check the connection or search again.',
           'error',
         );
     } finally {
-      if (version === scm.repositoryVersion) {
-        scm.repositoryBusy = false;
-        renderRepositories();
-      }
+      if (!loaded?.stale) renderRepositories();
     }
   }
   function selectRepository(repository) {
@@ -1178,25 +1157,21 @@
   }
   async function loadBranches(append) {
     if (!scm.connectionId || !scm.repository || sourceLocked()) return;
-    scm.branchController?.abort();
-    const controller = new AbortController();
-    scm.branchController = controller;
-    const version = ++scm.branchVersion;
     const connectionId = scm.connectionId,
       repository = scm.repository;
-    const page = append ? scm.branchPage + 1 : 1;
     const previous = append ? $('scm-branch').value : '';
-    scm.branchBusy = true;
-    syncSourceControls();
-    status('scm-status', 'Loading repository branches…', 'busy');
+    let loaded;
     try {
-      const query = new URLSearchParams({ repositoryId: repository.id, page: String(page) });
-      const payload = await api(
-        `/api/scm/connections/${encodeURIComponent(connectionId)}/branches?${query}`,
-        { signal: controller.signal },
-      );
-      if (version !== scm.branchVersion) return;
-      applyBranchPage(payload, append, page);
+      loaded = await branchPager.load(append, (page, signal) => {
+        syncSourceControls();
+        status('scm-status', 'Loading repository branches…', 'busy');
+        const query = new URLSearchParams({ repositoryId: repository.id, page: String(page) });
+        return api(`/api/scm/connections/${encodeURIComponent(connectionId)}/branches?${query}`, {
+          signal,
+        });
+      });
+      if (loaded.stale) return;
+      applyBranchPage(loaded.payload, append, loaded.page);
       $('scm-branch').replaceChildren(...branchOptions());
       $('scm-branch').value = preferredBranch(previous, repository.defaultBranch);
       status(
@@ -1206,17 +1181,14 @@
           : 'No branches returned for this repository.',
       );
     } catch (error) {
-      if (error.name !== 'AbortError' && version === scm.branchVersion)
+      if (error.name !== 'AbortError')
         status(
           'scm-status',
           'Branches could not be loaded. Select the repository again to retry.',
           'error',
         );
     } finally {
-      if (version === scm.branchVersion) {
-        scm.branchBusy = false;
-        syncSourceControls();
-      }
+      if (!loaded?.stale) syncSourceControls();
     }
   }
   async function checkout() {
@@ -2825,10 +2797,10 @@
       void loadRepositories(false);
     });
     $('scm-repositories-more').addEventListener('click', () => {
-      if (!scm.repositoryBusy) void loadRepositories(true);
+      if (!repositoryPager.busy) void loadRepositories(true);
     });
     $('scm-branches-more').addEventListener('click', () => {
-      if (!scm.branchBusy) void loadBranches(true);
+      if (!branchPager.busy) void loadBranches(true);
     });
     $('scm-branch').addEventListener('change', syncSourceControls);
     $('scm-checkout').addEventListener('click', checkout);
@@ -2912,8 +2884,8 @@
     window.addEventListener('resize', scheduleEdges);
     window.addEventListener('pagehide', () => {
       scanPoller.stop();
-      scm.repositoryController?.abort();
-      scm.branchController?.abort();
+      repositoryPager.abort();
+      branchPager.abort();
       $('scm-token').value = '';
       clearAuthInputs();
     });
