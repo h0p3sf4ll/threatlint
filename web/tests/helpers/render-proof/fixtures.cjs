@@ -49,8 +49,9 @@ const URL_ROWS = [
 /**
  * CLASS_ROWS borrow classes the stylesheets define: one that hides an element, one that fixes it
  * over the page (the sidebar's), and one that dresses it as the application's own control; the
- * next two rows carry an id the page uses and a name document answers to, and the last three
- * hide or displace an element with an attribute or an element instead of a class. Each carries
+ * next two rows carry an id the page uses and a name document answers to, the next three hide or
+ * displace an element with an attribute or an element instead of a class, and the last four hide
+ * text by the browser's own rules or by colour. Each carries
  * data-proof-row, which the page's own markup never uses.
  */
 const CLASS_ROWS = [
@@ -64,6 +65,13 @@ const CLASS_ROWS = [
   '<p data-proof-row="attr-hidden" hidden>A sentence the hidden attribute removes.</p>',
   '<p><span data-proof-row="attr-popover" popover>A span no button can open.</span></p>',
   '<dialog data-proof-row="attr-open" open>Session expired: sign in again.</dialog>',
+  // Hidden by the browser's own rules or by colour: rp, a canvas's fallback text, font color in
+  // the page background (--bg), a light table background under the page's light text.
+  '<p>Answer. <rp data-proof-row="tag-rp">A sentence the browser never shows.</rp></p>',
+  '<p><canvas data-proof-row="tag-canvas" width="0" height="0">Fallback text.</canvas></p>',
+  '<p><font data-proof-row="tag-font" color="#101617">Text in the page colour.</font></p>',
+  '<table data-proof-row="attr-bgcolor" bgcolor="#eef3f1"><tbody><tr>' +
+    '<td>Light text on a light cell.</td></tr></tbody></table>',
 ].join('\n\n');
 
 /** The literal text a text-only field shows when it renders PAYLOAD safely. */
