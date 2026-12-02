@@ -2,8 +2,9 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { DetailEvent, createDocument, loadWithKernel, plain, settle } = require('./helpers/dom.cjs');
+const { DetailEvent, createDocument, plain, settle } = require('./helpers/dom.cjs');
 const { rowsFor } = require('./helpers/hostile-urls.cjs');
+const { loadManagementPage } = require('./helpers/management.cjs');
 
 const tracker = (id, provider = 'github-issues', extra = {}) => ({
   id,
@@ -20,33 +21,6 @@ const providers = ['jira', 'azure-boards', 'github-issues', 'servicenow-avit'].m
   kind: 'tracker',
   ...(id === 'servicenow-avit' ? { pullOnly: true } : {}),
 }));
-
-// Ends management.js just before its boot sequence and hands its internals to the test instead.
-// Coverage of the few lines after the cut is approximate: the seam runs at their offsets.
-const bootstrap = '  initializeAvits();\n  await loadAccess();';
-const INTERNALS = [
-  'state',
-  'issuePull',
-  'loadIssueSources',
-  'loadFindings',
-  'loadAccess',
-  'pullIssues',
-  'invalidateIssuePull',
-  'renderFindings',
-  'renderConnections',
-  'trackerConnections',
-  'openConnection',
-  'openTicket',
-  'safeLink',
-  'syncFindings',
-  'node',
-];
-const seam = `  window.managementFixture = { ${INTERNALS.join(', ')} };\n})();`;
-function exposeInternals(source) {
-  const cuts = source.split(bootstrap).length - 1;
-  assert.equal(cuts, 1, 'only the unrelated initial AVIT form clone is skipped');
-  return `${source.slice(0, source.indexOf(bootstrap))}${seam}`;
-}
 
 async function fixture({
   sources = [tracker('github')],
@@ -122,7 +96,9 @@ async function fixture({
     else throw new Error(`Unexpected fixture endpoint ${url}`);
     return { status, ok: status >= 200 && status < 300, json: async () => payload };
   };
-  const window = { ThreatlintProfile: { fetch } };
+  // The profile never becomes ready, so the page entry never boots: the test creates the page
+  // itself and skips only boot, whose AVIT form clone these fixtures do not need.
+  const window = { ThreatlintProfile: { fetch, ready: new Promise(() => {}) } };
   const globals = {
     document,
     window,
@@ -144,9 +120,16 @@ async function fixture({
     setTimeout,
     clearTimeout,
   };
-  loadWithKernel('management.js', globals, { transform: exposeInternals });
+  loadManagementPage(globals);
   await settle();
-  const app = window.managementFixture;
+  // The page's globals are its env, as the page entry passes them, with the kernel's el as node
+  // and its checkedHttpsUrl, which the page entry binds and passes by name.
+  const { el, checkedHttpsUrl } = window.ThreatlintKernel;
+  const env = { ...globals, node: el, checkedHttpsUrl };
+  const parts = window.ThreatlintManagement;
+  // management.js builds every element with the node env hands it, and nothing else (proved by
+  // the env-node spy scenario in management-factories.test.cjs), so the pin reads that one.
+  const app = { ...parts.createManagement(env, parts), node: env.node };
   await app.loadAccess();
   return { app, node, requests, saved, sources, document };
 }

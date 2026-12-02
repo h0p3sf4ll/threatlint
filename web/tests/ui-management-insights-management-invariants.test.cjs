@@ -7,11 +7,11 @@ const {
   FakeElement,
   createDocument,
   descendants,
-  loadWithKernel,
   plain,
   response,
   settle,
 } = require('./helpers/dom.cjs');
+const { loadManagementPage } = require('./helpers/management.cjs');
 
 const ADMIN = { manageFindings: true, manageSettings: true, review: true, manageMembers: true };
 
@@ -114,7 +114,7 @@ function management({
     return confirmAnswer;
   };
   const window = { ThreatlintProfile: profile, confirm: ask };
-  loadWithKernel('management.js', {
+  loadManagementPage({
     document,
     window,
     confirm: ask,

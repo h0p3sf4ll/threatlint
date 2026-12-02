@@ -1,0 +1,2057 @@
+'use strict';
+
+// Characterization tests for the Management and Settings flows of web/public/management*.js that
+// the sibling suites leave unpinned: settings navigation, the document events, access effects,
+// members, connections, tickets and import, the AVIT browser, sync and the inbox. Each runs the
+// real script in the fake DOM against a profile transport that records every request.
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  DetailEvent,
+  FakeElement,
+  createDocument,
+  plain,
+  response,
+  settle,
+} = require('./helpers/dom.cjs');
+const { loadManagementPage } = require('./helpers/management.cjs');
+
+const ADMIN = { manageFindings: true, manageSettings: true, review: true, manageMembers: true };
+const ANALYST = { review: true, manageFindings: true, manageSettings: false };
+const VIEWER = { review: false, manageFindings: false, manageSettings: false };
+const CATEGORIES = ['general', 'integrations', 'scanners', 'access', 'aws'];
+const CREATED_BY_SCRIPT = ['management-source-role-notice', 'management-role-notice'];
+
+async function until(predicate, turns = 60) {
+  for (let turn = 0; turn < turns; turn++) {
+    if (predicate()) return;
+    await settle();
+  }
+  assert.fail('the expected state was never reached');
+}
+
+class FormAwareElement extends FakeElement {
+  get elements() {
+    return { namedItem: name => this.querySelector(`[name="${name}"]`) };
+  }
+
+  reset() {
+    this.resets = (this.resets || 0) + 1;
+  }
+}
+
+function child(document, parent, tag, attributes = {}, text) {
+  const element = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+  if (text !== undefined) element.textContent = text;
+  parent.append(element);
+  return element;
+}
+
+/** The Metrics AVIT filter form that management.js clones. */
+function aggregateForm(document) {
+  const form = document.register('avit-aggregate-form', 'form');
+  const scm = child(document, child(document, form, 'label'), 'select', { name: 'scm' });
+  child(document, scm, 'option', { value: 'github' }, 'GitHub');
+  child(document, scm, 'option', { value: 'ado' }, 'Azure DevOps');
+  for (const field of ['organization', 'project', 'repository', 'branch']) {
+    child(document, child(document, form, 'label'), 'input', {
+      name: field,
+      id: `avit-${field}`,
+      list: `avit-sg-${field}`,
+    });
+    child(document, form, 'datalist', { id: `avit-sg-${field}` });
+  }
+  child(document, child(document, form, 'label'), 'input', { name: 'state' });
+  child(document, form, 'button', { type: 'submit' }, 'Load summary');
+  child(document, form, 'p', { id: 'avit-aggregate-dirty' });
+  child(document, form, 'button', { id: 'avit-aggregate-configure' });
+  return form;
+}
+
+/**
+ * The Management page as index.html builds it, with management.js loaded and waiting for the
+ * profile. routes maps a URL to ({ body, requests, init }) => response; ready() releases the
+ * profile and waits for the boot to finish.
+ */
+function page({
+  access = { role: 'administrator', permissions: ADMIN },
+  web = false,
+  company = null,
+  visible = false,
+  routes = {},
+  confirmAnswer = true,
+} = {}) {
+  const requests = [];
+  const replaced = [];
+  const confirms = [];
+  const events = [];
+  const listeners = new Map();
+  const document = createDocument({ autoCreate: true, Element: FormAwareElement });
+  // Elements the script creates itself are absent from index.html, so they are not handed out.
+  const lookup = document.getElementById.bind(document);
+  document.getElementById = id => {
+    if (!CREATED_BY_SCRIPT.includes(id)) return lookup(id);
+    document.autoCreate = false;
+    try {
+      return lookup(id);
+    } finally {
+      document.autoCreate = true;
+    }
+  };
+  const addListener = document.addEventListener.bind(document);
+  document.addEventListener = (name, listener, options) => {
+    if (!listeners.has(name)) listeners.set(name, []);
+    listeners.get(name).push(listener);
+    return addListener(name, listener, options);
+  };
+  document.register('view-management').hidden = !visible;
+  aggregateForm(document);
+  const options = document.register('fixture-connection-options');
+  options.className = 'management-connection-options';
+  child(document, options, 'input', { id: 'management-connection-enabled', type: 'checkbox' });
+  const sections = document.register('fixture-settings-sections');
+  sections.className = 'settings-sections';
+  child(document, sections, 'form', { id: 'settings-form' });
+  child(document, sections, 'form', { id: 'settings-servicenow-form' });
+  const sources = document.register('fixture-sources');
+  child(document, sources, 'div', { id: 'scm-connection-entry' });
+  const settings = document.register('fixture-settings');
+  child(document, settings, 'div', { class: 'settings-layout' });
+  const nav = document.register('fixture-settings-nav', 'nav');
+  nav.className = 'settings-nav';
+  for (const category of CATEGORIES) {
+    child(document, nav, 'button', { 'data-settings-category': category }, category);
+    child(document, document.body, 'section', { 'data-settings-panel': category });
+  }
+  child(document, document.body, 'button', { 'data-settings-category': 'billing' }, 'Billing');
+  for (const name of ['toast', 'navigate', 'settings-open', 'source-activated']) {
+    addListener(`threatlint:${name}`, event => events.push({ name, detail: plain(event.detail) }));
+  }
+  let ready;
+  const transport = async (url, init = {}) => {
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    requests.push({ url, method: init.method || 'GET', body });
+    const route = routes[url];
+    if (route) return route({ body, requests, init });
+    if (url === '/api/access') return response(access, access.status ? access : {});
+    if (url === '/api/management/connections') return response({ connections: [], providers: [] });
+    if (url === '/api/management/findings') return response({ findings: [] });
+    if (url === '/api/management/issue-sources') return response({ sources: [], providers: [] });
+    return response({});
+  };
+  const profile = {
+    web,
+    user: company ? { id: 'user-1', company } : null,
+    ready: new Promise(resolve => {
+      ready = resolve;
+    }),
+    fetch: transport,
+    loginPath: () => (company ? `/c/${company.slug}/login` : '/login'),
+  };
+  const ask = message => {
+    confirms.push(message);
+    return confirmAnswer;
+  };
+  loadManagementPage({
+    document,
+    window: { ThreatlintProfile: profile, confirm: ask },
+    confirm: ask,
+    fetch: () => {
+      throw new Error('Unscoped transport must not be used');
+    },
+    location: { replace: target => replaced.push(target) },
+    FormData: class {
+      constructor(form) {
+        this.entries = form
+          .querySelectorAll('input, select')
+          .map(input => [input.name, input.value]);
+      }
+
+      [Symbol.iterator]() {
+        return this.entries[Symbol.iterator]();
+      }
+    },
+    CustomEvent: DetailEvent,
+    Event,
+    URL,
+    URLSearchParams,
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    console,
+  });
+  const $ = id => document.getElementById(id);
+  const panels = () =>
+    document
+      .querySelectorAll('[data-settings-panel]')
+      .filter(panel => !panel.hidden)
+      .map(panel => panel.dataset.settingsPanel);
+  const since = count => requests.slice(count).map(request => request.url);
+  const dispatch = (name, detail) => document.dispatchEvent(new DetailEvent(name, { detail }));
+  const buttons = (id, label) =>
+    $(id)
+      .querySelectorAll('button')
+      .filter(item => item.textContent === label);
+  return {
+    document,
+    $,
+    nav,
+    requests,
+    replaced,
+    confirms,
+    events,
+    listeners,
+    profile,
+    panels,
+    since,
+    dispatch,
+    buttons,
+    ready: async () => {
+      ready();
+      await until(() => requests.some(request => request.url === '/api/access'));
+      await settle(5);
+    },
+  };
+}
+
+/** A promise with its resolve function, to hold a response until the test releases it. */
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+const connection = (id, kind = 'tracker', extra = {}) => ({
+  id,
+  name: `${id} name`,
+  kind,
+  provider: kind === 'scm' ? 'github' : 'jira',
+  enabled: true,
+  ...extra,
+});
+
+describe('Feature: settings sections pick one Settings category', () => {
+  const cases = [
+    ['aws', 'aws', []],
+    ['integrations', 'integrations', ['/api/management/connections']],
+    ['github', 'integrations', ['/api/management/connections']],
+    ['access', 'access', ['/api/access']],
+    ['servicenow', 'scanners', []],
+    ['semgrep', 'scanners', []],
+    ['ado', 'scanners', []],
+    ['defectdojo', 'scanners', []],
+    ['sonarqube', 'scanners', []],
+    ['tracker-jira', 'scanners', []],
+    ['tracker-anything', 'scanners', []],
+    ['model', 'general', []],
+    [undefined, 'general', []],
+    [null, 'general', []],
+    ['', 'general', []],
+    ['constructor', 'general', []],
+  ];
+
+  it(
+    'Scenario: Given each settings section, when settings-section arrives, then exactly its ' +
+      'category panel shows, the nav marks it active and pressed, and only integrations and ' +
+      'access load their data',
+    async () => {
+      const f = page();
+      await f.ready();
+      for (const [section, category, loads] of cases) {
+        f.dispatch('threatlint:settings-section', { section });
+        await settle(5);
+        const label = String(section);
+        assert.deepEqual(f.panels(), [category], label);
+        const items = f.nav.querySelectorAll('[data-settings-category]');
+        assert.deepEqual(
+          items.filter(item => item.classList.contains('active')).map(item => item.textContent),
+          [category],
+          label,
+        );
+        assert.deepEqual(
+          items.map(item => item.getAttribute('aria-pressed')),
+          CATEGORIES.map(name => String(name === category)),
+          label,
+        );
+        const before = f.requests.length;
+        f.dispatch('threatlint:settings-section', { section });
+        assert.deepEqual(f.since(before), loads, label);
+        await settle(5);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given the Settings nav, when a category button or one with an unknown value is ' +
+      'clicked, then that category shows, and the unknown one shows general',
+    async () => {
+      const f = page();
+      await f.ready();
+      assert.deepEqual(f.panels(), ['general'], 'the boot shows general');
+      f.nav.querySelectorAll('[data-settings-category="scanners"]')[0].click();
+      assert.deepEqual(f.panels(), ['scanners']);
+      f.document.querySelectorAll('[data-settings-category="billing"]')[0].click();
+      assert.deepEqual(f.panels(), ['general']);
+      const before = f.requests.length;
+      f.nav.querySelectorAll('[data-settings-category="access"]')[0].click();
+      assert.deepEqual(f.since(before), ['/api/access']);
+      await settle(5);
+    },
+  );
+
+  it(
+    'Scenario: Given a settings section that is truthy but not a string, when the listener ' +
+      'runs, then it throws a TypeError and the category stays as it was',
+    async () => {
+      const f = page();
+      await f.ready();
+      f.dispatch('threatlint:settings-section', { section: 'aws' });
+      const [listener] = f.listeners.get('threatlint:settings-section');
+      for (const section of [42, {}, ['aws']]) {
+        // The script runs in its own realm, so its TypeError is matched by name.
+        assert.throws(() => listener({ detail: { section } }), { name: 'TypeError' });
+        assert.deepEqual(f.panels(), ['aws']);
+      }
+    },
+  );
+});
+
+describe('Feature: the document events drive Management and Settings', () => {
+  const ACCESS = { role: 'administrator', permissions: ADMIN };
+
+  it(
+    'Scenario: Given the Management view is shown, when the view event arrives, then it ' +
+      'requests connections, findings, issue sources and access in that order, and renders ' +
+      'connections and the inbox again only once all four have answered',
+    async () => {
+      const held = deferred();
+      let hold = false;
+      const findings = ['alpha', 'beta'].map(word => ({
+        id: word,
+        externalId: word.toUpperCase(),
+        title: `${word} issue`,
+        connectionId: 'jira-1',
+        provider: 'jira',
+        state: 'Open',
+      }));
+      const f = page({
+        routes: {
+          '/api/access': () =>
+            hold ? held.promise.then(() => response(ACCESS)) : response(ACCESS),
+          '/api/management/connections': () =>
+            response({ connections: [connection('jira-1'), connection('gh-1', 'scm')] }),
+          '/api/management/findings': () => response({ findings }),
+        },
+      });
+      await f.ready();
+      hold = true;
+      const before = f.requests.length;
+      f.dispatch('threatlint:view', { view: 'management' });
+      assert.deepEqual(f.since(before), [
+        '/api/management/connections',
+        '/api/management/findings',
+        '/api/management/issue-sources',
+        '/api/access',
+      ]);
+      const cards = () => f.$('management-connections').querySelectorAll('article').length;
+      const titles = () => f.$('management-findings').querySelectorAll('h3').length;
+      await until(() => cards() === 2 && titles() === 2);
+      f.$('management-connection-kind').value = 'scm';
+      f.$('management-search').value = 'beta';
+      await settle(5);
+      assert.equal(cards(), 2, 'nothing renders again before access answers');
+      assert.equal(titles(), 2);
+      held.resolve();
+      await until(() => cards() === 1);
+      assert.equal(titles(), 1);
+      assert.match(f.$('management-findings').textContent, /BETA · beta issue/);
+    },
+  );
+
+  it(
+    'Scenario: Given a chosen Settings category, when the settings view event arrives, then ' +
+      'that category shows again and access is requested again; another view sends nothing',
+    async () => {
+      const f = page();
+      await f.ready();
+      f.nav.querySelectorAll('[data-settings-category="aws"]')[0].click();
+      for (const panel of f.document.querySelectorAll('[data-settings-panel]'))
+        panel.hidden = false;
+      let before = f.requests.length;
+      f.dispatch('threatlint:view', { view: 'settings' });
+      assert.deepEqual(f.panels(), ['aws']);
+      assert.deepEqual(f.since(before), ['/api/access']);
+      await settle(5);
+      before = f.requests.length;
+      f.dispatch('threatlint:view', { view: 'workbench' });
+      await settle(5);
+      assert.deepEqual(f.since(before), []);
+    },
+  );
+
+  const sessions = [
+    { id: 's1', repoPath: '/work/one', reportCount: 1 },
+    { id: 's2', repoPath: '/work/two', reportCount: 1 },
+  ];
+  const reports = [
+    { id: 'r0', title: 'Zero', timestamp: 0, findings: [{ id: 'F-0', title: 'zero' }] },
+    {
+      id: 'r1',
+      title: 'One',
+      timestamp: 0,
+      findings: [
+        { id: 'F-0', title: 'first' },
+        {
+          id: 'F-1',
+          title: 'second',
+          severity: 'HIGH',
+          disposition: 'TRUE POSITIVE',
+          evidence: ['e1', 'e2', 'e3'],
+        },
+      ],
+    },
+  ];
+  const ticketRoutes = () => ({
+    '/api/management/connections': () =>
+      response({ connections: [connection('jira-1', 'tracker', { isDefault: true })] }),
+    '/api/sessions': () => response(sessions),
+    '/api/session/s1/reports': () => response(reports),
+    '/api/session/s2/reports': () => response(reports),
+  });
+
+  it(
+    'Scenario: Given a finding handed over by ticket-create, when it arrives, then connections ' +
+      'load first and the create dialog opens with its workspace, report and finding chosen',
+    async () => {
+      const f = page({ routes: ticketRoutes() });
+      await f.ready();
+      const before = f.requests.length;
+      f.dispatch('threatlint:ticket-create', { reportId: 'r1', sessionId: 's2', findingId: 'F-1' });
+      await until(() => f.$('management-ticket-finding').value === 'F-1');
+      assert.deepEqual(f.since(before), [
+        '/api/management/connections',
+        '/api/sessions',
+        '/api/session/s2/reports',
+      ]);
+      assert.equal(f.$('management-ticket-dialog').open, true);
+      assert.equal(f.$('management-ticket-title').textContent, 'Create a ticket');
+      assert.equal(f.$('management-ticket-tracker').value, 'jira-1');
+      assert.equal(f.$('management-ticket-workspace').value, 's2');
+      assert.equal(f.$('management-ticket-report').value, 'r1');
+      assert.equal(f.$('management-ticket-preview').textContent, 'HIGH · TRUE POSITIVE · e1 · e2');
+    },
+  );
+
+  it(
+    'Scenario: Given a context event naming a workspace, when a ticket is created from the ' +
+      'inbox, then that workspace is chosen, and after a context without a session the first is',
+    async () => {
+      const f = page({ routes: ticketRoutes() });
+      await f.ready();
+      f.dispatch('threatlint:context', { session: { id: 's2' } });
+      f.$('management-create').click();
+      await until(() => f.$('management-ticket-finding').children.length > 0);
+      assert.equal(f.$('management-ticket-workspace').value, 's2');
+      f.dispatch('threatlint:context', { session: null });
+      f.$('management-create').click();
+      await until(() => f.$('management-ticket-finding').children.length > 0);
+      assert.equal(f.$('management-ticket-workspace').value, 's1');
+    },
+  );
+});
+
+describe('Feature: access shapes the Sources entry, the role notices and the pull controls', () => {
+  const REVIEW_NOTICE =
+    'You can choose your review model. Ask an administrator to change shared integrations or ' +
+    'saved service credentials.';
+  const VIEWER_NOTICE =
+    'Viewer access can read these settings. Ask an administrator to change organization ' +
+    'configuration.';
+  const SOURCE_NOTICE =
+    'Viewer access allows reading saved findings and reports. Ask an administrator to enable ' +
+    'reviews or source access.';
+  const roles = [
+    ['administrator', ADMIN, REVIEW_NOTICE],
+    ['analyst', ANALYST, REVIEW_NOTICE],
+    ['viewer', VIEWER, VIEWER_NOTICE],
+  ];
+
+  for (const [role, permissions, text] of roles) {
+    it(
+      `Scenario: Given ${role === 'viewer' ? 'a' : 'an'} ${role}, when access loads, then the Sources entry, the source and ` +
+        'role notices, the role label, the viewer class and the pull controls follow the ' +
+        'permissions, and each notice is inserted once',
+      async () => {
+        const f = page({ access: { role, permissions } });
+        await f.ready();
+        const entry = f.$('scm-connection-entry');
+        assert.equal(entry.inert, !permissions.review);
+        const source = f.$('management-source-role-notice');
+        assert.equal(entry.previousElementSibling, source);
+        assert.equal(source.className, 'management-role-notice');
+        assert.equal(source.hidden, permissions.review);
+        assert.equal(source.textContent, SOURCE_NOTICE);
+        const notice = f.$('management-role-notice');
+        const layout = f.document.querySelector('.settings-layout');
+        assert.equal(layout.previousElementSibling, notice);
+        assert.equal(notice.hidden, permissions.manageSettings);
+        assert.equal(notice.textContent, text);
+        assert.equal(f.$('management-current-role').textContent, role);
+        assert.equal(f.document.body.classList.contains('management-viewer'), !permissions.review);
+        assert.equal(f.$('management-pull-state').disabled, !permissions.manageFindings);
+        assert.equal(f.$('management-pull-refresh').disabled, false);
+        f.dispatch('threatlint:view', { view: 'settings' });
+        await settle(5);
+        for (const id of ['management-source-role-notice', 'management-role-notice']) {
+          const copies = f.document
+            .querySelectorAll('.management-role-notice')
+            .filter(item => item.id === id);
+          assert.equal(copies.length, 1, id);
+        }
+      },
+    );
+  }
+
+  it(
+    'Scenario: Given a company workspace and a personal one, when access loads, then the ' +
+      'scope texts name the company or the personal workspace',
+    async () => {
+      const company = page({ company: { name: 'Acme', slug: 'acme' } });
+      await company.ready();
+      assert.equal(
+        company.$('management-scope').textContent,
+        'Shared with Acme. Administrators manage connections; analysts can work with findings.',
+      );
+      assert.equal(
+        company.$('management-access-scope').textContent,
+        'Roles apply within Acme. Access is enforced by the server.',
+      );
+      const personal = page();
+      await personal.ready();
+      assert.equal(
+        personal.$('management-scope').textContent,
+        'Connections are saved in your workspace. Add separate named connections for each team ' +
+          'or account.',
+      );
+      assert.equal(
+        personal.$('management-access-scope').textContent,
+        'This is your personal workspace. You have administrator access.',
+      );
+    },
+  );
+});
+
+describe('Feature: organization members are listed, changed, removed and added', () => {
+  const ACME = { name: 'Acme', slug: 'acme' };
+  const ROLES = ['administrator', 'analyst', 'viewer'];
+  const bob = { subject: 'auth0|bob', displayName: 'Bob', email: 'bob@acme.test', role: 'analyst' };
+  const carol = { userId: 'u-2', email: 'carol@acme.test', role: 'viewer', blocked: true };
+  const access = (members = [bob, carol]) => ({
+    role: 'administrator',
+    permissions: ADMIN,
+    members,
+    roles: ROLES,
+  });
+  const rows = f => f.$('management-members').querySelectorAll('.management-member');
+  const toasts = f => f.events.filter(event => event.name === 'toast').map(event => event.detail);
+
+  it(
+    'Scenario: Given a personal workspace or a member without manageMembers, when access ' +
+      'loads, then only a note is shown',
+    async () => {
+      const personal = page({ access: access() });
+      await personal.ready();
+      assert.equal(personal.$('management-members').children.length, 0);
+      assert.equal(
+        personal.$('management-members-note').textContent,
+        'Your personal workspace belongs to you. Use Workspaces to open an organization.',
+      );
+      const analyst = page({
+        company: ACME,
+        access: { ...access(), role: 'analyst', permissions: ANALYST },
+      });
+      await analyst.ready();
+      assert.equal(analyst.$('management-members').children.length, 0);
+      assert.equal(
+        analyst.$('management-members-note').textContent,
+        'Ask an administrator to change organization access.',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given an active and a blocked member, when the list renders, then each shows ' +
+      'its name, role choice and actions, and the blocked one offers Restore access with a note',
+    async () => {
+      const f = page({ company: ACME, access: access() });
+      await f.ready();
+      assert.match(f.$('management-members-note').textContent, /^All organization members/);
+      assert.equal(f.$('management-members').children[0].textContent, 'Organization members (2)');
+      const [active, blocked] = rows(f);
+      assert.deepEqual(
+        active.querySelectorAll('button').map(item => item.textContent),
+        ['Save role', 'Remove access'],
+      );
+      assert.equal(active.querySelector('select').getAttribute('aria-label'), 'Role for Bob');
+      assert.equal(active.querySelector('select').value, 'analyst');
+      assert.deepEqual(
+        active.querySelector('select').children.map(item => item.value),
+        ROLES,
+      );
+      assert.deepEqual(
+        blocked.querySelectorAll('button').map(item => item.textContent),
+        ['Restore access'],
+      );
+      assert.match(blocked.textContent, /Access removed\. Restore access explicitly/);
+      assert.equal(
+        blocked.querySelector('select').getAttribute('aria-label'),
+        'Role for carol@acme.test',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a member with a subject and one with a user id, when each role is saved, ' +
+      'then the post names the subject or the user id, access reloads and a success toast is sent',
+    async () => {
+      const f = page({
+        company: ACME,
+        access: access(),
+        routes: { '/api/access/members': () => response({ ok: true }) },
+      });
+      await f.ready();
+      const [active] = rows(f);
+      active.querySelector('select').value = 'viewer';
+      let before = f.requests.length;
+      active.querySelectorAll('button')[0].click();
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(
+        plain(f.requests.slice(before).map(({ url, method, body }) => ({ url, method, body }))),
+        [
+          {
+            url: '/api/access/members',
+            method: 'POST',
+            body: { subject: 'auth0|bob', role: 'viewer' },
+          },
+          { url: '/api/access', method: 'GET' },
+        ],
+      );
+      assert.deepEqual(toasts(f), [{ message: 'Member role updated.', error: false }]);
+      before = f.requests.length;
+      rows(f)[1].querySelectorAll('button')[0].click();
+      await until(() => toasts(f).length === 2);
+      assert.deepEqual(plain(f.requests[before].body), { userId: 'u-2', role: 'viewer' });
+    },
+  );
+
+  it(
+    'Scenario: Given a removal that succeeds and one that fails, when each is confirmed, then ' +
+      'the success reloads access with a toast and the failure shows its message and re-enables ' +
+      'the button',
+    async () => {
+      let refuse = false;
+      const f = page({
+        company: ACME,
+        access: access(),
+        routes: {
+          '/api/access/members/auth0%7Cbob': () =>
+            refuse ? response({ error: 'Last administrator.' }, { status: 409 }) : response({}),
+        },
+      });
+      await f.ready();
+      let before = f.requests.length;
+      f.buttons('management-members', 'Remove access')[0].click();
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(f.since(before), ['/api/access/members/auth0%7Cbob', '/api/access']);
+      assert.deepEqual(toasts(f), [{ message: 'Organization access removed.', error: false }]);
+      refuse = true;
+      before = f.requests.length;
+      const remove = f.buttons('management-members', 'Remove access')[0];
+      remove.click();
+      await until(() => f.$('management-access-error').textContent === 'Last administrator.');
+      assert.deepEqual(f.since(before), ['/api/access/members/auth0%7Cbob']);
+      assert.equal(remove.disabled, false);
+      assert.equal(toasts(f).length, 1);
+    },
+  );
+
+  function addForm(f) {
+    const form = f.$('management-members').querySelector('.management-add-member');
+    const [email] = form.querySelectorAll('input');
+    const [choices, role] = form.querySelectorAll('select');
+    const [find, add] = form.querySelectorAll('button');
+    const note = form.querySelectorAll('p').at(-1);
+    return { form, email, choices, role, find, add, note };
+  }
+
+  it(
+    'Scenario: Given an account lookup that is answered after the email changed, when the ' +
+      'answer arrives, then it is ignored and Add stays disabled',
+    async () => {
+      const held = deferred();
+      const f = page({
+        company: ACME,
+        access: access(),
+        routes: {
+          '/api/access/candidates?email=a%40acme.test': () =>
+            held.promise.then(() =>
+              response({ users: [{ subject: 'auth0|a', email: 'a@acme.test' }] }),
+            ),
+        },
+      });
+      await f.ready();
+      const form = addForm(f);
+      assert.equal(form.add.disabled, true);
+      assert.equal(form.role.value, 'analyst');
+      form.email.value = ' a@acme.test ';
+      form.find.click();
+      assert.equal(form.note.textContent, 'Checking sign-in accounts…');
+      form.email.value = 'b@acme.test';
+      form.email.dispatchEvent(new Event('input'));
+      held.resolve();
+      await settle(10);
+      assert.equal(form.choices.hidden, true);
+      assert.equal(form.add.disabled, true);
+      assert.equal(form.note.textContent, '');
+      assert.equal(form.find.disabled, false);
+    },
+  );
+
+  it(
+    'Scenario: Given an email with two sign-in accounts, when one is chosen and added, then Add ' +
+      'unlocks only for a listed account and the post carries its subject and the chosen role',
+    async () => {
+      const users = [
+        { subject: 'auth0|one', displayName: 'One', email: 'one@acme.test', provider: 'Okta' },
+        { subject: 'google|one', email: 'one@acme.test' },
+      ];
+      const f = page({
+        company: ACME,
+        access: access(),
+        routes: {
+          '/api/access/candidates?email=one%40acme.test': () => response({ users }),
+          '/api/access/members': () => response({ ok: true }),
+        },
+      });
+      await f.ready();
+      const form = addForm(f);
+      form.email.value = 'one@acme.test';
+      form.find.click();
+      await until(() => form.choices.hidden === false);
+      assert.deepEqual(
+        form.choices.children.map(item => [item.value, item.textContent]),
+        [
+          ['', 'Choose a sign-in account'],
+          ['auth0|one', 'One · Okta'],
+          ['google|one', 'one@acme.test · SSO'],
+        ],
+      );
+      assert.equal(form.add.disabled, true);
+      assert.equal(
+        form.note.textContent,
+        'Select the account and access level, then add the member.',
+      );
+      form.choices.value = 'google|one';
+      form.choices.dispatchEvent(new Event('change'));
+      assert.equal(form.add.disabled, false);
+      form.role.value = 'viewer';
+      const before = f.requests.length;
+      form.add.click();
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(plain(f.requests[before].body), { subject: 'google|one', role: 'viewer' });
+      assert.equal(f.requests[before + 1].url, '/api/access');
+      assert.deepEqual(toasts(f), [
+        { message: 'Member added to this organization.', error: false },
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given an email with one account and one with none, when each is looked up, then ' +
+      'the single account is chosen at once and none says to sign in first',
+    async () => {
+      const f = page({
+        company: ACME,
+        access: access(),
+        routes: {
+          '/api/access/candidates?email=solo%40acme.test': () =>
+            response({ users: [{ subject: 'auth0|solo', email: 'solo@acme.test' }] }),
+          '/api/access/candidates?email=nobody%40acme.test': () => response({ users: [] }),
+        },
+      });
+      await f.ready();
+      const form = addForm(f);
+      form.email.value = 'solo@acme.test';
+      form.find.click();
+      await until(() => form.choices.hidden === false);
+      assert.equal(form.choices.value, 'auth0|solo');
+      assert.equal(form.add.disabled, false);
+      form.email.value = 'nobody@acme.test';
+      form.find.click();
+      await until(() => /No sign-in account/.test(form.note.textContent));
+      assert.equal(form.choices.hidden, true);
+      assert.equal(form.add.disabled, true);
+      assert.equal(
+        form.note.textContent,
+        'No sign-in account found. Ask them to sign in to Threatlint first, then try again.',
+      );
+    },
+  );
+});
+
+describe('Feature: saved connections are activated, tested, filtered, added and saved', () => {
+  const tracker = connection('jira-1', 'tracker', { baseUrl: 'https://jira.example' });
+  const scm = connection('gh-1', 'scm');
+  const disabled = connection('gh-2', 'scm', { enabled: false });
+  const toasts = f => f.events.filter(event => event.name === 'toast').map(event => event.detail);
+
+  async function integrations(options = {}, extraRoutes = {}) {
+    const list = options.connections || [tracker, scm, disabled];
+    const f = page({
+      ...options,
+      routes: {
+        '/api/management/connections': ({ init }) =>
+          init.method === 'POST' ? response({ ok: true }) : response({ connections: list }),
+        ...extraRoutes,
+      },
+    });
+    await f.ready();
+    f.dispatch('threatlint:settings-section', { section: 'integrations' });
+    await until(() => f.$('management-connections').children.length > 0);
+    const card = id =>
+      f
+        .$('management-connections')
+        .querySelectorAll('article')
+        .find(item => item.querySelector('strong').textContent === `${id} name`);
+    const action = (id, label) =>
+      card(id)
+        .querySelectorAll('button')
+        .find(item => item.textContent === label);
+    return { f, card, action };
+  }
+
+  it(
+    'Scenario: Given an enabled source-control connection, when Use in Connect source succeeds, ' +
+      'then it posts activate, shows Sources, announces the live connection and toasts; a ' +
+      'disabled one cannot be used',
+    async () => {
+      const { f, action } = await integrations(
+        {},
+        {
+          '/api/management/connections/gh-1/activate': () =>
+            response({ connection: { id: 'live-1' } }),
+        },
+      );
+      assert.equal(action('gh-2', 'Use in Connect source').disabled, true);
+      assert.equal(action('jira-1', 'Use in Connect source'), undefined);
+      const use = action('gh-1', 'Use in Connect source');
+      assert.equal(use.disabled, false);
+      const before = f.requests.length;
+      use.click();
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(plain(f.requests[before]), {
+        url: '/api/management/connections/gh-1/activate',
+        method: 'POST',
+        body: {},
+      });
+      assert.deepEqual(f.events, [
+        { name: 'navigate', detail: { view: 'sources' } },
+        { name: 'source-activated', detail: { connectionId: 'live-1' } },
+        {
+          name: 'toast',
+          detail: { message: 'gh-1 name is ready in Connect source.', error: false },
+        },
+      ]);
+      assert.equal(use.disabled, false);
+    },
+  );
+
+  it(
+    'Scenario: Given a viewer or a failing activation, when the connections render or the ' +
+      'activation fails, then a viewer cannot use it and a failure toasts the error only',
+    async () => {
+      const viewer = await integrations({ access: { role: 'viewer', permissions: VIEWER } });
+      assert.equal(viewer.action('gh-1', 'Use in Connect source').disabled, true);
+      assert.equal(viewer.action('gh-1', 'Test').disabled, true);
+      const { f, action } = await integrations(
+        {},
+        {
+          '/api/management/connections/gh-1/activate': () =>
+            response({ error: 'Token expired.' }, { status: 400 }),
+        },
+      );
+      action('gh-1', 'Use in Connect source').click();
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(f.events, [
+        { name: 'toast', detail: { message: 'Token expired.', error: true } },
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given a connection test that succeeds and one that fails, when Test is clicked, ' +
+      'then each toasts its result and the button unlocks again',
+    async () => {
+      let fail = false;
+      const { f, action } = await integrations(
+        {},
+        {
+          '/api/management/connections/jira-1/test': () =>
+            fail ? response({ error: 'Unauthorized.' }, { status: 401 }) : response({ ok: true }),
+        },
+      );
+      const test = action('jira-1', 'Test');
+      test.click();
+      await until(() => toasts(f).length === 1);
+      fail = true;
+      test.click();
+      await until(() => toasts(f).length === 2);
+      assert.deepEqual(toasts(f), [
+        { message: 'jira-1 name connected successfully.', error: false },
+        { message: 'Unauthorized.', error: true },
+      ]);
+      assert.equal(test.disabled, false);
+      assert.deepEqual(
+        plain(
+          f.requests.filter(request => request.url.endsWith('/test')).map(request => request.body),
+        ),
+        [{}, {}],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given the kind filter and the refresh button, when the kind changes or refresh ' +
+      'is clicked, then the list renders again for that kind or the connections reload; no ' +
+      'connection shows the empty state',
+    async () => {
+      const { f } = await integrations();
+      f.$('management-connection-kind').value = 'scm';
+      f.$('management-connection-kind').dispatchEvent(new Event('change'));
+      assert.deepEqual(
+        f
+          .$('management-connections')
+          .querySelectorAll('strong')
+          .map(item => item.textContent),
+        ['gh-1 name', 'gh-2 name'],
+      );
+      const before = f.requests.length;
+      f.$('management-refresh-connections').click();
+      assert.deepEqual(f.since(before), ['/api/management/connections']);
+      await settle(5);
+      const empty = await integrations({ connections: [] });
+      assert.match(
+        empty.f.$('management-connections').textContent,
+        /^Connect the tools your teams use\./,
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a new connection, when the dialog opens, then GitHub App is offered under ' +
+      'Source control with the fallback providers; editing a saved one offers no GitHub App',
+    async () => {
+      const { f, action } = await integrations();
+      f.$('management-add-connection').click();
+      assert.equal(f.$('management-connection-dialog').open, true);
+      assert.equal(f.$('management-connection-title').textContent, 'Add a connection');
+      const groups = f.$('management-connection-provider').children;
+      assert.deepEqual(
+        groups.map(group => [group.label, group.children.map(item => item.value)]),
+        [
+          ['Issue trackers', ['jira', 'azure-boards', 'github-issues']],
+          ['Source control', ['github-app', 'github', 'azure-devops']],
+        ],
+      );
+      assert.equal(f.$('management-connection-provider').value, 'jira');
+      assert.equal(f.$('management-connection-token').required, true);
+      action('jira-1', 'Edit').click();
+      const values = f
+        .$('management-connection-provider')
+        .children.flatMap(group => group.children.map(item => item.value));
+      assert.equal(values.includes('github-app'), false);
+      assert.equal(f.$('management-connection-provider').disabled, true);
+    },
+  );
+
+  async function githubApp(routes) {
+    const { f } = await integrations({}, routes);
+    f.$('management-add-connection').click();
+    f.$('management-connection-provider').value = 'github-app';
+    f.$('management-connection-provider').dispatchEvent(new Event('change'));
+    return f;
+  }
+
+  it(
+    'Scenario: Given GitHub App chosen and the App not configured, when saved, then the dialog ' +
+      'closes and Settings opens at github without a reconnect',
+    async () => {
+      const f = await githubApp({ '/api/github/settings': () => response({ configured: false }) });
+      assert.equal(f.$('management-connection-name-row').hidden, true);
+      assert.equal(f.$('management-connection-token-row').hidden, true);
+      assert.equal(f.$('management-save-connection').textContent, 'Use or configure GitHub App');
+      const before = f.requests.length;
+      f.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => f.events.length === 1);
+      assert.deepEqual(f.since(before), ['/api/github/settings']);
+      assert.deepEqual(f.events, [{ name: 'settings-open', detail: { section: 'github' } }]);
+      assert.equal(f.$('management-connection-dialog').open, false);
+    },
+  );
+
+  it(
+    'Scenario: Given GitHub App chosen and configured, when saved, then it reconnects, shows ' +
+      'Sources and announces the App connection; without a connected App it opens Settings',
+    async () => {
+      const app = [
+        { source: 'GitHub App', connected: false, id: 'stale' },
+        { source: 'GitHub App', id: 'app-1' },
+      ];
+      const f = await githubApp({
+        '/api/github/settings': () => response({ configured: true }),
+        '/api/scm/reconnect': () => response(app),
+      });
+      const before = f.requests.length;
+      f.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(plain(f.requests.slice(before)), [
+        { url: '/api/github/settings', method: 'GET' },
+        { url: '/api/scm/reconnect', method: 'POST', body: { provider: 'github' } },
+      ]);
+      assert.deepEqual(f.events, [
+        { name: 'navigate', detail: { view: 'sources' } },
+        { name: 'source-activated', detail: { connectionId: 'app-1' } },
+        {
+          name: 'toast',
+          detail: { message: 'Connected using the saved GitHub App.', error: false },
+        },
+      ]);
+      const none = await githubApp({
+        '/api/github/settings': () => response({ configured: true }),
+        '/api/scm/reconnect': () => response([{ source: 'GitHub App', connected: false }]),
+      });
+      none.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => none.events.length === 1);
+      assert.deepEqual(none.events, [{ name: 'settings-open', detail: { section: 'github' } }]);
+    },
+  );
+
+  it(
+    'Scenario: Given a new Jira connection, when saved, then the post carries the trimmed ' +
+      'fields and token, the dialog closes, connections reload and a success toast is sent; a ' +
+      'refused save shows its message',
+    async () => {
+      let refuse = false;
+      const { f } = await integrations(
+        {},
+        {
+          '/api/management/connections': ({ init }) => {
+            if (init.method !== 'POST') return response({ connections: [tracker] });
+            return refuse
+              ? response({ error: 'Name taken.' }, { status: 409 })
+              : response({ ok: true });
+          },
+        },
+      );
+      f.$('management-add-connection').click();
+      f.$('management-connection-name').value = '  Team Jira ';
+      const fields = f.$('management-connection-fields').querySelectorAll('input');
+      assert.deepEqual(
+        fields.map(input => [input.name, input.type, input.required]),
+        [
+          ['baseUrl', 'url', true],
+          ['username', 'email', true],
+          ['project', 'text', true],
+          ['issueType', 'text', false],
+          ['closeTransitionId', 'text', false],
+        ],
+      );
+      for (const input of fields) input.value = ` ${input.name}-value `;
+      f.$('management-connection-token').value = ' secret-token ';
+      const before = f.requests.length;
+      f.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(plain(f.requests[before]), {
+        url: '/api/management/connections',
+        method: 'POST',
+        body: {
+          name: 'Team Jira',
+          provider: 'jira',
+          kind: 'tracker',
+          enabled: true,
+          isDefault: false,
+          baseUrl: 'baseUrl-value',
+          username: 'username-value',
+          project: 'project-value',
+          issueType: 'issueType-value',
+          closeTransitionId: 'closeTransitionId-value',
+          token: 'secret-token',
+        },
+      });
+      assert.deepEqual(f.since(before + 1), ['/api/management/connections']);
+      assert.equal(f.$('management-connection-dialog').open, false);
+      assert.equal(f.$('management-connection-token').value, '');
+      assert.deepEqual(toasts(f), [{ message: 'Connection saved.', error: false }]);
+      refuse = true;
+      f.$('management-add-connection').click();
+      f.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => f.$('management-connection-error').textContent === 'Name taken.');
+      assert.equal(f.$('management-connection-dialog').open, true);
+      assert.equal(f.$('management-save-connection').disabled, false);
+      assert.equal(toasts(f).length, 1);
+    },
+  );
+
+  it(
+    'Scenario: Given trackers that only the connections request returns, when the integrations ' +
+      'load, then the inbox tracker filter lists them',
+    async () => {
+      const { f } = await integrations();
+      await until(() => f.$('management-tracker-filter').children.length === 2);
+      assert.deepEqual(
+        f.$('management-tracker-filter').children.map(item => [item.value, item.textContent]),
+        [
+          ['', 'All sources'],
+          ['jira-1', 'jira-1 name'],
+        ],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given an analyst, when Add connection is clicked or the form is submitted, then ' +
+      'no dialog opens and nothing is posted',
+    async () => {
+      const { f } = await integrations({ access: { role: 'analyst', permissions: ANALYST } });
+      f.$('management-add-connection').click();
+      assert.equal(f.$('management-connection-dialog').open, undefined);
+      // A provider is chosen, so only the permission check stands between the submit and a post.
+      f.$('management-connection-provider').value = 'jira';
+      const before = f.requests.length;
+      f.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await settle(5);
+      assert.deepEqual(f.since(before), []);
+      assert.equal(f.$('management-connection-error').textContent, '');
+    },
+  );
+});
+
+describe('Feature: tickets are created, closed and imported from Management', () => {
+  const toasts = f => f.events.filter(event => event.name === 'toast').map(event => event.detail);
+  const connections = [
+    connection('jira-1', 'tracker', { isDefault: true }),
+    connection('jira-off', 'tracker', { enabled: false }),
+    connection('snow', 'tracker', { pullOnly: true }),
+    connection('gh-1', 'scm'),
+  ];
+  const open = {
+    id: 'saved-1',
+    externalId: 'SEC-7',
+    reviewReference: 'https://jira.example/browse/SEC-7',
+    title: 'Open issue',
+    connectionId: 'jira-1',
+    provider: 'jira',
+    state: 'Open',
+  };
+  const sessions = [
+    { id: 's1', repoPath: '/work/one', reportCount: 1 },
+    { id: 's2', repoPath: '/work/two', reportCount: 1 },
+  ];
+  const reports = [
+    {
+      id: 'r-review',
+      title: 'Review',
+      timestamp: 0,
+      agentId: 'appsec-code-reviewer',
+      findings: [{ id: 'F-1', title: 'one', disposition: 'TRUE POSITIVE' }],
+    },
+    {
+      id: 'r-fp',
+      title: 'FP',
+      timestamp: 0,
+      agentId: 'appsec-fp-reviewer',
+      findings: [
+        { id: 'F-2', title: 'unverified', disposition: 'FALSE POSITIVE', unverified: true },
+        { id: 'F-3', title: 'verified', disposition: 'FALSE POSITIVE' },
+        { id: 'F-4', title: 'real', disposition: 'TRUE POSITIVE' },
+      ],
+    },
+  ];
+  function ticketPage(options = {}, routes = {}) {
+    return page({
+      visible: true,
+      ...options,
+      routes: {
+        '/api/management/connections': () => response({ connections }),
+        '/api/management/findings': () => response({ findings: [open], connections }),
+        '/api/sessions': () => response(sessions),
+        '/api/session/s1/reports': () => response(reports),
+        '/api/session/s2/reports': () => response(reports),
+        ...routes,
+      },
+    });
+  }
+  const values = select => select.children.map(item => item.value);
+  const submit = f =>
+    f.$('management-ticket-form').dispatchEvent(new Event('submit', { cancelable: true }));
+
+  it(
+    'Scenario: Given saved trackers and reports, when a ticket is created, then only enabled ' +
+      'trackers that create tickets are offered and the post names the report, finding and ' +
+      'tracker before the inbox reloads',
+    async () => {
+      const f = ticketPage({}, { '/api/management/findings/create': () => response({ ok: true }) });
+      await f.ready();
+      await until(() => f.$('management-findings').querySelectorAll('h3').length === 1);
+      f.$('management-create').click();
+      await until(() => f.$('management-ticket-finding').value === 'F-1');
+      assert.equal(f.$('management-ticket-title').textContent, 'Create a ticket');
+      assert.equal(f.$('management-ticket-eyebrow').textContent, 'FINDING TO TICKET');
+      assert.equal(f.$('management-ticket-tracker-row').hidden, false);
+      assert.equal(f.$('management-close-confirm-row').hidden, true);
+      assert.equal(f.$('management-ticket-submit').textContent, 'Create ticket');
+      assert.deepEqual(
+        f.$('management-ticket-tracker').children.map(item => item.textContent),
+        ['Choose an issue tracker', 'jira-1 name · Jira Cloud · default'],
+      );
+      assert.equal(f.$('management-ticket-tracker').value, 'jira-1');
+      assert.deepEqual(values(f.$('management-ticket-report')), ['', 'r-review', 'r-fp']);
+      const before = f.requests.length;
+      submit(f);
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(plain(f.requests.slice(before)), [
+        {
+          url: '/api/management/findings/create',
+          method: 'POST',
+          body: { reportId: 'r-review', findingId: 'F-1', connectionId: 'jira-1' },
+        },
+        { url: '/api/management/findings', method: 'GET' },
+      ]);
+      assert.equal(f.$('management-ticket-dialog').open, false);
+      assert.deepEqual(toasts(f), [
+        { message: 'Ticket created and linked to the finding.', error: false },
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given an open inbox issue, when it is closed as a false positive, then only ' +
+      'false-positive reviews and verified false positives are offered and the close post ' +
+      'carries the confirmation',
+    async () => {
+      const f = ticketPage(
+        {},
+        { '/api/management/findings/saved-1/close': () => response({ ok: true }) },
+      );
+      await f.ready();
+      await until(() => f.buttons('management-findings', 'Close as false positive').length === 1);
+      f.buttons('management-findings', 'Close as false positive')[0].click();
+      await until(() => f.$('management-ticket-finding').value === 'F-3');
+      assert.equal(f.$('management-ticket-title').textContent, 'Close SEC-7 as false positive');
+      assert.equal(f.$('management-ticket-eyebrow').textContent, 'EVIDENCE-BACKED CLOSURE');
+      assert.match(
+        f.$('management-ticket-description').textContent,
+        /must name https:\/\/jira\.example\/browse\/SEC-7 or the full ticket URL/,
+      );
+      assert.equal(f.$('management-ticket-tracker-row').hidden, true);
+      assert.equal(f.$('management-close-confirm-row').hidden, false);
+      assert.equal(f.$('management-ticket-submit').textContent, 'Confirm false-positive closure');
+      assert.deepEqual(values(f.$('management-ticket-report')), ['', 'r-fp']);
+      assert.deepEqual(values(f.$('management-ticket-finding')), ['', 'F-3']);
+      f.$('management-close-confirm').checked = true;
+      const before = f.requests.length;
+      submit(f);
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(plain(f.requests[before]), {
+        url: '/api/management/findings/saved-1/close',
+        method: 'POST',
+        body: { reportId: 'r-fp', findingId: 'F-3', confirm: true },
+      });
+      assert.deepEqual(toasts(f), [
+        { message: 'False-positive closure confirmed by the tracker.', error: false },
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given reports requested for a workspace, when the workspace changes before they ' +
+      'arrive, then they are ignored; a refused ticket shows its message and keeps the dialog',
+    async () => {
+      const held = deferred();
+      const f = ticketPage(
+        {},
+        {
+          '/api/session/s2/reports': () => held.promise.then(() => response(reports)),
+          '/api/management/findings/create': () =>
+            response({ error: 'Tracker unavailable.' }, { status: 502 }),
+        },
+      );
+      await f.ready();
+      f.$('management-create').click();
+      await until(() => f.$('management-ticket-finding').value === 'F-1');
+      f.$('management-ticket-workspace').value = 's2';
+      f.$('management-ticket-workspace').dispatchEvent(new Event('change'));
+      f.$('management-ticket-workspace').value = 's1';
+      held.resolve();
+      await settle(10);
+      assert.deepEqual(
+        f.$('management-ticket-report').children.map(item => item.textContent),
+        ['Loading reports…'],
+      );
+      f.$('management-ticket-report').replaceChildren();
+      f.$('management-ticket-workspace').dispatchEvent(new Event('change'));
+      await until(() => f.$('management-ticket-finding').value === 'F-1');
+      submit(f);
+      await until(() => f.$('management-ticket-error').textContent === 'Tracker unavailable.');
+      assert.equal(f.$('management-ticket-dialog').open, true);
+      assert.equal(f.$('management-ticket-submit').disabled, false);
+    },
+  );
+
+  it(
+    'Scenario: Given the create dialog, when another report and then another finding are ' +
+      'chosen, then the findings follow the report and the preview follows the finding',
+    async () => {
+      const f = ticketPage();
+      await f.ready();
+      f.$('management-create').click();
+      await until(() => f.$('management-ticket-finding').value === 'F-1');
+      f.$('management-ticket-report').value = 'r-fp';
+      f.$('management-ticket-report').dispatchEvent(new Event('change'));
+      assert.deepEqual(values(f.$('management-ticket-finding')), ['', 'F-2', 'F-3', 'F-4']);
+      assert.equal(f.$('management-ticket-finding').value, 'F-2');
+      assert.equal(f.$('management-ticket-preview').textContent, 'FALSE POSITIVE');
+      f.$('management-ticket-finding').value = 'F-4';
+      f.$('management-ticket-finding').dispatchEvent(new Event('change'));
+      assert.equal(f.$('management-ticket-preview').textContent, 'TRUE POSITIVE');
+    },
+  );
+
+  it(
+    'Scenario: Given ticket ids to import, when the import partly fails and then succeeds, ' +
+      'then the failures are listed in the dialog, and a full success closes it with a toast',
+    async () => {
+      let partial = true;
+      const f = ticketPage(
+        {},
+        {
+          '/api/management/findings/import': () =>
+            response(
+              partial
+                ? {
+                    findings: [{}],
+                    errors: [
+                      { id: 'SEC-9', error: 'Not found' },
+                      { id: 'X', error: 'Denied' },
+                    ],
+                  }
+                : { findings: [{}, {}] },
+            ),
+        },
+      );
+      await f.ready();
+      await until(() => f.$('management-findings').querySelectorAll('h3').length === 1);
+      f.$('management-import').click();
+      assert.equal(f.$('management-import-dialog').open, true);
+      assert.equal(f.$('management-import-form').resets, 1);
+      assert.deepEqual(values(f.$('management-import-tracker')), ['', 'jira-1']);
+      f.$('management-import-ids').value = 'SEC-9, X';
+      let before = f.requests.length;
+      f.$('management-import-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => f.$('management-import-error').textContent !== '');
+      assert.deepEqual(plain(f.requests.slice(before)), [
+        {
+          url: '/api/management/findings/import',
+          method: 'POST',
+          body: { connectionId: 'jira-1', ids: 'SEC-9, X' },
+        },
+        { url: '/api/management/findings', method: 'GET' },
+      ]);
+      assert.equal(
+        f.$('management-import-error').textContent,
+        '1 imported. SEC-9: Not found · X: Denied',
+      );
+      assert.equal(f.$('management-import-dialog').open, true);
+      partial = false;
+      before = f.requests.length;
+      f.$('management-import-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => toasts(f).length === 1);
+      assert.equal(f.$('management-import-dialog').open, false);
+      assert.deepEqual(toasts(f), [{ message: 'Tickets imported.', error: false }]);
+      assert.equal(f.$('management-import-submit').disabled, false);
+    },
+  );
+
+  it(
+    'Scenario: Given a viewer, when Import, Create ticket or a ticket submit is tried, then no ' +
+      'dialog opens and nothing is posted',
+    async () => {
+      const f = ticketPage({ access: { role: 'viewer', permissions: VIEWER } });
+      await f.ready();
+      await settle(5);
+      f.$('management-import').click();
+      f.$('management-create').click();
+      await settle(5);
+      assert.equal(f.$('management-import-dialog').open, undefined);
+      assert.equal(f.$('management-ticket-dialog').open, undefined);
+      const before = f.requests.length;
+      submit(f);
+      await settle(5);
+      assert.deepEqual(f.since(before), []);
+    },
+  );
+});
+
+describe('Feature: a ticket dialog left open after access drops posts nothing', () => {
+  it(
+    'Scenario: Given an open create-ticket dialog, when access reloads as a viewer and the ' +
+      'form is submitted, then nothing is posted',
+    async () => {
+      let permissions = ADMIN;
+      const f = page({
+        routes: {
+          '/api/access': () => response({ role: 'administrator', permissions }),
+          '/api/management/connections': () =>
+            response({ connections: [connection('jira-1', 'tracker', { isDefault: true })] }),
+          '/api/sessions': () => response([{ id: 's1', repoPath: '/w/one', reportCount: 1 }]),
+          '/api/session/s1/reports': () =>
+            response([{ id: 'r1', timestamp: 0, findings: [{ id: 'F-1', title: 'one' }] }]),
+        },
+      });
+      await f.ready();
+      f.dispatch('threatlint:ticket-create', {});
+      await until(() => f.$('management-ticket-finding').value === 'F-1');
+      permissions = VIEWER;
+      f.dispatch('threatlint:view', { view: 'settings' });
+      await settle(5);
+      const before = f.requests.length;
+      f.$('management-ticket-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await settle(5);
+      assert.deepEqual(f.since(before), []);
+    },
+  );
+});
+
+describe('Feature: the ServiceNow AVIT browser loads, pages, refuses and suggests', () => {
+  const ITEMS = '/api/trackers/servicenow-avit/items';
+  const item = (id, extra = {}) => ({
+    id,
+    number: `AVIT${id}`,
+    title: `title ${id}`,
+    url: `https://sn.example/${id}`,
+    ...extra,
+  });
+
+  async function avitPage(routes = {}, options = {}) {
+    const f = page({ ...options, routes });
+    await f.ready();
+    const form = f.$('management-avit-form');
+    const field = name => form.elements.namedItem(name);
+    const submit = () => form.dispatchEvent(new Event('submit', { cancelable: true }));
+    const rows = () => f.$('management-avits').querySelectorAll('article');
+    const posts = () => f.requests.filter(request => request.url === ITEMS);
+    return { f, form, field, submit, rows, posts };
+  }
+
+  it(
+    'Scenario: Given typed filters, when AVITs load, then the post carries the trimmed ' +
+      'non-empty filters without project for a non-Azure scm at offset 0, and the rows render ' +
+      'as text with only https links',
+    async () => {
+      const a = await avitPage({
+        [ITEMS]: () =>
+          response({
+            items: [
+              item('1', {
+                title: '<img src=x>',
+                organization: 'acme',
+                repository: 'repo',
+                riskRating: 'High',
+                state: 'Open',
+              }),
+              item('2', { url: 'javascript:alert(1)' }),
+            ],
+            filters: { scm: 'github' },
+            nextOffset: 2,
+          }),
+      });
+      assert.equal(a.form.querySelector('[type="submit"]').textContent, 'Load AVITs');
+      assert.equal(
+        a.f.$('management-avit-aggregate-dirty').textContent,
+        'Filters apply to AVIT records in ServiceNow.',
+      );
+      a.field('scm').value = 'github';
+      a.field('organization').value = ' acme ';
+      a.field('project').value = 'left-over';
+      a.field('repository').value = 'repo';
+      a.field('state').value = ' 101 ';
+      a.submit();
+      await until(() => a.rows().length === 2);
+      assert.deepEqual(plain(a.posts()[0].body), {
+        filters: { scm: 'github', organization: 'acme', repository: 'repo', state: '101' },
+        offset: 0,
+      });
+      const [first, second] = a.rows().map(row => row.querySelector('h3').children[0]);
+      assert.equal(first.tagName, 'A');
+      assert.equal(first.href, 'https://sn.example/1');
+      assert.equal(first.textContent, 'AVIT1 · <img src=x>');
+      assert.equal(second.tagName, 'SPAN');
+      assert.equal(a.rows()[0].querySelectorAll('p')[0].textContent, 'acme / repo');
+      assert.equal(a.rows()[0].querySelectorAll('p')[1].textContent, 'High · Open');
+      assert.equal(
+        a.f.$('management-avit-status').textContent,
+        '2 AVITs loaded · more records available.',
+      );
+      assert.equal(a.f.$('management-avits-more').hidden, false);
+      assert.equal(a.f.$('management-avits-more').disabled, false);
+      assert.equal(
+        a.f.$('management-avit-aggregate-dirty').textContent,
+        'Showing AVITs for the last loaded filters.',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a loaded first page, when Load more is clicked, then it posts the filters ' +
+      'the server echoed at the next offset, drops project for a non-Azure scm, and appends the ' +
+      'rows deduplicated by id',
+    async () => {
+      let page2 = false;
+      const a = await avitPage({
+        [ITEMS]: () =>
+          response(
+            page2
+              ? {
+                  items: [item('2', { title: 'updated' }), item('3')],
+                  filters: {},
+                  nextOffset: null,
+                }
+              : {
+                  items: [item('1'), item('2')],
+                  filters: { scm: 'github', project: 'echoed', state: '101' },
+                  nextOffset: 2,
+                },
+          ),
+      });
+      a.submit();
+      await until(() => a.rows().length === 2);
+      page2 = true;
+      a.f.$('management-avits-more').click();
+      await until(() => a.rows().length === 3);
+      assert.deepEqual(plain(a.posts()[1].body), {
+        filters: { scm: 'github', state: '101' },
+        offset: 2,
+      });
+      assert.deepEqual(
+        a.rows().map(row => row.querySelector('h3').textContent),
+        ['AVIT1 · title 1', 'AVIT2 · updated', 'AVIT3 · title 3'],
+      );
+      assert.equal(a.f.$('management-avit-status').textContent, '3 AVITs loaded.');
+      assert.equal(a.f.$('management-avits-more').hidden, true);
+      const before = a.posts().length;
+      a.f.$('management-avits-more').disabled = false;
+      a.f.$('management-avits-more').click();
+      await settle(5);
+      assert.equal(a.posts().length, before, 'no more pages, no request');
+    },
+  );
+
+  it('Scenario: Given an Azure DevOps echo, when Load more is clicked, then project is kept', async () => {
+    const a = await avitPage({
+      [ITEMS]: ({ body }) =>
+        response({
+          items: [item(String(body.offset + 1))],
+          filters: { scm: 'ado', project: 'web' },
+          nextOffset: body.offset + 1,
+        }),
+    });
+    a.submit();
+    await until(() => a.rows().length === 1);
+    a.f.$('management-avits-more').click();
+    await until(() => a.rows().length === 2);
+    assert.deepEqual(plain(a.posts()[1].body.filters), { scm: 'ado', project: 'web' });
+  });
+
+  it(
+    'Scenario: Given a request in flight, when it is pending and then fails, then the filter ' +
+      'inputs are locked while it runs, and the failure keeps the rows with its message',
+    async () => {
+      let fail = false;
+      const held = deferred();
+      const a = await avitPage({
+        [ITEMS]: () =>
+          fail
+            ? held.promise.then(() => response({ error: 'ServiceNow timed out' }, { status: 504 }))
+            : response({ items: [item('1')], filters: {}, nextOffset: null }),
+      });
+      a.submit();
+      await until(() => a.rows().length === 1);
+      fail = true;
+      a.submit();
+      assert.equal(a.f.$('management-avit-status').textContent, 'Loading AVITs from ServiceNow…');
+      assert.equal(
+        a.form.querySelectorAll('input, select').every(input => input.disabled),
+        true,
+      );
+      assert.equal(a.form.querySelector('[type="submit"]').disabled, true);
+      assert.equal(a.f.$('management-avits-more').disabled, true);
+      a.submit();
+      assert.equal(a.posts().length, 2, 'a second load is refused while one runs');
+      held.resolve();
+      await until(() => a.f.$('management-avit-error').textContent !== '');
+      assert.equal(
+        a.f.$('management-avit-error').textContent,
+        'ServiceNow timed out. Previously loaded AVITs remain visible.',
+      );
+      assert.equal(a.f.$('management-avit-status').textContent, 'AVIT refresh failed.');
+      assert.equal(a.rows().length, 1);
+      assert.equal(
+        a.form.querySelectorAll('input, select').some(input => input.disabled),
+        false,
+      );
+      assert.equal(a.form.querySelector('[type="submit"]').disabled, false);
+    },
+  );
+
+  it(
+    'Scenario: Given a ServiceNow pull in flight, when AVITs are loaded, then nothing is ' +
+      'requested; and editing the filters marks them changed, locks Load more and clears the ' +
+      'pull results',
+    async () => {
+      const held = deferred();
+      const snow = {
+        id: 'servicenow-avit',
+        name: 'ServiceNow',
+        kind: 'tracker',
+        provider: 'servicenow-avit',
+        available: true,
+        credentialSource: 'servicenow-settings',
+        pullOnly: true,
+      };
+      const a = await avitPage(
+        {
+          '/api/management/issue-sources': () => response({ sources: [snow], providers: [] }),
+          '/api/management/findings/pull': ({ body }) =>
+            held.promise.then(() =>
+              response({
+                sources: body.sources.map(source => ({
+                  connectionId: source.connectionId,
+                  imported: 1,
+                })),
+              }),
+            ),
+          [ITEMS]: () => response({ items: [item('1')], filters: {}, nextOffset: 1 }),
+        },
+        { visible: true },
+      );
+      await until(() => a.f.$('management-pull-all').disabled === false);
+      a.f.$('management-pull-all').click();
+      a.f.$('management-pull-start').click();
+      await settle(2);
+      a.submit();
+      await settle(5);
+      assert.equal(a.posts().length, 0);
+      held.resolve();
+      await until(() => /Pull finished/.test(a.f.$('management-pull-status').textContent));
+      assert.equal(a.f.$('management-pull-results').children.length, 1);
+      a.submit();
+      await until(() => a.rows().length === 1);
+      assert.equal(a.f.$('management-avits-more').disabled, false);
+      a.field('organization').dispatchEvent(new Event('input', { bubbles: true }));
+      assert.equal(a.f.$('management-avits-more').disabled, true);
+      assert.equal(
+        a.f.$('management-avit-aggregate-dirty').textContent,
+        'Filters changed. Load AVITs to update the records.',
+      );
+      assert.equal(a.f.$('management-pull-results').children.length, 0);
+      assert.equal(
+        a.f.$('management-pull-status').textContent,
+        'Sources or filters changed. Pull selected sources to refresh the inbox.',
+      );
+      a.f.$('management-avits-more').disabled = false;
+      a.f.$('management-avits-more').click();
+      await settle(5);
+      assert.equal(a.posts().length, 1, 'changed filters are never paged');
+    },
+  );
+
+  it(
+    'Scenario: Given the suggestion fields, when one gains focus or is typed into, then it asks ' +
+      'for its own values with the other non-empty fields, keeps only the newest answer, waits ' +
+      'for typing to pause, and empties its list on an error',
+    async () => {
+      const VALUES = '/api/trackers/servicenow-avit/context-values';
+      const answers = [];
+      const a = await avitPage({});
+      a.f.profile.fetch = (original => async (url, init) => {
+        if (!url.startsWith(VALUES)) return original(url, init);
+        a.f.requests.push({ url, method: 'GET' });
+        const next = answers.shift();
+        return next ? next() : response({ values: [] });
+      })(a.f.profile.fetch);
+      const list = () =>
+        a.f.$('management-avit-sg-organization').children.map(option => option.value);
+      a.field('scm').value = 'github';
+      a.field('organization').value = ' ac ';
+      a.field('repository').value = 'repo';
+      const slow = deferred();
+      answers.push(
+        () => slow.promise.then(() => response({ values: ['old'] })),
+        () => response({ values: ['acme', 'acorn'] }),
+      );
+      a.field('organization').dispatchEvent(new Event('focus'));
+      a.field('organization').dispatchEvent(new Event('focus'));
+      await until(() => list().length === 2);
+      slow.resolve();
+      await settle(5);
+      assert.deepEqual(list(), ['acme', 'acorn']);
+      const asked = a.f.requests.filter(request => request.url.startsWith(VALUES));
+      assert.deepEqual(
+        asked.map(request => request.url),
+        [
+          `${VALUES}?field=organization&q=ac&scm=github&repository=repo`,
+          `${VALUES}?field=organization&q=ac&scm=github&repository=repo`,
+        ],
+      );
+      a.field('organization').dispatchEvent(new Event('input'));
+      a.field('organization').dispatchEvent(new Event('input'));
+      await new Promise(resolve => setTimeout(resolve, 120));
+      assert.equal(a.f.requests.filter(request => request.url.startsWith(VALUES)).length, 2);
+      answers.push(() => response({ error: 'down' }, { status: 502 }));
+      await new Promise(resolve => setTimeout(resolve, 260));
+      await settle(5);
+      assert.equal(a.f.requests.filter(request => request.url.startsWith(VALUES)).length, 3);
+      assert.deepEqual(list(), []);
+    },
+  );
+
+  it(
+    'Scenario: Given the AVIT form, when the scm changes, Configure is clicked or the pull ' +
+      'note asks for the filters, then project shows only for Azure DevOps, Settings opens at ' +
+      'servicenow and the AVIT title scrolls into view',
+    async () => {
+      const a = await avitPage({});
+      const label = a.field('project').closest('label');
+      assert.equal(label.hidden, true);
+      a.field('scm').value = 'ado';
+      a.field('scm').dispatchEvent(new Event('change'));
+      assert.equal(label.hidden, false);
+      a.field('project').value = 'web';
+      a.field('scm').value = 'github';
+      a.field('scm').dispatchEvent(new Event('change'));
+      assert.equal(label.hidden, true);
+      assert.equal(a.field('project').value, '');
+      a.f.$('management-avit-aggregate-configure').click();
+      assert.deepEqual(a.f.events, [{ name: 'settings-open', detail: { section: 'servicenow' } }]);
+      const scrolls = [];
+      a.f.$('management-avits-title').scrollIntoView = options => scrolls.push(plain(options));
+      a.f.$('management-pull-snow-filters').click();
+      assert.deepEqual(scrolls, [{ behavior: 'smooth', block: 'start' }]);
+    },
+  );
+});
+
+describe('Feature: Sync reads ticket status page by page', () => {
+  const SYNC = '/api/management/findings/sync';
+  const syncs = f => f.requests.filter(request => request.url === SYNC);
+
+  it(
+    'Scenario: Given a tracker that always has another page, when Sync runs, then it stops ' +
+      'after 100 pages, says more tickets remain, and reloads the inbox',
+    async () => {
+      const f = page({
+        routes: { [SYNC]: () => response({ findings: [{}], nextCursor: 'next', total: 500 }) },
+      });
+      await f.ready();
+      f.$('management-sync').click();
+      await until(() => /Sync finished/.test(f.$('management-sync-status').textContent), 2000);
+      assert.equal(syncs(f).length, 100);
+      assert.deepEqual(plain(syncs(f)[0].body), {});
+      assert.deepEqual(plain(syncs(f)[1].body), { cursor: 'next' });
+      assert.equal(f.requests.at(-1).url, '/api/management/findings');
+      assert.equal(
+        f.$('management-sync-status').textContent,
+        'Sync finished with 1 ticket requiring attention. Successful updates are shown.',
+      );
+      assert.equal(
+        f.$('management-findings-error').textContent,
+        'Sync: More tickets remain. Run sync again to continue.',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given pages that skip read-only ServiceNow records and report ticket errors, ' +
+      'when Sync runs for one tracker, then the largest skip count is reported once and every ' +
+      'error is listed',
+    async () => {
+      const pages = [
+        { findings: [{}, {}], skippedReadOnly: 2, nextCursor: 'a', total: 5 },
+        {
+          findings: [{}],
+          skippedReadOnly: 5,
+          nextCursor: 'b',
+          errors: [{ id: 'SEC-1', error: 'Gone' }],
+        },
+        { findings: [], skippedReadOnly: 3, errors: [{ error: 'Denied' }, { id: 'SEC-3' }] },
+      ];
+      const held = deferred();
+      const f = page({
+        routes: {
+          [SYNC]: ({ requests }) => {
+            const index = requests.filter(request => request.url === SYNC).length - 1;
+            const answer = response(pages[index]);
+            return index === 1 ? held.promise.then(() => answer) : answer;
+          },
+        },
+      });
+      await f.ready();
+      f.$('management-tracker-filter').value = 'jira-1';
+      f.$('management-sync').click();
+      assert.equal(f.$('management-sync').disabled, true);
+      await until(() => syncs(f).length === 2);
+      assert.equal(f.$('management-sync-status').textContent, 'Synced 2 tickets of 5…');
+      held.resolve();
+      await until(() => !f.$('management-sync').disabled);
+      assert.deepEqual(
+        syncs(f).map(request => plain(request.body)),
+        [
+          { connectionId: 'jira-1' },
+          { connectionId: 'jira-1', cursor: 'a' },
+          { connectionId: 'jira-1', cursor: 'b' },
+        ],
+      );
+      assert.equal(
+        f.$('management-sync-status').textContent,
+        'Sync finished with 3 tickets requiring attention. Successful updates are shown. 5 ' +
+          'ServiceNow AVIT records are refreshed with Pull issues.',
+      );
+      assert.equal(
+        f.$('management-findings-error').textContent,
+        'SEC-1: Gone · Ticket: Denied · SEC-3: Could not sync',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a viewer and a failing sync, when Sync runs, then the viewer ends with the ' +
+      'button locked, and a failure clears the status and shows its message',
+    async () => {
+      const viewer = page({
+        access: { role: 'viewer', permissions: VIEWER },
+        routes: { [SYNC]: () => response({ findings: [] }) },
+      });
+      await viewer.ready();
+      viewer.$('management-sync').click();
+      await until(
+        () =>
+          viewer.$('management-sync-status').textContent !== 'Reading the latest ticket status…',
+      );
+      await settle(5);
+      assert.equal(viewer.$('management-sync-status').textContent, 'Ticket status is up to date.');
+      assert.equal(viewer.$('management-sync').disabled, true);
+      const f = page({
+        routes: { [SYNC]: () => response({ error: 'Tracker down.' }, { status: 502 }) },
+      });
+      await f.ready();
+      f.$('management-sync').click();
+      await until(() => f.$('management-findings-error').textContent === 'Tracker down.');
+      assert.equal(f.$('management-sync-status').textContent, '');
+      assert.equal(f.$('management-sync').disabled, false);
+    },
+  );
+});
+
+describe('Feature: the issue inbox counts, filters and offers closure', () => {
+  const connections = [
+    connection('jira-1', 'tracker', { name: 'Team Jira' }),
+    connection('jira-off', 'tracker', { name: 'Old Jira', enabled: false }),
+    connection('snow-1', 'tracker', { name: 'Snow', provider: 'servicenow-avit', pullOnly: true }),
+    connection('servicenow-avit', 'tracker', { name: 'Alias' }),
+  ];
+  const finding = (id, extra = {}) => ({
+    id,
+    externalId: id,
+    title: `${id} title`,
+    connectionId: 'jira-1',
+    provider: 'jira',
+    state: 'Open',
+    ...extra,
+  });
+  const findings = [
+    finding('OPEN-1', {
+      issueType: 'Bug',
+      severity: 'HIGH',
+      findingId: 'F-9',
+      generated: true,
+      updatedAt: '2026-05-01T12:00:00Z',
+    }),
+    finding('DONE-2', { state: 'Done', connectionId: 'jira-off' }),
+    finding('FP-3', { disposition: 'False positive' }),
+    finding('RES-4', { disposition: 'RESOLVED', connectionId: 'gone' }),
+    finding('OFF-5', { connectionId: 'jira-off', severity: 'UNSPECIFIED' }),
+    finding('SNOW-6', { connectionId: 'snow-1', provider: 'github-issues' }),
+  ];
+  async function inbox(list = findings, options = {}) {
+    const f = page({
+      visible: true,
+      ...options,
+      routes: {
+        '/api/management/connections': () => response({ connections }),
+        '/api/management/findings': () => response({ findings: list, connections }),
+      },
+    });
+    await f.ready();
+    await until(() => f.$('management-count-total').textContent === String(list.length));
+    const ids = () =>
+      f
+        .$('management-findings')
+        .querySelectorAll('h3')
+        .map(title => title.textContent.split(' · ')[0]);
+    const filter = (id, value, event) => {
+      f.$(id).value = value;
+      f.$(id).dispatchEvent(new Event(event));
+    };
+    return { f, ids, filter };
+  }
+
+  it(
+    'Scenario: Given saved issues in every state, when the inbox renders, then the counts, the ' +
+      'rows in order, their source line and badges, and the closure buttons follow each issue',
+    async () => {
+      const { f, ids } = await inbox();
+      assert.equal(f.$('management-count-total').textContent, '6');
+      assert.equal(f.$('management-count-open').textContent, '3');
+      assert.equal(f.$('management-count-fp').textContent, '1');
+      assert.deepEqual(ids(), ['OPEN-1', 'DONE-2', 'FP-3', 'RES-4', 'OFF-5', 'SNOW-6']);
+      const rows = f.$('management-findings').querySelectorAll('article');
+      assert.equal(
+        rows[0].querySelector('p').textContent,
+        'Team Jira · Jira Cloud · F-9 · Created by Threatlint',
+      );
+      assert.deepEqual(
+        rows[0]
+          .querySelector('.management-finding-meta')
+          .children.map(item => [item.className, item.textContent]),
+        [
+          ['management-badge', 'Open'],
+          ['management-badge muted', 'Bug'],
+          ['management-severity severity-high', 'HIGH'],
+          ['small subtle', `Updated ${new Date('2026-05-01T12:00:00Z').toLocaleDateString()}`],
+        ],
+      );
+      assert.equal(rows[2].querySelector('.management-badge').textContent, 'False positive');
+      assert.equal(
+        rows[3].querySelector('p').textContent,
+        'Removed connection · Jira Cloud · Read from source',
+      );
+      assert.equal(rows[4].querySelector('.management-finding-meta').children.length, 1);
+      const close = rows.map(row => {
+        const button = row.querySelector('button');
+        return button ? [button.textContent, button.disabled] : null;
+      });
+      assert.deepEqual(close, [
+        ['Close as false positive', false],
+        null,
+        null,
+        null,
+        ['Close as false positive', true],
+        null,
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given the search, tracker and state filters, when each is used, then only the ' +
+      'matching rows show, in their saved order',
+    async () => {
+      const { f, ids, filter } = await inbox();
+      assert.deepEqual(
+        f.$('management-tracker-filter').children.map(item => item.value),
+        ['', 'jira-1', 'jira-off', 'snow-1'],
+      );
+      filter('management-search', '  OLD JIRA ', 'input');
+      assert.deepEqual(ids(), ['DONE-2', 'OFF-5']);
+      filter('management-search', 'bug', 'input');
+      assert.deepEqual(ids(), ['OPEN-1']);
+      filter('management-search', 'f-9', 'input');
+      assert.deepEqual(ids(), ['OPEN-1']);
+      filter('management-search', 'github-issues', 'input');
+      assert.deepEqual(ids(), ['SNOW-6']);
+      filter('management-search', '', 'input');
+      filter('management-tracker-filter', 'jira-off', 'change');
+      assert.deepEqual(ids(), ['DONE-2', 'OFF-5']);
+      filter('management-tracker-filter', '', 'change');
+      filter('management-state-filter', 'open', 'change');
+      assert.deepEqual(ids(), ['OPEN-1', 'OFF-5', 'SNOW-6']);
+      filter('management-state-filter', 'closed', 'change');
+      assert.deepEqual(ids(), ['DONE-2', 'FP-3', 'RES-4']);
+      filter('management-state-filter', 'false-positive', 'change');
+      assert.deepEqual(ids(), ['FP-3']);
+      filter('management-search', 'nothing matches', 'input');
+      assert.deepEqual(ids(), ['No issues match these filters.']);
+      assert.match(
+        f.$('management-findings').textContent,
+        /Try another source, status, or search term\.$/,
+      );
+      assert.equal(f.$('management-findings').querySelectorAll('button').length, 0);
+    },
+  );
+
+  it(
+    'Scenario: Given a chosen tracker filter, when the inbox reloads, then the choice is kept ' +
+      'while that tracker exists and cleared once it is gone',
+    async () => {
+      let list = connections;
+      const f = page({
+        visible: true,
+        routes: {
+          '/api/management/findings': () => response({ findings, connections: list }),
+        },
+      });
+      await f.ready();
+      await until(() => f.$('management-tracker-filter').children.length === 4);
+      f.$('management-tracker-filter').value = 'jira-off';
+      f.$('management-refresh').click();
+      await settle(5);
+      assert.equal(f.$('management-tracker-filter').value, 'jira-off');
+      list = connections.filter(item => item.id !== 'jira-off');
+      f.$('management-refresh').click();
+      await until(() => f.$('management-tracker-filter').children.length === 3);
+      assert.equal(f.$('management-tracker-filter').value, '');
+    },
+  );
+
+  it(
+    'Scenario: Given an empty inbox, when Manage integrations or Configure is clicked, then ' +
+      'Settings is shown first and the integrations category opens and loads connections',
+    async () => {
+      const { f } = await inbox([]);
+      assert.match(f.$('management-findings').textContent, /^Your issue inbox is ready\./);
+      const seen = [];
+      f.document.addEventListener('threatlint:navigate', () => seen.push(f.panels()));
+      let before = f.requests.length;
+      f.buttons('management-findings', 'Manage integrations')[0].click();
+      assert.deepEqual(f.panels(), ['integrations']);
+      assert.deepEqual(f.since(before), ['/api/management/connections']);
+      await settle(5);
+      f.nav.querySelectorAll('[data-settings-category="general"]')[0].click();
+      before = f.requests.length;
+      f.$('management-configure').click();
+      assert.deepEqual(f.panels(), ['integrations']);
+      assert.deepEqual(f.since(before), ['/api/management/connections']);
+      assert.deepEqual(seen, [['general'], ['general']]);
+      assert.deepEqual(
+        f.events.filter(event => event.name === 'navigate'),
+        [
+          { name: 'navigate', detail: { view: 'settings' } },
+          { name: 'navigate', detail: { view: 'settings' } },
+        ],
+      );
+    },
+  );
+});

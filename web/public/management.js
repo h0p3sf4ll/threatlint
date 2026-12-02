@@ -1,15 +1,15 @@
 'use strict';
 
 // Organization integrations and ticket lifecycle. Secrets stay out of browser storage.
-(async () => {
-  const { el: node, checkedHttpsUrl } = window.ThreatlintKernel;
+// createManagement builds the page from env, the page's globals, and parts, the factories the
+// management-*.js scripts register on window.ThreatlintManagement. The page entry at the end of
+// this file calls it once; the tests call it with their own env.
+(window.ThreatlintManagement ||= {}).createManagement = function createManagement(env, parts) {
+  const { document, window, location, confirm, FormData, CustomEvent, setTimeout, clearTimeout } =
+    env;
+  // The kernel's el (as node) and checkedHttpsUrl, which the page entry binds and passes by name.
+  const { node, checkedHttpsUrl } = env;
   const $ = id => document.getElementById(id);
-  if (!$('view-management')) return;
-  try {
-    await window.ThreatlintProfile?.ready;
-  } catch {
-    return;
-  }
   const profile = window.ThreatlintProfile;
   const state = {
     connections: [],
@@ -119,9 +119,20 @@
       });
     return result;
   }
-  function can(permission) {
-    return state.access?.permissions?.[permission] === true;
-  }
+  const { can, applyAccess, loadAccess } = parts.createAccessPanel({
+    $,
+    document,
+    window,
+    location,
+    profile,
+    state,
+    api,
+    node,
+    button,
+    option,
+    toast,
+    refreshPullControls,
+  });
   const issuePull = {
     sources: [],
     selected: new Set(),
@@ -628,17 +639,45 @@
   function providerFor(id) {
     return state.providers.find(p => p.id === id) || fallbackProviders.find(p => p.id === id);
   }
-  function trackerConnections() {
-    return state.connections.filter(
-      c => c.kind === 'tracker' && c.enabled !== false && !pullOnly(c),
-    );
-  }
-  function selectedConnectionLabel(c) {
-    return `${c.name} · ${providerFor(c.provider)?.label || c.provider}${c.isDefault ? ' · default' : ''}`;
+  const { trackerConnections, openTicket } = parts.createTicketDialogs({
+    $,
+    state,
+    api,
+    option,
+    toast,
+    can,
+    providerFor,
+    pullOnly,
+    automaticServiceNow,
+    loadFindings,
+  });
+  const SETTINGS_CATEGORIES = Object.freeze([
+    'general',
+    'integrations',
+    'scanners',
+    'access',
+    'aws',
+  ]);
+  // The settings sections that open a category other than general. Any other section that
+  // starts with tracker- opens scanners (unified-workflows.js dispatches tracker-<id>). A Map
+  // compares without coercion, so a section that is not a string never matches a key.
+  const SECTION_CATEGORIES = new Map([
+    ['aws', 'aws'],
+    ['integrations', 'integrations'],
+    ['github', 'integrations'],
+    ['access', 'access'],
+    ['servicenow', 'scanners'],
+    ['semgrep', 'scanners'],
+    ['ado', 'scanners'],
+    ['defectdojo', 'scanners'],
+    ['sonarqube', 'scanners'],
+  ]);
+  function settingsCategoryFor(section) {
+    if (SECTION_CATEGORIES.has(section)) return SECTION_CATEGORIES.get(section);
+    return section?.startsWith('tracker-') ? 'scanners' : 'general';
   }
   function chooseCategory(category) {
-    if (!['general', 'integrations', 'scanners', 'access', 'aws'].includes(category))
-      category = 'general';
+    if (!SETTINGS_CATEGORIES.includes(category)) category = 'general';
     state.category = category;
     for (const panel of document.querySelectorAll('[data-settings-panel]'))
       panel.hidden = panel.dataset.settingsPanel !== category;
@@ -649,542 +688,24 @@
     if (category === 'integrations') void loadConnections();
     if (category === 'access') void loadAccess();
   }
-  function applyAccess() {
-    for (const item of document.querySelectorAll('[data-management-admin]'))
-      item.disabled = !can('manageSettings');
-    for (const item of document.querySelectorAll('[data-management-write]'))
-      item.disabled = !can('manageFindings');
-    for (const form of document.querySelectorAll('.settings-sections > form')) {
-      const allowed = form.id === 'settings-form' ? can('review') : can('manageSettings');
-      form.inert = !allowed;
-      form.classList.toggle('management-readonly', !allowed);
-    }
-    $('management-current-role').textContent = state.access?.role || 'Unavailable';
-    document.body.classList.toggle('management-viewer', !can('review'));
-    for (const id of ['runtime-scan-form', 'chat-form', 'fpreview-form', 'scanimport-form']) {
-      const form = $(id);
-      if (form) form.inert = !can('review');
-    }
-    if ($('scm-connection-entry')) $('scm-connection-entry').inert = !can('review');
-    let sourceNotice = $('management-source-role-notice');
-    if (!sourceNotice) {
-      sourceNotice = node('p', 'management-role-notice');
-      sourceNotice.id = 'management-source-role-notice';
-      $('scm-connection-entry')?.before(sourceNotice);
-    }
-    sourceNotice.hidden = can('review');
-    sourceNotice.textContent =
-      'Viewer access allows reading saved findings and reports. Ask an administrator to enable reviews or source access.';
-    let notice = $('management-role-notice');
-    if (!notice) {
-      notice = node('p', 'management-role-notice');
-      notice.id = 'management-role-notice';
-      document.querySelector('.settings-layout')?.before(notice);
-    }
-    notice.hidden = can('manageSettings');
-    notice.textContent = can('review')
-      ? 'You can choose your review model. Ask an administrator to change shared integrations or saved service credentials.'
-      : 'Viewer access can read these settings. Ask an administrator to change organization configuration.';
-    const company = profile?.user?.company;
-    $('management-scope').textContent = company
-      ? `Shared with ${company.name}. Administrators manage connections; analysts can work with findings.`
-      : 'Connections are saved in your workspace. Add separate named connections for each team or account.';
-    $('management-access-scope').textContent = company
-      ? `Roles apply within ${company.name}. Access is enforced by the server.`
-      : 'This is your personal workspace. You have administrator access.';
-    refreshPullControls();
-  }
-  async function loadAccess() {
-    try {
-      state.access = await api('/api/access');
-      applyAccess();
-      renderMembers();
-      $('management-access-error').textContent = '';
-    } catch (error) {
-      $('management-access-error').textContent = error.message;
-    }
-  }
-  function renderMembers() {
-    const list = $('management-members');
-    list.replaceChildren();
-    if (!profile?.user?.company) {
-      $('management-members-note').textContent =
-        'Your personal workspace belongs to you. Use Workspaces to open an organization.';
-      return;
-    }
-    if (!can('manageMembers')) {
-      $('management-members-note').textContent =
-        'Ask an administrator to change organization access.';
-      return;
-    }
-    const members = Array.isArray(state.access.members) ? state.access.members : [];
-    $('management-members-note').textContent =
-      'All organization members are listed, including people who have not opened this workspace yet. Changes apply to their next request.';
-    list.append(node('h3', '', `Organization members (${members.length})`));
-    for (const member of members) {
-      const row = node('div', 'management-member');
-      const info = node('div');
-      info.append(
-        node('strong', '', member.displayName || member.email || 'Organization member'),
-        node('span', 'small subtle', member.email || member.subject || member.userId),
-      );
-      if (member.blocked)
-        info.append(
-          node(
-            'span',
-            'small subtle',
-            'Access removed. Restore access explicitly to let this member return.',
-          ),
-        );
-      const select = node('select');
-      select.setAttribute(
-        'aria-label',
-        `Role for ${member.displayName || member.email || member.subject || member.userId}`,
-      );
-      select.append(
-        ...(state.access.roles || ['administrator', 'analyst', 'viewer']).map(role =>
-          option(role, role),
-        ),
-      );
-      select.value = member.role;
-      const save = button(member.blocked ? 'Restore access' : 'Save role', async b => {
-        b.disabled = true;
-        try {
-          const target = member.subject ? { subject: member.subject } : { userId: member.userId };
-          await api('/api/access/members', {
-            method: 'POST',
-            body: { ...target, role: select.value },
-          });
-          await loadAccess();
-          toast('Member role updated.');
-        } catch (error) {
-          $('management-access-error').textContent = error.message;
-          b.disabled = false;
-        }
-      });
-      row.append(info, select, save);
-      if (member.subject)
-        row.append(
-          button('Remove access', async b => {
-            if (
-              !window.confirm(
-                `Remove ${member.displayName || member.email || 'this member'} from ${profile.user.company.name}? They will lose access to this organization.`,
-              )
-            )
-              return;
-            b.disabled = true;
-            try {
-              const result = await api(
-                `/api/access/members/${encodeURIComponent(member.subject)}`,
-                { method: 'DELETE' },
-              );
-              if (result.signedOut) {
-                location.replace('/login');
-                return;
-              }
-              await loadAccess();
-              toast('Organization access removed.');
-            } catch (error) {
-              $('management-access-error').textContent = error.message;
-              b.disabled = false;
-            }
-          }),
-        );
-      list.append(row);
-    }
-    renderAddMember(list);
-  }
-  function renderAddMember(list) {
-    const form = node('form', 'management-add-member');
-    form.setAttribute('aria-label', 'Add an organization member');
-    const heading = node('h3', '', 'Add a member');
-    const help = node(
-      'p',
-      'small subtle',
-      'Enter the email they use to sign in to Threatlint. They must sign in once before you can add them. Choose the correct sign-in account if more than one is listed.',
-    );
-    const label = node('label', '', 'Member email');
-    const email = node('input');
-    email.type = 'email';
-    email.required = true;
-    email.maxLength = 254;
-    email.autocomplete = 'off';
-    label.append(email);
-    const choices = node('select');
-    choices.setAttribute('aria-label', 'Sign-in account to add');
-    choices.hidden = true;
-    const role = node('select');
-    role.setAttribute('aria-label', 'New member role');
-    role.append(...(state.access.roles || []).map(value => option(value, value)));
-    role.value = 'analyst';
-    const resultNote = node('p', 'small subtle');
-    resultNote.setAttribute('role', 'status');
-    let candidates = new Set(),
-      version = 0;
-    const add = button(
-      'Add member',
-      async b => {
-        if (!candidates.has(choices.value)) return;
-        b.disabled = true;
-        try {
-          await api('/api/access/members', {
-            method: 'POST',
-            body: { subject: choices.value, role: role.value },
-          });
-          await loadAccess();
-          toast('Member added to this organization.');
-        } catch (error) {
-          $('management-access-error').textContent = error.message;
-          b.disabled = false;
-        }
-      },
-      'button primary small-button',
-    );
-    add.disabled = true;
-    const find = button('Find account', async b => {
-      if (!email.reportValidity()) return;
-      const current = ++version,
-        value = email.value.trim();
-      b.disabled = true;
-      add.disabled = true;
-      choices.hidden = true;
-      candidates = new Set();
-      resultNote.textContent = 'Checking sign-in accounts…';
-      $('management-access-error').textContent = '';
-      try {
-        const result = await api(`/api/access/candidates?email=${encodeURIComponent(value)}`);
-        if (current !== version) return;
-        const users = Array.isArray(result.users) ? result.users : [];
-        choices.replaceChildren(
-          ...(users.length > 1 ? [option('', 'Choose a sign-in account')] : []),
-          ...users.map(user =>
-            option(user.subject, `${user.displayName || user.email} · ${user.provider || 'SSO'}`),
-          ),
-        );
-        candidates = new Set(users.map(user => user.subject));
-        choices.hidden = users.length === 0;
-        add.disabled = !candidates.has(choices.value);
-        resultNote.textContent = users.length
-          ? 'Select the account and access level, then add the member.'
-          : 'No sign-in account found. Ask them to sign in to Threatlint first, then try again.';
-      } catch (error) {
-        if (current === version) {
-          resultNote.textContent = '';
-          $('management-access-error').textContent = error.message;
-        }
-      } finally {
-        b.disabled = false;
-      }
-    });
-    email.addEventListener('input', () => {
-      version++;
-      candidates.clear();
-      choices.hidden = true;
-      add.disabled = true;
-      resultNote.textContent = '';
-    });
-    choices.addEventListener('change', () => {
-      add.disabled = !candidates.has(choices.value);
-    });
-    form.addEventListener('submit', event => {
-      event.preventDefault();
-      find.click();
-    });
-    const controls = node('div', 'management-actions');
-    controls.append(find, choices, role, add);
-    form.append(heading, help, label, controls, resultNote);
-    list.append(form);
-  }
-  async function loadConnections() {
-    try {
-      const payload = await api('/api/management/connections');
-      state.connections = Array.isArray(payload.connections) ? payload.connections : [];
-      state.providers =
-        Array.isArray(payload.providers) && payload.providers.length
-          ? payload.providers
-          : fallbackProviders;
-      renderConnections();
-      fillTrackerFilters();
-      $('management-connections-error').textContent = '';
-    } catch (error) {
-      $('management-connections-error').textContent = error.message;
-    }
-  }
-  function renderConnections() {
-    const list = $('management-connections');
-    list.replaceChildren();
-    const kind = $('management-connection-kind').value;
-    const entries = state.connections.filter(
-      c => !automaticServiceNow(c) && (!kind || c.kind === kind),
-    );
-    if (!entries.length) {
-      const empty = node('div', 'management-empty');
-      empty.append(
-        node('h3', '', 'Connect the tools your teams use.'),
-        node(
-          'p',
-          'subtle',
-          'Add Jira, Azure Boards, or GitHub Issues for ticket management, and source control accounts for repository access.',
-        ),
-      );
-      list.append(empty);
-      return;
-    }
-    for (const connection of entries) {
-      const card = node('article', 'management-connection');
-      const heading = node('div', 'management-connection-heading');
-      const info = node('div');
-      info.append(
-        node('strong', '', connection.name),
-        node(
-          'p',
-          'subtle small',
-          `${providerFor(connection.provider)?.label || connection.provider} · ${connection.kind === 'scm' ? 'Source control' : 'Issue tracker'}`,
-        ),
-      );
-      const status = node(
-        'span',
-        `management-badge${connection.enabled === false ? ' muted' : ''}`,
-        connection.enabled === false ? 'Disabled' : connection.isDefault ? 'Default' : 'Enabled',
-      );
-      heading.append(info, status);
-      card.append(heading);
-      const scope = [
-        connection.baseUrl,
-        connection.organization,
-        connection.project,
-        connection.repository,
-      ]
-        .filter(Boolean)
-        .join(' / ');
-      if (scope) card.append(node('p', 'management-connection-scope subtle small', scope));
-      const actions = node('div', 'management-actions');
-      if (connection.kind === 'scm') {
-        const activate = button('Use in Connect source', async b => {
-          b.disabled = true;
-          try {
-            const activated = await api(
-              `/api/management/connections/${encodeURIComponent(connection.id)}/activate`,
-              { method: 'POST', body: {} },
-            );
-            navigate('sources');
-            document.dispatchEvent(
-              new CustomEvent('threatlint:source-activated', {
-                detail: { connectionId: activated.connection.id },
-              }),
-            );
-            toast(`${connection.name} is ready in Connect source.`);
-          } catch (error) {
-            toast(error.message, true);
-          } finally {
-            b.disabled = !can('review') || connection.enabled === false;
-          }
-        });
-        activate.disabled = !can('review') || connection.enabled === false;
-        actions.append(activate);
-      }
-      const test = button('Test', async b => {
-        b.disabled = true;
-        try {
-          await api(`/api/management/connections/${encodeURIComponent(connection.id)}/test`, {
-            method: 'POST',
-            body: {},
-          });
-          toast(`${connection.name} connected successfully.`);
-        } catch (error) {
-          toast(error.message, true);
-        } finally {
-          b.disabled = !can('manageSettings');
-        }
-      });
-      const edit = button('Edit', () => openConnection(connection));
-      const remove = button(
-        'Remove',
-        async b => {
-          if (
-            !confirm(
-              `Remove ${connection.name}? Connections with tracked findings must be disabled instead to preserve history.`,
-            )
-          )
-            return;
-          b.disabled = true;
-          try {
-            await api(`/api/management/connections/${encodeURIComponent(connection.id)}`, {
-              method: 'DELETE',
-            });
-            await loadConnections();
-            toast('Connection removed.');
-          } catch (error) {
-            toast(error.message, true);
-            b.disabled = false;
-          }
-        },
-        'button secondary small-button management-danger',
-      );
-      for (const control of [test, edit, remove]) {
-        control.dataset.managementAdmin = '';
-        control.disabled = !can('manageSettings');
-      }
-      actions.append(test, edit, remove);
-      card.append(actions);
-      list.append(card);
-    }
-  }
-  function openConnection(connection = null) {
-    if (!can('manageSettings') || automaticServiceNow(connection)) return;
-    $('management-connection-form').reset();
-    $('management-connection-id').value = connection?.id || '';
-    $('management-connection-name').value = connection?.name || '';
-    const select = $('management-connection-provider');
-    select.replaceChildren();
-    for (const kind of ['tracker', 'scm']) {
-      const group = node('optgroup');
-      group.label = kind === 'tracker' ? 'Issue trackers' : 'Source control';
-      if (kind === 'scm' && !connection)
-        group.append(option('github-app', 'GitHub App · use saved installation'));
-      for (const p of state.providers.filter(
-        item =>
-          item.kind === kind &&
-          !item.pullOnly &&
-          !automaticServiceNow(item) &&
-          item.id !== 'servicenow-avit',
-      ))
-        group.append(option(p.id, p.id === 'github' ? 'GitHub · access token' : p.label));
-      select.append(group);
-    }
-    select.value =
-      connection?.provider ||
-      state.providers.find(item => !item.pullOnly && item.id !== 'servicenow-avit')?.id ||
-      'jira';
-    select.disabled = !!connection;
-    $('management-connection-enabled').checked = connection?.enabled !== false;
-    $('management-connection-default').checked = connection?.isDefault === true;
-    $('management-connection-token').value = '';
-    $('management-connection-token').required = !connection?.hasToken;
-    $('management-token-note').textContent = connection?.hasToken
-      ? 'A token is saved. Leave this field empty to keep it, or enter a replacement.'
-      : 'The token is saved in the workspace runtime and is never returned to this page.';
-    $('management-connection-title').textContent = connection
-      ? 'Edit connection'
-      : 'Add a connection';
-    $('management-connection-error').textContent = '';
-    renderConnectionFields(connection);
-    $('management-connection-dialog').showModal();
-  }
-  function renderConnectionFields(connection = {}) {
-    connection = connection || {};
-    const appMode = $('management-connection-provider').value === 'github-app';
-    $('management-connection-name-row').hidden = appMode;
-    $('management-connection-name').required = !appMode;
-    $('management-connection-token-row').hidden = appMode;
-    $('management-connection-token').required =
-      !appMode && !connection.hasToken && !$('management-connection-id').value;
-    $('management-connection-token').value = '';
-    $('management-connection-enabled').closest('.management-connection-options').hidden = appMode;
-    $('management-save-connection').textContent = appMode
-      ? 'Use or configure GitHub App'
-      : 'Save connection';
-    $('management-connection-auth-note').textContent = appMode
-      ? 'Uses the saved App installation. No personal token is needed.'
-      : 'Use a token scoped to this project or repository.';
-    const provider = providerFor($('management-connection-provider').value);
-    const container = $('management-connection-fields');
-    container.replaceChildren();
-    if (appMode) {
-      container.append(
-        node(
-          'p',
-          'field-note small subtle',
-          'Use the GitHub App already saved for this workspace. Installation tokens are created by the runner; no personal access token is required. If setup needs attention, the App settings will open.',
-        ),
-      );
-      return;
-    }
-    for (const field of provider?.fields || []) {
-      if (!/^[A-Za-z][A-Za-z0-9]{0,50}$/.test(field.name) || field.name === 'token') continue;
-      const id = `management-field-${field.name}`;
-      const label = node('label', '', field.label || field.name);
-      label.htmlFor = id;
-      const input = node('input');
-      input.id = id;
-      input.name = field.name;
-      input.type = ['url', 'email', 'number', 'password'].includes(field.type)
-        ? field.type
-        : 'text';
-      input.required = !!field.required;
-      input.maxLength = 1000;
-      input.autocomplete = 'off';
-      input.placeholder = field.placeholder || '';
-      input.value = connection[field.name] || '';
-      container.append(label, input);
-      if (field.name === 'closeTransitionId')
-        container.append(
-          node(
-            'p',
-            'field-note small subtle',
-            'Choose the Jira workflow transition that closes a false positive. Closure also posts the reviewed evidence as a comment.',
-          ),
-        );
-    }
-  }
-  async function saveConnection(event) {
-    event.preventDefault();
-    if (!can('manageSettings')) return;
-    const submit = $('management-save-connection');
-    submit.disabled = true;
-    $('management-connection-error').textContent = '';
-    try {
-      if ($('management-connection-provider').value === 'github-app') {
-        const saved = await api('/api/github/settings');
-        if (saved.configured) {
-          const connections = await api('/api/scm/reconnect', {
-            method: 'POST',
-            body: { provider: 'github' },
-          });
-          const app = connections.find(
-            item => item.source === 'GitHub App' && item.connected !== false,
-          );
-          if (app) {
-            $('management-connection-dialog').close();
-            navigate('sources');
-            document.dispatchEvent(
-              new CustomEvent('threatlint:source-activated', { detail: { connectionId: app.id } }),
-            );
-            toast('Connected using the saved GitHub App.');
-            return;
-          }
-        }
-        $('management-connection-dialog').close();
-        document.dispatchEvent(
-          new CustomEvent('threatlint:settings-open', { detail: { section: 'github' } }),
-        );
-        return;
-      }
-      const provider = providerFor($('management-connection-provider').value);
-      const payload = {
-        name: $('management-connection-name').value.trim(),
-        provider: provider.id,
-        kind: provider.kind,
-        enabled: $('management-connection-enabled').checked,
-        isDefault: $('management-connection-default').checked,
-      };
-      const id = $('management-connection-id').value;
-      if (id) payload.id = id;
-      for (const input of $('management-connection-fields').querySelectorAll('input'))
-        payload[input.name] = input.value.trim();
-      const token = $('management-connection-token').value.trim();
-      if (token) payload.token = token;
-      await api('/api/management/connections', { method: 'POST', body: payload });
-      $('management-connection-token').value = '';
-      $('management-connection-dialog').close();
-      await loadConnections();
-      toast('Connection saved.');
-    } catch (error) {
-      $('management-connection-error').textContent = error.message;
-    } finally {
-      submit.disabled = false;
-    }
-  }
+  const { loadConnections, renderConnections, openConnection } = parts.createConnections({
+    $,
+    document,
+    confirm,
+    CustomEvent,
+    state,
+    api,
+    node,
+    button,
+    option,
+    toast,
+    navigate,
+    can,
+    providerFor,
+    automaticServiceNow,
+    fallbackProviders,
+    fillTrackerFilters,
+  });
   function fillTrackerFilters() {
     const select = $('management-tracker-filter');
     const previous = select.value;
@@ -1345,180 +866,6 @@
       list.append(row);
     }
   }
-  function fillTrackers(select) {
-    const trackers = trackerConnections();
-    select.replaceChildren(
-      option(
-        '',
-        trackers.length ? 'Choose an issue tracker' : 'Add an issue tracker in Settings first',
-      ),
-      ...trackers.map(c => option(c.id, selectedConnectionLabel(c))),
-    );
-    select.value =
-      trackers.find(c => c.isDefault)?.id || (trackers.length === 1 ? trackers[0].id : '');
-  }
-  async function openTicket(mode, finding = null) {
-    if (
-      !can('manageFindings') ||
-      (mode === 'close' &&
-        (automaticServiceNow(finding) ||
-          pullOnly(state.connections.find(c => c.id === finding?.connectionId))))
-    )
-      return;
-    state.ticket = { mode, finding };
-    $('management-ticket-form').reset();
-    $('management-ticket-error').textContent = '';
-    $('management-ticket-preview').textContent = '';
-    const closing = mode === 'close';
-    $('management-ticket-title').textContent = closing
-      ? `Close ${finding.externalId} as false positive`
-      : 'Create a ticket';
-    $('management-ticket-eyebrow').textContent = closing
-      ? 'EVIDENCE-BACKED CLOSURE'
-      : 'FINDING TO TICKET';
-    $('management-ticket-description').textContent = closing
-      ? `Select the false-positive review for this exact ticket. Its Original finding field must name ${finding.reviewReference || finding.externalId} or the full ticket URL. The server verifies the decision and evidence.`
-      : 'Choose a saved finding and the tracker that owns remediation.';
-    $('management-ticket-tracker-row').hidden = closing;
-    $('management-ticket-tracker').required = !closing;
-    fillTrackers($('management-ticket-tracker'));
-    $('management-close-confirm-row').hidden = !closing;
-    $('management-close-confirm').required = closing;
-    $('management-ticket-submit').textContent = closing
-      ? 'Confirm false-positive closure'
-      : 'Create ticket';
-    $('management-ticket-note').textContent = closing
-      ? 'Only a verified FALSE POSITIVE review can close this ticket.'
-      : 'The ticket includes the finding and its report reference.';
-    $('management-ticket-workspace').replaceChildren(option('', 'Loading workspaces…'));
-    $('management-ticket-report').replaceChildren();
-    $('management-ticket-finding').replaceChildren();
-    $('management-ticket-dialog').showModal();
-    try {
-      state.sessions = await api('/api/sessions');
-      const sessions = state.sessions.filter(s => s.reportCount > 0);
-      $('management-ticket-workspace').replaceChildren(
-        option(
-          '',
-          sessions.length
-            ? 'Choose a report workspace'
-            : 'Run a review first to create a saved report',
-        ),
-        ...sessions.map(s =>
-          option(s.id, String(s.repoPath).split(/[\\/]/).filter(Boolean).slice(-2).join('/')),
-        ),
-      );
-      const selected =
-        sessions.find(s => s.id === (state.ticket.finding?.sessionId || state.contextSession))
-          ?.id ||
-        sessions[0]?.id ||
-        '';
-      $('management-ticket-workspace').value = selected;
-      if (selected) await loadTicketReports();
-    } catch (error) {
-      $('management-ticket-error').textContent = error.message;
-    }
-  }
-  async function loadTicketReports() {
-    const workspace = $('management-ticket-workspace').value;
-    state.reports = [];
-    $('management-ticket-report').replaceChildren(option('', 'Loading reports…'));
-    $('management-ticket-finding').replaceChildren();
-    $('management-ticket-preview').textContent = '';
-    if (!workspace) {
-      $('management-ticket-report').replaceChildren(option('', 'Choose a workspace first'));
-      return;
-    }
-    try {
-      const reports = await api(`/api/session/${encodeURIComponent(workspace)}/reports`);
-      if (workspace !== $('management-ticket-workspace').value) return;
-      state.reports = reports.filter(
-        report => state.ticket.mode !== 'close' || report.agentId === 'appsec-fp-reviewer',
-      );
-      $('management-ticket-report').replaceChildren(
-        option(
-          '',
-          state.reports.length
-            ? 'Choose a report'
-            : state.ticket.mode === 'close'
-              ? 'No false-positive reviews in this workspace'
-              : 'No saved reports',
-        ),
-        ...state.reports.map(r =>
-          option(r.id, `${r.title || r.label} · ${new Date(r.timestamp).toLocaleString()}`),
-        ),
-      );
-      const matching =
-        state.reports.find(r => r.id === state.ticket.finding?.reportId)?.id ||
-        state.reports[0]?.id ||
-        '';
-      $('management-ticket-report').value = matching;
-      fillTicketFindings();
-    } catch (error) {
-      $('management-ticket-error').textContent = error.message;
-    }
-  }
-  function fillTicketFindings() {
-    const report = state.reports.find(r => r.id === $('management-ticket-report').value);
-    const findings = (report?.findings || []).filter(
-      f => state.ticket.mode !== 'close' || (f.disposition === 'FALSE POSITIVE' && !f.unverified),
-    );
-    $('management-ticket-finding').replaceChildren(
-      option(
-        '',
-        findings.length
-          ? 'Choose a finding'
-          : state.ticket.mode === 'close'
-            ? 'No verified false positives in this report'
-            : 'No structured findings in this report',
-      ),
-      ...findings.map(f => option(f.id, `${f.id} · ${f.title}`)),
-    );
-    $('management-ticket-finding').value =
-      findings.find(f => f.id === state.ticket.finding?.findingId)?.id || findings[0]?.id || '';
-    updateTicketPreview();
-  }
-  function updateTicketPreview() {
-    const report = state.reports.find(r => r.id === $('management-ticket-report').value);
-    const finding = report?.findings?.find(f => f.id === $('management-ticket-finding').value);
-    $('management-ticket-preview').textContent = finding
-      ? [finding.severity, finding.disposition, ...(finding.evidence || []).slice(0, 2)]
-          .filter(Boolean)
-          .join(' · ')
-      : '';
-  }
-  async function submitTicket(event) {
-    event.preventDefault();
-    if (!can('manageFindings')) return;
-    const b = $('management-ticket-submit');
-    b.disabled = true;
-    $('management-ticket-error').textContent = '';
-    try {
-      const closing = state.ticket.mode === 'close';
-      const body = {
-        reportId: $('management-ticket-report').value,
-        findingId: $('management-ticket-finding').value,
-        ...(closing
-          ? { confirm: $('management-close-confirm').checked }
-          : { connectionId: $('management-ticket-tracker').value }),
-      };
-      const path = closing
-        ? `/api/management/findings/${encodeURIComponent(state.ticket.finding.id)}/close`
-        : '/api/management/findings/create';
-      await api(path, { method: 'POST', body });
-      $('management-ticket-dialog').close();
-      await loadFindings();
-      toast(
-        closing
-          ? 'False-positive closure confirmed by the tracker.'
-          : 'Ticket created and linked to the finding.',
-      );
-    } catch (error) {
-      $('management-ticket-error').textContent = error.message;
-    } finally {
-      b.disabled = false;
-    }
-  }
   async function syncFindings(buttonNode) {
     buttonNode.disabled = true;
     $('management-findings-error').textContent = '';
@@ -1576,14 +923,6 @@
   }
   for (const item of document.querySelectorAll('[data-settings-category]'))
     item.addEventListener('click', () => chooseCategory(item.dataset.settingsCategory));
-  $('management-add-connection').addEventListener('click', () => openConnection());
-  $('management-refresh-connections').addEventListener('click', loadConnections);
-  $('management-connection-kind').addEventListener('change', renderConnections);
-  $('management-connection-dialog').addEventListener('close', () => {
-    $('management-connection-token').value = '';
-  });
-  $('management-connection-provider').addEventListener('change', () => renderConnectionFields());
-  $('management-connection-form').addEventListener('submit', saveConnection);
   $('management-configure').addEventListener('click', () => {
     navigate('settings');
     chooseCategory('integrations');
@@ -1603,45 +942,6 @@
   $('management-pull-snow-filters').addEventListener('click', () =>
     $('management-avits-title').scrollIntoView({ behavior: 'smooth', block: 'start' }),
   );
-  $('management-create').addEventListener('click', () => openTicket('create'));
-  $('management-ticket-workspace').addEventListener('change', loadTicketReports);
-  $('management-ticket-report').addEventListener('change', fillTicketFindings);
-  $('management-ticket-finding').addEventListener('change', updateTicketPreview);
-  $('management-ticket-form').addEventListener('submit', submitTicket);
-  $('management-import').addEventListener('click', () => {
-    if (!can('manageFindings')) return;
-    $('management-import-form').reset();
-    fillTrackers($('management-import-tracker'));
-    $('management-import-error').textContent = '';
-    $('management-import-dialog').showModal();
-  });
-  $('management-import-form').addEventListener('submit', async event => {
-    event.preventDefault();
-    const b = $('management-import-submit');
-    b.disabled = true;
-    $('management-import-error').textContent = '';
-    try {
-      const payload = await api('/api/management/findings/import', {
-        method: 'POST',
-        body: {
-          connectionId: $('management-import-tracker').value,
-          ids: $('management-import-ids').value,
-        },
-      });
-      await loadFindings();
-      if (payload.errors?.length)
-        $('management-import-error').textContent =
-          `${payload.findings?.length || 0} imported. ${payload.errors.map(e => `${e.id}: ${e.error}`).join(' · ')}`;
-      else {
-        $('management-import-dialog').close();
-        toast('Tickets imported.');
-      }
-    } catch (error) {
-      $('management-import-error').textContent = error.message;
-    } finally {
-      b.disabled = false;
-    }
-  });
   document.addEventListener('threatlint:view', event => {
     if (event.detail.view === 'settings') {
       chooseCategory(state.category);
@@ -1657,19 +957,7 @@
     }
   });
   document.addEventListener('threatlint:settings-section', event => {
-    const section = event.detail.section;
-    chooseCategory(
-      section === 'aws'
-        ? 'aws'
-        : ['integrations', 'github'].includes(section)
-          ? 'integrations'
-          : section === 'access'
-            ? 'access'
-            : ['servicenow', 'semgrep', 'ado', 'defectdojo', 'sonarqube'].includes(section) ||
-                section?.startsWith('tracker-')
-              ? 'scanners'
-              : 'general',
-    );
+    chooseCategory(settingsCategoryFor(event.detail.section));
   });
   document.addEventListener('threatlint:context', event => {
     state.contextSession = event.detail.session?.id || null;
@@ -1678,12 +966,89 @@
     await loadConnections();
     await openTicket('create', event.detail);
   });
-  initializeAvits();
-  await loadAccess();
-  if (!state.providers.length) state.providers = fallbackProviders;
-  applyAccess();
-  chooseCategory(state.category);
-  if (!$('view-management').hidden) {
-    await Promise.all([loadConnections(), loadFindings(), loadIssueSources()]);
+  async function boot() {
+    initializeAvits();
+    await loadAccess();
+    if (!state.providers.length) state.providers = fallbackProviders;
+    applyAccess();
+    chooseCategory(state.category);
+    if (!$('view-management').hidden) {
+      await Promise.all([loadConnections(), loadFindings(), loadIssueSources()]);
+    }
   }
+  // boot runs the page; the rest is what web/tests/management-pull-ui.test.cjs drives directly.
+  return {
+    boot,
+    state,
+    issuePull,
+    loadIssueSources,
+    loadFindings,
+    loadAccess,
+    pullIssues,
+    invalidateIssuePull,
+    renderFindings,
+    renderConnections,
+    trackerConnections,
+    openConnection,
+    openTicket,
+    safeLink,
+    syncFindings,
+  };
+};
+
+// The page entry. The parts are read and frozen before the first await, so no later script can
+// change them; Management is created once, after the profile is ready. Without every part, or
+// when a factory throws while the page is built, it boots nothing and sends nothing: it says why
+// in the console, and the Management view shows one fixed sentence in place of its content, so
+// no control a part had already wired stays in reach.
+(async () => {
+  const { el: node, checkedHttpsUrl } = window.ThreatlintKernel;
+  const parts = Object.freeze(window.ThreatlintManagement);
+  const unavailable = () => {
+    const view = document.getElementById('view-management');
+    if (!view) return;
+    for (const child of view.children) child.hidden = true;
+    const notice = node(
+      'p',
+      'form-error',
+      'Management did not start: reload the page to try again.',
+    );
+    notice.setAttribute('role', 'alert');
+    view.append(notice);
+  };
+  const missing = ['createAccessPanel', 'createConnections', 'createTicketDialogs'].filter(
+    name => typeof parts[name] !== 'function',
+  );
+  if (missing.length) {
+    console.error(`Management did not start: ${missing.join(', ')} did not load.`);
+    unavailable();
+    return;
+  }
+  if (!document.getElementById('view-management')) return;
+  try {
+    await window.ThreatlintProfile?.ready;
+  } catch {
+    return;
+  }
+  const env = {
+    document,
+    window,
+    location,
+    confirm,
+    FormData,
+    CustomEvent,
+    setTimeout,
+    clearTimeout,
+    node,
+    checkedHttpsUrl,
+  };
+  let management;
+  try {
+    management = parts.createManagement(env, parts);
+  } catch (error) {
+    console.error('Management did not start:', error);
+    unavailable();
+    return;
+  }
+  await management.boot();
 })();

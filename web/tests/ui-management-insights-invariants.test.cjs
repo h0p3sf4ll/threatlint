@@ -612,8 +612,10 @@ describe('Feature: the unit scripts load deferred, same-origin and in dependency
     deferred: /\sdefer\b/.test(match[1]),
   }));
   const position = name => scripts.findIndex(script => script.src === `/${name}`);
+  const parts = ['management-access.js', 'management-connections.js', 'management-tickets.js'];
   const unit = [
     'fpreview-run.js',
+    ...parts,
     'management.js',
     'charts.js',
     'insights.js',
@@ -634,6 +636,14 @@ describe('Feature: the unit scripts load deferred, same-origin and in dependency
     assert.ok(position('fpreview-run.js') < position('app.js'));
     assert.ok(position('charts.js') < position('insights.js'));
     assert.ok(position('charts.js') < position('sidekick.js'));
+  });
+
+  it('Scenario: Given index.html when read then the Management parts load, in order, right before management.js', () => {
+    const at = position('management.js');
+    assert.deepEqual(
+      scripts.slice(at - parts.length, at).map(script => script.src),
+      parts.map(name => `/${name}`),
+    );
   });
 
   it('Scenario: Given the desktop build when packaged then every public script ships', () => {
