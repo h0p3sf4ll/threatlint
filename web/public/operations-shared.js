@@ -13,7 +13,8 @@
 //   private list) is the only credential redaction in the browser.
 // They are exposed as one frozen namespace, window.ThreatlintOperationsShared, which the other
 // Operations scripts bind when they load. $ is this file's own getElementById alias, as in every
-// page script; this file reads no other script's namespace.
+// page script. At load this file reads no other script's namespace; api reads
+// window.ThreatlintProfile (its fetch) at each call.
 (() => {
   const $ = id => document.getElementById(id);
   const SOURCE_ERRORS = {
