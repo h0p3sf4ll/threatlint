@@ -29,8 +29,20 @@ const {
 const SESSION_KEY = 'synthetic-session-key-91c2';
 const SANITIZE_CONFIG = {
   USE_PROFILES: { html: true },
-  FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'iframe', 'object'],
-  FORBID_ATTR: ['style', 'srcset'],
+  FORBID_TAGS: [
+    'img',
+    'style',
+    'form',
+    'input',
+    'button',
+    'iframe',
+    'object',
+    'audio',
+    'video',
+    'source',
+    'track',
+  ],
+  FORBID_ATTR: ['style', 'srcset', 'background'],
 };
 const SANITISED_LINKS = [
   '<p>',
@@ -77,6 +89,7 @@ describe('Feature: chat answers are sanitised and questions carry the shared set
       document,
       window,
       fetch: async () => response([]),
+      URL,
       CustomEvent: DetailEvent,
       Event,
       console,

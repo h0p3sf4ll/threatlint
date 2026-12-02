@@ -1,5 +1,6 @@
 'use strict';
 (async () => {
+  const { checkedHttpsUrl } = window.ThreatlintKernel;
   const $ = id => document.getElementById(id);
   if (!$('aws-parameters-form')) return;
   try {
@@ -31,8 +32,10 @@
     for (const input of $('aws-parameters-form').querySelectorAll('input, select'))
       input.disabled = active || requestBusy || !available;
     $('aws-cancel').hidden = !['starting', 'awaiting_sign_in'].includes(data.state);
-    $('aws-manual-sign-in').hidden = !data.verificationUrl;
-    if (data.verificationUrl) $('aws-verification-url').href = data.verificationUrl;
+    // The server already checks the URL; the page links only what the kernel's check accepts too.
+    const verificationUrl = checkedHttpsUrl(data.verificationUrl);
+    $('aws-manual-sign-in').hidden = !verificationUrl;
+    if (verificationUrl) $('aws-verification-url').href = verificationUrl;
     else $('aws-verification-url').removeAttribute('href');
     if (active) {
       clearTimeout(timer);

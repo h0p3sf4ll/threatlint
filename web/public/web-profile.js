@@ -63,9 +63,12 @@
     if (response.status === 409) profile.check().catch(() => {});
     return response;
   };
+  // The company pattern web/lib/companies.cjs enforces, checked here on both sources too: a profile
+  // slug outside it is ignored, so the page path decides as when the profile has no company.
   function loginPath() {
+    const slug = profile.user?.company?.slug;
     const company =
-      profile.user?.company?.slug ||
+      (typeof slug === 'string' && /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(slug) ? slug : '') ||
       /^\/c\/([a-z0-9][a-z0-9-]{1,61}[a-z0-9])(?:\/|$)/.exec(location.pathname || '/')?.[1];
     return company ? `/c/${company}/login` : '/login';
   }

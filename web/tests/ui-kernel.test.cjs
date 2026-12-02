@@ -16,11 +16,24 @@ const {
   loadPublicScript,
   plain,
 } = require('./helpers/dom.cjs');
+const { HOSTILE_URLS, rowsFor } = require('./helpers/hostile-urls.cjs');
 
 const SANITIZE_CONFIG = {
   USE_PROFILES: { html: true },
-  FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'iframe', 'object'],
-  FORBID_ATTR: ['style', 'srcset'],
+  FORBID_TAGS: [
+    'img',
+    'style',
+    'form',
+    'input',
+    'button',
+    'iframe',
+    'object',
+    'audio',
+    'video',
+    'source',
+    'track',
+  ],
+  FORBID_ATTR: ['style', 'srcset', 'background'],
 };
 const LINKS = {
   https: 'https://docs.example.test/fix',
@@ -80,6 +93,7 @@ function page({ markdown, allowInnerHTML = false } = {}) {
   const context = loadPublicScript('ui-kernel.js', {
     document,
     window,
+    URL,
     CustomEvent: DetailEvent,
     ...markdown,
   });
@@ -90,7 +104,7 @@ const anchorsOf = container =>
   Object.fromEntries(container.querySelectorAll('a').map(anchor => [anchor.textContent, anchor]));
 
 describe('Feature: the kernel is one frozen namespace and nothing else', () => {
-  it('Scenario: Given ui-kernel.js loaded into a page, when window is read, then ThreatlintKernel is frozen with exactly el, button, toast and the two Markdown entry points, and no other global appears', () => {
+  it('Scenario: Given ui-kernel.js loaded into a page, when window is read, then ThreatlintKernel is frozen with exactly el, button, toast, the two Markdown entry points and the two URL checks, and no other global appears', () => {
     const document = createDocument();
     const window = {};
     const globals = { document, window, CustomEvent: DetailEvent };
@@ -106,6 +120,8 @@ describe('Feature: the kernel is one frozen namespace and nothing else', () => {
       'toast',
       'renderReportMarkdown',
       'renderChatMarkdown',
+      'checkedHttpsUrl',
+      'checkedPlainHttpsUrl',
     ]);
     assert.equal(Object.hasOwn(kernel, 'fetch'), false);
     assert.throws(() => {
@@ -230,6 +246,30 @@ describe('Feature: Markdown has one implementation and two named entry points', 
     assert.equal(chatLinks.fragment.getAttribute('href'), null);
   });
 
+  it('Scenario: Given an anchor for every row of the hostile-URL table, when rendered for a report and for chat, then each keeps its href exactly where the table says, unchanged, and only a kept https link opens in a new window', () => {
+    const rows = rowsFor('report');
+    const markup = `<p>${rows.map((row, index) => `<a href="${row.value}">row-${index}</a>`).join('')}</p>`;
+    const markdown = libraries();
+    markdown.DOMPurify.sanitize = () => markup;
+    const { document, kernel } = page({ markdown, allowInnerHTML: true });
+    for (const [entry, column] of [
+      ['renderReportMarkdown', 'report'],
+      ['renderChatMarkdown', 'chat'],
+    ]) {
+      const container = document.createElement('div');
+      kernel[entry](container, 'links');
+      const anchors = anchorsOf(container);
+      rows.forEach((row, index) => {
+        const anchor = anchors[`row-${index}`];
+        const label = `${entry}: ${row.name}`;
+        assert.equal(anchor.getAttribute('href'), row[column] ? row.value : null, label);
+        const opens = row[column] && row.value.startsWith('https://');
+        assert.equal(anchor.target, opens ? '_blank' : '', label);
+        assert.equal(anchor.rel, opens ? 'noopener noreferrer' : '', label);
+      });
+    }
+  });
+
   it('Scenario: Given the two entry points, when their policies are read, then each is a frozen record that carries its name, so a cache of rendered output can key on it', () => {
     const { kernel } = page();
     const report = kernel.renderReportMarkdown.policy;
@@ -251,6 +291,123 @@ describe('Feature: Markdown has one implementation and two named entry points', 
     kernel.renderChatMarkdown(document.createElement('div'), 'late');
     assert.equal(markdown.calls.parse.length, 1);
     assert.equal(markdown.calls.sanitize.length, 1);
+  });
+});
+
+describe('Feature: two named URL checks decide which value may become a link target', () => {
+  it('Scenario: Given every row of the hostile-URL table, when checkedHttpsUrl and checkedPlainHttpsUrl check it, then each returns exactly the https and plain columns: the normalized href, or the empty string, and nothing throws', () => {
+    const { kernel } = page();
+    for (const row of HOSTILE_URLS) {
+      assert.equal(kernel.checkedHttpsUrl(row.value), row.https, row.name);
+      assert.equal(kernel.checkedPlainHttpsUrl(row.value), row.plain, row.name);
+    }
+  });
+
+  it("Scenario: Given an object whose toString gives an https URL, when it is checked, then it is accepted as today's checks coerce it, with no type guard", () => {
+    const { kernel } = page();
+    const value = { toString: () => 'https://example.test/x' };
+    assert.equal(kernel.checkedHttpsUrl(value), 'https://example.test/x');
+    assert.equal(kernel.checkedPlainHttpsUrl(value), 'https://example.test/x');
+  });
+
+  it('Scenario: Given a page without document, when the checks run, then they still answer: they use only URL and touch no DOM, storage or network', () => {
+    const window = {};
+    loadPublicScript('ui-kernel.js', { window, URL });
+    const kernel = window.ThreatlintKernel;
+    assert.equal(kernel.checkedHttpsUrl('HTTPS://Example.test'), 'https://example.test/');
+    assert.equal(kernel.checkedPlainHttpsUrl('https://example.test/?q'), '');
+    assert.equal(kernel.checkedHttpsUrl.length, 1);
+    assert.equal(kernel.checkedPlainHttpsUrl.length, 1);
+  });
+});
+
+// The HTML attributes that hold a URL, by the elements on which they do (HTML Living Standard,
+// including obsolete ones a browser still honours, such as background).
+const URL_ATTRIBUTES = {
+  href: ['a', 'area', 'base', 'link'],
+  src: ['audio', 'embed', 'frame', 'iframe', 'img', 'input', 'script', 'source', 'track', 'video'],
+  srcset: ['img', 'source'],
+  poster: ['video'],
+  background: ['body', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr'],
+  action: ['form'],
+  formaction: ['button', 'input'],
+  cite: ['blockquote', 'del', 'ins', 'q'],
+  data: ['object'],
+  codebase: ['object'],
+  ping: ['a', 'area'],
+  longdesc: ['frame', 'iframe', 'img'],
+  manifest: ['html'],
+};
+
+// Every URL-bearing attribute that survives the kernel's DOMPurify configuration today, and what
+// it can make the page do. 'at load' means a request with no user action (img-src and media-src
+// 'self' keep it on this origin, where it carries the session); a row that says so is to be
+// closed. Relative URLs and http(s) pass DOMPurify's URI check; only <a> goes through the link pass.
+const SURVIVING_URL_ATTRIBUTES = {
+  'a href': 'on click; judged by the kernel link pass',
+  'area href': 'unreachable: an area works only through an img usemap, and img is forbidden',
+  'blockquote cite': 'never requested',
+  'del cite': 'never requested',
+  'ins cite': 'never requested',
+  'q cite': 'never requested',
+};
+
+/** The html profile's tag and attribute allowlists, read from the DOMPurify the page loads. */
+function purifyAllowlists() {
+  const acorn = require('acorn');
+  const file = path.join(__dirname, '..', 'node_modules', 'dompurify', 'dist', 'purify.min.js');
+  const tree = acorn.parse(fs.readFileSync(file, 'utf8'), { ecmaVersion: 'latest' });
+  const lists = [];
+  // The minified build writes its strings as quoted or plain template literals, and a long list
+  // as one string split on a separator (`a.abbr.acronym`.split(`.`)).
+  const text = item =>
+    item?.type === 'Literal' && typeof item.value === 'string'
+      ? item.value
+      : item?.type === 'TemplateLiteral' && !item.expressions.length
+        ? item.quasis[0].value.cooked
+        : null;
+  (function walk(node) {
+    if (!node || typeof node.type !== 'string') return;
+    if (node.type === 'ArrayExpression' && node.elements.every(item => text(item) !== null)) {
+      lists.push(node.elements.map(text));
+    }
+    const split =
+      node.type === 'CallExpression' &&
+      node.callee.type === 'MemberExpression' &&
+      node.callee.property.name === 'split' &&
+      text(node.callee.object) !== null &&
+      text(node.arguments[0]) !== null;
+    if (split) lists.push(text(node.callee.object).split(text(node.arguments[0])));
+    for (const value of Object.values(node)) {
+      for (const child of Array.isArray(value) ? value : [value]) walk(child);
+    }
+  })(tree);
+  const find = (...names) => {
+    const found = lists.filter(list => names.every(name => list.includes(name)));
+    assert.equal(found.length, 1, `one DOMPurify list holds ${names}`);
+    return found[0];
+  };
+  return { tags: find('a', 'abbr', 'acronym'), attributes: find('accept', 'autocapitalize') };
+}
+
+describe('Feature: the URL-bearing attributes Markdown can still carry are listed, as they are', () => {
+  it('Scenario: Given the DOMPurify the page loads and the configuration the kernel passes it, when every URL-bearing attribute is matched against them, then the pairs that survive are exactly SURVIVING_URL_ATTRIBUTES', () => {
+    const markdown = libraries();
+    const { document, kernel } = page({ markdown, allowInnerHTML: true });
+    kernel.renderReportMarkdown(document.createElement('div'), 'x');
+    const config = markdown.calls.sanitize[0].config;
+    assert.deepEqual(plain(config.USE_PROFILES), { html: true });
+    const { tags, attributes } = purifyAllowlists();
+    const surviving = [];
+    for (const [attribute, elements] of Object.entries(URL_ATTRIBUTES)) {
+      if (!attributes.includes(attribute) || config.FORBID_ATTR.includes(attribute)) continue;
+      for (const tag of elements) {
+        if (tags.includes(tag) && !config.FORBID_TAGS.includes(tag)) {
+          surviving.push(`${tag} ${attribute}`);
+        }
+      }
+    }
+    assert.deepEqual(surviving.sort(), Object.keys(SURVIVING_URL_ATTRIBUTES).sort());
   });
 });
 

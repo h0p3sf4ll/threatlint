@@ -18,6 +18,7 @@ const {
   response,
   settle,
 } = require('./helpers/dom.cjs');
+const { rowsFor } = require('./helpers/hostile-urls.cjs');
 
 const IDS = idsFromIndexHtml();
 
@@ -909,15 +910,20 @@ describe("Feature: the *-Shell picker's repository pages", () => {
 
 // --- AWS parameters
 
-function awsPage(ready, hash, { route, timers } = {}) {
+function awsPage(
+  ready,
+  hash,
+  { route, timers, settings = { available: false, state: 'idle' } } = {},
+) {
   const document = createDocument({ ids: IDS });
   const { requests, fetch } = recorder(
-    route || router([['/api/aws/settings', response({ available: false, state: 'idle' })]]),
+    route || router([['/api/aws/settings', response(settings)]]),
   );
-  const script = loadPublicScript('aws-parameters.js', {
+  const script = loadWithKernel('aws-parameters.js', {
     document,
     window: { ThreatlintProfile: { ready, fetch } },
     fetch: unbound,
+    URL,
     CustomEvent: DetailEvent,
     location: { hash },
     ...(timers ? timers.globals : fakeTimers()),
@@ -1005,6 +1011,67 @@ describe('Feature: AWS sign-in polls its state', () => {
       await settle(2);
       assert.deepEqual(page.requests.at(-1).url, '/api/aws/login');
       assert.equal(page.requests.at(-1).method, 'GET');
+    },
+  );
+});
+
+describe('Feature: the manual AWS sign-in link shows the verification URL', () => {
+  async function signIn(verificationUrl) {
+    const settings = {
+      available: false,
+      state: 'idle',
+      ...(verificationUrl && { verificationUrl }),
+    };
+    const page = awsPage(Promise.resolve(), '#settings', { settings });
+    page.view();
+    await settle(6);
+    return {
+      shown: !page.node('aws-manual-sign-in').hidden,
+      link: page.node('aws-verification-url'),
+    };
+  }
+
+  it(
+    'Scenario: Given a status with an AWS device verification URL, when it renders, then the ' +
+      'manual sign-in shows and links that URL',
+    async () => {
+      const url = 'https://acme.awsapps.com/start/#/device?user_code=ABCD-EFGH';
+      const { shown, link } = await signIn(url);
+      assert.equal(shown, true);
+      assert.equal(link.getAttribute('href'), url);
+    },
+  );
+
+  it(
+    'Scenario: Given a status with no verification URL, when it renders, then the manual ' +
+      'sign-in is hidden and the link has no href',
+    async () => {
+      const { shown, link } = await signIn('');
+      assert.equal(shown, false);
+      assert.equal(link.hasAttribute('href'), false);
+    },
+  );
+
+  it(
+    'Scenario: Given a status whose verification URL is javascript:alert(1), when it renders, ' +
+      'then the manual sign-in is hidden and the link has no href',
+    async () => {
+      const { shown, link } = await signIn('javascript:alert(1)');
+      assert.equal(shown, false);
+      assert.equal(link.hasAttribute('href'), false);
+    },
+  );
+
+  it(
+    'Scenario: Given every row of the hostile-URL table as the verification URL, when it ' +
+      'renders, then the manual sign-in shows exactly for the rows the https column accepts, ' +
+      'linking that normalized href, and is hidden with no href otherwise',
+    async () => {
+      for (const row of rowsFor('https')) {
+        const { shown, link } = await signIn(row.value);
+        assert.equal(shown, Boolean(row.https), row.name);
+        assert.equal(link.getAttribute('href'), row.https || null, row.name);
+      }
     },
   );
 });

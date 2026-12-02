@@ -24,6 +24,7 @@ const {
   SESSION_KEY_FIELDS,
   modelProvider,
 } = require('../lib/model-providers.cjs');
+const { rowsFor } = require('./helpers/hostile-urls.cjs');
 
 const MB = 1024 * 1024;
 const MASK = '\u2022'.repeat(12);
@@ -60,8 +61,20 @@ const AGENTS = AGENT_IDS.map(id => ({
 }));
 const SANITIZE_CONFIG = {
   USE_PROFILES: { html: true },
-  FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'iframe', 'object'],
-  FORBID_ATTR: ['style', 'srcset'],
+  FORBID_TAGS: [
+    'img',
+    'style',
+    'form',
+    'input',
+    'button',
+    'iframe',
+    'object',
+    'audio',
+    'video',
+    'source',
+    'track',
+  ],
+  FORBID_ATTR: ['style', 'srcset', 'background'],
 };
 // What a sanitiser could hand back: anchors of every scheme the shell has to judge.
 const SANITISED_LINKS = [
@@ -431,6 +444,110 @@ describe('Feature: report markdown is sanitised and its links are judged', () =>
   );
 });
 
+describe('Feature: organisation help in the ServiceNow settings comes from /api/config', () => {
+  const PARAMETERS = {
+    region: 'us-west-2',
+    clientIdParameter: '/team/snow/client-id',
+    clientSecretParameter: '/team/snow/client-secret',
+    parameterStoreUrl: 'https://us-west-2.console.aws.amazon.com/systems-manager/parameters',
+  };
+  async function accessNote(servicenow) {
+    const f = await bootShell({ config: { servicenow } });
+    f.emit('threatlint:settings-open', { section: 'servicenow' });
+    await f.flush();
+    const note = f.node('snow-access-note');
+    const links = note.querySelectorAll('a');
+    return { f, note, links: Object.fromEntries(links.map(link => [link.textContent, link])) };
+  }
+  const INTRO =
+    'To triage ServiceNow application vulnerable items (AVITs), enter your instance URL and ' +
+    'OAuth client ID and secret.';
+
+  it(
+    'Scenario: Given both parameters and an https single sign-on URL, when Settings opens, ' +
+      'then the note names the region, links single sign-on and Parameter Store in a new window ' +
+      'without a referrer, and the read button is enabled',
+    async () => {
+      const ssoUrl = 'https://acme.awsapps.com/start';
+      const { f, note, links } = await accessNote({ ...PARAMETERS, ssoUrl });
+      assert.equal(
+        note.textContent,
+        `${INTRO} They are stored in AWS Parameter Store (us-west-2): sign in through single ` +
+          'sign-on and request access if you do not have it, then copy /team/snow/client-id and ' +
+          '/team/snow/client-secret from Parameter Store, or read them with your signed-in AWS CLI.',
+      );
+      assert.deepEqual(Object.keys(links), ['single sign-on', 'Parameter Store']);
+      assert.equal(links['single sign-on'].getAttribute('href'), ssoUrl);
+      assert.equal(links['Parameter Store'].getAttribute('href'), PARAMETERS.parameterStoreUrl);
+      for (const link of Object.values(links)) {
+        assert.equal(link.target, '_blank');
+        assert.equal(link.rel, 'noopener noreferrer');
+      }
+      assert.deepEqual(
+        note.querySelectorAll('code').map(code => code.textContent),
+        ['/team/snow/client-id', '/team/snow/client-secret'],
+      );
+      assert.equal(f.node('snow-read-parameters').disabled, false);
+    },
+  );
+
+  it(
+    'Scenario: Given both parameters and no single sign-on URL, when Settings opens, then only ' +
+      'Parameter Store is linked',
+    async () => {
+      const { note, links } = await accessNote({ ...PARAMETERS, ssoUrl: '' });
+      assert.deepEqual(Object.keys(links), ['Parameter Store']);
+      assert.doesNotMatch(note.textContent, /single sign-on/);
+    },
+  );
+
+  it(
+    'Scenario: Given no parameters, when Settings opens, then the note is the introduction ' +
+      'alone, with no link, and the read button is disabled',
+    async () => {
+      const { f, note, links } = await accessNote({ ssoUrl: 'https://acme.awsapps.com/start' });
+      assert.equal(note.textContent, INTRO);
+      assert.deepEqual(Object.keys(links), []);
+      assert.equal(f.node('snow-read-parameters').disabled, true);
+    },
+  );
+
+  it(
+    'Scenario: Given a javascript: single sign-on URL and a Parameter Store URL with a ' +
+      'password, when Settings opens, then both labels are plain text in the same sentence and ' +
+      'the note holds no link',
+    async () => {
+      const { note, links } = await accessNote({
+        ...PARAMETERS,
+        ssoUrl: 'javascript:alert(1)',
+        parameterStoreUrl: 'https://user:pw@us-west-2.console.aws.amazon.com/',
+      });
+      assert.deepEqual(Object.keys(links), []);
+      assert.match(note.textContent, /sign in through single sign-on and request access/);
+      assert.match(note.textContent, /from Parameter Store, or read them/);
+    },
+  );
+
+  it(
+    'Scenario: Given every row of the hostile-URL table as the single sign-on URL, when ' +
+      'Settings opens, then single sign-on links to exactly the https column, normalized, and ' +
+      'is plain text where the column refuses',
+    async () => {
+      for (const row of rowsFor('https')) {
+        const { links } = await accessNote({ ...PARAMETERS, ssoUrl: row.value });
+        const link = links['single sign-on'];
+        if (!row.https || !row.value) {
+          assert.equal(link, undefined, row.name);
+          continue;
+        }
+        assert.equal(link.getAttribute('href'), row.https, row.name);
+        assert.equal(link.target, '_blank', row.name);
+        assert.equal(link.rel, 'noopener noreferrer', row.name);
+      }
+    },
+  );
+});
+
 describe('Feature: only report URLs open in the report reader', () => {
   it(
     'Scenario: Given previewUrls outside /api/report/, when open-report arrives, ' +
@@ -477,16 +594,52 @@ describe('Feature: only report URLs open in the report reader', () => {
 
   it(
     'Scenario: Given a previewUrl with dot segments after the prefix, when it arrives, ' +
-      'then today it is requested unchanged because the check is a string prefix',
+      'then nothing is fetched, because fetch would resolve it to /api/sessions',
     async () => {
       const f = await bootShell();
       const since = f.requests.length;
       f.emit('threatlint:open-report', { previewUrl: '/api/report/../sessions' });
       await f.flush();
-      assert.deepEqual(
-        f.after(since).map(item => item.url),
-        ['/api/report/../sessions'],
-      );
+      assert.deepEqual(f.after(since), []);
+      assert.equal(f.node('report-dialog').open, undefined);
+    },
+  );
+
+  // previewUrl -> the path the URL parser (and so fetch) resolves it to.
+  const BACKSLASH = String.fromCharCode(0x5c);
+  const PREFIXED = [
+    ['/api/report/%2e%2e/sessions', '/api/sessions'],
+    ['/api/report/%2E%2E/sessions', '/api/sessions'],
+    ['/api/report/.%2e/sessions', '/api/sessions'],
+    [`/api/report/..${BACKSLASH}sessions`, '/api/sessions'],
+    [`/api/report/r1${BACKSLASH}..${BACKSLASH}..${BACKSLASH}sessions`, '/api/sessions'],
+    ['/api/report/r1/../../sessions', '/api/sessions'],
+    ['/api/report/..%2fsessions', '/api/report/..%2fsessions'],
+    ['/api/report/..%5csessions', '/api/report/..%5csessions'],
+    ['/api/report//sessions', '/api/report//sessions'],
+    ['/api/report/./r1/json', '/api/report/r1/json'],
+    ['/api/report/r1/../r2/json', '/api/report/r2/json'],
+  ];
+
+  it(
+    'Scenario: Given previewUrls with encoded dot segments, backslashes, a second slash or ' +
+      'dot segments that stay inside the route, when each arrives, then one the URL parser ' +
+      'resolves inside /api/report/ is requested unchanged, and one it resolves outside is not ' +
+      'requested and the reader stays closed',
+    async () => {
+      for (const [previewUrl, resolved] of PREFIXED) {
+        const f = await bootShell();
+        const since = f.requests.length;
+        f.emit('threatlint:open-report', { previewUrl });
+        await f.flush();
+        const inside = resolved.startsWith('/api/report/');
+        assert.deepEqual(
+          f.after(since).map(item => item.url),
+          inside ? [previewUrl] : [],
+          previewUrl,
+        );
+        if (!inside) assert.equal(f.node('report-dialog').open, undefined, previewUrl);
+      }
     },
   );
 });

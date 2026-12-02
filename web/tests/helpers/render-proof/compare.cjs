@@ -278,8 +278,9 @@ function notLaidOut(reports) {
 
 /**
  * What one render must never show, whatever the other revision does: a CSP violation, a request
- * for another origin, untrusted markup that kept a dangerous part, a payload that ran, or an
- * animation still running after settling. Returns [{ key, problem, detail }].
+ * for another origin, untrusted markup that kept a dangerous part, a request for a URL only the
+ * fixtures' untrusted markup names (a path under /proof-), a payload that ran, or an animation
+ * still running after settling. Returns [{ key, problem, detail }].
  */
 function invariantProblems(reports) {
   const problems = [];
@@ -288,6 +289,8 @@ function invariantProblems(reports) {
     if (report.violations.length) add('Content-Security-Policy violation', report.violations);
     if (report.foreign.length) add('request left the origin', report.foreign);
     if (report.injections.found.length) add('untrusted markup rendered', report.injections.found);
+    const fromPayload = report.requests.filter(request => / \/proof-/.test(request));
+    if (fromPayload.length) add('untrusted markup requested a URL', fromPayload);
     if (report.injections.ran) add('untrusted script ran', 'window.__proofRan is set');
     if (report.running) add('animation still running after settling', report.running);
   }

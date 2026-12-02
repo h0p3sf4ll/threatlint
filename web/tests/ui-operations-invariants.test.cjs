@@ -16,6 +16,7 @@ const {
   response,
   settle,
 } = require('./helpers/dom.cjs');
+const { rowsFor } = require('./helpers/hostile-urls.cjs');
 
 const IDS = idsFromIndexHtml();
 // The server's SCM catalogue: [status, fixed sentence] by code.
@@ -681,6 +682,29 @@ describe('Feature: repository links leave the page only as plain https', () => {
       assert.equal(link.rel, 'noopener noreferrer');
       assert.equal(link.referrerPolicy, 'no-referrer');
       assert.equal(link.getAttribute('aria-label'), 'Open acme/repo0 on its source provider');
+    },
+  );
+
+  it(
+    'Scenario: Given every string row of the hostile-URL table as a repository web URL, when ' +
+      'listed, then a link appears exactly for the rows the plain column accepts, with that ' +
+      'normalized href, and a web URL that is not a string or number never becomes a link',
+    async () => {
+      const rows = rowsFor('plain').filter(row => typeof row.value === 'string');
+      const repositories = [...rows.map(row => row.value), ['https://github.com/acme/array']].map(
+        (webUrl, index) => ({
+          id: `r${index}`,
+          name: `repo${index}`,
+          fullName: `a/r${index}`,
+          webUrl,
+        }),
+      );
+      const page = sourcesPage([[/c1\/repositories\?/, response({ repositories })]]);
+      await settle(8);
+      const hrefs = page
+        .node('scm-repositories')
+        .children.map(row => row.querySelector('a')?.getAttribute('href') ?? null);
+      assert.deepEqual(hrefs, [...rows.map(row => row.plain || null), null]);
     },
   );
 });

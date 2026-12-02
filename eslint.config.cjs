@@ -43,11 +43,6 @@ const EXISTING_EXCEPTIONS = [
     message: "'reviews' is assigned a value but never used.",
   },
   {
-    file: 'web/public/sidekick.js',
-    rule: 'no-unused-vars',
-    message: "'link' is defined but never used.",
-  },
-  {
     file: 'web/tests/api.test.cjs',
     rule: 'no-unused-vars',
     message: "'path' is assigned a value but never used.",
