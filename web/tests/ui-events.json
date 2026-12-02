@@ -442,7 +442,12 @@
       },
       "bubbles": false,
       "untrusted": ["message"],
-      "pinnedBy": ["design-inputs-ui.test.cjs", "ui-management-insights-sidekick-invariants.test.cjs"]
+      "pinnedBy": [
+        "design-inputs-ui.test.cjs",
+        "ui-management-insights-management-invariants.test.cjs",
+        "ui-management-insights-sidekick-invariants.test.cjs",
+        "ui-operations-satellites-invariants.test.cjs"
+      ]
     },
     "threatlint:triage-accepted": {
       "kind": "handoff",

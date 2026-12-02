@@ -161,6 +161,8 @@ describe('Feature: chat answers are sanitised and questions carry the shared set
       assert.deepEqual(plain(calls.parse.map(call => call.text)), ['', '# Answer']);
       assert.deepEqual(plain(calls.parse.at(-1).options), { gfm: true });
       for (const call of calls.sanitize) assert.deepEqual(plain(call.config), SANITIZE_CONFIG);
+      // A fresh configuration object on every call: nothing a sanitizer keeps can be shared.
+      assert.notEqual(calls.sanitize[0].config, calls.sanitize[1].config);
       assert.equal(calls.sanitize.at(-1).html, '<p># Answer</p>');
       const anchors = Object.fromEntries(
         body.querySelectorAll('a').map(anchor => [anchor.textContent, anchor]),
@@ -171,6 +173,8 @@ describe('Feature: chat answers are sanitised and questions carry the shared set
       // Unlike the report reader, chat drops in-page fragments too.
       for (const name of ['fragment', 'http', 'script', 'relative']) {
         assert.equal(anchors[name].getAttribute('href'), null, name);
+        assert.equal(anchors[name].target, '', name);
+        assert.equal(anchors[name].rel, '', name);
       }
       await page.drain();
     },

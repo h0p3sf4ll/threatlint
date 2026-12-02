@@ -254,6 +254,32 @@ describe('Feature: design inputs replace their bundle and say why a file was ref
   );
 
   it(
+    'Scenario: Given an upload that succeeds and one the runner refuses, when each toast is ' +
+      'sent, then its detail has exactly the keys message and error, with error left ' +
+      'undefined for the success and true for the refusal',
+    async () => {
+      const duplicate = response({ error: 'Duplicate design input name' }, { status: 409 });
+      const server = runner({ 2: duplicate });
+      const f = fixture(server.fetch);
+      const details = [];
+      f.document.addEventListener('threatlint:toast', event => details.push(event.detail));
+      await pickAndWait(f, [file('architecture.md')]);
+      await pickAndWait(f, [file('architecture.md')]);
+      assert.deepEqual(
+        details.map(detail => Object.keys(detail)),
+        [
+          ['message', 'error'],
+          ['message', 'error'],
+        ],
+      );
+      assert.match(details[0].message, /^1 design input ready\./);
+      assert.equal(details[0].error, undefined);
+      assert.equal(details[1].message, 'Duplicate design input name');
+      assert.equal(details[1].error, true);
+    },
+  );
+
+  it(
     'Scenario: Given an upload the runner refuses, when it fails, ' +
       'then the reason is announced and the earlier bundle stays listed',
     async () => {

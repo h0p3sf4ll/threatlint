@@ -1113,3 +1113,48 @@ describe('Feature: scan-import jobs are labelled by their source', () => {
     },
   );
 });
+
+describe('Feature: the threatlint:toast detail each satellite sends', () => {
+  const recordToasts = page => {
+    const details = [];
+    page.document.addEventListener('threatlint:toast', event => details.push(event.detail));
+    return details;
+  };
+
+  it(
+    'Scenario: Given a confirmed DefectDojo post, when scanners.js announces it, then the ' +
+      'detail has exactly the keys message and error, with error left undefined',
+    async () => {
+      const page = scannersPage([['/api/scanners/dojo/resolve', response({ lines: [] })]]);
+      const details = recordToasts(page);
+      await settle(2);
+      page.item({ tool: 'dojo', reference: '123', disposition: 'FALSE POSITIVE', report });
+      page.document.getElementById('scanner-dojo-123').querySelector('[data-post]').click();
+      await page.confirm();
+      assert.deepEqual(
+        details.map(detail => Object.keys(detail)),
+        [['message', 'error']],
+      );
+      assert.equal(details[0].message, 'Posted to DefectDojo.');
+      assert.equal(details[0].error, undefined);
+    },
+  );
+
+  it(
+    'Scenario: Given a confirmed ServiceNow attachment, when scan-import.js announces it, then ' +
+      'the detail has exactly the keys message and error, with error left undefined',
+    async () => {
+      const reply = response({ actions: ['attached'] });
+      const page = scanImportPage([['/api/servicenow/attach-review', reply]]);
+      const details = recordToasts(page);
+      attachReview(page, review);
+      await page.post('ISST1234567');
+      assert.deepEqual(
+        details.map(detail => Object.keys(detail)),
+        [['message', 'error']],
+      );
+      assert.equal(details[0].message, 'Posted to ServiceNow ISST1234567.');
+      assert.equal(details[0].error, undefined);
+    },
+  );
+});

@@ -396,6 +396,7 @@ describe('Feature: report markdown is sanitised and its links are judged', () =>
       // In the report reader an in-page fragment stays a link, without a new window.
       assert.equal(anchors.fragment.getAttribute('href'), '#finding-1');
       assert.equal(anchors.fragment.target, '');
+      assert.equal(anchors.fragment.rel, '');
       for (const name of ['http', 'script', 'relative', 'file', 'protocol-relative']) {
         assert.equal(anchors[name].getAttribute('href'), null, `${name} link loses its href`);
         assert.equal(anchors[name].target, '');

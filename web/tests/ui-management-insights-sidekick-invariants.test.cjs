@@ -60,6 +60,7 @@ function sidekick({
   const confirms = [];
   const prompts = [];
   const toasts = [];
+  const warns = [];
   const downloads = [];
   const timers = [];
   const document = createDocument({ Element: ListeningElement });
@@ -120,7 +121,7 @@ function sidekick({
       return timers.length;
     },
     clearTimeout() {},
-    console: { warn() {}, log() {}, error: console.error },
+    console: { warn: (...args) => warns.push(args), log() {}, error: console.error },
   };
   if (withCharts) loadPublicScript('charts.js', globals);
   loadPublicScript('sidekick.js', globals);
@@ -134,6 +135,7 @@ function sidekick({
     confirms,
     prompts,
     toasts,
+    warns,
     downloads,
     location,
     body,
@@ -343,6 +345,36 @@ describe('Feature: destructive Sidekick actions ask first', () => {
       },
     );
   }
+
+  it(
+    'Scenario: Given an error toast and a success toast, when sidekick sends them, then each ' +
+      'detail has exactly the keys message and error (true, then left undefined) and only ' +
+      'the error is also written once with console.warn',
+    async () => {
+      const page = sidekick({
+        routes: { 'POST /api/sidekick/owner-cache/clear': () => ({ cleared: 3 }) },
+      });
+      await page.show('sk-avit', hasButton('Close all matching'));
+      page.buttonIn('sk-avit', 'Close all matching').click();
+      await settle(3);
+      page.document.register('sk-ownership-body');
+      await page.show('sk-ownership', hasButton('Clear cache'));
+      page.buttonIn('sk-ownership', 'Clear cache').click();
+      await until(() => page.toasts.length === 2);
+      assert.deepEqual(
+        page.toasts.map(detail => Object.keys(detail)),
+        [
+          ['message', 'error'],
+          ['message', 'error'],
+        ],
+      );
+      assert.equal(page.toasts[0].message, 'A reason is required');
+      assert.equal(page.toasts[0].error, true);
+      assert.equal(page.toasts[1].message, 'Cleared 3 cached lookups');
+      assert.equal(page.toasts[1].error, undefined);
+      assert.deepEqual(page.warns, [['A reason is required']]);
+    },
+  );
 
   for (const accepted of [false, true]) {
     it(
