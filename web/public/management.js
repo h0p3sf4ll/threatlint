@@ -997,16 +997,31 @@
 };
 
 // The page entry. The parts are read and frozen before the first await, so no later script can
-// change them; Management is created once, after the profile is ready. Without every part it
-// starts nothing at all, so the page is never half wired, and says why in the console.
+// change them; Management is created once, after the profile is ready. Without every part, or
+// when a factory throws while the page is built, it boots nothing and sends nothing: it says why
+// in the console, and the Management view shows one fixed sentence in place of its content, so
+// no control a part had already wired stays in reach.
 (async () => {
   const { el: node, checkedHttpsUrl } = window.ThreatlintKernel;
   const parts = Object.freeze(window.ThreatlintManagement);
+  const unavailable = () => {
+    const view = document.getElementById('view-management');
+    if (!view) return;
+    for (const child of view.children) child.hidden = true;
+    const notice = node(
+      'p',
+      'form-error',
+      'Management did not start: reload the page to try again.',
+    );
+    notice.setAttribute('role', 'alert');
+    view.append(notice);
+  };
   const missing = ['createAccessPanel', 'createConnections', 'createTicketDialogs'].filter(
     name => typeof parts[name] !== 'function',
   );
   if (missing.length) {
     console.error(`Management did not start: ${missing.join(', ')} did not load.`);
+    unavailable();
     return;
   }
   if (!document.getElementById('view-management')) return;
@@ -1027,5 +1042,13 @@
     node,
     checkedHttpsUrl,
   };
-  await parts.createManagement(env, parts).boot();
+  let management;
+  try {
+    management = parts.createManagement(env, parts);
+  } catch (error) {
+    console.error('Management did not start:', error);
+    unavailable();
+    return;
+  }
+  await management.boot();
 })();

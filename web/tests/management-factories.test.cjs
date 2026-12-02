@@ -363,6 +363,31 @@ function loadWithout(missing, page) {
   return errors;
 }
 
+// The one sentence the Management view shows when the page entry does not start.
+const UNAVAILABLE = 'Management did not start: reload the page to try again.';
+
+/** Gives the Management view of `page` one visible child and returns it. */
+function inboxOf(page) {
+  const inbox = page.document.createElement('div');
+  inbox.textContent = 'Inbox';
+  page.document.getElementById('view-management').append(inbox);
+  return inbox;
+}
+
+/** The view's former content is hidden and the fixed sentence follows it as an alert. */
+function assertUnavailable(page, inbox) {
+  const view = page.document.getElementById('view-management');
+  const [first, notice, ...rest] = view.children;
+  assert.equal(first, inbox);
+  assert.deepEqual(rest, []);
+  assert.equal(inbox.hidden, true);
+  assert.equal(notice.tagName, 'P');
+  assert.equal(notice.className, 'form-error');
+  assert.equal(notice.getAttribute('role'), 'alert');
+  assert.equal(notice.hidden, false);
+  assert.equal(notice.textContent, UNAVAILABLE);
+}
+
 describe('Feature: the page entry refuses to start without every part', () => {
   // The factory each part script registers; a part not listed here fails the scenario.
   const FACTORIES = {
@@ -373,9 +398,10 @@ describe('Feature: the page entry refuses to start without every part', () => {
   const parts = managementScripts().filter(name => name !== 'management.js');
 
   for (const missing of parts.filter(name => Object.hasOwn(FACTORIES, name))) {
-    it(`Scenario: Given a page whose ${missing} did not load, when management.js runs, then nothing is created, nothing is requested and one console error names the missing part`, async () => {
+    it(`Scenario: Given a page whose ${missing} did not load, when management.js runs, then nothing is created, nothing is requested, one console error names the missing part and the Management view shows the fixed sentence in place of its content`, async () => {
       const requests = [];
       const page = pageDocument();
+      const inbox = inboxOf(page);
       const errors = loadWithout([missing], {
         document: page.document,
         window: { ThreatlintProfile: profileWith(requests, Promise.resolve()) },
@@ -385,6 +411,7 @@ describe('Feature: the page entry refuses to start without every part', () => {
       assert.deepEqual(requests, []);
       assert.equal(page.clones.length, 0);
       assert.deepEqual(errors, [`Management did not start: ${FACTORIES[missing]} did not load.`]);
+      assertUnavailable(page, inbox);
     });
   }
 
@@ -448,13 +475,10 @@ function loadWithThrowing(name, failure, page) {
 
 describe('Feature: a part whose factory throws while it is built', () => {
   for (const name of ['createAccessPanel', 'createTicketDialogs', 'createConnections']) {
-    it(`Scenario: Given ${name} throws when built, when management.js runs with a ready profile, then the page entry rejects with that error, nothing is logged or requested, no document listener is added, the AVIT form is not cloned, Refresh is not wired and the Management view is unchanged`, async () => {
+    it(`Scenario: Given ${name} throws when built, when management.js runs with a ready profile, then nothing rejects, one console error carries the error, nothing is requested, no document listener is added, the AVIT form is not cloned, Refresh is not wired and the Management view shows the fixed sentence in place of its content`, async () => {
       const requests = [];
       const page = pageDocument();
-      const view = page.document.getElementById('view-management');
-      const inbox = page.document.createElement('div');
-      inbox.textContent = 'Inbox';
-      view.append(inbox);
+      const inbox = inboxOf(page);
       const failure = new Error(`${name} failed`);
       let errors;
       const rejections = await rejectionsDuring(() => {
@@ -463,17 +487,15 @@ describe('Feature: a part whose factory throws while it is built', () => {
           window: { ThreatlintProfile: profileWith(requests, Promise.resolve()) },
         });
       });
-      assert.deepEqual(rejections, [failure]);
-      assert.deepEqual(errors, []);
+      assert.deepEqual(rejections, []);
+      assert.deepEqual(errors, [`Management did not start: ${failure}`]);
       assert.deepEqual(requests, []);
       assert.deepEqual(page.listeners, []);
       assert.equal(page.clones.length, 0);
       page.document.getElementById('management-refresh').click();
       await settle(5);
       assert.deepEqual(requests, []);
-      assert.deepEqual([...view.children], [inbox]);
-      assert.equal(inbox.hidden, false);
-      assert.equal(view.textContent, 'Inbox');
+      assertUnavailable(page, inbox);
     });
   }
 });
