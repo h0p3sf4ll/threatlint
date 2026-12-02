@@ -7,6 +7,7 @@
     { document, labelFor = id => id, maxEntries = 500, maxCharacters = 200_000 } = {},
   ) {
     let characters = 0;
+    let tail = { node: null, size: 0 };
     const length = node => node.textContent.length;
     function trim() {
       while (container.childElementCount > maxEntries || characters > maxCharacters) {
@@ -48,11 +49,19 @@
         container.append(node);
         characters += length(node);
       }
-      const previous = length(node);
-      node.append(document.createTextNode(String(chunk).slice(-80_000)));
-      if (length(node) > 100_000)
-        node.textContent = `${label}[Earlier output omitted]\n${node.textContent.slice(-80_000)}`;
-      characters += length(node) - previous;
+      // The streaming entry's size is known while it is still the last entry, so a chunk needs no
+      // read of its text; the text is read back only to truncate it.
+      const previous = node === tail.node ? tail.size : length(node);
+      const part = String(chunk).slice(-80_000);
+      node.append(document.createTextNode(part));
+      let size = previous + part.length;
+      if (size > 100_000) {
+        const kept = `${label}[Earlier output omitted]\n${node.textContent.slice(-80_000)}`;
+        node.textContent = kept;
+        size = kept.length;
+      }
+      characters += size - previous;
+      tail = { node, size };
       trim();
       follow(atBottom);
     }

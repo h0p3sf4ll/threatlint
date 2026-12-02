@@ -85,7 +85,8 @@
     let run,
       persist = true,
       saveTimer = null,
-      stored = [];
+      stored = [],
+      replaying = null;
 
     // ── Layout ──
     const section = el('section', 'fp-run hidden');
@@ -173,7 +174,7 @@
       return item;
     }
     function runLog(at, subject, label, detail, kind) {
-      const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+      const follow = !replaying?.follow && log.scrollHeight - log.scrollTop - log.clientHeight < 60;
       const item = entry(log, at, label, detail, kind);
       item.prepend(el('span', 'fp-history-subject', subject || 'Run'));
       if (log.children.length > MAX_LOG) {
@@ -397,8 +398,7 @@
       if (run.error) notes.push(run.error);
       note.textContent = notes.join(' ');
       note.className = `fp-run-note small ${notes.length ? 'fp-status-warn' : ''}`.trim();
-      if (!running && !logBox.dataset.userToggled && run.status !== 'idle')
-        logBox.open = run.status !== 'complete' || run.events <= 40;
+      foldLog();
     }
 
     // ── Events ──
@@ -583,7 +583,8 @@
         default:
           return;
       }
-      summarize();
+      if (replaying) reveal();
+      else summarize();
     }
     /** Nothing is still in progress once the run ends: stop every spinner. */
     function settle() {
@@ -713,6 +714,67 @@
       remember(stamped);
       apply(stamped);
     }
+    /** Applies a whole log (restore and replay) without storing it again event by event. */
+    function applyAll(events) {
+      const trimmed = log.dataset.trimmed;
+      persist = false;
+      try {
+        try {
+          deferred(events);
+        } catch {
+          // Apply the log again one summary at a time, from its fp_run_start, so a log that fails
+          // stops where, and with the error and summary, it always did.
+          replaying = null;
+          if (trimmed === undefined) delete log.dataset.trimmed;
+          else log.dataset.trimmed = trimmed;
+          stepwise(events);
+        }
+      } finally {
+        replaying = null;
+        persist = true;
+      }
+    }
+    /**
+     * Applies the log with each event's summary and log follow left out, then does them once.
+     * apply() still shows the section and opens or shuts the log after each event (reveal), as
+     * summarize() would. Every log starts with fp_run_start, which empties the log, and nothing
+     * scrolls it during the synchronous loop, so each entry was followed and the last write left
+     * it at the bottom; foldLog() makes that write early if the log opens or shuts, and live
+     * following resumes from there.
+     * The summary also runs before each later fp_run_start. The only value apply() accepts and the
+     * summary fails on is a task number that is not text, and it stays until fp_run_start resets
+     * the run, so a summary that would fail after any event fails at the next of these points and
+     * applyAll() applies the log again stepwise, stopping where live application stops.
+     */
+    function deferred(events) {
+      const replay = { follow: true };
+      replaying = replay;
+      for (const [index, event] of events.entries()) {
+        if (index && event?.type === 'fp_run_start') summarize();
+        apply(event);
+      }
+      replaying = null;
+      if (replay.follow) log.scrollTop = log.scrollHeight;
+      summarize();
+    }
+    function stepwise(events) {
+      for (const event of events) apply(event);
+    }
+    /** The parts of summarize() later events depend on: the section shown, the log open or shut. */
+    function reveal() {
+      section.classList.remove('hidden');
+      foldLog();
+    }
+    function foldLog() {
+      const running = run.status === 'running' || run.status === 'expanding';
+      if (running || logBox.dataset.userToggled || run.status === 'idle') return;
+      const open = run.status !== 'complete' || run.events <= 40;
+      if (replaying?.follow && open !== logBox.open) {
+        log.scrollTop = log.scrollHeight;
+        replaying.follow = false;
+      }
+      logBox.open = open;
+    }
     /** Shows this browser session's last run on load, before the Workbench is reached. Returns true when shown.
      *  It is not marked interrupted here: the run may still be going, and the server's replay decides. */
     function restore() {
@@ -727,23 +789,13 @@
       if (!Array.isArray(events) || !events.length || events[0]?.type !== 'fp_run_start')
         return false;
       stored = events;
-      persist = false;
-      try {
-        for (const event of events) apply(event);
-      } finally {
-        persist = true;
-      }
+      applyAll(events);
       return true;
     }
     /** Replaces the page's view with the Workbench's authoritative log of the current or last run. */
     function replay(events) {
       if (!Array.isArray(events) || events[0]?.type !== 'fp_run_start') return false;
-      persist = false;
-      try {
-        for (const event of events) apply(event);
-      } finally {
-        persist = true;
-      }
+      applyAll(events);
       // Same bound as live storage: past MAX_STORED, keep only final outcomes and task/run events.
       stored = events.filter(
         (event, index) => index < MAX_STORED || event.done || event.type !== 'avit_item',
