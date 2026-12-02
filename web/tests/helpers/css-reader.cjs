@@ -155,6 +155,61 @@ function parseCss(css) {
   return { rules, statements, context };
 }
 
+/**
+ * The rules of `sheets` ([[file, css]]) with every var(--name) of `names` (written without a
+ * fallback) replaced by the value it takes in that rule: the definition on a scope the rule sits
+ * under when one exists (login.css defines tokens on .login-page, so a rule whose every selector
+ * names .login-page takes those), else the definition on :root. A rule that sits under a scope
+ * with some of its selectors and not with others has no single value and throws, naming it; so
+ * does a name with no definition. Returns [{ file, ...rule }] in sheet order.
+ */
+function expandTokens(sheets, names) {
+  const parsed = sheets.map(([file, css]) => [file, parseCss(css).rules]);
+  const definitions = new Map();
+  for (const [, rules] of parsed) {
+    for (const rule of rules) {
+      for (const declaration of rule.declarations) {
+        if (!names.includes(declaration.property)) continue;
+        const scopes = definitions.get(declaration.property) || new Map();
+        scopes.set(rule.selector, declaration.value);
+        definitions.set(declaration.property, scopes);
+      }
+    }
+  }
+  const under = (part, scope) => {
+    const escaped = scope.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // A class, id or attribute scope may follow a tag in the same compound (body.login-page).
+    const before = /^[.#[]/.test(scope) ? '' : '(^|[^\\w-])';
+    return new RegExp(`${before}${escaped}(?![\\w-])`).test(part);
+  };
+  const valueIn = (name, rule) => {
+    const scopes = definitions.get(name);
+    if (!scopes) throw new Error(`${name} has no definition`);
+    const parts = rule.selector.split(/,(?![^(]*\))/);
+    for (const [scope, value] of scopes) {
+      if (scope === ':root') continue;
+      const inside = parts.filter(part => under(part, scope)).length;
+      if (inside === parts.length) return value;
+      if (inside > 0) throw new Error(`${rule.selector} sits under ${scope} only in part`);
+    }
+    if (!scopes.has(':root'))
+      throw new Error(`${name} has no :root definition for ${rule.selector}`);
+    return scopes.get(':root');
+  };
+  return parsed.flatMap(([file, rules]) =>
+    rules.map(rule => ({
+      file,
+      ...rule,
+      declarations: rule.declarations.map(declaration => ({
+        ...declaration,
+        value: declaration.value.replace(/var\((--[\w-]+)\)/g, (whole, name) =>
+          names.includes(name) ? valueIn(name, rule) : whole,
+        ),
+      })),
+    })),
+  );
+}
+
 module.exports = {
   endOfString,
   outsideStrings,
@@ -164,4 +219,5 @@ module.exports = {
   normalise,
   readDeclarations,
   parseCss,
+  expandTokens,
 };

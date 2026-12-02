@@ -16,7 +16,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { parseCss } = require('./helpers/css-reader.cjs');
+const { parseCss, expandTokens } = require('./helpers/css-reader.cjs');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const WORKBENCH_SHEETS = ['styles.css', 'platform.css', 'controls.css'];
@@ -96,6 +96,54 @@ describe('Feature: every custom property the stylesheets use is defined, and eve
       unused: [],
       misplaced: [],
     });
+  });
+});
+
+describe('Feature: a token written in place of a literal can be read back as that literal', () => {
+  const shape = rules => rules.map(rule => [rule.selector, rule.declarations.map(d => d.value)]);
+
+  it('Scenario: Given a rule using a :root token and the same rule with the literal when expanded then they are equal', () => {
+    const tokened = expandTokens(
+      [['a.css', ':root{--t:#f5c2bb}.x{color:var(--t);margin:var(--m)}']],
+      ['--t'],
+    );
+    const literal = expandTokens(
+      [['a.css', ':root{--t:#f5c2bb}.x{color:#f5c2bb;margin:var(--m)}']],
+      ['--t'],
+    );
+    assert.deepEqual(shape(tokened), shape(literal));
+    // Only the names asked for are expanded.
+    assert.deepEqual(shape(tokened)[1], ['.x', ['#f5c2bb', 'var(--m)']]);
+  });
+
+  it('Scenario: Given a token also defined on .login-page when expanded then rules under that scope take its value', () => {
+    const sheets = [
+      ['a.css', ':root{--t:#111}.x{color:var(--t)}'],
+      [
+        'l.css',
+        '.login-page{--t:#222}.login-page .y{color:var(--t)}body.login-page{background:var(--t)}',
+      ],
+    ];
+    assert.deepEqual(shape(expandTokens(sheets, ['--t'])).slice(1), [
+      ['.x', ['#111']],
+      ['.login-page', ['#222']],
+      ['.login-page .y', ['#222']],
+      ['body.login-page', ['#222']],
+    ]);
+  });
+
+  it('Scenario: Given a rule only partly under a scope or a token with no definition when expanded then it throws, naming it', () => {
+    const mixed = [
+      ['a.css', ':root{--t:#111}.login-page{--t:#222}.login-page .y,.z{color:var(--t)}'],
+    ];
+    assert.throws(
+      () => expandTokens(mixed, ['--t']),
+      /.login-page .y,.z sits under .login-page only in part/,
+    );
+    assert.throws(
+      () => expandTokens([['a.css', '.x{color:var(--none)}']], ['--none']),
+      /--none has no definition/,
+    );
   });
 });
 
