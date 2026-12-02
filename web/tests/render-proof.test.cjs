@@ -24,6 +24,7 @@ const {
   endByHandle,
   headRevision,
   deadlineFor,
+  deadlineLabel,
 } = require('./helpers/render-proof/cli.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 const { git } = require('./helpers/test-git.cjs');
@@ -1724,5 +1725,21 @@ describe('Feature: the rendering proof has a watchdog that ends its own browser 
   it('Scenario: Given the command line budget when the proof chooses its deadline then it is the budget plus the margin for the last render and comparison', () => {
     assert.equal(deadlineFor(600), (600 + 120) * 1000);
     assert.equal(deadlineFor(1), 121_000);
+  });
+
+  it('Scenario: Given the proof deadline for --budget 600 when the watchdog stops the run then its message names the budget and the margin, not their sum as if it were the budget', async () => {
+    assert.equal(deadlineLabel(600), '--budget 600 s + 120 s');
+    const { seams } = watched({});
+    await assert.rejects(
+      withBrowser(hangsOn('local #workbench @1280'), {
+        ...seams,
+        deadlineMs: 30,
+        deadlineLabel: deadlineLabel(600),
+      }),
+      error =>
+        /exceeded its time budget of --budget 600 s \+ 120 s while rendering local #workbench @1280/.test(
+          error.message,
+        ) && !/720 s/.test(error.message),
+    );
   });
 });

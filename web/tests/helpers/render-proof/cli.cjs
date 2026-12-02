@@ -256,6 +256,11 @@ function deadlineFor(budget) {
   return (budget + FINISH_MARGIN_S) * 1000;
 }
 
+/** How the watchdog names that deadline: the budget and the margin, not their sum. */
+function deadlineLabel(budget) {
+  return `--budget ${budget} s + ${FINISH_MARGIN_S} s`;
+}
+
 // The signals that end a run: an interrupt (Ctrl+C), a supervisor's SIGTERM, a closed terminal.
 // Playwright's own SIGTERM and SIGHUP handlers only close the browser and never end node.
 const STOP_SIGNALS = Object.freeze(['SIGINT', 'SIGTERM', 'SIGHUP']);
@@ -271,7 +276,8 @@ class ProofStopped extends Error {
 /**
  * Starts the browser, runs work(browser, progress) and always ends the browser again. Seams for
  * tests: executablePath, processGuard (restrict and open), launch (Playwright's chromium.launch),
- * closeTimeoutMs, stderr, deadlineMs (default none) and signals (default process). When the work
+ * closeTimeoutMs, stderr, deadlineMs (default none), deadlineLabel (how the stop message names
+ * the deadline; default deadlineMs in seconds) and signals (default process). When the work
  * throws, its error reaches the caller even if the close fails too; that close failure is then
  * written to stderr. The browser process is the one the guard saw open after the launch and not
  * before it. A browser still open after Playwright's close, or whose close has not settled within
@@ -294,6 +300,7 @@ async function withBrowser(work, seams = {}) {
   const closeTimeoutMs = seams.closeTimeoutMs ?? CLOSE_TIMEOUT_MS;
   const stderr = seams.stderr ?? process.stderr;
   const deadlineMs = seams.deadlineMs ?? Infinity;
+  const deadline = seams.deadlineLabel ?? `${deadlineMs / 1000} s`;
   const signals = seams.signals ?? process;
   const progress = { doing: 'starting the browser' };
   processes.restrict(browserAllowance(executablePath).allow);
@@ -327,7 +334,7 @@ async function withBrowser(work, seams = {}) {
     stopNow(STOPPED);
   };
   const timer = Number.isFinite(deadlineMs)
-    ? setTimeout(stop, deadlineMs, `exceeded its time budget of ${deadlineMs / 1000} s`)
+    ? setTimeout(stop, deadlineMs, `exceeded its time budget of ${deadline}`)
     : null;
   const listeners = STOP_SIGNALS.map(signal => [
     signal,
@@ -579,7 +586,7 @@ async function proof(options) {
       await writeOut(options.out, summary, result.pairs);
       return summary;
     },
-    { deadlineMs: deadlineFor(options.budget) },
+    { deadlineMs: deadlineFor(options.budget), deadlineLabel: deadlineLabel(options.budget) },
   );
 }
 
@@ -875,7 +882,7 @@ async function check(options) {
       await writeOut(options.out, summary, []);
       return summary;
     },
-    { deadlineMs: deadlineFor(options.budget) },
+    { deadlineMs: deadlineFor(options.budget), deadlineLabel: deadlineLabel(options.budget) },
   );
 }
 
@@ -980,6 +987,7 @@ module.exports = {
   endByHandle,
   headRevision,
   deadlineFor,
+  deadlineLabel,
   ProofStopped,
   main,
 };
