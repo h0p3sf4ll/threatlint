@@ -78,7 +78,8 @@ function operationsPage(options = {}) {
     document.addEventListener(`threatlint:${name}`, event => emitted.push([name, event.detail]));
   }
   if (options.before) options.before({ document, node });
-  loadPublicScript('operations.js', {
+  // operations.js orders its polls and pages through poller-pager.js, loaded first as on the page.
+  const context = loadPublicScript('poller-pager.js', {
     document,
     window,
     fetch: transport === 'profile' ? () => assert.fail('unbound fetch used') : recorder,
@@ -100,6 +101,7 @@ function operationsPage(options = {}) {
       timers.delete(id);
     },
   });
+  loadPublicScript('operations.js', context);
   return { document, node, window, requests, timers, emitted };
 }
 
@@ -1647,6 +1649,286 @@ describe('Feature: web and source-mode limits on the runtime form', () => {
         JSON.stringify(page.requests.map(request => request.body)).includes('synthetic-model-key'),
         false,
       );
+    },
+  );
+});
+
+// --- Polling and paging: one poll at a time, and the latest page wins
+
+const pollsOf = page =>
+  page.requests.filter(request => request.url === '/api/runtime/scans/scan-1');
+const scanState = status => response({ id: 'scan-1', status });
+const timerDelays = page => [...page.timers.values()].map(timer => timer.ms);
+
+/** Runs the one pending timer, as the clock would. */
+function fireTimer(page) {
+  const [[id, timer]] = [...page.timers];
+  page.timers.delete(id);
+  timer.callback();
+}
+
+/** A started scan-1 whose polls are each held until the test answers them, in order. */
+async function pollingPage() {
+  const answers = [];
+  const page = operationsPage({
+    route: router([
+      ['/api/runtime/scans', response({ id: 'scan-1' })],
+      [
+        '/api/runtime/scans/scan-1',
+        () => {
+          const held = deferred();
+          answers.push(held);
+          return held.promise;
+        },
+      ],
+      [/\/scan-1\/cancel$/, response({})],
+    ]),
+  });
+  configure(page);
+  authorize(page);
+  await submitScan(page);
+  return { page, answers };
+}
+
+/** A fetch answer that never arrives and rejects with AbortError once its signal is aborted. */
+const abortable = request =>
+  new Promise((_resolve, reject) => {
+    request.init.signal.addEventListener('abort', () =>
+      reject(new DOMException('The request was aborted.', 'AbortError')),
+    );
+  });
+
+describe('Feature: the runtime scan is polled one request at a time', () => {
+  it(
+    'Scenario: Given a live answer, when it arrives, then exactly one 1200 ms timer is pending ' +
+      'and the next request leaves only when it fires',
+    async () => {
+      const { page, answers } = await pollingPage();
+      assert.equal(pollsOf(page).length, 1);
+      answers[0].resolve(scanState('running'));
+      await settle(6);
+      assert.deepEqual(timerDelays(page), [1200]);
+      assert.equal(pollsOf(page).length, 1);
+      fireTimer(page);
+      await settle(2);
+      assert.equal(pollsOf(page).length, 2);
+      assert.equal(page.timers.size, 0, 'nothing is scheduled while a poll is in flight');
+    },
+  );
+
+  it(
+    'Scenario: Given a poll a timer started, while it is in flight, then Refresh and the ' +
+      'evidence handoff are disabled, and after a finished answer both are enabled',
+    async () => {
+      const { page, answers } = await pollingPage();
+      answers[0].resolve(scanState('running'));
+      await settle(6);
+      assert.equal(page.node('runtime-refresh').disabled, false, 'enabled while waiting');
+      fireTimer(page);
+      await settle(2);
+      assert.equal(page.node('runtime-refresh').disabled, true);
+      assert.equal(page.node('runtime-review-evidence').disabled, true);
+      answers[1].resolve(scanState('completed'));
+      await settle(6);
+      assert.equal(page.node('runtime-refresh').disabled, false);
+      assert.equal(page.node('runtime-review-evidence').disabled, false);
+      assert.equal(page.timers.size, 0);
+    },
+  );
+
+  it('Scenario: Given a poll in flight, when Refresh is clicked anyway, then no request is sent', async () => {
+    const { page } = await pollingPage();
+    assert.equal(page.node('runtime-refresh').disabled, true);
+    page.node('runtime-refresh').dispatchEvent(new Event('click'));
+    await settle(2);
+    assert.equal(pollsOf(page).length, 1);
+  });
+
+  it(
+    'Scenario: Given polling paused by an error, when Refresh is clicked, then exactly one ' +
+      'request is sent',
+    async () => {
+      const { page, answers } = await pollingPage();
+      answers[0].resolve(response({}, { status: 500 }));
+      await settle(6);
+      assert.match(statusOf(page).text, /^Scan state could not be refreshed\. Automatic polling/);
+      assert.equal(page.timers.size, 0);
+      page.node('runtime-refresh').click();
+      await settle(2);
+      assert.equal(pollsOf(page).length, 2);
+      assert.equal(page.node('runtime-refresh').disabled, true);
+    },
+  );
+
+  it(
+    'Scenario: Given a live scan, when the page is hidden and then restored from the ' +
+      'back/forward cache, then the timer is gone and only the persisted pageshow polls',
+    async () => {
+      const { page, answers } = await pollingPage();
+      answers[0].resolve(scanState('running'));
+      await settle(6);
+      page.window.dispatchEvent(new Event('pagehide'));
+      assert.equal(page.timers.size, 0);
+      page.window.dispatchEvent(new Event('pageshow'));
+      await settle(2);
+      assert.equal(pollsOf(page).length, 1, 'a fresh pageshow does not poll');
+      const restored = new Event('pageshow');
+      restored.persisted = true;
+      page.window.dispatchEvent(restored);
+      await settle(2);
+      assert.equal(pollsOf(page).length, 2);
+    },
+  );
+
+  it(
+    'Scenario: Given a live scan waiting for its next poll, when Stop is clicked, then one ' +
+      'refresh follows the cancel request and the waiting timer is cleared',
+    async () => {
+      const { page, answers } = await pollingPage();
+      answers[0].resolve(scanState('running'));
+      await settle(6);
+      assert.equal(page.timers.size, 1);
+      page.node('runtime-cancel').click();
+      await settle(6);
+      const urls = page.requests.map(request => request.url);
+      assert.deepEqual(urls.slice(-2), [
+        '/api/runtime/scans/scan-1/cancel',
+        '/api/runtime/scans/scan-1',
+      ]);
+      assert.equal(pollsOf(page).length, 2);
+      assert.equal(page.timers.size, 0);
+    },
+  );
+});
+
+describe('Feature: repository and branch lists load more pages', () => {
+  const PAGE_ONE = [
+    { id: 'a', name: 'alpha', fullName: 'acme/alpha', defaultBranch: 'main' },
+    { id: 'b', name: 'beta', fullName: 'acme/beta' },
+  ];
+  const repositoryPages = (...extra) =>
+    sourcesPage([
+      ...extra,
+      [/c1\/repositories\?search=&page=1$/, response({ repositories: PAGE_ONE, hasMore: true })],
+    ]);
+  const pageOf = (page, part) => page.requests.filter(request => request.url.includes(part));
+
+  it(
+    'Scenario: Given more repositories, when More is clicked, then page 2 is requested, items ' +
+      'are merged by id and the next page number comes from the payload',
+    async () => {
+      const page = repositoryPages(
+        [
+          /c1\/repositories\?search=&page=2$/,
+          response({
+            repositories: [
+              { id: 'b', name: 'beta-2', fullName: 'acme/beta' },
+              { id: 'c', name: 'gamma', fullName: 'acme/gamma' },
+            ],
+            page: 5,
+            hasMore: true,
+          }),
+        ],
+        [/c1\/repositories\?search=&page=6$/, response({ repositories: [], hasMore: false })],
+      );
+      await settle(8);
+      assert.equal(page.node('scm-repositories-more').hidden, false);
+      page.node('scm-repositories-more').click();
+      await settle(6);
+      assert.deepEqual(repositoryNames(page), ['alpha', 'beta-2', 'gamma']);
+      assert.equal(page.node('scm-repository-count').textContent, '3 LOADED');
+      page.node('scm-repositories-more').click();
+      await settle(6);
+      assert.equal(pageOf(page, '/c1/repositories?search=&page=6').length, 1);
+      assert.equal(page.node('scm-repositories-more').hidden, true);
+    },
+  );
+
+  it(
+    'Scenario: Given a repository page loading, when More is clicked again, then no request is ' +
+      'sent; and during a new search More is hidden',
+    async () => {
+      const slow = deferred();
+      const page = repositoryPages(
+        [/c1\/repositories\?search=&page=2$/, () => slow.promise],
+        [/c1\/repositories\?search=api&page=1$/, () => deferred().promise],
+      );
+      await settle(8);
+      page.node('scm-repositories-more').click();
+      await settle(2);
+      assert.equal(page.node('scm-repositories-more').disabled, true);
+      page.node('scm-repositories-more').dispatchEvent(new Event('click'));
+      await settle(2);
+      assert.equal(pageOf(page, '&page=2').length, 1);
+      slow.resolve(response({ repositories: [], hasMore: true }));
+      await settle(6);
+      assert.equal(page.node('scm-repositories-more').hidden, false);
+      page.node('scm-repository-search').value = 'api';
+      page
+        .node('scm-repository-search-form')
+        .dispatchEvent(new Event('submit', { cancelable: true }));
+      await settle(2);
+      assert.equal(pageOf(page, 'search=api&page=1').length, 1);
+      assert.equal(page.node('scm-repositories-more').hidden, true);
+      assert.equal(page.node('scm-repository-count').textContent, 'LOADING…');
+    },
+  );
+
+  it(
+    'Scenario: Given more branches, when More branches is clicked, then names are merged in ' +
+      'order and the chosen branch stays selected',
+    async () => {
+      const page = repositoryPages(
+        [
+          /repositoryId=a&page=1$/,
+          response({ branches: [{ name: 'main' }, { name: 'dev' }], hasMore: true }),
+        ],
+        [/repositoryId=a&page=2$/, response({ branches: [{ name: 'dev' }, { name: 'feature' }] })],
+      );
+      await settle(8);
+      page.node('scm-repositories').querySelectorAll('.scm-repository-select')[0].click();
+      await settle(6);
+      assert.equal(page.node('scm-branch').value, 'main');
+      page.node('scm-branch').value = 'dev';
+      page.node('scm-branch').dispatchEvent(new Event('change'));
+      page.node('scm-branches-more').click();
+      await settle(6);
+      assert.equal(pageOf(page, 'repositoryId=a&page=2').length, 1);
+      assert.deepEqual(branchNames(page), ['main', 'dev', 'feature']);
+      assert.equal(page.node('scm-branch').value, 'dev');
+      assert.equal(page.node('scm-branches-more').hidden, true);
+    },
+  );
+
+  it(
+    'Scenario: Given repository and branch pages in flight, when the page is hidden and both ' +
+      'reject with AbortError, then the lists stop looking busy and the status is unchanged',
+    async () => {
+      const page = repositoryPages(
+        [/c1\/repositories\?search=&page=2$/, abortable],
+        [/repositoryId=a&page=1$/, response({ branches: [{ name: 'main' }], hasMore: true })],
+        [/repositoryId=a&page=2$/, abortable],
+      );
+      await settle(8);
+      page.node('scm-repositories').querySelectorAll('.scm-repository-select')[0].click();
+      await settle(6);
+      page.node('scm-repositories-more').click();
+      page.node('scm-branches-more').click();
+      await settle(2);
+      assert.equal(page.node('scm-repositories').getAttribute('aria-busy'), 'true');
+      assert.equal(page.node('scm-branches-more').disabled, true);
+      const before = statusOf(page, 'scm-status');
+      page.window.dispatchEvent(new Event('pagehide'));
+      await settle(6);
+      assert.equal(page.node('scm-repositories').getAttribute('aria-busy'), 'false');
+      const pill = page.node('scm-repository-count');
+      assert.equal(pill.classList.contains('is-running'), false);
+      assert.equal(pill.textContent, '2 LOADED');
+      assert.equal(page.node('scm-repositories-more').disabled, false);
+      assert.equal(page.node('scm-branches-more').disabled, false);
+      assert.equal(page.node('scm-branch').disabled, false);
+      assert.deepEqual(statusOf(page, 'scm-status'), before);
+      assert.equal(before.text, 'Loading repository branches…');
     },
   );
 });

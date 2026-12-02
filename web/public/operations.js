@@ -290,34 +290,23 @@
     repositories: [],
     repository: null,
     branches: [],
-    repositoryPage: 0,
-    repositoryHasMore: false,
-    branchPage: 0,
-    branchHasMore: false,
     search: '',
     initialized: false,
     addingConnection: false,
     connecting: false,
     refreshing: false,
     checkout: false,
-    repositoryBusy: false,
-    branchBusy: false,
     connectionBusy: false,
-    repositoryVersion: 0,
-    branchVersion: 0,
-    repositoryController: null,
-    branchController: null,
   };
+  // The latest repository or branch load wins; each list's page moves only when a page is kept.
+  const repositoryPager = window.ThreatlintPollerPager.createPager();
+  const branchPager = window.ThreatlintPollerPager.createPager();
   const runtime = {
     scan: null,
     scanId: '',
     demo: false,
     submitting: false,
     demoLoading: false,
-    polling: false,
-    pollTimer: null,
-    pollController: null,
-    pollVersion: 0,
     cancelRequested: false,
     browser: null,
     browserBusy: false,
@@ -526,25 +515,25 @@
     $('scm-refresh-connections').disabled = locked || scm.refreshing;
     $('scm-repository-search').disabled = locked || !scm.connectionId;
     $('scm-search').disabled = locked || !scm.connectionId;
-    $('scm-repositories-more').hidden = !scm.repositoryHasMore;
-    $('scm-repositories-more').disabled = locked || scm.repositoryBusy;
-    $('scm-branches-more').hidden = !scm.branchHasMore;
-    $('scm-branches-more').disabled = locked || scm.branchBusy;
-    $('scm-branch').disabled = locked || scm.branchBusy || !scm.branches.length;
+    $('scm-repositories-more').hidden = !repositoryPager.hasMore;
+    $('scm-repositories-more').disabled = locked || repositoryPager.busy;
+    $('scm-branches-more').hidden = !branchPager.hasMore;
+    $('scm-branches-more').disabled = locked || branchPager.busy;
+    $('scm-branch').disabled = locked || branchPager.busy || !scm.branches.length;
     $('scm-checkout').disabled =
-      locked || scm.branchBusy || !scm.repository || !$('scm-branch').value;
+      locked || branchPager.busy || !scm.repository || !$('scm-branch').value;
     $('scm-checkout').textContent = scm.checkout
       ? 'Preparing checkout…'
       : 'Check out & open workspace →';
     $('scm-connect').textContent = scm.connecting ? 'Connecting…' : 'Connect source';
     const countPill = $('scm-repository-count');
-    countPill.classList.toggle('is-running', scm.repositoryBusy);
-    countPill.textContent = scm.repositoryBusy
+    countPill.classList.toggle('is-running', repositoryPager.busy);
+    countPill.textContent = repositoryPager.busy
       ? 'LOADING…'
       : scm.connectionId
         ? `${scm.repositories.length} LOADED`
         : 'NO CONNECTION';
-    $('scm-repositories').setAttribute('aria-busy', String(scm.repositoryBusy));
+    $('scm-repositories').setAttribute('aria-busy', String(repositoryPager.busy));
     $('scm-connections').setAttribute('aria-busy', String(scm.refreshing || scm.connectionBusy));
     for (const node of $('scm-connections').querySelectorAll('button')) node.disabled = locked;
     for (const node of $('scm-repositories').querySelectorAll('button')) node.disabled = locked;
@@ -572,44 +561,182 @@
     const [label, variant] = PROVIDER_MARKS[provider] || PROVIDER_MARKS['azure-devops'];
     return el('span', `scm-provider-mark${variant}`, label);
   }
+  const HTTPS_SERVER_URL = /^https:\/\/[^\s/?#@]+(?:\/[^\s?#]*)?$/i;
+  // The connect form's optional fields, in the order they are checked and sent, with the request
+  // field each is sent as. Only the organization and base-URL fields are reworded per provider; a
+  // hidden one keeps the wording of the provider named by hiddenWording. The email field's label
+  // (which holds a hint span), note, placeholder and required attribute stay as index.html writes
+  // them.
+  const SOURCE_FORM_FIELDS = [
+    {
+      id: 'scm-organization',
+      body: 'organization',
+      container: 'scm-organization-field',
+      label: 'scm-organization-label',
+      note: 'scm-organization-note',
+      hiddenWording: 'azure-devops',
+    },
+    { id: 'scm-email', body: 'email', container: 'scm-email-field' },
+    {
+      id: 'scm-base-url',
+      body: 'baseUrl',
+      container: 'scm-base-url-field',
+      label: 'scm-base-url-label',
+      note: 'scm-base-url-note',
+      hiddenWording: 'bitbucket-server',
+    },
+  ];
+  // The fields each SCM provider's connect form shows, checks and sends, by element id. A field a
+  // provider does not list is hidden, disabled, never checked and never sent; mode 'required' sets
+  // the required attribute, and an empty 'optional' field is neither checked nor sent. Which fields
+  // are shown and required follows the server's SOURCE_MANAGER_CAPABILITIES, and
+  // ui-sources-connect-form-invariants.test.cjs compares the two by value.
+  const SOURCE_PROVIDER_FORMS = {
+    github: {},
+    'azure-devops': {
+      'scm-organization': {
+        mode: 'required',
+        label: 'Azure DevOps organization',
+        placeholder: 'your-organization',
+        note: 'Organization name only, not a URL. For example: your-team.',
+        valid: value => /^[a-z0-9][a-z0-9-]{0,99}$/i.test(value),
+        message: 'Enter an Azure DevOps organization name, not a URL.',
+      },
+    },
+    bitbucket: {
+      'scm-organization': {
+        mode: 'required',
+        label: 'Bitbucket workspace',
+        placeholder: 'your-workspace',
+        note: 'Workspace ID only, not a URL: the part after bitbucket.org/. For example: your-team.',
+        valid: value => /^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$/i.test(value),
+        message: 'Enter the Bitbucket workspace ID (the part after bitbucket.org/), not a URL.',
+      },
+      'scm-email': {
+        mode: 'optional',
+        valid: value => /^[^\s@:]+@[^\s@]+\.[a-z]{2,}$/i.test(value),
+        message: 'Enter a valid Atlassian account email, or leave it empty for an access token.',
+      },
+    },
+    'bitbucket-server': {
+      'scm-base-url': {
+        mode: 'required',
+        label: 'Bitbucket Data Center URL',
+        placeholder: 'https://bitbucket.example.com',
+        note: 'The https:// address you open Bitbucket at, including any context path such as /bitbucket.',
+        valid: value => HTTPS_SERVER_URL.test(value),
+        message: 'Enter the https:// address of your Bitbucket Data Center server.',
+      },
+    },
+    gitlab: {
+      'scm-organization': {
+        mode: 'optional',
+        label: 'GitLab group (optional)',
+        placeholder: 'group/subgroup',
+        note: 'A group full path such as acme/platform lists only that group and its subgroups. Leave empty for every project you are a member of.',
+        valid: value => value.length <= 255 && !value.includes('..') && GITLAB_GROUP.test(value),
+        message:
+          'Enter a GitLab group full path such as acme/platform, not a URL, or leave it empty.',
+      },
+      'scm-base-url': {
+        mode: 'optional',
+        label: 'GitLab URL (optional)',
+        placeholder: 'https://gitlab.com',
+        note: 'Leave empty for gitlab.com. For GitLab Self-Managed or Dedicated, the https:// address you open GitLab at, including any port or relative URL root such as /gitlab.',
+        valid: value => HTTPS_SERVER_URL.test(value),
+        message:
+          'Enter the https:// address of your GitLab server, or leave it empty for gitlab.com.',
+      },
+    },
+  };
   function providerChanged() {
     const provider = $('scm-provider').value;
-    const gitlab = provider === 'gitlab';
-    const organization = provider === 'azure-devops' || provider === 'bitbucket' || gitlab;
-    $('scm-organization-field').hidden = !organization;
-    $('scm-organization').disabled = !organization;
-    $('scm-organization').required = organization && !gitlab;
-    $('scm-organization-label').textContent = gitlab
-      ? 'GitLab group (optional)'
-      : provider === 'bitbucket'
-        ? 'Bitbucket workspace'
-        : 'Azure DevOps organization';
-    $('scm-organization').placeholder = gitlab
-      ? 'group/subgroup'
-      : provider === 'bitbucket'
-        ? 'your-workspace'
-        : 'your-organization';
-    $('scm-organization-note').textContent = gitlab
-      ? 'A group full path such as acme/platform lists only that group and its subgroups. Leave empty for every project you are a member of.'
-      : provider === 'bitbucket'
-        ? 'Workspace ID only, not a URL: the part after bitbucket.org/. For example: your-team.'
-        : 'Organization name only, not a URL. For example: your-team.';
-    $('scm-email-field').hidden = provider !== 'bitbucket';
-    $('scm-email').disabled = provider !== 'bitbucket';
-    const baseUrl = provider === 'bitbucket-server' || gitlab;
-    $('scm-base-url-field').hidden = !baseUrl;
-    $('scm-base-url').disabled = !baseUrl;
-    $('scm-base-url').required = provider === 'bitbucket-server';
-    $('scm-base-url-label').textContent = gitlab
-      ? 'GitLab URL (optional)'
-      : 'Bitbucket Data Center URL';
-    $('scm-base-url').placeholder = gitlab ? 'https://gitlab.com' : 'https://bitbucket.example.com';
-    $('scm-base-url-note').textContent = gitlab
-      ? 'Leave empty for gitlab.com. For GitLab Self-Managed or Dedicated, the https:// address you open GitLab at, including any port or relative URL root such as /gitlab.'
-      : 'The https:// address you open Bitbucket at, including any context path such as /bitbucket.';
+    const form = SOURCE_PROVIDER_FORMS[provider] || {};
+    for (const slot of SOURCE_FORM_FIELDS) {
+      const field = form[slot.id];
+      $(slot.container).hidden = !field;
+      $(slot.id).disabled = !field;
+      if (!slot.label) continue;
+      $(slot.id).required = field?.mode === 'required';
+      const wording = field || SOURCE_PROVIDER_FORMS[slot.hiddenWording][slot.id];
+      $(slot.label).textContent = wording.label;
+      $(slot.id).placeholder = wording.placeholder;
+      $(slot.note).textContent = wording.note;
+    }
     $('scm-token-note').textContent =
       TOKEN_NOTES[provider] || 'Use a token with repository read access for this session.';
     $('scm-token').value = '';
+  }
+  async function connectSource(event) {
+    event.preventDefault();
+    if ($('scm-connection-fields').disabled) return;
+    const provider = $('scm-provider').value;
+    const token = $('scm-token').value.trim();
+    const form = SOURCE_PROVIDER_FORMS[provider] || {};
+    // Only the fields this provider lists are read; a stale value in a hidden field is ignored.
+    const fields = SOURCE_FORM_FIELDS.filter(slot => form[slot.id]).map(slot => ({
+      slot,
+      field: form[slot.id],
+      value: $(slot.id).value.trim(),
+    }));
+    if (!token) {
+      localError(new InputError('Enter a repository-read token.', 'scm-token'), 'scm-status');
+      return;
+    }
+    for (const { slot, field, value } of fields) {
+      if (!value && field.mode === 'optional') continue;
+      if (!value || !field.valid(value)) {
+        localError(new InputError(field.message, slot.id), 'scm-status');
+        return;
+      }
+    }
+    // The request carries provider and token, then each used, non-empty field in form order.
+    const entered = fields
+      .filter(({ value }) => value)
+      .map(({ slot, value }) => [slot.body, value]);
+    scm.connecting = true;
+    $('scm-token').value = '';
+    syncSourceControls();
+    status('scm-status', 'Connecting to the selected source provider…', 'busy');
+    try {
+      const payload = await api('/api/scm/connections', {
+        method: 'POST',
+        body: { provider, token, ...Object.fromEntries(entered) },
+      });
+      const item = connection(payload);
+      if (!item) throw new Error('Invalid connection.');
+      // A reconnected saved source replaces its "not connected" row instead of appearing beside it.
+      scm.connections = [
+        ...scm.connections.filter(
+          existing =>
+            existing.id !== item.id &&
+            !(
+              existing.connected === false &&
+              existing.provider === item.provider &&
+              existing.account.toLowerCase() === item.account.toLowerCase()
+            ),
+        ),
+        item,
+      ];
+      scm.initialized = true;
+      scm.connecting = false;
+      selectConnection(item.id, true);
+    } catch (error) {
+      // Only a catalogued, fixed client sentence is appended (for example a private Data Center or
+      // GitLab address); server text, the generic transport sentence and local errors are not.
+      const detail = Object.hasOwn(SOURCE_ERRORS, error?.code)
+        ? ` ${SOURCE_ERRORS[error.code]}`
+        : '';
+      status(
+        'scm-status',
+        `The source connection was not accepted. Check the provider, organization, workspace or group, token permissions, and runner availability before retrying.${detail}`,
+        'error',
+      );
+    } finally {
+      $('scm-token').value = '';
+      scm.connecting = false;
+      syncSourceControls();
+    }
   }
   function closeConnectionEntry() {
     scm.addingConnection = false;
@@ -831,145 +958,6 @@
       syncSourceControls();
     }
   }
-  async function connectSource(event) {
-    event.preventDefault();
-    if ($('scm-connection-fields').disabled) return;
-    const provider = $('scm-provider').value;
-    const token = $('scm-token').value.trim();
-    const organization = $('scm-organization').value.trim();
-    const email = $('scm-email').value.trim();
-    const baseUrl = $('scm-base-url').value.trim();
-    if (!token) {
-      localError(new InputError('Enter a repository-read token.', 'scm-token'), 'scm-status');
-      return;
-    }
-    if (provider === 'azure-devops' && !/^[a-z0-9][a-z0-9-]{0,99}$/i.test(organization)) {
-      localError(
-        new InputError('Enter an Azure DevOps organization name, not a URL.', 'scm-organization'),
-        'scm-status',
-      );
-      return;
-    }
-    if (
-      provider === 'bitbucket' &&
-      !/^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$/i.test(organization)
-    ) {
-      localError(
-        new InputError(
-          'Enter the Bitbucket workspace ID (the part after bitbucket.org/), not a URL.',
-          'scm-organization',
-        ),
-        'scm-status',
-      );
-      return;
-    }
-    if (provider === 'bitbucket' && email && !/^[^\s@:]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) {
-      localError(
-        new InputError(
-          'Enter a valid Atlassian account email, or leave it empty for an access token.',
-          'scm-email',
-        ),
-        'scm-status',
-      );
-      return;
-    }
-    if (
-      provider === 'bitbucket-server' &&
-      !/^https:\/\/[^\s/?#@]+(?:\/[^\s?#]*)?$/i.test(baseUrl)
-    ) {
-      localError(
-        new InputError(
-          'Enter the https:// address of your Bitbucket Data Center server.',
-          'scm-base-url',
-        ),
-        'scm-status',
-      );
-      return;
-    }
-    if (
-      provider === 'gitlab' &&
-      organization &&
-      (organization.length > 255 || organization.includes('..') || !GITLAB_GROUP.test(organization))
-    ) {
-      localError(
-        new InputError(
-          'Enter a GitLab group full path such as acme/platform, not a URL, or leave it empty.',
-          'scm-organization',
-        ),
-        'scm-status',
-      );
-      return;
-    }
-    if (
-      provider === 'gitlab' &&
-      baseUrl &&
-      !/^https:\/\/[^\s/?#@]+(?:\/[^\s?#]*)?$/i.test(baseUrl)
-    ) {
-      localError(
-        new InputError(
-          'Enter the https:// address of your GitLab server, or leave it empty for gitlab.com.',
-          'scm-base-url',
-        ),
-        'scm-status',
-      );
-      return;
-    }
-    scm.connecting = true;
-    $('scm-token').value = '';
-    syncSourceControls();
-    status('scm-status', 'Connecting to the selected source provider…', 'busy');
-    try {
-      const payload = await api('/api/scm/connections', {
-        method: 'POST',
-        body: {
-          provider,
-          token,
-          ...(provider === 'azure-devops' ||
-          provider === 'bitbucket' ||
-          (provider === 'gitlab' && organization)
-            ? { organization }
-            : {}),
-          ...(provider === 'bitbucket' && email ? { email } : {}),
-          ...(provider === 'bitbucket-server' || (provider === 'gitlab' && baseUrl)
-            ? { baseUrl }
-            : {}),
-        },
-      });
-      const item = connection(payload);
-      if (!item) throw new Error('Invalid connection.');
-      // A reconnected saved source replaces its "not connected" row instead of appearing beside it.
-      scm.connections = [
-        ...scm.connections.filter(
-          existing =>
-            existing.id !== item.id &&
-            !(
-              existing.connected === false &&
-              existing.provider === item.provider &&
-              existing.account.toLowerCase() === item.account.toLowerCase()
-            ),
-        ),
-        item,
-      ];
-      scm.initialized = true;
-      scm.connecting = false;
-      selectConnection(item.id, true);
-    } catch (error) {
-      // Only a catalogued, fixed client sentence is appended (for example a private Data Center or
-      // GitLab address); server text, the generic transport sentence and local errors are not.
-      const detail = Object.hasOwn(SOURCE_ERRORS, error?.code)
-        ? ` ${SOURCE_ERRORS[error.code]}`
-        : '';
-      status(
-        'scm-status',
-        `The source connection was not accepted. Check the provider, organization, workspace or group, token permissions, and runner availability before retrying.${detail}`,
-        'error',
-      );
-    } finally {
-      $('scm-token').value = '';
-      scm.connecting = false;
-      syncSourceControls();
-    }
-  }
   async function disconnect(id) {
     if (sourceLocked()) return;
     scm.connectionBusy = true;
@@ -993,12 +981,8 @@
     }
   }
   function clearBranches() {
-    scm.branchController?.abort();
-    scm.branchVersion += 1;
-    scm.branchBusy = false;
+    branchPager.reset();
     scm.branches = [];
-    scm.branchPage = 0;
-    scm.branchHasMore = false;
     const option = el('option', '', 'Choose a repository first');
     option.value = '';
     $('scm-branch').replaceChildren(option);
@@ -1007,14 +991,10 @@
   function selectConnection(id, focus = false) {
     if (sourceLocked()) return;
     if (id) closeConnectionEntry();
-    scm.repositoryController?.abort();
-    scm.repositoryVersion += 1;
-    scm.repositoryBusy = false;
+    repositoryPager.reset();
     scm.connectionId = id;
     scm.repositories = [];
     scm.repository = null;
-    scm.repositoryPage = 0;
-    scm.repositoryHasMore = false;
     scm.search = '';
     $('scm-repository-search').value = '';
     clearBranches();
@@ -1057,7 +1037,7 @@
   }
   function repositoriesEmptyState() {
     let heading = 'Source, without the copy-paste.';
-    if (scm.repositoryBusy) heading = 'Loading connected source…';
+    if (repositoryPager.busy) heading = 'Loading connected source…';
     else if (scm.connectionId) heading = 'No repositories in this view.';
     const empty = el('li', 'operations-empty-state');
     empty.append(
@@ -1112,7 +1092,6 @@
   function resetRepositories() {
     scm.repositories = [];
     scm.repository = null;
-    scm.repositoryHasMore = false;
     clearBranches();
   }
   function applyRepositoryPage(payload, append, page) {
@@ -1120,8 +1099,7 @@
     const items = payload.repositories.filter(item => item && idOf(item.id)).map(repositoryItem);
     const existing = append ? scm.repositories : [];
     scm.repositories = [...new Map([...existing, ...items].map(item => [item.id, item])).values()];
-    scm.repositoryPage = pageOf(payload, page);
-    scm.repositoryHasMore = payload.hasMore === true;
+    repositoryPager.commit(pageOf(payload, page), payload.hasMore === true);
   }
   function applyBranchPage(payload, append, page) {
     if (!Array.isArray(payload?.branches)) throw new Error('Invalid branches.');
@@ -1129,29 +1107,28 @@
     scm.branches = [
       ...new Set([...existing, ...payload.branches.map(item => text(item?.name)).filter(Boolean)]),
     ];
-    scm.branchPage = pageOf(payload, page);
-    scm.branchHasMore = payload.hasMore === true;
+    branchPager.commit(pageOf(payload, page), payload.hasMore === true);
   }
+  // A superseded load resolves { stale: true } and changes nothing. pagehide's abort() leaves a load
+  // current, so its AbortError skips the error text and the finally still clears the busy state.
   async function loadRepositories(append) {
     if (!scm.connectionId || sourceLocked()) return;
-    scm.repositoryController?.abort();
-    const controller = new AbortController();
-    scm.repositoryController = controller;
-    const version = ++scm.repositoryVersion;
     const connectionId = scm.connectionId;
-    const page = append ? scm.repositoryPage + 1 : 1;
-    scm.repositoryBusy = true;
-    if (!append) resetRepositories();
-    renderRepositories();
-    status('scm-status', 'Loading repositories from the selected connection…', 'busy');
+    if (!append) repositoryPager.reset(); // hides More until a page of the new list is kept
+    let loaded;
     try {
-      const query = new URLSearchParams({ search: scm.search, page: String(page) });
-      const payload = await api(
-        `/api/scm/connections/${encodeURIComponent(connectionId)}/repositories?${query}`,
-        { signal: controller.signal },
-      );
-      if (version !== scm.repositoryVersion) return;
-      applyRepositoryPage(payload, append, page);
+      loaded = await repositoryPager.load(append, (page, signal) => {
+        if (!append) resetRepositories();
+        renderRepositories();
+        status('scm-status', 'Loading repositories from the selected connection…', 'busy');
+        const query = new URLSearchParams({ search: scm.search, page: String(page) });
+        return api(
+          `/api/scm/connections/${encodeURIComponent(connectionId)}/repositories?${query}`,
+          { signal },
+        );
+      });
+      if (loaded.stale) return;
+      applyRepositoryPage(loaded.payload, append, loaded.page);
       renderRepositories();
       status(
         'scm-status',
@@ -1160,17 +1137,14 @@
           : 'No repositories matched. Try a different search or connection.',
       );
     } catch (error) {
-      if (error.name !== 'AbortError' && version === scm.repositoryVersion)
+      if (error.name !== 'AbortError')
         status(
           'scm-status',
           'Repositories could not be loaded. Check the connection or search again.',
           'error',
         );
     } finally {
-      if (version === scm.repositoryVersion) {
-        scm.repositoryBusy = false;
-        renderRepositories();
-      }
+      if (!loaded?.stale) renderRepositories();
     }
   }
   function selectRepository(repository) {
@@ -1183,25 +1157,21 @@
   }
   async function loadBranches(append) {
     if (!scm.connectionId || !scm.repository || sourceLocked()) return;
-    scm.branchController?.abort();
-    const controller = new AbortController();
-    scm.branchController = controller;
-    const version = ++scm.branchVersion;
     const connectionId = scm.connectionId,
       repository = scm.repository;
-    const page = append ? scm.branchPage + 1 : 1;
     const previous = append ? $('scm-branch').value : '';
-    scm.branchBusy = true;
-    syncSourceControls();
-    status('scm-status', 'Loading repository branches…', 'busy');
+    let loaded;
     try {
-      const query = new URLSearchParams({ repositoryId: repository.id, page: String(page) });
-      const payload = await api(
-        `/api/scm/connections/${encodeURIComponent(connectionId)}/branches?${query}`,
-        { signal: controller.signal },
-      );
-      if (version !== scm.branchVersion) return;
-      applyBranchPage(payload, append, page);
+      loaded = await branchPager.load(append, (page, signal) => {
+        syncSourceControls();
+        status('scm-status', 'Loading repository branches…', 'busy');
+        const query = new URLSearchParams({ repositoryId: repository.id, page: String(page) });
+        return api(`/api/scm/connections/${encodeURIComponent(connectionId)}/branches?${query}`, {
+          signal,
+        });
+      });
+      if (loaded.stale) return;
+      applyBranchPage(loaded.payload, append, loaded.page);
       $('scm-branch').replaceChildren(...branchOptions());
       $('scm-branch').value = preferredBranch(previous, repository.defaultBranch);
       status(
@@ -1211,17 +1181,14 @@
           : 'No branches returned for this repository.',
       );
     } catch (error) {
-      if (error.name !== 'AbortError' && version === scm.branchVersion)
+      if (error.name !== 'AbortError')
         status(
           'scm-status',
           'Branches could not be loaded. Select the repository again to retry.',
           'error',
         );
     } finally {
-      if (version === scm.branchVersion) {
-        scm.branchBusy = false;
-        syncSourceControls();
-      }
+      if (!loaded?.stale) syncSourceControls();
     }
   }
   async function checkout() {
@@ -1888,11 +1855,11 @@
     $('runtime-browser-finish').disabled =
       locked || !runtime.browser || runtime.browser.ready || !$('runtime-authorized').checked;
     $('runtime-refresh').disabled =
-      !runtime.scanId || runtime.demo || runtime.polling || runtime.submitting;
+      !runtime.scanId || runtime.demo || scanPoller.inFlight || runtime.submitting;
     $('runtime-cancel').disabled = !running() || runtime.cancelRequested;
     const transferable =
       !!runtime.scan && !runtime.demo && TERMINAL_STATES.has(runtime.scan.status);
-    $('runtime-review-evidence').disabled = !transferable || runtime.polling;
+    $('runtime-review-evidence').disabled = !transferable || scanPoller.inFlight;
     $('runtime-ask').disabled = !transferable;
     syncExportLinks(transferable);
   }
@@ -2023,14 +1990,35 @@
   }
 
   // Poll once at a time, schedule only after the response, and stop at a terminal state.
-  function stopPolling() {
-    clearTimeout(runtime.pollTimer);
-    runtime.pollTimer = null;
-    runtime.pollController?.abort();
-    runtime.pollController = null;
-    runtime.pollVersion += 1;
-    runtime.polling = false;
-  }
+  const scanPoller = window.ThreatlintPollerPager.createPoller({
+    async request(signal) {
+      const id = runtime.scanId;
+      syncRuntimeControls(); // Refresh and the evidence handoff wait while this poll is in flight.
+      return { id, payload: await api(`/api/runtime/scans/${encodeURIComponent(id)}`, { signal }) };
+    },
+    onResult({ id, payload }) {
+      if (id !== runtime.scanId) return null;
+      const snapshot = safeScan(payload);
+      if (snapshot.id !== id) throw new Error('Mismatched scan state.');
+      runtime.scan = snapshot;
+      if (TERMINAL_STATES.has(snapshot.status)) runtime.cancelRequested = false;
+      renderScan();
+      announceScanStatus(snapshot.status);
+      return LIVE_STATES.has(snapshot.status) ? 1200 : null;
+    },
+    onError(error) {
+      if (error.name !== 'AbortError') {
+        runtime.announcedStatus = '';
+        status(
+          'runtime-status',
+          'Scan state could not be refreshed. Automatic polling is paused to avoid repeated requests. Use Refresh to resume; the runner may still be active.',
+          'error',
+        );
+      }
+      return null;
+    },
+    onSettle: () => syncRuntimeControls(),
+  });
   async function startScan(event) {
     event.preventDefault();
     if (runtimeLocked()) return;
@@ -2041,7 +2029,7 @@
       localError(error, 'runtime-status', 'Check the scan configuration before continuing.');
       return;
     }
-    stopPolling();
+    scanPoller.stop();
     runtime.submitting = true;
     runtime.demo = false;
     runtime.scan = null;
@@ -2083,51 +2071,9 @@
       syncRuntimeControls();
     }
   }
-  async function refreshScan() {
-    if (!runtime.scanId || runtime.demo || runtime.polling || runtime.submitting) return;
-    clearTimeout(runtime.pollTimer);
-    runtime.pollTimer = null;
-    const id = runtime.scanId,
-      version = runtime.pollVersion;
-    const controller = new AbortController();
-    runtime.pollController = controller;
-    runtime.polling = true;
-    syncRuntimeControls();
-    let again = false;
-    try {
-      const payload = await api(`/api/runtime/scans/${encodeURIComponent(id)}`, {
-        signal: controller.signal,
-      });
-      if (version !== runtime.pollVersion || id !== runtime.scanId) return;
-      const snapshot = safeScan(payload);
-      if (snapshot.id !== id) throw new Error('Mismatched scan state.');
-      runtime.scan = snapshot;
-      if (TERMINAL_STATES.has(snapshot.status)) runtime.cancelRequested = false;
-      renderScan();
-      again = LIVE_STATES.has(snapshot.status);
-      announceScanStatus(snapshot.status);
-    } catch (error) {
-      if (error.name !== 'AbortError' && version === runtime.pollVersion) {
-        runtime.announcedStatus = '';
-        status(
-          'runtime-status',
-          'Scan state could not be refreshed. Automatic polling is paused to avoid repeated requests. Use Refresh to resume; the runner may still be active.',
-          'error',
-        );
-      }
-    } finally {
-      if (version === runtime.pollVersion) finishPoll(again);
-    }
-  }
-  function finishPoll(again) {
-    runtime.polling = false;
-    runtime.pollController = null;
-    syncRuntimeControls();
-    if (again)
-      runtime.pollTimer = setTimeout(() => {
-        runtime.pollTimer = null;
-        void refreshScan();
-      }, 1200);
+  function refreshScan() {
+    if (!runtime.scanId || runtime.demo || runtime.submitting) return;
+    scanPoller.now(); // Nothing while a poll is in flight; otherwise polls at once.
   }
   function scanStatusMessage(state) {
     if (LIVE_STATES.has(state))
@@ -2174,7 +2120,7 @@
         'Stop requested. Only a runner-returned terminal state confirms the scan has ended.',
         'busy',
       );
-      if (!runtime.polling) void refreshScan();
+      if (!scanPoller.inFlight) void refreshScan();
     } catch {
       runtime.cancelRequested = false;
       status(
@@ -2200,7 +2146,7 @@
       const snapshot = safeScan(payload?.scan || payload);
       snapshot.example = true;
       snapshot.synthetic = true;
-      stopPolling();
+      scanPoller.stop();
       runtime.scan = snapshot;
       runtime.scanId = '';
       runtime.demo = true;
@@ -2851,10 +2797,10 @@
       void loadRepositories(false);
     });
     $('scm-repositories-more').addEventListener('click', () => {
-      if (!scm.repositoryBusy) void loadRepositories(true);
+      if (!repositoryPager.busy) void loadRepositories(true);
     });
     $('scm-branches-more').addEventListener('click', () => {
-      if (!scm.branchBusy) void loadBranches(true);
+      if (!branchPager.busy) void loadBranches(true);
     });
     $('scm-branch').addEventListener('change', syncSourceControls);
     $('scm-checkout').addEventListener('click', checkout);
@@ -2937,9 +2883,9 @@
       new ResizeObserver(scheduleEdges).observe($('runtime-graph-board'));
     window.addEventListener('resize', scheduleEdges);
     window.addEventListener('pagehide', () => {
-      stopPolling();
-      scm.repositoryController?.abort();
-      scm.branchController?.abort();
+      scanPoller.stop();
+      repositoryPager.abort();
+      branchPager.abort();
       $('scm-token').value = '';
       clearAuthInputs();
     });

@@ -142,8 +142,12 @@ module.exports = [
     rules: RULES,
   },
   {
-    // These two scripts also export themselves to the Node tests behind a typeof module guard.
-    files: ['web/public/activity-log.js', 'web/public/platform-controls.js'],
+    // These scripts also export themselves to the Node tests behind a typeof module guard.
+    files: [
+      'web/public/activity-log.js',
+      'web/public/platform-controls.js',
+      'web/public/poller-pager.js',
+    ],
     languageOptions: { globals: { module: 'writable' } },
   },
   {

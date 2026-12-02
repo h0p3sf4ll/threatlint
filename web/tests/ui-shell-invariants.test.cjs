@@ -18,6 +18,12 @@ const {
   plain,
   settle,
 } = require('./helpers/dom.cjs');
+const { EFFORT_LEVELS } = require('../lib/effort.cjs');
+const {
+  MODEL_PROVIDERS,
+  SESSION_KEY_FIELDS,
+  modelProvider,
+} = require('../lib/model-providers.cjs');
 
 const MB = 1024 * 1024;
 const MASK = '\u2022'.repeat(12);
@@ -1035,6 +1041,163 @@ describe('Feature: session keys reach the shared context but no global and no st
         f.viaProfile,
         f.requests.map(item => item.url),
         'no request bypassed it',
+      );
+    },
+  );
+});
+
+// The browser keeps its own copies of the server's model-provider lists. These scenarios compare
+// what the page does with the server registries by value, through the fake DOM.
+describe("Feature: the Settings model form follows the server's model-provider registry", () => {
+  const EFFORT_LABELS = {
+    low: 'Low',
+    medium: 'Medium',
+    high: 'High',
+    xhigh: 'Extra high',
+    max: 'Max',
+  };
+
+  async function chooseProvider(f, provider) {
+    const radios = f.document.querySelectorAll('input[name=provider]');
+    for (const radio of radios) radio.checked = radio.value === provider;
+    radios.find(radio => radio.value === provider).dispatchEvent(new Event('change'));
+    await f.flush();
+  }
+
+  it(
+    'Scenario: Given each registered model provider, when its radio is chosen in Settings, then ' +
+      '#model-effort offers Provider default and exactly the efforts lib/effort.cjs accepts',
+    async () => {
+      const f = await bootShell();
+      f.emit('threatlint:navigate', { view: 'settings' });
+      await f.flush();
+      assert.deepEqual([...PROVIDERS].sort(), [...MODEL_PROVIDERS].sort(), 'one radio each');
+      for (const provider of MODEL_PROVIDERS) {
+        await chooseProvider(f, provider);
+        const options = f.node('model-effort').children.map(item => [item.value, item.textContent]);
+        assert.deepEqual(
+          options,
+          [
+            ['', 'Provider default'],
+            ...EFFORT_LEVELS[provider].map(level => [level, EFFORT_LABELS[level]]),
+          ],
+          provider,
+        );
+        assert.equal(f.node('effort-picker').classList.contains('hidden'), false, provider);
+      }
+    },
+  );
+
+  for (const provider of MODEL_PROVIDERS) {
+    const field = modelProvider(provider).sessionKeyField;
+    it(
+      `Scenario: Given ${provider} and a typed session key, when Settings are saved and ` +
+        `context is requested, then ${field ? `only ${field} carries the key` : 'no key field is set'}`,
+      async () => {
+        const preferences = { provider, models: { [provider]: 'fixture-model' } };
+        const f = await bootShell({ preferences });
+        f.emit('threatlint:navigate', { view: 'settings' });
+        await f.flush();
+        f.node('model-id').value = 'fixture-model';
+        f.node('api-key').value = SESSION_KEY;
+        f.submit('settings-form');
+        await f.flush();
+        assert.equal(f.node('settings-error').textContent, '', 'the settings were saved');
+        const contexts = f.events('threatlint:context');
+        f.emit('threatlint:request-context');
+        const { settings } = contexts.at(-1);
+        assert.equal(settings.provider, provider);
+        const carrying = SESSION_KEY_FIELDS.filter(name => settings[name] !== undefined);
+        assert.deepEqual(carrying, field ? [field] : []);
+        if (field) assert.equal(settings[field], SESSION_KEY);
+        const others = Object.entries(settings).filter(([name]) => name !== field);
+        assert.doesNotMatch(JSON.stringify(Object.fromEntries(others)), new RegExp(SESSION_KEY));
+      },
+    );
+  }
+
+  it(
+    'Scenario: Given saved preferences naming each registered provider or an unknown one, when ' +
+      'the page boots, then a registered provider is kept and gitlab, constructor and __proto__ ' +
+      'fall back to lmstudio',
+    async () => {
+      const cases = [
+        ...MODEL_PROVIDERS.map(provider => [provider, provider]),
+        ['gitlab', 'lmstudio'],
+        ['constructor', 'lmstudio'],
+        ['__proto__', 'lmstudio'],
+      ];
+      for (const [saved, expected] of cases) {
+        const f = await bootShell({ preferences: { provider: saved, models: {} } });
+        const cached = JSON.parse(f.entries.get('threatlint.preferences.v2'));
+        assert.equal(cached.provider, expected, saved);
+        f.emit('threatlint:navigate', { view: 'settings' });
+        await f.flush();
+        const checked = f.document.querySelectorAll('input[name=provider]').filter(r => r.checked);
+        assert.deepEqual(
+          checked.map(radio => radio.value),
+          [expected],
+          saved,
+        );
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given saved models and efforts in any order, when the page caches them and ' +
+      'Settings are saved, then models and efforts serialize in the order pinned today',
+    async () => {
+      const preferences = {
+        provider: 'openai',
+        models: { gemini: 'g', openai: 'fixture-model' },
+        efforts: { gemini: 'low', openai: 'high', claude: 'max' },
+      };
+      const f = await bootShell({ preferences });
+      const models = {
+        lmstudio: '',
+        claude: '',
+        'claude-code': '',
+        bedrock: '',
+        daybreak: 'gpt-6-sol',
+        'daybreak-bedrock': 'openai.gpt-daybreak-blue-5.6-sol',
+        openai: 'fixture-model',
+        gemini: 'g',
+        codex: '',
+        copilot: '',
+      };
+      const restored = { claude: 'max', openai: 'high', gemini: 'low' };
+      const tail = {
+        codexDaybreak: false,
+        bedrockRegion: '',
+        lmstudioUrl: 'http://localhost:1234/v1',
+      };
+      assert.equal(
+        f.entries.get('threatlint.preferences.v2'),
+        JSON.stringify({
+          provider: 'openai',
+          models,
+          efforts: restored,
+          ...tail,
+          snowInstance: '',
+        }),
+      );
+      f.emit('threatlint:navigate', { view: 'settings' });
+      await f.flush();
+      await chooseProvider(f, 'copilot');
+      f.node('model-id').value = 'fixture-model';
+      f.node('model-effort').value = 'low';
+      f.submit('settings-form');
+      await f.flush();
+      const saved = { ...models, copilot: 'fixture-model' };
+      const efforts = { ...restored, copilot: 'low' };
+      const [put] = posts(f, '/api/model-preferences');
+      assert.equal(
+        JSON.stringify(put.body),
+        JSON.stringify({ provider: 'copilot', models: saved, efforts, ...tail }),
+      );
+      assert.equal(
+        f.entries.get('threatlint.preferences.v2'),
+        JSON.stringify({ provider: 'copilot', models: saved, efforts, ...tail, snowInstance: '' }),
       );
     },
   );
