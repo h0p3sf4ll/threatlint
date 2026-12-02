@@ -528,7 +528,7 @@ describe('Feature: the rendering proof compares two revisions section by section
       '<!doctype html><head><script src="/a.js" defer></script>',
       '<script\n  defer\n  src="/b.js"\n></script><!-- <script src="/old.js"></script> -->',
       "</head><body><iframe title=x src='/frame.html'></iframe><object data=/d.pdf></object>",
-      '<embed src="/e.svg"><frame src="/f.html"><script>inline()</script></body>',
+      '<embed src="/e.svg"><frame src="/f.html"></frame><script>inline()</script></body>',
     ].join('');
     assert.deepEqual(site.embedsOf(html), [
       'script /a.js',
@@ -538,6 +538,23 @@ describe('Feature: the rendering proof compares two revisions section by section
       'embed /e.svg',
       'frame /f.html',
       'script ',
+    ]);
+  });
+
+  it('Scenario: Given tag text inside an attribute value or a script, and embeds inside template or noscript, when the embeds are listed, then none of them is declared: only elements the page itself would create count', () => {
+    const html = [
+      '<!doctype html><body><div title="<script src=/x.js>" data-x=\'<iframe src=/y.html>\'></div>',
+      '<template><script src="/t.js"></script></template>',
+      '<noscript><iframe src="/n.html"></iframe></noscript>',
+      '<script>document.write(\'<iframe src="/w.html">\')</script>',
+      '<script src="/real.js" defer></script></body>',
+    ].join('');
+    assert.deepEqual(site.embedsOf(html), ['script ', 'script /real.js']);
+  });
+
+  it('Scenario: Given an attribute value written with character references, when the embeds are listed, then the key holds the value the browser reads, as getAttribute gives it', () => {
+    assert.deepEqual(site.embedsOf('<script src="/a.js?x=1&amp;y=2"></script>'), [
+      'script /a.js?x=1&y=2',
     ]);
   });
 

@@ -24,6 +24,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { parseMarkup } = require('./markup.cjs');
 
 const WEB = path.resolve(__dirname, '..', '..', '..');
 const ORIGIN = 'http://workbench.render-proof.test';
@@ -349,24 +350,34 @@ function createSite({ files, vendor, fixtures, profile = 'local', csp }) {
   };
 }
 
-const EMBED = /<(script|iframe|object|embed|frame)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+const EMBEDS = new Set(['script', 'iframe', 'object', 'embed', 'frame']);
+// Their content never becomes elements of the page: a template's is inert, and noscript's is text
+// while scripts run.
+const INERT = new Set(['template', 'noscript']);
 
 /**
  * The script, iframe, object, embed and frame elements a page's own HTML declares, one
- * 'tag source' key per element (source: src, or data for object; empty when there is none), in
- * the form capture.injections() compares with what the rendered page holds. Comments are skipped.
+ * 'tag source' key per element (source: src, or data for object, as getAttribute reads it, with
+ * character references decoded; empty when there is none), in the form capture.injections()
+ * compares with what the rendered page holds. The page is read as a tree with markup.cjs
+ * parseMarkup, so tag text inside an attribute value, a script or a comment is not an element,
+ * and nothing inside template or noscript is declared. Markup parseMarkup would have to repair
+ * throws, naming the line.
  */
 function embedsOf(html) {
-  const text = String(html).replace(/<!--[\s\S]*?-->/g, '');
-  return [...text.matchAll(EMBED)].map(([, name, attributes]) => {
-    const tag = name.toLowerCase();
-    const wanted = tag === 'object' ? 'data' : 'src';
-    const value = new RegExp(
-      '(?:^|\\s)' + wanted + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s"\'=<>]+))',
-      'i',
-    ).exec(attributes);
-    return `${tag} ${value ? (value[1] ?? value[2] ?? value[3]) : ''}`;
-  });
+  const keys = [];
+  (function visit(node) {
+    for (const child of node.children) {
+      if (child.type !== 'element' || INERT.has(child.name)) continue;
+      if (EMBEDS.has(child.name)) {
+        const wanted = child.name === 'object' ? 'data' : 'src';
+        const value = child.attributes.find(([name]) => name === wanted);
+        keys.push(`${child.name} ${value ? value[1] : ''}`);
+      }
+      visit(child);
+    }
+  })(parseMarkup(String(html)));
+  return keys;
 }
 
 /**
