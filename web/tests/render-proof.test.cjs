@@ -462,7 +462,7 @@ describe('Feature: the rendering proof compares two revisions section by section
     assert.deepEqual(result.differences, [{ key: 'b', section: 'render', detail: 'only in base' }]);
   });
 
-  it('Scenario: Given renders with a CSP violation, a foreign request, kept markup or a running animation then each is an invariant problem', () => {
+  it('Scenario: Given renders with a CSP violation, a foreign request, kept markup, a request for a /proof- URL or a running animation then each is an invariant problem', () => {
     const problems = compare.invariantProblems([
       report('a', { violations: ['style-src (inline)'] }),
       report('b', { foreign: ['GET https://cdn.example/x.js'] }),
@@ -470,6 +470,7 @@ describe('Feature: the rendering proof compares two revisions section by section
       report('d', { running: 1 }),
       report('e'),
       report('f', { injections: { found: [], shownAsText: [], ran: true } }),
+      report('g', { requests: ['GET /', 'GET /proof-media/video.mp4', 'GET /api/proof'] }),
     ]);
     assert.deepEqual(
       problems.map(problem => [problem.key, problem.problem]),
@@ -479,8 +480,10 @@ describe('Feature: the rendering proof compares two revisions section by section
         ['c', 'untrusted markup rendered'],
         ['d', 'animation still running after settling'],
         ['f', 'untrusted script ran'],
+        ['g', 'untrusted markup requested a URL'],
       ],
     );
+    assert.deepEqual(problems.at(-1).detail, ['GET /proof-media/video.mp4']);
   });
 
   it('Scenario: Given URL attributes a URL parser reads as javascript: (a control character or space before the scheme, a tab or new line inside it, upper case) when injections() reads the page then each is reported, and javascript: after other text or in a non-URL attribute is not', () => {
