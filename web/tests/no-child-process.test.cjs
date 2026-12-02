@@ -1909,6 +1909,41 @@ describe('Feature: the environment an allowed git starts with', () => {
       refusals: 0,
     });
   });
+
+  // The values the root inherits, one of them a credential in GIT_CONFIG_PARAMETERS.
+  const SECRET = 'proof-secret-7f3a';
+  const INHERITED = {
+    GIT_CONFIG_PARAMETERS: `'http.extraheader'='Authorization: Bearer ${SECRET}'`,
+    GIT_ASKPASS: `/home/someone/askpass-${SECRET}.sh`,
+  };
+  const sha256 = value => require('node:crypto').createHash('sha256').update(value).digest('hex');
+  // A followed child that reports what it was handed and how it judges the inherited values.
+  const REPORTER =
+    `const guard = require(${JSON.stringify(GUARD)}); ` +
+    "process.stdout.write(JSON.stringify({ start: process.env.THREATLINT_TEST_PROCESS_GIT_START, refused: guard.verdict('git', ['status'], false, process.env).refused }));";
+
+  it('Scenario: Given GIT_CONFIG_PARAMETERS holding a credential and GIT_ASKPASS inherited by the root of a run when it starts a followed node child then THREATLINT_TEST_PROCESS_GIT_START holds the SHA-256 of each value and never the value, and the child still treats both as inherited', () => {
+    const run = runGuarded(
+      [
+        "const childFile = require('node:path').join(__dirname, 'reporter.cjs');",
+        `require('node:fs').writeFileSync(childFile, ${JSON.stringify(REPORTER)});`,
+        'out.root = process.env.THREATLINT_TEST_PROCESS_GIT_START;',
+        "out.child = JSON.parse(cp.spawnSync(process.execPath, [childFile], { encoding: 'utf8' }).stdout);",
+        'console.log(JSON.stringify(out));',
+      ],
+      INHERITED,
+    );
+    assert.equal(run.status, 0, run.stderr);
+    const expected = {
+      GIT_CONFIG_PARAMETERS: sha256(INHERITED.GIT_CONFIG_PARAMETERS),
+      GIT_ASKPASS: sha256(INHERITED.GIT_ASKPASS),
+    };
+    for (const text of [run.result.root, run.result.child.start]) {
+      assert.equal(text.includes(SECRET), false, text);
+      assert.deepEqual(JSON.parse(text), expected);
+    }
+    assert.deepEqual(run.result.child.refused, []);
+  });
 });
 
 describe('Feature: the guard module exports the names a test may use', () => {

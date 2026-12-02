@@ -37,8 +37,8 @@
  * suite sets them to the developer's real repository); a value the call or the test set itself
  * stays, so these variables never point git at a repository the run did not choose. The
  * environment the run started in is the root's: a node child the guard follows judges by the
- * values the root hands down (gitStartValues), not by its own start environment, which holds what
- * the test gave it.
+ * digests the root hands down (gitStartDigests: a SHA-256 of each value, never the value), not by
+ * its own start environment, which holds what the test gave it.
  *
  * Where it writes. A subcommand or option that changes a repository (the working tree, the index,
  * refs, the configuration, the object store; GIT_SUBCOMMANDS says which) is allowed only when every
@@ -59,6 +59,7 @@
  * it), and a submodule fetch from a local repository that has submodules.
  */
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { isAbsoluteEntry } = require('./program-name.cjs');
@@ -502,27 +503,49 @@ function neutralGit(get) {
     ...config,
   };
 }
+/** What the start environment keeps of a value: its SHA-256, never the value itself. */
+function startDigest(value) {
+  return crypto.createHash('sha256').update(String(value)).digest('hex');
+}
+
 /**
  * The runner and repository-location variables an environment sets, read through get, as a plain
- * object of name and value: what the run started with, against which gitEnvProblem and
- * gitEnvChanges judge a call's env.
+ * object of name and digest (startDigest): what the run started with, which the root hands down
+ * to the node processes it follows. Only digests, because a value can hold a credential
+ * (GIT_CONFIG_PARAMETERS with an http.extraHeader, a GIT_ASKPASS script path with a token).
  */
-function gitStartValues(get) {
+function gitStartDigests(get) {
   return Object.fromEntries(
     [...GIT_RUNNER_ENV, ...GIT_LOCATION_ENV]
       .map(name => [name, get(name)])
-      .filter(([, value]) => typeof value === 'string'),
+      .filter(([, value]) => typeof value === 'string')
+      .map(([name, value]) => [name, startDigest(value)]),
   );
+}
+
+/**
+ * The environment the run started in, from gitStartDigests' object: inherited(name, value) is
+ * true when value is the very value the run started with under that name (a runner variable then
+ * comes from the developer's terminal or a hook, not from the test). gitEnvProblem and
+ * gitEnvChanges judge a call's env against it.
+ */
+function startEnvironment(digests) {
+  const known = digests && typeof digests === 'object' && !Array.isArray(digests) ? digests : {};
+  return {
+    inherited: (name, value) =>
+      typeof value === 'string' && Object.hasOwn(known, name) && known[name] === startDigest(value),
+  };
 }
 /** The GIT_RUNNER_ENV variables to take out of an allowed git's env: those set and not empty. */
 const runnersIn = get => GIT_RUNNER_ENV.filter(name => get(name) !== undefined && get(name) !== '');
 
 /**
  * Why an allowed git's env, or the NAME=value words a shell puts before it, could make it run a
- * program. view and startEnv read the call's env and the environment the run started in (a
- * runner variable inherited unchanged from it is removed from git's env instead of refused).
+ * program. view reads the call's env and start is the environment the run started in
+ * (startEnvironment: a runner variable inherited unchanged from it is removed from git's env
+ * instead of refused).
  */
-function gitEnvProblem(view, startEnv, prefix = {}) {
+function gitEnvProblem(view, start, prefix = {}) {
   for (const [name, value] of Object.entries(prefix)) {
     if (GIT_NEUTRAL_NAMES.test(name)) {
       return `${name}=${value} in front of git, which replaces the configuration the guard gives git`;
@@ -532,7 +555,7 @@ function gitEnvProblem(view, startEnv, prefix = {}) {
     }
   }
   for (const name of runnersIn(view.get)) {
-    if (view.get(name) !== startEnv.get(name)) {
+    if (!start.inherited(name, view.get(name))) {
       return `${name} in git's environment, which makes git run a program`;
     }
   }
@@ -546,15 +569,13 @@ function gitEnvProblem(view, startEnv, prefix = {}) {
 }
 
 /**
- * How an allowed git's env changes before it starts, read through get (the call's env) and
- * startEnv (the environment the run started in): remove names the runner variables, which
- * gitEnvProblem has already found inherited, and the repository-location variables inherited
- * unchanged; set is the neutral configuration (neutralGit).
+ * How an allowed git's env changes before it starts, read through get (the call's env) and start
+ * (startEnvironment, the environment the run started in): remove names the runner variables,
+ * which gitEnvProblem has already found inherited, and the repository-location variables
+ * inherited unchanged; set is the neutral configuration (neutralGit).
  */
-function gitEnvChanges(get, startEnv) {
-  const inherited = GIT_LOCATION_ENV.filter(
-    name => get(name) !== undefined && get(name) === startEnv.get(name),
-  );
+function gitEnvChanges(get, start) {
+  const inherited = GIT_LOCATION_ENV.filter(name => start.inherited(name, get(name)));
   return { remove: [...runnersIn(get), ...inherited], set: neutralGit(get) };
 }
 
@@ -563,6 +584,7 @@ module.exports = {
   gitWriteProblem,
   gitEnvProblem,
   gitEnvChanges,
-  gitStartValues,
+  gitStartDigests,
+  startEnvironment,
   neutralGit,
 };

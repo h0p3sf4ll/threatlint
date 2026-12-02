@@ -81,7 +81,8 @@
  * every node process the run starts: it adds --require <its absolute path> to NODE_OPTIONS, in
  * process.env and in any env a call passes itself, so spawn('node', ['cli.js']), execFile(
  * process.execPath, ...), a fork given execArgv: [] and a node started by a shell all load it with
- * the default list. It hands such a child the GIT_* values the root started with, in
+ * the default list. It hands such a child a SHA-256 digest of each GIT_* value the root started
+ * with (never the value: GIT_CONFIG_PARAMETERS can hold a credential), in
  * THREATLINT_TEST_PROCESS_GIT_START, so an allowed git there loses only what the run inherited
  * (git-policy.cjs), never a GIT_DIR the test gave the child. It makes a relative --require in
  * process.execArgv absolute, so a fork with another cwd finds its preloads. A guarded child hands
@@ -116,7 +117,8 @@ const {
   gitWriteProblem,
   gitEnvProblem,
   gitEnvChanges,
-  gitStartValues,
+  gitStartDigests,
+  startEnvironment,
 } = require('./git-policy.cjs');
 
 const REFUSALS_ENV = 'THREATLINT_TEST_PROCESS_REFUSALS';
@@ -158,8 +160,8 @@ const PERMIT_ENV = 'THREATLINT_TEST_PROCESS_ALLOW';
 // The one that carries the real path of the root's temporary folder to them, always the guard's
 // own value, never a call's.
 const TEMP_ENV = 'THREATLINT_TEST_PROCESS_TEMP';
-// The one that carries the GIT_* values the root started with to them (JSON, gitStartValues), the
-// same way: always the guard's own value, never a call's.
+// The one that carries a digest of each GIT_* value the root started with to them (JSON,
+// gitStartDigests; never the values), the same way: always the guard's own value, never a call's.
 const GIT_START_ENV = 'THREATLINT_TEST_PROCESS_GIT_START';
 // A call's env with this value for the refusals variable starts a node child the guard does not
 // follow: it must load the guard itself and is the root of a run of its own (the guard's tests).
@@ -266,11 +268,17 @@ function acceptedPermits(text) {
   }
 }
 
-/** The GIT_* values the root handed down in THREATLINT_TEST_PROCESS_GIT_START (a JSON object). */
+/**
+ * The digests of the GIT_* values the root handed down in THREATLINT_TEST_PROCESS_GIT_START (a
+ * JSON object of name and SHA-256), keeping only string entries.
+ */
 function handedDownGitStart(text) {
   try {
     const values = JSON.parse(text);
-    return values && typeof values === 'object' && !Array.isArray(values) ? values : {};
+    if (!values || typeof values !== 'object' || Array.isArray(values)) return {};
+    return Object.fromEntries(
+      Object.entries(values).filter(([, value]) => typeof value === 'string'),
+    );
   } catch {
     return {};
   }
@@ -504,17 +512,18 @@ function install() {
   // Only the root decides it, from its own environment; a node process the guard follows takes
   // the root's values, handed down in GIT_START_ENV, because its own start environment already
   // holds what the test gave it (a GIT_DIR naming the test's fixture). None handed down: nothing
-  // counts as inherited.
-  const startValues = gitStartValues(
-    envView(inherited ? handedDownGitStart(process.env[GIT_START_ENV]) : process.env).get,
-  );
-  const startEnv = envView(startValues);
-  const gitStartText = JSON.stringify(startValues);
+  // counts as inherited. Only a digest of each value is kept and handed down (gitStartDigests):
+  // GIT_CONFIG_PARAMETERS can hold a credential, and the environment reaches every child.
+  const startDigests = inherited
+    ? handedDownGitStart(process.env[GIT_START_ENV])
+    : gitStartDigests(envView(process.env).get);
+  const startEnv = startEnvironment(startDigests);
+  const gitStartText = JSON.stringify(startDigests);
   // A variable a call's env sets itself: not empty, and not inherited unchanged from the run's
   // start (that one is removed from an allowed git's env before it starts).
   const setByCall = (view, name) => {
     const value = view.get(name);
-    return value && value !== startEnv.get(name) ? value : undefined;
+    return value && !startEnv.inherited(name, value) ? value : undefined;
   };
   if (follow) process.env[GIT_START_ENV] = gitStartText;
   else if (!inherited) delete process.env[GIT_START_ENV];
