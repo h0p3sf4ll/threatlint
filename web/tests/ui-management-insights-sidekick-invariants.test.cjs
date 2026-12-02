@@ -859,3 +859,50 @@ describe('Feature: the Sidekick trend chart', () => {
     },
   );
 });
+
+/**
+ * Runs `body` with Node's unhandled-rejection listeners (node:test's among them) set aside, and
+ * returns the reasons that went unhandled meanwhile. A copy of the helper in
+ * ui-operations-satellites-invariants.test.cjs; shared helpers are not edited here.
+ */
+async function collectUnhandledRejections(body) {
+  const seen = [];
+  const saved = process.listeners('unhandledRejection');
+  const listener = reason => seen.push(reason);
+  process.removeAllListeners('unhandledRejection');
+  process.on('unhandledRejection', listener);
+  try {
+    await body();
+  } finally {
+    process.off('unhandledRejection', listener);
+    for (const handler of saved) process.on('unhandledRejection', handler);
+  }
+  return seen;
+}
+
+describe('Feature: the Sidekick action history when its load fails', () => {
+  it(
+    'Scenario: Given /api/sidekick/actions answers 404 "Unknown API route", when the Actions ' +
+      'history is shown, then the history area stays empty and the failure is one unhandled ' +
+      'rejection',
+    async () => {
+      const page = sidekick();
+      const previous = page.profile.fetch;
+      page.profile.fetch = async (url, init) =>
+        url === '/api/sidekick/actions?limit=300'
+          ? response({ error: 'Unknown API route' }, { status: 404 })
+          : previous(url, init);
+      const unhandled = await collectUnhandledRejections(async () => {
+        await page.show('sk-actions', hasButton('Delete older entries'));
+        await settle(6);
+      });
+      const body = page.body('sk-actions');
+      assert.equal(body.children.length, 2, 'the Keep card and the history area');
+      assert.deepEqual(body.children[1].children, []);
+      assert.deepEqual(
+        unhandled.map(reason => reason.message),
+        ['Unknown API route'],
+      );
+    },
+  );
+});
