@@ -251,7 +251,7 @@ describe('Feature: the proof fixtures answer only the profiles they know', () =>
   it('Scenario: Given every profile a page names when its fixtures are read then each is known, and an unknown or misspelt name throws and lists the known ones', () => {
     const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
     for (const page of pages.allPages(html)) {
-      assert.ok(fixtures.PROFILES.includes(page.fixtures), page.name);
+      assert.ok(fixtures.FIXTURE_PROFILES.includes(page.fixtures), page.name);
       assert.ok(fixtures.forProfile(page.fixtures).api['GET /api/config'], page.name);
     }
     for (const name of ['hostd', 'Local', '', undefined]) {
@@ -270,7 +270,7 @@ describe('Feature: the proof fixtures answer what the pages load from the Python
       sidekick,
       /const \{ actions, stats \} = await api\('\/api\/sidekick\/actions\?limit=300'\)/,
     );
-    for (const profile of fixtures.PROFILES) {
+    for (const profile of fixtures.FIXTURE_PROFILES) {
       const answer = fixtures.forProfile(profile).api['GET /api/sidekick/actions'];
       assert.ok(Array.isArray(answer.actions), profile);
       assert.equal(typeof answer.stats.runs, 'number', profile);
@@ -674,11 +674,13 @@ describe('Feature: the rendering proof compares two revisions section by section
       ['a', { title: 'javascript:x()' }],
       ['a', { href: `${c(0xa0)}javascript:x()` }],
     ];
+    // The page's own markup: no element sits inside markup the fixtures wrote.
     const nodes = elements.map(([localName, attributes]) => ({
       localName,
       id: '',
       attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })),
       getAttribute: name => attributes[name] ?? null,
+      closest: () => null,
     }));
     const document = {
       querySelectorAll: selector =>
@@ -703,6 +705,51 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
+  it("Scenario: Given URL attributes on untrusted markup (inside a data-proof-row or a proof- id) whose parsed scheme is http, data, a path on this origin or unparsable, when injections() reads the page, then each is reported with its scheme, while https, an in-page fragment and the same URLs on the page's own markup are not", () => {
+    // [tag, attributes, inside markup the fixtures wrote]
+    const elements = [
+      ['a', { href: 'http://docs.render-proof.test/' }, true],
+      ['a', { href: '/api/settings' }, true],
+      ['img', { src: 'data:image/png;base64,AA==' }, true],
+      ['blockquote', { cite: 'http://x.test/' }, true],
+      ['a', { href: 'http://[' }, true],
+      ['a', { href: 'https://docs.render-proof.test/fix' }, true],
+      ['a', { href: '#evidence' }, true],
+      ['a', { href: 'javascript:x()' }, true],
+      ['a', { href: '/api/settings' }, false],
+      ['link', { href: '/styles.css' }, false],
+    ];
+    const nodes = elements.map(([localName, attributes, untrusted]) => ({
+      localName,
+      id: '',
+      attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })),
+      getAttribute: name => attributes[name] ?? null,
+      closest: () => (untrusted ? {} : null),
+    }));
+    const document = {
+      baseURI: `${ORIGIN}/`,
+      querySelectorAll: selector => (selector === '*' ? nodes : []),
+      body: { textContent: '' },
+    };
+    const result = require('node:vm').runInNewContext(`(${capture.injections})(input)`, {
+      document,
+      window: {},
+      URL,
+      input: { textMarkers: [], declared: [] },
+    });
+    assert.deepEqual(
+      [...result.found],
+      [
+        '<a href=http:>',
+        '<a href=http:>',
+        '<img src=data:>',
+        '<blockquote cite=http:>',
+        '<a href=unparsable>',
+        '<a href=javascript:>',
+      ],
+    );
+  });
+
   it('Scenario: Given elements the fixtures mark with data-proof-row, when injections() reads the page, then each one that still has a class attribute, an id or a name not prefixed user-content-, or a hidden, popover, open, color or bgcolor attribute, and every element of a tag-* row, is reported with its row and value, and the others are not', () => {
     const rows = [
       ['p', { 'data-proof-row': 'class-hidden', class: 'hidden' }],
@@ -711,7 +758,7 @@ describe('Feature: the rendering proof compares two revisions section by section
       ['p', { class: 'hidden' }],
       ['p', { 'data-proof-row': 'id', id: 'detail-footer' }],
       ['p', { 'data-proof-row': 'id', id: 'user-content-detail-footer' }],
-      ['a', { 'data-proof-row': 'name', name: 'cookie' }],
+      ['a', { 'data-proof-row': 'name', name: 'provider' }],
       ['p', { 'data-proof-row': 'attr-hidden', hidden: '' }],
       ['span', { 'data-proof-row': 'attr-popover', popover: 'manual' }],
       ['dialog', { 'data-proof-row': 'attr-open', open: '' }],
@@ -729,6 +776,7 @@ describe('Feature: the rendering proof compares two revisions section by section
       attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })),
       getAttribute: name => attributes[name] ?? null,
       hasAttribute: name => name in attributes,
+      closest: () => null,
     }));
     const document = {
       querySelectorAll: selector =>
@@ -750,7 +798,7 @@ describe('Feature: the rendering proof compares two revisions section by section
         '<p data-proof-row=class-hidden class=hidden>',
         '<span data-proof-row=class-chrome class=button primary>',
         '<p data-proof-row=id id=detail-footer>',
-        '<a data-proof-row=name name=cookie>',
+        '<a data-proof-row=name name=provider>',
         '<p data-proof-row=attr-hidden hidden>',
         '<span data-proof-row=attr-popover popover>',
         '<dialog data-proof-row=attr-open open>',
@@ -875,6 +923,16 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       .toString();
     assert.match(judged, /ALLOWED_URI_REGEXP: \/\^\/, FORBID_ATTR: \[/);
     assert.match(judged, /\} else if \(\/\^\\s\*javascript:\/i\.test\(href\)\) \{/);
+    assert.throws(
+      () => mutations.keepEveryLink(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const everyLink = mutations
+      .keepEveryLink(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    assert.match(everyLink, /\} else if \(href === null\) \{/);
+    assert.match(everyLink, /container\.innerHTML = DOMPurify\.sanitize\(/);
     assert.throws(
       () => mutations.keepEveryClass(new Map([['ui-kernel.js', Buffer.from('x')]])),
       /anchor is gone from ui-kernel\.js/,

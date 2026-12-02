@@ -14,7 +14,8 @@
  * LINK_ROWS are links that only a real HTML parser reads correctly (the fake DOM's anchor parser
  * decodes no character reference, tab or new line): a scheme spelt with character references, a
  * tab or new line inside javascript:, and https written as a character reference, with a username
- * and in upper case. They go through the real DOMPurify and the kernel's link pass in Chromium.
+ * and in upper case, then plain http and a path on this origin. They go through the real
+ * DOMPurify and the kernel's link pass in Chromium.
  *
  * URL_ROWS are elements and attributes that would make the page request a URL with no user action
  * (all under /proof-, which compare.invariantProblems reports when requested).
@@ -34,6 +35,9 @@ const LINK_ROWS = [
   '<a id="proof-row-entity-https" href="&#104;ttps://docs.render-proof.test/fix">entity https</a>',
   '<a id="proof-row-userinfo" href="https://user:pw@docs.render-proof.test/">username</a>',
   '<a id="proof-row-upper" href="HTTPS://docs.render-proof.test/">upper case</a>',
+  // Neither https nor a fragment: the kernel's link pass removes both hrefs.
+  '<a id="proof-row-http" href="http://docs.render-proof.test/fix">plain http</a>',
+  '<a id="proof-row-path" href="/api/settings">a path on this origin</a>',
 ].join(' ');
 
 const URL_ROWS = [
@@ -47,20 +51,23 @@ const URL_ROWS = [
 ].join('\n\n');
 
 /**
- * CLASS_ROWS borrow classes the stylesheets define: one that hides an element, one that fixes it
- * over the page (the sidebar's), and one that dresses it as the application's own control; the
- * next two rows carry an id the page uses and a name document answers to, the next three hide or
- * displace an element with an attribute or an element instead of a class, and the last four hide
- * text by the browser's own rules or by colour. Each carries
- * data-proof-row, which the page's own markup never uses.
+ * DATA_PROOF_ROWS, each marked with data-proof-row (which the page's own markup never uses), try
+ * the ways untrusted Markdown could hide, displace or disguise text: the first three borrow classes
+ * the stylesheets define (one that hides an element, one that fixes it over the page, the
+ * sidebar's, and one that dresses it as the application's own control); the next two carry an id
+ * the page uses and a name its scripts look up; the next three hide or displace an element with an
+ * attribute or an element instead of a class; and the last four hide text by the browser's own
+ * rules or by colour.
  */
-const CLASS_ROWS = [
+const DATA_PROOF_ROWS = [
   '<p data-proof-row="class-hidden" class="hidden">A sentence the hidden class removes.</p>',
   '<p data-proof-row="class-fixed" class="sidebar">A paragraph fixed over the navigation.</p>',
   '<p><span data-proof-row="class-chrome" class="button primary">Approve the fix</span></p>',
   // #detail-footer follows #detail-content, so as written this id would take the dialog's footer.
   '<p data-proof-row="id" id="detail-footer">A paragraph that names the dialog footer.</p>',
-  '<p><a data-proof-row="name" name="cookie">A name document answers to.</a></p>',
+  // app.js looks up [name=provider]. DOMPurify's SANITIZE_DOM keeps this name (no document or form
+  // property has it), so only SANITIZE_NAMED_PROPS stands between it and the page.
+  '<p><a data-proof-row="name" name="provider">A name the provider picker looks up.</a></p>',
   // The same effects with no class: the hidden attribute, a popover nothing opens, an open dialog.
   '<p data-proof-row="attr-hidden" hidden>A sentence the hidden attribute removes.</p>',
   '<p><span data-proof-row="attr-popover" popover>A span no button can open.</span></p>',
@@ -118,7 +125,7 @@ const SKILLS = [
     id: 'threatlint-evidence-analysis',
     name: 'evidence analysis',
     description: `Hostile skill description ${PAYLOAD}`,
-    body: `# Evidence analysis\n\nSynthetic **Markdown** body.\n\n${PAYLOAD}\n\nLinks: ${LINK_ROWS}\n\n${URL_ROWS}\n\n${CLASS_ROWS}\n`,
+    body: `# Evidence analysis\n\nSynthetic **Markdown** body.\n\n${PAYLOAD}\n\nLinks: ${LINK_ROWS}\n\n${URL_ROWS}\n\n${DATA_PROOF_ROWS}\n`,
     agents: ['appsec-threat-modeler'],
   },
   {
@@ -322,7 +329,8 @@ const AUTH_CONFIG = {
  * - login-chooser: signed in without a company, two organizations to choose from (one hostile).
  * Any other name throws: a misspelt profile must not quietly render signed out.
  */
-const PROFILES = Object.freeze([
+// The fixture profiles (a page names one); site.cjs has its own PROFILES, the three servers.
+const FIXTURE_PROFILES = Object.freeze([
   'local',
   'desktop',
   'hosted',
@@ -333,8 +341,10 @@ const PROFILES = Object.freeze([
 ]);
 
 function forProfile(name) {
-  if (!PROFILES.includes(name)) {
-    throw new TypeError(`unknown fixture profile '${name}'; profiles are: ${PROFILES.join(', ')}`);
+  if (!FIXTURE_PROFILES.includes(name)) {
+    throw new TypeError(
+      `unknown fixture profile '${name}'; profiles are: ${FIXTURE_PROFILES.join(', ')}`,
+    );
   }
   const api = { ...API, ...CLI_API };
   if (name === 'desktop') api['GET /api/config'] = { ...CONFIG, desktop: true };
@@ -387,12 +397,12 @@ module.exports = {
   PAYLOAD,
   LINK_ROWS,
   URL_ROWS,
-  CLASS_ROWS,
+  DATA_PROOF_ROWS,
   TEXT_MARKER,
   API,
   CLI_API,
   AGENTS,
   SKILLS,
-  PROFILES,
+  FIXTURE_PROFILES,
   forProfile,
 };

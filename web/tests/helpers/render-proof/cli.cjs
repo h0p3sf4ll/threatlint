@@ -747,7 +747,7 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
-    'Markdown keeps ids and names as written: the id the dialog footer uses is seen',
+    'Markdown keeps ids and names as written: the id the dialog footer uses and the name app.js looks up are seen',
     mutations.keepNamesAsWritten,
     ['local #skills detail'],
     ({ problems }) =>
@@ -755,7 +755,18 @@ async function selfTest(renderer, head) {
         problem =>
           problem.problem === 'untrusted markup rendered' &&
           problem.detail.includes('<p data-proof-row=id id=detail-footer>') &&
-          problem.detail.includes('<a data-proof-row=name name=cookie>') === false,
+          problem.detail.includes('<a data-proof-row=name name=provider>'),
+      ),
+  );
+  await mutated(
+    'Markdown keeps every link: the plain http link and the path on this origin are seen',
+    mutations.keepEveryLink,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          problem.detail.filter(entry => entry === '<a href=http:>').length >= 2,
       ),
   );
   await mutated(
