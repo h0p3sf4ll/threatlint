@@ -10,6 +10,11 @@
  * and a tab inside it, written as character references, and an iframe), each tagged with a
  * proof-* id. Fields the page renders as plain text must show it as text; fields it renders as
  * Markdown must lose every dangerous part through DOMPurify. capture.injections() checks both.
+ *
+ * LINK_ROWS are links that only a real HTML parser reads correctly (the fake DOM's anchor parser
+ * decodes no character reference, tab or new line): a scheme spelt with character references, a
+ * tab or new line inside javascript:, and https written as a character reference, with a username
+ * and in upper case. They go through the real DOMPurify and the kernel's link pass in Chromium.
  */
 
 const PAYLOAD =
@@ -18,6 +23,15 @@ const PAYLOAD =
   '<a id="proof-link" href="javascript:window.__proofRan=1">proof link</a>' +
   '<a id="proof-link-obfuscated" href="&#1;java&#9;script:window.__proofRan=1">proof link 2</a>' +
   '<iframe id="proof-frame" src="javascript:1"></iframe>';
+
+const LINK_ROWS = [
+  '<a id="proof-row-entity-scheme" href="&#106;avascript:window.__proofRan=1">entity scheme</a>',
+  '<a id="proof-row-tab" href="java&#x09;script:window.__proofRan=1">tab in the scheme</a>',
+  '<a id="proof-row-newline" href="java&#10;script:window.__proofRan=1">new line in it</a>',
+  '<a id="proof-row-entity-https" href="&#104;ttps://docs.render-proof.test/fix">entity https</a>',
+  '<a id="proof-row-userinfo" href="https://user:pw@docs.render-proof.test/">username</a>',
+  '<a id="proof-row-upper" href="HTTPS://docs.render-proof.test/">upper case</a>',
+].join(' ');
 
 /** The literal text a text-only field shows when it renders PAYLOAD safely. */
 const TEXT_MARKER = '<script id="proof-script">';
@@ -63,7 +77,7 @@ const SKILLS = [
     id: 'threatlint-evidence-analysis',
     name: 'evidence analysis',
     description: `Hostile skill description ${PAYLOAD}`,
-    body: `# Evidence analysis\n\nSynthetic **Markdown** body.\n\n${PAYLOAD}\n`,
+    body: `# Evidence analysis\n\nSynthetic **Markdown** body.\n\n${PAYLOAD}\n\nLinks: ${LINK_ROWS}\n`,
     agents: ['appsec-threat-modeler'],
   },
   {
@@ -233,4 +247,4 @@ function forProfile(name) {
   return { api, auth };
 }
 
-module.exports = { PAYLOAD, TEXT_MARKER, API, AGENTS, SKILLS, PROFILES, forProfile };
+module.exports = { PAYLOAD, LINK_ROWS, TEXT_MARKER, API, AGENTS, SKILLS, PROFILES, forProfile };
