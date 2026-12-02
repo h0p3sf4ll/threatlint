@@ -5,10 +5,20 @@
 // management-*.js scripts register on window.ThreatlintManagement. The page entry at the end of
 // this file calls it once; the tests call it with their own env.
 (window.ThreatlintManagement ||= {}).createManagement = function createManagement(env, parts) {
-  const { document, window, location, confirm, FormData, CustomEvent, setTimeout, clearTimeout } =
-    env;
-  // The kernel's el (as node) and checkedHttpsUrl, which the page entry binds and passes by name.
-  const { node, checkedHttpsUrl } = env;
+  // The page's globals, and the kernel's el (as node) and checkedHttpsUrl, which the page entry
+  // binds and passes by name.
+  const {
+    document,
+    window,
+    location,
+    confirm,
+    FormData,
+    CustomEvent,
+    setTimeout,
+    clearTimeout,
+    node,
+    checkedHttpsUrl,
+  } = env;
   const $ = id => document.getElementById(id);
   const profile = window.ThreatlintProfile;
   const state = {
