@@ -643,7 +643,7 @@ describe('Feature: createAccessPanel owns roles, members and the page gating', (
     const panel = namespace().createAccessPanel({
       $: id => document.getElementById(id),
       document,
-      window: { confirm: () => true },
+      confirm: () => true,
       location: { replace() {} },
       profile: { user: null },
       state,

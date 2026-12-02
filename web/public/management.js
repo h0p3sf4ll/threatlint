@@ -132,7 +132,7 @@
   const { can, applyAccess, loadAccess } = parts.createAccessPanel({
     $,
     document,
-    window,
+    confirm,
     location,
     profile,
     state,
