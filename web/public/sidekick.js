@@ -980,6 +980,9 @@
   }
 
   // ── Actions history ─────────────────────────────────────────────────────
+  /** Whether a history answer is one the view can draw: a list of actions and a stats object. */
+  const usableHistory = history =>
+    Array.isArray(history?.actions) && typeof history.stats === 'object' && history.stats !== null;
   async function renderActions(body) {
     const out = el('div');
     const days = select(
@@ -995,6 +998,10 @@
       let history;
       try {
         history = await api('/api/sidekick/actions?limit=300');
+        // A success with nothing to draw (a body that was not JSON, null, a 204, no stats) is
+        // refused here, so the catch below writes the one note instead of a TypeError going
+        // unhandled.
+        if (!usableHistory(history)) throw new Error('The action history could not be read.');
       } catch (error) {
         out.replaceChildren(note(error.message, true));
         return;

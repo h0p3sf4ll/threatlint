@@ -1006,9 +1006,9 @@ describe('Feature: the Sidekick action history when its answer cannot be used', 
 
   for (const [given, answer] of UNUSABLE_HISTORY) {
     it(
-      `Scenario: Defect, pinned as it is today: Given /api/sidekick/actions answers ${given}, ` +
-        'when the Actions history is shown and shown again, then the history area stays blank ' +
-        'both times and each load leaves a TypeError unhandled',
+      `Scenario: Given /api/sidekick/actions answers ${given}, when the Actions history is ` +
+        'shown and shown again, then the history area holds only the warning note "The action ' +
+        'history could not be read." both times, and nothing goes unhandled',
       async () => {
         const { shown, unhandled } = await showTwice(
           'sk-actions',
@@ -1017,8 +1017,10 @@ describe('Feature: the Sidekick action history when its answer cannot be used', 
           answer,
           1,
         );
-        assert.deepEqual(shown, [[], []]);
-        assert.deepEqual(unhandled, ['TypeError', 'TypeError']);
+        // Before, the area stayed blank and each load left a TypeError unhandled.
+        const unread = warning('The action history could not be read.');
+        assert.deepEqual(shown, [unread, unread]);
+        assert.deepEqual(unhandled, []);
       },
     );
   }
