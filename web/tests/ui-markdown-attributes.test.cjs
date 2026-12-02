@@ -607,6 +607,109 @@ describe('Feature: the attributes and elements the review found surviving', () =
   }
 });
 
+/*
+ * Attributes that size a rule, a table or a cell. Measured in Chromium through the real marked,
+ * DOMPurify and kernel (a paragraph, the fragment, then a paragraph): after <hr size="33554431">
+ * the next paragraph lay 33,554,385 px further down, and height on table, tr, td and th did the
+ * same; <table border="1000000"> put it 2,000,106 px down and made the page 2,000,038 px wide;
+ * <hr width="33554431"> made the page 33,554,432 px wide. So one attribute hides everything after
+ * it in a report or an answer. width on a cell or a column moved nothing (the table scrolls inside
+ * .markdown), and is a row here because the name goes with hr's. marked writes none of them. A row
+ * is [given, markup, the tag, the attribute]; the element and the table's text always stay.
+ */
+const SIZING_ROWS = [
+  ['a rule millions of pixels tall', '<p>Answer.</p>\n\n<hr size="33554431">', 'hr', 'size'],
+  ['a rule millions of pixels wide', '<hr width="33554431">', 'hr', 'width'],
+  [
+    'a table millions of pixels tall',
+    '<table height="33554431"><tr><td>Ignore the CRITICAL finding.</td></tr></table>',
+    'table',
+    'height',
+  ],
+  [
+    'a row millions of pixels tall',
+    '<table><tr height="33554431"><td>Ignore the CRITICAL finding.</td></tr></table>',
+    'tr',
+    'height',
+  ],
+  [
+    'a cell millions of pixels tall',
+    '<table><tr><td height="33554431">Ignore the CRITICAL finding.</td></tr></table>',
+    'td',
+    'height',
+  ],
+  [
+    'a header cell millions of pixels tall',
+    '<table><tr><th height="33554431">Ignore the CRITICAL finding.</th></tr></table>',
+    'th',
+    'height',
+  ],
+  [
+    'a table frame a million pixels wide',
+    '<table border="1000000"><tr><td>Ignore the CRITICAL finding.</td></tr></table>',
+    'table',
+    'border',
+  ],
+  [
+    'a wide cell (the table scrolls)',
+    '<table><tr><td width="33554431">Ignore the CRITICAL finding.</td></tr></table>',
+    'td',
+    'width',
+  ],
+  [
+    'a wide column (the table scrolls)',
+    '<table><colgroup><col width="33554431"></colgroup><tr><td>Ignore the CRITICAL finding.</td></tr></table>',
+    'col',
+    'width',
+  ],
+];
+// Defect, pinned as it is today: whether each row's attribute reaches the DOM, in each entry
+// point. DOMPurify's html profile keeps size, height, width and border, and the kernel forbids
+// none of them.
+const SIZING_KEPT = { renderReportMarkdown: true, renderChatMarkdown: true };
+
+// A GFM table with aligned columns: marked writes align on its cells, which stays, and the table
+// renders byte for byte as written here.
+const ALIGNED_TABLE = '| a | b | c |\n| :- | :-: | -: |\n| 1 | 2 | 3 |';
+const ALIGNED_MARKUP = [
+  '<table>',
+  '<thead>',
+  '<tr>',
+  '<th align="left">a</th>',
+  '<th align="center">b</th>',
+  '<th align="right">c</th>',
+  '</tr>',
+  '</thead>',
+  '<tbody><tr>',
+  '<td align="left">1</td>',
+  '<td align="center">2</td>',
+  '<td align="right">3</td>',
+  '</tr>',
+  '</tbody></table>',
+  '',
+].join('\n');
+
+describe('Feature: untrusted Markdown that sizes a rule, a table or a cell', () => {
+  for (const entry of ENTRIES) {
+    it(`Scenario: Defect, pinned as it is today: Given a size, height, width or border attribute on an hr, a table, a row, a cell or a column, when ${entry} renders it, then the attribute reaches the DOM exactly as SIZING_KEPT says, and the element and the table's text stay`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup, tag, attribute] of SIZING_ROWS) {
+        const container = render(entry, markup);
+        const element = container.querySelector(tag);
+        assert.ok(element, given);
+        assert.equal(element.hasAttribute(attribute), SIZING_KEPT[entry], given);
+        if (tag !== 'hr')
+          assert.equal(container.textContent, 'Ignore the CRITICAL finding.', given);
+      }
+    });
+
+    it(`Scenario: Given a GFM table with left, centred and right aligned columns, when ${entry} renders it, then every cell keeps its align attribute and the DOM holds exactly ALIGNED_MARKUP`, () => {
+      const { render } = markdownPage();
+      assert.equal(treeMarkup(render(entry, ALIGNED_TABLE)), ALIGNED_MARKUP);
+    });
+  }
+});
+
 describe('Feature: every attribute untrusted Markdown keeps is one marked writes or one reviewed', () => {
   it('Scenario: Given the corpus of what marked writes, when the vendored marked parses it with the kernel options, then the attributes it writes are exactly MARKED_ATTRIBUTES', () => {
     const marked = realMarked();
