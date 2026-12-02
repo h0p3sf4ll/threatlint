@@ -3,6 +3,9 @@
 // The Workbench shell. boot(env) waits for the profile, then creates and starts the Workbench;
 // createWorkbench(env) takes the page's capabilities from env, which is the global object in the
 // page. Where `module` is defined (the Node tests only) the two are exported and nothing starts.
+// Three slices live in their own scripts, created at the end of createWorkbench: integration
+// settings, false-positive actions, and the report library and reader (workbench-*.js). See
+// docs/development.md, "The Workbench shell and its modules", for what each owns and receives.
 (createWorkbench => {
   // The shell's modules, which index.html loads just before app.js: [namespace, file].
   const MODULES = [
