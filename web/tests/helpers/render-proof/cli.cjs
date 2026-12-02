@@ -142,11 +142,23 @@ const BROWSER_NAMES = ['chrome', 'chrome-headless-shell', 'headless_shell', 'chr
 
 /**
  * The browser executable: the headless shell Playwright installed, or the one the env names. The
- * env's file goes on the guard's allow-list, so it must be a Chromium build by name; anything else
- * is a usage error that names the path.
+ * env's file goes on the guard's allow-list, so it must be an absolute path (a bare or relative
+ * name reaches the guard as a base name, which would allow any program of that name), must not be
+ * a .cmd, .bat or .com file (the guard strips those endings when it names a program), and must be
+ * a Chromium build by name; anything else is a usage error that names the value.
  */
 function browserExecutable(env = process.env) {
   const override = env.THREATLINT_BROWSER_EXECUTABLE;
+  if (override && !path.isAbsolute(override)) {
+    throw new UsageError(
+      `THREATLINT_BROWSER_EXECUTABLE is ${override}: it must be an absolute path to the browser`,
+    );
+  }
+  if (override && /\.(cmd|bat|com)$/i.test(override)) {
+    throw new UsageError(
+      `THREATLINT_BROWSER_EXECUTABLE names ${override}: a .cmd, .bat or .com file is not a browser`,
+    );
+  }
   if (override && !BROWSER_NAMES.includes(programName(override))) {
     throw new UsageError(
       `THREATLINT_BROWSER_EXECUTABLE names ${override}, which is not a Chromium browser: ` +

@@ -731,6 +731,28 @@ describe('Feature: the rendering proof allows only the processes each stage need
     }
   });
 
+  it('Scenario: Given THREATLINT_BROWSER_EXECUTABLE that is a bare or relative name, or a .cmd, .bat or .com file, when the browser is chosen then it is a usage error that names the value', t => {
+    const dir = temporary(t, 'render-proof-browser-');
+    const refused = [
+      ['chrome', /must be an absolute path/],
+      [path.join('bin', 'chromium'), /must be an absolute path/],
+      [path.join(dir, 'chrome.cmd'), /a \.cmd, \.bat or \.com file is not a browser/],
+      [path.join(dir, 'Chromium.BAT'), /a \.cmd, \.bat or \.com file is not a browser/],
+      [path.join(dir, 'chrome.com'), /a \.cmd, \.bat or \.com file is not a browser/],
+    ];
+    for (const [value, reason] of refused) {
+      if (path.isAbsolute(value)) fs.writeFileSync(value, '');
+      assert.throws(
+        () => browserExecutable({ THREATLINT_BROWSER_EXECUTABLE: value }),
+        error =>
+          error.constructor.name === 'UsageError' &&
+          error.message.includes(value) &&
+          reason.test(error.message),
+        value,
+      );
+    }
+  });
+
   it('Scenario: Given THREATLINT_BROWSER_EXECUTABLE naming chrome, chrome-headless-shell, headless_shell or chromium in any letter case or with .exe when the browser is chosen then that path is used', t => {
     const dir = temporary(t, 'render-proof-browser-');
     for (const name of [
