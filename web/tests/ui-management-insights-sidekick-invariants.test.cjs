@@ -934,10 +934,11 @@ const asShown = area => area.children.map(item => [item.tagName, item.className,
 
 /**
  * Shows `view` twice with `url` answered by `answer`, and returns what its result area (the body's
- * child at `area`) holds after each showing and the reasons left unhandled meanwhile.
+ * child at `area`) holds after each showing and the reasons left unhandled meanwhile. `options`
+ * builds the page, as sidekick() takes them.
  */
-async function showTwice(view, ready, url, answer, area) {
-  const page = sidekick();
+async function showTwice(view, ready, url, answer, area, options = {}) {
+  const page = sidekick(options);
   const previous = page.profile.fetch;
   let loads = 0;
   page.profile.fetch = async (requested, init) => {
@@ -1046,6 +1047,18 @@ const UNUSABLE_TRENDS = [
   ['204', () => response(null, { status: 204 })],
 ];
 const trendsShown = root => Boolean(root.querySelector('.sk-trends'));
+const trendsWithout = key => {
+  const { [key]: _gone, ...rest } = USABLE_TRENDS;
+  return rest;
+};
+// One part each that usableTrends asks for, taken out of an answer that is otherwise whole.
+const TRENDS_MISSING_ONE_PART = [
+  ['the series', trendsWithout('series')],
+  ['the movers', trendsWithout('movers')],
+  ["the baseline run's date", { ...USABLE_TRENDS, baseline: {} }],
+  ["the current run's date", { ...USABLE_TRENDS, current: {} }],
+  ['the attribution of a like-for-like comparison', { ...USABLE_TRENDS, likeForLike: true }],
+];
 
 describe('Feature: the Sidekick trends when their answer cannot be used', () => {
   it('Scenario: Given a trends answer with every part, when the trends are shown and shown again, then the trends area draws its headline both times and nothing goes unhandled', async () => {
@@ -1103,4 +1116,77 @@ describe('Feature: the Sidekick trends when their answer cannot be used', () => 
       },
     );
   }
+
+  // Answers whole but for one part the view reads, on a page with charts.js, as index.html builds
+  // it. Before the loader refused them, each kept the Loading… note and left a TypeError unhandled.
+  for (const [part, answer] of TRENDS_MISSING_ONE_PART) {
+    it(
+      `Scenario: Given /api/sidekick/trends answers a report without ${part}, on a page with ` +
+        'charts.js, when the trends are shown and shown again, then the trends area holds only ' +
+        'the warning note "The trends could not be read." both times, and nothing goes unhandled',
+      async () => {
+        const { shown, unhandled } = await showTwice(
+          'sk-trends',
+          trendsShown,
+          '/api/sidekick/trends?',
+          () => response(answer),
+          1,
+          { withCharts: true },
+        );
+        const unread = warning('The trends could not be read.');
+        assert.deepEqual(shown, [unread, unread]);
+        assert.deepEqual(unhandled, []);
+      },
+    );
+  }
+
+  it(
+    'Scenario: Given /api/sidekick/trends answers a report without the series, on a page ' +
+      'without charts.js, when the trends are shown and shown again, then the trends area holds ' +
+      'only the warning note "The trends could not be read." both times',
+    async () => {
+      const { shown, unhandled } = await showTwice(
+        'sk-trends',
+        trendsShown,
+        '/api/sidekick/trends?',
+        () => response(trendsWithout('series')),
+        1,
+      );
+      // Before the loader refused it, this page drew the headline and the table without a chart,
+      // because only the chart reads the series; the page as index.html builds it threw instead.
+      const unread = warning('The trends could not be read.');
+      assert.deepEqual(shown, [unread, unread]);
+      assert.deepEqual(unhandled, []);
+    },
+  );
+
+  it(
+    'Scenario: Given a like-for-like trends answer with its attribution, on a page with ' +
+      'charts.js, when the trends are shown and shown again, then the headline names the ' +
+      'like-for-like comparison and the scope note follows it both times',
+    async () => {
+      const attribution = { raw: 3, fromScope: 1, fromExisting: 2 };
+      const { shown, unhandled } = await showTwice(
+        'sk-trends',
+        trendsShown,
+        '/api/sidekick/trends?',
+        () => response({ ...USABLE_TRENDS, likeForLike: true, attribution }),
+        1,
+        { withCharts: true },
+      );
+      const [raw, fromScope, fromExisting] = [3, 1, 2].map(value => value.toLocaleString());
+      for (const area of shown) {
+        assert.equal(area[0][1], 'sk-headline good');
+        assert.match(area[0][2], / · like-for-like over the repositories in both runs$/);
+        assert.deepEqual(area[1], [
+          'P',
+          'field-note small subtle',
+          `Of the raw change of ${raw}, ${fromScope} came from repositories joining or leaving ` +
+            `the loadout and ${fromExisting} from the repositories in both runs.`,
+        ]);
+      }
+      assert.equal(shown.length, 2);
+      assert.deepEqual(unhandled, []);
+    },
+  );
 });
