@@ -159,7 +159,7 @@ describe('Feature: chat answers are sanitised and questions carry the shared set
       const body = page.assistantBody();
       // The empty placeholder of the streaming reply is rendered first, then the answer.
       assert.deepEqual(plain(calls.parse.map(call => call.text)), ['', '# Answer']);
-      assert.deepEqual(plain(calls.parse.at(-1).options), { gfm: true });
+      assert.deepEqual(plain(calls.parse.at(-1).options), { gfm: true, breaks: false });
       for (const call of calls.sanitize) assert.deepEqual(plain(call.config), SANITIZE_CONFIG);
       // A fresh configuration object on every call: nothing a sanitizer keeps can be shared.
       assert.notEqual(calls.sanitize[0].config, calls.sanitize[1].config);

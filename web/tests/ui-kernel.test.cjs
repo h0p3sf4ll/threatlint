@@ -4,6 +4,9 @@
 // DOM: the frozen namespace, the element and button builders, the toast emitter and the two
 // named Markdown entry points with their policies.
 
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const {
@@ -248,5 +251,34 @@ describe('Feature: Markdown has one implementation and two named entry points', 
     kernel.renderChatMarkdown(document.createElement('div'), 'late');
     assert.equal(markdown.calls.parse.length, 1);
     assert.equal(markdown.calls.sanitize.length, 1);
+  });
+});
+
+describe('Feature: line breaks off is what marked does anyway', () => {
+  it('Scenario: Given a corpus of single newlines, hard breaks, tables, autolinks and inline HTML, when the marked the page loads parses it with gfm and with gfm and breaks false, then the output is byte for byte the same', () => {
+    // The file /vendor/marked.js serves (web/tests/helpers/render-proof/site.cjs VENDOR), run as
+    // the page runs it: a classic script that sets marked on its global object.
+    const file = path.join(__dirname, '..', 'node_modules', 'marked', 'lib', 'marked.umd.js');
+    const page = {};
+    vm.runInNewContext(fs.readFileSync(file, 'utf8'), page, { filename: file });
+    const { marked } = page;
+    const backslash = String.fromCharCode(0x5c);
+    const corpus = [
+      'one line\nthe next line',
+      'hard break  \nafter two spaces',
+      `backslash break${backslash}\nafter a backslash`,
+      '| a | b |\n| - | - |\n| 1 | 2 |',
+      'see https://docs.example.test/fix and www.example.test',
+      'inline <b>html</b> and <img src=x onerror=alert(1)>',
+      '# Heading\n\n- item one\n- item two\n\n```js\nconst x = 1;\n```',
+      '> quote\n> continued\n\npara',
+    ];
+    for (const text of corpus) {
+      assert.equal(
+        marked.parse(text, { gfm: true, breaks: false }),
+        marked.parse(text, { gfm: true }),
+        text,
+      );
+    }
   });
 });

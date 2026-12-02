@@ -46,7 +46,7 @@
       node.textContent = text;
       return;
     }
-    node.innerHTML = DOMPurify.sanitize(marked.parse(String(text), { gfm: true }), {
+    node.innerHTML = DOMPurify.sanitize(marked.parse(String(text), { gfm: true, breaks: false }), {
       USE_PROFILES: { html: true },
       FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'iframe', 'object'],
       FORBID_ATTR: ['style', 'srcset'],
