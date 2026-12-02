@@ -56,7 +56,8 @@
   const CHAT = Object.freeze({ name: 'chat', fragmentLinks: false });
 
   // The one class the Markdown renderer writes: marked puts language-<word> on the code element of
-  // a fenced block. No stylesheet rule names a language- class.
+  // a fenced block. The only language- class the stylesheets style is language-scan-prose
+  // (white-space, overflow-wrap and font-family only; pinned in ui-markdown-attributes.test.cjs).
   const RENDERER_CLASS = /^language-\S+$/;
   /** Whether element carries exactly the class the renderer itself writes, and on its element. */
   function rendererClass(element) {
