@@ -11,7 +11,9 @@
  * records; two siblings decide:
  * - shell-words.cjs: the programs a call would run, the commands of a shell string included, and
  *   the shell strings the guard cannot vouch for;
- * - git-policy.cjs: what an allowed git may do and the environment it starts with.
+ * - git-policy.cjs: what an allowed git may do (a git that writes only to a repository in the run's
+ *   temporary folder, outside this checkout; one that reads anywhere) and the environment it starts
+ *   with.
  *
  * Interception. Once loaded the guard sees every way Node starts a process: spawn, exec, execFile
  * and fork through ChildProcess.prototype.spawn, which all four end in, and spawnSync, execSync
@@ -106,7 +108,13 @@ const path = require('node:path');
 const util = require('node:util');
 const { programName, isAbsoluteEntry } = require('./program-name.cjs');
 const { analyse, programsOf } = require('./shell-words.cjs');
-const { gitProblem, gitEnvProblem, gitEnvChanges, gitStartValues } = require('./git-policy.cjs');
+const {
+  gitProblem,
+  gitWriteProblem,
+  gitEnvProblem,
+  gitEnvChanges,
+  gitStartValues,
+} = require('./git-policy.cjs');
 
 const REFUSALS_ENV = 'THREATLINT_TEST_PROCESS_REFUSALS';
 // Quoted as NODE_OPTIONS reads it: double quotes, with backslashes escaped.
@@ -405,6 +413,13 @@ function resolveOnPath(name, view, cwd) {
   return null;
 }
 
+/** The working folder a call gives its program as a path (Node takes a string or a file URL). */
+function folderOf(cwd) {
+  if (typeof cwd === 'string' && cwd) return cwd;
+  if (cwd instanceof URL) return require('node:url').fileURLToPath(cwd);
+  return process.cwd();
+}
+
 function commandText(file, args) {
   return [file, ...args].map(String).join(' ');
 }
@@ -481,6 +496,12 @@ function install() {
   );
   const startEnv = envView(startValues);
   const gitStartText = JSON.stringify(startValues);
+  // A variable a call's env sets itself: not empty, and not inherited unchanged from the run's
+  // start (that one is removed from an allowed git's env before it starts).
+  const setByCall = (view, name) => {
+    const value = view.get(name);
+    return value && value !== startEnv.get(name) ? value : undefined;
+  };
   if (follow) process.env[GIT_START_ENV] = gitStartText;
   else if (!inherited) delete process.env[GIT_START_ENV];
 
@@ -578,7 +599,15 @@ function install() {
         if (entry === undefined || (lookedUp && !stub)) return true;
         let problem = null;
         if (command.name === 'git') {
-          problem = gitProblem(command.args) ?? gitEnvProblem(envView(env), startEnv, command.env);
+          problem =
+            gitProblem(command.args) ??
+            gitEnvProblem(envView(env), startEnv, command.env) ??
+            gitWriteProblem(command.args, {
+              cwd: folderOf(cwd),
+              callValue: name => setByCall(envView(env), name),
+              temporary: temporaryFolder(),
+              checkout: realLocation(REPOSITORY),
+            });
         } else if (PYTHON.test(command.name) && !stub) {
           // An interpreter permitted by name, or by a path that is no longer a stub.
           problem = pythonProblem(command.args);

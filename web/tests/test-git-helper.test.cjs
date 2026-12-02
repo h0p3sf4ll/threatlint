@@ -82,6 +82,15 @@ describe('Feature: tests run git with the developer configuration out of reach',
     );
   });
 
+  it("Scenario: Given no working folder, an empty one or a URL when git runs then it throws before any git starts, because git would run in the developer's checkout", () => {
+    for (const cwd of [undefined, null, '', new URL('file:///tmp/')]) {
+      assert.throws(() => git(cwd, ['reset', '--hard']), {
+        name: 'TypeError',
+        message: /test-git git\(cwd, args\) needs the folder of the test's own repository/,
+      });
+    }
+  });
+
   it('Scenario: Given the helper when a caller requires it then it exports exactly these names', () => {
     assert.deepEqual(Object.keys(require('./helpers/test-git.cjs')), [
       'git',

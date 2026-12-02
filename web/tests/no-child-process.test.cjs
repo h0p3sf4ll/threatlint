@@ -538,7 +538,9 @@ describe('Feature: an allowed git cannot start other programs or reach the netwo
   it('Scenario: Given git on the allow-list when it reads or writes the local repository then the call is allowed', () => {
     const run = runGuarded([
       "guard.restrict(['git']);",
-      `out.refused = ${JSON.stringify(ALLOWED)}.map(args => guard.verdict('git', args, false).refused);`,
+      // In the temporary folder, where an allowed git may write.
+      "const tmp = require('node:os').tmpdir();",
+      `out.refused = ${JSON.stringify(ALLOWED)}.map(args => guard.verdict('git', args, false, process.env, tmp).refused);`,
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
@@ -583,7 +585,8 @@ describe('Feature: an allowed git cannot start other programs or reach the netwo
     ];
     const run = runGuarded([
       "const local = require('node:os').tmpdir();",
-      "const judge = list => list.map(args => guard.verdict('git', args.map(arg => (arg === '<local>' ? local : arg)), false));",
+      // Judged in the temporary folder, where an allowed git may write.
+      "const judge = list => list.map(args => guard.verdict('git', args.map(arg => (arg === '<local>' ? local : arg)), false, process.env, local));",
       `out.listed = judge(${JSON.stringify(listed)}).map(verdict => verdict.refused);`,
       `out.unlisted = judge(${JSON.stringify(unlisted)});`,
       'console.log(JSON.stringify(out));',
@@ -672,6 +675,48 @@ describe("Feature: an allowed git writes only inside the run's temporary folder"
     for (const [index, verdict] of verdicts.entries()) {
       assert.deepEqual(verdict.refused, [], JSON.stringify([...reads, ...writes][index]));
     }
+  });
+
+  it("Scenario: Given each kind of write git aims at a repository outside the temporary folder, through its working folder, -C, --git-dir, --work-tree, a GIT_DIR or GIT_WORK_TREE the call sets, init's directory or config --file, when it is judged then it is refused saying so", t => {
+    const { dir, repo } = temporaryRepository(t);
+    const places = { '<REPO>': REPOSITORY, '<WEB>': WEB, '<repo>': repo, '<tmp>': dir };
+    const refused = [
+      [['reset', '--hard', 'FETCH_HEAD'], '<REPO>'],
+      [['reset', '--hard', 'FETCH_HEAD'], '<WEB>'],
+      [['fetch', '--no-tags', '--depth=1', '<tmp>', 'HEAD'], '<WEB>'],
+      [['init', '--quiet'], '<WEB>'],
+      [['init', '--quiet', '<REPO>/new-repository'], '<tmp>'],
+      [['init', '--separate-git-dir', '<REPO>/separate', '<tmp>/new'], '<tmp>'],
+      [['add', '.'], '<WEB>'],
+      [['commit', '--no-verify', '-qm', 'x'], '<WEB>'],
+      [['config', 'user.email', 'x@example.invalid'], '<REPO>'],
+      [['config', 'core.hooksPath', 'dir'], '<REPO>'],
+      [['config', '--unset', 'user.email'], '<REPO>'],
+      [['config', 'set', 'user.email', 'x@example.invalid'], '<REPO>'],
+      [['config', '--file', '<REPO>/x.cfg', 'a.b', 'c'], '<tmp>'],
+      [['config', '--global', 'a.b', 'c'], '<repo>'],
+      [['update-index', '--chmod=+x', 'a'], '<REPO>'],
+      [['write-tree'], '<REPO>'],
+      [['-C', '<REPO>', 'commit', '-qm', 'x'], '<tmp>'],
+      [['-C', '<WEB>', '-C', '..', 'commit', '-qm', 'x'], '<tmp>'],
+      [['--git-dir=<REPO>/.git', 'commit', '-qm', 'x'], '<repo>'],
+      [['--git-dir', '<REPO>/.git', 'reset', '--hard'], '<repo>'],
+      [['--work-tree', '<REPO>', 'reset', '--hard'], '<repo>'],
+      [['commit', '-qm', 'x'], '<repo>', { GIT_DIR: '<REPO>/.git' }],
+      [['reset', '--hard'], '<repo>', { GIT_WORK_TREE: '<REPO>' }],
+    ];
+    const verdicts = judged(refused, places);
+    for (const [index, verdict] of verdicts.entries()) {
+      const label = JSON.stringify(refused[index]);
+      assert.deepEqual(verdict.refused, ['git'], label);
+      assert.match(
+        verdict.reasons.join(' '),
+        /^git \S+ changes (a repository outside the run's temporary folder|this checkout) \(.+\): it would act on .+; a git that writes may run only on a repository the test made in the temporary folder$/,
+        label,
+      );
+    }
+    assert.match(verdicts[0].reasons[0], /^git reset /);
+    assert.ok(verdicts[0].reasons[0].includes(REPOSITORY), verdicts[0].reasons[0]);
   });
 
   it('Scenario: Given GIT_DIR and GIT_WORK_TREE inherited from the environment the run started in, naming the repository, when a write is judged in a repository in the temporary folder then it is allowed, because the guard removes the inherited values before git starts', t => {
@@ -836,7 +881,8 @@ describe('Feature: the guard refuses a shell string it cannot vouch for', () => 
       '  [\'node -e "a();b()"\', [], true],',
       "  ['git status 2>&1', [], true],",
       '  [\'git commit -m "x & y"\', [], true],',
-      '].map(([file, args, shell]) => guard.verdict(file, args, shell).refused);',
+      // In the temporary folder, where an allowed git may write.
+      "].map(([file, args, shell]) => guard.verdict(file, args, shell, process.env, require('node:os').tmpdir()).refused);",
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
@@ -1311,7 +1357,8 @@ describe('Feature: the suite policy names what a test may start and how it decla
       "  ['fetch', 'https://example.invalid/repo.git'],",
       "  ['fetch', 'ext::sh -c semgrep'],",
       "  ['fetch', '--upload-pack=semgrep', local],",
-      "].map(args => guard.verdict('git', args, false).refused);",
+      // Into a repository in the temporary folder: a fetch writes there.
+      "].map(args => guard.verdict('git', args, false, process.env, local).refused);",
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
@@ -1350,7 +1397,8 @@ describe('Feature: the suite policy names what a test may start and how it decla
     ];
     const run = runGuarded([
       "const local = require('node:os').tmpdir();",
-      "const judge = list => list.map(args => guard.verdict('git', args.map(arg => (arg === '<local>' ? local : arg)), false));",
+      // Judged in the temporary folder, where an allowed git may write.
+      "const judge = list => list.map(args => guard.verdict('git', args.map(arg => (arg === '<local>' ? local : arg)), false, process.env, local));",
       `out.refused = judge(${JSON.stringify(refused)});`,
       `out.allowed = judge(${JSON.stringify(allowed)}).map(verdict => verdict.refused);`,
       'console.log(JSON.stringify(out));',
@@ -1421,7 +1469,8 @@ describe('Feature: the suite policy names what a test may start and how it decla
     ];
     const run = runGuarded([
       `out.refused = ${JSON.stringify(refused)}.map(args => guard.verdict('git', args, false));`,
-      `out.allowed = ${JSON.stringify(allowed)}.map(args => guard.verdict('git', args, false).refused);`,
+      // In the temporary folder, where an allowed git may write.
+      `out.allowed = ${JSON.stringify(allowed)}.map(args => guard.verdict('git', args, false, process.env, require('node:os').tmpdir()).refused);`,
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);

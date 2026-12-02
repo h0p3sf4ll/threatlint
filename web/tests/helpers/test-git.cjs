@@ -55,9 +55,15 @@ function withNoVerify(args) {
 
 /**
  * Runs git synchronously in cwd and returns its stdout as text. options are execFileSync's; an
- * env given there is neutralised the same way as process.env.
+ * env given there is neutralised the same way as process.env. cwd is required: a git without one
+ * would run in the test process's own folder, the developer's checkout.
  */
 function git(cwd, args, options = {}) {
+  if (typeof cwd !== 'string' || !cwd) {
+    throw new TypeError(
+      `test-git git(cwd, args) needs the folder of the test's own repository, not ${String(cwd)}`,
+    );
+  }
   return execFileSync('git', withNoVerify(args), {
     cwd,
     encoding: 'utf8',
