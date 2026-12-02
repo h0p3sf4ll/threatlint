@@ -2,7 +2,7 @@
 
 // Independent of app.js state. The parent owns view navigation and both handoffs.
 (() => {
-  const { el, button } = window.ThreatlintKernel;
+  const { el, button, checkedPlainHttpsUrl } = window.ThreatlintKernel;
   const $ = id => document.getElementById(id);
   const SOURCE_ERRORS = {
     SCM_BRANCH_MOVED:
@@ -463,16 +463,6 @@
   }
   function pretty(value) {
     return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-  }
-  function externalUrl(value) {
-    try {
-      const url = new URL(value);
-      if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
-        return '';
-      return url.href;
-    } catch {
-      return '';
-    }
   }
 
   // Source connections and repository browsing.
@@ -1013,7 +1003,7 @@
     else syncSourceControls();
   }
   function repositoryLink(repository) {
-    const href = externalUrl(repository.webUrl);
+    const href = checkedPlainHttpsUrl(repository.webUrl);
     if (!href) return null;
     const link = el('a', 'scm-repository-link', '↗');
     link.href = href;
