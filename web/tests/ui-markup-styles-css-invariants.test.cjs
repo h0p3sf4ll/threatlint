@@ -572,15 +572,11 @@ describe('Feature: what outranks the hidden class, element by element', () => {
       "app.js: $('codex-daybreak-label')",
       "app.js: $('directory-browser')",
       "app.js: $('effort-picker')",
-      "app.js: $('finding-filters')",
       "app.js: $('fpreview-cancel')",
       "app.js: $('local-settings')",
       "app.js: $('model-picker')",
       "app.js: $('remove-attachment')",
-      "app.js: $('report-findings')",
-      "app.js: $('report-markdown')",
       "app.js: $('toast')",
-      'app.js: $(id)',
       'app.js: container',
       "app.js: document.querySelector('.model-manual')",
       "fpreview-run.js: 'fp-run hidden'",
@@ -588,6 +584,10 @@ describe('Feature: what outranks the hidden class, element by element', () => {
       "scan-import.js: $('scanimport-remove')",
       'scanners.js: $(ids.cancel(name))',
       "scanners.js: 'button secondary hidden'",
+      "workbench-reports.js: $('finding-filters')",
+      "workbench-reports.js: $('report-findings')",
+      "workbench-reports.js: $('report-markdown')",
+      'workbench-reports.js: $(id)',
     ]);
   });
 
@@ -772,8 +772,8 @@ describe('Feature: selectors only scripts can match are still styled', () => {
   // [selector that must keep a rule, script, the source that builds the matching element]
   const SCRIPT_BUILT = [
     ['.settings-nav a', 'unified-workflows.js', "querySelector('.settings-nav').append(link)"],
-    ['.fp-status-ok', 'app.js', 'fp-status-${tone}'],
-    ['.fp-status-warn', 'app.js', 'fp-status-${tone}'],
+    ['.fp-status-ok', 'workbench-false-positives.js', 'fp-status-${tone}'],
+    ['.fp-status-warn', 'workbench-false-positives.js', 'fp-status-${tone}'],
     ['.scanimport-disposition-tp', 'scan-import.js', "'TRUE POSITIVE' ? 'tp'"],
     ['.scanimport-disposition-ambiguous', 'scan-import.js', ": 'ambiguous'}"],
     ['.scanimport-pill-done', 'scan-import.js', 'scanimport-pill-${status}'],

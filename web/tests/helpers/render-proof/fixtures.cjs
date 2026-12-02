@@ -175,6 +175,85 @@ const API = Object.freeze({
   'GET /api/sessions': [],
 });
 
+/**
+ * The extra answers of the local-findings profile: one workspace with two saved reports, a
+ * saved finding-review report with a FALSE POSITIVE Semgrep finding, the example report, and a
+ * Finding triage setup check with missing items. Untrusted fields carry PAYLOAD.
+ */
+const FINDINGS_SESSION = { id: 'proof-session', repoPath: '/repos/render-proof', reportCount: 2 };
+const FP_FINDING = {
+  id: 'FP-001',
+  title: `Hostile finding title ${PAYLOAD}`,
+  severity: 'LOW',
+  disposition: 'FALSE POSITIVE',
+  confidence: 'CONFIRMED',
+  evidence: ['src/app.js:12'],
+  body:
+    '**Scanner origin**: semgrep\n' +
+    'Original finding: AVIT0000001; js.lang.rule-id; src/app.js:12\n\n' +
+    `Synthetic rationale with **Markdown**. ${PAYLOAD}`,
+};
+const OPEN_FINDING = {
+  id: 'TM-002',
+  title: 'Synthetic open finding',
+  severity: 'HIGH',
+  disposition: 'OPEN',
+  confidence: 'LIKELY',
+  body: 'Synthetic body.',
+};
+const SAVED_REPORT = {
+  id: 'proof-fp',
+  sessionId: FINDINGS_SESSION.id,
+  agentId: 'appsec-fp-reviewer',
+  label: 'Finding review',
+  title: `Hostile report title ${PAYLOAD}`,
+  timestamp: '2026-01-02T03:04:05.000Z',
+  hasPdf: true,
+  previewUrl: '/api/report/proof-fp/json',
+  mdUrl: '/api/report/proof-fp/md',
+  pdfUrl: '/api/report/proof-fp/pdf',
+  quality: { issues: ['Synthetic format warning'] },
+  findings: [FP_FINDING, OPEN_FINDING],
+};
+const FINDINGS_API = Object.freeze({
+  'GET /api/sessions': [FINDINGS_SESSION],
+  [`GET /api/session/${FINDINGS_SESSION.id}`]: { ...FINDINGS_SESSION, provenance: null },
+  [`GET /api/session/${FINDINGS_SESSION.id}/reports`]: [
+    SAVED_REPORT,
+    {
+      ...SAVED_REPORT,
+      id: 'proof-tm',
+      agentId: 'appsec-threat-modeler',
+      label: 'Threat model',
+      title: 'Synthetic threat model',
+      hasPdf: false,
+      pdfUrl: undefined,
+      quality: undefined,
+      findings: [OPEN_FINDING],
+    },
+  ],
+  'GET /api/report/proof-fp/json': {
+    ...SAVED_REPORT,
+    markdown: `# Finding review\n\nSynthetic report body.\n\n${PAYLOAD}\n`,
+  },
+  'GET /api/intelligence/overview': { revisionFindings: [] },
+  'GET /api/examples/fp-review': {
+    example: true,
+    agentId: 'appsec-fp-reviewer',
+    label: 'Finding review',
+    title: 'Example finding review',
+    markdown: `# Example\n\nSynthetic example body.\n\n${PAYLOAD}\n`,
+    findings: [FP_FINDING, OPEN_FINDING],
+  },
+  'GET /api/setup/status': {
+    items: [
+      { name: 'ServiceNow OAuth client', configured: false, fix: 'threatlint setup servicenow' },
+      { name: 'Azure DevOps PAT', configured: true, source: 'config', fix: 'threatlint setup ado' },
+      { name: 'Semgrep API token', configured: false, fix: 'threatlint semgrep login' },
+    ],
+  },
+});
+
 const HOSTED_USER = {
   id: 'auth0|render-proof-user',
   email: 'analyst@render-proof.test',
@@ -196,6 +275,9 @@ const AUTH_CONFIG = {
  * The answers for one profile: { api, auth }.
  * - local: the Workbench API; no /auth routes (the local server answers index.html there);
  * - desktop: the same, with /api/config reporting the desktop app;
+ * - local-findings: the local answers plus FINDINGS_API (a workspace with saved reports, the
+ *   example report and a Finding triage setup check), for the report library, reader, false-positive
+ *   dialog and setup checklist pages;
  * - hosted: a signed-in analyst of a company with a hostile display name;
  * - login: signed out (/auth/session 401);
  * - login-chooser: signed in without a company, two organizations to choose from (one hostile).
@@ -208,6 +290,7 @@ const PROFILES = Object.freeze([
   'login',
   'login-company',
   'login-chooser',
+  'local-findings',
 ]);
 
 function forProfile(name) {
@@ -216,7 +299,8 @@ function forProfile(name) {
   }
   const api = { ...API };
   if (name === 'desktop') api['GET /api/config'] = { ...CONFIG, desktop: true };
-  if (name === 'local' || name === 'desktop') return { api, auth: {} };
+  if (name === 'local-findings') Object.assign(api, FINDINGS_API);
+  if (name === 'local' || name === 'desktop' || name === 'local-findings') return { api, auth: {} };
   const companyConfig = {
     ...AUTH_CONFIG,
     company: HOSTED_USER.company,

@@ -1,0 +1,292 @@
+'use strict';
+
+// The Workbench shell's false-positive actions: scanner tuning and the dialog that closes an AVIT
+// and ignores Semgrep matches. app.js creates it with env and the shell names it needs.
+(createFalsePositives => {
+  window.ThreatlintWorkbenchFalsePositives = Object.freeze({ createFalsePositives });
+})(function createFalsePositives(env, shell) {
+  const { el } = env.window.ThreatlintKernel;
+  const { document, window, setTimeout } = env;
+  const { $, state, request, toast, repoName, servicenowReady } = shell;
+  async function tuneSourceScanner(finding, origin) {
+    let target;
+    try {
+      target = JSON.parse(/^\*\*Scanner target\*\*:\s*(.+)$/m.exec(finding.body)?.[1] || 'null');
+    } catch {
+      /* Metadata is shown in the finding. */
+    }
+    target ||= state.report.source?.tuning;
+    const label = {
+      codesonar: 'CodeSonar',
+      'datadog-saist': 'Datadog SAIST',
+      'owasp-abap': 'OWASP ABAP Code Scanner',
+      mobsf: 'MobSF',
+      mobsfscan: 'MobSF',
+    }[origin];
+    const scope =
+      label === 'MobSF'
+        ? `Save a 90-day MobSF exception for ${target?.rule || 'this rule'} in ${target?.path || 'this file'}? Future Workbench scans skip it while that file stays exactly as reviewed.`
+        : label
+          ? `Prepare a 90-day ${label} false-positive exception for ${target?.rule || 'this rule'} in ${target?.path || 'this file'}? Nothing changes in ${label} until you apply it there.`
+          : origin === 'trivy' && target
+            ? `Save a 90-day exception for ${target.rule} in ${target.path}${target.purl ? ` (${target.purl})` : ''}? This affects every match of that ID within this scope. With matching source, future Workbench Trivy scans use it only for the exact reviewed file bytes. Merge the download into external Trivy configuration. No validation scan has run.`
+            : `Mark the exact SonarQube issue referenced by ${finding.id} as a false positive?`;
+    if (!window.confirm(scope)) return;
+    try {
+      const result = await request('/api/triage/scanner-tuning', {
+        method: 'POST',
+        body: JSON.stringify({ reportId: state.report.id, findingId: finding.id, confirm: true }),
+      });
+      if (result.content) {
+        const url = URL.createObjectURL(
+          new Blob([result.content], { type: result.type || 'application/yaml' }),
+        );
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = result.filename;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      toast(result.detail || `${result.scanner}: ${result.action}`);
+    } catch (error) {
+      toast(error.message, true);
+    }
+  }
+  // Pre-fills from the finding's Original finding line: "AVIT000000095938462; rule.id; path/file.js:42".
+  function falsePositiveTarget(finding) {
+    const original = /Original finding\W*:\s*(.+)/i.exec(finding.body)?.[1] || '';
+    const avits = [
+      ...new Set(
+        (
+          original.match(/AVIT\d{7,15}/gi) ||
+          finding.title.match(/AVIT\d{7,15}/gi) ||
+          finding.body.match(/AVIT\d{7,15}/gi) ||
+          []
+        ).map(item => item.toUpperCase()),
+      ),
+    ];
+    const location = finding.evidence?.[0] || '';
+    const [path, line] = location.split(':');
+    const rule =
+      original
+        .split(/[;,]/)
+        .map(part => part.replaceAll(/[`*]/g, '').trim())
+        .find(
+          part =>
+            /^[\w-]+(?:\.[\w-]+){2,}$/.test(part) &&
+            !/\.(?:js|ts|py|java|go|rb|cs|php|tsx|jsx)$/.test(part),
+        ) || '';
+    return {
+      avit: avits.length === 1 ? avits[0] : '',
+      rule,
+      path: path || '',
+      line: /^\d+$/.test(line || '') ? line : '',
+    };
+  }
+  function fpStatus(id, text, tone = '') {
+    const node = $(id);
+    node.textContent = text;
+    node.className = `field-note small ${tone ? `fp-status-${tone}` : ''}`;
+  }
+  function fpTarget() {
+    return {
+      rule: $('fp-semgrep-rule').value.trim(),
+      repo: $('fp-semgrep-repo').value.trim(),
+      path: $('fp-semgrep-path').value.trim(),
+      line: $('fp-semgrep-line').value.trim() || null,
+      deployment: $('fp-semgrep-deployment').value.trim() || undefined,
+    };
+  }
+  function openFalsePositiveActions(finding) {
+    const target = falsePositiveTarget(finding);
+    state.fpAction = { finding, avit: target.avit, matches: [], deployment: null };
+    $('fp-action-title').textContent = `${finding.id} · ${finding.title}`;
+    $('fp-action-summary').textContent = target.avit
+      ? `ServiceNow ${target.avit} · FALSE POSITIVE · confidence ${finding.confidence}`
+      : `FALSE POSITIVE · confidence ${finding.confidence} · no AVIT number found in this finding`;
+    $('fp-snow-section').hidden = !target.avit;
+    $('fp-close-avit').hidden = !target.avit;
+    $('fp-close-avit').disabled = false;
+    $('fp-attachment-name').textContent = target.avit
+      ? `${target.avit}-threatlint-fp-review.md`
+      : '';
+    fpStatus(
+      'fp-snow-status',
+      servicenowReady()
+        ? ''
+        : 'ServiceNow is not configured. Add the instance, client ID, and secret in Settings first.',
+      servicenowReady() ? '' : 'warn',
+    );
+    $('fp-semgrep-rule').value = target.rule;
+    $('fp-semgrep-path').value = target.path;
+    $('fp-semgrep-line').value = target.line;
+    if (!$('fp-semgrep-repo').value && state.session?.repoPath)
+      $('fp-semgrep-repo').value =
+        state.session.provenance?.repository || repoName(state.session.repoPath);
+    $('fp-semgrep-matches').replaceChildren();
+    fpStatus('fp-semgrep-status', '');
+    $('fp-action-error').textContent = '';
+    $('fp-ignore-semgrep').disabled = true;
+    $('fp-action-dialog').showModal();
+  }
+  async function closeAvitFalsePositive() {
+    const action = state.fpAction;
+    if (!action?.avit) return;
+    if (!servicenowReady()) {
+      fpStatus('fp-snow-status', 'Configure ServiceNow in Settings first.', 'warn');
+      return;
+    }
+    if (
+      !window.confirm(
+        `Close ${action.avit} in ServiceNow as Closed / False Positive and attach this report?`,
+      )
+    )
+      return;
+    $('fp-close-avit').disabled = true;
+    fpStatus('fp-snow-status', `Attaching the report and closing ${action.avit}…`);
+    try {
+      const result = await request('/api/servicenow/close-false-positive', {
+        method: 'POST',
+        body: JSON.stringify({
+          reportId: state.report.id,
+          findingId: action.finding.id,
+          servicenow: {
+            instance: state.preferences.snowInstance,
+            clientId: state.credentials.snowClientId,
+            clientSecret: state.credentials.snowClientSecret,
+          },
+        }),
+      });
+      const files = result.attachments.map(item => item.name).join(', ');
+      if (result.detail)
+        fpStatus(
+          'fp-snow-status',
+          result.detail,
+          result.error || result.scannerWarning ? 'warn' : 'ok',
+        );
+      else if (result.closed)
+        fpStatus(
+          'fp-snow-status',
+          `${result.avit} closed as false positive. Attached ${files}.`,
+          'ok',
+        );
+      else {
+        fpStatus(
+          'fp-snow-status',
+          `${result.avit}: report attached (${files}) and work note added, but ServiceNow kept state ${result.state} / ${result.substate} (likely pending approval).`,
+          'warn',
+        );
+        $('fp-close-avit').disabled = false;
+      }
+    } catch (error) {
+      fpStatus('fp-snow-status', error.message, 'warn');
+      $('fp-close-avit').disabled = false;
+    }
+  }
+  async function findSemgrepMatches() {
+    const action = state.fpAction;
+    if (!action) return;
+    $('fp-action-error').textContent = '';
+    $('fp-semgrep-find').disabled = true;
+    $('fp-ignore-semgrep').disabled = true;
+    fpStatus('fp-semgrep-status', 'Reading the Semgrep token and searching open findings…');
+    $('fp-semgrep-matches').replaceChildren();
+    try {
+      const result = await request('/api/semgrep/false-positive/matches', {
+        method: 'POST',
+        body: JSON.stringify({
+          reportId: state.report.id,
+          findingId: action.finding.id,
+          target: fpTarget(),
+          profile: $('snow-aws-profile').value.trim() || undefined,
+        }),
+      });
+      action.matches = result.matches;
+      action.deployment = result.deployment.slug;
+      for (const match of result.matches) {
+        const label = el('label');
+        const box = el('input');
+        box.type = 'checkbox';
+        box.checked = true;
+        box.value = String(match.id);
+        label.append(
+          box,
+          document.createTextNode(
+            `#${match.id} · ${match.rule} · ${match.path}:${match.line ?? '?'}${match.ref ? ` · ${match.ref}` : ''}`,
+          ),
+        );
+        $('fp-semgrep-matches').append(label);
+      }
+      fpStatus(
+        'fp-semgrep-status',
+        result.matches.length
+          ? `${result.matches.length} open finding${result.matches.length > 1 ? 's' : ''} in ${result.deployment.name || result.deployment.slug} match this rule and file.`
+          : 'No open Semgrep findings match this rule, project, and file. Check the rule ID and paths.',
+        result.matches.length ? '' : 'warn',
+      );
+      $('fp-ignore-semgrep').disabled = !result.matches.length;
+    } catch (error) {
+      fpStatus('fp-semgrep-status', error.message, 'warn');
+    } finally {
+      $('fp-semgrep-find').disabled = false;
+    }
+  }
+  async function ignoreSemgrepFalsePositive() {
+    const action = state.fpAction;
+    if (!action?.matches.length) return;
+    const issueIds = [...$('fp-semgrep-matches').querySelectorAll('input:checked')].map(box =>
+      Number(box.value),
+    );
+    if (!issueIds.length) {
+      fpStatus('fp-semgrep-status', 'Select at least one finding to ignore.', 'warn');
+      return;
+    }
+    if (
+      !window.confirm(
+        `Ignore ${issueIds.length} Semgrep finding${issueIds.length > 1 ? 's' : ''} as false positive?`,
+      )
+    )
+      return;
+    $('fp-ignore-semgrep').disabled = true;
+    fpStatus('fp-semgrep-status', 'Updating Semgrep triage…');
+    try {
+      const result = await request('/api/semgrep/false-positive/ignore', {
+        method: 'POST',
+        body: JSON.stringify({
+          reportId: state.report.id,
+          findingId: action.finding.id,
+          target: { ...fpTarget(), deployment: action.deployment },
+          issueIds,
+          profile: $('snow-aws-profile').value.trim() || undefined,
+        }),
+      });
+      fpStatus(
+        'fp-semgrep-status',
+        `Semgrep ignored ${result.triaged} finding${result.triaged === 1 ? '' : 's'} as false positive (including the same fingerprint on other branches).`,
+        'ok',
+      );
+    } catch (error) {
+      fpStatus('fp-semgrep-status', error.message, 'warn');
+      $('fp-ignore-semgrep').disabled = false;
+    }
+  }
+  /** The false-positive action dialog. */
+  function wireFalsePositiveActions() {
+    $('fp-close-avit').addEventListener('click', closeAvitFalsePositive);
+    $('fp-semgrep-find').addEventListener('click', findSemgrepMatches);
+    $('fp-ignore-semgrep').addEventListener('click', ignoreSemgrepFalsePositive);
+    $('fp-action-form').addEventListener('submit', event => event.preventDefault());
+    for (const id of [
+      'fp-semgrep-rule',
+      'fp-semgrep-repo',
+      'fp-semgrep-path',
+      'fp-semgrep-line',
+      'fp-semgrep-deployment',
+    ])
+      $(id).addEventListener('input', () => {
+        $('fp-ignore-semgrep').disabled = true;
+      });
+  }
+
+  return { tuneSourceScanner, openFalsePositiveActions, wireFalsePositiveActions };
+});

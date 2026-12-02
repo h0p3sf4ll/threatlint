@@ -8,10 +8,9 @@ const {
   createStorage,
   descendants,
   loadWithKernel,
-  publicSource,
-  replaceOnce,
   settle,
 } = require('./helpers/dom.cjs');
+const { loadShell } = require('./helpers/shell-loader.cjs');
 
 const avits = ['AVIT0000001', 'AVIT0000002', 'AVIT0000003', 'AVIT0000004', 'AVIT0000005'];
 
@@ -234,14 +233,10 @@ async function appClient(value = '3') {
     requests.push(url);
     return { ok: true, json: async () => ({ items: [] }) };
   };
-  const bootstrap =
-    '  initialize().catch(error => toast(`Workbench initialization failed: ${error.message}`, true));';
-  assert(publicSource('app.js').includes(bootstrap));
-  const seam = '  window.appFixture = { state, startAvitBatch, handleEvent, fpreviewRunning };';
-  const transform = source => replaceOnce(source, bootstrap, seam);
-  loadWithKernel('app.js', f.context, { transform });
+  // The Workbench is created from app.js's exports and never started.
+  const { workbench } = loadShell(f.context, { exports: true });
+  const app = workbench.createWorkbench(f.context);
   await settle();
-  const app = f.window.appFixture;
   Object.assign(app.state, {
     connected: true,
     ws: { readyState: 1, send: message => sent.push(JSON.parse(message)) },

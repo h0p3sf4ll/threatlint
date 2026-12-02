@@ -358,11 +358,15 @@ describe('Feature: pages load only deferred same-origin scripts, the profile fir
 
   it(
     'Scenario: Given index.html, when its script order is read, then the profile, the ' +
-      'sanitiser and the shell helpers run before app.js',
+      'sanitiser, the shell helpers and every shell module (workbench-*.js) run before app.js',
     () => {
       const order = scripts('index.html').map(script => script.src);
       const app = order.indexOf('/app.js');
       assert.ok(app > 0);
+      const modules = fs
+        .readdirSync(path.join(__dirname, '..', 'public'))
+        .filter(name => /^workbench-[a-z-]+\.js$/.test(name))
+        .map(name => `/${name}`);
       const before = [
         '/auth0-client.js',
         '/web-profile.js',
@@ -371,6 +375,7 @@ describe('Feature: pages load only deferred same-origin scripts, the profile fir
         '/fpreview-run.js',
         '/activity-log.js',
         '/platform-controls.js',
+        ...modules,
       ];
       for (const src of before) {
         const index = order.indexOf(src);

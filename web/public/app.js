@@ -1,17 +1,48 @@
 'use strict';
 
-(async () => {
-  const { el, renderReportMarkdown: safeMarkdown, checkedHttpsUrl } = window.ThreatlintKernel;
-  const $ = id => document.getElementById(id);
-  try {
-    await window.ThreatlintProfile?.ready;
-  } catch (error) {
-    $('connection-status').textContent = 'Profile unavailable';
-    $('run-summary').textContent = error.message;
-    return;
+// The Workbench shell. boot(env) waits for the profile, then creates and starts the Workbench;
+// createWorkbench(env) takes the page's capabilities from env, which is the global object in the
+// page. Where `module` is defined (the Node tests only) the two are exported and nothing starts.
+// Three slices live in their own scripts, created at the end of createWorkbench: integration
+// settings, false-positive actions, and the report library and reader (workbench-*.js). See
+// docs/development.md, "The Workbench shell and its modules", for what each owns and receives.
+(createWorkbench => {
+  // The shell's modules, which index.html loads just before app.js: [namespace, file].
+  const MODULES = [
+    ['ThreatlintWorkbenchIntegrationSettings', 'workbench-integration-settings.js'],
+    ['ThreatlintWorkbenchFalsePositives', 'workbench-false-positives.js'],
+    ['ThreatlintWorkbenchReports', 'workbench-reports.js'],
+  ];
+  async function boot(env) {
+    const $ = id => env.document.getElementById(id);
+    try {
+      await env.window.ThreatlintProfile?.ready;
+    } catch (error) {
+      $('connection-status').textContent = 'Profile unavailable';
+      $('run-summary').textContent = error.message;
+      return;
+    }
+    // A module that did not load (missing, blocked) stops the boot visibly, before anything runs.
+    const missing = MODULES.filter(([namespace]) => !env.window[namespace]).map(([, file]) => file);
+    if (missing.length) {
+      $('connection-status').textContent = 'Unavailable';
+      $('run-summary').textContent =
+        `Workbench could not initialize: ${missing.join(', ')} did not load. Reload the page.`;
+      return;
+    }
+    createWorkbench(env).start();
   }
+  if (typeof module !== 'undefined' && module.exports) module.exports = { createWorkbench, boot };
+  else void boot(globalThis);
+})(function createWorkbench(env) {
+  const { el, renderReportMarkdown: safeMarkdown, checkedHttpsUrl } = env.window.ThreatlintKernel;
+  // fetch stays global: a request names it at the call, after the profile's own transport. So do
+  // CustomEvent, Option, URL, Blob, TextEncoder and console. localStorage is read from env only
+  // where it is used, so a page whose storage is blocked still boots on a profile.
+  const { document, window, WebSocket, location, history, setTimeout, clearTimeout } = env;
+  const $ = id => document.getElementById(id);
   const profile = window.ThreatlintProfile;
-  const preferencesStorage = profile?.storage || localStorage;
+  const preferencesStorage = profile?.storage || env.localStorage;
   const desktop = window.threatlintDesktop;
   const PRESETS = [
     {
@@ -357,12 +388,7 @@
           `workflow-card${state.preset === preset.id ? ' selected' : ''}`,
           () => {
             if (state.running) return;
-            state.pipeline = [...preset.agents];
-            state.statuses = {};
-            state.preset = preset.id;
-            renderPipeline();
-            renderPresets();
-            renderAgents();
+            choosePipeline([...preset.agents], preset.id);
             if (preset.id === 'triage' && !state.attachment)
               toast(
                 'Attach scanner findings, enter ServiceNow AVITs, or specify a findings path in the review scope.',
@@ -443,9 +469,7 @@
           if (state.running) return;
           state.pipeline.splice(index, 1);
           state.preset = '';
-          renderPipeline();
-          renderPresets();
-          renderAgents();
+          renderPipelineViews();
         },
         `Remove ${agent?.label}`,
       );
@@ -459,6 +483,19 @@
       $('pipeline-list').append(item);
     });
     updateRunControls();
+  }
+  /** Re-renders the pipeline, the presets and the agent cards, in that order. */
+  function renderPipelineViews() {
+    renderPipeline();
+    renderPresets();
+    renderAgents();
+  }
+  /** Makes `agents` the pipeline under `preset` ('' for none), clears the run statuses and renders. */
+  function choosePipeline(agents, preset) {
+    state.pipeline = agents;
+    state.statuses = {};
+    state.preset = preset;
+    renderPipelineViews();
   }
   function publicWorkspace(session) {
     return { id: session.id, repoPath: session.repoPath, provenance: session.provenance || null };
@@ -557,11 +594,7 @@
     const index = state.pipeline.indexOf(id);
     if (index >= 0) state.pipeline.splice(index, 1);
     else state.pipeline.push(id);
-    state.statuses = {};
-    state.preset = '';
-    renderPipeline();
-    renderPresets();
-    renderAgents();
+    choosePipeline(state.pipeline, '');
     toast(index < 0 ? `${agentById(id)?.label} added to your pipeline.` : 'Specialist removed.');
   }
   function renderAgents() {
@@ -788,656 +821,6 @@
     renderSessions();
     updateRunControls();
   }
-  async function refreshReports() {
-    if (!state.session) {
-      state.reports = [];
-      renderReports();
-      return;
-    }
-    state.reports = await request(`/api/session/${state.session.id}/reports`);
-    $('stat-reports').textContent = state.reports.length;
-    $('report-nav-count').textContent = state.reports.reduce(
-      (sum, report) => sum + (report.findings?.length || 0),
-      0,
-    );
-    $('stat-reports-note').textContent = state.reports.length
-      ? profile?.web
-        ? 'Saved to your profile · ready for handoff'
-        : 'Saved locally · ready for handoff'
-      : 'Ready when you are';
-    renderReports();
-    publishContext();
-  }
-  function renderReports() {
-    const list = $('report-list');
-    list.replaceChildren();
-    if (!state.reports.length) {
-      const empty = el('div', 'empty-state');
-      empty.append(
-        el('span', 'empty-symbol', '▤'),
-        el('h3', '', 'Your next decision starts here.'),
-        el(
-          'p',
-          '',
-          state.session
-            ? 'Run a specialist to create your first source-grounded findings report. Reports stay available when you return.'
-            : 'Open a repository to access its saved reports, or explore the clearly labelled example.',
-        ),
-        button('See a sample findings report ↗', 'button secondary', openExample),
-      );
-      list.append(empty);
-      return;
-    }
-    for (const report of state.reports) {
-      const agent = agentById(report.agentId);
-      const card = el('article', 'report-card');
-      const info = el('div', 'report-card-info');
-      info.append(
-        el('h3', '', report.title || report.label),
-        el(
-          'p',
-          '',
-          `${formatTime(report.timestamp)} · ${report.findings?.length || 0} parsed findings · ${report.hasPdf ? 'Markdown + PDF' : report.hasDocx ? 'Markdown + Word' : 'Markdown'}`,
-        ),
-      );
-      if (report.quality?.issues?.length)
-        info.append(
-          el(
-            'div',
-            'report-card-status',
-            `${report.quality.issues.length} format item${report.quality.issues.length > 1 ? 's' : ''} need review`,
-          ),
-        );
-      const actions = el('div', 'report-card-actions');
-      actions.append(
-        button('Read report ↗', 'button primary small-button', () =>
-          openReportUrl(report.previewUrl).catch(error => toast(error.message, true)),
-        ),
-      );
-      const download = el('a', 'button secondary small-button', '↓ Markdown');
-      download.href = profile?.url?.(report.mdUrl) || report.mdUrl;
-      download.download = '';
-      actions.append(download);
-      const documentUrl = report.pdfUrl || report.docxUrl;
-      if (documentUrl) {
-        const file = el('a', 'button secondary small-button', report.pdfUrl ? '↓ PDF' : '↓ Word');
-        file.href = profile?.url?.(documentUrl) || documentUrl;
-        file.download = '';
-        actions.append(file);
-      }
-      actions.append(
-        button(
-          'Delete…',
-          'button danger small-button',
-          event => deleteReport(report, event.currentTarget),
-          `Delete ${report.title || report.label}`,
-        ),
-      );
-      card.append(el('span', 'agent-monogram', agent?.initials || 'TL'), info, actions);
-      list.append(card);
-    }
-  }
-  async function deleteReport(report, control) {
-    if (
-      !window.confirm(
-        `Delete "${report.title || report.label}" from this workspace? Downloaded copies and tracker attachments will remain.`,
-      )
-    )
-      return;
-    control.disabled = true;
-    try {
-      await request(
-        `/api/session/${encodeURIComponent(report.sessionId)}/reports/${encodeURIComponent(report.id)}`,
-        { method: 'DELETE' },
-      );
-      if (state.report?.id === report.id) {
-        $('report-dialog').close();
-        state.report = null;
-      }
-      document.dispatchEvent(
-        new CustomEvent('threatlint:report-deleted', { detail: { reportId: report.id } }),
-      );
-      if (state.session?.id === report.sessionId) await refreshReports();
-      await refreshSessions();
-      toast('Saved report deleted.');
-    } catch (error) {
-      toast(error.message, true);
-    } finally {
-      control.disabled = false;
-    }
-  }
-  async function openReportUrl(url) {
-    const report = await request(url);
-    openReport(report);
-  }
-  async function openExample() {
-    try {
-      openReport(await request('/api/examples/fp-review'));
-    } catch (error) {
-      toast(error.message, true);
-    }
-  }
-  function onePagerUrl(report, findingId) {
-    if (report?.example || !report?.findings?.length || !report.previewUrl?.endsWith('/json'))
-      return '';
-    const download = report.previewUrl.replace(/\/json$/, '/onepager');
-    return findingId ? `${download}?finding=${encodeURIComponent(findingId)}` : download;
-  }
-  function openReport(report) {
-    state.report = report;
-    state.reportSelections = [];
-    $('report-reader-title').textContent = report.example
-      ? 'Findings & remediation · Example'
-      : report.title || report.label || 'Security findings report';
-    $('report-reader-eyebrow').textContent = report.example
-      ? 'SYNTHETIC EXAMPLE · NOT A SCAN'
-      : 'SOURCE-GROUNDED / HUMAN REVIEW REQUIRED';
-    const quality = $('report-quality');
-    quality.replaceChildren();
-    quality.className = 'report-quality';
-    quality.classList.toggle('example', !!report.example);
-    quality.classList.toggle('warning', !report.example && !!report.quality?.issues?.length);
-    quality.append(
-      document.createTextNode(
-        report.example
-          ? 'Illustrative report only. These are fictional paths and findings, not results from your repository.'
-          : 'Automated format checks are not a security approval. Proposed fixes and tests require engineering review.',
-      ),
-    );
-    if (report.quality?.issues?.length) {
-      const details = el('details');
-      details.append(el('summary', '', `${report.quality.issues.length} report-format warnings`));
-      const list = el('ul');
-      for (const issue of report.quality.issues) list.append(el('li', '', issue));
-      details.append(list);
-      quality.append(details);
-    }
-    $('report-ask').hidden = !!report.example || !report.id;
-    $('report-attach-review').hidden =
-      !!report.example || !report.id || report.agentId !== FP_REVIEWER;
-    $('download-pdf').textContent = !report.pdfUrl && report.docxUrl ? '↓ Word' : '↓ PDF';
-    for (const [id, url] of [
-      ['download-md', report.mdUrl],
-      ['download-pdf', report.pdfUrl || report.docxUrl],
-      ['download-onepager', onePagerUrl(report)],
-    ]) {
-      $(id).classList.toggle('hidden', !url || report.example);
-      if (url) $(id).href = profile?.url?.(url) || url;
-      else $(id).removeAttribute('href');
-    }
-    $('reader-finding-count').textContent = report.findings?.length || 0;
-    $('severity-filter').value = '';
-    $('disposition-filter').value = '';
-    safeMarkdown($('report-markdown'), report.markdown);
-    selectReportTab('full');
-    renderFindings();
-    if (!$('report-dialog').open) $('report-dialog').showModal();
-    const sessionId = report.sessionId || state.session?.id;
-    if (!report.example && report.id && sessionId)
-      void request(`/api/intelligence/overview?sessionId=${encodeURIComponent(sessionId)}`)
-        .then(overview => {
-          if (state.report !== report) return;
-          for (const finding of report.findings || []) {
-            const reviewed = overview.revisionFindings?.find(
-              item =>
-                item.provenance.sourceId === report.id &&
-                item.sourceFindingId === finding.id &&
-                item.reviewHistory?.length,
-            );
-            if (reviewed) finding.reviewedDisposition = reviewed.reviewHistory.at(-1).disposition;
-          }
-          renderFindings();
-        })
-        .catch(() => {});
-  }
-  // Hands a report or finding to the Ask Threatlint view; chat.js owns the conversation.
-  function askAbout(context, question) {
-    if ($('report-dialog').open) $('report-dialog').close();
-    showView('chat');
-    document.dispatchEvent(new CustomEvent('threatlint:ask', { detail: { context, question } }));
-  }
-  function selectReportTab(tab) {
-    const full = tab === 'full';
-    $('report-tab-full').classList.toggle('active', full);
-    $('report-tab-findings').classList.toggle('active', !full);
-    $('report-markdown').classList.toggle('hidden', !full);
-    $('report-findings').classList.toggle('hidden', full);
-    $('finding-filters').classList.toggle('hidden', full);
-    document.querySelector('.report-reader-body').scrollTop = 0;
-  }
-  function renderFindings() {
-    const severity = $('severity-filter').value,
-      disposition = $('disposition-filter').value;
-    const findings = (state.report?.findings || []).filter(
-      finding =>
-        (!severity || finding.severity === severity) &&
-        (!disposition || (finding.reviewedDisposition || finding.disposition) === disposition),
-    );
-    const list = $('report-findings');
-    list.replaceChildren();
-    const canReview =
-      !state.report?.example &&
-      state.report?.id &&
-      (state.report.sessionId || state.session?.id) &&
-      profile?.permissions?.review !== false;
-    $('report-resolve-selected').hidden = !canReview;
-    $('report-resolve-selected').disabled = !state.reportSelections?.length;
-    $('report-resolve-selected').textContent =
-      `Resolve selected (${state.reportSelections?.length || 0})`;
-    for (const finding of findings) {
-      const card = el('article', 'finding-card');
-      const header = el('div', 'finding-card-header');
-      if (canReview) {
-        const label = el('label', 'check-row', ' Select for resolution'),
-          select = el('input');
-        select.type = 'checkbox';
-        select.setAttribute('aria-label', `Select ${finding.id} for resolution`);
-        select.checked = state.reportSelections.includes(finding.id);
-        select.disabled = finding.reviewedDisposition === 'REMEDIATED';
-        select.addEventListener('change', () => {
-          state.reportSelections = select.checked
-            ? [...new Set([...state.reportSelections, finding.id])]
-            : state.reportSelections.filter(id => id !== finding.id);
-          $('report-resolve-selected').disabled =
-            !state.reportSelections.length || state.reportSelections.length > 100;
-          $('report-resolve-selected').textContent =
-            `Resolve selected (${state.reportSelections.length})`;
-        });
-        label.prepend(select);
-        card.append(label);
-      }
-      header.append(
-        el('span', 'finding-id', finding.id),
-        el('h3', '', finding.title),
-        el('span', `severity-badge severity-${finding.severity}`, finding.severity),
-      );
-      if (finding.disposition) header.append(el('span', 'disposition-badge', finding.disposition));
-      if (finding.reviewedDisposition)
-        header.append(el('span', 'disposition-badge', `Reviewed: ${finding.reviewedDisposition}`));
-      const body = el('div', 'markdown');
-      safeMarkdown(body, finding.body);
-      const actions = el('div', 'finding-card-actions');
-      if (canReview)
-        actions.append(
-          button('Triage finding', 'button primary small-button', () => {
-            if (state.running) {
-              toast('Wait for the current review to finish before preparing triage.', true);
-              return;
-            }
-            const report = state.report;
-            const prepare = async () => {
-              if (report.sessionId && report.sessionId !== state.session?.id)
-                await openSession({ id: report.sessionId });
-              setAttachment({
-                name: `${finding.id}-finding.md`,
-                content: `# Finding to review\n\nSource report: ${report.id}\n\n## [${finding.id}] ${finding.title}\n${finding.body}`,
-              });
-              state.pipeline = [FP_REVIEWER];
-              state.statuses = {};
-              state.preset = '';
-              renderPipeline();
-              renderPresets();
-              renderAgents();
-              $('report-dialog').close();
-              showView('workbench');
-              toast('Finding attached for triage. Review the context and start when ready.');
-            };
-            void prepare().catch(error => toast(error.message, true));
-          }),
-        );
-      if (
-        !state.report.example &&
-        state.report.id &&
-        state.report.agentId === FP_REVIEWER &&
-        finding.disposition === 'FALSE POSITIVE'
-      ) {
-        const origin =
-          /\*\*Scanner origin\*\*:\s*(.+)/i.exec(finding.body)?.[1]?.toLowerCase() ||
-          (state.report.source?.tool === 'sonar'
-            ? 'sonarqube'
-            : state.report.source?.scanner || '');
-        if (
-          /sonarqube|^trivy$|^codesonar$|^datadog-saist$|^owasp-abap$|^mobsf(?:scan)?$/.test(origin)
-        )
-          actions.append(
-            button('Tune source scanner…', 'button primary small-button', () =>
-              tuneSourceScanner(finding, origin),
-            ),
-          );
-        else if (!origin || /semgrep/.test(origin))
-          actions.append(
-            button('Close FP & tune Semgrep…', 'button primary small-button', () =>
-              openFalsePositiveActions(finding),
-            ),
-          );
-        else
-          actions.append(
-            el('span', 'small subtle', 'Establish the original scanner and rule before tuning.'),
-          );
-      }
-      if (
-        !state.report.example &&
-        state.report.id &&
-        profile?.permissions?.manageFindings !== false
-      )
-        actions.append(
-          button('Create tracker ticket…', 'button secondary small-button', () => {
-            $('report-dialog').close();
-            document.dispatchEvent(
-              new CustomEvent('threatlint:ticket-create', {
-                detail: {
-                  reportId: state.report.id,
-                  sessionId: state.report.sessionId || state.session?.id,
-                  findingId: finding.id,
-                },
-              }),
-            );
-          }),
-        );
-      if (!state.report.example && state.report.id)
-        actions.append(
-          button('✦ Ask how to fix this', 'button secondary small-button', () =>
-            askAbout(
-              {
-                type: 'finding',
-                reportId: state.report.id,
-                findingId: finding.id,
-                label: `${finding.id} · ${finding.title}`,
-              },
-              `How do I fix ${finding.id} in this codebase? Show the change and a regression test.`,
-            ),
-          ),
-        );
-      const summaryUrl = onePagerUrl(state.report, finding.id);
-      if (summaryUrl) {
-        const summary = el('a', 'button secondary small-button', '↓ One pager (PDF)');
-        summary.href = profile?.url?.(summaryUrl) || summaryUrl;
-        summary.download = '';
-        summary.setAttribute('aria-label', `Download the one-page PDF summary for ${finding.id}`);
-        actions.append(summary);
-      }
-      card.append(header, body, actions);
-      list.append(card);
-    }
-    if (!findings.length) {
-      const empty = el('div', 'empty-state');
-      empty.append(
-        el('h3', '', 'No findings match this view.'),
-        el(
-          'p',
-          '',
-          state.report?.findings?.length
-            ? 'Adjust the severity or disposition filter.'
-            : 'No structured finding blocks were detected. Read the full report for conclusions, scope, and limitations.',
-        ),
-      );
-      list.append(empty);
-    }
-  }
-
-  async function tuneSourceScanner(finding, origin) {
-    let target;
-    try {
-      target = JSON.parse(/^\*\*Scanner target\*\*:\s*(.+)$/m.exec(finding.body)?.[1] || 'null');
-    } catch {
-      /* Metadata is shown in the finding. */
-    }
-    target ||= state.report.source?.tuning;
-    const label = {
-      codesonar: 'CodeSonar',
-      'datadog-saist': 'Datadog SAIST',
-      'owasp-abap': 'OWASP ABAP Code Scanner',
-      mobsf: 'MobSF',
-      mobsfscan: 'MobSF',
-    }[origin];
-    const scope =
-      label === 'MobSF'
-        ? `Save a 90-day MobSF exception for ${target?.rule || 'this rule'} in ${target?.path || 'this file'}? Future Workbench scans skip it while that file stays exactly as reviewed.`
-        : label
-          ? `Prepare a 90-day ${label} false-positive exception for ${target?.rule || 'this rule'} in ${target?.path || 'this file'}? Nothing changes in ${label} until you apply it there.`
-          : origin === 'trivy' && target
-            ? `Save a 90-day exception for ${target.rule} in ${target.path}${target.purl ? ` (${target.purl})` : ''}? This affects every match of that ID within this scope. With matching source, future Workbench Trivy scans use it only for the exact reviewed file bytes. Merge the download into external Trivy configuration. No validation scan has run.`
-            : `Mark the exact SonarQube issue referenced by ${finding.id} as a false positive?`;
-    if (!window.confirm(scope)) return;
-    try {
-      const result = await request('/api/triage/scanner-tuning', {
-        method: 'POST',
-        body: JSON.stringify({ reportId: state.report.id, findingId: finding.id, confirm: true }),
-      });
-      if (result.content) {
-        const url = URL.createObjectURL(
-          new Blob([result.content], { type: result.type || 'application/yaml' }),
-        );
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = result.filename;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }
-      toast(result.detail || `${result.scanner}: ${result.action}`);
-    } catch (error) {
-      toast(error.message, true);
-    }
-  }
-
-  // Pre-fills from the finding's Original finding line: "AVIT000000095938462; rule.id; path/file.js:42".
-  function falsePositiveTarget(finding) {
-    const original = /Original finding\W*:\s*(.+)/i.exec(finding.body)?.[1] || '';
-    const avits = [
-      ...new Set(
-        (
-          original.match(/AVIT\d{7,15}/gi) ||
-          finding.title.match(/AVIT\d{7,15}/gi) ||
-          finding.body.match(/AVIT\d{7,15}/gi) ||
-          []
-        ).map(item => item.toUpperCase()),
-      ),
-    ];
-    const location = finding.evidence?.[0] || '';
-    const [path, line] = location.split(':');
-    const rule =
-      original
-        .split(/[;,]/)
-        .map(part => part.replaceAll(/[`*]/g, '').trim())
-        .find(
-          part =>
-            /^[\w-]+(?:\.[\w-]+){2,}$/.test(part) &&
-            !/\.(?:js|ts|py|java|go|rb|cs|php|tsx|jsx)$/.test(part),
-        ) || '';
-    return {
-      avit: avits.length === 1 ? avits[0] : '',
-      rule,
-      path: path || '',
-      line: /^\d+$/.test(line || '') ? line : '',
-    };
-  }
-  function fpStatus(id, text, tone = '') {
-    const node = $(id);
-    node.textContent = text;
-    node.className = `field-note small ${tone ? `fp-status-${tone}` : ''}`;
-  }
-  function fpTarget() {
-    return {
-      rule: $('fp-semgrep-rule').value.trim(),
-      repo: $('fp-semgrep-repo').value.trim(),
-      path: $('fp-semgrep-path').value.trim(),
-      line: $('fp-semgrep-line').value.trim() || null,
-      deployment: $('fp-semgrep-deployment').value.trim() || undefined,
-    };
-  }
-  function openFalsePositiveActions(finding) {
-    const target = falsePositiveTarget(finding);
-    state.fpAction = { finding, avit: target.avit, matches: [], deployment: null };
-    $('fp-action-title').textContent = `${finding.id} · ${finding.title}`;
-    $('fp-action-summary').textContent = target.avit
-      ? `ServiceNow ${target.avit} · FALSE POSITIVE · confidence ${finding.confidence}`
-      : `FALSE POSITIVE · confidence ${finding.confidence} · no AVIT number found in this finding`;
-    $('fp-snow-section').hidden = !target.avit;
-    $('fp-close-avit').hidden = !target.avit;
-    $('fp-close-avit').disabled = false;
-    $('fp-attachment-name').textContent = target.avit
-      ? `${target.avit}-threatlint-fp-review.md`
-      : '';
-    fpStatus(
-      'fp-snow-status',
-      servicenowReady()
-        ? ''
-        : 'ServiceNow is not configured. Add the instance, client ID, and secret in Settings first.',
-      servicenowReady() ? '' : 'warn',
-    );
-    $('fp-semgrep-rule').value = target.rule;
-    $('fp-semgrep-path').value = target.path;
-    $('fp-semgrep-line').value = target.line;
-    if (!$('fp-semgrep-repo').value && state.session?.repoPath)
-      $('fp-semgrep-repo').value =
-        state.session.provenance?.repository || repoName(state.session.repoPath);
-    $('fp-semgrep-matches').replaceChildren();
-    fpStatus('fp-semgrep-status', '');
-    $('fp-action-error').textContent = '';
-    $('fp-ignore-semgrep').disabled = true;
-    $('fp-action-dialog').showModal();
-  }
-  async function closeAvitFalsePositive() {
-    const action = state.fpAction;
-    if (!action?.avit) return;
-    if (!servicenowReady()) {
-      fpStatus('fp-snow-status', 'Configure ServiceNow in Settings first.', 'warn');
-      return;
-    }
-    if (
-      !window.confirm(
-        `Close ${action.avit} in ServiceNow as Closed / False Positive and attach this report?`,
-      )
-    )
-      return;
-    $('fp-close-avit').disabled = true;
-    fpStatus('fp-snow-status', `Attaching the report and closing ${action.avit}…`);
-    try {
-      const result = await request('/api/servicenow/close-false-positive', {
-        method: 'POST',
-        body: JSON.stringify({
-          reportId: state.report.id,
-          findingId: action.finding.id,
-          servicenow: {
-            instance: state.preferences.snowInstance,
-            clientId: state.credentials.snowClientId,
-            clientSecret: state.credentials.snowClientSecret,
-          },
-        }),
-      });
-      const files = result.attachments.map(item => item.name).join(', ');
-      if (result.detail)
-        fpStatus(
-          'fp-snow-status',
-          result.detail,
-          result.error || result.scannerWarning ? 'warn' : 'ok',
-        );
-      else if (result.closed)
-        fpStatus(
-          'fp-snow-status',
-          `${result.avit} closed as false positive. Attached ${files}.`,
-          'ok',
-        );
-      else {
-        fpStatus(
-          'fp-snow-status',
-          `${result.avit}: report attached (${files}) and work note added, but ServiceNow kept state ${result.state} / ${result.substate} (likely pending approval).`,
-          'warn',
-        );
-        $('fp-close-avit').disabled = false;
-      }
-    } catch (error) {
-      fpStatus('fp-snow-status', error.message, 'warn');
-      $('fp-close-avit').disabled = false;
-    }
-  }
-  async function findSemgrepMatches() {
-    const action = state.fpAction;
-    if (!action) return;
-    $('fp-action-error').textContent = '';
-    $('fp-semgrep-find').disabled = true;
-    $('fp-ignore-semgrep').disabled = true;
-    fpStatus('fp-semgrep-status', 'Reading the Semgrep token and searching open findings…');
-    $('fp-semgrep-matches').replaceChildren();
-    try {
-      const result = await request('/api/semgrep/false-positive/matches', {
-        method: 'POST',
-        body: JSON.stringify({
-          reportId: state.report.id,
-          findingId: action.finding.id,
-          target: fpTarget(),
-          profile: $('snow-aws-profile').value.trim() || undefined,
-        }),
-      });
-      action.matches = result.matches;
-      action.deployment = result.deployment.slug;
-      for (const match of result.matches) {
-        const label = el('label');
-        const box = el('input');
-        box.type = 'checkbox';
-        box.checked = true;
-        box.value = String(match.id);
-        label.append(
-          box,
-          document.createTextNode(
-            `#${match.id} · ${match.rule} · ${match.path}:${match.line ?? '?'}${match.ref ? ` · ${match.ref}` : ''}`,
-          ),
-        );
-        $('fp-semgrep-matches').append(label);
-      }
-      fpStatus(
-        'fp-semgrep-status',
-        result.matches.length
-          ? `${result.matches.length} open finding${result.matches.length > 1 ? 's' : ''} in ${result.deployment.name || result.deployment.slug} match this rule and file.`
-          : 'No open Semgrep findings match this rule, project, and file. Check the rule ID and paths.',
-        result.matches.length ? '' : 'warn',
-      );
-      $('fp-ignore-semgrep').disabled = !result.matches.length;
-    } catch (error) {
-      fpStatus('fp-semgrep-status', error.message, 'warn');
-    } finally {
-      $('fp-semgrep-find').disabled = false;
-    }
-  }
-  async function ignoreSemgrepFalsePositive() {
-    const action = state.fpAction;
-    if (!action?.matches.length) return;
-    const issueIds = [...$('fp-semgrep-matches').querySelectorAll('input:checked')].map(box =>
-      Number(box.value),
-    );
-    if (!issueIds.length) {
-      fpStatus('fp-semgrep-status', 'Select at least one finding to ignore.', 'warn');
-      return;
-    }
-    if (
-      !window.confirm(
-        `Ignore ${issueIds.length} Semgrep finding${issueIds.length > 1 ? 's' : ''} as false positive?`,
-      )
-    )
-      return;
-    $('fp-ignore-semgrep').disabled = true;
-    fpStatus('fp-semgrep-status', 'Updating Semgrep triage…');
-    try {
-      const result = await request('/api/semgrep/false-positive/ignore', {
-        method: 'POST',
-        body: JSON.stringify({
-          reportId: state.report.id,
-          findingId: action.finding.id,
-          target: { ...fpTarget(), deployment: action.deployment },
-          issueIds,
-          profile: $('snow-aws-profile').value.trim() || undefined,
-        }),
-      });
-      fpStatus(
-        'fp-semgrep-status',
-        `Semgrep ignored ${result.triaged} finding${result.triaged === 1 ? '' : 's'} as false positive (including the same fingerprint on other branches).`,
-        'ok',
-      );
-    } catch (error) {
-      fpStatus('fp-semgrep-status', error.message, 'warn');
-      $('fp-ignore-semgrep').disabled = false;
-    }
-  }
 
   async function chooseRepository({ add = false } = {}) {
     if (state.running) return;
@@ -1635,299 +1018,6 @@
     );
     document.dispatchEvent(new CustomEvent('threatlint:settings-section', { detail: { section } }));
     target?.scrollIntoView({ behavior: 'instant', block: 'start' });
-  }
-  // The saved connection lives in the Threatlint config (shared with the CLI); the secret never reaches the page.
-  const MASK = '••••••••••••';
-  function fillServiceNowForm() {
-    const saved = state.snowSaved || {};
-    $('snow-instance').value =
-      state.preferences.snowInstance || saved.instance || state.config.servicenow?.instance || '';
-    $('snow-client-id').value = state.credentials.snowClientId || saved.clientId || '';
-    $('snow-client-secret').value = state.credentials.snowClientSecret
-      ? state.credentials.snowClientSecret
-      : saved.hasSecret
-        ? MASK
-        : '';
-    updateSnowStatus();
-  }
-  async function loadSemgrepSettings() {
-    try {
-      state.semgrepSaved = await request('/api/semgrep/settings');
-    } catch {
-      state.semgrepSaved = null;
-    }
-    const saved = state.semgrepSaved || {};
-    $('semgrep-token').value = saved.hasToken ? MASK : '';
-    $('semgrep-status').textContent = saved.fromEnvironment
-      ? 'Available from AWS Parameter Store or the app environment for this session. The token is never shown.'
-      : saved.inKeyring
-        ? 'Saved by `threatlint semgrep login` in the OS credential store (CLI only). Enter it here to use it in the Workbench too.'
-        : saved.hasToken
-          ? `Saved in ${saved.path}${saved.deployment ? ` · deployment ${saved.deployment}` : ''}. The token is never shown.`
-          : 'Not configured.';
-  }
-  async function saveSemgrep(event) {
-    event.preventDefault();
-    $('semgrep-error').textContent = '';
-    const typed = $('semgrep-token').value.trim();
-    if (!typed || typed === MASK) {
-      toast('The saved Semgrep token is unchanged.');
-      return;
-    }
-    try {
-      state.semgrepSaved = await request('/api/semgrep/settings', {
-        method: 'POST',
-        body: JSON.stringify({ token: typed }),
-      });
-    } catch (error) {
-      $('semgrep-error').textContent = error.message;
-      return;
-    }
-    await loadSemgrepSettings();
-    toast('Semgrep token validated and saved. It is never shown again.');
-  }
-  function updateAdoFields() {
-    const shared = $('ado-auth-mode').value === 'service-account';
-    $('ado-service-account-fields').hidden = !shared;
-    $('ado-personal-fields').hidden = shared;
-    $('ado-save').textContent = shared ? 'Save service-account settings' : 'Save Azure DevOps PAT';
-    $('ado-save-note').textContent = shared
-      ? 'The service account is validated for every allowed organization before saving the reference.'
-      : 'The PAT is checked against Azure DevOps before it is saved.';
-    if (shared) $('ado-pat').value = '';
-  }
-  // The page receives credential-source metadata; the shared PAT stays in the local runner's memory.
-  async function loadAdoSettings() {
-    try {
-      state.adoSaved = await request('/api/ado/settings');
-    } catch {
-      state.adoSaved = null;
-    }
-    const orgs = state.adoSaved?.organizations || [];
-    const serviceAccount = state.adoSaved?.serviceAccount || {};
-    const shared = !!serviceAccount.parameter;
-    $('ado-auth-mode').value = shared || !state.adoSaved?.hasPat ? 'service-account' : 'personal';
-    $('ado-auth-mode').querySelector('option[value=personal]').disabled = shared;
-    $('ado-pat-parameter').value = serviceAccount.parameter || '';
-    $('ado-service-organizations').value = (
-      serviceAccount.organizations?.length
-        ? serviceAccount.organizations
-        : orgs.map(org => org.name)
-    ).join(', ');
-    $('ado-aws-profile').value = serviceAccount.profile || '';
-    $('ado-aws-region').value = serviceAccount.region || '';
-    updateAdoFields();
-    const list = $('ado-organizations');
-    list.replaceChildren();
-    for (const org of orgs) {
-      const row = el('div', 'ado-org-row');
-      row.append(
-        el('strong', '', org.name),
-        el('span', 'small subtle', ` · ${org.source}${shared ? '' : ' · PAT ••••••••'}`),
-      );
-      if (!shared)
-        row.append(
-          button('Remove', 'button secondary small-button', async () => {
-            if (!confirm(`Remove the saved PAT for ${org.name}?`)) return;
-            try {
-              state.adoSaved = await request(`/api/ado/settings/${encodeURIComponent(org.name)}`, {
-                method: 'DELETE',
-              });
-            } catch (error) {
-              $('ado-error').textContent = error.message;
-              return;
-            }
-            await loadAdoSettings();
-            toast(`Removed the PAT for ${org.name}.`);
-          }),
-        );
-      list.append(row);
-    }
-    $('ado-pat').value = '';
-    $('ado-status').textContent = shared
-      ? `AWS Parameter Store service account: ${serviceAccount.parameter}. Used for ${serviceAccount.organizations?.join(', ') || 'the configured organizations'}; personal PATs are not used. The PAT is never shown or saved locally.`
-      : orgs.length
-        ? `${orgs.length} organization${orgs.length > 1 ? 's' : ''} configured with legacy PATs. Select AWS Parameter Store to use the service account.`
-        : state.adoSaved?.hasPat
-          ? `Saved in ${state.adoSaved.source}. The PAT is never shown.`
-          : 'Not configured. Required to review AVITs.';
-  }
-  async function saveAdo(event) {
-    event.preventDefault();
-    $('ado-error').textContent = '';
-    if ($('ado-auth-mode').value === 'service-account') {
-      const body = {
-        parameter: $('ado-pat-parameter').value.trim(),
-        organizations: $('ado-service-organizations')
-          .value.split(/[\s,;]+/)
-          .filter(Boolean),
-        profile: $('ado-aws-profile').value.trim(),
-        region: $('ado-aws-region').value.trim(),
-      };
-      if (!body.parameter || !body.organizations.length) {
-        $('ado-error').textContent =
-          'Enter the service-account parameter and its allowed Azure DevOps organizations.';
-        return;
-      }
-      try {
-        await request('/api/ado/service-account', { method: 'POST', body: JSON.stringify(body) });
-      } catch (error) {
-        $('ado-error').textContent = error.message;
-        return;
-      }
-      await loadAdoSettings();
-      toast('Service account validated. Threatlint will read its PAT from AWS Parameter Store.');
-      return;
-    }
-    const pat = $('ado-pat').value.trim(),
-      organization = $('ado-organization').value.trim();
-    if (!organization) {
-      $('ado-error').textContent = 'Enter the organization this PAT is for.';
-      return;
-    }
-    if (!pat) {
-      $('ado-error').textContent = 'Enter the PAT for this organization.';
-      return;
-    }
-    try {
-      await request('/api/ado/settings', {
-        method: 'POST',
-        body: JSON.stringify({ organization, pat }),
-      });
-    } catch (error) {
-      $('ado-error').textContent = error.message;
-      return;
-    }
-    $('ado-organization').value = '';
-    await loadAdoSettings();
-    toast(`PAT for ${organization} validated and saved. It is never shown again.`);
-  }
-  // GitHub App (shared with `threatlint github login`): the page learns only which values are set.
-  async function loadGithubSettings() {
-    try {
-      state.githubSaved = await request('/api/github/settings');
-    } catch {
-      state.githubSaved = null;
-    }
-    const saved = state.githubSaved || {};
-    for (const id of ['github-app-id', 'github-installation-id', 'github-private-key-file'])
-      $(id).value = '';
-    $('github-app-id').placeholder = saved.appIdSet
-      ? 'Set (leave blank to keep)'
-      : 'App ID or client ID';
-    $('github-installation-id').placeholder = saved.installationIdSet
-      ? 'Set (leave blank to keep)'
-      : 'Installation ID';
-    $('github-private-key-file').placeholder = saved.privateKeyFileSet
-      ? 'Set (leave blank to keep)'
-      : '/path/to/your-app.private-key.pem';
-    $('github-api-url').value = saved.apiUrl || '';
-    $('github-use-app').checked = !!saved.configured;
-    $('github-app-fields').hidden = !saved.configured;
-    $('github-remove').hidden = !saved.configured;
-    $('github-status').textContent = saved.configured
-      ? `GitHub App in use${saved.fromEnvironment ? ' (environment overrides apply)' : ''}: App ID, installation ID, and private key file are set in ${saved.path}. Sources → GitHub lists the installation's repositories.`
-      : 'Not configured. GitHub uses GH_TOKEN / GITHUB_TOKEN or the GitHub CLI sign-in.';
-  }
-  async function saveGithub(event) {
-    event.preventDefault();
-    $('github-error').textContent = '';
-    if (!$('github-use-app').checked) {
-      toast('GitHub App is not enabled.');
-      return;
-    }
-    const body = {
-      appId: $('github-app-id').value.trim(),
-      installationId: $('github-installation-id').value.trim(),
-      privateKeyFile: $('github-private-key-file').value.trim(),
-      apiUrl: $('github-api-url').value.trim(),
-    };
-    let result;
-    try {
-      result = await request('/api/github/settings', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
-    } catch (error) {
-      $('github-error').textContent = error.message;
-      return;
-    }
-    await loadGithubSettings();
-    toast(
-      `GitHub App validated: ${result.repositories} repositor${result.repositories === 1 ? 'y' : 'ies'} visible. Saved; the key is never copied.`,
-    );
-  }
-  async function removeGithub() {
-    if (!confirm('Remove the saved GitHub App settings? The private key file is left in place.'))
-      return;
-    try {
-      state.githubSaved = await request('/api/github/settings', { method: 'DELETE' });
-    } catch (error) {
-      $('github-error').textContent = error.message;
-      return;
-    }
-    await loadGithubSettings();
-    toast('GitHub App settings removed.');
-  }
-  async function loadSavedServiceNow() {
-    try {
-      state.snowSaved = await request('/api/servicenow/settings');
-    } catch {
-      state.snowSaved = null;
-    }
-    if (state.snowSaved?.instance && !state.preferences.snowInstance)
-      state.preferences.snowInstance = state.snowSaved.instance;
-  }
-  function servicenowReady() {
-    const saved = state.snowSaved || {};
-    return !!(
-      (state.preferences.snowInstance || saved.instance) &&
-      (state.credentials.snowClientId || saved.clientId) &&
-      (state.credentials.snowClientSecret || saved.hasSecret)
-    );
-  }
-  function updateSnowStatus(message) {
-    $('snow-status').textContent =
-      message ||
-      (state.snowSaved?.fromEnvironment
-        ? 'Available from AWS Parameter Store or the app environment for this session. The secret is never shown.'
-        : state.snowSaved?.hasSecret
-          ? `Saved in ${state.snowSaved.path}. The secret is never shown and is sent only to your ServiceNow instance.`
-          : servicenowReady()
-            ? 'Configured for this session only. Save to keep it in the Threatlint config.'
-            : 'Not configured. Enter the instance URL, client ID, and secret once; they are saved in the Threatlint config.');
-  }
-  /** The instance must be HTTPS without credentials or a path; the server also restricts it to ServiceNow hosts. */
-  function snowInstanceUrl(value) {
-    if (!value) return '';
-    const url = new URL(value);
-    if (
-      url.protocol !== 'https:' ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash ||
-      !['', '/'].includes(url.pathname)
-    )
-      throw new Error('Invalid instance');
-    return url.origin;
-  }
-  async function readSnowParameters() {
-    $('snow-read-parameters').disabled = true;
-    updateSnowStatus('Reading Parameter Store with your AWS CLI session…');
-    try {
-      const values = await request('/api/servicenow/parameter-store', {
-        method: 'POST',
-        body: JSON.stringify({ profile: $('snow-aws-profile').value.trim() || undefined }),
-      });
-      $('snow-client-id').value = values.clientId;
-      $('snow-client-secret').value = values.clientSecret;
-      updateSnowStatus('Loaded from Parameter Store. Click Save ServiceNow settings to keep them.');
-    } catch (error) {
-      updateSnowStatus(error.message);
-    } finally {
-      $('snow-read-parameters').disabled = false;
-    }
   }
   function updateSettingsFields(provider) {
     const local = provider === 'lmstudio',
@@ -2187,48 +1277,6 @@
       toast(`Saved model preferences could not be restored: ${error.message}`, true);
     }
   }
-  async function saveServiceNow(event) {
-    event.preventDefault();
-    $('servicenow-error').textContent = '';
-    let snowInstance;
-    try {
-      snowInstance = snowInstanceUrl($('snow-instance').value.trim());
-    } catch {
-      $('servicenow-error').textContent =
-        'Use the HTTPS ServiceNow instance URL, e.g. https://<instance>.service-now.com';
-      return;
-    }
-    const snowClientId = $('snow-client-id').value.trim(),
-      typed = $('snow-client-secret').value.trim();
-    // The masked placeholder means "keep the saved secret".
-    const snowClientSecret = typed === MASK ? '' : typed;
-    const hasSecret = !!snowClientSecret || (typed === MASK && state.snowSaved?.hasSecret);
-    if ((snowClientId || hasSecret) && !(snowInstance && snowClientId && hasSecret)) {
-      $('servicenow-error').textContent =
-        'ServiceNow needs the instance URL, client ID, and client secret together.';
-      return;
-    }
-    try {
-      state.snowSaved = await request('/api/servicenow/settings', {
-        method: 'POST',
-        body: JSON.stringify({
-          instance: snowInstance,
-          clientId: snowClientId,
-          clientSecret: snowClientSecret || undefined,
-        }),
-      });
-    } catch (error) {
-      $('servicenow-error').textContent = error.message;
-      return;
-    }
-    state.preferences.snowInstance = snowInstance;
-    // The server now holds the credentials; requests send blanks and it fills them in.
-    state.credentials.snowClientId = '';
-    state.credentials.snowClientSecret = '';
-    cachePreferences();
-    fillServiceNowForm();
-    toast('ServiceNow settings saved to the Threatlint config. The secret is never shown again.');
-  }
   // The dropdown is the normal path; the manual field remains for IDs a list omits. Selecting one fills the other.
   function fillModelSelect(models, selected) {
     const select = $('model-select');
@@ -2358,9 +1406,7 @@
         : 'Completed reports remain available. Incomplete reviews are not saved as final reports.';
     const logKind = { complete: 'success', error: 'error' }[result] || '';
     log(label, logKind);
-    renderPipeline();
-    renderPresets();
-    renderAgents();
+    renderPipelineViews();
     refreshReports().catch(error => toast(error.message, true));
     refreshSessions().catch(() => {});
   }
@@ -2891,25 +1937,27 @@
       finishRun('error');
       toast(error.message, true);
     }
-    renderPipeline();
-    renderPresets();
-    renderAgents();
+    renderPipelineViews();
   }
 
   function wireEvents() {
+    wireShell();
+    wireWorkspace();
+    wirePipeline();
+    wireModelSettings();
+    wireIntegrationSettings();
+    wireTriageBatch();
+    wireFalsePositiveActions();
+    wireReportReader();
+    wireInboundEvents();
+  }
+  /** Navigation, toasts from other views, and closing dialogs. */
+  function wireShell() {
     for (const item of document.querySelectorAll('[data-view]'))
       item.addEventListener('click', () => showView(item.dataset.view));
-    document.addEventListener('threatlint:scanimport-job', event => {
-      if (event.detail?.status === 'done') {
-        void refreshSessions();
-        if (event.detail.sessionId === state.session?.id) void refreshReports();
-      }
-    });
     document.addEventListener('threatlint:toast', event =>
       toast(event.detail.message, !!event.detail.error),
     );
-    document.addEventListener('threatlint:design-inputs', updateRunControls);
-    $('pipeline-execution-mode').addEventListener('change', updateRunControls);
     for (const item of document.querySelectorAll('[data-go-view]'))
       item.addEventListener('click', () => showView(item.dataset.goView));
     for (const close of document.querySelectorAll('.close-dialog'))
@@ -2927,6 +1975,15 @@
             dialog.close();
         }
       });
+  }
+  /** Choosing, browsing and refreshing repositories and workspaces. */
+  function wireWorkspace() {
+    document.addEventListener('threatlint:scanimport-job', event => {
+      if (event.detail?.status === 'done') {
+        void refreshSessions();
+        if (event.detail.sessionId === state.session?.id) void refreshReports();
+      }
+    });
     $('choose-repo').addEventListener('click', () => chooseRepository());
     $('repository-dialog').addEventListener('close', () => {
       state.repositoryAdd = false;
@@ -2951,31 +2008,66 @@
     $('refresh-sessions').addEventListener('click', () =>
       refreshSessions().catch(error => toast(error.message, true)),
     );
-    $('refresh-reports').addEventListener('click', () =>
-      refreshReports().catch(error => toast(error.message, true)),
-    );
+    $('onboarding-repo').addEventListener('click', chooseRepository);
+    desktop?.onChooseRepository?.(chooseRepository);
+  }
+  /** The pipeline, its attachment, the agent and skill lists, and running a review. */
+  function wirePipeline() {
+    document.addEventListener('threatlint:design-inputs', updateRunControls);
+    $('pipeline-execution-mode').addEventListener('change', updateRunControls);
+    $('attach-findings').addEventListener('click', chooseFindings);
+    $('findings-file').addEventListener('change', async event => {
+      const file = event.target.files[0];
+      if (!file) return;
+      try {
+        if (file.size > 5 * 1024 * 1024) throw new Error('The attachment exceeds 5 MB.');
+        setAttachment({ name: file.name, content: await file.text() });
+      } catch (error) {
+        toast(error.message, true);
+      }
+      event.target.value = '';
+    });
+    $('remove-attachment').addEventListener('click', () => {
+      state.attachment = null;
+      $('attachment-name').textContent = 'SARIF, JSON, Markdown, or text · up to 5 MB';
+      $('attachment-name').title = '';
+      $('remove-attachment').classList.add('hidden');
+    });
+    $('browse-agents').addEventListener('click', () => showView('agents'));
+    $('clear-pipeline').addEventListener('click', () => {
+      if (state.running) return;
+      choosePipeline([], '');
+    });
+    $('agent-search').addEventListener('input', renderAgents);
+    $('agent-category').addEventListener('change', renderAgents);
+    $('skill-search').addEventListener('input', renderSkills);
+    let starting = false;
+    $('start-run').addEventListener('click', () => {
+      if (starting) return;
+      starting = true;
+      startRun()
+        .catch(error => toast(error.message, true))
+        .finally(() => {
+          starting = false;
+        });
+    });
+    $('cancel-run').addEventListener('click', () => {
+      if (state.running && state.connected) {
+        state.ws.send(JSON.stringify({ action: 'cancel' }));
+        $('activity-detail').textContent = 'Stopping the current model request…';
+      }
+    });
+    $('clear-activity').addEventListener('click', () => {
+      activity().clear();
+      if (!state.running) {
+        $('activity-log').classList.add('hidden');
+        $('activity-empty').classList.remove('hidden');
+      }
+    });
+  }
+  /** The Settings page: its sections and the model form. */
+  function wireModelSettings() {
     $('configure-provider').addEventListener('click', showSettings);
-    $('servicenow-form').addEventListener('submit', saveServiceNow);
-    $('fpreview-form').addEventListener('submit', startAvitBatch);
-    $('fpreview-cancel').addEventListener('click', () => {
-      if (state.ws?.readyState === 1) {
-        $('fpreview-cancel').disabled = true;
-        state.ws.send(JSON.stringify({ action: 'avit_batch_cancel' }));
-      }
-    });
-    document.addEventListener('threatlint:view', event => {
-      if (event.detail.view === 'fpreview') {
-        void loadSemgrepSettings().then(updateFpreviewSetup);
-      }
-    });
-    $('semgrep-form').addEventListener('submit', saveSemgrep);
-    $('ado-form').addEventListener('submit', saveAdo);
-    $('ado-auth-mode').addEventListener('change', updateAdoFields);
-    $('github-form').addEventListener('submit', saveGithub);
-    $('github-remove').addEventListener('click', removeGithub);
-    $('github-use-app').addEventListener('change', () => {
-      $('github-app-fields').hidden = !$('github-use-app').checked;
-    });
     for (const link of document.querySelectorAll('.settings-nav a'))
       link.addEventListener('click', event => {
         event.preventDefault();
@@ -3009,98 +2101,28 @@
         $('api-key').value = state.credentials[settingsProvider] || '';
         updateSettingsFields(settingsProvider);
       });
-    $('snow-read-parameters').addEventListener('click', readSnowParameters);
-    $('fp-close-avit').addEventListener('click', closeAvitFalsePositive);
-    $('fp-semgrep-find').addEventListener('click', findSemgrepMatches);
-    $('fp-ignore-semgrep').addEventListener('click', ignoreSemgrepFalsePositive);
-    $('fp-action-form').addEventListener('submit', event => event.preventDefault());
-    for (const id of [
-      'fp-semgrep-rule',
-      'fp-semgrep-repo',
-      'fp-semgrep-path',
-      'fp-semgrep-line',
-      'fp-semgrep-deployment',
-    ])
-      $(id).addEventListener('input', () => {
-        $('fp-ignore-semgrep').disabled = true;
-      });
     $('model-url').addEventListener('input', () => {
       updateSettingsFields('lmstudio');
     });
-    $('attach-findings').addEventListener('click', chooseFindings);
-    $('findings-file').addEventListener('change', async event => {
-      const file = event.target.files[0];
-      if (!file) return;
-      try {
-        if (file.size > 5 * 1024 * 1024) throw new Error('The attachment exceeds 5 MB.');
-        setAttachment({ name: file.name, content: await file.text() });
-      } catch (error) {
-        toast(error.message, true);
-      }
-      event.target.value = '';
-    });
-    $('remove-attachment').addEventListener('click', () => {
-      state.attachment = null;
-      $('attachment-name').textContent = 'SARIF, JSON, Markdown, or text · up to 5 MB';
-      $('attachment-name').title = '';
-      $('remove-attachment').classList.add('hidden');
-    });
-    $('browse-agents').addEventListener('click', () => showView('agents'));
-    $('clear-pipeline').addEventListener('click', () => {
-      if (state.running) return;
-      state.pipeline = [];
-      state.statuses = {};
-      state.preset = '';
-      renderPipeline();
-      renderPresets();
-      renderAgents();
-    });
-    $('agent-search').addEventListener('input', renderAgents);
-    $('agent-category').addEventListener('change', renderAgents);
-    $('skill-search').addEventListener('input', renderSkills);
-    let starting = false;
-    $('start-run').addEventListener('click', () => {
-      if (starting) return;
-      starting = true;
-      startRun()
-        .catch(error => toast(error.message, true))
-        .finally(() => {
-          starting = false;
-        });
-    });
-    $('cancel-run').addEventListener('click', () => {
-      if (state.running && state.connected) {
-        state.ws.send(JSON.stringify({ action: 'cancel' }));
-        $('activity-detail').textContent = 'Stopping the current model request…';
-      }
-    });
-    $('clear-activity').addEventListener('click', () => {
-      activity().clear();
-      if (!state.running) {
-        $('activity-log').classList.add('hidden');
-        $('activity-empty').classList.remove('hidden');
-      }
-    });
-    $('preview-example').addEventListener('click', openExample);
-    $('reports-example').addEventListener('click', openExample);
-    $('report-tab-full').addEventListener('click', () => selectReportTab('full'));
-    $('report-tab-findings').addEventListener('click', () => selectReportTab('findings'));
-    $('report-ask').addEventListener('click', () =>
-      askAbout(
-        { type: 'report', reportId: state.report.id, label: `${state.report.label} report` },
-        'What should I fix first in this report, and why?',
-      ),
-    );
-    $('report-attach-review').addEventListener('click', () =>
-      document.dispatchEvent(
-        new CustomEvent('threatlint:attach-review-servicenow', { detail: state.report }),
-      ),
-    );
-    $('onboarding-repo').addEventListener('click', chooseRepository);
     $('onboarding-model').addEventListener('click', showSettings);
-    $('severity-filter').addEventListener('change', renderFindings);
-    $('disposition-filter').addEventListener('change', renderFindings);
-    desktop?.onChooseRepository?.(chooseRepository);
+  }
+  /** Finding triage (the AVIT batch): its form, stopping it, and its setup check on view. */
+  function wireTriageBatch() {
+    $('fpreview-form').addEventListener('submit', startAvitBatch);
+    $('fpreview-cancel').addEventListener('click', () => {
+      if (state.ws?.readyState === 1) {
+        $('fpreview-cancel').disabled = true;
+        state.ws.send(JSON.stringify({ action: 'avit_batch_cancel' }));
+      }
+    });
+    document.addEventListener('threatlint:view', event => {
+      if (event.detail.view === 'fpreview') {
+        void loadSemgrepSettings().then(updateFpreviewSetup);
+      }
+    });
+  }
+  /** Handoffs and requests from other views, page exit and the open-repository shortcut. */
+  function wireInboundEvents() {
     // Handoffs from the Sources and Runtime views share the same workspace and pipeline.
     document.addEventListener('threatlint:workspace', event => {
       if (state.running) {
@@ -3118,12 +2140,7 @@
     document.addEventListener('threatlint:runtime-evidence', event => {
       // A refused attachment changes nothing else: no pipeline, preset or view switch.
       if (state.running || !setAttachment(event.detail)) return;
-      state.pipeline = ['appsec-runtime-reviewer'];
-      state.statuses = {};
-      state.preset = 'runtime';
-      renderPipeline();
-      renderPresets();
-      renderAgents();
+      choosePipeline(['appsec-runtime-reviewer'], 'runtime');
       showView('workbench');
       if (!state.session)
         toast(
@@ -3144,12 +2161,7 @@
         toast('Choose an available specialist.', true);
         return;
       }
-      state.pipeline = [...new Set(agents)];
-      state.statuses = {};
-      state.preset = '';
-      renderPipeline();
-      renderPresets();
-      renderAgents();
+      choosePipeline([...new Set(agents)], '');
       showView('workbench');
       $('pipeline-title').scrollIntoView({ block: 'start' });
       $('target').focus({ preventScroll: true });
@@ -3195,40 +2207,6 @@
         loadSettingsForm();
       } catch {
         toast('Credentials loaded; reopen Settings to refresh connection status.', true);
-      }
-    });
-    $('report-resolve-selected').addEventListener('click', async () => {
-      if (state.running || !state.reportSelections?.length) return;
-      const report = state.report,
-        findingIds = [...state.reportSelections],
-        sessionId = report.sessionId || state.session?.id;
-      const control = $('report-resolve-selected');
-      control.disabled = true;
-      try {
-        if (sessionId !== state.session?.id) await openSession({ id: sessionId });
-        const result = await request('/api/intelligence/sync', {
-          method: 'POST',
-          body: JSON.stringify({ sessionId }),
-        });
-        const selected = result.overview.revisionFindings.filter(
-          item =>
-            item.provenance.sourceId === report.id && findingIds.includes(item.sourceFindingId),
-        );
-        if (selected.length !== findingIds.length)
-          throw new Error(
-            'Some selected findings could not be imported into the evidence ledger. Refresh the report and retry.',
-          );
-        $('report-dialog').close();
-        showView('intelligence');
-        document.dispatchEvent(
-          new CustomEvent('threatlint:resolve-selection', {
-            detail: { session: state.session, overview: result.overview, findings: selected },
-          }),
-        );
-      } catch (error) {
-        toast(error.message, true);
-      } finally {
-        control.disabled = false;
       }
     });
     // Other views (e.g. Triage a scan report) open a saved report in Findings, switching to its workspace when idle.
@@ -3294,8 +2272,8 @@
       /* durable model settings also work when browser storage is unavailable */
     }
     try {
-      if (preferencesStorage !== localStorage)
-        for (const key of legacyKeys) localStorage.removeItem(key);
+      if (preferencesStorage !== env.localStorage)
+        for (const key of legacyKeys) env.localStorage.removeItem(key);
     } catch {
       /* durable model settings also work when browser storage is unavailable */
     }
@@ -3368,5 +2346,67 @@
     }
     showView(location.hash.slice(1) || 'workbench');
   }
-  initialize().catch(error => toast(`Workbench initialization failed: ${error.message}`, true));
-})();
+  function start() {
+    initialize().catch(error => toast(`Workbench initialization failed: ${error.message}`, true));
+  }
+
+  // The slices in their own scripts (workbench-*.js), created after every constant above; each
+  // factory receives env and, listed in the call, the shell names it needs.
+  const {
+    fillServiceNowForm,
+    loadSemgrepSettings,
+    loadAdoSettings,
+    loadGithubSettings,
+    loadSavedServiceNow,
+    servicenowReady,
+    wireIntegrationSettings,
+  } = window.ThreatlintWorkbenchIntegrationSettings.createIntegrationSettings(env, {
+    $,
+    state,
+    request,
+    toast,
+    button,
+    cachePreferences,
+  });
+  const { tuneSourceScanner, openFalsePositiveActions, wireFalsePositiveActions } =
+    window.ThreatlintWorkbenchFalsePositives.createFalsePositives(env, {
+      $,
+      state,
+      request,
+      toast,
+      repoName,
+      servicenowReady,
+    });
+  const { refreshReports, renderReports, openReportUrl, wireReportReader } =
+    window.ThreatlintWorkbenchReports.createReports(env, {
+      $,
+      state,
+      profile,
+      button,
+      toast,
+      request,
+      agentById,
+      formatTime,
+      showView,
+      openSession,
+      refreshSessions,
+      setAttachment,
+      choosePipeline,
+      publishContext,
+      FP_REVIEWER,
+      tuneSourceScanner,
+      openFalsePositiveActions,
+    });
+
+  return {
+    start,
+    state,
+    publishContext,
+    saveSettings,
+    startRun,
+    startAvitBatch,
+    handleEvent,
+    fpreviewRunning,
+    showView,
+  };
+});

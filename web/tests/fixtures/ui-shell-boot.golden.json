@@ -1,0 +1,321 @@
+{
+  "requests": [
+    "GET /api/model-preferences",
+    "GET /api/agents",
+    "GET /api/skills",
+    "GET /api/config",
+    "GET /api/servicenow/settings",
+    "GET /api/sessions",
+    "GET /api/session/s1",
+    "GET /api/session/s1/reports",
+    "WS ws://workbench.test/"
+  ],
+  "listeners": {
+    "button.nav-item:0 click": [
+      ""
+    ],
+    "button.nav-item:1 click": [
+      ""
+    ],
+    "document threatlint:scanimport-job": [
+      ""
+    ],
+    "document threatlint:toast": [
+      ""
+    ],
+    "document threatlint:design-inputs": [
+      "updateRunControls"
+    ],
+    "#pipeline-execution-mode change": [
+      "updateRunControls"
+    ],
+    "button.workflow-card:0 click": [
+      ""
+    ],
+    "button.icon-button.close-dialog:0 click": [
+      ""
+    ],
+    "button.icon-button.close-dialog:1 click": [
+      ""
+    ],
+    "#management-connection-dialog click": [
+      ""
+    ],
+    "#management-ticket-dialog click": [
+      ""
+    ],
+    "#management-import-dialog click": [
+      ""
+    ],
+    "#repository-dialog click": [
+      ""
+    ],
+    "#detail-dialog click": [
+      ""
+    ],
+    "#report-dialog click": [
+      ""
+    ],
+    "#fp-action-dialog click": [
+      ""
+    ],
+    "#scanner-post-dialog click": [
+      ""
+    ],
+    "#scanimport-snow-dialog click": [
+      ""
+    ],
+    "#video-dialog click": [
+      ""
+    ],
+    "#choose-repo click": [
+      ""
+    ],
+    "#repository-dialog close": [
+      ""
+    ],
+    "#repository-form submit": [
+      ""
+    ],
+    "#browse-repository click": [
+      ""
+    ],
+    "#refresh-sessions click": [
+      ""
+    ],
+    "#refresh-reports click": [
+      ""
+    ],
+    "#configure-provider click": [
+      "showSettings"
+    ],
+    "#servicenow-form submit": [
+      "saveServiceNow"
+    ],
+    "#fpreview-form submit": [
+      "startAvitBatch"
+    ],
+    "#fpreview-cancel click": [
+      ""
+    ],
+    "document threatlint:view": [
+      ""
+    ],
+    "#semgrep-form submit": [
+      "saveSemgrep"
+    ],
+    "#ado-form submit": [
+      "saveAdo"
+    ],
+    "#ado-auth-mode change": [
+      "updateAdoFields"
+    ],
+    "#github-form submit": [
+      "saveGithub"
+    ],
+    "#github-remove click": [
+      "removeGithub"
+    ],
+    "#github-use-app change": [
+      ""
+    ],
+    "a:0 click": [
+      ""
+    ],
+    "#settings-form submit": [
+      "saveSettings"
+    ],
+    "#api-key input": [
+      ""
+    ],
+    "#model-select change": [
+      ""
+    ],
+    "#model-id change": [
+      ""
+    ],
+    "#discover-models click": [
+      "discoverModels"
+    ],
+    "input[name=provider]:0 change": [
+      ""
+    ],
+    "input[name=provider]:1 change": [
+      ""
+    ],
+    "input[name=provider]:2 change": [
+      ""
+    ],
+    "input[name=provider]:3 change": [
+      ""
+    ],
+    "input[name=provider]:4 change": [
+      ""
+    ],
+    "input[name=provider]:5 change": [
+      ""
+    ],
+    "input[name=provider]:6 change": [
+      ""
+    ],
+    "input[name=provider]:7 change": [
+      ""
+    ],
+    "input[name=provider]:8 change": [
+      ""
+    ],
+    "input[name=provider]:9 change": [
+      ""
+    ],
+    "#snow-read-parameters click": [
+      "readSnowParameters"
+    ],
+    "#fp-close-avit click": [
+      "closeAvitFalsePositive"
+    ],
+    "#fp-semgrep-find click": [
+      "findSemgrepMatches"
+    ],
+    "#fp-ignore-semgrep click": [
+      "ignoreSemgrepFalsePositive"
+    ],
+    "#fp-action-form submit": [
+      ""
+    ],
+    "#fp-semgrep-rule input": [
+      ""
+    ],
+    "#fp-semgrep-repo input": [
+      ""
+    ],
+    "#fp-semgrep-path input": [
+      ""
+    ],
+    "#fp-semgrep-line input": [
+      ""
+    ],
+    "#fp-semgrep-deployment input": [
+      ""
+    ],
+    "#model-url input": [
+      ""
+    ],
+    "#attach-findings click": [
+      "chooseFindings"
+    ],
+    "#findings-file change": [
+      ""
+    ],
+    "#remove-attachment click": [
+      ""
+    ],
+    "#browse-agents click": [
+      ""
+    ],
+    "#clear-pipeline click": [
+      ""
+    ],
+    "#agent-search input": [
+      "renderAgents"
+    ],
+    "#agent-category change": [
+      "renderAgents"
+    ],
+    "#skill-search input": [
+      "renderSkills"
+    ],
+    "#start-run click": [
+      ""
+    ],
+    "#cancel-run click": [
+      ""
+    ],
+    "#clear-activity click": [
+      ""
+    ],
+    "#preview-example click": [
+      "openExample"
+    ],
+    "#reports-example click": [
+      "openExample"
+    ],
+    "#report-tab-full click": [
+      ""
+    ],
+    "#report-tab-findings click": [
+      ""
+    ],
+    "#report-ask click": [
+      ""
+    ],
+    "#report-attach-review click": [
+      ""
+    ],
+    "#onboarding-repo click": [
+      "chooseRepository"
+    ],
+    "#onboarding-model click": [
+      "showSettings"
+    ],
+    "#severity-filter change": [
+      "renderFindings"
+    ],
+    "#disposition-filter change": [
+      "renderFindings"
+    ],
+    "document threatlint:workspace": [
+      ""
+    ],
+    "document threatlint:runtime-evidence": [
+      ""
+    ],
+    "document threatlint:configure-review": [
+      ""
+    ],
+    "document threatlint:navigate": [
+      ""
+    ],
+    "document threatlint:review-targets": [
+      ""
+    ],
+    "document threatlint:choose-repository": [
+      ""
+    ],
+    "document threatlint:settings-open": [
+      ""
+    ],
+    "document threatlint:credentials-loaded": [
+      ""
+    ],
+    "#report-resolve-selected click": [
+      ""
+    ],
+    "document threatlint:open-report": [
+      ""
+    ],
+    "document threatlint:asked": [
+      ""
+    ],
+    "document threatlint:request-context": [
+      "publishContext"
+    ],
+    "window beforeunload": [
+      ""
+    ],
+    "document keydown": [
+      ""
+    ],
+    "socket open": [
+      ""
+    ],
+    "socket message": [
+      ""
+    ],
+    "socket close": [
+      ""
+    ],
+    "socket error": [
+      ""
+    ]
+  }
+}

@@ -242,6 +242,74 @@ function allPages(indexHtml) {
     styles: ['body', ...TONE_SPECIMEN_SELECTORS],
     textMarkers: [],
   });
+  // What the Workbench shell's report library, reader, false-positive dialog and Finding triage
+  // setup check draw (the code the app.js split moves into workbench-*.js), on local-findings.
+  const findings = (name, path, actions, extra) => ({
+    name,
+    profile: 'local',
+    fixtures: 'local-findings',
+    csp: 'workbench',
+    path,
+    actions,
+    styles: [...workbenchSelectors(path.slice(2)), ...extra],
+    textMarkers: [TEXT_MARKER],
+  });
+  // The sidebar's bottom bar covers the workspace list at some widths, so this click is dispatched.
+  const openWorkspace = { dispatch: '#session-list .session-button' };
+  const readSaved = { click: '#report-list .report-card .button.primary' };
+  const findingsTab = { click: '#report-tab-findings' };
+  const READER = [
+    '#report-dialog',
+    '#report-reader-title',
+    '#report-quality',
+    '#report-markdown',
+    '#report-findings .finding-card',
+    '#report-findings .finding-card-actions .button',
+    '#report-findings .disposition-badge',
+  ];
+  pages.push(
+    findings(
+      'local #reports list',
+      '/#reports',
+      [openWorkspace],
+      [
+        '#report-list .report-card',
+        '#report-list .report-card h3',
+        '#report-list .report-card-status',
+        '#report-list .report-card .button',
+      ],
+    ),
+    findings('local #reports example reader', '/#reports', [{ click: '#reports-example' }], READER),
+    findings(
+      'local #reports example findings',
+      '/#reports',
+      [{ click: '#reports-example' }, findingsTab],
+      READER,
+    ),
+    findings(
+      'local #reports saved findings',
+      '/#reports',
+      [openWorkspace, readSaved, findingsTab],
+      READER,
+    ),
+    findings(
+      'local #reports false-positive dialog',
+      '/#reports',
+      [
+        openWorkspace,
+        readSaved,
+        findingsTab,
+        { click: '#report-findings button:has-text("Close FP & tune Semgrep")' },
+      ],
+      ['#fp-action-dialog', '#fp-action-title', '#fp-snow-status', '#fp-semgrep-rule'],
+    ),
+    findings(
+      'local #fpreview setup checklist',
+      '/#fpreview',
+      [],
+      ['#fpreview-setup', '#fpreview-setup li', '#fpreview-setup a'],
+    ),
+  );
   const login = (name, fixtures, path) => ({
     name,
     profile: 'login',

@@ -152,10 +152,26 @@ module.exports = [
     // These scripts also export themselves to the Node tests behind a typeof module guard.
     files: [
       'web/public/activity-log.js',
+      'web/public/app.js',
       'web/public/platform-controls.js',
       'web/public/poller-pager.js',
     ],
     languageOptions: { globals: { module: 'writable' } },
+  },
+  {
+    // The Workbench shell modules take every page capability from env or from app.js's shell, so
+    // no-undef proves each module's dependency list: no browser global but window (for its one
+    // registration, which ui-workbench-architecture checks) and CustomEvent, URL and Blob.
+    files: ['web/public/workbench-*.js'],
+    languageOptions: {
+      globals: {
+        ...Object.fromEntries(Object.keys(globals.browser).map(name => [name, 'off'])),
+        window: 'readonly',
+        CustomEvent: 'readonly',
+        URL: 'readonly',
+        Blob: 'readonly',
+      },
+    },
   },
   {
     // Node files whose callbacks run in a browser page (Playwright page.evaluate) or a renderer.
