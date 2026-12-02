@@ -11,7 +11,8 @@
  *   URL parser's normalized href, or '' when refused.
  * - plain: the same, and also no query and no fragment (operations.js repository links).
  * - avit: the href fpreview-run.js gives an AVIT record URL when the instance is AVIT_INSTANCE
- *   (relative values resolve against it; the path must be /nav_to.do), or '' when refused.
+ *   (relative values resolve against it and must stay on its origin; an absolute https URL may
+ *   name another host; the path must be /nav_to.do), or '' when refused.
  * - report and chat: whether the kernel's Markdown link pass keeps the href of an anchor that
  *   arrives with this value (the raw attribute text: these rows pin the predicate; the fake DOM
  *   does not decode character references, tabs or new lines the way a browser does, which the
@@ -99,63 +100,63 @@ const HOSTILE_URLS = Object.freeze(
       value: '//evil.example/nav_to.do',
       https: '',
       plain: '',
-      avit: 'https://evil.example/nav_to.do',
+      avit: '',
     },
     {
       name: 'slash and backslash',
       value: `/${BACKSLASH}evil.example/nav_to.do`,
       https: '',
       plain: '',
-      avit: 'https://evil.example/nav_to.do',
+      avit: '',
     },
     {
       name: 'slash, tab, slash',
       value: `/${TAB}/evil.example/nav_to.do`,
       https: '',
       plain: '',
-      avit: 'https://evil.example/nav_to.do',
+      avit: '',
     },
     {
       name: 'a tab before two slashes',
       value: `${TAB}//evil.example/nav_to.do`,
       https: '',
       plain: '',
-      avit: 'https://evil.example/nav_to.do',
+      avit: '',
     },
     {
       name: 'slash, new line, slash',
       value: `/${NEWLINE}/evil.example/nav_to.do`,
       https: '',
       plain: '',
-      avit: 'https://evil.example/nav_to.do',
+      avit: '',
     },
     {
       name: 'backslash and slash',
       value: `${BACKSLASH}/evil.example/nav_to.do`,
       https: '',
       plain: '',
-      avit: 'https://evil.example/nav_to.do',
+      avit: '',
     },
     {
       name: 'two backslashes',
       value: `${BACKSLASH}${BACKSLASH}evil.example${BACKSLASH}nav_to.do`,
       https: '',
       plain: '',
-      avit: 'https://evil.example/nav_to.do',
+      avit: '',
     },
     {
       name: 'slash, backslash, slash',
       value: `/${BACKSLASH}/evil.example/nav_to.do`,
       https: '',
       plain: '',
-      avit: 'https://evil.example/nav_to.do',
+      avit: '',
     },
     {
       name: 'three slashes',
       value: '///evil.example/nav_to.do',
       https: '',
       plain: '',
-      avit: 'https://evil.example/nav_to.do',
+      avit: '',
     },
     // An encoded slash or backslash is part of the path: it never names a host.
     {

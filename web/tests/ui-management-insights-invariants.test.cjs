@@ -172,8 +172,8 @@ describe('Feature: AVIT record links in the false-positive run view', () => {
     },
   );
 
-  // Pinned as it is today: a protocol-relative or slash-backslash record URL resolves against the
-  // instance to another host, which the any-host rule above then accepts.
+  // A relative record URL must stay on the instance: a protocol-relative or slash-backslash one,
+  // in any spelling the URL parser reads as a host, is refused. Absolute URLs keep the rule above.
   it(
     'Scenario: Given every row of the hostile-URL table as the record URL of an item event ' +
       'with the instance set, when linked, then the AVIT links to exactly the href the avit ' +

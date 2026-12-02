@@ -70,6 +70,16 @@
       : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   };
   const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+  /** Whether value parses as a URL on its own, with no base: it starts with its own scheme. */
+  function absoluteUrl(value) {
+    if (!value) return false;
+    try {
+      new URL(value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   /** The bucket for a final event when an older runner sent no `result`. */
   function resultOf(event) {
     if (event.result && RESULTS.includes(event.result)) return event.result;
@@ -220,6 +230,10 @@
             `/nav_to.do?uri=${encodeURIComponent(`sn_vul_app_vulnerable_item.do?sysparm_query=number=${id}`)}`,
           instance || undefined,
         );
+        // A value that is not itself an absolute URL is a reference relative to the instance and
+        // must stay on it (//host, /\host and their tab and backslash spellings name another
+        // host). A full https URL to another host is still accepted, as a saved report keeps it.
+        if (!absoluteUrl(recordUrl) && url.origin !== new URL(instance).origin) return;
         if (
           url.protocol !== 'https:' ||
           url.username ||
