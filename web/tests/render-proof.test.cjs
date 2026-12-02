@@ -100,6 +100,34 @@ describe('Feature: the rendering proof reads a baseline only from an explicit co
     );
   });
 
+  it('Scenario: Given a stand-in git that refuses the checkout for its ownership when a commit is read then the error says the proof runs git without the global configuration and names --base-dir and --head-dir, and another git failure keeps its message', () => {
+    const failing = stderr => () => {
+      const error = new Error('Command failed: git rev-parse');
+      error.stderr = Buffer.from(stderr);
+      throw error;
+    };
+    const ownership = failing(
+      "fatal: detected dubious ownership in repository at '/srv/repo'\n" +
+        'To add an exception for this directory, call:\n' +
+        '    git config --global --add safe.directory /srv/repo\n',
+    );
+    assert.throws(
+      () => site.readRevision({ rev: 'abc123', root: '/srv/repo', git: ownership }),
+      error =>
+        error instanceof site.BaselineUnreadable &&
+        error.message.startsWith("The baseline commit 'abc123' cannot be read: git refuses") &&
+        /runs git without your global git configuration/.test(error.message) &&
+        /safe\.directory/.test(error.message) &&
+        /--base-dir/.test(error.message) &&
+        /--head-dir/.test(error.message),
+    );
+    const missing = failing('fatal: Needed a single revision\n');
+    assert.throws(
+      () => site.readRevision({ rev: 'HEAD~1', root: '/srv/repo', git: missing }),
+      /The baseline commit 'HEAD~1' cannot be read: git does not have it here/,
+    );
+  });
+
   it('Scenario: Given a folder when it is read then every file is read, and a missing folder or one without index.html is refused by name', t => {
     const folder = temporary(t, 'render-proof-folder-');
     write(folder, { 'index.html': 'i', 'media/a.png': PNG_BYTES });
