@@ -11,9 +11,10 @@
  *   file the page loads (/vendor/purify.js).
  * - purifyStandIn(): sanitize(html, config) with DOMPurify's attribute rules, in DOMPurify's order:
  *   the value is trimmed, SANITIZE_NAMED_PROPS prefixes an id or a name with user-content-, then
- *   FORBID_ATTR, then SANITIZE_DOM removes an id or a name whose value is a property of document or
- *   of a form element (CLOBBERING_NAMES holds the ones the tests use), then the profile's attribute
- *   allowlist with data-* and aria-* allowed. A tag outside the allowlist or in FORBID_TAGS is
+ *   FORBID_ATTR, then for on any element but label and output (DOMPurify's patch-linkage rule),
+ *   then SANITIZE_DOM removes an id or a name whose value is a property of document or of a form
+ *   element (CLOBBERING_NAMES holds the ones the tests use), then the profile's attribute
+ *   allowlist with data-* allowed, and aria-* unless ALLOW_ARIA_ATTR is false. A tag outside the allowlist or in FORBID_TAGS is
  *   removed and its content kept, as DOMPurify's KEEP_CONTENT does, except the elements whose
  *   content DOMPurify drops with them. URL values are not judged here: the kernel's link pass and
  *   the hostile-URL table cover them, and the rendering proof runs the real DOMPurify in Chromium.
@@ -156,7 +157,7 @@ function toFake(document, nodes, parent) {
   return parent;
 }
 
-function keptAttributes(attributes, config, allowed) {
+function keptAttributes(tag, attributes, config, allowed) {
   const kept = [];
   for (const [name, raw] of attributes) {
     let value = raw.trim();
@@ -165,8 +166,11 @@ function keptAttributes(attributes, config, allowed) {
       value = `${NAMED_PROPS_PREFIX}${value}`;
     }
     if ((config.FORBID_ATTR || []).includes(name)) continue;
+    // Patch linkage (SAFE_FOR_XML, on by default): for is dropped except on label and output.
+    if (name === 'for' && tag !== 'label' && tag !== 'output') continue;
     if (config.SANITIZE_DOM !== false && named && CLOBBERING_NAMES.includes(value)) continue;
-    if (!allowed.has(name) && !/^data-[\w.-]+$/.test(name) && !/^aria-[\w-]+$/.test(name)) continue;
+    const aria = config.ALLOW_ARIA_ATTR !== false && /^aria-[\w-]+$/.test(name);
+    if (!allowed.has(name) && !/^data-[\w.-]+$/.test(name) && !aria) continue;
     kept.push([name, value]);
   }
   return kept;
@@ -187,7 +191,7 @@ function sanitizeNodes(nodes, config, lists) {
     }
     out.push({
       tag: node.tag,
-      attributes: keptAttributes(node.attributes, config, lists.attributes),
+      attributes: keptAttributes(node.tag, node.attributes, config, lists.attributes),
       children: sanitizeNodes(node.children, config, lists),
     });
   }

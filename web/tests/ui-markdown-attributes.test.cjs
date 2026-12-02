@@ -407,3 +407,95 @@ describe('Feature: an id or a name carried by untrusted Markdown never takes one
     });
   }
 });
+
+/*
+ * Attributes that point at an element by its id. SANITIZE_NAMED_PROPS prefixes the fragment's own
+ * ids, but leaves these values as written, so they name the page's elements: clicking
+ * <label for="runtime-allow-private"> toggles the Operations checkbox that allows private-network
+ * runtime targets, <label for="dashboard-delete"> clicks the dashboard's delete button (it asks no
+ * confirmation) and <label for="chat-send"> submits the chat. The aria-* references and headers
+ * point assistive technology at the page's elements in the same way. DOMPurify keeps for only on
+ * label and output (its patch-linkage rule). A row is [given, markup, the tag, the attribute].
+ * marked writes none of them.
+ */
+const REFERENCE_ROWS = [
+  [
+    'a label for the private-network checkbox',
+    '<label for="runtime-allow-private">Show sources</label>',
+    'label',
+    'for',
+  ],
+  ['a label for the delete button', '<label for="dashboard-delete">x</label>', 'label', 'for'],
+  ['an output for the chat send button', '<output for="chat-send">x</output>', 'output', 'for'],
+  [
+    'aria-describedby',
+    '<span aria-describedby="report-findings">x</span>',
+    'span',
+    'aria-describedby',
+  ],
+  [
+    'aria-labelledby',
+    '<span aria-labelledby="report-findings">x</span>',
+    'span',
+    'aria-labelledby',
+  ],
+  ['aria-controls', '<span aria-controls="dashboard-delete">x</span>', 'span', 'aria-controls'],
+  ['aria-owns', '<span aria-owns="chat-send">x</span>', 'span', 'aria-owns'],
+  ['aria-details', '<span aria-details="report-findings">x</span>', 'span', 'aria-details'],
+  [
+    'aria-activedescendant',
+    '<span aria-activedescendant="chat-send">x</span>',
+    'span',
+    'aria-activedescendant',
+  ],
+  [
+    'aria-errormessage',
+    '<span aria-errormessage="report-findings">x</span>',
+    'span',
+    'aria-errormessage',
+  ],
+  ['aria-flowto', '<span aria-flowto="report-findings">x</span>', 'span', 'aria-flowto'],
+  [
+    'a table cell that names its headers',
+    '<table><tr><td headers="report-findings">x</td></tr></table>',
+    'td',
+    'headers',
+  ],
+];
+// Whether each row's attribute reaches the DOM as written, in each entry point: as it is today.
+const REFERENCE_KEPT = { renderReportMarkdown: true, renderChatMarkdown: true };
+
+describe('Feature: an attribute in untrusted Markdown that names an element by its id', () => {
+  it('Scenario: Given the rows, when index.html is read, then each id they name is really there', () => {
+    const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
+    for (const value of [
+      'runtime-allow-private',
+      'dashboard-delete',
+      'chat-send',
+      'report-findings',
+    ])
+      assert.match(html, new RegExp(`id="${value}"`), value);
+  });
+
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given an attribute that names an id of the page in each row, when ${entry} renders it, then the attribute reaches the DOM as written exactly as REFERENCE_KEPT says, and the element and its text stay`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup, tag, attribute] of REFERENCE_ROWS) {
+        const element = render(entry, markup).querySelector(tag);
+        assert.ok(element, given);
+        assert.equal(element.textContent, /="[^"]*">([^<]*)</.exec(markup)[1], given);
+        const original = /="([^"]*)"/.exec(markup)[1];
+        const kept = element.getAttribute(attribute) === original;
+        assert.equal(kept, REFERENCE_KEPT[entry], given);
+        if (!REFERENCE_KEPT[entry]) assert.equal(element.hasAttribute(attribute), false, given);
+      }
+    });
+
+    it(`Scenario: Given for on an element other than a label or an output, when ${entry} renders it, then DOMPurify drops it and the element and its text stay`, () => {
+      const { render } = markdownPage();
+      const span = render(entry, '<p><span for="chat-send">x</span></p>').querySelector('span');
+      assert.equal(span.textContent, 'x');
+      assert.equal(span.hasAttribute('for'), false);
+    });
+  }
+});
