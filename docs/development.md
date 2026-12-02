@@ -323,7 +323,7 @@ that carries its name, so anything that caches rendered output keys on it.
   that capture the profile at load are listed by name.
 - What stays local, on purpose: each script's API wrapper and its error
   policy, buttons with other signatures, management.js's `toast` (it sends
-  `error: false`) and `node`, the `node(tag, text, className)` builders, and
+  `error: false`), the `node(tag, text, className)` builders, and
   everything login.html loads, which has no kernel.
 - `web/tests/ui-kernel-architecture.test.cjs` enforces all of this with
   acorn, and only `ui-kernel.js` may write `innerHTML`, `outerHTML` or

@@ -7,7 +7,7 @@ const {
   FakeElement,
   createDocument,
   descendants,
-  loadPublicScript,
+  loadWithKernel,
   plain,
   response,
   settle,
@@ -114,7 +114,7 @@ function management({
     return confirmAnswer;
   };
   const window = { ThreatlintProfile: profile, confirm: ask };
-  loadPublicScript('management.js', {
+  loadWithKernel('management.js', {
     document,
     window,
     confirm: ask,

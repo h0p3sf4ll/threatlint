@@ -2,13 +2,7 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const {
-  DetailEvent,
-  createDocument,
-  loadPublicScript,
-  plain,
-  settle,
-} = require('./helpers/dom.cjs');
+const { DetailEvent, createDocument, loadWithKernel, plain, settle } = require('./helpers/dom.cjs');
 
 const tracker = (id, provider = 'github-issues', extra = {}) => ({
   id,
@@ -149,7 +143,7 @@ async function fixture({
     setTimeout,
     clearTimeout,
   };
-  loadPublicScript('management.js', globals, { transform: exposeInternals });
+  loadWithKernel('management.js', globals, { transform: exposeInternals });
   await settle();
   const app = window.managementFixture;
   await app.loadAccess();
