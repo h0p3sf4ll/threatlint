@@ -18,6 +18,8 @@ const {
   plain,
   settle,
 } = require('./helpers/dom.cjs');
+const { EFFORT_LEVELS } = require('../lib/effort.cjs');
+const { MODEL_PROVIDERS } = require('../lib/model-providers.cjs');
 
 const MB = 1024 * 1024;
 const MASK = '\u2022'.repeat(12);
@@ -1036,6 +1038,49 @@ describe('Feature: session keys reach the shared context but no global and no st
         f.requests.map(item => item.url),
         'no request bypassed it',
       );
+    },
+  );
+});
+
+// The browser keeps its own copies of the server's model-provider lists. These scenarios compare
+// what the page does with the server registries by value, through the fake DOM.
+describe("Feature: the Settings model form follows the server's model-provider registry", () => {
+  const EFFORT_LABELS = {
+    low: 'Low',
+    medium: 'Medium',
+    high: 'High',
+    xhigh: 'Extra high',
+    max: 'Max',
+  };
+
+  async function chooseProvider(f, provider) {
+    const radios = f.document.querySelectorAll('input[name=provider]');
+    for (const radio of radios) radio.checked = radio.value === provider;
+    radios.find(radio => radio.value === provider).dispatchEvent(new Event('change'));
+    await f.flush();
+  }
+
+  it(
+    'Scenario: Given each registered model provider, when its radio is chosen in Settings, then ' +
+      '#model-effort offers Provider default and exactly the efforts lib/effort.cjs accepts',
+    async () => {
+      const f = await bootShell();
+      f.emit('threatlint:navigate', { view: 'settings' });
+      await f.flush();
+      assert.deepEqual([...PROVIDERS].sort(), [...MODEL_PROVIDERS].sort(), 'one radio each');
+      for (const provider of MODEL_PROVIDERS) {
+        await chooseProvider(f, provider);
+        const options = f.node('model-effort').children.map(item => [item.value, item.textContent]);
+        assert.deepEqual(
+          options,
+          [
+            ['', 'Provider default'],
+            ...EFFORT_LEVELS[provider].map(level => [level, EFFORT_LABELS[level]]),
+          ],
+          provider,
+        );
+        assert.equal(f.node('effort-picker').classList.contains('hidden'), false, provider);
+      }
     },
   );
 });

@@ -242,9 +242,9 @@ describe('Feature: Workbench model provider copies match the integration catalog
       );
   });
 
-  it('Scenario: Given effort.cjs EFFORT_LEVELS and its app.js mirror, when compared with the catalog, then both are keyed by exactly the model providers', () => {
+  // The app.js copy is compared by value in ui-shell-invariants.test.cjs (the #model-effort options).
+  it('Scenario: Given effort.cjs EFFORT_LEVELS, when compared with the catalog, then it is keyed by exactly the model providers', () => {
     assert.deepEqual(Object.keys(EFFORT_LEVELS).sort(), modelProviderIds(catalog).sort());
-    assertModelProviderKeys('public/app.js', /const EFFORT_LEVELS = \{([^}]*)\}/, 'EFFORT_LEVELS');
   });
 
   it('Scenario: Given the app.js updateProviderDisplay label map, when compared with the catalog, then it is keyed by exactly the model providers', () => {
