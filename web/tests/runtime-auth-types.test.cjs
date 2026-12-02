@@ -21,7 +21,7 @@ const EDIT_SITES = [
   '- web/lib/runtime.cjs: AUTH_TYPES, validateAuth (normalized shape and refusals) and establishIdentity',
   '- web/lib/runtime-sandbox.cjs: the AUTH allow-list and the secret keys finish() redacts, only if isolated scans accept the type',
   '- src/threatlint/runtime_workbench.py: auth_headers and its secret keys, kept equal to the sandbox',
-  '- web/public/operations.js: the AUTH help and field map, OAUTH_FIELDS, PRESERVED_SPACE, AUTH_BUILDERS and the browser-session toggles in renderAuthFields',
+  '- web/public/runtime-request.js: the AUTH help and field map, OAUTH_FIELDS, PRESERVED_SPACE, AUTH_BUILDERS and the browser-session toggles in renderAuthFields',
   '- web/public/index.html: the #runtime-auth-type options',
   '- docs/mcp.md: the runtime `auth.type` table',
   '- web/tests/helpers/runtime-auth-fixtures.cjs: one VALID_AUTH fixture',
@@ -52,15 +52,15 @@ describe('Feature: every runtime auth type is named everywhere it is handled', (
     assert.ok(select, `#runtime-auth-type not found\n${EDIT_SITES}`);
     const options = [...select[1].matchAll(/<option value="([^"]+)"/g)].map(match => match[1]);
     assert.deepEqual(sorted(options), sorted(AUTH_TYPES), `#runtime-auth-type\n${EDIT_SITES}`);
-    const operations = read('web/public/operations.js');
+    const request = read('web/public/runtime-request.js');
     for (const name of ['AUTH', 'AUTH_BUILDERS'])
       assert.deepEqual(
-        sorted(objectKeys(operations, name)),
+        sorted(objectKeys(request, name)),
         sorted(AUTH_TYPES),
-        `operations.js ${name}\n${EDIT_SITES}`,
+        `runtime-request.js ${name}\n${EDIT_SITES}`,
       );
     assert.match(
-      operations,
+      request,
       /if \(!Object\.hasOwn\(AUTH, type\) \|\| !Object\.hasOwn\(AUTH_BUILDERS, type\)\)\s+throw new InputError\('Choose a supported authentication type\.', 'runtime-auth-type'\);/,
       'an unknown picker value is refused before any builder runs',
     );

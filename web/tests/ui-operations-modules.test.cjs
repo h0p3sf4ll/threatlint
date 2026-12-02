@@ -190,3 +190,84 @@ describe('Feature: sources-page.js is the Sources page and wires nothing until a
     assert.equal(page.node('scm-token').value, '');
   });
 });
+
+/** runtime-request.js created on a module page, with a recorded seam. */
+function requestPage(type = 'none') {
+  const page = modulePage(['operations-shared.js', 'runtime-request.js']);
+  page.node('runtime-auth-type').value = type;
+  const runtime = { browser: { id: 'b-1', scope: 'old', ready: true } };
+  const changed = [];
+  const request = page.window.ThreatlintRuntimeRequest.create({
+    runtime,
+    syncRuntimeControls: () => changed.push(page.node('runtime-auth-type').value),
+  });
+  return { ...page, request, runtime, changed };
+}
+
+describe('Feature: runtime-request.js builds the scan request through create', () => {
+  it('Scenario: Given runtime-request.js loaded, when create is called, then the namespace holds only create, the instance is frozen with exactly its eight functions, and a second create is refused', () => {
+    const { window, request } = requestPage();
+    assert.equal(Object.isFrozen(window.ThreatlintRuntimeRequest), true);
+    assert.deepEqual(Object.keys(window.ThreatlintRuntimeRequest), ['create']);
+    assert.equal(Object.isFrozen(request), true);
+    assert.deepEqual(Object.keys(request), [
+      'renderAuthFields',
+      'configureWebAuthentication',
+      'clearAuthInputs',
+      'authorization',
+      'browserScope',
+      'scanRequest',
+      'addRole',
+      'clearRoleSecrets',
+    ]);
+    assert.throws(
+      () => window.ThreatlintRuntimeRequest.create({}),
+      /runtime-request\.js is already created\./,
+    );
+  });
+
+  it('Scenario: Given runtime-request.js without operations-shared.js, when it loads, then it throws nothing and defines no namespace', () => {
+    assert.equal(modulePage(['runtime-request.js']).window.ThreatlintRuntimeRequest, undefined);
+  });
+
+  it('Scenario: Given the authorization box unchecked, when scanRequest runs, then it throws the shared InputError naming #runtime-authorized', () => {
+    const { window, request } = requestPage();
+    const { InputError } = window.ThreatlintOperationsShared;
+    assert.throws(
+      () => request.scanRequest(),
+      error =>
+        error instanceof InputError &&
+        error.field === 'runtime-authorized' &&
+        error.message === 'Explicitly authorize this target and scope before continuing.',
+    );
+  });
+
+  for (const type of ['none', 'bearer', 'browser-session']) {
+    it(`Scenario: Given the auth type ${type}, when renderAuthFields runs, then the Runtime page is told once and the manual sign-in box shows only for browser-session`, () => {
+      const page = requestPage(type);
+      page.request.renderAuthFields();
+      assert.deepEqual(page.changed, [type]);
+      assert.equal(page.node('runtime-browser-auth').hidden, type !== 'browser-session');
+    });
+  }
+
+  it('Scenario: Given typed auth inputs, when clearAuthInputs runs, then the inputs are empty, the browser session is forgotten and the fixed sentence is shown; with false the session is kept', () => {
+    const page = requestPage('basic');
+    page.request.renderAuthFields();
+    page.node('runtime-auth-username').value = 'user';
+    page.node('runtime-auth-password').value = 'pass';
+    page.request.clearAuthInputs(false);
+    assert.deepEqual(
+      [page.node('runtime-auth-username').value, page.node('runtime-auth-password').value],
+      ['', ''],
+    );
+    assert.notEqual(page.runtime.browser, null);
+    page.request.clearAuthInputs();
+    assert.equal(page.runtime.browser, null);
+    assert.equal(
+      page.node('runtime-browser-status').textContent,
+      'Browser session cleared from this form. Runner-held sessions expire separately; close ' +
+        'any sign-in window you no longer need.',
+    );
+  });
+});
