@@ -1,0 +1,223 @@
+'use strict';
+
+/**
+ * The Markdown pipeline of the page, for the fake DOM: the vendored marked itself, and a stand-in
+ * for DOMPurify's attribute rules, so a test can say which attribute of an untrusted fragment
+ * reaches the DOM through the kernel's two entry points.
+ *
+ * - realMarked(): the file /vendor/marked.js serves (render-proof/site.cjs VENDOR), run as the page
+ *   runs it, a classic script that sets marked on its global object.
+ * - purifyAllowlists(): the html profile's tag and attribute allowlists, read from the DOMPurify
+ *   file the page loads (/vendor/purify.js).
+ * - purifyStandIn(): sanitize(html, config) with DOMPurify's attribute rules, in DOMPurify's order:
+ *   the value is trimmed, SANITIZE_NAMED_PROPS prefixes an id or a name with user-content-, then
+ *   FORBID_ATTR, then SANITIZE_DOM removes an id or a name whose value is a property of document or
+ *   of a form element (CLOBBERING_NAMES holds the ones the tests use), then the profile's attribute
+ *   allowlist with data-* and aria-* allowed. A tag outside the allowlist or in FORBID_TAGS is
+ *   removed and its content kept, as DOMPurify's KEEP_CONTENT does, except the elements whose
+ *   content DOMPurify drops with them. URL values are not judged here: the kernel's link pass and
+ *   the hostile-URL table cover them, and the rendering proof runs the real DOMPurify in Chromium.
+ * - parseMarkup(html) and toFake(document, nodes): the small markup reader both use, for the
+ *   markup marked writes (elements, attributes in quotes or bare, text, comments, void elements).
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+
+const NODE_MODULES = path.join(__dirname, '..', '..', 'node_modules');
+const NAMED_PROPS_PREFIX = 'user-content-';
+
+/** Properties of document or of a form element in every browser: SANITIZE_DOM removes them. */
+const CLOBBERING_NAMES = Object.freeze(['cookie', 'domain', 'forms', 'action', 'submit', 'method']);
+
+const VOID = new Set(['area', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'wbr']);
+// DOMPurify drops these with their content (its FORBID_CONTENTS default, the ones marked can pass).
+const DROPPED_WITH_CONTENT = new Set([
+  'script',
+  'style',
+  'template',
+  'iframe',
+  'noscript',
+  'title',
+]);
+
+function realMarked() {
+  const file = path.join(NODE_MODULES, 'marked', 'lib', 'marked.umd.js');
+  const page = {};
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), page, { filename: file });
+  return page.marked;
+}
+
+let allowlists;
+
+/** The html profile's tag and attribute allowlists, read from the DOMPurify the page loads. */
+function purifyAllowlists() {
+  if (allowlists) return allowlists;
+  const acorn = require('acorn');
+  const file = path.join(NODE_MODULES, 'dompurify', 'dist', 'purify.min.js');
+  const tree = acorn.parse(fs.readFileSync(file, 'utf8'), { ecmaVersion: 'latest' });
+  const lists = [];
+  // The minified build writes its strings as quoted or plain template literals, and a long list
+  // as one string split on a separator (`a.abbr.acronym`.split(`.`)).
+  const text = item =>
+    item?.type === 'Literal' && typeof item.value === 'string'
+      ? item.value
+      : item?.type === 'TemplateLiteral' && !item.expressions.length
+        ? item.quasis[0].value.cooked
+        : null;
+  (function walk(node) {
+    if (!node || typeof node.type !== 'string') return;
+    if (node.type === 'ArrayExpression' && node.elements.every(item => text(item) !== null)) {
+      lists.push(node.elements.map(text));
+    }
+    const split =
+      node.type === 'CallExpression' &&
+      node.callee.type === 'MemberExpression' &&
+      node.callee.property.name === 'split' &&
+      text(node.callee.object) !== null &&
+      text(node.arguments[0]) !== null;
+    if (split) lists.push(text(node.callee.object).split(text(node.arguments[0])));
+    for (const value of Object.values(node)) {
+      for (const child of Array.isArray(value) ? value : [value]) walk(child);
+    }
+  })(tree);
+  const find = (...names) => {
+    const found = lists.filter(list => names.every(name => list.includes(name)));
+    assert.equal(found.length, 1, `one DOMPurify list holds ${names}`);
+    return found[0];
+  };
+  allowlists = { tags: find('a', 'abbr', 'acronym'), attributes: find('accept', 'autocapitalize') };
+  return allowlists;
+}
+
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'" };
+const decode = text =>
+  text.replace(/&(amp|lt|gt|quot|apos|#39);/g, (_whole, name) => ENTITIES[name]);
+const escapeText = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const escapeAttribute = text => text.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+
+const TOKEN =
+  /<!--[\s\S]*?-->|<\/([a-zA-Z][\w-]*)\s*>|<([a-zA-Z][\w-]*)((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>|[^<]+|</g;
+const ATTRIBUTE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+
+/** Markup as nodes: { tag, attributes: [[name, value]], children } or a string of text. */
+function parseMarkup(html) {
+  const root = { tag: '#root', attributes: [], children: [] };
+  const open = [root];
+  for (const match of String(html).matchAll(TOKEN)) {
+    const [whole, closing, tag, attributeText] = match;
+    if (whole.startsWith('<!--')) continue;
+    const parent = open.at(-1);
+    if (closing) {
+      const at = open.findLastIndex(node => node.tag === closing.toLowerCase());
+      if (at > 0) open.length = at;
+    } else if (tag) {
+      const attributes = [...(attributeText || '').matchAll(ATTRIBUTE)].map(item => [
+        item[1].toLowerCase(),
+        decode(item[2] ?? item[3] ?? item[4] ?? ''),
+      ]);
+      const node = { tag: tag.toLowerCase(), attributes, children: [] };
+      parent.children.push(node);
+      if (!VOID.has(node.tag)) open.push(node);
+    } else {
+      parent.children.push(decode(whole));
+    }
+  }
+  return root.children;
+}
+
+function serialize(nodes) {
+  return nodes
+    .map(node => {
+      if (typeof node === 'string') return escapeText(node);
+      const attributes = node.attributes
+        .map(([name, value]) => ` ${name}="${escapeAttribute(value)}"`)
+        .join('');
+      if (VOID.has(node.tag)) return `<${node.tag}${attributes}>`;
+      return `<${node.tag}${attributes}>${serialize(node.children)}</${node.tag}>`;
+    })
+    .join('');
+}
+
+/** The nodes as fake DOM nodes of document, appended to parent. */
+function toFake(document, nodes, parent) {
+  for (const node of nodes) {
+    if (typeof node === 'string') {
+      parent.append(document.createTextNode(node));
+      continue;
+    }
+    const element = document.createElement(node.tag);
+    for (const [name, value] of node.attributes) element.setAttribute(name, value);
+    toFake(document, node.children, element);
+    parent.append(element);
+  }
+  return parent;
+}
+
+function keptAttributes(attributes, config, allowed) {
+  const kept = [];
+  for (const [name, raw] of attributes) {
+    let value = raw.trim();
+    const named = name === 'id' || name === 'name';
+    if (config.SANITIZE_NAMED_PROPS && named && !value.startsWith(NAMED_PROPS_PREFIX)) {
+      value = `${NAMED_PROPS_PREFIX}${value}`;
+    }
+    if ((config.FORBID_ATTR || []).includes(name)) continue;
+    if (config.SANITIZE_DOM !== false && named && CLOBBERING_NAMES.includes(value)) continue;
+    if (!allowed.has(name) && !/^data-[\w.-]+$/.test(name) && !/^aria-[\w-]+$/.test(name)) continue;
+    kept.push([name, value]);
+  }
+  return kept;
+}
+
+function sanitizeNodes(nodes, config, lists) {
+  const out = [];
+  for (const node of nodes) {
+    if (typeof node === 'string') {
+      out.push(node);
+      continue;
+    }
+    const forbidden = (config.FORBID_TAGS || []).includes(node.tag);
+    if (forbidden || !lists.tags.has(node.tag)) {
+      if (!DROPPED_WITH_CONTENT.has(node.tag))
+        out.push(...sanitizeNodes(node.children, config, lists));
+      continue;
+    }
+    out.push({
+      tag: node.tag,
+      attributes: keptAttributes(node.attributes, config, lists.attributes),
+      children: sanitizeNodes(node.children, config, lists),
+    });
+  }
+  return out;
+}
+
+/** A DOMPurify for the fake DOM with the real html profile and its attribute rules; calls lists each call. */
+function purifyStandIn() {
+  const profile = purifyAllowlists();
+  const lists = { tags: new Set(profile.tags), attributes: new Set(profile.attributes) };
+  const calls = [];
+  return {
+    calls,
+    sanitize(html, config = {}) {
+      // The configuration comes from the page's vm context: compared as plain data.
+      const profiles = JSON.stringify(config.USE_PROFILES);
+      assert.equal(profiles, '{"html":true}', 'the stand-in models the html profile');
+      calls.push({ html, config });
+      return serialize(sanitizeNodes(parseMarkup(html), config, lists));
+    },
+  };
+}
+
+module.exports = {
+  CLOBBERING_NAMES,
+  NAMED_PROPS_PREFIX,
+  parseMarkup,
+  purifyAllowlists,
+  purifyStandIn,
+  realMarked,
+  serialize,
+  toFake,
+};

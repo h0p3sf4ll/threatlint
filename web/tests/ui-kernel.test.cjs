@@ -17,6 +17,7 @@ const {
   plain,
 } = require('./helpers/dom.cjs');
 const { HOSTILE_URLS, rowsFor } = require('./helpers/hostile-urls.cjs');
+const { purifyAllowlists } = require('./helpers/markdown-sanitizer.cjs');
 
 const SANITIZE_CONFIG = {
   USE_PROFILES: { html: true },
@@ -351,44 +352,6 @@ const SURVIVING_URL_ATTRIBUTES = {
   'ins cite': 'never requested',
   'q cite': 'never requested',
 };
-
-/** The html profile's tag and attribute allowlists, read from the DOMPurify the page loads. */
-function purifyAllowlists() {
-  const acorn = require('acorn');
-  const file = path.join(__dirname, '..', 'node_modules', 'dompurify', 'dist', 'purify.min.js');
-  const tree = acorn.parse(fs.readFileSync(file, 'utf8'), { ecmaVersion: 'latest' });
-  const lists = [];
-  // The minified build writes its strings as quoted or plain template literals, and a long list
-  // as one string split on a separator (`a.abbr.acronym`.split(`.`)).
-  const text = item =>
-    item?.type === 'Literal' && typeof item.value === 'string'
-      ? item.value
-      : item?.type === 'TemplateLiteral' && !item.expressions.length
-        ? item.quasis[0].value.cooked
-        : null;
-  (function walk(node) {
-    if (!node || typeof node.type !== 'string') return;
-    if (node.type === 'ArrayExpression' && node.elements.every(item => text(item) !== null)) {
-      lists.push(node.elements.map(text));
-    }
-    const split =
-      node.type === 'CallExpression' &&
-      node.callee.type === 'MemberExpression' &&
-      node.callee.property.name === 'split' &&
-      text(node.callee.object) !== null &&
-      text(node.arguments[0]) !== null;
-    if (split) lists.push(text(node.callee.object).split(text(node.arguments[0])));
-    for (const value of Object.values(node)) {
-      for (const child of Array.isArray(value) ? value : [value]) walk(child);
-    }
-  })(tree);
-  const find = (...names) => {
-    const found = lists.filter(list => names.every(name => list.includes(name)));
-    assert.equal(found.length, 1, `one DOMPurify list holds ${names}`);
-    return found[0];
-  };
-  return { tags: find('a', 'abbr', 'acronym'), attributes: find('accept', 'autocapitalize') };
-}
 
 describe('Feature: the URL-bearing attributes Markdown can still carry are listed, as they are', () => {
   it('Scenario: Given the DOMPurify the page loads and the configuration the kernel passes it, when every URL-bearing attribute is matched against them, then the pairs that survive are exactly SURVIVING_URL_ATTRIBUTES', () => {
