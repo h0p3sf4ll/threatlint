@@ -3235,6 +3235,9 @@
     document.addEventListener('threatlint:open-report', event => {
       const { sessionId, previewUrl } = event.detail || {};
       if (typeof previewUrl !== 'string' || !previewUrl.startsWith('/api/report/')) return;
+      // fetch resolves dot segments (also %2e) and backslashes first: judge the path it requests.
+      const requested = new URL(previewUrl, 'http://workbench.invalid').pathname;
+      if (!requested.startsWith('/api/report/')) return;
       const switching = sessionId && sessionId !== state.session?.id && !state.running;
       (switching ? openSession({ id: sessionId }) : Promise.resolve())
         .then(() => {

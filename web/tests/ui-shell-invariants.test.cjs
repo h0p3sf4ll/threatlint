@@ -576,16 +576,14 @@ describe('Feature: only report URLs open in the report reader', () => {
 
   it(
     'Scenario: Given a previewUrl with dot segments after the prefix, when it arrives, ' +
-      'then today it is requested unchanged because the check is a string prefix',
+      'then nothing is fetched, because fetch would resolve it to /api/sessions',
     async () => {
       const f = await bootShell();
       const since = f.requests.length;
       f.emit('threatlint:open-report', { previewUrl: '/api/report/../sessions' });
       await f.flush();
-      assert.deepEqual(
-        f.after(since).map(item => item.url),
-        ['/api/report/../sessions'],
-      );
+      assert.deepEqual(f.after(since), []);
+      assert.equal(f.node('report-dialog').open, undefined);
     },
   );
 
@@ -607,19 +605,22 @@ describe('Feature: only report URLs open in the report reader', () => {
 
   it(
     'Scenario: Given previewUrls with encoded dot segments, backslashes, a second slash or ' +
-      'dot segments that stay inside the route, when each arrives, then today every one is ' +
-      'requested unchanged, including those the URL parser resolves outside /api/report/',
+      'dot segments that stay inside the route, when each arrives, then one the URL parser ' +
+      'resolves inside /api/report/ is requested unchanged, and one it resolves outside is not ' +
+      'requested and the reader stays closed',
     async () => {
-      for (const [previewUrl] of PREFIXED) {
+      for (const [previewUrl, resolved] of PREFIXED) {
         const f = await bootShell();
         const since = f.requests.length;
         f.emit('threatlint:open-report', { previewUrl });
         await f.flush();
+        const inside = resolved.startsWith('/api/report/');
         assert.deepEqual(
           f.after(since).map(item => item.url),
-          [previewUrl],
+          inside ? [previewUrl] : [],
           previewUrl,
         );
+        if (!inside) assert.equal(f.node('report-dialog').open, undefined, previewUrl);
       }
     },
   );
