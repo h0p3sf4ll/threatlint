@@ -204,6 +204,96 @@ describe('Feature: createManagement builds the page without side effects', () =>
     assert.equal(requests[0], '/api/access');
   });
 
+  it('Scenario: Given env whose node is a spy around the kernel el and whose window has no kernel, when the page is booted with a connection, findings and an issue source, then the root and the parts build every element with that spy and with nothing else', async () => {
+    const requests = [];
+    const page = pageDocument();
+    const globals = load({
+      document: page.document,
+      window: { ThreatlintProfile: { ready: new Promise(() => {}), fetch: unscoped } },
+    });
+    const { el, checkedHttpsUrl } = globals.window.ThreatlintKernel;
+    const { document } = page;
+    // Every element the page creates is created by the spy, or by the fake document handing out
+    // a stand-in for an id; anything else is a local helper that management.js must not have.
+    let inside = 0;
+    let outside = 0;
+    const built = [];
+    const node = (...args) => {
+      inside += 1;
+      try {
+        const element = el(...args);
+        built.push(element);
+        return element;
+      } finally {
+        inside -= 1;
+      }
+    };
+    const create = document.createElement.bind(document);
+    document.createElement = tag => {
+      if (!inside) outside += 1;
+      return create(tag);
+    };
+    const register = document.register.bind(document);
+    document.register = (...args) => {
+      inside += 1;
+      try {
+        return register(...args);
+      } finally {
+        inside -= 1;
+      }
+    };
+    const profile = {
+      ready: Promise.resolve(),
+      user: null,
+      fetch: async url => {
+        requests.push(url);
+        if (url === '/api/access') return response({ role: 'administrator', permissions: ADMIN });
+        if (url === '/api/management/connections') {
+          return response({
+            connections: [{ id: 'jira-1', kind: 'tracker', provider: 'jira', name: 'Jira' }],
+          });
+        }
+        if (url === '/api/management/findings') {
+          return response({
+            findings: [
+              { externalId: 'SEC-1', title: 'Safe', url: 'https://tracker.example/SEC-1' },
+              { externalId: 'SEC-2', title: 'Hostile', url: 'javascript:alert(1)' },
+            ],
+          });
+        }
+        if (url === '/api/management/issue-sources') {
+          return response({
+            sources: [
+              { id: 'jira-1', name: 'Jira', kind: 'tracker', provider: 'jira', available: true },
+            ],
+          });
+        }
+        return response({});
+      },
+    };
+    const env = {
+      ...envOf(globals),
+      window: { ThreatlintProfile: profile },
+      node,
+      checkedHttpsUrl,
+    };
+    const handle = globals.window.ThreatlintManagement.createManagement(
+      env,
+      globals.window.ThreatlintManagement,
+    );
+    await handle.boot();
+    await settle(5);
+    assert.equal(requests.includes('/api/management/issue-sources'), true);
+    assert.equal(outside, 0);
+    const classes = built.map(element => element.className);
+    assert.equal(classes.includes('management-connection'), true);
+    assert.equal(classes.includes('management-finding'), true);
+    assert.equal(classes.includes('management-pull-source'), true);
+    // The findings render more than once while boot loads; each time only the safe link is one.
+    const links = built.filter(element => element.tagName === 'A');
+    assert.deepEqual([...new Set(links.map(link => link.href))], ['https://tracker.example/SEC-1']);
+  });
+
   for (const visible of [true, false]) {
     it(`Scenario: Given a created handle and a ${visible ? 'visible' : 'hidden'} Management view, when boot runs, then access is requested first${visible ? ' and connections, findings and issue sources follow' : ' and nothing else'}`, async () => {
       const requests = [];
