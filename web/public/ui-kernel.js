@@ -76,10 +76,11 @@
     // hidden, popover and open attributes and their popover targets; color and bgcolor (text in
     // the page's own background colour); dialog and the form controls; rp, canvas, meter,
     // progress and template, whose text the browser never shows; details and summary (the
-    // application's own disclosure control); marquee and font; small, sub and sup, which the
-    // browser draws smaller than their parent, so a nested run shrinks a sentence out of sight
-    // (the stylesheet floors code, h5 and h6 the same way); nobr, whose line never wraps, so a
-    // finding card cuts it off; role (an alert, a dialog or a button to assistive technology),
+    // application's own disclosure control); marquee and font; small, sub and sup, and ruby with
+    // its annotation rt (half its parent's size), which the browser draws smaller than their
+    // parent, so a nested run shrinks a sentence out of sight (the stylesheet floors code, h5 and
+    // h6 the same way); nobr, whose line never wraps, so a finding card cuts it off; role (an
+    // alert, a dialog or a button to assistive technology),
     // inert (hidden from assistive technology and from find in page) and tabindex (a place in
     // the page's focus order ahead of its controls). A forbidden element's text stays, except
     // a template's, an audio's and a video's, which DOMPurify drops with them and the browser
@@ -127,6 +128,8 @@
           'sub',
           'sup',
           'nobr',
+          'ruby',
+          'rt',
         ],
         FORBID_ATTR: [
           'style',

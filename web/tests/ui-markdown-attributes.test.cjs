@@ -416,10 +416,10 @@ const KEPT_UNWRITTEN_TAGS = {
     ...['kbd', 'label', 'mark', 'output', 'q', 's', 'samp', 'span', 'strike'],
     ...['time', 'tt', 'u', 'var', 'wbr'],
   ],
-  'shown in the flow as a block, a list, a ruby or a table part': [
+  'shown in the flow as a block, a list or a table part': [
     ...['address', 'article', 'aside', 'caption', 'center', 'col', 'colgroup', 'dd', 'dir', 'div'],
     ...['dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'header', 'hgroup', 'legend'],
-    ...['main', 'menu', 'nav', 'ruby', 'rt', 'search', 'section', 'tfoot'],
+    ...['main', 'menu', 'nav', 'search', 'section', 'tfoot'],
   ],
   'obsolete or unknown, shown as a plain element with its content': [
     ...['content', 'decorator', 'element', 'menuitem', 'shadow', 'slot', 'spacer'],
@@ -1135,19 +1135,18 @@ const NESTED_ROWS = [
   ['rt', NESTED('<ruby>x<rt>', '</rt></ruby>')],
 ];
 // How many of each row's element reach the DOM, in each entry point, and the font size of the
-// sentence in the report reader, [desktop, phone] in px. The kernel forbids small, sub and sup
-// (their text stays, in its paragraph); a code inside a code keeps its parent's size, and h6 stops
-// at the floor. Before: all five of each stayed, at 5.63px, 9.23px and 1.89px on a desktop. A
-// ruby annotation (rt) is half its parent's size, and nothing floors it yet: five deep, the
-// sentence is under half a pixel, as today.
-const NESTED_KEPT = { small: 0, sub: 0, sup: 0, code: 5, h6: 5, rt: 5 };
+// sentence in the report reader, [desktop, phone] in px. The kernel forbids small, sub and sup,
+// and ruby with its annotation rt (their text stays, in its paragraph); a code inside a code keeps
+// its parent's size, and h6 stops at the floor. Before: all five of each stayed, at 5.63px,
+// 9.23px, 1.89px and 0.44px (rt, half its parent's size) on a desktop.
+const NESTED_KEPT = { small: 0, sub: 0, sup: 0, code: 5, h6: 5, rt: 0 };
 const NESTED_SIZES = {
   small: [14, 13],
   sub: [14, 13],
   sup: [14, 13],
   code: [12.88, 11.96],
   h6: [8, 8],
-  rt: [0.44, 0.41],
+  rt: [14, 13],
 };
 // The smallest font size any text of a fragment may have, in px. It sits under every honest size
 // (the least is inline code in an h6 on a phone, 8.01px; see HONEST_SIZES).
@@ -1164,6 +1163,7 @@ const DEEP_ROWS = [
   ['thirty h5 through b', DEEP([['<h5><b>', '</b></h5>']], 30)],
   ['h6, code and small mixed', DEEP([['<h6><code><small>', '</small></code></h6>']], 15)],
   ['sub and code mixed', `<p>${DEEP([['<sub><code>', '</code></sub>']], 20)}</p>`],
+  ['ruby annotations in h6 through b', DEEP([['<h6><b><ruby>x<rt>', '</rt></ruby></b></h6>']], 10)],
 ];
 
 describe('Feature: the size of the text untrusted Markdown renders', () => {
@@ -1216,7 +1216,7 @@ describe('Feature: the size of the text untrusted Markdown renders', () => {
       }
     });
 
-    it(`Scenario: Given code, h5 and h6 nested thirty or forty deep and mixed with small, sub and code, when ${entry} renders them, then the sentence stays and no element of the fragment is smaller than TEXT_FLOOR in either container at either width`, () => {
+    it(`Scenario: Given code, h5 and h6 nested thirty or forty deep and mixed with small, sub, code and ruby annotations, when ${entry} renders them, then the sentence stays and no element of the fragment is smaller than TEXT_FLOOR in either container at either width`, () => {
       const { render } = markdownPage();
       for (const [given, markup] of DEEP_ROWS) {
         const container = render(entry, markup);
