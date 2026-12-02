@@ -160,6 +160,29 @@ describe('Feature: the activity log renders exactly the same entries, text and T
   );
 
   it(
+    'Scenario: Given a stream at exactly one hundred thousand characters, before and after a ' +
+      'truncation, when one more character arrives, then only that character truncates it',
+    () => {
+      const { container, log } = labelled();
+      const entry = () => container.lastElementChild;
+      log.text('x'.repeat(50_000), 'a');
+      log.text('x'.repeat(50_000 - 'Agent a\n'.length), 'a');
+      assert.equal(entry().textContent.length, 100_000);
+      assert.equal(entry().childNodes.length, 3, 'exactly the cap is not truncated');
+      log.text('y', 'a');
+      const truncated = 'Agent a\n[Earlier output omitted]\n'.length + 80_000;
+      assert.equal(entry().textContent.length, truncated);
+      assert.equal(entry().childNodes.length, 1);
+      log.text('z'.repeat(100_000 - truncated), 'a');
+      assert.equal(entry().textContent.length, 100_000);
+      assert.equal(entry().childNodes.length, 2, 'the cap is not reached early after one');
+      log.text('w', 'a');
+      assert.equal(entry().childNodes.length, 1);
+      assert.ok(entry().textContent.endsWith('zw'));
+    },
+  );
+
+  it(
     'Scenario: Given a long mixed sequence that truncates streams three times, renames an ' +
       'agent and trims by count and by characters, when it is logged, then the DOM is as today',
     () => {
