@@ -367,7 +367,7 @@
     "threatlint:settings-open": {
       "kind": "command",
       "summary": "Asks the shell to open Settings at a section. The shell then announces the section with settings-section.",
-      "dispatchers": ["management.js", "operations.js", "review-source.js", "two-shell.js"],
+      "dispatchers": ["management-connections.js", "management.js", "operations.js", "review-source.js", "two-shell.js"],
       "listeners": ["app.js"],
       "detail": {
         "section": "A settings section name."
@@ -409,14 +409,13 @@
     "threatlint:source-activated": {
       "kind": "notice",
       "summary": "Management activated a saved connection. The Sources page lists and activates its connections again.",
-      "dispatchers": ["management.js"],
+      "dispatchers": ["management-connections.js"],
       "listeners": ["operations.js"],
       "detail": {
         "connectionId": "The activated live connection's id."
       },
       "bubbles": false,
-      "note": "The dispatch side is not pinned.",
-      "pinnedBy": ["ui-operations-invariants.test.cjs"]
+      "pinnedBy": ["ui-management-flows-invariants.test.cjs", "ui-operations-invariants.test.cjs"]
     },
     "threatlint:ticket-create": {
       "kind": "handoff",

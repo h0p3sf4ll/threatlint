@@ -37,7 +37,7 @@ const HANDLE = [
 ];
 const ADMIN = { manageFindings: true, manageSettings: true, review: true };
 // What window.ThreatlintManagement holds once every Management script has run, sorted.
-const PARTS = ['createAccessPanel', 'createManagement'];
+const PARTS = ['createAccessPanel', 'createConnections', 'createManagement'];
 
 class FormAwareElement extends FakeElement {
   get elements() {
@@ -362,18 +362,34 @@ function loadWithout(missing, page) {
 }
 
 describe('Feature: the page entry refuses to start without every part', () => {
-  it('Scenario: Given a page whose management-access.js did not load, when management.js runs, then nothing is created, nothing is requested and one console error names the missing part', async () => {
-    const requests = [];
-    const page = pageDocument();
-    const errors = loadWithout(['management-access.js'], {
-      document: page.document,
-      window: { ThreatlintProfile: profileWith(requests, Promise.resolve()) },
+  // The factory each part script registers; a part not listed here fails the scenario.
+  const FACTORIES = {
+    'management-access.js': 'createAccessPanel',
+    'management-connections.js': 'createConnections',
+  };
+  const parts = managementScripts().filter(name => name !== 'management.js');
+
+  for (const missing of parts.filter(name => Object.hasOwn(FACTORIES, name))) {
+    it(`Scenario: Given a page whose ${missing} did not load, when management.js runs, then nothing is created, nothing is requested and one console error names the missing part`, async () => {
+      const requests = [];
+      const page = pageDocument();
+      const errors = loadWithout([missing], {
+        document: page.document,
+        window: { ThreatlintProfile: profileWith(requests, Promise.resolve()) },
+      });
+      await settle(10);
+      assert.deepEqual(page.listeners, []);
+      assert.deepEqual(requests, []);
+      assert.equal(page.clones.length, 0);
+      assert.deepEqual(errors, [`Management did not start: ${FACTORIES[missing]} did not load.`]);
     });
-    await settle(10);
-    assert.deepEqual(page.listeners, []);
-    assert.deepEqual(requests, []);
-    assert.equal(page.clones.length, 0);
-    assert.deepEqual(errors, ['Management did not start: createAccessPanel did not load.']);
+  }
+
+  it('Scenario: Given every part script that registers a factory, when listed, then each is named in the table above', () => {
+    const registering = parts.filter(name =>
+      /\.create[A-Z]\w* = function/.test(publicSource(name)),
+    );
+    assert.deepEqual(registering, Object.keys(FACTORIES));
   });
 });
 
@@ -497,5 +513,55 @@ describe('Feature: each Management part registers one factory and takes window a
     assert.match(partProblems('b.js', "'use strict';\nwindow.f = 1;").join(), /must only register/);
     assert.match(partProblems('c.js', `${register('')}\nwindow.g = 1;`).join(), /2 statements/);
     assert.deepEqual(partProblems('d.js', register('  return a;')), []);
+  });
+});
+
+/**
+ * Constructs a part's factory with a spy for every function dependency and returns what it
+ * called, the document listeners it added and what it returned.
+ */
+function construct(factory, values = {}, functions = []) {
+  const { document, listeners } = pageDocument();
+  const calls = [];
+  const deps = { ...values, document, CustomEvent: DetailEvent };
+  for (const name of functions) {
+    deps[name] = (...args) => {
+      calls.push(name);
+      return name === '$' ? document.getElementById(args[0]) : undefined;
+    };
+  }
+  const part = namespace()[factory](deps);
+  return { part, calls, listeners };
+}
+
+describe('Feature: createConnections owns the integrations list and the connection dialog', () => {
+  it('Scenario: Given its dependencies, when it is constructed, then it calls none of them, adds no document listener and returns its five functions', () => {
+    const { part, calls, listeners } = construct(
+      'createConnections',
+      { state: { connections: [], providers: [] }, fallbackProviders: [] },
+      [
+        '$',
+        'confirm',
+        'api',
+        'node',
+        'button',
+        'option',
+        'toast',
+        'navigate',
+        'can',
+        'providerFor',
+        'automaticServiceNow',
+        'fillTrackerFilters',
+      ],
+    );
+    assert.deepEqual(Object.keys(part), [
+      'loadConnections',
+      'renderConnections',
+      'openConnection',
+      'renderConnectionFields',
+      'saveConnection',
+    ]);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(listeners, []);
   });
 });
