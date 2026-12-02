@@ -21,20 +21,20 @@
  *
  * The allow-list. An entry is a base name ('git') or an absolute path, which matches only that
  * file (the render proof allows its browser this way). The default list is node, git and this
- * process's own executable. A test declares anything else it needs with permit(entries), which
- * adds to the list for this process and the node processes the guard follows from it (through
- * THREATLINT_TEST_PROCESS_ALLOW, which only such a child reads: the root of a run deletes a value
- * it inherits, so a developer's shell or a CI job cannot widen the list): 'python'
+ * process's own executable. A test declares anything else it needs with permit(entries): 'python'
  * (an interpreter, for md_to_pdf.py and the one-pager command only) or the absolute path of a
- * made-up executable in the test's own temp folder. permit() refuses any other name and any path
- * whose real location is outside os.tmpdir() (in a node process the guard follows, the root's: the
- * root hands the real path of its temporary folder down with the permits, in
- * THREATLINT_TEST_PROCESS_TEMP, so a child given another TMPDIR judges by the same folder and
- * cannot widen it); a Python-named file there larger than 4 KiB may be a copied interpreter, so it
- * is judged by the Python rule, as is a permitted path that has stopped being such a stub by the
- * time it starts. A permitted path also matches a call that spells only its base name when the
- * call's PATH finds that file first, as Node's spawn would (on Windows after the working folder):
- * a stub curl first on PATH for code that runs curl by name. restrict(allow) replaces the list for
+ * made-up executable in the test's own temp folder. permit() adds to the list for this process and
+ * the node processes the guard follows from it, through THREATLINT_TEST_PROCESS_ALLOW, which only
+ * such a child reads: the root of a run deletes a value it inherits, so a developer's shell or a
+ * CI job cannot widen the list. permit() refuses any other name and any path whose real location
+ * is outside os.tmpdir() (in a node process the guard follows, the root's: the root hands the real
+ * path of its temporary folder down in THREATLINT_TEST_PROCESS_TEMP, so a child given another
+ * TMPDIR judges by the same folder and cannot widen it); a Python-named file there larger than 4
+ * KiB may be a copied interpreter, so it is judged by the Python rule, as is a permitted path that
+ * has stopped being such a stub by the time it starts. A permitted path also matches a call that
+ * spells only its base name when the call's PATH finds that file first, as Node's spawn would (on
+ * Windows after the working folder; on macOS and Linux never when the call's env has no PATH): a
+ * stub curl first on PATH for code that runs curl by name. restrict(allow) replaces the list for
  * the rest of the process (the render proof allows git only while it reads a commit, then only
  * its browser). verdict(file, args, shell, env, cwd) gives the decision without recording or
  * starting anything.

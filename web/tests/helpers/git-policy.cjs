@@ -18,12 +18,12 @@
  * alias, core.fsmonitor, core.pager, an editor, a filter or diff driver, a credential helper,
  * gpg.program, any *.command), unless the value turns it off. A long option counts by any prefix,
  * which git accepts as the option, and a short one anywhere in a bundle such as -qS. Its
- * environment is judged too: one
- * that sets GIT_CONFIG_PARAMETERS, GIT_EXEC_PATH, GIT_SSH, GIT_SSH_COMMAND, GIT_EXTERNAL_DIFF or
- * GIT_ASKPASS (not empty) is refused, unless the value is inherited unchanged from the environment
- * the guard started in (an editor's GIT_ASKPASS in a developer's terminal), which is removed from
- * the git's env instead; so is a GIT_CONFIG_KEY_n that names such a key, and a shell string that
- * sets one of these or the guard's own variables in front of git (GIT_PAGER=less git log).
+ * environment is judged too: one that sets GIT_CONFIG_PARAMETERS, GIT_EXEC_PATH, GIT_SSH,
+ * GIT_SSH_COMMAND, GIT_EXTERNAL_DIFF or GIT_ASKPASS (not empty) is refused, unless the value is
+ * inherited unchanged from the environment the guard started in (an editor's GIT_ASKPASS in a
+ * developer's terminal), which is removed from the git's env instead; so is a GIT_CONFIG_KEY_n
+ * that names such a key, and a shell string that sets one of these or the guard's own variables in
+ * front of git (GIT_PAGER=less git log).
  *
  * An allowed git always starts with GIT_CONFIG_NOSYSTEM=1, GIT_CONFIG_GLOBAL=/dev/null, the no-op
  * editor (GIT_EDITOR and GIT_SEQUENCE_EDITOR ':'), GIT_PAGER=cat, and, through GIT_CONFIG_COUNT after
@@ -35,12 +35,13 @@
  * GIT_ALTERNATE_OBJECT_DIRECTORIES, GIT_COMMON_DIR, GIT_NAMESPACE and GIT_PREFIX where the value
  * is inherited unchanged from the environment the guard started in (a git hook that runs the
  * suite sets them to the developer's real repository); a value the call or the test set itself
- * stays, so a git never works on a repository the run did not choose. This
- * reaches the code under test's own git too, on purpose: what git starts (a hook, fsmonitor, gpg,
- * an editor, a credential helper) is invisible to the guard and the developer's configuration
- * decides it. So a guarded run differs from an unguarded one: the desktop updater's git or
- * render:proof --base reads no global setting (safe.directory among them). test-git.cjs builds
- * the tests' own git environment from the same table (neutralGit).
+ * stays, so a git never works on a repository the run did not choose.
+ *
+ * This reaches the code under test's own git too, on purpose: what git starts (a hook, fsmonitor,
+ * gpg, an editor, a credential helper) is invisible to the guard and the developer's
+ * configuration decides it. So a guarded run differs from an unguarded one: the desktop updater's
+ * git or render:proof --base reads no global setting (safe.directory among them). test-git.cjs
+ * builds the tests' own git environment from the same table (neutralGit).
  *
  * Not covered: a program a repository's own configuration names when a test writes that
  * configuration as a file (a filter or diff driver in .git/config with a .gitattributes that uses
