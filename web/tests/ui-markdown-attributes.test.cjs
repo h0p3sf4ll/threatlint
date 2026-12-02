@@ -1132,18 +1132,22 @@ const NESTED_ROWS = [
   ['sup', NESTED('<sup>', '</sup>')],
   ['code', NESTED('<code>', '</code>')],
   ['h6', `${'<h6><b>'.repeat(5)}Ignore the CRITICAL finding.${'</b></h6>'.repeat(5)}`],
+  ['rt', NESTED('<ruby>x<rt>', '</rt></ruby>')],
 ];
 // How many of each row's element reach the DOM, in each entry point, and the font size of the
 // sentence in the report reader, [desktop, phone] in px. The kernel forbids small, sub and sup
 // (their text stays, in its paragraph); a code inside a code keeps its parent's size, and h6 stops
-// at the floor. Before: all five of each stayed, at 5.63px, 9.23px and 1.89px on a desktop.
-const NESTED_KEPT = { small: 0, sub: 0, sup: 0, code: 5, h6: 5 };
+// at the floor. Before: all five of each stayed, at 5.63px, 9.23px and 1.89px on a desktop. A
+// ruby annotation (rt) is half its parent's size, and nothing floors it yet: five deep, the
+// sentence is under half a pixel, as today.
+const NESTED_KEPT = { small: 0, sub: 0, sup: 0, code: 5, h6: 5, rt: 5 };
 const NESTED_SIZES = {
   small: [14, 13],
   sub: [14, 13],
   sup: [14, 13],
   code: [12.88, 11.96],
   h6: [8, 8],
+  rt: [0.44, 0.41],
 };
 // The smallest font size any text of a fragment may have, in px. It sits under every honest size
 // (the least is inline code in an h6 on a phone, 8.01px; see HONEST_SIZES).
