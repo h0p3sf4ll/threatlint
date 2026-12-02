@@ -152,6 +152,7 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/web-profile.js',
         '/vendor/marked.js',
         '/vendor/purify.js',
+        '/ui-kernel.js',
         '/fpreview-run.js',
         '/activity-log.js',
         '/platform-controls.js',

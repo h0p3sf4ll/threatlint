@@ -19,7 +19,12 @@ const PUBLIC = path.join(__dirname, '..', 'public');
 const MARKUP = {
   'app.js': 'safeMarkdown renders report Markdown through DOMPurify (keeps # links)',
   'chat.js': 'markdown renders model answers through DOMPurify (https links only)',
+  'ui-kernel.js': 'renderMarkdown, behind renderReportMarkdown and renderChatMarkdown',
 };
+
+const KERNEL = 'ui-kernel.js';
+/** Scripts that must never read the kernel: login.html loads them, and it has no kernel. */
+const NO_KERNEL = ['auth0-client.js', 'login.js', 'web-profile.js'];
 
 /** Identity scripts: they are the transport, or run before sign-in, so they call fetch itself. */
 const IDENTITY = {
@@ -259,5 +264,151 @@ describe('Feature: every request resolves the profile transport when it is made'
 
   it('Scenario: Given an identity script, when it calls the global fetch, then the transport rule does not apply to it', () => {
     assert.deepEqual(check('login.js', "fetch('/auth/session');"), []);
+  });
+});
+
+/**
+ * The kernel rules for one script. ui-kernel.js assigns window.ThreatlintKernel once, to
+ * Object.freeze({ ... }) without a fetch. Any other script names it only as
+ * window.ThreatlintKernel, reads it once, as const { ... } = window.ThreatlintKernel, the first
+ * statement of its own top-level function, and binds no local named fetch. Returns
+ * { problems, reads } (reads: whether the script uses the kernel).
+ */
+function kernelRules(file, source) {
+  const problems = [];
+  const tree = parse(source);
+  const reads = [];
+  const assignments = [];
+  walk(tree, (node, ancestors) => {
+    const parent = ancestors.at(-1);
+    if (node.type === 'Identifier' && node.name === 'ThreatlintKernel') {
+      const named = parent?.type === 'MemberExpression' && parent.property === node;
+      const onWindow =
+        named && parent.object.type === 'Identifier' && parent.object.name === 'window';
+      if (!onWindow) {
+        problems.push(
+          `${file}:${node.loc.start.line} names ThreatlintKernel other than as window.ThreatlintKernel`,
+        );
+        return;
+      }
+      const grand = ancestors.at(-2);
+      if (grand?.type === 'AssignmentExpression' && grand.left === parent)
+        assignments.push({ node: grand, ancestors: [...ancestors] });
+      else reads.push({ member: parent, ancestors: [...ancestors] });
+    }
+  });
+  if (file === KERNEL) {
+    if (assignments.length !== 1 || reads.length) {
+      problems.push(`${file} must assign window.ThreatlintKernel exactly once and never read it`);
+    } else {
+      const value = assignments[0].node.right;
+      const frozen =
+        value.type === 'CallExpression' &&
+        source.slice(value.callee.start, value.callee.end) === 'Object.freeze' &&
+        value.arguments[0]?.type === 'ObjectExpression';
+      if (!frozen)
+        problems.push(`${file} must assign Object.freeze({ ... }) to window.ThreatlintKernel`);
+      else if (value.arguments[0].properties.some(item => item.key?.name === 'fetch')) {
+        problems.push(`${file}: the kernel must not hold a function named fetch`);
+      }
+    }
+    return { problems, reads: false };
+  }
+  for (const { node } of assignments) {
+    problems.push(
+      `${file}:${node.loc.start.line} assigns window.ThreatlintKernel outside ${KERNEL}`,
+    );
+  }
+  if (reads.length > 1) {
+    problems.push(`${file} reads window.ThreatlintKernel ${reads.length} times: bind it once`);
+  }
+  if (reads.length === 1) {
+    const { member, ancestors } = reads[0];
+    const declarator = ancestors.at(-2);
+    const declaration = ancestors.at(-3);
+    const body = ancestors.at(-4);
+    const fn = ancestors.at(-5);
+    const call = ancestors.at(-6);
+    const statement = ancestors.at(-7);
+    const first =
+      declarator?.type === 'VariableDeclarator' &&
+      declarator.init === member &&
+      declarator.id.type === 'ObjectPattern' &&
+      declaration?.type === 'VariableDeclaration' &&
+      declaration.kind === 'const' &&
+      body?.type === 'BlockStatement' &&
+      body.body[0] === declaration &&
+      ['ArrowFunctionExpression', 'FunctionExpression'].includes(fn?.type) &&
+      call?.type === 'CallExpression' &&
+      call.callee === fn &&
+      statement?.type === 'ExpressionStatement' &&
+      tree.body.includes(statement);
+    if (!first) {
+      problems.push(
+        `${file}:${member.loc.start.line} must bind the kernel as const { ... } = ` +
+          'window.ThreatlintKernel, the first statement of its own top-level function',
+      );
+    } else {
+      for (const property of declarator.id.properties) {
+        if (property.value?.name === 'fetch' || property.key?.name === 'fetch') {
+          problems.push(`${file}:${property.loc.start.line} binds a kernel function named fetch`);
+        }
+      }
+    }
+  }
+  return { problems, reads: reads.length > 0 };
+}
+
+/** The same-origin scripts a page loads, in order. */
+const pageScripts = html => [...html.matchAll(/<script src="\/([^"]+)"/g)].map(match => match[1]);
+
+describe('Feature: the kernel is one frozen namespace that scripts bind first and load after', () => {
+  it('Scenario: Given every script in web/public, when parsed, then ui-kernel.js assigns a frozen namespace without fetch once, and every user binds it first, once, as window.ThreatlintKernel, and loads after /ui-kernel.js in index.html', () => {
+    const order = pageScripts(read('index.html'));
+    const kernelAt = order.indexOf(KERNEL);
+    assert.ok(kernelAt > order.indexOf('vendor/purify.js'), 'the kernel loads after purify.js');
+    const problems = [];
+    for (const file of scripts()) {
+      const result = kernelRules(file, read(file));
+      problems.push(...result.problems);
+      if (!result.reads) continue;
+      if (NO_KERNEL.includes(file)) problems.push(`${file} must not read the kernel`);
+      const at = order.indexOf(file);
+      if (at !== -1 && at < kernelAt) problems.push(`${file} loads before /${KERNEL}`);
+    }
+    assert.deepEqual(problems, []);
+    assert.equal(
+      pageScripts(read('login.html')).some(file => file === KERNEL),
+      false,
+      'login.html does not load the kernel',
+    );
+  });
+
+  it('Scenario: Given synthetic scripts that read the kernel late, twice, by its bare name, bind fetch from it or assign it, when checked, then each is reported', () => {
+    const iife = body => `'use strict';\n(() => {\n${body}\n})();`;
+    const cases = [
+      [iife('  const x = 1;\n  const { el } = window.ThreatlintKernel;'), /first statement/],
+      [
+        iife('  const { el } = window.ThreatlintKernel;\n  const k = window.ThreatlintKernel;'),
+        /reads window.ThreatlintKernel 2 times/,
+      ],
+      [iife('  const { el } = ThreatlintKernel;'), /other than as window.ThreatlintKernel/],
+      [iife('  const { el: fetch } = window.ThreatlintKernel;'), /named fetch/],
+      [iife('  window.ThreatlintKernel = {};'), /assigns window.ThreatlintKernel outside/],
+      [iife('  const kernel = window.ThreatlintKernel;'), /first statement/],
+    ];
+    for (const [source, expected] of cases) {
+      assert.match(kernelRules('page.js', source).problems.join('\n'), expected, source);
+    }
+    assert.deepEqual(
+      kernelRules('page.js', iife('  const { el, button } = window.ThreatlintKernel;')),
+      { problems: [], reads: true },
+    );
+    const kernel = body => `'use strict';\n(() => {\n  window.ThreatlintKernel = ${body};\n})();`;
+    assert.match(kernelRules(KERNEL, kernel('{ el }')).problems.join('\n'), /Object\.freeze/);
+    assert.match(
+      kernelRules(KERNEL, kernel('Object.freeze({ fetch })')).problems.join('\n'),
+      /must not hold a function named fetch/,
+    );
   });
 });

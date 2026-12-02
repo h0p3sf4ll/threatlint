@@ -1,0 +1,87 @@
+/* global marked, DOMPurify */
+'use strict';
+
+/**
+ * The front end's shared kernel: the helpers that were copied from script to script, in one
+ * place. It loads after /vendor/purify.js and before every script that uses it, and exposes one
+ * frozen namespace, window.ThreatlintKernel, with nothing else on window and no state:
+ *
+ * - el(tag, className, text): a new element; text only ever goes through textContent.
+ * - button(label, className, action, ariaLabel): a type=button element that runs action on click,
+ *   with aria-label only when ariaLabel is given (the form operations, review-source, insights
+ *   and scan-import share; scripts with another signature keep their own).
+ * - toast(message, error): dispatches threatlint:toast with the detail { message, error }, exactly
+ *   as the caller passes them (error stays undefined when omitted).
+ * - renderReportMarkdown(container, text) and renderChatMarkdown(container, text): the only
+ *   place model or report Markdown becomes markup. One implementation, two named entry points,
+ *   each bound to a frozen policy record that carries its name: the report reader keeps in-page
+ *   # links, chat removes them. https links open in a new window without a referrer; every other
+ *   link loses its href. Without marked or DOMPurify the text is shown as text.
+ *
+ * Everything reads document, window, marked and DOMPurify when it is called, never at load.
+ * Scripts name the namespace as window.ThreatlintKernel and bind what they use once, as the
+ * first statement of their own function. There is deliberately no fetch here: each script
+ * resolves the profile's transport at the call (see web/tests/ui-kernel-architecture.test.cjs).
+ */
+(() => {
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = String(text);
+    return node;
+  }
+  function button(label, className, action, accessibleLabel) {
+    const node = el('button', className, label);
+    node.type = 'button';
+    if (accessibleLabel) node.setAttribute('aria-label', accessibleLabel);
+    node.addEventListener('click', action);
+    return node;
+  }
+  function toast(message, error) {
+    document.dispatchEvent(new CustomEvent('threatlint:toast', { detail: { message, error } }));
+  }
+
+  // The two Markdown policies. A later cache of rendered output must key on the policy's name.
+  const REPORT = Object.freeze({ name: 'report', fragmentLinks: true });
+  const CHAT = Object.freeze({ name: 'chat', fragmentLinks: false });
+
+  function renderMarkdown(policy, container, text) {
+    if (!window.marked || !window.DOMPurify) {
+      container.textContent = text;
+      return;
+    }
+    // A fresh configuration object on every call: nothing DOMPurify keeps can be shared.
+    container.innerHTML = DOMPurify.sanitize(
+      marked.parse(String(text), { gfm: true, breaks: false }),
+      {
+        USE_PROFILES: { html: true },
+        FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'iframe', 'object'],
+        FORBID_ATTR: ['style', 'srcset'],
+      },
+    );
+    // Evidence links are not arbitrary filesystem/navigation capabilities.
+    for (const anchor of container.querySelectorAll('a')) {
+      const href = anchor.getAttribute('href') || '';
+      if (href.startsWith('https://')) {
+        anchor.target = '_blank';
+        anchor.rel = 'noopener noreferrer';
+      } else if (!(policy.fragmentLinks && href.startsWith('#'))) {
+        anchor.removeAttribute('href');
+      }
+    }
+  }
+  /** An entry point bound to one policy, which it carries as its frozen policy property. */
+  function boundTo(policy) {
+    const render = (container, text) => renderMarkdown(policy, container, text);
+    Object.defineProperty(render, 'policy', { value: policy, enumerable: true });
+    return Object.freeze(render);
+  }
+
+  window.ThreatlintKernel = Object.freeze({
+    el,
+    button,
+    toast,
+    renderReportMarkdown: boundTo(REPORT),
+    renderChatMarkdown: boundTo(CHAT),
+  });
+})();

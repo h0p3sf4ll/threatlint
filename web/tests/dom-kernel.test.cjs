@@ -19,6 +19,7 @@ const {
   idsFromHtml,
   idsFromIndexHtml,
   loadPublicScript,
+  loadWithKernel,
   plain,
   publicSource,
   replaceOnce,
@@ -882,6 +883,26 @@ describe('Feature: real front-end scripts run from web/public', () => {
       assert.equal(loadPublicScript('platform-controls.js', context), context);
       assert.equal(typeof window.ThreatlintActivityLog.createActivityLog, 'function');
       assert.equal(typeof window.ThreatlintPlatformControls.integer, 'function');
+    },
+  );
+
+  it(
+    'Scenario: Given loadWithKernel twice into one page, when the scripts run, then ' +
+      'ui-kernel.js ran once, before the first, and a page that already has the kernel keeps it',
+    () => {
+      const window = {};
+      const globals = { document: createDocument(), window, CustomEvent: DetailEvent };
+      const context = loadWithKernel('activity-log.js', globals);
+      const kernel = window.ThreatlintKernel;
+      assert.equal(Object.isFrozen(kernel), true);
+      assert.equal(typeof window.ThreatlintActivityLog.createActivityLog, 'function');
+      assert.equal(loadWithKernel('platform-controls.js', context), context);
+      assert.equal(window.ThreatlintKernel, kernel, 'the kernel did not run again');
+      const own = { document: createDocument(), window: {}, CustomEvent: DetailEvent };
+      const page = loadPublicScript('ui-kernel.js', own);
+      const first = own.window.ThreatlintKernel;
+      loadWithKernel('activity-log.js', page);
+      assert.equal(own.window.ThreatlintKernel, first);
     },
   );
 

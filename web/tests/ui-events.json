@@ -433,8 +433,8 @@
     },
     "threatlint:toast": {
       "kind": "command",
-      "summary": "Shows a toast in the shell, as text. Five scripts have their own one-line helper that dispatches it.",
-      "dispatchers": ["design-inputs.js", "management.js", "scan-import.js", "scanners.js", "sidekick.js"],
+      "summary": "Shows a toast in the shell, as text. The kernel (ui-kernel.js toast) dispatches it for the scripts that use it; the others have their own one-line helper. Each sends error as its caller passes it, except management.js, which sends error false for a success.",
+      "dispatchers": ["design-inputs.js", "management.js", "scan-import.js", "scanners.js", "sidekick.js", "ui-kernel.js"],
       "listeners": ["app.js"],
       "detail": {
         "error": "true for an error toast.",
