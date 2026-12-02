@@ -77,6 +77,7 @@ describe('Feature: chat answers are sanitised and questions carry the shared set
       document,
       window,
       fetch: async () => response([]),
+      URL,
       CustomEvent: DetailEvent,
       Event,
       console,

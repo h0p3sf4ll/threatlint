@@ -121,8 +121,6 @@ const HOSTILE_URLS = Object.freeze(
       https: '',
       plain: '',
       avit: '',
-      report: true,
-      chat: true,
     },
     {
       name: 'a host as the username',
@@ -130,8 +128,6 @@ const HOSTILE_URLS = Object.freeze(
       https: '',
       plain: '',
       avit: '',
-      report: true,
-      chat: true,
     },
     {
       name: 'percent-encoded scheme',
@@ -165,8 +161,6 @@ const HOSTILE_URLS = Object.freeze(
       https: '',
       plain: '',
       avit: '',
-      report: true,
-      chat: true,
     },
     // Not strings: the checks coerce with new URL(value), so an array from JSON is a link today.
     {

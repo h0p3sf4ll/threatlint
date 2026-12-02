@@ -15,8 +15,9 @@
  * - renderReportMarkdown(container, text) and renderChatMarkdown(container, text): the only
  *   place model or report Markdown becomes markup. One implementation, two named entry points,
  *   each bound to a frozen policy record that carries its name: the report reader keeps in-page
- *   # links, chat removes them. https links open in a new window without a referrer; every other
- *   link loses its href. Without marked or DOMPurify the text is shown as text.
+ *   # links, chat removes them. A link written https:// that checkedHttpsUrl also accepts opens
+ *   in a new window without a referrer; every other link loses its href. Without marked or
+ *   DOMPurify the text is shown as text.
  * - checkedHttpsUrl(value) and checkedPlainHttpsUrl(value): the only rules for which value may
  *   become the target of a link that leaves the page. Each returns the URL parser's normalized
  *   href, or '' when it refuses: the first accepts an absolute https URL with no username or
@@ -66,10 +67,12 @@
         FORBID_ATTR: ['style', 'srcset'],
       },
     );
-    // Evidence links are not arbitrary filesystem/navigation capabilities.
+    // Evidence links are not arbitrary filesystem/navigation capabilities. The literal prefix
+    // keeps HTTPS:// and a leading control character refused; checkedHttpsUrl then refuses a
+    // username, a password and what the parser cannot read. The href stays as written.
     for (const anchor of container.querySelectorAll('a')) {
       const href = anchor.getAttribute('href') || '';
-      if (href.startsWith('https://')) {
+      if (href.startsWith('https://') && checkedHttpsUrl(href)) {
         anchor.target = '_blank';
         anchor.rel = 'noopener noreferrer';
       } else if (!(policy.fragmentLinks && href.startsWith('#'))) {
