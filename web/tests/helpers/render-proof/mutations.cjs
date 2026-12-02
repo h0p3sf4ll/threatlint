@@ -241,6 +241,45 @@ function keepBrowserHiddenElements(files) {
   return replacedPattern(copy, 'ui-kernel.js', /'color',\s*'bgcolor',/, '');
 }
 
+/**
+ * poller-pager.js deleted while index.html still lists it: the site answers its request with the
+ * page, which the browser refuses, and the scripts that use it fail (what render:check once let
+ * through).
+ */
+function removeScript(files) {
+  text(files, 'poller-pager.js');
+  if (!/<script\s+src="\/poller-pager\.js"/.test(text(files, 'index.html'))) {
+    throw new Error('the self-test anchor is gone from index.html: <script src="/poller-pager.js"');
+  }
+  const copy = new Map(files);
+  copy.delete('poller-pager.js');
+  return copy;
+}
+
+/** A script that throws once it has run: an uncaught error in the page. */
+function throwAtLoad(files) {
+  const copy = new Map(files);
+  copy.set(
+    'app.js',
+    Buffer.from(
+      `${text(files, 'app.js')}\nthrow new Error('render-proof: a script threw at load');\n`,
+    ),
+  );
+  return copy;
+}
+
+/** A script that writes a console error once it has run. */
+function consoleErrorAtLoad(files) {
+  const copy = new Map(files);
+  copy.set(
+    'app.js',
+    Buffer.from(
+      `${text(files, 'app.js')}\nconsole.error('render-proof: a console error at load');\n`,
+    ),
+  );
+  return copy;
+}
+
 /** The page itself sets the flag a payload sets when it runs. */
 function payloadRan(files) {
   const copy = new Map(files);
@@ -267,5 +306,8 @@ module.exports = {
   keepNamesAsWritten,
   keepHidingAttributes,
   keepBrowserHiddenElements,
+  removeScript,
+  throwAtLoad,
+  consoleErrorAtLoad,
   payloadRan,
 };

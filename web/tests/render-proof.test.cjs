@@ -182,6 +182,23 @@ describe('Feature: the rendering proof answers each request the way the servers 
     );
   });
 
+  it('Scenario: Given a script or stylesheet the revision does not have when it is requested then index.html is answered, as server.js does, and the request is listed as missing, while a client route is not', () => {
+    const routes = sampleSite();
+    for (const url of ['/poller-pager.js', '/gone.css?v=1', '/some/client/route', '/styles.css']) {
+      routes.answer({ method: 'GET', url: `${ORIGIN}${url}` });
+    }
+    const answer = routes.answer({ method: 'GET', url: `${ORIGIN}/poller-pager.js` });
+    assert.equal(answer.body.toString(), '<!doctype html><title>index</title>');
+    assert.deepEqual(routes.missing, [
+      'GET /poller-pager.js',
+      'GET /gone.css',
+      'GET /poller-pager.js',
+    ]);
+    const login = sampleSite('login');
+    login.answer({ method: 'GET', url: `${ORIGIN}/login.js` });
+    assert.deepEqual(login.missing, ['GET /login.js']);
+  });
+
   it('Scenario: Given the signed-out gateway when /, /login or /c/<slug> is requested then login.html is answered and /auth/session answers 401', () => {
     const routes = sampleSite('login');
     for (const url of ['/', '/login', '/c/proof-co', '/c/proof-co/login']) {
@@ -283,6 +300,8 @@ function report(key, overrides = {}) {
     requests: ['GET /', 'GET /app.js'],
     socket: [],
     pageErrors: [],
+    consoleErrors: [],
+    missing: [],
     screenshot: 'aa',
     violations: [],
     foreign: [],
@@ -484,6 +503,46 @@ describe('Feature: the rendering proof compares two revisions section by section
       ],
     );
     assert.deepEqual(problems.at(-1).detail, ['GET /proof-media/video.mp4']);
+  });
+
+  it('Scenario: Given renders with an uncaught page error, a script or stylesheet answered with the page instead, or a console error when their invariants are read then each is a problem named with its page, and a console message another check already reports (a failed resource, a CSP refusal) is not', () => {
+    const refused =
+      'Refused to apply inline style because it violates the following Content Security Policy directive: "style-src \'self\'".';
+    const problems = compare.invariantProblems([
+      report('local #sources @1280', {
+        pageErrors: ["Cannot read properties of undefined (reading 'createPager')"],
+      }),
+      report('local #runtime @1280', { missing: ['GET /poller-pager.js'] }),
+      report('hosted #workbench @1280', {
+        consoleErrors: [
+          'Failed to load resource: the server responded with a status of 401 (Unauthorized)',
+          refused,
+          'Management did not start: ui-kernel.js did not load.',
+        ],
+      }),
+      report('login signed out @1280', {
+        consoleErrors: [
+          'Failed to load resource: the server responded with a status of 404 (Not Found)',
+        ],
+      }),
+    ]);
+    assert.deepEqual(problems, [
+      {
+        key: 'local #sources @1280',
+        problem: 'uncaught error in the page',
+        detail: ["Cannot read properties of undefined (reading 'createPager')"],
+      },
+      {
+        key: 'local #runtime @1280',
+        problem: 'a script or stylesheet did not load (the page was answered instead)',
+        detail: ['GET /poller-pager.js'],
+      },
+      {
+        key: 'hosted #workbench @1280',
+        problem: 'console error',
+        detail: ['Management did not start: ui-kernel.js did not load.'],
+      },
+    ]);
   });
 
   it('Scenario: Given URL attributes a URL parser reads as javascript: (a control character or space before the scheme, a tab or new line inside it, upper case) when injections() reads the page then each is reported, and javascript: after other text or in a non-URL attribute is not', () => {
@@ -771,6 +830,32 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       true,
       'the input is not changed',
     );
+  });
+
+  it('Scenario: Given a revision when the load-failure mutations run then one deletes a script index.html still lists, one makes a script throw at load and one makes it write a console error, and each throws when its anchor is gone', () => {
+    const revision = new Map([
+      ['index.html', Buffer.from('<script src="/poller-pager.js" defer></script>')],
+      ['poller-pager.js', Buffer.from('window.ThreatlintPager = {};')],
+      ['app.js', Buffer.from('(() => {})();')],
+    ]);
+    const removed = mutations.removeScript(revision);
+    assert.equal(removed.has('poller-pager.js'), false);
+    assert.equal(removed.get('index.html'), revision.get('index.html'));
+    assert.equal(revision.has('poller-pager.js'), true, 'the input is not changed');
+    assert.match(
+      mutations.throwAtLoad(revision).get('app.js').toString(),
+      /^\(\(\) => \{\}\)\(\);\nthrow new Error\('render-proof: a script threw at load'\);\n$/,
+    );
+    assert.match(
+      mutations.consoleErrorAtLoad(revision).get('app.js').toString(),
+      /\nconsole\.error\('render-proof: a console error at load'\);\n$/,
+    );
+    const unlisted = new Map([...revision, ['index.html', Buffer.from('<p>no scripts</p>')]]);
+    assert.throws(() => mutations.removeScript(unlisted), /anchor is gone from index\.html/);
+    const bare = new Map([['index.html', revision.get('index.html')]]);
+    assert.throws(() => mutations.removeScript(bare), /the self-test needs poller-pager\.js/);
+    assert.throws(() => mutations.throwAtLoad(bare), /the self-test needs app\.js/);
+    assert.throws(() => mutations.consoleErrorAtLoad(bare), /the self-test needs app\.js/);
   });
 
   it('Scenario: Given styles.css compact or laid out by Prettier when the colour mutations run then each changes its colour', async () => {

@@ -30,7 +30,10 @@
  * The baseline comes only from an explicit commit or folder; when it or the head cannot be read
  * the proof stops and says which (exit 2). Exit 0: same, and no invariant broken. Exit 1: a
  * difference, a broken invariant, a failed self-test, the time budget exceeded, or a browser that
- * did not close through Playwright and had to be ended through its own handle.
+ * did not close through Playwright and had to be ended through its own handle. A broken invariant
+ * (compare.invariantProblems) includes an uncaught error in the page, a script or stylesheet that
+ * did not load, a console error and a CSP violation, each named with its page: render:check
+ * renders the head against itself, so a failure the same on both sides would otherwise pass.
  *
  * Processes: the child-process guard is loaded first, and allows git only when the baseline or the
  * head is a commit (reading one runs git rev-parse, ls-tree and cat-file, never fetch or a
@@ -563,6 +566,37 @@ async function selfTest(renderer, head) {
     ['local #workbench'],
     ({ sections: s }) => has(s, ['assets', 'requests']),
   );
+  const problemNamed = (problems, name, includes) =>
+    problems.some(
+      problem =>
+        problem.problem === name &&
+        (includes === undefined || problem.detail.some(entry => entry.includes(includes))),
+    );
+  await mutated(
+    'a script index.html lists is missing: the page answered for it is seen',
+    mutations.removeScript,
+    ['local #workbench'],
+    ({ problems }) =>
+      problemNamed(
+        problems,
+        'a script or stylesheet did not load (the page was answered instead)',
+        'GET /poller-pager.js',
+      ),
+  );
+  await mutated(
+    'a script throws at load: an uncaught error in the page',
+    mutations.throwAtLoad,
+    ['local #workbench'],
+    ({ problems }) =>
+      problemNamed(problems, 'uncaught error in the page', 'render-proof: a script threw at load'),
+  );
+  await mutated(
+    'a script writes a console error at load: a console error',
+    mutations.consoleErrorAtLoad,
+    ['local #workbench'],
+    ({ problems }) =>
+      problemNamed(problems, 'console error', 'render-proof: a console error at load'),
+  );
   await mutated(
     'an inline style attribute: a CSP violation',
     mutations.addInlineStyle,
@@ -750,6 +784,9 @@ function print(summary) {
     lines.push(
       `  broken: ${problem.key}: ${problem.problem} ${JSON.stringify(problem.detail ?? '')}`,
     );
+  }
+  if (summary.unrouted?.length) {
+    lines.push(`  unrouted (answered 404 by the site): ${summary.unrouted.join('; ')}`);
   }
   lines.push(`  processes started: ${summary.processes.join('; ') || 'none'}`);
   if (summary.endedByHandle) {

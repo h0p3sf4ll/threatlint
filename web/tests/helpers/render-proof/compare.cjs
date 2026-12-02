@@ -276,16 +276,34 @@ function notLaidOut(reports) {
   return [...new Set(reports.flatMap(report => report.notLaidOut || []))].sort();
 }
 
+// Console errors another invariant already reports: a resource answered with an error status (the
+// request log, unrouted and missing name what was asked) and a CSP refusal (violations).
+const REPORTED_ELSEWHERE = [
+  /^Failed to load resource\b/,
+  /violates the following Content Security Policy directive/,
+];
+
 /**
- * What one render must never show, whatever the other revision does: a CSP violation, a request
- * for another origin, untrusted markup that kept a dangerous part, a request for a URL only the
- * fixtures' untrusted markup names (a path under /proof-), a payload that ran, or an animation
- * still running after settling. Returns [{ key, problem, detail }].
+ * What one render must never show, whatever the other revision does: an uncaught error in the
+ * page, a script or stylesheet the revision does not have (answered with the page, which the
+ * browser refuses), a console error (other than those another invariant reports), a CSP
+ * violation, a request for another origin, untrusted markup that kept a dangerous part, a request
+ * for a URL only the fixtures' untrusted markup names (a path under /proof-), a payload that ran,
+ * or an animation still running after settling. render:check renders the head against itself, so
+ * a failure the same on both sides is caught here or nowhere. Returns [{ key, problem, detail }].
  */
 function invariantProblems(reports) {
   const problems = [];
   for (const report of reports) {
     const add = (problem, detail) => problems.push({ key: report.key, problem, detail });
+    if (report.pageErrors.length) add('uncaught error in the page', report.pageErrors);
+    if (report.missing?.length) {
+      add('a script or stylesheet did not load (the page was answered instead)', report.missing);
+    }
+    const consoleErrors = (report.consoleErrors ?? []).filter(
+      text => !REPORTED_ELSEWHERE.some(pattern => pattern.test(text)),
+    );
+    if (consoleErrors.length) add('console error', consoleErrors);
     if (report.violations.length) add('Content-Security-Policy violation', report.violations);
     if (report.foreign.length) add('request left the origin', report.foreign);
     if (report.injections.found.length) add('untrusted markup rendered', report.injections.found);
