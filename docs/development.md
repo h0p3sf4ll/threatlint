@@ -399,7 +399,7 @@ Which proof a change needs:
 | --- | --- |
 | JavaScript reformatted | `npm --prefix web run format:proof` |
 | CSS or HTML reformatted, or Prettier upgraded | `render:proof --base <commit>` must report `SAME`, and the commit names any element not laid out; for a stylesheet, also the static half below (the same rules as the base) |
-| A script split or moved | the fake-DOM suites, then `render:proof --allow-assets "+/new.js"` |
+| A script split or moved | the fake-DOM suites, then `render:proof --allow-assets "+/new.js"` (in Git Bash, prefix the command with `MSYS_NO_PATHCONV=1`, or the `+/path` value is rewritten to a Windows path and refused) |
 | A stylesheet rule removed, or a value replaced by a custom property | both halves: the static half below (no producer for a removed selector, or the tokens expanding back to the base), and `render:proof --base <commit>` reporting `SAME`, for a token with some page rendering each changed rule's state; a custom property added to or dropped from the sheets is named with `--allow-custom-properties "+--new,---old"`, because custom properties inherit and so appear in every element's computed style |
 | A `[behaviour]` commit | quote the difference `render:proof` reports |
 
