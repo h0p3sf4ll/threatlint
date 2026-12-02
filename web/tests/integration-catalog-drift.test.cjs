@@ -125,8 +125,8 @@ describe('Feature: Workbench source provider copies match the integration catalo
     }
   });
 
-  it('Scenario: Given operations.js PROVIDER_NAMES and PROVIDER_MARKS, when compared with the catalog, then names are the labels and marks cover every provider, in catalog order', () => {
-    const relative = 'public/operations.js';
+  it('Scenario: Given sources-page.js PROVIDER_NAMES and PROVIDER_MARKS, when compared with the catalog, then names are the labels and marks cover every provider, in catalog order', () => {
+    const relative = 'public/sources-page.js';
     const names = entries(
       declaration(relative, /const PROVIDER_NAMES = \{([^}]*)\}/, 'PROVIDER_NAMES'),
       relative,

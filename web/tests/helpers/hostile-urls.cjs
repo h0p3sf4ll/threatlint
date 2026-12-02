@@ -9,7 +9,7 @@
  * Columns (null: the sink cannot receive the value, so the row does not apply):
  * - https: the href of an https link with no username or password (management.js safeLink), the
  *   URL parser's normalized href, or '' when refused.
- * - plain: the same, and also no query and no fragment (operations.js repository links).
+ * - plain: the same, and also no query and no fragment (sources-page.js repository links).
  * - avit: the href fpreview-run.js gives an AVIT record URL when the instance is AVIT_INSTANCE
  *   (relative values resolve against it; the path must be /nav_to.do), or '' when refused.
  * - report and chat: whether the kernel's Markdown link pass keeps the href of an anchor that

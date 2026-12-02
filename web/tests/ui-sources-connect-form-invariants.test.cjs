@@ -1,6 +1,6 @@
 'use strict';
 
-// Characterization tests for the Sources connect form in web/public/operations.js: what each SCM
+// Characterization tests for the Sources connect form in web/public/sources-page.js: what each SCM
 // provider shows, requires, checks and sends, run from the real browser script against the fake
 // DOM. They pin what a refactor of providerChanged and connectSource must preserve.
 
@@ -664,7 +664,7 @@ describe('Feature: connection rows and reconnect prefill per SCM provider', () =
 });
 
 // The server publishes each provider's form fields as capability flags. The browser form is a
-// separate literal (SOURCE_PROVIDER_FORMS in operations.js); this compares the two by value.
+// separate literal (SOURCE_PROVIDER_FORMS in sources-page.js); this compares the two by value.
 describe("Feature: the connect form matches the server's source-provider capabilities", () => {
   const FLAGS = {
     organizationRequired: ['organization', 'required'],

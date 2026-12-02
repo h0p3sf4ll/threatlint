@@ -6,11 +6,14 @@
 const assert = require('node:assert/strict');
 const { describe, it } = require('node:test');
 const {
+  DetailEvent,
   createDocument,
   idsFromIndexHtml,
   loadPublicScript,
+  loadWithKernel,
   publicSource,
   response,
+  settle,
 } = require('./helpers/dom.cjs');
 const { OPERATIONS_SCRIPTS } = require('./helpers/operations-scripts.cjs');
 
@@ -109,5 +112,81 @@ describe('Feature: operations-shared.js is the one home of what both pages share
     assert.equal(document.activeElement, document.getElementById('runtime-target'));
     localError(new Error('raw detail'), 'runtime-status', 'Fallback.');
     assert.equal(document.getElementById('runtime-status').textContent, 'Fallback.');
+  });
+});
+
+/** A page with the kernel, poller-pager.js and `files` loaded; requests are recorded. */
+function modulePage(files, route = () => response({ connections: [] })) {
+  const document = createDocument({ ids: idsFromIndexHtml() });
+  const requests = [];
+  const context = {
+    document,
+    window: new EventTarget(),
+    fetch: async (url, init = {}) => {
+      requests.push({ url, method: init.method, signal: init.signal });
+      return route(url);
+    },
+    CustomEvent: DetailEvent,
+    URL,
+    URLSearchParams,
+    AbortController,
+    TextEncoder,
+    setTimeout: () => 0,
+    clearTimeout() {},
+  };
+  loadWithKernel('poller-pager.js', context);
+  for (const file of files) loadWithKernel(file, context);
+  return { document, window: context.window, requests, node: id => document.getElementById(id) };
+}
+
+describe('Feature: sources-page.js is the Sources page and wires nothing until asked', () => {
+  it('Scenario: Given sources-page.js loaded without operations.js, when the page settles and Refresh is clicked, then nothing is sent, ThreatlintSources is frozen with only activateSaved and ThreatlintSourcesPage is frozen with exactly its five functions', async () => {
+    const page = modulePage(['operations-shared.js', 'sources-page.js']);
+    await settle(2);
+    page.node('scm-refresh-connections').click();
+    await settle(2);
+    assert.deepEqual(page.requests, []);
+    assert.equal(Object.isFrozen(page.window.ThreatlintSources), true);
+    assert.deepEqual(Object.keys(page.window.ThreatlintSources), ['activateSaved']);
+    assert.equal(Object.isFrozen(page.window.ThreatlintSourcesPage), true);
+    assert.deepEqual(Object.keys(page.window.ThreatlintSourcesPage), [
+      'wire',
+      'providerChanged',
+      'syncSourceControls',
+      'listOnce',
+      'pageHidden',
+    ]);
+  });
+
+  it('Scenario: Given sources-page.js without operations-shared.js, when it loads, then it throws nothing and defines neither namespace', () => {
+    const page = modulePage(['sources-page.js']);
+    assert.equal(page.window.ThreatlintSources, undefined);
+    assert.equal(page.window.ThreatlintSourcesPage, undefined);
+  });
+
+  it('Scenario: Given Sources not yet listed, when listOnce runs twice while the first listing is in flight, then one listing is sent', async () => {
+    const page = modulePage(['operations-shared.js', 'sources-page.js'], url =>
+      url === '/api/scm/connections' ? response([]) : response({ connections: [] }),
+    );
+    page.window.ThreatlintSourcesPage.listOnce();
+    page.window.ThreatlintSourcesPage.listOnce();
+    await settle(8);
+    page.window.ThreatlintSourcesPage.listOnce();
+    await settle(4);
+    assert.deepEqual(
+      page.requests.map(request => request.url),
+      ['/api/management/connections', '/api/scm/connections'],
+    );
+  });
+
+  it('Scenario: Given a pending listing and a typed token, when pageHidden runs, then the token field is empty', () => {
+    const page = modulePage(
+      ['operations-shared.js', 'sources-page.js'],
+      () => new Promise(() => {}),
+    );
+    page.window.ThreatlintSourcesPage.wire();
+    page.node('scm-token').value = 'typed-token';
+    page.window.ThreatlintSourcesPage.pageHidden();
+    assert.equal(page.node('scm-token').value, '');
   });
 });

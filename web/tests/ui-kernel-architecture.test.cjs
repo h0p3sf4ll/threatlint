@@ -463,7 +463,7 @@ const URL_SINKS = [
   ["location.replace(profile.loginPath?.() || '/login')", SIGN_IN],
   ["location.replace('/login')", 'a fixed same-origin path'],
   ['a.href = href', "management.js ticket links: the kernel's checkedHttpsUrl"],
-  ['link.href = href', "operations.js repository links: the kernel's checkedPlainHttpsUrl"],
+  ['link.href = href', "sources-page.js repository links: the kernel's checkedPlainHttpsUrl"],
   ['link.href = window.ThreatlintProfile?.url?.(url) || url', SERVER_PATH],
   ['link.href = window.ThreatlintProfile?.url?.(url) || url', SERVER_PATH],
   ['file.href = window.ThreatlintProfile?.url?.(documentUrl) || documentUrl', SERVER_PATH],
