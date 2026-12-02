@@ -256,7 +256,16 @@
     const sourceId = $('twoshell-picker-source').value;
     const list = $('twoshell-repositories');
     if (reset) repositoryPager.reset();
-    if (!sourceId || $('twoshell-picker').hidden) return;
+    if ($('twoshell-picker').hidden) return;
+    if (!sourceId) {
+      // A shown picker with no source left lists nothing: neither a superseded load's note nor the
+      // repositories of a source that is no longer ticked stays behind.
+      if (reset) {
+        list.replaceChildren();
+        $('twoshell-more').hidden = true;
+      }
+      return;
+    }
     if (reset) {
       list.replaceChildren(node('li', 'Loading repositories…', 'operations-empty-note'));
       $('twoshell-more').hidden = true;

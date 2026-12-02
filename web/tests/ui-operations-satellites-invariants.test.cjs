@@ -977,11 +977,11 @@ function browserSelect(select) {
   });
 }
 
-describe('Feature: what the *-Shell picker lists today when its last ticked source is unticked', () => {
+describe('Feature: the *-Shell picker lists nothing once its last ticked source is unticked', () => {
   it(
     "Scenario: Given source A's first page still loading in the shown picker, when B and then " +
-      "A are unticked and A's page arrives, then the page is dropped and the list keeps its " +
-      'loading note',
+      "A are unticked and A's page arrives, then the page is dropped, the list is empty and " +
+      'More is hidden',
     async () => {
       const slow = deferred();
       const picker = await xshellPicker([[/c-a\/repositories\?page=1$/, () => slow.promise]]);
@@ -995,14 +995,15 @@ describe('Feature: what the *-Shell picker lists today when its last ticked sour
       await settle(4);
       assert.equal(picker.page.node('twoshell-picker').hidden, false);
       assert.equal(picker.page.node('twoshell-picker-source').value, '');
-      assert.equal(list.textContent, 'Loading repositories…');
+      assert.deepEqual(list.children, []);
+      assert.equal(picker.page.node('twoshell-more').hidden, true);
       assert.deepEqual(picker.asked(), ['c-a/repositories?page=1']);
     },
   );
 
   it(
     "Scenario: Given source A's repositories listed in the shown picker, when B and then A are " +
-      "unticked, then A's repositories stay listed and More stays shown",
+      'unticked, then the list is emptied, More is hidden and nothing is requested',
     async () => {
       const picker = await xshellPicker([
         [/c-a\/repositories\?page=1$/, repositories('alpha/one')],
@@ -1013,8 +1014,27 @@ describe('Feature: what the *-Shell picker lists today when its last ticked sour
       untickSource(picker.page, 'c-a');
       await settle(4);
       assert.equal(picker.page.node('twoshell-picker-source').value, '');
+      assert.deepEqual(picker.page.node('twoshell-repositories').children, []);
+      assert.equal(picker.page.node('twoshell-more').hidden, true);
+      assert.deepEqual(picker.asked(), ['c-a/repositories?page=1']);
+    },
+  );
+
+  it(
+    "Scenario: Given A's repositories listed and the picker hidden (all repositories), when B " +
+      'and then A are unticked, then the hidden list is left as it was',
+    async () => {
+      const picker = await xshellPicker([
+        [/c-a\/repositories\?page=1$/, repositories('alpha/one')],
+      ]);
+      browserSelect(picker.page.node('twoshell-picker-source'));
+      picker.page.pick('twoshell-repo-scope', 'all');
+      await settle(2);
+      assert.equal(picker.page.node('twoshell-picker').hidden, true);
+      untickSource(picker.page, 'c-b');
+      untickSource(picker.page, 'c-a');
+      await settle(4);
       assert.deepEqual(picker.listed(), ['alpha/one']);
-      assert.equal(picker.page.node('twoshell-more').hidden, false);
       assert.deepEqual(picker.asked(), ['c-a/repositories?page=1']);
     },
   );
