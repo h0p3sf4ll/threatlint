@@ -99,6 +99,43 @@ describe('Feature: every custom property the stylesheets use is defined, and eve
   });
 });
 
+describe('Feature: a colour repeated on purpose is one token', () => {
+  // Each value is written once, on :root; rules name the token. Colours that are equal only by
+  // coincidence (chart lines, heat cells, the video play mark) keep their literals on purpose.
+  const TOKENS = {
+    '--tone-danger-fg': '#f5c2bb',
+    '--tone-danger-border': '#96645a',
+    '--tone-danger-bg': '#482d28',
+    '--tone-warn-border': '#655a3d',
+    '--tone-warn-bg': '#332e21',
+  };
+
+  it('Scenario: Given styles.css when :root is read then each tone token has its value and its literal appears nowhere else', () => {
+    const rules = parseCss(readPublic('styles.css')).rules;
+    const root = rules.find(rule => rule.selector === ':root');
+    for (const [name, literal] of Object.entries(TOKENS)) {
+      const definition = root.declarations.find(declaration => declaration.property === name);
+      assert.equal(definition?.value, literal, name);
+      // A whole colour only: #482d2840 (with alpha) is another colour.
+      const whole = new RegExp(`${literal}(?![0-9a-f])`, 'i');
+      for (const [file, css] of sheetsOf([...WORKBENCH_SHEETS, LOGIN_SHEET])) {
+        const users = parseCss(css)
+          .rules.filter(rule => rule.selector !== ':root')
+          .filter(rule => rule.declarations.some(declaration => whole.test(declaration.value)));
+        assert.deepEqual(
+          users.map(rule => rule.selector),
+          [],
+          `${file} writes ${literal}`,
+        );
+      }
+      const uses = rules.filter(rule =>
+        rule.declarations.some(d => d.value.includes(`var(${name})`)),
+      );
+      assert.ok(uses.length >= 2, `${name} is used by ${uses.length} rules`);
+    }
+  });
+});
+
 describe('Feature: a token written in place of a literal can be read back as that literal', () => {
   const shape = rules => rules.map(rule => [rule.selector, rule.declarations.map(d => d.value)]);
 

@@ -644,7 +644,8 @@ describe('Feature: the rendering proof pages and options', () => {
     const tone = /#(f5c2bb|96645a|482d28|655a3d|332e21|111914)\b|var\(--(tone-|surface-inset)/i;
     const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'styles.css'), 'utf8');
     const ruleSelectors = parseCss(css)
-      .rules.filter(rule => rule.declarations.some(declaration => tone.test(declaration.value)))
+      .rules.filter(rule => rule.selector !== ':root')
+      .filter(rule => rule.declarations.some(declaration => tone.test(declaration.value)))
       .flatMap(rule => rule.selector.split(/,(?![^(]*\))/))
       .flatMap(selector => {
         const is = /:is\(([^)]*)\)/.exec(selector);
