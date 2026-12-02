@@ -108,9 +108,10 @@ describe('Feature: a colour repeated on purpose is one token', () => {
     '--tone-danger-bg': '#482d28',
     '--tone-warn-border': '#655a3d',
     '--tone-warn-bg': '#332e21',
+    '--surface-inset': '#111914',
   };
 
-  it('Scenario: Given styles.css when :root is read then each tone token has its value and its literal appears nowhere else', () => {
+  it('Scenario: Given styles.css when :root is read then each tone and surface token has its value and its literal appears nowhere else', () => {
     const rules = parseCss(readPublic('styles.css')).rules;
     const root = rules.find(rule => rule.selector === ':root');
     for (const [name, literal] of Object.entries(TOKENS)) {

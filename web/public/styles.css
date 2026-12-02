@@ -32,6 +32,7 @@
     --accent: #8ce5c7;
     --red: #efa19b;
     --amber: #e6c58b;
+    --surface-inset: #111914;
     --tone-danger-fg: #f5c2bb;
     --tone-danger-border: #96645a;
     --tone-danger-bg: #482d28;
@@ -1485,7 +1486,7 @@
     display: flex;
     gap: 9px;
     align-items: center;
-    background: #111914;
+    background: var(--surface-inset);
     margin: 0;
     cursor: pointer;
   }
@@ -5084,7 +5085,7 @@
     padding: 28px 20px;
     border: 1px dashed #3c5348;
     border-radius: 10px;
-    background: #111914;
+    background: var(--surface-inset);
     text-align: center;
     transition:
       border-color 0.15s,
@@ -5181,7 +5182,7 @@
     padding: 9px 11px;
     border: 1px solid var(--border);
     border-radius: 7px;
-    background: #111914;
+    background: var(--surface-inset);
     font: 11px var(--mono);
     letter-spacing: 0.4px;
     text-transform: uppercase;
@@ -5495,7 +5496,7 @@
   display: flex;
   gap: 9px;
   align-items: center;
-  background: #111914;
+  background: var(--surface-inset);
   margin: 0;
   cursor: pointer;
 }
@@ -5545,7 +5546,7 @@
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #111914;
+  background: var(--surface-inset);
 }
 .fpreview-results {
   display: flex;
@@ -6518,7 +6519,7 @@
   border: 1px solid var(--border);
   border-radius: 9px;
   padding: 17px;
-  background: #111914;
+  background: var(--surface-inset);
 }
 .management-connection-heading {
   display: flex;
@@ -6654,7 +6655,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 22px;
-  background: #111914;
+  background: var(--surface-inset);
   border: 1px solid var(--border);
   border-radius: 9px;
   padding: 18px;
@@ -6723,7 +6724,7 @@
   padding: 15px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #111914;
+  background: var(--surface-inset);
 }
 .management-role-grid h3 {
   font-size: 14px;
@@ -6981,7 +6982,7 @@
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 15px;
-  background: #111914;
+  background: var(--surface-inset);
 }
 .management-pull-source:has(input:checked) {
   border-color: #4a7758;
@@ -7092,7 +7093,7 @@
   padding: 13px 15px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #111914;
+  background: var(--surface-inset);
 }
 .management-pull-result > div {
   min-width: 0;
