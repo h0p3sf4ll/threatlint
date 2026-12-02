@@ -667,7 +667,6 @@ describe('Feature: a replay or restore that meets a malformed event', () => {
     'Scenario: Given a task numbered null and a later run start, when the log is replayed or ' +
       "restored, then the summary's TypeError stops it at the null task as live application " +
       'does, with the same DOM and log scroll, and the later run is not shown',
-    { todo: 'until a replay summarises before each later run start' },
     () => {
       for (const [name, events] of Object.entries(RESET_AFTER_NULL)) {
         const expected = liveUntilThrow(events);

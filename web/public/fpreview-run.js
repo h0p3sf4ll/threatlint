@@ -741,11 +741,18 @@
      * scrolls it during the synchronous loop, so each entry was followed and the last write left
      * it at the bottom; foldLog() makes that write early if the log opens or shuts, and live
      * following resumes from there.
+     * The summary also runs before each later fp_run_start. The only value apply() accepts and the
+     * summary fails on is a task number that is not text, and it stays until fp_run_start resets
+     * the run, so a summary that would fail after any event fails at the next of these points and
+     * applyAll() applies the log again stepwise, stopping where live application stops.
      */
     function deferred(events) {
       const replay = { follow: true };
       replaying = replay;
-      for (const event of events) apply(event);
+      for (const [index, event] of events.entries()) {
+        if (index && event?.type === 'fp_run_start') summarize();
+        apply(event);
+      }
       replaying = null;
       if (replay.follow) log.scrollTop = log.scrollHeight;
       summarize();
