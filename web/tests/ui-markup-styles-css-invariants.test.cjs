@@ -195,7 +195,7 @@ describe('Feature: one cascade layer, with utilities and late rules left unlayer
     assert.equal(rules.slice(first).some(layered), false, 'nothing re-enters the layer');
     // The late, unlayered tail is large: these blocks beat any layered rule.
     const tail = rules.slice(first).map(rule => rule.selector.split(/[ ,:>.[]/)[1] ?? '');
-    for (const prefix of ['servicenow-settings', 'fp-run', 'review-source', 'sk-card']) {
+    for (const prefix of ['fp-action-dialog', 'fp-run', 'review-source', 'sk-card']) {
       assert.ok(
         tail.some(selector => selector.startsWith(prefix)),
         `${prefix} is unlayered`,

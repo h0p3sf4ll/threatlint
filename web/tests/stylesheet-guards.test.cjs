@@ -71,7 +71,7 @@ const sheetsOf = names => names.map(name => [name, readPublic(name)]);
 // Known today, each removed by a later step of the stylesheet package; an entry that no longer
 // holds fails, so the list can only shrink.
 const KNOWN = {
-  undefinedUses: ['styles.css --serif', 'platform.css --surface-2'],
+  undefinedUses: ['styles.css --serif'],
   unused: ['--accent-dark'],
   loginUnused: ['--surface', '--border'],
 };

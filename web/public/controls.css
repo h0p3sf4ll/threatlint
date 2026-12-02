@@ -32,8 +32,7 @@
 .finding-card-actions,
 .report-card-actions,
 .dialog-footer,
-.reader-actions,
-.form-actions {
+.reader-actions {
   gap: 12px;
 }
 .view > .operations-button-row {
