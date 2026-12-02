@@ -718,6 +718,15 @@
       persist = false;
       try {
         for (const event of events) apply(event);
+      } catch (error) {
+        // A malformed event stops the log: the summary shows what was applied, and the event's
+        // own error is the one reported, even when the summary meets the same bad value.
+        try {
+          summarize();
+        } catch {
+          /* the event's error below */
+        }
+        throw error;
       } finally {
         persist = true;
       }
