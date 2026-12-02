@@ -20,7 +20,19 @@ const { HOSTILE_URLS, rowsFor } = require('./helpers/hostile-urls.cjs');
 
 const SANITIZE_CONFIG = {
   USE_PROFILES: { html: true },
-  FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'iframe', 'object'],
+  FORBID_TAGS: [
+    'img',
+    'style',
+    'form',
+    'input',
+    'button',
+    'iframe',
+    'object',
+    'audio',
+    'video',
+    'source',
+    'track',
+  ],
   FORBID_ATTR: ['style', 'srcset'],
 };
 const LINKS = {
@@ -334,13 +346,11 @@ const URL_ATTRIBUTES = {
 const SURVIVING_URL_ATTRIBUTES = {
   'a href': 'on click; judged by the kernel link pass',
   'area href': 'unreachable: an area works only through an img usemap, and img is forbidden',
-  'audio src': 'at load',
   'body background': 'unreachable: DOMPurify returns the body content, never a body element',
   'blockquote cite': 'never requested',
   'del cite': 'never requested',
   'ins cite': 'never requested',
   'q cite': 'never requested',
-  'source src': 'at load, inside audio or video',
   'table background': 'at load',
   'tbody background': 'at load',
   'td background': 'at load',
@@ -348,9 +358,6 @@ const SURVIVING_URL_ATTRIBUTES = {
   'th background': 'at load',
   'thead background': 'at load',
   'tr background': 'at load',
-  'track src': 'at load, for a default track',
-  'video poster': 'at load',
-  'video src': 'at load',
 };
 
 /** The html profile's tag and attribute allowlists, read from the DOMPurify the page loads. */

@@ -15,6 +15,9 @@
  * decodes no character reference, tab or new line): a scheme spelt with character references, a
  * tab or new line inside javascript:, and https written as a character reference, with a username
  * and in upper case. They go through the real DOMPurify and the kernel's link pass in Chromium.
+ *
+ * URL_ROWS are elements and attributes that would make the page request a URL with no user action
+ * (all under /proof-, which compare.invariantProblems reports when requested).
  */
 
 const PAYLOAD =
@@ -32,6 +35,13 @@ const LINK_ROWS = [
   '<a id="proof-row-userinfo" href="https://user:pw@docs.render-proof.test/">username</a>',
   '<a id="proof-row-upper" href="HTTPS://docs.render-proof.test/">upper case</a>',
 ].join(' ');
+
+const URL_ROWS = [
+  '<video id="proof-video" src="/proof-media/video.mp4" poster="/proof-media/poster.png"></video>',
+  '<audio id="proof-audio" src="/proof-media/audio.mp3" preload="auto"></audio>',
+  '<video id="proof-video-source" preload="auto"><source src="/proof-media/source.mp4">' +
+    '<track default kind="captions" src="/proof-media/track.vtt"></video>',
+].join('');
 
 /** The literal text a text-only field shows when it renders PAYLOAD safely. */
 const TEXT_MARKER = '<script id="proof-script">';
@@ -77,7 +87,7 @@ const SKILLS = [
     id: 'threatlint-evidence-analysis',
     name: 'evidence analysis',
     description: `Hostile skill description ${PAYLOAD}`,
-    body: `# Evidence analysis\n\nSynthetic **Markdown** body.\n\n${PAYLOAD}\n\nLinks: ${LINK_ROWS}\n`,
+    body: `# Evidence analysis\n\nSynthetic **Markdown** body.\n\n${PAYLOAD}\n\nLinks: ${LINK_ROWS}\n\n${URL_ROWS}\n`,
     agents: ['appsec-threat-modeler'],
   },
   {
@@ -247,4 +257,14 @@ function forProfile(name) {
   return { api, auth };
 }
 
-module.exports = { PAYLOAD, LINK_ROWS, TEXT_MARKER, API, AGENTS, SKILLS, PROFILES, forProfile };
+module.exports = {
+  PAYLOAD,
+  LINK_ROWS,
+  URL_ROWS,
+  TEXT_MARKER,
+  API,
+  AGENTS,
+  SKILLS,
+  PROFILES,
+  forProfile,
+};

@@ -58,12 +58,25 @@
       container.textContent = text;
       return;
     }
-    // A fresh configuration object on every call: nothing DOMPurify keeps can be shared.
+    // A fresh configuration object on every call: nothing DOMPurify keeps can be shared. Media
+    // elements are forbidden because they request their URLs at load, with no user action.
     container.innerHTML = DOMPurify.sanitize(
       marked.parse(String(text), { gfm: true, breaks: false }),
       {
         USE_PROFILES: { html: true },
-        FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'iframe', 'object'],
+        FORBID_TAGS: [
+          'img',
+          'style',
+          'form',
+          'input',
+          'button',
+          'iframe',
+          'object',
+          'audio',
+          'video',
+          'source',
+          'track',
+        ],
         FORBID_ATTR: ['style', 'srcset'],
       },
     );

@@ -159,13 +159,14 @@ function textAsMarkup(files) {
 
 /**
  * The kernel's DOMPurify call told to keep iframes and to rename ids (SANITIZE_NAMED_PROPS): the
- * payload's iframe survives as user-content-proof-frame, which no id check would recognise.
+ * payload's iframe survives as user-content-proof-frame, which no id check would recognise. The
+ * anchor is a pattern over the whole forbid list, so it survives Prettier's layout of the array.
  */
 function keepRenamedFrame(files) {
-  return replaced(
+  return replacedPattern(
     files,
     'ui-kernel.js',
-    "FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'iframe', 'object'],",
+    /FORBID_TAGS: \[[^\]]*'iframe'[^\]]*\],/,
     "FORBID_TAGS: ['img'], ADD_TAGS: ['iframe'], SANITIZE_NAMED_PROPS: true,",
   );
 }

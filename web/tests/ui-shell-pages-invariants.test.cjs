@@ -29,7 +29,19 @@ const {
 const SESSION_KEY = 'synthetic-session-key-91c2';
 const SANITIZE_CONFIG = {
   USE_PROFILES: { html: true },
-  FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'iframe', 'object'],
+  FORBID_TAGS: [
+    'img',
+    'style',
+    'form',
+    'input',
+    'button',
+    'iframe',
+    'object',
+    'audio',
+    'video',
+    'source',
+    'track',
+  ],
   FORBID_ATTR: ['style', 'srcset'],
 };
 const SANITISED_LINKS = [
