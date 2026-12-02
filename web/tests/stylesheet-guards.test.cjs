@@ -68,14 +68,6 @@ function tokenProblems(sheets, scope) {
 
 const sheetsOf = names => names.map(name => [name, readPublic(name)]);
 
-// Known today, each removed by a later step of the stylesheet package; an entry that no longer
-// holds fails, so the list can only shrink.
-const KNOWN = {
-  undefinedUses: ['styles.css --serif'],
-  unused: ['--accent-dark'],
-  loginUnused: ['--surface', '--border'],
-};
-
 describe('Feature: every custom property the stylesheets use is defined, and every one defined is used', () => {
   it('Scenario: Given a fixture with an undefined, an unused and a misplaced token when guarded then each is named', () => {
     const fixture = [
@@ -89,18 +81,19 @@ describe('Feature: every custom property the stylesheets use is defined, and eve
     });
   });
 
-  it('Scenario: Given the Workbench stylesheets when guarded then tokens sit on :root and only the known gaps remain', () => {
-    const problems = tokenProblems(sheetsOf(WORKBENCH_SHEETS), ':root');
-    assert.deepEqual(problems.misplaced, []);
-    assert.deepEqual(problems.undefinedUses, KNOWN.undefinedUses);
-    assert.deepEqual(problems.unused, KNOWN.unused);
+  it('Scenario: Given the Workbench stylesheets when guarded then tokens sit on :root, each is used and each use is defined', () => {
+    assert.deepEqual(tokenProblems(sheetsOf(WORKBENCH_SHEETS), ':root'), {
+      undefinedUses: [],
+      unused: [],
+      misplaced: [],
+    });
   });
 
-  it('Scenario: Given login.css when guarded on its own then its tokens sit on .login-page and only the known gaps remain', () => {
+  it('Scenario: Given login.css when guarded on its own then its tokens sit on .login-page, each is used and each use is defined', () => {
     // login.html loads login.css alone, so it must define every token it uses.
     assert.deepEqual(tokenProblems(sheetsOf([LOGIN_SHEET]), '.login-page'), {
       undefinedUses: [],
-      unused: KNOWN.loginUnused,
+      unused: [],
       misplaced: [],
     });
   });
