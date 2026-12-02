@@ -133,3 +133,22 @@ describe('Feature: nothing at run time depends on how the stylesheets spell a va
     assert.match(readPublic('login.html'), /<body class="login-page">/);
   });
 });
+
+describe('Feature: format:check keeps the stylesheets formatted', () => {
+  it('Scenario: Given the repository Prettier files when each stylesheet is looked up then it is checked, with double-quoted strings', async () => {
+    const prettier = require('prettier');
+    const root = path.join(__dirname, '..', '..');
+    // The ignore files format:check passes (web/package.json), in its order.
+    const ignorePath = [path.join(root, '.gitignore'), path.join(root, '.prettierignore')];
+    for (const name of fs.readdirSync(PUBLIC).filter(file => file.endsWith('.css'))) {
+      const file = path.join(PUBLIC, name);
+      const info = await prettier.getFileInfo(file, { ignorePath });
+      assert.deepEqual([name, info.ignored, info.inferredParser], [name, false, 'css']);
+      assert.equal((await prettier.resolveConfig(file)).singleQuote, false, name);
+      const options = { ...(await prettier.resolveConfig(file)), filepath: file };
+      assert.equal(await prettier.check(readPublic(name), options), true, `${name} is formatted`);
+    }
+    // JavaScript keeps single quotes.
+    assert.equal((await prettier.resolveConfig(path.join(PUBLIC, 'app.js'))).singleQuote, true);
+  });
+});

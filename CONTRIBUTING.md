@@ -36,12 +36,13 @@ Code is formatted by tools, and CI fails on a file they would change or on a new
 
 ```bash
 python3 -m ruff format . && python3 -m ruff check .   # Python
-npm --prefix web run format && npm --prefix web run lint   # JavaScript
+npm --prefix web run format && npm --prefix web run lint   # JavaScript, Workbench pages and stylesheets
 ```
 
 A commit that only reformats code is listed in `.git-blame-ignore-revs` and is proven to leave every file
 the same program with `python3 scripts/format_proof.py --base <commit>` and
-`node web/scripts/format-proof.cjs --base <commit>`.
+`node web/scripts/format-proof.cjs --base <commit>`; a reformat of the Workbench pages or stylesheets
+is proven with `npm --prefix web run render:proof -- --base <commit>` (see docs/development.md).
 
 ## Registries at a glance
 
