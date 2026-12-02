@@ -7,11 +7,18 @@
 // settings, false-positive actions, and the report library and reader (workbench-*.js). See
 // docs/development.md, "The Workbench shell and its modules", for what each owns and receives.
 (createWorkbench => {
-  // The shell's modules, which index.html loads just before app.js: [namespace, file].
+  // What boot() looks up before it creates anything, as [namespace, function it holds, file]: the
+  // kernel, which createWorkbench binds as its first statement, and the shell's modules, which
+  // index.html loads just before app.js.
+  const KERNEL = ['ThreatlintKernel', 'el', 'ui-kernel.js'];
   const MODULES = [
-    ['ThreatlintWorkbenchIntegrationSettings', 'workbench-integration-settings.js'],
-    ['ThreatlintWorkbenchFalsePositives', 'workbench-false-positives.js'],
-    ['ThreatlintWorkbenchReports', 'workbench-reports.js'],
+    [
+      'ThreatlintWorkbenchIntegrationSettings',
+      'createIntegrationSettings',
+      'workbench-integration-settings.js',
+    ],
+    ['ThreatlintWorkbenchFalsePositives', 'createFalsePositives', 'workbench-false-positives.js'],
+    ['ThreatlintWorkbenchReports', 'createReports', 'workbench-reports.js'],
   ];
   async function boot(env) {
     const $ = id => env.document.getElementById(id);
@@ -22,12 +29,17 @@
       $('run-summary').textContent = error.message;
       return;
     }
-    // A module that did not load (missing, blocked) stops the boot visibly, before anything runs.
-    const missing = MODULES.filter(([namespace]) => !env.window[namespace]).map(([, file]) => file);
+    // A script that did not load (missing, blocked), or a module of another shape (its namespace
+    // without its factory), stops the boot visibly, once, before anything runs. Without the kernel
+    // this is only the shell's error: the scripts that read it as they load throw their own.
+    const missing = [KERNEL, ...MODULES]
+      .filter(([namespace, name]) => typeof env.window[namespace]?.[name] !== 'function')
+      .map(([, , file]) => file);
     if (missing.length) {
+      const reason = `Workbench could not initialize: ${missing.join(', ')} did not load. Reload the page.`;
       $('connection-status').textContent = 'Unavailable';
-      $('run-summary').textContent =
-        `Workbench could not initialize: ${missing.join(', ')} did not load. Reload the page.`;
+      $('run-summary').textContent = reason;
+      console.error(reason);
       return;
     }
     createWorkbench(env).start();
@@ -1386,7 +1398,11 @@
         ? repoName(target.repoPath)
         : 'Repository';
   }
-  function finishRun(result) {
+  // The outcomes a run ends with. pipeline_complete's status becomes a pipeline item's class and the
+  // activity label, so a value off this list is shown as an error.
+  const RUN_OUTCOMES = ['complete', 'error', 'cancelled', 'interrupted'];
+  function finishRun(status) {
+    const result = RUN_OUTCOMES.includes(status) ? status : 'error';
     state.running = false;
     for (const id of state.pipeline)
       if (state.statuses[id] === 'running' || state.statuses[id] === 'ready')

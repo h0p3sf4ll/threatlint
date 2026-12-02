@@ -22,7 +22,7 @@
     <!-- 2. Vendor: Markdown and the sanitizer every Markdown view goes through. -->
     <script src="/vendor/marked.js" defer></script>
     <script src="/vendor/purify.js" defer></script>
-    <!-- 3. Shell helpers app.js relies on. A kernel script added later goes first here, after the vendor scripts. -->
+    <!-- 3. Shared helpers that app.js and the feature modules below use: the kernel first, then the false-positive run view, the activity log, polling and paging, and the review-builder controls. -->
     <script src="/ui-kernel.js" defer></script>
     <script src="/fpreview-run.js" defer></script>
     <script src="/activity-log.js" defer></script>

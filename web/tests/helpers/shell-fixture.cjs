@@ -5,6 +5,7 @@
 // Moved verbatim from ui-shell-invariants.test.cjs.
 
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const vm = require('node:vm');
 const {
   DetailEvent,
@@ -221,6 +222,8 @@ function addSelectorBoundControls(document) {
  * the elements of that description (input[name=provider]:0).
  * f.timeline lists every request as "METHOD url" and every socket opened as "WS url", in order.
  * without lists shell modules (workbench-*.js) that stand for files that did not load.
+ * beforeShell(window) runs after the helpers and before the shell modules and app.js, for a test
+ * that stands in for a helper that did not load or a module of another shape.
  * seam loads app.js with `module` defined, so it exports { createWorkbench, boot } (f.workbench),
  * and then calls createWorkbench(context).start() itself instead of letting the page boot.
  */
@@ -348,6 +351,7 @@ async function bootShell(options = {}) {
     without: options.without,
     exports: options.seam === true || options.seam === 'load',
     onShell: page => {
+      options.beforeShell?.(window);
       if (options.localStorageThrows) {
         // A getter on the sandbox object is not seen through the context, so it is defined inside.
         vm.runInContext(
@@ -405,6 +409,21 @@ async function bootShell(options = {}) {
   };
 }
 
+/**
+ * A handler as the listener golden names it: its function name, or for an anonymous function
+ * "<anonymous " plus the first 8 hex digits of the SHA-256 of its source with all whitespace and
+ * any comma before a closing bracket removed, so swapping two anonymous handlers fails the golden
+ * while a verbatim move, re-indented and rewrapped by Prettier, keeps it.
+ */
+function handlerName(listener) {
+  if (listener?.name) return listener.name;
+  if (typeof listener !== 'function') return '';
+  const source = String(listener)
+    .replace(/\s+/g, '')
+    .replace(/,(?=[)\]}])/g, '');
+  return `<anonymous ${createHash('sha256').update(source).digest('hex').slice(0, 8)}>`;
+}
+
 /** Sends every registration on the page to `registrations` as { target, type, handler }. */
 function recordListeners(document, window, registrations) {
   const seen = new Map();
@@ -430,7 +449,7 @@ function recordListeners(document, window, registrations) {
   };
   const record = (target, type, listener) => {
     const where = describe(target);
-    if (where) registrations.push({ target: where, type, handler: listener?.name || '' });
+    if (where) registrations.push({ target: where, type, handler: handlerName(listener) });
   };
   document.onListen = record;
   for (const target of [document, window]) {
@@ -471,6 +490,7 @@ module.exports = {
   bootShell,
   buttonIn,
   defaultRoute,
+  handlerName,
   posts,
   reply,
 };

@@ -7,17 +7,20 @@
  *
  * - realMarked(): the file /vendor/marked.js serves (render-proof/site.cjs VENDOR), run as the page
  *   runs it, a classic script that sets marked on its global object.
- * - purifyAllowlists(): the html profile's tag and attribute allowlists, read from the DOMPurify
- *   file the page loads (/vendor/purify.js).
+ * - purifyAllowlists(): the html profile's tag and attribute allowlists, and the elements whose
+ *   content goes with them when they are removed (FORBID_CONTENTS), read from the DOMPurify file
+ *   the page loads (/vendor/purify.js).
  * - purifyStandIn(): sanitize(html, config) with DOMPurify's attribute rules, in DOMPurify's order:
  *   the value is trimmed, SANITIZE_NAMED_PROPS prefixes an id or a name with user-content-, then
  *   FORBID_ATTR, then for on any element but label and output (DOMPurify's patch-linkage rule),
  *   then SANITIZE_DOM removes an id or a name whose value is a property of document or of a form
  *   element (CLOBBERING_NAMES holds the ones the tests use), then the profile's attribute
- *   allowlist with data-* allowed, and aria-* unless ALLOW_ARIA_ATTR is false. A tag outside the allowlist or in FORBID_TAGS is
- *   removed and its content kept, as DOMPurify's KEEP_CONTENT does, except the elements whose
- *   content DOMPurify drops with them. URL values are not judged here: the kernel's link pass and
- *   the hostile-URL table cover them, and the rendering proof runs the real DOMPurify in Chromium.
+ *   allowlist with data-* allowed, and aria-* unless ALLOW_ARIA_ATTR is false. A tag outside the
+ *   allowlist or in FORBID_TAGS is removed and its content kept, as DOMPurify's KEEP_CONTENT does,
+ *   except the elements of its FORBID_CONTENTS default (audio, video, template, svg, math and the
+ *   others it lists), whose content DOMPurify drops with them. URL values are not judged here:
+ *   the kernel's link pass and the hostile-URL table cover them, and the rendering proof runs the
+ *   real DOMPurify in Chromium.
  * - parseMarkup(html) and toFake(document, nodes): the small markup reader both use, for the
  *   markup marked writes (elements, attributes in quotes or bare, text, comments, void elements).
  */
@@ -34,15 +37,6 @@ const NAMED_PROPS_PREFIX = 'user-content-';
 const CLOBBERING_NAMES = Object.freeze(['cookie', 'domain', 'forms', 'action', 'submit', 'method']);
 
 const VOID = new Set(['area', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'wbr']);
-// DOMPurify drops these with their content (its FORBID_CONTENTS default, the ones marked can pass).
-const DROPPED_WITH_CONTENT = new Set([
-  'script',
-  'style',
-  'template',
-  'iframe',
-  'noscript',
-  'title',
-]);
 
 function realMarked() {
   const file = path.join(NODE_MODULES, 'marked', 'lib', 'marked.umd.js');
@@ -89,7 +83,12 @@ function purifyAllowlists() {
     assert.equal(found.length, 1, `one DOMPurify list holds ${names}`);
     return found[0];
   };
-  allowlists = { tags: find('a', 'abbr', 'acronym'), attributes: find('accept', 'autocapitalize') };
+  allowlists = {
+    tags: find('a', 'abbr', 'acronym'),
+    attributes: find('accept', 'autocapitalize'),
+    // DOMPurify's default FORBID_CONTENTS: a removed element of these takes its content with it.
+    forbidContents: find('annotation-xml', 'audio', 'colgroup', 'xmp'),
+  };
   return allowlists;
 }
 
@@ -185,7 +184,7 @@ function sanitizeNodes(nodes, config, lists) {
     }
     const forbidden = (config.FORBID_TAGS || []).includes(node.tag);
     if (forbidden || !lists.tags.has(node.tag)) {
-      if (!DROPPED_WITH_CONTENT.has(node.tag))
+      if (!lists.forbidContents.has(node.tag))
         out.push(...sanitizeNodes(node.children, config, lists));
       continue;
     }
@@ -201,7 +200,11 @@ function sanitizeNodes(nodes, config, lists) {
 /** A DOMPurify for the fake DOM with the real html profile and its attribute rules; calls lists each call. */
 function purifyStandIn() {
   const profile = purifyAllowlists();
-  const lists = { tags: new Set(profile.tags), attributes: new Set(profile.attributes) };
+  const lists = {
+    tags: new Set(profile.tags),
+    attributes: new Set(profile.attributes),
+    forbidContents: new Set(profile.forbidContents),
+  };
   const calls = [];
   return {
     calls,
@@ -215,8 +218,72 @@ function purifyStandIn() {
   };
 }
 
+/**
+ * The DOMPurify configuration web/public/ui-kernel.js passes for both Markdown entry points, as
+ * the suites that pin it expect it (ui-kernel.test.cjs, ui-shell-invariants.test.cjs and
+ * ui-shell-pages-invariants.test.cjs). It is written out here, not read from the kernel, so a
+ * change to the kernel's lists fails those pins until it is made here too, once for all of them.
+ */
+const KERNEL_SANITIZE_CONFIG = Object.freeze({
+  USE_PROFILES: Object.freeze({ html: true }),
+  FORBID_TAGS: Object.freeze([
+    'img',
+    'style',
+    'form',
+    'input',
+    'button',
+    'iframe',
+    'object',
+    'audio',
+    'video',
+    'source',
+    'track',
+    'dialog',
+    'textarea',
+    'select',
+    'datalist',
+    'option',
+    'optgroup',
+    'details',
+    'summary',
+    'rp',
+    'canvas',
+    'meter',
+    'progress',
+    'template',
+    'marquee',
+    'font',
+    'small',
+    'sub',
+    'sup',
+    'nobr',
+    'ruby',
+    'rt',
+  ]),
+  FORBID_ATTR: Object.freeze([
+    'style',
+    'srcset',
+    'background',
+    'hidden',
+    'popover',
+    'popovertarget',
+    'popovertargetaction',
+    'open',
+    'for',
+    'headers',
+    'color',
+    'bgcolor',
+    'role',
+    'inert',
+    'tabindex',
+  ]),
+  ALLOW_ARIA_ATTR: false,
+  SANITIZE_NAMED_PROPS: true,
+});
+
 module.exports = {
   CLOBBERING_NAMES,
+  KERNEL_SANITIZE_CONFIG,
   NAMED_PROPS_PREFIX,
   parseMarkup,
   purifyAllowlists,

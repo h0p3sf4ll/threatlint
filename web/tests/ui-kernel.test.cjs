@@ -17,55 +17,9 @@ const {
   plain,
 } = require('./helpers/dom.cjs');
 const { HOSTILE_URLS, rowsFor } = require('./helpers/hostile-urls.cjs');
-const { purifyAllowlists } = require('./helpers/markdown-sanitizer.cjs');
+const { KERNEL_SANITIZE_CONFIG, purifyAllowlists } = require('./helpers/markdown-sanitizer.cjs');
 
-const SANITIZE_CONFIG = {
-  USE_PROFILES: { html: true },
-  FORBID_TAGS: [
-    'img',
-    'style',
-    'form',
-    'input',
-    'button',
-    'iframe',
-    'object',
-    'audio',
-    'video',
-    'source',
-    'track',
-    'dialog',
-    'textarea',
-    'select',
-    'datalist',
-    'option',
-    'optgroup',
-    'details',
-    'summary',
-    'rp',
-    'canvas',
-    'meter',
-    'progress',
-    'template',
-    'marquee',
-    'font',
-  ],
-  FORBID_ATTR: [
-    'style',
-    'srcset',
-    'background',
-    'hidden',
-    'popover',
-    'popovertarget',
-    'popovertargetaction',
-    'open',
-    'for',
-    'headers',
-    'color',
-    'bgcolor',
-  ],
-  ALLOW_ARIA_ATTR: false,
-  SANITIZE_NAMED_PROPS: true,
-};
+const SANITIZE_CONFIG = KERNEL_SANITIZE_CONFIG;
 const LINKS = {
   https: 'https://docs.example.test/fix',
   fragment: '#finding-1',

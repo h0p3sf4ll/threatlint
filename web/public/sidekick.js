@@ -98,7 +98,13 @@
 
   // One entry per job still polling. Two jobs can share a container, so each run is its own entry.
   const running = new Set();
-  /** Keeps a view whose body holds a polling job from being rebuilt when it is shown again. */
+  /**
+   * Runs a job panel (pollJob) in container and records it in `running` while it polls, so the
+   * threatlint:view listener does not rebuild a view whose body holds it. runJob itself rebuilds
+   * nothing when the job ends. onDone, called only when the job finishes 'done', may redraw (the
+   * loadouts refresh and the action history's reversal do); otherwise the view is rebuilt the next
+   * time threatlint:view shows it.
+   */
   async function runJob(container, body, onDone) {
     const run = { container };
     running.add(run);

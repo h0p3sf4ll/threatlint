@@ -32,6 +32,15 @@ npm --prefix web ci
 npm --prefix web test
 ```
 
+The npm scripts preload two guards: the network guard
+(`web/tests/helpers/no-network.cjs`), which refuses any connection or lookup
+off this machine, and the child-process guard below. To run one test file,
+preload both yourself, from the repository root:
+
+```bash
+node --require ./web/tests/helpers/no-network.cjs --require ./web/tests/helpers/no-child-process.cjs --test web/tests/<name>.test.cjs
+```
+
 Every Workbench test script preloads the child-process guard
 (`web/tests/helpers/no-child-process.cjs`), which follows every node process
 the run starts. It is accident prevention, not a sandbox: it stops what a
@@ -346,29 +355,48 @@ returns the parser's normalized href or `''`, and builds nothing.
   the code element of a fenced block, so untrusted text cannot borrow a
   stylesheet class (`hidden`, a fixed position, the look of a button).
   These do the same without a class and are forbidden too: the `hidden`,
-  `popover`, `popovertarget`, `popovertargetaction`, `open`, `color` and
-  `bgcolor` attributes, and the `dialog`, `textarea`, `select`, `datalist`,
-  `option`, `optgroup`, `details`, `summary`, `rp`, `canvas`, `meter`,
-  `progress`, `template`, `marquee` and `font` elements (their text stays,
-  except a template's, which was never shown). Every other element the
-  html profile keeps and marked never writes is listed, with why it may
-  stay, in `KEPT_UNWRITTEN_TAGS`. Every `id` and `name` starts
+  `popover`, `popovertarget`, `popovertargetaction`, `open`, `color`,
+  `bgcolor`, `role`, `inert` and `tabindex` attributes, and the `dialog`,
+  `textarea`, `select`, `datalist`, `option`, `optgroup`, `details`,
+  `summary`, `rp`, `canvas`, `meter`, `progress`, `template`, `marquee`,
+  `font`, `small`, `sub`, `sup`, `nobr`, `ruby` and `rt` elements. A
+  forbidden element's text stays, in its line, except a template's, an
+  audio's and a video's, which DOMPurify drops with them and the browser
+  never showed. So raw `<sub>`, `<sup>` and `<small>` in a model answer or
+  report read at the size of the text around them (H2O written with `sub`
+  reads H2O), and a ruby annotation reads inline after its base text.
+  Every other element and attribute the html profile keeps and marked never
+  writes is listed, with why it may stay, in `KEPT_UNWRITTEN_TAGS` and
+  `KEPT_ATTRIBUTES`. `data-*` attributes still pass, although page scripts
+  select by some (`[data-go-view]`, `[data-tip]`): the rendering proof finds
+  its Markdown fixture rows by `data-proof-row`, so forbidding them waits on
+  that. Nesting cannot shrink text out of sight: a `code` inside a `code`
+  keeps its parent's size, and `.markdown code`, `h5` and `h6` keep their
+  ratio with an 8px floor, under every size honest Markdown has (the test
+  works the sizes out from `styles.css` with the CSS reader). Every `id`
+  and `name` starts
   `user-content-` (DOMPurify's `SANITIZE_NAMED_PROPS`), so none takes an id
   the page's scripts look up, and nothing names a page element by its id:
   `for` and `headers` are forbidden and `aria-*` is not allowed
-  (`ALLOW_ARIA_ATTR: false`).
+  (`ALLOW_ARIA_ATTR: false`). The prefix also means an in-report `#` link
+  to an id written in raw HTML no longer resolves: `<a href="#fix">`
+  points at `fix`, while the element is now `user-content-fix`.
   `web/tests/ui-markdown-attributes.test.cjs` builds its table from the
   stylesheets, so a new rule joins it.
-- Every place a script sets `href` or `src`, opens a window or moves
-  `location` is listed in `URL_SINKS` in
-  `web/tests/ui-kernel-architecture.test.cjs` with why its URL is safe.
-  Counted over all scripts, so moving code between files changes nothing.
+- Every place a script sets `href`, `src`, `poster`, `srcset`, `formAction`
+  or `ping`, opens a window or moves `location` is listed in `URL_SINKS` in
+  `web/tests/ui-kernel-architecture.test.cjs` for its file, with why its
+  URL is safe. A new sink is reported at its own file and line, and a step
+  that moves a sink to another file moves its entry.
 
 - A script binds what it uses once, as the first statement of its own
   function: `const { el } = window.ThreatlintKernel;`. A factory that takes
-  its page as a first parameter named `env` (app.js's `createWorkbench`, the
-  `workbench-*.js` modules) binds `env.window.ThreatlintKernel` instead, as
-  its first statement. Never the bare
+  its page as a first parameter named `env` and is the function the file
+  hands its IIFE (app.js's `createWorkbench`, the `workbench-*.js` modules)
+  binds `env.window.ThreatlintKernel` instead, as its first statement. In app.js that happens only after the profile
+  resolves: `boot()` awaits `ThreatlintProfile.ready`, checks that the kernel
+  and the shell's modules loaded (the one place the kernel's name is written
+  as a string), and only then calls `createWorkbench`. Never the bare
   name, never a local called `fetch`, and its tag comes after the kernel's.
   Its tests load it with `loadWithKernel` from `web/tests/helpers/dom.cjs`.
 - There is no kernel `fetch`. Every request calls
@@ -379,8 +407,11 @@ returns the parser's normalized href or `''`, and builds nothing.
   `error: false`), the `node(tag, text, className)` builders, and
   everything login.html loads, which has no kernel.
 - `web/tests/ui-kernel-architecture.test.cjs` enforces all of this with
-  acorn, and only `ui-kernel.js` may write `innerHTML`, `outerHTML` or
-  `insertAdjacentHTML`, or name `DOMPurify` or `marked`.
+  acorn, and only `ui-kernel.js` may hand the browser markup to parse
+  (`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `setHTML`,
+  `setHTMLUnsafe`, `parseHTMLUnsafe`, `createContextualFragment`,
+  `parseFromString`, `srcdoc` or `document.write`, also through a string
+  key or `Object.assign`), or name `DOMPurify`, `marked` or `DOMParser`.
 
 ## The Sources and Runtime scripts
 
@@ -399,9 +430,20 @@ The Sources and Runtime pages load five scripts in this order, just before
 - `runtime-scan.js`: the Runtime page: scan state, polling, the manual
   browser session, rendering and the handoffs.
 - `operations.js` (its URL is frozen): the composition root. It reads each
-  module's namespace once, at start-up, refuses to start with one error
-  naming any that is missing, and owns only what touches both pages: the
-  view observer, resize, `pagehide` and `pageshow`.
+  module's namespace once, at start-up, and owns only what touches both
+  pages: the view observer, resize, `pagehide` and `pageshow`. When a module
+  is missing it starts nothing: one console error names `poller-pager.js`
+  or `operations-shared.js` when that is what did not load (the modules that
+  read it define nothing), or else each module whose namespace is missing,
+  and both views show one fixed sentence in place of their content. That
+  console error is operations.js's only one, not the page's: every script
+  that reads the missing file as it loads throws its own load error first
+  (`sources-page.js`, `runtime-scan.js`, `scan-import.js` and `two-shell.js`
+  read `poller-pager.js`; `fpreview-run.js`, three Operations modules and
+  most feature scripts read the kernel). A new
+  module goes between `/app.js` and `/operations.js` in index.html and in
+  the `loaded` table of `operations.js`; the architecture test compares the
+  two.
 
 Each module says in its header what it reads and exposes.
 `web/tests/ui-operations-architecture.test.cjs` holds them to that: one
@@ -413,7 +455,9 @@ reads. The fake-DOM suites load the five with `loadOperations` from
 ## The Workbench shell and its modules
 
 `web/public/app.js` is the shell. `boot(env)` waits for the profile, checks
-that the shell's modules loaded, and calls `createWorkbench(env).start()`.
+that the kernel and the shell's modules loaded, and calls
+`createWorkbench(env).start()`; `createWorkbench` binds the kernel as its
+first statement, so the kernel is bound after the profile resolves.
 In the page `env` is the global object; where `module` is defined (the Node
 tests only) app.js exports `{ createWorkbench, boot }` and starts nothing.
 `createWorkbench` takes `document`, `window`, `WebSocket`, `location`,
@@ -447,8 +491,17 @@ group 4, immediately before `/app.js`:
   `no-undef` proves each dependency list, and
   `web/tests/ui-workbench-architecture.test.cjs` checks the shape, the
   namespace, the free names and the load order.
-- If a module does not load, boot stops with one visible failure ("Workbench
-  could not initialize: <file> did not load") before anything is requested.
+- boot() looks up `ui-kernel.js` and every entry of app.js's `MODULES`
+  (namespace, factory, file) before it creates anything. If one did not load,
+  or a module's namespace lacks its factory, boot stops with one visible
+  failure ("Workbench could not initialize: <file> did not load") and one
+  console error with the same sentence, before anything is requested. For a
+  missing shell module that is the page's only error. For a missing kernel it
+  is only the shell's: `fpreview-run.js` and the feature scripts that read
+  the kernel as they load throw their own errors too. A new
+  module needs its `MODULES` entry:
+  `web/tests/ui-workbench-architecture.test.cjs` compares that list with the
+  modules index.html loads, in both directions.
 - The fake-DOM suites load the shell through
   `web/tests/helpers/shell-loader.cjs`, in index.html's order;
   `web/tests/ui-workbench-modules.test.cjs` specifies each factory on its
@@ -458,6 +511,100 @@ group 4, immediately before `/app.js`:
   `compareSources` from `web/scripts/format-proof.cjs`, and run the
   rendering proof (its local-findings pages draw the report library, the
   reader, the false-positive dialog and the triage checklist).
+
+## Polling and paging
+
+`web/public/poller-pager.js` loads in group 3, after the kernel, and
+exposes one frozen namespace, `window.ThreatlintPollerPager`, with two
+factories that order requests and touch nothing else (no DOM, `fetch`,
+events or storage); each caller keeps its requests, rendering, intervals
+and messages.
+
+- `createPoller({ request, onResult, onError, onSettle })` sends one
+  request at a time and schedules the next only after an answer:
+  `onResult` and `onError` return the delay before the next request, or
+  `null` to stop, and an answer that arrives after `stop()` or another
+  `start()` reaches no callback.
+- `createPager()` lets the latest list load win: `load(append, fetchPage)`
+  resolves `{ page, payload }`, or `{ stale: true }` once a later load,
+  `invalidate()` or `reset()` has superseded it, and the page moves only
+  when the caller `commit`s one.
+- Its users are `runtime-scan.js` (the scan), `sources-page.js`
+  (repositories and branches), `scan-import.js` (the followed job) and
+  `two-shell.js` (repositories and the scan job). Follow a job or page a
+  list through it, not through a private `setTimeout` loop.
+- A test loads it with `loadWithKernel('poller-pager.js', context)` before
+  the scripts that read it (`loadOperations` expects it already loaded).
+  `web/tests/poller-pager.test.cjs` specifies both factories.
+
+## The Management page and its parts
+
+index.html loads three parts just before `/management.js`:
+`management-access.js` (roles, members and the page gating),
+`management-connections.js` (the integrations list and the connection
+dialog) and `management-tickets.js` (the ticket and import dialogs). Each
+assigns one factory on `window.ThreatlintManagement` (`createAccessPanel`,
+`createConnections`, `createTicketDialogs`) and names no browser global but
+`window` (the ESLint override for `web/public/management-*.js`):
+`management.js` passes it, by name, every page global and helper it uses.
+
+- `management.js` registers `createManagement(env, parts)`. Its page entry
+  reads and freezes `window.ThreatlintManagement` before its first await,
+  so no later script can change the parts, and creates the page once,
+  after the profile is ready. Without a name in its list of required parts,
+  or when a factory throws while the page is built, it creates and sends
+  nothing: one console error says why, and the Management view shows
+  "Management did not start: reload the page to try again." in place of its
+  content.
+- `env` holds `document`, `window`, `location`, `confirm`, `FormData`,
+  `CustomEvent`, `setTimeout` and `clearTimeout`, and the kernel's `el` (as
+  `node`) and `checkedHttpsUrl`, which the page entry binds. `fetch` stays
+  global: requests go through `profile?.fetch || fetch`, with the profile
+  read once after it is ready (listed in `CAPTURED_TRANSPORTS` in
+  `web/tests/ui-kernel-architecture.test.cjs`).
+- A new part takes four changes: its file, its tag before `/management.js`
+  in index.html (the script order is pinned in
+  `web/tests/ui-markup-styles-invariants.test.cjs`), its factory's name in
+  the page entry's list of required parts, and its `parts.createX({ ... })`
+  call in `createManagement`. `web/tests/management-factories.test.cjs`
+  specifies the factories and the page entry, and compares the required
+  names with the factories of the parts index.html loads.
+- Tests load the page with `loadManagementPage` from
+  `web/tests/helpers/management.cjs`, which runs only the scripts index.html
+  tags, so a test cannot pass on a file the page would not load.
+
+## Add a view
+
+A view is a `section` of index.html that the sidebar, or a control with
+`data-go-view`, shows through app.js's `showView`.
+
+1. Markup: a `<section class="view" id="view-<name>" aria-labelledby="...">`
+   with `hidden` in the main area (only `view-workbench` starts shown), and,
+   when the sidebar opens it, a
+   `<button class="nav-item" data-view="<name>" aria-controls="view-<name>">`
+   whose icon is a `<span class="nav-icon" aria-hidden="true">`. Re-read
+   index.html just before you edit it and change only your own lines.
+2. The shell: an entry for `<name>` in the `titles` map of `showView` in
+   app.js (the top bar's title). `showView` dispatches
+   `threatlint:view` with `{ view: name }` on each showing.
+3. Script: a feature script goes in group 5 of index.html, after the shell
+   and the helpers it uses, as a classic deferred script with no inline
+   code; it binds the kernel first and renders when `threatlint:view`
+   names its view. A new file is also shipped by the desktop build and the
+   web image (`public/**/*` in `web/package.json`) and must appear in the
+   script-order pin of `web/tests/ui-markup-styles-invariants.test.cjs`.
+4. Events: every `threatlint:*` event it dispatches or listens to is an
+   entry in `web/tests/ui-events.json` (see Workbench front-end events).
+5. Tests: `web/tests/ui-markup-styles-invariants.test.cjs` fails until the
+   titles map matches the sections, every `data-view` and `data-go-view`
+   target has a section, each nav icon is `aria-hidden` and each nav button
+   controls its view. Specify the script's behaviour in a fake-DOM suite
+   with `web/tests/helpers/dom.cjs`.
+6. The proof page: the rendering proof renders every `view-<name>` section
+   index.html declares (`viewsOf` in
+   `web/tests/helpers/render-proof/pages.cjs`); give the requests the view
+   makes at load a frozen answer in `fixtures.cjs` beside it, and run
+   `render:proof --allow-assets "+/<script>.js"` (see below).
 
 ## Prove a front-end change
 

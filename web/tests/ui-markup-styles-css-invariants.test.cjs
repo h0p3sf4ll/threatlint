@@ -517,16 +517,18 @@ function outranksHidden(node) {
   return winners;
 }
 
-/** Where the scripts add, remove or toggle the hidden class, or create an element with it. */
-function hiddenClassSites() {
+/**
+ * Where the scripts add, remove or toggle the hidden class, or create an element with it: a
+ * classList call with 'hidden' as any argument, a string literal that holds hidden beside another
+ * class, and 'hidden' alone as an argument of the kernel's el, a node builder or button after the
+ * first. Not seen: a class built at run time ('hid' + 'den', a variable holding 'hidden'),
+ * className = 'hidden' alone, setAttribute('class', ...), or another builder's name.
+ */
+function hiddenClassSites(sources = publicScripts()) {
   const sites = [];
-  for (const name of fs
-    .readdirSync(PUBLIC)
-    .filter(file => file.endsWith('.js'))
-    .sort()) {
-    const source = readPublic(name);
+  for (const [name, source] of sources) {
     for (const [, target] of source.matchAll(
-      /([\w$.]+(?:\([^()]*(?:\([^()]*\))?[^()]*\))?)\.classList\.(?:add|remove|toggle)\(\s*'hidden'/g,
+      /([\w$.]+(?:\([^()]*(?:\([^()]*\))?[^()]*\))?)\.classList\.(?:add|remove|toggle)\((?:\s*'[\w-]+'\s*,)*\s*'hidden'/g,
     )) {
       sites.push(`${name}: ${target}`);
     }
@@ -535,8 +537,20 @@ function hiddenClassSites() {
     )) {
       sites.push(`${name}: ${literal}`);
     }
+    for (const [call] of source.matchAll(/\b(?:el|node|button)\([^()]*?,\s*'hidden'\s*[,)]/g)) {
+      sites.push(`${name}: ${call}`);
+    }
   }
   return [...new Set(sites)].sort();
+}
+
+/** Every script in web/public as [file, source], sorted by file. */
+function publicScripts() {
+  return fs
+    .readdirSync(PUBLIC)
+    .filter(file => file.endsWith('.js'))
+    .sort()
+    .map(file => [file, readPublic(file)]);
 }
 
 describe('Feature: what outranks the hidden class, element by element', () => {
@@ -591,6 +605,22 @@ describe('Feature: what outranks the hidden class, element by element', () => {
     ]);
   });
 
+  it("Scenario: Given synthetic scripts that set the hidden class as a later classList argument or as a lone class argument of el, node or button, when read, then each is a site, and an attribute value 'hidden' is not", () => {
+    const sites = hiddenClassSites([
+      ['a.js', "box.classList.add('open', 'hidden');"],
+      ['b.js', "const tag = el('span', 'hidden', 'text');"],
+      ['c.js', "const row = node('li', 'Row', 'hidden');"],
+      ['d.js', "button('Stop', 'hidden', stop);"],
+      ['e.js', "dot.setAttribute('visibility', 'hidden'); const f = { visibility: 'hidden' };"],
+    ]);
+    assert.deepEqual(sites, [
+      'a.js: box',
+      "b.js: el('span', 'hidden',",
+      "c.js: node('li', 'Row', 'hidden')",
+      "d.js: button('Stop', 'hidden',",
+    ]);
+  });
+
   it(
     'Scenario: Given every element that carries the hidden class when the stylesheets are ' +
       'ranked then no display rule outranks it',
@@ -608,6 +638,9 @@ describe('Feature: what outranks the hidden class, element by element', () => {
       results.children = [];
       const run = append(results, 'section', { class: 'fp-run hidden', id: 'fpreview-run' });
       // scanners.js buildReview(container): form > .settings-actions > .input-row > Stop, Start.
+      // The DefectDojo instance stands for both: buildReview builds the SonarQube one with the
+      // same classes and structure, and no stylesheet rule names a tool, a view id or
+      // data-scanner-tool, so the same rules reach both Stop buttons.
       const container = nodes.find(node => node.attributes['data-scanner-tool'] === 'dojo');
       const form = append(container, 'form', {
         class: 'settings-card fpreview-form scanner-review-form',

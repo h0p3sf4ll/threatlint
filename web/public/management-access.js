@@ -7,7 +7,7 @@
 (window.ThreatlintManagement ||= {}).createAccessPanel = function createAccessPanel({
   $,
   document,
-  window,
+  confirm,
   location,
   profile,
   state,
@@ -139,7 +139,7 @@
         row.append(
           button('Remove access', async b => {
             if (
-              !window.confirm(
+              !confirm(
                 `Remove ${member.displayName || member.email || 'this member'} from ${profile.user.company.name}? They will lose access to this organization.`,
               )
             )

@@ -26,6 +26,9 @@
     tuneSourceScanner,
     openFalsePositiveActions,
   } = shell;
+  // The severities the server parses a finding to (web/lib/reports.cjs). A badge's class comes
+  // from this list, never from what a saved report holds; any other value is UNSPECIFIED.
+  const SEVERITY_CLASSES = new Set(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO']);
   async function refreshReports() {
     if (!state.session) {
       state.reports = [];
@@ -199,7 +202,7 @@
       ['download-pdf', report.pdfUrl || report.docxUrl],
       ['download-onepager', onePagerUrl(report)],
     ]) {
-      $(id).classList.toggle('hidden', !url || report.example);
+      $(id).classList.toggle('hidden', !url || !!report.example);
       if (url) $(id).href = profile?.url?.(url) || url;
       else $(id).removeAttribute('href');
     }
@@ -287,7 +290,11 @@
       header.append(
         el('span', 'finding-id', finding.id),
         el('h3', '', finding.title),
-        el('span', `severity-badge severity-${finding.severity}`, finding.severity),
+        el(
+          'span',
+          `severity-badge severity-${SEVERITY_CLASSES.has(finding.severity) ? finding.severity : 'UNSPECIFIED'}`,
+          finding.severity,
+        ),
       );
       if (finding.disposition) header.append(el('span', 'disposition-badge', finding.disposition));
       if (finding.reviewedDisposition)

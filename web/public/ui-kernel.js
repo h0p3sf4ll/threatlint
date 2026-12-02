@@ -76,10 +76,18 @@
     // hidden, popover and open attributes and their popover targets; color and bgcolor (text in
     // the page's own background colour); dialog and the form controls; rp, canvas, meter,
     // progress and template, whose text the browser never shows; details and summary (the
-    // application's own disclosure control); marquee and font. A forbidden element's text stays,
-    // except a template's, which was never shown. marked writes none of them, and every other
-    // element the html profile keeps is reviewed in ui-markdown-attributes.test.cjs
-    // (KEPT_UNWRITTEN_TAGS). SANITIZE_NAMED_PROPS prefixes every id and name with
+    // application's own disclosure control); marquee and font; small, sub and sup, and ruby with
+    // its annotation rt (half its parent's size), which the browser draws smaller than their
+    // parent, so a nested run shrinks a sentence out of sight (the stylesheet floors code, h5 and
+    // h6 the same way); nobr, whose line never wraps, so a finding card cuts it off; role (an
+    // alert, a dialog or a button to assistive technology),
+    // inert (hidden from assistive technology and from find in page) and tabindex (a place in
+    // the page's focus order ahead of its controls). A forbidden element's text stays, except
+    // a template's, an audio's and a video's, which DOMPurify drops with them and the browser
+    // never showed (a media element's text is fallback content). marked writes none of them,
+    // and every other element and attribute the html profile keeps is reviewed in
+    // ui-markdown-attributes.test.cjs (KEPT_UNWRITTEN_TAGS, KEPT_ATTRIBUTES).
+    // SANITIZE_NAMED_PROPS prefixes every id and name with
     // user-content-, so untrusted text never takes an id the page's scripts look up, nor a name a
     // document, form or window property answers to (marked itself writes neither). An attribute
     // that names an element by its id keeps its value as written, so for and headers are forbidden
@@ -116,6 +124,12 @@
           'template',
           'marquee',
           'font',
+          'small',
+          'sub',
+          'sup',
+          'nobr',
+          'ruby',
+          'rt',
         ],
         FORBID_ATTR: [
           'style',
@@ -130,6 +144,9 @@
           'headers',
           'color',
           'bgcolor',
+          'role',
+          'inert',
+          'tabindex',
         ],
         ALLOW_ARIA_ATTR: false,
         SANITIZE_NAMED_PROPS: true,

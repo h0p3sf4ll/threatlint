@@ -3,7 +3,8 @@
 // Characterisation pins for the Workbench shell (web/public/app.js). Every scenario boots the real,
 // unmodified script against the fake DOM, a recording fetch and a fake WebSocket, and drives it
 // only through the page: DOM events, document events and runner messages. No closure name or
-// source line is relied on, so the pins survive the planned split of app.js.
+// source line is relied on, so the pins survived the split of app.js into its modules
+// (workbench-*.js), which the scenarios load with it.
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -21,53 +22,7 @@ const { rowsFor } = require('./helpers/hostile-urls.cjs');
 const MB = 1024 * 1024;
 const MASK = '\u2022'.repeat(12);
 const SESSION_KEY = 'synthetic-session-key-7f3a';
-const SANITIZE_CONFIG = {
-  USE_PROFILES: { html: true },
-  FORBID_TAGS: [
-    'img',
-    'style',
-    'form',
-    'input',
-    'button',
-    'iframe',
-    'object',
-    'audio',
-    'video',
-    'source',
-    'track',
-    'dialog',
-    'textarea',
-    'select',
-    'datalist',
-    'option',
-    'optgroup',
-    'details',
-    'summary',
-    'rp',
-    'canvas',
-    'meter',
-    'progress',
-    'template',
-    'marquee',
-    'font',
-  ],
-  FORBID_ATTR: [
-    'style',
-    'srcset',
-    'background',
-    'hidden',
-    'popover',
-    'popovertarget',
-    'popovertargetaction',
-    'open',
-    'for',
-    'headers',
-    'color',
-    'bgcolor',
-  ],
-  ALLOW_ARIA_ATTR: false,
-  SANITIZE_NAMED_PROPS: true,
-};
+const { KERNEL_SANITIZE_CONFIG: SANITIZE_CONFIG } = require('./helpers/markdown-sanitizer.cjs');
 // What a sanitiser could hand back: anchors of every scheme the shell has to judge.
 const SANITISED_LINKS = [
   '<p>',
@@ -1835,14 +1790,20 @@ describe('Feature: the report reader hands findings to other views', () => {
   );
 });
 
-describe('Feature: app.js classes built from server values, as they are today', () => {
+describe('Feature: classes built from server values come from fixed lists', () => {
   // The server parses a report's severities to CRITICAL, HIGH, MEDIUM, LOW, INFO or UNSPECIFIED
-  // (web/lib/reports.cjs), but app.js puts whatever a saved report holds into the badge's class.
+  // (web/lib/reports.cjs). The reader (workbench-reports.js) takes the badge's class from that
+  // list and gives any other value a saved report holds the UNSPECIFIED class; the text stays.
   const BADGES = {
+    CRITICAL: 'severity-badge severity-CRITICAL',
     HIGH: 'severity-badge severity-HIGH',
+    MEDIUM: 'severity-badge severity-MEDIUM',
+    LOW: 'severity-badge severity-LOW',
+    INFO: 'severity-badge severity-INFO',
     UNSPECIFIED: 'severity-badge severity-UNSPECIFIED',
-    // Defect, pinned as it is today: app.js is held by the app split; the fix is listed.
-    'LOW hidden': 'severity-badge severity-LOW hidden',
+    // Before: 'severity-badge severity-LOW hidden', which took the hidden class.
+    'LOW hidden': 'severity-badge severity-UNSPECIFIED',
+    high: 'severity-badge severity-UNSPECIFIED',
   };
 
   it(
@@ -1868,15 +1829,27 @@ describe('Feature: app.js classes built from server values, as they are today', 
   );
 
   // finishRun gives every agent still running the run's final status, which the
-  // pipeline_complete event names, and renderPipeline puts it into the item's class.
+  // pipeline_complete event names, and renderPipeline puts it into the item's class. The status
+  // goes through a fixed list (complete, error, cancelled, interrupted); anything else is error.
   const ITEMS = {
     error: 'pipeline-item error',
-    // Defect, pinned as it is today: app.js is held by the app split; the fix is listed.
-    'error hidden': 'pipeline-item error hidden',
+    cancelled: 'pipeline-item cancelled',
+    interrupted: 'pipeline-item interrupted',
+    // Before: 'pipeline-item error hidden', which took the hidden class.
+    'error hidden': 'pipeline-item error',
+    skipped: 'pipeline-item error',
+  };
+  // The activity badge's label for each status. Before, a status off the list was its own label.
+  const LABELS = {
+    error: 'Review needs attention',
+    cancelled: 'Review stopped',
+    interrupted: 'Connection interrupted',
+    'error hidden': 'Review needs attention',
+    skipped: 'Review needs attention',
   };
 
   for (const [status, expected] of Object.entries(ITEMS)) {
-    it(`Scenario: Given the default pipeline with every agent started, when pipeline_complete arrives with status '${status}', then each pipeline item's class is '${expected}'`, async () => {
+    it(`Scenario: Given the default pipeline with every agent started, when pipeline_complete arrives with status '${status}', then each pipeline item's class is '${expected}' and the activity badge says '${LABELS[status]}'`, async () => {
       const f = await bootShell();
       const socket = f.sockets[0];
       socket.open();
@@ -1889,6 +1862,7 @@ describe('Feature: app.js classes built from server values, as they are today', 
       const items = f.node('pipeline-list').querySelectorAll('li');
       assert.equal(items.length, started.length);
       for (const item of items) assert.equal(item.className, expected);
+      assert.equal(f.node('activity-badge').textContent, LABELS[status]);
     });
   }
 });

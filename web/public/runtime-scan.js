@@ -9,7 +9,8 @@
 // - Reads at load: window.ThreatlintKernel (el, button), window.ThreatlintPollerPager (its poller)
 //   and window.ThreatlintOperationsShared (status, InputError, localError, api and the
 //   untrusted-text helpers); without the shared helpers it defines nothing, and operations.js
-//   names the script that did not load. $ is this file's own getElementById alias.
+//   names the script that did not load. The export links read window.ThreatlintProfile (its url)
+//   when they are drawn. $ is this file's own getElementById alias.
 // - Receives through create({ request }): the runtime-request.js instance, whose authorization,
 //   browserScope, scanRequest, clearAuthInputs, clearRoleSecrets, renderAuthFields and addRole it
 //   binds once; it never reads window.ThreatlintRuntimeRequest. scopeEdited builds the session's

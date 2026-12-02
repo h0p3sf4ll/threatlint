@@ -7,7 +7,8 @@
 // fields until clearAuthInputs and clearRoleSecrets empty them.
 // - Reads at load: window.ThreatlintKernel (el, button) and window.ThreatlintOperationsShared
 //   (InputError, status); without the shared helpers it defines nothing, and operations.js names
-//   the script that did not load. $ is this file's own getElementById alias. Its
+//   the script that did not load. configureWebAuthentication reads window.ThreatlintProfile
+//   (whether the page is hosted) when it is called. $ is this file's own getElementById alias. Its
 //   threatlint:context listener is registered when the script is evaluated, as it was in
 //   operations.js.
 // - Exposes window.ThreatlintRuntimeRequest, frozen { create }. operations.js calls create once,

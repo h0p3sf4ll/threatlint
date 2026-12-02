@@ -40,6 +40,7 @@ const READS = {
   ],
   'operations.js': [
     'ThreatlintOperationsShared',
+    'ThreatlintPollerPager',
     'ThreatlintProfile',
     'ThreatlintRuntimeRequest',
     'ThreatlintRuntimeScan',
@@ -223,7 +224,7 @@ describe('Feature: the Operations scripts keep their boundaries', () => {
         '  const { el } = window.ThreatlintKernel;\n  const s = window.ThreatlintOperationsShared;\n  window.ThreatlintPollerPager.createPoller();\n  window.ThreatlintProfile?.url;\n  window.ThreatlintRuntimeScan = Object.freeze({});',
       ),
       'operations.js': iife(
-        '  const a = [window.ThreatlintOperationsShared, window.ThreatlintSourcesPage, window.ThreatlintRuntimeRequest, window.ThreatlintRuntimeScan, window.ThreatlintProfile];',
+        '  const a = [window.ThreatlintOperationsShared, window.ThreatlintSourcesPage, window.ThreatlintRuntimeRequest, window.ThreatlintRuntimeScan, window.ThreatlintProfile, window.ThreatlintPollerPager];',
       ),
     };
     const order = [
@@ -289,5 +290,36 @@ describe('Feature: the Operations scripts keep their boundaries', () => {
       .filter(file => file !== 'operations-shared.js')
       .concat('operations-shared.js');
     assert.match(boundaryProblems(base, late).join('\n'), /loads before operations-shared\.js/);
+  });
+});
+
+/**
+ * The modules operations.js checks before it starts, as [file, namespace] pairs: the entries of
+ * the object literal its initialize binds to `loaded`, read from the source with acorn.
+ */
+function startupModules(source = read('operations.js')) {
+  const tables = [];
+  walk(acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'script' }), node => {
+    if (node.type === 'VariableDeclarator' && node.id.name === 'loaded') tables.push(node.init);
+  });
+  assert.equal(tables.length, 1, 'operations.js binds `loaded` once');
+  assert.equal(tables[0]?.type, 'ObjectExpression', '`loaded` is an object literal');
+  return tables[0].properties.map(property => [property.key.value, property.value.property?.name]);
+}
+
+describe('Feature: operations.js checks exactly the Operations modules index.html loads', () => {
+  it('Scenario: Given index.html and operations.js, when the scripts listed between /app.js and /operations.js are compared with what operations.js checks before it starts, then each is checked by the namespace it owns, and nothing else is checked', () => {
+    const order = pageScripts(read('index.html'));
+    const listed = order.slice(order.indexOf('app.js') + 1, order.indexOf('operations.js'));
+    const checked = startupModules();
+    for (const file of listed) {
+      assert.ok(
+        checked.some(([name]) => name === file),
+        `index.html lists /${file} with the Operations modules, but operations.js does not ` +
+          'check it before it starts: add it to `loaded`, or load it after /operations.js',
+      );
+    }
+    assert.deepEqual(checked.map(([file]) => file).sort(), [...listed].sort());
+    for (const [file, namespace] of checked) assert.equal(OWNERS[namespace], file, file);
   });
 });

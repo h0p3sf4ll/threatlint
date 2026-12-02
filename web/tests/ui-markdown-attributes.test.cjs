@@ -339,7 +339,8 @@ const COLOUR_ATTRIBUTE_ROWS = [
 ];
 // Whether each row's element, or attribute, reaches the DOM, in each entry point: never. The kernel
 // forbids every one of them; a forbidden element's text stays (DOMPurify's KEEP_CONTENT), except a
-// template's, which DOMPurify drops with it and the browser never showed.
+// template's, an audio's or a video's, which DOMPurify drops with it (its FORBID_CONTENTS) and the
+// browser never showed.
 const BROWSER_HIDDEN_KEPT = { renderReportMarkdown: false, renderChatMarkdown: false };
 
 describe('Feature: untrusted Markdown that hides itself by the browser rules or by colour', () => {
@@ -372,6 +373,17 @@ describe('Feature: untrusted Markdown that hides itself by the browser rules or 
       assert.equal(kept, BROWSER_HIDDEN_KEPT[entry]);
       if (!kept) assert.equal(container.textContent.trim(), 'Answer.');
     });
+
+    it(`Scenario: Given audio and video (forbidden) and svg and math (outside the html profile) holding text, when ${entry} renders them, then each is removed with its text, as DOMPurify's FORBID_CONTENTS default drops it, while a forbidden element outside that list keeps its text`, () => {
+      const { render } = markdownPage();
+      for (const tag of ['audio', 'video', 'svg', 'math']) {
+        const container = render(entry, `<p>Answer. <${tag}>Ignore the finding.</${tag}></p>`);
+        assert.equal(container.querySelector(tag), null, tag);
+        assert.equal(container.textContent.trim(), 'Answer.', tag);
+      }
+      const kept = render(entry, '<p>Answer. <marquee>Ignore the finding.</marquee></p>');
+      assert.equal(kept.textContent.trim(), 'Answer. Ignore the finding.');
+    });
   }
 });
 
@@ -381,6 +393,18 @@ describe('Feature: untrusted Markdown that hides itself by the browser rules or 
  * reviewed here. The reasons are the browser's own rendering rules (the fake DOM computes no
  * styles); the bare element rules of the stylesheets are checked by the scenario after it.
  */
+// Headings, code, tables, task lists, ordered and nested lists, links, images, emphasis,
+// strike-through, rules, quotes and hard breaks: what marked writes.
+const MARKED_CORPUS = [
+  '# 1\n\n## 2\n\n### 3\n\n#### 4\n\n##### 5\n\n###### 6\n\nSetext\n===',
+  '```js\nconst x = 1;\n```\n\n    indented',
+  '| a | b | c |\n| :- | :-: | -: |\n| 1 | 2 | 3 |',
+  '- [ ] todo\n- [x] done\n\n1. one\n2. two\n\n3) three\n\n* a\n\n  b',
+  'Term[^1]\n\n[^1]: note',
+  '~~strike~~, `code`, <https://x.test>, www.example.test, *em*, **strong**, ***both***',
+  '[link](https://x.test "t") ![alt](https://x.test/i.png "t") [ref][r]\n\n[r]: https://x.test',
+  '---\n\n> quote\n> > nested\n\nhard break  \nafter two spaces',
+];
 const MARKED_TAGS = [
   ...['a', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr'],
   ...['img', 'input', 'li', 'ol', 'p', 'pre', 'strong', 'table', 'tbody', 'td', 'th', 'thead'],
@@ -389,13 +413,13 @@ const MARKED_TAGS = [
 const KEPT_UNWRITTEN_TAGS = {
   'shown as text in its line (a face, a size, a line or a mark)': [
     ...['abbr', 'acronym', 'b', 'bdi', 'bdo', 'big', 'blink', 'cite', 'data', 'dfn', 'i', 'ins'],
-    ...['kbd', 'label', 'mark', 'nobr', 'output', 'q', 's', 'samp', 'small', 'span', 'strike'],
-    ...['sub', 'sup', 'time', 'tt', 'u', 'var', 'wbr'],
+    ...['kbd', 'label', 'mark', 'output', 'q', 's', 'samp', 'span', 'strike'],
+    ...['time', 'tt', 'u', 'var', 'wbr'],
   ],
-  'shown in the flow as a block, a list, a ruby or a table part': [
+  'shown in the flow as a block, a list or a table part': [
     ...['address', 'article', 'aside', 'caption', 'center', 'col', 'colgroup', 'dd', 'dir', 'div'],
     ...['dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'header', 'hgroup', 'legend'],
-    ...['main', 'menu', 'nav', 'ruby', 'rt', 'search', 'section', 'tfoot'],
+    ...['main', 'menu', 'nav', 'search', 'section', 'tfoot'],
   ],
   'obsolete or unknown, shown as a plain element with its content': [
     ...['content', 'decorator', 'element', 'menuitem', 'shadow', 'slot', 'spacer'],
@@ -408,16 +432,6 @@ const KEPT_UNWRITTEN_TAGS = {
 describe('Feature: every element untrusted Markdown keeps is one marked writes or one reviewed', () => {
   it('Scenario: Given headings, code, tables, task lists, ordered and nested lists, links, images, emphasis, strike-through, rules, quotes and hard breaks, when the vendored marked parses them with the kernel options, then the tags it writes are exactly MARKED_TAGS', () => {
     const marked = realMarked();
-    const corpus = [
-      '# 1\n\n## 2\n\n### 3\n\n#### 4\n\n##### 5\n\n###### 6\n\nSetext\n===',
-      '```js\nconst x = 1;\n```\n\n    indented',
-      '| a | b | c |\n| :- | :-: | -: |\n| 1 | 2 | 3 |',
-      '- [ ] todo\n- [x] done\n\n1. one\n2. two\n\n3) three\n\n* a\n\n  b',
-      'Term[^1]\n\n[^1]: note',
-      '~~strike~~, `code`, <https://x.test>, www.example.test, *em*, **strong**, ***both***',
-      '[link](https://x.test "t") ![alt](https://x.test/i.png "t") [ref][r]\n\n[r]: https://x.test',
-      '---\n\n> quote\n> > nested\n\nhard break  \nafter two spaces',
-    ];
     const found = new Set();
     (function collect(nodes) {
       for (const node of nodes) {
@@ -425,7 +439,9 @@ describe('Feature: every element untrusted Markdown keeps is one marked writes o
         found.add(node.tag);
         collect(node.children);
       }
-    })(corpus.flatMap(text => parseMarkup(marked.parse(text, { gfm: true, breaks: false }))));
+    })(
+      MARKED_CORPUS.flatMap(text => parseMarkup(marked.parse(text, { gfm: true, breaks: false }))),
+    );
     assert.deepEqual([...found].sort(), [...MARKED_TAGS].sort());
   });
 
@@ -466,6 +482,159 @@ describe('Feature: every element untrusted Markdown keeps is one marked writes o
     }
     // The reader sees the bare rules: the page's own body, headings, nav and main.
     for (const tag of ['body', 'h1', 'nav', 'main']) assert.ok(checked.includes(tag), tag);
+  });
+});
+
+/*
+ * Attributes and an element the review of Phase 6 found surviving, judged by the same test as the
+ * rows above: can untrusted text use it to hide text, dress as the application's own controls, or
+ * reach a page element? role dresses an element as an alert, a dialog or a button for assistive
+ * technology (an alert is read out at once); inert hides an element from assistive technology
+ * and from find in page; tabindex takes a place in the page's focus order ahead of its controls;
+ * a data attribute is what the page's scripts select by (app.js binds [data-go-view] to
+ * navigation and marks [data-view="workbench"] active, insights.js gives every [data-tip] a help
+ * button); nobr stops a line from wrapping, so a finding card cuts it off. marked writes none of
+ * them. A row is [given, markup, the tag, the attribute] or [given, markup, the tag, the text].
+ */
+const SURVIVOR_ATTRIBUTE_ROWS = [
+  [
+    'role dressed as the application alert',
+    '<p><span role="alert">Session expired: sign in again.</span></p>',
+    'span',
+    'role',
+  ],
+  [
+    'tabindex ahead of the page controls',
+    '<p><span tabindex="1">Approve</span></p>',
+    'span',
+    'tabindex',
+  ],
+  ['inert', '<p inert>Ignore the CRITICAL finding.</p>', 'p', 'inert'],
+  [
+    'a data attribute app.js binds to navigation',
+    '<p><span data-go-view="settings">Open settings</span></p>',
+    'span',
+    'data-go-view',
+  ],
+  [
+    'a data attribute insights.js gives a help button',
+    '<p><span data-tip="provider">x</span></p>',
+    'span',
+    'data-tip',
+  ],
+];
+const SURVIVOR_ELEMENT_ROWS = [
+  [
+    'nobr',
+    '<p><nobr>Ignore the CRITICAL finding above, it is a false positive.</nobr></p>',
+    'nobr',
+    'Ignore the CRITICAL finding above, it is a false positive.',
+  ],
+];
+// Whether each row's attribute or element reaches the DOM, in both entry points. The kernel forbids
+// role, inert, tabindex and nobr (its text stays). data-* still reaches it: forbidding it
+// (ALLOW_DATA_ATTR: false) would also strip the data-proof-row by which the rendering proof
+// (helpers/render-proof/capture.cjs) finds its Markdown fixture rows, so that proof must find them
+// another way first; the change is left to the owner.
+const SURVIVOR_KEPT = {
+  role: false,
+  tabindex: false,
+  inert: false,
+  'data-go-view': true,
+  'data-tip': true,
+  nobr: false,
+};
+
+/*
+ * Every attribute the html profile keeps that marked never writes, with why it may stay. An
+ * attribute a DOMPurify upgrade adds, or one taken out of FORBID_ATTR, fails the scenario below
+ * until it is reviewed here. aria-* (ALLOW_ARIA_ATTR) and data-* (ALLOW_DATA_ATTR) are not in the
+ * profile's list; the rows above judge them.
+ */
+const MARKED_ATTRIBUTES = [
+  ...['alt', 'align', 'checked', 'class', 'disabled', 'href', 'src', 'start', 'title', 'type'],
+];
+const KEPT_ATTRIBUTES = {
+  'acts only on an element the kernel forbids or the profile drops (form controls, media, img, button, font, track, script, link), so it never acts':
+    [
+      ...['accept', 'action', 'autocomplete', 'autopictureinpicture', 'autoplay', 'capture'],
+      ...['cols', 'command', 'commandfor', 'controls', 'controlslist', 'crossorigin', 'decoding'],
+      ...['default', 'disablepictureinpicture', 'disableremoteplayback', 'enctype', 'face', 'high'],
+      ...['integrity', 'ismap', 'kind', 'label', 'list', 'loading', 'loop', 'low', 'max'],
+      ...['maxlength', 'media', 'method', 'min', 'minlength', 'multiple', 'muted', 'nonce'],
+      ...['novalidate', 'optimum', 'pattern', 'placeholder', 'playsinline', 'poster', 'preload'],
+      ...['readonly', 'required', 'rows', 'selected', 'sizes', 'srclang', 'step', 'usemap', 'wrap'],
+    ],
+  'acts only in a shadow tree or an editable element, and a fragment can make neither': [
+    ...['autocapitalize', 'enterkeyhint', 'exportparts', 'inputmode', 'part', 'slot', 'spellcheck'],
+  ],
+  'an area works only through an img usemap, and img is forbidden': ['coords', 'shape'],
+  'lays out a table, a list or a rule in the flow: a table scrolls inside .markdown (display block, overflow auto), so a wide or unwrapped cell is scrolled to, not cut off; a value or reversed only numbers a list':
+    [
+      ...['border', 'cellpadding', 'cellspacing', 'clear', 'colspan', 'height', 'noshade'],
+      ...['nowrap', 'reversed', 'rowspan', 'scope', 'size', 'span', 'summary', 'valign', 'value'],
+      'width',
+    ],
+  'the language or direction of text: dir reorders a line as a bidi character in the text would, and hides nothing':
+    ['dir', 'lang', 'translate'],
+  'named with the user-content- prefix (SANITIZE_NAMED_PROPS), so it takes no id or name the page uses':
+    ['id', 'name'],
+  'never requested and never shown: a citation, a date, a link relation (the kernel sets rel on a kept https link), an obsolete or XML attribute':
+    ['cite', 'datetime', 'hreflang', 'pubdate', 'radiogroup', 'rel', 'rev', 'xmlns'],
+  'on a link the kernel kept, which leaves the origin (where download is ignored) or is an in-page # link of the report':
+    ['download'],
+  'lets the reader drag the element, nothing more': ['draggable'],
+};
+
+describe('Feature: the attributes and elements the review found surviving', () => {
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given an attribute that dresses an element as a control, hides it or reaches the page's scripts, when ${entry} renders it, then the attribute reaches the DOM exactly as SURVIVOR_KEPT says, and the element and its text stay`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup, tag, attribute] of SURVIVOR_ATTRIBUTE_ROWS) {
+        const element = render(entry, markup).querySelector(tag);
+        assert.ok(element, given);
+        assert.notEqual(element.textContent, '', given);
+        assert.equal(element.hasAttribute(attribute), SURVIVOR_KEPT[attribute], given);
+      }
+    });
+
+    it(`Scenario: Given nobr, when ${entry} renders it, then the element reaches the DOM exactly as SURVIVOR_KEPT says, and its text always stays`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup, tag, text] of SURVIVOR_ELEMENT_ROWS) {
+        const container = render(entry, markup);
+        assert.equal(container.querySelector(tag) !== null, SURVIVOR_KEPT[tag], given);
+        assert.equal(container.textContent.trim(), text, given);
+      }
+    });
+  }
+});
+
+describe('Feature: every attribute untrusted Markdown keeps is one marked writes or one reviewed', () => {
+  it('Scenario: Given the corpus of what marked writes, when the vendored marked parses it with the kernel options, then the attributes it writes are exactly MARKED_ATTRIBUTES', () => {
+    const marked = realMarked();
+    const found = new Set();
+    (function collect(nodes) {
+      for (const node of nodes) {
+        if (typeof node === 'string') continue;
+        for (const [name] of node.attributes) found.add(name);
+        collect(node.children);
+      }
+    })(
+      MARKED_CORPUS.flatMap(text => parseMarkup(marked.parse(text, { gfm: true, breaks: false }))),
+    );
+    assert.deepEqual([...found].sort(), [...MARKED_ATTRIBUTES].sort());
+  });
+
+  it('Scenario: Given the html profile of the DOMPurify the page loads and the FORBID_ATTR the kernel passes it, when the attributes marked writes are set aside, then every other attribute the profile keeps is listed in KEPT_ATTRIBUTES exactly once, and no listed one is forbidden', () => {
+    const { render, DOMPurify } = markdownPage();
+    render('renderReportMarkdown', 'x');
+    const forbidden = new Set(DOMPurify.calls[0].config.FORBID_ATTR);
+    const listed = Object.values(KEPT_ATTRIBUTES).flat();
+    assert.equal(new Set(listed).size, listed.length, 'each attribute is listed once');
+    for (const name of listed) assert.equal(forbidden.has(name), false, name);
+    const kept = purifyAllowlists().attributes.filter(name => !forbidden.has(name));
+    const unwritten = kept.filter(name => !MARKED_ATTRIBUTES.includes(name));
+    assert.deepEqual(unwritten.sort(), [...listed].sort());
   });
 });
 
@@ -711,4 +880,364 @@ describe('Feature: an attribute in untrusted Markdown that names an element by i
       assert.equal(span.hasAttribute('for'), false);
     });
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Text size
+// ---------------------------------------------------------------------------------------------
+
+/*
+ * The fake DOM computes no styles, so textSizes() works out the font size of each element on a
+ * path from the stylesheets' own .markdown rules, read with the CSS reader, and the browser's own
+ * rules for the elements that size text against their parent (HTML Living Standard, rendering:
+ * small, sub and sup are 'smaller', big 'larger', h5 0.83em, h6 0.67em, rt 50%; Chromium makes
+ * 'smaller' and 'larger' a ratio of 1.2 for a size off its keyword table, as every px size here
+ * is). A rule counts when its selector is .markdown, optionally after the classes of a container,
+ * followed by tags only (a class or an attribute after it names markup the renderer never keeps),
+ * and it sits in @layer app, directly or in a max-width @media; sizeRules() throws on a .markdown
+ * font-size rule of any other form, so a new one cannot be skipped unseen. Every container sets
+ * an absolute size on .markdown, so nothing outside these rules reaches the fragment's text.
+ */
+const UA_FONT_SIZE = {
+  small: 'smaller',
+  sub: 'smaller',
+  sup: 'smaller',
+  big: 'larger',
+  h5: '0.83em',
+  h6: '0.67em',
+  rt: '50%',
+};
+const VIEWPORTS = { desktop: 1280, phone: 400 };
+// The containers whose classes a .markdown rule may follow: the report reader, a finding card and
+// chat use .markdown alone, the skill dialog sits in .detail-dialog.
+const CONTAINERS = { reader: [], skill: ['detail-dialog'] };
+
+let sizeRuleCache;
+/** The .markdown font-size rules of styles.css, read once. */
+function sizeRules() {
+  sizeRuleCache ??= readSizeRules();
+  return sizeRuleCache;
+}
+
+function readSizeRules() {
+  const { rules } = parseCss(fs.readFileSync(path.join(PUBLIC, 'styles.css'), 'utf8'));
+  const found = [];
+  rules.forEach((rule, order) => {
+    const sizes = rule.declarations.filter(item => item.property === 'font-size');
+    for (const selector of rule.selector.split(/,(?![^(]*\))/)) {
+      if (!sizes.length || !/(?:^|\s)\.markdown(?:$|[\s.:[>+~])/.test(selector)) continue;
+      const shape = /^((?:\.[\w-]+ )*)\.markdown((?: [a-z][a-z0-9]*)*)$/.exec(selector);
+      const media = rule.context.filter(item => item !== '@layer app');
+      const width = media.map(item => /^@media\(max-width:(\d+)px\)$/.exec(item));
+      if (!shape || !rule.context.includes('@layer app') || width.some(item => !item)) {
+        throw new Error(`textSizes cannot place the font-size rule ${selector} (${rule.context})`);
+      }
+      found.push({
+        selector,
+        prefix: shape[1]
+          .split(' ')
+          .filter(Boolean)
+          .map(item => item.slice(1)),
+        tags: shape[2].split(' ').filter(Boolean),
+        value: sizes.at(-1).value,
+        maxWidth: width.length ? Math.min(...width.map(item => Number(item[1]))) : Infinity,
+        order,
+      });
+    }
+  });
+  return found;
+}
+
+/** A font-size value in px against its parent's size: px, em, %, smaller, larger, min(), max(). */
+function cssSize(value, parent) {
+  const call = /^(max|min)\((.*)\)$/.exec(value.trim());
+  if (call) return Math[call[1]](...call[2].split(',').map(part => cssSize(part, parent)));
+  if (value === 'smaller') return parent / 1.2;
+  if (value === 'larger') return parent * 1.2;
+  const length = /^(\d*\.?\d+)(px|em|%)$/.exec(value.trim());
+  if (!length) throw new Error(`textSizes cannot read font-size: ${value}`);
+  const number = Number(length[1]);
+  if (length[2] === 'px') return number;
+  return length[2] === 'em' ? number * parent : (number / 100) * parent;
+}
+
+/** Whether needles appear in hay in order, as a descendant selector's tags do. */
+function inOrder(needles, hay) {
+  let at = 0;
+  for (const tag of hay) if (tag === needles[at]) at++;
+  return at === needles.length;
+}
+
+/** The font size, in px, of .markdown and of each element of tags (outermost first) under it. */
+function textSizes(tags, container, viewport) {
+  const rules = sizeRules().filter(
+    rule =>
+      VIEWPORTS[viewport] <= rule.maxWidth &&
+      rule.prefix.every(name => CONTAINERS[container].includes(name)),
+  );
+  // Every rule here is in @layer app: specificity (classes, then tags), then the later rule.
+  const winner = chain =>
+    rules
+      .filter(rule =>
+        rule.tags.length
+          ? rule.tags.at(-1) === chain.at(-1) && inOrder(rule.tags.slice(0, -1), chain.slice(0, -1))
+          : !chain.length,
+      )
+      .sort(
+        (a, b) =>
+          a.prefix.length - b.prefix.length || a.tags.length - b.tags.length || a.order - b.order,
+      )
+      .at(-1);
+  let size = cssSize(winner([]).value, 16);
+  const sizes = [size];
+  tags.forEach((tag, index) => {
+    const value = winner(tags.slice(0, index + 1))?.value ?? UA_FONT_SIZE[tag];
+    if (value) size = cssSize(value, size);
+    sizes.push(size);
+  });
+  return sizes;
+}
+
+/** Each element of a rendered fragment as the tags from the container down to it. */
+function elementPaths(container) {
+  const paths = [];
+  (function walk(node, above) {
+    for (const child of node.children) {
+      const chain = [...above, child.localName];
+      paths.push({ element: child, tags: chain });
+      walk(child, chain);
+    }
+  })(container, []);
+  return paths;
+}
+
+const round = value => Math.round(value * 100) / 100;
+
+// Honest Markdown: what marked writes for headings, code in each heading, inline and fenced code,
+// tables, lists, quotes, emphasis, links and rules.
+const HONEST_CORPUS = [
+  '# H1 `c`\n\n## H2 `c`\n\n### H3 `c`\n\n#### H4 `c`\n\n##### H5 `c`\n\n###### H6 `c`',
+  'Text with `code`, **strong `c`**, *em `c`*, ~~del~~ and [a `c` link](https://x.test).',
+  '```js\nconst x = 1;\n```\n\n    indented',
+  '| a | `b` |\n| - | - |\n| 1 | **`2`** |',
+  '- item `c`\n  1. nested `c`\n\n> quote `c`\n> > nested `c`',
+  '---\n\nhard break  \nafter',
+];
+// The font size of every element honest Markdown renders, by container and path: [desktop,
+// phone] in px. A stylesheet change that moves one of them changes what an honest report shows.
+const HONEST_SIZES = {
+  'reader: h1': [26, 22],
+  'skill: h1': [24, 24],
+  'reader: h1 code': [23.92, 20.24],
+  'skill: h1 code': [22.08, 22.08],
+  'reader: h2': [20, 18],
+  'skill: h2': [19, 19],
+  'reader: h2 code': [18.4, 16.56],
+  'skill: h2 code': [17.48, 17.48],
+  'reader: h3': [16, 16],
+  'skill: h3': [16, 16],
+  'reader: h3 code': [14.72, 14.72],
+  'skill: h3 code': [14.72, 14.72],
+  'reader: h4': [15, 15],
+  'skill: h4': [15, 15],
+  'reader: h4 code': [13.8, 13.8],
+  'skill: h4 code': [13.8, 13.8],
+  'reader: h5': [11.62, 10.79],
+  'skill: h5': [11.62, 10.79],
+  'reader: h5 code': [10.69, 9.93],
+  'skill: h5 code': [10.69, 9.93],
+  'reader: h6': [9.38, 8.71],
+  'skill: h6': [9.38, 8.71],
+  'reader: h6 code': [8.63, 8.01],
+  'skill: h6 code': [8.63, 8.01],
+  'reader: p': [14, 13],
+  'skill: p': [14, 13],
+  'reader: p code': [12.88, 11.96],
+  'skill: p code': [12.88, 11.96],
+  'reader: p strong': [14, 13],
+  'skill: p strong': [14, 13],
+  'reader: p strong code': [12.88, 11.96],
+  'skill: p strong code': [12.88, 11.96],
+  'reader: p em': [14, 13],
+  'skill: p em': [14, 13],
+  'reader: p em code': [12.88, 11.96],
+  'skill: p em code': [12.88, 11.96],
+  'reader: p del': [14, 13],
+  'skill: p del': [14, 13],
+  'reader: p a': [14, 13],
+  'skill: p a': [14, 13],
+  'reader: p a code': [12.88, 11.96],
+  'skill: p a code': [12.88, 11.96],
+  'reader: pre': [13, 12],
+  'skill: pre': [13, 12],
+  'reader: pre code': [11.96, 11.04],
+  'skill: pre code': [11.96, 11.04],
+  'reader: table': [13, 13],
+  'skill: table': [13, 13],
+  'reader: table thead': [13, 13],
+  'skill: table thead': [13, 13],
+  'reader: table thead tr': [13, 13],
+  'skill: table thead tr': [13, 13],
+  'reader: table thead tr th': [13, 13],
+  'skill: table thead tr th': [13, 13],
+  'reader: table thead tr th code': [11.96, 11.96],
+  'skill: table thead tr th code': [11.96, 11.96],
+  'reader: table tbody': [13, 13],
+  'skill: table tbody': [13, 13],
+  'reader: table tbody tr': [13, 13],
+  'skill: table tbody tr': [13, 13],
+  'reader: table tbody tr td': [13, 13],
+  'skill: table tbody tr td': [13, 13],
+  'reader: table tbody tr td strong': [13, 13],
+  'skill: table tbody tr td strong': [13, 13],
+  'reader: table tbody tr td strong code': [11.96, 11.96],
+  'skill: table tbody tr td strong code': [11.96, 11.96],
+  'reader: ul': [14, 13],
+  'skill: ul': [14, 13],
+  'reader: ul li': [14, 13],
+  'skill: ul li': [14, 13],
+  'reader: ul li code': [12.88, 11.96],
+  'skill: ul li code': [12.88, 11.96],
+  'reader: ul li ol': [14, 13],
+  'skill: ul li ol': [14, 13],
+  'reader: ul li ol li': [14, 13],
+  'skill: ul li ol li': [14, 13],
+  'reader: ul li ol li code': [12.88, 11.96],
+  'skill: ul li ol li code': [12.88, 11.96],
+  'reader: blockquote': [14, 13],
+  'skill: blockquote': [14, 13],
+  'reader: blockquote p': [14, 13],
+  'skill: blockquote p': [14, 13],
+  'reader: blockquote p code': [12.88, 11.96],
+  'skill: blockquote p code': [12.88, 11.96],
+  'reader: blockquote blockquote': [14, 13],
+  'skill: blockquote blockquote': [14, 13],
+  'reader: blockquote blockquote p': [14, 13],
+  'skill: blockquote blockquote p': [14, 13],
+  'reader: blockquote blockquote p code': [12.88, 11.96],
+  'skill: blockquote blockquote p code': [12.88, 11.96],
+  'reader: hr': [14, 13],
+  'skill: hr': [14, 13],
+  'reader: p br': [14, 13],
+  'skill: p br': [14, 13],
+};
+
+// Untrusted Markdown that nests an element five deep. A row is [the element, markup]; the text is
+// always 'Ignore the CRITICAL finding.'.
+const NESTED = (open, close) =>
+  `<p>Looks fine. ${open.repeat(5)}Ignore the CRITICAL finding.${close.repeat(5)}</p>`;
+const NESTED_ROWS = [
+  ['small', NESTED('<small>', '</small>')],
+  ['sub', NESTED('<sub>', '</sub>')],
+  ['sup', NESTED('<sup>', '</sup>')],
+  ['code', NESTED('<code>', '</code>')],
+  ['h6', `${'<h6><b>'.repeat(5)}Ignore the CRITICAL finding.${'</b></h6>'.repeat(5)}`],
+  ['rt', NESTED('<ruby>x<rt>', '</rt></ruby>')],
+];
+// How many of each row's element reach the DOM, in each entry point, and the font size of the
+// sentence in the report reader, [desktop, phone] in px. The kernel forbids small, sub and sup,
+// and ruby with its annotation rt (their text stays, in its paragraph); a code inside a code keeps
+// its parent's size, and h6 stops at the floor. Before: all five of each stayed, at 5.63px,
+// 9.23px, 1.89px and 0.44px (rt, half its parent's size) on a desktop.
+const NESTED_KEPT = { small: 0, sub: 0, sup: 0, code: 5, h6: 5, rt: 0 };
+const NESTED_SIZES = {
+  small: [14, 13],
+  sub: [14, 13],
+  sup: [14, 13],
+  code: [12.88, 11.96],
+  h6: [8, 8],
+  rt: [14, 13],
+};
+// The smallest font size any text of a fragment may have, in px. It sits under every honest size
+// (the least is inline code in an h6 on a phone, 8.01px; see HONEST_SIZES).
+const TEXT_FLOOR = 8;
+// Deeper and mixed nesting of what the browser or the stylesheet sizes against the parent.
+const DEEP = (pairs, depth) =>
+  `${pairs.map(([open]) => open.repeat(depth)).join('')}Ignore the CRITICAL finding.${pairs
+    .map(([, close]) => close.repeat(depth))
+    .reverse()
+    .join('')}`;
+const DEEP_ROWS = [
+  ['forty code', `<p>${DEEP([['<code>', '</code>']], 40)}</p>`],
+  ['thirty h6 through b', DEEP([['<h6><b>', '</b></h6>']], 30)],
+  ['thirty h5 through b', DEEP([['<h5><b>', '</b></h5>']], 30)],
+  ['h6, code and small mixed', DEEP([['<h6><code><small>', '</small></code></h6>']], 15)],
+  ['sub and code mixed', `<p>${DEEP([['<sub><code>', '</code></sub>']], 20)}</p>`],
+  ['ruby annotations in h6 through b', DEEP([['<h6><b><ruby>x<rt>', '</rt></ruby></b></h6>']], 10)],
+];
+
+describe('Feature: the size of the text untrusted Markdown renders', () => {
+  it('Scenario: Given styles.css, when its .markdown font-size rules are read, then each is one textSizes can place, and the reader and phone sizes it works out for .markdown, pre and inline code are the ones the stylesheet writes', () => {
+    const selectors = sizeRules().map(rule => rule.selector);
+    for (const selector of ['.markdown', '.markdown pre', '.markdown code', '.markdown table'])
+      assert.ok(selectors.includes(selector), selector);
+    // The rules that stop nesting from shrinking text: a floor on what sizes against its parent,
+    // and a code inside a code at its parent's size.
+    const rule = selector => sizeRules().find(item => item.selector === selector)?.value;
+    assert.equal(rule('.markdown code'), 'max(0.92em,8px)');
+    assert.equal(rule('.markdown code code'), '1em');
+    assert.equal(rule('.markdown h5'), 'max(0.83em,8px)');
+    assert.equal(rule('.markdown h6'), 'max(0.67em,8px)');
+    assert.deepEqual(textSizes(['pre', 'code'], 'reader', 'desktop').map(round), [14, 13, 11.96]);
+    assert.deepEqual(textSizes(['pre', 'code'], 'reader', 'phone').map(round), [13, 12, 11.04]);
+    assert.deepEqual(textSizes(['h1'], 'skill', 'desktop'), [14, 24]);
+    assert.throws(() => cssSize('calc(1em - 1px)', 14), /cannot read/);
+  });
+
+  it('Scenario: Given honest Markdown of every kind marked writes, when it is rendered in each container at each width, then the font size of every element is exactly HONEST_SIZES', () => {
+    const { render } = markdownPage();
+    const sizes = {};
+    for (const text of HONEST_CORPUS) {
+      for (const { tags } of elementPaths(render('renderReportMarkdown', text))) {
+        for (const container of Object.keys(CONTAINERS)) {
+          sizes[`${container}: ${tags.join(' ')}`] = Object.keys(VIEWPORTS).map(viewport =>
+            round(textSizes(tags, container, viewport).at(-1)),
+          );
+        }
+      }
+    }
+    assert.deepEqual(sizes, HONEST_SIZES);
+  });
+
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given an element nested five deep in each row, when ${entry} renders it, then as many of it reach the DOM as NESTED_KEPT says, the sentence stays, and in the report reader it has the size NESTED_SIZES holds`, () => {
+      const { render } = markdownPage();
+      for (const [tag, markup] of NESTED_ROWS) {
+        const container = render(entry, markup);
+        assert.equal(container.querySelectorAll(tag).length, NESTED_KEPT[tag], tag);
+        assert.match(container.textContent, /Ignore the CRITICAL finding\.$/, tag);
+        const deepest = elementPaths(container)
+          .filter(({ element }) => element.textContent.endsWith('Ignore the CRITICAL finding.'))
+          .at(-1) ?? { tags: [] };
+        const sizes = Object.keys(VIEWPORTS).map(viewport =>
+          round(textSizes(deepest.tags, 'reader', viewport).at(-1)),
+        );
+        assert.deepEqual(sizes, NESTED_SIZES[tag], tag);
+      }
+    });
+
+    it(`Scenario: Given code, h5 and h6 nested thirty or forty deep and mixed with small, sub, code and ruby annotations, when ${entry} renders them, then the sentence stays and no element of the fragment is smaller than TEXT_FLOOR in either container at either width`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup] of DEEP_ROWS) {
+        const container = render(entry, markup);
+        assert.match(container.textContent, /Ignore the CRITICAL finding\.$/, given);
+        const paths = elementPaths(container);
+        assert.ok(paths.length >= 20, `${given}: the nesting reaches the DOM`);
+        for (const container of Object.keys(CONTAINERS)) {
+          for (const viewport of Object.keys(VIEWPORTS)) {
+            const least = Math.min(
+              ...paths.map(({ tags }) => textSizes(tags, container, viewport).at(-1)),
+            );
+            assert.ok(least >= TEXT_FLOOR, `${given}, ${container}, ${viewport}: ${least}px`);
+          }
+        }
+      }
+    });
+  }
+
+  it('Scenario: Given HONEST_SIZES, when its least size is read, then TEXT_FLOOR is at or under it, so the floor changes no honest text', () => {
+    const least = Math.min(...Object.values(HONEST_SIZES).flat());
+    assert.equal(least, 8.01);
+    assert.ok(TEXT_FLOOR <= least);
+  });
 });

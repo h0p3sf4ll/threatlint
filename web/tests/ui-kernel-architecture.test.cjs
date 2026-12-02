@@ -1,15 +1,19 @@
 'use strict';
 
 // Static rules over the classic scripts in web/public, parsed with acorn the way index.html loads
-// them. Markup sinks: only the files in MARKUP may write innerHTML, outerHTML or
-// insertAdjacentHTML, or name DOMPurify or marked, and each entry says why. Transport: every
+// them. Markup sinks: only the files in MARKUP may hand the browser markup to parse (innerHTML,
+// outerHTML, insertAdjacentHTML and the others SINKS lists, as a property, a string key or an
+// Object.assign key, and document.write), or name DOMPurify, marked or DOMParser, and each entry
+// says why. Transport: every
 // request resolves the profile's transport when it is made, and nothing captures the profile at
 // load except the sites CAPTURES lists by name. Kernel: ui-kernel.js assigns one frozen
 // window.ThreatlintKernel without fetch, and every script that uses it binds it first, once, by
-// that name, and loads after it. URL sinks: every place a script sets href or src, sets one with
-// setAttribute or Object.assign, opens a window or moves location is listed in URL_SINKS with
-// why its URL is safe, counted over all scripts together, so moving code between files changes
-// nothing. A step that moves a sink or a request edits the table in the same commit.
+// that name, and loads after it; the name is written as a string only in app.js's KERNEL entry,
+// which boot() uses to test that the kernel loaded before createWorkbench binds it. URL sinks:
+// every place a script sets href, src, poster, srcset, formAction or ping, sets one with
+// setAttribute or Object.assign, opens a window or moves location is listed in URL_SINKS for its
+// file with why its URL is safe, so a problem names the file and line of a new sink. A step that
+// moves a sink or a request edits the table in the same commit.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -57,8 +61,25 @@ const CAPTURES = {
   'platform-controls.js': ['profile'],
 };
 
-const SINKS = new Set(['innerHTML', 'outerHTML', 'insertAdjacentHTML']);
-const LIBRARIES = new Set(['DOMPurify', 'marked']);
+// Every property or method through which a script can hand the browser markup to parse: the three
+// HTML properties and insertAdjacentHTML, the HTML setters and parsers (setHTML, setHTMLUnsafe,
+// Document.parseHTMLUnsafe, Range's createContextualFragment, DOMParser's parseFromString) and an
+// iframe's srcdoc; document.write and writeln, and the DOMParser constructor, are matched by name
+// below. Each is seen as a property (node.innerHTML, node['innerHTML']), as a key of an object
+// that Object.assign copies onto something, and srcdoc also as a setAttribute name.
+const SINKS = new Set([
+  'innerHTML',
+  'outerHTML',
+  'insertAdjacentHTML',
+  'setHTML',
+  'setHTMLUnsafe',
+  'parseHTMLUnsafe',
+  'createContextualFragment',
+  'parseFromString',
+  'srcdoc',
+]);
+const DOCUMENT_WRITES = new Set(['write', 'writeln']);
+const LIBRARIES = new Set(['DOMPurify', 'marked', 'DOMParser']);
 
 function parse(source) {
   return acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'script', locations: true });
@@ -83,6 +104,32 @@ function walk(root, visit) {
 
 const memberName = node =>
   node.type === 'MemberExpression' && !node.computed ? node.property.name : null;
+
+/** The property a member expression names, written plainly (a.b) or as a string (a['b']). */
+const staticName = node =>
+  node?.type !== 'MemberExpression'
+    ? null
+    : node.computed
+      ? typeof node.property.value === 'string' && node.property.type === 'Literal'
+        ? node.property.value
+        : null
+      : node.property.name;
+
+/** The keys, with their nodes, of every object literal Object.assign copies onto its target. */
+function assignedKeys(node) {
+  const callee = node.type === 'CallExpression' ? node.callee : null;
+  const isAssign =
+    memberName(callee ?? {}) === 'assign' &&
+    callee.object.type === 'Identifier' &&
+    callee.object.name === 'Object';
+  if (!isAssign) return [];
+  return node.arguments
+    .slice(1)
+    .filter(argument => argument.type === 'ObjectExpression')
+    .flatMap(argument => argument.properties)
+    .map(property => ({ property, key: property.key?.name ?? property.key?.value }))
+    .filter(({ key }) => typeof key === 'string');
+}
 
 /** An Identifier that is a variable reference, not a property name or an object key. */
 function isReference(node, parent) {
@@ -109,8 +156,25 @@ function scan(source) {
     const parent = ancestors.at(-1);
     const line = node.loc.start.line;
     const name = memberName(node);
-    if (name && (SINKS.has(name) || LIBRARIES.has(name))) markup.push(`${line} ${name}`);
+    const property = staticName(node);
+    if (property && (SINKS.has(property) || LIBRARIES.has(property))) {
+      markup.push(`${line} ${property}`);
+    }
+    const onDocument =
+      (node.object?.type === 'Identifier' && node.object.name === 'document') ||
+      memberName(node.object ?? {}) === 'document';
+    if (DOCUMENT_WRITES.has(property) && onDocument) markup.push(`${line} document.${property}`);
     if (isReference(node, parent) && LIBRARIES.has(node.name)) markup.push(`${line} ${node.name}`);
+    for (const { property: item, key } of assignedKeys(node)) {
+      if (SINKS.has(key)) markup.push(`${item.loc.start.line} ${key}`);
+    }
+    if (
+      memberName(node.callee ?? {}) === 'setAttribute' &&
+      node.arguments[0]?.type === 'Literal' &&
+      SINKS.has(node.arguments[0].value)
+    ) {
+      markup.push(`${line} ${node.arguments[0].value}`);
+    }
     const isFetch = name === 'fetch' || (isReference(node, parent) && node.name === 'fetch');
     if (isFetch) {
       // Climb the chain and the || that pick a transport to the call that uses it, if any.
@@ -220,6 +284,45 @@ describe('Feature: markup sinks and the Markdown libraries stay in the files the
     ]);
   });
 
+  it('Scenario: Given a synthetic script that hands markup to the browser through Object.assign, a property written as a string, an HTML setter or parser, document.write, srcdoc or DOMParser, when checked outside the table, then each use is reported with its own line', () => {
+    const source = [
+      'Object.assign(node, { title: x, innerHTML: x });',
+      "node['outerHTML'] = x;",
+      'node.setHTMLUnsafe(x);',
+      'node.setHTML(x);',
+      'Document.parseHTMLUnsafe(x);',
+      'document.createRange().createContextualFragment(x);',
+      "new DOMParser().parseFromString(x, 'text/html');",
+      'document.write(x);',
+      'window.document.writeln(x);',
+      'frame.srcdoc = x;',
+      "frame.setAttribute('srcdoc', x);",
+      'Object.assign(',
+      '  frame,',
+      '  { srcdoc: x },',
+      ');',
+      'stream.write(x);',
+      "node['title'] = 'innerHTML';",
+      "Object.assign(settings, { mode: 'outerHTML' });",
+    ].join('\n');
+    const outside = 'is a markup sink or library outside the MARKUP table';
+    assert.deepEqual(check('page.js', source), [
+      `page.js:1 innerHTML ${outside}`,
+      `page.js:2 outerHTML ${outside}`,
+      `page.js:3 setHTMLUnsafe ${outside}`,
+      `page.js:4 setHTML ${outside}`,
+      `page.js:5 parseHTMLUnsafe ${outside}`,
+      `page.js:6 createContextualFragment ${outside}`,
+      `page.js:7 parseFromString ${outside}`,
+      `page.js:7 DOMParser ${outside}`,
+      `page.js:8 document.write ${outside}`,
+      `page.js:9 document.writeln ${outside}`,
+      `page.js:10 srcdoc ${outside}`,
+      `page.js:11 srcdoc ${outside}`,
+      `page.js:14 srcdoc ${outside}`,
+    ]);
+  });
+
   it('Scenario: Given a table entry whose file holds no sink any more, when checked, then the stale entry is reported', () => {
     const tables = { MARKUP: { 'page.js': 'gone' }, IDENTITY, CAPTURED_TRANSPORTS, CAPTURES };
     assert.deepEqual(check('page.js', 'el.textContent = x;', tables), [
@@ -283,9 +386,10 @@ const isEnvWindow = node =>
  * Object.freeze({ ... }) without a fetch. Any other script names it only as
  * window.ThreatlintKernel, reads it once, as const { ... } = window.ThreatlintKernel, the first
  * statement of its own top-level function, and binds no local named fetch. A factory that takes
- * its page as a first parameter named env (app.js's createWorkbench, the workbench-*.js modules)
- * reads it instead as const { ... } = env.window.ThreatlintKernel, the first statement of that
- * factory. Returns { problems, reads } (reads: whether the script uses the kernel).
+ * its page as a first parameter named env and is the argument of the file's IIFE (app.js's
+ * createWorkbench, the workbench-*.js modules) reads it instead as
+ * const { ... } = env.window.ThreatlintKernel, the first statement of that factory. Returns
+ * { problems, reads } (reads: whether the script uses the kernel).
  */
 function kernelRules(file, source) {
   const problems = [];
@@ -360,17 +464,24 @@ function kernelRules(file, source) {
       call.callee === fn &&
       statement?.type === 'ExpressionStatement' &&
       tree.body.includes(statement);
+    // The factory is the argument of the file's own IIFE, (create => ...)(function create(env)),
+    // as app.js and the workbench-*.js modules are written; no other function may bind env.window.
     const factory =
       isEnvWindow(member.object) &&
-      ['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration'].includes(fn?.type) &&
+      ['ArrowFunctionExpression', 'FunctionExpression'].includes(fn?.type) &&
       fn.params[0]?.type === 'Identifier' &&
-      fn.params[0].name === 'env';
+      fn.params[0].name === 'env' &&
+      call?.type === 'CallExpression' &&
+      call.arguments.includes(fn) &&
+      ['ArrowFunctionExpression', 'FunctionExpression'].includes(call.callee.type) &&
+      statement?.type === 'ExpressionStatement' &&
+      tree.body.includes(statement);
     if (!bound || !(topLevel || factory)) {
       problems.push(
         `${file}:${member.loc.start.line} must bind the kernel as const { ... } = ` +
           'window.ThreatlintKernel, the first statement of its own top-level function, or as ' +
-          'const { ... } = env.window.ThreatlintKernel, the first statement of a factory whose ' +
-          'first parameter is env',
+          'const { ... } = env.window.ThreatlintKernel, the first statement of the factory the ' +
+          'file hands its IIFE, whose first parameter is env',
       );
     } else {
       for (const property of declarator.id.properties) {
@@ -431,7 +542,9 @@ describe('Feature: the kernel is one frozen namespace that scripts bind first an
     const strictInside =
       "(() => {\n  'use strict';\n  const { el } = window.ThreatlintKernel;\n})();";
     assert.deepEqual(kernelRules('page.js', strictInside), { problems: [], reads: true });
-    const factory = (params, body) => iife(`  function create(${params}) {\n${body}\n  }`);
+    // A factory as app.js and the workbench-*.js modules write it: the argument of the file's IIFE.
+    const factory = (params, body) =>
+      `'use strict';\n(create => {\n  window.X = create;\n})(function create(${params}) {\n${body}\n});`;
     assert.deepEqual(
       kernelRules(
         'page.js',
@@ -451,6 +564,22 @@ describe('Feature: the kernel is one frozen namespace that scripts bind first an
       [factory('env', '    const { el } = page.window.ThreatlintKernel;'), /other than as/],
       [factory('env', '    const { el } = window.ThreatlintKernel;'), /first statement/],
       [iife('  const { el } = env.window.ThreatlintKernel;'), /first statement/],
+      // A function with an env parameter that is not the argument of the file's IIFE.
+      [
+        iife('  function create(env) {\n    const { el } = env.window.ThreatlintKernel;\n  }'),
+        /first statement/,
+      ],
+      [
+        iife(
+          '  (make => make)(function create(env) {\n' +
+            '    const { el } = env.window.ThreatlintKernel;\n  });',
+        ),
+        /first statement/,
+      ],
+      [
+        "'use strict';\nrun(function create(env) {\n  const { el } = env.window.ThreatlintKernel;\n});",
+        /first statement/,
+      ],
     ]) {
       assert.match(kernelRules('page.js', source).problems.join('\n'), expected, source);
     }
@@ -461,68 +590,144 @@ describe('Feature: the kernel is one frozen namespace that scripts bind first an
       /must not hold a function named fetch/,
     );
   });
+
+  it("Scenario: Given every script in web/public, when its string literals are read, then 'ThreatlintKernel' is written only once, as the namespace of app.js's KERNEL entry, the presence test boot() makes before createWorkbench binds the kernel", () => {
+    const sites = [];
+    for (const file of scripts()) {
+      walk(parse(read(file)), (node, ancestors) => {
+        if (node.type !== 'Literal' || node.value !== 'ThreatlintKernel') return;
+        const list = ancestors.at(-1);
+        const declarator = ancestors.at(-2);
+        const entry =
+          list?.type === 'ArrayExpression' &&
+          list.elements[0] === node &&
+          declarator?.type === 'VariableDeclarator' &&
+          declarator.id.name === 'KERNEL';
+        sites.push(`${file}:${node.loc.start.line}${entry ? ' KERNEL' : ''}`);
+      });
+    }
+    assert.equal(sites.length, 1, sites.join(', '));
+    assert.match(sites[0], /^app\.js:\d+ KERNEL$/);
+  });
 });
 
-const URL_PROPERTIES = new Set(['href', 'src']);
+// The DOM properties that load, play or navigate to a URL (poster loads at once, ping on click),
+// and the attribute names that do the same through setAttribute.
+const URL_PROPERTIES = new Set(['href', 'src', 'poster', 'srcset', 'formAction', 'ping']);
+const URL_ATTRIBUTE_NAMES = new Set([
+  ...['href', 'src', 'poster', 'srcset', 'formaction', 'ping', 'action', 'background', 'data'],
+  'xlink:href',
+]);
 
 const SERVER_PATH = 'a same-origin path the server builds or the page builds from an id';
 const BLOB = 'a blob: URL from URL.createObjectURL, for a download';
 const SIGN_IN = "the profile's sign-in path: root-relative, its company slug checked by pattern";
 /**
- * Every URL sink in web/public, by its source text with the layout folded (see folded), and why
- * its URL is safe. A key appears once per sink: three scripts write `link.href = url`, so it is
- * listed three times. A new link to a value from outside takes its target from the kernel's
- * checkedHttpsUrl or checkedPlainHttpsUrl.
+ * Every URL sink in web/public, by the file that holds it and its source text with the layout
+ * folded (see folded), and why its URL is safe. An entry appears once per sink, and counts only
+ * for its own file: two places in fpreview-run.js write `link.href = url.href`, each checked by its
+ * own rule, so it is listed twice for that file. Moving a sink to another file moves its entry. A
+ * new link to a value from outside takes its target from the kernel's checkedHttpsUrl or
+ * checkedPlainHttpsUrl.
  */
 const URL_SINKS = [
-  ["location.replace(profile?.loginPath?.() || '/login')", SIGN_IN],
-  ['download.href = profile?.url?.(report.mdUrl) || report.mdUrl', SERVER_PATH],
-  ['file.href = profile?.url?.(documentUrl) || documentUrl', SERVER_PATH],
-  ['$(id).href = profile?.url?.(url) || url', SERVER_PATH],
-  ['summary.href = profile?.url?.(summaryUrl) || summaryUrl', SERVER_PATH],
-  ['link.href = url', BLOB],
-  ['link.href = url', BLOB],
-  ['link.href = url', BLOB],
-  ['Object.assign {href: checked}', "organisation help links: the kernel's checkedHttpsUrl"],
-  ["link.href = '#'", 'a fixed in-page fragment'],
-  ["link.href = '#'", 'a fixed in-page fragment'],
-  ["script.src = '/vendor/auth0-spa-js.js'", 'a fixed same-origin script'],
-  ["$('aws-verification-url').href = verificationUrl", "the kernel's checkedHttpsUrl"],
+  ['app.js', "location.replace(profile?.loginPath?.() || '/login')", SIGN_IN],
   [
+    'app.js',
+    'Object.assign {href: checked}',
+    "organisation help links: the kernel's checkedHttpsUrl",
+  ],
+  ['app.js', "link.href = '#'", 'a fixed in-page fragment'],
+  ['auth0-client.js', "script.src = '/vendor/auth0-spa-js.js'", 'a fixed same-origin script'],
+  [
+    'aws-parameters.js',
+    "$('aws-verification-url').href = verificationUrl",
+    "the kernel's checkedHttpsUrl",
+  ],
+  ['finding-intelligence.js', 'link.href = url', BLOB],
+  [
+    'fpreview-run.js',
     'link.href = url.href',
-    'fpreview-run.js AVIT record link: https, no credentials, path /nav_to.do, checked there',
+    'the AVIT record link: https, no credentials, path /nav_to.do, checked there',
   ],
   [
+    'fpreview-run.js',
     'link.href = url.href',
-    'fpreview-run.js fix pull request link: https, the ADO or GitHub pull path, checked there',
+    'the fix pull request link: https, the ADO or GitHub pull path, checked there',
   ],
-  ['player.src = `/media/${video.file}`', 'a /media/ file named by the bundled catalogue'],
-  ['image.src = `/media/${video.poster}`', 'a /media/ file named by the bundled catalogue'],
-  ["$('metrics-export').href = window.ThreatlintProfile?.url?.(url) || url", SERVER_PATH],
   [
+    'insights.js',
+    'player.src = `/media/${video.file}`',
+    'a /media/ file named by the bundled catalogue',
+  ],
+  [
+    'insights.js',
+    'player.poster = `/media/${video.poster}`',
+    'a /media/ file named by the bundled catalogue',
+  ],
+  [
+    'insights.js',
+    'image.src = `/media/${video.poster}`',
+    'a /media/ file named by the bundled catalogue',
+  ],
+  [
+    'insights.js',
+    "$('metrics-export').href = window.ThreatlintProfile?.url?.(url) || url",
+    SERVER_PATH,
+  ],
+  [
+    'login.js',
     "location.replace(slug ? `/c/${window.ThreatlintAuth.normalizeCompanySlug(slug)}/` : '/')",
-    'login.js: a company path from a normalized slug, or /',
+    'a company path from a normalized slug, or /',
   ],
-  ["location.replace('/')", 'a fixed same-origin path'],
-  ["location.assign('/login?workspace=personal')", 'a fixed same-origin path'],
-  ["location.replace(profile.loginPath?.() || '/login')", SIGN_IN],
-  ["location.replace('/login')", 'a fixed same-origin path'],
-  ['a.href = href', "management.js ticket links: the kernel's checkedHttpsUrl"],
-  ['link.href = href', "sources-page.js repository links: the kernel's checkedPlainHttpsUrl"],
-  ['link.href = window.ThreatlintProfile?.url?.(url) || url', SERVER_PATH],
-  ['link.href = window.ThreatlintProfile?.url?.(url) || url', SERVER_PATH],
-  ['file.href = window.ThreatlintProfile?.url?.(documentUrl) || documentUrl', SERVER_PATH],
-  ['window.location.href = window.ThreatlintProfile?.url?.(url) || url', SERVER_PATH],
-  ['window.location.href = window.ThreatlintProfile?.url?.(url) || url', SERVER_PATH],
-  ['a.href = URL.createObjectURL(new Blob([content], {type}))', BLOB],
-  ['link.href = `#settings-tracker-${id}`', 'an in-page fragment'],
-  ['location.replace(loginPath())', SIGN_IN],
+  ['login.js', "location.replace('/')", 'a fixed same-origin path'],
+  ['login.js', "location.assign('/login?workspace=personal')", 'a fixed same-origin path'],
+  ['management-access.js', "location.replace('/login')", 'a fixed same-origin path'],
+  ['management.js', "location.replace(profile.loginPath?.() || '/login')", SIGN_IN],
+  ['management.js', 'a.href = href', "ticket links: the kernel's checkedHttpsUrl"],
+  ['runtime-scan.js', 'link.href = window.ThreatlintProfile?.url?.(url) || url', SERVER_PATH],
+  ['scan-import.js', 'link.href = window.ThreatlintProfile?.url?.(url) || url', SERVER_PATH],
+  ['scanners.js', "link.href = '#'", 'a fixed in-page fragment'],
   [
-    "location.replace(`${canonical}${location.hash || ''}`)",
-    'web-profile.js: /c/<slug>/ only for a slug of the company pattern, otherwise /',
+    'scanners.js',
+    'file.href = window.ThreatlintProfile?.url?.(documentUrl) || documentUrl',
+    SERVER_PATH,
   ],
-  ['metricsExport.href = profile.url(metricsExport.href)', 'the static export link, scoped'],
-  ['location.replace(`${loginPath()}?notice=provider-logout`)', SIGN_IN],
+  [
+    'sidekick.js',
+    'window.location.href = window.ThreatlintProfile?.url?.(url) || url',
+    SERVER_PATH,
+  ],
+  ['sidekick.js', 'a.href = URL.createObjectURL(new Blob([content], {type}))', BLOB],
+  [
+    'sidekick.js',
+    'window.location.href = window.ThreatlintProfile?.url?.(url) || url',
+    SERVER_PATH,
+  ],
+  ['sources-page.js', 'link.href = href', "repository links: the kernel's checkedPlainHttpsUrl"],
+  ['two-shell.js', 'link.href = url', BLOB],
+  ['unified-workflows.js', 'link.href = `#settings-tracker-${id}`', 'an in-page fragment'],
+  ['web-profile.js', 'location.replace(loginPath())', SIGN_IN],
+  [
+    'web-profile.js',
+    "location.replace(`${canonical}${location.hash || ''}`)",
+    '/c/<slug>/ only for a slug of the company pattern, otherwise /',
+  ],
+  [
+    'web-profile.js',
+    'metricsExport.href = profile.url(metricsExport.href)',
+    'the static export link, scoped',
+  ],
+  ['web-profile.js', 'location.replace(`${loginPath()}?notice=provider-logout`)', SIGN_IN],
+  ['workbench-false-positives.js', 'link.href = url', BLOB],
+  [
+    'workbench-reports.js',
+    'download.href = profile?.url?.(report.mdUrl) || report.mdUrl',
+    SERVER_PATH,
+  ],
+  ['workbench-reports.js', 'file.href = profile?.url?.(documentUrl) || documentUrl', SERVER_PATH],
+  ['workbench-reports.js', '$(id).href = profile?.url?.(url) || url', SERVER_PATH],
+  ['workbench-reports.js', 'summary.href = profile?.url?.(summaryUrl) || summaryUrl', SERVER_PATH],
 ];
 
 /** Source text with its layout folded, so a sink keeps its key when Prettier rewraps it. */
@@ -546,13 +751,14 @@ function urlSinks(source) {
   const add = (node, key) => sinks.push({ line: node.loc.start.line, key });
   walk(parse(source), node => {
     if (node.type === 'AssignmentExpression') {
-      if (URL_PROPERTIES.has(memberName(node.left)) || isLocation(node.left)) add(node, text(node));
+      if (URL_PROPERTIES.has(staticName(node.left)) || isLocation(node.left)) add(node, text(node));
     }
     if (node.type !== 'CallExpression') return;
     const callee = node.callee;
     const method = memberName(callee);
     const first = node.arguments[0];
-    if (method === 'setAttribute' && first?.type === 'Literal' && URL_PROPERTIES.has(first.value)) {
+    const attribute = first?.type === 'Literal' && String(first.value).toLowerCase();
+    if (method === 'setAttribute' && URL_ATTRIBUTE_NAMES.has(attribute)) {
       add(node, text(node));
     }
     if ((method === 'assign' || method === 'replace') && isLocation(callee.object)) {
@@ -562,52 +768,68 @@ function urlSinks(source) {
     if (named(callee, 'open') || (method === 'open' && named(callee.object, 'window'))) {
       add(node, text(node));
     }
-    if (method === 'assign' && named(callee.object, 'Object')) {
-      for (const argument of node.arguments.slice(1)) {
-        if (argument.type !== 'ObjectExpression') continue;
-        for (const property of argument.properties) {
-          const key = property.key?.name ?? property.key?.value;
-          if (URL_PROPERTIES.has(key)) add(property, `Object.assign {${text(property)}}`);
-        }
-      }
+    for (const { property, key } of assignedKeys(node)) {
+      if (URL_PROPERTIES.has(key)) add(property, `Object.assign {${text(property)}}`);
     }
   });
   return sinks;
 }
 
-/** The problems of a set of scripts ({ file: source }) against an inventory of [key, why]. */
+const TAKE_TARGET =
+  "(take the target from the kernel's checkedHttpsUrl or checkedPlainHttpsUrl, or list it with why)";
+
+/**
+ * The problems of a set of scripts ({ file: source }) against an inventory of [file, key, why]. A
+ * sink counts only against the entries of its own file, so a copy of a listed sink in another
+ * file is reported at its own file and line. When a file holds a key more often than it is
+ * listed there, every line of that key in the file is named, the new one among them.
+ */
 function urlSinkProblems(sources, inventory = URL_SINKS) {
-  const left = new Map();
-  for (const [key] of inventory) left.set(key, (left.get(key) || 0) + 1);
+  const listed = new Map();
+  for (const [file, key] of inventory) {
+    const entry = `${file} ${key}`;
+    listed.set(entry, { file, key, count: (listed.get(entry)?.count || 0) + 1 });
+  }
   const problems = [];
   for (const [file, source] of Object.entries(sources)) {
-    for (const sink of urlSinks(source)) {
-      if (left.get(sink.key) > 0) {
-        left.set(sink.key, left.get(sink.key) - 1);
-        continue;
+    const found = new Map();
+    for (const sink of urlSinks(source))
+      found.set(sink.key, [...(found.get(sink.key) || []), sink.line]);
+    for (const [key, lines] of found) {
+      const count = listed.get(`${file} ${key}`)?.count || 0;
+      listed.delete(`${file} ${key}`);
+      if (!count) {
+        for (const line of lines) {
+          problems.push(
+            `${file}:${line} sets a URL that URL_SINKS does not list: ${key} ${TAKE_TARGET}`,
+          );
+        }
+      } else if (lines.length > count) {
+        problems.push(
+          `${lines.map(line => `${file}:${line}`).join(', ')} set ${key}, which URL_SINKS lists ` +
+            `${count} time(s) for ${file}: one is new ${TAKE_TARGET}`,
+        );
+      } else if (lines.length < count) {
+        listed.set(`${file} ${key}`, { file, key, count: count - lines.length });
       }
-      problems.push(
-        `${file}:${sink.line} sets a URL that URL_SINKS does not list: ${sink.key} (take the ` +
-          "target from the kernel's checkedHttpsUrl or checkedPlainHttpsUrl, or list it with why)",
-      );
     }
   }
-  for (const [key, count] of left) {
+  for (const { file, key, count } of listed.values()) {
     for (let index = 0; index < count; index++) {
-      problems.push(`URL_SINKS lists ${key} once more than any script holds it: remove it`);
+      problems.push(`URL_SINKS lists ${file}: ${key} once more than ${file} holds it: remove it`);
     }
   }
   return problems;
 }
 
 describe('Feature: every URL a script sets is listed with why it is safe', () => {
-  it('Scenario: Given every script in web/public, when its URL sinks are collected, then together they are exactly URL_SINKS, each entry with a reason', () => {
+  it('Scenario: Given every script in web/public, when its URL sinks are collected, then each file holds exactly the entries URL_SINKS lists for it, each with a reason', () => {
     const sources = Object.fromEntries(scripts().map(file => [file, read(file)]));
     assert.deepEqual(urlSinkProblems(sources), []);
-    for (const [key, why] of URL_SINKS) assert.ok(why, `${key} says why`);
+    for (const [file, key, why] of URL_SINKS) assert.ok(why, `${file}: ${key} says why`);
   });
 
-  it('Scenario: Given a synthetic script that sets href from data, src through setAttribute, href through Object.assign, opens a window or moves location, when checked against an empty inventory, then each is reported with its line', () => {
+  it('Scenario: Given a synthetic script that sets href from data, src through setAttribute, href through Object.assign, a poster, a srcset, a formAction, a ping or a property written as a string, opens a window or moves location, when checked against an empty inventory, then each is reported with its line', () => {
     const source = [
       'link.href = data.url;',
       "frame.setAttribute('src', data.url);",
@@ -617,32 +839,60 @@ describe('Feature: every URL a script sets is listed with why it is safe', () =>
       'window.location = data.url;',
       "link.title = 'href';",
       "node.setAttribute('title', data.url);",
+      'player.poster = data.url;',
+      'image.srcset = data.url;',
+      'submit.formAction = data.url;',
+      "link['href'] = data.url;",
+      "video.setAttribute('POSTER', data.url);",
+      'Object.assign(link, { ping: data.url });',
+      "form.setAttribute('action', data.url);",
     ].join('\n');
     const problems = urlSinkProblems({ 'page.js': source }, []);
+    const missing = 'sets a URL that URL_SINKS does not list';
     assert.deepEqual(
       problems.map(problem => problem.split(' (take')[0]),
       [
-        'page.js:1 sets a URL that URL_SINKS does not list: link.href = data.url',
-        "page.js:2 sets a URL that URL_SINKS does not list: frame.setAttribute('src', data.url)",
-        'page.js:3 sets a URL that URL_SINKS does not list: Object.assign {href: data.url}',
-        'page.js:4 sets a URL that URL_SINKS does not list: window.open(data.url)',
-        'page.js:5 sets a URL that URL_SINKS does not list: location.assign(data.url)',
-        'page.js:6 sets a URL that URL_SINKS does not list: window.location = data.url',
+        `page.js:1 ${missing}: link.href = data.url`,
+        `page.js:2 ${missing}: frame.setAttribute('src', data.url)`,
+        `page.js:3 ${missing}: Object.assign {href: data.url}`,
+        `page.js:4 ${missing}: window.open(data.url)`,
+        `page.js:5 ${missing}: location.assign(data.url)`,
+        `page.js:6 ${missing}: window.location = data.url`,
+        `page.js:9 ${missing}: player.poster = data.url`,
+        `page.js:10 ${missing}: image.srcset = data.url`,
+        `page.js:11 ${missing}: submit.formAction = data.url`,
+        `page.js:12 ${missing}: link['href'] = data.url`,
+        `page.js:13 ${missing}: video.setAttribute('POSTER', data.url)`,
+        `page.js:14 ${missing}: Object.assign {ping: data.url}`,
+        `page.js:15 ${missing}: form.setAttribute('action', data.url)`,
       ],
     );
     assert.match(problems[0], /checkedHttpsUrl or checkedPlainHttpsUrl/);
   });
 
-  it('Scenario: Given a listed sink moved verbatim to another script, or rewrapped over lines, when checked, then nothing is reported; given a second copy of it, then the extra one is', () => {
-    const inventory = [['link.href = checkedHttpsUrl(value)', 'checked']];
+  it('Scenario: Given a listed sink rewrapped over lines, then nothing is reported; given it moved to another file or copied there, then the problem names the new file and line, not the listed one; given a second copy in its own file, then every line of it there is named', () => {
+    const inventory = [['a.js', 'link.href = checkedHttpsUrl(value)', 'checked']];
     const sink = 'link.href = checkedHttpsUrl(value);';
+    const missing = 'sets a URL that URL_SINKS does not list';
+    const firstPart = problems => problems.map(problem => problem.split(' (take')[0]);
     assert.deepEqual(urlSinkProblems({ 'a.js': sink, 'b.js': '' }, inventory), []);
-    assert.deepEqual(urlSinkProblems({ 'a.js': '', 'b.js': sink }, inventory), []);
     const wrapped = 'link.href = checkedHttpsUrl(\n  value,\n);';
     assert.deepEqual(urlSinkProblems({ 'a.js': wrapped }, inventory), []);
-    assert.equal(urlSinkProblems({ 'a.js': sink, 'b.js': sink }, inventory).length, 1);
+    assert.deepEqual(
+      firstPart(urlSinkProblems({ 'a.js': sink, 'b.js': `\n\n${sink}` }, inventory)),
+      [`b.js:3 ${missing}: link.href = checkedHttpsUrl(value)`],
+    );
+    assert.deepEqual(firstPart(urlSinkProblems({ 'a.js': '', 'b.js': sink }, inventory)), [
+      `b.js:1 ${missing}: link.href = checkedHttpsUrl(value)`,
+      'URL_SINKS lists a.js: link.href = checkedHttpsUrl(value) once more than a.js holds it: ' +
+        'remove it',
+    ]);
+    assert.deepEqual(firstPart(urlSinkProblems({ 'a.js': `${sink}\nx;\n${sink}` }, inventory)), [
+      'a.js:1, a.js:3 set link.href = checkedHttpsUrl(value), which URL_SINKS lists 1 time(s) ' +
+        'for a.js: one is new',
+    ]);
     assert.deepEqual(urlSinkProblems({ 'a.js': '' }, inventory), [
-      'URL_SINKS lists link.href = checkedHttpsUrl(value) once more than any script holds it: ' +
+      'URL_SINKS lists a.js: link.href = checkedHttpsUrl(value) once more than a.js holds it: ' +
         'remove it',
     ]);
   });

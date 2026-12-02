@@ -147,7 +147,8 @@ function sourcesPage(options = {}) {
     requests.push(request);
     return route(request);
   };
-  // operations.js orders its polls and pages through poller-pager.js, loaded after the kernel as on the page.
+  // sources-page.js and runtime-scan.js order their polls and pages through poller-pager.js,
+  // loaded after the kernel as on the page.
   const context = loadWithKernel('poller-pager.js', {
     document,
     window: new EventTarget(),
@@ -695,12 +696,39 @@ describe("Feature: the connect form matches the server's source-provider capabil
   }
 
   it(
-    'Scenario: Given the server lists the source providers, when compared with the form, then ' +
-      'the form knows exactly those providers in the same order',
+    'Scenario: Given the server lists the source providers, when compared with this suite, then ' +
+      "the suite covers exactly the server's providers in the same order (the #scm-provider " +
+      'options are compared with the catalogue in integration-catalog-drift)',
     () => {
       assert.deepEqual(Object.keys(SOURCE_MANAGER_CAPABILITIES.providers), PROVIDERS);
     },
   );
+
+  // The refusal each provider gives for an invalid value in each field it shows: a reviewed
+  // table, so a new provider adds its row and every field it shows must have a check and a message.
+  const INVALID = 'not valid!';
+  const VALID = {
+    organization: 'acme',
+    email: 'dev@example.com',
+    baseUrl: 'https://scm.example.com',
+  };
+  const REFUSED = {
+    github: {},
+    'azure-devops': { organization: 'Enter an Azure DevOps organization name, not a URL.' },
+    bitbucket: {
+      organization: 'Enter the Bitbucket workspace ID (the part after bitbucket.org/), not a URL.',
+      email: 'Enter a valid Atlassian account email, or leave it empty for an access token.',
+    },
+    'bitbucket-server': {
+      baseUrl: 'Enter the https:// address of your Bitbucket Data Center server.',
+    },
+    gitlab: {
+      organization:
+        'Enter a GitLab group full path such as acme/platform, not a URL, or leave it empty.',
+      baseUrl:
+        'Enter the https:// address of your GitLab server, or leave it empty for gitlab.com.',
+    },
+  };
 
   for (const [id, capability] of Object.entries(SOURCE_MANAGER_CAPABILITIES.providers)) {
     it(
@@ -739,6 +767,26 @@ describe("Feature: the connect form matches the server's source-provider capabil
             posts(page).map(request => request.body),
             [JSON.stringify({ provider: id, token: TOKEN })],
           );
+        }
+      },
+    );
+
+    it(
+      `Scenario: Given the ${id} capabilities, when each field the form shows is filled with ` +
+        `'${INVALID}' and the others with valid values, then that field's refusal is shown with ` +
+        'focus on it and nothing is sent',
+      async () => {
+        const expected = modes(id, capability);
+        const shown = Object.keys(expected).filter(field => expected[field] !== null);
+        assert.ok(Object.hasOwn(REFUSED, id), `${id}: add its refusals to REFUSED`);
+        assert.deepEqual(Object.keys(REFUSED[id]).sort(), [...shown].sort(), id);
+        for (const field of shown) {
+          const values = Object.fromEntries(shown.map(name => [name, VALID[name]]));
+          values[field] = INVALID;
+          const page = await connect(id, values);
+          assert.deepEqual(statusOf(page), { text: REFUSED[id][field], error: true }, field);
+          assert.equal(focusedId(page), ELEMENTS[field], field);
+          assert.deepEqual(posts(page), [], field);
         }
       },
     );

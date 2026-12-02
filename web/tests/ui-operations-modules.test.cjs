@@ -15,7 +15,7 @@ const {
   response,
   settle,
 } = require('./helpers/dom.cjs');
-const { OPERATIONS_SCRIPTS, loadOperations } = require('./helpers/operations-scripts.cjs');
+const { OPERATIONS_SCRIPTS } = require('./helpers/operations-scripts.cjs');
 
 /** A page with index.html's ids and only `files` loaded; `fetch` answers every request. */
 function pageWith(files, fetch = async () => response({})) {
@@ -385,48 +385,123 @@ describe('Feature: runtime-scan.js is the Runtime page and wires nothing until o
   });
 });
 
-describe('Feature: operations.js composes the pages and fails in one place when a module is missing', () => {
-  for (const file of OPERATIONS_SCRIPTS.slice(0, -1)) {
-    it(`Scenario: Given ${file} missing from the page, when operations.js loads, then it throws one error naming every missing namespace's script, marks nothing ready and wires nothing`, async () => {
-      const document = createDocument({ ids: idsFromIndexHtml() });
-      const requests = [];
-      const observers = [];
-      const context = {
-        document,
-        window: new EventTarget(),
-        fetch: async url => {
-          requests.push(url);
-          return response([]);
-        },
-        CustomEvent: DetailEvent,
-        URL,
-        URLSearchParams,
-        AbortController,
-        TextEncoder,
-        MutationObserver: class {
-          constructor() {
-            observers.push(this);
-          }
-          observe() {}
-        },
-        requestAnimationFrame: () => 1,
-        setTimeout: () => 0,
-        clearTimeout() {},
-      };
-      loadWithKernel('poller-pager.js', context);
-      const expected =
-        file === 'operations-shared.js' ? OPERATIONS_SCRIPTS.slice(0, -1).join(', ') : file;
-      assert.throws(
-        () => loadOperations(context, { skip: [file] }),
-        error =>
-          error.message === `The Sources and Runtime pages did not start. Missing: ${expected}.`,
+/**
+ * The kernel, poller-pager.js and the Operations scripts run as the page runs them, each in its
+ * turn, except the files in `without`, which stand for files that did not load. A script that
+ * throws while it loads stops only itself, as in a browser: its error is kept in `thrown`. Each
+ * view holds one child that stands for its content.
+ */
+function pageWithout(without) {
+  const document = createDocument({ ids: idsFromIndexHtml() });
+  const requests = [];
+  const observers = [];
+  const errors = [];
+  const thrown = [];
+  const content = {};
+  for (const id of ['view-sources', 'view-runtime']) {
+    content[id] = document.createElement('div');
+    document.getElementById(id).append(content[id]);
+  }
+  const context = {
+    document,
+    window: new EventTarget(),
+    fetch: async url => {
+      requests.push(url);
+      return response([]);
+    },
+    CustomEvent: DetailEvent,
+    URL,
+    URLSearchParams,
+    AbortController,
+    TextEncoder,
+    MutationObserver: class {
+      constructor() {
+        observers.push(this);
+      }
+      observe() {}
+    },
+    requestAnimationFrame: () => 1,
+    setTimeout: () => 0,
+    clearTimeout() {},
+    console: { error: (...items) => errors.push(items.join(' ')) },
+  };
+  for (const name of ['ui-kernel.js', 'poller-pager.js', ...OPERATIONS_SCRIPTS]) {
+    if (without.includes(name)) continue;
+    try {
+      loadPublicScript(name, context);
+    } catch (error) {
+      thrown.push([name, error]);
+    }
+  }
+  return { document, requests, observers, errors, thrown, content };
+}
+
+// The sentence each view shows in place of its content when the pages do not start.
+const OPERATIONS_UNAVAILABLE =
+  'The Sources and Runtime pages did not start: reload the page to try again.';
+
+describe('Feature: operations.js composes the pages and fails visibly, once, when a script they read is missing', () => {
+  const MODULES = OPERATIONS_SCRIPTS.slice(0, -1);
+  const cases = [
+    // [what did not load, the scripts that throw as they load, what the console error names]
+    // operations.js writes one console error; a script that reads the missing file as it loads
+    // throws its own load error first, so the console holds those too. This page loads only the
+    // Operations scripts: in a browser the other readers (scan-import.js and two-shell.js read
+    // poller-pager.js; fpreview-run.js and the feature scripts read the kernel) add theirs.
+    ...MODULES.map(file => [file, [], [file]]),
+    ['poller-pager.js', ['sources-page.js', 'runtime-scan.js'], ['poller-pager.js']],
+    // operations.js reads no kernel (only the scripts that use it may), so it names the
+    // modules that read it and defined nothing.
+    [
+      'ui-kernel.js',
+      ['sources-page.js', 'runtime-request.js', 'runtime-scan.js'],
+      ['sources-page.js', 'runtime-request.js', 'runtime-scan.js'],
+    ],
+  ];
+  for (const [missing, throwers, named] of cases) {
+    const consoleSays = throwers.length
+      ? `${throwers.join(', ')} throw their own load errors, operations.js writes one console error naming ${named.join(', ')}`
+      : `one console error from operations.js names ${named.join(', ')}`;
+    it(`Scenario: Given ${missing} did not load, when the Operations scripts run, then ${consoleSays}, nothing is requested, observed or marked ready, and both views hide their content behind one fixed sentence`, async () => {
+      const page = pageWithout([missing]);
+      assert.deepEqual(
+        page.thrown.map(([name]) => name),
+        throwers,
       );
-      document.getElementById('scm-refresh-connections').click();
-      document.getElementById('runtime-demo').click();
+      for (const [, error] of page.thrown) assert.equal(error.name, 'TypeError');
+      assert.deepEqual(page.errors, [
+        `The Sources and Runtime pages did not start. Missing: ${named.join(', ')}.`,
+      ]);
+      page.document.getElementById('scm-refresh-connections').click();
+      page.document.getElementById('runtime-demo').click();
       await settle(2);
-      assert.deepEqual(requests, []);
-      assert.equal(document.getElementById('runtime-scan-form').dataset.operationsReady, undefined);
-      assert.equal(observers.length, 0);
+      assert.deepEqual(page.requests, []);
+      assert.equal(page.observers.length, 0);
+      assert.equal(
+        page.document.getElementById('runtime-scan-form').dataset.operationsReady,
+        undefined,
+      );
+      for (const id of ['view-sources', 'view-runtime']) {
+        const [content, notice, ...rest] = page.document.getElementById(id).children;
+        assert.equal(content, page.content[id], id);
+        assert.deepEqual(rest, [], id);
+        assert.equal(content.hidden, true, id);
+        assert.equal(notice.tagName, 'P', id);
+        assert.equal(notice.className, 'form-error', id);
+        assert.equal(notice.getAttribute('role'), 'alert', id);
+        assert.equal(notice.hidden, false, id);
+        assert.equal(notice.textContent, OPERATIONS_UNAVAILABLE, id);
+      }
     });
   }
+
+  it('Scenario: Given every script loaded, when the Operations scripts run, then nothing is written to the console and neither view shows the sentence', () => {
+    const page = pageWithout([]);
+    assert.deepEqual(page.thrown, []);
+    assert.deepEqual(page.errors, []);
+    assert.equal(page.document.getElementById('runtime-scan-form').dataset.operationsReady, 'true');
+    for (const id of ['view-sources', 'view-runtime']) {
+      assert.deepEqual(page.document.getElementById(id).children, [page.content[id]], id);
+    }
+  });
 });

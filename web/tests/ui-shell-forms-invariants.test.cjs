@@ -1,10 +1,11 @@
 'use strict';
 
-// Characterisation pins for the Workbench shell code the app.js split moves into modules: the
-// integration settings forms (ServiceNow, Semgrep, Azure DevOps, GitHub App), the false-positive
-// action dialog, and the report library and reader; plus the two neighbours that stay in app.js
-// beside them (the Finding triage setup check and startRun's AVIT-list refusal). Every scenario
-// boots the real app.js and drives it only through the page, so the pins hold across the move.
+// Characterisation pins for the Workbench shell code the app.js split moved into modules
+// (workbench-*.js): the integration settings forms (ServiceNow, Semgrep, Azure DevOps, GitHub
+// App), the false-positive action dialog, and the report library and reader; plus the two
+// neighbours that stayed in app.js beside them (the Finding triage setup check and startRun's
+// AVIT-list refusal). Every scenario boots the real app.js with its modules and drives it only
+// through the page, so the pins held across the move and still name no module.
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -770,13 +771,40 @@ describe('Feature: the report reader links, filters and hands off findings', () 
       assert.equal(f.node('download-pdf').href, '/api/report/r1/pdf');
       assert.equal(f.node('download-pdf').textContent, '↓ PDF');
       assert.equal(f.node('download-onepager').href, '/api/report/r1/onepager');
-      // Not pinned: whether these links show. openReport passes `!url || report.example` as the
-      // toggle's force, which is undefined for a saved report, so each opening flips them.
       const pager = descendants(f.node('report-findings'), item => item.localName === 'a');
       assert.deepEqual(
         pager.map(link => [link.textContent, link.href]),
         [['↓ One pager (PDF)', '/api/report/r1/onepager?finding=F%201']],
       );
+    },
+  );
+
+  // Whether the reader's download links are hidden after each of three openings of the same saved
+  // report: never, since openReport passes a boolean as the toggle's force. Before, it passed
+  // `!url || report.example`, undefined for a saved report, so each opening flipped them
+  // ([true, false, true] here, where the shell fixture builds the links without index.html's
+  // hidden class; shown, hidden, shown in the page).
+  const DOWNLOADS_HIDDEN = [false, false, false];
+
+  it(
+    'Scenario: Given a saved report with findings, when it is opened three times, then after ' +
+      'each opening its download links are hidden exactly as DOWNLOADS_HIDDEN says',
+    async () => {
+      const finding = { id: 'F 1', title: 'T', severity: 'HIGH', body: 'b' };
+      const f = await openReader({ ...REPORT, findings: [finding] });
+      const hidden = [];
+      for (let opening = 0; opening < 3; opening++) {
+        if (opening) {
+          f.emit('threatlint:open-report', { previewUrl: REPORT.previewUrl });
+          await f.flush();
+        }
+        const links = ['download-md', 'download-pdf', 'download-onepager'].map(id =>
+          f.node(id).classList.contains('hidden'),
+        );
+        assert.equal(new Set(links).size, 1, `the three links agree after opening ${opening + 1}`);
+        hidden.push(links[0]);
+      }
+      assert.deepEqual(hidden, DOWNLOADS_HIDDEN);
     },
   );
 
