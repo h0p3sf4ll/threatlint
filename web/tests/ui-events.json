@@ -36,7 +36,7 @@
     "threatlint:ask": {
       "kind": "handoff",
       "summary": "Opens a question in the Ask Threatlint view about a report, a finding or a runtime scan. Both dispatchers show the chat view first.",
-      "dispatchers": ["app.js", "operations.js"],
+      "dispatchers": ["app.js", "runtime-scan.js"],
       "listeners": ["chat.js"],
       "detail": {
         "context": "What the question is about: { type: 'report' | 'finding' | 'scan', reportId, findingId or scanId, label }.",
@@ -130,8 +130,8 @@
         "chat.js",
         "finding-intelligence.js",
         "management.js",
-        "operations.js",
         "review-source.js",
+        "runtime-request.js",
         "scan-import.js",
         "scanners.js",
         "security-platform.js",
@@ -202,7 +202,7 @@
     "threatlint:navigate": {
       "kind": "command",
       "summary": "Asks the shell to show a view. The sonarreview and dojoreview aliases also dispatch triage-source before the view event.",
-      "dispatchers": ["insights.js", "management.js", "operations.js", "scanners.js", "unified-workflows.js"],
+      "dispatchers": ["insights.js", "management.js", "runtime-scan.js", "scanners.js", "unified-workflows.js"],
       "listeners": ["app.js"],
       "detail": {
         "view": "A view name from the shell's title table."
@@ -260,8 +260,8 @@
       "dispatchers": [
         "chat.js",
         "finding-intelligence.js",
-        "operations.js",
         "review-source.js",
+        "runtime-scan.js",
         "scan-import.js",
         "scanners.js",
         "security-platform.js",
@@ -330,7 +330,7 @@
     "threatlint:runtime-evidence": {
       "kind": "handoff",
       "summary": "The Runtime page hands a finished scan's evidence snapshot to the shell as the runtime reviewer's attachment.",
-      "dispatchers": ["operations.js"],
+      "dispatchers": ["runtime-scan.js"],
       "listeners": ["app.js"],
       "detail": {
         "content": "The redacted, allowlisted snapshot as JSON text, under 5 MB in UTF-8.",
@@ -367,7 +367,7 @@
     "threatlint:settings-open": {
       "kind": "command",
       "summary": "Asks the shell to open Settings at a section. The shell then announces the section with settings-section.",
-      "dispatchers": ["management-connections.js", "management.js", "operations.js", "review-source.js", "two-shell.js"],
+      "dispatchers": ["management-connections.js", "management.js", "review-source.js", "sources-page.js", "two-shell.js"],
       "listeners": ["app.js"],
       "detail": {
         "section": "A settings section name."
@@ -410,7 +410,7 @@
       "kind": "notice",
       "summary": "Management activated a saved connection. The Sources page lists and activates its connections again.",
       "dispatchers": ["management-connections.js"],
-      "listeners": ["operations.js"],
+      "listeners": ["sources-page.js"],
       "detail": {
         "connectionId": "The activated live connection's id."
       },
@@ -499,7 +499,7 @@
     "threatlint:workspace": {
       "kind": "handoff",
       "summary": "The Sources page hands a finished checkout to the shell, which refreshes sessions, opens the workspace, shows the Workbench and names the handed-off path in a toast.",
-      "dispatchers": ["operations.js"],
+      "dispatchers": ["sources-page.js"],
       "listeners": ["app.js"],
       "detail": {
         "repoPath": "The checkout's path, as the server returned it.",

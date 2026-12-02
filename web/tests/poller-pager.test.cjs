@@ -411,7 +411,12 @@ describe('Feature: poller-pager.js runs as a classic browser script', () => {
     assert.ok(own >= 0);
     assert.equal(order.filter(src => src === '/poller-pager.js').length, 1);
     assert.match(tags[own], /\sdefer\b/);
-    for (const consumer of ['/operations.js', '/scan-import.js', '/two-shell.js']) {
+    for (const consumer of [
+      '/sources-page.js',
+      '/runtime-scan.js',
+      '/scan-import.js',
+      '/two-shell.js',
+    ]) {
       assert.ok(order.indexOf(consumer) > own, `${consumer} loads after /poller-pager.js`);
     }
   });

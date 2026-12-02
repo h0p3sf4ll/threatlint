@@ -126,13 +126,17 @@ const unbound = () => assert.fail('the unbound global fetch was used');
 describe("Feature: index.html loads the unit's scripts as deferred same-origin files", () => {
   it(
     'Scenario: Given index.html, when its scripts are read, then the profile script comes first ' +
-      'and the seven page scripts keep their relative order',
+      'and the eleven page scripts keep their relative order',
     () => {
       const sources = [...publicSource('index.html').matchAll(/<script\b([^>]*)><\/script>/g)].map(
         match => match[1],
       );
       const order = sources.map(attributes => /src="([^"]+)"/.exec(attributes)?.[1]);
       const UNIT = [
+        '/operations-shared.js',
+        '/sources-page.js',
+        '/runtime-request.js',
+        '/runtime-scan.js',
         '/operations.js',
         '/review-source.js',
         '/aws-parameters.js',

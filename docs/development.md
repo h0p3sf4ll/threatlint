@@ -346,6 +346,34 @@ returns the parser's normalized href or `''`, and builds nothing.
   acorn, and only `ui-kernel.js` may write `innerHTML`, `outerHTML` or
   `insertAdjacentHTML`, or name `DOMPurify` or `marked`.
 
+## The Sources and Runtime scripts
+
+The Sources and Runtime pages load five scripts in this order, just before
+`/review-source.js`:
+
+- `operations-shared.js`: what both pages share, each defined only here:
+  the status line, `InputError` and `localError`, the `api` transport with
+  its `SOURCE_ERRORS` catalogue, and `idOf`, `text` and `redactText`.
+- `sources-page.js`: the Sources page. It also assigns
+  `window.ThreatlintSources` when it loads, for the pages that activate
+  saved sources themselves.
+- `runtime-request.js`: turns the Runtime form into a checked request body
+  (an auth type is added here: `AUTH`, `OAUTH_FIELDS`, `PRESERVED_SPACE`,
+  `AUTH_BUILDERS`).
+- `runtime-scan.js`: the Runtime page: scan state, polling, the manual
+  browser session, rendering and the handoffs.
+- `operations.js` (its URL is frozen): the composition root. It reads each
+  module's namespace once, at start-up, refuses to start with one error
+  naming any that is missing, and owns only what touches both pages: the
+  view observer, resize, `pagehide` and `pageshow`.
+
+Each module says in its header what it reads and exposes.
+`web/tests/ui-operations-architecture.test.cjs` holds them to that: one
+frozen namespace per owner, read only as `window.<Name>`, the Sources page
+reading nothing of the Runtime page, and every reader loading after what it
+reads. The fake-DOM suites load the five with `loadOperations` from
+`web/tests/helpers/operations-scripts.cjs`.
+
 ## Prove a front-end change
 
 `web/public` has two proofs. Neither starts the Workbench, the gateway, the

@@ -17,6 +17,7 @@ const {
   settle,
 } = require('./helpers/dom.cjs');
 const { rowsFor } = require('./helpers/hostile-urls.cjs');
+const { loadOperations } = require('./helpers/operations-scripts.cjs');
 
 const IDS = idsFromIndexHtml();
 // The server's SCM catalogue: [status, fixed sentence] by code.
@@ -50,16 +51,24 @@ function router(table) {
 }
 
 /**
- * Loads operations.js on a page built from index.html's ids. `transport: 'profile'` installs a
- * profile-bound fetch and makes the global fetch throw. `before` runs before the script loads.
+ * Loads the Operations scripts on a page built from index.html's ids. `transport: 'profile'`
+ * installs a profile-bound fetch and makes the global fetch throw. `before` runs before the
+ * scripts load.
+ * `ids` replaces the page's ids, `readyState` the document's, `twice` evaluates the scripts a
+ * second time, and `resizeObserver` installs a ResizeObserver. The page records each
+ * MutationObserver (`observers`), each requested animation frame (`frames`) and each element a
+ * ResizeObserver observes (`resized`).
  */
 function operationsPage(options = {}) {
   const { route = router([]), transport = 'global', profile = {} } = options;
   const sourcesVisible = options.sourcesVisible ?? false;
-  const document = createDocument({ ids: IDS });
+  const document = createDocument({ ids: options.ids ?? IDS, readyState: options.readyState });
   const node = id => document.getElementById(id);
   node('view-sources').hidden = !sourcesVisible;
-  node('view-runtime').hidden = true;
+  if (node('view-runtime')) node('view-runtime').hidden = true;
+  const observers = [];
+  const frames = [];
+  const resized = [];
   const requests = [];
   const recorder = async (url, init = {}) => {
     const body = init.body === undefined ? undefined : JSON.parse(init.body);
@@ -90,9 +99,28 @@ function operationsPage(options = {}) {
     AbortController,
     TextEncoder,
     MutationObserver: class {
-      observe() {}
+      constructor(callback) {
+        this.callback = callback;
+        this.targets = [];
+        observers.push(this);
+      }
+      observe(target, init) {
+        this.targets.push([target.id, init]);
+      }
     },
-    requestAnimationFrame: () => 0,
+    ...(options.resizeObserver
+      ? {
+          ResizeObserver: class {
+            constructor(callback) {
+              this.callback = callback;
+            }
+            observe(target) {
+              resized.push({ id: target.id, callback: this.callback });
+            }
+          },
+        }
+      : {}),
+    requestAnimationFrame: callback => frames.push(callback),
     setTimeout: (callback, ms) => {
       const id = nextTimer++;
       timers.set(id, { callback, ms });
@@ -102,8 +130,9 @@ function operationsPage(options = {}) {
       timers.delete(id);
     },
   });
-  loadWithKernel('operations.js', context);
-  return { document, node, window, requests, timers, emitted };
+  loadOperations(context);
+  if (options.twice) loadOperations(context);
+  return { document, node, window, requests, timers, emitted, observers, frames, resized };
 }
 
 const named = (page, name) => page.emitted.filter(([event]) => event === name);
@@ -425,7 +454,7 @@ describe('Feature: Sources page error catalogue and checkout handoff', () => {
       const routes = fs.readFileSync(path.join(web, 'lib', 'routes', 'sources.cjs'), 'utf8');
       const raised = [...routes.matchAll(/code: '(SCM_[A-Z_]+)'/g)].map(match => match[1]);
       const server = new Set([...Object.keys(SCM_ERRORS), ...raised]);
-      const source = fs.readFileSync(path.join(web, 'public', 'operations.js'), 'utf8');
+      const source = fs.readFileSync(path.join(web, 'public', 'operations-shared.js'), 'utf8');
       const block = /const SOURCE_ERRORS = \{([\s\S]*?)\n {2}\};/.exec(source)[1];
       const client = [...block.matchAll(/^ {4}(SCM_[A-Z_]+):/gm)].map(match => match[1]);
       assert.equal(server.size, 26, 'the 24 catalogue codes and the 2 raised by the routes');
@@ -1953,6 +1982,885 @@ describe('Feature: repository and branch lists load more pages', () => {
       assert.equal(page.node('scm-branch').disabled, false);
       assert.deepEqual(statusOf(page, 'scm-status'), before);
       assert.equal(before.text, 'Loading repository branches…');
+    },
+  );
+});
+
+// --- Start-up, lifecycle and the cross-page wiring
+
+const listingsOf = page =>
+  page.requests.filter(
+    request => request.url === '/api/scm/connections' && request.method === 'GET',
+  );
+const EMPTY_SOURCES = [
+  ['/api/management/connections', response({ connections: [] })],
+  ['/api/scm/connections', response([])],
+];
+
+describe('Feature: the Operations pages initialize once, on a page that has both views', () => {
+  it(
+    'Scenario: Given index.html ids without #view-runtime, when the script loads, then nothing ' +
+      'is wired, yet window.ThreatlintSources is frozen with only activateSaved',
+    async () => {
+      const page = operationsPage({
+        ids: IDS.filter(entry => entry.id !== 'view-runtime'),
+        sourcesVisible: true,
+        route: router(EMPTY_SOURCES),
+      });
+      await settle(4);
+      page.node('scm-refresh-connections').click();
+      await settle(4);
+      assert.deepEqual(page.requests, []);
+      assert.equal(page.node('runtime-scan-form').dataset.operationsReady, undefined);
+      assert.equal(page.observers.length, 0);
+      assert.equal(Object.isFrozen(page.window.ThreatlintSources), true);
+      assert.deepEqual(Object.keys(page.window.ThreatlintSources), ['activateSaved']);
+    },
+  );
+
+  it(
+    'Scenario: Given the scripts evaluated twice in one page, when Refresh is clicked, then the ' +
+      'form is marked ready, one observer watches the views and one click sends one listing',
+    async () => {
+      const page = operationsPage({ twice: true, route: router(EMPTY_SOURCES) });
+      await settle(2);
+      assert.deepEqual(page.requests, []);
+      assert.equal(page.node('runtime-scan-form').dataset.operationsReady, 'true');
+      assert.equal(page.observers.length, 1);
+      page.node('scm-refresh-connections').click();
+      await settle(6);
+      assert.deepEqual(
+        page.requests.map(request => request.url),
+        ['/api/management/connections', '/api/scm/connections'],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given the scripts evaluated twice and the first instance holding source pages and ' +
+      'a poll, when the page is hidden, then all three requests are aborted and the token cleared',
+    async () => {
+      const hold = deferred();
+      const repositories = [{ id: 'r1', name: 'api', fullName: 'acme/api', defaultBranch: 'main' }];
+      let repositoryCalls = 0;
+      const page = operationsPage({
+        twice: true,
+        sourcesVisible: true,
+        route: router([
+          ['/api/management/connections', response({ connections: [] })],
+          ['/api/scm/connections', response(LIVE)],
+          [
+            /repositories\?/,
+            () => (repositoryCalls++ ? hold.promise : response({ repositories, hasMore: true })),
+          ],
+          [/branches\?/, () => hold.promise],
+          ['/api/runtime/scans', response({ id: 'scan-1' })],
+          ['/api/runtime/scans/scan-1', () => hold.promise],
+        ]),
+      });
+      await settle(8);
+      page.node('scm-repositories').querySelectorAll('.scm-repository-select')[0].click();
+      page.node('scm-repositories-more').click();
+      configure(page, { auth: 'bearer', fields: { token: 'tkn' } });
+      authorize(page);
+      await submitScan(page);
+      chooseAuth(page, 'basic', { username: 'typed-user', password: 'typed-pass' });
+      page.node('scm-token').value = 'typed-token';
+      page.window.dispatchEvent(new Event('pagehide'));
+      for (const part of [
+        '/repositories?search=&page=2',
+        '/branches?',
+        '/api/runtime/scans/scan-1',
+      ]) {
+        const request = page.requests.find(item => item.url.includes(part));
+        assert.equal(request.init.signal.aborted, true, part);
+      }
+      assert.equal(page.node('scm-token').value, '');
+      assert.equal(page.node('runtime-auth-username').value, '');
+      assert.equal(page.node('runtime-auth-password').value, '');
+    },
+  );
+
+  it(
+    'Scenario: Given a document still loading, when threatlint:context arrives before ' +
+      'DOMContentLoaded, then nothing is wired until then and a later source-mode scan uses ' +
+      'that workspace',
+    async () => {
+      const page = operationsPage({
+        readyState: 'loading',
+        route: router([['/api/runtime/scans', response({ id: 'scan-1' })]]),
+      });
+      const detail = { session: { id: 'ws-early', repoPath: '/repos/api' } };
+      page.document.dispatchEvent(new DetailEvent('threatlint:context', { detail }));
+      assert.equal(page.node('runtime-scan-form').dataset.operationsReady, undefined);
+      assert.equal(page.observers.length, 0);
+      page.document.dispatchEvent(new Event('DOMContentLoaded'));
+      assert.equal(page.node('runtime-scan-form').dataset.operationsReady, 'true');
+      configure(page);
+      authorize(page);
+      page.node('runtime-source-mode').value = 'source';
+      page.node('runtime-source-build').checked = true;
+      page.node('runtime-source-workspace').checked = true;
+      page.node('runtime-source-anonymous').checked = true;
+      await submitScan(page);
+      assert.equal(scanPosts(page)[0].body.source.workspaceId, 'ws-early');
+    },
+  );
+
+  it(
+    'Scenario: Given workspace A and then workspace B published, when a source-mode scan uses ' +
+      "the open workspace, then B's id is sent",
+    async () => {
+      const page = operationsPage({
+        route: router([['/api/runtime/scans', response({ id: 'scan-1' })]]),
+      });
+      for (const id of ['ws-a', 'ws-b']) {
+        const detail = { session: { id, repoPath: `/repos/${id}` } };
+        page.document.dispatchEvent(new DetailEvent('threatlint:context', { detail }));
+      }
+      configure(page);
+      authorize(page);
+      page.node('runtime-source-mode').value = 'source';
+      page.node('runtime-source-build').checked = true;
+      page.node('runtime-source-workspace').checked = true;
+      page.node('runtime-source-anonymous').checked = true;
+      await submitScan(page);
+      assert.equal(scanPosts(page)[0].body.source.workspaceId, 'ws-b');
+    },
+  );
+});
+
+describe('Feature: the Sources page lists its connections when it is first shown', () => {
+  it(
+    'Scenario: Given Sources hidden at load, when it is shown and the observer fires twice, ' +
+      'then one listing is sent; showing it again or showing Runtime sends nothing more',
+    async () => {
+      const fresh = operationsPage({ route: router(EMPTY_SOURCES) });
+      await settle(4);
+      assert.deepEqual(fresh.requests, [], 'a hidden Sources page sends nothing at load');
+      const [observer] = fresh.observers;
+      assert.deepEqual(plain(observer.targets), [
+        ['view-sources', { attributes: true, attributeFilter: ['hidden', 'class'] }],
+        ['view-runtime', { attributes: true, attributeFilter: ['hidden', 'class'] }],
+      ]);
+      fresh.node('view-sources').hidden = false;
+      observer.callback();
+      observer.callback();
+      await settle(6);
+      assert.equal(listingsOf(fresh).length, 1);
+      observer.callback();
+      await settle(4);
+      fresh.node('view-sources').hidden = true;
+      fresh.node('view-runtime').hidden = false;
+      observer.callback();
+      await settle(4);
+      assert.deepEqual(
+        fresh.requests.map(request => request.url),
+        ['/api/management/connections', '/api/scm/connections'],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a listed Sources page, when source-activated names live-2, then one more ' +
+      'listing is sent and live-2 is selected and browsed',
+    async () => {
+      let listing = 0;
+      const live = [
+        { id: 'live-1', provider: 'github', account: 'acme' },
+        { id: 'live-2', provider: 'gitlab', account: 'gitlab.com' },
+      ];
+      const page = operationsPage({
+        sourcesVisible: true,
+        route: router([
+          ['/api/management/connections', response({ connections: [] })],
+          ['/api/scm/connections', () => response(listing++ ? live : live.slice(0, 1))],
+          [/\/repositories\?/, response({ repositories: [], hasMore: false })],
+        ]),
+      });
+      await settle(10);
+      page.document.dispatchEvent(
+        new DetailEvent('threatlint:source-activated', { detail: { connectionId: 'live-2' } }),
+      );
+      await settle(10);
+      assert.equal(listingsOf(page).length, 2);
+      const selected = page.node('scm-connections').querySelector('.selected strong');
+      assert.equal(selected.textContent, 'GitLab');
+      assert.ok(page.requests.some(request => request.url.includes('/live-2/repositories?')));
+    },
+  );
+
+  it(
+    'Scenario: Given a listed live connection, when its disconnect button is clicked, then one ' +
+      'DELETE is sent for it, its row goes, and the next one is selected and browsed',
+    async () => {
+      const page = sourcesPage([['/api/scm/connections/c1', response(null, { status: 204 })]]);
+      await settle(8);
+      page.node('scm-connections').children[0].querySelector('.icon-button').click();
+      await settle(8);
+      const deletes = page.requests.filter(request => request.method === 'DELETE');
+      assert.deepEqual(
+        deletes.map(request => request.url),
+        ['/api/scm/connections/c1'],
+      );
+      const rows = page.node('scm-connections').children;
+      assert.deepEqual(
+        rows.map(row => [row.className, row.querySelector('strong').textContent]),
+        [['scm-connection selected', 'GitLab']],
+      );
+      // The disconnect sentence is shown, then replaced by the next connection's listing.
+      assert.deepEqual(statusOf(page, 'scm-status'), {
+        text: 'No repositories matched. Try a different search or connection.',
+        error: false,
+      });
+      assert.ok(page.requests.some(request => request.url.includes('/c2/repositories?')));
+    },
+  );
+
+  it(
+    'Scenario: Given the Sources page, when GitHub App settings is chosen, then settings-open ' +
+      'asks for the github section',
+    () => {
+      const page = operationsPage();
+      page.node('scm-github-app-settings').click();
+      assert.deepEqual(
+        named(page, 'settings-open').map(([, detail]) => plain(detail)),
+        [{ section: 'github' }],
+      );
+    },
+  );
+});
+
+/** Records threatlint:navigate and threatlint:ask, in the order they are dispatched. */
+function handoffs(page) {
+  const seen = [];
+  for (const name of ['navigate', 'ask']) {
+    page.document.addEventListener(`threatlint:${name}`, event =>
+      seen.push([name, plain(event.detail)]),
+    );
+  }
+  return seen;
+}
+
+describe('Feature: a finished scan is handed to Ask Threatlint', () => {
+  it(
+    'Scenario: Given a finished real scan, when Ask is clicked, then navigate to chat goes ' +
+      'first and ask carries the scan context and the fixed question',
+    async () => {
+      const page = runtimePage({ target: 'https://staging.example.com/app' });
+      const seen = handoffs(page);
+      configure(page);
+      authorize(page);
+      await submitScan(page);
+      page.node('runtime-ask').click();
+      assert.deepEqual(seen, [
+        ['navigate', { view: 'chat' }],
+        [
+          'ask',
+          {
+            context: {
+              type: 'scan',
+              scanId: 'scan-1',
+              label: 'Runtime scan · https://staging.example.com/app',
+            },
+            question: 'Which runtime finding is most serious, and which source file causes it?',
+          },
+        ],
+      ]);
+    },
+  );
+
+  it('Scenario: Given a demonstration, when Ask is triggered anyway, then nothing is dispatched', async () => {
+    const page = operationsPage({
+      route: router([['/api/examples/runtime', response({ scan: { id: 'd', status: 'done' } })]]),
+    });
+    const seen = handoffs(page);
+    page.node('runtime-demo').click();
+    await settle(4);
+    assert.equal(page.node('runtime-ask').disabled, true);
+    page.node('runtime-ask').dispatchEvent(new Event('click'));
+    assert.deepEqual(seen, []);
+  });
+});
+
+const RENDER_SCAN = {
+  status: 'completed',
+  target: 'https://staging.example.com/app',
+  nodes: [
+    { id: 't1', kind: 'target', status: 'observed', label: 'Scope <img src=x>' },
+    { id: 'i1', kind: 'identity', status: 'observed', label: 'Viewer' },
+    { id: 'r1', kind: 'request', status: 'observed', label: 'GET /admin', detail: 'd'.repeat(120) },
+    { id: 'x1', kind: 'request', status: 'blocked', label: 'GET /health' },
+    { id: 's1', kind: 'response', status: 'failed', label: 'HTTP 200' },
+    {
+      id: 'f1',
+      kind: 'finding',
+      status: 'observed',
+      label: 'Admin open',
+      evidence: { path: '/admin' },
+    },
+    { id: 'm1', kind: 'impact', status: 'pending', label: 'Data exposure' },
+    { id: 'z1', kind: 'unknown-kind', label: 'Dropped' },
+  ],
+  edges: [
+    { from: 't1', to: 'i1' },
+    { from: 'i1', to: 'r1', label: 'uses <b>' },
+    { from: 'r1', to: 's1' },
+    { from: 's1', to: 'f1' },
+    { from: 'f1', to: 'm1' },
+    { from: 'x1', to: 'nowhere' },
+  ],
+  events: [{ message: 'Probe <b>sent</b>', detail: { step: 1 } }, 'Plain event', { label: 'T' }],
+  findings: [
+    { title: 'Admin <script>x</script>', severity: 'high', description: 'Anonymous 200' },
+    'A bare finding',
+  ],
+  requests: [
+    { identity: { label: 'viewer' }, path: '/admin', statusCode: 403, durationMs: 12 },
+    { profile: 'anon', url: '/', status: 200 },
+  ],
+  coverage: { pathsTested: 2, untested_paths: ['/x'], skipped: null },
+};
+
+const texts = nodes => nodes.map(node => node.textContent);
+/** The stage sections as [heading, [[card class, label]...] or the empty-stage text]. */
+function stages(page) {
+  return page.node('runtime-graph-stages').children.map(section => {
+    const cards = section.querySelectorAll('.runtime-node');
+    return [
+      section.querySelector('h3').textContent,
+      cards.length
+        ? cards.map(card => [card.className, card.querySelector('strong').textContent])
+        : section.querySelector('.runtime-stage-empty').textContent,
+    ];
+  });
+}
+/** The node inspector: title, pill, the chain as [class, text] and the connections. */
+function inspector(page) {
+  const detail = page.node('runtime-node-detail');
+  return {
+    eyebrow: detail.querySelector('.eyebrow').textContent,
+    title: detail.querySelector('h3').textContent,
+    pill: detail.querySelector('.operations-pill').textContent,
+    evidence: texts(detail.querySelectorAll('pre')),
+    labels: texts(detail.querySelectorAll('.runtime-node-link-label')),
+    chain: detail
+      .querySelectorAll('.runtime-chain-path li')
+      .map(li => [li.className, li.textContent]),
+    links: texts(detail.querySelectorAll('.runtime-node-links li')),
+  };
+}
+
+describe('Feature: a finished scan renders runner evidence as text', () => {
+  async function renderedPage() {
+    const page = runtimePage(RENDER_SCAN);
+    configure(page);
+    authorize(page);
+    await submitScan(page);
+    return page;
+  }
+  const cardOf = (page, id) =>
+    page
+      .node('runtime-graph-stages')
+      .querySelectorAll('.runtime-node')
+      .find(card => card.dataset.runtimeNodeId === id);
+
+  it(
+    'Scenario: Given a finished scan with nodes in every stage, edges, events, findings, ' +
+      'requests and coverage, when it renders, then each section shows the runner values as text',
+    async () => {
+      const page = await renderedPage();
+      assert.deepEqual(
+        [page.node('runtime-scan-status').textContent, page.node('runtime-scan-status').className],
+        ['COMPLETED', 'operations-pill'],
+      );
+      assert.equal(
+        page.node('runtime-target-summary').textContent,
+        'https://staging.example.com/app · Start time not supplied',
+      );
+      assert.deepEqual(
+        ['requests', 'responses', 'denied', 'findings'].map(
+          name => page.node(`runtime-metric-${name}`).textContent,
+        ),
+        ['2', '2', '1', '2'],
+      );
+      assert.deepEqual(stages(page), [
+        ['01Scope & authority', [['runtime-node is-observed', 'Scope <img src=x>']]],
+        ['02Identity', [['runtime-node is-observed in-chain', 'Viewer']]],
+        [
+          '03Entrypoint',
+          [
+            ['runtime-node is-observed in-chain', 'GET /admin'],
+            ['runtime-node is-blocked out-of-chain', 'GET /health'],
+          ],
+        ],
+        ['04Response / control', [['runtime-node is-failed in-chain', 'HTTP 200']]],
+        ['05Finding observation', [['runtime-node is-observed in-chain', 'Admin open']]],
+        [
+          '06Impact hypothesis',
+          [['runtime-node is-pending is-hypothesis in-chain', 'Data exposure']],
+        ],
+      ]);
+      const long = cardOf(page, 'r1');
+      assert.equal(long.querySelector('small').textContent, `${'d'.repeat(110)}…`);
+      assert.equal(
+        cardOf(page, 'm1').getAttribute('aria-label'),
+        'Impact hypothesis · Data exposure · impact hypothesis, not validated',
+      );
+      assert.deepEqual(inspector(page), {
+        eyebrow: 'NODE INSPECTOR',
+        title: 'Scope <img src=x>',
+        pill: 'TARGET / OBSERVED',
+        evidence: [],
+        labels: ['FULL ATTACK CHAIN', 'RUNNER-RETURNED CONNECTIONS'],
+        chain: [
+          ['is-observed current', 'Scope & authorityScope <img src=x>'],
+          ['is-observed', 'IdentityViewer'],
+          ['is-observed', 'EntrypointGET /admin'],
+          ['is-failed', 'Response / controlHTTP 200'],
+          ['is-observed', 'Finding observationAdmin open'],
+          ['is-pending', 'Impact hypothesisData exposure'],
+        ],
+        links: ['→ Viewer'],
+      });
+      assert.equal(page.node('runtime-event-count').textContent, '3 RETURNED');
+      assert.deepEqual(
+        page
+          .node('runtime-events')
+          .children.map(row => [
+            row.className,
+            row.querySelector('p').textContent,
+            row.querySelector('pre')?.textContent ?? null,
+          ]),
+        [
+          ['runtime-event', 'Probe <b>sent</b>', '{\n  "step": 1\n}'],
+          ['runtime-event', 'Plain event', null],
+          ['runtime-event', 'T', null],
+        ],
+      );
+      assert.equal(page.node('runtime-findings-count').textContent, '2');
+      assert.deepEqual(
+        page
+          .node('runtime-findings')
+          .children.map(card => [
+            card.querySelector('h3').textContent,
+            card.querySelector('.runtime-finding-severity').textContent,
+            card.querySelectorAll('p').map(p => p.textContent),
+          ]),
+        [
+          [
+            'Admin <script>x</script>',
+            'HIGH',
+            [
+              'Anonymous 200',
+              'Runner-returned observation. Not an independently confirmed exploit.',
+            ],
+          ],
+          [
+            'Returned observation',
+            'REVIEW',
+            [
+              'A bare finding',
+              'Runner-returned observation. Not an independently confirmed exploit.',
+            ],
+          ],
+        ],
+      );
+      assert.deepEqual(
+        page
+          .node('runtime-requests')
+          .children.map(row => row.children.map(cell => [cell.className, cell.textContent])),
+        [
+          [
+            ['', 'viewer'],
+            ['', '/admin'],
+            ['http-denied', '403'],
+            ['', '12 ms'],
+          ],
+          [
+            ['', 'anon'],
+            ['', '/'],
+            ['', '200'],
+            ['', '—'],
+          ],
+        ],
+      );
+      assert.equal(
+        page.node('runtime-request-summary').textContent,
+        '2 returned request records. A denial or success status alone does not prove correct ' +
+          'authorization.',
+      );
+      assert.deepEqual(
+        page
+          .node('runtime-coverage')
+          .querySelectorAll('.runtime-coverage-pair')
+          .map(pair => [
+            pair.querySelector('dt').textContent,
+            pair.querySelector('dd').textContent,
+          ]),
+        [
+          ['paths Tested', '2'],
+          ['untested paths', '[\n  "/x"\n]'],
+          ['skipped', 'Not supplied'],
+        ],
+      );
+      for (const id of ['runtime-graph-stages', 'runtime-node-detail', 'runtime-findings']) {
+        const markup = page.node(id).querySelectorAll('img, script');
+        assert.deepEqual(
+          markup.map(node => node.localName),
+          [],
+          `${id} holds no element made from runner text`,
+        );
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given the rendered scan, when the finding node is selected, then the inspector ' +
+      'shows its evidence, the full attack chain in stage order and both connections',
+    async () => {
+      const page = await renderedPage();
+      cardOf(page, 'f1').click();
+      assert.deepEqual(inspector(page), {
+        eyebrow: 'NODE INSPECTOR',
+        title: 'Admin open',
+        pill: 'FINDING / OBSERVED',
+        evidence: ['{\n  "path": "/admin"\n}'],
+        labels: ['FULL ATTACK CHAIN', 'RUNNER-RETURNED CONNECTIONS'],
+        chain: [
+          ['is-observed', 'Scope & authorityScope <img src=x>'],
+          ['is-observed', 'IdentityViewer'],
+          ['is-observed', 'EntrypointGET /admin'],
+          ['is-failed', 'Response / controlHTTP 200'],
+          ['is-observed current', 'Finding observationAdmin open'],
+          ['is-pending', 'Impact hypothesisData exposure'],
+        ],
+        links: ['← HTTP 200', '→ Data exposure'],
+      });
+      assert.deepEqual(
+        stages(page)
+          .flatMap(([, cards]) => cards)
+          .map(([className, label]) => [label, className.split(' ').at(-1)]),
+        [
+          ['Scope <img src=x>', 'in-chain'],
+          ['Viewer', 'in-chain'],
+          ['GET /admin', 'in-chain'],
+          ['GET /health', 'out-of-chain'],
+          ['HTTP 200', 'in-chain'],
+          ['Admin open', 'is-observed'],
+          ['Data exposure', 'in-chain'],
+        ],
+      );
+      cardOf(page, 'x1').click();
+      assert.deepEqual(inspector(page).chain, []);
+      assert.deepEqual(inspector(page).labels, []);
+    },
+  );
+
+  it(
+    'Scenario: Given the rendered scan, when Attack chain only is ticked, then only the ' +
+      'ancestors and descendants of findings stay, and unticking restores every node',
+    async () => {
+      const page = await renderedPage();
+      const labels = () =>
+        stages(page).flatMap(([, cards]) =>
+          typeof cards === 'string' ? [] : cards.map(([, label]) => label),
+        );
+      page.node('runtime-chain-only').checked = true;
+      page.node('runtime-chain-only').dispatchEvent(new Event('change'));
+      assert.deepEqual(labels(), [
+        'Scope <img src=x>',
+        'Viewer',
+        'GET /admin',
+        'HTTP 200',
+        'Admin open',
+        'Data exposure',
+      ]);
+      page.node('runtime-chain-only').checked = false;
+      page.node('runtime-chain-only').dispatchEvent(new Event('change'));
+      assert.equal(labels().length, 7);
+    },
+  );
+});
+
+describe('Feature: export links, Stop and graph edges on the runtime page', () => {
+  const route = status =>
+    router([
+      ['/api/runtime/scans', response({ id: 'scan-1' })],
+      ['/api/runtime/scans/scan-1', () => response({ id: 'scan-1', status })],
+      [/\/scan-1\/cancel$/, () => deferred().promise],
+    ]);
+  const exportLinks = page =>
+    ['json', 'md', 'html'].map(format => {
+      const link = page.node(`runtime-export-${format}`);
+      const click = new Event('click', { cancelable: true });
+      link.dispatchEvent(click);
+      return {
+        href: link.getAttribute('href'),
+        download: link.download,
+        referrerPolicy: link.referrerPolicy,
+        disabled: link.getAttribute('aria-disabled'),
+        tabIndex: link.tabIndex,
+        prevented: click.defaultPrevented,
+      };
+    });
+
+  it(
+    'Scenario: Given a finished scan, when the export links are read and clicked, then each ' +
+      'has a profile-scoped href, a download name and no referrer, and the click goes through',
+    async () => {
+      const page = operationsPage({ route: route('completed'), profile: { url: u => `/c/a${u}` } });
+      configure(page);
+      authorize(page);
+      await submitScan(page);
+      assert.deepEqual(
+        exportLinks(page),
+        ['json', 'md', 'html'].map(format => ({
+          href: `/c/a/api/runtime/scans/scan-1/export?format=${format}`,
+          download: `runtime-evidence.${format}`,
+          referrerPolicy: 'no-referrer',
+          disabled: 'false',
+          tabIndex: 0,
+          prevented: false,
+        })),
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a running scan, when the export links are read and clicked, then none has ' +
+      'an href and each click is prevented',
+    async () => {
+      const page = operationsPage({ route: route('running') });
+      configure(page);
+      authorize(page);
+      await submitScan(page);
+      for (const link of exportLinks(page)) {
+        assert.deepEqual(
+          [link.href, link.disabled, link.tabIndex, link.prevented],
+          [null, 'true', -1, true],
+        );
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a running scan, when Stop is clicked, then one cancel POST is sent and ' +
+      'Stop stays disabled while it is pending',
+    async () => {
+      const page = operationsPage({ route: route('running') });
+      configure(page);
+      authorize(page);
+      await submitScan(page);
+      assert.equal(page.node('runtime-cancel').disabled, false);
+      page.node('runtime-cancel').click();
+      page.node('runtime-cancel').dispatchEvent(new Event('click'));
+      await settle(4);
+      const cancels = page.requests.filter(request => request.url.endsWith('/cancel'));
+      assert.deepEqual(
+        cancels.map(request => [request.method, request.body]),
+        [['POST', {}]],
+      );
+      assert.equal(page.node('runtime-cancel').disabled, true);
+      assert.equal(statusOf(page).text.startsWith('Requesting a stop.'), true);
+    },
+  );
+
+  it(
+    'Scenario: Given a ResizeObserver, when the page loads and the window is resized twice, then ' +
+      'the graph board is observed and exactly one edge frame is requested',
+    () => {
+      const page = operationsPage({ resizeObserver: true });
+      assert.deepEqual(
+        page.resized.map(entry => entry.id),
+        ['runtime-graph-board'],
+      );
+      assert.equal(page.frames.length, 1, 'the first render asks for one frame');
+      page.frames[0]();
+      page.window.dispatchEvent(new Event('resize'));
+      page.window.dispatchEvent(new Event('resize'));
+      assert.equal(page.frames.length, 2);
+      page.frames[1]();
+      page.resized[0].callback();
+      assert.equal(page.frames.length, 3);
+    },
+  );
+});
+
+describe('Feature: manual browser sign-in refusals', () => {
+  /** A browser-session form; `start` answers the sign-in start request. */
+  function signInPage(start = response({ id: 'b-1', mode: 'interactive' })) {
+    const page = operationsPage({
+      route: router([
+        ['/api/runtime/auth/browser/start', start],
+        [
+          '/api/runtime/auth/browser/b-1/finish',
+          response({ id: 'sess-9', type: 'browser-session' }),
+        ],
+        ['/api/runtime/scans', response({ id: 'scan-1' })],
+      ]),
+      before: ({ document, node }) => {
+        const field = document.createElement('div');
+        field.className = 'operations-field';
+        field.append(node('runtime-target'));
+        document.createElement('label').append(node('runtime-allow-private'));
+      },
+    });
+    configure(page, { auth: 'browser-session' });
+    authorize(page);
+    return page;
+  }
+  const browserRequests = page =>
+    page.requests.filter(request => request.url.includes('/browser/'));
+  const chooseSourceMode = page => {
+    page.node('runtime-source-mode').value = 'source';
+    page.node('runtime-source-mode').dispatchEvent(new Event('change'));
+  };
+
+  it(
+    'Scenario: Given the authorization box unchecked, when sign-in is started anyway, then the ' +
+      'refusal is shown at #runtime-authorized and nothing is sent',
+    async () => {
+      const page = signInPage();
+      page.node('runtime-authorized').checked = false;
+      page.node('runtime-authorized').dispatchEvent(new Event('change'));
+      assert.equal(page.node('runtime-browser-start').disabled, true);
+      page.node('runtime-browser-start').dispatchEvent(new Event('click'));
+      await settle(4);
+      assert.deepEqual(browserRequests(page), []);
+      assert.deepEqual(statusOf(page), {
+        text: 'Explicitly authorize this target and scope before continuing.',
+        error: true,
+      });
+      assert.equal(focusedId(page), 'runtime-authorized');
+    },
+  );
+
+  const UNAVAILABLE =
+    'Interactive sign-in is unavailable on this runner. Use imported cookies or an explicit ' +
+    'token / header instead.';
+  const FAILED =
+    'The runner could not open a sign-in browser. Check local browser automation availability ' +
+    'or use another explicit authentication method.';
+  for (const [status, body, expected] of [
+    [501, {}, UNAVAILABLE],
+    [503, { error: 'busy' }, UNAVAILABLE],
+    [500, { code: 'SCM_PRIVATE_HOST', error: 'raw' }, FAILED],
+    [400, { code: 'SCM_TIMEOUT' }, FAILED],
+  ]) {
+    it(
+      `Scenario: Given sign-in start answered ${status} ${JSON.stringify(body)}, when it fails, ` +
+        'then the browser status gives the fixed sentence for that status',
+      async () => {
+        const page = signInPage(response(body, { status }));
+        page.node('runtime-browser-start').click();
+        await settle(4);
+        assert.equal(page.node('runtime-browser-status').textContent, expected);
+        assert.deepEqual(statusOf(page), {
+          text:
+            'Manual browser sign-in could not be started. No authentication bypass or automatic ' +
+            'SSO fallback was attempted.',
+          error: true,
+        });
+        assert.equal(page.node('runtime-browser-finish').disabled, true);
+      },
+    );
+  }
+
+  it(
+    'Scenario: Given a started sign-in, when source mode is chosen and Finish is clicked, then ' +
+      'the scope refusal is shown at #runtime-browser-start and no finish request is sent',
+    async () => {
+      const page = signInPage();
+      page.node('runtime-browser-start').click();
+      await settle(4);
+      chooseSourceMode(page);
+      page.node('runtime-browser-finish').click();
+      await settle(4);
+      assert.deepEqual(
+        browserRequests(page).map(request => request.url),
+        ['/api/runtime/auth/browser/start'],
+      );
+      assert.deepEqual(statusOf(page), {
+        text: 'The target changed. Start a new manual sign-in for this scope.',
+        error: true,
+      });
+      assert.equal(focusedId(page), 'runtime-browser-start');
+    },
+  );
+
+  // Pinned defect: the form checks the scope from the target field, the scan from the scope it
+  // sends, so in source mode the form keeps a session that a scan then refuses.
+  it(
+    'Scenario: Given a finished sign-in, when source mode is chosen and the paths are edited, ' +
+      'then the form keeps the session but the scan refuses it',
+    async () => {
+      const page = signInPage();
+      page.node('runtime-browser-start').click();
+      await settle(4);
+      page.node('runtime-browser-finish').click();
+      await settle(4);
+      const ready = page.node('runtime-browser-status').textContent;
+      assert.match(ready, /^Cookie session ready in runner memory\./);
+      chooseSourceMode(page);
+      page.node('runtime-paths').value = '["/", "/admin"]';
+      page.node('runtime-paths').dispatchEvent(new Event('input'));
+      assert.equal(page.node('runtime-browser-status').textContent, ready, 'the session is kept');
+      page.node('runtime-authorized').checked = true;
+      page.node('runtime-authorized').dispatchEvent(new Event('change'));
+      assert.equal(page.node('runtime-start').disabled, false);
+      page.node('runtime-source-build').checked = true;
+      page.node('runtime-source-url').value = 'https://github.com/acme/api';
+      await submitScan(page);
+      assert.deepEqual(scanPosts(page), []);
+      assert.deepEqual(statusOf(page), {
+        text: 'Finish manual browser sign-in for this exact target and authorization first.',
+        error: true,
+      });
+      assert.equal(focusedId(page), 'runtime-browser-start');
+    },
+  );
+});
+
+describe('Feature: the runtime auth fields and additional roles', () => {
+  it(
+    'Scenario: Given four additional roles, when a fifth is added, then it is refused and the ' +
+      'list stays at four',
+    () => {
+      const page = operationsPage();
+      for (let index = 0; index < 4; index++) page.node('runtime-add-role').click();
+      assert.equal(page.node('runtime-roles').children.length, 4);
+      const last = page.node('runtime-roles').children[3].querySelector('[data-role="label"]');
+      assert.equal(page.document.activeElement, last, 'the new role label has focus');
+      page.node('runtime-add-role').click();
+      assert.equal(page.node('runtime-roles').children.length, 4);
+      assert.deepEqual(statusOf(page), {
+        text: 'Compare at most four additional roles.',
+        error: true,
+      });
+    },
+  );
+
+  it(
+    'Scenario: Given an authorized form, when the auth type changes, then none unchecks the ' +
+      'anonymous comparison and browser-session without a ready session disables Start',
+    () => {
+      const page = operationsPage();
+      configure(page, { auth: 'bearer' });
+      authorize(page);
+      page.node('runtime-compare-anonymous').checked = true;
+      assert.equal(page.node('runtime-browser-auth').hidden, true);
+      chooseAuth(page, 'none');
+      assert.equal(page.node('runtime-compare-anonymous').checked, false);
+      assert.equal(page.node('runtime-compare-anonymous').disabled, true);
+      assert.equal(page.node('runtime-start').disabled, false);
+      chooseAuth(page, 'browser-session');
+      assert.equal(page.node('runtime-browser-auth').hidden, false);
+      assert.equal(page.node('runtime-start').disabled, true);
+      chooseAuth(page, 'bearer');
+      assert.equal(page.node('runtime-browser-auth').hidden, true);
+      assert.equal(page.node('runtime-start').disabled, false);
+      assert.equal(page.node('runtime-compare-anonymous').disabled, false);
     },
   );
 });
