@@ -37,7 +37,7 @@ const HANDLE = [
 ];
 const ADMIN = { manageFindings: true, manageSettings: true, review: true };
 // What window.ThreatlintManagement holds once every Management script has run, sorted.
-const PARTS = ['createAccessPanel', 'createConnections', 'createManagement'];
+const PARTS = ['createAccessPanel', 'createConnections', 'createManagement', 'createTicketDialogs'];
 
 class FormAwareElement extends FakeElement {
   get elements() {
@@ -366,6 +366,7 @@ describe('Feature: the page entry refuses to start without every part', () => {
   const FACTORIES = {
     'management-access.js': 'createAccessPanel',
     'management-connections.js': 'createConnections',
+    'management-tickets.js': 'createTicketDialogs',
   };
   const parts = managementScripts().filter(name => name !== 'management.js');
 
@@ -469,7 +470,7 @@ describe('Feature: each Management part registers one factory and takes window a
     const problems = [];
     const tree = acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'script' });
     const statements = tree.body.filter(statement => !statement.directive);
-    if (statements.length > 1) problems.push(`${name} has ${statements.length} statements`);
+    if (statements.length !== 1) problems.push(`${name} has ${statements.length} statements`);
     for (const statement of statements) {
       const assignment = statement.expression;
       const target = assignment?.left;
@@ -500,7 +501,7 @@ describe('Feature: each Management part registers one factory and takes window a
     return problems;
   }
 
-  it('Scenario: Given each part script, when parsed, then it at most registers one factory, and a factory that uses window takes it as a parameter', () => {
+  it('Scenario: Given each part script, when parsed, then it only registers one factory, and a factory that uses window takes it as a parameter', () => {
     const parts = managementScripts().filter(name => name !== 'management.js');
     assert.equal(parts.length, 3);
     for (const name of parts) assert.deepEqual(partProblems(name, publicSource(name)), [], name);
@@ -560,6 +561,38 @@ describe('Feature: createConnections owns the integrations list and the connecti
       'openConnection',
       'renderConnectionFields',
       'saveConnection',
+    ]);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(listeners, []);
+  });
+});
+
+describe('Feature: createTicketDialogs owns the ticket and import dialogs', () => {
+  it('Scenario: Given its dependencies, when it is constructed, then it calls none of them, adds no document listener and returns what the page wires and the pull tests read', () => {
+    const { part, calls, listeners } = construct(
+      'createTicketDialogs',
+      { state: { connections: [], reports: [], ticket: null, contextSession: null } },
+      [
+        '$',
+        'api',
+        'option',
+        'toast',
+        'can',
+        'providerFor',
+        'pullOnly',
+        'automaticServiceNow',
+        'loadFindings',
+      ],
+    );
+    assert.deepEqual(Object.keys(part), [
+      'trackerConnections',
+      'openTicket',
+      'loadTicketReports',
+      'fillTicketFindings',
+      'updateTicketPreview',
+      'submitTicket',
+      'openImport',
+      'submitImport',
     ]);
     assert.deepEqual(calls, []);
     assert.deepEqual(listeners, []);
