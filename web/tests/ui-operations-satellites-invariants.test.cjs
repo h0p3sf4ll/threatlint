@@ -1916,14 +1916,19 @@ describe('Feature: a scan import is followed until it ends', () => {
   );
 });
 
-describe('Feature: a scan-import finding badge takes its class from a severity of capitals', () => {
-  // The severity, upper-cased, names the class only when it is capital letters alone, so it can
-  // name a severity colour (CRITICAL, HIGH, MEDIUM, LOW, INFO) or an unstyled class, never a
-  // second class.
+describe('Feature: a scan-import finding badge takes its class from a known severity', () => {
+  // The severity, upper-cased, names the class only when it is one of CRITICAL, HIGH, MEDIUM, LOW
+  // and INFO, the severity colours; any other value names severity-UNSPECIFIED, so a later rule
+  // for another severity-<word> cannot be borrowed. The badge's text is the severity as given.
   const BADGES = {
     critical: 'severity-badge severity-CRITICAL',
+    High: 'severity-badge severity-HIGH',
+    medium: 'severity-badge severity-MEDIUM',
+    LOW: 'severity-badge severity-LOW',
     INFO: 'severity-badge severity-INFO',
-    informational: 'severity-badge severity-INFORMATIONAL',
+    informational: 'severity-badge severity-UNSPECIFIED',
+    NONE: 'severity-badge severity-UNSPECIFIED',
+    BADGE: 'severity-badge severity-UNSPECIFIED',
     'low hidden': 'severity-badge severity-UNSPECIFIED',
     'high-toast': 'severity-badge severity-UNSPECIFIED',
     '': 'severity-badge severity-UNSPECIFIED',
@@ -1931,7 +1936,8 @@ describe('Feature: a scan-import finding badge takes its class from a severity o
 
   it(
     'Scenario: Given a done import whose findings carry each severity of BADGES, when it ' +
-      'arrives, then each badge has exactly the class the table holds',
+      'arrives, then each badge has exactly the class the table holds and shows the severity ' +
+      'upper-cased',
     async () => {
       const job = await importPolling();
       job.follow();
@@ -1954,6 +1960,11 @@ describe('Feature: a scan-import finding badge takes its class from a severity o
         ]),
       );
       assert.deepEqual(classes, BADGES);
+      const shown = rows.map(row => row.querySelector('.severity-badge').textContent);
+      assert.deepEqual(
+        shown,
+        severities.map(severity => severity.toUpperCase() || 'UNSPECIFIED'),
+      );
     },
   );
 });

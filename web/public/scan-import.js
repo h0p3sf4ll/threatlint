@@ -41,6 +41,8 @@
     tickets: 'Tracker tickets',
     auto: 'Auto-detect',
   };
+  // The severities a finding badge names as a class; any other value names severity-UNSPECIFIED.
+  const SEVERITY_CLASSES = new Set(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO']);
   const AVIT = /^AVIT\d{7,15}$/;
   const TICKET = /^(?:(?:AVIT|ISST)\d{7,15}|SCTASK\d{7,10})$/;
   const state = {
@@ -402,7 +404,7 @@
       const severity = text(finding.severity).toUpperCase() || 'UNSPECIFIED';
       const badge = el(
         'span',
-        `severity-badge severity-${/^[A-Z]+$/.test(severity) ? severity : 'UNSPECIFIED'}`,
+        `severity-badge severity-${SEVERITY_CLASSES.has(severity) ? severity : 'UNSPECIFIED'}`,
         severity,
       );
       const disposition = text(finding.disposition).toUpperCase();
