@@ -33,7 +33,7 @@ const SANITIZE_CONFIG = {
     'source',
     'track',
   ],
-  FORBID_ATTR: ['style', 'srcset'],
+  FORBID_ATTR: ['style', 'srcset', 'background'],
 };
 const LINKS = {
   https: 'https://docs.example.test/fix',
@@ -346,18 +346,10 @@ const URL_ATTRIBUTES = {
 const SURVIVING_URL_ATTRIBUTES = {
   'a href': 'on click; judged by the kernel link pass',
   'area href': 'unreachable: an area works only through an img usemap, and img is forbidden',
-  'body background': 'unreachable: DOMPurify returns the body content, never a body element',
   'blockquote cite': 'never requested',
   'del cite': 'never requested',
   'ins cite': 'never requested',
   'q cite': 'never requested',
-  'table background': 'at load',
-  'tbody background': 'at load',
-  'td background': 'at load',
-  'tfoot background': 'at load',
-  'th background': 'at load',
-  'thead background': 'at load',
-  'tr background': 'at load',
 };
 
 /** The html profile's tag and attribute allowlists, read from the DOMPurify the page loads. */

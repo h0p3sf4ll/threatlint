@@ -59,7 +59,8 @@
       return;
     }
     // A fresh configuration object on every call: nothing DOMPurify keeps can be shared. Media
-    // elements are forbidden because they request their URLs at load, with no user action.
+    // elements and the background attribute are forbidden because they request their URLs at
+    // load, with no user action.
     container.innerHTML = DOMPurify.sanitize(
       marked.parse(String(text), { gfm: true, breaks: false }),
       {
@@ -77,7 +78,7 @@
           'source',
           'track',
         ],
-        FORBID_ATTR: ['style', 'srcset'],
+        FORBID_ATTR: ['style', 'srcset', 'background'],
       },
     );
     // Evidence links are not arbitrary filesystem/navigation capabilities. The literal prefix

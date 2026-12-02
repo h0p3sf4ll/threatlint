@@ -41,7 +41,10 @@ const URL_ROWS = [
   '<audio id="proof-audio" src="/proof-media/audio.mp3" preload="auto"></audio>',
   '<video id="proof-video-source" preload="auto"><source src="/proof-media/source.mp4">' +
     '<track default kind="captions" src="/proof-media/track.vtt"></video>',
-].join('');
+  '<table id="proof-table" background="/proof-media/table.png"><tbody>' +
+    '<tr background="/proof-media/row.png"><td background="/proof-media/cell.png">cell</td>' +
+    '<th background="/proof-media/head.png">head</th></tr></tbody></table>',
+].join('\n\n');
 
 /** The literal text a text-only field shows when it renders PAYLOAD safely. */
 const TEXT_MARKER = '<script id="proof-script">';

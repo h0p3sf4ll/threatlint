@@ -42,7 +42,7 @@ const SANITIZE_CONFIG = {
     'source',
     'track',
   ],
-  FORBID_ATTR: ['style', 'srcset'],
+  FORBID_ATTR: ['style', 'srcset', 'background'],
 };
 const SANITISED_LINKS = [
   '<p>',

@@ -68,7 +68,7 @@ const SANITIZE_CONFIG = {
     'source',
     'track',
   ],
-  FORBID_ATTR: ['style', 'srcset'],
+  FORBID_ATTR: ['style', 'srcset', 'background'],
 };
 // What a sanitiser could hand back: anchors of every scheme the shell has to judge.
 const SANITISED_LINKS = [
