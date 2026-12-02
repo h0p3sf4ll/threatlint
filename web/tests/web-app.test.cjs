@@ -30,27 +30,52 @@ function directory(t) {
   });
   return root;
 }
-async function freePort() {
-  const reserve = net.createServer();
-  await new Promise(resolve => reserve.listen(0, '127.0.0.1', resolve));
-  const port = reserve.address().port;
-  await new Promise(resolve => reserve.close(resolve));
-  return port;
+/**
+ * A loopback port that stays bound until the gateway serves it: holder listens on port 0, and
+ * serveOn(server) hands holder's listening handle to server (server.listen(handle)), as
+ * gateway-boundary-pins.test.cjs does. Reserving a port, closing it and listening again later let
+ * a test file running in parallel take it first (EADDRINUSE under load). close() releases the port
+ * when it was never handed over.
+ */
+async function boundPort() {
+  const holder = net.createServer();
+  await new Promise(resolve => holder.listen(0, '127.0.0.1', resolve));
+  let handedOver = false;
+  return {
+    port: holder.address().port,
+    serveOn: server =>
+      new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(holder, () => {
+          server.off('error', reject);
+          handedOver = true;
+          resolve();
+        });
+      }),
+    close: () =>
+      handedOver ? Promise.resolve() : new Promise(resolve => holder.close(() => resolve())),
+  };
 }
 async function start(root, options = {}) {
-  const port = await freePort(),
-    origin = `http://127.0.0.1:${port}`;
+  const bound = await boundPort(),
+    origin = `http://127.0.0.1:${bound.port}`;
   const provider = createAuth0Fixture();
-  const web = createWebApp({
-    directory: root,
-    origin,
-    mode: 'process',
-    auth0: provider.configuration,
-    auth0Fetch: provider.fetch,
-    ...options,
-  });
-  running.set(root, web);
-  await new Promise(resolve => web.server.listen(port, '127.0.0.1', resolve));
+  let web;
+  try {
+    web = createWebApp({
+      directory: root,
+      origin,
+      mode: 'process',
+      auth0: provider.configuration,
+      auth0Fetch: provider.fetch,
+      ...options,
+    });
+    running.set(root, web);
+    await bound.serveOn(web.server);
+  } finally {
+    // Released only when the gateway was never built or never took the port over.
+    await bound.close();
+  }
   async function call(route, { method = 'GET', cookie, json, headers = {} } = {}) {
     const response = await fetch(`${origin}${route}`, {
       method,
