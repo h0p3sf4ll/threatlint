@@ -588,6 +588,41 @@ describe('Feature: only report URLs open in the report reader', () => {
       );
     },
   );
+
+  // previewUrl -> the path the URL parser (and so fetch) resolves it to.
+  const BACKSLASH = String.fromCharCode(0x5c);
+  const PREFIXED = [
+    ['/api/report/%2e%2e/sessions', '/api/sessions'],
+    ['/api/report/%2E%2E/sessions', '/api/sessions'],
+    ['/api/report/.%2e/sessions', '/api/sessions'],
+    [`/api/report/..${BACKSLASH}sessions`, '/api/sessions'],
+    [`/api/report/r1${BACKSLASH}..${BACKSLASH}..${BACKSLASH}sessions`, '/api/sessions'],
+    ['/api/report/r1/../../sessions', '/api/sessions'],
+    ['/api/report/..%2fsessions', '/api/report/..%2fsessions'],
+    ['/api/report/..%5csessions', '/api/report/..%5csessions'],
+    ['/api/report//sessions', '/api/report//sessions'],
+    ['/api/report/./r1/json', '/api/report/r1/json'],
+    ['/api/report/r1/../r2/json', '/api/report/r2/json'],
+  ];
+
+  it(
+    'Scenario: Given previewUrls with encoded dot segments, backslashes, a second slash or ' +
+      'dot segments that stay inside the route, when each arrives, then today every one is ' +
+      'requested unchanged, including those the URL parser resolves outside /api/report/',
+    async () => {
+      for (const [previewUrl] of PREFIXED) {
+        const f = await bootShell();
+        const since = f.requests.length;
+        f.emit('threatlint:open-report', { previewUrl });
+        await f.flush();
+        assert.deepEqual(
+          f.after(since).map(item => item.url),
+          [previewUrl],
+          previewUrl,
+        );
+      }
+    },
+  );
 });
 
 describe('Feature: attached findings are bounded by type, emptiness and encoded size', () => {
