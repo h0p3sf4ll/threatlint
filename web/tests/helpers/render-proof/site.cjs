@@ -56,26 +56,34 @@ const GATEWAY_FILES = Object.freeze({
   '/mark.svg': 'mark.svg',
 });
 
+/** The two revisions the proof reads, and the option that replaces each with a folder. */
+const SIDES = Object.freeze({ baseline: '--base-dir', head: '--head-dir' });
+
+/** A revision that cannot be read; side ('baseline' or 'head') names which one in the message. */
 class BaselineUnreadable extends Error {
-  constructor(what, reason) {
-    super(`The baseline ${what} cannot be read: ${reason}`);
+  constructor(what, reason, side = 'baseline') {
+    super(`The ${side} ${what} cannot be read: ${reason}`);
     this.name = 'BaselineUnreadable';
+    this.side = side;
   }
 }
 
-function filesFromFolder(folder) {
+function filesFromFolder(folder, side) {
   const root = path.resolve(folder);
   let stat;
   try {
     stat = fs.statSync(root);
   } catch (error) {
-    throw new BaselineUnreadable(`folder ${root}`, error.code || error.message);
+    throw new BaselineUnreadable(`folder ${root}`, error.code || error.message, side);
   }
-  if (!stat.isDirectory()) throw new BaselineUnreadable(`folder ${root}`, 'it is not a folder');
+  if (!stat.isDirectory()) {
+    throw new BaselineUnreadable(`folder ${root}`, 'it is not a folder', side);
+  }
   if (!fs.existsSync(path.join(root, 'index.html'))) {
     throw new BaselineUnreadable(
       `folder ${root}`,
       'it has no index.html (pass a web/public folder)',
+      side,
     );
   }
   const files = new Map();
@@ -131,19 +139,19 @@ const OWNERSHIP_REASON =
   '--base-dir and --head-dir with folders holding each revision of web/public instead';
 
 /** Runs one git read for rev; an ownership refusal becomes a BaselineUnreadable that says why. */
-function readWithGit(gitRead, root, rev, args, input) {
+function readWithGit(gitRead, root, rev, side, args, input) {
   try {
     return gitRead(root, args, input);
   } catch (error) {
     if (OWNERSHIP.test(`${error.stderr ?? ''}\n${error.message}`)) {
-      throw new BaselineUnreadable(`commit '${rev}'`, OWNERSHIP_REASON);
+      throw new BaselineUnreadable(`commit '${rev}'`, OWNERSHIP_REASON, side);
     }
     throw error;
   }
 }
 
-function filesFromCommit(root, rev, gitRead = git) {
-  const read = (args, input) => readWithGit(gitRead, root, rev, args, input);
+function filesFromCommit(root, rev, gitRead, side) {
+  const read = (args, input) => readWithGit(gitRead, root, rev, side, args, input);
   let commit;
   try {
     commit = read(['rev-parse', '--verify', '--quiet', `${rev}^{commit}`])
@@ -153,7 +161,9 @@ function filesFromCommit(root, rev, gitRead = git) {
     if (error instanceof BaselineUnreadable) throw error;
     throw new BaselineUnreadable(
       `commit '${rev}'`,
-      'git does not have it here (a shallow checkout has no history: fetch it, or pass --base-dir)',
+      'git does not have it here (a shallow checkout has no history: fetch it, or pass ' +
+        `${SIDES[side]})`,
+      side,
     );
   }
   const listing = read(['ls-tree', '-r', '-z', '--full-tree', commit, '--', 'web/public'])
@@ -167,7 +177,7 @@ function filesFromCommit(root, rev, gitRead = git) {
     })
     .filter(entry => entry.type === 'blob' && entry.mode !== '120000');
   if (!listing.some(entry => entry.file === 'index.html')) {
-    throw new BaselineUnreadable(`commit '${rev}'`, 'it has no web/public/index.html');
+    throw new BaselineUnreadable(`commit '${rev}'`, 'it has no web/public/index.html', side);
   }
   const ids = listing.map(entry => entry.id);
   const blobs = parseBatch(read(['cat-file', '--batch'], `${ids.join('\n')}\n`), ids);
@@ -177,13 +187,24 @@ function filesFromCommit(root, rev, gitRead = git) {
 /**
  * One revision of web/public: { label, files: Map<relative path, Buffer> }. Exactly one of folder
  * or rev; root is the repository for rev, and git(root, args, input) -> Buffer is a seam for tests.
+ * side ('baseline' or 'head') is the revision being read, named by any error.
  */
-function readRevision({ folder, rev, root = path.resolve(WEB, '..'), git: gitRead = git } = {}) {
+function readRevision({
+  folder,
+  rev,
+  root = path.resolve(WEB, '..'),
+  git: gitRead = git,
+  side = 'baseline',
+} = {}) {
   if ((folder === undefined) === (rev === undefined)) {
     throw new TypeError('readRevision needs exactly one of folder or rev');
   }
-  if (folder !== undefined) return { label: path.resolve(folder), files: filesFromFolder(folder) };
-  return { label: rev, files: filesFromCommit(root, rev, gitRead) };
+  if (!Object.hasOwn(SIDES, side))
+    throw new TypeError("readRevision's side is 'baseline' or 'head'");
+  if (folder !== undefined) {
+    return { label: path.resolve(folder), files: filesFromFolder(folder, side) };
+  }
+  return { label: rev, files: filesFromCommit(root, rev, gitRead, side) };
 }
 
 /** The vendored scripts from this checkout's node_modules (the same for both revisions). */

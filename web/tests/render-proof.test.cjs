@@ -732,7 +732,50 @@ describe('Feature: the rendering proof pages and options', () => {
       () => parseArgs(['--base', first, '--head', first, '--head-dir', 'x']),
       /pass at most one head: --head <commit> or --head-dir <folder>/,
     );
-    assert.throws(() => headRevision({ head: 'HEAD~5' }, { root: repo }), /cannot be read/);
+    assert.throws(
+      () => headRevision({ head: 'HEAD~5' }, { root: repo }),
+      error =>
+        error instanceof site.BaselineUnreadable &&
+        error.message ===
+          "The head commit 'HEAD~5' cannot be read: git does not have it here " +
+            '(a shallow checkout has no history: fetch it, or pass --head-dir)',
+    );
+  });
+
+  it('Scenario: Given a head the proof cannot read (a commit git lacks, a checkout git refuses for its ownership, a missing folder), when it is read, then the error calls it the head and a missing commit points to --head-dir, while the same failures for the baseline keep their messages', t => {
+    const failing = stderr => () => {
+      const error = new Error('Command failed: git rev-parse');
+      error.stderr = Buffer.from(stderr);
+      throw error;
+    };
+    const missing = failing('fatal: Needed a single revision\n');
+    const read = (rev, git, side) => () => site.readRevision({ rev, root: '/srv/repo', git, side });
+    assert.throws(read('abc123', missing, 'head'), {
+      name: 'BaselineUnreadable',
+      message:
+        "The head commit 'abc123' cannot be read: git does not have it here " +
+        '(a shallow checkout has no history: fetch it, or pass --head-dir)',
+    });
+    assert.throws(read('abc123', missing), {
+      message:
+        "The baseline commit 'abc123' cannot be read: git does not have it here " +
+        '(a shallow checkout has no history: fetch it, or pass --base-dir)',
+    });
+    const ownership = failing(
+      "fatal: detected dubious ownership in repository at '/srv/repo'\n" +
+        '    git config --global --add safe.directory /srv/repo\n',
+    );
+    assert.throws(read('abc123', ownership, 'head'), error =>
+      error.message.startsWith("The head commit 'abc123' cannot be read: git refuses"),
+    );
+    const folder = path.join(temporary(t, 'render-proof-head-dir-'), 'missing');
+    assert.throws(
+      () => headRevision({ headDir: folder }),
+      error =>
+        error instanceof site.BaselineUnreadable &&
+        error.message.startsWith(`The head folder ${folder} cannot be read: ENOENT`),
+    );
+    assert.throws(read('abc123', missing, 'tip'), /side is 'baseline' or 'head'/);
   });
 });
 
