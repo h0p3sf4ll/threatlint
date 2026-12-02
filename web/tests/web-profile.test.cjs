@@ -409,13 +409,14 @@ describe('Feature: the sign-in path names a company only by a slug of the compan
     assert.equal(await loginPathFor(undefined, '/c/a/'), '/login');
   });
 
-  it('Scenario: Defect, pinned as it is today: Given a profile company slug outside the pattern, when the sign-in path is read, then it goes into /c/<slug>/login unchecked', async () => {
-    assert.equal(await loginPathFor('../../evil'), '/c/../../evil/login');
-    assert.equal(await loginPathFor('a/b'), '/c/a/b/login');
-    assert.equal(await loginPathFor('/evil.example'), '/c//evil.example/login');
-    assert.equal(await loginPathFor('Acme'), '/c/Acme/login');
-    assert.equal(await loginPathFor('-acme', '/c/acme/'), '/c/-acme/login');
-    assert.equal(await loginPathFor(42), '/c/42/login');
+  it('Scenario: Given a profile company slug outside the pattern, when the sign-in path is read, then it is ignored and the page path decides, exactly as with no company', async () => {
+    assert.equal(await loginPathFor('../../evil'), '/login');
+    assert.equal(await loginPathFor('a/b'), '/login');
+    assert.equal(await loginPathFor('/evil.example'), '/login');
+    assert.equal(await loginPathFor('Acme'), '/login');
+    assert.equal(await loginPathFor('-acme', '/c/acme/'), '/c/acme/login');
+    assert.equal(await loginPathFor('../../evil', '/c/acme/'), '/c/acme/login');
+    assert.equal(await loginPathFor(42), '/login');
     assert.equal(await loginPathFor('', '/c/acme/'), '/c/acme/login');
   });
 });
