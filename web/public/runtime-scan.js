@@ -757,7 +757,8 @@
     return parts;
   }
   function chainPath(node, nodes, edges) {
-    const chainNodes = nodes.filter(item => chainOf(node.id, edges).has(item.id));
+    const chain = chainOf(node.id, edges);
+    const chainNodes = nodes.filter(item => chain.has(item.id));
     if (chainNodes.length < 2) return [];
     const path = el('ol', 'runtime-chain-path');
     for (const stage of STAGES) {
