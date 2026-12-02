@@ -81,8 +81,9 @@ async function waitForQuiet(state) {
 /**
  * render(browser, { revision, vendor, fixtures, csp, page, width, motion, screenshot, reveal })
  * -> report (reveal: false leaves out the revealed pass).
- * page: { name, profile, path, desktop?, actions? ([{ click } | { bodyClass }]), media?, styles,
- * textMarkers }; fixtures and csp are the ones for page.profile.
+ * page: { name, profile, path, desktop?, actions? ([{ click } | { bodyClass } | { specimen }]),
+ * media?, styles, textMarkers }; fixtures and csp are the ones for page.profile. A specimen action
+ * adds the proof's own markup (capture.specimen).
  */
 async function render(browser, options) {
   const {
@@ -140,6 +141,7 @@ async function render(browser, options) {
       if (action.bodyClass) {
         await page.evaluate(name => document.body.classList.add(name), action.bodyClass);
       }
+      if (action.specimen) await page.evaluate(capture.specimen, action.specimen);
       await waitForQuiet(state);
     }
     const running = await page.evaluate(capture.settle);

@@ -2,8 +2,9 @@
 
 /**
  * What the rendering proof renders: every Workbench view on the local server, the hosted and
- * desktop states, the sign-in page's states, one Markdown detail and one print layout, each with
- * the fixed list of elements whose computed styles are compared.
+ * desktop states, the sign-in page's states, one Markdown detail, one print layout and one page of
+ * tone specimens (the proof's own markup), each with the fixed list of elements whose computed
+ * styles are compared.
  *
  * States static routing cannot render, and so are not proven here: the Electron preload's real
  * IPC (the bridge is an inert stand-in), the Auth0 redirect and silent sign-in (the tenant origin
@@ -57,6 +58,116 @@ const HOSTED_SELECTORS = Object.freeze([
   '#web-signout',
   '#profile-avatar',
 ]);
+
+/**
+ * Tone and surface states no fixture reaches at load (an error toast, scan-import errors, run
+ * stages, chips, history entries, Sidekick's bad headline, a medium severity, the management
+ * cards and the provider options), as the proof's own markup: [tag, className, children]. Each
+ * styles entry below is matched inside #render-proof-specimens, so a step that writes one of
+ * these rules' colours as a token is compared on a real computed style, not only on a page that
+ * never shows it. The markup is synthetic: it proves what the stylesheets give these selectors,
+ * not that the scripts build these states.
+ */
+const TONE_SPECIMENS = Object.freeze([
+  ['div', 'toast error', 'Error toast'],
+  [
+    'ol',
+    'scanimport-steps',
+    [
+      ['li', 'error', [['span', 'scanimport-step-mark', '1']]],
+      ['li', '', [['span', 'scanimport-step-mark', '2']]],
+    ],
+  ],
+  ['p', 'scanimport-status scanimport-status-error', 'Import failed'],
+  ['span', 'scanimport-pill scanimport-pill-error', 'error'],
+  ['span', 'scanimport-disposition scanimport-disposition-ambiguous', 'ambiguous'],
+  [
+    'div',
+    'avit-card',
+    [
+      ['span', 'stage-error', 'error'],
+      ['span', 'stage-cancelled', 'cancelled'],
+      ['span', 'stage-out-of-scope', 'out of scope'],
+      ['span', 'avit-stage stage-blocked', 'blocked'],
+      ['span', 'avit-stage stage-skipped', 'skipped'],
+      ['span', 'avit-stage stage-rule-not-tuned', 'rule not tuned'],
+      ['span', 'avit-stage stage-triage-not-applied', 'triage not applied'],
+    ],
+  ],
+  [
+    'div',
+    'fp-run',
+    [
+      ['span', 'stage-error', 'error'],
+      ['span', 'stage-cancelled', 'cancelled'],
+    ],
+  ],
+  [
+    'ol',
+    'fp-history',
+    [
+      [
+        'li',
+        'fp-history-entry error',
+        [
+          ['span', 'fp-history-stage', 'stage'],
+          ['span', 'fp-history-detail', 'detail'],
+        ],
+      ],
+    ],
+  ],
+  ['span', 'chip chip-error', 'error'],
+  ['span', 'chip chip-blocked', 'blocked'],
+  ['span', 'chip chip-skipped', 'skipped'],
+  ['div', 'sk-headline bad', [['strong', '', 'Bad']]],
+  ['span', 'severity-MEDIUM', 'MEDIUM'],
+  ['div', 'dialog', [['div', 'provider-options', [['label', '', 'Dialog option']]]]],
+  ['div', 'settings-card', [['div', 'provider-options', [['label', '', 'Settings option']]]]],
+  ['div', 'scanimport-drop', 'Drop'],
+  ['div', 'fpreview-outcomes', 'Outcomes'],
+  ['article', 'management-connection', 'Connection'],
+  ['article', 'management-finding', 'Finding'],
+  ['div', 'management-role-grid', [['article', '', 'Role']]],
+  ['div', 'management-pull-source', 'Source'],
+  ['div', 'management-pull-result', 'Result'],
+]);
+
+const TONE_SPECIMEN_SELECTORS = Object.freeze(
+  [
+    '.toast.error',
+    '.scanimport-steps li.error',
+    '.scanimport-steps li.error .scanimport-step-mark',
+    '.scanimport-steps li:not(.error)',
+    '.scanimport-status.scanimport-status-error',
+    '.scanimport-pill-error',
+    '.scanimport-disposition-ambiguous',
+    '.avit-card .stage-error',
+    '.avit-card .stage-cancelled',
+    '.avit-card .stage-out-of-scope',
+    '.avit-card .avit-stage.stage-blocked',
+    '.avit-card .avit-stage.stage-skipped',
+    '.avit-card .avit-stage.stage-rule-not-tuned',
+    '.avit-card .avit-stage.stage-triage-not-applied',
+    '.fp-run .stage-error',
+    '.fp-run .stage-cancelled',
+    '.fp-history-entry.error .fp-history-stage',
+    '.fp-history-entry.error .fp-history-detail',
+    '.chip-error',
+    '.chip-blocked',
+    '.chip-skipped',
+    '.sk-headline.bad strong',
+    '.severity-MEDIUM',
+    '.dialog .provider-options label',
+    '.settings-card .provider-options label',
+    '.scanimport-drop',
+    '.fpreview-outcomes',
+    '.management-connection',
+    '.management-finding',
+    '.management-role-grid article',
+    '.management-pull-source',
+    '.management-pull-result',
+  ].map(selector => `#render-proof-specimens ${selector}`),
+);
 
 /**
  * The full list of pages for a revision whose index.html is given. Each page: { name, profile
@@ -117,6 +228,17 @@ function allPages(indexHtml) {
     styles: workbenchSelectors('sk-trends'),
     textMarkers: [],
   });
+  pages.push({
+    // States no fixture reaches, as the proof's own markup (TONE_SPECIMENS).
+    name: 'local tone specimens',
+    profile: 'local',
+    fixtures: 'local',
+    csp: 'workbench',
+    path: '/',
+    actions: [{ specimen: TONE_SPECIMENS }],
+    styles: ['body', ...TONE_SPECIMEN_SELECTORS],
+    textMarkers: [],
+  });
   const login = (name, fixtures, path) => ({
     name,
     profile: 'login',
@@ -146,4 +268,12 @@ function pickPages(pages, names) {
   });
 }
 
-module.exports = { viewsOf, allPages, pickPages, workbenchSelectors, LOGIN_SELECTORS };
+module.exports = {
+  viewsOf,
+  allPages,
+  pickPages,
+  workbenchSelectors,
+  LOGIN_SELECTORS,
+  TONE_SPECIMENS,
+  TONE_SPECIMEN_SELECTORS,
+};

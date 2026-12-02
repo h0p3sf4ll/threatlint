@@ -321,7 +321,7 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   HTML does not declare, an `on*` handler or `javascript:` URL from the
   fixtures, a payload that ran, or an animation still running. The baseline is never guessed: without
   `--base` or `--base-dir`, or when git cannot read the commit (a shallow CI
-  checkout), it stops with exit 2. `--list` prints its 41 pages, `--widths all`
+  checkout), it stops with exit 2. `--list` prints its 42 pages, `--widths all`
   uses one width per stylesheet breakpoint band, and `--out <folder>` keeps
   the report and the screenshots that differ.
 - `npm --prefix web run render:check` needs no baseline: it runs the proof's
@@ -349,7 +349,11 @@ image.
 What the rendering proof cannot see: the Electron preload's real IPC (it uses
 an inert stand-in), the Auth0 redirect and silent sign-in, the gateway's worker
 proxy, live events from a run, and any state that needs a click other than the
-one skill detail it opens. `marked`, DOMPurify and the Auth0 SDK come from this
+one skill detail it opens. One page, `local tone specimens`, adds the proof's own
+markup for tone and surface states no fixture reaches (an error toast, run
+stages, chips, management cards), so their computed styles are compared; it
+proves what the stylesheets give those selectors, not that a script builds
+them. `marked`, DOMPurify and the Auth0 SDK come from this
 checkout for both revisions, so a dependency bump does not show.
 
 For a state reached only by a click, the tree comparison checks whitespace at

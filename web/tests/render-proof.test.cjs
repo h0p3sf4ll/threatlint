@@ -602,6 +602,71 @@ describe('Feature: the rendering proof pages and options', () => {
     assert.throws(() => pages.pickPages(pages.allPages(html), ['nope']), /no page 'nope'/);
   });
 
+  it('Scenario: Given every stylesheet rule holding a tone or inset colour when the tone specimens are read then the element each styles entry captures matches that rule', () => {
+    const { parseCss } = require('./helpers/css-reader.cjs');
+    // The specimen tree as { tag, classes, parent, children }, under section#render-proof-specimens.
+    const holder = { tag: 'section', id: 'render-proof-specimens', classes: [], children: [] };
+    const grow = (parent, [tag, className, children]) => {
+      const node = { tag, classes: className.split(' ').filter(Boolean), parent, children: [] };
+      parent.children.push(node);
+      if (Array.isArray(children)) for (const child of children) grow(node, child);
+      return node;
+    };
+    for (const node of pages.TONE_SPECIMENS) grow(holder, node);
+    const all = [];
+    (function walk(node) {
+      for (const child of node.children) (all.push(child), walk(child));
+    })(holder);
+    // Enough of CSS for these selectors: descendant steps of tag, #id, .class and :not(.class).
+    const matchesCompound = (node, compound) =>
+      [...compound.matchAll(/:not\(\.([\w-]+)\)|([#.]?)([\w-]+)/g)].every(([, not, sigil, name]) =>
+        not
+          ? !node.classes.includes(not)
+          : sigil === '.'
+            ? node.classes.includes(name)
+            : sigil === '#'
+              ? node.id === name
+              : node.tag === name,
+      );
+    const matches = (node, selector) => {
+      const steps = selector.trim().split(/\s+/);
+      if (!matchesCompound(node, steps.at(-1))) return false;
+      let index = steps.length - 2;
+      for (let up = node.parent; up && index >= 0; up = up.parent) {
+        if (matchesCompound(up, steps[index])) index -= 1;
+      }
+      return index < 0;
+    };
+    const captured = selector => all.find(node => matches(node, selector));
+    for (const selector of pages.TONE_SPECIMEN_SELECTORS) {
+      assert.ok(captured(selector), `${selector} captures a specimen element`);
+    }
+    const tone = /#(f5c2bb|96645a|482d28|655a3d|332e21|111914)\b|var\(--(tone-|surface-inset)/i;
+    const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'styles.css'), 'utf8');
+    const ruleSelectors = parseCss(css)
+      .rules.filter(rule => rule.declarations.some(declaration => tone.test(declaration.value)))
+      .flatMap(rule => rule.selector.split(/,(?![^(]*\))/))
+      .flatMap(selector => {
+        const is = /:is\(([^)]*)\)/.exec(selector);
+        return is ? is[1].split(',').map(part => selector.replace(is[0], part)) : [selector];
+      });
+    assert.ok(ruleSelectors.length >= 30, `${ruleSelectors.length} selectors`);
+    for (const selector of ruleSelectors) {
+      assert.ok(
+        pages.TONE_SPECIMEN_SELECTORS.some(entry => {
+          const node = captured(entry);
+          return matches(node, `#render-proof-specimens ${selector}`);
+        }),
+        `a tone specimen styles entry captures an element ${selector} matches`,
+      );
+    }
+    const page = pages
+      .allPages(fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8'))
+      .find(candidate => candidate.name === 'local tone specimens');
+    assert.deepEqual(page.actions, [{ specimen: pages.TONE_SPECIMENS }]);
+    assert.deepEqual(page.styles.slice(1), [...pages.TONE_SPECIMEN_SELECTORS]);
+  });
+
   it('Scenario: Given the command line when no baseline or two baselines are passed then it refuses, and --check needs none', () => {
     assert.throws(() => parseArgs([]), /pass exactly one baseline/);
     assert.throws(

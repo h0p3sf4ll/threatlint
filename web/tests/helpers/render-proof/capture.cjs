@@ -40,6 +40,26 @@ async function settle() {
   return document.getAnimations().filter(animation => animation.playState === 'running').length;
 }
 
+/**
+ * Adds the proof's own specimen markup to the page: a section#render-proof-specimens at the end of
+ * main (or body), built with createElement and textContent from nodes of [tag, className,
+ * children], children being text or more nodes. The markup is the proof's, never a fixture's, and
+ * is the same for both revisions, so only the stylesheets decide how it renders.
+ */
+function specimen(nodes) {
+  function build([tag, className, children]) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    if (typeof children === 'string') element.textContent = children;
+    else for (const child of children || []) element.append(build(child));
+    return element;
+  }
+  const holder = document.createElement('section');
+  holder.id = 'render-proof-specimens';
+  for (const node of nodes) holder.append(build(node));
+  (document.querySelector('main') || document.body).append(holder);
+}
+
 /** Scripts and stylesheets in document order: what the page loaded and from where. */
 function assets() {
   return {
@@ -263,4 +283,4 @@ function injections({ textMarkers, declared }) {
   return { found, shownAsText, ran: Boolean(window.__proofRan) };
 }
 
-module.exports = { settle, assets, rendered, styles, injections };
+module.exports = { settle, specimen, assets, rendered, styles, injections };
