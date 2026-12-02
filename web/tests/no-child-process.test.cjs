@@ -716,8 +716,8 @@ describe("Feature: an allowed git writes only inside the run's temporary folder"
 
   /**
    * Judges each [args, cwd, env?] in a guarded child, with <REPO>, <WEB>, <repo> and <tmp> in any
-   * word replaced by the folder places names. args is git's arguments, or a string: a shell string
-   * judged as exec judges it.
+   * word replaced by the folder places names. args is git's arguments, a string (a shell string
+   * judged as exec judges it), or { file, args }: a program such as sh -c started directly.
    */
   function judged(cases, places, extraEnv) {
     const run = runGuarded(
@@ -726,7 +726,8 @@ describe("Feature: an allowed git writes only inside the run's temporary folder"
         'const fill = value => (typeof value === "string" ? value.replace(/<(REPO|WEB|repo|tmp)>/g, name => places[name]) : value);',
         `const cases = ${JSON.stringify(cases)};`,
         'const envOf = env => (env ? { ...process.env, ...Object.fromEntries(Object.entries(env).map(([k, v]) => [k, fill(v)])) } : process.env);',
-        'out.verdicts = cases.map(([args, cwd, env]) => (typeof args === "string" ? guard.verdict(fill(args), [], true, envOf(env), fill(cwd)) : guard.verdict("git", args.map(fill), false, envOf(env), fill(cwd))));',
+        'const judge = (args, env, cwd) => (typeof args === "string" ? guard.verdict(fill(args), [], true, env, cwd) : Array.isArray(args) ? guard.verdict("git", args.map(fill), false, env, cwd) : guard.verdict(args.file, args.args.map(fill), false, env, cwd));',
+        'out.verdicts = cases.map(([args, cwd, env]) => judge(args, envOf(env), fill(cwd)));',
         'console.log(JSON.stringify(out));',
       ],
       extraEnv,
@@ -788,6 +789,33 @@ describe("Feature: an allowed git writes only inside the run's temporary folder"
     const verdicts = judged(writes, places);
     for (const [index, verdict] of verdicts.entries()) {
       assert.deepEqual(verdict.refused, [], JSON.stringify(writes[index]));
+    }
+  });
+
+  it('Scenario: Given shell strings whose expansions stand only outside where git writes, reads whose folder the shell expands, and a git started directly with $, % or ~ in where it writes, when each is judged then all are allowed', t => {
+    const { repo } = temporaryRepository(t);
+    const places = { '<REPO>': REPOSITORY, '<repo>': repo };
+    const sh = script => ({ file: 'sh', args: ['-c', script] });
+    const cmd = script => ({ file: 'cmd', args: ['/d', '/s', '/c', script] });
+    const cases = [
+      // An expansion in a word that is not a place: the message, a path to add.
+      [sh('git commit --no-verify -qm "$MESSAGE"'), '<repo>', { MESSAGE: 'x' }],
+      [sh('git add -- *.txt'), '<repo>'],
+      [cmd('git commit --no-verify -qm %MESSAGE%'), '<repo>', { MESSAGE: 'x' }],
+      // A read may read any repository, wherever the shell takes it.
+      [sh('git -C "$CHECKOUT" rev-parse HEAD'), '<repo>', { CHECKOUT: '<REPO>' }],
+      [sh('GIT_DIR="$GDIR" git log --oneline -1'), '<repo>', { GDIR: '<REPO>/.git' }],
+      [cmd('git -C %CHECKOUT% status --short'), '<repo>', { CHECKOUT: '<REPO>' }],
+      // Started directly, git takes these words as they are: folders inside the repository.
+      [['-C', '<repo>/$sub', 'commit', '--no-verify', '-qm', 'x'], '<repo>'],
+      [['-C', '<repo>/%sub%', 'commit', '--no-verify', '-qm', 'x'], '<repo>'],
+      [['-C', '~sub', 'commit', '--no-verify', '-qm', 'x'], '<repo>'],
+      // A short (8.3) Windows name holds a ~ that no shell expands.
+      [sh('git -C "<repo>/SUBFOL~1" commit --no-verify -qm x'), '<repo>'],
+    ];
+    const verdicts = judged(cases, places);
+    for (const [index, verdict] of verdicts.entries()) {
+      assert.deepEqual(verdict.refused, [], JSON.stringify(cases[index]));
     }
   });
 
