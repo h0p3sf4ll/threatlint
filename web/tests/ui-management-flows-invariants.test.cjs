@@ -202,6 +202,24 @@ function page({
   };
 }
 
+/** A promise with its resolve function, to hold a response until the test releases it. */
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+const connection = (id, kind = 'tracker', extra = {}) => ({
+  id,
+  name: `${id} name`,
+  kind,
+  provider: kind === 'scm' ? 'github' : 'jira',
+  enabled: true,
+  ...extra,
+});
+
 describe('Feature: settings sections pick one Settings category', () => {
   const cases = [
     ['aws', 'aws', []],
@@ -284,6 +302,150 @@ describe('Feature: settings sections pick one Settings category', () => {
         assert.throws(() => listener({ detail: { section } }), { name: 'TypeError' });
         assert.deepEqual(f.panels(), ['aws']);
       }
+    },
+  );
+});
+
+describe('Feature: the document events drive Management and Settings', () => {
+  const ACCESS = { role: 'administrator', permissions: ADMIN };
+
+  it(
+    'Scenario: Given the Management view is shown, when the view event arrives, then it ' +
+      'requests connections, findings, issue sources and access in that order, and renders ' +
+      'connections and the inbox again only once all four have answered',
+    async () => {
+      const held = deferred();
+      let hold = false;
+      const findings = ['alpha', 'beta'].map(word => ({
+        id: word,
+        externalId: word.toUpperCase(),
+        title: `${word} issue`,
+        connectionId: 'jira-1',
+        provider: 'jira',
+        state: 'Open',
+      }));
+      const f = page({
+        routes: {
+          '/api/access': () =>
+            hold ? held.promise.then(() => response(ACCESS)) : response(ACCESS),
+          '/api/management/connections': () =>
+            response({ connections: [connection('jira-1'), connection('gh-1', 'scm')] }),
+          '/api/management/findings': () => response({ findings }),
+        },
+      });
+      await f.ready();
+      hold = true;
+      const before = f.requests.length;
+      f.dispatch('threatlint:view', { view: 'management' });
+      assert.deepEqual(f.since(before), [
+        '/api/management/connections',
+        '/api/management/findings',
+        '/api/management/issue-sources',
+        '/api/access',
+      ]);
+      const cards = () => f.$('management-connections').querySelectorAll('article').length;
+      const titles = () => f.$('management-findings').querySelectorAll('h3').length;
+      await until(() => cards() === 2 && titles() === 2);
+      f.$('management-connection-kind').value = 'scm';
+      f.$('management-search').value = 'beta';
+      await settle(5);
+      assert.equal(cards(), 2, 'nothing renders again before access answers');
+      assert.equal(titles(), 2);
+      held.resolve();
+      await until(() => cards() === 1);
+      assert.equal(titles(), 1);
+      assert.match(f.$('management-findings').textContent, /BETA · beta issue/);
+    },
+  );
+
+  it(
+    'Scenario: Given a chosen Settings category, when the settings view event arrives, then ' +
+      'that category shows again and access is requested again; another view sends nothing',
+    async () => {
+      const f = page();
+      await f.ready();
+      f.nav.querySelectorAll('[data-settings-category="aws"]')[0].click();
+      for (const panel of f.document.querySelectorAll('[data-settings-panel]'))
+        panel.hidden = false;
+      let before = f.requests.length;
+      f.dispatch('threatlint:view', { view: 'settings' });
+      assert.deepEqual(f.panels(), ['aws']);
+      assert.deepEqual(f.since(before), ['/api/access']);
+      await settle(5);
+      before = f.requests.length;
+      f.dispatch('threatlint:view', { view: 'workbench' });
+      await settle(5);
+      assert.deepEqual(f.since(before), []);
+    },
+  );
+
+  const sessions = [
+    { id: 's1', repoPath: '/work/one', reportCount: 1 },
+    { id: 's2', repoPath: '/work/two', reportCount: 1 },
+  ];
+  const reports = [
+    { id: 'r0', title: 'Zero', timestamp: 0, findings: [{ id: 'F-0', title: 'zero' }] },
+    {
+      id: 'r1',
+      title: 'One',
+      timestamp: 0,
+      findings: [
+        { id: 'F-0', title: 'first' },
+        {
+          id: 'F-1',
+          title: 'second',
+          severity: 'HIGH',
+          disposition: 'TRUE POSITIVE',
+          evidence: ['e1', 'e2', 'e3'],
+        },
+      ],
+    },
+  ];
+  const ticketRoutes = () => ({
+    '/api/management/connections': () =>
+      response({ connections: [connection('jira-1', 'tracker', { isDefault: true })] }),
+    '/api/sessions': () => response(sessions),
+    '/api/session/s1/reports': () => response(reports),
+    '/api/session/s2/reports': () => response(reports),
+  });
+
+  it(
+    'Scenario: Given a finding handed over by ticket-create, when it arrives, then connections ' +
+      'load first and the create dialog opens with its workspace, report and finding chosen',
+    async () => {
+      const f = page({ routes: ticketRoutes() });
+      await f.ready();
+      const before = f.requests.length;
+      f.dispatch('threatlint:ticket-create', { reportId: 'r1', sessionId: 's2', findingId: 'F-1' });
+      await until(() => f.$('management-ticket-finding').value === 'F-1');
+      assert.deepEqual(f.since(before), [
+        '/api/management/connections',
+        '/api/sessions',
+        '/api/session/s2/reports',
+      ]);
+      assert.equal(f.$('management-ticket-dialog').open, true);
+      assert.equal(f.$('management-ticket-title').textContent, 'Create a ticket');
+      assert.equal(f.$('management-ticket-tracker').value, 'jira-1');
+      assert.equal(f.$('management-ticket-workspace').value, 's2');
+      assert.equal(f.$('management-ticket-report').value, 'r1');
+      assert.equal(f.$('management-ticket-preview').textContent, 'HIGH · TRUE POSITIVE · e1 · e2');
+    },
+  );
+
+  it(
+    'Scenario: Given a context event naming a workspace, when a ticket is created from the ' +
+      'inbox, then that workspace is chosen, and after a context without a session the first is',
+    async () => {
+      const f = page({ routes: ticketRoutes() });
+      await f.ready();
+      f.dispatch('threatlint:context', { session: { id: 's2' } });
+      f.$('management-create').click();
+      await until(() => f.$('management-ticket-finding').children.length > 0);
+      assert.equal(f.$('management-ticket-workspace').value, 's2');
+      f.dispatch('threatlint:context', { session: null });
+      f.$('management-create').click();
+      await until(() => f.$('management-ticket-finding').children.length > 0);
+      assert.equal(f.$('management-ticket-workspace').value, 's1');
     },
   );
 });
