@@ -1313,6 +1313,25 @@ describe('Feature: tickets are created, closed and imported from Management', ()
   );
 
   it(
+    'Scenario: Given the create dialog, when another report and then another finding are ' +
+      'chosen, then the findings follow the report and the preview follows the finding',
+    async () => {
+      const f = ticketPage();
+      await f.ready();
+      f.$('management-create').click();
+      await until(() => f.$('management-ticket-finding').value === 'F-1');
+      f.$('management-ticket-report').value = 'r-fp';
+      f.$('management-ticket-report').dispatchEvent(new Event('change'));
+      assert.deepEqual(values(f.$('management-ticket-finding')), ['', 'F-2', 'F-3', 'F-4']);
+      assert.equal(f.$('management-ticket-finding').value, 'F-2');
+      assert.equal(f.$('management-ticket-preview').textContent, 'FALSE POSITIVE');
+      f.$('management-ticket-finding').value = 'F-4';
+      f.$('management-ticket-finding').dispatchEvent(new Event('change'));
+      assert.equal(f.$('management-ticket-preview').textContent, 'TRUE POSITIVE');
+    },
+  );
+
+  it(
     'Scenario: Given ticket ids to import, when the import partly fails and then succeeds, ' +
       'then the failures are listed in the dialog, and a full success closes it with a toast',
     async () => {
