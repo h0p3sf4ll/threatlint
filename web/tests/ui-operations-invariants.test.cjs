@@ -78,7 +78,8 @@ function operationsPage(options = {}) {
     document.addEventListener(`threatlint:${name}`, event => emitted.push([name, event.detail]));
   }
   if (options.before) options.before({ document, node });
-  loadPublicScript('operations.js', {
+  // operations.js orders its polls and pages through poller-pager.js, loaded first as on the page.
+  const context = loadPublicScript('poller-pager.js', {
     document,
     window,
     fetch: transport === 'profile' ? () => assert.fail('unbound fetch used') : recorder,
@@ -100,6 +101,7 @@ function operationsPage(options = {}) {
       timers.delete(id);
     },
   });
+  loadPublicScript('operations.js', context);
   return { document, node, window, requests, timers, emitted };
 }
 

@@ -146,7 +146,8 @@ function sourcesPage(options = {}) {
     requests.push(request);
     return route(request);
   };
-  loadPublicScript('operations.js', {
+  // operations.js orders its polls and pages through poller-pager.js, loaded first as on the page.
+  const context = loadPublicScript('poller-pager.js', {
     document,
     window: new EventTarget(),
     fetch,
@@ -162,6 +163,7 @@ function sourcesPage(options = {}) {
     setTimeout: () => 0,
     clearTimeout() {},
   });
+  loadPublicScript('operations.js', context);
   return { document, node, requests, email };
 }
 

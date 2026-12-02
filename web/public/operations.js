@@ -314,10 +314,6 @@
     demo: false,
     submitting: false,
     demoLoading: false,
-    polling: false,
-    pollTimer: null,
-    pollController: null,
-    pollVersion: 0,
     cancelRequested: false,
     browser: null,
     browserBusy: false,
@@ -1887,11 +1883,11 @@
     $('runtime-browser-finish').disabled =
       locked || !runtime.browser || runtime.browser.ready || !$('runtime-authorized').checked;
     $('runtime-refresh').disabled =
-      !runtime.scanId || runtime.demo || runtime.polling || runtime.submitting;
+      !runtime.scanId || runtime.demo || scanPoller.inFlight || runtime.submitting;
     $('runtime-cancel').disabled = !running() || runtime.cancelRequested;
     const transferable =
       !!runtime.scan && !runtime.demo && TERMINAL_STATES.has(runtime.scan.status);
-    $('runtime-review-evidence').disabled = !transferable || runtime.polling;
+    $('runtime-review-evidence').disabled = !transferable || scanPoller.inFlight;
     $('runtime-ask').disabled = !transferable;
     syncExportLinks(transferable);
   }
@@ -2022,14 +2018,35 @@
   }
 
   // Poll once at a time, schedule only after the response, and stop at a terminal state.
-  function stopPolling() {
-    clearTimeout(runtime.pollTimer);
-    runtime.pollTimer = null;
-    runtime.pollController?.abort();
-    runtime.pollController = null;
-    runtime.pollVersion += 1;
-    runtime.polling = false;
-  }
+  const scanPoller = window.ThreatlintPollerPager.createPoller({
+    async request(signal) {
+      const id = runtime.scanId;
+      syncRuntimeControls(); // Refresh and the evidence handoff wait while this poll is in flight.
+      return { id, payload: await api(`/api/runtime/scans/${encodeURIComponent(id)}`, { signal }) };
+    },
+    onResult({ id, payload }) {
+      if (id !== runtime.scanId) return null;
+      const snapshot = safeScan(payload);
+      if (snapshot.id !== id) throw new Error('Mismatched scan state.');
+      runtime.scan = snapshot;
+      if (TERMINAL_STATES.has(snapshot.status)) runtime.cancelRequested = false;
+      renderScan();
+      announceScanStatus(snapshot.status);
+      return LIVE_STATES.has(snapshot.status) ? 1200 : null;
+    },
+    onError(error) {
+      if (error.name !== 'AbortError') {
+        runtime.announcedStatus = '';
+        status(
+          'runtime-status',
+          'Scan state could not be refreshed. Automatic polling is paused to avoid repeated requests. Use Refresh to resume; the runner may still be active.',
+          'error',
+        );
+      }
+      return null;
+    },
+    onSettle: () => syncRuntimeControls(),
+  });
   async function startScan(event) {
     event.preventDefault();
     if (runtimeLocked()) return;
@@ -2040,7 +2057,7 @@
       localError(error, 'runtime-status', 'Check the scan configuration before continuing.');
       return;
     }
-    stopPolling();
+    scanPoller.stop();
     runtime.submitting = true;
     runtime.demo = false;
     runtime.scan = null;
@@ -2082,51 +2099,9 @@
       syncRuntimeControls();
     }
   }
-  async function refreshScan() {
-    if (!runtime.scanId || runtime.demo || runtime.polling || runtime.submitting) return;
-    clearTimeout(runtime.pollTimer);
-    runtime.pollTimer = null;
-    const id = runtime.scanId,
-      version = runtime.pollVersion;
-    const controller = new AbortController();
-    runtime.pollController = controller;
-    runtime.polling = true;
-    syncRuntimeControls();
-    let again = false;
-    try {
-      const payload = await api(`/api/runtime/scans/${encodeURIComponent(id)}`, {
-        signal: controller.signal,
-      });
-      if (version !== runtime.pollVersion || id !== runtime.scanId) return;
-      const snapshot = safeScan(payload);
-      if (snapshot.id !== id) throw new Error('Mismatched scan state.');
-      runtime.scan = snapshot;
-      if (TERMINAL_STATES.has(snapshot.status)) runtime.cancelRequested = false;
-      renderScan();
-      again = LIVE_STATES.has(snapshot.status);
-      announceScanStatus(snapshot.status);
-    } catch (error) {
-      if (error.name !== 'AbortError' && version === runtime.pollVersion) {
-        runtime.announcedStatus = '';
-        status(
-          'runtime-status',
-          'Scan state could not be refreshed. Automatic polling is paused to avoid repeated requests. Use Refresh to resume; the runner may still be active.',
-          'error',
-        );
-      }
-    } finally {
-      if (version === runtime.pollVersion) finishPoll(again);
-    }
-  }
-  function finishPoll(again) {
-    runtime.polling = false;
-    runtime.pollController = null;
-    syncRuntimeControls();
-    if (again)
-      runtime.pollTimer = setTimeout(() => {
-        runtime.pollTimer = null;
-        void refreshScan();
-      }, 1200);
+  function refreshScan() {
+    if (!runtime.scanId || runtime.demo || runtime.submitting) return;
+    scanPoller.now(); // Nothing while a poll is in flight; otherwise polls at once.
   }
   function scanStatusMessage(state) {
     if (LIVE_STATES.has(state))
@@ -2173,7 +2148,7 @@
         'Stop requested. Only a runner-returned terminal state confirms the scan has ended.',
         'busy',
       );
-      if (!runtime.polling) void refreshScan();
+      if (!scanPoller.inFlight) void refreshScan();
     } catch {
       runtime.cancelRequested = false;
       status(
@@ -2199,7 +2174,7 @@
       const snapshot = safeScan(payload?.scan || payload);
       snapshot.example = true;
       snapshot.synthetic = true;
-      stopPolling();
+      scanPoller.stop();
       runtime.scan = snapshot;
       runtime.scanId = '';
       runtime.demo = true;
@@ -2936,7 +2911,7 @@
       new ResizeObserver(scheduleEdges).observe($('runtime-graph-board'));
     window.addEventListener('resize', scheduleEdges);
     window.addEventListener('pagehide', () => {
-      stopPolling();
+      scanPoller.stop();
       scm.repositoryController?.abort();
       scm.branchController?.abort();
       $('scm-token').value = '';
