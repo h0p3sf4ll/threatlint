@@ -128,6 +128,56 @@ Top-level `--help` is the gain: 369 ms became 241 ms, under the 250 ms goal of t
 
 `scan-import-load` requires `web/lib/scan-import.cjs`, which is now a facade that loads every stage of the import pipeline at once. No production module requires that facade any more: the Workbench loads the stages one by one on the first upload. So this entry now measures the whole pipeline's load, not something a user waits for at start-up. Compare within a table, never across two.
 
+## Result of the front-end phase, 2026-12-02
+
+`main` at `74b9c89` against the phase's branch at `4d3f41f`, in one sitting on the machine above. Both commits were fresh worktrees side by side. Each number is the median of 9 runs; the two numbers are two alternating rounds. The phase changed what the browser loads (`web/public`). On the server it changed two small things only (a profile worker extends its `PATH` without starting a login shell, and a cancelled AWS sign-in ends a stand-in child through that child's own handle), so this table is a check that the server and the CLI did not move.
+
+| Benchmark | Before | After | Change | Notes |
+| --- | --- | --- | --- | --- |
+| `interpreter-start` | 32, 31 ms | 31, 30 ms | none | reference |
+| `cli-help` | 225, 219 ms | 221, 217 ms | none | unchanged code |
+| `cli-import` | 127, 124 ms | 126, 124 ms | none | unchanged code |
+| `cli-gitlab-status` | 170, 167 ms | 169, 167 ms | none | unchanged code |
+| `runtime-workbench-import` | 106, 103 ms | 106, 101 ms | none | unchanged code |
+| `pdf-long-token` | 109, 107 ms | 108, 107 ms | none | unchanged code, as a control |
+| `pdf-typical` | 107, 106 ms | 106, 106 ms | none | unchanged code, as a control |
+| `workbench-load` | 325, 311 ms | 319, 317 ms | none | 279 modules on both sides; one round reads faster and the other slower |
+| `workbench-create` | 320, 315 ms | 324, 312 ms | none | desktop launch; 279 modules on both sides |
+| `agents-load` | 24, 24 ms | 24, 24 ms | none | |
+| `providers-load` | 4, 4 ms | 4, 4 ms | none | |
+| `scan-import-load` | 90, 90 ms | 91, 91 ms | none | 59 modules on both sides |
+| `mcp-load` | 41, 40 ms | 42, 40 ms | none | |
+| `claude-first-call` | 357, 348 ms | 358, 343 ms | none | |
+| `mcp-first-post` | 302, 299 ms | 300, 297 ms | none | 436 modules on both sides |
+
+Nothing moved: every entry loads the same number of modules on both sides, and where the two rounds differ they differ in both directions. No benchmark in this folder starts a browser, so what the phase did to the page is counted below, not timed.
+
+### What the browser downloads
+
+Counted from git for the Workbench page: `index.html`, every script it names and its four stylesheets. The number in brackets is the same files, each compressed on its own with `gzip -9`.
+
+| What | Before | After | Change |
+| --- | --- | --- | --- |
+| Requests | 29 | 41 | twelve more script files |
+| `index.html` | 152,986 bytes (34,432) | 223,029 bytes (40,042) | +46% (+16%): formatted by Prettier |
+| The product's own scripts | 22 files, 691,326 bytes (181,640) | 34 files, 736,922 bytes (204,972) | +7% (+13%) |
+| The four stylesheets | 129,924 bytes (27,435) | 170,907 bytes (30,734) | +32% (+12%): formatted by Prettier |
+| The whole page, with its two vendor scripts | 1,060,609 bytes (272,855) | 1,217,231 bytes (305,096) | +15% (+12%) |
+
+The page is 156,622 bytes larger as files and 32,241 bytes larger compressed, and it asks for twelve more files. Nothing in this repository compresses responses (neither the Workbench's static route nor the nginx site files in `deploy/`), so unless something in front of the app does, a browser downloads the larger number. The sign-in page loads the same five files as before and is 3,070 bytes larger (267,167 bytes became 270,237).
+
+### What the scripts stopped doing
+
+Counted in the fake DOM the tests use, which lays nothing out and measures no time: these are amounts of work, not milliseconds. The "before" numbers were counted on `main` when each change was made; `web/tests/ui-performance-budgets.test.cjs` holds the activity log and the replay to a budget.
+
+| What | Before | After |
+| --- | --- | --- |
+| Activity log, one agent streaming 2,000 chunks of 20 characters: times the log's text is read back | 6,001 | 2 |
+| The same stream: characters read back | 120,068,008 | 16 |
+| Replaying a 500-event finding triage: rebuilds of the run summary | 500 | 1 |
+| The same replay: reads of the log's height, each of which a browser answers with a layout | 572 | 1 |
+| Selecting a node in a 300-node attack chain: searches over the chain's edges | 301 | 2 |
+
 ## Add a benchmark
 
 Add one entry to `BENCHES` in `web/scripts/bench.cjs` or `scripts/bench.py`; the server hot-path entries (`rbac-*`, `intel-overview*`, `agent-tools-*`) live in `web/scripts/bench-hot-paths.cjs`. Each entry has a name, a unit, a one-line description and a run function that returns `summarize(...)`. Benchmarks must not call a model, a scanner or the network, and must use the private home they are given.
