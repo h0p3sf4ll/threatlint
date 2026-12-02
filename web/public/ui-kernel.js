@@ -130,12 +130,15 @@
     // h6 the same way); big, which the browser draws larger than its parent, so a nested run
     // blows a sentence up to the browser's largest size (60 deep drew text 10,000px high); nobr,
     // whose line never wraps, so a finding card cuts it off; role (an alert, a dialog or a button
-    // to assistive technology), inert (hidden from assistive technology and from find in page)
-    // and tabindex (a place in the page's focus order ahead of its controls). A forbidden
-    // element's text stays, except a template's, an audio's and a video's, which DOMPurify drops
-    // with them and the browser never showed (a media element's text is fallback content). marked
-    // writes none of them, and every other element and attribute the html profile keeps is
-    // reviewed in ui-markdown-attributes.test.cjs (KEPT_UNWRITTEN_TAGS, KEPT_ATTRIBUTES).
+    // to assistive technology), inert (hidden from assistive technology and from find in page) and
+    // tabindex (a place in the page's focus order ahead of its controls); size, height, width and
+    // border, because an hr, a table or a cell made millions of pixels tall or wide pushes
+    // everything after it out of reach (width goes with them for hr; on a cell or a column the
+    // table's own scroll box holds it). A forbidden element's text stays, except a template's, an
+    // audio's and a video's, which DOMPurify drops with them and the browser never showed (a media
+    // element's text is fallback content). marked writes none of them, and every other element and
+    // attribute the html profile keeps is reviewed in ui-markdown-attributes.test.cjs
+    // (KEPT_UNWRITTEN_TAGS, KEPT_ATTRIBUTES).
     // SANITIZE_NAMED_PROPS prefixes every id and name with
     // user-content-, so untrusted text never takes an id the page's scripts look up, nor a name a
     // document, form or window property answers to (marked itself writes neither). An attribute
@@ -199,6 +202,10 @@
           'role',
           'inert',
           'tabindex',
+          'size',
+          'height',
+          'width',
+          'border',
         ],
         ALLOW_ARIA_ATTR: false,
         ALLOW_DATA_ATTR: false,

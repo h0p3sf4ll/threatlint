@@ -567,11 +567,10 @@ const KEPT_ATTRIBUTES = {
     ...['autocapitalize', 'enterkeyhint', 'exportparts', 'inputmode', 'part', 'slot', 'spellcheck'],
   ],
   'an area works only through an img usemap, and img is forbidden': ['coords', 'shape'],
-  'lays out a table, a list or a rule in the flow: a table scrolls inside .markdown (display block, overflow auto), so a wide or unwrapped cell is scrolled to, not cut off; a value or reversed only numbers a list':
+  'lays out a table, a list or a rule in the flow without sizing it (size, height, width and border are forbidden): a table scrolls inside .markdown (display block, overflow auto), so padded, spaced, spanning or unwrapped cells are scrolled to, not cut off; a value or reversed only numbers a list':
     [
-      ...['border', 'cellpadding', 'cellspacing', 'clear', 'colspan', 'height', 'noshade'],
-      ...['nowrap', 'reversed', 'rowspan', 'scope', 'size', 'span', 'summary', 'valign', 'value'],
-      'width',
+      ...['cellpadding', 'cellspacing', 'clear', 'colspan', 'noshade', 'nowrap', 'reversed'],
+      ...['rowspan', 'scope', 'span', 'summary', 'valign', 'value'],
     ],
   'the language or direction of text: dir reorders a line as a bidi character in the text would, and hides nothing':
     ['dir', 'lang', 'translate'],
@@ -663,10 +662,10 @@ const SIZING_ROWS = [
     'width',
   ],
 ];
-// Defect, pinned as it is today: whether each row's attribute reaches the DOM, in each entry
-// point. DOMPurify's html profile keeps size, height, width and border, and the kernel forbids
-// none of them.
-const SIZING_KEPT = { renderReportMarkdown: true, renderChatMarkdown: true };
+// Whether each row's attribute reaches the DOM, in each entry point: never. DOMPurify's html
+// profile keeps size, height, width and border, and the kernel forbids all four; the element and
+// its text stay. Before, every row kept its attribute.
+const SIZING_KEPT = { renderReportMarkdown: false, renderChatMarkdown: false };
 
 // A GFM table with aligned columns: marked writes align on its cells, which stays, and the table
 // renders byte for byte as written here.
@@ -691,7 +690,7 @@ const ALIGNED_MARKUP = [
 
 describe('Feature: untrusted Markdown that sizes a rule, a table or a cell', () => {
   for (const entry of ENTRIES) {
-    it(`Scenario: Defect, pinned as it is today: Given a size, height, width or border attribute on an hr, a table, a row, a cell or a column, when ${entry} renders it, then the attribute reaches the DOM exactly as SIZING_KEPT says, and the element and the table's text stay`, () => {
+    it(`Scenario: Given a size, height, width or border attribute on an hr, a table, a row, a cell or a column, when ${entry} renders it, then the attribute reaches the DOM exactly as SIZING_KEPT says, and the element and the table's text stay`, () => {
       const { render } = markdownPage();
       for (const [given, markup, tag, attribute] of SIZING_ROWS) {
         const container = render(entry, markup);
