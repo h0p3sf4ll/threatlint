@@ -367,10 +367,9 @@ returns the parser's normalized href or `''`, and builds nothing.
   reads H2O), and a ruby annotation reads inline after its base text.
   Every other element and attribute the html profile keeps and marked never
   writes is listed, with why it may stay, in `KEPT_UNWRITTEN_TAGS` and
-  `KEPT_ATTRIBUTES`. `data-*` attributes still pass, although page scripts
-  select by some (`[data-go-view]`, `[data-tip]`): the rendering proof finds
-  its Markdown fixture rows by `data-proof-row`, so forbidding them waits on
-  that. Nesting cannot shrink text out of sight: a `code` inside a `code`
+  `KEPT_ATTRIBUTES`. No `data-*` attribute is kept (`ALLOW_DATA_ATTR:
+  false`), since page scripts select by `[data-view]`, `[data-go-view]` and
+  `[data-tip]`. Nesting cannot shrink text out of sight: a `code` inside a `code`
   keeps its parent's size, and `.markdown code`, `h5` and `h6` keep their
   ratio with an 8px floor, under every size honest Markdown has (the test
   works the sizes out from `styles.css` with the CSS reader). Every `id`
@@ -640,7 +639,11 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   fixture markup that is neither https nor an in-page fragment, a class, an id
   or name not prefixed `user-content-`, or a
   `hidden`, `popover`, `open`, `color` or `bgcolor` attribute left on a
-  fixture's marked row, any element of a `tag-*` row (a forbidden element), a
+  fixture row or on any element inside it (the fixtures mark each row with the
+  id `proof-row-<row>`, which the sanitiser renames `user-content-proof-row-<row>`,
+  and the proof finds the rows by that id), any element of a `tag-*` row (a
+  forbidden element), a `small`, `ruby` or `rt` element on or inside a row,
+  text in a `size-*` row whose element computes a font size under 8px, a
   payload that ran, or an
   animation still running. The baseline is never guessed: without
   `--base` or `--base-dir`, or when git cannot read the commit (a shallow CI
