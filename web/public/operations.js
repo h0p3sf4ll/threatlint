@@ -572,30 +572,35 @@
     const [label, variant] = PROVIDER_MARKS[provider] || PROVIDER_MARKS['azure-devops'];
     return el('span', `scm-provider-mark${variant}`, label);
   }
-  // The connect form's optional fields, in the order they are checked and sent. Only the
-  // organization and base-URL fields are reworded per provider; a hidden one keeps the wording of
-  // the provider named by hiddenWording. The email field's label (which holds a hint span), note,
-  // placeholder and required attribute stay as index.html writes them.
+  const HTTPS_SERVER_URL = /^https:\/\/[^\s/?#@]+(?:\/[^\s?#]*)?$/i;
+  // The connect form's optional fields, in the order they are checked and sent, with the request
+  // field each is sent as. Only the organization and base-URL fields are reworded per provider; a
+  // hidden one keeps the wording of the provider named by hiddenWording. The email field's label
+  // (which holds a hint span), note, placeholder and required attribute stay as index.html writes
+  // them.
   const SOURCE_FORM_FIELDS = [
     {
       id: 'scm-organization',
+      body: 'organization',
       container: 'scm-organization-field',
       label: 'scm-organization-label',
       note: 'scm-organization-note',
       hiddenWording: 'azure-devops',
     },
-    { id: 'scm-email', container: 'scm-email-field' },
+    { id: 'scm-email', body: 'email', container: 'scm-email-field' },
     {
       id: 'scm-base-url',
+      body: 'baseUrl',
       container: 'scm-base-url-field',
       label: 'scm-base-url-label',
       note: 'scm-base-url-note',
       hiddenWording: 'bitbucket-server',
     },
   ];
-  // The fields each SCM provider's connect form shows, by element id. A field a provider does not
-  // list is hidden and disabled; mode 'required' sets the required attribute. Which fields are
-  // shown and required follows the server's SOURCE_MANAGER_CAPABILITIES, and
+  // The fields each SCM provider's connect form shows, checks and sends, by element id. A field a
+  // provider does not list is hidden, disabled, never checked and never sent; mode 'required' sets
+  // the required attribute, and an empty 'optional' field is neither checked nor sent. Which fields
+  // are shown and required follows the server's SOURCE_MANAGER_CAPABILITIES, and
   // ui-sources-connect-form-invariants.test.cjs compares the two by value.
   const SOURCE_PROVIDER_FORMS = {
     github: {},
@@ -605,6 +610,8 @@
         label: 'Azure DevOps organization',
         placeholder: 'your-organization',
         note: 'Organization name only, not a URL. For example: your-team.',
+        valid: value => /^[a-z0-9][a-z0-9-]{0,99}$/i.test(value),
+        message: 'Enter an Azure DevOps organization name, not a URL.',
       },
     },
     bitbucket: {
@@ -613,8 +620,14 @@
         label: 'Bitbucket workspace',
         placeholder: 'your-workspace',
         note: 'Workspace ID only, not a URL: the part after bitbucket.org/. For example: your-team.',
+        valid: value => /^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$/i.test(value),
+        message: 'Enter the Bitbucket workspace ID (the part after bitbucket.org/), not a URL.',
       },
-      'scm-email': { mode: 'optional' },
+      'scm-email': {
+        mode: 'optional',
+        valid: value => /^[^\s@:]+@[^\s@]+\.[a-z]{2,}$/i.test(value),
+        message: 'Enter a valid Atlassian account email, or leave it empty for an access token.',
+      },
     },
     'bitbucket-server': {
       'scm-base-url': {
@@ -622,6 +635,8 @@
         label: 'Bitbucket Data Center URL',
         placeholder: 'https://bitbucket.example.com',
         note: 'The https:// address you open Bitbucket at, including any context path such as /bitbucket.',
+        valid: value => HTTPS_SERVER_URL.test(value),
+        message: 'Enter the https:// address of your Bitbucket Data Center server.',
       },
     },
     gitlab: {
@@ -630,12 +645,18 @@
         label: 'GitLab group (optional)',
         placeholder: 'group/subgroup',
         note: 'A group full path such as acme/platform lists only that group and its subgroups. Leave empty for every project you are a member of.',
+        valid: value => value.length <= 255 && !value.includes('..') && GITLAB_GROUP.test(value),
+        message:
+          'Enter a GitLab group full path such as acme/platform, not a URL, or leave it empty.',
       },
       'scm-base-url': {
         mode: 'optional',
         label: 'GitLab URL (optional)',
         placeholder: 'https://gitlab.com',
         note: 'Leave empty for gitlab.com. For GitLab Self-Managed or Dedicated, the https:// address you open GitLab at, including any port or relative URL root such as /gitlab.',
+        valid: value => HTTPS_SERVER_URL.test(value),
+        message:
+          'Enter the https:// address of your GitLab server, or leave it empty for gitlab.com.',
       },
     },
   };
@@ -882,84 +903,28 @@
     if ($('scm-connection-fields').disabled) return;
     const provider = $('scm-provider').value;
     const token = $('scm-token').value.trim();
-    const organization = $('scm-organization').value.trim();
-    const email = $('scm-email').value.trim();
-    const baseUrl = $('scm-base-url').value.trim();
+    const form = SOURCE_PROVIDER_FORMS[provider] || {};
+    // Only the fields this provider lists are read; a stale value in a hidden field is ignored.
+    const fields = SOURCE_FORM_FIELDS.filter(slot => form[slot.id]).map(slot => ({
+      slot,
+      field: form[slot.id],
+      value: $(slot.id).value.trim(),
+    }));
     if (!token) {
       localError(new InputError('Enter a repository-read token.', 'scm-token'), 'scm-status');
       return;
     }
-    if (provider === 'azure-devops' && !/^[a-z0-9][a-z0-9-]{0,99}$/i.test(organization)) {
-      localError(
-        new InputError('Enter an Azure DevOps organization name, not a URL.', 'scm-organization'),
-        'scm-status',
-      );
-      return;
+    for (const { slot, field, value } of fields) {
+      if (!value && field.mode === 'optional') continue;
+      if (!value || !field.valid(value)) {
+        localError(new InputError(field.message, slot.id), 'scm-status');
+        return;
+      }
     }
-    if (
-      provider === 'bitbucket' &&
-      !/^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$/i.test(organization)
-    ) {
-      localError(
-        new InputError(
-          'Enter the Bitbucket workspace ID (the part after bitbucket.org/), not a URL.',
-          'scm-organization',
-        ),
-        'scm-status',
-      );
-      return;
-    }
-    if (provider === 'bitbucket' && email && !/^[^\s@:]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) {
-      localError(
-        new InputError(
-          'Enter a valid Atlassian account email, or leave it empty for an access token.',
-          'scm-email',
-        ),
-        'scm-status',
-      );
-      return;
-    }
-    if (
-      provider === 'bitbucket-server' &&
-      !/^https:\/\/[^\s/?#@]+(?:\/[^\s?#]*)?$/i.test(baseUrl)
-    ) {
-      localError(
-        new InputError(
-          'Enter the https:// address of your Bitbucket Data Center server.',
-          'scm-base-url',
-        ),
-        'scm-status',
-      );
-      return;
-    }
-    if (
-      provider === 'gitlab' &&
-      organization &&
-      (organization.length > 255 || organization.includes('..') || !GITLAB_GROUP.test(organization))
-    ) {
-      localError(
-        new InputError(
-          'Enter a GitLab group full path such as acme/platform, not a URL, or leave it empty.',
-          'scm-organization',
-        ),
-        'scm-status',
-      );
-      return;
-    }
-    if (
-      provider === 'gitlab' &&
-      baseUrl &&
-      !/^https:\/\/[^\s/?#@]+(?:\/[^\s?#]*)?$/i.test(baseUrl)
-    ) {
-      localError(
-        new InputError(
-          'Enter the https:// address of your GitLab server, or leave it empty for gitlab.com.',
-          'scm-base-url',
-        ),
-        'scm-status',
-      );
-      return;
-    }
+    // The request carries provider and token, then each used, non-empty field in form order.
+    const entered = fields
+      .filter(({ value }) => value)
+      .map(({ slot, value }) => [slot.body, value]);
     scm.connecting = true;
     $('scm-token').value = '';
     syncSourceControls();
@@ -967,19 +932,7 @@
     try {
       const payload = await api('/api/scm/connections', {
         method: 'POST',
-        body: {
-          provider,
-          token,
-          ...(provider === 'azure-devops' ||
-          provider === 'bitbucket' ||
-          (provider === 'gitlab' && organization)
-            ? { organization }
-            : {}),
-          ...(provider === 'bitbucket' && email ? { email } : {}),
-          ...(provider === 'bitbucket-server' || (provider === 'gitlab' && baseUrl)
-            ? { baseUrl }
-            : {}),
-        },
+        body: { provider, token, ...Object.fromEntries(entered) },
       });
       const item = connection(payload);
       if (!item) throw new Error('Invalid connection.');
