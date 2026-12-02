@@ -1386,7 +1386,11 @@
         ? repoName(target.repoPath)
         : 'Repository';
   }
-  function finishRun(result) {
+  // The outcomes a run ends with. pipeline_complete's status becomes a pipeline item's class and the
+  // activity label, so a value off this list is shown as an error.
+  const RUN_OUTCOMES = ['complete', 'error', 'cancelled', 'interrupted'];
+  function finishRun(status) {
+    const result = RUN_OUTCOMES.includes(status) ? status : 'error';
     state.running = false;
     for (const id of state.pipeline)
       if (state.statuses[id] === 'running' || state.statuses[id] === 'ready')
