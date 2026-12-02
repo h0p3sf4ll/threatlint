@@ -326,6 +326,23 @@ returns the parser's normalized href or `''`, and builds nothing.
   forbids the media elements and the `background` attribute, which request
   their URLs at load; `web/tests/ui-kernel.test.cjs` lists every URL-bearing
   attribute that still survives the sanitizer and what it can do.
+- Markdown keeps no `class` except the `language-<word>` marked writes on
+  the code element of a fenced block, so untrusted text cannot borrow a
+  stylesheet class (`hidden`, a fixed position, the look of a button).
+  These do the same without a class and are forbidden too: the `hidden`,
+  `popover`, `popovertarget`, `popovertargetaction`, `open`, `color` and
+  `bgcolor` attributes, and the `dialog`, `textarea`, `select`, `datalist`,
+  `option`, `optgroup`, `details`, `summary`, `rp`, `canvas`, `meter`,
+  `progress`, `template`, `marquee` and `font` elements (their text stays,
+  except a template's, which was never shown). Every other element the
+  html profile keeps and marked never writes is listed, with why it may
+  stay, in `KEPT_UNWRITTEN_TAGS`. Every `id` and `name` starts
+  `user-content-` (DOMPurify's `SANITIZE_NAMED_PROPS`), so none takes an id
+  the page's scripts look up, and nothing names a page element by its id:
+  `for` and `headers` are forbidden and `aria-*` is not allowed
+  (`ALLOW_ARIA_ATTR: false`).
+  `web/tests/ui-markdown-attributes.test.cjs` builds its table from the
+  stylesheets, so a new rule joins it.
 - Every place a script sets `href` or `src`, opens a window or moves
   `location` is listed in `URL_SINKS` in
   `web/tests/ui-kernel-architecture.test.cjs` with why its URL is safe.
@@ -453,7 +470,11 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   on any CSP violation, any request that leaves the page's origin, an element
   that runs or embeds content (script, frame, object, embed) the page's own
   HTML does not declare, an `on*` handler or `javascript:` URL from the
-  fixtures, a payload that ran, or an animation still running. The baseline is never guessed: without
+  fixtures, a class, an id or name not prefixed `user-content-`, or a
+  `hidden`, `popover`, `open`, `color` or `bgcolor` attribute left on a
+  fixture's marked row, any element of a `tag-*` row (a forbidden element), a
+  payload that ran, or an
+  animation still running. The baseline is never guessed: without
   `--base` or `--base-dir`, or when git cannot read the commit (a shallow CI
   checkout), it stops with exit 2. `--list` prints its 42 pages, `--widths all`
   uses one width per stylesheet breakpoint band, and `--out <folder>` keeps
@@ -470,7 +491,7 @@ Which proof a change needs:
 | --- | --- |
 | JavaScript reformatted | `npm --prefix web run format:proof` |
 | CSS or HTML reformatted, or Prettier upgraded | `render:proof --base <commit>` must report `SAME`, and the commit names any element not laid out; for a stylesheet, also the static half below (the same rules as the base) |
-| A script split or moved | the fake-DOM suites, then `render:proof --allow-assets "+/new.js"` |
+| A script split or moved | the fake-DOM suites, then `render:proof --allow-assets "+/new.js"` (in Git Bash, prefix the command with `MSYS_NO_PATHCONV=1`, or the `+/path` value is rewritten to a Windows path and refused) |
 | A stylesheet rule removed, or a value replaced by a custom property | both halves: the static half below (no producer for a removed selector, or the tokens expanding back to the base), and `render:proof --base <commit>` reporting `SAME`, for a token with some page rendering each changed rule's state; a custom property added to or dropped from the sheets is named with `--allow-custom-properties "+--new,---old"`, because custom properties inherit and so appear in every element's computed style |
 | A `[behaviour]` commit | quote the difference `render:proof` reports |
 

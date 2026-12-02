@@ -82,7 +82,9 @@
       'Ask about a finding, a file, or a fix… (Enter to send, Shift+Enter for a new line)';
   }
   function message(role, content, extra = '') {
-    const item = el('li', `chat-message ${role}${extra}`);
+    // Only the conversation's two roles name a class; any other role a saved thread holds, none.
+    const known = role === 'user' || role === 'assistant' ? ` ${role}` : '';
+    const item = el('li', `chat-message${known}${extra}`);
     item.append(el('span', 'chat-role', role === 'user' ? 'You' : 'Threatlint'));
     const body = el('div', 'chat-body markdown');
     if (role === 'assistant') markdown(body, content);

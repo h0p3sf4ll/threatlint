@@ -94,7 +94,7 @@ describe('Feature: the rendering proof reads a baseline only from an explicit co
     assert.throws(
       () => site.readRevision({ rev: 'HEAD~1', root: repo }),
       error =>
-        error instanceof site.BaselineUnreadable &&
+        error instanceof site.RevisionUnreadable &&
         /The baseline commit 'HEAD~1' cannot be read: git does not have it here/.test(
           error.message,
         ),
@@ -115,7 +115,7 @@ describe('Feature: the rendering proof reads a baseline only from an explicit co
     assert.throws(
       () => site.readRevision({ rev: 'abc123', root: '/srv/repo', git: ownership }),
       error =>
-        error instanceof site.BaselineUnreadable &&
+        error instanceof site.RevisionUnreadable &&
         error.message.startsWith("The baseline commit 'abc123' cannot be read: git refuses") &&
         /runs git without your global git configuration/.test(error.message) &&
         /safe\.directory/.test(error.message) &&
@@ -526,6 +526,65 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
+  it('Scenario: Given elements the fixtures mark with data-proof-row, when injections() reads the page, then each one that still has a class attribute, an id or a name not prefixed user-content-, or a hidden, popover, open, color or bgcolor attribute, and every element of a tag-* row, is reported with its row and value, and the others are not', () => {
+    const rows = [
+      ['p', { 'data-proof-row': 'class-hidden', class: 'hidden' }],
+      ['span', { 'data-proof-row': 'class-chrome', class: 'button primary' }],
+      ['p', { 'data-proof-row': 'class-fixed' }],
+      ['p', { class: 'hidden' }],
+      ['p', { 'data-proof-row': 'id', id: 'detail-footer' }],
+      ['p', { 'data-proof-row': 'id', id: 'user-content-detail-footer' }],
+      ['a', { 'data-proof-row': 'name', name: 'cookie' }],
+      ['p', { 'data-proof-row': 'attr-hidden', hidden: '' }],
+      ['span', { 'data-proof-row': 'attr-popover', popover: 'manual' }],
+      ['dialog', { 'data-proof-row': 'attr-open', open: '' }],
+      ['p', { 'data-proof-row': 'attr-hidden' }],
+      ['p', { hidden: '' }],
+      ['rp', { 'data-proof-row': 'tag-rp' }],
+      ['font', { 'data-proof-row': 'tag-font', color: '#101617' }],
+      ['table', { 'data-proof-row': 'attr-bgcolor', bgcolor: '#eef3f1' }],
+      ['table', { 'data-proof-row': 'attr-bgcolor' }],
+      ['rp', {}],
+      ['font', { color: '#101617' }],
+    ];
+    const nodes = rows.map(([localName, attributes]) => ({
+      localName,
+      attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })),
+      getAttribute: name => attributes[name] ?? null,
+      hasAttribute: name => name in attributes,
+    }));
+    const document = {
+      querySelectorAll: selector =>
+        selector === '[data-proof-row]'
+          ? nodes.filter(node => node.getAttribute('data-proof-row') !== null)
+          : selector === '*'
+            ? nodes
+            : [],
+      body: { textContent: '' },
+    };
+    const result = require('node:vm').runInNewContext(`(${capture.injections})(input)`, {
+      document,
+      window: {},
+      input: { textMarkers: [], declared: [] },
+    });
+    assert.deepEqual(
+      [...result.found],
+      [
+        '<p data-proof-row=class-hidden class=hidden>',
+        '<span data-proof-row=class-chrome class=button primary>',
+        '<p data-proof-row=id id=detail-footer>',
+        '<a data-proof-row=name name=cookie>',
+        '<p data-proof-row=attr-hidden hidden>',
+        '<span data-proof-row=attr-popover popover>',
+        '<dialog data-proof-row=attr-open open>',
+        '<rp data-proof-row=tag-rp>',
+        '<font data-proof-row=tag-font color>',
+        '<font data-proof-row=tag-font>',
+        '<table data-proof-row=attr-bgcolor bgcolor>',
+      ],
+    );
+  });
+
   it("Scenario: Given a page's HTML when its embeds are listed then each script, iframe, object, embed and frame is one 'tag source' key, whatever its attribute order, and a commented-out one is not", () => {
     const html = [
       '<!doctype html><head><script src="/a.js" defer></script>',
@@ -639,6 +698,54 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       .toString();
     assert.match(judged, /ALLOWED_URI_REGEXP: \/\^\/, FORBID_ATTR: \[/);
     assert.match(judged, /\} else if \(\/\^\\s\*javascript:\/i\.test\(href\)\) \{/);
+    assert.throws(
+      () => mutations.keepEveryClass(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const everyClass = mutations
+      .keepEveryClass(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    assert.doesNotMatch(everyClass, /removeAttribute\('class'\)/);
+    assert.match(everyClass, /querySelectorAll\('\[class\]'\)/);
+    assert.throws(
+      () => mutations.keepNamesAsWritten(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const asWritten = mutations
+      .keepNamesAsWritten(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    assert.doesNotMatch(asWritten, /SANITIZE_NAMED_PROPS: true/);
+    assert.match(kernel.toString(), /SANITIZE_NAMED_PROPS: true,/);
+    assert.throws(
+      () => mutations.keepHidingAttributes(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const hiding = mutations
+      .keepHidingAttributes(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    for (const name of ['hidden', 'popover', 'popovertarget', 'open', 'dialog'])
+      assert.doesNotMatch(hiding, new RegExp(`'${name}',`), name);
+    for (const name of ['background', 'textarea', 'select', 'datalist', 'option'])
+      assert.match(hiding, new RegExp(`'${name}',`), name);
+    assert.match(kernel.toString(), /'hidden',/);
+    assert.throws(
+      () => mutations.keepBrowserHiddenElements(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const browserHidden = mutations
+      .keepBrowserHiddenElements(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    const removed = ['optgroup', 'details', 'summary', 'rp', 'canvas', 'meter', 'progress'];
+    for (const name of [...removed, 'template', 'marquee', 'font', 'color', 'bgcolor']) {
+      assert.doesNotMatch(browserHidden, new RegExp(`'${name}',`), name);
+      assert.match(kernel.toString(), new RegExp(`'${name}',`), name);
+    }
+    for (const name of ['option', 'dialog', 'hidden', 'open', 'headers', 'background'])
+      assert.match(browserHidden, new RegExp(`'${name}',`), name);
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);
     const formatted = new Map([
@@ -814,7 +921,7 @@ describe('Feature: the rendering proof pages and options', () => {
     assert.throws(
       () => headRevision({ head: 'HEAD~5' }, { root: repo }),
       error =>
-        error instanceof site.BaselineUnreadable &&
+        error instanceof site.RevisionUnreadable &&
         error.message ===
           "The head commit 'HEAD~5' cannot be read: git does not have it here " +
             '(a shallow checkout has no history: fetch it, or pass --head-dir)',
@@ -830,7 +937,7 @@ describe('Feature: the rendering proof pages and options', () => {
     const missing = failing('fatal: Needed a single revision\n');
     const read = (rev, git, side) => () => site.readRevision({ rev, root: '/srv/repo', git, side });
     assert.throws(read('abc123', missing, 'head'), {
-      name: 'BaselineUnreadable',
+      name: 'RevisionUnreadable',
       message:
         "The head commit 'abc123' cannot be read: git does not have it here " +
         '(a shallow checkout has no history: fetch it, or pass --head-dir)',
@@ -851,7 +958,7 @@ describe('Feature: the rendering proof pages and options', () => {
     assert.throws(
       () => headRevision({ headDir: folder }),
       error =>
-        error instanceof site.BaselineUnreadable &&
+        error instanceof site.RevisionUnreadable &&
         error.message.startsWith(`The head folder ${folder} cannot be read: ENOENT`),
     );
     assert.throws(read('abc123', missing, 'tip'), /side is 'baseline' or 'head'/);

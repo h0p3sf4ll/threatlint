@@ -172,8 +172,8 @@ describe('Feature: AVIT record links in the false-positive run view', () => {
     },
   );
 
-  // Pinned as it is today: a protocol-relative or slash-backslash record URL resolves against the
-  // instance to another host, which the any-host rule above then accepts.
+  // A relative record URL must stay on the instance: a protocol-relative or slash-backslash one,
+  // in any spelling the URL parser reads as a host, is refused. Absolute URLs keep the rule above.
   it(
     'Scenario: Given every row of the hostile-URL table as the record URL of an item event ' +
       'with the instance set, when linked, then the AVIT links to exactly the href the avit ' +
@@ -198,6 +198,48 @@ describe('Feature: AVIT record links in the false-positive run view', () => {
         assert.equal(id.getAttribute('href'), row.avit, row.name);
         assert.equal(id.rel, 'noopener noreferrer', row.name);
       }
+    },
+  );
+
+  // The fix pull request link parses its URL with no base, so a relative value never resolves.
+  it(
+    'Scenario: Given every string row of the hostile-URL table that is not itself an absolute ' +
+      'URL as the fix pull request URL of an item, when it is rendered, then no link is built',
+    () => {
+      const relative = rowsFor('avit').filter(row => {
+        if (typeof row.value !== 'string') return false;
+        try {
+          new URL(row.value);
+          return false;
+        } catch {
+          return true;
+        }
+      });
+      assert.ok(relative.length >= 10, 'the table holds relative spellings');
+      for (const row of relative) {
+        const view = runView(AVIT_INSTANCE);
+        view.run.start({ avits: ['AVIT0000001'], sctasks: [] });
+        view.run.handle({
+          type: 'avit_item',
+          avit: 'AVIT0000001',
+          stage: 'fix-pr',
+          target: { scm: 'github', web_url: 'https://github.com/acme/app' },
+          pullRequest: { status: 'created', url: row.value },
+        });
+        const actions = view.cardOf('AVIT0000001').querySelector('.avit-actions');
+        assert.equal(actions.querySelector('a'), null, row.name);
+      }
+      const view = runView(AVIT_INSTANCE);
+      view.run.start({ avits: ['AVIT0000001'], sctasks: [] });
+      view.run.handle({
+        type: 'avit_item',
+        avit: 'AVIT0000001',
+        stage: 'fix-pr',
+        target: { scm: 'github', web_url: 'https://github.com/acme/app' },
+        pullRequest: { status: 'created', url: 'https://github.com/acme/app/pull/7' },
+      });
+      const link = view.cardOf('AVIT0000001').querySelector('.avit-actions a');
+      assert.equal(link.href, 'https://github.com/acme/app/pull/7', 'the control builds a link');
     },
   );
 });
@@ -512,6 +554,49 @@ describe('Feature: Metrics, Learn and help render server text as text', () => {
       for (const id of ['dashboard-select', 'dashboard-grid', 'metrics-tracker-cards']) {
         assert.equal(noMarkup($(id)), true, id);
       }
+    },
+  );
+});
+
+// The class each dashboard widget gets from the size saved with it, by that size. The editor
+// offers 1, 2 and 4; a widget without a size is medium.
+const WIDGET_CLASSES = {
+  1: 'panel dashboard-widget size-1 is-kpi',
+  2: 'panel dashboard-widget size-2 is-kpi',
+  4: 'panel dashboard-widget size-4 is-kpi',
+  none: 'panel dashboard-widget size-2 is-kpi',
+  // Any other saved size names no size class (size-3 had no rule, so it looks the same).
+  3: 'panel dashboard-widget is-kpi',
+  '2 hidden': 'panel dashboard-widget is-kpi',
+};
+
+describe('Feature: a dashboard widget takes its class from its saved size', () => {
+  it(
+    'Scenario: Given a saved dashboard whose widgets carry each size of WIDGET_CLASSES, when ' +
+      'Metrics renders it, then each widget has exactly the class the table holds',
+    async () => {
+      const sizes = Object.keys(WIDGET_CLASSES);
+      const widgets = sizes.map(size => ({
+        id: `w-${size}`,
+        title: `widget ${size}`,
+        chart: 'kpi',
+        metric: 'findings',
+        ...(size === 'none' ? {} : { size: /^\d$/.test(size) ? Number(size) : size }),
+      }));
+      const routes = { ...HOSTILE_METRICS, '/api/dashboards': [{ id: 'd', name: 'D', widgets }] };
+      const page = metrics({ routes, Element: HelpAwareElement });
+      page.window.ThreatlintCharts = { render() {}, table() {} };
+      page.ready();
+      await until(() => page.document.getElementById('help-topics').children.length > 0);
+      page.document.dispatchEvent(
+        new DetailEvent('threatlint:view', { detail: { view: 'metrics' } }),
+      );
+      const grid = page.document.getElementById('dashboard-grid');
+      await until(() => grid.children.length === sizes.length);
+      const classes = Object.fromEntries(
+        grid.children.map(card => [card.querySelector('h3').textContent.slice(7), card.className]),
+      );
+      assert.deepEqual(classes, WIDGET_CLASSES);
     },
   );
 });

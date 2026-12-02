@@ -756,9 +756,12 @@
     const tooltip = $('chart-tooltip');
     await Promise.all(
       current.widgets.map(async widget => {
+        // Only a size the editor offers names a class; a saved dashboard may hold anything.
+        const size = String(widget.size || 2);
+        const sized = ['1', '2', '4'].includes(size) ? ` size-${size}` : '';
         const card = el(
           'section',
-          `panel dashboard-widget size-${widget.size || 2}${widget.chart === 'kpi' ? ' is-kpi' : ''}`,
+          `panel dashboard-widget${sized}${widget.chart === 'kpi' ? ' is-kpi' : ''}`,
         );
         const head = el('div', 'widget-head');
         head.append(el('h3', '', widget.title));

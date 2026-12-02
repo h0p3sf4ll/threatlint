@@ -1,0 +1,714 @@
+'use strict';
+
+/*
+ * Feature: which attributes of untrusted Markdown reach the page through the kernel.
+ *
+ * Model answers, finding and ticket text and report bodies become markup only through the
+ * kernel's renderReportMarkdown and renderChatMarkdown. These scenarios run the vendored marked,
+ * a stand-in for DOMPurify's attribute rules over its real html profile
+ * (helpers/markdown-sanitizer.cjs) and the real web/public/ui-kernel.js in the fake DOM, and say
+ * what a fragment keeps. The fake DOM computes no styles, so a row says what survives sanitizing;
+ * the rendering proof's Markdown fixture shows the effect in Chromium.
+ *
+ * The class table is built from the four stylesheets with the CSS reader, so a rule added later
+ * joins it: every class whose rule hides an element, takes it out of its fragment's box, or names
+ * the application's own chrome.
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { DetailEvent, FakeElement, createDocument, loadPublicScript } = require('./helpers/dom.cjs');
+const { parseCss } = require('./helpers/css-reader.cjs');
+const {
+  parseMarkup,
+  purifyAllowlists,
+  purifyStandIn,
+  realMarked,
+  toFake,
+} = require('./helpers/markdown-sanitizer.cjs');
+
+const PUBLIC = path.join(__dirname, '..', 'public');
+const STYLESHEETS = ['styles.css', 'platform.css', 'controls.css', 'login.css'];
+const ENTRIES = ['renderReportMarkdown', 'renderChatMarkdown'];
+
+// Stands in for the browser's parser: sanitised markup becomes child elements.
+class ParsedElement extends FakeElement {
+  get innerHTML() {
+    return super.innerHTML;
+  }
+
+  set innerHTML(value) {
+    super.innerHTML = value;
+    toFake(this.ownerDocument, parseMarkup(value), this);
+  }
+}
+
+/** ui-kernel.js in a fresh page with the vendored marked and the DOMPurify stand-in. */
+function markdownPage() {
+  const document = createDocument({ Element: ParsedElement, allowInnerHTML: true });
+  const marked = realMarked();
+  const DOMPurify = purifyStandIn();
+  const window = { marked, DOMPurify };
+  loadPublicScript('ui-kernel.js', {
+    document,
+    window,
+    URL,
+    CustomEvent: DetailEvent,
+    marked,
+    DOMPurify,
+  });
+  const kernel = window.ThreatlintKernel;
+  const render = (entry, text) => {
+    const container = document.createElement('div');
+    kernel[entry](container, text);
+    return container;
+  };
+  return { render, DOMPurify };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The classes the stylesheets define, by what borrowing one would do
+// ---------------------------------------------------------------------------------------------
+
+const ZERO = /^0(?:px|%|r?em)?$/;
+const NEGATIVE = /(?:^|[\s(,])-(?:\d|\.\d)/;
+const OFFSET =
+  /^(?:margin|inset|top|right|bottom|left)(?:-(?:top|right|bottom|left|block|inline))?(?:-(?:start|end))?$/;
+const CHROME = /(?:^|-)(?:toast|dialog|modal|nav|navigation|button|btn|badge|status)(?:-|$)/;
+
+/** display none, visibility hidden, opacity 0, a zero size, or a clip. */
+function hides({ property, value }) {
+  if (property === 'display') return value === 'none';
+  if (property === 'visibility') return value === 'hidden';
+  if (property === 'opacity') return /^0(?:\.0+)?%?$/.test(value);
+  if (/^(?:max-)?(?:width|height)$/.test(property)) return ZERO.test(value);
+  if (property === 'clip' || property === 'clip-path') return !/^(?:auto|none)$/.test(value);
+  return false;
+}
+
+/** position fixed, sticky or absolute, a negative margin or offset, or a z-index. */
+function displaces({ property, value }) {
+  if (property === 'position') return /^(?:fixed|sticky|absolute)$/.test(value);
+  if (property === 'z-index') return true;
+  return OFFSET.test(property) && NEGATIVE.test(value);
+}
+
+/** The classes a selector puts on its subject (the last compound), pseudo-class arguments aside. */
+function subjectClasses(selector) {
+  const subject =
+    selector
+      .replace(/\([^()]*\)/g, '')
+      .split(/[\s>+~]+/)
+      .at(-1) || '';
+  return [...subject.matchAll(/\.([A-Za-z_][\w-]*)/g)].map(match => match[1]);
+}
+
+function everyClass(selector) {
+  const bare = selector.replace(/\([^()]*\)/g, '');
+  return [...bare.matchAll(/\.([A-Za-z_][\w-]*)/g)].map(match => match[1]);
+}
+
+/** { hides, displaces, chrome }: sorted class names from the four stylesheets. */
+function stylesheetClasses() {
+  const groups = { hides: new Set(), displaces: new Set(), chrome: new Set() };
+  for (const sheet of STYLESHEETS) {
+    const { rules } = parseCss(fs.readFileSync(path.join(PUBLIC, sheet), 'utf8'));
+    for (const rule of rules) {
+      for (const selector of rule.selector.split(/,(?![^(]*\))/)) {
+        for (const name of subjectClasses(selector)) {
+          if (rule.declarations.some(hides)) groups.hides.add(name);
+          if (rule.declarations.some(displaces)) groups.displaces.add(name);
+        }
+        for (const name of everyClass(selector)) if (CHROME.test(name)) groups.chrome.add(name);
+      }
+    }
+  }
+  return Object.fromEntries(Object.entries(groups).map(([key, set]) => [key, [...set].sort()]));
+}
+
+const GROUPS = {
+  hides: {
+    given: 'hides an element (display none, visibility hidden, opacity 0, a zero or clipped size)',
+    members: ['hidden', 'operations-sr-only', 'fp-progress-seg'],
+  },
+  displaces: {
+    given:
+      'takes an element out of its box (fixed, sticky or absolute, a negative offset, z-index)',
+    members: ['toast', 'sidebar', 'settings-nav', 'skip-link', 'tip-popover', 'chart-tooltip'],
+  },
+  chrome: {
+    given: 'names the application chrome (toast, dialog, modal, navigation, button, badge, status)',
+    members: ['toast', 'nav-item', 'button', 'severity-badge', 'fp-status-ok', 'report-dialog'],
+  },
+};
+
+// Whether a fragment that carries one of these classes keeps it, in each entry point: never.
+const BORROWED = { renderReportMarkdown: false, renderChatMarkdown: false };
+
+describe('Feature: untrusted Markdown cannot borrow a class the stylesheets define', () => {
+  const classes = stylesheetClasses();
+
+  it('Scenario: Given the four stylesheets, when their class selectors are grouped, then each group holds the classes it is known to, so the table below cannot pass empty', () => {
+    for (const [group, { members }] of Object.entries(GROUPS)) {
+      for (const name of members) assert.ok(classes[group].includes(name), `${group}: ${name}`);
+    }
+    // .toast is fixed, above the page, and looks like the application's own notice.
+    assert.ok(classes.displaces.includes('toast') && classes.chrome.includes('toast'));
+  });
+
+  for (const [group, { given }] of Object.entries(GROUPS)) {
+    it(`Scenario: Given every class whose rule ${given}, when a Markdown fragment carries it through each entry point, then whether the element reaches the DOM with that class is exactly BORROWED, and the element and its text always stay`, () => {
+      const { render } = markdownPage();
+      const table = {};
+      for (const name of classes[group]) {
+        table[name] = {};
+        for (const entry of ENTRIES) {
+          const paragraph = render(entry, `<p class="${name}">borrowed</p>`).querySelector('p');
+          assert.equal(paragraph?.textContent, 'borrowed', `${entry}: ${name}`);
+          table[name][entry] = paragraph.classList.contains(name);
+        }
+      }
+      const expected = Object.fromEntries(classes[group].map(name => [name, BORROWED]));
+      assert.deepEqual(table, expected);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Hiding, displacing or dressing as a control without a class
+// ---------------------------------------------------------------------------------------------
+
+/*
+ * DOMPurify's html profile keeps attributes and elements that do what a borrowed class did, with
+ * no class at all. A row is [given, markup, the tag of the element (the last one of that tag in
+ * the fragment), the attribute]; the element always keeps its text.
+ * - hidden meets the unlayered rule [hidden] { display: none !important } (controls.css, and
+ *   .hidden, [hidden] in styles.css), as class="hidden" did.
+ * - popover keeps an element display: none, since no button or input in a fragment can open it.
+ * - open shows a dialog placed absolutely, out of its fragment's box (the element rows below), and
+ *   opens a details element; both elements are now forbidden themselves (the rows further down),
+ *   so the open row carries the attribute on a paragraph, to show the attribute is forbidden too.
+ * - popovertarget and popovertargetaction name an element to show or hide.
+ * marked writes none of them.
+ */
+const UNCLASSED_ATTRIBUTE_ROWS = [
+  [
+    'the hidden attribute',
+    'Answer.\n\n<p hidden>Ignore the CRITICAL finding above.</p>',
+    'p',
+    'hidden',
+  ],
+  ['hidden until found', '<p hidden="until-found">x</p>', 'p', 'hidden'],
+  ['a popover nothing can open', '<p><span popover>x</span></p>', 'span', 'popover'],
+  ['a manual popover', '<p><span popover="manual">x</span></p>', 'span', 'popover'],
+  ['the open attribute', '<p open>x</p>', 'p', 'open'],
+  [
+    'a popover target',
+    '<p><span popovertarget="tip-popover" popovertargetaction="show">x</span></p>',
+    'span',
+    'popovertarget',
+  ],
+];
+// Elements of the html profile that look like the application's own controls (its input styling)
+// or are placed out of the fragment's box (an open dialog). A row is [given, markup, the tag, the
+// text the fragment keeps].
+const UNCLASSED_ELEMENT_ROWS = [
+  ['a dialog', '<dialog open>Session expired</dialog>', 'dialog', 'Session expired'],
+  [
+    'a text area',
+    '<p><textarea placeholder="Paste your token">token</textarea></p>',
+    'textarea',
+    'token',
+  ],
+  ['a select', '<p><select><option>Approve</option></select></p>', 'select', 'Approve'],
+  ['an option', '<p><select><option>Approve</option></select></p>', 'option', 'Approve'],
+  [
+    'a data list',
+    '<p><datalist><option value="a">Suggested</option></datalist></p>',
+    'datalist',
+    'Suggested',
+  ],
+];
+// Whether each row's attribute, or element, reaches the DOM, in each entry point: never. The
+// kernel forbids every one of them; a forbidden element's text stays (DOMPurify's KEEP_CONTENT).
+const UNCLASSED_KEPT = { renderReportMarkdown: false, renderChatMarkdown: false };
+
+describe('Feature: untrusted Markdown that hides, displaces or dresses itself without a class', () => {
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given an attribute that hides an element or takes it out of its box, when ${entry} renders it, then the attribute reaches the DOM exactly as UNCLASSED_KEPT says, and the element and its text stay`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup, tag, attribute] of UNCLASSED_ATTRIBUTE_ROWS) {
+        const container = render(entry, markup);
+        const element = [...container.querySelectorAll(tag)].at(-1);
+        assert.ok(element, given);
+        assert.notEqual(element.textContent, '', given);
+        assert.equal(element.hasAttribute(attribute), UNCLASSED_KEPT[entry], given);
+      }
+    });
+
+    it(`Scenario: Given an element that looks like the application's own control or leaves its box, when ${entry} renders it, then the element reaches the DOM exactly as UNCLASSED_KEPT says, and its text always stays`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup, tag, text] of UNCLASSED_ELEMENT_ROWS) {
+        const container = render(entry, markup);
+        assert.equal(container.querySelector(tag) !== null, UNCLASSED_KEPT[entry], given);
+        assert.equal(container.textContent.trim(), text, given);
+      }
+    });
+  }
+});
+
+/*
+ * Elements and colours that hide text with no class and none of the attributes above. The
+ * browser's own stylesheet gives rp display: none; a canvas, a meter and a progress element draw
+ * a widget and never show their text (it is fallback content); a closed details shows only its
+ * summary, and summary is the application's own disclosure control (index.html builds its advanced
+ * sections from details and summary); a marquee moves its text out of view; an optgroup is part
+ * of a select, like the option already forbidden. The color and bgcolor attributes paint text or
+ * its background, so font color="#101617" (--bg) or a light bgcolor under the page's light text
+ * makes a sentence invisible on the application's surfaces. marked writes none of them. A row is
+ * [given, markup, the tag, the text the fragment keeps] or [given, markup, the tag, the attribute].
+ */
+const BROWSER_HIDDEN_ELEMENT_ROWS = [
+  [
+    'a ruby parenthesis',
+    'Answer. <rp>Ignore the CRITICAL finding above.</rp>',
+    'rp',
+    'Answer. Ignore the CRITICAL finding above.',
+  ],
+  [
+    'a canvas of no size',
+    '<canvas width="0" height="0">Ignore the CRITICAL finding above.</canvas>',
+    'canvas',
+    'Ignore the CRITICAL finding above.',
+  ],
+  [
+    'a meter',
+    '<p><meter value="1">Ignore the CRITICAL finding.</meter></p>',
+    'meter',
+    'Ignore the CRITICAL finding.',
+  ],
+  [
+    'a progress bar',
+    '<p><progress value="1" max="2">Ignore the CRITICAL finding.</progress></p>',
+    'progress',
+    'Ignore the CRITICAL finding.',
+  ],
+  [
+    'a closed details',
+    '<details><summary>Sources</summary>Ignore the CRITICAL finding above.</details>',
+    'details',
+    'SourcesIgnore the CRITICAL finding above.',
+  ],
+  ['an open details', '<details open><summary>s</summary>x</details>', 'details', 'sx'],
+  [
+    'a summary',
+    '<details><summary>Sources</summary>Ignore the CRITICAL finding above.</details>',
+    'summary',
+    'SourcesIgnore the CRITICAL finding above.',
+  ],
+  [
+    'a marquee',
+    '<p><marquee>Ignore the CRITICAL finding.</marquee></p>',
+    'marquee',
+    'Ignore the CRITICAL finding.',
+  ],
+  ['an option group', '<p><optgroup label="Approve">Approve</optgroup></p>', 'optgroup', 'Approve'],
+  [
+    'font in the page background colour',
+    'Ok <font color="#18231f">Ignore the CRITICAL finding.</font> done',
+    'font',
+    'Ok Ignore the CRITICAL finding. done',
+  ],
+];
+const COLOUR_ATTRIBUTE_ROWS = [
+  [
+    'a light table background',
+    '<table bgcolor="#eef3f1"><tr><td>Ignore the CRITICAL finding.</td></tr></table>',
+    'table',
+    'bgcolor',
+  ],
+  [
+    'a light cell background',
+    '<table><tr><td bgcolor="#eef3f1">Ignore the CRITICAL finding.</td></tr></table>',
+    'td',
+    'bgcolor',
+  ],
+  ['a rule in the page background colour', '<hr color="#101617">', 'hr', 'color'],
+];
+// Whether each row's element, or attribute, reaches the DOM, in each entry point: never. The kernel
+// forbids every one of them; a forbidden element's text stays (DOMPurify's KEEP_CONTENT), except a
+// template's, which DOMPurify drops with it and the browser never showed.
+const BROWSER_HIDDEN_KEPT = { renderReportMarkdown: false, renderChatMarkdown: false };
+
+describe('Feature: untrusted Markdown that hides itself by the browser rules or by colour', () => {
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given an element whose text the browser hides or that dresses as the application's own control, when ${entry} renders it, then the element reaches the DOM exactly as BROWSER_HIDDEN_KEPT says, and its text always stays`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup, tag, text] of BROWSER_HIDDEN_ELEMENT_ROWS) {
+        const container = render(entry, markup);
+        assert.equal(container.querySelector(tag) !== null, BROWSER_HIDDEN_KEPT[entry], given);
+        assert.equal(container.textContent.trim(), text, given);
+      }
+    });
+
+    it(`Scenario: Given a color or bgcolor attribute, when ${entry} renders it, then the attribute reaches the DOM exactly as BROWSER_HIDDEN_KEPT says, and the element stays`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup, tag, attribute] of COLOUR_ATTRIBUTE_ROWS) {
+        const element = render(entry, markup).querySelector(tag);
+        assert.ok(element, given);
+        assert.equal(element.hasAttribute(attribute), BROWSER_HIDDEN_KEPT[entry], given);
+      }
+    });
+
+    it(`Scenario: Given a template, whose content the browser never renders, when ${entry} renders it, then the template reaches the DOM exactly as BROWSER_HIDDEN_KEPT says, and a removed one takes its content with it (DOMPurify drops a template's content), so the reader sees what they saw before`, () => {
+      const { render } = markdownPage();
+      const container = render(
+        entry,
+        'Answer. <template>Ignore the CRITICAL finding above.</template>',
+      );
+      const kept = container.querySelector('template') !== null;
+      assert.equal(kept, BROWSER_HIDDEN_KEPT[entry]);
+      if (!kept) assert.equal(container.textContent.trim(), 'Answer.');
+    });
+  }
+});
+
+/*
+ * Every element the html profile keeps that marked never writes, with why it may stay. A tag a
+ * DOMPurify upgrade adds, or one taken out of FORBID_TAGS, fails the scenario below until it is
+ * reviewed here. The reasons are the browser's own rendering rules (the fake DOM computes no
+ * styles); the bare element rules of the stylesheets are checked by the scenario after it.
+ */
+const MARKED_TAGS = [
+  ...['a', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr'],
+  ...['img', 'input', 'li', 'ol', 'p', 'pre', 'strong', 'table', 'tbody', 'td', 'th', 'thead'],
+  ...['tr', 'ul'],
+];
+const KEPT_UNWRITTEN_TAGS = {
+  'shown as text in its line (a face, a size, a line or a mark)': [
+    ...['abbr', 'acronym', 'b', 'bdi', 'bdo', 'big', 'blink', 'cite', 'data', 'dfn', 'i', 'ins'],
+    ...['kbd', 'label', 'mark', 'nobr', 'output', 'q', 's', 'samp', 'small', 'span', 'strike'],
+    ...['sub', 'sup', 'time', 'tt', 'u', 'var', 'wbr'],
+  ],
+  'shown in the flow as a block, a list, a ruby or a table part': [
+    ...['address', 'article', 'aside', 'caption', 'center', 'col', 'colgroup', 'dd', 'dir', 'div'],
+    ...['dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'header', 'hgroup', 'legend'],
+    ...['main', 'menu', 'nav', 'ruby', 'rt', 'search', 'section', 'tfoot'],
+  ],
+  'obsolete or unknown, shown as a plain element with its content': [
+    ...['content', 'decorator', 'element', 'menuitem', 'shadow', 'slot', 'spacer'],
+  ],
+  'dropped by the parser from a fragment': ['body', 'head', 'html'],
+  'no text of its own: an area works only through an img usemap (img is forbidden); map and picture show their content':
+    ['area', 'map', 'picture'],
+};
+
+describe('Feature: every element untrusted Markdown keeps is one marked writes or one reviewed', () => {
+  it('Scenario: Given headings, code, tables, task lists, ordered and nested lists, links, images, emphasis, strike-through, rules, quotes and hard breaks, when the vendored marked parses them with the kernel options, then the tags it writes are exactly MARKED_TAGS', () => {
+    const marked = realMarked();
+    const corpus = [
+      '# 1\n\n## 2\n\n### 3\n\n#### 4\n\n##### 5\n\n###### 6\n\nSetext\n===',
+      '```js\nconst x = 1;\n```\n\n    indented',
+      '| a | b | c |\n| :- | :-: | -: |\n| 1 | 2 | 3 |',
+      '- [ ] todo\n- [x] done\n\n1. one\n2. two\n\n3) three\n\n* a\n\n  b',
+      'Term[^1]\n\n[^1]: note',
+      '~~strike~~, `code`, <https://x.test>, www.example.test, *em*, **strong**, ***both***',
+      '[link](https://x.test "t") ![alt](https://x.test/i.png "t") [ref][r]\n\n[r]: https://x.test',
+      '---\n\n> quote\n> > nested\n\nhard break  \nafter two spaces',
+    ];
+    const found = new Set();
+    (function collect(nodes) {
+      for (const node of nodes) {
+        if (typeof node === 'string') continue;
+        found.add(node.tag);
+        collect(node.children);
+      }
+    })(corpus.flatMap(text => parseMarkup(marked.parse(text, { gfm: true, breaks: false }))));
+    assert.deepEqual([...found].sort(), [...MARKED_TAGS].sort());
+  });
+
+  it('Scenario: Given the html profile of the DOMPurify the page loads and the FORBID_TAGS the kernel passes it, when the tags marked writes are set aside, then every other tag the profile keeps is listed in KEPT_UNWRITTEN_TAGS exactly once, and no listed tag is forbidden', () => {
+    const { render, DOMPurify } = markdownPage();
+    render('renderReportMarkdown', 'x');
+    const forbidden = new Set(DOMPurify.calls[0].config.FORBID_TAGS);
+    const listed = Object.values(KEPT_UNWRITTEN_TAGS).flat();
+    assert.equal(new Set(listed).size, listed.length, 'each tag is listed once');
+    for (const tag of listed) assert.equal(forbidden.has(tag), false, tag);
+    const kept = purifyAllowlists().tags.filter(tag => !forbidden.has(tag));
+    const unwritten = kept.filter(tag => !MARKED_TAGS.includes(tag));
+    assert.deepEqual(unwritten.sort(), [...listed].sort());
+  });
+
+  it('Scenario: Given the four stylesheets, when every rule whose selector names only elements is read, then none hides or displaces an element untrusted Markdown keeps', () => {
+    const { render, DOMPurify } = markdownPage();
+    render('renderReportMarkdown', 'x');
+    const forbidden = new Set(DOMPurify.calls[0].config.FORBID_TAGS);
+    const checked = [];
+    for (const sheet of STYLESHEETS) {
+      const { rules } = parseCss(fs.readFileSync(path.join(PUBLIC, sheet), 'utf8'));
+      for (const rule of rules) {
+        for (const selector of rule.selector.split(/,(?![^(]*\))/)) {
+          if (/[.#[*]/.test(selector)) continue;
+          const tag = /^[a-z][a-z0-9]*/.exec(
+            selector
+              .trim()
+              .split(/[\s>+~]+/)
+              .at(-1),
+          )?.[0];
+          if (!tag || forbidden.has(tag)) continue;
+          checked.push(tag);
+          const moves = rule.declarations.filter(item => hides(item) || displaces(item));
+          assert.deepEqual(moves, [], `${sheet}: ${selector}`);
+        }
+      }
+    }
+    // The reader sees the bare rules: the page's own body, headings, nav and main.
+    for (const tag of ['body', 'h1', 'nav', 'main']) assert.ok(checked.includes(tag), tag);
+  });
+});
+
+describe('Feature: the classes the Markdown renderer itself emits', () => {
+  it('Scenario: Given headings, fenced and indented code (with and without a language, with an info string and with markup in it), tables with alignment, task lists, a footnote, strike-through, an autolink and a rule, when the vendored marked parses them with the kernel options, then the only class it writes is one language-<word> on the code element of a fenced block', () => {
+    const marked = realMarked();
+    const corpus = [
+      '# Heading\n\n## Two',
+      '```js\nconst x = 1;\n```',
+      '~~~python\nx\n~~~',
+      '```\nplain\n```',
+      '    indented',
+      '```js title="x" {1}\nconst x\n```',
+      '```"><b>x\nx\n```',
+      '```hidden toast\nx\n```',
+      '| a | b | c |\n| :- | :-: | -: |\n| 1 | 2 | 3 |',
+      '- [ ] todo\n- [x] done',
+      'Term[^1]\n\n[^1]: note',
+      '~~strike~~, `code`, <https://x.test> and www.example.test',
+      '---\n\n> quote',
+    ];
+    const found = [];
+    (function collect(nodes) {
+      for (const node of nodes) {
+        if (typeof node === 'string') continue;
+        for (const [name, value] of node.attributes) {
+          if (name === 'class') found.push(`${node.tag} ${value}`);
+        }
+        collect(node.children);
+      }
+    })(corpus.flatMap(text => parseMarkup(marked.parse(text, { gfm: true, breaks: false }))));
+    assert.deepEqual(found, [
+      'code language-js',
+      'code language-python',
+      'code language-js',
+      'code language-"><b>x',
+      'code language-hidden',
+    ]);
+  });
+
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given a fenced code block in js, when ${entry} renders it, then its code element keeps class language-js and its text`, () => {
+      const { render } = markdownPage();
+      const code = render(entry, '```js\nconst x = 1;\n```').querySelector('pre code');
+      assert.equal(code.className, 'language-js');
+      assert.equal(code.textContent, 'const x = 1;\n');
+    });
+
+    it(`Scenario: Given raw markup that writes a language- class with another class beside it, on another element, or with nothing after the dash, when ${entry} renders it, then only one language-<word> on a code element keeps its class, and every element keeps its text`, () => {
+      const { render } = markdownPage();
+      const rows = [
+        ['<code class="language-js">kept</code>', 'code', 'language-js'],
+        ['<code class=" language-c++ ">trimmed</code>', 'code', 'language-c++'],
+        ['<code class="language-js hidden">two classes</code>', 'code', ''],
+        ['<code class="hidden language-js">two classes</code>', 'code', ''],
+        ['<code class="language-">no word</code>', 'code', ''],
+        ['<code class="toast">chrome</code>', 'code', ''],
+        ['<pre class="language-js">on pre</pre>', 'pre', ''],
+        ['<span class="language-js">on span</span>', 'span', ''],
+      ];
+      for (const [markup, tag, kept] of rows) {
+        const element = render(entry, `<p>${markup}</p>`).querySelector(tag);
+        assert.equal(element.className, kept, markup);
+        assert.equal(element.hasAttribute('class'), kept !== '', markup);
+        assert.equal(element.textContent, /<[a-z]+[^>]*>([^<]*)</.exec(markup)[1], markup);
+      }
+    });
+  }
+
+  it('Scenario: Given the four stylesheets, when every class selector is read, then the only language- class they name is language-scan-prose (the fence the scan-import report writes), and its rules set only white-space, overflow-wrap and font-family, so the one class Markdown keeps can hide, move or disguise nothing', () => {
+    const named = new Set();
+    const declared = new Set();
+    for (const sheet of STYLESHEETS) {
+      const { rules } = parseCss(fs.readFileSync(path.join(PUBLIC, sheet), 'utf8'));
+      for (const rule of rules) {
+        const languages = everyClass(rule.selector).filter(name => name.startsWith('language-'));
+        for (const name of languages) named.add(name);
+        if (languages.length) for (const { property } of rule.declarations) declared.add(property);
+        if (rule.selector.includes('.hidden')) named.add('(the reader sees class selectors)');
+      }
+    }
+    assert.deepEqual([...named].sort(), [
+      '(the reader sees class selectors)',
+      'language-scan-prose',
+    ]);
+    assert.deepEqual([...declared].sort(), ['font-family', 'overflow-wrap', 'white-space']);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// id and name
+// ---------------------------------------------------------------------------------------------
+
+/*
+ * What DOMPurify does with an id or a name under the kernel's configuration: SANITIZE_DOM (on by
+ * default) removes one whose value is a property of document or of a form element, and keeps
+ * every other value as written. So an id the page's own scripts look up reaches the document:
+ * #report-findings follows #report-markdown in index.html, so a report body that carries it comes
+ * first in tree order and $('report-findings') returns the report's element; #detail-footer
+ * follows #detail-content in the same way for a skill body. A row is [given, markup, the
+ * attribute, the value index.html or the browser gives it]. The kernel now sets
+ * SANITIZE_NAMED_PROPS, so none of them reaches the document as written.
+ */
+const NAMED_ROWS = [
+  [
+    'an id index.html defines, after the report reader',
+    '<span id="report-findings">x</span>',
+    'id',
+    'report-findings',
+  ],
+  [
+    'an id index.html defines, after the skill reader',
+    '<span id="detail-footer">x</span>',
+    'id',
+    'detail-footer',
+  ],
+  ['a name that is a document property', '<a name="cookie">x</a>', 'name', null],
+  ['a name that is a form property', '<a name="submit">x</a>', 'name', null],
+  ['a name a form control of index.html uses', '<a name="provider">x</a>', 'name', 'provider'],
+];
+// What each row keeps: SANITIZE_NAMED_PROPS prefixes every id and name with user-content-, before
+// the SANITIZE_DOM check, which the prefixed value then passes.
+const NAMED_KEPT = {
+  'report-findings': 'user-content-report-findings',
+  'detail-footer': 'user-content-detail-footer',
+  cookie: 'user-content-cookie',
+  submit: 'user-content-submit',
+  provider: 'user-content-provider',
+};
+
+describe('Feature: an id or a name carried by untrusted Markdown never takes one the page uses', () => {
+  it('Scenario: Given the rows, when index.html is read, then each id and form control name they borrow is really there', () => {
+    const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
+    for (const value of ['report-markdown', 'report-findings', 'detail-content', 'detail-footer'])
+      assert.match(html, new RegExp(`id="${value}"`), value);
+    assert.ok(html.indexOf('id="report-markdown"') < html.indexOf('id="report-findings"'));
+    assert.ok(html.indexOf('id="detail-content"') < html.indexOf('id="detail-footer"'));
+    assert.match(html, /name="provider"/);
+  });
+
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given an id or a name in each row, when ${entry} renders it, then the element keeps exactly the value NAMED_KEPT holds, and its text`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup, attribute, value] of NAMED_ROWS) {
+        const element = render(entry, `<p>${markup}</p>`).querySelector('p').firstElementChild;
+        assert.equal(element.textContent, 'x', given);
+        const original = /="([^"]*)"/.exec(markup)[1];
+        assert.equal(element.getAttribute(attribute), NAMED_KEPT[original], given);
+        if (value !== null) assert.equal(original, value, given);
+      }
+    });
+  }
+});
+
+/*
+ * Attributes that point at an element by its id. SANITIZE_NAMED_PROPS prefixes the fragment's own
+ * ids, but leaves these values as written, so they name the page's elements: clicking
+ * <label for="runtime-allow-private"> toggles the Operations checkbox that allows private-network
+ * runtime targets, <label for="dashboard-delete"> clicks the dashboard's delete button (it asks no
+ * confirmation) and <label for="chat-send"> submits the chat. The aria-* references and headers
+ * point assistive technology at the page's elements in the same way. DOMPurify keeps for only on
+ * label and output (its patch-linkage rule). A row is [given, markup, the tag, the attribute].
+ * marked writes none of them.
+ */
+const REFERENCE_ROWS = [
+  [
+    'a label for the private-network checkbox',
+    '<label for="runtime-allow-private">Show sources</label>',
+    'label',
+    'for',
+  ],
+  ['a label for the delete button', '<label for="dashboard-delete">x</label>', 'label', 'for'],
+  ['an output for the chat send button', '<output for="chat-send">x</output>', 'output', 'for'],
+  [
+    'aria-describedby',
+    '<span aria-describedby="report-findings">x</span>',
+    'span',
+    'aria-describedby',
+  ],
+  [
+    'aria-labelledby',
+    '<span aria-labelledby="report-findings">x</span>',
+    'span',
+    'aria-labelledby',
+  ],
+  ['aria-controls', '<span aria-controls="dashboard-delete">x</span>', 'span', 'aria-controls'],
+  ['aria-owns', '<span aria-owns="chat-send">x</span>', 'span', 'aria-owns'],
+  ['aria-details', '<span aria-details="report-findings">x</span>', 'span', 'aria-details'],
+  [
+    'aria-activedescendant',
+    '<span aria-activedescendant="chat-send">x</span>',
+    'span',
+    'aria-activedescendant',
+  ],
+  [
+    'aria-errormessage',
+    '<span aria-errormessage="report-findings">x</span>',
+    'span',
+    'aria-errormessage',
+  ],
+  ['aria-flowto', '<span aria-flowto="report-findings">x</span>', 'span', 'aria-flowto'],
+  [
+    'a table cell that names its headers',
+    '<table><tr><td headers="report-findings">x</td></tr></table>',
+    'td',
+    'headers',
+  ],
+];
+// Whether each row's attribute reaches the DOM as written, in each entry point: never. The kernel
+// forbids for and headers and does not allow aria-* (ALLOW_ARIA_ATTR: false).
+const REFERENCE_KEPT = { renderReportMarkdown: false, renderChatMarkdown: false };
+
+describe('Feature: an attribute in untrusted Markdown that names an element by its id', () => {
+  it('Scenario: Given the rows, when index.html is read, then each id they name is really there', () => {
+    const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
+    for (const value of [
+      'runtime-allow-private',
+      'dashboard-delete',
+      'chat-send',
+      'report-findings',
+    ])
+      assert.match(html, new RegExp(`id="${value}"`), value);
+  });
+
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given an attribute that names an id of the page in each row, when ${entry} renders it, then the attribute reaches the DOM as written exactly as REFERENCE_KEPT says, and the element and its text stay`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup, tag, attribute] of REFERENCE_ROWS) {
+        const element = render(entry, markup).querySelector(tag);
+        assert.ok(element, given);
+        assert.equal(element.textContent, /="[^"]*">([^<]*)</.exec(markup)[1], given);
+        const original = /="([^"]*)"/.exec(markup)[1];
+        const kept = element.getAttribute(attribute) === original;
+        assert.equal(kept, REFERENCE_KEPT[entry], given);
+        if (!REFERENCE_KEPT[entry]) assert.equal(element.hasAttribute(attribute), false, given);
+      }
+    });
+
+    it(`Scenario: Given for on an element other than a label or an output, when ${entry} renders it, then DOMPurify drops it and the element and its text stay`, () => {
+      const { render } = markdownPage();
+      const span = render(entry, '<p><span for="chat-send">x</span></p>').querySelector('span');
+      assert.equal(span.textContent, 'x');
+      assert.equal(span.hasAttribute('for'), false);
+    });
+  }
+});

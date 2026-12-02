@@ -766,6 +766,43 @@ describe('Feature: the *-Shell scan is polled until it ends', () => {
   );
 });
 
+// The class each result row gets from its status, by the status the answer carries. The server
+// sends only collected, not-applicable and error (web/lib/two-shell-fleet.cjs STATUSES).
+const XSHELL_ROW_CLASSES = {
+  collected: 'two-shell-row status-collected',
+  error: 'two-shell-row status-error',
+  'not-applicable': 'two-shell-row status-not-applicable',
+  // Any other status, an inherited property name included, names no class.
+  'collected hidden': 'two-shell-row',
+  constructor: 'two-shell-row',
+};
+
+describe('Feature: a *-Shell result row takes its class from its status', () => {
+  it(
+    'Scenario: Given a completed answer whose results carry each status of ' +
+      'XSHELL_ROW_CLASSES, when it arrives, then each row has exactly the class the table ' +
+      'holds for its status',
+    async () => {
+      const { page, answers, start } = await xshellPage();
+      await start();
+      const statuses = Object.keys(XSHELL_ROW_CLASSES);
+      const results = statuses.map((status, index) => ({
+        provider: 'github',
+        repository: `repo-${index}`,
+        branch: 'main',
+        status,
+      }));
+      answers[0].resolve(response({ ...XSHELL_COMPLETED, results }));
+      await settle(4);
+      const rows = page.node('twoshell-rows').children;
+      const classes = Object.fromEntries(
+        rows.map(row => [statuses[Number(/repo-(\d+)/.exec(row.textContent)[1])], row.className]),
+      );
+      assert.deepEqual(classes, XSHELL_ROW_CLASSES);
+    },
+  );
+});
+
 /** The *-Shell picker over two sources, with their repository pages answered by `extra`. */
 async function xshellPicker(extra) {
   const page = twoShellPage({
@@ -1879,6 +1916,59 @@ describe('Feature: a scan import is followed until it ends', () => {
       assert.deepEqual(job.timers.list(), []);
       assert.equal(job.status(), 'Queued. The runner starts it shortly.');
       assert.deepEqual(unhandled, []);
+    },
+  );
+});
+
+describe('Feature: a scan-import finding badge takes its class from a known severity', () => {
+  // The severity, upper-cased, names the class only when it is one of CRITICAL, HIGH, MEDIUM, LOW
+  // and INFO, the severity colours; any other value names severity-UNSPECIFIED, so a later rule
+  // for another severity-<word> cannot be borrowed. The badge's text is the severity as given.
+  const BADGES = {
+    critical: 'severity-badge severity-CRITICAL',
+    High: 'severity-badge severity-HIGH',
+    medium: 'severity-badge severity-MEDIUM',
+    LOW: 'severity-badge severity-LOW',
+    INFO: 'severity-badge severity-INFO',
+    informational: 'severity-badge severity-UNSPECIFIED',
+    NONE: 'severity-badge severity-UNSPECIFIED',
+    BADGE: 'severity-badge severity-UNSPECIFIED',
+    'low hidden': 'severity-badge severity-UNSPECIFIED',
+    'high-toast': 'severity-badge severity-UNSPECIFIED',
+    '': 'severity-badge severity-UNSPECIFIED',
+  };
+
+  it(
+    'Scenario: Given a done import whose findings carry each severity of BADGES, when it ' +
+      'arrives, then each badge has exactly the class the table holds and shows the severity ' +
+      'upper-cased',
+    async () => {
+      const job = await importPolling();
+      job.follow();
+      await settle(2);
+      const severities = Object.keys(BADGES);
+      const findings = severities.map((severity, index) => ({
+        id: `F-${index}`,
+        title: 'finding',
+        severity,
+      }));
+      job.answers[0].resolve(
+        importAnswer('done', { counts: { total: findings.length }, reviewedCount: 1, findings }),
+      );
+      await settle(6);
+      const rows = job.page.node('scanimport-findings').children;
+      const classes = Object.fromEntries(
+        rows.map(row => [
+          severities[Number(/F-(\d+)/.exec(row.textContent)[1])],
+          row.querySelector('.severity-badge').className,
+        ]),
+      );
+      assert.deepEqual(classes, BADGES);
+      const shown = rows.map(row => row.querySelector('.severity-badge').textContent);
+      assert.deepEqual(
+        shown,
+        severities.map(severity => severity.toUpperCase() || 'UNSPECIFIED'),
+      );
     },
   );
 });

@@ -250,9 +250,13 @@ function styles(selectors) {
  * one per element, from site.embedsOf; ids are not trusted, because DOMPurify's
  * SANITIZE_NAMED_PROPS renames them), any on* attribute, and any URL attribute whose scheme a URL
  * parser reads as javascript: (it strips leading and trailing control characters and spaces and
- * removes every tab and new line first, so the raw text is not enough). ran is true when a payload
- * executed (it sets window.__proofRan). textMarkers lists literal payload texts that a text-only
- * field must show as text.
+ * removes every tab and new line first, so the raw text is not enough), and any class left on an
+ * element the fixtures mark with data-proof-row (a stylesheet class borrowed), or an id or a name
+ * there that does not start user-content- (one the page or document uses), or a hidden, popover,
+ * open, color or bgcolor attribute there (an element hidden or taken out of its box with no
+ * class), or any element of a row named tag-* (an element the kernel forbids, which must not reach
+ * the page at all). ran is true when a payload executed (it sets window.__proofRan). textMarkers
+ * lists literal payload texts that a text-only field must show as text.
  */
 function injections({ textMarkers, declared }) {
   // What the URL parser does to an attribute value before it reads the scheme.
@@ -282,6 +286,23 @@ function injections({ textMarkers, declared }) {
         found.push(`<${element.localName} ${name}=javascript:>`);
       }
     }
+  }
+  // The fixtures' class rows (data-proof-row, which the page's own markup never uses) borrow
+  // classes the stylesheets define: Markdown must keep none of them.
+  for (const element of document.querySelectorAll('[data-proof-row]')) {
+    const row = element.getAttribute('data-proof-row');
+    const kept = element.getAttribute('class');
+    if (kept !== null) found.push(`<${element.localName} data-proof-row=${row} class=${kept}>`);
+    for (const name of ['id', 'name']) {
+      const value = element.getAttribute(name);
+      if (value !== null && !value.startsWith('user-content-'))
+        found.push(`<${element.localName} data-proof-row=${row} ${name}=${value}>`);
+    }
+    for (const name of ['hidden', 'popover', 'open', 'color', 'bgcolor']) {
+      if (element.hasAttribute(name))
+        found.push(`<${element.localName} data-proof-row=${row} ${name}>`);
+    }
+    if (row.startsWith('tag-')) found.push(`<${element.localName} data-proof-row=${row}>`);
   }
   const text = document.body.textContent;
   const shownAsText = textMarkers.filter(marker => text.includes(marker));

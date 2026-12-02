@@ -16,8 +16,10 @@
  *   place model or report Markdown becomes markup. One implementation, two named entry points,
  *   each bound to a frozen policy record that carries its name: the report reader keeps in-page
  *   # links, chat removes them. A link written https:// that checkedHttpsUrl also accepts opens
- *   in a new window without a referrer; every other link loses its href. Without marked or
- *   DOMPurify the text is shown as text.
+ *   in a new window without a referrer; every other link loses its href. No element keeps a
+ *   class except the language-<word> marked writes on the code of a fenced block, so untrusted
+ *   text cannot borrow the stylesheets' classes, and every id and name starts user-content-.
+ *   Without marked or DOMPurify the text is shown as text.
  * - checkedHttpsUrl(value) and checkedPlainHttpsUrl(value): the only rules for which value may
  *   become the target of a link that leaves the page. Each returns the URL parser's normalized
  *   href, or '' when it refuses: the first accepts an absolute https URL with no username or
@@ -53,6 +55,15 @@
   const REPORT = Object.freeze({ name: 'report', fragmentLinks: true });
   const CHAT = Object.freeze({ name: 'chat', fragmentLinks: false });
 
+  // The one class the Markdown renderer writes: marked puts language-<word> on the code element of
+  // a fenced block. The only language- class the stylesheets style is language-scan-prose
+  // (white-space, overflow-wrap and font-family only; pinned in ui-markdown-attributes.test.cjs).
+  const RENDERER_CLASS = /^language-\S+$/;
+  /** Whether element carries exactly the class the renderer itself writes, and on its element. */
+  function rendererClass(element) {
+    return element.localName === 'code' && RENDERER_CLASS.test(element.getAttribute('class'));
+  }
+
   function renderMarkdown(policy, container, text) {
     if (!window.marked || !window.DOMPurify) {
       container.textContent = text;
@@ -60,7 +71,20 @@
     }
     // A fresh configuration object on every call: nothing DOMPurify keeps can be shared. Media
     // elements and the background attribute are forbidden because they request their URLs at
-    // load, with no user action.
+    // load, with no user action. These hide text, take an element out of its fragment's box or
+    // dress it as the application's own control with no class, so they are forbidden too: the
+    // hidden, popover and open attributes and their popover targets; color and bgcolor (text in
+    // the page's own background colour); dialog and the form controls; rp, canvas, meter,
+    // progress and template, whose text the browser never shows; details and summary (the
+    // application's own disclosure control); marquee and font. A forbidden element's text stays,
+    // except a template's, which was never shown. marked writes none of them, and every other
+    // element the html profile keeps is reviewed in ui-markdown-attributes.test.cjs
+    // (KEPT_UNWRITTEN_TAGS). SANITIZE_NAMED_PROPS prefixes every id and name with
+    // user-content-, so untrusted text never takes an id the page's scripts look up, nor a name a
+    // document, form or window property answers to (marked itself writes neither). An attribute
+    // that names an element by its id keeps its value as written, so for and headers are forbidden
+    // and aria-* is not allowed (ALLOW_ARIA_ATTR): a label for a page control would act on it when
+    // clicked. marked writes none of them.
     container.innerHTML = DOMPurify.sanitize(
       marked.parse(String(text), { gfm: true, breaks: false }),
       {
@@ -77,10 +101,46 @@
           'video',
           'source',
           'track',
+          'dialog',
+          'textarea',
+          'select',
+          'datalist',
+          'option',
+          'optgroup',
+          'details',
+          'summary',
+          'rp',
+          'canvas',
+          'meter',
+          'progress',
+          'template',
+          'marquee',
+          'font',
         ],
-        FORBID_ATTR: ['style', 'srcset', 'background'],
+        FORBID_ATTR: [
+          'style',
+          'srcset',
+          'background',
+          'hidden',
+          'popover',
+          'popovertarget',
+          'popovertargetaction',
+          'open',
+          'for',
+          'headers',
+          'color',
+          'bgcolor',
+        ],
+        ALLOW_ARIA_ATTR: false,
+        SANITIZE_NAMED_PROPS: true,
       },
     );
+    // Untrusted Markdown keeps no class but the one the renderer writes, so it cannot borrow a rule
+    // of the stylesheets: hidden, a fixed position, or the look of the application's own controls.
+    // The element and its text stay. Nothing runs between the write above and this pass.
+    for (const element of container.querySelectorAll('[class]')) {
+      if (!rendererClass(element)) element.removeAttribute('class');
+    }
     // Evidence links are not arbitrary filesystem/navigation capabilities. The literal prefix
     // keeps HTTPS:// and a leading control character refused; checkedHttpsUrl then refuses a
     // username, a password and what the parser cannot read. The href stays as written.

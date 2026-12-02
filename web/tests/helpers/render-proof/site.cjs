@@ -61,10 +61,10 @@ const GATEWAY_FILES = Object.freeze({
 const SIDES = Object.freeze({ baseline: '--base-dir', head: '--head-dir' });
 
 /** A revision that cannot be read; side ('baseline' or 'head') names which one in the message. */
-class BaselineUnreadable extends Error {
+class RevisionUnreadable extends Error {
   constructor(what, reason, side = 'baseline') {
     super(`The ${side} ${what} cannot be read: ${reason}`);
-    this.name = 'BaselineUnreadable';
+    this.name = 'RevisionUnreadable';
     this.side = side;
   }
 }
@@ -75,13 +75,13 @@ function filesFromFolder(folder, side) {
   try {
     stat = fs.statSync(root);
   } catch (error) {
-    throw new BaselineUnreadable(`folder ${root}`, error.code || error.message, side);
+    throw new RevisionUnreadable(`folder ${root}`, error.code || error.message, side);
   }
   if (!stat.isDirectory()) {
-    throw new BaselineUnreadable(`folder ${root}`, 'it is not a folder', side);
+    throw new RevisionUnreadable(`folder ${root}`, 'it is not a folder', side);
   }
   if (!fs.existsSync(path.join(root, 'index.html'))) {
-    throw new BaselineUnreadable(
+    throw new RevisionUnreadable(
       `folder ${root}`,
       'it has no index.html (pass a web/public folder)',
       side,
@@ -139,13 +139,13 @@ const OWNERSHIP_REASON =
   'your global git configuration, so a safe.directory set there does not apply here. Pass ' +
   '--base-dir and --head-dir with folders holding each revision of web/public instead';
 
-/** Runs one git read for rev; an ownership refusal becomes a BaselineUnreadable that says why. */
+/** Runs one git read for rev; an ownership refusal becomes a RevisionUnreadable that says why. */
 function readWithGit(gitRead, root, rev, side, args, input) {
   try {
     return gitRead(root, args, input);
   } catch (error) {
     if (OWNERSHIP.test(`${error.stderr ?? ''}\n${error.message}`)) {
-      throw new BaselineUnreadable(`commit '${rev}'`, OWNERSHIP_REASON, side);
+      throw new RevisionUnreadable(`commit '${rev}'`, OWNERSHIP_REASON, side);
     }
     throw error;
   }
@@ -159,8 +159,8 @@ function filesFromCommit(root, rev, gitRead, side) {
       .toString()
       .trim();
   } catch (error) {
-    if (error instanceof BaselineUnreadable) throw error;
-    throw new BaselineUnreadable(
+    if (error instanceof RevisionUnreadable) throw error;
+    throw new RevisionUnreadable(
       `commit '${rev}'`,
       'git does not have it here (a shallow checkout has no history: fetch it, or pass ' +
         `${SIDES[side]})`,
@@ -178,7 +178,7 @@ function filesFromCommit(root, rev, gitRead, side) {
     })
     .filter(entry => entry.type === 'blob' && entry.mode !== '120000');
   if (!listing.some(entry => entry.file === 'index.html')) {
-    throw new BaselineUnreadable(`commit '${rev}'`, 'it has no web/public/index.html', side);
+    throw new RevisionUnreadable(`commit '${rev}'`, 'it has no web/public/index.html', side);
   }
   const ids = listing.map(entry => entry.id);
   const blobs = parseBatch(read(['cat-file', '--batch'], `${ids.join('\n')}\n`), ids);
@@ -417,7 +417,7 @@ module.exports = {
   ORIGIN,
   TENANT,
   VENDOR,
-  BaselineUnreadable,
+  RevisionUnreadable,
   readRevision,
   readVendor,
   createSite,

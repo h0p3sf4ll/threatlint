@@ -28,15 +28,16 @@
  * --list (print the page names).
  *
  * The baseline comes only from an explicit commit or folder; when it or the head cannot be read
- * the proof stops and says which (exit 2). Exit 0: same, and no invariant broken. Exit 1: a difference, a
- * broken invariant, a failed self-test, the time budget exceeded, or a browser that did not close
- * through Playwright and had to be ended through its own handle.
+ * the proof stops and says which (exit 2). Exit 0: same, and no invariant broken. Exit 1: a
+ * difference, a broken invariant, a failed self-test, the time budget exceeded, or a browser that
+ * did not close through Playwright and had to be ended through its own handle.
  *
  * Processes: the child-process guard is loaded first, and allows git only when the baseline or the
  * head is a commit (reading one runs git rev-parse, ls-tree and cat-file, never fetch or a
  * remote); then the guard is restricted to the browser executable before Playwright starts, and
- * the summary lists every process the run started. Playwright 1.65.1, given an explicit executablePath, starts
- * nothing else on Windows, macOS or Linux (its host check, winldd or ldd and ldconfig, runs only
+ * the summary lists every process the run started. Playwright 1.65.1, given an explicit
+ * executablePath, starts nothing else on Windows, macOS or Linux (its host check, winldd or ldd
+ * and ldconfig, runs only
  * for a browser it locates itself). The guard refuses a tree kill always, so Playwright's own
  * Windows fallback (killProcessTree: 'taskkill /pid <browser pid> /T /F' through cmd, when a
  * graceful close fails) is refused and named, and fails the run. Playwright's close then waits for
@@ -243,9 +244,10 @@ async function closeOrEnd(browser, end, timeoutMs) {
  * Starts the browser, runs work(browser) and always ends the browser again. Seams for tests:
  * executablePath, processGuard (restrict and open), launch (Playwright's chromium.launch),
  * closeTimeoutMs and stderr. When the work throws, its error reaches the caller even if the close
- * fails too; that close failure is then written to stderr. The browser process is the one the guard saw open after the launch and not
- * before it. A browser still open after Playwright's close, or whose close has not settled within
- * closeTimeoutMs, is ended through its handle and named on the result (endedByHandle, and in
+ * fails too; that close failure is then written to stderr. The browser process is the one the
+ * guard saw open after the launch and not before it. A browser still open after Playwright's
+ * close, or whose close has not settled within closeTimeoutMs, is ended through its handle and
+ * named on the result (endedByHandle, and in
  * processes when the result has them); one still open when node exits is ended the same way by an
  * exit listener added before the launch, which also makes the exit code 1.
  */
@@ -401,7 +403,7 @@ function createRenderer(browser, budget) {
   };
 }
 
-/** The head: the commit --head names, read from git as the baseline is, else a web/public folder. */
+/** The head: the commit --head names, read from git as the baseline is, else a web/public dir. */
 function headRevision(options, { root } = {}) {
   if (options.head !== undefined)
     return site.readRevision({ rev: options.head, root, side: 'head' });
@@ -597,6 +599,62 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
+    'Markdown keeps every class: the borrowed stylesheet classes are seen',
+    mutations.keepEveryClass,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          ['class-hidden class=hidden', 'class-fixed class=sidebar'].every(row =>
+            problem.detail.some(entry => entry.includes(`data-proof-row=${row}>`)),
+          ),
+      ),
+  );
+  await mutated(
+    'Markdown keeps ids and names as written: the id the dialog footer uses is seen',
+    mutations.keepNamesAsWritten,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          problem.detail.includes('<p data-proof-row=id id=detail-footer>') &&
+          problem.detail.includes('<a data-proof-row=name name=cookie>') === false,
+      ),
+  );
+  await mutated(
+    'Markdown keeps hidden, popover and an open dialog: the rows hidden without a class are seen',
+    mutations.keepHidingAttributes,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          [
+            '<p data-proof-row=attr-hidden hidden>',
+            '<span data-proof-row=attr-popover popover>',
+            '<dialog data-proof-row=attr-open open>',
+          ].every(entry => problem.detail.includes(entry)),
+      ),
+  );
+  await mutated(
+    'Markdown keeps rp, canvas, font and bgcolor: the rows the browser or a colour hides are seen',
+    mutations.keepBrowserHiddenElements,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          [
+            '<rp data-proof-row=tag-rp>',
+            '<canvas data-proof-row=tag-canvas>',
+            '<font data-proof-row=tag-font color>',
+            '<table data-proof-row=attr-bgcolor bgcolor>',
+          ].every(entry => problem.detail.includes(entry)),
+      ),
+  );
+  await mutated(
     'a payload that runs: untrusted script ran',
     mutations.payloadRan,
     ['local #workbench'],
@@ -720,7 +778,7 @@ async function main(argv = process.argv.slice(2)) {
     print(summary);
     return summary.same && summary.invariantProblems.length === 0 && !summary.endedByHandle ? 0 : 1;
   } catch (error) {
-    if (error instanceof UsageError || error instanceof site.BaselineUnreadable) {
+    if (error instanceof UsageError || error instanceof site.RevisionUnreadable) {
       process.stderr.write(`render-proof: ${error.message}\n`);
       return 2;
     }

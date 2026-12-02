@@ -46,6 +46,34 @@ const URL_ROWS = [
     '<th background="/proof-media/head.png">head</th></tr></tbody></table>',
 ].join('\n\n');
 
+/**
+ * CLASS_ROWS borrow classes the stylesheets define: one that hides an element, one that fixes it
+ * over the page (the sidebar's), and one that dresses it as the application's own control; the
+ * next two rows carry an id the page uses and a name document answers to, the next three hide or
+ * displace an element with an attribute or an element instead of a class, and the last four hide
+ * text by the browser's own rules or by colour. Each carries
+ * data-proof-row, which the page's own markup never uses.
+ */
+const CLASS_ROWS = [
+  '<p data-proof-row="class-hidden" class="hidden">A sentence the hidden class removes.</p>',
+  '<p data-proof-row="class-fixed" class="sidebar">A paragraph fixed over the navigation.</p>',
+  '<p><span data-proof-row="class-chrome" class="button primary">Approve the fix</span></p>',
+  // #detail-footer follows #detail-content, so as written this id would take the dialog's footer.
+  '<p data-proof-row="id" id="detail-footer">A paragraph that names the dialog footer.</p>',
+  '<p><a data-proof-row="name" name="cookie">A name document answers to.</a></p>',
+  // The same effects with no class: the hidden attribute, a popover nothing opens, an open dialog.
+  '<p data-proof-row="attr-hidden" hidden>A sentence the hidden attribute removes.</p>',
+  '<p><span data-proof-row="attr-popover" popover>A span no button can open.</span></p>',
+  '<dialog data-proof-row="attr-open" open>Session expired: sign in again.</dialog>',
+  // Hidden by the browser's own rules or by colour: rp, a canvas's fallback text, font color in
+  // the page background (--bg), a light table background under the page's light text.
+  '<p>Answer. <rp data-proof-row="tag-rp">A sentence the browser never shows.</rp></p>',
+  '<p><canvas data-proof-row="tag-canvas" width="0" height="0">Fallback text.</canvas></p>',
+  '<p><font data-proof-row="tag-font" color="#101617">Text in the page colour.</font></p>',
+  '<table data-proof-row="attr-bgcolor" bgcolor="#eef3f1"><tbody><tr>' +
+    '<td>Light text on a light cell.</td></tr></tbody></table>',
+].join('\n\n');
+
 /** The literal text a text-only field shows when it renders PAYLOAD safely. */
 const TEXT_MARKER = '<script id="proof-script">';
 
@@ -90,7 +118,7 @@ const SKILLS = [
     id: 'threatlint-evidence-analysis',
     name: 'evidence analysis',
     description: `Hostile skill description ${PAYLOAD}`,
-    body: `# Evidence analysis\n\nSynthetic **Markdown** body.\n\n${PAYLOAD}\n\nLinks: ${LINK_ROWS}\n\n${URL_ROWS}\n`,
+    body: `# Evidence analysis\n\nSynthetic **Markdown** body.\n\n${PAYLOAD}\n\nLinks: ${LINK_ROWS}\n\n${URL_ROWS}\n\n${CLASS_ROWS}\n`,
     agents: ['appsec-threat-modeler'],
   },
   {
@@ -348,6 +376,7 @@ module.exports = {
   PAYLOAD,
   LINK_ROWS,
   URL_ROWS,
+  CLASS_ROWS,
   TEXT_MARKER,
   API,
   AGENTS,

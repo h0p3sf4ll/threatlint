@@ -415,7 +415,9 @@
     return row;
   }
   function resultRow(result) {
-    const row = node('tr', undefined, `two-shell-row status-${result.status}`);
+    // Only a status the server sends (STATUS_LABEL's own keys) names a class.
+    const known = Object.hasOwn(STATUS_LABEL, result.status);
+    const row = node('tr', undefined, `two-shell-row${known ? ` status-${result.status}` : ''}`);
     const repo =
       [result.project, result.repository].filter(Boolean).join(' / ') || result.repository || '—';
     const detail =

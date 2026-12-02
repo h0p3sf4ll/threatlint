@@ -35,8 +35,38 @@ const SANITIZE_CONFIG = {
     'video',
     'source',
     'track',
+    'dialog',
+    'textarea',
+    'select',
+    'datalist',
+    'option',
+    'optgroup',
+    'details',
+    'summary',
+    'rp',
+    'canvas',
+    'meter',
+    'progress',
+    'template',
+    'marquee',
+    'font',
   ],
-  FORBID_ATTR: ['style', 'srcset', 'background'],
+  FORBID_ATTR: [
+    'style',
+    'srcset',
+    'background',
+    'hidden',
+    'popover',
+    'popovertarget',
+    'popovertargetaction',
+    'open',
+    'for',
+    'headers',
+    'color',
+    'bgcolor',
+  ],
+  ALLOW_ARIA_ATTR: false,
+  SANITIZE_NAMED_PROPS: true,
 };
 // What a sanitiser could hand back: anchors of every scheme the shell has to judge.
 const SANITISED_LINKS = [
@@ -288,6 +318,32 @@ describe('Feature: only report URLs open in the report reader', () => {
 
   // previewUrl -> the path the URL parser (and so fetch) resolves it to.
   const BACKSLASH = String.fromCharCode(0x5c);
+
+  it(
+    'Scenario: Given previewUrls that a URL parser resolves to another host (two slashes, ' +
+      'slash and backslash, a tab or a new line between the slashes, three slashes), when ' +
+      'each arrives, then nothing is requested, because only a literal /api/report/ prefix is',
+    async () => {
+      const TAB = String.fromCharCode(9);
+      const NEWLINE = String.fromCharCode(10);
+      const elsewhere = [
+        '//evil.example/api/report/r1/json',
+        `/${BACKSLASH}evil.example/api/report/r1/json`,
+        `/${TAB}/evil.example/api/report/r1/json`,
+        `/${NEWLINE}/evil.example/api/report/r1/json`,
+        `${BACKSLASH}${BACKSLASH}evil.example/api/report/r1/json`,
+        '///evil.example/api/report/r1/json',
+      ];
+      for (const previewUrl of elsewhere) {
+        const f = await bootShell();
+        const since = f.requests.length;
+        f.emit('threatlint:open-report', { previewUrl });
+        await f.flush();
+        assert.deepEqual(f.after(since), [], previewUrl);
+        assert.equal(f.node('report-dialog').open, undefined, previewUrl);
+      }
+    },
+  );
   const PREFIXED = [
     ['/api/report/%2e%2e/sessions', '/api/sessions'],
     ['/api/report/%2E%2E/sessions', '/api/sessions'],
@@ -1777,4 +1833,62 @@ describe('Feature: the report reader hands findings to other views', () => {
       assert.deepEqual(plain(deleted), [{ reportId: 'r1' }]);
     },
   );
+});
+
+describe('Feature: app.js classes built from server values, as they are today', () => {
+  // The server parses a report's severities to CRITICAL, HIGH, MEDIUM, LOW, INFO or UNSPECIFIED
+  // (web/lib/reports.cjs), but app.js puts whatever a saved report holds into the badge's class.
+  const BADGES = {
+    HIGH: 'severity-badge severity-HIGH',
+    UNSPECIFIED: 'severity-badge severity-UNSPECIFIED',
+    // Defect, pinned as it is today: app.js is held by the app split; the fix is listed.
+    'LOW hidden': 'severity-badge severity-LOW hidden',
+  };
+
+  it(
+    'Scenario: Given a report whose findings carry each severity of BADGES, when the reader ' +
+      'lists them, then each badge has exactly the class the table holds',
+    async () => {
+      const severities = Object.keys(BADGES);
+      const findings = severities.map((severity, index) => ({
+        id: `F-${index}`,
+        title: 'finding',
+        severity,
+        body: '',
+      }));
+      const report = { id: 'r3', label: 'Report', markdown: '', findings };
+      const route = request => (request.url === '/api/report/r3/json' ? reply(report) : undefined);
+      const f = await bootShell({ route });
+      f.emit('threatlint:open-report', { previewUrl: '/api/report/r3/json' });
+      await f.flush();
+      const badges = f.node('report-findings').querySelectorAll('.severity-badge');
+      const classes = Object.fromEntries(badges.map(badge => [badge.textContent, badge.className]));
+      assert.deepEqual(classes, BADGES);
+    },
+  );
+
+  // finishRun gives every agent still running the run's final status, which the
+  // pipeline_complete event names, and renderPipeline puts it into the item's class.
+  const ITEMS = {
+    error: 'pipeline-item error',
+    // Defect, pinned as it is today: app.js is held by the app split; the fix is listed.
+    'error hidden': 'pipeline-item error hidden',
+  };
+
+  for (const [status, expected] of Object.entries(ITEMS)) {
+    it(`Scenario: Given the default pipeline with every agent started, when pipeline_complete arrives with status '${status}', then each pipeline item's class is '${expected}'`, async () => {
+      const f = await bootShell();
+      const socket = f.sockets[0];
+      socket.open();
+      const started = f.node('pipeline-list').querySelectorAll('li');
+      assert.ok(started.length > 0, 'the default pipeline is listed');
+      for (const item of started) {
+        socket.receive({ type: 'agent_start', agentId: item.dataset.agentId, label: 'Agent' });
+      }
+      socket.receive({ type: 'pipeline_complete', status });
+      const items = f.node('pipeline-list').querySelectorAll('li');
+      assert.equal(items.length, started.length);
+      for (const item of items) assert.equal(item.className, expected);
+    });
+  }
 });

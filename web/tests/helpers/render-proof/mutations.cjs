@@ -192,6 +192,55 @@ function judgeRawLinkText(files) {
   );
 }
 
+/**
+ * The kernel's class pass keeps every class: the fixtures' class rows (hidden, the sidebar's fixed
+ * position, a primary button) reach the page with the class they borrow.
+ */
+function keepEveryClass(files) {
+  return replaced(
+    files,
+    'ui-kernel.js',
+    "if (!rendererClass(element)) element.removeAttribute('class');",
+    'if (!rendererClass(element)) void element;',
+  );
+}
+
+/**
+ * The kernel's DOMPurify call without SANITIZE_NAMED_PROPS: the fixtures' id row keeps
+ * id="detail-footer" as written, and the skill dialog's footer is built inside the Markdown.
+ */
+function keepNamesAsWritten(files) {
+  return replacedPattern(files, 'ui-kernel.js', /SANITIZE_NAMED_PROPS: true,/, '');
+}
+
+/**
+ * The kernel's DOMPurify call without the hidden, popover and open attributes and the dialog
+ * element in its forbid lists: the fixtures' attr-hidden, attr-popover and attr-open rows reach
+ * the page with them.
+ */
+function keepHidingAttributes(files) {
+  const copy = replacedPattern(
+    files,
+    'ui-kernel.js',
+    /'hidden',\s*'popover',\s*'popovertarget',\s*'popovertargetaction',\s*'open',/,
+    '',
+  );
+  return replacedPattern(copy, 'ui-kernel.js', /'dialog',\s*'textarea',/, "'textarea',");
+}
+
+/**
+ * The kernel's DOMPurify call without the elements whose text the browser hides or that dress as
+ * the application's controls (optgroup to font, rp among them) and without color and bgcolor: the
+ * fixtures' tag-rp, tag-canvas, tag-font and attr-bgcolor rows reach the page.
+ */
+function keepBrowserHiddenElements(files) {
+  const elements = ['optgroup', 'details', 'summary', 'rp', 'canvas', 'meter', 'progress'];
+  elements.push('template', 'marquee', 'font');
+  const anchor = new RegExp(elements.map(name => `'${name}',`).join(String.raw`\s*`));
+  const copy = replacedPattern(files, 'ui-kernel.js', anchor, '');
+  return replacedPattern(copy, 'ui-kernel.js', /'color',\s*'bgcolor',/, '');
+}
+
 /** The page itself sets the flag a payload sets when it runs. */
 function payloadRan(files) {
   const copy = new Map(files);
@@ -214,5 +263,9 @@ module.exports = {
   textAsMarkup,
   keepRenamedFrame,
   judgeRawLinkText,
+  keepEveryClass,
+  keepNamesAsWritten,
+  keepHidingAttributes,
+  keepBrowserHiddenElements,
   payloadRan,
 };
