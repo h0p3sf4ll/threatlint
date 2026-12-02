@@ -337,7 +337,7 @@ function kernelRules(file, source) {
       declaration?.type === 'VariableDeclaration' &&
       declaration.kind === 'const' &&
       body?.type === 'BlockStatement' &&
-      body.body[0] === declaration &&
+      body.body.find(statement => !statement.directive) === declaration &&
       ['ArrowFunctionExpression', 'FunctionExpression'].includes(fn?.type) &&
       call?.type === 'CallExpression' &&
       call.callee === fn &&
@@ -404,6 +404,9 @@ describe('Feature: the kernel is one frozen namespace that scripts bind first an
       kernelRules('page.js', iife('  const { el, button } = window.ThreatlintKernel;')),
       { problems: [], reads: true },
     );
+    const strictInside =
+      "(() => {\n  'use strict';\n  const { el } = window.ThreatlintKernel;\n})();";
+    assert.deepEqual(kernelRules('page.js', strictInside), { problems: [], reads: true });
     const kernel = body => `'use strict';\n(() => {\n  window.ThreatlintKernel = ${body};\n})();`;
     assert.match(kernelRules(KERNEL, kernel('{ el }')).problems.join('\n'), /Object\.freeze/);
     assert.match(

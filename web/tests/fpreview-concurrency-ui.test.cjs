@@ -8,6 +8,7 @@ const {
   createStorage,
   descendants,
   loadPublicScript,
+  loadWithKernel,
   publicSource,
   replaceOnce,
   settle,
@@ -35,7 +36,7 @@ function client(entries = new Map()) {
       throw new Error('Unscoped session write');
     },
   };
-  const context = loadPublicScript('fpreview-run.js', {
+  const context = loadWithKernel('fpreview-run.js', {
     document,
     window,
     URL,

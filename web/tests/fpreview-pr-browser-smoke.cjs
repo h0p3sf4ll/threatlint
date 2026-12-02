@@ -21,6 +21,8 @@ const { chromium } = require('playwright');
     );
     const initialize = async () => {
       await page.goto('http://threatlint.test/');
+      // fpreview-run.js binds window.ThreatlintKernel when it loads, as index.html orders them.
+      await page.addScriptTag({ path: path.join(__dirname, '../public/ui-kernel.js') });
       await page.addScriptTag({ path: path.join(__dirname, '../public/fpreview-run.js') });
       await page.evaluate(() => {
         window.run = window.ThreatlintFpRun.create(document.getElementById('results'));

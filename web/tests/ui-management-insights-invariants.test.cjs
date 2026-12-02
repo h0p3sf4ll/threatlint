@@ -36,7 +36,7 @@ function runView(instance) {
   const storage = createStorage();
   const window = new EventTarget();
   window.ThreatlintProfile = { sessionStorage: storage };
-  loadPublicScript('fpreview-run.js', {
+  loadWithKernel('fpreview-run.js', {
     document,
     window,
     URL,
