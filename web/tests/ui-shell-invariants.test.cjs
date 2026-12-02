@@ -19,7 +19,11 @@ const {
   settle,
 } = require('./helpers/dom.cjs');
 const { EFFORT_LEVELS } = require('../lib/effort.cjs');
-const { MODEL_PROVIDERS } = require('../lib/model-providers.cjs');
+const {
+  MODEL_PROVIDERS,
+  SESSION_KEY_FIELDS,
+  modelProvider,
+} = require('../lib/model-providers.cjs');
 
 const MB = 1024 * 1024;
 const MASK = '\u2022'.repeat(12);
@@ -1083,6 +1087,34 @@ describe("Feature: the Settings model form follows the server's model-provider r
       }
     },
   );
+
+  for (const provider of MODEL_PROVIDERS) {
+    const field = modelProvider(provider).sessionKeyField;
+    it(
+      `Scenario: Given ${provider} and a typed session key, when Settings are saved and ` +
+        `context is requested, then ${field ? `only ${field} carries the key` : 'no key field is set'}`,
+      async () => {
+        const preferences = { provider, models: { [provider]: 'fixture-model' } };
+        const f = await bootShell({ preferences });
+        f.emit('threatlint:navigate', { view: 'settings' });
+        await f.flush();
+        f.node('model-id').value = 'fixture-model';
+        f.node('api-key').value = SESSION_KEY;
+        f.submit('settings-form');
+        await f.flush();
+        assert.equal(f.node('settings-error').textContent, '', 'the settings were saved');
+        const contexts = f.events('threatlint:context');
+        f.emit('threatlint:request-context');
+        const { settings } = contexts.at(-1);
+        assert.equal(settings.provider, provider);
+        const carrying = SESSION_KEY_FIELDS.filter(name => settings[name] !== undefined);
+        assert.deepEqual(carrying, field ? [field] : []);
+        if (field) assert.equal(settings[field], SESSION_KEY);
+        const others = Object.entries(settings).filter(([name]) => name !== field);
+        assert.doesNotMatch(JSON.stringify(Object.fromEntries(others)), new RegExp(SESSION_KEY));
+      },
+    );
+  }
 });
 
 describe("Feature: boot retires the old UI's secret-bearing browser keys", () => {
