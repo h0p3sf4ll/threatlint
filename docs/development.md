@@ -304,6 +304,31 @@ the fields it marks sensitive or untrusted, and the tests that pin it. Its
   exist today are listed under `listenerChecks`, and the server enforces
   roles, permissions and workspaces.
 
+## The front-end kernel
+
+`web/public/ui-kernel.js` loads right after `/vendor/purify.js` and exposes
+one frozen namespace, `window.ThreatlintKernel`, with no state: `el` (text
+only through `textContent`), the four-argument `button`, `toast` (sends the
+`threatlint:toast` detail exactly as passed), and the only Markdown sink,
+with two named entry points: `renderReportMarkdown` keeps in-page `#` links,
+`renderChatMarkdown` removes them. Each is bound to a frozen policy record
+that carries its name, so anything that caches rendered output keys on it.
+
+- A script binds what it uses once, as the first statement of its own
+  function: `const { el } = window.ThreatlintKernel;`. Never the bare
+  name, never a local called `fetch`, and its tag comes after the kernel's.
+  Its tests load it with `loadWithKernel` from `web/tests/helpers/dom.cjs`.
+- There is no kernel `fetch`. Every request calls
+  `(window.ThreatlintProfile?.fetch || fetch)` when it is made; the scripts
+  that capture the profile at load are listed by name.
+- What stays local, on purpose: each script's API wrapper and its error
+  policy, buttons with other signatures, management.js's `toast` (it sends
+  `error: false`) and `node`, the `node(tag, text, className)` builders, and
+  everything login.html loads, which has no kernel.
+- `web/tests/ui-kernel-architecture.test.cjs` enforces all of this with
+  acorn, and only `ui-kernel.js` may write `innerHTML`, `outerHTML` or
+  `insertAdjacentHTML`, or name `DOMPurify` or `marked`.
+
 ## Prove a front-end change
 
 `web/public` has two proofs. Neither starts the Workbench, the gateway, the

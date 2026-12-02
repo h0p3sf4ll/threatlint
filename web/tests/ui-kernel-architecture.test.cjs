@@ -4,8 +4,10 @@
 // them. Markup sinks: only the files in MARKUP may write innerHTML, outerHTML or
 // insertAdjacentHTML, or name DOMPurify or marked, and each entry says why. Transport: every
 // request resolves the profile's transport when it is made, and nothing captures the profile at
-// load except the sites CAPTURES lists by name. A step that moves a sink or a request edits the
-// table in the same commit.
+// load except the sites CAPTURES lists by name. Kernel: ui-kernel.js assigns one frozen
+// window.ThreatlintKernel without fetch, and every script that uses it binds it first, once, by
+// that name, and loads after it. A step that moves a sink or a request edits the table in the
+// same commit.
 
 const fs = require('node:fs');
 const path = require('node:path');
