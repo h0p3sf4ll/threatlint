@@ -260,3 +260,66 @@ describe('Feature: the classes the Markdown renderer itself emits', () => {
     assert.deepEqual([...declared].sort(), ['font-family', 'overflow-wrap', 'white-space']);
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// id and name
+// ---------------------------------------------------------------------------------------------
+
+/*
+ * What DOMPurify does with an id or a name under the kernel's configuration: SANITIZE_DOM (on by
+ * default) removes one whose value is a property of document or of a form element, and keeps
+ * every other value as written. So an id the page's own scripts look up reaches the document:
+ * #report-findings follows #report-markdown in index.html, so a report body that carries it comes
+ * first in tree order and $('report-findings') returns the report's element; #detail-footer
+ * follows #detail-content in the same way for a skill body. A row is [given, markup, the
+ * attribute, the value index.html or the browser gives it, what the element keeps].
+ */
+const NAMED_ROWS = [
+  [
+    'an id index.html defines, after the report reader',
+    '<span id="report-findings">x</span>',
+    'id',
+    'report-findings',
+  ],
+  [
+    'an id index.html defines, after the skill reader',
+    '<span id="detail-footer">x</span>',
+    'id',
+    'detail-footer',
+  ],
+  ['a name that is a document property', '<a name="cookie">x</a>', 'name', null],
+  ['a name that is a form property', '<a name="submit">x</a>', 'name', null],
+  ['a name a form control of index.html uses', '<a name="provider">x</a>', 'name', 'provider'],
+];
+// What each row keeps today (null: the attribute is removed).
+const NAMED_KEPT = {
+  'report-findings': 'report-findings',
+  'detail-footer': 'detail-footer',
+  cookie: null,
+  submit: null,
+  provider: 'provider',
+};
+
+describe('Feature: an id or a name carried by untrusted Markdown, as it is today', () => {
+  it('Scenario: Given the rows, when index.html is read, then each id and form control name they borrow is really there', () => {
+    const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
+    for (const value of ['report-markdown', 'report-findings', 'detail-content', 'detail-footer'])
+      assert.match(html, new RegExp(`id="${value}"`), value);
+    assert.ok(html.indexOf('id="report-markdown"') < html.indexOf('id="report-findings"'));
+    assert.ok(html.indexOf('id="detail-content"') < html.indexOf('id="detail-footer"'));
+    assert.match(html, /name="provider"/);
+  });
+
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given an id or a name in each row, when ${entry} renders it, then the element keeps exactly the value NAMED_KEPT holds, and its text`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup, attribute, value] of NAMED_ROWS) {
+        const element = render(entry, `<p>${markup}</p>`).querySelector('p').firstElementChild;
+        assert.equal(element.textContent, 'x', given);
+        const original = /="([^"]*)"/.exec(markup)[1];
+        assert.equal(element.getAttribute(attribute), NAMED_KEPT[original], given);
+        if (value !== null) assert.equal(original, value, given);
+      }
+    });
+  }
+});
