@@ -1107,6 +1107,22 @@ describe('Feature: saved connections are activated, tested, filtered, added and 
   );
 
   it(
+    'Scenario: Given trackers that only the connections request returns, when the integrations ' +
+      'load, then the inbox tracker filter lists them',
+    async () => {
+      const { f } = await integrations();
+      await until(() => f.$('management-tracker-filter').children.length === 2);
+      assert.deepEqual(
+        f.$('management-tracker-filter').children.map(item => [item.value, item.textContent]),
+        [
+          ['', 'All sources'],
+          ['jira-1', 'jira-1 name'],
+        ],
+      );
+    },
+  );
+
+  it(
     'Scenario: Given an analyst, when Add connection is clicked or the form is submitted, then ' +
       'no dialog opens and nothing is posted',
     async () => {
