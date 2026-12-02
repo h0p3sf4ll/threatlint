@@ -9,7 +9,8 @@
  * The neutral environment is the one the guard gives every allowed git, taken from
  * git-policy.cjs (requiring it installs no guard): no system or global configuration, the no-op
  * editor, cat as the pager, abbreviated long options refused, and core.hooksPath=/dev/null,
- * core.fsmonitor=false, commit.gpgSign=false and tag.gpgSign=false through GIT_CONFIG_COUNT. So a
+ * core.fsmonitor=false, commit.gpgSign=false, tag.gpgSign=false and log.showSignature=false through
+ * GIT_CONFIG_COUNT. So a
  * test file run on its own, without the preload, gets the same git. What this helper adds is its
  * own:
  *

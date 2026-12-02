@@ -1621,7 +1621,7 @@ describe('Feature: the suite policy names what a test may start and how it decla
     assert.equal(run.result.userName, '');
   });
 
-  it('Scenario: Given a repository that turns on signing and fsmonitor when an allowed git starts there then its editor is the no-op, its pager is cat, and signing and fsmonitor are off', t => {
+  it('Scenario: Given a repository that turns on signing, signature display and fsmonitor when an allowed git starts there then its editor is the no-op, its pager is cat, and signing, signature display and fsmonitor are off', t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-neutral-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const run = runGuarded([
@@ -1630,6 +1630,8 @@ describe('Feature: the suite policy names what a test may start and how it decla
       "read(['init', '-q']);",
       "read(['config', 'commit.gpgSign', 'true']);",
       "read(['config', 'tag.gpgSign', 'true']);",
+      // git log would run gpg to show each signature.
+      "read(['config', 'log.showSignature', 'true']);",
       // Written as a file, because the guard refuses git config core.fsmonitor true. Only
       // git config --get runs below, which never starts an fsmonitor.
       "require('node:fs').appendFileSync(require('node:path').join(" +
@@ -1639,6 +1641,7 @@ describe('Feature: the suite policy names what a test may start and how it decla
       "out.pager = read(['var', 'GIT_PAGER']);",
       "out.commitSign = read(['config', '--get', 'commit.gpgSign']);",
       "out.tagSign = read(['config', '--get', 'tag.gpgSign']);",
+      "out.showSignature = read(['config', '--get', 'log.showSignature']);",
       "out.fsmonitor = read(['config', '--get', 'core.fsmonitor']);",
       'console.log(JSON.stringify(out));',
     ]);
@@ -1649,6 +1652,7 @@ describe('Feature: the suite policy names what a test may start and how it decla
       pager: 'cat',
       commitSign: 'false',
       tagSign: 'false',
+      showSignature: 'false',
       fsmonitor: 'false',
     });
   });
@@ -1737,6 +1741,7 @@ describe('Feature: the environment an allowed git starts with', () => {
         ['core.fsmonitor', 'false'],
         ['commit.gpgSign', 'false'],
         ['tag.gpgSign', 'false'],
+        ['log.showSignature', 'false'],
       ].flatMap(([key, value], index) => [
         [`GIT_CONFIG_KEY_${first + index}`, key],
         [`GIT_CONFIG_VALUE_${first + index}`, value],
@@ -1759,11 +1764,11 @@ describe('Feature: the environment an allowed git starts with', () => {
     );
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.result.refusals, 0);
-    const noEnv = sorted({ ...NEUTRAL, GIT_CONFIG_COUNT: '4', ...neutralConfig(0) });
+    const noEnv = sorted({ ...NEUTRAL, GIT_CONFIG_COUNT: '5', ...neutralConfig(0) });
     const ownEnv = sorted({ ...noEnv, GIT_TERMINAL_PROMPT: '0' });
     const counted = sorted({
       ...NEUTRAL,
-      GIT_CONFIG_COUNT: '6',
+      GIT_CONFIG_COUNT: '7',
       GIT_CONFIG_KEY_0: 'user.name',
       GIT_CONFIG_VALUE_0: 'fixture',
       GIT_CONFIG_KEY_1: 'core.autocrlf',

@@ -27,8 +27,9 @@
  *
  * An allowed git always starts with GIT_CONFIG_NOSYSTEM=1, GIT_CONFIG_GLOBAL=/dev/null, the no-op
  * editor (GIT_EDITOR and GIT_SEQUENCE_EDITOR ':'), GIT_PAGER=cat, and, through GIT_CONFIG_COUNT after
- * the call's own entries, core.hooksPath=/dev/null, core.fsmonitor=false, commit.gpgSign=false and
- * tag.gpgSign=false, all added to its env; git itself refuses an abbreviated long option
+ * the call's own entries, core.hooksPath=/dev/null, core.fsmonitor=false, commit.gpgSign=false,
+ * tag.gpgSign=false and log.showSignature=false, all added to its env; git itself refuses an
+ * abbreviated long option
  * (GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS=1), so a prefix the argument rule missed fails. So the
  * developer's hooks, signing, fsmonitor, editor and credential helpers never run in a test. It
  * also starts without GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY,
@@ -80,12 +81,14 @@ const GIT_NEUTRAL = Object.freeze({
   GIT_PAGER: 'cat',
 });
 // Settings added through GIT_CONFIG_COUNT, after any the call sets, so they win over the call's and
-// the repository's own: no hooks, no fsmonitor, no signing (which starts gpg).
+// the repository's own: no hooks, no fsmonitor, no signing and no signature shown by log or show
+// (each starts gpg).
 const GIT_NEUTRAL_CONFIG = Object.freeze([
   ['core.hooksPath', '/dev/null'],
   ['core.fsmonitor', 'false'],
   ['commit.gpgSign', 'false'],
   ['tag.gpgSign', 'false'],
+  ['log.showSignature', 'false'],
 ]);
 // Variables that make git run a program. A git whose env sets one (not empty) is refused; the same
 // value inherited unchanged from the environment the run started in (a developer's terminal, such
