@@ -104,8 +104,6 @@ describe('Feature: the activity log reads its streaming entry back only to trunc
 });
 
 describe('Feature: a finding-triage replay summarises the run and follows its log once', () => {
-  const TODO = 'replay summarises and reads the log height after every event until it defers them';
-
   // A page with the run view, counting summaries (each rebuilds #fpreview-counts) and the log
   // height reads a browser answers with a layout.
   function page(entries = new Map()) {
@@ -190,7 +188,6 @@ describe('Feature: a finding-triage replay summarises the run and follows its lo
     it(
       `Scenario: Given the server's 500-event log of ${ending}, when it is replayed, then the ` +
         'summary is rebuilt once and the log height is read at most once',
-      { todo: TODO },
       () => {
         const f = page();
         f.run.replay(log500({ complete }));
@@ -203,7 +200,6 @@ describe('Feature: a finding-triage replay summarises the run and follows its lo
   it(
     "Scenario: Given this session's stored 500-event log, when the page restores it, then the " +
       'summary is rebuilt once and the log height is read at most once',
-    { todo: TODO },
     () => {
       const entries = new Map([
         ['threatlint.fpreview.run.v1', JSON.stringify(log500({ complete: true }))],
