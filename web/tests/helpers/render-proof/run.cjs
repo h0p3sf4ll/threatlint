@@ -81,9 +81,11 @@ async function waitForQuiet(state) {
 /**
  * render(browser, { revision, vendor, fixtures, csp, page, width, motion, screenshot, reveal })
  * -> report (reveal: false leaves out the revealed pass).
- * page: { name, profile, path, desktop?, actions? ([{ click } | { bodyClass } | { specimen }]),
- * media?, styles, textMarkers }; fixtures and csp are the ones for page.profile. A specimen action
- * adds the proof's own markup (capture.specimen).
+ * page: { name, profile, path, desktop?, actions? ([{ click } | { dispatch } | { bodyClass } |
+ * { specimen }]), media?, styles, textMarkers }; fixtures and csp are the ones for page.profile. A
+ * specimen action adds the proof's own markup (capture.specimen). A dispatch action delivers a
+ * click event to the first match without pointer checks, for a control another element covers at
+ * some widths (the sidebar's workspace list under its bottom bar).
  */
 async function render(browser, options) {
   const {
@@ -138,6 +140,9 @@ async function render(browser, options) {
     await waitForQuiet(state);
     for (const action of spec.actions || []) {
       if (action.click) await page.click(action.click, { timeout: SETTLE_LIMIT_MS });
+      if (action.dispatch) {
+        await page.dispatchEvent(action.dispatch, 'click', null, { timeout: SETTLE_LIMIT_MS });
+      }
       if (action.bodyClass) {
         await page.evaluate(name => document.body.classList.add(name), action.bodyClass);
       }

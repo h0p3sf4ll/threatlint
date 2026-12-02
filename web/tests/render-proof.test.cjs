@@ -239,7 +239,7 @@ describe('Feature: the proof fixtures answer only the profiles they know', () =>
     for (const name of ['hostd', 'Local', '', undefined]) {
       assert.throws(
         () => fixtures.forProfile(name),
-        /unknown fixture profile .*; profiles are: local, desktop, hosted, login, login-company, login-chooser/,
+        /unknown fixture profile .*; profiles are: local, desktop, hosted, login, login-company, login-chooser, local-findings/,
       );
     }
   });
@@ -693,6 +693,12 @@ describe('Feature: the rendering proof pages and options', () => {
       'desktop #workbench',
       'local #skills detail',
       'local #sk-trends print',
+      'local #reports list',
+      'local #reports example reader',
+      'local #reports example findings',
+      'local #reports saved findings',
+      'local #reports false-positive dialog',
+      'local #fpreview setup checklist',
       'login signed out',
       'login provider-logout notice',
       'login company /c/proof-co',
