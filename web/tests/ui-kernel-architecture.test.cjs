@@ -6,8 +6,10 @@
 // request resolves the profile's transport when it is made, and nothing captures the profile at
 // load except the sites CAPTURES lists by name. Kernel: ui-kernel.js assigns one frozen
 // window.ThreatlintKernel without fetch, and every script that uses it binds it first, once, by
-// that name, and loads after it. A step that moves a sink or a request edits the table in the
-// same commit.
+// that name, and loads after it. URL sinks: every place a script sets href or src, sets one with
+// setAttribute or Object.assign, opens a window or moves location is listed in URL_SINKS with
+// why its URL is safe, counted over all scripts together, so moving code between files changes
+// nothing. A step that moves a sink or a request edits the table in the same commit.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -413,5 +415,190 @@ describe('Feature: the kernel is one frozen namespace that scripts bind first an
       kernelRules(KERNEL, kernel('Object.freeze({ fetch })')).problems.join('\n'),
       /must not hold a function named fetch/,
     );
+  });
+});
+
+const URL_PROPERTIES = new Set(['href', 'src']);
+
+const SERVER_PATH = 'a same-origin path the server builds or the page builds from an id';
+const BLOB = 'a blob: URL from URL.createObjectURL, for a download';
+const SIGN_IN = "the profile's sign-in path: root-relative, its company slug checked by pattern";
+/**
+ * Every URL sink in web/public, by its source text with the layout folded (see folded), and why
+ * its URL is safe. A key appears once per sink: three scripts write `link.href = url`, so it is
+ * listed three times. A new link to a value from outside takes its target from the kernel's
+ * checkedHttpsUrl or checkedPlainHttpsUrl.
+ */
+const URL_SINKS = [
+  ["location.replace(profile?.loginPath?.() || '/login')", SIGN_IN],
+  ['download.href = profile?.url?.(report.mdUrl) || report.mdUrl', SERVER_PATH],
+  ['file.href = profile?.url?.(documentUrl) || documentUrl', SERVER_PATH],
+  ['$(id).href = profile?.url?.(url) || url', SERVER_PATH],
+  ['summary.href = profile?.url?.(summaryUrl) || summaryUrl', SERVER_PATH],
+  ['link.href = url', BLOB],
+  ['link.href = url', BLOB],
+  ['link.href = url', BLOB],
+  ['Object.assign {href: checked}', "organisation help links: the kernel's checkedHttpsUrl"],
+  ["link.href = '#'", 'a fixed in-page fragment'],
+  ["link.href = '#'", 'a fixed in-page fragment'],
+  ["script.src = '/vendor/auth0-spa-js.js'", 'a fixed same-origin script'],
+  ["$('aws-verification-url').href = verificationUrl", "the kernel's checkedHttpsUrl"],
+  [
+    'link.href = url.href',
+    'fpreview-run.js AVIT record link: https, no credentials, path /nav_to.do, checked there',
+  ],
+  [
+    'link.href = url.href',
+    'fpreview-run.js fix pull request link: https, the ADO or GitHub pull path, checked there',
+  ],
+  ['player.src = `/media/${video.file}`', 'a /media/ file named by the bundled catalogue'],
+  ['image.src = `/media/${video.poster}`', 'a /media/ file named by the bundled catalogue'],
+  ["$('metrics-export').href = window.ThreatlintProfile?.url?.(url) || url", SERVER_PATH],
+  [
+    "location.replace(slug ? `/c/${window.ThreatlintAuth.normalizeCompanySlug(slug)}/` : '/')",
+    'login.js: a company path from a normalized slug, or /',
+  ],
+  ["location.replace('/')", 'a fixed same-origin path'],
+  ["location.assign('/login?workspace=personal')", 'a fixed same-origin path'],
+  ["location.replace(profile.loginPath?.() || '/login')", SIGN_IN],
+  ["location.replace('/login')", 'a fixed same-origin path'],
+  ['a.href = href', "management.js ticket links: the kernel's checkedHttpsUrl"],
+  ['link.href = href', "operations.js repository links: the kernel's checkedPlainHttpsUrl"],
+  ['link.href = window.ThreatlintProfile?.url?.(url) || url', SERVER_PATH],
+  ['link.href = window.ThreatlintProfile?.url?.(url) || url', SERVER_PATH],
+  ['file.href = window.ThreatlintProfile?.url?.(documentUrl) || documentUrl', SERVER_PATH],
+  ['window.location.href = window.ThreatlintProfile?.url?.(url) || url', SERVER_PATH],
+  ['window.location.href = window.ThreatlintProfile?.url?.(url) || url', SERVER_PATH],
+  ['a.href = URL.createObjectURL(new Blob([content], {type}))', BLOB],
+  ['link.href = `#settings-tracker-${id}`', 'an in-page fragment'],
+  ['location.replace(loginPath())', SIGN_IN],
+  [
+    "location.replace(`${canonical}${location.hash || ''}`)",
+    'web-profile.js: /c/<slug>/ only for a slug of the company pattern, otherwise /',
+  ],
+  ['metricsExport.href = profile.url(metricsExport.href)', 'the static export link, scoped'],
+  ['location.replace(`${loginPath()}?notice=provider-logout`)', SIGN_IN],
+];
+
+/** Source text with its layout folded, so a sink keeps its key when Prettier rewraps it. */
+const folded = text =>
+  text
+    .replace(/\s+/g, ' ')
+    .replace(/([([{]) /g, '$1')
+    .replace(/ ([)\]}])/g, '$1')
+    .replace(/,([)\]}])/g, '$1');
+
+/**
+ * The URL sinks of one script as { line, key }: an assignment to .href, .src or location, a
+ * setAttribute('href' | 'src', ...), an href or src key in an Object.assign source, a call of open
+ * or window.open, and location.assign or location.replace.
+ */
+function urlSinks(source) {
+  const sinks = [];
+  const text = node => folded(source.slice(node.start, node.end));
+  const isLocation = node =>
+    (node?.type === 'Identifier' && node.name === 'location') || memberName(node) === 'location';
+  const add = (node, key) => sinks.push({ line: node.loc.start.line, key });
+  walk(parse(source), node => {
+    if (node.type === 'AssignmentExpression') {
+      if (URL_PROPERTIES.has(memberName(node.left)) || isLocation(node.left)) add(node, text(node));
+    }
+    if (node.type !== 'CallExpression') return;
+    const callee = node.callee;
+    const method = memberName(callee);
+    const first = node.arguments[0];
+    if (method === 'setAttribute' && first?.type === 'Literal' && URL_PROPERTIES.has(first.value)) {
+      add(node, text(node));
+    }
+    if ((method === 'assign' || method === 'replace') && isLocation(callee.object)) {
+      add(node, text(node));
+    }
+    const named = (item, name) => item?.type === 'Identifier' && item.name === name;
+    if (named(callee, 'open') || (method === 'open' && named(callee.object, 'window'))) {
+      add(node, text(node));
+    }
+    if (method === 'assign' && named(callee.object, 'Object')) {
+      for (const argument of node.arguments.slice(1)) {
+        if (argument.type !== 'ObjectExpression') continue;
+        for (const property of argument.properties) {
+          const key = property.key?.name ?? property.key?.value;
+          if (URL_PROPERTIES.has(key)) add(property, `Object.assign {${text(property)}}`);
+        }
+      }
+    }
+  });
+  return sinks;
+}
+
+/** The problems of a set of scripts ({ file: source }) against an inventory of [key, why]. */
+function urlSinkProblems(sources, inventory = URL_SINKS) {
+  const left = new Map();
+  for (const [key] of inventory) left.set(key, (left.get(key) || 0) + 1);
+  const problems = [];
+  for (const [file, source] of Object.entries(sources)) {
+    for (const sink of urlSinks(source)) {
+      if (left.get(sink.key) > 0) {
+        left.set(sink.key, left.get(sink.key) - 1);
+        continue;
+      }
+      problems.push(
+        `${file}:${sink.line} sets a URL that URL_SINKS does not list: ${sink.key} (take the ` +
+          "target from the kernel's checkedHttpsUrl or checkedPlainHttpsUrl, or list it with why)",
+      );
+    }
+  }
+  for (const [key, count] of left) {
+    for (let index = 0; index < count; index++) {
+      problems.push(`URL_SINKS lists ${key} once more than any script holds it: remove it`);
+    }
+  }
+  return problems;
+}
+
+describe('Feature: every URL a script sets is listed with why it is safe', () => {
+  it('Scenario: Given every script in web/public, when its URL sinks are collected, then together they are exactly URL_SINKS, each entry with a reason', () => {
+    const sources = Object.fromEntries(scripts().map(file => [file, read(file)]));
+    assert.deepEqual(urlSinkProblems(sources), []);
+    for (const [key, why] of URL_SINKS) assert.ok(why, `${key} says why`);
+  });
+
+  it('Scenario: Given a synthetic script that sets href from data, src through setAttribute, href through Object.assign, opens a window or moves location, when checked against an empty inventory, then each is reported with its line', () => {
+    const source = [
+      'link.href = data.url;',
+      "frame.setAttribute('src', data.url);",
+      "Object.assign(document.createElement('a'), { href: data.url, title: 'x' });",
+      'window.open(data.url);',
+      'location.assign(data.url);',
+      'window.location = data.url;',
+      "link.title = 'href';",
+      "node.setAttribute('title', data.url);",
+    ].join('\n');
+    const problems = urlSinkProblems({ 'page.js': source }, []);
+    assert.deepEqual(
+      problems.map(problem => problem.split(' (take')[0]),
+      [
+        'page.js:1 sets a URL that URL_SINKS does not list: link.href = data.url',
+        "page.js:2 sets a URL that URL_SINKS does not list: frame.setAttribute('src', data.url)",
+        'page.js:3 sets a URL that URL_SINKS does not list: Object.assign {href: data.url}',
+        'page.js:4 sets a URL that URL_SINKS does not list: window.open(data.url)',
+        'page.js:5 sets a URL that URL_SINKS does not list: location.assign(data.url)',
+        'page.js:6 sets a URL that URL_SINKS does not list: window.location = data.url',
+      ],
+    );
+    assert.match(problems[0], /checkedHttpsUrl or checkedPlainHttpsUrl/);
+  });
+
+  it('Scenario: Given a listed sink moved verbatim to another script, or rewrapped over lines, when checked, then nothing is reported; given a second copy of it, then the extra one is', () => {
+    const inventory = [['link.href = checkedHttpsUrl(value)', 'checked']];
+    const sink = 'link.href = checkedHttpsUrl(value);';
+    assert.deepEqual(urlSinkProblems({ 'a.js': sink, 'b.js': '' }, inventory), []);
+    assert.deepEqual(urlSinkProblems({ 'a.js': '', 'b.js': sink }, inventory), []);
+    const wrapped = 'link.href = checkedHttpsUrl(\n  value,\n);';
+    assert.deepEqual(urlSinkProblems({ 'a.js': wrapped }, inventory), []);
+    assert.equal(urlSinkProblems({ 'a.js': sink, 'b.js': sink }, inventory).length, 1);
+    assert.deepEqual(urlSinkProblems({ 'a.js': '' }, inventory), [
+      'URL_SINKS lists link.href = checkedHttpsUrl(value) once more than any script holds it: ' +
+        'remove it',
+    ]);
   });
 });
