@@ -2,7 +2,9 @@
 
 // The architecture rule for the Workbench shell modules (web/public/workbench-*.js), which app.js
 // creates its slices from. A module is one IIFE that registers one frozen window namespace,
-// ThreatlintWorkbench<Name>, holding only its factory create<Name>(env, shell). The factory takes
+// ThreatlintWorkbench<Name>, holding only its factory create<Name>(env, shell), which is handed
+// to the IIFE as its argument (app.js's own shape, so code moved out of app.js keeps the
+// indentation it had there) and the IIFE holds nothing but the registration. The factory takes
 // every page capability from env and every shell name from shell: the only global a module names
 // is window, once, for the registration, plus the DOM constructors CustomEvent, URL and Blob. A
 // module never exports itself to Node and never declares a name outside its IIFE (in a page that
@@ -74,7 +76,6 @@ function moduleRules(file, source) {
   const iife =
     statements.length === 1 &&
     call?.type === 'CallExpression' &&
-    call.arguments.length === 0 &&
     ['ArrowFunctionExpression', 'FunctionExpression'].includes(call.callee.type) &&
     call.callee.body.type === 'BlockStatement';
   if (!strict) problems.push(`${file} must start with 'use strict'`);
@@ -82,7 +83,22 @@ function moduleRules(file, source) {
     problems.push(`${file} must be one IIFE with nothing declared outside it`);
     return problems;
   }
-  const body = call.callee.body.body;
+  // As app.js: the factory is the IIFE's argument, so its body keeps the indentation it had there.
+  const [argument, ...extra] = call.arguments;
+  const handed =
+    !extra.length &&
+    call.callee.params.length === 1 &&
+    call.callee.params[0].type === 'Identifier' &&
+    call.callee.params[0].name === factory &&
+    argument?.type === 'FunctionExpression' &&
+    argument.id?.name === factory;
+  if (!handed) {
+    problems.push(`${file} must pass function ${factory}(env, shell) to its IIFE as ${factory}`);
+  } else if (argument.params[0]?.type !== 'Identifier' || argument.params[0].name !== 'env') {
+    problems.push(`${file}: ${factory} must take env as its first parameter`);
+  }
+  if (call.callee.body.body.length !== 1)
+    problems.push(`${file}: the IIFE must hold its registration and nothing else`);
   const registrations = [];
   const walk = node => {
     if (!node || typeof node.type !== 'string') return;
@@ -103,7 +119,7 @@ function moduleRules(file, source) {
       for (const child of Array.isArray(value) ? value : [value]) walk(child);
     }
   };
-  walk(call.callee.body);
+  walk(call);
   const registration = registrations[0];
   if (registrations.length !== 1) {
     problems.push(`${file} must assign exactly one window property, not ${registrations.length}`);
@@ -125,12 +141,6 @@ function moduleRules(file, source) {
       properties[0].value.name === factory;
     if (!frozen || !onlyFactory)
       problems.push(`${file} must register Object.freeze({ ${factory} }) and nothing else`);
-    const declared = body.find(
-      statement => statement.type === 'FunctionDeclaration' && statement.id.name === factory,
-    );
-    if (!declared) problems.push(`${file} must declare function ${factory} inside its IIFE`);
-    else if (declared.params[0]?.type !== 'Identifier' || declared.params[0].name !== 'env')
-      problems.push(`${file}: ${factory} must take env as its first parameter`);
   }
   const windowAt = registration?.left.object.loc.start;
   for (const free of freeNames(source)) {
@@ -151,17 +161,16 @@ function moduleRules(file, source) {
 const GOOD = [
   "'use strict';",
   '',
-  '(() => {',
-  '  function createExample(env, shell) {',
-  '    const { el } = env.window.ThreatlintKernel;',
-  '    const { document, confirm } = env;',
-  '    const { $, state } = shell;',
-  '    const announce = () =>',
-  "      document.dispatchEvent(new CustomEvent('x', { detail: new URL('/a', 'http://h/') }));",
-  "    return { announce, wire: () => $(state.id).append(el('p'), String(confirm)) };",
-  '  }',
+  '(createExample => {',
   '  window.ThreatlintWorkbenchExample = Object.freeze({ createExample });',
-  '})();',
+  '})(function createExample(env, shell) {',
+  '  const { el } = env.window.ThreatlintKernel;',
+  '  const { document, confirm } = env;',
+  '  const { $, state } = shell;',
+  '  const announce = () =>',
+  "    document.dispatchEvent(new CustomEvent('x', { detail: new URL('/a', 'http://h/') }));",
+  "  return { announce, wire: () => $(state.id).append(el('p'), String(confirm)) };",
+  '});',
   '',
 ].join('\n');
 
@@ -201,6 +210,21 @@ describe('Feature: a Workbench shell module registers one frozen factory and nam
         [
           swap('function createExample(env, shell)', 'function createExample(page, shell)'),
           /env as its first parameter/,
+        ],
+        [
+          swap('})(function createExample(env', '})(function createOther(env'),
+          /must pass function createExample\(env, shell\) to its IIFE as createExample/,
+        ],
+        [
+          swap('(createExample => {', '(create => {'),
+          /must pass function createExample\(env, shell\) to its IIFE/,
+        ],
+        [
+          swap(
+            '  window.ThreatlintWorkbenchExample',
+            '  const kept = 1;\n  window.ThreatlintWorkbenchExample',
+          ),
+          /the IIFE must hold its registration and nothing else/,
         ],
         [
           swap('const { document, confirm } = env;', 'const { confirm } = env;'),
