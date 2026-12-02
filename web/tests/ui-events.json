@@ -36,7 +36,7 @@
     "threatlint:ask": {
       "kind": "handoff",
       "summary": "Opens a question in the Ask Threatlint view about a report, a finding or a runtime scan. Both dispatchers show the chat view first.",
-      "dispatchers": ["app.js", "operations.js"],
+      "dispatchers": ["operations.js", "workbench-reports.js"],
       "listeners": ["chat.js"],
       "detail": {
         "context": "What the question is about: { type: 'report' | 'finding' | 'scan', reportId, findingId or scanId, label }.",
@@ -58,7 +58,7 @@
     "threatlint:attach-review-servicenow": {
       "kind": "handoff",
       "summary": "The report reader's attach button hands the open report to the ServiceNow attachment flow in scan-import.js.",
-      "dispatchers": ["app.js"],
+      "dispatchers": ["workbench-reports.js"],
       "listeners": ["scan-import.js"],
       "detail": {
         "$passThrough": "The whole open report (the shell's state.report) as the server returned it."
@@ -246,7 +246,7 @@
     "threatlint:report-deleted": {
       "kind": "notice",
       "summary": "A saved report was deleted. scan-import.js drops it from its import job when the job points at it.",
-      "dispatchers": ["app.js"],
+      "dispatchers": ["workbench-reports.js"],
       "listeners": ["scan-import.js"],
       "detail": {
         "reportId": "The deleted report's id."
@@ -278,7 +278,7 @@
     "threatlint:resolve-selection": {
       "kind": "handoff",
       "summary": "The report reader's resolve button hands the selected, imported findings to the evidence view for a bulk resolution.",
-      "dispatchers": ["app.js"],
+      "dispatchers": ["workbench-reports.js"],
       "listeners": ["finding-intelligence.js"],
       "detail": {
         "findings": "The selected revision findings.",
@@ -421,7 +421,7 @@
     "threatlint:ticket-create": {
       "kind": "handoff",
       "summary": "The report reader's ticket button hands a finding to management.js, which loads connections and opens the create-ticket dialog.",
-      "dispatchers": ["app.js"],
+      "dispatchers": ["workbench-reports.js"],
       "listeners": ["management.js"],
       "detail": {
         "findingId": "The finding's id in the report.",

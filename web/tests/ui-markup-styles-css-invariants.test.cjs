@@ -572,15 +572,11 @@ describe('Feature: what outranks the hidden class, element by element', () => {
       "app.js: $('codex-daybreak-label')",
       "app.js: $('directory-browser')",
       "app.js: $('effort-picker')",
-      "app.js: $('finding-filters')",
       "app.js: $('fpreview-cancel')",
       "app.js: $('local-settings')",
       "app.js: $('model-picker')",
       "app.js: $('remove-attachment')",
-      "app.js: $('report-findings')",
-      "app.js: $('report-markdown')",
       "app.js: $('toast')",
-      'app.js: $(id)',
       'app.js: container',
       "app.js: document.querySelector('.model-manual')",
       "fpreview-run.js: 'fp-run hidden'",
@@ -588,6 +584,10 @@ describe('Feature: what outranks the hidden class, element by element', () => {
       "scan-import.js: $('scanimport-remove')",
       'scanners.js: $(ids.cancel(name))',
       "scanners.js: 'button secondary hidden'",
+      "workbench-reports.js: $('finding-filters')",
+      "workbench-reports.js: $('report-findings')",
+      "workbench-reports.js: $('report-markdown')",
+      'workbench-reports.js: $(id)',
     ]);
   });
 

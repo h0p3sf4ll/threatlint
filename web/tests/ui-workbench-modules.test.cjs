@@ -44,7 +44,22 @@ function fakes(document, state, answers = {}) {
     cachePreferences: () => calls.writes.push('cachePreferences'),
     repoName: path => path.split('/').pop(),
     servicenowReady: () => false,
+    profile: undefined,
+    agentById: () => undefined,
+    formatTime: value => String(value),
+    FP_REVIEWER: 'appsec-fp-reviewer',
   };
+  for (const name of [
+    'showView',
+    'openSession',
+    'refreshSessions',
+    'setAttachment',
+    'choosePipeline',
+    'publishContext',
+    'tuneSourceScanner',
+    'openFalsePositiveActions',
+  ])
+    shell[name] = () => calls.writes.push(name);
   return { calls, shell };
 }
 
@@ -108,6 +123,25 @@ const MODULES = [
       ['fp-semgrep-path', 'input'],
       ['fp-semgrep-line', 'input'],
       ['fp-semgrep-deployment', 'input'],
+    ],
+  },
+  {
+    file: 'workbench-reports.js',
+    namespace: 'ThreatlintWorkbenchReports',
+    factory: 'createReports',
+    returns: ['openReportUrl', 'refreshReports', 'renderReports', 'wireReportReader'],
+    wire: 'wireReportReader',
+    wired: [
+      ['refresh-reports', 'click'],
+      ['preview-example', 'click'],
+      ['reports-example', 'click'],
+      ['report-tab-full', 'click'],
+      ['report-tab-findings', 'click'],
+      ['report-ask', 'click'],
+      ['report-attach-review', 'click'],
+      ['severity-filter', 'change'],
+      ['disposition-filter', 'change'],
+      ['report-resolve-selected', 'click'],
     ],
   },
 ];

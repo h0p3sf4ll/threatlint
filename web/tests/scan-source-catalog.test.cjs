@@ -227,7 +227,7 @@ describe('Feature: write-back is a literal for DefectDojo and SonarQube only', (
 });
 
 describe('Feature: labels are routing data for false-positive tuning', () => {
-  // public/app.js offers "Tune source scanner" and routes/triage.cjs picks the tuning path (and the SonarQube
+  // public/workbench-reports.js offers "Tune source scanner" and routes/triage.cjs picks the tuning path (and the SonarQube
   // credential) from the lowercased scanner origin, which falls back to the label when a finding has no scanner.
   const APP_PATTERN =
     '/sonarqube|^trivy$|^codesonar$|^datadog-saist$|^owasp-abap$|^mobsf(?:scan)?$/';
@@ -244,7 +244,10 @@ describe('Feature: labels are routing data for false-positive tuning', () => {
   // Every dispatch branch the ORIGINS above model, as it is written in the client and in the tuning route, so a
   // changed dispatch fails here instead of leaving this suite's copy stale.
   const BRANCHES = {
-    'public/app.js': [`${APP_PATTERN}.test(origin)`, '!origin || /semgrep/.test(origin)'],
+    'public/workbench-reports.js': [
+      `${APP_PATTERN}.test(origin)`,
+      '!origin || /semgrep/.test(origin)',
+    ],
     'lib/routes/triage.cjs': [
       'if (/sonarqube/.test(origin)) {',
       "if (origin === 'trivy') {",
