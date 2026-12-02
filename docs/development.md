@@ -359,12 +359,16 @@ returns the parser's normalized href or `''`, and builds nothing.
   `bgcolor`, `role`, `inert` and `tabindex` attributes, and the `dialog`,
   `textarea`, `select`, `datalist`, `option`, `optgroup`, `details`,
   `summary`, `rp`, `canvas`, `meter`, `progress`, `template`, `marquee`,
-  `font`, `small`, `sub`, `sup`, `nobr`, `ruby` and `rt` elements. A
+  `font`, `small`, `sub`, `sup`, `nobr`, `ruby`, `rt` and `big` elements. A
   forbidden element's text stays, in its line, except a template's, an
   audio's and a video's, which DOMPurify drops with them and the browser
   never showed. So raw `<sub>`, `<sup>` and `<small>` in a model answer or
   report read at the size of the text around them (H2O written with `sub`
-  reads H2O), and a ruby annotation reads inline after its base text.
+  reads H2O), and a ruby annotation reads inline after its base text. Raw
+  `<big>` reads at the size of its line too: the browser draws it larger
+  than its parent, so a nested run blew a sentence up to the browser's
+  largest size (60 nested `big` elements drew text 10,000px high, in an
+  article 148,500px tall).
   Every other element and attribute the html profile keeps and marked never
   writes is listed, with why it may stay, in `KEPT_UNWRITTEN_TAGS` and
   `KEPT_ATTRIBUTES`. No `data-*` attribute is kept (`ALLOW_DATA_ATTR:
@@ -382,6 +386,29 @@ returns the parser's normalized href or `''`, and builds nothing.
   points at `fix`, while the element is now `user-content-fix`.
   `web/tests/ui-markdown-attributes.test.cjs` builds its table from the
   stylesheets, so a new rule joins it.
+- Untrusted Markdown nests no deeper than 32 elements below its container
+  (`MARKDOWN_DEPTH` in the kernel). Chromium crashes the whole tab
+  somewhere between about 160 and 200 nested block elements, with or
+  without the stylesheets: `> ` written 200 times and one word (411 bytes)
+  crashes it while 150 levels render, a list nested 100 levels crashes (50
+  render), and raw `div` nested 200 deep crashes (100 render); inline
+  nesting (`span`, `em`) 500 deep does not. (The 8px floor above closed a
+  second crash: 30 nested `h6` and `b` drew text about 0.0001px high, which
+  also crashed the tab.) Right after the sanitised write, before the class
+  and link passes and before anything reads layout, an iterative walk (the
+  HTML parser builds up to 512 levels) gives every element 32 levels down
+  that still holds elements its own text in their place: the words stay, in
+  order, and a link or a class below that level goes with its element.
+  Honest reports nest lists and quotes a handful of levels (the deepest
+  tracked Markdown in the repository nests 7).
+- Markdown that cannot be rendered is shown as plain text. When marked,
+  DOMPurify or one of the kernel's own passes throws (`> ` written 6000
+  times makes marked throw `RangeError: Maximum call stack size
+  exceeded`), the container's text becomes the source text, exactly as
+  when marked or DOMPurify is missing, so no half-written markup or markup
+  of an earlier render is left. One `console.warn` carries a fixed
+  sentence, never the text or the error's message, and the entry point
+  returns normally.
 - Every place a script sets `href`, `src`, `poster`, `srcset`, `formAction`
   or `ping`, opens a window or moves `location` is listed in `URL_SINKS` in
   `web/tests/ui-kernel-architecture.test.cjs` for its file, with why its
@@ -642,9 +669,14 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   fixture row or on any element inside it (the fixtures mark each row with the
   id `proof-row-<row>`, which the sanitiser renames `user-content-proof-row-<row>`,
   and the proof finds the rows by that id), any element of a `tag-*` row (a
-  forbidden element), a `small`, `ruby` or `rt` element on or inside a row,
-  text in a `size-*` row whose element computes a font size under 8px, a
-  payload that ran, or an
+  forbidden element), a `small`, `ruby`, `rt` or `big` element on or inside
+  a row, text in a `size-*` row whose element computes a font size under
+  8px, an element of a row more than 32 levels below its `.markdown`
+  article (the kernel's nesting limit; the `depth-*` rows nest 60 `div` and
+  40 `blockquote` elements, and no row nests deeper than 61, so the
+  self-test still finishes when a mutation removes the limit), a `depth-*`
+  row whose text lost the sentence its `title` repeats, a payload that ran,
+  or an
   animation still running. The baseline is never guessed: without
   `--base` or `--base-dir`, or when git cannot read the commit (a shallow CI
   checkout), it stops with exit 2. `--list` prints its 48 pages, `--widths all`
