@@ -1861,13 +1861,16 @@
       let matches = false;
       try {
         const target = new URL($('runtime-target').value).href;
+        // The same key as browserScope, from the fields as typed rather than the checked scope.
         matches =
           runtime.browser.scope ===
-          JSON.stringify([
+          browserScope({
             target,
-            $('runtime-allow-private').checked,
-            $('runtime-authorization-reason').value.trim(),
-          ]);
+            authorization: {
+              allowPrivate: $('runtime-allow-private').checked,
+              reason: $('runtime-authorization-reason').value.trim(),
+            },
+          });
       } catch {
         /* An incomplete target is not the signed-in scope. */
       }
