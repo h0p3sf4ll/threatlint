@@ -76,7 +76,9 @@
     // hidden, popover and open attributes and their popover targets; color and bgcolor (text in
     // the page's own background colour); dialog and the form controls; rp, canvas, meter,
     // progress and template, whose text the browser never shows; details and summary (the
-    // application's own disclosure control); marquee and font. A forbidden element's text stays,
+    // application's own disclosure control); marquee and font; small, sub and sup, which the
+    // browser draws smaller than their parent, so a nested run shrinks a sentence out of sight
+    // (the stylesheet floors code, h5 and h6 the same way). A forbidden element's text stays,
     // except a template's, which was never shown. marked writes none of them, and every other
     // element the html profile keeps is reviewed in ui-markdown-attributes.test.cjs
     // (KEPT_UNWRITTEN_TAGS). SANITIZE_NAMED_PROPS prefixes every id and name with
@@ -116,6 +118,9 @@
           'template',
           'marquee',
           'font',
+          'small',
+          'sub',
+          'sup',
         ],
         FORBID_ATTR: [
           'style',

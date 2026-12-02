@@ -48,6 +48,9 @@ const SANITIZE_CONFIG = {
     'template',
     'marquee',
     'font',
+    'small',
+    'sub',
+    'sup',
   ],
   FORBID_ATTR: [
     'style',
