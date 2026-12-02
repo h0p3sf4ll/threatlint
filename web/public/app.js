@@ -2904,19 +2904,23 @@
   }
 
   function wireEvents() {
+    wireShell();
+    wireWorkspace();
+    wirePipeline();
+    wireModelSettings();
+    wireIntegrationSettings();
+    wireTriageBatch();
+    wireFalsePositiveActions();
+    wireReportReader();
+    wireInboundEvents();
+  }
+  /** Navigation, toasts from other views, and closing dialogs. */
+  function wireShell() {
     for (const item of document.querySelectorAll('[data-view]'))
       item.addEventListener('click', () => showView(item.dataset.view));
-    document.addEventListener('threatlint:scanimport-job', event => {
-      if (event.detail?.status === 'done') {
-        void refreshSessions();
-        if (event.detail.sessionId === state.session?.id) void refreshReports();
-      }
-    });
     document.addEventListener('threatlint:toast', event =>
       toast(event.detail.message, !!event.detail.error),
     );
-    document.addEventListener('threatlint:design-inputs', updateRunControls);
-    $('pipeline-execution-mode').addEventListener('change', updateRunControls);
     for (const item of document.querySelectorAll('[data-go-view]'))
       item.addEventListener('click', () => showView(item.dataset.goView));
     for (const close of document.querySelectorAll('.close-dialog'))
@@ -2934,6 +2938,15 @@
             dialog.close();
         }
       });
+  }
+  /** Choosing, browsing and refreshing repositories and workspaces. */
+  function wireWorkspace() {
+    document.addEventListener('threatlint:scanimport-job', event => {
+      if (event.detail?.status === 'done') {
+        void refreshSessions();
+        if (event.detail.sessionId === state.session?.id) void refreshReports();
+      }
+    });
     $('choose-repo').addEventListener('click', () => chooseRepository());
     $('repository-dialog').addEventListener('close', () => {
       state.repositoryAdd = false;
@@ -2958,82 +2971,13 @@
     $('refresh-sessions').addEventListener('click', () =>
       refreshSessions().catch(error => toast(error.message, true)),
     );
-    $('refresh-reports').addEventListener('click', () =>
-      refreshReports().catch(error => toast(error.message, true)),
-    );
-    $('configure-provider').addEventListener('click', showSettings);
-    $('servicenow-form').addEventListener('submit', saveServiceNow);
-    $('fpreview-form').addEventListener('submit', startAvitBatch);
-    $('fpreview-cancel').addEventListener('click', () => {
-      if (state.ws?.readyState === 1) {
-        $('fpreview-cancel').disabled = true;
-        state.ws.send(JSON.stringify({ action: 'avit_batch_cancel' }));
-      }
-    });
-    document.addEventListener('threatlint:view', event => {
-      if (event.detail.view === 'fpreview') {
-        void loadSemgrepSettings().then(updateFpreviewSetup);
-      }
-    });
-    $('semgrep-form').addEventListener('submit', saveSemgrep);
-    $('ado-form').addEventListener('submit', saveAdo);
-    $('ado-auth-mode').addEventListener('change', updateAdoFields);
-    $('github-form').addEventListener('submit', saveGithub);
-    $('github-remove').addEventListener('click', removeGithub);
-    $('github-use-app').addEventListener('change', () => {
-      $('github-app-fields').hidden = !$('github-use-app').checked;
-    });
-    for (const link of document.querySelectorAll('.settings-nav a'))
-      link.addEventListener('click', event => {
-        event.preventDefault();
-        showSettingsSection(link.getAttribute('href').replace('#settings-', ''));
-      });
-    $('settings-form').addEventListener('submit', saveSettings);
-    $('api-key').addEventListener('input', () => {
-      if (document.querySelector('input[name=provider]:checked').value === 'daybreak')
-        updateSettingsFields('daybreak');
-    });
-    $('model-select').addEventListener('change', () => {
-      $('model-id').value = $('model-select').value;
-    });
-    $('model-id').addEventListener('change', () =>
-      fillModelSelect(
-        [...$('model-select').options]
-          .filter(option => option.value && !option.textContent.endsWith('(current)'))
-          .map(option => ({ id: option.value, name: option.textContent.split(' · ')[0] })),
-        $('model-id').value.trim(),
-      ),
-    );
-    $('discover-models').addEventListener('click', discoverModels);
-    let settingsProvider = state.preferences.provider;
-    for (const radio of document.querySelectorAll('input[name=provider]'))
-      radio.addEventListener('change', () => {
-        if (settingsProvider !== 'lmstudio')
-          state.credentials[settingsProvider] = $('api-key').value.trim();
-        settingsProvider = radio.value;
-        $('model-id').value =
-          DAYBREAK_MODELS[settingsProvider] || state.preferences.models[settingsProvider] || '';
-        $('api-key').value = state.credentials[settingsProvider] || '';
-        updateSettingsFields(settingsProvider);
-      });
-    $('snow-read-parameters').addEventListener('click', readSnowParameters);
-    $('fp-close-avit').addEventListener('click', closeAvitFalsePositive);
-    $('fp-semgrep-find').addEventListener('click', findSemgrepMatches);
-    $('fp-ignore-semgrep').addEventListener('click', ignoreSemgrepFalsePositive);
-    $('fp-action-form').addEventListener('submit', event => event.preventDefault());
-    for (const id of [
-      'fp-semgrep-rule',
-      'fp-semgrep-repo',
-      'fp-semgrep-path',
-      'fp-semgrep-line',
-      'fp-semgrep-deployment',
-    ])
-      $(id).addEventListener('input', () => {
-        $('fp-ignore-semgrep').disabled = true;
-      });
-    $('model-url').addEventListener('input', () => {
-      updateSettingsFields('lmstudio');
-    });
+    $('onboarding-repo').addEventListener('click', chooseRepository);
+    desktop?.onChooseRepository?.(chooseRepository);
+  }
+  /** The pipeline, its attachment, the agent and skill lists, and running a review. */
+  function wirePipeline() {
+    document.addEventListener('threatlint:design-inputs', updateRunControls);
+    $('pipeline-execution-mode').addEventListener('change', updateRunControls);
     $('attach-findings').addEventListener('click', chooseFindings);
     $('findings-file').addEventListener('change', async event => {
       const file = event.target.files[0];
@@ -3083,6 +3027,98 @@
         $('activity-empty').classList.remove('hidden');
       }
     });
+  }
+  /** The Settings page: its sections and the model form. */
+  function wireModelSettings() {
+    $('configure-provider').addEventListener('click', showSettings);
+    for (const link of document.querySelectorAll('.settings-nav a'))
+      link.addEventListener('click', event => {
+        event.preventDefault();
+        showSettingsSection(link.getAttribute('href').replace('#settings-', ''));
+      });
+    $('settings-form').addEventListener('submit', saveSettings);
+    $('api-key').addEventListener('input', () => {
+      if (document.querySelector('input[name=provider]:checked').value === 'daybreak')
+        updateSettingsFields('daybreak');
+    });
+    $('model-select').addEventListener('change', () => {
+      $('model-id').value = $('model-select').value;
+    });
+    $('model-id').addEventListener('change', () =>
+      fillModelSelect(
+        [...$('model-select').options]
+          .filter(option => option.value && !option.textContent.endsWith('(current)'))
+          .map(option => ({ id: option.value, name: option.textContent.split(' · ')[0] })),
+        $('model-id').value.trim(),
+      ),
+    );
+    $('discover-models').addEventListener('click', discoverModels);
+    let settingsProvider = state.preferences.provider;
+    for (const radio of document.querySelectorAll('input[name=provider]'))
+      radio.addEventListener('change', () => {
+        if (settingsProvider !== 'lmstudio')
+          state.credentials[settingsProvider] = $('api-key').value.trim();
+        settingsProvider = radio.value;
+        $('model-id').value =
+          DAYBREAK_MODELS[settingsProvider] || state.preferences.models[settingsProvider] || '';
+        $('api-key').value = state.credentials[settingsProvider] || '';
+        updateSettingsFields(settingsProvider);
+      });
+    $('model-url').addEventListener('input', () => {
+      updateSettingsFields('lmstudio');
+    });
+    $('onboarding-model').addEventListener('click', showSettings);
+  }
+  /** The ServiceNow, Semgrep, Azure DevOps and GitHub App forms. */
+  function wireIntegrationSettings() {
+    $('servicenow-form').addEventListener('submit', saveServiceNow);
+    $('semgrep-form').addEventListener('submit', saveSemgrep);
+    $('ado-form').addEventListener('submit', saveAdo);
+    $('ado-auth-mode').addEventListener('change', updateAdoFields);
+    $('github-form').addEventListener('submit', saveGithub);
+    $('github-remove').addEventListener('click', removeGithub);
+    $('github-use-app').addEventListener('change', () => {
+      $('github-app-fields').hidden = !$('github-use-app').checked;
+    });
+    $('snow-read-parameters').addEventListener('click', readSnowParameters);
+  }
+  /** Finding triage (the AVIT batch): its form, stopping it, and its setup check on view. */
+  function wireTriageBatch() {
+    $('fpreview-form').addEventListener('submit', startAvitBatch);
+    $('fpreview-cancel').addEventListener('click', () => {
+      if (state.ws?.readyState === 1) {
+        $('fpreview-cancel').disabled = true;
+        state.ws.send(JSON.stringify({ action: 'avit_batch_cancel' }));
+      }
+    });
+    document.addEventListener('threatlint:view', event => {
+      if (event.detail.view === 'fpreview') {
+        void loadSemgrepSettings().then(updateFpreviewSetup);
+      }
+    });
+  }
+  /** The false-positive action dialog. */
+  function wireFalsePositiveActions() {
+    $('fp-close-avit').addEventListener('click', closeAvitFalsePositive);
+    $('fp-semgrep-find').addEventListener('click', findSemgrepMatches);
+    $('fp-ignore-semgrep').addEventListener('click', ignoreSemgrepFalsePositive);
+    $('fp-action-form').addEventListener('submit', event => event.preventDefault());
+    for (const id of [
+      'fp-semgrep-rule',
+      'fp-semgrep-repo',
+      'fp-semgrep-path',
+      'fp-semgrep-line',
+      'fp-semgrep-deployment',
+    ])
+      $(id).addEventListener('input', () => {
+        $('fp-ignore-semgrep').disabled = true;
+      });
+  }
+  /** The report library and reader. */
+  function wireReportReader() {
+    $('refresh-reports').addEventListener('click', () =>
+      refreshReports().catch(error => toast(error.message, true)),
+    );
     $('preview-example').addEventListener('click', openExample);
     $('reports-example').addEventListener('click', openExample);
     $('report-tab-full').addEventListener('click', () => selectReportTab('full'));
@@ -3098,11 +3134,45 @@
         new CustomEvent('threatlint:attach-review-servicenow', { detail: state.report }),
       ),
     );
-    $('onboarding-repo').addEventListener('click', chooseRepository);
-    $('onboarding-model').addEventListener('click', showSettings);
     $('severity-filter').addEventListener('change', renderFindings);
     $('disposition-filter').addEventListener('change', renderFindings);
-    desktop?.onChooseRepository?.(chooseRepository);
+    $('report-resolve-selected').addEventListener('click', async () => {
+      if (state.running || !state.reportSelections?.length) return;
+      const report = state.report,
+        findingIds = [...state.reportSelections],
+        sessionId = report.sessionId || state.session?.id;
+      const control = $('report-resolve-selected');
+      control.disabled = true;
+      try {
+        if (sessionId !== state.session?.id) await openSession({ id: sessionId });
+        const result = await request('/api/intelligence/sync', {
+          method: 'POST',
+          body: JSON.stringify({ sessionId }),
+        });
+        const selected = result.overview.revisionFindings.filter(
+          item =>
+            item.provenance.sourceId === report.id && findingIds.includes(item.sourceFindingId),
+        );
+        if (selected.length !== findingIds.length)
+          throw new Error(
+            'Some selected findings could not be imported into the evidence ledger. Refresh the report and retry.',
+          );
+        $('report-dialog').close();
+        showView('intelligence');
+        document.dispatchEvent(
+          new CustomEvent('threatlint:resolve-selection', {
+            detail: { session: state.session, overview: result.overview, findings: selected },
+          }),
+        );
+      } catch (error) {
+        toast(error.message, true);
+      } finally {
+        control.disabled = false;
+      }
+    });
+  }
+  /** Handoffs and requests from other views, page exit and the open-repository shortcut. */
+  function wireInboundEvents() {
     // Handoffs from the Sources and Runtime views share the same workspace and pipeline.
     document.addEventListener('threatlint:workspace', event => {
       if (state.running) {
@@ -3187,40 +3257,6 @@
         loadSettingsForm();
       } catch {
         toast('Credentials loaded; reopen Settings to refresh connection status.', true);
-      }
-    });
-    $('report-resolve-selected').addEventListener('click', async () => {
-      if (state.running || !state.reportSelections?.length) return;
-      const report = state.report,
-        findingIds = [...state.reportSelections],
-        sessionId = report.sessionId || state.session?.id;
-      const control = $('report-resolve-selected');
-      control.disabled = true;
-      try {
-        if (sessionId !== state.session?.id) await openSession({ id: sessionId });
-        const result = await request('/api/intelligence/sync', {
-          method: 'POST',
-          body: JSON.stringify({ sessionId }),
-        });
-        const selected = result.overview.revisionFindings.filter(
-          item =>
-            item.provenance.sourceId === report.id && findingIds.includes(item.sourceFindingId),
-        );
-        if (selected.length !== findingIds.length)
-          throw new Error(
-            'Some selected findings could not be imported into the evidence ledger. Refresh the report and retry.',
-          );
-        $('report-dialog').close();
-        showView('intelligence');
-        document.dispatchEvent(
-          new CustomEvent('threatlint:resolve-selection', {
-            detail: { session: state.session, overview: result.overview, findings: selected },
-          }),
-        );
-      } catch (error) {
-        toast(error.message, true);
-      } finally {
-        control.disabled = false;
       }
     });
     // Other views (e.g. Triage a scan report) open a saved report in Findings, switching to its workspace when idle.
