@@ -16,8 +16,10 @@
  *   place model or report Markdown becomes markup. One implementation, two named entry points,
  *   each bound to a frozen policy record that carries its name: the report reader keeps in-page
  *   # links, chat removes them. A link written https:// that checkedHttpsUrl also accepts opens
- *   in a new window without a referrer; every other link loses its href. Without marked or
- *   DOMPurify the text is shown as text.
+ *   in a new window without a referrer; every other link loses its href. No element keeps a
+ *   class except the language-<word> marked writes on the code of a fenced block, so untrusted
+ *   text cannot borrow the stylesheets' classes. Without marked or DOMPurify the text is shown as
+ *   text.
  * - checkedHttpsUrl(value) and checkedPlainHttpsUrl(value): the only rules for which value may
  *   become the target of a link that leaves the page. Each returns the URL parser's normalized
  *   href, or '' when it refuses: the first accepts an absolute https URL with no username or
@@ -53,6 +55,14 @@
   const REPORT = Object.freeze({ name: 'report', fragmentLinks: true });
   const CHAT = Object.freeze({ name: 'chat', fragmentLinks: false });
 
+  // The one class the Markdown renderer writes: marked puts language-<word> on the code element of
+  // a fenced block. No stylesheet rule names a language- class.
+  const RENDERER_CLASS = /^language-\S+$/;
+  /** Whether element carries exactly the class the renderer itself writes, and on its element. */
+  function rendererClass(element) {
+    return element.localName === 'code' && RENDERER_CLASS.test(element.getAttribute('class'));
+  }
+
   function renderMarkdown(policy, container, text) {
     if (!window.marked || !window.DOMPurify) {
       container.textContent = text;
@@ -81,6 +91,12 @@
         FORBID_ATTR: ['style', 'srcset', 'background'],
       },
     );
+    // Untrusted Markdown keeps no class but the one the renderer writes, so it cannot borrow a rule
+    // of the stylesheets: hidden, a fixed position, or the look of the application's own controls.
+    // The element and its text stay. Nothing runs between the write above and this pass.
+    for (const element of container.querySelectorAll('[class]')) {
+      if (!rendererClass(element)) element.removeAttribute('class');
+    }
     // Evidence links are not arbitrary filesystem/navigation capabilities. The literal prefix
     // keeps HTTPS:// and a leading control character refused; checkedHttpsUrl then refuses a
     // username, a password and what the parser cannot read. The href stays as written.

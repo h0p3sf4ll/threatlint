@@ -326,6 +326,11 @@ returns the parser's normalized href or `''`, and builds nothing.
   forbids the media elements and the `background` attribute, which request
   their URLs at load; `web/tests/ui-kernel.test.cjs` lists every URL-bearing
   attribute that still survives the sanitizer and what it can do.
+- Markdown keeps no `class` except the `language-<word>` marked writes on
+  the code element of a fenced block, so untrusted text cannot borrow a
+  stylesheet class (`hidden`, a fixed position, the look of a button).
+  `web/tests/ui-markdown-attributes.test.cjs` builds its table from the
+  stylesheets, so a new rule joins it.
 - Every place a script sets `href` or `src`, opens a window or moves
   `location` is listed in `URL_SINKS` in
   `web/tests/ui-kernel-architecture.test.cjs` with why its URL is safe.
@@ -373,7 +378,8 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   on any CSP violation, any request that leaves the page's origin, an element
   that runs or embeds content (script, frame, object, embed) the page's own
   HTML does not declare, an `on*` handler or `javascript:` URL from the
-  fixtures, a payload that ran, or an animation still running. The baseline is never guessed: without
+  fixtures, a class left on a fixture's class row, a payload that ran, or an
+  animation still running. The baseline is never guessed: without
   `--base` or `--base-dir`, or when git cannot read the commit (a shallow CI
   checkout), it stops with exit 2. `--list` prints its 42 pages, `--widths all`
   uses one width per stylesheet breakpoint band, and `--out <folder>` keeps

@@ -143,10 +143,10 @@ const GROUPS = {
   },
 };
 
-// What a fragment that carries one of these classes keeps today, in each entry point.
-const BORROWED = { renderReportMarkdown: true, renderChatMarkdown: true };
+// Whether a fragment that carries one of these classes keeps it, in each entry point: never.
+const BORROWED = { renderReportMarkdown: false, renderChatMarkdown: false };
 
-describe('Feature: a class the stylesheets define, carried by untrusted Markdown, as it is today', () => {
+describe('Feature: untrusted Markdown cannot borrow a class the stylesheets define', () => {
   const classes = stylesheetClasses();
 
   it('Scenario: Given the four stylesheets, when their class selectors are grouped, then each group holds the classes it is known to, so the table below cannot pass empty', () => {
@@ -219,5 +219,44 @@ describe('Feature: the classes the Markdown renderer itself emits', () => {
       assert.equal(code.className, 'language-js');
       assert.equal(code.textContent, 'const x = 1;\n');
     });
+
+    it(`Scenario: Given raw markup that writes a language- class with another class beside it, on another element, or with nothing after the dash, when ${entry} renders it, then only one language-<word> on a code element keeps its class, and every element keeps its text`, () => {
+      const { render } = markdownPage();
+      const rows = [
+        ['<code class="language-js">kept</code>', 'code', 'language-js'],
+        ['<code class=" language-c++ ">trimmed</code>', 'code', 'language-c++'],
+        ['<code class="language-js hidden">two classes</code>', 'code', ''],
+        ['<code class="hidden language-js">two classes</code>', 'code', ''],
+        ['<code class="language-">no word</code>', 'code', ''],
+        ['<code class="toast">chrome</code>', 'code', ''],
+        ['<pre class="language-js">on pre</pre>', 'pre', ''],
+        ['<span class="language-js">on span</span>', 'span', ''],
+      ];
+      for (const [markup, tag, kept] of rows) {
+        const element = render(entry, `<p>${markup}</p>`).querySelector(tag);
+        assert.equal(element.className, kept, markup);
+        assert.equal(element.hasAttribute('class'), kept !== '', markup);
+        assert.equal(element.textContent, /<[a-z]+[^>]*>([^<]*)</.exec(markup)[1], markup);
+      }
+    });
   }
+
+  it('Scenario: Given the four stylesheets, when every class selector is read, then the only language- class they name is language-scan-prose (the fence the scan-import report writes), and its rules set only white-space, overflow-wrap and font-family, so the one class Markdown keeps can hide, move or disguise nothing', () => {
+    const named = new Set();
+    const declared = new Set();
+    for (const sheet of STYLESHEETS) {
+      const { rules } = parseCss(fs.readFileSync(path.join(PUBLIC, sheet), 'utf8'));
+      for (const rule of rules) {
+        const languages = everyClass(rule.selector).filter(name => name.startsWith('language-'));
+        for (const name of languages) named.add(name);
+        if (languages.length) for (const { property } of rule.declarations) declared.add(property);
+        if (rule.selector.includes('.hidden')) named.add('(the reader sees class selectors)');
+      }
+    }
+    assert.deepEqual([...named].sort(), [
+      '(the reader sees class selectors)',
+      'language-scan-prose',
+    ]);
+    assert.deepEqual([...declared].sort(), ['font-family', 'overflow-wrap', 'white-space']);
+  });
 });

@@ -597,6 +597,19 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
+    'Markdown keeps every class: the borrowed stylesheet classes are seen',
+    mutations.keepEveryClass,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          ['class-hidden class=hidden', 'class-fixed class=sidebar'].every(row =>
+            problem.detail.some(entry => entry.includes(`data-proof-row=${row}>`)),
+          ),
+      ),
+  );
+  await mutated(
     'a payload that runs: untrusted script ran',
     mutations.payloadRan,
     ['local #workbench'],

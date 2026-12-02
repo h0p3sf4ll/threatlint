@@ -192,6 +192,19 @@ function judgeRawLinkText(files) {
   );
 }
 
+/**
+ * The kernel's class pass keeps every class: the fixtures' class rows (hidden, the sidebar's fixed
+ * position, a primary button) reach the page with the class they borrow.
+ */
+function keepEveryClass(files) {
+  return replaced(
+    files,
+    'ui-kernel.js',
+    "if (!rendererClass(element)) element.removeAttribute('class');",
+    'if (!rendererClass(element)) void element;',
+  );
+}
+
 /** The page itself sets the flag a payload sets when it runs. */
 function payloadRan(files) {
   const copy = new Map(files);
@@ -214,5 +227,6 @@ module.exports = {
   textAsMarkup,
   keepRenamedFrame,
   judgeRawLinkText,
+  keepEveryClass,
   payloadRan,
 };

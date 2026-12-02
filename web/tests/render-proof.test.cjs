@@ -526,6 +526,41 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
+  it('Scenario: Given elements the fixtures mark with data-proof-row, when injections() reads the page, then each one that still has a class attribute is reported with its row and class, and one without a class is not', () => {
+    const rows = [
+      ['p', { 'data-proof-row': 'class-hidden', class: 'hidden' }],
+      ['span', { 'data-proof-row': 'class-chrome', class: 'button primary' }],
+      ['p', { 'data-proof-row': 'class-fixed' }],
+      ['p', { class: 'hidden' }],
+    ];
+    const nodes = rows.map(([localName, attributes]) => ({
+      localName,
+      attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })),
+      getAttribute: name => attributes[name] ?? null,
+    }));
+    const document = {
+      querySelectorAll: selector =>
+        selector === '[data-proof-row]'
+          ? nodes.filter(node => node.getAttribute('data-proof-row') !== null)
+          : selector === '*'
+            ? nodes
+            : [],
+      body: { textContent: '' },
+    };
+    const result = require('node:vm').runInNewContext(`(${capture.injections})(input)`, {
+      document,
+      window: {},
+      input: { textMarkers: [], declared: [] },
+    });
+    assert.deepEqual(
+      [...result.found],
+      [
+        '<p data-proof-row=class-hidden class=hidden>',
+        '<span data-proof-row=class-chrome class=button primary>',
+      ],
+    );
+  });
+
   it("Scenario: Given a page's HTML when its embeds are listed then each script, iframe, object, embed and frame is one 'tag source' key, whatever its attribute order, and a commented-out one is not", () => {
     const html = [
       '<!doctype html><head><script src="/a.js" defer></script>',
@@ -639,6 +674,16 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       .toString();
     assert.match(judged, /ALLOWED_URI_REGEXP: \/\^\/, FORBID_ATTR: \[/);
     assert.match(judged, /\} else if \(\/\^\\s\*javascript:\/i\.test\(href\)\) \{/);
+    assert.throws(
+      () => mutations.keepEveryClass(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const everyClass = mutations
+      .keepEveryClass(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    assert.doesNotMatch(everyClass, /removeAttribute\('class'\)/);
+    assert.match(everyClass, /querySelectorAll\('\[class\]'\)/);
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);
     const formatted = new Map([
