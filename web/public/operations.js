@@ -572,41 +572,87 @@
     const [label, variant] = PROVIDER_MARKS[provider] || PROVIDER_MARKS['azure-devops'];
     return el('span', `scm-provider-mark${variant}`, label);
   }
+  // The connect form's optional fields, in the order they are checked and sent. Only the
+  // organization and base-URL fields are reworded per provider; a hidden one keeps the wording of
+  // the provider named by hiddenWording. The email field's label (which holds a hint span), note,
+  // placeholder and required attribute stay as index.html writes them.
+  const SOURCE_FORM_FIELDS = [
+    {
+      id: 'scm-organization',
+      container: 'scm-organization-field',
+      label: 'scm-organization-label',
+      note: 'scm-organization-note',
+      hiddenWording: 'azure-devops',
+    },
+    { id: 'scm-email', container: 'scm-email-field' },
+    {
+      id: 'scm-base-url',
+      container: 'scm-base-url-field',
+      label: 'scm-base-url-label',
+      note: 'scm-base-url-note',
+      hiddenWording: 'bitbucket-server',
+    },
+  ];
+  // The fields each SCM provider's connect form shows, by element id. A field a provider does not
+  // list is hidden and disabled; mode 'required' sets the required attribute. Which fields are
+  // shown and required follows the server's SOURCE_MANAGER_CAPABILITIES, and
+  // ui-sources-connect-form-invariants.test.cjs compares the two by value.
+  const SOURCE_PROVIDER_FORMS = {
+    github: {},
+    'azure-devops': {
+      'scm-organization': {
+        mode: 'required',
+        label: 'Azure DevOps organization',
+        placeholder: 'your-organization',
+        note: 'Organization name only, not a URL. For example: your-team.',
+      },
+    },
+    bitbucket: {
+      'scm-organization': {
+        mode: 'required',
+        label: 'Bitbucket workspace',
+        placeholder: 'your-workspace',
+        note: 'Workspace ID only, not a URL: the part after bitbucket.org/. For example: your-team.',
+      },
+      'scm-email': { mode: 'optional' },
+    },
+    'bitbucket-server': {
+      'scm-base-url': {
+        mode: 'required',
+        label: 'Bitbucket Data Center URL',
+        placeholder: 'https://bitbucket.example.com',
+        note: 'The https:// address you open Bitbucket at, including any context path such as /bitbucket.',
+      },
+    },
+    gitlab: {
+      'scm-organization': {
+        mode: 'optional',
+        label: 'GitLab group (optional)',
+        placeholder: 'group/subgroup',
+        note: 'A group full path such as acme/platform lists only that group and its subgroups. Leave empty for every project you are a member of.',
+      },
+      'scm-base-url': {
+        mode: 'optional',
+        label: 'GitLab URL (optional)',
+        placeholder: 'https://gitlab.com',
+        note: 'Leave empty for gitlab.com. For GitLab Self-Managed or Dedicated, the https:// address you open GitLab at, including any port or relative URL root such as /gitlab.',
+      },
+    },
+  };
   function providerChanged() {
     const provider = $('scm-provider').value;
-    const gitlab = provider === 'gitlab';
-    const organization = provider === 'azure-devops' || provider === 'bitbucket' || gitlab;
-    $('scm-organization-field').hidden = !organization;
-    $('scm-organization').disabled = !organization;
-    $('scm-organization').required = organization && !gitlab;
-    $('scm-organization-label').textContent = gitlab
-      ? 'GitLab group (optional)'
-      : provider === 'bitbucket'
-        ? 'Bitbucket workspace'
-        : 'Azure DevOps organization';
-    $('scm-organization').placeholder = gitlab
-      ? 'group/subgroup'
-      : provider === 'bitbucket'
-        ? 'your-workspace'
-        : 'your-organization';
-    $('scm-organization-note').textContent = gitlab
-      ? 'A group full path such as acme/platform lists only that group and its subgroups. Leave empty for every project you are a member of.'
-      : provider === 'bitbucket'
-        ? 'Workspace ID only, not a URL: the part after bitbucket.org/. For example: your-team.'
-        : 'Organization name only, not a URL. For example: your-team.';
-    $('scm-email-field').hidden = provider !== 'bitbucket';
-    $('scm-email').disabled = provider !== 'bitbucket';
-    const baseUrl = provider === 'bitbucket-server' || gitlab;
-    $('scm-base-url-field').hidden = !baseUrl;
-    $('scm-base-url').disabled = !baseUrl;
-    $('scm-base-url').required = provider === 'bitbucket-server';
-    $('scm-base-url-label').textContent = gitlab
-      ? 'GitLab URL (optional)'
-      : 'Bitbucket Data Center URL';
-    $('scm-base-url').placeholder = gitlab ? 'https://gitlab.com' : 'https://bitbucket.example.com';
-    $('scm-base-url-note').textContent = gitlab
-      ? 'Leave empty for gitlab.com. For GitLab Self-Managed or Dedicated, the https:// address you open GitLab at, including any port or relative URL root such as /gitlab.'
-      : 'The https:// address you open Bitbucket at, including any context path such as /bitbucket.';
+    const form = SOURCE_PROVIDER_FORMS[provider] || {};
+    for (const slot of SOURCE_FORM_FIELDS) {
+      const field = form[slot.id];
+      $(slot.container).hidden = !field;
+      $(slot.id).disabled = !field;
+      if (!slot.label) continue;
+      $(slot.id).required = field?.mode === 'required';
+      const wording = field || SOURCE_PROVIDER_FORMS[slot.hiddenWording][slot.id];
+      $(slot.label).textContent = wording.label;
+      $(slot.id).placeholder = wording.placeholder;
+      $(slot.note).textContent = wording.note;
+    }
     $('scm-token-note').textContent =
       TOKEN_NOTES[provider] || 'Use a token with repository read access for this session.';
     $('scm-token').value = '';

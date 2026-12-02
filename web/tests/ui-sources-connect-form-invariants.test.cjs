@@ -14,6 +14,7 @@ const {
   response,
   settle,
 } = require('./helpers/dom.cjs');
+const { SOURCE_MANAGER_CAPABILITIES } = require('../lib/scm.cjs');
 
 const IDS = idsFromIndexHtml();
 const PROVIDERS = ['github', 'azure-devops', 'bitbucket', 'bitbucket-server', 'gitlab'];
@@ -654,6 +655,88 @@ describe('Feature: connection rows and reconnect prefill per SCM provider', () =
           page.node('scm-status').textContent,
           `Enter a new token to reconnect ${account}.`,
         );
+      },
+    );
+  }
+});
+
+// The server publishes each provider's form fields as capability flags. The browser form is a
+// separate literal (SOURCE_PROVIDER_FORMS in operations.js); this compares the two by value.
+describe("Feature: the connect form matches the server's source-provider capabilities", () => {
+  const FLAGS = {
+    organizationRequired: ['organization', 'required'],
+    organizationOptional: ['organization', 'optional'],
+    emailOptional: ['email', 'optional'],
+    baseUrlRequired: ['baseUrl', 'required'],
+    baseUrlOptional: ['baseUrl', 'optional'],
+  };
+  const NOT_FORM_FIELDS = ['apiOrigin', 'gitOrigin', 'tokenPermissions'];
+  const ELEMENTS = {
+    organization: 'scm-organization',
+    email: 'scm-email',
+    baseUrl: 'scm-base-url',
+  };
+
+  function modes(id, capability) {
+    const result = { organization: null, email: null, baseUrl: null };
+    for (const key of Object.keys(capability)) {
+      if (Object.hasOwn(FLAGS, key)) {
+        const [field, mode] = FLAGS[key];
+        assert.equal(result[field], null, `${id}: two flags for ${field}`);
+        result[field] = mode;
+      } else {
+        assert.ok(NOT_FORM_FIELDS.includes(key), `${id}: unknown capability ${key}; map it here`);
+      }
+    }
+    return result;
+  }
+
+  it(
+    'Scenario: Given the server lists the source providers, when compared with the form, then ' +
+      'the form knows exactly those providers in the same order',
+    () => {
+      assert.deepEqual(Object.keys(SOURCE_MANAGER_CAPABILITIES.providers), PROVIDERS);
+    },
+  );
+
+  for (const [id, capability] of Object.entries(SOURCE_MANAGER_CAPABILITIES.providers)) {
+    it(
+      `Scenario: Given the ${id} capabilities, when ${id} is chosen, then the form shows and ` +
+        'enables exactly the flagged fields and requires the required ones',
+      () => {
+        const expected = modes(id, capability);
+        const page = sourcesPage();
+        page.node('scm-add-connection').click();
+        choose(page, id);
+        const form = shownForm(page);
+        for (const [field, mode] of Object.entries(expected)) {
+          assert.equal(form.shown[field], mode !== null, `${id}.${field} shown`);
+          assert.equal(form.enabled[field], mode !== null, `${id}.${field} enabled`);
+          if (field !== 'email') {
+            assert.equal(form.required[field], mode === 'required', `${id}.${field} required`);
+          }
+        }
+        assert.equal(page.node('scm-email').required, false, 'email is never required');
+      },
+    );
+
+    it(
+      `Scenario: Given the ${id} capabilities, when only a token is submitted, then a required ` +
+        'field is refused with focus on it, and with none the connection is sent',
+      async () => {
+        const expected = modes(id, capability);
+        const page = await connect(id);
+        const required = Object.keys(expected).filter(field => expected[field] === 'required');
+        if (required.length) {
+          assert.equal(focusedId(page), ELEMENTS[required[0]]);
+          assert.equal(statusOf(page).error, true);
+          assert.deepEqual(posts(page), []);
+        } else {
+          assert.deepEqual(
+            posts(page).map(request => request.body),
+            [JSON.stringify({ provider: id, token: TOKEN })],
+          );
+        }
       },
     );
   }
