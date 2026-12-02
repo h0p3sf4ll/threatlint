@@ -396,6 +396,88 @@ describe('Feature: the page entry refuses to start without every part', () => {
   });
 });
 
+/**
+ * Calls run, waits ten turns and returns the reasons of the unhandled rejections seen meanwhile.
+ * The runner's own listeners are set aside for that time, so an expected rejection is recorded
+ * instead of failing the scenario, and are restored afterwards.
+ */
+async function rejectionsDuring(run) {
+  const seen = [];
+  const previous = process.rawListeners('unhandledRejection');
+  const record = reason => seen.push(reason);
+  process.removeAllListeners('unhandledRejection');
+  process.on('unhandledRejection', record);
+  try {
+    await run();
+    await settle(10);
+  } finally {
+    process.off('unhandledRejection', record);
+    for (const listener of previous) process.on('unhandledRejection', listener);
+  }
+  return seen;
+}
+
+/**
+ * Runs the kernel and the Management scripts with the factory `name` replaced, just before
+ * management.js runs, by one that throws `failure`, and returns what console.error received.
+ */
+function loadWithThrowing(name, failure, page) {
+  const errors = [];
+  const context = vm.createContext({
+    location: { replace() {} },
+    confirm: () => true,
+    fetch: unscoped,
+    FormData: class {},
+    CustomEvent: DetailEvent,
+    setTimeout,
+    clearTimeout,
+    console: { error: (...items) => errors.push(items.join(' ')) },
+    ...page,
+  });
+  loadPublicScript('ui-kernel.js', context);
+  for (const script of managementScripts()) {
+    if (script === 'management.js') {
+      context.window.ThreatlintManagement[name] = () => {
+        throw failure;
+      };
+    }
+    loadPublicScript(script, context);
+  }
+  return errors;
+}
+
+describe('Feature: a part whose factory throws while it is built', () => {
+  for (const name of ['createAccessPanel', 'createTicketDialogs', 'createConnections']) {
+    it(`Scenario: Given ${name} throws when built, when management.js runs with a ready profile, then the page entry rejects with that error, nothing is logged or requested, no document listener is added, the AVIT form is not cloned, Refresh is not wired and the Management view is unchanged`, async () => {
+      const requests = [];
+      const page = pageDocument();
+      const view = page.document.getElementById('view-management');
+      const inbox = page.document.createElement('div');
+      inbox.textContent = 'Inbox';
+      view.append(inbox);
+      const failure = new Error(`${name} failed`);
+      let errors;
+      const rejections = await rejectionsDuring(() => {
+        errors = loadWithThrowing(name, failure, {
+          document: page.document,
+          window: { ThreatlintProfile: profileWith(requests, Promise.resolve()) },
+        });
+      });
+      assert.deepEqual(rejections, [failure]);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(requests, []);
+      assert.deepEqual(page.listeners, []);
+      assert.equal(page.clones.length, 0);
+      page.document.getElementById('management-refresh').click();
+      await settle(5);
+      assert.deepEqual(requests, []);
+      assert.deepEqual([...view.children], [inbox]);
+      assert.equal(inbox.hidden, false);
+      assert.equal(view.textContent, 'Inbox');
+    });
+  }
+});
+
 describe('Feature: createAccessPanel owns roles, members and the page gating', () => {
   function accessPanel(answer) {
     const { document, listeners } = pageDocument();
