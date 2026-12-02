@@ -218,8 +218,70 @@ function purifyStandIn() {
   };
 }
 
+/**
+ * The DOMPurify configuration web/public/ui-kernel.js passes for both Markdown entry points, as
+ * the suites that pin it expect it (ui-kernel.test.cjs, ui-shell-invariants.test.cjs and
+ * ui-shell-pages-invariants.test.cjs). It is written out here, not read from the kernel, so a
+ * change to the kernel's lists fails those pins until it is made here too, once for all of them.
+ */
+const KERNEL_SANITIZE_CONFIG = Object.freeze({
+  USE_PROFILES: Object.freeze({ html: true }),
+  FORBID_TAGS: Object.freeze([
+    'img',
+    'style',
+    'form',
+    'input',
+    'button',
+    'iframe',
+    'object',
+    'audio',
+    'video',
+    'source',
+    'track',
+    'dialog',
+    'textarea',
+    'select',
+    'datalist',
+    'option',
+    'optgroup',
+    'details',
+    'summary',
+    'rp',
+    'canvas',
+    'meter',
+    'progress',
+    'template',
+    'marquee',
+    'font',
+    'small',
+    'sub',
+    'sup',
+    'nobr',
+  ]),
+  FORBID_ATTR: Object.freeze([
+    'style',
+    'srcset',
+    'background',
+    'hidden',
+    'popover',
+    'popovertarget',
+    'popovertargetaction',
+    'open',
+    'for',
+    'headers',
+    'color',
+    'bgcolor',
+    'role',
+    'inert',
+    'tabindex',
+  ]),
+  ALLOW_ARIA_ATTR: false,
+  SANITIZE_NAMED_PROPS: true,
+});
+
 module.exports = {
   CLOBBERING_NAMES,
+  KERNEL_SANITIZE_CONFIG,
   NAMED_PROPS_PREFIX,
   parseMarkup,
   purifyAllowlists,
