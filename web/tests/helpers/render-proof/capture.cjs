@@ -263,9 +263,8 @@ function styles(selectors) {
  * element computes a font size under 8px (a nested run that shrinks a sentence out of sight), or an
  * element of a row more than the kernel's MARKDOWN_DEPTH levels below its .markdown article (once
  * per row, with the deepest level), or a row named depth-* whose text no longer holds the sentence
- * its title repeats. ran is true when a
- * payload executed (it sets window.__proofRan). textMarkers lists literal payload texts that a
- * text-only field must show as text.
+ * its title repeats. ran is true when a payload executed (it sets window.__proofRan). textMarkers
+ * lists literal payload texts that a text-only field must show as text.
  */
 function injections({ textMarkers, declared }) {
   // What the URL parser does to an attribute value before it reads the scheme.

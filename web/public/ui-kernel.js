@@ -70,13 +70,16 @@
   // How many elements deep untrusted Markdown may nest below its container. Chromium crashes the
   // tab somewhere between about 160 and 200 nested block elements, with or without the
   // stylesheets: "> " written 200 times and a word (411 bytes) is enough, and so are a list nested
-  // 100 levels and raw div nested 200 deep. Honest reports nest lists and quotes a handful of levels.
+  // 100 levels and raw div nested 200 deep. Honest reports nest lists and quotes a handful of
+  // levels. An element the browser lays out as two boxes (a fieldset) uses that margin up twice
+  // as fast, so the rendering proof nests fieldsets to the limit itself.
   const MARKDOWN_DEPTH = 32;
 
   /**
-   * Gives every element MARKDOWN_DEPTH levels below container that still holds elements its own
-   * text in their place, so the words stay and the structure below ends. The walk is iterative,
-   * since a fragment may nest as deep as the HTML parser allows (512 levels), and reads no layout.
+   * Replaces the children of every element MARKDOWN_DEPTH levels below container that still has
+   * element children with that element's text, so the words stay and the structure below ends.
+   * The walk is iterative, since a fragment may nest as deep as the HTML parser allows (512
+   * levels), and reads no layout.
    */
   function endNestingAtDepth(container) {
     const pending = [[container, 0]];
@@ -124,16 +127,15 @@
     // application's own disclosure control); marquee and font; small, sub and sup, and ruby with
     // its annotation rt (half its parent's size), which the browser draws smaller than their
     // parent, so a nested run shrinks a sentence out of sight (the stylesheet floors code, h5 and
-    // h6 the same way); big, which the browser draws larger than its parent, so a nested run blows a
-    // sentence up to the browser's largest size (60 deep drew text 10,000px high); nobr, whose
-    // line never wraps, so a finding card cuts it off; role (an
-    // alert, a dialog or a button to assistive technology),
-    // inert (hidden from assistive technology and from find in page) and tabindex (a place in
-    // the page's focus order ahead of its controls). A forbidden element's text stays, except
-    // a template's, an audio's and a video's, which DOMPurify drops with them and the browser
-    // never showed (a media element's text is fallback content). marked writes none of them,
-    // and every other element and attribute the html profile keeps is reviewed in
-    // ui-markdown-attributes.test.cjs (KEPT_UNWRITTEN_TAGS, KEPT_ATTRIBUTES).
+    // h6 the same way); big, which the browser draws larger than its parent, so a nested run
+    // blows a sentence up to the browser's largest size (60 deep drew text 10,000px high); nobr,
+    // whose line never wraps, so a finding card cuts it off; role (an alert, a dialog or a button
+    // to assistive technology), inert (hidden from assistive technology and from find in page)
+    // and tabindex (a place in the page's focus order ahead of its controls). A forbidden
+    // element's text stays, except a template's, an audio's and a video's, which DOMPurify drops
+    // with them and the browser never showed (a media element's text is fallback content). marked
+    // writes none of them, and every other element and attribute the html profile keeps is
+    // reviewed in ui-markdown-attributes.test.cjs (KEPT_UNWRITTEN_TAGS, KEPT_ATTRIBUTES).
     // SANITIZE_NAMED_PROPS prefixes every id and name with
     // user-content-, so untrusted text never takes an id the page's scripts look up, nor a name a
     // document, form or window property answers to (marked itself writes neither). An attribute
@@ -203,7 +205,8 @@
         SANITIZE_NAMED_PROPS: true,
       },
     );
-    // The fragment ends at MARKDOWN_DEPTH before the browser lays it out: nothing here reads layout.
+    // The fragment ends at MARKDOWN_DEPTH before the browser lays it out: nothing here reads
+    // layout.
     endNestingAtDepth(container);
     // Untrusted Markdown keeps no class but the one the renderer writes, so it cannot borrow a rule
     // of the stylesheets: hidden, a fixed position, or the look of the application's own controls.
