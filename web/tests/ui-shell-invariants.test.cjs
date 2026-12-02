@@ -1844,12 +1844,18 @@ describe('Feature: the report reader hands findings to other views', () => {
 
 describe('Feature: app.js classes built from server values, as they are today', () => {
   // The server parses a report's severities to CRITICAL, HIGH, MEDIUM, LOW, INFO or UNSPECIFIED
-  // (web/lib/reports.cjs), but app.js puts whatever a saved report holds into the badge's class.
+  // (web/lib/reports.cjs). The reader (workbench-reports.js) takes the badge's class from that
+  // list and gives any other value a saved report holds the UNSPECIFIED class; the text stays.
   const BADGES = {
+    CRITICAL: 'severity-badge severity-CRITICAL',
     HIGH: 'severity-badge severity-HIGH',
+    MEDIUM: 'severity-badge severity-MEDIUM',
+    LOW: 'severity-badge severity-LOW',
+    INFO: 'severity-badge severity-INFO',
     UNSPECIFIED: 'severity-badge severity-UNSPECIFIED',
-    // Defect, pinned as it is today: app.js is held by the app split; the fix is listed.
-    'LOW hidden': 'severity-badge severity-LOW hidden',
+    // Before: 'severity-badge severity-LOW hidden', which took the hidden class.
+    'LOW hidden': 'severity-badge severity-UNSPECIFIED',
+    high: 'severity-badge severity-UNSPECIFIED',
   };
 
   it(
