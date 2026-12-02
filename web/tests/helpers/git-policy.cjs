@@ -46,10 +46,14 @@
  * place it would act on, resolved to a real path from the call's cwd, -C, --git-dir, --work-tree
  * and a GIT_DIR or GIT_WORK_TREE the call sets in its env or in front of git in a shell string
  * (init's directory, config's --file, and the working folder, which git takes as the work tree
- * when only a git directory is named), lies inside the run's temporary folder and outside the checkout that holds the guard (gitWriteProblem). So a
- * test or an updater change that drops its cwd cannot reset, commit or configure the developer's
- * own checkout. Reads stay allowed anywhere. The guard does not read a repository's own
- * configuration, so a core.worktree there is not judged.
+ * when only a git directory is named), lies inside the run's temporary folder and outside the
+ * checkout that holds the guard (gitWriteProblem). So a test or an updater change that drops its
+ * cwd cannot reset, commit or configure the developer's own checkout. In a shell string, a place
+ * the shell would expand before git runs ($NAME, ${NAME}, a leading ~, a glob, %NAME% in cmd) or
+ * a GIT_DIR or GIT_WORK_TREE set by a command of its own is refused for a write, whatever it
+ * holds: the guard expands nothing, so it cannot tell where git would write. Reads stay allowed
+ * anywhere. The guard does not read a repository's own configuration, so a core.worktree there is
+ * not judged.
  *
  * This reaches the code under test's own git too, on purpose: what git starts (a hook, fsmonitor,
  * gpg, an editor, a credential helper) is invisible to the guard and the developer's
@@ -427,12 +431,34 @@ function inside(folder, target) {
  * as the work tree; init's directory and --separate-git-dir; config's --file, and never the global
  * or system configuration. A relative --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE is resolved
  * against the working folder after every -C, as git resolves it. callValue(name) is a variable the
- * call sets itself, in front of git in a shell string or else in its env (one inherited unchanged
- * from the run's start is removed before git starts, so it is not one); temporary and checkout are
- * real paths (temporary null: nothing is inside it). A read is never refused here. Not seen: a
- * core.worktree in the named repository's own configuration.
+ * call's env sets itself (one inherited unchanged from the run's start is removed before git
+ * starts, so it is not one); temporary and checkout are real paths (temporary null: nothing is
+ * inside it). A read is never refused here. Not seen: a core.worktree in the named repository's
+ * own configuration.
+ *
+ * shell is set for a git named in a shell string: prefix(name) reads the NAME=value words in front
+ * of git (always set by the call, they win over its env), assigned(name) is true when a command of
+ * its own in the string sets that variable (the shell hands it to git when the env exports it),
+ * and expands(word) is true when that shell would replace part of the word before git runs ($NAME,
+ * a leading ~, a glob, %NAME% in cmd). The guard expands nothing, so a write whose place is such a
+ * word, or GIT_DIR or GIT_WORK_TREE set apart from git, is refused whatever the value holds.
  */
-function gitWriteProblem(args, { cwd, callValue, temporary, checkout }) {
+function gitWriteProblem(args, { cwd, callValue, temporary, checkout, shell }) {
+  // The places a shell sets or expands before git runs, which the guard cannot resolve.
+  const unresolved = [];
+  const word = (value, what) => {
+    if (shell && typeof value === 'string' && shell.expands(value)) {
+      unresolved.push(`${JSON.stringify(value)} for ${what}`);
+    }
+    return value;
+  };
+  // GIT_DIR or GIT_WORK_TREE as git sees it, when no option names that place.
+  const location = name => {
+    const value = shell?.prefix(name);
+    if (value !== undefined) return word(value, `${name} in front of git`);
+    if (shell?.assigned(name)) unresolved.push(`${name} set by a command of its own`);
+    return callValue(name);
+  };
   let folder = path.resolve(cwd);
   // git keeps --git-dir and --work-tree as given (it sets GIT_DIR and GIT_WORK_TREE) and resolves
   // a relative one only after every -C has changed its folder, so they are resolved below.
@@ -449,7 +475,7 @@ function gitWriteProblem(args, { cwd, callValue, temporary, checkout }) {
     if (!GIT_VALUE_OPTIONS.has(name)) continue;
     const value = equals === -1 ? args[++at] : args[at].slice(equals + 1);
     if (value === undefined) break;
-    if (name === '-C' && value !== '') folder = path.resolve(folder, value);
+    if (name === '-C' && value !== '') folder = path.resolve(folder, word(value, '-C'));
     if (name === '--git-dir') gitDirOption = value;
     if (name === '--work-tree') workTreeOption = value;
   }
@@ -458,17 +484,17 @@ function gitWriteProblem(args, { cwd, callValue, temporary, checkout }) {
   const effect = GIT_SUBCOMMANDS.get(subcommand);
   if (!(typeof effect === 'function' ? effect(rest) : effect === 'writes')) return null;
   const resolved = value => (value ? path.resolve(folder, value) : undefined);
-  const gitDir = resolved(gitDirOption ?? callValue('GIT_DIR'));
-  const workTree = resolved(workTreeOption ?? callValue('GIT_WORK_TREE'));
+  const gitDir = resolved(word(gitDirOption, '--git-dir') ?? location('GIT_DIR'));
+  const workTree = resolved(word(workTreeOption, '--work-tree') ?? location('GIT_WORK_TREE'));
   const targets = [];
   if (subcommand === 'init') {
-    const directory = initDirectory(rest);
+    const directory = word(initDirectory(rest), "init's directory");
     targets.push(directory === undefined ? folder : path.resolve(folder, directory));
-    const separate = optionValue(rest, ['--separate-git-dir']);
+    const separate = word(optionValue(rest, ['--separate-git-dir']), '--separate-git-dir');
     if (separate !== undefined) targets.push(path.resolve(folder, separate));
     if (gitDir) targets.push(gitDir);
   } else if (subcommand === 'config' && optionValue(rest, ['-f', '--file']) !== undefined) {
-    targets.push(path.resolve(folder, optionValue(rest, ['-f', '--file'])));
+    targets.push(path.resolve(folder, word(optionValue(rest, ['-f', '--file']), 'config --file')));
   } else if (subcommand === 'config' && rest.some(arg => /^--(global|system)$/.test(arg))) {
     targets.push(null);
   } else {
@@ -481,6 +507,12 @@ function gitWriteProblem(args, { cwd, callValue, temporary, checkout }) {
   else if (gitDir && subcommand !== 'init') targets.push(folder);
   const advice =
     'a git that writes may run only on a repository the test made in the temporary folder';
+  if (unresolved.length) {
+    return (
+      `git ${subcommand} writes to a place the shell sets or expands before git runs ` +
+      `(${unresolved.join('; ')}), which the guard cannot resolve; ${advice}, named by a literal path`
+    );
+  }
   for (const target of targets) {
     const real = target === null ? null : realTarget(target);
     const where = real ?? 'the global or system git configuration';

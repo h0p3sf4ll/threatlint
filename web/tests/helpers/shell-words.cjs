@@ -124,8 +124,26 @@ function splitCommands(script, kind) {
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const BARE_REDIRECTION = /^\d*(>>?|<|&>|>&)$/;
 
-/** The program a command's words run and its arguments, or null: skips NAME=value and redirections. */
-function commandOf(words) {
+/**
+ * True when a shell of this kind would replace part of an unquoted word before the program sees
+ * it: posix $NAME, ${NAME} and a leading ~ (and a glob, *, ? or [); cmd %NAME% (and !NAME! with
+ * delayed expansion); PowerShell $NAME and $env:NAME (and a leading ~ or @). The words have lost
+ * their quotes, so a quoted one counts too: the guard expands nothing and cannot tell where such
+ * a word points.
+ */
+function shellExpands(kind, word) {
+  const text = String(word);
+  if (kind === 'cmd') return /[%!]/.test(text);
+  if (kind === 'powershell') return /\$|^[~@]/.test(text);
+  return /[$*?[]|^~/.test(text);
+}
+
+/**
+ * The program a command's words run and its arguments, or null: skips NAME=value and redirections.
+ * kind is the shell's (splitCommands), kept on the command so a caller can tell which words it
+ * expands (shellExpands).
+ */
+function commandOf(words, kind) {
   let at = 0;
   // The NAME=value words in front of the program: variables the shell sets for it alone.
   const env = {};
@@ -145,6 +163,7 @@ function commandOf(words) {
     args: words.slice(at + 1),
     direct: false,
     env,
+    kind,
   };
 }
 
@@ -166,11 +185,25 @@ function scriptProblems(script, kind, unclosed) {
   return problems;
 }
 
-/** The commands a shell script runs, and why the guard cannot vouch for it. */
+/**
+ * The commands a shell script runs, and why the guard cannot vouch for it. Each command also has
+ * assigned: the names the script sets with commands of their own (GIT_DIR=x; git commit), which
+ * the shell hands to every later program when the environment exports them.
+ */
 function readScript(script, kind) {
-  const { commands, unclosed } = splitCommands(script, kind);
+  const { commands: split, unclosed } = splitCommands(script, kind);
+  const commands = [];
+  const assigned = [];
+  for (const words of split) {
+    const command = commandOf(words, kind);
+    if (command) commands.push(command);
+    else {
+      const names = words.filter(word => ASSIGNMENT.test(word));
+      assigned.push(...names.map(word => word.slice(0, word.indexOf('='))));
+    }
+  }
   return {
-    commands: commands.map(commandOf).filter(Boolean),
+    commands: commands.map(command => ({ ...command, assigned })),
     problems: scriptProblems(script, kind, unclosed),
   };
 }
@@ -273,4 +306,4 @@ function programsOf(file, args = [], shell = false) {
   return analyse(file, args, shell).commands.map(command => command.name);
 }
 
-module.exports = { SHELLS, analyse, programsOf };
+module.exports = { SHELLS, analyse, programsOf, shellExpands };

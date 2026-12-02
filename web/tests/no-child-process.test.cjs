@@ -873,6 +873,55 @@ describe("Feature: an allowed git writes only inside the run's temporary folder"
     assert.ok(verdicts[0].reasons[0].includes(REPOSITORY), verdicts[0].reasons[0]);
   });
 
+  it('Scenario: Given a write in a shell string whose place the shell expands ($NAME, ${NAME}, a leading ~, a glob, %NAME% in cmd, $env:NAME in PowerShell) or sets apart from git, run from a repository in the temporary folder, when it is judged then it is refused naming the word, whatever the variable holds', t => {
+    const { repo } = temporaryRepository(t);
+    const places = { '<REPO>': REPOSITORY, '<repo>': repo };
+    const sh = script => ({ file: 'sh', args: ['-c', script] });
+    const bash = script => ({ file: 'bash', args: ['-c', script] });
+    const cmd = script => ({ file: 'cmd', args: ['/d', '/s', '/c', script] });
+    const pwsh = script => ({ file: 'pwsh', args: ['-NoProfile', '-Command', script] });
+    const checkout = { WTREE: '<REPO>', GDIR: '<REPO>/.git' };
+    const cases = [
+      [sh('GIT_WORK_TREE="$WTREE" git reset --hard'), '<repo>', checkout, '"$WTREE"'],
+      [bash('GIT_DIR="$GDIR" git commit -qm x'), '<repo>', checkout, '"$GDIR"'],
+      [sh('GIT_WORK_TREE=~/x git reset --hard'), '<repo>', undefined, '"~/x"'],
+      [cmd('git -C %WTREE% reset --hard'), '<repo>', checkout, '"%WTREE%"'],
+      [sh('git -C "$WTREE" reset --hard'), '<repo>', checkout, '"$WTREE"'],
+      [sh('git --git-dir=${GDIR} commit -qm x'), '<repo>', checkout, '"${GDIR}"'],
+      [sh('git --work-tree "$WTREE" reset --hard'), '<repo>', checkout, '"$WTREE"'],
+      [sh('git init -q "$WTREE/new"'), '<repo>', checkout, '"$WTREE/new"'],
+      [sh('git config --file "$WTREE/x.cfg" a.b c'), '<repo>', checkout, '"$WTREE/x.cfg"'],
+      [sh('git -C /*/x reset --hard'), '<repo>', undefined, '"/*/x"'],
+      [pwsh('git -C $env:WTREE reset --hard'), '<repo>', checkout, '"$env:WTREE"'],
+      // A variable that holds a folder inside the temporary folder is refused too: the guard
+      // does not expand it, so it cannot tell.
+      [sh('git -C "$INSIDE" commit -qm x'), '<repo>', { INSIDE: '<repo>' }, '"$INSIDE"'],
+      // GIT_DIR set by a command of its own: the shell hands it to git when the call's env
+      // exports GIT_DIR, which the guard does not follow.
+      [
+        sh('GIT_DIR="<REPO>/.git"; git commit -qm x'),
+        '<repo>',
+        { GIT_DIR: '<repo>/.git' },
+        'GIT_DIR',
+      ],
+    ];
+    const verdicts = judged(
+      cases.map(([args, cwd, env]) => [args, cwd, env]),
+      places,
+    );
+    for (const [index, verdict] of verdicts.entries()) {
+      const label = JSON.stringify(cases[index]);
+      assert.deepEqual(verdict.refused, ['git'], label);
+      const reason = verdict.reasons.join(' ');
+      assert.match(
+        reason,
+        /^git \S+ writes to a place the shell sets or expands before git runs .+, which the guard cannot resolve; a git that writes may run only on a repository the test made in the temporary folder, named by a literal path$/,
+        label,
+      );
+      assert.ok(reason.includes(cases[index][3]), `${label}: ${reason}`);
+    }
+  });
+
   it('Scenario: Given GIT_DIR and GIT_WORK_TREE inherited from the environment the run started in, naming the repository, when a write is judged in a repository in the temporary folder then it is allowed, because the guard removes the inherited values before git starts', t => {
     const { repo } = temporaryRepository(t);
     const verdicts = judged(

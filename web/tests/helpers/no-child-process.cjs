@@ -111,7 +111,7 @@ const os = require('node:os');
 const path = require('node:path');
 const util = require('node:util');
 const { programName, isAbsoluteEntry } = require('./program-name.cjs');
-const { analyse, programsOf } = require('./shell-words.cjs');
+const { analyse, programsOf, shellExpands } = require('./shell-words.cjs');
 const {
   gitProblem,
   gitWriteProblem,
@@ -631,17 +631,27 @@ function install() {
         if (entry === undefined || (lookedUp && !stub)) return true;
         let problem = null;
         if (command.name === 'git') {
-          // A NAME=value word in front of git in a shell string is always set by the call, and wins
-          // over the call's env.
+          // A git named in a shell string: the NAME=value words in front of it (always set by the
+          // call, they win over the call's env), the names the string sets apart from it, and the
+          // words that shell expands, none of which the guard resolves.
           const prefix = envView(command.env ?? {});
+          const assigned = envView(Object.fromEntries((command.assigned ?? []).map(n => [n, ''])));
+          const shellOf = command.direct
+            ? undefined
+            : {
+                prefix: name => prefix.get(name),
+                assigned: name => assigned.get(name) !== undefined,
+                expands: word => shellExpands(command.kind, word),
+              };
           problem =
             gitProblem(command.args) ??
             gitEnvProblem(envView(env), startEnv, command.env) ??
             gitWriteProblem(command.args, {
               cwd: folderOf(cwd),
-              callValue: name => prefix.get(name) ?? setByCall(envView(env), name),
+              callValue: name => setByCall(envView(env), name),
               temporary: temporaryFolder(),
               checkout: realLocation(REPOSITORY),
+              shell: shellOf,
             });
         } else if (PYTHON.test(command.name) && !stub) {
           // An interpreter permitted by name, or by a path that is no longer a stub.
