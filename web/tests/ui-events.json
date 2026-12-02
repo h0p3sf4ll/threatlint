@@ -1,6 +1,6 @@
 {
   "description": "The Workbench front end's threatlint:* events: CustomEvents that the classic scripts in web/public dispatch on document and hear on document, delivered synchronously in dispatch order. One entry per event says who dispatches it, who listens and the shape of its detail. Any script on the page can dispatch any of these events, so a listener must not trust its detail. The checks that exist today are listed under listenerChecks, and the server enforces roles, permissions and workspaces. A check in the page is input validation or a UI hint, never a security control.",
-  "checkedBy": "web/tests/ui-events-catalogue.test.cjs, which scans web/public/*.js, web/desktop/main.cjs and preload.cjs, and the web/tests and web/scripts files.",
+  "checkedBy": "web/tests/ui-events-catalogue.test.cjs, which scans web/public/*.js, web/desktop/main.cjs and preload.cjs, and the web/tests files (web/tests/helpers included, except the scanner itself) and the web/scripts files.",
   "checked": [
     "the set of event names equals the names dispatched and heard in web/public",
     "dispatchers and listeners: the exact, sorted file lists",
@@ -177,6 +177,7 @@
         "keys": "The names of the environment variables that were loaded, for example OPENAI_API_KEY. Names only, never values."
       },
       "bubbles": false,
+      "note": "The dispatch side is not pinned.",
       "pinnedBy": ["ui-shell-invariants.test.cjs"]
     },
     "threatlint:design-inputs": {
@@ -195,6 +196,7 @@
       "listeners": ["finding-intelligence.js"],
       "detail": null,
       "bubbles": false,
+      "note": "The dispatch side is not pinned.",
       "pinnedBy": ["finding-intelligence-ui.test.cjs"]
     },
     "threatlint:navigate": {
@@ -431,8 +433,8 @@
     },
     "threatlint:toast": {
       "kind": "command",
-      "summary": "Shows a toast in the shell, as text. Five scripts have their own one-line helper that dispatches it.",
-      "dispatchers": ["design-inputs.js", "management.js", "scan-import.js", "scanners.js", "sidekick.js"],
+      "summary": "Shows a toast in the shell, as text. The kernel's toast (ui-kernel.js) dispatches it for every script that uses it, with error as its caller passes it; management.js keeps its own helper, which sends error false for a success.",
+      "dispatchers": ["management.js", "ui-kernel.js"],
       "listeners": ["app.js"],
       "detail": {
         "error": "true for an error toast.",
@@ -440,7 +442,12 @@
       },
       "bubbles": false,
       "untrusted": ["message"],
-      "pinnedBy": ["design-inputs-ui.test.cjs", "ui-management-insights-sidekick-invariants.test.cjs"]
+      "pinnedBy": [
+        "design-inputs-ui.test.cjs",
+        "ui-management-insights-management-invariants.test.cjs",
+        "ui-management-insights-sidekick-invariants.test.cjs",
+        "ui-operations-satellites-invariants.test.cjs"
+      ]
     },
     "threatlint:triage-accepted": {
       "kind": "handoff",

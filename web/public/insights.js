@@ -3,6 +3,7 @@
 // Metrics dashboards, the Learn library, and inline help. Independent of app.js state;
 // navigation requests go through the threatlint:navigate event.
 (() => {
+  const { el, button } = window.ThreatlintKernel;
   const $ = id => document.getElementById(id);
   const Charts = () => window.ThreatlintCharts;
   const CHART_LABELS = {
@@ -65,19 +66,6 @@
     avitConfigured: false,
   };
 
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = String(text);
-    return node;
-  }
-  function button(label, className, action, accessible) {
-    const node = el('button', className, label);
-    node.type = 'button';
-    if (accessible) node.setAttribute('aria-label', accessible);
-    node.addEventListener('click', action);
-    return node;
-  }
   async function api(url, options = {}) {
     const response = await (window.ThreatlintProfile?.fetch || fetch)(url, {
       cache: 'no-store',

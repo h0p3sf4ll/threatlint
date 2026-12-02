@@ -1,14 +1,8 @@
 'use strict';
 
-const { it } = require('node:test');
+const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const {
-  DetailEvent,
-  createDocument,
-  loadPublicScript,
-  plain,
-  settle,
-} = require('./helpers/dom.cjs');
+const { DetailEvent, createDocument, loadWithKernel, plain, settle } = require('./helpers/dom.cjs');
 
 const tracker = (id, provider = 'github-issues', extra = {}) => ({
   id,
@@ -44,6 +38,7 @@ const INTERNALS = [
   'openTicket',
   'safeLink',
   'syncFindings',
+  'node',
 ];
 const seam = `  window.managementFixture = { ${INTERNALS.join(', ')} };\n})();`;
 function exposeInternals(source) {
@@ -148,12 +143,35 @@ async function fixture({
     setTimeout,
     clearTimeout,
   };
-  loadPublicScript('management.js', globals, { transform: exposeInternals });
+  loadWithKernel('management.js', globals, { transform: exposeInternals });
   await settle();
   const app = window.managementFixture;
   await app.loadAccess();
   return { app, node, requests, saved, sources, document };
 }
+
+describe('Feature: management.js builds elements whose text is only ever text', () => {
+  it("Scenario: Given node(tag, cls, value) with null, undefined, '' or no value, then no child; given 0 or text, then one text node; given class '' or undefined, then no class", async () => {
+    const { app } = await fixture();
+    for (const value of [null, undefined, '']) {
+      const empty = app.node('span', 'c', value);
+      assert.equal(empty.tagName, 'SPAN');
+      assert.equal(empty.className, 'c');
+      assert.equal(empty.childNodes.length, 0, String(value));
+      assert.equal(empty.textContent, '');
+    }
+    assert.equal(app.node('span', 'c').childNodes.length, 0);
+    const zero = app.node('span', 'c', 0);
+    assert.equal(zero.childNodes.length, 1);
+    assert.equal(zero.textContent, '0');
+    const text = app.node('p', 'x', 'a<b>');
+    assert.equal(text.childNodes.length, 1);
+    assert.equal(text.textContent, 'a<b>');
+    assert.equal(text.children.length, 0);
+    assert.equal(app.node('span', '', 'x').hasAttribute('class'), false);
+    assert.equal(app.node('span', undefined, 'x').hasAttribute('class'), false);
+  });
+});
 
 it('loads available saved sources, offers only relevant type overrides, and keeps incomplete ServiceNow unselectable', async () => {
   const f = await fixture({

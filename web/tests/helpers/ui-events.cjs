@@ -7,7 +7,9 @@
  *
  * A site is a literal name in one of three positions: document.dispatchEvent(new
  * CustomEvent(name, init)), document.addEventListener(name, ...), or a call to a relay the
- * catalogue declares for that file (relay(name, detail)). Any other threatlint: literal, a name
+ * catalogue declares for that file (relay(name, detail)), whose own new CustomEvent(name, init)
+ * must go to document.dispatchEvent and whose init gives every call its bubbles flag, read as at
+ * a direct site. Any other threatlint: literal (compared, or after a +), a name
  * built at run time, or a site on another receiver is a problem. Only names, files, top-level
  * detail keys and the bubbles flag are read; what listeners do with the detail is not.
  */
@@ -125,6 +127,9 @@ function scanScript(source, file, { relays = [] } = {}) {
     return { sites, problems: [`${file}: could not be parsed (${error.message})`] };
   }
   const defined = new Set();
+  // The bubbles flag of each relay whose CustomEvent goes to document.dispatchEvent.
+  const relayBubbles = new Map();
+  const relaySites = [];
   const at = node => `${file}:${node.loc.start.line}`;
   walk(tree, (node, ancestors) => {
     const parent = ancestors.at(-1);
@@ -133,14 +138,31 @@ function scanScript(source, file, { relays = [] } = {}) {
       if (relays.includes(name)) defined.add(name);
       return;
     }
-    const insideRelay = () =>
-      ancestors.some(
-        (item, index) => isFunction(item) && relays.includes(boundName(item, ancestors[index - 1])),
-      );
-    if (node.type === 'NewExpression' && node.callee.name === 'CustomEvent') {
-      if (staticText(node.arguments[0]) === null && !insideRelay()) {
-        problems.push(`${at(node)} builds a CustomEvent with a dynamic event name`);
+    const enclosingRelay = () => {
+      for (let index = ancestors.length - 1; index >= 0; index--) {
+        const name = isFunction(ancestors[index])
+          ? boundName(ancestors[index], ancestors[index - 1])
+          : null;
+        if (relays.includes(name)) return name;
       }
+      return null;
+    };
+    if (node.type === 'NewExpression' && node.callee.name === 'CustomEvent') {
+      if (staticText(node.arguments[0]) !== null) return;
+      const relay = enclosingRelay();
+      if (!relay) {
+        problems.push(`${at(node)} builds a CustomEvent with a dynamic event name`);
+        return;
+      }
+      const onDocument =
+        isMethod(parent, 'dispatchEvent') &&
+        parent.arguments[0] === node &&
+        isDocument(parent.callee.object);
+      const init = readInit(node.arguments[1]);
+      if (!onDocument) problems.push(`${at(node)} relay "${relay}" dispatches not on document`);
+      else if (init.problem)
+        problems.push(`${at(node)} relay "${relay}" dispatches, but ${init.problem}`);
+      else relayBubbles.set(relay, init.bubbles);
       return;
     }
     if (node.type === 'TemplateLiteral' && node.expressions.length > 0) {
@@ -157,7 +179,15 @@ function scanScript(source, file, { relays = [] } = {}) {
     }
     const name = staticText(node);
     if (name === null || !name.startsWith(PREFIX)) return;
-    if (parent?.type === 'BinaryExpression' || parent?.type === 'TemplateLiteral') return;
+    // The bare prefix before a +: the concatenation problem above already names this line.
+    if (
+      name === PREFIX &&
+      parent?.type === 'BinaryExpression' &&
+      parent.operator === '+' &&
+      parent.left === node
+    ) {
+      return;
+    }
     const grand = ancestors.at(-2);
     const first = list => list?.[0] === node;
     const site = (role, extra) =>
@@ -191,6 +221,7 @@ function scanScript(source, file, { relays = [] } = {}) {
       relays.includes(parent.callee.name) &&
       first(parent.arguments)
     ) {
+      relaySites.push({ relay: parent.callee.name, at: sites.length });
       site('dispatch', { detail: describeDetail(parent.arguments[1]), bubbles: false });
       return;
     }
@@ -203,7 +234,16 @@ function scanScript(source, file, { relays = [] } = {}) {
   for (const relay of relays) {
     if (!defined.has(relay)) {
       problems.push(`${file}: relay "${relay}" is declared in ${CATALOGUE} but not defined`);
+    } else if (
+      !relayBubbles.has(relay) &&
+      !problems.some(text => text.includes(`relay "${relay}"`))
+    ) {
+      problems.push(`${file}: relay "${relay}" never dispatches a CustomEvent on document`);
     }
+  }
+  // A relay's sites take its init's bubbles flag, read as at a direct site.
+  for (const { relay, at: index } of relaySites) {
+    sites[index].bubbles = relayBubbles.get(relay) ?? false;
   }
   return { sites, problems };
 }

@@ -2,6 +2,7 @@
 
 // Organization integrations and ticket lifecycle. Secrets stay out of browser storage.
 (async () => {
+  const { el: node } = window.ThreatlintKernel;
   const $ = id => document.getElementById(id);
   if (!$('view-management')) return;
   try {
@@ -83,12 +84,6 @@
       fields: [{ name: 'organization', label: 'Organization', required: true }],
     },
   ];
-  const node = (tag, cls, value) => {
-    const n = document.createElement(tag);
-    if (cls) n.className = cls;
-    if (value !== undefined) n.textContent = value;
-    return n;
-  };
   function button(label, action, cls = 'button secondary small-button') {
     const b = node('button', cls, label);
     b.type = 'button';
@@ -100,6 +95,8 @@
     n.value = value;
     return n;
   }
+  // Not the kernel toast: this one sends error false with a success, which the kernel (sending
+  // error as passed) would turn into undefined, and the threatlint:toast detail is frozen.
   function toast(message, error = false) {
     document.dispatchEvent(new CustomEvent('threatlint:toast', { detail: { message, error } }));
   }

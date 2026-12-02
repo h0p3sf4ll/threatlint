@@ -5,7 +5,7 @@ const { describe, it } = require('node:test');
 const {
   DetailEvent,
   createDocument,
-  loadPublicScript,
+  loadWithKernel,
   plain,
   response,
   settle,
@@ -33,7 +33,7 @@ function fixture(fetch) {
     }
   }
   const globals = { document, window, FileReader, fetch, CustomEvent: DetailEvent };
-  loadPublicScript('design-inputs.js', globals);
+  loadWithKernel('design-inputs.js', globals);
   const toasts = [];
   document.addEventListener('threatlint:toast', event => toasts.push(plain(event.detail)));
   document.dispatchEvent(new Event('DOMContentLoaded'));
@@ -250,6 +250,32 @@ describe('Feature: design inputs replace their bundle and say why a file was ref
       // The limits are inclusive: a file of exactly 10 MB and an image of exactly 5 MB are sent.
       await pickAndWait(f, [file('limit.md', 10 * MB), file('limit.png', 5 * MB)]);
       assert.deepEqual(server.uploads, [['limit.md', 'limit.png']]);
+    },
+  );
+
+  it(
+    'Scenario: Given an upload that succeeds and one the runner refuses, when each toast is ' +
+      'sent, then its detail has exactly the keys message and error, with error left ' +
+      'undefined for the success and true for the refusal',
+    async () => {
+      const duplicate = response({ error: 'Duplicate design input name' }, { status: 409 });
+      const server = runner({ 2: duplicate });
+      const f = fixture(server.fetch);
+      const details = [];
+      f.document.addEventListener('threatlint:toast', event => details.push(event.detail));
+      await pickAndWait(f, [file('architecture.md')]);
+      await pickAndWait(f, [file('architecture.md')]);
+      assert.deepEqual(
+        details.map(detail => Object.keys(detail)),
+        [
+          ['message', 'error'],
+          ['message', 'error'],
+        ],
+      );
+      assert.match(details[0].message, /^1 design input ready\./);
+      assert.equal(details[0].error, undefined);
+      assert.equal(details[1].message, 'Duplicate design input name');
+      assert.equal(details[1].error, true);
     },
   );
 

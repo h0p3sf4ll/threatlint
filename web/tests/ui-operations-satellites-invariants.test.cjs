@@ -12,6 +12,7 @@ const {
   createDocument,
   idsFromIndexHtml,
   loadPublicScript,
+  loadWithKernel,
   plain,
   publicSource,
   response,
@@ -165,7 +166,7 @@ describe('Feature: the in-page repository picker uses the hardened transport', (
       root.id = 'review-source';
       root.dataset.reviewSource = 'multiple';
       document.body.append(root);
-      loadPublicScript('review-source.js', {
+      loadWithKernel('review-source.js', {
         document,
         window: { ThreatlintProfile: { fetch }, localStorage: null },
         fetch: unbound,
@@ -206,7 +207,7 @@ async function openPicker(route) {
   root.id = 'review-source';
   root.dataset.reviewSource = 'multiple';
   document.body.append(root);
-  loadPublicScript('review-source.js', {
+  loadWithKernel('review-source.js', {
     document,
     window: { localStorage: null },
     fetch,
@@ -1159,7 +1160,7 @@ function scannersPage(table = [], settings = { model: 'm' }) {
       batchOptions: () => ({ concurrency: 1 }),
     },
   };
-  loadPublicScript('scanners.js', {
+  loadWithKernel('scanners.js', {
     document,
     window,
     fetch,
@@ -1399,8 +1400,8 @@ function scanImportPage(table = [], globals = {}) {
       batchOptions: () => ({}),
     },
   });
-  // scan-import.js follows a job through poller-pager.js, loaded first as on the page.
-  const context = loadPublicScript('poller-pager.js', {
+  // scan-import.js follows a job through poller-pager.js, loaded after the kernel as on the page.
+  const context = loadWithKernel('poller-pager.js', {
     document,
     window,
     fetch,
@@ -1409,7 +1410,7 @@ function scanImportPage(table = [], globals = {}) {
     ...fakeTimers(),
     ...globals,
   });
-  loadPublicScript('scan-import.js', context);
+  loadWithKernel('scan-import.js', context);
   const post = async ticket => {
     node('scanimport-snow-avit').value = ticket;
     node('scanimport-snow-form').dispatchEvent(new Event('submit', { cancelable: true }));
@@ -1807,6 +1808,51 @@ describe('Feature: a scan import is followed until it ends', () => {
       assert.deepEqual(job.timers.list(), []);
       assert.equal(job.status(), 'Queued. The runner starts it shortly.');
       assert.deepEqual(unhandled, []);
+    },
+  );
+});
+
+describe('Feature: the threatlint:toast detail each satellite sends', () => {
+  const recordToasts = page => {
+    const details = [];
+    page.document.addEventListener('threatlint:toast', event => details.push(event.detail));
+    return details;
+  };
+
+  it(
+    'Scenario: Given a confirmed DefectDojo post, when scanners.js announces it, then the ' +
+      'detail has exactly the keys message and error, with error left undefined',
+    async () => {
+      const page = scannersPage([['/api/scanners/dojo/resolve', response({ lines: [] })]]);
+      const details = recordToasts(page);
+      await settle(2);
+      page.item({ tool: 'dojo', reference: '123', disposition: 'FALSE POSITIVE', report });
+      page.document.getElementById('scanner-dojo-123').querySelector('[data-post]').click();
+      await page.confirm();
+      assert.deepEqual(
+        details.map(detail => Object.keys(detail)),
+        [['message', 'error']],
+      );
+      assert.equal(details[0].message, 'Posted to DefectDojo.');
+      assert.equal(details[0].error, undefined);
+    },
+  );
+
+  it(
+    'Scenario: Given a confirmed ServiceNow attachment, when scan-import.js announces it, then ' +
+      'the detail has exactly the keys message and error, with error left undefined',
+    async () => {
+      const reply = response({ actions: ['attached'] });
+      const page = scanImportPage([['/api/servicenow/attach-review', reply]]);
+      const details = recordToasts(page);
+      attachReview(page, review);
+      await page.post('ISST1234567');
+      assert.deepEqual(
+        details.map(detail => Object.keys(detail)),
+        [['message', 'error']],
+      );
+      assert.equal(details[0].message, 'Posted to ServiceNow ISST1234567.');
+      assert.equal(details[0].error, undefined);
     },
   );
 });

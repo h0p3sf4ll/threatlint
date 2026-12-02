@@ -12,6 +12,7 @@ const {
   descendants,
   idsFromIndexHtml,
   loadPublicScript,
+  loadWithKernel,
   publicSource,
   response,
   settle,
@@ -35,7 +36,7 @@ function runView(instance) {
   const storage = createStorage();
   const window = new EventTarget();
   window.ThreatlintProfile = { sessionStorage: storage };
-  loadPublicScript('fpreview-run.js', {
+  loadWithKernel('fpreview-run.js', {
     document,
     window,
     URL,
@@ -330,7 +331,7 @@ function metrics({ routes = {}, Element = FormAwareElement } = {}) {
     storage: createStorage(stored),
   };
   const window = { ThreatlintProfile: profile, innerWidth: 1000 };
-  loadPublicScript('insights.js', {
+  loadWithKernel('insights.js', {
     document,
     window,
     fetch: () => {
@@ -495,7 +496,7 @@ function charts() {
     return element;
   };
   const window = { innerWidth: 1000 };
-  loadPublicScript('charts.js', { document, window, console });
+  loadWithKernel('charts.js', { document, window, console });
   const tooltip = document.createElement('div');
   return { document, Charts: window.ThreatlintCharts, tooltip };
 }

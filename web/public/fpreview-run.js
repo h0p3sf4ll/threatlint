@@ -12,6 +12,7 @@
  */
 (() => {
   'use strict';
+  const { el } = window.ThreatlintKernel;
   const STORE_KEY = 'threatlint.fpreview.run.v1';
   const MAX_STORED = 4000;
   const MAX_LOG = 3000;
@@ -62,12 +63,6 @@
     interrupted: 'Interrupted',
   };
 
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = String(text);
-    return node;
-  }
   const clock = at => {
     const date = new Date(at);
     return Number.isNaN(date.getTime())

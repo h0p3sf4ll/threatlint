@@ -8,6 +8,7 @@
  * Categorical slots follow a fixed order validated for CVD on the dark surface.
  */
 (() => {
+  const { el: html } = window.ThreatlintKernel;
   const SVG = 'http://www.w3.org/2000/svg';
   const SERIES = [
     '#3987e5',
@@ -49,12 +50,6 @@
     const node = document.createElementNS(SVG, tag);
     for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value));
     parent?.append(node);
-    return node;
-  }
-  function html(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = String(text);
     return node;
   }
   const format = value =>

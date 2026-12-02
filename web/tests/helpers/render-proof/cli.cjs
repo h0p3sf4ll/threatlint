@@ -5,6 +5,7 @@
  *
  *   npm --prefix web run render:proof -- --base <commit>      base from git, head = web/public
  *   npm --prefix web run render:proof -- --base-dir <folder>  base from a web/public folder
+ *   npm --prefix web run render:proof -- --base <a> --head <b> both from git: commit against commit
  *   npm --prefix web run render:check                          self-test plus invariants (CI)
  *
  * render:check renders no baseline: it runs the self-test (each mutation in mutations.cjs must be
@@ -16,23 +17,25 @@
  * (markup.cjs: whitespace may differ only at a block boundary), and the summary lists the
  * elements holding whitespace that had no box even in the revealed pass (notLaidOut).
  *
- * Options: --head-dir <folder> (default web/public), --pages "<name>,<name>", --widths
- * default|all|<w>,<w> (default 1280,740,375; all = one per stylesheet breakpoint band), --motion
- * (also render with reduced motion off at the first width), --allow-assets "+/new.js,-/old.css",
+ * Options: --head <commit> (read from git exactly as --base is, so uncommitted work in the
+ * checkout does not reach the proof) or --head-dir <folder> (default web/public), --pages
+ * "<name>,<name>", --widths default|all|<w>,<w> (default 1280,740,375; all = one per stylesheet
+ * breakpoint band), --motion (also render with reduced motion off at the first width),
+ * --allow-assets "+/new.js,-/old.css",
  * --allow-custom-properties "+--new-token,---old-token" (a stylesheet step that adds or drops a
  * custom property: its presence in the computed styles is excused, nothing else),
  * --out <folder> (report.json and the screenshots that differ), --budget <seconds> (default 600),
  * --list (print the page names).
  *
- * The baseline comes only from an explicit commit or folder; when it cannot be read the proof
- * stops and says so (exit 2). Exit 0: same, and no invariant broken. Exit 1: a difference, a
+ * The baseline comes only from an explicit commit or folder; when it or the head cannot be read
+ * the proof stops and says which (exit 2). Exit 0: same, and no invariant broken. Exit 1: a difference, a
  * broken invariant, a failed self-test, the time budget exceeded, or a browser that did not close
  * through Playwright and had to be ended through its own handle.
  *
- * Processes: the child-process guard is loaded first, and allows git only when the baseline is a
- * commit (reading one runs git rev-parse, ls-tree and cat-file, never fetch or a remote); then
- * the guard is restricted to the browser executable before Playwright starts, and the summary
- * lists every process the run started. Playwright 1.65.1, given an explicit executablePath, starts
+ * Processes: the child-process guard is loaded first, and allows git only when the baseline or the
+ * head is a commit (reading one runs git rev-parse, ls-tree and cat-file, never fetch or a
+ * remote); then the guard is restricted to the browser executable before Playwright starts, and
+ * the summary lists every process the run started. Playwright 1.65.1, given an explicit executablePath, starts
  * nothing else on Windows, macOS or Linux (its host check, winldd or ldd and ldconfig, runs only
  * for a browser it locates itself). The guard refuses a tree kill always, so Playwright's own
  * Windows fallback (killProcessTree: 'taskkill /pid <browser pid> /T /F' through cmd, when a
@@ -67,9 +70,9 @@ function guard() {
   return processGuard;
 }
 
-/** The programs reading the baseline may start: git only when the baseline is a commit. */
+/** What reading the revisions may start: git only when the baseline or the head is a commit. */
 function readingAllowList(options) {
-  return options.base !== undefined ? ['git'] : [];
+  return options.base !== undefined || options.head !== undefined ? ['git'] : [];
 }
 const DEFAULT_WIDTHS = [1280, 740, 375];
 const CHECK_WIDTH = 1280;
@@ -97,6 +100,7 @@ function parseArgs(argv) {
         .filter(Boolean);
     if (arg === '--base') options.base = value(index++, arg);
     else if (arg === '--base-dir') options.baseDir = value(index++, arg);
+    else if (arg === '--head') options.head = value(index++, arg);
     else if (arg === '--head-dir') options.headDir = value(index++, arg);
     else if (arg === '--pages') ((options.pages = list(arg)), index++);
     else if (arg === '--widths') ((options.widths = value(index, arg)), index++);
@@ -119,6 +123,9 @@ function parseArgs(argv) {
       'pass exactly one baseline: --base <commit> or --base-dir <folder> (or --check)',
     );
   }
+  if (options.head !== undefined && options.headDir !== undefined) {
+    throw new UsageError('pass at most one head: --head <commit> or --head-dir <folder>');
+  }
   if (!Number.isFinite(options.budget) || options.budget <= 0)
     throw new UsageError('--budget is seconds');
   try {
@@ -135,11 +142,23 @@ const BROWSER_NAMES = ['chrome', 'chrome-headless-shell', 'headless_shell', 'chr
 
 /**
  * The browser executable: the headless shell Playwright installed, or the one the env names. The
- * env's file goes on the guard's allow-list, so it must be a Chromium build by name; anything else
- * is a usage error that names the path.
+ * env's file goes on the guard's allow-list, so it must be an absolute path (a bare or relative
+ * name reaches the guard as a base name, which would allow any program of that name), must not be
+ * a .cmd, .bat or .com file (the guard strips those endings when it names a program), and must be
+ * a Chromium build by name; anything else is a usage error that names the value.
  */
 function browserExecutable(env = process.env) {
   const override = env.THREATLINT_BROWSER_EXECUTABLE;
+  if (override && !path.isAbsolute(override)) {
+    throw new UsageError(
+      `THREATLINT_BROWSER_EXECUTABLE is ${override}: it must be an absolute path to the browser`,
+    );
+  }
+  if (override && /\.(cmd|bat|com)$/i.test(override)) {
+    throw new UsageError(
+      `THREATLINT_BROWSER_EXECUTABLE names ${override}: a .cmd, .bat or .com file is not a browser`,
+    );
+  }
   if (override && !BROWSER_NAMES.includes(programName(override))) {
     throw new UsageError(
       `THREATLINT_BROWSER_EXECUTABLE names ${override}, which is not a Chromium browser: ` +
@@ -222,8 +241,9 @@ async function closeOrEnd(browser, end, timeoutMs) {
 
 /**
  * Starts the browser, runs work(browser) and always ends the browser again. Seams for tests:
- * executablePath, processGuard (restrict and open), launch (Playwright's chromium.launch) and
- * closeTimeoutMs. The browser process is the one the guard saw open after the launch and not
+ * executablePath, processGuard (restrict and open), launch (Playwright's chromium.launch),
+ * closeTimeoutMs and stderr. When the work throws, its error reaches the caller even if the close
+ * fails too; that close failure is then written to stderr. The browser process is the one the guard saw open after the launch and not
  * before it. A browser still open after Playwright's close, or whose close has not settled within
  * closeTimeoutMs, is ended through its handle and named on the result (endedByHandle, and in
  * processes when the result has them); one still open when node exits is ended the same way by an
@@ -234,6 +254,7 @@ async function withBrowser(work, seams = {}) {
   const processes = seams.processGuard ?? guard();
   const launch = seams.launch ?? (options => require('playwright').chromium.launch(options));
   const closeTimeoutMs = seams.closeTimeoutMs ?? CLOSE_TIMEOUT_MS;
+  const stderr = seams.stderr ?? process.stderr;
   processes.restrict(browserAllowance(executablePath).allow);
   const before = new Set(processes.open);
   const opened = () => processes.open.filter(child => !before.has(child));
@@ -260,11 +281,24 @@ async function withBrowser(work, seams = {}) {
       // Nothing the page could name resolves; every request the page makes is routed in-process.
       args: ['--host-resolver-rules=MAP * ~NOTFOUND'],
     });
+    let workFailed = false;
+    let workError;
     try {
       result = await work(browser);
-    } finally {
-      await closeOrEnd(browser, endOpen, closeTimeoutMs);
+    } catch (error) {
+      workFailed = true;
+      workError = error;
     }
+    try {
+      await closeOrEnd(browser, endOpen, closeTimeoutMs);
+    } catch (closeError) {
+      // The work's own error is the one a developer needs; a close that also failed is told.
+      if (!workFailed) throw closeError;
+      stderr.write(
+        `render-proof: the browser did not close: ${closeError.stack || closeError.message}\n`,
+      );
+    }
+    if (workFailed) throw workError;
   } finally {
     endOpen();
     process.off('exit', atExit);
@@ -367,8 +401,11 @@ function createRenderer(browser, budget) {
   };
 }
 
-function headRevision(options) {
-  return site.readRevision({ folder: options.headDir || path.join(WEB, 'public') });
+/** The head: the commit --head names, read from git as the baseline is, else a web/public folder. */
+function headRevision(options, { root } = {}) {
+  if (options.head !== undefined)
+    return site.readRevision({ rev: options.head, root, side: 'head' });
+  return site.readRevision({ folder: options.headDir || path.join(WEB, 'public'), side: 'head' });
 }
 
 function chooseWidths(spec, revision) {
@@ -688,6 +725,7 @@ module.exports = {
   browserAllowance,
   withBrowser,
   endByHandle,
+  headRevision,
   main,
 };
 

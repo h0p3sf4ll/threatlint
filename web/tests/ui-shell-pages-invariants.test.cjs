@@ -19,6 +19,7 @@ const {
   createStorage,
   idsFromIndexHtml,
   loadPublicScript,
+  loadWithKernel,
   plain,
   publicSource,
   response,
@@ -81,7 +82,7 @@ describe('Feature: chat answers are sanitised and questions carry the shared set
       console,
       ...markdown,
     };
-    loadPublicScript('chat.js', globals);
+    loadWithKernel('chat.js', globals);
     const emit = (name, detail) => document.dispatchEvent(new DetailEvent(name, { detail }));
     emit('threatlint:context', {
       session: { id: 's1', repoPath: '/repos/app' },
@@ -159,8 +160,10 @@ describe('Feature: chat answers are sanitised and questions carry the shared set
       const body = page.assistantBody();
       // The empty placeholder of the streaming reply is rendered first, then the answer.
       assert.deepEqual(plain(calls.parse.map(call => call.text)), ['', '# Answer']);
-      assert.deepEqual(plain(calls.parse.at(-1).options), { gfm: true });
+      assert.deepEqual(plain(calls.parse.at(-1).options), { gfm: true, breaks: false });
       for (const call of calls.sanitize) assert.deepEqual(plain(call.config), SANITIZE_CONFIG);
+      // A fresh configuration object on every call: nothing a sanitizer keeps can be shared.
+      assert.notEqual(calls.sanitize[0].config, calls.sanitize[1].config);
       assert.equal(calls.sanitize.at(-1).html, '<p># Answer</p>');
       const anchors = Object.fromEntries(
         body.querySelectorAll('a').map(anchor => [anchor.textContent, anchor]),
@@ -171,6 +174,8 @@ describe('Feature: chat answers are sanitised and questions carry the shared set
       // Unlike the report reader, chat drops in-page fragments too.
       for (const name of ['fragment', 'http', 'script', 'relative']) {
         assert.equal(anchors[name].getAttribute('href'), null, name);
+        assert.equal(anchors[name].target, '', name);
+        assert.equal(anchors[name].rel, '', name);
       }
       await page.drain();
     },

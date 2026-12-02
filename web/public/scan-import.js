@@ -7,6 +7,7 @@
  * CSP-safe: DOM nodes and textContent only. Every value from a scan report is rendered as text.
  */
 (() => {
+  const { el, button, toast } = window.ThreatlintKernel;
   const $ = id => document.getElementById(id);
   // The scan import endpoint accepts files up to 25 MB before base64 encoding.
   const MAX_BYTES = 25 * 1024 * 1024;
@@ -86,22 +87,6 @@
     ],
   };
 
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = String(text);
-    return node;
-  }
-  function button(label, className, action, accessible) {
-    const node = el('button', className, label);
-    node.type = 'button';
-    if (accessible) node.setAttribute('aria-label', accessible);
-    node.addEventListener('click', action);
-    return node;
-  }
-  function toast(message, error) {
-    document.dispatchEvent(new CustomEvent('threatlint:toast', { detail: { message, error } }));
-  }
   async function api(url, options = {}) {
     const response = await (window.ThreatlintProfile?.fetch || fetch)(url, {
       cache: 'no-store',

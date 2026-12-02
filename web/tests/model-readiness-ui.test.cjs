@@ -7,7 +7,7 @@ const {
   FakeElement,
   createDocument,
   createStorage,
-  loadPublicScript,
+  loadWithKernel,
   publicSource,
   replaceOnce,
   settle,
@@ -68,13 +68,13 @@ async function fixture(preferences) {
   assert.ok(publicSource('app.js').includes(bootstrap));
   const seam = '  window.modelFixture = { state, publishContext, saveSettings, startRun };';
   const transform = source => replaceOnce(source, bootstrap, seam);
-  const context = loadPublicScript('app.js', globals, { transform });
+  const context = loadWithKernel('app.js', globals, { transform });
   await settle();
   const app = window.modelFixture;
   document.addEventListener('threatlint:request-context', () => app.publishContext());
-  loadPublicScript('chat.js', context);
-  loadPublicScript('poller-pager.js', context);
-  loadPublicScript('scan-import.js', context);
+  loadWithKernel('chat.js', context);
+  loadWithKernel('poller-pager.js', context);
+  loadWithKernel('scan-import.js', context);
   node('view-scanimport').hidden = true;
   document.dispatchEvent(new Event('DOMContentLoaded'));
   Object.assign(app.state, {

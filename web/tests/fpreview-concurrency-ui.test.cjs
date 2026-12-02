@@ -7,7 +7,7 @@ const {
   createDocument,
   createStorage,
   descendants,
-  loadPublicScript,
+  loadWithKernel,
   publicSource,
   replaceOnce,
   settle,
@@ -35,7 +35,7 @@ function client(entries = new Map()) {
       throw new Error('Unscoped session write');
     },
   };
-  const context = loadPublicScript('fpreview-run.js', {
+  const context = loadWithKernel('fpreview-run.js', {
     document,
     window,
     URL,
@@ -239,7 +239,7 @@ async function appClient(value = '3') {
   assert(publicSource('app.js').includes(bootstrap));
   const seam = '  window.appFixture = { state, startAvitBatch, handleEvent, fpreviewRunning };';
   const transform = source => replaceOnce(source, bootstrap, seam);
-  loadPublicScript('app.js', f.context, { transform });
+  loadWithKernel('app.js', f.context, { transform });
   await settle();
   const app = f.window.appFixture;
   Object.assign(app.state, {

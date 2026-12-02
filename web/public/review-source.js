@@ -10,6 +10,7 @@
  * folder); listens to threatlint:context { targets, workspaces, running }.
  */
 (() => {
+  const { el, button } = window.ThreatlintKernel;
   const MAX_TARGETS = 10;
   const PROVIDERS = {
     github: 'GitHub',
@@ -92,19 +93,6 @@
   }
 
   // ── DOM ──
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = text;
-    return node;
-  }
-  function button(text, className, action, label) {
-    const node = el('button', className, text);
-    node.type = 'button';
-    if (label) node.setAttribute('aria-label', label);
-    node.addEventListener('click', action);
-    return node;
-  }
   async function api(path, { method = 'GET', body, signal } = {}) {
     const response = await (window.ThreatlintProfile?.fetch || fetch)(path, {
       method,

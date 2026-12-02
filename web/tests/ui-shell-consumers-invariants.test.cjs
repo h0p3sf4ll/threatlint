@@ -13,6 +13,7 @@ const {
   createDocument,
   idsFromIndexHtml,
   loadPublicScript,
+  loadWithKernel,
   plain,
   response,
   settle,
@@ -143,8 +144,8 @@ describe('Feature: scan report upload sends the session key only through the pro
         this.onload();
       }
     }
-    // scan-import.js follows a job through poller-pager.js, loaded first as on the page.
-    const context = loadPublicScript('poller-pager.js', {
+    // scan-import.js follows a job through poller-pager.js, loaded after the kernel as on the page.
+    const context = loadWithKernel('poller-pager.js', {
       document,
       window,
       fetch: unbound,
@@ -153,7 +154,7 @@ describe('Feature: scan report upload sends the session key only through the pro
       Node: FakeElement,
       ...fakeTimers(),
     });
-    loadPublicScript('scan-import.js', context);
+    loadWithKernel('scan-import.js', context);
     const upload = async context => {
       document.dispatchEvent(new DetailEvent('threatlint:context', { detail: context }));
       const input = node('scanimport-file');

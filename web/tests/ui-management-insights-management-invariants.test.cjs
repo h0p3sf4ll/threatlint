@@ -7,7 +7,8 @@ const {
   FakeElement,
   createDocument,
   descendants,
-  loadPublicScript,
+  loadWithKernel,
+  plain,
   response,
   settle,
 } = require('./helpers/dom.cjs');
@@ -113,7 +114,7 @@ function management({
     return confirmAnswer;
   };
   const window = { ThreatlintProfile: profile, confirm: ask };
-  loadPublicScript('management.js', {
+  loadWithKernel('management.js', {
     document,
     window,
     confirm: ask,
@@ -620,6 +621,55 @@ describe('Feature: destructive management actions ask first', () => {
       },
     );
   }
+});
+
+describe('Feature: management sends error false with a success toast', () => {
+  it(
+    'Scenario: Given a connection removal that succeeds and one that fails, when each toast ' +
+      'is sent, then the success detail is { message, error: false } and the failure detail ' +
+      '{ message, error: true }',
+    async () => {
+      let refuse = false;
+      const page = management({
+        routes: {
+          ...connectionRoutes(),
+          '/api/management/connections/jira-1': () =>
+            refuse
+              ? response({ error: 'Disable it instead.' }, { status: 409 })
+              : response({ ok: true }),
+        },
+      });
+      await page.ready();
+      const details = [];
+      page.document.addEventListener('threatlint:toast', event => details.push(event.detail));
+      page.document.dispatchEvent(
+        new DetailEvent('threatlint:settings-section', { detail: { section: 'integrations' } }),
+      );
+      const remove = () =>
+        page
+          .$('management-connections')
+          .querySelectorAll('button')
+          .find(item => item.textContent === 'Remove');
+      await until(() => remove());
+      remove().click();
+      await until(() => details.length === 1);
+      refuse = true;
+      await until(() => remove() && !remove().disabled);
+      remove().click();
+      await until(() => details.length === 2);
+      assert.deepEqual(
+        details.map(detail => Object.keys(detail)),
+        [
+          ['message', 'error'],
+          ['message', 'error'],
+        ],
+      );
+      assert.deepEqual(plain(details), [
+        { message: 'Connection removed.', error: false },
+        { message: 'Disable it instead.', error: true },
+      ]);
+    },
+  );
 });
 
 describe('Feature: workspace labels read Windows and POSIX paths', () => {

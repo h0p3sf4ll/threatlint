@@ -137,34 +137,34 @@ function addInlineStyle(files) {
   );
 }
 
-/** safeMarkdown's DOMPurify call bypassed: Markdown reaches innerHTML unsanitized. */
+/** The kernel's Markdown sink skips DOMPurify: Markdown reaches innerHTML unsanitized. */
 function bypassSanitizer(files) {
   return replaced(
     files,
-    'app.js',
+    'ui-kernel.js',
     'container.innerHTML = DOMPurify.sanitize(',
     'container.innerHTML = (html => html)(',
   );
 }
 
-/** el() writing its text as markup: every plain-text field becomes HTML. */
+/** The kernel's el() writing its text as markup: every plain-text field becomes HTML. */
 function textAsMarkup(files) {
   return replaced(
     files,
-    'app.js',
-    'if (text != null) node.textContent = text;',
-    'if (text != null) node.innerHTML = text;',
+    'ui-kernel.js',
+    'if (text != null) node.textContent = String(text);',
+    'if (text != null) node.innerHTML = String(text);',
   );
 }
 
 /**
- * safeMarkdown's DOMPurify call told to keep iframes and to rename ids (SANITIZE_NAMED_PROPS): the
+ * The kernel's DOMPurify call told to keep iframes and to rename ids (SANITIZE_NAMED_PROPS): the
  * payload's iframe survives as user-content-proof-frame, which no id check would recognise.
  */
 function keepRenamedFrame(files) {
   return replaced(
     files,
-    'app.js',
+    'ui-kernel.js',
     "FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'iframe', 'object'],",
     "FORBID_TAGS: ['img'], ADD_TAGS: ['iframe'], SANITIZE_NAMED_PROPS: true,",
   );

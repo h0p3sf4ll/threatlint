@@ -10,7 +10,7 @@ const {
   DetailEvent,
   createDocument,
   idsFromIndexHtml,
-  loadPublicScript,
+  loadWithKernel,
   response,
   settle,
 } = require('./helpers/dom.cjs');
@@ -146,8 +146,8 @@ function sourcesPage(options = {}) {
     requests.push(request);
     return route(request);
   };
-  // operations.js orders its polls and pages through poller-pager.js, loaded first as on the page.
-  const context = loadPublicScript('poller-pager.js', {
+  // operations.js orders its polls and pages through poller-pager.js, loaded after the kernel as on the page.
+  const context = loadWithKernel('poller-pager.js', {
     document,
     window: new EventTarget(),
     fetch,
@@ -163,7 +163,7 @@ function sourcesPage(options = {}) {
     setTimeout: () => 0,
     clearTimeout() {},
   });
-  loadPublicScript('operations.js', context);
+  loadWithKernel('operations.js', context);
   return { document, node, requests, email };
 }
 

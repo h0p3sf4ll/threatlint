@@ -44,15 +44,24 @@ const desktopIpc = () =>
 function testFiles() {
   const names = {};
   const text = {};
-  const problems = [];
   for (const file of listed(__dirname, '.cjs')) {
     if (file === path.basename(__filename)) continue;
     text[file] = read(path.join(__dirname, file));
-    const found = scanTestNames(text[file], file);
-    names[file] = [...new Set(found.names.map(item => item.name))];
-    problems.push(...found.problems);
+    names[file] = [...new Set(scanTestNames(text[file], file).names.map(item => item.name))];
   }
-  return { names, text, problems };
+  return { names, text };
+}
+
+/** The web/tests/helpers files, sub-folders included, as helpers/<path>; not ui-events.cjs. */
+function helperFiles(dir = path.join(__dirname, 'helpers'), prefix = 'helpers') {
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .flatMap(entry => {
+      const relative = `${prefix}/${entry.name}`;
+      if (entry.isDirectory()) return helperFiles(path.join(dir, entry.name), relative);
+      return entry.name.endsWith('.cjs') && relative !== 'helpers/ui-events.cjs' ? [relative] : [];
+    });
 }
 
 const realCheck = (scans = publicScans()) =>
@@ -62,6 +71,11 @@ const disagree = problems =>
   'The front-end events and web/tests/ui-events.json disagree. Each line names the file:line ' +
   'or the entry and what to edit; a commit that moves, adds or removes a dispatch or listen ' +
   `site edits the entry in the same commit:\n${problems.join('\n')}`;
+
+const misnamed = problems =>
+  'A test, helper or script names a threatlint: event that web/tests/ui-events.json does not ' +
+  'catalogue. Each line names the file:line and the name: fix the spelling, or catalogue the ' +
+  `event if the code really dispatches or hears it:\n${problems.join('\n')}`;
 
 describe('Feature: the scanner finds threatlint dispatch and listen sites on document', () => {
   it(
@@ -147,6 +161,69 @@ describe('Feature: the scanner finds threatlint dispatch and listen sites on doc
       assert.equal(scan.problems.length, 2);
       assert.match(scan.problems[0], /^page\.js:1 .*dynamic event name/);
       assert.match(scan.problems[1], /^page\.js:2 .*threatlint:x.*neither a dispatch nor a listen/);
+    },
+  );
+
+  it(
+    'Scenario: Given a declared relay whose CustomEvent bubbles, when it is called, then the ' +
+      'call site reads bubbles from the relay init as a direct site does',
+    () => {
+      const source = [
+        "emit('threatlint:x', { a: 1 });",
+        'function emit(name, detail) {',
+        '  document.dispatchEvent(new CustomEvent(name, { bubbles: true, detail }));',
+        '}',
+      ].join('\n');
+      const scan = only(source, { relays: ['emit'] });
+      assert.deepEqual(scan.problems, []);
+      assert.deepEqual(
+        scan.sites.map(site => [site.name, site.bubbles]),
+        [['threatlint:x', true]],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a declared relay that dispatches on an element, builds no CustomEvent or ' +
+      'passes an init that is not a literal, when scanned, then each is a problem',
+    () => {
+      const relay = body => `const emit = (name, detail) => ${body};\nemit('threatlint:x');`;
+      const element = only(relay('node.dispatchEvent(new CustomEvent(name, { detail }))'), {
+        relays: ['emit'],
+      });
+      assert.match(
+        element.problems.join('\n'),
+        /^page\.js:1 relay "emit" dispatches not on document/m,
+      );
+      const none = only(relay('console.log(name, detail)'), { relays: ['emit'] });
+      assert.match(
+        none.problems.join('\n'),
+        /^page\.js: relay "emit" never dispatches a CustomEvent on document/m,
+      );
+      const opaque = only(relay('document.dispatchEvent(new CustomEvent(name, init))'), {
+        relays: ['emit'],
+      });
+      assert.match(opaque.problems.join('\n'), /relay "emit" .*its init is not an object literal/);
+    },
+  );
+
+  it(
+    'Scenario: Given a threatlint literal compared with ===, used as the right operand of a + ' +
+      'or with a longer left text, when scanned, then each is reported, and only the bare ' +
+      'prefix as the left operand of a + is left to the concatenation problem',
+    () => {
+      const scan = only(
+        [
+          "if (name === 'threatlint:x') f();",
+          "const a = prefix + 'threatlint:y';",
+          "document.addEventListener('threatlint:' + name, f);",
+          "document.addEventListener('threatlint:z-' + name, f);",
+        ].join('\n'),
+      );
+      const lines = scan.problems.map(problem => problem.split(' ')[0]);
+      assert.deepEqual(lines, ['page.js:1', 'page.js:2', 'page.js:3', 'page.js:4', 'page.js:4']);
+      assert.match(scan.problems[0], /threatlint:x in a position that is neither/);
+      assert.match(scan.problems[2], /dynamic event name by concatenation/);
     },
   );
 
@@ -595,8 +672,8 @@ describe('Feature: tests and scripts name only catalogued events', () => {
   );
 
   it(
-    'Scenario: Given the files in web/tests and web/scripts, when their names are checked, ' +
-      'then every one is a catalogued event, or an IPC channel in a desktop test',
+    'Scenario: Given the files in web/tests, its helpers and web/scripts, when their names are ' +
+      'checked, then every one is a catalogued event, or an IPC channel in a desktop test',
     () => {
       const reads = [
         ...listed(__dirname, '.cjs')
@@ -604,13 +681,19 @@ describe('Feature: tests and scripts name only catalogued events', () => {
           .map(file =>
             reading(file, read(path.join(__dirname, file)), file.startsWith('desktop-')),
           ),
+        ...helperFiles().map(file => reading(file, read(path.join(__dirname, file)))),
         ...listed(path.join(WEB, 'scripts'), '.cjs').map(file =>
           reading(`scripts/${file}`, read(path.join(WEB, 'scripts', file))),
         ),
       ];
       assert.ok(reads.some(item => item.names.length > 0));
+      assert.ok(reads.some(item => item.file === 'helpers/render-proof/pages.cjs'));
+      assert.equal(
+        reads.some(item => item.file === 'helpers/ui-events.cjs'),
+        false,
+      );
       const problems = checkTestNames(catalogue, reads);
-      assert.deepEqual(problems, [], disagree(problems));
+      assert.deepEqual(problems, [], misnamed(problems));
     },
   );
 });

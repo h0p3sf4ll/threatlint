@@ -21,6 +21,7 @@ const {
   browserAllowance,
   withBrowser,
   endByHandle,
+  headRevision,
 } = require('./helpers/render-proof/cli.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 const { git } = require('./helpers/test-git.cjs');
@@ -96,6 +97,34 @@ describe('Feature: the rendering proof reads a baseline only from an explicit co
         /The baseline commit 'HEAD~1' cannot be read: git does not have it here/.test(
           error.message,
         ),
+    );
+  });
+
+  it('Scenario: Given a stand-in git that refuses the checkout for its ownership when a commit is read then the error says the proof runs git without the global configuration and names --base-dir and --head-dir, and another git failure keeps its message', () => {
+    const failing = stderr => () => {
+      const error = new Error('Command failed: git rev-parse');
+      error.stderr = Buffer.from(stderr);
+      throw error;
+    };
+    const ownership = failing(
+      "fatal: detected dubious ownership in repository at '/srv/repo'\n" +
+        'To add an exception for this directory, call:\n' +
+        '    git config --global --add safe.directory /srv/repo\n',
+    );
+    assert.throws(
+      () => site.readRevision({ rev: 'abc123', root: '/srv/repo', git: ownership }),
+      error =>
+        error instanceof site.BaselineUnreadable &&
+        error.message.startsWith("The baseline commit 'abc123' cannot be read: git refuses") &&
+        /runs git without your global git configuration/.test(error.message) &&
+        /safe\.directory/.test(error.message) &&
+        /--base-dir/.test(error.message) &&
+        /--head-dir/.test(error.message),
+    );
+    const missing = failing('fatal: Needed a single revision\n');
+    assert.throws(
+      () => site.readRevision({ rev: 'HEAD~1', root: '/srv/repo', git: missing }),
+      /The baseline commit 'HEAD~1' cannot be read: git does not have it here/,
     );
   });
 
@@ -535,8 +564,8 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
     assert.throws(() => mutations.addInlineStyle(files), /anchor is gone from index\.html/);
     assert.throws(() => mutations.payloadRan(files), /the self-test needs app\.js/);
     assert.throws(
-      () => mutations.keepRenamedFrame(new Map([['app.js', Buffer.from('x')]])),
-      /anchor is gone from app\.js/,
+      () => mutations.keepRenamedFrame(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
     );
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);
@@ -682,6 +711,73 @@ describe('Feature: the rendering proof pages and options', () => {
     assert.throws(() => parseArgs(['--check', '--allow-assets', 'x.js']), /look like \+\/new\.js/);
     assert.throws(() => parseArgs(['--check', '--budget', '0']), /--budget is seconds/);
   });
+
+  it('Scenario: Given --head <commit> when the proof reads its head then it reads that commit from git as --base does, not the working tree, and refuses --head with --head-dir', t => {
+    const repo = temporary(t, 'render-proof-head-');
+    git(repo, ['init', '-q']);
+    git(repo, ['config', 'core.autocrlf', 'false']);
+    write(repo, { 'web/public/index.html': '<p>committed</p>\n' });
+    git(repo, ['add', '--all']);
+    git(repo, ['commit', '-q', '-m', 'first']);
+    const first = git(repo, ['rev-parse', 'HEAD']).trim();
+    write(repo, { 'web/public/index.html': '<p>uncommitted</p>\n', 'web/public/new.js': '' });
+
+    const options = parseArgs(['--base', first, '--head', first]);
+    assert.equal(options.head, first);
+    const head = headRevision(options, { root: repo });
+    assert.equal(head.label, first);
+    assert.deepEqual([...head.files.keys()], ['index.html']);
+    assert.equal(head.files.get('index.html').toString(), '<p>committed</p>\n');
+    assert.deepEqual(readingAllowList(parseArgs(['--base-dir', 'x', '--head', first])), ['git']);
+    assert.throws(
+      () => parseArgs(['--base', first, '--head', first, '--head-dir', 'x']),
+      /pass at most one head: --head <commit> or --head-dir <folder>/,
+    );
+    assert.throws(
+      () => headRevision({ head: 'HEAD~5' }, { root: repo }),
+      error =>
+        error instanceof site.BaselineUnreadable &&
+        error.message ===
+          "The head commit 'HEAD~5' cannot be read: git does not have it here " +
+            '(a shallow checkout has no history: fetch it, or pass --head-dir)',
+    );
+  });
+
+  it('Scenario: Given a head the proof cannot read (a commit git lacks, a checkout git refuses for its ownership, a missing folder), when it is read, then the error calls it the head and a missing commit points to --head-dir, while the same failures for the baseline keep their messages', t => {
+    const failing = stderr => () => {
+      const error = new Error('Command failed: git rev-parse');
+      error.stderr = Buffer.from(stderr);
+      throw error;
+    };
+    const missing = failing('fatal: Needed a single revision\n');
+    const read = (rev, git, side) => () => site.readRevision({ rev, root: '/srv/repo', git, side });
+    assert.throws(read('abc123', missing, 'head'), {
+      name: 'BaselineUnreadable',
+      message:
+        "The head commit 'abc123' cannot be read: git does not have it here " +
+        '(a shallow checkout has no history: fetch it, or pass --head-dir)',
+    });
+    assert.throws(read('abc123', missing), {
+      message:
+        "The baseline commit 'abc123' cannot be read: git does not have it here " +
+        '(a shallow checkout has no history: fetch it, or pass --base-dir)',
+    });
+    const ownership = failing(
+      "fatal: detected dubious ownership in repository at '/srv/repo'\n" +
+        '    git config --global --add safe.directory /srv/repo\n',
+    );
+    assert.throws(read('abc123', ownership, 'head'), error =>
+      error.message.startsWith("The head commit 'abc123' cannot be read: git refuses"),
+    );
+    const folder = path.join(temporary(t, 'render-proof-head-dir-'), 'missing');
+    assert.throws(
+      () => headRevision({ headDir: folder }),
+      error =>
+        error instanceof site.BaselineUnreadable &&
+        error.message.startsWith(`The head folder ${folder} cannot be read: ENOENT`),
+    );
+    assert.throws(read('abc123', missing, 'tip'), /side is 'baseline' or 'head'/);
+  });
 });
 
 describe('Feature: the rendering proof allows only the processes each stage needs', () => {
@@ -703,6 +799,28 @@ describe('Feature: the rendering proof allows only the processes each stage need
           error.message.includes(file) &&
           /not a Chromium browser/.test(error.message),
         name,
+      );
+    }
+  });
+
+  it('Scenario: Given THREATLINT_BROWSER_EXECUTABLE that is a bare or relative name, or a .cmd, .bat or .com file, when the browser is chosen then it is a usage error that names the value', t => {
+    const dir = temporary(t, 'render-proof-browser-');
+    const refused = [
+      ['chrome', /must be an absolute path/],
+      [path.join('bin', 'chromium'), /must be an absolute path/],
+      [path.join(dir, 'chrome.cmd'), /a \.cmd, \.bat or \.com file is not a browser/],
+      [path.join(dir, 'Chromium.BAT'), /a \.cmd, \.bat or \.com file is not a browser/],
+      [path.join(dir, 'chrome.com'), /a \.cmd, \.bat or \.com file is not a browser/],
+    ];
+    for (const [value, reason] of refused) {
+      if (path.isAbsolute(value)) fs.writeFileSync(value, '');
+      assert.throws(
+        () => browserExecutable({ THREATLINT_BROWSER_EXECUTABLE: value }),
+        error =>
+          error.constructor.name === 'UsageError' &&
+          error.message.includes(value) &&
+          reason.test(error.message),
+        value,
       );
     }
   });
@@ -867,17 +985,37 @@ describe('Feature: the rendering proof ends its own browser through the handle, 
     assert.deepEqual(result.processes, ['ENDED BY HANDLE chrome-headless-shell (pid 4242)']);
   });
 
-  it('Scenario: Given work that throws and a close that fails when the browser stage ends then the stand-in child is still killed through its handle and the error reaches the caller', async () => {
+  it("Scenario: Given work that throws and a close that fails when the browser stage ends then the stand-in child is still killed through its handle, the work's error reaches the caller and the close failure is written to standard error", async () => {
     const { events, child, seams, exitListeners } = standIns({ closeFails: true });
+    const written = [];
     await assert.rejects(
-      withBrowser(async () => {
-        throw new Error('render failed');
-      }, seams),
-      /Browser\.close failed/,
+      withBrowser(
+        async () => {
+          throw new Error('render failed');
+        },
+        { ...seams, stderr: { write: text => written.push(text) } },
+      ),
+      /render failed/,
     );
     assert.equal(child.killed, true);
     assert.equal(events.at(-1), 'kill SIGKILL');
     assert.equal(process.listenerCount('exit'), exitListeners);
+    assert.equal(written.length, 1);
+    assert.match(written[0], /^render-proof: the browser did not close: .*Browser\.close failed/);
+  });
+
+  it('Scenario: Given work that succeeds and a close that fails when the browser stage ends then the close error reaches the caller and nothing is written to standard error', async () => {
+    const { child, seams } = standIns({ closeFails: true });
+    const written = [];
+    await assert.rejects(
+      withBrowser(async () => ({ processes: [] }), {
+        ...seams,
+        stderr: { write: text => written.push(text) },
+      }),
+      /Browser\.close failed/,
+    );
+    assert.equal(child.killed, true);
+    assert.deepEqual(written, []);
   });
 
   it('Scenario: Given children of every kind when endByHandle runs then each is ended only through its own kill and named by its base name and pid', () => {

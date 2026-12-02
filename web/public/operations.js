@@ -2,6 +2,7 @@
 
 // Independent of app.js state. The parent owns view navigation and both handoffs.
 (() => {
+  const { el, button } = window.ThreatlintKernel;
   const $ = id => document.getElementById(id);
   const SOURCE_ERRORS = {
     SCM_BRANCH_MOVED:
@@ -322,19 +323,6 @@
       super(message);
       this.field = field;
     }
-  }
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = String(text);
-    return node;
-  }
-  function button(label, className, action, accessibleLabel) {
-    const node = el('button', className, label);
-    node.type = 'button';
-    if (accessibleLabel) node.setAttribute('aria-label', accessibleLabel);
-    node.addEventListener('click', action);
-    return node;
   }
   function status(id, message, type = '') {
     const node = $(id);

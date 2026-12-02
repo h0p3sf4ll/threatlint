@@ -1,9 +1,9 @@
-/* global marked, DOMPurify */
 'use strict';
 
 // Ask Threatlint: conversations with the configured model over the shared runner socket.
 // app.js owns the socket and settings and publishes them via threatlint:context.
 (() => {
+  const { el, renderChatMarkdown: markdown } = window.ThreatlintKernel;
   const $ = id => document.getElementById(id);
   const SUGGESTIONS = {
     workspace: [
@@ -35,31 +35,6 @@
     pending: null,
   };
 
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = String(text);
-    return node;
-  }
-  function markdown(node, text) {
-    if (!window.marked || !window.DOMPurify) {
-      node.textContent = text;
-      return;
-    }
-    node.innerHTML = DOMPurify.sanitize(marked.parse(String(text), { gfm: true }), {
-      USE_PROFILES: { html: true },
-      FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'iframe', 'object'],
-      FORBID_ATTR: ['style', 'srcset'],
-    });
-    for (const anchor of node.querySelectorAll('a')) {
-      if (!(anchor.getAttribute('href') || '').startsWith('https://'))
-        anchor.removeAttribute('href');
-      else {
-        anchor.target = '_blank';
-        anchor.rel = 'noopener noreferrer';
-      }
-    }
-  }
   async function api(url, options = {}) {
     const response = await (window.ThreatlintProfile?.fetch || fetch)(url, {
       cache: 'no-store',

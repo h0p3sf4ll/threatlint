@@ -864,6 +864,23 @@ function loadPublicScript(name, globals = {}, options = {}) {
   return context;
 }
 
+const kernelPages = new WeakSet();
+
+/**
+ * loadPublicScript for a script that uses window.ThreatlintKernel: runs web/public/ui-kernel.js
+ * into the page first, once per context (as index.html loads it before every user), then the
+ * script. Takes the same arguments and returns the context. A page the test already loaded the
+ * kernel into (window.ThreatlintKernel is set) does not run it again.
+ */
+function loadWithKernel(name, globals = {}, options = {}) {
+  const context = vm.isContext(globals) ? globals : vm.createContext(globals);
+  if (!kernelPages.has(context) && !context.window?.ThreatlintKernel) {
+    loadPublicScript('ui-kernel.js', context);
+  }
+  kernelPages.add(context);
+  return loadPublicScript(name, context, options);
+}
+
 module.exports = {
   DetailEvent,
   FakeDocument,
@@ -877,6 +894,7 @@ module.exports = {
   idsFromHtml,
   idsFromIndexHtml,
   loadPublicScript,
+  loadWithKernel,
   plain,
   publicSource,
   replaceOnce,
