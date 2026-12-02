@@ -365,6 +365,16 @@ const NAMED = {
     { type: 'fp_run_start', avits: AVITS.slice(0, 1), sctasks: [] },
     { type: 'avit_item', avit: AVITS[0], stage: 'triage' },
   ]),
+  'a completed run over forty events, then two more run starts': stamp([
+    ...opening,
+    ...many(45),
+    { type: 'avit_batch_complete' },
+    { type: 'fp_run_start', avits: AVITS.slice(0, 2), sctasks: [], model: 'second' },
+    { type: 'avit_item', avit: AVITS[1], stage: 'done', done: true, result: 'closed' },
+    { type: 'avit_batch_error', message: 'Second run failed' },
+    ...opening,
+    { type: 'avit_item', avit: AVITS[2], tool: 'grep' },
+  ]),
 };
 
 const SEEDS = Array.from({ length: 140 }, (_, index) => index + 1);
@@ -624,6 +634,53 @@ describe('Feature: a replay or restore that meets a malformed event', () => {
         f.root.querySelector('.fp-run-log summary').textContent,
         'Activity log · 2 events (oldest hidden)',
       );
+    },
+  );
+
+  // A later run start resets the run and drops the task numbered null, so a replay that summarised
+  // only at its end would never meet it, where live application stops at the null task.
+  const secondRun = [
+    { type: 'fp_run_start', avits: [AVITS[0]], sctasks: [] },
+    { type: 'avit_item', avit: AVITS[0], stage: 'triage' },
+  ];
+  const RESET_AFTER_NULL = {
+    'a task numbered null, then a second run start': stamp([opening[0], nullTask, ...secondRun]),
+    'a task numbered null in a second run, then a third run start': stamp([
+      ...opening,
+      ...many(5),
+      { type: 'fp_run_start', avits: [], sctasks: [TASK] },
+      nullTask,
+      { type: 'avit_item', avit: AVITS[1], stage: 'triage' },
+      ...secondRun,
+    ]),
+    'a task numbered null after a completed run over forty events, then a second run start': stamp([
+      ...opening,
+      ...many(45),
+      { type: 'avit_batch_complete' },
+      { type: 'fp_run_start', avits: [], sctasks: [TASK] },
+      nullTask,
+      ...secondRun,
+    ]),
+  };
+
+  it(
+    'Scenario: Given a task numbered null and a later run start, when the log is replayed or ' +
+      "restored, then the summary's TypeError stops it at the null task as live application " +
+      'does, with the same DOM and log scroll, and the later run is not shown',
+    { todo: 'until a replay summarises before each later run start' },
+    () => {
+      for (const [name, events] of Object.entries(RESET_AFTER_NULL)) {
+        const expected = liveUntilThrow(events);
+        assert.ok(expected.error, name);
+        summaryError(expected.error);
+        const replayed = client();
+        assert.throws(() => replayed.run.replay(copy(events)), summaryError, name);
+        assert.deepEqual(picture(replayed), picture(expected.f), name);
+        assert.equal(replayed.root.querySelector(`#avit-${AVITS[0]}`) === null, true, name);
+        const restored = client(new Map([[STORE_KEY, JSON.stringify(events)]]));
+        assert.throws(() => restored.run.restore(), summaryError, name);
+        assert.deepEqual(picture(restored), picture(expected.f), name);
+      }
     },
   );
 });
