@@ -18,6 +18,7 @@ const {
   response,
   settle,
 } = require('./helpers/dom.cjs');
+const { rowsFor } = require('./helpers/hostile-urls.cjs');
 
 const IDS = idsFromIndexHtml();
 
@@ -432,10 +433,11 @@ describe('Feature: the *-Shell fleet scan', () => {
 function awsPage(ready, hash, settings = { available: false, state: 'idle' }) {
   const document = createDocument({ ids: IDS });
   const { requests, fetch } = recorder(router([['/api/aws/settings', response(settings)]]));
-  const script = loadPublicScript('aws-parameters.js', {
+  const script = loadWithKernel('aws-parameters.js', {
     document,
     window: { ThreatlintProfile: { ready, fetch } },
     fetch: unbound,
+    URL,
     CustomEvent: DetailEvent,
     location: { hash },
     ...fakeTimers(),
@@ -521,12 +523,25 @@ describe('Feature: the manual AWS sign-in link shows the verification URL', () =
   );
 
   it(
-    'Scenario: Defect, pinned as it is today: Given a status whose verification URL is ' +
-      'javascript:alert(1), when it renders, then the manual sign-in shows with that href',
+    'Scenario: Given a status whose verification URL is javascript:alert(1), when it renders, ' +
+      'then the manual sign-in is hidden and the link has no href',
     async () => {
       const { shown, link } = await signIn('javascript:alert(1)');
-      assert.equal(shown, true);
-      assert.equal(link.getAttribute('href'), 'javascript:alert(1)');
+      assert.equal(shown, false);
+      assert.equal(link.hasAttribute('href'), false);
+    },
+  );
+
+  it(
+    'Scenario: Given every row of the hostile-URL table as the verification URL, when it ' +
+      'renders, then the manual sign-in shows exactly for the rows the https column accepts, ' +
+      'linking that normalized href, and is hidden with no href otherwise',
+    async () => {
+      for (const row of rowsFor('https')) {
+        const { shown, link } = await signIn(row.value);
+        assert.equal(shown, Boolean(row.https), row.name);
+        assert.equal(link.getAttribute('href'), row.https || null, row.name);
+      }
     },
   );
 });
