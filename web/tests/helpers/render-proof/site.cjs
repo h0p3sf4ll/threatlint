@@ -18,7 +18,9 @@
  *   own files (login page, auth0-client.js, the Auth0 SDK), then the Workbench routes as above;
  * - login: the gateway without a session: '/', /login and /c/:slug answer login.html.
  * Each profile is served with its server's Content-Security-Policy. A request for another origin is
- * aborted and recorded as foreign; an /api request without a fixture is recorded as unrouted.
+ * aborted and recorded as foreign; an /api request without a fixture is recorded as unrouted; a
+ * script or stylesheet the revision does not have is answered with index.html, as server.js does
+ * (the browser refuses it under nosniff), and recorded as missing.
  */
 
 const fs = require('node:fs');
@@ -229,8 +231,11 @@ function json(status, value, extra = {}) {
 
 const PROFILES = new Set(['local', 'hosted', 'login']);
 
+// A GET for one of these that no file answers is a script or stylesheet the page cannot load.
+const LOADED = new Set(['.js', '.mjs', '.css']);
+
 /**
- * createSite({ files, vendor, fixtures, profile, csp }) -> { answer, foreign, unrouted }.
+ * createSite({ files, vendor, fixtures, profile, csp }) -> { answer, foreign, unrouted, missing }.
  * fixtures: { api: { 'GET /api/x': value | { $status, body } }, auth: { ...same for /auth } }.
  * answer({ method, url }) returns { status, headers, body } or { abort: reason }.
  */
@@ -239,6 +244,7 @@ function createSite({ files, vendor, fixtures, profile = 'local', csp }) {
   if (typeof csp !== 'string' || !csp) throw new TypeError('createSite needs the profile CSP');
   const foreign = [];
   const unrouted = [];
+  const missingFiles = [];
   const security = {
     'content-security-policy': csp,
     'x-content-type-options': 'nosniff',
@@ -288,7 +294,12 @@ function createSite({ files, vendor, fixtures, profile = 'local', csp }) {
       missing.headers = { ...security, ...missing.headers };
       return missing;
     }
-    if (method === 'GET') return file('index.html');
+    if (method === 'GET') {
+      if (LOADED.has(path.extname(pathname).toLowerCase())) {
+        missingFiles.push(`${method} ${pathname}`);
+      }
+      return file('index.html');
+    }
     return {
       status: 404,
       headers: { ...security, 'content-type': 'text/html' },
@@ -346,6 +357,9 @@ function createSite({ files, vendor, fixtures, profile = 'local', csp }) {
     },
     get unrouted() {
       return [...unrouted];
+    },
+    get missing() {
+      return [...missingFiles];
     },
   };
 }

@@ -132,6 +132,12 @@ async function render(browser, options) {
     const page = await context.newPage();
     const pageErrors = [];
     page.on('pageerror', error => pageErrors.push(String(error.message).split('\n')[0]));
+    // Every console message of type error, the browser's own included (a script refused for its
+    // MIME type, a failed resource, a CSP refusal): compare.invariantProblems sorts them.
+    const consoleErrors = [];
+    page.on('console', message => {
+      if (message.type() === 'error') consoleErrors.push(String(message.text()).split('\n')[0]);
+    });
     await page.addInitScript(recordViolations);
     if (spec.desktop) await page.addInitScript(installDesktopBridge);
     await page.clock.setFixedTime(new Date(CLOCK));
@@ -168,7 +174,9 @@ async function render(browser, options) {
       socket: [...state.socket],
       foreign: site.foreign,
       unrouted: site.unrouted,
+      missing: site.missing,
       pageErrors: [...pageErrors],
+      consoleErrors: [...consoleErrors],
       running,
       screenshot: shot ? crypto.createHash('sha256').update(shot).digest('hex') : null,
     };

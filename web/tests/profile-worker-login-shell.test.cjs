@@ -16,7 +16,6 @@ const os = require('node:os');
 const path = require('node:path');
 const { fork, spawnSync } = require('node:child_process');
 const { profileEnvironment } = require('../lib/profile-workers.cjs');
-const { programName } = require('./helpers/program-name.cjs');
 
 const WEB = path.resolve(__dirname, '..');
 const WORKER = path.join(WEB, 'profile-worker.cjs');
@@ -154,8 +153,10 @@ describe('Feature: a profile worker starts no login shell', () => {
           resolve(new Error(`worker exited before readiness: ${output}`));
         });
       });
-      if (!(message instanceof Error)) {
-        child.send({ action: 'close' });
+      // Only a ready worker is told to close; any other message leaves it to t.after. The no-op
+      // callback takes a send that fails because the worker has just gone (its channel closed).
+      if (message?.type === 'ready') {
+        child.send({ action: 'close' }, () => {});
         await exited;
       }
       const entries = fs.existsSync(log)
@@ -165,10 +166,8 @@ describe('Feature: a profile worker starts no login shell', () => {
             .filter(Boolean)
             .map(line => JSON.parse(line))
         : [];
-      const shells = entries.filter(
-        entry =>
-          SHELLS.has(programName(entry.command.split(' ')[0])) || entry.command.includes(' -ilc '),
-      );
+      // The guard names every program a call would run, a login shell among them (shell-words.cjs).
+      const shells = entries.filter(entry => entry.programs.some(name => SHELLS.has(name)));
       assert.deepEqual(shells, []);
       if (message instanceof Error) throw message;
       assert.equal(message.type, 'ready', output);

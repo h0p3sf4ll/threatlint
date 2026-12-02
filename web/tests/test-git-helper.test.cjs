@@ -34,7 +34,7 @@ describe('Feature: tests run git with the developer configuration out of reach',
       GIT_EDITOR: ':',
       GIT_SEQUENCE_EDITOR: ':',
       GIT_PAGER: 'cat',
-      GIT_CONFIG_COUNT: '4',
+      GIT_CONFIG_COUNT: '5',
       GIT_CONFIG_KEY_0: 'core.hooksPath',
       GIT_CONFIG_VALUE_0: '/dev/null',
       GIT_CONFIG_KEY_1: 'core.fsmonitor',
@@ -43,6 +43,8 @@ describe('Feature: tests run git with the developer configuration out of reach',
       GIT_CONFIG_VALUE_2: 'false',
       GIT_CONFIG_KEY_3: 'tag.gpgSign',
       GIT_CONFIG_VALUE_3: 'false',
+      GIT_CONFIG_KEY_4: 'log.showSignature',
+      GIT_CONFIG_VALUE_4: 'false',
       GIT_AUTHOR_NAME: IDENTITY.name,
       GIT_AUTHOR_EMAIL: IDENTITY.email,
       GIT_COMMITTER_NAME: IDENTITY.name,
@@ -80,6 +82,15 @@ describe('Feature: tests run git with the developer configuration out of reach',
       git(repo, ['log', '-1', '--format=%an <%ae> %cn <%ce>']).trim(),
       `${IDENTITY.name} <${IDENTITY.email}> ${IDENTITY.name} <${IDENTITY.email}>`,
     );
+  });
+
+  it("Scenario: Given no working folder, an empty one or a URL when git runs then it throws before any git starts, because git would run in the developer's checkout", () => {
+    for (const cwd of [undefined, null, '', new URL('file:///tmp/')]) {
+      assert.throws(() => git(cwd, ['reset', '--hard']), {
+        name: 'TypeError',
+        message: /test-git git\(cwd, args\) needs the folder of the test's own repository/,
+      });
+    }
   });
 
   it('Scenario: Given the helper when a caller requires it then it exports exactly these names', () => {

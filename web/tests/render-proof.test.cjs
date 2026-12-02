@@ -23,6 +23,7 @@ const {
   withBrowser,
   endByHandle,
   headRevision,
+  deadlineFor,
 } = require('./helpers/render-proof/cli.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 const { git } = require('./helpers/test-git.cjs');
@@ -182,6 +183,23 @@ describe('Feature: the rendering proof answers each request the way the servers 
     );
   });
 
+  it('Scenario: Given a script or stylesheet the revision does not have when it is requested then index.html is answered, as server.js does, and the request is listed as missing, while a client route is not', () => {
+    const routes = sampleSite();
+    for (const url of ['/poller-pager.js', '/gone.css?v=1', '/some/client/route', '/styles.css']) {
+      routes.answer({ method: 'GET', url: `${ORIGIN}${url}` });
+    }
+    const answer = routes.answer({ method: 'GET', url: `${ORIGIN}/poller-pager.js` });
+    assert.equal(answer.body.toString(), '<!doctype html><title>index</title>');
+    assert.deepEqual(routes.missing, [
+      'GET /poller-pager.js',
+      'GET /gone.css',
+      'GET /poller-pager.js',
+    ]);
+    const login = sampleSite('login');
+    login.answer({ method: 'GET', url: `${ORIGIN}/login.js` });
+    assert.deepEqual(login.missing, ['GET /login.js']);
+  });
+
   it('Scenario: Given the signed-out gateway when /, /login or /c/<slug> is requested then login.html is answered and /auth/session answers 401', () => {
     const routes = sampleSite('login');
     for (const url of ['/', '/login', '/c/proof-co', '/c/proof-co/login']) {
@@ -233,7 +251,7 @@ describe('Feature: the proof fixtures answer only the profiles they know', () =>
   it('Scenario: Given every profile a page names when its fixtures are read then each is known, and an unknown or misspelt name throws and lists the known ones', () => {
     const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
     for (const page of pages.allPages(html)) {
-      assert.ok(fixtures.PROFILES.includes(page.fixtures), page.name);
+      assert.ok(fixtures.FIXTURE_PROFILES.includes(page.fixtures), page.name);
       assert.ok(fixtures.forProfile(page.fixtures).api['GET /api/config'], page.name);
     }
     for (const name of ['hostd', 'Local', '', undefined]) {
@@ -242,6 +260,22 @@ describe('Feature: the proof fixtures answer only the profiles they know', () =>
         /unknown fixture profile .*; profiles are: local, desktop, hosted, login, login-company, login-chooser, local-findings/,
       );
     }
+  });
+});
+
+describe('Feature: the proof fixtures answer what the pages load from the Python CLI', () => {
+  it('Scenario: Given every profile when its fixtures are read then the Sidekick history is answered with the actions list and stats sidekick.js reads, so #sk-actions loads instead of failing on a 404', () => {
+    const sidekick = fs.readFileSync(path.join(__dirname, '..', 'public', 'sidekick.js'), 'utf8');
+    assert.match(
+      sidekick,
+      /const \{ actions, stats \} = await api\('\/api\/sidekick\/actions\?limit=300'\)/,
+    );
+    for (const profile of fixtures.FIXTURE_PROFILES) {
+      const answer = fixtures.forProfile(profile).api['GET /api/sidekick/actions'];
+      assert.ok(Array.isArray(answer.actions), profile);
+      assert.equal(typeof answer.stats.runs, 'number', profile);
+    }
+    assert.equal(Object.hasOwn(fixtures.API, 'GET /api/sidekick/actions'), false);
   });
 });
 
@@ -283,6 +317,8 @@ function report(key, overrides = {}) {
     requests: ['GET /', 'GET /app.js'],
     socket: [],
     pageErrors: [],
+    consoleErrors: [],
+    missing: [],
     screenshot: 'aa',
     violations: [],
     foreign: [],
@@ -419,6 +455,107 @@ describe('Feature: the rendering proof compares two revisions section by section
     assert.equal(compare.compareReports([report('a')], [report('a')]).same, true);
   });
 
+  it('Scenario: Given a head with a declared class change and an undeclared id change in a later sibling, and two changed text lines, when compared then the dom section lists both differences and the text section both lines', () => {
+    const page = (className, id, text) =>
+      report('a', {
+        tree: [
+          'html',
+          [],
+          {},
+          [
+            [
+              'body',
+              [],
+              {},
+              [
+                ['p', [['class', className]], {}, ['one']],
+                ['div', [['id', id]], {}, ['two']],
+              ],
+            ],
+          ],
+        ],
+        text,
+      });
+    const result = compare.compareReports(
+      [page('lead', 'detail-footer', 'one\ntwo\nthree')],
+      [page('lead moved', 'renamed', 'one!\ntwo\nthree!')],
+    );
+    const dom = result.differences.find(entry => entry.section === 'dom').detail;
+    assert.deepEqual(dom, {
+      count: 2,
+      first: [
+        {
+          where: 'html > body[0] > p[0] attributes',
+          base: [['class', 'lead']],
+          head: [['class', 'lead moved']],
+        },
+        {
+          where: 'html > body[0] > div[1] attributes',
+          base: [['id', 'detail-footer']],
+          head: [['id', 'renamed']],
+        },
+      ],
+    });
+    const text = result.differences.find(entry => entry.section === 'text').detail;
+    assert.deepEqual(text, {
+      count: 2,
+      first: [
+        { line: 1, base: 'one', head: 'one!' },
+        { line: 3, base: 'three', head: 'three!' },
+      ],
+    });
+  });
+
+  it('Scenario: Given an element added among siblings, an extra request and a lost script when compared then each is one added or removed entry, and a changed sibling after the added element is still compared', () => {
+    const list = items => report('a', { tree: ['html', [], {}, [['ul', [], {}, items]]] });
+    const li = text => ['li', [], {}, [text]];
+    const result = compare.compareReports(
+      [
+        list([li('a'), li('b'), li('c')]),
+        report('b', {
+          requests: ['GET /', 'GET /app.js'],
+          assets: { scripts: ['/a.js', '/b.js'], stylesheets: [] },
+        }),
+      ],
+      [
+        list([li('a'), ['span', [['id', 'new']], {}, []], li('b'), li('c!')]),
+        report('b', {
+          requests: ['GET /', 'GET /api/x', 'GET /app.js'],
+          assets: { scripts: ['/b.js'], stylesheets: [] },
+        }),
+      ],
+    );
+    const detail = section => result.differences.find(entry => entry.section === section).detail;
+    assert.deepEqual(detail('dom').first, [
+      { where: 'html > ul[0] > span[1 in head]', base: null, head: '<span#new>' },
+      { where: 'html > ul[0] > li[2] > #text[0]', base: 'c', head: 'c!' },
+    ]);
+    assert.deepEqual(detail('requests'), {
+      count: 1,
+      first: [{ base: null, head: 'GET /api/x' }],
+    });
+    assert.deepEqual(detail('assets'), { count: 1, first: [{ base: '/a.js', head: null }] });
+  });
+
+  it('Scenario: Given more differences in one section than the proof lists when compared then it lists the first ones, counts them all and says how many more there are', () => {
+    const lines = count => Array.from({ length: count }, (_, index) => `line ${index}`);
+    const result = compare.compareReports(
+      [report('a', { text: lines(30).join('\n') })],
+      [
+        report('a', {
+          text: lines(30)
+            .map(line => `${line}!`)
+            .join('\n'),
+        }),
+      ],
+    );
+    const { detail } = result.differences[0];
+    assert.equal(detail.count, 30);
+    assert.equal(detail.first.length, compare.LISTED);
+    assert.equal(detail.more, 30 - compare.LISTED);
+    assert.deepEqual(detail.first[0], { line: 1, base: 'line 0', head: 'line 0!' });
+  });
+
   it('Scenario: Given reports that list elements never laid out when they are gathered then each path is listed once, sorted', () => {
     assert.deepEqual(
       compare.notLaidOut([
@@ -451,7 +588,7 @@ describe('Feature: the rendering proof compares two revisions section by section
     const result = compare.markupComparison(base, spaced);
     assert.deepEqual(
       result['index.html'].differences.map(entry => entry.what),
-      ['children'],
+      ['added'],
     );
     assert.equal(result['login.html'].differences[0].what, 'parse');
     assert.match(result['login.html'].differences[0].after, /<p> is never closed/);
@@ -486,6 +623,46 @@ describe('Feature: the rendering proof compares two revisions section by section
     assert.deepEqual(problems.at(-1).detail, ['GET /proof-media/video.mp4']);
   });
 
+  it('Scenario: Given renders with an uncaught page error, a script or stylesheet answered with the page instead, or a console error when their invariants are read then each is a problem named with its page, and a console message another check already reports (a failed resource, a CSP refusal) is not', () => {
+    const refused =
+      'Refused to apply inline style because it violates the following Content Security Policy directive: "style-src \'self\'".';
+    const problems = compare.invariantProblems([
+      report('local #sources @1280', {
+        pageErrors: ["Cannot read properties of undefined (reading 'createPager')"],
+      }),
+      report('local #runtime @1280', { missing: ['GET /poller-pager.js'] }),
+      report('hosted #workbench @1280', {
+        consoleErrors: [
+          'Failed to load resource: the server responded with a status of 401 (Unauthorized)',
+          refused,
+          'Management did not start: ui-kernel.js did not load.',
+        ],
+      }),
+      report('login signed out @1280', {
+        consoleErrors: [
+          'Failed to load resource: the server responded with a status of 404 (Not Found)',
+        ],
+      }),
+    ]);
+    assert.deepEqual(problems, [
+      {
+        key: 'local #sources @1280',
+        problem: 'uncaught error in the page',
+        detail: ["Cannot read properties of undefined (reading 'createPager')"],
+      },
+      {
+        key: 'local #runtime @1280',
+        problem: 'a script or stylesheet did not load (the page was answered instead)',
+        detail: ['GET /poller-pager.js'],
+      },
+      {
+        key: 'hosted #workbench @1280',
+        problem: 'console error',
+        detail: ['Management did not start: ui-kernel.js did not load.'],
+      },
+    ]);
+  });
+
   it('Scenario: Given URL attributes a URL parser reads as javascript: (a control character or space before the scheme, a tab or new line inside it, upper case) when injections() reads the page then each is reported, and javascript: after other text or in a non-URL attribute is not', () => {
     const c = String.fromCharCode;
     const elements = [
@@ -497,11 +674,13 @@ describe('Feature: the rendering proof compares two revisions section by section
       ['a', { title: 'javascript:x()' }],
       ['a', { href: `${c(0xa0)}javascript:x()` }],
     ];
+    // The page's own markup: no element sits inside markup the fixtures wrote.
     const nodes = elements.map(([localName, attributes]) => ({
       localName,
       id: '',
       attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })),
       getAttribute: name => attributes[name] ?? null,
+      closest: () => null,
     }));
     const document = {
       querySelectorAll: selector =>
@@ -526,6 +705,51 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
+  it("Scenario: Given URL attributes on untrusted markup (inside a data-proof-row or a proof- id) whose parsed scheme is http, data, a path on this origin or unparsable, when injections() reads the page, then each is reported with its scheme, while https, an in-page fragment and the same URLs on the page's own markup are not", () => {
+    // [tag, attributes, inside markup the fixtures wrote]
+    const elements = [
+      ['a', { href: 'http://docs.render-proof.test/' }, true],
+      ['a', { href: '/api/settings' }, true],
+      ['img', { src: 'data:image/png;base64,AA==' }, true],
+      ['blockquote', { cite: 'http://x.test/' }, true],
+      ['a', { href: 'http://[' }, true],
+      ['a', { href: 'https://docs.render-proof.test/fix' }, true],
+      ['a', { href: '#evidence' }, true],
+      ['a', { href: 'javascript:x()' }, true],
+      ['a', { href: '/api/settings' }, false],
+      ['link', { href: '/styles.css' }, false],
+    ];
+    const nodes = elements.map(([localName, attributes, untrusted]) => ({
+      localName,
+      id: '',
+      attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })),
+      getAttribute: name => attributes[name] ?? null,
+      closest: () => (untrusted ? {} : null),
+    }));
+    const document = {
+      baseURI: `${ORIGIN}/`,
+      querySelectorAll: selector => (selector === '*' ? nodes : []),
+      body: { textContent: '' },
+    };
+    const result = require('node:vm').runInNewContext(`(${capture.injections})(input)`, {
+      document,
+      window: {},
+      URL,
+      input: { textMarkers: [], declared: [] },
+    });
+    assert.deepEqual(
+      [...result.found],
+      [
+        '<a href=http:>',
+        '<a href=http:>',
+        '<img src=data:>',
+        '<blockquote cite=http:>',
+        '<a href=unparsable>',
+        '<a href=javascript:>',
+      ],
+    );
+  });
+
   it('Scenario: Given elements the fixtures mark with data-proof-row, when injections() reads the page, then each one that still has a class attribute, an id or a name not prefixed user-content-, or a hidden, popover, open, color or bgcolor attribute, and every element of a tag-* row, is reported with its row and value, and the others are not', () => {
     const rows = [
       ['p', { 'data-proof-row': 'class-hidden', class: 'hidden' }],
@@ -534,7 +758,7 @@ describe('Feature: the rendering proof compares two revisions section by section
       ['p', { class: 'hidden' }],
       ['p', { 'data-proof-row': 'id', id: 'detail-footer' }],
       ['p', { 'data-proof-row': 'id', id: 'user-content-detail-footer' }],
-      ['a', { 'data-proof-row': 'name', name: 'cookie' }],
+      ['a', { 'data-proof-row': 'name', name: 'provider' }],
       ['p', { 'data-proof-row': 'attr-hidden', hidden: '' }],
       ['span', { 'data-proof-row': 'attr-popover', popover: 'manual' }],
       ['dialog', { 'data-proof-row': 'attr-open', open: '' }],
@@ -552,6 +776,7 @@ describe('Feature: the rendering proof compares two revisions section by section
       attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })),
       getAttribute: name => attributes[name] ?? null,
       hasAttribute: name => name in attributes,
+      closest: () => null,
     }));
     const document = {
       querySelectorAll: selector =>
@@ -573,7 +798,7 @@ describe('Feature: the rendering proof compares two revisions section by section
         '<p data-proof-row=class-hidden class=hidden>',
         '<span data-proof-row=class-chrome class=button primary>',
         '<p data-proof-row=id id=detail-footer>',
-        '<a data-proof-row=name name=cookie>',
+        '<a data-proof-row=name name=provider>',
         '<p data-proof-row=attr-hidden hidden>',
         '<span data-proof-row=attr-popover popover>',
         '<dialog data-proof-row=attr-open open>',
@@ -699,6 +924,16 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
     assert.match(judged, /ALLOWED_URI_REGEXP: \/\^\/, FORBID_ATTR: \[/);
     assert.match(judged, /\} else if \(\/\^\\s\*javascript:\/i\.test\(href\)\) \{/);
     assert.throws(
+      () => mutations.keepEveryLink(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const everyLink = mutations
+      .keepEveryLink(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    assert.match(everyLink, /\} else if \(href === null\) \{/);
+    assert.match(everyLink, /container\.innerHTML = DOMPurify\.sanitize\(/);
+    assert.throws(
       () => mutations.keepEveryClass(new Map([['ui-kernel.js', Buffer.from('x')]])),
       /anchor is gone from ui-kernel\.js/,
     );
@@ -771,6 +1006,32 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       true,
       'the input is not changed',
     );
+  });
+
+  it('Scenario: Given a revision when the load-failure mutations run then one deletes a script index.html still lists, one makes a script throw at load and one makes it write a console error, and each throws when its anchor is gone', () => {
+    const revision = new Map([
+      ['index.html', Buffer.from('<script src="/poller-pager.js" defer></script>')],
+      ['poller-pager.js', Buffer.from('window.ThreatlintPager = {};')],
+      ['app.js', Buffer.from('(() => {})();')],
+    ]);
+    const removed = mutations.removeScript(revision);
+    assert.equal(removed.has('poller-pager.js'), false);
+    assert.equal(removed.get('index.html'), revision.get('index.html'));
+    assert.equal(revision.has('poller-pager.js'), true, 'the input is not changed');
+    assert.match(
+      mutations.throwAtLoad(revision).get('app.js').toString(),
+      /^\(\(\) => \{\}\)\(\);\nthrow new Error\('render-proof: a script threw at load'\);\n$/,
+    );
+    assert.match(
+      mutations.consoleErrorAtLoad(revision).get('app.js').toString(),
+      /\nconsole\.error\('render-proof: a console error at load'\);\n$/,
+    );
+    const unlisted = new Map([...revision, ['index.html', Buffer.from('<p>no scripts</p>')]]);
+    assert.throws(() => mutations.removeScript(unlisted), /anchor is gone from index\.html/);
+    const bare = new Map([['index.html', revision.get('index.html')]]);
+    assert.throws(() => mutations.removeScript(bare), /the self-test needs poller-pager\.js/);
+    assert.throws(() => mutations.throwAtLoad(bare), /the self-test needs app\.js/);
+    assert.throws(() => mutations.consoleErrorAtLoad(bare), /the self-test needs app\.js/);
   });
 
   it('Scenario: Given styles.css compact or laid out by Prettier when the colour mutations run then each changes its colour', async () => {
@@ -1218,5 +1479,125 @@ describe('Feature: the rendering proof ends its own browser through the handle, 
       'chrome-headless-shell (pid 8)',
     ]);
     assert.deepEqual(calls, [[7, 'SIGKILL']]);
+  });
+});
+
+describe('Feature: the rendering proof has a watchdog that ends its own browser whatever it is doing', () => {
+  const EXE = path.join(os.tmpdir(), 'chrome-headless-shell');
+  const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+
+  /** The stand-ins of the feature above, with a stand-in for process signals. */
+  function watched(options) {
+    const events = [];
+    const unrelated = { pid: 1, spawnfile: 'git', kill: () => events.push('unrelated killed') };
+    const open = [unrelated];
+    const child = {
+      pid: 4343,
+      spawnfile: EXE,
+      killed: false,
+      kill(signal) {
+        events.push(`kill ${signal}`);
+        child.killed = true;
+        if (open.includes(child)) open.splice(open.indexOf(child), 1);
+        return true;
+      },
+    };
+    const processGuard = { restrict: () => {}, open: [] };
+    Object.defineProperty(processGuard, 'open', { get: () => Object.freeze([...open]) });
+    const launch = async () => {
+      if (options.launch === 'hangs') return new Promise(() => {});
+      open.push(child);
+      if (options.launch === 'opens then hangs') return new Promise(() => {});
+      return {
+        close: async () => {
+          events.push('close');
+          if (open.includes(child)) open.splice(open.indexOf(child), 1);
+        },
+      };
+    };
+    const signals = new (require('node:events'))();
+    return {
+      events,
+      child,
+      signals,
+      exitListeners: process.listenerCount('exit'),
+      seams: { executablePath: EXE, processGuard, launch, closeTimeoutMs: 20, signals },
+    };
+  }
+
+  /** A work that says which page it renders and then never settles, like a page that loops. */
+  const hangsOn = page => async (_browser, progress) => {
+    progress.doing = `rendering ${page}`;
+    return new Promise(() => {});
+  };
+
+  it('Scenario: Given a work that never settles after the browser started when the deadline passes then the proof rejects naming the budget and the page, ends that exact browser once through its handle and leaves no listener behind', async () => {
+    const { events, child, signals, exitListeners, seams } = watched({});
+    await assert.rejects(
+      withBrowser(hangsOn('local #workbench @1280'), { ...seams, deadlineMs: 50 }),
+      error =>
+        error.name === 'ProofStopped' &&
+        /exceeded its time budget of 0\.05 s while rendering local #workbench @1280/.test(
+          error.message,
+        ) &&
+        /ended through its handle: chrome-headless-shell \(pid 4343\)/.test(error.message),
+    );
+    assert.equal(child.killed, true);
+    assert.deepEqual(
+      events.filter(event => event.startsWith('kill')),
+      ['kill SIGKILL'],
+    );
+    assert.equal(events.includes('unrelated killed'), false);
+    assert.equal(process.listenerCount('exit'), exitListeners);
+    for (const signal of SIGNALS) assert.equal(signals.listenerCount(signal), 0, signal);
+  });
+
+  it('Scenario: Given a browser that never answers at start, before or after its process started, when the deadline passes then the proof rejects saying it was starting the browser, and ends the process only when one was started', async () => {
+    const before = watched({ launch: 'hangs' });
+    await assert.rejects(
+      withBrowser(hangsOn('never reached'), { ...before.seams, deadlineMs: 30 }),
+      /exceeded its time budget of 0\.03 s while starting the browser.*none was open/,
+    );
+    assert.deepEqual(before.events, []);
+    const after = watched({ launch: 'opens then hangs' });
+    await assert.rejects(
+      withBrowser(hangsOn('never reached'), { ...after.seams, deadlineMs: 30 }),
+      /while starting the browser.*chrome-headless-shell \(pid 4343\)/,
+    );
+    assert.equal(after.child.killed, true);
+    assert.equal(after.events.includes('unrelated killed'), false);
+  });
+
+  it('Scenario: Given a work that never settles when the run is interrupted by SIGINT, SIGTERM or SIGHUP then the proof rejects naming the signal and the page and ends its browser through its handle', async () => {
+    for (const signal of SIGNALS) {
+      const { child, signals, seams } = watched({});
+      const running = withBrowser(hangsOn('login signed out @1280'), seams);
+      await new Promise(resolve => setImmediate(resolve));
+      signals.emit(signal, signal);
+      await assert.rejects(
+        running,
+        new RegExp(`was interrupted by ${signal} while rendering login signed out @1280`),
+      );
+      assert.equal(child.killed, true, signal);
+      for (const name of SIGNALS) assert.equal(signals.listenerCount(name), 0, name);
+    }
+  });
+
+  it('Scenario: Given a work that finishes before the deadline when the proof runs then nothing is ended, the result is returned and the timer is cleared', async () => {
+    const { events, child, seams } = watched({});
+    const started = Date.now();
+    const result = await withBrowser(async () => ({ processes: [] }), {
+      ...seams,
+      deadlineMs: 60_000,
+    });
+    assert.deepEqual(result, { processes: [] });
+    assert.equal(child.killed, false);
+    assert.deepEqual(events, ['close']);
+    assert.ok(Date.now() - started < 30_000);
+  });
+
+  it('Scenario: Given the command line budget when the proof chooses its deadline then it is the budget plus the margin for the last render and comparison', () => {
+    assert.equal(deadlineFor(600), (600 + 120) * 1000);
+    assert.equal(deadlineFor(1), 121_000);
   });
 });

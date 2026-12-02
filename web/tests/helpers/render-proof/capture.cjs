@@ -250,7 +250,10 @@ function styles(selectors) {
  * one per element, from site.embedsOf; ids are not trusted, because DOMPurify's
  * SANITIZE_NAMED_PROPS renames them), any on* attribute, and any URL attribute whose scheme a URL
  * parser reads as javascript: (it strips leading and trailing control characters and spaces and
- * removes every tab and new line first, so the raw text is not enough), and any class left on an
+ * removes every tab and new line first, so the raw text is not enough), any URL attribute on
+ * untrusted markup (an element the fixtures wrote, marked by data-proof-row or a proof- id, or
+ * one inside it) whose parsed scheme is not https and that is not an in-page # fragment (a path
+ * on this origin parses as http), and any class left on an
  * element the fixtures mark with data-proof-row (a stylesheet class borrowed), or an id or a name
  * there that does not start user-content- (one the page or document uses), or a hidden, popover,
  * open, color or bgcolor attribute there (an element hidden or taken out of its box with no
@@ -275,20 +278,44 @@ function injections({ textMarkers, declared }) {
     const id = element.id ? ` id=${element.id}` : '';
     found.push(`<${element.localName}${id}${source ? ` ${source}` : ''}> not declared by the page`);
   }
+  const URL_ATTRIBUTES = [
+    'href',
+    'src',
+    'action',
+    'formaction',
+    'xlink:href',
+    'poster',
+    'data',
+    'background',
+    'cite',
+  ];
+  // Untrusted markup: an element the fixtures wrote (a data-proof-row, or a proof- id, which
+  // SANITIZE_NAMED_PROPS prefixes user-content-) or one inside it.
+  const UNTRUSTED = '[data-proof-row], [id^="proof-"], [id^="user-content-proof-"]';
+  const schemeOf = value => {
+    try {
+      return new URL(value, document.baseURI).protocol;
+    } catch {
+      return 'unparsable';
+    }
+  };
   for (const element of document.querySelectorAll('*')) {
+    const untrusted = element.closest(UNTRUSTED) !== null;
     for (const attribute of element.attributes) {
       const name = attribute.name.toLowerCase();
       if (name.startsWith('on')) found.push(`<${element.localName} ${name}>`);
-      if (
-        ['href', 'src', 'action', 'formaction', 'xlink:href', 'poster', 'data'].includes(name) &&
-        /^javascript:/i.test(asParsed(attribute.value))
-      ) {
+      if (!URL_ATTRIBUTES.includes(name)) continue;
+      const value = asParsed(attribute.value);
+      if (/^javascript:/i.test(value)) {
         found.push(`<${element.localName} ${name}=javascript:>`);
+      } else if (untrusted && !value.startsWith('#') && schemeOf(value) !== 'https:') {
+        // On untrusted markup only https and an in-page fragment may stay (the kernel's rule).
+        found.push(`<${element.localName} ${name}=${schemeOf(value)}>`);
       }
     }
   }
-  // The fixtures' class rows (data-proof-row, which the page's own markup never uses) borrow
-  // classes the stylesheets define: Markdown must keep none of them.
+  // The fixtures' data-proof-row rows (which the page's own markup never uses) borrow classes the
+  // stylesheets define: Markdown must keep none of them.
   for (const element of document.querySelectorAll('[data-proof-row]')) {
     const row = element.getAttribute('data-proof-row');
     const kept = element.getAttribute('class');

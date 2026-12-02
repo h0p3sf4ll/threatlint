@@ -30,7 +30,7 @@ function childEnv(extra = {}) {
  * program goes in a file, not on the command line: some endpoint protection refuses to start a
  * process whose command line spells several CLI invocations.
  */
-function runGuarded(lines, extraEnv, { preload = 'absolute', before = [] } = {}) {
+function runGuarded(lines, extraEnv, { preload = 'absolute', before = [], setup = null } = {}) {
   const program = [
     ...before,
     "const cp = require('node:child_process');",
@@ -52,9 +52,17 @@ function runGuarded(lines, extraEnv, { preload = 'absolute', before = [] } = {})
     absolute: ['--require', GUARD],
     relative: ['--require', './no-child-process.cjs'],
   };
+  // setup: lines preloaded before the guard, so the environment it installs with is theirs (a
+  // value a call's env carries would be the test's own guard speaking, which follows the child).
+  const setupFlags = [];
+  if (setup) {
+    const setupFile = path.join(dir, 'setup.cjs');
+    fs.writeFileSync(setupFile, setup.join('\n'));
+    setupFlags.push('--require', setupFile);
+  }
   let child;
   try {
-    child = spawnSync(process.execPath, [...(flags[preload] || []), file], {
+    child = spawnSync(process.execPath, [...setupFlags, ...(flags[preload] || []), file], {
       cwd: preload === 'relative' ? path.dirname(GUARD) : undefined,
       encoding: 'utf8',
       env: childEnv(extraEnv),
@@ -395,6 +403,91 @@ describe('Feature: a preloaded guard follows the node processes the run starts',
     assert.ok(nodeOptions.includes(`--require ${JSON.stringify(copy)}`), nodeOptions);
   });
 
+  /** Setup lines that leave exactly these guard variables in the environment the guard installs with. */
+  const staleExport = values => [
+    ...[
+      'THREATLINT_TEST_PROCESS_REFUSALS',
+      'THREATLINT_TEST_PROCESS_TEMP',
+      'THREATLINT_TEST_PROCESS_GIT_START',
+      'THREATLINT_TEST_PROCESS_ALLOW',
+    ].map(name => `delete process.env.${name};`),
+    `Object.assign(process.env, ${JSON.stringify(values)});`,
+  ];
+
+  it('Scenario: Given only THREATLINT_TEST_PROCESS_REFUSALS exported, stale, with an inherited permit, when the root of a run installs the guard then it stays a root: it owns a refusals file of its own, refuses what the permit names, reports its own refusal at exit and writes nothing to the stale file', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-stale-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const stale = path.join(dir, 'stale-refusals.jsonl');
+    const run = runGuarded(
+      [
+        'out.refusalsFile = process.env.THREATLINT_TEST_PROCESS_REFUSALS;',
+        'out.permit = process.env.THREATLINT_TEST_PROCESS_ALLOW ?? null;',
+        "out.python = guard.verdict('python3', ['-c', 'from threatlint.cli import main; main()', 'one-pager'], false).refused;",
+        "out.semgrep = ifRefused(guard.verdict('semgrep', ['--version'], false), () => cp.spawnSync('semgrep', ['--version']));",
+        'console.log(JSON.stringify(out));',
+      ],
+      {},
+      {
+        setup: staleExport({
+          THREATLINT_TEST_PROCESS_REFUSALS: stale,
+          THREATLINT_TEST_PROCESS_ALLOW: JSON.stringify(['python']),
+        }),
+      },
+    );
+    assert.notEqual(run.status, 0, 'the refusal left on record fails the run');
+    assert.match(run.stderr, /ERR_TEST_PROCESS_BLOCKED: this test process tried to start/);
+    assert.match(run.stderr, /semgrep/);
+    assert.equal(run.result.semgrep.code, CODE);
+    assert.notEqual(run.result.refusalsFile, stale);
+    assert.match(path.basename(run.result.refusalsFile), /^threatlint-process-refusals-/);
+    assert.equal(run.result.permit, null);
+    assert.deepEqual(run.result.python, ['python3']);
+    assert.equal(fs.existsSync(stale), false);
+  });
+
+  it('Scenario: Given the refusals file handed down with the temporary folder but no git start values, or with git start values but no temporary folder, when the root of a run installs the guard then it ignores what it was given and judges by its own temporary folder and start environment', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-partial-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const stale = path.join(dir, 'stale-refusals.jsonl');
+    const stub = path.join(dir, 'made-up-tool.exe');
+    fs.writeFileSync(stub, '');
+    // A temporary folder that is not an absolute path: a follower would find nothing inside it.
+    const withTemp = runGuarded(
+      [
+        `out.permit = attempt(() => guard.permit([${JSON.stringify(stub)}]));`,
+        'console.log(JSON.stringify(out));',
+      ],
+      {},
+      {
+        setup: staleExport({
+          THREATLINT_TEST_PROCESS_REFUSALS: stale,
+          THREATLINT_TEST_PROCESS_TEMP: 'not-an-absolute-folder',
+        }),
+      },
+    );
+    assert.equal(withTemp.status, 0, withTemp.stderr);
+    assert.equal(withTemp.result.permit, null);
+    // Start values that claim nothing was inherited: a follower would judge GIT_ASKPASS as the
+    // test's own and refuse it; a root sees it inherited and removes it from git instead.
+    const withGitStart = runGuarded(
+      [
+        "out.askpass = guard.verdict('git', ['status'], false, process.env).refused;",
+        'console.log(JSON.stringify(out));',
+      ],
+      {},
+      {
+        setup: staleExport({
+          THREATLINT_TEST_PROCESS_REFUSALS: stale,
+          THREATLINT_TEST_PROCESS_GIT_START: JSON.stringify({}),
+          GIT_ASKPASS: 'inherited-askpass',
+        }),
+      },
+    );
+    assert.equal(withGitStart.status, 0, withGitStart.stderr);
+    assert.deepEqual(withGitStart.result.askpass, []);
+    assert.equal(fs.existsSync(stale), false);
+  });
+
   it('Scenario: Given a test file that requires the guard instead of preloading it when it loads then NODE_OPTIONS and execArgv are left alone', () => {
     const run = runGuarded(
       [
@@ -538,7 +631,9 @@ describe('Feature: an allowed git cannot start other programs or reach the netwo
   it('Scenario: Given git on the allow-list when it reads or writes the local repository then the call is allowed', () => {
     const run = runGuarded([
       "guard.restrict(['git']);",
-      `out.refused = ${JSON.stringify(ALLOWED)}.map(args => guard.verdict('git', args, false).refused);`,
+      // In the temporary folder, where an allowed git may write.
+      "const tmp = require('node:os').tmpdir();",
+      `out.refused = ${JSON.stringify(ALLOWED)}.map(args => guard.verdict('git', args, false, process.env, tmp).refused);`,
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
@@ -583,7 +678,8 @@ describe('Feature: an allowed git cannot start other programs or reach the netwo
     ];
     const run = runGuarded([
       "const local = require('node:os').tmpdir();",
-      "const judge = list => list.map(args => guard.verdict('git', args.map(arg => (arg === '<local>' ? local : arg)), false));",
+      // Judged in the temporary folder, where an allowed git may write.
+      "const judge = list => list.map(args => guard.verdict('git', args.map(arg => (arg === '<local>' ? local : arg)), false, process.env, local));",
       `out.listed = judge(${JSON.stringify(listed)}).map(verdict => verdict.refused);`,
       `out.unlisted = judge(${JSON.stringify(unlisted)});`,
       'console.log(JSON.stringify(out));',
@@ -601,6 +697,245 @@ describe('Feature: an allowed git cannot start other programs or reach the netwo
         JSON.stringify(unlisted[index]),
       );
     }
+  });
+});
+
+describe("Feature: an allowed git writes only inside the run's temporary folder", () => {
+  // verdict() only: nothing here starts git, so no write ever reaches a repository.
+  const REPOSITORY = path.resolve(__dirname, '..', '..');
+  const WEB = path.join(REPOSITORY, 'web');
+
+  /** A stand-in repository in this test's temporary folder: a folder holding an empty .git. */
+  function temporaryRepository(t) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-writes-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(dir, 'repo', '.git'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'repo', 'sub'));
+    return { dir, repo: path.join(dir, 'repo') };
+  }
+
+  /**
+   * Judges each [args, cwd, env?] in a guarded child, with <REPO>, <WEB>, <repo> and <tmp> in any
+   * word replaced by the folder places names. args is git's arguments, a string (a shell string
+   * judged as exec judges it), or { file, args }: a program such as sh -c started directly.
+   */
+  function judged(cases, places, extraEnv) {
+    const run = runGuarded(
+      [
+        `const places = ${JSON.stringify(places)};`,
+        'const fill = value => (typeof value === "string" ? value.replace(/<(REPO|WEB|repo|tmp)>/g, name => places[name]) : value);',
+        `const cases = ${JSON.stringify(cases)};`,
+        'const envOf = env => (env ? { ...process.env, ...Object.fromEntries(Object.entries(env).map(([k, v]) => [k, fill(v)])) } : process.env);',
+        'const judge = (args, env, cwd) => (typeof args === "string" ? guard.verdict(fill(args), [], true, env, cwd) : Array.isArray(args) ? guard.verdict("git", args.map(fill), false, env, cwd) : guard.verdict(args.file, args.args.map(fill), false, env, cwd));',
+        'out.verdicts = cases.map(([args, cwd, env]) => judge(args, envOf(env), fill(cwd)));',
+        'console.log(JSON.stringify(out));',
+      ],
+      extraEnv,
+    );
+    assert.equal(run.status, 0, run.stderr);
+    return run.result.verdicts;
+  }
+
+  it('Scenario: Given read-only git subcommands run in the repository, by its folder or by -C, and writing ones run in a repository in the temporary folder, when each is judged then all are allowed', t => {
+    const { dir, repo } = temporaryRepository(t);
+    const places = { '<REPO>': REPOSITORY, '<WEB>': WEB, '<repo>': repo, '<tmp>': dir };
+    const reads = [
+      [['rev-parse', '--show-toplevel'], '<REPO>'],
+      [['-C', '<REPO>', 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], '<tmp>'],
+      [['-C', '<REPO>', 'ls-tree', '-r', '-z', '--full-tree', 'HEAD', '--', 'web/public'], '<WEB>'],
+      [['-C', '<REPO>', 'cat-file', '--batch'], '<WEB>'],
+      [['show', 'HEAD:web/package.json'], '<WEB>'],
+      [['diff', '--raw', '--no-renames', '-z'], '<REPO>'],
+      [['log', '--oneline', '-1'], '<REPO>'],
+      [['status', '--short'], '<REPO>'],
+      [['grep', '-n', '-e', 'x', '--', '.'], '<REPO>'],
+      [['var', 'GIT_EDITOR'], '<REPO>'],
+      [['config', '--get', 'core.autocrlf'], '<REPO>'],
+      [['config', '--list'], '<REPO>'],
+      [['config', 'core.autocrlf'], '<REPO>'],
+    ];
+    const writes = [
+      [['add', '--all'], '<repo>'],
+      [['commit', '--no-verify', '-qm', 'x'], '<repo>'],
+      [['config', 'user.email', 'fixture@example.invalid'], '<repo>'],
+      [['fetch', '--no-tags', '--depth=1', '<tmp>', 'HEAD'], '<repo>'],
+      [['init', '-q'], '<repo>'],
+      [['reset', '--hard', 'FETCH_HEAD'], '<repo>'],
+      [['update-index', '--chmod=+x', 'a.sh'], '<repo>'],
+      [['write-tree'], '<repo>'],
+      [['-C', '<repo>', 'commit', '-qm', 'x'], '<WEB>'],
+      [['commit', '-qm', 'x'], '<repo>/sub'],
+      [['init', '--quiet', '<repo>'], '<WEB>'],
+    ];
+    const verdicts = judged([...reads, ...writes], places);
+    for (const [index, verdict] of verdicts.entries()) {
+      assert.deepEqual(verdict.refused, [], JSON.stringify([...reads, ...writes][index]));
+    }
+  });
+
+  it('Scenario: Given a write whose git directory is named by --git-dir, a GIT_DIR the call sets or a GIT_DIR in front of git in a shell string, with the working folder and every -C also in the temporary folder, when it is judged then it is allowed', t => {
+    const { repo } = temporaryRepository(t);
+    const places = { '<repo>': repo };
+    const writes = [
+      [['reset', '--hard'], '<repo>', { GIT_DIR: '<repo>/.git' }],
+      [['commit', '--no-verify', '-qm', 'x'], '<repo>/sub', { GIT_DIR: '<repo>/.git' }],
+      [['--git-dir', '<repo>/.git', 'reset', '--hard'], '<repo>/sub'],
+      [['--git-dir=.git', 'reset', '--hard'], '<repo>'],
+      [['-C', '<repo>', '--git-dir=.git', '--work-tree=sub', 'reset', '--hard'], '<repo>/sub'],
+      [['reset', '--hard'], '<repo>', { GIT_DIR: '<repo>/.git', GIT_WORK_TREE: '<repo>/sub' }],
+      ['GIT_DIR="<repo>/.git" git commit -qm x', '<repo>'],
+      ['GIT_WORK_TREE="<repo>/sub" git reset --hard', '<repo>'],
+    ];
+    const verdicts = judged(writes, places);
+    for (const [index, verdict] of verdicts.entries()) {
+      assert.deepEqual(verdict.refused, [], JSON.stringify(writes[index]));
+    }
+  });
+
+  it('Scenario: Given shell strings whose expansions stand only outside where git writes, reads whose folder the shell expands, and a git started directly with $, % or ~ in where it writes, when each is judged then all are allowed', t => {
+    const { repo } = temporaryRepository(t);
+    const places = { '<REPO>': REPOSITORY, '<repo>': repo };
+    const sh = script => ({ file: 'sh', args: ['-c', script] });
+    const cmd = script => ({ file: 'cmd', args: ['/d', '/s', '/c', script] });
+    const cases = [
+      // An expansion in a word that is not a place: the message, a path to add.
+      [sh('git commit --no-verify -qm "$MESSAGE"'), '<repo>', { MESSAGE: 'x' }],
+      [sh('git add -- *.txt'), '<repo>'],
+      [cmd('git commit --no-verify -qm %MESSAGE%'), '<repo>', { MESSAGE: 'x' }],
+      // A read may read any repository, wherever the shell takes it.
+      [sh('git -C "$CHECKOUT" rev-parse HEAD'), '<repo>', { CHECKOUT: '<REPO>' }],
+      [sh('GIT_DIR="$GDIR" git log --oneline -1'), '<repo>', { GDIR: '<REPO>/.git' }],
+      [cmd('git -C %CHECKOUT% status --short'), '<repo>', { CHECKOUT: '<REPO>' }],
+      // Started directly, git takes these words as they are: folders inside the repository.
+      [['-C', '<repo>/$sub', 'commit', '--no-verify', '-qm', 'x'], '<repo>'],
+      [['-C', '<repo>/%sub%', 'commit', '--no-verify', '-qm', 'x'], '<repo>'],
+      [['-C', '~sub', 'commit', '--no-verify', '-qm', 'x'], '<repo>'],
+      // A short (8.3) Windows name holds a ~ that no shell expands.
+      [sh('git -C "<repo>/SUBFOL~1" commit --no-verify -qm x'), '<repo>'],
+    ];
+    const verdicts = judged(cases, places);
+    for (const [index, verdict] of verdicts.entries()) {
+      assert.deepEqual(verdict.refused, [], JSON.stringify(cases[index]));
+    }
+  });
+
+  it("Scenario: Given each kind of write git aims at a repository outside the temporary folder, through its working folder, -C, --git-dir, --work-tree, a GIT_DIR or GIT_WORK_TREE the call sets, init's directory or config --file, when it is judged then it is refused saying so", t => {
+    const { dir, repo } = temporaryRepository(t);
+    const places = { '<REPO>': REPOSITORY, '<WEB>': WEB, '<repo>': repo, '<tmp>': dir };
+    const refused = [
+      [['reset', '--hard', 'FETCH_HEAD'], '<REPO>'],
+      [['reset', '--hard', 'FETCH_HEAD'], '<WEB>'],
+      [['fetch', '--no-tags', '--depth=1', '<tmp>', 'HEAD'], '<WEB>'],
+      [['init', '--quiet'], '<WEB>'],
+      [['init', '--quiet', '<REPO>/new-repository'], '<tmp>'],
+      [['init', '--separate-git-dir', '<REPO>/separate', '<tmp>/new'], '<tmp>'],
+      [['add', '.'], '<WEB>'],
+      [['commit', '--no-verify', '-qm', 'x'], '<WEB>'],
+      [['config', 'user.email', 'x@example.invalid'], '<REPO>'],
+      [['config', 'core.hooksPath', 'dir'], '<REPO>'],
+      [['config', '--unset', 'user.email'], '<REPO>'],
+      [['config', 'set', 'user.email', 'x@example.invalid'], '<REPO>'],
+      [['config', '--file', '<REPO>/x.cfg', 'a.b', 'c'], '<tmp>'],
+      [['config', '--global', 'a.b', 'c'], '<repo>'],
+      [['update-index', '--chmod=+x', 'a'], '<REPO>'],
+      [['write-tree'], '<REPO>'],
+      [['-C', '<REPO>', 'commit', '-qm', 'x'], '<tmp>'],
+      [['-C', '<WEB>', '-C', '..', 'commit', '-qm', 'x'], '<tmp>'],
+      [['--git-dir=<REPO>/.git', 'commit', '-qm', 'x'], '<repo>'],
+      [['--git-dir', '<REPO>/.git', 'reset', '--hard'], '<repo>'],
+      [['--work-tree', '<REPO>', 'reset', '--hard'], '<repo>'],
+      [['commit', '-qm', 'x'], '<repo>', { GIT_DIR: '<REPO>/.git' }],
+      [['reset', '--hard'], '<repo>', { GIT_WORK_TREE: '<REPO>' }],
+      // A git directory in the temporary folder and no work tree: git's working folder, after
+      // every -C, is the work tree.
+      [['reset', '--hard'], '<WEB>', { GIT_DIR: '<repo>/.git' }],
+      [['--git-dir', '<repo>/.git', 'reset', '--hard'], '<WEB>'],
+      [['--git-dir', '<repo>/.git', '-C', '<WEB>', 'reset', '--hard'], '<repo>'],
+      // A relative --git-dir or --work-tree is resolved after every -C, as git resolves it.
+      [['--git-dir=.git', '-C', '<REPO>', 'reset', '--hard'], '<repo>'],
+      [['--git-dir=<repo>/.git', '--work-tree=.', '-C', '<WEB>', 'reset', '--hard'], '<repo>'],
+      // GIT_WORK_TREE or GIT_DIR in front of git in a shell string: set by the call.
+      ['GIT_WORK_TREE="<REPO>" git reset --hard', '<repo>'],
+      ['GIT_DIR="<REPO>/.git" git commit -qm x', '<repo>'],
+      ['GIT_DIR="<repo>/.git" git reset --hard', '<WEB>'],
+    ];
+    const verdicts = judged(refused, places);
+    for (const [index, verdict] of verdicts.entries()) {
+      const label = JSON.stringify(refused[index]);
+      assert.deepEqual(verdict.refused, ['git'], label);
+      assert.match(
+        verdict.reasons.join(' '),
+        /^git \S+ changes (a repository outside the run's temporary folder|this checkout) \(.+\): it would act on .+; a git that writes may run only on a repository the test made in the temporary folder$/,
+        label,
+      );
+    }
+    assert.match(verdicts[0].reasons[0], /^git reset /);
+    assert.ok(verdicts[0].reasons[0].includes(REPOSITORY), verdicts[0].reasons[0]);
+  });
+
+  it('Scenario: Given a write in a shell string whose place the shell expands ($NAME, ${NAME}, a leading ~, a glob, %NAME% in cmd, $env:NAME in PowerShell) or sets apart from git, run from a repository in the temporary folder, when it is judged then it is refused naming the word, whatever the variable holds', t => {
+    const { repo } = temporaryRepository(t);
+    const places = { '<REPO>': REPOSITORY, '<repo>': repo };
+    const sh = script => ({ file: 'sh', args: ['-c', script] });
+    const bash = script => ({ file: 'bash', args: ['-c', script] });
+    const cmd = script => ({ file: 'cmd', args: ['/d', '/s', '/c', script] });
+    const pwsh = script => ({ file: 'pwsh', args: ['-NoProfile', '-Command', script] });
+    const checkout = { WTREE: '<REPO>', GDIR: '<REPO>/.git' };
+    const cases = [
+      [sh('GIT_WORK_TREE="$WTREE" git reset --hard'), '<repo>', checkout, '"$WTREE"'],
+      [bash('GIT_DIR="$GDIR" git commit -qm x'), '<repo>', checkout, '"$GDIR"'],
+      [sh('GIT_WORK_TREE=~/x git reset --hard'), '<repo>', undefined, '"~/x"'],
+      [cmd('git -C %WTREE% reset --hard'), '<repo>', checkout, '"%WTREE%"'],
+      [sh('git -C "$WTREE" reset --hard'), '<repo>', checkout, '"$WTREE"'],
+      [sh('git --git-dir=${GDIR} commit -qm x'), '<repo>', checkout, '"${GDIR}"'],
+      [sh('git --work-tree "$WTREE" reset --hard'), '<repo>', checkout, '"$WTREE"'],
+      [sh('git init -q "$WTREE/new"'), '<repo>', checkout, '"$WTREE/new"'],
+      [sh('git config --file "$WTREE/x.cfg" a.b c'), '<repo>', checkout, '"$WTREE/x.cfg"'],
+      [sh('git -C /*/x reset --hard'), '<repo>', undefined, '"/*/x"'],
+      [pwsh('git -C $env:WTREE reset --hard'), '<repo>', checkout, '"$env:WTREE"'],
+      // A variable that holds a folder inside the temporary folder is refused too: the guard
+      // does not expand it, so it cannot tell.
+      [sh('git -C "$INSIDE" commit -qm x'), '<repo>', { INSIDE: '<repo>' }, '"$INSIDE"'],
+      // GIT_DIR set by a command of its own: the shell hands it to git when the call's env
+      // exports GIT_DIR, which the guard does not follow.
+      [
+        sh('GIT_DIR="<REPO>/.git"; git commit -qm x'),
+        '<repo>',
+        { GIT_DIR: '<repo>/.git' },
+        'GIT_DIR',
+      ],
+    ];
+    const verdicts = judged(
+      cases.map(([args, cwd, env]) => [args, cwd, env]),
+      places,
+    );
+    for (const [index, verdict] of verdicts.entries()) {
+      const label = JSON.stringify(cases[index]);
+      assert.deepEqual(verdict.refused, ['git'], label);
+      const reason = verdict.reasons.join(' ');
+      assert.match(
+        reason,
+        /^git \S+ writes to a place the shell sets or expands before git runs .+, which the guard cannot resolve; a git that writes may run only on a repository the test made in the temporary folder, named by a literal path$/,
+        label,
+      );
+      assert.ok(reason.includes(cases[index][3]), `${label}: ${reason}`);
+    }
+  });
+
+  it('Scenario: Given GIT_DIR and GIT_WORK_TREE inherited from the environment the run started in, naming the repository, when a write is judged in a repository in the temporary folder then it is allowed, because the guard removes the inherited values before git starts', t => {
+    const { repo } = temporaryRepository(t);
+    const verdicts = judged(
+      [
+        [['commit', '--no-verify', '-qm', 'x'], '<repo>'],
+        [['reset', '--hard'], '<repo>'],
+      ],
+      { '<repo>': repo },
+      { GIT_DIR: path.join(REPOSITORY, '.git'), GIT_WORK_TREE: REPOSITORY },
+    );
+    assert.deepEqual(
+      verdicts.map(verdict => verdict.refused),
+      [[], []],
+    );
   });
 });
 
@@ -636,7 +971,8 @@ describe('Feature: the guard names the programs a call would run', () => {
         ['pwsh', ['-NoProfile', '-Command', 'codex login status'], false],
         ['bash', ['script.sh'], false],
       ]),
-      [['git', 'gh'], ['aws', 'python3'], ['docker', 'semgrep'], ['codex'], ['bash']],
+      // A login shell is named too: it runs the developer's start-up files before the script.
+      [['git', 'gh'], ['aws', 'python3'], ['bash', 'docker', 'semgrep'], ['codex'], ['bash']],
     );
   });
 
@@ -658,7 +994,8 @@ describe('Feature: the guard names the programs a call would run', () => {
         ['git', 'node'],
         ['node', 'git'],
         ['node', 'git'],
-        ['echo', 'node'],
+        // cmd /c without /d is named too: it runs the AutoRun commands before the script.
+        ['cmd', 'echo', 'node'],
       ],
     );
   });
@@ -688,6 +1025,60 @@ describe('Feature: the guard names the programs a call would run', () => {
 });
 
 describe('Feature: the guard refuses a shell string it cannot vouch for', () => {
+  it("Scenario: Given a shell started directly as a login or interactive shell, zsh without -f, cmd /c without /d, or bash with BASH_ENV set, whose script names only node, when it is judged then it is refused naming the shell and the developer's start-up files, and the same script in a plain shell is allowed", () => {
+    // verdict() only: no shell starts.
+    const script = 'node -v';
+    const refused = [
+      ['bash', ['-lc', script]],
+      ['zsh', ['-ilc', script]],
+      ['sh', ['-i', '-c', script]],
+      ['bash', ['--login', '-c', script]],
+      ['dash', ['-l', '-c', script]],
+      ['zsh', ['-c', script]],
+      ['cmd', ['/c', script]],
+      ['cmd.exe', ['/s', '/c', `"${script}"`]],
+      ['cmd', ['/k', script]],
+    ];
+    const allowed = [
+      ['sh', ['-c', script]],
+      ['bash', ['-c', script]],
+      ['zsh', ['-f', '-c', script]],
+      ['zsh', ['-fc', script]],
+      ['cmd.exe', ['/d', '/s', '/c', `"${script}"`]],
+    ];
+    const run = runGuarded([
+      "guard.restrict(['node', process.execPath]);",
+      `out.refused = ${JSON.stringify(refused)}.map(([file, args]) => guard.verdict(file, args, false));`,
+      `out.allowed = ${JSON.stringify(allowed)}.map(([file, args]) => guard.verdict(file, args, false).refused);`,
+      "const bashEnv = { ...process.env, BASH_ENV: '/home/someone/.bash_env' };",
+      `out.bashEnv = guard.verdict('bash', ['-c', ${JSON.stringify(script)}], false, bashEnv);`,
+      `out.bashOption = guard.verdict(${JSON.stringify(script)}, [], '/bin/bash', bashEnv);`,
+      `out.emptyBashEnv = guard.verdict('bash', ['-c', ${JSON.stringify(script)}], false, { ...process.env, BASH_ENV: '' }).refused;`,
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    for (const [index, verdict] of run.result.refused.entries()) {
+      const label = JSON.stringify(refused[index]);
+      const shell = refused[index][0].replace(/\.exe$/, '');
+      assert.ok(verdict.refused.includes(shell), `${label} ${JSON.stringify(verdict)}`);
+      assert.ok(verdict.programs.includes(shell), label);
+      assert.match(
+        verdict.reasons.join(' '),
+        /login or interactive shell|reads the developer's \.zshenv|AutoRun commands in the developer's registry/,
+        label,
+      );
+    }
+    assert.deepEqual(
+      run.result.allowed,
+      allowed.map(() => []),
+    );
+    for (const verdict of [run.result.bashEnv, run.result.bashOption]) {
+      assert.ok(verdict.refused.includes('bash'), JSON.stringify(verdict));
+      assert.match(verdict.reasons.join(' '), /BASH_ENV/);
+    }
+    assert.deepEqual(run.result.emptyBashEnv, []);
+  });
+
   it('Scenario: Given exec, execSync, shell: true or a shell started directly with a substitution inside an allowed command when it runs then it is refused and names semgrep, gh or docker', () => {
     const run = runGuarded([
       "guard.restrict(['node', 'git', process.execPath]);",
@@ -749,7 +1140,8 @@ describe('Feature: the guard refuses a shell string it cannot vouch for', () => 
       '  [\'node -e "a();b()"\', [], true],',
       "  ['git status 2>&1', [], true],",
       '  [\'git commit -m "x & y"\', [], true],',
-      '].map(([file, args, shell]) => guard.verdict(file, args, shell).refused);',
+      // In the temporary folder, where an allowed git may write.
+      "].map(([file, args, shell]) => guard.verdict(file, args, shell, process.env, require('node:os').tmpdir()).refused);",
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
@@ -1224,7 +1616,8 @@ describe('Feature: the suite policy names what a test may start and how it decla
       "  ['fetch', 'https://example.invalid/repo.git'],",
       "  ['fetch', 'ext::sh -c semgrep'],",
       "  ['fetch', '--upload-pack=semgrep', local],",
-      "].map(args => guard.verdict('git', args, false).refused);",
+      // Into a repository in the temporary folder: a fetch writes there.
+      "].map(args => guard.verdict('git', args, false, process.env, local).refused);",
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
@@ -1263,7 +1656,8 @@ describe('Feature: the suite policy names what a test may start and how it decla
     ];
     const run = runGuarded([
       "const local = require('node:os').tmpdir();",
-      "const judge = list => list.map(args => guard.verdict('git', args.map(arg => (arg === '<local>' ? local : arg)), false));",
+      // Judged in the temporary folder, where an allowed git may write.
+      "const judge = list => list.map(args => guard.verdict('git', args.map(arg => (arg === '<local>' ? local : arg)), false, process.env, local));",
       `out.refused = judge(${JSON.stringify(refused)});`,
       `out.allowed = judge(${JSON.stringify(allowed)}).map(verdict => verdict.refused);`,
       'console.log(JSON.stringify(out));',
@@ -1334,7 +1728,8 @@ describe('Feature: the suite policy names what a test may start and how it decla
     ];
     const run = runGuarded([
       `out.refused = ${JSON.stringify(refused)}.map(args => guard.verdict('git', args, false));`,
-      `out.allowed = ${JSON.stringify(allowed)}.map(args => guard.verdict('git', args, false).refused);`,
+      // In the temporary folder, where an allowed git may write.
+      `out.allowed = ${JSON.stringify(allowed)}.map(args => guard.verdict('git', args, false, process.env, require('node:os').tmpdir()).refused);`,
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
@@ -1392,7 +1787,7 @@ describe('Feature: the suite policy names what a test may start and how it decla
     assert.equal(run.result.userName, '');
   });
 
-  it('Scenario: Given a repository that turns on signing and fsmonitor when an allowed git starts there then its editor is the no-op, its pager is cat, and signing and fsmonitor are off', t => {
+  it('Scenario: Given a repository that turns on signing, signature display and fsmonitor when an allowed git starts there then its editor is the no-op, its pager is cat, and signing, signature display and fsmonitor are off', t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-neutral-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const run = runGuarded([
@@ -1401,6 +1796,8 @@ describe('Feature: the suite policy names what a test may start and how it decla
       "read(['init', '-q']);",
       "read(['config', 'commit.gpgSign', 'true']);",
       "read(['config', 'tag.gpgSign', 'true']);",
+      // git log would run gpg to show each signature.
+      "read(['config', 'log.showSignature', 'true']);",
       // Written as a file, because the guard refuses git config core.fsmonitor true. Only
       // git config --get runs below, which never starts an fsmonitor.
       "require('node:fs').appendFileSync(require('node:path').join(" +
@@ -1410,6 +1807,7 @@ describe('Feature: the suite policy names what a test may start and how it decla
       "out.pager = read(['var', 'GIT_PAGER']);",
       "out.commitSign = read(['config', '--get', 'commit.gpgSign']);",
       "out.tagSign = read(['config', '--get', 'tag.gpgSign']);",
+      "out.showSignature = read(['config', '--get', 'log.showSignature']);",
       "out.fsmonitor = read(['config', '--get', 'core.fsmonitor']);",
       'console.log(JSON.stringify(out));',
     ]);
@@ -1420,6 +1818,7 @@ describe('Feature: the suite policy names what a test may start and how it decla
       pager: 'cat',
       commitSign: 'false',
       tagSign: 'false',
+      showSignature: 'false',
       fsmonitor: 'false',
     });
   });
@@ -1508,6 +1907,7 @@ describe('Feature: the environment an allowed git starts with', () => {
         ['core.fsmonitor', 'false'],
         ['commit.gpgSign', 'false'],
         ['tag.gpgSign', 'false'],
+        ['log.showSignature', 'false'],
       ].flatMap(([key, value], index) => [
         [`GIT_CONFIG_KEY_${first + index}`, key],
         [`GIT_CONFIG_VALUE_${first + index}`, value],
@@ -1530,11 +1930,11 @@ describe('Feature: the environment an allowed git starts with', () => {
     );
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.result.refusals, 0);
-    const noEnv = sorted({ ...NEUTRAL, GIT_CONFIG_COUNT: '4', ...neutralConfig(0) });
+    const noEnv = sorted({ ...NEUTRAL, GIT_CONFIG_COUNT: '5', ...neutralConfig(0) });
     const ownEnv = sorted({ ...noEnv, GIT_TERMINAL_PROMPT: '0' });
     const counted = sorted({
       ...NEUTRAL,
-      GIT_CONFIG_COUNT: '6',
+      GIT_CONFIG_COUNT: '7',
       GIT_CONFIG_KEY_0: 'user.name',
       GIT_CONFIG_VALUE_0: 'fixture',
       GIT_CONFIG_KEY_1: 'core.autocrlf',
@@ -1679,6 +2079,85 @@ describe('Feature: the environment an allowed git starts with', () => {
       named: { refused: [], marker: 'chosen' },
       refusals: 0,
     });
+  });
+
+  // The values the root inherits, one of them a credential in GIT_CONFIG_PARAMETERS.
+  const SECRET = 'proof-secret-7f3a';
+  const INHERITED = {
+    GIT_CONFIG_PARAMETERS: `'http.extraheader'='Authorization: Bearer ${SECRET}'`,
+    GIT_ASKPASS: `/home/someone/askpass-${SECRET}.sh`,
+  };
+  const sha256 = value => require('node:crypto').createHash('sha256').update(value).digest('hex');
+  // A followed child that reports what it was handed and how it judges the inherited values.
+  const REPORTER =
+    `const guard = require(${JSON.stringify(GUARD)}); ` +
+    "process.stdout.write(JSON.stringify({ start: process.env.THREATLINT_TEST_PROCESS_GIT_START, refused: guard.verdict('git', ['status'], false, process.env).refused }));";
+
+  it('Scenario: Given GIT_CONFIG_PARAMETERS holding a credential and GIT_ASKPASS inherited by the root of a run when it starts a followed node child then THREATLINT_TEST_PROCESS_GIT_START holds the SHA-256 of each value and never the value, and the child still treats both as inherited', () => {
+    const run = runGuarded(
+      [
+        "const childFile = require('node:path').join(__dirname, 'reporter.cjs');",
+        `require('node:fs').writeFileSync(childFile, ${JSON.stringify(REPORTER)});`,
+        'out.root = process.env.THREATLINT_TEST_PROCESS_GIT_START;',
+        "out.child = JSON.parse(cp.spawnSync(process.execPath, [childFile], { encoding: 'utf8' }).stdout);",
+        'console.log(JSON.stringify(out));',
+      ],
+      INHERITED,
+    );
+    assert.equal(run.status, 0, run.stderr);
+    const expected = {
+      GIT_CONFIG_PARAMETERS: sha256(INHERITED.GIT_CONFIG_PARAMETERS),
+      GIT_ASKPASS: sha256(INHERITED.GIT_ASKPASS),
+    };
+    for (const text of [run.result.root, run.result.child.start]) {
+      assert.equal(text.includes(SECRET), false, text);
+      assert.deepEqual(JSON.parse(text), expected);
+    }
+    assert.deepEqual(run.result.child.refused, []);
+  });
+
+  it('Scenario: Given a followed node child started through spawn, which builds its env as envPairs, when it reads THREATLINT_TEST_PROCESS_GIT_START then it holds the same digests as one started through spawnSync, with its own env or none', () => {
+    const run = runGuarded(
+      [
+        '(async () => {',
+        "const childFile = require('node:path').join(__dirname, 'reporter.cjs');",
+        `require('node:fs').writeFileSync(childFile, ${JSON.stringify(REPORTER)});`,
+        "const read = options => new Promise(resolve => { const child = cp.spawn(process.execPath, [childFile], options); let text = ''; child.stdout.on('data', data => (text += data)); child.on('close', () => resolve(JSON.parse(text))); });",
+        'out.spawn = await read({});',
+        'out.spawnOwnEnv = await read({ env: { ...process.env } });',
+        "out.spawnSync = JSON.parse(cp.spawnSync(process.execPath, [childFile], { encoding: 'utf8' }).stdout);",
+        'console.log(JSON.stringify(out));',
+        '})();',
+      ],
+      INHERITED,
+    );
+    assert.equal(run.status, 0, run.stderr);
+    const expected = {
+      GIT_CONFIG_PARAMETERS: sha256(INHERITED.GIT_CONFIG_PARAMETERS),
+      GIT_ASKPASS: sha256(INHERITED.GIT_ASKPASS),
+    };
+    for (const name of ['spawn', 'spawnOwnEnv', 'spawnSync']) {
+      assert.deepEqual(JSON.parse(run.result[name].start), expected, name);
+      assert.deepEqual(run.result[name].refused, [], name);
+    }
+  });
+
+  it('Scenario: Given a root of its own run started with THREATLINT_TEST_PROCESS_GIT_START naming values it did not start with when it installs the guard then it hands down the digests of its own start environment and judges by them', () => {
+    const run = runGuarded(
+      [
+        'out.start = process.env.THREATLINT_TEST_PROCESS_GIT_START;',
+        "out.askpass = guard.verdict('git', ['status'], false, process.env).refused;",
+        'console.log(JSON.stringify(out));',
+      ],
+      {
+        GIT_ASKPASS: INHERITED.GIT_ASKPASS,
+        // Claims nothing was inherited; honoured, it would make GIT_ASKPASS the test's own.
+        THREATLINT_TEST_PROCESS_GIT_START: JSON.stringify({}),
+      },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(JSON.parse(run.result.start), { GIT_ASKPASS: sha256(INHERITED.GIT_ASKPASS) });
+    assert.deepEqual(run.result.askpass, []);
   });
 });
 

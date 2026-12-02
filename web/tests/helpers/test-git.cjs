@@ -9,7 +9,8 @@
  * The neutral environment is the one the guard gives every allowed git, taken from
  * git-policy.cjs (requiring it installs no guard): no system or global configuration, the no-op
  * editor, cat as the pager, abbreviated long options refused, and core.hooksPath=/dev/null,
- * core.fsmonitor=false, commit.gpgSign=false and tag.gpgSign=false through GIT_CONFIG_COUNT. So a
+ * core.fsmonitor=false, commit.gpgSign=false, tag.gpgSign=false and log.showSignature=false through
+ * GIT_CONFIG_COUNT. So a
  * test file run on its own, without the preload, gets the same git. What this helper adds is its
  * own:
  *
@@ -55,9 +56,15 @@ function withNoVerify(args) {
 
 /**
  * Runs git synchronously in cwd and returns its stdout as text. options are execFileSync's; an
- * env given there is neutralised the same way as process.env.
+ * env given there is neutralised the same way as process.env. cwd is required: a git without one
+ * would run in the test process's own folder, the developer's checkout.
  */
 function git(cwd, args, options = {}) {
+  if (typeof cwd !== 'string' || !cwd) {
+    throw new TypeError(
+      `test-git git(cwd, args) needs the folder of the test's own repository, not ${String(cwd)}`,
+    );
+  }
   return execFileSync('git', withNoVerify(args), {
     cwd,
     encoding: 'utf8',

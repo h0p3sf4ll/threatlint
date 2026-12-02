@@ -204,13 +204,32 @@ describe('Feature: the scanner finds threatlint dispatch and listen sites on doc
         relays: ['emit'],
       });
       assert.match(opaque.problems.join('\n'), /relay "emit" .*its init is not an object literal/);
+      // A relay that already has a problem is not also reported as never dispatching, and one
+      // relay's problem does not silence another's, even one whose name begins with it.
+      for (const scan of [element, opaque]) {
+        assert.equal(
+          scan.problems.filter(problem => /never dispatches/.test(problem)).length,
+          0,
+          scan.problems.join('\n'),
+        );
+      }
+      const two = only(
+        [
+          'const emit = (name, detail) => node.dispatchEvent(new CustomEvent(name, { detail }));',
+          'const emitAll = (name, detail) => console.log(name, detail);',
+          "emit('threatlint:x');",
+          "emitAll('threatlint:y');",
+        ].join('\n'),
+        { relays: ['emit', 'emitAll'] },
+      );
+      assert.match(two.problems.join('\n'), /relay "emitAll" never dispatches/);
     },
   );
 
   it(
     'Scenario: Given a threatlint literal compared with ===, used as the right operand of a + ' +
-      'or with a longer left text, when scanned, then each is reported, and only the bare ' +
-      'prefix as the left operand of a + is left to the concatenation problem',
+      'or as the left operand of a + (the bare prefix or a longer text), when scanned, then each ' +
+      'is reported once: a left operand of a + only by the concatenation problem',
     () => {
       const scan = only(
         [
@@ -221,9 +240,11 @@ describe('Feature: the scanner finds threatlint dispatch and listen sites on doc
         ].join('\n'),
       );
       const lines = scan.problems.map(problem => problem.split(' ')[0]);
-      assert.deepEqual(lines, ['page.js:1', 'page.js:2', 'page.js:3', 'page.js:4', 'page.js:4']);
+      assert.deepEqual(lines, ['page.js:1', 'page.js:2', 'page.js:3', 'page.js:4']);
       assert.match(scan.problems[0], /threatlint:x in a position that is neither/);
+      assert.match(scan.problems[1], /threatlint:y in a position that is neither/);
       assert.match(scan.problems[2], /dynamic event name by concatenation/);
+      assert.match(scan.problems[3], /dynamic event name by concatenation/);
     },
   );
 

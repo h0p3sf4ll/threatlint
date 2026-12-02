@@ -129,6 +129,8 @@ function scanScript(source, file, { relays = [] } = {}) {
   const defined = new Set();
   // The bubbles flag of each relay whose CustomEvent goes to document.dispatchEvent.
   const relayBubbles = new Map();
+  // The relays a problem already names, so none is also reported as never dispatching.
+  const relaysWithProblems = new Set();
   const relaySites = [];
   const at = node => `${file}:${node.loc.start.line}`;
   walk(tree, (node, ancestors) => {
@@ -159,10 +161,15 @@ function scanScript(source, file, { relays = [] } = {}) {
         parent.arguments[0] === node &&
         isDocument(parent.callee.object);
       const init = readInit(node.arguments[1]);
-      if (!onDocument) problems.push(`${at(node)} relay "${relay}" dispatches not on document`);
-      else if (init.problem)
+      if (!onDocument) {
+        problems.push(`${at(node)} relay "${relay}" dispatches not on document`);
+        relaysWithProblems.add(relay);
+      } else if (init.problem) {
         problems.push(`${at(node)} relay "${relay}" dispatches, but ${init.problem}`);
-      else relayBubbles.set(relay, init.bubbles);
+        relaysWithProblems.add(relay);
+      } else {
+        relayBubbles.set(relay, init.bubbles);
+      }
       return;
     }
     if (node.type === 'TemplateLiteral' && node.expressions.length > 0) {
@@ -179,13 +186,9 @@ function scanScript(source, file, { relays = [] } = {}) {
     }
     const name = staticText(node);
     if (name === null || !name.startsWith(PREFIX)) return;
-    // The bare prefix before a +: the concatenation problem above already names this line.
-    if (
-      name === PREFIX &&
-      parent?.type === 'BinaryExpression' &&
-      parent.operator === '+' &&
-      parent.left === node
-    ) {
+    // The left operand of a + ('threatlint:' + x, 'threatlint:x-' + y): the concatenation problem
+    // above already names this line.
+    if (parent?.type === 'BinaryExpression' && parent.operator === '+' && parent.left === node) {
       return;
     }
     const grand = ancestors.at(-2);
@@ -234,10 +237,7 @@ function scanScript(source, file, { relays = [] } = {}) {
   for (const relay of relays) {
     if (!defined.has(relay)) {
       problems.push(`${file}: relay "${relay}" is declared in ${CATALOGUE} but not defined`);
-    } else if (
-      !relayBubbles.has(relay) &&
-      !problems.some(text => text.includes(`relay "${relay}"`))
-    ) {
+    } else if (!relayBubbles.has(relay) && !relaysWithProblems.has(relay)) {
       problems.push(`${file}: relay "${relay}" never dispatches a CustomEvent on document`);
     }
   }

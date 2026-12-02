@@ -158,9 +158,10 @@ function textAsMarkup(files) {
 }
 
 /**
- * The kernel's DOMPurify call told to keep iframes and to rename ids (SANITIZE_NAMED_PROPS): the
- * payload's iframe survives as user-content-proof-frame, which no id check would recognise. The
- * anchor is a pattern over the whole forbid list, so it survives Prettier's layout of the array.
+ * The kernel's DOMPurify call with a forbid list of img alone and iframe added: the payload's
+ * iframe survives, renamed user-content-proof-frame by SANITIZE_NAMED_PROPS (which the kernel
+ * already sets), so no id check would recognise it. The anchor is a pattern over the whole forbid
+ * list, so it survives Prettier's layout of the array.
  */
 function keepRenamedFrame(files) {
   return replacedPattern(
@@ -193,6 +194,20 @@ function judgeRawLinkText(files) {
 }
 
 /**
+ * The kernel's link pass keeps every href (DOMPurify's own URI rule still removes javascript:): the
+ * fixtures' plain http link and path on this origin reach the page, which only the scheme check on
+ * untrusted markup (capture.injections) sees.
+ */
+function keepEveryLink(files) {
+  return replaced(
+    files,
+    'ui-kernel.js',
+    "} else if (!(policy.fragmentLinks && href.startsWith('#'))) {",
+    '} else if (href === null) {',
+  );
+}
+
+/**
  * The kernel's class pass keeps every class: the fixtures' class rows (hidden, the sidebar's fixed
  * position, a primary button) reach the page with the class they borrow.
  */
@@ -206,8 +221,9 @@ function keepEveryClass(files) {
 }
 
 /**
- * The kernel's DOMPurify call without SANITIZE_NAMED_PROPS: the fixtures' id row keeps
- * id="detail-footer" as written, and the skill dialog's footer is built inside the Markdown.
+ * The kernel's DOMPurify call without SANITIZE_NAMED_PROPS: the fixtures' id and name rows keep
+ * id="detail-footer" (the skill dialog's footer) and name="provider" (which app.js looks up) as
+ * written; SANITIZE_DOM, still on, removes neither.
  */
 function keepNamesAsWritten(files) {
   return replacedPattern(files, 'ui-kernel.js', /SANITIZE_NAMED_PROPS: true,/, '');
@@ -241,6 +257,45 @@ function keepBrowserHiddenElements(files) {
   return replacedPattern(copy, 'ui-kernel.js', /'color',\s*'bgcolor',/, '');
 }
 
+/**
+ * poller-pager.js deleted while index.html still lists it: the site answers its request with the
+ * page, which the browser refuses, and the scripts that use it fail (what render:check once let
+ * through).
+ */
+function removeScript(files) {
+  text(files, 'poller-pager.js');
+  if (!/<script\s+src="\/poller-pager\.js"/.test(text(files, 'index.html'))) {
+    throw new Error('the self-test anchor is gone from index.html: <script src="/poller-pager.js"');
+  }
+  const copy = new Map(files);
+  copy.delete('poller-pager.js');
+  return copy;
+}
+
+/** A script that throws once it has run: an uncaught error in the page. */
+function throwAtLoad(files) {
+  const copy = new Map(files);
+  copy.set(
+    'app.js',
+    Buffer.from(
+      `${text(files, 'app.js')}\nthrow new Error('render-proof: a script threw at load');\n`,
+    ),
+  );
+  return copy;
+}
+
+/** A script that writes a console error once it has run. */
+function consoleErrorAtLoad(files) {
+  const copy = new Map(files);
+  copy.set(
+    'app.js',
+    Buffer.from(
+      `${text(files, 'app.js')}\nconsole.error('render-proof: a console error at load');\n`,
+    ),
+  );
+  return copy;
+}
+
 /** The page itself sets the flag a payload sets when it runs. */
 function payloadRan(files) {
   const copy = new Map(files);
@@ -263,9 +318,13 @@ module.exports = {
   textAsMarkup,
   keepRenamedFrame,
   judgeRawLinkText,
+  keepEveryLink,
   keepEveryClass,
   keepNamesAsWritten,
   keepHidingAttributes,
   keepBrowserHiddenElements,
+  removeScript,
+  throwAtLoad,
+  consoleErrorAtLoad,
   payloadRan,
 };

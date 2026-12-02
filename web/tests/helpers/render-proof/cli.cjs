@@ -27,10 +27,17 @@
  * --out <folder> (report.json and the screenshots that differ), --budget <seconds> (default 600),
  * --list (print the page names).
  *
+ * Time: --budget is checked before each render, and a watchdog (withBrowser) ends the run 120
+ * seconds past it whatever the page or the browser is doing; Ctrl+C, SIGTERM and SIGHUP end it the
+ * same way. Either ends the browser through its own handle, names the page it was on and exits 1.
+ *
  * The baseline comes only from an explicit commit or folder; when it or the head cannot be read
  * the proof stops and says which (exit 2). Exit 0: same, and no invariant broken. Exit 1: a
  * difference, a broken invariant, a failed self-test, the time budget exceeded, or a browser that
- * did not close through Playwright and had to be ended through its own handle.
+ * did not close through Playwright and had to be ended through its own handle. A broken invariant
+ * (compare.invariantProblems) includes an uncaught error in the page, a script or stylesheet that
+ * did not load, a console error and a CSP violation, each named with its page: render:check
+ * renders the head against itself, so a failure the same on both sides would otherwise pass.
  *
  * Processes: the child-process guard is loaded first, and allows git only when the baseline or the
  * head is a commit (reading one runs git rev-parse, ls-tree and cat-file, never fetch or a
@@ -240,16 +247,45 @@ async function closeOrEnd(browser, end, timeoutMs) {
   }
 }
 
+// The time the last render and the comparison after it may take past --budget, which renderOne
+// checks only before each render: then the watchdog fires.
+const FINISH_MARGIN_S = 120;
+
+/** The watchdog's deadline for a --budget in seconds: the budget plus FINISH_MARGIN_S, in ms. */
+function deadlineFor(budget) {
+  return (budget + FINISH_MARGIN_S) * 1000;
+}
+
+// The signals that end a run: an interrupt (Ctrl+C), a supervisor's SIGTERM, a closed terminal.
+// Playwright's own SIGTERM and SIGHUP handlers only close the browser and never end node.
+const STOP_SIGNALS = Object.freeze(['SIGINT', 'SIGTERM', 'SIGHUP']);
+
+/** The watchdog stopped the run: the deadline passed or a stop signal came. */
+class ProofStopped extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'ProofStopped';
+  }
+}
+
 /**
- * Starts the browser, runs work(browser) and always ends the browser again. Seams for tests:
- * executablePath, processGuard (restrict and open), launch (Playwright's chromium.launch),
- * closeTimeoutMs and stderr. When the work throws, its error reaches the caller even if the close
- * fails too; that close failure is then written to stderr. The browser process is the one the
- * guard saw open after the launch and not before it. A browser still open after Playwright's
- * close, or whose close has not settled within closeTimeoutMs, is ended through its handle and
- * named on the result (endedByHandle, and in
+ * Starts the browser, runs work(browser, progress) and always ends the browser again. Seams for
+ * tests: executablePath, processGuard (restrict and open), launch (Playwright's chromium.launch),
+ * closeTimeoutMs, stderr, deadlineMs (default none) and signals (default process). When the work
+ * throws, its error reaches the caller even if the close fails too; that close failure is then
+ * written to stderr. The browser process is the one the guard saw open after the launch and not
+ * before it. A browser still open after Playwright's close, or whose close has not settled within
+ * closeTimeoutMs, is ended through its handle and named on the result (endedByHandle, and in
  * processes when the result has them); one still open when node exits is ended the same way by an
  * exit listener added before the launch, which also makes the exit code 1.
+ *
+ * The watchdog: a timer started before the launch, and a listener for each of STOP_SIGNALS. When
+ * deadlineMs passes or a signal comes, whatever the page or the browser is doing (a page script
+ * that loops forever after load, a launch that never answers), the browser processes are ended at
+ * once through their own ChildProcess handles (never by a process id, never a tree kill), which
+ * makes every pending Playwright call fail, and withBrowser rejects with a ProofStopped that names
+ * what the run was doing (progress.doing, which the work keeps up to date) and what it ended. The
+ * timer and the listeners are removed again however the run ends.
  */
 async function withBrowser(work, seams = {}) {
   const executablePath = seams.executablePath ?? browserExecutable();
@@ -257,6 +293,9 @@ async function withBrowser(work, seams = {}) {
   const launch = seams.launch ?? (options => require('playwright').chromium.launch(options));
   const closeTimeoutMs = seams.closeTimeoutMs ?? CLOSE_TIMEOUT_MS;
   const stderr = seams.stderr ?? process.stderr;
+  const deadlineMs = seams.deadlineMs ?? Infinity;
+  const signals = seams.signals ?? process;
+  const progress = { doing: 'starting the browser' };
   processes.restrict(browserAllowance(executablePath).allow);
   const before = new Set(processes.open);
   const opened = () => processes.open.filter(child => !before.has(child));
@@ -275,33 +314,87 @@ async function withBrowser(work, seams = {}) {
     process.exitCode = 1;
   };
   process.on('exit', atExit);
+  // The watchdog, armed before the launch so a launch that never answers is covered too.
+  const STOPPED = Symbol('stopped');
+  let stopReason = null;
+  let stopNow;
+  const stopped = new Promise(resolve => {
+    stopNow = resolve;
+  });
+  const stop = reason => {
+    if (stopReason !== null) return;
+    stopReason = reason;
+    stopNow(STOPPED);
+  };
+  const timer = Number.isFinite(deadlineMs)
+    ? setTimeout(stop, deadlineMs, `exceeded its time budget of ${deadlineMs / 1000} s`)
+    : null;
+  const listeners = STOP_SIGNALS.map(signal => [
+    signal,
+    () => stop(`was interrupted by ${signal}`),
+  ]);
+  for (const [signal, listener] of listeners) signals.on(signal, listener);
+  let browser;
   let result;
   try {
-    const browser = await launch({
-      headless: true,
-      executablePath,
-      // Nothing the page could name resolves; every request the page makes is routed in-process.
-      args: ['--host-resolver-rules=MAP * ~NOTFOUND'],
+    const running = Promise.resolve().then(async () => {
+      const launched = await launch({
+        headless: true,
+        executablePath,
+        // Nothing the page could name resolves; every request the page makes is routed in-process.
+        args: ['--host-resolver-rules=MAP * ~NOTFOUND'],
+      });
+      if (stopReason !== null) {
+        // Answered after the watchdog fired: its process is already ended.
+        Promise.resolve()
+          .then(() => launched.close())
+          .catch(() => {});
+        return undefined;
+      }
+      browser = launched;
+      progress.doing = 'running the proof';
+      return work(launched, progress);
     });
+    // A run the watchdog stopped fails later ("Target closed"); that error is not for anyone.
+    running.catch(() => {});
     let workFailed = false;
     let workError;
-    try {
-      result = await work(browser);
-    } catch (error) {
+    const outcome = await Promise.race([
+      running.then(
+        value => ({ value }),
+        error => ({ error }),
+      ),
+      stopped,
+    ]);
+    if (outcome === STOPPED) {
+      const doing = progress.doing;
+      endOpen();
       workFailed = true;
-      workError = error;
-    }
-    try {
-      await closeOrEnd(browser, endOpen, closeTimeoutMs);
-    } catch (closeError) {
-      // The work's own error is the one a developer needs; a close that also failed is told.
-      if (!workFailed) throw closeError;
-      stderr.write(
-        `render-proof: the browser did not close: ${closeError.stack || closeError.message}\n`,
+      workError = new ProofStopped(
+        `the proof ${stopReason} while ${doing}; its browser was ended through its handle: ` +
+          `${ended.join('; ') || 'none was open'}`,
       );
+    } else if ('error' in outcome) {
+      workFailed = true;
+      workError = outcome.error;
+    } else {
+      result = outcome.value;
+    }
+    if (browser) {
+      try {
+        await closeOrEnd(browser, endOpen, closeTimeoutMs);
+      } catch (closeError) {
+        // The work's own error is the one a developer needs; a close that also failed is told.
+        if (!workFailed) throw closeError;
+        stderr.write(
+          `render-proof: the browser did not close: ${closeError.stack || closeError.message}\n`,
+        );
+      }
     }
     if (workFailed) throw workError;
   } finally {
+    if (timer) clearTimeout(timer);
+    for (const [signal, listener] of listeners) signals.off(signal, listener);
     endOpen();
     process.off('exit', atExit);
     if (ended.length && result && typeof result === 'object') {
@@ -322,7 +415,11 @@ function cssTexts(revision) {
 
 const RERENDERS = 4;
 
-function createRenderer(browser, budget) {
+/**
+ * progress: withBrowser's, whose doing names the render or comparison under way, so a run the
+ * watchdog stops says which page it was on.
+ */
+function createRenderer(browser, budget, progress = {}) {
   const started = Date.now();
   const csp = { workbench: site.workbenchCsp(), gateway: site.gatewayCsp() };
   const vendor = site.readVendor();
@@ -332,6 +429,9 @@ function createRenderer(browser, budget) {
     if ((Date.now() - started) / 1000 > budget) {
       throw new Error(`the matrix exceeded its time budget of ${budget} s after ${count} renders`);
     }
+    progress.doing =
+      `rendering ${page.name} @${width}${motion === 'reduce' ? '' : ` motion:${motion}`} ` +
+      `(${revision.label})`;
     const report = await render(browser, {
       revision,
       vendor,
@@ -372,6 +472,7 @@ function createRenderer(browser, budget) {
         if (difference.section !== 'screenshot') continue;
         const a = baseReports.find(report => report.key === difference.key);
         const b = headReports.find(report => report.key === difference.key);
+        progress.doing = `measuring the screenshot difference of ${difference.key}`;
         difference.detail.pixels = await differingPixels(browser, a.png, b.png);
         shots.set(difference.key, { base: a, head: b });
         if (!compare.loneScreenshot(result, difference)) continue;
@@ -446,37 +547,40 @@ async function proof(options) {
   if (schemeProblem) throw new Error(schemeProblem);
   const list = pages.pickPages(pages.allPages(head.files.get('index.html')), options.pages);
   const widths = chooseWidths(options.widths, head);
-  return withBrowser(async browser => {
-    const renderer = createRenderer(browser, options.budget);
-    const baseReports = await renderer.renderAll(base, list, widths, options);
-    const headReports = await renderer.renderAll(head, list, widths, options);
-    const result = await renderer.judge(baseReports, headReports, {
-      allowAssets: options.allowAssets,
-      allowCustomProperties: options.allowCustomProperties,
-    });
-    const problems = compare.invariantProblems(headReports);
-    const markupResult = compare.markupComparison(base.files, head.files);
-    const markupSame = Object.values(markupResult).every(page => page.differences.length === 0);
-    const summary = {
-      base: base.label,
-      head: head.label,
-      vendored: 'marked, DOMPurify and auth0-spa-js come from this checkout for both revisions',
-      renders: renderer.count,
-      seconds: Math.round(renderer.seconds),
-      widths,
-      same: result.same && markupSame,
-      markup: markupResult,
-      notLaidOut: compare.notLaidOut(headReports),
-      differences: result.differences,
-      rasterNoise: result.rasterNoise,
-      invariantProblems: problems,
-      baseInvariantProblems: compare.invariantProblems(baseReports),
-      unrouted: [...new Set(headReports.flatMap(report => report.unrouted))].sort(),
-      processes: summarizeProcesses(),
-    };
-    await writeOut(options.out, summary, result.pairs);
-    return summary;
-  });
+  return withBrowser(
+    async (browser, progress) => {
+      const renderer = createRenderer(browser, options.budget, progress);
+      const baseReports = await renderer.renderAll(base, list, widths, options);
+      const headReports = await renderer.renderAll(head, list, widths, options);
+      const result = await renderer.judge(baseReports, headReports, {
+        allowAssets: options.allowAssets,
+        allowCustomProperties: options.allowCustomProperties,
+      });
+      const problems = compare.invariantProblems(headReports);
+      const markupResult = compare.markupComparison(base.files, head.files);
+      const markupSame = Object.values(markupResult).every(page => page.differences.length === 0);
+      const summary = {
+        base: base.label,
+        head: head.label,
+        vendored: 'marked, DOMPurify and auth0-spa-js come from this checkout for both revisions',
+        renders: renderer.count,
+        seconds: Math.round(renderer.seconds),
+        widths,
+        same: result.same && markupSame,
+        markup: markupResult,
+        notLaidOut: compare.notLaidOut(headReports),
+        differences: result.differences,
+        rasterNoise: result.rasterNoise,
+        invariantProblems: problems,
+        baseInvariantProblems: compare.invariantProblems(baseReports),
+        unrouted: [...new Set(headReports.flatMap(report => report.unrouted))].sort(),
+        processes: summarizeProcesses(),
+      };
+      await writeOut(options.out, summary, result.pairs);
+      return summary;
+    },
+    { deadlineMs: deadlineFor(options.budget) },
+  );
 }
 
 /** One self-test case: renders the mutated head and states whether the proof saw what it must. */
@@ -563,6 +667,37 @@ async function selfTest(renderer, head) {
     ['local #workbench'],
     ({ sections: s }) => has(s, ['assets', 'requests']),
   );
+  const problemNamed = (problems, name, includes) =>
+    problems.some(
+      problem =>
+        problem.problem === name &&
+        (includes === undefined || problem.detail.some(entry => entry.includes(includes))),
+    );
+  await mutated(
+    'a script index.html lists is missing: the page answered for it is seen',
+    mutations.removeScript,
+    ['local #workbench'],
+    ({ problems }) =>
+      problemNamed(
+        problems,
+        'a script or stylesheet did not load (the page was answered instead)',
+        'GET /poller-pager.js',
+      ),
+  );
+  await mutated(
+    'a script throws at load: an uncaught error in the page',
+    mutations.throwAtLoad,
+    ['local #workbench'],
+    ({ problems }) =>
+      problemNamed(problems, 'uncaught error in the page', 'render-proof: a script threw at load'),
+  );
+  await mutated(
+    'a script writes a console error at load: a console error',
+    mutations.consoleErrorAtLoad,
+    ['local #workbench'],
+    ({ problems }) =>
+      problemNamed(problems, 'console error', 'render-proof: a console error at load'),
+  );
   await mutated(
     'an inline style attribute: a CSP violation',
     mutations.addInlineStyle,
@@ -612,7 +747,7 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
-    'Markdown keeps ids and names as written: the id the dialog footer uses is seen',
+    'Markdown keeps ids and names as written: the id the dialog footer uses and the name app.js looks up are seen',
     mutations.keepNamesAsWritten,
     ['local #skills detail'],
     ({ problems }) =>
@@ -620,7 +755,18 @@ async function selfTest(renderer, head) {
         problem =>
           problem.problem === 'untrusted markup rendered' &&
           problem.detail.includes('<p data-proof-row=id id=detail-footer>') &&
-          problem.detail.includes('<a data-proof-row=name name=cookie>') === false,
+          problem.detail.includes('<a data-proof-row=name name=provider>'),
+      ),
+  );
+  await mutated(
+    'Markdown keeps every link: the plain http link and the path on this origin are seen',
+    mutations.keepEveryLink,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          problem.detail.filter(entry => entry === '<a href=http:>').length >= 2,
       ),
   );
   await mutated(
@@ -682,36 +828,39 @@ async function check(options) {
   const head = headRevision(options);
   const schemeProblem = compare.colourSchemeProblem(cssTexts(head));
   const list = pages.pickPages(pages.allPages(head.files.get('index.html')), options.pages);
-  return withBrowser(async browser => {
-    const renderer = createRenderer(browser, options.budget);
-    const test = await selfTest(renderer, head);
-    // Every page twice: settling is deterministic only if the whole matrix renders the same again.
-    // Without the revealed pass, for time: the self-test above renders it twice on four pages.
-    const reports = await renderer.renderAll(head, list, [CHECK_WIDTH], { reveal: false });
-    const again = await renderer.renderAll(head, list, [CHECK_WIDTH], { reveal: false });
-    const twice = await renderer.judge(reports, again);
-    test.cases.push({
-      name: `every page (${list.length}) renders the same twice`,
-      ok: twice.same,
-      detail: twice.differences.slice(0, 5),
-    });
-    const problems = compare.invariantProblems(reports);
-    if (schemeProblem) problems.push({ key: 'stylesheets', problem: schemeProblem });
-    const summary = {
-      head: head.label,
-      renders: renderer.count,
-      seconds: Math.round(renderer.seconds),
-      selfTest: test.cases,
-      rasterNoise: twice.rasterNoise,
-      invariantProblems: problems,
-      pages: reports.map(report => report.key),
-      unrouted: [...new Set(reports.flatMap(report => report.unrouted))].sort(),
-      processes: summarizeProcesses(),
-    };
-    summary.same = test.cases.every(entry => entry.ok) && problems.length === 0;
-    await writeOut(options.out, summary, []);
-    return summary;
-  });
+  return withBrowser(
+    async (browser, progress) => {
+      const renderer = createRenderer(browser, options.budget, progress);
+      const test = await selfTest(renderer, head);
+      // Every page twice: settling is deterministic only if the whole matrix renders the same again.
+      // Without the revealed pass, for time: the self-test above renders it twice on four pages.
+      const reports = await renderer.renderAll(head, list, [CHECK_WIDTH], { reveal: false });
+      const again = await renderer.renderAll(head, list, [CHECK_WIDTH], { reveal: false });
+      const twice = await renderer.judge(reports, again);
+      test.cases.push({
+        name: `every page (${list.length}) renders the same twice`,
+        ok: twice.same,
+        detail: twice.differences.slice(0, 5),
+      });
+      const problems = compare.invariantProblems(reports);
+      if (schemeProblem) problems.push({ key: 'stylesheets', problem: schemeProblem });
+      const summary = {
+        head: head.label,
+        renders: renderer.count,
+        seconds: Math.round(renderer.seconds),
+        selfTest: test.cases,
+        rasterNoise: twice.rasterNoise,
+        invariantProblems: problems,
+        pages: reports.map(report => report.key),
+        unrouted: [...new Set(reports.flatMap(report => report.unrouted))].sort(),
+        processes: summarizeProcesses(),
+      };
+      summary.same = test.cases.every(entry => entry.ok) && problems.length === 0;
+      await writeOut(options.out, summary, []);
+      return summary;
+    },
+    { deadlineMs: deadlineFor(options.budget) },
+  );
 }
 
 function print(summary) {
@@ -725,9 +874,19 @@ function print(summary) {
     }
   }
   for (const difference of summary.differences || []) {
+    const { detail } = difference;
+    if (!Array.isArray(detail?.first)) {
+      lines.push(
+        `  differs: ${difference.key} [${difference.section}] ${JSON.stringify(detail).slice(0, 400)}`,
+      );
+      continue;
+    }
+    // Every difference of the section, one line each, as compare.cjs bounded() lists them.
     lines.push(
-      `  differs: ${difference.key} [${difference.section}] ${JSON.stringify(difference.detail).slice(0, 400)}`,
+      `  differs: ${difference.key} [${difference.section}] ${detail.count} difference(s)`,
     );
+    for (const entry of detail.first) lines.push(`    ${JSON.stringify(entry).slice(0, 400)}`);
+    if (detail.more) lines.push(`    ... and ${detail.more} more`);
   }
   for (const [file, page] of Object.entries(summary.markup || {})) {
     lines.push(
@@ -750,6 +909,9 @@ function print(summary) {
     lines.push(
       `  broken: ${problem.key}: ${problem.problem} ${JSON.stringify(problem.detail ?? '')}`,
     );
+  }
+  if (summary.unrouted?.length) {
+    lines.push(`  unrouted (answered 404 by the site): ${summary.unrouted.join('; ')}`);
   }
   lines.push(`  processes started: ${summary.processes.join('; ') || 'none'}`);
   if (summary.endedByHandle) {
@@ -782,10 +944,16 @@ async function main(argv = process.argv.slice(2)) {
       process.stderr.write(`render-proof: ${error.message}\n`);
       return 2;
     }
-    process.stderr.write(`render-proof: ${error.stack || error.message}\n`);
+    // A run the watchdog stopped says why and where; its stack says nothing more.
+    const text = error instanceof ProofStopped ? error.message : error.stack || error.message;
+    process.stderr.write(`render-proof: ${text}\n`);
     return 1;
   }
 }
+
+// How long node may stay up once main has returned (a handle Playwright left open) before it is
+// made to exit with main's code: the run is over, and nothing it started is still open.
+const EXIT_GRACE_MS = 5000;
 
 module.exports = {
   parseArgs,
@@ -795,11 +963,14 @@ module.exports = {
   withBrowser,
   endByHandle,
   headRevision,
+  deadlineFor,
+  ProofStopped,
   main,
 };
 
 if (require.main === module) {
   main().then(code => {
     process.exitCode = code;
+    setTimeout(() => process.exit(), EXIT_GRACE_MS).unref();
   });
 }

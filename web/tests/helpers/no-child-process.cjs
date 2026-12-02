@@ -11,7 +11,9 @@
  * records; two siblings decide:
  * - shell-words.cjs: the programs a call would run, the commands of a shell string included, and
  *   the shell strings the guard cannot vouch for;
- * - git-policy.cjs: what an allowed git may do and the environment it starts with.
+ * - git-policy.cjs: what an allowed git may do (a git that writes only to a repository in the run's
+ *   temporary folder, outside this checkout; one that reads anywhere) and the environment it starts
+ *   with.
  *
  * Interception. Once loaded the guard sees every way Node starts a process: spawn, exec, execFile
  * and fork through ChildProcess.prototype.spawn, which all four end in, and spawnSync, execSync
@@ -79,13 +81,17 @@
  * every node process the run starts: it adds --require <its absolute path> to NODE_OPTIONS, in
  * process.env and in any env a call passes itself, so spawn('node', ['cli.js']), execFile(
  * process.execPath, ...), a fork given execArgv: [] and a node started by a shell all load it with
- * the default list. It hands such a child the GIT_* values the root started with, in
+ * the default list. It hands such a child a SHA-256 digest of each GIT_* value the root started
+ * with (never the value: GIT_CONFIG_PARAMETERS can hold a credential), in
  * THREATLINT_TEST_PROCESS_GIT_START, so an allowed git there loses only what the run inherited
  * (git-policy.cjs), never a GIT_DIR the test gave the child. It makes a relative --require in
  * process.execArgv absolute, so a fork with another cwd finds its preloads. A guarded child hands
  * the refusals it still holds at exit to the root of the run through the file named in
  * THREATLINT_TEST_PROCESS_REFUSALS, and the root reports them with its own and exits non-zero, even
  * when the code under test ignored the child's exit code; takeRefusals() in the root takes them too.
+ * A process counts as followed only when it finds the refusals file, the temporary folder and the
+ * git start values together, as the guard hands them down; one of them alone (a stale export)
+ * leaves it the root of a run, which drops them all and any permit and owns its refusals file.
  * The one exception is a call whose own env sets THREATLINT_TEST_PROCESS_REFUSALS to 'own-run':
  * that node child is not followed, must load the guard itself and is the root of a run of its own,
  * judged by its exit code. Only the guard's own tests use it, to see how a fresh run behaves.
@@ -105,8 +111,15 @@ const os = require('node:os');
 const path = require('node:path');
 const util = require('node:util');
 const { programName, isAbsoluteEntry } = require('./program-name.cjs');
-const { analyse, programsOf } = require('./shell-words.cjs');
-const { gitProblem, gitEnvProblem, gitEnvChanges, gitStartValues } = require('./git-policy.cjs');
+const { analyse, programsOf, shellExpands } = require('./shell-words.cjs');
+const {
+  gitProblem,
+  gitWriteProblem,
+  gitEnvProblem,
+  gitEnvChanges,
+  gitStartDigests,
+  startEnvironment,
+} = require('./git-policy.cjs');
 
 const REFUSALS_ENV = 'THREATLINT_TEST_PROCESS_REFUSALS';
 // Quoted as NODE_OPTIONS reads it: double quotes, with backslashes escaped.
@@ -147,8 +160,8 @@ const PERMIT_ENV = 'THREATLINT_TEST_PROCESS_ALLOW';
 // The one that carries the real path of the root's temporary folder to them, always the guard's
 // own value, never a call's.
 const TEMP_ENV = 'THREATLINT_TEST_PROCESS_TEMP';
-// The one that carries the GIT_* values the root started with to them (JSON, gitStartValues), the
-// same way: always the guard's own value, never a call's.
+// The one that carries a digest of each GIT_* value the root started with to them (JSON,
+// gitStartDigests; never the values), the same way: always the guard's own value, never a call's.
 const GIT_START_ENV = 'THREATLINT_TEST_PROCESS_GIT_START';
 // A call's env with this value for the refusals variable starts a node child the guard does not
 // follow: it must load the guard itself and is the root of a run of its own (the guard's tests).
@@ -255,11 +268,17 @@ function acceptedPermits(text) {
   }
 }
 
-/** The GIT_* values the root handed down in THREATLINT_TEST_PROCESS_GIT_START (a JSON object). */
+/**
+ * The digests of the GIT_* values the root handed down in THREATLINT_TEST_PROCESS_GIT_START (a
+ * JSON object of name and SHA-256), keeping only string entries.
+ */
 function handedDownGitStart(text) {
   try {
     const values = JSON.parse(text);
-    return values && typeof values === 'object' && !Array.isArray(values) ? values : {};
+    if (!values || typeof values !== 'object' || Array.isArray(values)) return {};
+    return Object.fromEntries(
+      Object.entries(values).filter(([, value]) => typeof value === 'string'),
+    );
   } catch {
     return {};
   }
@@ -405,6 +424,13 @@ function resolveOnPath(name, view, cwd) {
   return null;
 }
 
+/** The working folder a call gives its program as a path (Node takes a string or a file URL). */
+function folderOf(cwd) {
+  if (typeof cwd === 'string' && cwd) return cwd;
+  if (cwd instanceof URL) return require('node:url').fileURLToPath(cwd);
+  return process.cwd();
+}
+
 function commandText(file, args) {
   return [file, ...args].map(String).join(' ');
 }
@@ -443,7 +469,18 @@ function install() {
   const preloaded = require.main === undefined;
   // A parent that started this process as a run of its own (OWN_RUN) did not follow it.
   if (process.env[REFUSALS_ENV] === OWN_RUN) delete process.env[REFUSALS_ENV];
-  const inherited = process.env[REFUSALS_ENV];
+  // Followed only when the root handed its variables down together: the refusals file, the
+  // temporary folder and the git start values. Any of them alone (a stale export in a developer's
+  // shell or a CI job) leaves this process a root, which takes none of them, nor a permit.
+  const followed =
+    Boolean(process.env[REFUSALS_ENV]) &&
+    process.env[TEMP_ENV] !== undefined &&
+    process.env[GIT_START_ENV] !== undefined;
+  if (!followed) {
+    for (const name of [REFUSALS_ENV, TEMP_ENV, GIT_START_ENV, PERMIT_ENV])
+      delete process.env[name];
+  }
+  const inherited = followed ? process.env[REFUSALS_ENV] : undefined;
   // Only the root decides the temporary folder: a process the guard follows takes the root's.
   const handedDown = process.env[TEMP_ENV];
   if (inherited && handedDown !== undefined) {
@@ -475,12 +512,19 @@ function install() {
   // Only the root decides it, from its own environment; a node process the guard follows takes
   // the root's values, handed down in GIT_START_ENV, because its own start environment already
   // holds what the test gave it (a GIT_DIR naming the test's fixture). None handed down: nothing
-  // counts as inherited.
-  const startValues = gitStartValues(
-    envView(inherited ? handedDownGitStart(process.env[GIT_START_ENV]) : process.env).get,
-  );
-  const startEnv = envView(startValues);
-  const gitStartText = JSON.stringify(startValues);
+  // counts as inherited. Only a digest of each value is kept and handed down (gitStartDigests):
+  // GIT_CONFIG_PARAMETERS can hold a credential, and the environment reaches every child.
+  const startDigests = inherited
+    ? handedDownGitStart(process.env[GIT_START_ENV])
+    : gitStartDigests(envView(process.env).get);
+  const startEnv = startEnvironment(startDigests);
+  const gitStartText = JSON.stringify(startDigests);
+  // A variable a call's env sets itself: not empty, and not inherited unchanged from the run's
+  // start (that one is removed from an allowed git's env before it starts).
+  const setByCall = (view, name) => {
+    const value = view.get(name);
+    return value && !startEnv.inherited(name, value) ? value : undefined;
+  };
   if (follow) process.env[GIT_START_ENV] = gitStartText;
   else if (!inherited) delete process.env[GIT_START_ENV];
 
@@ -545,7 +589,16 @@ function install() {
    */
   function verdict(file, args = [], shell = false, env = process.env, cwd = process.cwd()) {
     const list = Array.isArray(args) ? args.map(String) : [];
-    const { commands, problems } = analyse(file, list, shell);
+    const analysis = analyse(file, list, shell);
+    const commands = [...analysis.commands];
+    const problems = [...analysis.problems];
+    // bash runs the file BASH_ENV names before a script: the developer's, when it is exported.
+    if (analysis.shell === 'bash' && envView(env).get('BASH_ENV')) {
+      problems.push("bash with BASH_ENV set, which runs that file (the developer's) first");
+      if (!commands.some(command => command.name === 'bash')) {
+        commands.unshift({ name: 'bash', args: list, direct: !shell });
+      }
+    }
     const programs = commands.map(command => command.name);
     const reasons = [...problems];
     // Only a file started directly can match an absolute entry; a program named inside a shell
@@ -578,7 +631,28 @@ function install() {
         if (entry === undefined || (lookedUp && !stub)) return true;
         let problem = null;
         if (command.name === 'git') {
-          problem = gitProblem(command.args) ?? gitEnvProblem(envView(env), startEnv, command.env);
+          // A git named in a shell string: the NAME=value words in front of it (always set by the
+          // call, they win over the call's env), the names the string sets apart from it, and the
+          // words that shell expands, none of which the guard resolves.
+          const prefix = envView(command.env ?? {});
+          const assigned = envView(Object.fromEntries((command.assigned ?? []).map(n => [n, ''])));
+          const shellOf = command.direct
+            ? undefined
+            : {
+                prefix: name => prefix.get(name),
+                assigned: name => assigned.get(name) !== undefined,
+                expands: word => shellExpands(command.kind, word),
+              };
+          problem =
+            gitProblem(command.args) ??
+            gitEnvProblem(envView(env), startEnv, command.env) ??
+            gitWriteProblem(command.args, {
+              cwd: folderOf(cwd),
+              callValue: name => setByCall(envView(env), name),
+              temporary: temporaryFolder(),
+              checkout: realLocation(REPOSITORY),
+              shell: shellOf,
+            });
         } else if (PYTHON.test(command.name) && !stub) {
           // An interpreter permitted by name, or by a path that is no longer a stub.
           problem = pythonProblem(command.args);
