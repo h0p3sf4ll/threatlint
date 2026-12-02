@@ -1965,6 +1965,37 @@ describe('Feature: the issue inbox counts, filters and offers closure', () => {
     },
   );
 
+  // [the issue's severity, the class of its severity badge]. The badge's text is the severity.
+  const SEVERITY_BADGES = [
+    ['CRITICAL', 'management-severity severity-critical'],
+    ['HIGH', 'management-severity severity-high'],
+    ['MEDIUM', 'management-severity severity-medium'],
+    ['LOW', 'management-severity severity-low'],
+    ['INFO', 'management-severity severity-info'],
+    ['Critical', 'management-severity severity-critical'],
+    ['low hidden', 'management-severity severity-low hidden'],
+    ['Highest', 'management-severity severity-highest'],
+  ];
+  it(
+    'Scenario: Given issues whose severities are each of SEVERITY_BADGES, when the inbox ' +
+      'renders, then each severity badge has exactly the class the table holds and the ' +
+      'severity as its text',
+    async () => {
+      const list = SEVERITY_BADGES.map(([severity], index) =>
+        finding(`SEV-${index}`, { severity }),
+      );
+      const { f } = await inbox(list);
+      const badges = f
+        .$('management-findings')
+        .querySelectorAll('article')
+        .map(row => row.querySelector('.management-severity'));
+      assert.deepEqual(
+        badges.map(badge => [badge.textContent, badge.className]),
+        SEVERITY_BADGES,
+      );
+    },
+  );
+
   it(
     'Scenario: Given the search, tracker and state filters, when each is used, then only the ' +
       'matching rows show, in their saved order',
