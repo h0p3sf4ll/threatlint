@@ -386,9 +386,10 @@ const isEnvWindow = node =>
  * Object.freeze({ ... }) without a fetch. Any other script names it only as
  * window.ThreatlintKernel, reads it once, as const { ... } = window.ThreatlintKernel, the first
  * statement of its own top-level function, and binds no local named fetch. A factory that takes
- * its page as a first parameter named env (app.js's createWorkbench, the workbench-*.js modules)
- * reads it instead as const { ... } = env.window.ThreatlintKernel, the first statement of that
- * factory. Returns { problems, reads } (reads: whether the script uses the kernel).
+ * its page as a first parameter named env and is the argument of the file's IIFE (app.js's
+ * createWorkbench, the workbench-*.js modules) reads it instead as
+ * const { ... } = env.window.ThreatlintKernel, the first statement of that factory. Returns
+ * { problems, reads } (reads: whether the script uses the kernel).
  */
 function kernelRules(file, source) {
   const problems = [];
@@ -463,17 +464,24 @@ function kernelRules(file, source) {
       call.callee === fn &&
       statement?.type === 'ExpressionStatement' &&
       tree.body.includes(statement);
+    // The factory is the argument of the file's own IIFE, (create => ...)(function create(env)),
+    // as app.js and the workbench-*.js modules are written; no other function may bind env.window.
     const factory =
       isEnvWindow(member.object) &&
-      ['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration'].includes(fn?.type) &&
+      ['ArrowFunctionExpression', 'FunctionExpression'].includes(fn?.type) &&
       fn.params[0]?.type === 'Identifier' &&
-      fn.params[0].name === 'env';
+      fn.params[0].name === 'env' &&
+      call?.type === 'CallExpression' &&
+      call.arguments.includes(fn) &&
+      ['ArrowFunctionExpression', 'FunctionExpression'].includes(call.callee.type) &&
+      statement?.type === 'ExpressionStatement' &&
+      tree.body.includes(statement);
     if (!bound || !(topLevel || factory)) {
       problems.push(
         `${file}:${member.loc.start.line} must bind the kernel as const { ... } = ` +
           'window.ThreatlintKernel, the first statement of its own top-level function, or as ' +
-          'const { ... } = env.window.ThreatlintKernel, the first statement of a factory whose ' +
-          'first parameter is env',
+          'const { ... } = env.window.ThreatlintKernel, the first statement of the factory the ' +
+          'file hands its IIFE, whose first parameter is env',
       );
     } else {
       for (const property of declarator.id.properties) {
@@ -534,7 +542,9 @@ describe('Feature: the kernel is one frozen namespace that scripts bind first an
     const strictInside =
       "(() => {\n  'use strict';\n  const { el } = window.ThreatlintKernel;\n})();";
     assert.deepEqual(kernelRules('page.js', strictInside), { problems: [], reads: true });
-    const factory = (params, body) => iife(`  function create(${params}) {\n${body}\n  }`);
+    // A factory as app.js and the workbench-*.js modules write it: the argument of the file's IIFE.
+    const factory = (params, body) =>
+      `'use strict';\n(create => {\n  window.X = create;\n})(function create(${params}) {\n${body}\n});`;
     assert.deepEqual(
       kernelRules(
         'page.js',
@@ -554,6 +564,22 @@ describe('Feature: the kernel is one frozen namespace that scripts bind first an
       [factory('env', '    const { el } = page.window.ThreatlintKernel;'), /other than as/],
       [factory('env', '    const { el } = window.ThreatlintKernel;'), /first statement/],
       [iife('  const { el } = env.window.ThreatlintKernel;'), /first statement/],
+      // A function with an env parameter that is not the argument of the file's IIFE.
+      [
+        iife('  function create(env) {\n    const { el } = env.window.ThreatlintKernel;\n  }'),
+        /first statement/,
+      ],
+      [
+        iife(
+          '  (make => make)(function create(env) {\n' +
+            '    const { el } = env.window.ThreatlintKernel;\n  });',
+        ),
+        /first statement/,
+      ],
+      [
+        "'use strict';\nrun(function create(env) {\n  const { el } = env.window.ThreatlintKernel;\n});",
+        /first statement/,
+      ],
     ]) {
       assert.match(kernelRules('page.js', source).problems.join('\n'), expected, source);
     }

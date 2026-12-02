@@ -375,9 +375,9 @@ returns the parser's normalized href or `''`, and builds nothing.
 
 - A script binds what it uses once, as the first statement of its own
   function: `const { el } = window.ThreatlintKernel;`. A factory that takes
-  its page as a first parameter named `env` (app.js's `createWorkbench`, the
-  `workbench-*.js` modules) binds `env.window.ThreatlintKernel` instead, as
-  its first statement. In app.js that happens only after the profile
+  its page as a first parameter named `env` and is the function the file
+  hands its IIFE (app.js's `createWorkbench`, the `workbench-*.js` modules)
+  binds `env.window.ThreatlintKernel` instead, as its first statement. In app.js that happens only after the profile
   resolves: `boot()` awaits `ThreatlintProfile.ready`, checks that the kernel
   and the shell's modules loaded (the one place the kernel's name is written
   as a string), and only then calls `createWorkbench`. Never the bare
