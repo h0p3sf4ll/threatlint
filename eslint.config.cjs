@@ -147,6 +147,21 @@ module.exports = [
     languageOptions: { globals: { module: 'writable' } },
   },
   {
+    // The Workbench shell modules take every page capability from env or from app.js's shell, so
+    // no-undef proves each module's dependency list: no browser global but window (for its one
+    // registration, which ui-workbench-architecture checks) and CustomEvent, URL and Blob.
+    files: ['web/public/workbench-*.js'],
+    languageOptions: {
+      globals: {
+        ...Object.fromEntries(Object.keys(globals.browser).map(name => [name, 'off'])),
+        window: 'readonly',
+        CustomEvent: 'readonly',
+        URL: 'readonly',
+        Blob: 'readonly',
+      },
+    },
+  },
+  {
     // Node files whose callbacks run in a browser page (Playwright page.evaluate) or a renderer.
     files: [
       'web/tests/**/*-smoke.cjs',
