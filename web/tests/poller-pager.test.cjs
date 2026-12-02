@@ -5,7 +5,7 @@
 
 const assert = require('node:assert/strict');
 const { describe, it } = require('node:test');
-const { loadPublicScript, settle } = require('./helpers/dom.cjs');
+const { loadPublicScript, publicSource, settle } = require('./helpers/dom.cjs');
 const { createPoller, createPager } = require('../public/poller-pager.js');
 
 function deferred() {
@@ -402,6 +402,20 @@ describe('Feature: createPager lets the latest load win', () => {
 });
 
 describe('Feature: poller-pager.js runs as a classic browser script', () => {
+  it('Scenario: Given index.html, when its scripts are read, then /poller-pager.js loads once, deferred, before every page script that polls or pages', () => {
+    const tags = [...publicSource('index.html').matchAll(/<script\b([^>]*)><\/script>/g)].map(
+      match => match[1],
+    );
+    const order = tags.map(attributes => /src="([^"]+)"/.exec(attributes)?.[1]);
+    const own = order.indexOf('/poller-pager.js');
+    assert.ok(own >= 0);
+    assert.equal(order.filter(src => src === '/poller-pager.js').length, 1);
+    assert.match(tags[own], /\sdefer\b/);
+    for (const consumer of ['/operations.js', '/scan-import.js', '/two-shell.js']) {
+      assert.ok(order.indexOf(consumer) > own, `${consumer} loads after /poller-pager.js`);
+    }
+  });
+
   it('Scenario: Given a context with no document, fetch, timers or AbortController, when the file is loaded, then window.ThreatlintPollerPager is frozen and exposes exactly createPoller and createPager', () => {
     const window = {};
     loadPublicScript('poller-pager.js', { window });
