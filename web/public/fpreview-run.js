@@ -713,6 +713,15 @@
       remember(stamped);
       apply(stamped);
     }
+    /** Applies a whole log (restore and replay) without storing it again event by event. */
+    function applyAll(events) {
+      persist = false;
+      try {
+        for (const event of events) apply(event);
+      } finally {
+        persist = true;
+      }
+    }
     /** Shows this browser session's last run on load, before the Workbench is reached. Returns true when shown.
      *  It is not marked interrupted here: the run may still be going, and the server's replay decides. */
     function restore() {
@@ -727,23 +736,13 @@
       if (!Array.isArray(events) || !events.length || events[0]?.type !== 'fp_run_start')
         return false;
       stored = events;
-      persist = false;
-      try {
-        for (const event of events) apply(event);
-      } finally {
-        persist = true;
-      }
+      applyAll(events);
       return true;
     }
     /** Replaces the page's view with the Workbench's authoritative log of the current or last run. */
     function replay(events) {
       if (!Array.isArray(events) || events[0]?.type !== 'fp_run_start') return false;
-      persist = false;
-      try {
-        for (const event of events) apply(event);
-      } finally {
-        persist = true;
-      }
+      applyAll(events);
       // Same bound as live storage: past MAX_STORED, keep only final outcomes and task/run events.
       stored = events.filter(
         (event, index) => index < MAX_STORED || event.done || event.type !== 'avit_item',
