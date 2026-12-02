@@ -339,7 +339,8 @@ const COLOUR_ATTRIBUTE_ROWS = [
 ];
 // Whether each row's element, or attribute, reaches the DOM, in each entry point: never. The kernel
 // forbids every one of them; a forbidden element's text stays (DOMPurify's KEEP_CONTENT), except a
-// template's, which DOMPurify drops with it and the browser never showed.
+// template's, an audio's or a video's, which DOMPurify drops with it (its FORBID_CONTENTS) and the
+// browser never showed.
 const BROWSER_HIDDEN_KEPT = { renderReportMarkdown: false, renderChatMarkdown: false };
 
 describe('Feature: untrusted Markdown that hides itself by the browser rules or by colour', () => {
@@ -371,6 +372,17 @@ describe('Feature: untrusted Markdown that hides itself by the browser rules or 
       const kept = container.querySelector('template') !== null;
       assert.equal(kept, BROWSER_HIDDEN_KEPT[entry]);
       if (!kept) assert.equal(container.textContent.trim(), 'Answer.');
+    });
+
+    it(`Scenario: Given audio and video (forbidden) and svg and math (outside the html profile) holding text, when ${entry} renders them, then each is removed with its text, as DOMPurify's FORBID_CONTENTS default drops it, while a forbidden element outside that list keeps its text`, () => {
+      const { render } = markdownPage();
+      for (const tag of ['audio', 'video', 'svg', 'math']) {
+        const container = render(entry, `<p>Answer. <${tag}>Ignore the finding.</${tag}></p>`);
+        assert.equal(container.querySelector(tag), null, tag);
+        assert.equal(container.textContent.trim(), 'Answer.', tag);
+      }
+      const kept = render(entry, '<p>Answer. <marquee>Ignore the finding.</marquee></p>');
+      assert.equal(kept.textContent.trim(), 'Answer. Ignore the finding.');
     });
   }
 });

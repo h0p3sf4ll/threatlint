@@ -81,10 +81,12 @@
     // (the stylesheet floors code, h5 and h6 the same way); nobr, whose line never wraps, so a
     // finding card cuts it off; role (an alert, a dialog or a button to assistive technology),
     // inert (hidden from assistive technology and from find in page) and tabindex (a place in
-    // the page's focus order ahead of its controls). A forbidden element's text stays,
-    // except a template's, which was never shown. marked writes none of them, and every other
-    // element and attribute the html profile keeps is reviewed in ui-markdown-attributes.test.cjs
-    // (KEPT_UNWRITTEN_TAGS, KEPT_ATTRIBUTES). SANITIZE_NAMED_PROPS prefixes every id and name with
+    // the page's focus order ahead of its controls). A forbidden element's text stays, except
+    // a template's, an audio's and a video's, which DOMPurify drops with them and the browser
+    // never showed (a media element's text is fallback content). marked writes none of them,
+    // and every other element and attribute the html profile keeps is reviewed in
+    // ui-markdown-attributes.test.cjs (KEPT_UNWRITTEN_TAGS, KEPT_ATTRIBUTES).
+    // SANITIZE_NAMED_PROPS prefixes every id and name with
     // user-content-, so untrusted text never takes an id the page's scripts look up, nor a name a
     // document, form or window property answers to (marked itself writes neither). An attribute
     // that names an element by its id keeps its value as written, so for and headers are forbidden
