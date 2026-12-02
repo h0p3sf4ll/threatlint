@@ -83,6 +83,7 @@
       fields: [{ name: 'organization', label: 'Organization', required: true }],
     },
   ];
+  // Not the kernel el: a null value renders as the text null here, where el leaves the node empty.
   const node = (tag, cls, value) => {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -100,6 +101,8 @@
     n.value = value;
     return n;
   }
+  // Not the kernel toast: this one sends error false with a success, which the kernel (sending
+  // error as passed) would turn into undefined, and the threatlint:toast detail is frozen.
   function toast(message, error = false) {
     document.dispatchEvent(new CustomEvent('threatlint:toast', { detail: { message, error } }));
   }
