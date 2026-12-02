@@ -75,12 +75,42 @@ function listen(server, port = 0) {
   return new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
 }
 
-async function freePort() {
+/**
+ * A loopback port nothing listens on, for a worker port that refuses connections: one the system
+ * gave this test and that it closed again.
+ */
+async function closedPort() {
   const reserve = net.createServer();
   await listen(reserve);
   const port = reserve.address().port;
   await new Promise(resolve => reserve.close(resolve));
   return port;
+}
+
+/**
+ * A loopback port that stays bound until the gateway serves it: holder listens on port 0, and
+ * serveOn(server) hands holder's listening handle to server (server.listen(handle)). Reserving a
+ * port, closing it and listening again later let a test file running in parallel take it first
+ * (EADDRINUSE under load). close() releases the port when it was never handed over.
+ */
+async function boundPort() {
+  const holder = net.createServer();
+  await listen(holder);
+  let handedOver = false;
+  return {
+    port: holder.address().port,
+    serveOn: server =>
+      new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(holder, () => {
+          server.off('error', reject);
+          handedOver = true;
+          resolve();
+        });
+      }),
+    close: () =>
+      handedOver ? Promise.resolve() : new Promise(resolve => holder.close(() => resolve())),
+  };
 }
 
 /** Waits until check() is true, polling on real timers, or fails with message after ms. */
@@ -173,7 +203,8 @@ async function startGateway(t, options = {}) {
       if (options.workersClose) await options.workersClose();
     },
   };
-  const port = await freePort();
+  const bound = await boundPort();
+  const { port } = bound;
   // options.https gives the gateway an https origin (HSTS on); requests still go to plain loopback.
   const base = `http://127.0.0.1:${port}`;
   const origin = options.https ? `https://127.0.0.1:${port}` : base;
@@ -182,6 +213,7 @@ async function startGateway(t, options = {}) {
   // Registered before the gateway is built, so a failed build still closes the fake worker.
   t.after(async () => {
     await web?.close().catch(() => {});
+    await bound.close();
     for (const client of wss.clients) client.terminate();
     await new Promise(resolve => wss.close(resolve));
     upstream.closeAllConnections();
@@ -214,7 +246,7 @@ async function startGateway(t, options = {}) {
       return management.fetch(input, init);
     },
   });
-  await listen(web.server, port);
+  await bound.serveOn(web.server);
 
   async function call(route, { cookie, method = 'GET', json, body, headers = {} } = {}) {
     const payload = json === undefined ? body : JSON.stringify(json);
@@ -903,7 +935,7 @@ describe('Feature: the second check after the lease and the proxy failure paths'
   });
 
   it('Scenario: Given a worker port that refuses connections, when a signed-in socket is opened, then the browser gets 502 and the lease is released', async t => {
-    const closed = await freePort();
+    const closed = await closedPort();
     const gateway = await startGateway(t, { lease: worker => ({ ...worker, port: closed }) });
     const alice = await gateway.login('github|alice');
     const response = await gateway.upgrade('/', { Cookie: alice.cookie, Origin: gateway.origin });
@@ -913,7 +945,7 @@ describe('Feature: the second check after the lease and the proxy failure paths'
   });
 
   it('Scenario: Given a worker port that refuses connections, when a signed-in HTTP request is proxied, then it gets 502 "Your Workbench is unavailable. Try again." and the lease is released', async t => {
-    const closed = await freePort();
+    const closed = await closedPort();
     const gateway = await startGateway(t, { lease: worker => ({ ...worker, port: closed }) });
     const alice = await gateway.login('github|alice');
     const response = await gateway.call('/api/agents', { cookie: alice.cookie });
