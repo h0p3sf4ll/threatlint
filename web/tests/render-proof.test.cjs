@@ -913,17 +913,37 @@ describe('Feature: the rendering proof ends its own browser through the handle, 
     assert.deepEqual(result.processes, ['ENDED BY HANDLE chrome-headless-shell (pid 4242)']);
   });
 
-  it('Scenario: Given work that throws and a close that fails when the browser stage ends then the stand-in child is still killed through its handle and the error reaches the caller', async () => {
+  it("Scenario: Given work that throws and a close that fails when the browser stage ends then the stand-in child is still killed through its handle, the work's error reaches the caller and the close failure is written to standard error", async () => {
     const { events, child, seams, exitListeners } = standIns({ closeFails: true });
+    const written = [];
     await assert.rejects(
-      withBrowser(async () => {
-        throw new Error('render failed');
-      }, seams),
-      /Browser\.close failed/,
+      withBrowser(
+        async () => {
+          throw new Error('render failed');
+        },
+        { ...seams, stderr: { write: text => written.push(text) } },
+      ),
+      /render failed/,
     );
     assert.equal(child.killed, true);
     assert.equal(events.at(-1), 'kill SIGKILL');
     assert.equal(process.listenerCount('exit'), exitListeners);
+    assert.equal(written.length, 1);
+    assert.match(written[0], /^render-proof: the browser did not close: .*Browser\.close failed/);
+  });
+
+  it('Scenario: Given work that succeeds and a close that fails when the browser stage ends then the close error reaches the caller and nothing is written to standard error', async () => {
+    const { child, seams } = standIns({ closeFails: true });
+    const written = [];
+    await assert.rejects(
+      withBrowser(async () => ({ processes: [] }), {
+        ...seams,
+        stderr: { write: text => written.push(text) },
+      }),
+      /Browser\.close failed/,
+    );
+    assert.equal(child.killed, true);
+    assert.deepEqual(written, []);
   });
 
   it('Scenario: Given children of every kind when endByHandle runs then each is ended only through its own kill and named by its base name and pid', () => {

@@ -241,8 +241,9 @@ async function closeOrEnd(browser, end, timeoutMs) {
 
 /**
  * Starts the browser, runs work(browser) and always ends the browser again. Seams for tests:
- * executablePath, processGuard (restrict and open), launch (Playwright's chromium.launch) and
- * closeTimeoutMs. The browser process is the one the guard saw open after the launch and not
+ * executablePath, processGuard (restrict and open), launch (Playwright's chromium.launch),
+ * closeTimeoutMs and stderr. When the work throws, its error reaches the caller even if the close
+ * fails too; that close failure is then written to stderr. The browser process is the one the guard saw open after the launch and not
  * before it. A browser still open after Playwright's close, or whose close has not settled within
  * closeTimeoutMs, is ended through its handle and named on the result (endedByHandle, and in
  * processes when the result has them); one still open when node exits is ended the same way by an
@@ -253,6 +254,7 @@ async function withBrowser(work, seams = {}) {
   const processes = seams.processGuard ?? guard();
   const launch = seams.launch ?? (options => require('playwright').chromium.launch(options));
   const closeTimeoutMs = seams.closeTimeoutMs ?? CLOSE_TIMEOUT_MS;
+  const stderr = seams.stderr ?? process.stderr;
   processes.restrict(browserAllowance(executablePath).allow);
   const before = new Set(processes.open);
   const opened = () => processes.open.filter(child => !before.has(child));
@@ -279,11 +281,24 @@ async function withBrowser(work, seams = {}) {
       // Nothing the page could name resolves; every request the page makes is routed in-process.
       args: ['--host-resolver-rules=MAP * ~NOTFOUND'],
     });
+    let workFailed = false;
+    let workError;
     try {
       result = await work(browser);
-    } finally {
-      await closeOrEnd(browser, endOpen, closeTimeoutMs);
+    } catch (error) {
+      workFailed = true;
+      workError = error;
     }
+    try {
+      await closeOrEnd(browser, endOpen, closeTimeoutMs);
+    } catch (closeError) {
+      // The work's own error is the one a developer needs; a close that also failed is told.
+      if (!workFailed) throw closeError;
+      stderr.write(
+        `render-proof: the browser did not close: ${closeError.stack || closeError.message}\n`,
+      );
+    }
+    if (workFailed) throw workError;
   } finally {
     endOpen();
     process.off('exit', atExit);
