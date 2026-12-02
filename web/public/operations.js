@@ -3,34 +3,9 @@
 // Independent of app.js state. The parent owns view navigation and both handoffs.
 (() => {
   const { el, button, checkedPlainHttpsUrl } = window.ThreatlintKernel;
+  const { SOURCE_ERRORS, InputError, status, localError, api, idOf, text, redactText } =
+    window.ThreatlintOperationsShared;
   const $ = id => document.getElementById(id);
-  const SOURCE_ERRORS = {
-    SCM_BRANCH_MOVED:
-      'The branch changed during checkout. Select it again to pin its latest commit; no workspace was opened.',
-    SCM_GIT_NOT_FOUND: 'Git could not be found. Install Git and restart Threatlint.',
-    SCM_GIT_TLS_FAILED:
-      'Git could not verify the source server certificate. Configure the trusted certificate chain for Git and retry.',
-    SCM_GIT_NETWORK_FAILED:
-      'Git could not reach the source server. Check network or proxy access and retry.',
-    SCM_AUTHORIZATION_FAILED:
-      'The source rejected access. Check this account’s repository-read permissions and saved credential.',
-    SCM_TIMEOUT:
-      'The source operation timed out. Check connectivity and retry; large repositories may need more time.',
-    SCM_CONNECTION_NOT_FOUND:
-      'The source session expired or was disconnected. Refresh Connected accounts and select the repository again.',
-    SCM_CREDENTIALS_REFRESHED:
-      'The saved source credentials were refreshed. Refresh Connected accounts and select the repository and branch again.',
-    SCM_SAVED_CREDENTIAL_UNAVAILABLE:
-      'The saved GitHub App credential could not be refreshed. Retry or check GitHub App settings.',
-    SCM_BRANCH_NOT_FOUND:
-      'The selected branch is no longer available. Reload its branch list and select it again.',
-    SCM_CHECKOUT_FAILED:
-      'Git could not complete the checkout. Check repository access, Git configuration, and local disk space.',
-    SCM_INVALID_HOST:
-      'Use the https:// base URL of your Bitbucket Data Center or GitLab Self-Managed server, without credentials, query or fragment.',
-    SCM_PRIVATE_HOST:
-      'This server resolves to a private network address, which this deployment does not allow. Use a publicly reachable URL or the desktop app.',
-  };
   const LIVE_STATES = new Set([
     'pending',
     'queued',
@@ -317,92 +292,12 @@
     graphFrame: null,
     announcedStatus: '',
   };
-
-  class InputError extends Error {
-    constructor(message, field) {
-      super(message);
-      this.field = field;
-    }
-  }
-  function status(id, message, type = '') {
-    const node = $(id);
-    node.textContent = message;
-    node.classList.toggle('error', type === 'error');
-    node.classList.toggle('busy', type === 'busy');
-  }
-  function localError(error, id, fallback) {
-    status(id, error instanceof InputError ? error.message : fallback, 'error');
-    if (error instanceof InputError && error.field) $(error.field)?.focus();
-  }
-  async function api(path, { method = 'GET', body, signal } = {}) {
-    // No credentials in URLs, storage, logs, or error messages. Do not follow a redirect with a secret-bearing body.
-    const response = await (window.ThreatlintProfile?.fetch || fetch)(path, {
-      method,
-      signal,
-      cache: 'no-store',
-      credentials: 'same-origin',
-      redirect: 'error',
-      referrerPolicy: 'no-referrer',
-      headers: {
-        Accept: 'application/json',
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    if (!response.ok) {
-      const error = new Error('The local runner could not complete this operation.');
-      error.status = response.status;
-      const failure = await response.json().catch(() => null);
-      if (Object.hasOwn(SOURCE_ERRORS, failure?.code)) {
-        error.code = failure.code;
-        error.message = SOURCE_ERRORS[failure.code];
-      }
-      throw error;
-    }
-    if (response.status === 204) return null;
-    return response.json();
-  }
-  function idOf(value) {
-    return (typeof value === 'string' || typeof value === 'number') && String(value).length <= 2000
-      ? String(value)
-      : '';
-  }
-  function text(value, fallback = '') {
-    return typeof value === 'string' || typeof value === 'number' ? String(value) : fallback;
-  }
-  // Credential-bearing labels, each a simple pattern so redaction stays readable and fast.
-  const SECRET_LABELS = [
-    /\b(proxy-authorization|authorization)\s*[:=]\s*[^\r\n,}]+/gi,
-    /\b(set-cookie|cookie)\s*[:=]\s*[^\r\n,}]+/gi,
-    /\b(password)\s*[:=]\s*[^\r\n,}]+/gi,
-    /\b(client[_-]?secret)\s*[:=]\s*[^\r\n,}]+/gi,
-    /\b(access[_-]?token|refresh[_-]?token)\s*[:=]\s*[^\r\n,}]+/gi,
-    /\b(api[_-]?key)\s*[:=]\s*[^\r\n,}]+/gi,
-  ];
   const SENSITIVE_KEYS = [
     /auth|cookie|token|password|secret|credential/i,
     /api.?key|storage.?state/i,
     /local.?storage|session.?storage|session.?id/i,
     /headers|body/i,
   ];
-  function redactText(value) {
-    let result = text(value)
-      .slice(0, 32000)
-      .replace(/\b(Bearer|Basic)\s+[\w.~+/=-]+/gi, '$1 [redacted]');
-    for (const pattern of SECRET_LABELS) result = result.replace(pattern, '$1: [redacted]');
-    return result.replace(/https?:\/\/[^\s<>"']+/gi, raw => {
-      try {
-        const url = new URL(raw);
-        url.username = '';
-        url.password = '';
-        url.search = '';
-        url.hash = '';
-        return url.href;
-      } catch {
-        return '[redacted URL]';
-      }
-    });
-  }
   function safeValue(value, depth = 0) {
     if (depth > 10) return '[detail omitted]';
     if (typeof value === 'string') return redactText(value);

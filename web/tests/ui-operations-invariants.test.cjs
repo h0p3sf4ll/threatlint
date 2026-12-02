@@ -454,7 +454,7 @@ describe('Feature: Sources page error catalogue and checkout handoff', () => {
       const routes = fs.readFileSync(path.join(web, 'lib', 'routes', 'sources.cjs'), 'utf8');
       const raised = [...routes.matchAll(/code: '(SCM_[A-Z_]+)'/g)].map(match => match[1]);
       const server = new Set([...Object.keys(SCM_ERRORS), ...raised]);
-      const source = fs.readFileSync(path.join(web, 'public', 'operations.js'), 'utf8');
+      const source = fs.readFileSync(path.join(web, 'public', 'operations-shared.js'), 'utf8');
       const block = /const SOURCE_ERRORS = \{([\s\S]*?)\n {2}\};/.exec(source)[1];
       const client = [...block.matchAll(/^ {4}(SCM_[A-Z_]+):/gm)].map(match => match[1]);
       assert.equal(server.size, 26, 'the 24 catalogue codes and the 2 raised by the routes');
