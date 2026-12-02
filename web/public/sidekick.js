@@ -95,13 +95,6 @@
     wrap.append(t);
     return wrap;
   }
-  function link(href, text) {
-    const a = el('a', '', text || href);
-    a.href = window.ThreatlintProfile?.url?.(href) || href;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    return a;
-  }
 
   // One entry per job still polling. Two jobs can share a container, so each run is its own entry.
   const running = new Set();
