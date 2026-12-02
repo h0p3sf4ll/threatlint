@@ -48,7 +48,10 @@ const SANITIZE_CONFIG = {
     'popovertarget',
     'popovertargetaction',
     'open',
+    'for',
+    'headers',
   ],
+  ALLOW_ARIA_ATTR: false,
   SANITIZE_NAMED_PROPS: true,
 };
 const LINKS = {

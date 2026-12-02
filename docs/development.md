@@ -333,7 +333,9 @@ returns the parser's normalized href or `''`, and builds nothing.
   `popovertarget`, `popovertargetaction` and `open` attributes and the
   `dialog`, `textarea`, `select`, `datalist` and `option` elements (their
   text stays). Every `id` and `name` starts `user-content-` (DOMPurify's
-  `SANITIZE_NAMED_PROPS`), so none takes an id the page's scripts look up.
+  `SANITIZE_NAMED_PROPS`), so none takes an id the page's scripts look up,
+  and nothing names a page element by its id: `for` and `headers` are
+  forbidden and `aria-*` is not allowed (`ALLOW_ARIA_ATTR: false`).
   `web/tests/ui-markdown-attributes.test.cjs` builds its table from the
   stylesheets, so a new rule joins it.
 - Every place a script sets `href` or `src`, opens a window or moves

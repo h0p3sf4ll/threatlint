@@ -462,8 +462,9 @@ const REFERENCE_ROWS = [
     'headers',
   ],
 ];
-// Whether each row's attribute reaches the DOM as written, in each entry point: as it is today.
-const REFERENCE_KEPT = { renderReportMarkdown: true, renderChatMarkdown: true };
+// Whether each row's attribute reaches the DOM as written, in each entry point: never. The kernel
+// forbids for and headers and does not allow aria-* (ALLOW_ARIA_ATTR: false).
+const REFERENCE_KEPT = { renderReportMarkdown: false, renderChatMarkdown: false };
 
 describe('Feature: an attribute in untrusted Markdown that names an element by its id', () => {
   it('Scenario: Given the rows, when index.html is read, then each id they name is really there', () => {

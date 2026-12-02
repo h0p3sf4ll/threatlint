@@ -76,7 +76,10 @@
     // out of its fragment's box or dress it as the application's own control with no class
     // (marked writes none of them). SANITIZE_NAMED_PROPS prefixes every id and name with
     // user-content-, so untrusted text never takes an id the page's scripts look up, nor a name a
-    // document, form or window property answers to (marked itself writes neither).
+    // document, form or window property answers to (marked itself writes neither). An attribute
+    // that names an element by its id keeps its value as written, so for and headers are forbidden
+    // and aria-* is not allowed (ALLOW_ARIA_ATTR): a label for a page control would act on it when
+    // clicked. marked writes none of them.
     container.innerHTML = DOMPurify.sanitize(
       marked.parse(String(text), { gfm: true, breaks: false }),
       {
@@ -108,7 +111,10 @@
           'popovertarget',
           'popovertargetaction',
           'open',
+          'for',
+          'headers',
         ],
+        ALLOW_ARIA_ATTR: false,
         SANITIZE_NAMED_PROPS: true,
       },
     );

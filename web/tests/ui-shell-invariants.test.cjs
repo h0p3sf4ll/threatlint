@@ -88,7 +88,10 @@ const SANITIZE_CONFIG = {
     'popovertarget',
     'popovertargetaction',
     'open',
+    'for',
+    'headers',
   ],
+  ALLOW_ARIA_ATTR: false,
   SANITIZE_NAMED_PROPS: true,
 };
 // What a sanitiser could hand back: anchors of every scheme the shell has to judge.
