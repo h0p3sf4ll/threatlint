@@ -883,8 +883,8 @@ async function collectUnhandledRejections(body) {
 describe('Feature: the Sidekick action history when its load fails', () => {
   it(
     'Scenario: Given /api/sidekick/actions answers 404 "Unknown API route", when the Actions ' +
-      'history is shown, then the history area stays empty and the failure is one unhandled ' +
-      'rejection',
+      'history is shown, then the history area says so as a warning note, as the trends ' +
+      'loader does, and nothing goes unhandled',
     async () => {
       const page = sidekick();
       const previous = page.profile.fetch;
@@ -898,11 +898,26 @@ describe('Feature: the Sidekick action history when its load fails', () => {
       });
       const body = page.body('sk-actions');
       assert.equal(body.children.length, 2, 'the Keep card and the history area');
-      assert.deepEqual(body.children[1].children, []);
       assert.deepEqual(
-        unhandled.map(reason => reason.message),
-        ['Unknown API route'],
+        body.children[1].children.map(item => [item.tagName, item.className, item.textContent]),
+        [['P', 'field-note small fp-status-warn', 'Unknown API route']],
       );
+      assert.deepEqual(unhandled, []);
+    },
+  );
+
+  it(
+    'Scenario: Given the history route fails with a hostile error text, when the Actions ' +
+      'history is shown, then the note shows it as text',
+    async () => {
+      const page = sidekick();
+      const previous = page.profile.fetch;
+      page.profile.fetch = async (url, init) =>
+        url === '/api/sidekick/actions?limit=300'
+          ? response({ error: HOSTILE }, { status: 500 })
+          : previous(url, init);
+      await page.show('sk-actions', root => textIn(root, HOSTILE));
+      assert.equal(descendants(page.body('sk-actions'), item => item.tagName === 'IMG').length, 0);
     },
   );
 });

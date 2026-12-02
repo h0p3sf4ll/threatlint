@@ -264,16 +264,12 @@ describe('Feature: the proof fixtures answer only the profiles they know', () =>
 });
 
 describe('Feature: the proof fixtures answer what the pages load from the Python CLI', () => {
-  it('Scenario: Given every profile when its fixtures are read then the Sidekick history is answered with the actions list and stats sidekick.js reads, so #sk-actions loads instead of failing on a 404', () => {
-    const sidekick = fs.readFileSync(path.join(__dirname, '..', 'public', 'sidekick.js'), 'utf8');
-    assert.match(
-      sidekick,
-      /const \{ actions, stats \} = await api\('\/api\/sidekick\/actions\?limit=300'\)/,
-    );
+  it('Scenario: Given every profile when its fixtures are read then the Sidekick history is answered as an empty history (an actions list, a run count and no oldest entry), so #sk-actions renders the history instead of a failed load', () => {
     for (const profile of fixtures.FIXTURE_PROFILES) {
       const answer = fixtures.forProfile(profile).api['GET /api/sidekick/actions'];
-      assert.ok(Array.isArray(answer.actions), profile);
-      assert.equal(typeof answer.stats.runs, 'number', profile);
+      assert.deepEqual(Object.keys(answer).sort(), ['actions', 'stats'], profile);
+      assert.deepEqual(answer.actions, [], profile);
+      assert.deepEqual(answer.stats, { runs: 0, oldest: null }, profile);
     }
     assert.equal(Object.hasOwn(fixtures.API, 'GET /api/sidekick/actions'), false);
   });

@@ -992,7 +992,14 @@
       '90',
     );
     async function load() {
-      const { actions, stats } = await api('/api/sidekick/actions?limit=300');
+      let history;
+      try {
+        history = await api('/api/sidekick/actions?limit=300');
+      } catch (error) {
+        out.replaceChildren(note(error.message, true));
+        return;
+      }
+      const { actions, stats } = history;
       out.replaceChildren(
         note(
           `${fmt(stats.runs)} actions${stats.oldest ? ` since ${stats.oldest.slice(0, 10)}` : ''}.`,

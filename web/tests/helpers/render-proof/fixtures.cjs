@@ -213,9 +213,8 @@ const API = Object.freeze({
 /**
  * Answers the Workbench takes from the Python CLI (the Sidekick history), which the offline harness
  * never runs, so render-proof.test.cjs cannot compare their keys with it: shaped like the CLI's own
- * answer as ui-management-insights-sidekick-invariants.test.cjs fakes it. Without one the
- * #sk-actions page's load fails with an uncaught rejection (the site answers 404), which the proof
- * reports as an uncaught error in the page.
+ * answer as ui-management-insights-sidekick-invariants.test.cjs fakes it. Without one the site
+ * answers 404 and the #sk-actions page shows that failed load instead of its history.
  */
 const CLI_API = Object.freeze({
   'GET /api/sidekick/actions': { actions: [], stats: { runs: 0, oldest: null } },
