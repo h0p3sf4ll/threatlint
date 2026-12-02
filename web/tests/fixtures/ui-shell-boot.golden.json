@@ -12,16 +12,16 @@
   ],
   "listeners": {
     "button.nav-item:0 click": [
-      ""
+      "<anonymous f51f6297>"
     ],
     "button.nav-item:1 click": [
-      ""
+      "<anonymous f51f6297>"
     ],
     "document threatlint:scanimport-job": [
-      ""
+      "<anonymous 1730127e>"
     ],
     "document threatlint:toast": [
-      ""
+      "<anonymous 81695cb4>"
     ],
     "document threatlint:design-inputs": [
       "updateRunControls"
@@ -30,61 +30,61 @@
       "updateRunControls"
     ],
     "button.workflow-card:0 click": [
-      ""
+      "<anonymous 1b86cf57>"
     ],
     "button.icon-button.close-dialog:0 click": [
-      ""
+      "<anonymous cba65ab8>"
     ],
     "button.icon-button.close-dialog:1 click": [
-      ""
+      "<anonymous cba65ab8>"
     ],
     "#management-connection-dialog click": [
-      ""
+      "<anonymous 311dd1e3>"
     ],
     "#management-ticket-dialog click": [
-      ""
+      "<anonymous 311dd1e3>"
     ],
     "#management-import-dialog click": [
-      ""
+      "<anonymous 311dd1e3>"
     ],
     "#repository-dialog click": [
-      ""
+      "<anonymous 311dd1e3>"
     ],
     "#detail-dialog click": [
-      ""
+      "<anonymous 311dd1e3>"
     ],
     "#report-dialog click": [
-      ""
+      "<anonymous 311dd1e3>"
     ],
     "#fp-action-dialog click": [
-      ""
+      "<anonymous 311dd1e3>"
     ],
     "#scanner-post-dialog click": [
-      ""
+      "<anonymous 311dd1e3>"
     ],
     "#scanimport-snow-dialog click": [
-      ""
+      "<anonymous 311dd1e3>"
     ],
     "#video-dialog click": [
-      ""
+      "<anonymous 311dd1e3>"
     ],
     "#choose-repo click": [
-      ""
+      "<anonymous 17e6d998>"
     ],
     "#repository-dialog close": [
-      ""
+      "<anonymous e7099ade>"
     ],
     "#repository-form submit": [
-      ""
+      "<anonymous 8a890d4f>"
     ],
     "#browse-repository click": [
-      ""
+      "<anonymous e5b8ee83>"
     ],
     "#refresh-sessions click": [
-      ""
+      "<anonymous 842f0ab5>"
     ],
     "#refresh-reports click": [
-      ""
+      "<anonymous a69cc5e9>"
     ],
     "#configure-provider click": [
       "showSettings"
@@ -96,10 +96,10 @@
       "startAvitBatch"
     ],
     "#fpreview-cancel click": [
-      ""
+      "<anonymous 55114220>"
     ],
     "document threatlint:view": [
-      ""
+      "<anonymous dd942252>"
     ],
     "#semgrep-form submit": [
       "saveSemgrep"
@@ -117,55 +117,55 @@
       "removeGithub"
     ],
     "#github-use-app change": [
-      ""
+      "<anonymous e991cab3>"
     ],
     "a:0 click": [
-      ""
+      "<anonymous 3fbb04a4>"
     ],
     "#settings-form submit": [
       "saveSettings"
     ],
     "#api-key input": [
-      ""
+      "<anonymous 11e435b2>"
     ],
     "#model-select change": [
-      ""
+      "<anonymous 3b011776>"
     ],
     "#model-id change": [
-      ""
+      "<anonymous 6afb6954>"
     ],
     "#discover-models click": [
       "discoverModels"
     ],
     "input[name=provider]:0 change": [
-      ""
+      "<anonymous cc0ad714>"
     ],
     "input[name=provider]:1 change": [
-      ""
+      "<anonymous cc0ad714>"
     ],
     "input[name=provider]:2 change": [
-      ""
+      "<anonymous cc0ad714>"
     ],
     "input[name=provider]:3 change": [
-      ""
+      "<anonymous cc0ad714>"
     ],
     "input[name=provider]:4 change": [
-      ""
+      "<anonymous cc0ad714>"
     ],
     "input[name=provider]:5 change": [
-      ""
+      "<anonymous cc0ad714>"
     ],
     "input[name=provider]:6 change": [
-      ""
+      "<anonymous cc0ad714>"
     ],
     "input[name=provider]:7 change": [
-      ""
+      "<anonymous cc0ad714>"
     ],
     "input[name=provider]:8 change": [
-      ""
+      "<anonymous cc0ad714>"
     ],
     "input[name=provider]:9 change": [
-      ""
+      "<anonymous cc0ad714>"
     ],
     "#snow-read-parameters click": [
       "readSnowParameters"
@@ -180,40 +180,40 @@
       "ignoreSemgrepFalsePositive"
     ],
     "#fp-action-form submit": [
-      ""
+      "<anonymous 305d8f1f>"
     ],
     "#fp-semgrep-rule input": [
-      ""
+      "<anonymous 389fdcf7>"
     ],
     "#fp-semgrep-repo input": [
-      ""
+      "<anonymous 389fdcf7>"
     ],
     "#fp-semgrep-path input": [
-      ""
+      "<anonymous 389fdcf7>"
     ],
     "#fp-semgrep-line input": [
-      ""
+      "<anonymous 389fdcf7>"
     ],
     "#fp-semgrep-deployment input": [
-      ""
+      "<anonymous 389fdcf7>"
     ],
     "#model-url input": [
-      ""
+      "<anonymous ffb7ea62>"
     ],
     "#attach-findings click": [
       "chooseFindings"
     ],
     "#findings-file change": [
-      ""
+      "<anonymous 577b5f05>"
     ],
     "#remove-attachment click": [
-      ""
+      "<anonymous 1909cb6b>"
     ],
     "#browse-agents click": [
-      ""
+      "<anonymous 0262fe74>"
     ],
     "#clear-pipeline click": [
-      ""
+      "<anonymous 59bee700>"
     ],
     "#agent-search input": [
       "renderAgents"
@@ -225,13 +225,13 @@
       "renderSkills"
     ],
     "#start-run click": [
-      ""
+      "<anonymous c5489c62>"
     ],
     "#cancel-run click": [
-      ""
+      "<anonymous ed9ba02c>"
     ],
     "#clear-activity click": [
-      ""
+      "<anonymous cfedfd5f>"
     ],
     "#preview-example click": [
       "openExample"
@@ -240,16 +240,16 @@
       "openExample"
     ],
     "#report-tab-full click": [
-      ""
+      "<anonymous 671d9f4c>"
     ],
     "#report-tab-findings click": [
-      ""
+      "<anonymous e7d80656>"
     ],
     "#report-ask click": [
-      ""
+      "<anonymous 90c05d5f>"
     ],
     "#report-attach-review click": [
-      ""
+      "<anonymous 2de99b0b>"
     ],
     "#onboarding-repo click": [
       "chooseRepository"
@@ -264,58 +264,58 @@
       "renderFindings"
     ],
     "document threatlint:workspace": [
-      ""
+      "<anonymous 69ead181>"
     ],
     "document threatlint:runtime-evidence": [
-      ""
+      "<anonymous 0f9cb49a>"
     ],
     "document threatlint:configure-review": [
-      ""
+      "<anonymous 9c859508>"
     ],
     "document threatlint:navigate": [
-      ""
+      "<anonymous efccf0d1>"
     ],
     "document threatlint:review-targets": [
-      ""
+      "<anonymous 109801dd>"
     ],
     "document threatlint:choose-repository": [
-      ""
+      "<anonymous 04b2bc35>"
     ],
     "document threatlint:settings-open": [
-      ""
+      "<anonymous 2b4a0790>"
     ],
     "document threatlint:credentials-loaded": [
-      ""
+      "<anonymous 5164824e>"
     ],
     "#report-resolve-selected click": [
-      ""
+      "<anonymous a985cabc>"
     ],
     "document threatlint:open-report": [
-      ""
+      "<anonymous 83800399>"
     ],
     "document threatlint:asked": [
-      ""
+      "<anonymous 4dcce3a1>"
     ],
     "document threatlint:request-context": [
       "publishContext"
     ],
     "window beforeunload": [
-      ""
+      "<anonymous 8e15a66a>"
     ],
     "document keydown": [
-      ""
+      "<anonymous 81528818>"
     ],
     "socket open": [
-      ""
+      "<anonymous 4f987221>"
     ],
     "socket message": [
-      ""
+      "<anonymous bdfd5031>"
     ],
     "socket close": [
-      ""
+      "<anonymous f35c8616>"
     ],
     "socket error": [
-      ""
+      "<anonymous ae2d0d2a>"
     ]
   }
 }

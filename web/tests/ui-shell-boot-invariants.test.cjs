@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { bootShell } = require('./helpers/shell-fixture.cjs');
+const { bootShell, handlerName } = require('./helpers/shell-fixture.cjs');
 const { scriptsBeforeApp } = require('./helpers/shell-loader.cjs');
 
 const GOLDEN = JSON.parse(
@@ -82,6 +82,35 @@ describe('Feature: the shell boots in a fixed order and opens the runner socket 
       f.sockets[0].open();
       await f.flush();
       assert.deepEqual(f.listeners(), GOLDEN.listeners);
+    },
+  );
+
+  it(
+    'Scenario: Given handlers recorded for the golden, when named, then a named function keeps ' +
+      'its name, two anonymous handlers with different bodies differ, and the same body ' +
+      're-indented and rewrapped with a trailing comma keeps its fingerprint',
+    () => {
+      const show = () => {};
+      assert.equal(
+        handlerName(function wire() {}),
+        'wire',
+      );
+      const open = handlerName(() => show('a'));
+      assert.match(open, /^<anonymous [0-9a-f]{8}>$/);
+      assert.notEqual(
+        handlerName(() => show('b')),
+        open,
+      );
+      // In an array literal, so the function gets no name from a binding.
+      // prettier-ignore
+      const [rewrapped] = [
+        () =>
+          show(
+            'a',
+          ),
+      ];
+      assert.equal(handlerName(rewrapped), open);
+      assert.equal(handlerName(undefined), '');
     },
   );
 
