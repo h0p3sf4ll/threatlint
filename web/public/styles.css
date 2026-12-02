@@ -5355,7 +5355,10 @@
 /*
  * Unlayered from here to the end of the file: the forced hiding utility, the reduced-motion reset,
  * then feature rules. Each beats any rule in @layer app regardless of specificity, and loses to
- * an equally specific rule in login.css, platform.css or controls.css.
+ * an equally specific rule in login.css, platform.css or controls.css. .hidden and [hidden] win
+ * for another reason: their display is !important, which beats every normal declaration in any
+ * sheet or layer. Only an !important display in a layer would beat them, and the exact list of
+ * !important declarations in ui-markup-styles-css-invariants keeps any out of a layer.
  */
 .hidden,
 [hidden] {
