@@ -467,13 +467,15 @@ describe('Feature: a replay or restore that meets a malformed event', () => {
   // The event's own error, thrown while it is applied: the summary's walk over the same malformed
   // value would throw the same message, so the frame tells the two apart. The error comes from the
   // page's realm, so it is no instance of this realm's TypeError.
-  const thrownBy = name => error => {
-    assert.equal(error.name, 'TypeError');
-    assert.equal(error.message, "Cannot read properties of undefined (reading 'length')");
-    const frame = error.stack.split('\n').find(line => line.trim().startsWith('at '));
-    assert.match(frame, new RegExp(`at ${name} `));
-    return true;
-  };
+  const thrownBy =
+    (name, message = "Cannot read properties of undefined (reading 'length')") =>
+    error => {
+      assert.equal(error.name, 'TypeError');
+      assert.equal(error.message, message);
+      const frame = error.stack.split('\n').find(line => /at (apply|summarize) /.test(line));
+      assert.match(frame, new RegExp(`at ${name} `));
+      return true;
+    };
   const later = f => () =>
     f.run.handle({ type: 'avit_item', avit: AVITS[2], stage: 'triage', at: at(9) });
   const storedAgain = f => assert.equal(JSON.parse(f.entries.get(STORE_KEY)).at(-1).avit, AVITS[2]);
@@ -533,6 +535,54 @@ describe('Feature: a replay or restore that meets a malformed event', () => {
       assert.deepEqual(summary(f), expandingStopped);
       later(f)();
       storedAgain(f);
+    },
+  );
+
+  // A task numbered null is applied without error, and only the summary, which reads every
+  // task number as text, fails on it.
+  const nullTask = { type: 'sctask_item', sctask: null, stage: 'reviewing', at: at(2) };
+  const summaryError = thrownBy(
+    'summarize',
+    "Cannot read properties of null (reading 'startsWith')",
+  );
+
+  it(
+    'Scenario: Given a task numbered null early in a long log, when it is replayed, then the ' +
+      "summary's TypeError stops the log at that event, and no later event or trim is applied",
+    () => {
+      // An AVIT event, then enough cheap log lines to pass the log's 3,000-entry trim.
+      const tail = [
+        { type: 'avit_item', avit: AVITS[0], stage: 'triage', at: at(3) },
+        ...Array.from({ length: 3002 }, (_, index) => ({
+          type: 'avit_batch_error',
+          message: `failure ${index}`,
+          at: at(4 + index),
+        })),
+      ];
+      const f = client();
+      assert.throws(() => f.run.replay(copy([opening[0], nullTask, ...tail])), summaryError);
+      assert.equal(
+        f.root.querySelector('.fp-run-log summary').textContent,
+        'Activity log · 2 events',
+      );
+      assert.equal(f.log.dataset.trimmed, undefined);
+      assert.equal(f.root.querySelector(`#avit-${AVITS[0]}`), null, 'no AVIT card was made');
+      assert.equal(f.node('fpreview-run-status').textContent, 'Expanding SCTASKs and ISSTs');
+    },
+  );
+
+  it(
+    'Scenario: Given a log that was trimmed before, when a log stopped by a task numbered null ' +
+      'replaces it, then the trimmed mark stays as it was',
+    () => {
+      const f = client();
+      f.log.dataset.trimmed = '1';
+      assert.throws(() => f.run.replay(copy([opening[0], nullTask])), summaryError);
+      assert.equal(f.log.dataset.trimmed, '1');
+      assert.equal(
+        f.root.querySelector('.fp-run-log summary').textContent,
+        'Activity log · 2 events (oldest hidden)',
+      );
     },
   );
 });
