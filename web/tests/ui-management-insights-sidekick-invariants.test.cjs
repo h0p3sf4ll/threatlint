@@ -7,7 +7,6 @@ const {
   FakeElement,
   createDocument,
   descendants,
-  loadPublicScript,
   loadWithKernel,
   response,
   settle,
@@ -125,7 +124,7 @@ function sidekick({
     console: { warn: (...args) => warns.push(args), log() {}, error: console.error },
   };
   if (withCharts) loadWithKernel('charts.js', globals);
-  loadPublicScript('sidekick.js', globals);
+  loadWithKernel('sidekick.js', globals);
   Object.assign(window, { location });
   const body = view => document.getElementById(`${view}-body`);
   return {

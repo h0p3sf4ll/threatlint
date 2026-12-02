@@ -6,6 +6,7 @@
  * Long-running work is a server job polled for progress (cancellable).
  */
 (() => {
+  const { el, toast: kernelToast } = window.ThreatlintKernel;
   const $ = id => document.getElementById(id);
   const Charts = () => window.ThreatlintCharts;
   const state = {
@@ -20,12 +21,6 @@
     runsOffset: 0,
   };
 
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = String(text);
-    return node;
-  }
   function button(label, className, action) {
     const node = el('button', className || 'button secondary', label);
     node.type = 'button';
@@ -63,7 +58,7 @@
     return el('p', `field-note small ${warn ? 'fp-status-warn' : 'subtle'}`, text);
   }
   function toast(message, error) {
-    document.dispatchEvent(new CustomEvent('threatlint:toast', { detail: { message, error } }));
+    kernelToast(message, error);
     if (error) console.warn(message);
   }
   async function api(url, options = {}) {
