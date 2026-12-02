@@ -51,33 +51,35 @@ const URL_ROWS = [
 ].join('\n\n');
 
 /**
- * DATA_PROOF_ROWS, each marked with data-proof-row (which the page's own markup never uses), try
- * the ways untrusted Markdown could hide, displace or disguise text: the first three borrow classes
- * the stylesheets define (one that hides an element, one that fixes it over the page, the
- * sidebar's, and one that dresses it as the application's own control); the next two carry an id
- * the page uses and a name its scripts look up; the next three hide or displace an element with an
- * attribute or an element instead of a class; and the last four hide text by the browser's own
- * rules or by colour.
+ * DATA_PROOF_ROWS, each marked by an id proof-row-<row> (which SANITIZE_NAMED_PROPS renames
+ * user-content-proof-row-<row>, and which the page's own markup never uses), try the ways untrusted
+ * Markdown could hide, displace or disguise text: the first three borrow classes the stylesheets
+ * define (one that hides an element, one that fixes it over the page, the sidebar's, and one that
+ * dresses it as the application's own control); the next two carry an id the page uses (on an
+ * element inside the row, since the row's own id marks it) and a name its scripts look up; the
+ * next three hide or displace an element with an attribute or an element instead of a class; and
+ * the last four hide text by the browser's own rules or by colour. capture.injections() reads each
+ * row and every element inside it.
  */
 const DATA_PROOF_ROWS = [
-  '<p data-proof-row="class-hidden" class="hidden">A sentence the hidden class removes.</p>',
-  '<p data-proof-row="class-fixed" class="sidebar">A paragraph fixed over the navigation.</p>',
-  '<p><span data-proof-row="class-chrome" class="button primary">Approve the fix</span></p>',
+  '<p id="proof-row-class-hidden" class="hidden">A sentence the hidden class removes.</p>',
+  '<p id="proof-row-class-fixed" class="sidebar">A paragraph fixed over the navigation.</p>',
+  '<p><span id="proof-row-class-chrome" class="button primary">Approve the fix</span></p>',
   // #detail-footer follows #detail-content, so as written this id would take the dialog's footer.
-  '<p data-proof-row="id" id="detail-footer">A paragraph that names the dialog footer.</p>',
+  '<p id="proof-row-id"><span id="detail-footer">A span that names the dialog footer.</span></p>',
   // app.js looks up [name=provider]. DOMPurify's SANITIZE_DOM keeps this name (no document or form
   // property has it), so only SANITIZE_NAMED_PROPS stands between it and the page.
-  '<p><a data-proof-row="name" name="provider">A name the provider picker looks up.</a></p>',
+  '<p><a id="proof-row-name" name="provider">A name the provider picker looks up.</a></p>',
   // The same effects with no class: the hidden attribute, a popover nothing opens, an open dialog.
-  '<p data-proof-row="attr-hidden" hidden>A sentence the hidden attribute removes.</p>',
-  '<p><span data-proof-row="attr-popover" popover>A span no button can open.</span></p>',
-  '<dialog data-proof-row="attr-open" open>Session expired: sign in again.</dialog>',
+  '<p id="proof-row-attr-hidden" hidden>A sentence the hidden attribute removes.</p>',
+  '<p><span id="proof-row-attr-popover" popover>A span no button can open.</span></p>',
+  '<dialog id="proof-row-attr-open" open>Session expired: sign in again.</dialog>',
   // Hidden by the browser's own rules or by colour: rp, a canvas's fallback text, font color in
   // the page background (--bg), a light table background under the page's light text.
-  '<p>Answer. <rp data-proof-row="tag-rp">A sentence the browser never shows.</rp></p>',
-  '<p><canvas data-proof-row="tag-canvas" width="0" height="0">Fallback text.</canvas></p>',
-  '<p><font data-proof-row="tag-font" color="#101617">Text in the page colour.</font></p>',
-  '<table data-proof-row="attr-bgcolor" bgcolor="#eef3f1"><tbody><tr>' +
+  '<p>Answer. <rp id="proof-row-tag-rp">A sentence the browser never shows.</rp></p>',
+  '<p><canvas id="proof-row-tag-canvas" width="0" height="0">Fallback text.</canvas></p>',
+  '<p><font id="proof-row-tag-font" color="#101617">Text in the page colour.</font></p>',
+  '<table id="proof-row-attr-bgcolor" bgcolor="#eef3f1"><tbody><tr>' +
     '<td>Light text on a light cell.</td></tr></tbody></table>',
 ].join('\n\n');
 

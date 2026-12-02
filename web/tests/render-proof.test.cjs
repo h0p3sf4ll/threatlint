@@ -701,7 +701,7 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
-  it("Scenario: Given URL attributes on untrusted markup (inside a data-proof-row or a proof- id) whose parsed scheme is http, data, a path on this origin or unparsable, when injections() reads the page, then each is reported with its scheme, while https, an in-page fragment and the same URLs on the page's own markup are not", () => {
+  it("Scenario: Given URL attributes on untrusted markup (inside a proof- id) whose parsed scheme is http, data, a path on this origin or unparsable, when injections() reads the page, then each is reported with its scheme, while https, an in-page fragment and the same URLs on the page's own markup are not", () => {
     // [tag, attributes, inside markup the fixtures wrote]
     const elements = [
       ['a', { href: 'http://docs.render-proof.test/' }, true],
@@ -746,38 +746,52 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
-  it('Scenario: Given elements the fixtures mark with data-proof-row, when injections() reads the page, then each one that still has a class attribute, an id or a name not prefixed user-content-, or a hidden, popover, open, color or bgcolor attribute, and every element of a tag-* row, is reported with its row and value, and the others are not', () => {
-    const rows = [
-      ['p', { 'data-proof-row': 'class-hidden', class: 'hidden' }],
-      ['span', { 'data-proof-row': 'class-chrome', class: 'button primary' }],
-      ['p', { 'data-proof-row': 'class-fixed' }],
-      ['p', { class: 'hidden' }],
-      ['p', { 'data-proof-row': 'id', id: 'detail-footer' }],
-      ['p', { 'data-proof-row': 'id', id: 'user-content-detail-footer' }],
-      ['a', { 'data-proof-row': 'name', name: 'provider' }],
-      ['p', { 'data-proof-row': 'attr-hidden', hidden: '' }],
-      ['span', { 'data-proof-row': 'attr-popover', popover: 'manual' }],
-      ['dialog', { 'data-proof-row': 'attr-open', open: '' }],
-      ['p', { 'data-proof-row': 'attr-hidden' }],
-      ['p', { hidden: '' }],
-      ['rp', { 'data-proof-row': 'tag-rp' }],
-      ['font', { 'data-proof-row': 'tag-font', color: '#101617' }],
-      ['table', { 'data-proof-row': 'attr-bgcolor', bgcolor: '#eef3f1' }],
-      ['table', { 'data-proof-row': 'attr-bgcolor' }],
-      ['rp', {}],
-      ['font', { color: '#101617' }],
+  it('Scenario: Given rows the fixtures mark with an id proof-row-<row>, renamed user-content- or as written, when injections() reads the page, then each row or element inside it that still has a class attribute, an id (but the row mark) or a name not prefixed user-content-, or a hidden, popover, open, color or bgcolor attribute, and the element of every tag-* row, is reported with its row and value, and the others are not', () => {
+    const descendants = node => node.children.flatMap(child => [child, ...descendants(child)]);
+    const element = (localName, attributes = {}, children = []) => {
+      const node = {
+        localName,
+        children,
+        attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })),
+        getAttribute: name => attributes[name] ?? null,
+        hasAttribute: name => name in attributes,
+        closest: () => null,
+      };
+      node.querySelectorAll = selector => (selector === '*' ? descendants(node) : []);
+      return node;
+    };
+    const row = (localName, name, attributes = {}, children = []) =>
+      element(localName, { id: `user-content-proof-row-${name}`, ...attributes }, children);
+    const top = [
+      row('p', 'class-hidden', { class: 'hidden' }),
+      row('span', 'class-chrome', { class: 'button primary' }),
+      row('p', 'class-fixed'),
+      element('p', { class: 'hidden' }),
+      row('p', 'id', {}, [element('span', { id: 'detail-footer' })]),
+      row('p', 'id', {}, [element('span', { id: 'user-content-detail-footer' })]),
+      // As written (SANITIZE_NAMED_PROPS off): the row is still found, and its mark is not judged.
+      element('p', { id: 'proof-row-id' }, [element('span', { id: 'detail-footer' })]),
+      row('a', 'name', { name: 'provider' }),
+      row('p', 'attr-hidden', { hidden: '' }),
+      row('span', 'attr-popover', { popover: 'manual' }),
+      row('dialog', 'attr-open', { open: '' }),
+      row('p', 'attr-hidden'),
+      element('p', { hidden: '' }),
+      row('rp', 'tag-rp'),
+      row('font', 'tag-font', { color: '#101617' }),
+      row('table', 'attr-bgcolor', { bgcolor: '#eef3f1' }),
+      row('table', 'attr-bgcolor', {}, [element('td', { bgcolor: '#eef3f1' })]),
+      row('table', 'attr-bgcolor'),
+      element('p', { id: 'user-content-proof-frame' }),
+      element('rp'),
+      element('font', { color: '#101617' }),
     ];
-    const nodes = rows.map(([localName, attributes]) => ({
-      localName,
-      attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })),
-      getAttribute: name => attributes[name] ?? null,
-      hasAttribute: name => name in attributes,
-      closest: () => null,
-    }));
+    const nodes = top.flatMap(node => [node, ...descendants(node)]);
+    const marks = ['user-content-proof-row-', 'proof-row-'];
     const document = {
       querySelectorAll: selector =>
-        selector === '[data-proof-row]'
-          ? nodes.filter(node => node.getAttribute('data-proof-row') !== null)
+        selector === marks.map(mark => `[id^="${mark}"]`).join(', ')
+          ? nodes.filter(node => marks.some(mark => node.getAttribute('id')?.startsWith(mark)))
           : selector === '*'
             ? nodes
             : [],
@@ -791,17 +805,19 @@ describe('Feature: the rendering proof compares two revisions section by section
     assert.deepEqual(
       [...result.found],
       [
-        '<p data-proof-row=class-hidden class=hidden>',
-        '<span data-proof-row=class-chrome class=button primary>',
-        '<p data-proof-row=id id=detail-footer>',
-        '<a data-proof-row=name name=provider>',
-        '<p data-proof-row=attr-hidden hidden>',
-        '<span data-proof-row=attr-popover popover>',
-        '<dialog data-proof-row=attr-open open>',
-        '<rp data-proof-row=tag-rp>',
-        '<font data-proof-row=tag-font color>',
-        '<font data-proof-row=tag-font>',
-        '<table data-proof-row=attr-bgcolor bgcolor>',
+        '<p proof-row=class-hidden class=hidden>',
+        '<span proof-row=class-chrome class=button primary>',
+        '<span proof-row=id id=detail-footer>',
+        '<span proof-row=id id=detail-footer>',
+        '<a proof-row=name name=provider>',
+        '<p proof-row=attr-hidden hidden>',
+        '<span proof-row=attr-popover popover>',
+        '<dialog proof-row=attr-open open>',
+        '<rp proof-row=tag-rp>',
+        '<font proof-row=tag-font color>',
+        '<font proof-row=tag-font>',
+        '<table proof-row=attr-bgcolor bgcolor>',
+        '<td proof-row=attr-bgcolor bgcolor>',
       ],
     );
   });

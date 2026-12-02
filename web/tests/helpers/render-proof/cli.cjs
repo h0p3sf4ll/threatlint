@@ -742,7 +742,7 @@ async function selfTest(renderer, head) {
         problem =>
           problem.problem === 'untrusted markup rendered' &&
           ['class-hidden class=hidden', 'class-fixed class=sidebar'].every(row =>
-            problem.detail.some(entry => entry.includes(`data-proof-row=${row}>`)),
+            problem.detail.some(entry => entry.includes(` proof-row=${row}>`)),
           ),
       ),
   );
@@ -754,8 +754,8 @@ async function selfTest(renderer, head) {
       problems.some(
         problem =>
           problem.problem === 'untrusted markup rendered' &&
-          problem.detail.includes('<p data-proof-row=id id=detail-footer>') &&
-          problem.detail.includes('<a data-proof-row=name name=provider>'),
+          problem.detail.includes('<span proof-row=id id=detail-footer>') &&
+          problem.detail.includes('<a proof-row=name name=provider>'),
       ),
   );
   await mutated(
@@ -778,9 +778,9 @@ async function selfTest(renderer, head) {
         problem =>
           problem.problem === 'untrusted markup rendered' &&
           [
-            '<p data-proof-row=attr-hidden hidden>',
-            '<span data-proof-row=attr-popover popover>',
-            '<dialog data-proof-row=attr-open open>',
+            '<p proof-row=attr-hidden hidden>',
+            '<span proof-row=attr-popover popover>',
+            '<dialog proof-row=attr-open open>',
           ].every(entry => problem.detail.includes(entry)),
       ),
   );
@@ -793,10 +793,10 @@ async function selfTest(renderer, head) {
         problem =>
           problem.problem === 'untrusted markup rendered' &&
           [
-            '<rp data-proof-row=tag-rp>',
-            '<canvas data-proof-row=tag-canvas>',
-            '<font data-proof-row=tag-font color>',
-            '<table data-proof-row=attr-bgcolor bgcolor>',
+            '<rp proof-row=tag-rp>',
+            '<canvas proof-row=tag-canvas>',
+            '<font proof-row=tag-font color>',
+            '<table proof-row=attr-bgcolor bgcolor>',
           ].every(entry => problem.detail.includes(entry)),
       ),
   );

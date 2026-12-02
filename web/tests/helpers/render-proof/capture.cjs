@@ -251,14 +251,14 @@ function styles(selectors) {
  * SANITIZE_NAMED_PROPS renames them), any on* attribute, and any URL attribute whose scheme a URL
  * parser reads as javascript: (it strips leading and trailing control characters and spaces and
  * removes every tab and new line first, so the raw text is not enough), any URL attribute on
- * untrusted markup (an element the fixtures wrote, marked by data-proof-row or a proof- id, or
- * one inside it) whose parsed scheme is not https and that is not an in-page # fragment (a path
- * on this origin parses as http), and any class left on an
- * element the fixtures mark with data-proof-row (a stylesheet class borrowed), or an id or a name
- * there that does not start user-content- (one the page or document uses), or a hidden, popover,
- * open, color or bgcolor attribute there (an element hidden or taken out of its box with no
- * class), or any element of a row named tag-* (an element the kernel forbids, which must not reach
- * the page at all). ran is true when a payload executed (it sets window.__proofRan). textMarkers
+ * untrusted markup (an element the fixtures wrote, marked by a proof- id, or one inside it) whose
+ * parsed scheme is not https and that is not an in-page # fragment (a path on this origin parses
+ * as http), and any class left on a row the fixtures mark with an id proof-row-<row> or on an
+ * element inside it (a stylesheet class borrowed), or an id (other than the row's own mark) or a
+ * name there that does not start user-content- (one the page or document uses), or a hidden,
+ * popover, open, color or bgcolor attribute there (an element hidden or taken out of its box with
+ * no class), or the element of a row named tag-* (an element the kernel forbids, which must not
+ * reach the page at all). ran is true when a payload executed (it sets window.__proofRan). textMarkers
  * lists literal payload texts that a text-only field must show as text.
  */
 function injections({ textMarkers, declared }) {
@@ -289,9 +289,9 @@ function injections({ textMarkers, declared }) {
     'background',
     'cite',
   ];
-  // Untrusted markup: an element the fixtures wrote (a data-proof-row, or a proof- id, which
-  // SANITIZE_NAMED_PROPS prefixes user-content-) or one inside it.
-  const UNTRUSTED = '[data-proof-row], [id^="proof-"], [id^="user-content-proof-"]';
+  // Untrusted markup: an element the fixtures wrote (a proof- id, which SANITIZE_NAMED_PROPS
+  // prefixes user-content-) or one inside it.
+  const UNTRUSTED = '[id^="proof-"], [id^="user-content-proof-"]';
   const schemeOf = value => {
     try {
       return new URL(value, document.baseURI).protocol;
@@ -314,22 +314,31 @@ function injections({ textMarkers, declared }) {
       }
     }
   }
-  // The fixtures' data-proof-row rows (which the page's own markup never uses) borrow classes the
-  // stylesheets define: Markdown must keep none of them.
-  for (const element of document.querySelectorAll('[data-proof-row]')) {
-    const row = element.getAttribute('data-proof-row');
-    const kept = element.getAttribute('class');
-    if (kept !== null) found.push(`<${element.localName} data-proof-row=${row} class=${kept}>`);
-    for (const name of ['id', 'name']) {
-      const value = element.getAttribute(name);
-      if (value !== null && !value.startsWith('user-content-'))
-        found.push(`<${element.localName} data-proof-row=${row} ${name}=${value}>`);
+  // The fixtures' rows, each marked by its id proof-row-<row> (user-content-proof-row-<row> once
+  // SANITIZE_NAMED_PROPS renames it; as written when it does not), which the page's own markup
+  // never uses. They borrow classes the stylesheets define, ids and names the page uses, and
+  // attributes and elements that hide text: Markdown must keep none of them, on the row or inside
+  // it. The row's own id is its mark, so it is not judged.
+  const ROW_MARKS = ['user-content-proof-row-', 'proof-row-'];
+  const rows = document.querySelectorAll(ROW_MARKS.map(mark => `[id^="${mark}"]`).join(', '));
+  for (const rowElement of rows) {
+    const id = rowElement.getAttribute('id');
+    const row = id.slice(ROW_MARKS.find(mark => id.startsWith(mark)).length);
+    for (const element of [rowElement, ...rowElement.querySelectorAll('*')]) {
+      const tag = `<${element.localName} proof-row=${row}`;
+      const kept = element.getAttribute('class');
+      if (kept !== null) found.push(`${tag} class=${kept}>`);
+      for (const name of ['id', 'name']) {
+        if (name === 'id' && element === rowElement) continue;
+        const value = element.getAttribute(name);
+        if (value !== null && !value.startsWith('user-content-'))
+          found.push(`${tag} ${name}=${value}>`);
+      }
+      for (const name of ['hidden', 'popover', 'open', 'color', 'bgcolor']) {
+        if (element.hasAttribute(name)) found.push(`${tag} ${name}>`);
+      }
     }
-    for (const name of ['hidden', 'popover', 'open', 'color', 'bgcolor']) {
-      if (element.hasAttribute(name))
-        found.push(`<${element.localName} data-proof-row=${row} ${name}>`);
-    }
-    if (row.startsWith('tag-')) found.push(`<${element.localName} data-proof-row=${row}>`);
+    if (row.startsWith('tag-')) found.push(`<${rowElement.localName} proof-row=${row}>`);
   }
   const text = document.body.textContent;
   const shownAsText = textMarkers.filter(marker => text.includes(marker));

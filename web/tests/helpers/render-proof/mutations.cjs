@@ -223,7 +223,9 @@ function keepEveryClass(files) {
 /**
  * The kernel's DOMPurify call without SANITIZE_NAMED_PROPS: the fixtures' id and name rows keep
  * id="detail-footer" (the skill dialog's footer) and name="provider" (which app.js looks up) as
- * written; SANITIZE_DOM, still on, removes neither.
+ * written; SANITIZE_DOM, still on, removes neither. Every row's own mark keeps its id as written
+ * too (proof-row-<row>, not user-content-proof-row-<row>), and capture.injections() finds a row by
+ * either.
  */
 function keepNamesAsWritten(files) {
   return replacedPattern(files, 'ui-kernel.js', /SANITIZE_NAMED_PROPS: true,/, '');
