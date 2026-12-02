@@ -16,6 +16,7 @@ const {
   loadPublicScript,
   plain,
 } = require('./helpers/dom.cjs');
+const { rowsFor } = require('./helpers/hostile-urls.cjs');
 
 const SANITIZE_CONFIG = {
   USE_PROFILES: { html: true },
@@ -228,6 +229,30 @@ describe('Feature: Markdown has one implementation and two named entry points', 
     assert.equal(reportLinks.fragment.target, '');
     assert.equal(reportLinks.fragment.rel, '');
     assert.equal(chatLinks.fragment.getAttribute('href'), null);
+  });
+
+  it('Scenario: Given an anchor for every row of the hostile-URL table, when rendered for a report and for chat, then each keeps its href exactly where the table says, unchanged, and only a kept https link opens in a new window', () => {
+    const rows = rowsFor('report');
+    const markup = `<p>${rows.map((row, index) => `<a href="${row.value}">row-${index}</a>`).join('')}</p>`;
+    const markdown = libraries();
+    markdown.DOMPurify.sanitize = () => markup;
+    const { document, kernel } = page({ markdown, allowInnerHTML: true });
+    for (const [entry, column] of [
+      ['renderReportMarkdown', 'report'],
+      ['renderChatMarkdown', 'chat'],
+    ]) {
+      const container = document.createElement('div');
+      kernel[entry](container, 'links');
+      const anchors = anchorsOf(container);
+      rows.forEach((row, index) => {
+        const anchor = anchors[`row-${index}`];
+        const label = `${entry}: ${row.name}`;
+        assert.equal(anchor.getAttribute('href'), row[column] ? row.value : null, label);
+        const opens = row[column] && row.value.startsWith('https://');
+        assert.equal(anchor.target, opens ? '_blank' : '', label);
+        assert.equal(anchor.rel, opens ? 'noopener noreferrer' : '', label);
+      });
+    }
   });
 
   it('Scenario: Given the two entry points, when their policies are read, then each is a frozen record that carries its name, so a cache of rendered output can key on it', () => {

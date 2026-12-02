@@ -3,6 +3,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { DetailEvent, createDocument, loadWithKernel, plain, settle } = require('./helpers/dom.cjs');
+const { rowsFor } = require('./helpers/hostile-urls.cjs');
 
 const tracker = (id, provider = 'github-issues', extra = {}) => ({
   id,
@@ -415,6 +416,25 @@ it('enforces viewer controls and keeps automatic ServiceNow out of legacy ticket
   assert.equal(safe.tagName, 'A');
   assert.equal(safe.textContent, '<img src=x>');
   assert.equal(safe.children.length, 0);
+});
+
+describe('Feature: ticket links leave the page only as https without credentials', () => {
+  it('Scenario: Given every row of the hostile-URL table, when safeLink builds the link, then a row the https column accepts becomes a new-window link to that normalized href with the label as text, and every other row is a span holding the label', async () => {
+    const f = await fixture();
+    for (const row of rowsFor('https')) {
+      const built = f.app.safeLink(row.value, '<b>label</b>');
+      assert.equal(built.tagName, row.https ? 'A' : 'SPAN', row.name);
+      assert.equal(built.textContent, '<b>label</b>', row.name);
+      assert.equal(built.children.length, 0, row.name);
+      if (!row.https) {
+        assert.equal(built.hasAttribute('href'), false, row.name);
+        continue;
+      }
+      assert.equal(built.getAttribute('href'), row.https, row.name);
+      assert.equal(built.target, '_blank', row.name);
+      assert.equal(built.rel, 'noopener noreferrer', row.name);
+    }
+  });
 });
 
 it('guides ServiceNow status refresh back to Pull issues and reports global read-only skips once', async () => {
