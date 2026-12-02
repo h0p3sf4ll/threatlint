@@ -44,9 +44,12 @@ the same commit, with the rule for any option of it that starts a program.
 The same table says which subcommands write: a git that changes a repository
 (its working tree, index, refs, configuration or objects) may act only on one
 inside the run's temporary folder and outside your checkout, judged from its
-working folder, `-C`, `--git-dir`, `--work-tree` and a `GIT_DIR` the call
-sets, so a test that loses its `cwd` cannot reset or commit your work; a git
-that only reads may read any repository.
+working folder, `-C`, `--git-dir`, `--work-tree` and a `GIT_DIR` or
+`GIT_WORK_TREE` the call sets (in its env or in front of git in a shell
+string); when only a git directory is named, the working folder counts as the
+work tree, as it does for git. So a test that loses its `cwd` cannot reset or
+commit your work; a `core.worktree` in a repository's own configuration is not
+read. A git that only reads may read any repository.
 git runs with no system or global configuration, no hooks, editor, pager,
 commit signing or signature display, without a `GIT_DIR`, `GIT_WORK_TREE` or
 other repository variable inherited from a git hook, and is refused when an
