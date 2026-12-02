@@ -20,7 +20,9 @@
  *   class except the language-<word> marked writes on the code of a fenced block, so untrusted
  *   text cannot borrow the stylesheets' classes, and every id and name starts user-content-.
  *   No element lies more than MARKDOWN_DEPTH levels below the container: deeper structure becomes
- *   the text of the element at that level. Without marked or DOMPurify the text is shown as text.
+ *   the text of the element at that level. Without marked or DOMPurify, or when either or one of
+ *   the kernel's passes throws, the text is shown as text (a throw also writes one fixed
+ *   console.warn).
  * - checkedHttpsUrl(value) and checkedPlainHttpsUrl(value): the only rules for which value may
  *   become the target of a link that leaves the page. Each returns the URL parser's normalized
  *   href, or '' when it refuses: the first accepts an absolute https URL with no username or
@@ -91,11 +93,27 @@
     }
   }
 
+  // The one sentence written when Markdown cannot be rendered: never the text, never the error's
+  // message, since both can carry what the hostile text put there.
+  const UNRENDERED = 'ThreatLint could not render this Markdown, so it is shown as plain text.';
+
   function renderMarkdown(policy, container, text) {
     if (!window.marked || !window.DOMPurify) {
       container.textContent = text;
       return;
     }
+    // marked overflows its stack on Markdown nested thousands of levels deep ("> " written 6000
+    // times), and the sanitiser or a pass below may throw too. The text is then shown as text,
+    // as without marked, and whatever markup was half written goes with the old children.
+    try {
+      writeMarkdown(policy, container, text);
+    } catch {
+      container.textContent = text;
+      console.warn(UNRENDERED);
+    }
+  }
+
+  function writeMarkdown(policy, container, text) {
     // A fresh configuration object on every call: nothing DOMPurify keeps can be shared. Media
     // elements and the background attribute are forbidden because they request their URLs at
     // load, with no user action. These hide text, take an element out of its fragment's box or

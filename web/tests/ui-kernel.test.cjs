@@ -71,18 +71,26 @@ function libraries() {
   };
 }
 
-/** Loads ui-kernel.js into a fresh page; markdown is { marked, DOMPurify } or nothing. */
+// The one sentence the kernel writes with console.warn when Markdown cannot be rendered.
+const UNRENDERED = 'ThreatLint could not render this Markdown, so it is shown as plain text.';
+
+/**
+ * Loads ui-kernel.js into a fresh page; markdown is { marked, DOMPurify } or nothing. warns holds
+ * the arguments of each console.warn call.
+ */
 function page({ markdown, allowInnerHTML = false } = {}) {
   const document = createDocument({ Element: MarkupElement, allowInnerHTML });
   const window = { ...markdown };
+  const warns = [];
   const context = loadPublicScript('ui-kernel.js', {
     document,
     window,
     URL,
     CustomEvent: DetailEvent,
+    console: { warn: (...args) => warns.push(args) },
     ...markdown,
   });
-  return { document, window, context, kernel: window.ThreatlintKernel };
+  return { document, window, context, warns, kernel: window.ThreatlintKernel };
 }
 
 const anchorsOf = container =>
@@ -269,28 +277,64 @@ describe('Feature: Markdown has one implementation and two named entry points', 
   });
 
   for (const entry of ['renderReportMarkdown', 'renderChatMarkdown']) {
-    it(`Scenario: Given a marked whose parse throws RangeError, or a DOMPurify whose sanitize throws, when ${entry} renders, then the error escapes to its caller`, () => {
-      // Defect, pinned as it is today: "> " repeated 6000 times makes marked overflow its stack,
-      // and the kernel lets the error escape. A stand-in throws: a real overflow's depth differs
-      // by platform and Node version.
-      const parsing = libraries();
-      parsing.marked.parse = () => {
-        throw new RangeError('Maximum call stack size exceeded');
+    // "> " written 6000 times makes marked overflow its stack. A stand-in throws instead: a real
+    // overflow's depth differs by platform and Node version.
+    const FAILURES = {
+      'marked throws RangeError': markdown => {
+        markdown.marked.parse = () => {
+          throw new RangeError('Maximum call stack size exceeded');
+        };
+      },
+      'the sanitizer throws': markdown => {
+        markdown.DOMPurify.sanitize = () => {
+          throw new TypeError('the sanitizer failed on <b>secret</b>');
+        };
+      },
+    };
+
+    it(`Scenario: Given marked or the sanitizer throws, when ${entry} renders, then it returns normally, the container shows the source text as text, and one console.warn carries the fixed sentence and neither the text nor the error`, () => {
+      for (const [given, fail] of Object.entries(FAILURES)) {
+        const markdown = libraries();
+        fail(markdown);
+        const { document, kernel, warns } = page({ markdown, allowInnerHTML: true });
+        const container = document.createElement('div');
+        const source = '> quote with **secret** <b>markup</b>';
+        assert.doesNotThrow(() => kernel[entry](container, source), given);
+        assert.equal(container.textContent, source, given);
+        assert.equal(container.children.length, 0, given);
+        assert.equal(container.innerHTML, '', given);
+        assert.deepEqual(warns, [[UNRENDERED]], given);
+      }
+    });
+
+    it(`Scenario: Given a container that already holds markup from an earlier render, when ${entry} renders Markdown that makes marked or the sanitizer throw, then no markup of either render is left and the new source shows as text`, () => {
+      for (const [given, fail] of Object.entries(FAILURES)) {
+        const markdown = libraries();
+        const { document, kernel, warns } = page({ markdown, allowInnerHTML: true });
+        const container = document.createElement('div');
+        kernel[entry](container, 'links');
+        assert.ok(container.querySelectorAll('a').length > 0, `${given}: the first render wrote`);
+        fail(markdown);
+        kernel[entry](container, 'second');
+        assert.equal(container.children.length, 0, given);
+        assert.equal(container.innerHTML, '', given);
+        assert.equal(container.textContent, 'second', given);
+        assert.deepEqual(warns, [[UNRENDERED]], given);
+      }
+    });
+
+    it(`Scenario: Given one of the kernel's own passes throws after the sanitised write, when ${entry} renders, then the half-written markup is replaced by the source text and one console.warn is written`, () => {
+      const markdown = libraries();
+      const { document, kernel, warns } = page({ markdown, allowInnerHTML: true });
+      const container = document.createElement('div');
+      container.querySelectorAll = () => {
+        throw new Error('a pass failed');
       };
-      const parsed = page({ markdown: parsing, allowInnerHTML: true });
-      assert.throws(
-        () => parsed.kernel[entry](parsed.document.createElement('div'), 'quote'),
-        RangeError,
-      );
-      const sanitizing = libraries();
-      sanitizing.DOMPurify.sanitize = () => {
-        throw new TypeError('the sanitizer failed');
-      };
-      const sanitized = page({ markdown: sanitizing, allowInnerHTML: true });
-      assert.throws(
-        () => sanitized.kernel[entry](sanitized.document.createElement('div'), 'quote'),
-        /the sanitizer failed/,
-      );
+      assert.doesNotThrow(() => kernel[entry](container, 'links'));
+      assert.equal(container.children.length, 0);
+      assert.equal(container.innerHTML, '');
+      assert.equal(container.textContent, 'links');
+      assert.deepEqual(warns, [[UNRENDERED]]);
     });
   }
 
