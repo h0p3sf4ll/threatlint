@@ -12,6 +12,7 @@ const {
   createDocument,
   idsFromIndexHtml,
   loadPublicScript,
+  loadWithKernel,
   plain,
   publicSource,
   response,
@@ -635,7 +636,7 @@ function scannersPage(table = [], settings = { model: 'm' }) {
       batchOptions: () => ({ concurrency: 1 }),
     },
   };
-  loadPublicScript('scanners.js', {
+  loadWithKernel('scanners.js', {
     document,
     window,
     fetch,

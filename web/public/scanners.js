@@ -7,6 +7,7 @@
  * Every write is a separate confirmed request. CSP-safe: DOM nodes and textContent only; values from the tools render as text.
  */
 (() => {
+  const { el, toast } = window.ThreatlintKernel;
   const $ = id => document.getElementById(id);
   const TOOLS = {
     dojo: {
@@ -66,20 +67,11 @@
     saved: {},
   };
 
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = String(text);
-    return node;
-  }
   function button(label, className, action, type = 'button') {
     const node = el('button', className, label);
     node.type = type;
     if (action) node.addEventListener('click', action);
     return node;
-  }
-  function toast(message, error) {
-    document.dispatchEvent(new CustomEvent('threatlint:toast', { detail: { message, error } }));
   }
   async function api(url, options = {}) {
     const response = await (window.ThreatlintProfile?.fetch || fetch)(url, {
