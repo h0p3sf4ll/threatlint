@@ -419,7 +419,12 @@ The Sources and Runtime pages load five scripts in this order, just before
   is missing it starts nothing: one console error names `poller-pager.js`
   or `operations-shared.js` when that is what did not load (the modules that
   read it define nothing), or else each module whose namespace is missing,
-  and both views show one fixed sentence in place of their content. A new
+  and both views show one fixed sentence in place of their content. That
+  console error is operations.js's only one, not the page's: every script
+  that reads the missing file as it loads throws its own load error first
+  (`sources-page.js`, `runtime-scan.js`, `scan-import.js` and `two-shell.js`
+  read `poller-pager.js`; `fpreview-run.js`, three Operations modules and
+  most feature scripts read the kernel). A new
   module goes between `/app.js` and `/operations.js` in index.html and in
   the `loaded` table of `operations.js`; the architecture test compares the
   two.

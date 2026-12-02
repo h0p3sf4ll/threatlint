@@ -444,6 +444,10 @@ describe('Feature: operations.js composes the pages and fails visibly, once, whe
   const MODULES = OPERATIONS_SCRIPTS.slice(0, -1);
   const cases = [
     // [what did not load, the scripts that throw as they load, what the console error names]
+    // operations.js writes one console error; a script that reads the missing file as it loads
+    // throws its own load error first, so the console holds those too. This page loads only the
+    // Operations scripts: in a browser the other readers (scan-import.js and two-shell.js read
+    // poller-pager.js; fpreview-run.js and the feature scripts read the kernel) add theirs.
     ...MODULES.map(file => [file, [], [file]]),
     ['poller-pager.js', ['sources-page.js', 'runtime-scan.js'], ['poller-pager.js']],
     // operations.js reads no kernel (only the scripts that use it may), so it names the
@@ -455,7 +459,10 @@ describe('Feature: operations.js composes the pages and fails visibly, once, whe
     ],
   ];
   for (const [missing, throwers, named] of cases) {
-    it(`Scenario: Given ${missing} did not load, when the Operations scripts run, then one console error names ${named.join(', ')}, nothing is requested, observed or marked ready, and both views hide their content behind one fixed sentence`, async () => {
+    const consoleSays = throwers.length
+      ? `${throwers.join(', ')} throw their own load errors, operations.js writes one console error naming ${named.join(', ')}`
+      : `one console error from operations.js names ${named.join(', ')}`;
+    it(`Scenario: Given ${missing} did not load, when the Operations scripts run, then ${consoleSays}, nothing is requested, observed or marked ready, and both views hide their content behind one fixed sentence`, async () => {
       const page = pageWithout([missing]);
       assert.deepEqual(
         page.thrown.map(([name]) => name),
