@@ -8,6 +8,7 @@ const {
   createDocument,
   descendants,
   loadPublicScript,
+  loadWithKernel,
   response,
   settle,
 } = require('./helpers/dom.cjs');
@@ -123,7 +124,7 @@ function sidekick({
     clearTimeout() {},
     console: { warn: (...args) => warns.push(args), log() {}, error: console.error },
   };
-  if (withCharts) loadPublicScript('charts.js', globals);
+  if (withCharts) loadWithKernel('charts.js', globals);
   loadPublicScript('sidekick.js', globals);
   Object.assign(window, { location });
   const body = view => document.getElementById(`${view}-body`);

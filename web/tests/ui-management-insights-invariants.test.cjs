@@ -12,6 +12,7 @@ const {
   descendants,
   idsFromIndexHtml,
   loadPublicScript,
+  loadWithKernel,
   publicSource,
   response,
   settle,
@@ -495,7 +496,7 @@ function charts() {
     return element;
   };
   const window = { innerWidth: 1000 };
-  loadPublicScript('charts.js', { document, window, console });
+  loadWithKernel('charts.js', { document, window, console });
   const tooltip = document.createElement('div');
   return { document, Charts: window.ThreatlintCharts, tooltip };
 }
