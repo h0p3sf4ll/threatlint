@@ -770,13 +770,40 @@ describe('Feature: the report reader links, filters and hands off findings', () 
       assert.equal(f.node('download-pdf').href, '/api/report/r1/pdf');
       assert.equal(f.node('download-pdf').textContent, '↓ PDF');
       assert.equal(f.node('download-onepager').href, '/api/report/r1/onepager');
-      // Not pinned: whether these links show. openReport passes `!url || report.example` as the
-      // toggle's force, which is undefined for a saved report, so each opening flips them.
       const pager = descendants(f.node('report-findings'), item => item.localName === 'a');
       assert.deepEqual(
         pager.map(link => [link.textContent, link.href]),
         [['↓ One pager (PDF)', '/api/report/r1/onepager?finding=F%201']],
       );
+    },
+  );
+
+  // Whether the reader's download links are hidden after each of three openings of the same saved
+  // report. openReport passes `!url || report.example` as the toggle's force, which is undefined
+  // for a saved report, so each opening flips them, as they are today. The shell fixture builds the
+  // links from index.html's ids without its hidden class, so here the first opening hides them; in
+  // the page, which starts them hidden, the first opening shows them and the second hides them.
+  const DOWNLOADS_HIDDEN = [true, false, true];
+
+  it(
+    'Scenario: Given a saved report with findings, when it is opened three times, then after ' +
+      'each opening its download links are hidden exactly as DOWNLOADS_HIDDEN says',
+    async () => {
+      const finding = { id: 'F 1', title: 'T', severity: 'HIGH', body: 'b' };
+      const f = await openReader({ ...REPORT, findings: [finding] });
+      const hidden = [];
+      for (let opening = 0; opening < 3; opening++) {
+        if (opening) {
+          f.emit('threatlint:open-report', { previewUrl: REPORT.previewUrl });
+          await f.flush();
+        }
+        const links = ['download-md', 'download-pdf', 'download-onepager'].map(id =>
+          f.node(id).classList.contains('hidden'),
+        );
+        assert.equal(new Set(links).size, 1, `the three links agree after opening ${opening + 1}`);
+        hidden.push(links[0]);
+      }
+      assert.deepEqual(hidden, DOWNLOADS_HIDDEN);
     },
   );
 
