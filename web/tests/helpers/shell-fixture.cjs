@@ -167,6 +167,41 @@ function addPageMarkup(document) {
   personal.value = 'personal';
   document.getElementById('ado-auth-mode').append(personal);
   document.getElementById('api-key-label').append(document.createTextNode('API key '));
+  addSelectorBoundControls(document);
+}
+
+/**
+ * A few of each control app.js binds by a selector loop rather than by id, shaped as index.html
+ * has them: two nav items ([data-view]), a view card ([data-go-view]), the close buttons of two
+ * dialogs (.close-dialog) and a Settings section link (.settings-nav a; index.html has none
+ * statically, unified-workflows.js appends them). With record, each appears in f.listeners() as
+ * e.g. "button.icon-button.close-dialog:0 click".
+ */
+function addSelectorBoundControls(document) {
+  const nav = document.createElement('nav');
+  for (const view of ['workbench', 'reports']) {
+    const item = document.createElement('button');
+    item.className = 'nav-item';
+    item.setAttribute('data-view', view);
+    nav.append(item);
+  }
+  const card = document.createElement('button');
+  card.className = 'workflow-card';
+  card.type = 'button';
+  card.setAttribute('data-go-view', 'sk-triage');
+  document.body.append(nav, card);
+  for (const id of ['report-dialog', 'fp-action-dialog']) {
+    const close = document.createElement('button');
+    close.className = 'icon-button close-dialog';
+    close.type = 'button';
+    document.getElementById(id).append(close);
+  }
+  const settingsNav = document.createElement('nav');
+  settingsNav.className = 'settings-nav';
+  const link = document.createElement('a');
+  link.setAttribute('href', '#settings-tracker-fixture');
+  settingsNav.append(link);
+  document.body.append(settingsNav);
 }
 
 /**
