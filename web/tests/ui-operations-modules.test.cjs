@@ -430,3 +430,104 @@ describe('Feature: operations.js composes the pages and fails in one place when 
     });
   }
 });
+
+/**
+ * The kernel, poller-pager.js and the Operations scripts run as the page runs them, each in its
+ * turn, except the files in `without`, which stand for files that did not load. A script that
+ * throws while it loads stops only itself, as in a browser: its error is kept in `thrown`. Each
+ * view holds one child that stands for its content.
+ */
+function pageWithout(without) {
+  const document = createDocument({ ids: idsFromIndexHtml() });
+  const requests = [];
+  const observers = [];
+  const errors = [];
+  const thrown = [];
+  const content = {};
+  for (const id of ['view-sources', 'view-runtime']) {
+    content[id] = document.createElement('div');
+    document.getElementById(id).append(content[id]);
+  }
+  const context = {
+    document,
+    window: new EventTarget(),
+    fetch: async url => {
+      requests.push(url);
+      return response([]);
+    },
+    CustomEvent: DetailEvent,
+    URL,
+    URLSearchParams,
+    AbortController,
+    TextEncoder,
+    MutationObserver: class {
+      constructor() {
+        observers.push(this);
+      }
+      observe() {}
+    },
+    requestAnimationFrame: () => 1,
+    setTimeout: () => 0,
+    clearTimeout() {},
+    console: { error: (...items) => errors.push(items.join(' ')) },
+  };
+  for (const name of ['ui-kernel.js', 'poller-pager.js', ...OPERATIONS_SCRIPTS]) {
+    if (without.includes(name)) continue;
+    try {
+      loadPublicScript(name, context);
+    } catch (error) {
+      thrown.push([name, error]);
+    }
+  }
+  return { document, requests, observers, errors, thrown, content };
+}
+
+describe('Feature: what the Sources and Runtime pages do today when a script they read does not load', () => {
+  const NEED_POLLER = ['sources-page.js', 'runtime-scan.js'];
+  const NEED_KERNEL = ['sources-page.js', 'runtime-request.js', 'runtime-scan.js'];
+  for (const [missing, failing] of [
+    ['poller-pager.js', NEED_POLLER],
+    ['ui-kernel.js', NEED_KERNEL],
+  ]) {
+    it(`Scenario: Given ${missing} did not load, when the Operations scripts run, then the scripts that read it throw as they load, operations.js throws one error naming those scripts, nothing is requested, observed or marked ready, and both views keep their content with no notice`, async () => {
+      const page = pageWithout([missing]);
+      const throwers = page.thrown.map(([name]) => name);
+      assert.deepEqual(throwers, [...failing, 'operations.js']);
+      for (const [, error] of page.thrown.slice(0, -1)) assert.equal(error.name, 'TypeError');
+      assert.equal(
+        page.thrown.at(-1)[1].message,
+        `The Sources and Runtime pages did not start. Missing: ${failing.join(', ')}.`,
+      );
+      assert.deepEqual(page.errors, []);
+      page.document.getElementById('scm-refresh-connections').click();
+      await settle(2);
+      assert.deepEqual(page.requests, []);
+      assert.equal(page.observers.length, 0);
+      assert.equal(
+        page.document.getElementById('runtime-scan-form').dataset.operationsReady,
+        undefined,
+      );
+      for (const id of ['view-sources', 'view-runtime']) {
+        const view = page.document.getElementById(id);
+        assert.deepEqual(view.children, [page.content[id]], id);
+        assert.equal(page.content[id].hidden, false, id);
+      }
+    });
+  }
+
+  it('Scenario: Given operations-shared.js did not load, when the Operations scripts run, then nothing throws as it loads, operations.js throws one error naming all four scripts, and both views keep their content with no notice', () => {
+    const page = pageWithout(['operations-shared.js']);
+    assert.deepEqual(
+      page.thrown.map(([name]) => name),
+      ['operations.js'],
+    );
+    assert.equal(
+      page.thrown[0][1].message,
+      'The Sources and Runtime pages did not start. Missing: operations-shared.js, ' +
+        'sources-page.js, runtime-request.js, runtime-scan.js.',
+    );
+    for (const id of ['view-sources', 'view-runtime']) {
+      assert.deepEqual(page.document.getElementById(id).children, [page.content[id]], id);
+    }
+  });
+});

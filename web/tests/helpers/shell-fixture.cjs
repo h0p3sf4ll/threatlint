@@ -221,6 +221,8 @@ function addSelectorBoundControls(document) {
  * the elements of that description (input[name=provider]:0).
  * f.timeline lists every request as "METHOD url" and every socket opened as "WS url", in order.
  * without lists shell modules (workbench-*.js) that stand for files that did not load.
+ * beforeShell(window) runs after the helpers and before the shell modules and app.js, for a test
+ * that stands in for a helper that did not load or a module of another shape.
  * seam loads app.js with `module` defined, so it exports { createWorkbench, boot } (f.workbench),
  * and then calls createWorkbench(context).start() itself instead of letting the page boot.
  */
@@ -348,6 +350,7 @@ async function bootShell(options = {}) {
     without: options.without,
     exports: options.seam === true || options.seam === 'load',
     onShell: page => {
+      options.beforeShell?.(window);
       if (options.localStorageThrows) {
         // A getter on the sandbox object is not seen through the context, so it is defined inside.
         vm.runInContext(

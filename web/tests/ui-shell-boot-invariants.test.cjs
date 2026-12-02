@@ -22,6 +22,14 @@ const SESSIONS = [{ id: 's1', repoPath: '/repos/alpha', reportCount: 0 }];
 const bootReviewer = (options = {}) =>
   bootShell({ record: true, sessions: SESSIONS, lastSession: 's1', ...options });
 
+/** The namespace a shell module registers (workbench-reports.js: ThreatlintWorkbenchReports). */
+const shellNamespace = file =>
+  `ThreatlintWorkbench${/^workbench-([a-z-]+)\.js$/
+    .exec(file)[1]
+    .split('-')
+    .map(part => part[0].toUpperCase() + part.slice(1))
+    .join('')}`;
+
 /** Runs `boot` with unhandled rejections captured instead of failing the process. */
 async function capturingRejections(boot) {
   const reasons = [];
@@ -118,6 +126,51 @@ describe('Feature: the shell stops before any request when its profile or storag
         assert.deepEqual(reasons, []);
         assert.deepEqual(f.timeline, []);
         assert.deepEqual(f.registrations, []);
+      },
+    );
+  }
+
+  it(
+    'Scenario: Given ui-kernel.js did not load, when the page boots, then the status lines stay ' +
+      'empty, nothing is requested, opened or wired, and the boot rejects with a TypeError',
+    async () => {
+      const { f, reasons } = await capturingRejections(() =>
+        bootReviewer({ beforeShell: window => delete window.ThreatlintKernel }),
+      );
+      assert.equal(f.node('connection-status').textContent, '');
+      assert.equal(f.node('run-summary').textContent, '');
+      assert.equal(reasons.length, 1);
+      assert.match(String(reasons[0]), /^TypeError: .*ThreatlintKernel/);
+      assert.deepEqual(f.errors, []);
+      assert.deepEqual(f.timeline, []);
+      assert.deepEqual(f.registrations, []);
+      assert.equal(f.sockets.length, 0);
+    },
+  );
+
+  for (const file of scriptsBeforeApp().filter(name => /^workbench-[a-z-]+\.js$/.test(name))) {
+    it(
+      `Scenario: Given ${file} registered its namespace without its factory, when the page ` +
+        'boots, then the status lines stay empty, nothing is requested, opened or wired, and ' +
+        'the boot rejects with a TypeError naming the factory',
+      async () => {
+        const namespace = shellNamespace(file);
+        const { f, reasons } = await capturingRejections(() =>
+          bootReviewer({
+            without: [file],
+            beforeShell: window => {
+              window[namespace] = Object.freeze({});
+            },
+          }),
+        );
+        assert.equal(f.node('connection-status').textContent, '');
+        assert.equal(f.node('run-summary').textContent, '');
+        assert.equal(reasons.length, 1);
+        assert.match(String(reasons[0]), /^TypeError: .*\.create[A-Z]\w* is not a function$/);
+        assert.deepEqual(f.errors, []);
+        assert.deepEqual(f.timeline, []);
+        assert.deepEqual(f.registrations, []);
+        assert.equal(f.sockets.length, 0);
       },
     );
   }
