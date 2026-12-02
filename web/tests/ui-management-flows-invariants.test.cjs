@@ -482,7 +482,7 @@ describe('Feature: access shapes the Sources entry, the role notices and the pul
 
   for (const [role, permissions, text] of roles) {
     it(
-      `Scenario: Given an ${role}, when access loads, then the Sources entry, the source and ` +
+      `Scenario: Given ${role === 'viewer' ? 'a' : 'an'} ${role}, when access loads, then the Sources entry, the source and ` +
         'role notices, the role label, the viewer class and the pull controls follow the ' +
         'permissions, and each notice is inserted once',
       async () => {
@@ -540,6 +540,264 @@ describe('Feature: access shapes the Sources entry, the role notices and the pul
       assert.equal(
         personal.$('management-access-scope').textContent,
         'This is your personal workspace. You have administrator access.',
+      );
+    },
+  );
+});
+
+describe('Feature: organization members are listed, changed, removed and added', () => {
+  const ACME = { name: 'Acme', slug: 'acme' };
+  const ROLES = ['administrator', 'analyst', 'viewer'];
+  const bob = { subject: 'auth0|bob', displayName: 'Bob', email: 'bob@acme.test', role: 'analyst' };
+  const carol = { userId: 'u-2', email: 'carol@acme.test', role: 'viewer', blocked: true };
+  const access = (members = [bob, carol]) => ({
+    role: 'administrator',
+    permissions: ADMIN,
+    members,
+    roles: ROLES,
+  });
+  const rows = f => f.$('management-members').querySelectorAll('.management-member');
+  const toasts = f => f.events.filter(event => event.name === 'toast').map(event => event.detail);
+
+  it(
+    'Scenario: Given a personal workspace or a member without manageMembers, when access ' +
+      'loads, then only a note is shown',
+    async () => {
+      const personal = page({ access: access() });
+      await personal.ready();
+      assert.equal(personal.$('management-members').children.length, 0);
+      assert.equal(
+        personal.$('management-members-note').textContent,
+        'Your personal workspace belongs to you. Use Workspaces to open an organization.',
+      );
+      const analyst = page({
+        company: ACME,
+        access: { ...access(), role: 'analyst', permissions: ANALYST },
+      });
+      await analyst.ready();
+      assert.equal(analyst.$('management-members').children.length, 0);
+      assert.equal(
+        analyst.$('management-members-note').textContent,
+        'Ask an administrator to change organization access.',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given an active and a blocked member, when the list renders, then each shows ' +
+      'its name, role choice and actions, and the blocked one offers Restore access with a note',
+    async () => {
+      const f = page({ company: ACME, access: access() });
+      await f.ready();
+      assert.match(f.$('management-members-note').textContent, /^All organization members/);
+      assert.equal(f.$('management-members').children[0].textContent, 'Organization members (2)');
+      const [active, blocked] = rows(f);
+      assert.deepEqual(
+        active.querySelectorAll('button').map(item => item.textContent),
+        ['Save role', 'Remove access'],
+      );
+      assert.equal(active.querySelector('select').getAttribute('aria-label'), 'Role for Bob');
+      assert.equal(active.querySelector('select').value, 'analyst');
+      assert.deepEqual(
+        active.querySelector('select').children.map(item => item.value),
+        ROLES,
+      );
+      assert.deepEqual(
+        blocked.querySelectorAll('button').map(item => item.textContent),
+        ['Restore access'],
+      );
+      assert.match(blocked.textContent, /Access removed\. Restore access explicitly/);
+      assert.equal(
+        blocked.querySelector('select').getAttribute('aria-label'),
+        'Role for carol@acme.test',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a member with a subject and one with a user id, when each role is saved, ' +
+      'then the post names the subject or the user id, access reloads and a success toast is sent',
+    async () => {
+      const f = page({
+        company: ACME,
+        access: access(),
+        routes: { '/api/access/members': () => response({ ok: true }) },
+      });
+      await f.ready();
+      const [active] = rows(f);
+      active.querySelector('select').value = 'viewer';
+      let before = f.requests.length;
+      active.querySelectorAll('button')[0].click();
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(
+        plain(f.requests.slice(before).map(({ url, method, body }) => ({ url, method, body }))),
+        [
+          {
+            url: '/api/access/members',
+            method: 'POST',
+            body: { subject: 'auth0|bob', role: 'viewer' },
+          },
+          { url: '/api/access', method: 'GET' },
+        ],
+      );
+      assert.deepEqual(toasts(f), [{ message: 'Member role updated.', error: false }]);
+      before = f.requests.length;
+      rows(f)[1].querySelectorAll('button')[0].click();
+      await until(() => toasts(f).length === 2);
+      assert.deepEqual(plain(f.requests[before].body), { userId: 'u-2', role: 'viewer' });
+    },
+  );
+
+  it(
+    'Scenario: Given a removal that succeeds and one that fails, when each is confirmed, then ' +
+      'the success reloads access with a toast and the failure shows its message and re-enables ' +
+      'the button',
+    async () => {
+      let refuse = false;
+      const f = page({
+        company: ACME,
+        access: access(),
+        routes: {
+          '/api/access/members/auth0%7Cbob': () =>
+            refuse ? response({ error: 'Last administrator.' }, { status: 409 }) : response({}),
+        },
+      });
+      await f.ready();
+      let before = f.requests.length;
+      f.buttons('management-members', 'Remove access')[0].click();
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(f.since(before), ['/api/access/members/auth0%7Cbob', '/api/access']);
+      assert.deepEqual(toasts(f), [{ message: 'Organization access removed.', error: false }]);
+      refuse = true;
+      before = f.requests.length;
+      const remove = f.buttons('management-members', 'Remove access')[0];
+      remove.click();
+      await until(() => f.$('management-access-error').textContent === 'Last administrator.');
+      assert.deepEqual(f.since(before), ['/api/access/members/auth0%7Cbob']);
+      assert.equal(remove.disabled, false);
+      assert.equal(toasts(f).length, 1);
+    },
+  );
+
+  function addForm(f) {
+    const form = f.$('management-members').querySelector('.management-add-member');
+    const [email] = form.querySelectorAll('input');
+    const [choices, role] = form.querySelectorAll('select');
+    const [find, add] = form.querySelectorAll('button');
+    const note = form.querySelectorAll('p').at(-1);
+    return { form, email, choices, role, find, add, note };
+  }
+
+  it(
+    'Scenario: Given an account lookup that is answered after the email changed, when the ' +
+      'answer arrives, then it is ignored and Add stays disabled',
+    async () => {
+      const held = deferred();
+      const f = page({
+        company: ACME,
+        access: access(),
+        routes: {
+          '/api/access/candidates?email=a%40acme.test': () =>
+            held.promise.then(() =>
+              response({ users: [{ subject: 'auth0|a', email: 'a@acme.test' }] }),
+            ),
+        },
+      });
+      await f.ready();
+      const form = addForm(f);
+      assert.equal(form.add.disabled, true);
+      assert.equal(form.role.value, 'analyst');
+      form.email.value = ' a@acme.test ';
+      form.find.click();
+      assert.equal(form.note.textContent, 'Checking sign-in accounts…');
+      form.email.value = 'b@acme.test';
+      form.email.dispatchEvent(new Event('input'));
+      held.resolve();
+      await settle(10);
+      assert.equal(form.choices.hidden, true);
+      assert.equal(form.add.disabled, true);
+      assert.equal(form.note.textContent, '');
+      assert.equal(form.find.disabled, false);
+    },
+  );
+
+  it(
+    'Scenario: Given an email with two sign-in accounts, when one is chosen and added, then Add ' +
+      'unlocks only for a listed account and the post carries its subject and the chosen role',
+    async () => {
+      const users = [
+        { subject: 'auth0|one', displayName: 'One', email: 'one@acme.test', provider: 'Okta' },
+        { subject: 'google|one', email: 'one@acme.test' },
+      ];
+      const f = page({
+        company: ACME,
+        access: access(),
+        routes: {
+          '/api/access/candidates?email=one%40acme.test': () => response({ users }),
+          '/api/access/members': () => response({ ok: true }),
+        },
+      });
+      await f.ready();
+      const form = addForm(f);
+      form.email.value = 'one@acme.test';
+      form.find.click();
+      await until(() => form.choices.hidden === false);
+      assert.deepEqual(
+        form.choices.children.map(item => [item.value, item.textContent]),
+        [
+          ['', 'Choose a sign-in account'],
+          ['auth0|one', 'One · Okta'],
+          ['google|one', 'one@acme.test · SSO'],
+        ],
+      );
+      assert.equal(form.add.disabled, true);
+      assert.equal(
+        form.note.textContent,
+        'Select the account and access level, then add the member.',
+      );
+      form.choices.value = 'google|one';
+      form.choices.dispatchEvent(new Event('change'));
+      assert.equal(form.add.disabled, false);
+      form.role.value = 'viewer';
+      const before = f.requests.length;
+      form.add.click();
+      await until(() => toasts(f).length === 1);
+      assert.deepEqual(plain(f.requests[before].body), { subject: 'google|one', role: 'viewer' });
+      assert.equal(f.requests[before + 1].url, '/api/access');
+      assert.deepEqual(toasts(f), [
+        { message: 'Member added to this organization.', error: false },
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given an email with one account and one with none, when each is looked up, then ' +
+      'the single account is chosen at once and none says to sign in first',
+    async () => {
+      const f = page({
+        company: ACME,
+        access: access(),
+        routes: {
+          '/api/access/candidates?email=solo%40acme.test': () =>
+            response({ users: [{ subject: 'auth0|solo', email: 'solo@acme.test' }] }),
+          '/api/access/candidates?email=nobody%40acme.test': () => response({ users: [] }),
+        },
+      });
+      await f.ready();
+      const form = addForm(f);
+      form.email.value = 'solo@acme.test';
+      form.find.click();
+      await until(() => form.choices.hidden === false);
+      assert.equal(form.choices.value, 'auth0|solo');
+      assert.equal(form.add.disabled, false);
+      form.email.value = 'nobody@acme.test';
+      form.find.click();
+      await until(() => /No sign-in account/.test(form.note.textContent));
+      assert.equal(form.choices.hidden, true);
+      assert.equal(form.add.disabled, true);
+      assert.equal(
+        form.note.textContent,
+        'No sign-in account found. Ask them to sign in to Threatlint first, then try again.',
       );
     },
   );
