@@ -37,17 +37,23 @@ SEVERITY_COLORS = {
     "severity:info": "6b7280",
 }
 
-# The rule of ci/gitlab_mr_comment.py and ci/bitbucket_pr_comment.py; this script runs standalone, so it keeps its
-# own copy.
-_MENTION = re.compile(r"@(?=[A-Za-z0-9_])")
+# The rule of ci/gitlab_mr_comment.py and ci/bitbucket_pr_comment.py, extended to HTML character references; this
+# script runs standalone, so it keeps its own copy (post_pr_comment.py has the same lines).
+# GitHub decodes a reference before it looks for mentions, so an "@" written as one (&#64; &#x40; &commat;, with or
+# without leading zeros, a numeric one also without its semicolon) counts as an "@", and a reference after an "@"
+# may spell the name (@&#97;lice). A numeric reference that runs on into more digits is another character.
+_MENTION = re.compile(
+    r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_&])"
+)
 
 
 def neutralize(markdown):
     """Stop report text from notifying anyone: every "@" before a name gets a zero-width space (@name, @org/team).
 
+    An "@" written as an HTML character reference, or followed by one, gets it too (&#64;name, @&#97;lice).
     Code spans and fences get it too, so a span or fence the report fakes or leaves open cannot shield a mention.
     """
-    return _MENTION.sub("@\u200b", markdown)
+    return _MENTION.sub(lambda match: match.group(0) + "\u200b", markdown)
 
 
 def extract_findings(report_path):

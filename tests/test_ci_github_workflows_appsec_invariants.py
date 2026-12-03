@@ -10,6 +10,7 @@ The scenarios that run step shell are skipped on Windows (the steps target Linux
 local Windows run covers only the text scenarios; the Ubuntu and macOS CI jobs run all of them.
 """
 
+import html
 import importlib.util
 import os
 import re
@@ -440,6 +441,40 @@ def test_given_a_prompted_heading_when_issues_are_extracted_then_fc_and_ts_are_d
 ZERO_WIDTH_SPACE = chr(0x200B)
 FENCE = "`" * 3
 
+# GitHub's Markdown renderer decodes HTML character references, so "&#64;alice" or "@&#97;lice"
+# is drawn as "@alice" and may notify. The rule defuses an at-sign written as a reference, and an
+# at-sign followed by a reference, with the same zero-width space after it. Each row is
+# (text in the report, text filed).
+ENTITY_MENTIONS = [
+    ("&#64;alice", "&#64;" + ZERO_WIDTH_SPACE + "alice"),
+    ("&#064;alice", "&#064;" + ZERO_WIDTH_SPACE + "alice"),
+    ("&#x40;acme/team", "&#x40;" + ZERO_WIDTH_SPACE + "acme/team"),
+    ("&#X0040;acme/team", "&#X0040;" + ZERO_WIDTH_SPACE + "acme/team"),
+    ("&commat;bob", "&commat;" + ZERO_WIDTH_SPACE + "bob"),
+    ("@&#97;lice", "@" + ZERO_WIDTH_SPACE + "&#97;lice"),
+    ("&#64;&#97;lice", "&#64;" + ZERO_WIDTH_SPACE + "&#97;lice"),
+    ("&#64alice", "&#64" + ZERO_WIDTH_SPACE + "alice"),
+    ("`&#64;inline`", "`&#64;" + ZERO_WIDTH_SPACE + "inline`"),
+]
+ENTITY_MENTION_IDS = [
+    "decimal-reference",
+    "decimal-reference-leading-zero",
+    "hex-reference",
+    "hex-reference-upper-x",
+    "named-reference",
+    "reference-after-at-sign",
+    "reference-on-both-sides",
+    "decimal-reference-without-semicolon",
+    "reference-in-code-span",
+]
+# References that do not decode to an at-sign before a name: none of them may change.
+NOT_A_MENTION = "R&amp;D &lt;b&gt; &#169; &#641; &#x40a; &#64; alone, mail&#64;"
+
+
+def _mentions(text):
+    """The at-signs before a name in text, after HTML character references are decoded."""
+    return re.findall(r"@(?=[A-Za-z0-9_])", html.unescape(text))
+
 
 def _filed_issue(monkeypatch, title, body):
     """Run create_issue against a fake gh; return the title and body it would file."""
@@ -474,8 +509,9 @@ def _filed_issue(monkeypatch, title, body):
             f"{FENCE}\nowner = @" + ZERO_WIDTH_SPACE + f"fenced\n{FENCE}",
         ),
         ("mail user@host", "mail user@" + ZERO_WIDTH_SPACE + "host"),
-    ],
-    ids=["at-name", "at-team", "code-span", "code-block", "address"],
+    ]
+    + ENTITY_MENTIONS,
+    ids=["at-name", "at-team", "code-span", "code-block", "address"] + ENTITY_MENTION_IDS,
 )
 def test_given_a_finding_with_a_mention_when_its_issue_is_filed_then_no_mention_survives(
     monkeypatch, text, defused
@@ -487,7 +523,17 @@ def test_given_a_finding_with_a_mention_when_its_issue_is_filed_then_no_mention_
     assert title == f"[HIGH] CR-001: Leak reported by {defused}"
     assert f"\n{defused}\n" in body
     assert f"## CR-001: Leak reported by {defused}\n" in body
-    assert re.search(r"@(?=[A-Za-z0-9_])", title + body) is None
+    assert _mentions(title + body) == []
+
+
+def test_given_html_references_that_spell_no_mention_when_an_issue_is_filed_then_they_are_unchanged(
+    monkeypatch,
+):
+    title, body = _filed_issue(monkeypatch, NOT_A_MENTION, f"Evidence: {NOT_A_MENTION}\n")
+
+    assert title == f"[HIGH] CR-001: {NOT_A_MENTION}"
+    assert body.endswith(f"\n\n---\n\nEvidence: {NOT_A_MENTION}\n")
+    assert ZERO_WIDTH_SPACE not in title + body
 
 
 def test_given_a_finding_without_a_mention_when_its_issue_is_filed_then_the_text_is_unchanged(
@@ -539,7 +585,7 @@ def test_given_a_top_issue_with_a_mention_when_the_pr_summary_is_built_then_no_m
     comment = module.build_comment(module.extract_summary(report), "https://github.test/run/1")
 
     assert f"- **[CR-001]** Leak {defused}" in comment.split("\n")
-    assert re.search(r"@(?=[A-Za-z0-9_])", comment) is None
+    assert _mentions(comment) == []
 
 
 def _sarif_uploads(text):
