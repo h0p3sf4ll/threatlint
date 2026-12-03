@@ -642,20 +642,6 @@ const MARKED_ATTRIBUTES = [
   ...['alt', 'align', 'checked', 'class', 'disabled', 'href', 'src', 'start', 'title', 'type'],
 ];
 const KEPT_ATTRIBUTES = {
-  'acts only on an element the kernel forbids or the profile drops (form controls, media, img, button, font, track, script, link), so it never acts':
-    [
-      ...['accept', 'action', 'autocomplete', 'autopictureinpicture', 'autoplay', 'capture'],
-      ...['cols', 'command', 'commandfor', 'controls', 'controlslist', 'crossorigin', 'decoding'],
-      ...['default', 'disablepictureinpicture', 'disableremoteplayback', 'enctype', 'face', 'high'],
-      ...['integrity', 'ismap', 'kind', 'label', 'list', 'loading', 'loop', 'low', 'max'],
-      ...['maxlength', 'media', 'method', 'min', 'minlength', 'multiple', 'muted', 'nonce'],
-      ...['novalidate', 'optimum', 'pattern', 'placeholder', 'playsinline', 'poster', 'preload'],
-      ...['readonly', 'required', 'rows', 'selected', 'sizes', 'srclang', 'step', 'usemap', 'wrap'],
-    ],
-  'acts only in a shadow tree or an editable element, and a fragment can make neither': [
-    ...['autocapitalize', 'enterkeyhint', 'exportparts', 'inputmode', 'part', 'slot', 'spellcheck'],
-  ],
-  'an area works only through an img usemap, and img is forbidden': ['coords', 'shape'],
   'lays out a table, a list or a rule in the flow without sizing it (size, height, width and border are forbidden): a table scrolls inside .markdown (display block, overflow auto), so padded, spaced, spanning or unwrapped cells are scrolled to, not cut off; a value or reversed only numbers a list':
     [
       ...['cellpadding', 'cellspacing', 'clear', 'colspan', 'noshade', 'nowrap', 'reversed'],
@@ -1740,8 +1726,40 @@ const NARROWED_ROWS = [
   ['an area', '<p><map><area href="https://x.test/" alt="a">Map text</map> after</p>', 'area'],
 ];
 
+// Attributes left off for acting only on an element that is not kept (img and input, which alone
+// carry marked's alt, src, checked and disabled; the form controls, media, button, font, track,
+// script, link and area) or only in a shadow tree or an editable element, which a fragment can
+// make neither. A row is [given, markup, the tag, the attribute]: the element and its text stay.
+const NARROWED_ATTRIBUTE_ROWS = [
+  ['alt on a span', '<p><span alt="a">x</span></p>', 'span', 'alt'],
+  ['src on a span', '<p><span src="https://x.test/i.png">x</span></p>', 'span', 'src'],
+  ['checked on a span', '<p><span checked>x</span></p>', 'span', 'checked'],
+  ['disabled on a paragraph', '<p disabled>x</p>', 'p', 'disabled'],
+  ['a placeholder', '<p placeholder="Paste your token">x</p>', 'p', 'placeholder'],
+  ['a label attribute', '<p><span label="Approve">x</span></p>', 'span', 'label'],
+  ['autoplay', '<div autoplay>x</div>', 'div', 'autoplay'],
+  ['a poster', '<div poster="/proof.png">x</div>', 'div', 'poster'],
+  ['a form action', '<div action="/api/settings">x</div>', 'div', 'action'],
+  ['a nonce', '<p nonce="n">x</p>', 'p', 'nonce'],
+  ['spellcheck', '<p spellcheck="true">x</p>', 'p', 'spellcheck'],
+  ['a part', '<p><span part="x">x</span></p>', 'span', 'part'],
+  ['a slot', '<p><span slot="s">x</span></p>', 'span', 'slot'],
+  ['coords', '<p><span coords="0,0,1,1">x</span></p>', 'span', 'coords'],
+  ['a usemap', '<p><span usemap="#m">x</span></p>', 'span', 'usemap'],
+];
+
 describe('Feature: elements left off the allow-list for a named hazard or no rendering of their own', () => {
   for (const entry of ENTRIES) {
+    it(`Scenario: Given each attribute of NARROWED_ATTRIBUTE_ROWS, which acts only on an element not kept or in a shadow tree or editable element, when ${entry} renders it, then the attribute is gone and the element and its text stay`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup, tag, attribute] of NARROWED_ATTRIBUTE_ROWS) {
+        const element = render(entry, markup).querySelector(tag);
+        assert.ok(element, given);
+        assert.equal(element.textContent, 'x', given);
+        assert.equal(element.hasAttribute(attribute), false, given);
+      }
+    });
+
     it(`Scenario: Given each element of NARROWED_ROWS holding text, when ${entry} renders it, then the element is gone and its text stays, in order`, () => {
       const { render } = markdownPage();
       for (const [given, markup, tag] of NARROWED_ROWS) {

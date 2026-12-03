@@ -101,8 +101,8 @@
 
   // What untrusted Markdown may keep. DOMPurify removes every element and every attribute not
   // named here (an element's text stays, by its KEEP_CONTENT), so a name a DOMPurify upgrade adds
-  // is refused until it is listed. The first group of each list is what marked writes; every
-  // other name is reviewed, with why it may stay, in ui-markdown-attributes.test.cjs
+  // is refused until it is listed. The first group of each list is what marked writes (but img,
+  // input and the attributes only they carry); every other name is reviewed, with why it may stay, in ui-markdown-attributes.test.cjs
   // (KEPT_UNWRITTEN_TAGS, KEPT_ATTRIBUTES). Left off on purpose, though marked writes two of them
   // or DOMPurify's html profile knows them: img, the media elements and the background attribute
   // request their URLs at load, with no user action; input (marked's task-list box), button,
@@ -127,12 +127,14 @@
   // assistive technology (a banner, a navigation or a main region inside a report, as role would)
   // and meet the bare nav and main rules of styles.css (the sidebar's flex column, the page's
   // padding); and the form group fieldset with its legend, label and output, which outside a form
-  // has no rendering of its own but a fieldset's frame, and a fieldset lays out as two boxes; and
+  // has no rendering of its own but a fieldset's frame, and a fieldset lays out as two boxes;
   // area and map, which work only through an img usemap (img is not kept), so they render
-  // nothing of their own and an area's href is a link no reader can reach. A removed element's
-  // text
-  // stays, except a template's, an audio's and a video's, which DOMPurify drops with them and the
-  // browser never showed.
+  // nothing of their own and an area's href is a link no reader can reach; and every attribute
+  // that acts only on an element not kept (alt, src, checked and disabled, which marked writes
+  // only on img and input; those of the form controls, media, button, font, track, script, link
+  // and area) or only in a shadow tree or an editable element, which a fragment can make
+  // neither. A removed element's text stays, except a template's, an audio's and a video's,
+  // which DOMPurify drops with them and the browser never showed.
   const MARKDOWN_TAGS = Object.freeze([
     ...['a', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
     ...['hr', 'li', 'ol', 'p', 'pre', 'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr'],
@@ -150,21 +152,11 @@
     ...['sup', 'sub'],
   ]);
   const MARKDOWN_ATTRIBUTES = Object.freeze([
-    ...['align', 'alt', 'checked', 'class', 'disabled', 'href', 'src', 'start', 'title'],
-    ...['type'],
-    ...['accept', 'action', 'autocapitalize', 'autocomplete', 'autopictureinpicture'],
-    ...['autoplay', 'capture', 'cellpadding', 'cellspacing', 'cite', 'clear', 'cols'],
-    ...['colspan', 'command', 'commandfor', 'controls', 'controlslist', 'coords'],
-    ...['crossorigin', 'datetime', 'decoding', 'default', 'dir', 'disablepictureinpicture'],
-    ...['disableremoteplayback', 'download', 'draggable', 'enctype', 'enterkeyhint'],
-    ...['exportparts', 'face', 'high', 'hreflang', 'id', 'inputmode', 'integrity', 'ismap'],
-    ...['kind', 'label', 'lang', 'list', 'loading', 'loop', 'low', 'max', 'maxlength'],
-    ...['media', 'method', 'min', 'minlength', 'multiple', 'muted', 'nonce'],
-    ...['noshade', 'novalidate', 'nowrap', 'optimum', 'part', 'pattern', 'placeholder'],
-    ...['playsinline', 'poster', 'preload', 'pubdate', 'radiogroup', 'readonly', 'rel'],
-    ...['required', 'rev', 'reversed', 'rows', 'rowspan', 'spellcheck', 'scope', 'selected'],
-    ...['shape', 'sizes', 'slot', 'span', 'srclang', 'step', 'summary', 'translate'],
-    ...['usemap', 'valign', 'value', 'wrap', 'xmlns'],
+    ...['align', 'class', 'href', 'start', 'title', 'type'],
+    ...['cellpadding', 'cellspacing', 'cite', 'clear', 'colspan', 'datetime', 'dir'],
+    ...['download', 'draggable', 'hreflang', 'id', 'lang', 'noshade', 'nowrap', 'pubdate'],
+    ...['radiogroup', 'rel', 'rev', 'reversed', 'rowspan', 'scope', 'span', 'summary'],
+    ...['translate', 'valign', 'value', 'xmlns'],
   ]);
 
   // The one sentence written when Markdown cannot be rendered: never the text, never the error's
