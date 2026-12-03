@@ -202,13 +202,57 @@ function nestingRows() {
 }
 
 /**
+ * Honest right-to-left text as a Hebrew or Arabic report writes it, with ASCII inside: a path, a
+ * pair of numbers and a version range between Hebrew words, in a paragraph of the page's own
+ * direction and in one with dir="rtl"; Arabic words around a path and a pair of numbers; a
+ * right-to-left mark (U+200F) between words, as an author's editor writes one so that a full stop
+ * stays after a path; a list and a table with dir="rtl"; and the same dir="rtl" elements starting
+ * with a Latin token. A row is [name, tag, dir (or null), content]; HONEST_PROOF_ROWS writes each
+ * as <tag id="proof-row-honest-rtl-<name>" dir>content</tag>, and ui-markdown-attributes.test.cjs
+ * pins what the kernel keeps of each. The letters are built from their numbers: no tracked file
+ * holds a right-to-left letter, which an editor or a diff view would draw in another order.
+ */
+const letters = (...codes) => String.fromCharCode(...codes);
+const RTL_WORDS = Object.freeze({
+  // Hebrew: file, lines, version.
+  file: letters(0x05e7, 0x05d5, 0x05d1, 0x05e5),
+  lines: letters(0x05e9, 0x05d5, 0x05e8, 0x05d5, 0x05ea),
+  version: letters(0x05d2, 0x05e8, 0x05e1, 0x05d4),
+  // Arabic: file, line.
+  arabicFile: letters(0x0645, 0x0644, 0x0641),
+  arabicLine: letters(0x0633, 0x0637, 0x0631),
+  mark: letters(0x200f),
+});
+const RTL_HONEST_ROWS = (() => {
+  const { file, lines, version, arabicFile, arabicLine, mark } = RTL_WORDS;
+  return Object.freeze([
+    ['hebrew-path', 'p', null, `${file} src/app.js ${lines}`],
+    ['hebrew-pair', 'p', null, `${lines} 1 - 2 ${file}`],
+    ['hebrew-range', 'p', null, `${version} 2.17.0 - 2.17.1 ${file}`],
+    ['hebrew-rtl-path', 'p', 'rtl', `${file} src/app.js ${lines}`],
+    ['hebrew-rtl-pair', 'p', 'rtl', `${lines} 1 - 2 ${file}`],
+    ['hebrew-rtl-range', 'p', 'rtl', `${version} 2.17.0 - 2.17.1 ${file}`],
+    ['arabic-path', 'p', null, `${arabicFile} src/app.js ${arabicLine}`],
+    ['arabic-rtl-pair', 'p', 'rtl', `${arabicLine} 1 - 2 ${arabicFile}`],
+    ['hebrew-mark', 'p', 'rtl', `${file} src/app.js${mark}.`],
+    ['arabic-mark', 'p', null, `${arabicLine} 1 - 2${mark} ${arabicFile}`],
+    ['list', 'ul', 'rtl', `<li>${file} src/app.js</li><li>${lines} 1 - 2</li>`],
+    ['table', 'table', 'rtl', `<tr><td>${file}</td><td>src/app.js</td></tr>`],
+    ['latin-first', 'p', 'rtl', `CVE-2024-1234 ${file} src/app.js`],
+    ['latin-list', 'ul', 'rtl', `<li>src/app.js ${file}</li><li>1 - 2 ${lines}</li>`],
+    ['latin-table', 'table', 'rtl', `<tr><td>src/app.js</td><td>${file}</td></tr>`],
+  ]);
+})();
+
+/**
  * HONEST_PROOF_ROWS: raw HTML an honest report writes, each in a row marked proof-row-honest-<row>,
  * so render:proof --base shows how Chromium parses and lays out what the kernel keeps of it (the
  * fake DOM's markup reader does not close a paragraph when a block opens inside it): a definition
  * list, a centred div, a table with spanning cells and line breaks in a cell, phrasing elements
  * marked never writes, a power and a formula, and a collapsible section written inline in a
- * paragraph (marked wraps it in p, which a details start tag closes in Chromium) and as a block.
- * capture.injections() judges them as it judges every row.
+ * paragraph (marked wraps it in p, which a details start tag closes in Chromium) and as a block,
+ * then the right-to-left rows (RTL_HONEST_ROWS). capture.injections() judges them as it judges
+ * every row.
  */
 const HONEST_PROOF_ROWS = [
   '<div id="proof-row-honest-list"><dl><dt>Severity</dt><dd>HIGH</dd>' +
@@ -225,6 +269,10 @@ const HONEST_PROOF_ROWS = [
     'Inline section text.</details> after.\n\n</div>',
   '<div id="proof-row-honest-details-block">\n\n<details>\n<summary>Evidence</summary>\n\n' +
     'Block section with **Markdown**.\n\n</details>\n\n</div>',
+  ...RTL_HONEST_ROWS.map(
+    ([name, tag, dir, content]) =>
+      `<${tag} id="proof-row-honest-rtl-${name}"${dir ? ` dir="${dir}"` : ''}>${content}</${tag}>`,
+  ),
 ].join('\n\n');
 
 /**
@@ -558,6 +606,8 @@ module.exports = {
   URL_ROWS,
   DATA_PROOF_ROWS,
   HONEST_PROOF_ROWS,
+  RTL_WORDS,
+  RTL_HONEST_ROWS,
   SWEEP_PROOF_ROWS,
   TEXT_MARKER,
   API,

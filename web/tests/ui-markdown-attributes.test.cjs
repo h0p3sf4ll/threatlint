@@ -2616,6 +2616,57 @@ describe('Feature: right-to-left marks, embeddings, isolates and dir reorder Lat
 });
 
 /*
+ * Honest right-to-left text: the rendering proof's honest-rtl-* rows (RTL_HONEST_ROWS in
+ * helpers/render-proof/fixtures.cjs, where they are described), each written as raw HTML exactly
+ * as the proof writes it without its id. HONEST_RTL_KEPT says, by row, the exact text the
+ * container shows and its elements with their dir values (elementsOf). The letters come from the
+ * fixtures' RTL_WORDS, built from their numbers.
+ */
+const PROOF_FIXTURES = require('./helpers/render-proof/fixtures.cjs');
+const HONEST_RTL_KEPT = (() => {
+  const { file, lines, version, arabicFile, arabicLine, mark } = PROOF_FIXTURES.RTL_WORDS;
+  return {
+    'hebrew-path': [`${file} src/app.js ${lines}`, 'p'],
+    'hebrew-pair': [`${lines} 1 - 2 ${file}`, 'p'],
+    'hebrew-range': [`${version} 2.17.0 - 2.17.1 ${file}`, 'p'],
+    'hebrew-rtl-path': [`${file} src/app.js ${lines}`, 'p[dir=rtl]'],
+    'hebrew-rtl-pair': [`${lines} 1 - 2 ${file}`, 'p[dir=rtl]'],
+    'hebrew-rtl-range': [`${version} 2.17.0 - 2.17.1 ${file}`, 'p[dir=rtl]'],
+    'arabic-path': [`${arabicFile} src/app.js ${arabicLine}`, 'p'],
+    'arabic-rtl-pair': [`${arabicLine} 1 - 2 ${arabicFile}`, 'p[dir=rtl]'],
+    'hebrew-mark': [`${file} src/app.js${mark}.`, 'p[dir=rtl]'],
+    'arabic-mark': [`${arabicLine} 1 - 2${mark} ${arabicFile}`, 'p'],
+    list: [`${file} src/app.js${lines} 1 - 2`, 'ul[dir=rtl] li li'],
+    table: [`${file}src/app.js`, 'table[dir=rtl] tr td td'],
+    'latin-first': [`CVE-2024-1234 ${file} src/app.js`, 'p[dir=rtl]'],
+    'latin-list': [`src/app.js ${file}1 - 2 ${lines}`, 'ul[dir=rtl] li li'],
+    'latin-table': [`src/app.js${file}`, 'table[dir=rtl] tr td td'],
+  };
+})();
+
+describe('Feature: honest right-to-left text in untrusted Markdown', () => {
+  it('Scenario: Given the honest right-to-left rows of the rendering proof, when their names are listed, then HONEST_RTL_KEPT pins every one and no other', () => {
+    assert.deepEqual(
+      PROOF_FIXTURES.RTL_HONEST_ROWS.map(([name]) => name),
+      Object.keys(HONEST_RTL_KEPT),
+    );
+  });
+
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given Hebrew and Arabic words around a path, a pair of numbers and a version range, with and without dir="rtl", with a mark between words, and in a list and a table, when ${entry} renders each, then the page holds exactly the text and the elements with their dir values that HONEST_RTL_KEPT pins`, () => {
+      const { render } = markdownPage();
+      for (const [name, tag, dir, content] of PROOF_FIXTURES.RTL_HONEST_ROWS) {
+        const written = dir ? ` dir="${dir}"` : '';
+        const container = render(entry, `<${tag}${written}>${content}</${tag}>`);
+        const [text, elements] = HONEST_RTL_KEPT[name];
+        assert.equal(container.textContent, text, name);
+        assert.equal(elementsOf(container), elements, name);
+      }
+    });
+  }
+});
+
+/*
  * Every tag and attribute DOMPurify knows, through both entry points with the stand-in. This
  * checks that the stand-in and the kernel's passes obey the lists; the real DOMPurify is checked
  * by the rendering proof's sweep-* rows in Chromium (render:check), which hold the same names.
