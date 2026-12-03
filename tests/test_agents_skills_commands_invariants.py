@@ -211,9 +211,17 @@ _TEMPLATE_SAMPLES = {
     "${BRANCH}": "main",
     "YYYY-MM-DD": "2026-12-03",
 }
+# The placeholders that make up every saved report's name; the others are its optional suffix.
+_NAME_PLACEHOLDERS = ("<repo-name>", "<branch>", "${REPO_NAME}", "${BRANCH}", "YYYY-MM-DD")
 _SAMPLE_REPORT = re.compile(
-    r"^threatlint-main-(.+?)"
-    r"(?:-(?:auth|database|infra|main-feature|api|OWASP-ASVS|TM-003|pr42))?-2026-12-03\.pdf$"
+    rf"^{re.escape(_TEMPLATE_SAMPLES['<repo-name>'])}-{re.escape(_TEMPLATE_SAMPLES['<branch>'])}-(.+?)"
+    r"(?:-(?:"
+    + "|".join(
+        re.escape(value)
+        for placeholder, value in _TEMPLATE_SAMPLES.items()
+        if placeholder not in _NAME_PLACEHOLDERS
+    )
+    + rf"))?-{re.escape(_TEMPLATE_SAMPLES['YYYY-MM-DD'])}\.pdf$"
 )
 _NOT_REPORTS = (
     "README.md",
@@ -522,10 +530,25 @@ def test_given_a_report_lookup_when_matched_then_it_lists_exactly_its_source_rep
     assert [name for name in _NOT_REPORTS if _listed(name, groups)] == []
 
 
+# What a command's shell block must never hold: the raw argument, as $ARGUMENTS or as one of the
+# positional placeholders ($1, ${1}) that Claude Code also expands to the user's words.
+RAW_ARGUMENTS = re.compile(r"\$(?:ARGUMENTS\b|\{?\d)")
+
+
+@pytest.mark.parametrize("block", ["git show $ARGUMENTS", "git show $1 -- src/x.py", "echo ${2}"])
+def test_given_a_shell_block_with_a_raw_placeholder_when_scanned_then_it_is_found(block):
+    assert RAW_ARGUMENTS.search(block)
+
+
+@pytest.mark.parametrize("block", ["git show '<ref>'", "echo $REPO_NAME", "find . -name x"])
+def test_given_a_shell_block_without_a_raw_placeholder_when_scanned_then_nothing_is_found(block):
+    assert not RAW_ARGUMENTS.search(block)
+
+
 @pytest.mark.parametrize("command", _cloud_commands())
 def test_given_a_cloud_command_when_read_then_no_shell_block_holds_the_raw_arguments(command):
     text = (COMMANDS / f"{command}.md").read_text(encoding="utf-8")
-    assert [block for block in _fenced_blocks(text) if "$ARGUMENTS" in block] == []
+    assert [block for block in _fenced_blocks(text) if RAW_ARGUMENTS.search(block)] == []
 
 
 # A local command passes its argument to the shell as data: the runner call holds a single-quoted
@@ -540,7 +563,7 @@ ARGUMENT_AS_DATA = (
 @pytest.mark.parametrize("command", sorted(LOCAL_COMMAND_MODES))
 def test_given_a_local_command_when_read_then_no_shell_block_holds_the_raw_arguments(command):
     text = (COMMANDS / f"{command}.md").read_text(encoding="utf-8")
-    assert [block for block in _fenced_blocks(text) if "$ARGUMENTS" in block] == []
+    assert [block for block in _fenced_blocks(text) if RAW_ARGUMENTS.search(block)] == []
 
 
 @pytest.mark.parametrize("command", sorted(set(LOCAL_COMMAND_MODES) - {"security-review-local"}))
