@@ -1188,13 +1188,17 @@ def template_block(agent, start, end):
     return body[first : body.index(end, first)]
 
 
-def gate_module():
-    """The packaged CI gate, gate_report.py, loaded without running it."""
-    path = DATA / "scripts" / "gate_report.py"
-    spec = importlib.util.spec_from_file_location("definitions_gate_report", path)
+def packaged_script(filename, name):
+    """A packaged CI script under src/threatlint/data/scripts, loaded as `name` without running it."""
+    spec = importlib.util.spec_from_file_location(name, DATA / "scripts" / filename)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def gate_module():
+    """The packaged CI gate, gate_report.py, loaded without running it."""
+    return packaged_script("gate_report.py", "definitions_gate_report")
 
 
 def gate_findings(report):
@@ -1251,13 +1255,69 @@ def threat_delta_report(finding_id, verdict, severity, confidence):
     return "# Threat Delta Report: demo\n**Date**: 2026-01-01\n\n## TIER 2\n\n" + finding
 
 
+# Sign-off item POS-17: the Copilot fix verifier rates Confidence on the product's one scale.
+def test_given_the_copilot_fix_verifier_when_read_then_confidence_uses_the_one_scale():
+    copilot = copilot_copy("appsec-verify-fix")
+    assert re.findall(r"(?m)^\*\*Confidence\*\*: (.+)$", copilot) == [
+        "CONFIRMED / PLAUSIBLE / THEORETICAL"
+    ]
+    assert "**Confidence**: HIGH / MEDIUM / LOW" not in copilot
+
+
+# Sign-off item POS-19: a Copilot compliance finding carries a Confidence between its Severity and
+# its Evidence.
+def test_given_the_copilot_compliance_checker_when_read_then_a_finding_has_a_confidence_line():
+    copilot = copilot_copy("appsec-compliance-checker")
+    assert (
+        "**Severity**: CRITICAL / HIGH / MEDIUM / LOW\n"
+        "**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL\n"
+        "**Evidence**:"
+    ) in copilot
+    assert re.findall(r"(?m)^\*\*Confidence\*\*: (.+)$", copilot) == [
+        "CONFIRMED / PLAUSIBLE / THEORETICAL"
+    ]
+
+
+def test_given_a_threat_delta_finding_in_its_template_when_summarised_then_its_ratings_are_read():
+    page = one_pager.summary(threat_delta_report("DELTA-001", "REGRESSED", "HIGH", "CONFIRMED"))
+    assert page["id"] == "DELTA-001"
+    assert page["severity"] == "HIGH"
+    assert page["confidence"] == "CONFIRMED"
+    assert page["disposition"] == "REPORTED FINDING"
+
+
+# The gate reads only finding IDs such as TM-003, which a threat-delta finding keeps from its prior
+# report; a new DELTA-NNN finding stays unseen (POS-21 leaves that gap, pinned below).
+def test_given_a_new_delta_finding_when_gated_then_the_gate_does_not_see_it():
+    """Defect, pinned as it is today: the gate's ID pattern has no room for DELTA-NNN."""
+    assert gate_findings(threat_delta_report("DELTA-001", "NEW", "HIGH", "CONFIRMED")) == []
+
+
+def test_given_a_resolved_threat_delta_finding_when_gated_then_its_info_rating_passes():
+    report = threat_delta_report("TM-003", "RESOLVED", "INFO", "CONFIRMED")
+    gate = gate_module()
+    findings = gate.parse_findings(report)
+    assert [(item.id, item.severity, item.confidence) for item in findings] == [
+        ("TM-003", "INFO", "CONFIRMED")
+    ]
+    assert gate.gated(findings, "HIGH", "PLAUSIBLE") == []
+    assert gate.unreadable(findings, "HIGH", "PLAUSIBLE") == []
+
+
+def test_given_a_still_present_threat_delta_finding_when_gated_then_its_rating_is_gated():
+    report = threat_delta_report("TM-003", "STILL PRESENT", "HIGH", "CONFIRMED")
+    gate = gate_module()
+    findings = gate.parse_findings(report)
+    assert [(item.id, item.severity, item.confidence) for item in findings] == [
+        ("TM-003", "HIGH", "CONFIRMED")
+    ]
+    assert [item.id for item in gate.gated(findings, "HIGH", "PLAUSIBLE")] == ["TM-003"]
+    assert gate.unreadable(findings, "HIGH", "PLAUSIBLE") == []
+
+
 def ci_template(name):
     """A report template of the CI snapshot runner (the packaged _appsec_prompts_findings.py)."""
-    path = DATA / "scripts" / "_appsec_prompts_findings.py"
-    spec = importlib.util.spec_from_file_location("definitions_ci_findings", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return getattr(module, name)
+    return getattr(packaged_script("_appsec_prompts_findings.py", "definitions_ci_findings"), name)
 
 
 def rating_lines(text):
@@ -1292,58 +1352,10 @@ def test_given_the_compliance_role_and_ci_template_when_read_then_a_finding_has_
 
 
 def test_given_the_copilot_threat_delta_when_read_then_a_prior_finding_has_the_role_rating():
-    copilot = (ROOT / ".github" / "agents" / "appsec-threat-delta.agent.md").read_text(
-        encoding="utf-8"
-    )
+    copilot = copilot_copy("appsec-threat-delta")
     start = copilot.index("For each prior finding:")
     block = copilot[start : copilot.index("**Current Evidence**:", start)]
     role_block = template_block(
         "appsec-threat-delta", "#### [Prior ID or DELTA-NNN]", "**Evidence**:"
     )
     assert rating_lines(block) == rating_lines(role_block)
-
-
-# Sign-off item POS-17: the Copilot fix verifier rates Confidence on the product's one scale.
-def test_given_the_copilot_fix_verifier_when_read_then_confidence_uses_the_one_scale():
-    copilot = copilot_copy("appsec-verify-fix")
-    assert re.findall(r"(?m)^\*\*Confidence\*\*: (.+)$", copilot) == [
-        "CONFIRMED / PLAUSIBLE / THEORETICAL"
-    ]
-    assert "**Confidence**: HIGH / MEDIUM / LOW" not in copilot
-
-
-# Sign-off item POS-19: a Copilot compliance finding carries a Confidence between its Severity and
-# its Evidence.
-def test_given_the_copilot_compliance_checker_when_read_then_a_finding_has_a_confidence_line():
-    copilot = copilot_copy("appsec-compliance-checker")
-    assert (
-        "**Severity**: CRITICAL / HIGH / MEDIUM / LOW\n"
-        "**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL\n"
-        "**Evidence**:"
-    ) in copilot
-
-
-def test_given_a_threat_delta_finding_in_its_template_when_summarised_then_its_ratings_are_read():
-    page = one_pager.summary(threat_delta_report("DELTA-001", "REGRESSED", "HIGH", "CONFIRMED"))
-    assert page["id"] == "DELTA-001"
-    assert page["severity"] == "HIGH"
-    assert page["confidence"] == "CONFIRMED"
-    assert page["disposition"] == "REPORTED FINDING"
-
-
-def test_given_a_resolved_threat_delta_finding_when_gated_then_its_info_rating_passes():
-    report = threat_delta_report("TM-003", "RESOLVED", "INFO", "CONFIRMED")
-    gate = gate_module()
-    findings = gate.parse_findings(report)
-    assert gate_findings(report) == [("TM-003", "INFO", "CONFIRMED")]
-    assert gate.gated(findings, "HIGH", "PLAUSIBLE") == []
-    assert gate.unreadable(findings, "HIGH", "PLAUSIBLE") == []
-
-
-def test_given_a_still_present_threat_delta_finding_when_gated_then_its_rating_is_gated():
-    report = threat_delta_report("TM-003", "STILL PRESENT", "HIGH", "CONFIRMED")
-    gate = gate_module()
-    findings = gate.parse_findings(report)
-    assert gate_findings(report) == [("TM-003", "HIGH", "CONFIRMED")]
-    assert [item.id for item in gate.gated(findings, "HIGH", "PLAUSIBLE")] == ["TM-003"]
-    assert gate.unreadable(findings, "HIGH", "PLAUSIBLE") == []
