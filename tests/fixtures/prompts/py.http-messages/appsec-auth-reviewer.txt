@@ -1,0 +1,115 @@
+=== request ===
+{"url": "https://api.anthropic.com/v1/messages", "headers": ["accept", "anthropic-version", "content-type", "x-api-key"]}
+=== end request ===
+=== system ===
+<<tl:agent-prompt:appsec-auth-reviewer>>
+=== end system ===
+=== user ===
+The repository to analyze is located at: /synthetic/repo
+
+Begin your full analysis now and produce the complete report as specified in your instructions.
+=== end user ===
+=== body ===
+{
+  "model": "fake-model",
+  "system": [
+    {
+      "type": "text",
+      "text": "[the system part]",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "[the user part]",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "Read",
+      "description": "Read a file from the repository. Returns numbered lines.",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "file_path"
+        ],
+        "properties": {
+          "file_path": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    {
+      "name": "Bash",
+      "description": "Run one read-only inspection command without shell syntax. Permitted: read-only git subcommands, find, grep, cat, head, tail, wc, ls, cut. No pipes, redirection, interpreters, or mutation. Prefer Read/Grep/Glob.",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "Grep",
+      "description": "Search files for a regex pattern.",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "pattern"
+        ],
+        "properties": {
+          "pattern": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "flags": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "Glob",
+      "description": "Find files matching a glob pattern relative to repo root.",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "pattern"
+        ],
+        "properties": {
+          "pattern": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  ],
+  "max_tokens": 16000,
+  "stream": true
+}
+=== end body ===

@@ -1,0 +1,11 @@
+=== call ===
+{"protocol": "chat", "model": "fake-model", "repo_root": "/synthetic/repo", "images": 0, "options": {"daybreak_blue": false}}
+=== end call ===
+=== system ===
+<<tl:agent-prompt:appsec-auth-reviewer>>
+=== end system ===
+=== user ===
+The repository to analyze is located at: /synthetic/repo
+
+Begin your full analysis now and produce the complete report as specified in your instructions.
+=== end user ===

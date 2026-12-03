@@ -425,3 +425,14 @@ def test_given_the_detect_xshell_jobs_when_composed_then_they_install_the_packag
         (".github/workflows/appsec-detect-xshell.yml", "repository"),
         ("azure-pipelines/detect-xshell.yml", "AppsecDetectXShell"),
     ]
+
+
+def test_given_every_agent_prompt_when_the_cli_envelopes_escape_closing_tags_then_each_prompt_is_unchanged():
+    from threatlint import codex_cli, copilot_cli
+    from threatlint.skills import agent_prompt
+
+    for agent in KERNEL.skill_map():
+        prompt = agent_prompt(agent)
+
+        assert codex_cli._escape_closing(prompt) == prompt, agent
+        assert copilot_cli._escape_closing(prompt) == prompt, agent

@@ -1,0 +1,114 @@
+=== request ===
+{"url": "https://api.openai.example/v1/chat/completions", "headers": ["authorization", "content-type"]}
+=== end request ===
+=== system ===
+<<tl:agent-prompt:appsec-auth-reviewer>>
+=== end system ===
+=== user ===
+The repository to analyze is located at: /synthetic/repo
+
+Begin your full analysis now and produce the complete report as specified in your instructions.
+=== end user ===
+=== body ===
+{
+  "model": "fake-model",
+  "messages": [
+    {
+      "role": "system",
+      "content": "[the system part]"
+    },
+    {
+      "role": "user",
+      "content": "[the user part]"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "Read",
+        "description": "Read a file from the repository. Returns numbered lines.",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "file_path"
+          ],
+          "properties": {
+            "file_path": {
+              "type": "string"
+            },
+            "offset": {
+              "type": "integer"
+            },
+            "limit": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "Bash",
+        "description": "Run one read-only inspection command without shell syntax. Permitted: read-only git subcommands, find, grep, cat, head, tail, wc, ls, cut. No pipes, redirection, interpreters, or mutation. Prefer Read/Grep/Glob.",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "command"
+          ],
+          "properties": {
+            "command": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "Grep",
+        "description": "Search files for a regex pattern.",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "pattern"
+          ],
+          "properties": {
+            "pattern": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "flags": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "Glob",
+        "description": "Find files matching a glob pattern relative to repo root.",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "pattern"
+          ],
+          "properties": {
+            "pattern": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "stream": true,
+  "max_tokens": 16000
+}
+=== end body ===

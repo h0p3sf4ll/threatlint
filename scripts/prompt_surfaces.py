@@ -412,8 +412,12 @@ def _restored_imports() -> Iterator[None]:
     finally:
         builtins.__import__ = saved_import
         sys.path[:] = saved_path
+        # Only the CI runner's sibling modules go: removing anything else would leave two copies of a
+        # module (and of its exception classes) in the process.
+        scripts = _real(DATA / "scripts")
         for name in set(sys.modules) - set(saved_modules):
-            if not name.startswith("threatlint"):
+            source = getattr(sys.modules[name], "__file__", None)
+            if source and _inside(_real(source), scripts):
                 del sys.modules[name]
 
 
@@ -689,6 +693,239 @@ def ci_composition(entry: Mapping[str, object]) -> str:
     return "py.ci-fallback"
 
 
+# ── The command line runner (threatlint run), captured at the model-call boundary ────────────────
+
+CLI_REPO = "/synthetic/repo"
+CLI_MODEL = "fake-model"
+CLI_KEY = "fake-key-for-goldens"
+CLI_SEMGREP = "1.99.0-fake"
+CLI_VARIANTS = ("threat-model.target", "security-review.range", "fp-review.findings")
+# What each provider's resolver would return, without reading the environment or the network.
+CLI_PROVIDERS = {
+    "openai": ("openai", "https://api.openai.example/v1", CLI_KEY),
+    "claude": ("claude", "https://api.anthropic.com/v1", CLI_KEY),
+    "codex": ("codex", None, ""),
+    "copilot": ("copilot", None, ""),
+}
+
+
+def _run_modes() -> dict[str, str]:
+    from threatlint.run_context import _MODE_TO_AGENT  # noqa: PLC0415
+
+    return dict(_MODE_TO_AGENT)
+
+
+def _cli_cases() -> tuple[str, ...]:
+    return (*_run_modes(), *CLI_VARIANTS)
+
+
+def _cli_agent(case: str) -> str:
+    return _run_modes()[case.partition(".")[0]]
+
+
+def _agent_mode(agent: str) -> str:
+    """The first `threatlint run` mode that runs this agent."""
+    return next(mode for mode, owner in _run_modes().items() if owner == agent)
+
+
+class _Captured(Exception):
+    """Raised by a fake at the boundary once it has recorded the request."""
+
+
+def _cli_capture(
+    case: str, provider: str, boundary: Callable[[list], contextlib.AbstractContextManager]
+):
+    """Run `threatlint run` for one case with fakes; `boundary` records what reaches the model."""
+    from threatlint import cli  # noqa: PLC0415
+
+    mode, _, variant = case.partition(".")
+    seen: list = []
+    with sandbox() as root, _restored_imports(), contextlib.redirect_stdout(io.StringIO()):
+        argv = ["run", mode, "--provider", provider, "--model", CLI_MODEL]
+        argv += ["--output-dir", str(root / "reports")]
+        inputs: dict[str, str] = {}
+        if variant == "target":
+            argv += ["--target", CI_TARGET]
+        if variant == "range":
+            argv += ["--base", "base0000", "--head", "head1111"]
+        if variant == "findings":
+            findings = root / "findings.md"
+            findings.write_text(CI_FINDINGS_TEXT, encoding="utf-8")
+            argv += ["--findings", str(findings)]
+            inputs["findings-path"] = str(findings.resolve())
+        args = cli.build_parser().parse_args(argv)
+        fakes = {
+            "_resolve_provider": lambda _args: CLI_PROVIDERS[provider],
+            "_git_output": lambda *_args: CLI_REPO,
+            "_semgrep_version": lambda: CLI_SEMGREP,
+        }
+        with _patched(cli, **fakes), boundary(seen):
+            status = cli.cmd_run(args)
+    if len(seen) != 1 or status != 1:
+        raise RuntimeError(
+            f"{case}: expected one captured model call, saw {len(seen)} (exit {status})"
+        )
+    return seen[0], inputs
+
+
+@contextlib.contextmanager
+def _record_run_model(seen: list) -> Iterator[None]:
+    from threatlint import cli  # noqa: PLC0415
+
+    def run_model(
+        spec, base_url, model, system_prompt, user_msg, repo_root, api_key, images, **kwargs
+    ):
+        seen.append(
+            {
+                "protocol": spec.protocol,
+                "model": model,
+                "repo_root": repo_root,
+                "images": len(images),
+                "options": dict(sorted(kwargs.items())),
+                "system": system_prompt,
+                "user": user_msg,
+            }
+        )
+        raise RuntimeError("prompt captured for the golden")
+
+    with _patched(cli, _run_model=run_model):
+        yield
+
+
+def _render_cli_run(case: str) -> Rendered:
+    call, inputs = _cli_capture(case, "openai", _record_run_model)
+    head = {key: call[key] for key in ("protocol", "model", "repo_root", "images", "options")}
+    return Rendered(
+        parts(("call", json.dumps(head)), ("system", call["system"]), ("user", call["user"])),
+        inputs,
+    )
+
+
+class _FakeStdin:
+    def __init__(self, sink: list) -> None:
+        self.sink = sink
+
+    def write(self, text: str) -> int:
+        self.sink.append(text)
+        return len(text)
+
+    def close(self) -> None:
+        pass
+
+
+class _FakeProcess:
+    """A CLI child that takes its prompt and exits 1 without output; nothing is started."""
+
+    def __init__(self, argv: list[str], sink: list) -> None:
+        self.argv, self.sink, self.returncode = list(argv), sink, 1
+        self.stdin, self.stdout = _FakeStdin(sink), iter(())
+
+    def communicate(self, text: str = "", timeout=None):
+        self.sink.append(text)
+        return "", ""
+
+    def wait(self, timeout=None) -> int:
+        return 1
+
+    def poll(self) -> int:
+        return 1
+
+    def kill(self) -> None:
+        pass
+
+
+def _record_stdin(module_name: str):
+    @contextlib.contextmanager
+    def boundary(seen: list) -> Iterator[None]:
+        module = importlib.import_module(module_name)
+        original = module.run_agent
+
+        def run_agent(*args, **kwargs):
+            sink: list = []
+
+            def popen(argv, **_options):
+                seen.append({"argv": argv, "stdin": sink})
+                return _FakeProcess(argv, sink)
+
+            executable = module_name.rsplit(".", 1)[1].removesuffix("_cli")  # codex= or copilot=
+            kwargs = {**kwargs, "popen": popen, executable: "fake-cli"}
+            if executable == "codex":
+                kwargs["progress"] = lambda _line: None
+            return original(*args, **kwargs)
+
+        with _patched(module, run_agent=run_agent):
+            yield
+
+    return boundary
+
+
+def _render_cli_stdin(provider: str):
+    module_name = f"threatlint.{provider}_cli"
+
+    def render(agent: str) -> Rendered:
+        call, inputs = _cli_capture(_agent_mode(agent), provider, _record_stdin(module_name))
+        return Rendered(
+            parts(("argv", json.dumps(call["argv"])), ("stdin", "".join(call["stdin"]))), inputs
+        )
+
+    return render
+
+
+def _record_http(module_name: str):
+    """Record the HTTP request a model runner builds, at its opener, and refuse to send it."""
+
+    @contextlib.contextmanager
+    def boundary(seen: list) -> Iterator[None]:
+        module = importlib.import_module(module_name)
+
+        def opener(request, timeout=None):
+            seen.append(
+                {
+                    "url": request.full_url,
+                    "headers": sorted(name.lower() for name in request.headers),
+                    "body": json.loads(request.data),
+                }
+            )
+            raise OSError("request captured for the golden")
+
+        with _patched(module, _open=opener):
+            yield
+
+    return boundary
+
+
+def _render_http(provider: str, module_name: str):
+    def render(agent: str) -> Rendered:
+        call, inputs = _cli_capture(_agent_mode(agent), provider, _record_http(module_name))
+        body = call["body"]
+        if provider == "claude":
+            system, user = body["system"][0], body["messages"][0]["content"][0]
+            texts = (system["text"], user["text"])
+            system["text"], user["text"] = "[the system part]", "[the user part]"
+        else:
+            system, user = body["messages"][0], body["messages"][1]
+            texts = (system["content"], user["content"])
+            system["content"], user["content"] = "[the system part]", "[the user part]"
+        head = {"url": call["url"], "headers": call["headers"]}
+        return Rendered(
+            parts(
+                ("request", json.dumps(head)),
+                ("system", texts[0]),
+                ("user", texts[1]),
+                ("body", json.dumps(body, indent=2, ensure_ascii=False)),
+            ),
+            inputs,
+        )
+
+    return render
+
+
+def _render_tool_schemas(_case: str) -> Rendered:
+    from threatlint.agent_tools import _TOOLS  # noqa: PLC0415
+
+    return Rendered(parts(("tools", json.dumps(_TOOLS, indent=2, ensure_ascii=False))), {})
+
+
 # Surfaces whose composition differs from agent_prompt today. A golden is not an approval: each row is
 # a sign-off item for the owner (phase7/signoff/prompt-goldens in the programme's scratch folder).
 KNOWN_DRIFTS = {
@@ -730,6 +967,48 @@ _register(
         _ci_fallback_cases,
         _render_ci_fallback,
         _ci_agent,
+    ),
+    Surface(
+        "py.cli-run",
+        frozenset({"agent-prompt", "input"}),
+        _cli_cases,
+        _render_cli_run,
+        _cli_agent,
+    ),
+    Surface(
+        "py.cli-codex",
+        frozenset({"agent-prompt", "input"}),
+        _agents,
+        _render_cli_stdin("codex"),
+        lambda case: case,
+    ),
+    Surface(
+        "py.cli-copilot",
+        frozenset({"agent-prompt", "input"}),
+        _agents,
+        _render_cli_stdin("copilot"),
+        lambda case: case,
+    ),
+    Surface(
+        "py.http-chat",
+        frozenset({"agent-prompt", "input"}),
+        lambda: ("appsec-auth-reviewer",),
+        _render_http("openai", "threatlint.agent_runner"),
+        lambda case: case,
+    ),
+    Surface(
+        "py.http-messages",
+        frozenset({"agent-prompt", "input"}),
+        lambda: ("appsec-auth-reviewer",),
+        _render_http("claude", "threatlint.claude_api"),
+        lambda case: case,
+    ),
+    Surface(
+        "py.tool-schemas",
+        frozenset(),
+        lambda: ("tools",),
+        _render_tool_schemas,
+        lambda case: None,
     ),
 )
 
