@@ -1,4 +1,7 @@
 'use strict';
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('../../web/lib/program-search.cjs');
+
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');

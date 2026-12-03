@@ -1,6 +1,9 @@
 'use strict';
 
 // Internal entry point. This port is never the public web app.
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('./lib/program-search.cjs');
+
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');

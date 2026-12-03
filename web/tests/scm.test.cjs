@@ -804,6 +804,11 @@ describe('Credential-isolated, bounded shallow checkout', () => {
       assert.equal(clone.options.env.GIT_TERMINAL_PROMPT, '0');
       assert.equal(clone.options.env.GIT_LFS_SKIP_SMUDGE, '1');
       assert.equal(clone.options.env.GIT_CONFIG_NOSYSTEM, '1');
+      // The env is written from nothing, so on Windows it carries the program-search variable itself.
+      assert.equal(
+        clone.options.env.NoDefaultCurrentDirectoryInExePath,
+        process.platform === 'win32' ? '1' : undefined,
+      );
       assert.equal(clone.options.env.HOME, result.tempDir);
       assert.equal(entries.get('http.curloptResolve'), `${connection.host}:443:${PUBLIC_ADDRESS}`);
       assert.equal(f.lookups[0].host, connection.host);

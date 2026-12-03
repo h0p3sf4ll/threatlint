@@ -10,6 +10,9 @@
  * stack trace, and /api/admin/users is readable by the user role.
  */
 
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('../lib/program-search.cjs');
+
 const http = require('node:http');
 
 const TOKENS = { 'admin-token': 'admin', 'dev-token': 'user' };

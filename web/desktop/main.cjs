@@ -1,5 +1,8 @@
 'use strict';
 
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('../lib/program-search.cjs');
+
 const { app, BrowserWindow, dialog, ipcMain, Menu, shell, session } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');

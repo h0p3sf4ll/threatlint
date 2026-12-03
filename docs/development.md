@@ -179,7 +179,7 @@ A JSON require is data, not an edge. The test reads files, not git.
 | Entry | everything outside `lib/`: `server.js`, `web-server.cjs`, `profile-worker.cjs`, `desktop/*.cjs` | anything |
 | Transport | `lib/routes/**`, `lib/gateway/**`, `lib/mcp.cjs`, `lib/mcp-*.cjs`, `lib/http.cjs`, `lib/socket.cjs`, `lib/management-gateway.cjs` | domain modules, Express, ws, zod, the MCP SDK, Auth0 |
 | Domain | every other file under `lib/`, including new ones | domain modules and other packages, but no transport package and no route module |
-| Kernel leaf | `lib/atomic-file.cjs`, `lib/child-lifecycle.cjs`, `lib/concurrency.cjs`, `lib/http.cjs`, `lib/prompt-cache.cjs` | Node built-ins only |
+| Kernel leaf | `lib/atomic-file.cjs`, `lib/child-lifecycle.cjs`, `lib/concurrency.cjs`, `lib/http.cjs`, `lib/program-search.cjs`, `lib/prompt-cache.cjs` | Node built-ins only |
 
 Strict rules, with no exceptions:
 
@@ -278,6 +278,25 @@ The allowlists only shrink:
 - A new module is domain by default. A new transport module or kernel leaf
   is added to `layerOf` or `KERNEL_LEAVES` in the commit that creates it,
   because the test cannot tell a file's role from its name.
+
+## Start programs from PATH only
+
+On Windows, a program started by its bare name (`git`, `py`) is looked for
+in a working folder before `PATH`: Node looks in the child's working folder,
+and Python's `subprocess` in the Python process's own current folder. A
+reviewed repository that holds `git.exe` would have it run with the user's
+rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
+`PATH` only; macOS and Linux need nothing.
+
+- Every Node entry point requires `web/lib/program-search.cjs` as its first
+  statement, which sets the variable on Windows. A new entry point (a file
+  run with `node`, a bot, a script under `web/scripts`, `web/examples` or
+  `.github/scripts`) is added to `ENTRY_POINTS` in
+  `web/tests/program-search.test.cjs`, which fails when one is missing, does
+  not start with that line, or is not listed.
+- An environment written from nothing or from an allow-list for a child goes
+  through `withProgramSearch(env)`, so the child's own children keep the
+  rule.
 
 ## Find the right source
 

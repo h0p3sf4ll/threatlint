@@ -12,6 +12,9 @@ const claudeCode = require('../lib/claude-code.cjs');
 const codex = require('../lib/codex.cjs');
 
 const OS_NULL = process.platform === 'win32' ? 'NUL' : '/dev/null';
+// On Windows every environment written for a child keeps the variable that stops a program
+// being started from its working folder (lib/program-search.cjs).
+const PROGRAM_SEARCH = process.platform === 'win32' ? ['NoDefaultCurrentDirectoryInExePath'] : [];
 const OUTSIDE_REPOSITORY = 'Tool error: Command path is outside the repository';
 const NOT_PERMITTED =
   'Error: command not permitted; use one read-only command without shell operators';
@@ -220,22 +223,26 @@ describe('Feature: tool child processes get a minimal environment', () => {
 
   it(
     'Scenario: Given a parent secret when the Bash tool starts git then only PATH, HOME, LANG, ' +
-      'Git and ripgrep settings are passed',
+      'Git and ripgrep settings (and on Windows the program-search variable) are passed',
     async t => {
       withParentSecret(t);
       const { repo } = fixture(t);
       const { tools, calls } = loadToolsWithFakeExecFile();
       await tools.executeTool('Bash', { command: 'git status' }, repo);
       const { env } = calls[0].options;
-      assert.deepEqual(Object.keys(env).sort(), [
-        'GIT_CONFIG_GLOBAL',
-        'GIT_CONFIG_NOSYSTEM',
-        'GIT_TERMINAL_PROMPT',
-        'HOME',
-        'LANG',
-        'PATH',
-        'RG_CONFIG_PATH',
-      ]);
+      assert.deepEqual(
+        Object.keys(env).sort(),
+        [
+          'GIT_CONFIG_GLOBAL',
+          'GIT_CONFIG_NOSYSTEM',
+          'GIT_TERMINAL_PROMPT',
+          'HOME',
+          'LANG',
+          'PATH',
+          'RG_CONFIG_PATH',
+          ...PROGRAM_SEARCH,
+        ].sort(),
+      );
       assert.equal(env.GIT_CONFIG_GLOBAL, OS_NULL);
       assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
       assert.equal(env.GIT_TERMINAL_PROMPT, '0');
@@ -250,7 +257,7 @@ describe('Feature: tool child processes get a minimal environment', () => {
 
   it(
     'Scenario: Given a parent secret when the Grep tool starts git then only PATH, HOME, LANG ' +
-      'and Git settings are passed',
+      'and Git settings (and on Windows the program-search variable) are passed',
     async t => {
       withParentSecret(t);
       const { repo } = fixture(t);
@@ -259,14 +266,18 @@ describe('Feature: tool child processes get a minimal environment', () => {
       assert.equal(calls.length, 1);
       assert.equal(calls[0].file, 'git');
       const { env } = calls[0].options;
-      assert.deepEqual(Object.keys(env).sort(), [
-        'GIT_CONFIG_GLOBAL',
-        'GIT_CONFIG_NOSYSTEM',
-        'GIT_TERMINAL_PROMPT',
-        'HOME',
-        'LANG',
-        'PATH',
-      ]);
+      assert.deepEqual(
+        Object.keys(env).sort(),
+        [
+          'GIT_CONFIG_GLOBAL',
+          'GIT_CONFIG_NOSYSTEM',
+          'GIT_TERMINAL_PROMPT',
+          'HOME',
+          'LANG',
+          'PATH',
+          ...PROGRAM_SEARCH,
+        ].sort(),
+      );
       assert.equal(env.GIT_CONFIG_GLOBAL, OS_NULL);
       assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
       assert.equal(env.GIT_TERMINAL_PROMPT, '0');
@@ -306,7 +317,7 @@ describe('Feature: the two CLI children use different environment policies', () 
 
   it(
     'Scenario: Given the same parent environment when Codex builds its child environment then ' +
-      'only allowlisted string values remain',
+      'only allowlisted string values (and on Windows the program-search variable) remain',
     () => {
       assert.deepEqual(codex.childEnv({ ...parent, TMPDIR: undefined }), {
         PATH: '/usr/bin',
@@ -314,6 +325,7 @@ describe('Feature: the two CLI children use different environment policies', () 
         CODEX_HOME: '/home/reviewer/.codex',
         HTTPS_PROXY: 'http://proxy.test:8080',
         SSL_CERT_FILE: '/etc/ca.pem',
+        ...Object.fromEntries(PROGRAM_SEARCH.map(name => [name, '1'])),
       });
     },
   );

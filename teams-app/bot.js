@@ -14,6 +14,9 @@
  *                         or THREATLINT_SCAN_MODEL / org.json scanModel; see web/lib/model-policy.cjs)
  */
 
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('../web/lib/program-search.cjs');
+
 const path = require('node:path');
 const fs = require('node:fs');
 const restify = require('restify');

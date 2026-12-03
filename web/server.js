@@ -5,6 +5,9 @@
  * routes live in lib/routes, the WebSocket protocol in lib/socket.cjs.
  */
 
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('./lib/program-search.cjs');
+
 const express = require('express');
 const http = require('node:http');
 const os = require('node:os');

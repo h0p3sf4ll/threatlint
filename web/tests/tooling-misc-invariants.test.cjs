@@ -68,6 +68,8 @@ function loadBot({ env = {}, dirname = TEAMS_DIR, stream } = {}) {
       }
     },
     '../web/lib/model-policy.cjs': { scanModel: () => 'policy-scan-model' },
+    // Inert here: its effect is on the real process (web/tests/program-search.test.cjs).
+    '../web/lib/program-search.cjs': {},
   };
   const fakeRequire = id => {
     seen.requests.push(id);
@@ -899,14 +901,21 @@ describe('Feature: desktop staleness covers everything the desktop build ships',
       const script = path.join(web, 'scripts', 'desktop-sync.cjs');
       fs.mkdirSync(path.dirname(script), { recursive: true });
       fs.copyFileSync(path.join(WEB, 'scripts', 'desktop-sync.cjs'), script);
-      for (const entry of entries) {
-        fs.mkdirSync(path.dirname(target(entry)), { recursive: true });
-        fs.writeFileSync(target(entry), 'v1');
-      }
+      // desktop-sync.cjs loads it first, like every entry point (tests/program-search.test.cjs).
+      // The script loads before the tree holds a package.json, whose bytes here are not JSON.
+      fs.mkdirSync(path.join(web, 'lib'), { recursive: true });
+      fs.copyFileSync(
+        path.join(WEB, 'lib', 'program-search.cjs'),
+        path.join(web, 'lib', 'program-search.cjs'),
+      );
       t.after(() => {
         delete require.cache[script];
       });
       const { fingerprint } = require(script);
+      for (const entry of entries) {
+        fs.mkdirSync(path.dirname(target(entry)), { recursive: true });
+        fs.writeFileSync(target(entry), 'v1');
+      }
       const before = fingerprint();
 
       assert.ok(entries.includes('examples'));

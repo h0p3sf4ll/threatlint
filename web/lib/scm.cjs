@@ -46,6 +46,7 @@ const { isIP } = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { createRepositoryDirectory } = require('./repo-store.cjs');
+const { withProgramSearch } = require('./program-search.cjs');
 const {
   PAGE_SIZE,
   MAX_PAGE,
@@ -590,7 +591,7 @@ function gitEnvironment(tempDir, resolve, cloneUrl, authorization) {
     env[`GIT_CONFIG_KEY_${index}`] = key;
     env[`GIT_CONFIG_VALUE_${index}`] = value;
   });
-  return env;
+  return withProgramSearch(env);
 }
 
 function repositoryFor(connection, id) {
