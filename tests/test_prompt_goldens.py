@@ -505,6 +505,23 @@ def test_given_hostile_dast_evidence_when_the_review_is_rendered_then_fences_bre
         assert secret not in golden
 
 
+def test_given_the_hostile_dast_case_when_rendered_then_its_probe_section_comes_from_the_probe_step(
+    monkeypatch,
+):
+    from threatlint import dast_probe
+
+    golden = KERNEL.golden_path("py.dast-review", "hostile").read_text(encoding="utf-8")
+    assert "tl-fake-" not in KERNEL.render("py.dast-review", "hostile").text
+
+    # A probe step that stops redacting what the sandbox answered must change the stored copy.
+    monkeypatch.setattr(dast_probe, "redact_response", lambda response, marker="": response)
+    leaked = KERNEL.render("py.dast-review", "hostile")
+
+    assert f"Authorization: Bearer {KERNEL.DAST_FAKE_BEARER}" in leaked.text
+    assert f"session={KERNEL.DAST_FAKE_SESSION}" in leaked.text
+    assert KERNEL.skeleton("py.dast-review", "hostile", leaked) != golden
+
+
 # ── Installers: where they write and how they end lines ──────────────────────────────────────────
 
 INSTALL_SURFACES = (
