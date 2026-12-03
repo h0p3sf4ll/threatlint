@@ -430,9 +430,16 @@ returns the parser's normalized href or `''`, and builds nothing.
   that level goes with its element. Honest reports nest lists and quotes a
   handful of levels (the deepest tracked Markdown in the repository nests
   7). The limit counts elements, and the browser lays some elements out as
-  more than one box (a `fieldset` as two), so the layout the limit lets
-  through is deeper than 32: the rendering proof nests `fieldset` elements
-  to the limit itself and requires the page to render them.
+  more than one box (a `details`, whose content has a box of its own), so
+  the layout the limit lets through is deeper than 32: the rendering proof
+  nests `details` elements to the limit itself and requires the page to
+  render them, open.
+- Markdown keeps no landmark (`header`, `footer`, `main`, `nav`, `aside`,
+  `search`, `section`): each would carry the page's own structure to
+  assistive technology, as `role` would, and `nav` and `main` meet the bare
+  rules of `styles.css`. Nor the form group (`fieldset`, `legend`, `label`,
+  `output`), which outside a form renders nothing of its own but a
+  fieldset's frame. Their text stays.
 - Markdown that cannot be rendered is shown as plain text. When marked,
   DOMPurify or one of the kernel's own passes throws (`> ` written 6000
   times makes marked throw `RangeError: Maximum call stack size
@@ -708,8 +715,8 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   baseline or an outermost one that is not raised or lowered, text in a `size-*` row whose element computes a font size under
   8px, an element of a row more than 32 levels below its `.markdown`
   article (the kernel's nesting limit; the `depth-*` rows nest 60 `div` and
-  40 `blockquote` elements, and 31 `fieldset` and 31 `details` elements
-  that with their row reach the limit exactly and stay whole; no row nests
+  40 `blockquote` elements, and 31 `details` elements that with their row
+  reach the limit exactly and stay whole; no row nests
   deeper than 61, so
   the self-test still finishes when a mutation removes the limit), a
   `depth-*` row whose text lost the sentence its `title` repeats, any

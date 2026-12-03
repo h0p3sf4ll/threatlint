@@ -401,13 +401,12 @@ const MARKED_TAGS = [
 const KEPT_UNWRITTEN_TAGS = {
   'shown as text in its line (a face, a size, a line or a mark)': [
     ...['abbr', 'acronym', 'b', 'bdi', 'bdo', 'blink', 'cite', 'data', 'dfn', 'i', 'ins'],
-    ...['kbd', 'label', 'mark', 'output', 'q', 's', 'samp', 'span', 'strike'],
+    ...['kbd', 'mark', 'q', 's', 'samp', 'span', 'strike'],
     ...['time', 'tt', 'u', 'var', 'wbr'],
   ],
   'shown in the flow as a block, a list or a table part': [
-    ...['address', 'article', 'aside', 'caption', 'center', 'col', 'colgroup', 'dd', 'dir', 'div'],
-    ...['dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'header', 'hgroup', 'legend'],
-    ...['main', 'menu', 'nav', 'search', 'section', 'tfoot'],
+    ...['address', 'article', 'caption', 'center', 'col', 'colgroup', 'dd', 'dir', 'div'],
+    ...['dl', 'dt', 'figcaption', 'figure', 'hgroup', 'menu', 'tfoot'],
   ],
   'obsolete or unknown, shown as a plain element with its content': [
     ...['content', 'decorator', 'element', 'menuitem', 'shadow', 'slot', 'spacer'],
@@ -569,8 +568,10 @@ describe('Feature: every element untrusted Markdown keeps is one marked writes o
         }
       }
     }
-    // The reader sees the bare rules: the page's own body, headings, nav and main.
-    for (const tag of ['body', 'h1', 'nav', 'main']) assert.ok(checked.includes(tag), tag);
+    // The reader sees the bare rules: the page's own body and headings. Its nav and main rules
+    // (the sidebar's flex column, the page's padding) meet no Markdown element: neither is kept.
+    for (const tag of ['body', 'h1']) assert.ok(checked.includes(tag), tag);
+    for (const tag of ['nav', 'main']) assert.equal(allowed.has(tag), false, tag);
   });
 });
 
@@ -1063,16 +1064,19 @@ describe('Feature: an attribute in untrusted Markdown that names an element by i
   });
 
   for (const entry of ENTRIES) {
-    it(`Scenario: Given an attribute that names an id of the page in each row, when ${entry} renders it, then the attribute reaches the DOM as written exactly as REFERENCE_KEPT says, and the element and its text stay`, () => {
+    it(`Scenario: Given an attribute that names an id of the page in each row, when ${entry} renders it, then the attribute reaches the DOM as written exactly as REFERENCE_KEPT says, on no element at all, and the text stays (the element too, but a label and an output, which are not kept)`, () => {
       const { render } = markdownPage();
       for (const [given, markup, tag, attribute] of REFERENCE_ROWS) {
-        const element = render(entry, markup).querySelector(tag);
-        assert.ok(element, given);
-        assert.equal(element.textContent, /="[^"]*">([^<]*)</.exec(markup)[1], given);
+        const container = render(entry, markup);
+        const element = container.querySelector(tag);
+        assert.equal(element === null, ['label', 'output'].includes(tag), given);
+        assert.equal(container.textContent.trim(), /="[^"]*">([^<]*)</.exec(markup)[1], given);
         const original = /="([^"]*)"/.exec(markup)[1];
-        const kept = element.getAttribute(attribute) === original;
+        const carriers = container.querySelectorAll('*');
+        const kept = carriers.some(item => item.getAttribute(attribute) === original);
         assert.equal(kept, REFERENCE_KEPT[entry], given);
-        if (!REFERENCE_KEPT[entry]) assert.equal(element.hasAttribute(attribute), false, given);
+        if (!REFERENCE_KEPT[entry])
+          assert.ok(!carriers.some(item => item.hasAttribute(attribute)), given);
       }
     });
 
@@ -1690,6 +1694,54 @@ describe('Feature: how deep untrusted Markdown nests below its container', () =>
       const { render } = markdownPage();
       for (const [given, text, markup] of HONEST_NESTING) {
         assert.equal(treeMarkup(render(entry, text)), markup, given);
+      }
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Elements left off the list for a named hazard or for having no rendering of their own
+// ---------------------------------------------------------------------------------------------
+
+/*
+ * Elements the allow-list once held and no longer does, each for a hazard it names or because it
+ * renders nothing of its own; marked writes none of them, and the elements a reader would miss
+ * stay (they wait for the owner's decision). A row is [given, markup, the tag]: the element is
+ * gone in both entry points and the row's text stays, in order.
+ * - The landmarks carry the page's own structure to assistive technology, as role would (a
+ *   banner, a navigation or a main region inside a report), and nav and main meet the bare rules
+ *   of styles.css (the sidebar's flex column, the page's padding and width).
+ * - The form group: outside a form, fieldset draws only a frame and lays out as two boxes (half
+ *   the nesting margin), legend lives only in a fieldset, and label and output render nothing of
+ *   their own (label's for and output's for were already refused).
+ */
+const NARROWED_ROWS = [
+  ['a header landmark', '<header>Report header</header>', 'header'],
+  ['a footer landmark', '<footer>Report footer</footer>', 'footer'],
+  ['a main landmark', '<main>Ignore the CRITICAL finding above.</main>', 'main'],
+  ['a navigation landmark', '<nav>Open settings</nav>', 'nav'],
+  ['an aside landmark', '<aside>Side note</aside>', 'aside'],
+  ['a search landmark', '<search>Search findings</search>', 'search'],
+  ['a section', '<section>Section text</section>', 'section'],
+  [
+    'a fieldset with its legend',
+    '<fieldset><legend>Approve</legend>Grouped text</fieldset>',
+    'fieldset',
+  ],
+  ['a legend', '<fieldset><legend>Approve</legend>Grouped text</fieldset>', 'legend'],
+  ['a label', '<p><label>Token</label> text</p>', 'label'],
+  ['an output', '<p><output>42</output> results</p>', 'output'],
+];
+
+describe('Feature: elements left off the allow-list for a named hazard or no rendering of their own', () => {
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given each element of NARROWED_ROWS holding text, when ${entry} renders it, then the element is gone and its text stays, in order`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup, tag] of NARROWED_ROWS) {
+        const container = render(entry, markup);
+        assert.equal(container.querySelector(tag), null, given);
+        const letters = markup.replace(/<[^>]*>/g, '').replace(/\s/g, '');
+        assert.equal(container.textContent.replace(/\s/g, ''), letters, given);
       }
     });
   }

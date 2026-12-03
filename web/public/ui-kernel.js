@@ -73,8 +73,9 @@
   // tab somewhere between about 160 and 200 nested block elements, with or without the
   // stylesheets: "> " written 200 times and a word (411 bytes) is enough, and so are a list nested
   // 100 levels and raw div nested 200 deep. Honest reports nest lists and quotes a handful of
-  // levels. An element the browser lays out as two boxes (a fieldset) uses that margin up twice
-  // as fast, so the rendering proof nests fieldsets to the limit itself.
+  // levels. An element the browser lays out as two boxes (a details, whose content has a box of
+  // its own) uses that margin up twice as fast, so the rendering proof nests details to the limit
+  // itself.
   const MARKDOWN_DEPTH = 32;
 
   /**
@@ -121,20 +122,25 @@
   // by its id as written, so a label for a page control would act on it when clicked; and every
   // data-* (ALLOW_DATA_ATTR), since the page's scripts select by [data-view], [data-go-view] and
   // [data-tip]; and name, which on details makes an exclusive group, where opening one closes the
-  // others of the same name, so text could fold another section away. A removed element's text
+  // others of the same name, so text could fold another section away; the landmarks header,
+  // footer, main, nav, aside, search and section, which carry the page's own structure to
+  // assistive technology (a banner, a navigation or a main region inside a report, as role would)
+  // and meet the bare nav and main rules of styles.css (the sidebar's flex column, the page's
+  // padding); and the form group fieldset with its legend, label and output, which outside a form
+  // has no rendering of its own but a fieldset's frame, and a fieldset lays out as two boxes. A
+  // removed element's text
   // stays, except a template's, an audio's and a video's, which DOMPurify drops with them and the
   // browser never showed.
   const MARKDOWN_TAGS = Object.freeze([
     ...['a', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
     ...['hr', 'li', 'ol', 'p', 'pre', 'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr'],
     ...['ul'],
-    ...['abbr', 'acronym', 'address', 'area', 'article', 'aside', 'b', 'bdi', 'bdo', 'blink'],
-    ...['body', 'caption', 'center', 'cite', 'col', 'colgroup', 'content', 'data', 'dd'],
-    ...['decorator', 'dfn', 'dir', 'div', 'dl', 'dt', 'element', 'fieldset', 'figcaption'],
-    ...['figure', 'footer', 'head', 'header', 'hgroup', 'html', 'i', 'ins', 'kbd', 'label'],
-    ...['legend', 'main', 'map', 'mark', 'menu', 'menuitem', 'nav', 'output', 'picture', 'q'],
-    ...['s', 'samp', 'search', 'section', 'shadow', 'slot', 'spacer', 'span', 'strike'],
-    ...['tfoot', 'time', 'tt', 'u', 'var', 'wbr'],
+    ...['abbr', 'acronym', 'address', 'area', 'article', 'b', 'bdi', 'bdo', 'blink', 'body'],
+    ...['caption', 'center', 'cite', 'col', 'colgroup', 'content', 'data', 'dd', 'decorator'],
+    ...['dfn', 'dir', 'div', 'dl', 'dt', 'element', 'figcaption', 'figure', 'head', 'hgroup'],
+    ...['html', 'i', 'ins', 'kbd', 'map', 'mark', 'menu', 'menuitem', 'picture', 'q', 's'],
+    ...['samp', 'shadow', 'slot', 'spacer', 'span', 'strike', 'tfoot', 'time', 'tt', 'u'],
+    ...['var', 'wbr'],
     // A collapsible section, which the pass at the end of writeMarkdown always opens.
     ...['details', 'summary'],
     // A power or a formula. styles.css draws them at 0.83em, never under 8px, and one inside
