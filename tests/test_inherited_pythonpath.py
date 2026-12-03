@@ -132,3 +132,69 @@ def test_given_a_pythonpath_of_absolute_folders_only_when_guard_starts_git_in_a_
     report = _command_line(tmp_path, value)
     assert report["loaded"] == value
     assert report["starts"][0]["pythonpath"] == value
+
+
+ROOT = SRC.parent
+# The closed list of Python sources that use the PYTHONPATH key, each with its reason. The rule stands
+# in the package __init__, which every module of the package imports first, so a start site needs
+# nothing of its own; what could undo it is code that sets the variable later or gives a child a value
+# of its own. A source that uses the key and is not listed fails here until it is reviewed.
+# What this static read cannot see: an environment read from a file or a caller's argument that
+# carries a PYTHONPATH key, a computed key, os.putenv, and a child a third-party package starts.
+# The standalone scripts (.github/scripts, src/threatlint/data/scripts, scripts) import the package
+# only inside their functions, so a child they start before that import inherits the value as it is:
+# in CI the workflows set an absolute PYTHONPATH, and scripts/bench.py and scripts/format_proof.py are
+# developer tools whose children run in the script's own working folder.
+USES_PYTHONPATH = {
+    "src/threatlint/__init__.py": "the rule: rewrites os.environ at the package's first import",
+    "src/threatlint/tls.py": "tool_env applies the same rule to its copy",
+    "src/threatlint/agent_batch.py": "the batch child applies the same rule to its copy",
+    "scripts/bench.py": "developer benchmark: the checkout's absolute src first for its children",
+}
+SCANNED = ("src/threatlint", ".github/scripts", "scripts", ".claude/scripts", "ci")
+
+
+def _python_sources():
+    for folder in SCANNED:
+        base = ROOT / folder
+        if base.is_dir():
+            yield from sorted(base.rglob("*.py"))
+
+
+def _uses_key(tree):
+    return any(
+        isinstance(node, ast.Constant) and node.value == "PYTHONPATH" for node in ast.walk(tree)
+    )
+
+
+def test_given_every_python_source_when_its_syntax_tree_is_read_then_only_the_listed_ones_use_the_pythonpath_key():
+    using = sorted(
+        path.relative_to(ROOT).as_posix()
+        for path in _python_sources()
+        if _uses_key(ast.parse(path.read_text(encoding="utf-8")))
+    )
+    assert using == sorted(USES_PYTHONPATH)
+
+
+def test_given_the_listed_package_sources_when_they_assign_pythonpath_then_the_value_is_the_rule_applied():
+    wrong = []
+    for name in (
+        "src/threatlint/__init__.py",
+        "src/threatlint/tls.py",
+        "src/threatlint/agent_batch.py",
+    ):
+        tree = ast.parse((ROOT / name).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Assign):
+                continue
+            for target in node.targets:
+                if (
+                    isinstance(target, ast.Subscript)
+                    and isinstance(target.slice, ast.Constant)
+                    and target.slice.value == "PYTHONPATH"
+                ):
+                    call = node.value
+                    callee = getattr(call, "func", None)
+                    if getattr(callee, "id", None) not in {"child_pythonpath", "_child_pythonpath"}:
+                        wrong.append(f"{name}:{node.lineno}")
+    assert wrong == []

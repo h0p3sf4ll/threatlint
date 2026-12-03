@@ -304,7 +304,10 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   Workbench starts by name (`semgrep`, `aws`, a user's own tool) that is a
   Python console script would import from that folder. The Workbench's own
   Python children still find the package: `web/lib/python-cli.cjs` puts its
-  absolute folder first.
+  absolute folder first. Nothing else may set `PYTHONPATH`:
+  `web/tests/inherited-pythonpath.test.cjs` holds the closed list of sources
+  that name it and fails on a new one, on a write to it, and on a child
+  value that is not `childPythonPath` or `absolutePythonPath`.
 - Python: `src/threatlint/__init__.py` sets the variable at the package's
   first import, and every standalone script that imports `subprocess`
   (under `.github/scripts`, `src/threatlint/data/scripts`, `scripts`,
@@ -323,7 +326,8 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   before this runs; the rewrite protects children whose working folder is
   another one. `tls.child_pythonpath` (applied by `tls.tool_env`) is a copy
   that `tests/test_inherited_pythonpath.py` keeps identical, because kernel
-  leaves cannot import each other.
+  leaves cannot import each other. The same test holds the closed list of
+  Python sources that use the `PYTHONPATH` key and fails on a new one.
 - Python looks a program up with `find_program(name, shutil.which)` from
   the same module, never `shutil.which(name)` directly: `shutil.which`
   still answers with a file in the current folder through an empty `PATH`

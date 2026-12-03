@@ -227,3 +227,149 @@ describe('Feature: the VS Code extension applies the same PYTHONPATH rule as the
     }
   });
 });
+
+/**
+ * The closed list of product sources that name PYTHONPATH, each with its reason. The rule stands
+ * in program-search.cjs, which every entry point loads first, so a start site needs nothing of
+ * its own; what could undo it is code that sets PYTHONPATH after load or gives a child a value of
+ * its own. A source that names the variable and is not listed fails here until it is reviewed.
+ *
+ * What this static read cannot see: an env object assembled at run time from saved settings or
+ * from a caller's argument that carries a PYTHONPATH key (runCli and the *-Shell fleet spread a
+ * caller's env after their own PYTHONPATH; no caller passes one today), a computed property name,
+ * and a process that a package under node_modules starts with an environment of its own.
+ */
+const NAMES_PYTHONPATH = Object.freeze({
+  'web/lib/program-search.cjs': 'the rule: keeps only absolute entries in process.env at load',
+  'web/lib/python-cli.cjs':
+    "the Workbench's Python children: the package folder, then absolute entries",
+  'web/lib/aws-parameters.cjs': 'AWS sign-in child: childPythonPath',
+  'web/lib/report-writer.cjs': 'PDF converter: absolutePythonPath',
+  'web/lib/routes/sidekick.cjs': 'Sidekick CLI child: childPythonPath',
+  'web/lib/runtime-sandbox.cjs': 'runtime sandbox bridge child: childPythonPath',
+  'web/lib/semgrep-engine.cjs': 'Semgrep engine status children: childPythonPath',
+  'web/lib/two-shell-fleet.cjs': '*-Shell fleet collector child: childPythonPath',
+  'ide/vscode/program.js': "the extension's copy of the rule for each child's own environment",
+});
+/** Folders read recursively for product JavaScript (tests and node_modules left out). */
+const PRODUCT_FOLDERS = ['web/lib', 'web/desktop', 'web/scripts', 'teams-app', 'ide/vscode'];
+const PRODUCT_FILES = [
+  'web/server.js',
+  'web/web-server.cjs',
+  'web/profile-worker.cjs',
+  '.github/scripts/main-release-notes.cjs',
+];
+
+function productSources() {
+  const found = [...PRODUCT_FILES];
+  const walk = folder => {
+    for (const item of fs.readdirSync(path.join(ROOT, folder), { withFileTypes: true })) {
+      const relative = `${folder}/${item.name}`;
+      if (item.isDirectory()) {
+        if (item.name !== 'node_modules' && item.name !== 'test') walk(relative);
+      } else if (/\.(?:c?js)$/.test(item.name)) found.push(relative);
+    }
+  };
+  PRODUCT_FOLDERS.forEach(walk);
+  return found;
+}
+
+/** Every node of an acorn tree. */
+function* nodes(node) {
+  if (!node || typeof node.type !== 'string') return;
+  yield node;
+  for (const value of Object.values(node)) {
+    for (const child of Array.isArray(value) ? value : [value]) {
+      if (child && typeof child === 'object' && typeof child.type === 'string') yield* nodes(child);
+    }
+  }
+}
+
+const isName = (node, name) =>
+  (node?.type === 'Identifier' && node.name === name) ||
+  (node?.type === 'Literal' && node.value === name);
+
+function parse(file) {
+  return require('acorn').parse(fs.readFileSync(path.join(ROOT, file), 'utf8'), {
+    ecmaVersion: 'latest',
+    sourceType: 'script',
+    allowHashBang: true,
+    allowReturnOutsideFunction: true,
+  });
+}
+
+describe('Feature: no Workbench source undoes the PYTHONPATH rule', () => {
+  const sources = productSources();
+
+  it('Scenario: Given every product source when its syntax tree is read then only the listed ones name PYTHONPATH', () => {
+    const naming = sources.filter(file =>
+      [...nodes(parse(file))].some(
+        node =>
+          isName(node, 'PYTHONPATH') || (node.type === 'Literal' && node.value === 'PYTHONPATH'),
+      ),
+    );
+    assert.deepEqual(naming.sort(), Object.keys(NAMES_PYTHONPATH).sort());
+  });
+
+  it('Scenario: Given every product source when its syntax tree is read then none assigns or deletes a PYTHONPATH property', () => {
+    const writes = [];
+    for (const file of sources) {
+      for (const node of nodes(parse(file))) {
+        const target =
+          node.type === 'AssignmentExpression'
+            ? node.left
+            : node.type === 'UnaryExpression' && node.operator === 'delete'
+              ? node.argument
+              : null;
+        if (target?.type === 'MemberExpression' && isName(target.property, 'PYTHONPATH'))
+          writes.push(`${file}:${node.start}`);
+      }
+    }
+    assert.deepEqual(writes, []);
+  });
+
+  it('Scenario: Given a child env that sets PYTHONPATH when its value is read then it is the package folder plus absolute entries or the absolute entries alone', () => {
+    const RULES = new Set(['childPythonPath', 'absolutePythonPath']);
+    const called = value => {
+      const callee = value?.type === 'CallExpression' ? value.callee : null;
+      return callee?.type === 'MemberExpression' ? callee.property.name : callee?.name;
+    };
+    const wrong = [];
+    for (const file of sources) {
+      const tree = [...nodes(parse(file))];
+      // A value held in a const first (const pythonpath = childPythonPath(...)) counts as that call.
+      const held = new Map(
+        tree
+          .filter(node => node.type === 'VariableDeclarator' && node.id.type === 'Identifier')
+          .map(node => [node.id.name, called(node.init)]),
+      );
+      for (const node of tree) {
+        if (node.type !== 'Property' || !isName(node.key, 'PYTHONPATH')) continue;
+        const name =
+          node.value.type === 'Identifier' ? held.get(node.value.name) : called(node.value);
+        if (!RULES.has(name)) wrong.push(`${file}:${node.start}`);
+      }
+    }
+    assert.deepEqual(wrong, []);
+  });
+
+  it('Scenario: Given the VS Code extension when its process starts are read then each passes childOptions', () => {
+    const STARTS = new Set(['execFile', 'execFileSync', 'spawn', 'spawnSync', 'fork', 'exec']);
+    const counted = {};
+    for (const file of ['ide/vscode/extension.js', 'ide/vscode/models.js']) {
+      for (const node of nodes(parse(file))) {
+        if (node.type !== 'CallExpression' || !STARTS.has(node.callee.name)) continue;
+        const passes = node.arguments.some(
+          argument => argument.type === 'CallExpression' && argument.callee.name === 'childOptions',
+        );
+        counted[file] = counted[file] || { starts: 0, withChildOptions: 0 };
+        counted[file].starts += 1;
+        if (passes) counted[file].withChildOptions += 1;
+      }
+    }
+    assert.deepEqual(counted, {
+      'ide/vscode/extension.js': { starts: 2, withChildOptions: 2 },
+      'ide/vscode/models.js': { starts: 1, withChildOptions: 1 },
+    });
+  });
+});
