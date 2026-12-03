@@ -1,6 +1,7 @@
 """Agent skills and installers must deliver real workflows, not decorative labels."""
 
 import argparse
+import contextlib
 import json
 import re
 import sys
@@ -238,18 +239,54 @@ def test_cli_tools_do_not_execute_shell_suffixes_or_read_outside_repo(tmp_path, 
     assert "not permitted" in _tool_bash(str(root), "git branch new-branch")
 
 
+@contextlib.contextmanager
+def _loaded_snapshot_runner(path: Path):
+    """Load one copy of the CI snapshot runner with its own sibling modules, then put sys.path and
+    sys.modules back. The runner puts its folder on sys.path and imports _appsec_prompts and its
+    other siblings when it loads; left in place, they outlived the test (another test file that
+    checks its imports are restored then failed when run after this one) and the second copy
+    reused the first copy's siblings."""
+    import importlib.util
+
+    siblings = {source.stem for source in path.parent.glob("*.py")}
+    saved_path = list(sys.path)
+    saved = {name: sys.modules.pop(name) for name in siblings if name in sys.modules}
+    spec = importlib.util.spec_from_file_location("snapshot_runner", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+        yield module
+    finally:
+        sys.path[:] = saved_path
+        for name in siblings:
+            sys.modules.pop(name, None)
+        sys.modules.update(saved)
+
+
 @pytest.fixture(
     params=["src/threatlint/data/scripts/appsec_api.py", ".github/scripts/appsec_api.py"]
 )
 def snapshot_runner(request):
-    import importlib.util
+    with _loaded_snapshot_runner(ROOT / request.param) as module:
+        yield module
 
-    spec = importlib.util.spec_from_file_location("snapshot_runner", ROOT / request.param)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+
+@pytest.mark.parametrize("copy", ["src/threatlint/data/scripts", ".github/scripts"])
+def test_given_a_snapshot_runner_copy_when_it_is_loaded_and_released_then_it_used_its_own_siblings_and_left_nothing_behind(
+    copy,
+):
+    folder = ROOT / copy
+    siblings = {path.stem for path in folder.glob("*.py")}
+    saved_path, before = list(sys.path), set(sys.modules)
+
+    with _loaded_snapshot_runner(folder / "appsec_api.py") as runner:
+        assert "Identity lifecycle" in runner.required_workflows("auth-review")
+        assert Path(sys.modules["_appsec_prompts"].__file__).parent == folder
+
+    assert sys.path == saved_path
+    assert (set(sys.modules) - before) & siblings == set()
 
 
 def test_snapshot_runners_include_the_real_skills(snapshot_runner):
