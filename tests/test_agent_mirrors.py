@@ -13,6 +13,8 @@ import ast
 import importlib.util
 import json
 import os
+import re
+import shlex
 import shutil
 import sys
 import tomllib
@@ -93,10 +95,10 @@ def canonical(agent):
     return (DATA / "agents" / f"{agent}.md").read_text(encoding="utf-8")
 
 
-def test_given_the_agents_skill_folder_when_listed_then_eight_stale_source_command_stubs_remain():
-    # Defect, pinned as it is today: eight migration leftovers tell an assistant to save a Word
+def test_given_the_agents_skill_folder_when_listed_then_seven_of_eight_command_stubs_are_stale():
+    # Defect, pinned as it is today: seven migration leftovers tell an assistant to save a Word
     # document through md_to_docx.py, a script that no longer exists; the packaged commands save
-    # PDF.
+    # PDF. The fp-review stub was repaired (sign-off item CMD-04).
     found = {
         path.parent.name for path in (ROOT / ".agents" / "skills").glob("source-command-*/SKILL.md")
     }
@@ -104,7 +106,30 @@ def test_given_the_agents_skill_folder_when_listed_then_eight_stale_source_comma
     assert found == SOURCE_COMMAND_STUBS
     for name in sorted(found):
         text = (ROOT / ".agents" / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
-        assert "md_to_docx.py" in text, name
+        assert ("md_to_docx.py" in text) is (name != "source-command-fp-review"), name
+
+
+def test_given_the_codex_fp_review_stub_when_read_then_it_runs_only_commands_the_cli_accepts():
+    # The only Codex skill that routes SCTASK records: below its header it is the packaged
+    # fp-review command with the codex provider (sign-off item CMD-04).
+    from threatlint.cli import build_parser
+
+    text = (ROOT / ".agents/skills/source-command-fp-review/SKILL.md").read_text(encoding="utf-8")
+    command = (DATA / "commands" / "fp-review.md").read_text(encoding="utf-8")
+    body = text.split("## Command Template\n\n", 1)[1].strip()
+    packaged = split(command)[1].strip()
+    assert body == packaged.replace("--provider claude-code", "--provider codex")
+    samples = {"<ISST>": "ISST0001234", "<AVIT>": "AVIT0001234", "<file>": "findings.sarif"}
+    runs = re.findall(r"`(threatlint run [^`]+)`", text)
+    assert len(runs) == 3
+    for line in runs:
+        for placeholder, value in samples.items():
+            line = line.replace(placeholder, value)
+        assert build_parser().parse_args(shlex.split(line)[1:]).mode == "fp-review", line
+    assert re.findall(r"--provider (\S+)", text) == ["codex", "codex"]
+    scripts = set(re.findall(r"`([a-z_]+\.py)`", text))
+    assert scripts == {"md_to_pdf.py"}
+    assert all((DATA / "scripts" / name).is_file() for name in scripts)
 
 
 @pytest.mark.parametrize("agent", AGENTS)

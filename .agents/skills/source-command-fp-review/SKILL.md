@@ -10,19 +10,19 @@ Use this skill when the user asks to run the migrated source command `fp-review`
 ## Command Template
 
 Use the `appsec-fp-reviewer` agent for findings-file reviews. For ServiceNow
-records, delegate orchestration to the Threatlint CLI so Codex, Codex,
+records, delegate orchestration to the Threatlint CLI so Claude Code, Codex,
 and Copilot use the same checkout, report, verdict, attachment, closure, and
 Semgrep rule-tuning workflow. Do not use a browser or UI for record actions.
 
 ## Route the request
 
 - **ISST** (`ISST` followed by digits): run
-  `threatlint run fp-review --provider Codex --isst <ISST> --resolve-avits --yes`.
+  `threatlint run fp-review --provider codex --isst <ISST> --resolve-avits --yes`.
   The CLI reads the ISST repository and branch, discovers associated AVITs,
   reviews each finding, attaches reports to AVITs, and posts the true-positive
   reports and summary to the ISST. Repeat `--isst` for multiple records.
 - **AVIT** (`AVIT` followed by 7 to 15 digits): run
-  `threatlint run fp-review --provider Codex --avit <AVIT> --resolve-avits --yes`.
+  `threatlint run fp-review --provider codex --avit <AVIT> --resolve-avits --yes`.
   Repeat `--avit` for multiple records. The CLI checks out each AVIT's recorded
   repository and branch and applies its verdict with no further prompt.
 - **SCTASK** (`SCTASK` followed by digits): list its AVITs with
@@ -42,7 +42,7 @@ Semgrep rule-tuning workflow. Do not use a browser or UI for record actions.
 ## Tracker workflow outcomes
 
 The shared CLI keeps its source checkout and report files in a temporary
-directory and removes them after the run. It writes a Word report to each
+directory and removes them after the run. It writes a PDF report to each
 reviewed AVIT. A true positive retains an open AVIT with the report attached.
 A false positive attaches the report, closes the AVIT, triages the matching
 Semgrep finding, and tunes eligible SAST or Secrets rules. SCA false positives
@@ -65,10 +65,10 @@ The agent must keep the workspace read-only and label unrun validation
 **NOT RUN**. For a false positive, require the original Semgrep rule before
 claiming an exact tuned patch; never invent a rule or a passing test result.
 
-Save a findings-file report as a Word document in the repository root, or the
+Save a findings-file report as a PDF in the repository root, or the
 current directory when there is no repository. Use the filename
-`<repo-name>-<branch>-fp-review-YYYY-MM-DD.docx` and the bundled
-`md_to_docx.py` converter. Confirm the saved path. This local output rule does
+`<repo-name>-<branch>-fp-review-YYYY-MM-DD.pdf` and the bundled
+`md_to_pdf.py` converter. Confirm the saved path. This local output rule does
 not apply to tracker reviews, whose reports are stored as AVIT attachments.
 
 
