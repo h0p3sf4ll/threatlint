@@ -424,9 +424,17 @@ isolation replaces it.
   outside file; an alternates file or a `.git` file that names another
   repository's objects or git directory serves them; `core.worktree` in
   `.git/config` makes `git diff` and `git status` show an outside folder;
-  `include.path` makes git parse any file as configuration; options the
-  model passes (`--remerge-diff`, `--submodule=diff`,
-  `--recurse-submodules`) undo a row.
+  `include.path` makes git parse any file as configuration;
+  `blame.ignoreRevsFile` in `.git/config` makes `git blame` print the first
+  line of any file it names, `~` expanded with the `HOME` both runtimes pass
+  (git repeats a line it cannot parse: `fatal: invalid object name: <line>`),
+  and no row can reset that list; the full isolation closes it with
+  `--no-ignore-revs-file`. Options the model passes (`--remerge-diff`,
+  `--submodule=diff`, `--recurse-submodules`) undo a row, and the command
+  line's validator does not check a path attached to an option for
+  containment (it checks only, on Windows, for a link that reaches a share),
+  so `git blame --ignore-revs-file=<outside file> HEAD -- a.txt` prints that
+  file's first line there; the Workbench's validator refuses it.
 - Git older than 2.31 ignores `GIT_CONFIG_COUNT`, so the table has no effect
   there; nothing else changes for such a user, and the tools do not read
   git's version. `safe.bareRepository` needs git 2.38 and
