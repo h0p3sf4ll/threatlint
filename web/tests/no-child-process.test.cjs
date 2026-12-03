@@ -675,6 +675,7 @@ describe('Feature: an allowed git cannot start other programs or reach the netwo
     // verdict() only: nothing here starts git.
     const listed = [
       ['add', '--all'],
+      ['blame', 'a.txt'],
       ['cat-file', '--batch'],
       ['commit', '--no-verify', '-q', '-m', 'x'],
       ['config', 'core.autocrlf', 'false'],
@@ -683,8 +684,10 @@ describe('Feature: an allowed git cannot start other programs or reach the netwo
       ['grep', '--no-index', '-n', '-e', 'x', '--', '.'],
       ['init', '-q'],
       ['log', '--no-ext-diff', '--no-textconv'],
+      ['ls-files', '-s'],
       ['ls-tree', '-r', '-z', '--full-tree', 'HEAD'],
       ['reset', '--hard', 'FETCH_HEAD'],
+      ['rev-list', '--all'],
       ['rev-parse', '--show-toplevel'],
       ['show', 'HEAD:web/index.html'],
       ['status', '--short'],

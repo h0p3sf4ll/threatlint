@@ -214,8 +214,13 @@ function configWrites(rest) {
 // starts a program. A git that writes may act only on a repository in the run's temporary folder
 // (gitWriteProblem); one that reads may read any, so the rendering proof and the drift tests read
 // the real repository.
+// blame, ls-files and rev-list are three of the read-only subcommands the review tools' Bash
+// validator allows; the tools' suite runs them with real git to show that the tools' git table
+// changes no honest output. None has an option that starts a program the suite's configuration
+// names (rev-list --format, like log --format, asks gpg only for a signed commit's %G).
 const GIT_SUBCOMMANDS = new Map([
   ['add', 'writes'],
+  ['blame', 'reads'],
   ['cat-file', 'reads'],
   ['commit', 'writes'],
   ['config', configWrites],
@@ -224,8 +229,10 @@ const GIT_SUBCOMMANDS = new Map([
   ['grep', 'reads'],
   ['init', 'writes'],
   ['log', 'reads'],
+  ['ls-files', 'reads'],
   ['ls-tree', 'reads'],
   ['reset', 'writes'],
+  ['rev-list', 'reads'],
   ['rev-parse', 'reads'],
   ['show', 'reads'],
   ['status', 'reads'],
