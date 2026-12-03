@@ -499,6 +499,88 @@ function windowsDeviceLink(form) {
   return entries.some(entry => listedWindowsName(entry.name) === wanted && entry.isSymbolicLink());
 }
 
+/**
+ * The absolute path an MSYS2 program started in `root` opens for a word windowsReading did not
+ * refuse: '.' and '..' applied as Win32 applies them, but no name trimmed or cut at a colon, and
+ * each of :*?<>|" (but a drive's colon) spelled as Git for Windows' MSYS2 runtime stores it, U+F000
+ * plus the character, as Cygwin's table lists them (measured with a renamed copy of its touch.exe
+ * for all but the double quote). It keeps a trailing dot or space as written, an NT name Win32
+ * cannot reach (agent_tools.py _msys2_reading).
+ */
+function msys2Reading(root, word) {
+  const drive = WINDOWS_DRIVE.test(word) ? word.slice(0, 2) : '';
+  let parts = word.slice(drive.length).split(/[\\/]/);
+  const anchored = parts.length > 1 && parts[0] === '';
+  if (anchored) parts = parts.slice(1);
+  const rootDrive = WINDOWS_DRIVE.test(root) ? root.slice(0, 2) : '';
+  const onDrive = drive && (anchored || drive.toUpperCase() !== rootDrive.toUpperCase());
+  let base = root;
+  if (onDrive) base = `${drive}\\`;
+  else if (anchored) base = path.win32.parse(root).root;
+  const prefix = path.win32.parse(base).root;
+  const names = base.slice(prefix.length).split('\\').filter(Boolean);
+  for (const part of parts) {
+    if (part === '..') names.pop();
+    else if (part !== '' && part !== '.') names.push(part);
+  }
+  const spell = name =>
+    name.replace(/[:*?<>|"]/g, ch => String.fromCharCode(0xf000 + ch.charCodeAt(0)));
+  return { prefix, names: names.map(spell) };
+}
+
+/**
+ * Whether `folder` lists an entry spelled exactly `name` (in any case), which Win32 cannot open by
+ * that name: a link (libuv calls every reparse point one) or, when `name` is not the last one, any
+ * entry, as nothing below it can be walked. A folder that cannot be listed for another reason than
+ * its absence counts as holding one (agent_tools.py _listed_nt_entry).
+ */
+function listedNtEntry(folder, name, last) {
+  let entries;
+  try {
+    entries = fs.readdirSync(folder, { withFileTypes: true });
+  } catch (error) {
+    return !['ENOENT', 'ENOTDIR'].includes(error.code);
+  }
+  return entries.some(
+    entry => entry.name.toLowerCase() === name.toLowerCase() && (!last || entry.isSymbolicLink()),
+  );
+}
+
+/**
+ * On Windows, whether the path an MSYS2 program opens for `word` (msys2Reading) escapes, where it is
+ * another place than `form`, the Win32 form every other check looked at: 'src:x' is the stream of
+ * src to Win32 and the entry src<U+F03A>x to grep, 'lnk.' is lnk to Win32 and the NT entry 'lnk.'
+ * to grep. Such a path inside the root is walked for a link to a share before anything lists or
+ * follows it; a name Win32 cannot reach (a trailing dot or space) is looked for in its folder's
+ * listing (listedNtEntry); a device name is never looked up (its folder is walked and listed as
+ * for a device word searched for); any other path that exists must resolve inside the root. A path
+ * outside the root is left to the checks of the form (agent_tools.py _check_msys2_reading).
+ */
+function msys2Escapes(root, word, form) {
+  const { prefix, names } = msys2Reading(root, word);
+  const spelled = prefix + names.join('\\');
+  if (spelled === form || !names.length || !inside(root, spelled) || spelled === root) return false;
+  let folder = prefix;
+  for (const [index, name] of names.entries()) {
+    if (/[. ]$/.test(name))
+      return (
+        linkReachesShare(root, folder) || listedNtEntry(folder, name, index === names.length - 1)
+      );
+    folder = path.win32.join(folder, name);
+  }
+  if (namesWindowsDevice([names[names.length - 1]])) {
+    const parent = path.win32.dirname(spelled);
+    return (
+      linkReachesShare(root, parent) ||
+      !inside(root, openedPath(root, path.relative(root, parent))) ||
+      windowsDeviceLink(spelled)
+    );
+  }
+  return (
+    linkReachesShare(root, spelled) || (fs.existsSync(spelled) && !safeResolvePath(root, spelled))
+  );
+}
+
 // A value attached to a flag is a possible path: --flag=value, or any tail of a short cluster (-fFILE, -nfFILE).
 // The whole argument is one too: after a '--' marker, '--x/../file' is a bare operand.
 function pathOperands(arg) {
@@ -585,6 +667,9 @@ function verifyCommandPaths(repoPath, program, args) {
     )
       throw new Error('Command path escapes through a symlink');
   }
+  // An MSYS2 program may open another path than the form ('src:x', 'lnk.'): it is checked too.
+  if (windows && operands.some((word, index) => msys2Escapes(repoPath, word, readings[index].form)))
+    throw new Error('Command path escapes through a symlink');
   if (program === 'find' && args.includes('-L'))
     throw new Error('Following symlinks is not allowed');
 }

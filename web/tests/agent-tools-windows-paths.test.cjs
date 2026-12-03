@@ -1171,3 +1171,154 @@ describe('Feature: on Windows a device name searched for is refused when it name
     },
   );
 });
+
+/** name as Git for Windows' MSYS2 runtime stores it: each of :*?<>|" as U+F000 plus it. */
+const msys2Name = name =>
+  name.replace(/[:*?<>|"]/g, ch => String.fromCharCode(0xf000 + ch.charCodeAt(0)));
+
+/**
+ * The fixture with a junction to the outside folder under each relative name given (spelled as an
+ * MSYS2 program opens it), or null where none can be made.
+ */
+function msys2JunctionFixture(t, names) {
+  const made = fixture(t);
+  try {
+    for (const name of names)
+      fs.symlinkSync(made.outside, path.join(made.repo, ...name.split('/')), 'junction');
+  } catch {
+    return null;
+  }
+  return made;
+}
+
+describe('Feature: on Windows the path an MSYS2 program opens for a word is checked too', () => {
+  // Win32 reads 'src:x' as a stream of src, trims 'lnk.' to lnk and cannot look up 'lnk?'; an
+  // MSYS2 program (Git's grep, cat, head) opens the entries src<U+F03A>x, 'lnk.' and lnk<U+F03F>.
+  const JUNCTIONS = [
+    [msys2Name('src:x'), "grep -h '' 'src:x/secret.txt'"],
+    [`src/${msys2Name('lnk:x')}`, "cat 'src/lnk:x'"],
+    [`src/${msys2Name('lnk:x')}`, "cat 'src/lnk:x/secret.txt'"],
+    [`src/${msys2Name('lnk?')}`, "grep -h '' 'src/lnk?'"],
+    [`src/${msys2Name('lnk*')}`, "grep -h '' 'src/lnk*/secret.txt'"],
+    [`src/${msys2Name('a:b?')}`, "head 'src/a:b?/secret.txt'"],
+    [`src/${msys2Name('lnk:x')}`, "grep --file='src/lnk:x/secret.txt' x src/a.js"],
+  ];
+
+  it(
+    'Scenario: Given a junction out under the name an MSYS2 program opens when Bash names it on ' +
+      'Windows then it is refused and nothing starts',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('junctions exist only on Windows');
+        return;
+      }
+      for (const [planted, command] of JUNCTIONS) {
+        const made = msys2JunctionFixture(t, [planted]);
+        if (!made) {
+          t.skip('a junction cannot be created on this host');
+          return;
+        }
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(await tools.executeTool('Bash', { command }, made.repo), ESCAPES, command);
+        assert.equal(calls.length, 0, command);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a device name under a junction out spelled for MSYS2 when a search names it ' +
+      'on Windows then it is refused and no file-system call names the device',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('Windows reads these words as devices');
+        return;
+      }
+      const made = msys2JunctionFixture(t, [msys2Name('src:x')]);
+      if (!made) {
+        t.skip('a junction cannot be created on this host');
+        return;
+      }
+      const command = "grep -h '' 'src:x/aux.txt'";
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      const { result, calls: touched } = await withRecordedFileSystem(made.repo, () =>
+        tools.executeTool('Bash', { command }, made.repo),
+      );
+      assert.equal(result, ESCAPES);
+      assert.equal(calls.length, 0);
+      assert.deepEqual(
+        touched.filter(p => refusedOnText(made.repo, p)),
+        [],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given an entry with a trailing dot or space when Bash names it on Windows then it ' +
+      'is refused and nothing starts',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('only Win32 trims a trailing dot or space');
+        return;
+      }
+      const { repo } = fixture(t);
+      for (const [name, link, command] of [
+        ['lnk.', true, "cat 'src/lnk.'"],
+        ['lnk.', true, "grep -h '' 'src/lnk.'"],
+        ['lnk ', true, "cat 'src/lnk '"],
+        ['lnk..', true, "wc 'src/lnk..'"],
+        ['LNK.', true, "cat 'src/lnk.'"],
+        // Nothing below a name Win32 cannot reach can be walked.
+        ['d.', false, "grep -h '' 'src/d./x'"],
+        ['lnk.', true, 'grep --file=src/lnk. x src/a.js'],
+      ]) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        const { result } = await withListedEntry(repo, name, link, () =>
+          tools.executeTool('Bash', { command }, repo),
+        );
+        assert.equal(result, ESCAPES, `${name} ${command}`);
+        assert.equal(calls.length, 0, `${name} ${command}`);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a word an MSYS2 program spells differently and nothing planted under that ' +
+      'name when Bash runs then its program starts, on every system',
+    async t => {
+      const { repo } = fixture(t);
+      await assertRuns(repo, [
+        'cat src/a.js.',
+        "grep -h '' 'src/a.js:x'",
+        "grep -rn 'TODO:' src",
+        "grep -rnE 'a*b?' src",
+        "grep -rn 'https://example.com' src",
+        "find . -name '*.py'",
+        'git log --grep=fix:',
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given a plain entry with a trailing dot or a link under another name when Bash ' +
+      'runs on Windows then its program starts',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('only Win32 trims a trailing dot or space');
+        return;
+      }
+      const { repo } = fixture(t);
+      for (const [name, link, command] of [
+        ['lnk.', false, "cat 'src/lnk.'"],
+        ['lnk', true, "cat 'src/a.js.'"],
+        [msys2Name('lnk:x'), false, "cat 'src/a.js:x'"],
+      ]) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        const { result } = await withListedEntry(repo, name, link, () =>
+          tools.executeTool('Bash', { command }, repo),
+        );
+        assert.equal(result, 'fake-output\n', `${name} ${command}`);
+        assert.equal(calls.length, 1, `${name} ${command}`);
+      }
+    },
+  );
+});
