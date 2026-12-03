@@ -162,6 +162,73 @@ describe('Feature: python() and a PATH folder written in double quotes', () => {
   }
 });
 
+/**
+ * PATH folders by kind. On Windows a folder names the same place for every process only with a
+ * drive letter, a colon and a separator (C:\tools, C:/tools) or as a share (\\host\share); a
+ * drive-relative folder (C:tools) and a relative one name the working folder's. On macOS and
+ * Linux a folder is absolute when it starts with a slash, and a backslash is part of a relative
+ * name. Each search answers through a fake file system in which only its program in that one
+ * folder exists; nothing starts and no share is reached.
+ */
+const TOOLS = path.resolve('/made-up-threatlint-tools');
+const DRIVE_OR_SHARE_FOLDERS = WINDOWS
+  ? [TOOLS, TOOLS.replaceAll('\\', '/'), '\\\\made-up-threatlint-host\\tools']
+  : [TOOLS];
+const RELATIVE_FOLDERS = WINDOWS
+  ? [`${TOOLS.slice(0, 2)}made-up-threatlint-tools`, 'made-up-threatlint-tools', '.']
+  : ['\\made-up-threatlint-tools', 'made-up-threatlint-tools', '.'];
+
+/** fs.lstatSync answering that nothing exists, so python()'s link fallback reaches no real file. */
+function noLinks(t) {
+  t.mock.method(fs, 'lstatSync', (file, options) => {
+    if (options?.throwIfNoEntry === false) return undefined;
+    throw Object.assign(new Error(`ENOENT: ${file}`), { code: 'ENOENT' });
+  });
+}
+
+/** An executable search of codex.cjs or claude-code.cjs with PATH set to folder: what it finds. */
+function executableFor(t, specifier, program, folder) {
+  const { executable } = require(specifier);
+  const file = path.join(folder, WINDOWS ? `${program}.exe` : program);
+  t.mock.method(fs, 'accessSync', candidate => {
+    if (candidate !== file)
+      throw Object.assign(new Error(`ENOENT: ${candidate}`), { code: 'ENOENT' });
+  });
+  try {
+    return { file, found: executable({ env: { PATH: folder }, home: HOME }) };
+  } finally {
+    t.mock.restoreAll();
+  }
+}
+
+/** Each Workbench search with PATH set to only folder: the file it would find and what it finds. */
+const SEARCHES = {
+  'python()': (t, folder) => {
+    const file = path.join(folder, WINDOWS ? 'python.exe' : 'python3');
+    noLinks(t);
+    return { file, found: pythonFor(t, folder, file).chosen ?? null };
+  },
+  'the Codex executable search': (t, folder) =>
+    executableFor(t, '../lib/codex.cjs', 'codex', folder),
+  'the Claude Code executable search': (t, folder) =>
+    executableFor(t, '../lib/claude-code.cjs', 'claude', folder),
+};
+
+describe('Feature: the Workbench searches PATH folders by their kind', () => {
+  for (const [label, search] of Object.entries(SEARCHES)) {
+    it(`Scenario: Given PATH with only a drive-absolute folder in either separator style or a share (macOS, Linux: a folder that starts with a slash) that holds the program, when ${label} looks for it, then it is found there`, t => {
+      for (const folder of DRIVE_OR_SHARE_FOLDERS) {
+        const { file, found } = search(t, folder);
+        assert.equal(found, file, folder);
+      }
+    });
+
+    it(`Scenario: Given PATH with only a drive-relative, a relative or a "." folder (macOS, Linux: a backslash folder, a relative one or ".") that holds the program, when ${label} looks for it, then nothing is found`, t => {
+      for (const folder of RELATIVE_FOLDERS) assert.equal(search(t, folder).found, null, folder);
+    });
+  }
+});
+
 /** Runs work with PATH set to value and no THREATLINT_PYTHON, then puts both back. */
 async function withSearchPath(value, work) {
   const saved = { PATH: process.env.PATH, THREATLINT_PYTHON: process.env.THREATLINT_PYTHON };

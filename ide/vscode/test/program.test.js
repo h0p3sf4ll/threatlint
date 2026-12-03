@@ -66,6 +66,31 @@ describe('Feature: the VS Code extension starts its programs from PATH only', ()
     assert.equal(found, 'C:\\tools\\tl.com');
   });
 
+  it('Scenario: Given PATH with a drive-absolute folder in either separator style, a quoted one or a share when a bare name is resolved on Windows then the program there is found', () => {
+    for (const folder of ['C:\\tools', 'C:/tools', '"C:\\tools"', '\\\\srv\\tools']) {
+      const file = path.win32.join(folder.replace(/^"(.*)"$/, '$1'), 'tl.exe');
+      const found = resolveProgram('tl', {
+        env: { PATH: folder },
+        platform: 'win32',
+        exists: candidate => candidate === file,
+      });
+      assert.equal(found, file, folder);
+    }
+  });
+
+  it('Scenario: Given PATH with a drive-relative, a relative or a "." folder when a bare name is resolved on Windows then nothing is looked up there and nothing is found', () => {
+    for (const folder of ['C:tools', 'tools', '.']) {
+      const looked = [];
+      const found = resolveProgram('tl', {
+        env: { PATH: folder },
+        platform: 'win32',
+        exists: candidate => looked.push(candidate) > 0,
+      });
+      assert.equal(found, null, folder);
+      assert.deepEqual(looked, [], folder);
+    }
+  });
+
   it('Scenario: Given a configured path with a folder when resolved on Windows then it is used as it is', () => {
     for (const configured of ['C:\\Python\\Scripts\\threatlint.exe', '.\\bin\\threatlint.exe']) {
       assert.equal(
