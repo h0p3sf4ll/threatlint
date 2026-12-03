@@ -383,9 +383,6 @@ def _check(path, writing: bool) -> None:
         raise PermissionError(f"renderer touched a home configuration folder: {real}")
     if not writing or _inside(real, _GUARD["root"]):
         return
-    # Python's own bytecode cache for the modules a renderer imports on first use.
-    if _inside(real, _real(ROOT)) and "__pycache__" in Path(real).parts:
-        return
     _GUARD["violations"].append(f"write outside the temporary folder: {real}")
     raise PermissionError(f"renderer write outside its temporary folder: {real}")
 
@@ -427,7 +424,10 @@ def sandbox() -> Iterator[Path]:
     fork, and _winapi.CreateProcess, which multiprocessing uses on Windows) and network access
     (socket connect, name lookups, urllib and http.client opens), so a renamed fake cannot let the
     real Semgrep or Codex CLI start or a prompt reach a provider. tempfile's default folder points
-    into the sandbox, so code that makes its own temporary files writes there too. A recorded
+    into the sandbox, so code that makes its own temporary files writes there too. The interpreter
+    writes no bytecode cache while the block runs (sys.dont_write_bytecode, restored afterwards), so
+    the first import of a module, the standard library's included, writes nothing next to its source
+    and any write to a __pycache__ path is the renderer's own and refused. A recorded
     violation fails the render even when the code under test swallowed the error. Known limits, as
     the hook sees only audit events: a direct ctypes call, a direct _posixsubprocess.fork_exec call
     (multiprocessing's spawn and forkserver start methods on Linux and macOS, not verified here)
@@ -441,18 +441,21 @@ def sandbox() -> Iterator[Path]:
     home = Path(os.path.expanduser("~"))
     root = Path(tempfile.mkdtemp(prefix=TEMPORARY_PREFIX)).resolve()
     saved_tempdir = tempfile.tempdir
+    saved_bytecode = sys.dont_write_bytecode
     _GUARD.update(
         root=_real(root),
         homes=tuple(_real(home / name) for name in HOME_CONFIG_DIRS),
         violations=[],
     )
     tempfile.tempdir = str(root)
+    sys.dont_write_bytecode = True
     try:
         yield root
     finally:
         violations = list(_GUARD["violations"])
         _GUARD.update(root=None, homes=(), violations=[])
         tempfile.tempdir = saved_tempdir
+        sys.dont_write_bytecode = saved_bytecode
         shutil.rmtree(root, ignore_errors=True)
     if violations:
         raise RuntimeError("renderer sandbox violated: " + "; ".join(violations))

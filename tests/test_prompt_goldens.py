@@ -563,6 +563,53 @@ def test_given_a_renderer_when_it_writes_outside_its_temporary_folder_then_the_s
     assert not outside.exists()
 
 
+def test_given_bytecode_writing_on_when_a_renderer_imports_a_module_for_the_first_time_then_the_render_succeeds_and_no_cache_is_written(
+    monkeypatch, tmp_path
+):
+    """As on Windows CI (PYTHONDONTWRITEBYTECODE unset): the first import of a module inside the
+    sandbox, here one of the test's own outside the sandbox folder, must not write its bytecode."""
+    folder = tmp_path / "modules"
+    folder.mkdir()
+    (folder / "tl_bytecode_probe.py").write_text("VALUE = 1\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    monkeypatch.syspath_prepend(str(folder))
+    sys.modules.pop("tl_bytecode_probe", None)
+
+    try:
+        with KERNEL.sandbox():
+            import tl_bytecode_probe  # noqa: PLC0415
+
+            assert tl_bytecode_probe.VALUE == 1
+    finally:
+        sys.modules.pop("tl_bytecode_probe", None)
+
+    assert not (folder / "__pycache__").exists()
+    assert sys.dont_write_bytecode is False
+
+
+@pytest.mark.parametrize("where", ["outside", "repository"])
+def test_given_a_renderer_when_it_writes_a_bytecode_cache_path_itself_then_the_sandbox_refuses_and_fails_the_render(
+    tmp_path, where
+):
+    folder = tmp_path / "__pycache__" if where == "outside" else ROOT / "scripts" / "__pycache__"
+    target = folder / "tl_renderer_probe.cpython-312.pyc"
+    made = not folder.exists()
+
+    try:
+        with pytest.raises(RuntimeError, match=r"sandbox violated: write outside .*__pycache__"):
+            with KERNEL.sandbox():
+                try:
+                    folder.mkdir(exist_ok=True)
+                    target.write_bytes(b"x")
+                except PermissionError:
+                    pass  # code under test that swallows the refusal still fails the render
+        assert not target.exists()
+    finally:
+        target.unlink(missing_ok=True)
+        if made and folder.exists():
+            folder.rmdir()
+
+
 def _start_python(marker: Path) -> None:
     import subprocess
 
