@@ -1168,6 +1168,29 @@ def threat_delta_report(finding_id, verdict, severity, confidence):
     return "# Threat Delta Report: demo\n**Date**: 2026-01-01\n\n## TIER 2\n\n" + finding
 
 
+def ci_template(name):
+    """A report template of the CI snapshot runner (the packaged _appsec_prompts_findings.py)."""
+    path = DATA / "scripts" / "_appsec_prompts_findings.py"
+    spec = importlib.util.spec_from_file_location("definitions_ci_findings", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return getattr(module, name)
+
+
+def rating_lines(text):
+    return re.findall(r"(?m)^\*\*(?:Severity|Confidence)\*\*: .+$", text)
+
+
+def test_given_the_threat_delta_role_and_ci_template_when_read_then_a_prior_finding_has_one_rating():
+    role_block = template_block(
+        "appsec-threat-delta", "#### [Prior ID or DELTA-NNN]", "**Evidence**:"
+    )
+    template = ci_template("THREAT_DELTA_TEMPLATE")
+    ci_block = template[template.index("#### [Prior ID]") : template.index("| Field |")]
+    assert len(rating_lines(role_block)) == 2
+    assert rating_lines(ci_block) == rating_lines(role_block)
+
+
 def test_given_a_threat_delta_finding_in_its_template_when_summarised_then_its_ratings_are_read():
     page = one_pager.summary(threat_delta_report("DELTA-001", "REGRESSED", "HIGH", "CONFIRMED"))
     assert page["id"] == "DELTA-001"

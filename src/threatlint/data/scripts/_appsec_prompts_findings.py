@@ -115,6 +115,8 @@ For each finding from the prior report:
 
 **Prior Severity**: CRITICAL / HIGH / MEDIUM / LOW
 **Verdict**: RESOLVED / PARTIALLY FIXED / STILL PRESENT / REGRESSED / WONT FIX / CANT ASSESS
+**Severity**: CRITICAL / HIGH / MEDIUM / LOW / INFO (current severity: INFO when RESOLVED, the prior severity when CANT ASSESS; add Same / Escalated / Downgraded versus prior)
+**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL (evidence quality for this verdict and severity; the prior confidence when CANT ASSESS)
 
 | Field | Detail |
 |-------|--------|
