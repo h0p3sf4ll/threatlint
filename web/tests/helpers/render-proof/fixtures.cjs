@@ -235,7 +235,9 @@ function measuredDirectionRows() {
  * [name suffix, content] for x around a line range and on both sides of neutrals that read
  * otherwise backwards (an arrow, a fat arrow, a parent path) or that a right-to-left run mirrors
  * (a lone > and a lone (). Between two characters of class AN, the neutrals take the
- * right-to-left direction: measured in Chromium on 2026-12-03, "a -> b" is drawn "a >- b".
+ * right-to-left direction: measured in Chromium on 2026-12-03, "a -> b" is drawn "a >- b", and
+ * by its glyph the lone > is drawn as < and the lone ( as ), which keep their place and so are
+ * no change of drawn order.
  */
 function aroundNeutrals(x) {
   return [
@@ -280,9 +282,12 @@ function residueCharacters() {
  * neutrals aroundNeutrals names; and the cases where the letter is not in view or not next to
  * the numbers (reachRows). DRAWN_ORDER records how each is drawn: a visible character of a
  * right-to-left script, a letter or one of these marks, still reorders the numbers and words
- * next to it, as it does in every browser, anywhere earlier in the same paragraph or dir="auto"
- * element, including a letter scrolled out of view in a code block or a table, or a single
- * letter in an earlier block of a dir element.
+ * next to it, as it does in every browser: anywhere earlier in the same paragraph, and anywhere
+ * in a dir="auto" element or a bdi whose earlier content has no Latin letter, its last character
+ * included; also a letter scrolled out of view in a code block or a table, or a single letter in
+ * an earlier block of a dir element. Between two of these characters or letters, a character
+ * that has a mirror image (> < ( ) [ ]) is drawn as its mirror image, which drawnOrder does not
+ * see, since the character keeps its place.
  */
 function residueRows() {
   const hex = code => code.toString(16).padStart(4, '0');
@@ -535,7 +540,8 @@ const DRAWN_ORDER = Object.freeze({
   // browser. The marks do not count in the order and the NKo apostrophes and tatweel are letters,
   // so they are words. The residue format characters of class AN change no order around a line
   // range, but on both sides of an arrow, a fat arrow or a parent path they draw it backwards
-  // (the lone > and ( keep their place: a mirrored glyph is no change of order).
+  // (the lone > and ( keep their place, drawn as their mirror images < and ): a mirrored glyph
+  // is no change of order, so it is named in the residue wording, not recorded here).
   // A letter scrolled out of view, or alone in an earlier block of a dir element (reachRows).
   'residue-pre-scrolled': `2 - 1${' '.repeat(300)}{1}`,
   'residue-th-scrolled': `2 - 1${String.fromCharCode(0x00a0).repeat(300)}{1}b | cd`,
