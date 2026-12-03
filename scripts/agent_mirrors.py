@@ -28,15 +28,15 @@ gets a Copilot shell (the execute tool) by default.
 
 A check reports a missing or differing generated file, a file in a mirror folder that matches a
 mirror pattern but no rule or exception (other files, such as .DS_Store, are ignored), a listed
-exception whose file is gone, a hand-maintained file that the generator would now reproduce, and
-a mirror, mirror folder or exception file that is a symbolic link or junction. Writing refuses,
-before it writes anything, every input the check reports as a link, so it never writes outside the
-repository or under src/threatlint/data or .claude/skills; it never deletes or renames a file, and
-writes LF bytes on every system. A canonical source (the registry, an agent, a command, a packaged
-script or a skill stub) that is a link, or lies in a linked folder, stops both the check and the
-writer with an error naming it, before its bytes are read, so no file from outside the checkout is
-ever copied into a mirror. This is a repository tool, run offline with the standard library;
-nothing ships it.
+exception whose file is gone, a hand-maintained file that the generator would now reproduce, a
+mirror, mirror folder or exception file that is a symbolic link or junction, and a generated mirror
+that has more than one hard link. Writing refuses, before it writes anything, every input the check
+reports as a link or a hard link, so it never writes outside the repository or under
+src/threatlint/data or .claude/skills; it never deletes or renames a file, and writes LF bytes on
+every system. A canonical source (the registry, an agent, a command, a packaged script or a skill
+stub) that is a link, or lies in a linked folder, stops both the check and the writer with an error
+naming it, before its bytes are read, so no file from outside the checkout is ever copied into a
+mirror. This is a repository tool, run offline with the standard library; nothing ships it.
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import sys
 import tomllib
 from collections.abc import Callable
@@ -450,11 +451,31 @@ def _linked(root: Path, rendered: dict[str, bytes]) -> dict[str, str]:
     return linked
 
 
+def _hard_linked(root: Path, paths) -> list[str]:
+    """Each of `paths` that exists as a file with more than one hard link (st_nlink): writing it
+    would change the file under its other names too."""
+    shared = []
+    for path in paths:
+        try:
+            info = os.lstat(root / path)
+        except OSError:
+            continue
+        if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+            shared.append(path)
+    return shared
+
+
 def check(root: Path) -> list[str]:
     """Every problem that makes the mirrors differ from their sources, sorted by path."""
     rendered = rendered_files(root)
     problems: list[tuple[str, str]] = []
     linked = _linked(root, rendered)
+    generated = [path for path in rendered if path not in HAND_MAINTAINED and path not in linked]
+    shared = set(_hard_linked(root, generated))
+    for path in sorted(shared):
+        problems.append(
+            (path, f"{path} has more than one hard link: a mirror must be a file of its own")
+        )
     links = set(linked.values())
     for link in sorted(links):
         problems.append(
@@ -465,7 +486,7 @@ def check(root: Path) -> list[str]:
             )
         )
     for path, data in rendered.items():
-        if path in linked:
+        if path in linked or path in shared:
             continue
         if path in HAND_MAINTAINED:
             if not _is_file(root, path):
@@ -515,6 +536,12 @@ def _guard_targets(root: Path, rendered: dict[str, bytes], expected: dict[str, b
         raise MirrorError(
             f"refusing to write: {names} is a symbolic link or junction; mirrors are written "
             "only through real files and folders inside the repository"
+        )
+    shared = _hard_linked(root, expected)
+    if shared:
+        raise MirrorError(
+            f"refusing to write: {', '.join(shared)} has more than one hard link; a mirror is "
+            "written only as a file of its own"
         )
     real_root = Path(os.path.realpath(root))
     for path in expected:

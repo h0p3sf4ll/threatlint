@@ -743,6 +743,41 @@ def test_given_a_canonical_source_linked_outside_the_checkout_when_checked_or_wr
     assert not (repo / ".claude/commands/zz-notes.md").exists()
 
 
+HARD_LINKED = "{} has more than one hard link: a mirror must be a file of its own"
+
+
+@pytest.mark.parametrize(
+    ("mirror", "other"),
+    [
+        # differs from its source, so writing would truncate the file it shares with the outside
+        (".claude/commands/fp-review.md", None),
+        # matches its source byte for byte because it is the canonical file itself
+        (".claude/agents/appsec-fp-reviewer.md", CANONICAL_FP),
+    ],
+    ids=["outside-file", "canonical-file"],
+)
+def test_given_a_mirror_that_is_a_hard_link_when_checked_or_written_then_it_is_named_and_nothing_changes(
+    mirrors, repo, mirror, other
+):
+    if other is None:
+        shared = repo.parent / "outside" / "notes.md"
+        shared.parent.mkdir()
+        shared.write_bytes(b"outside notes\n")
+    else:
+        shared = repo / other
+    (repo / mirror).unlink()
+    try:
+        os.link(shared, repo / mirror)
+    except OSError as error:
+        pytest.skip(f"hard links are unavailable here ({error.__class__.__name__})")
+    before = snapshot(repo.parent)
+
+    assert mirrors.check(repo) == [HARD_LINKED.format(mirror)]
+    with pytest.raises(mirrors.MirrorError, match=f"refusing to write: {mirror} has more than"):
+        mirrors.write(repo)
+    assert snapshot(repo.parent) == before
+
+
 @pytest.mark.skipif(os.name != "nt", reason="junctions exist only on Windows")
 def test_given_a_mirror_folder_that_is_a_junction_outside_when_written_then_it_refuses(
     mirrors, repo
