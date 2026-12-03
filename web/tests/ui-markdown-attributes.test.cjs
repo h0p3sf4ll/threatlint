@@ -411,7 +411,10 @@ const KEPT_UNWRITTEN_TAGS = {
   'obsolete or unknown, shown as a plain element with its content': [
     ...['content', 'decorator', 'element', 'menuitem', 'shadow', 'slot', 'spacer'],
   ],
-  'dropped by the parser from a fragment': ['body', 'head', 'html'],
+  'dropped by the parser from a fragment': ['head', 'html'],
+  // Not a narrowing candidate: see the body scenario below.
+  "DOMPurify's walk root: leaving it off sends every call, each chat stream event among them, through _sanitizeDisallowedNode's clone-the-root branch":
+    ['body'],
   'a collapsible section, which the kernel always opens, with the marker of the browser on its summary (no rule or script of the application reaches either; see the DETAILS rows)':
     ['details', 'summary'],
   'a power or a formula, drawn at 0.83em and never under 8px, one inside another at the size and place of its parent (styles.css; see the text size rows)':
@@ -544,6 +547,15 @@ describe('Feature: every element untrusted Markdown keeps is one marked writes o
     for (const tag of ['img', 'input']) assert.equal(allowed.includes(tag), false, tag);
   });
 
+  it("Scenario: Given the ALLOWED_TAGS the kernel passes DOMPurify, when body is looked up, then it is allowed, because body is DOMPurify's walk root and a root that is not allowed has its children deep-cloned out of it on every call", () => {
+    const { render, DOMPurify } = markdownPage();
+    render('renderChatMarkdown', 'x');
+    assert.ok(
+      DOMPurify.calls[0].config.ALLOWED_TAGS.includes('body'),
+      "body is DOMPurify's walk root: leaving it off sends every call through _sanitizeDisallowedNode's clone-the-root branch",
+    );
+  });
+
   it('Scenario: Given the four stylesheets, when every rule whose selector names only elements is read, then none hides or displaces an element untrusted Markdown keeps', () => {
     const { render, DOMPurify } = markdownPage();
     render('renderReportMarkdown', 'x');
@@ -633,14 +645,40 @@ const SURVIVOR_KEPT = {
 };
 
 /*
- * Every attribute the kernel allows that marked never writes, with why it may stay. An attribute
- * added to the kernel's MARKDOWN_ATTRIBUTES fails the scenario below until it is reviewed here;
- * one a DOMPurify upgrade adds is refused. aria-* (ALLOW_ARIA_ATTR) and data-* (ALLOW_DATA_ATTR)
- * are not on the list; the rows above judge them.
+ * Every attribute the kernel allows that marked never writes on an element the kernel keeps, with
+ * why it may stay. An attribute added to the kernel's MARKDOWN_ATTRIBUTES fails the scenario below
+ * until it is reviewed here; one a DOMPurify upgrade adds is refused. aria-* (ALLOW_ARIA_ATTR) and
+ * data-* (ALLOW_DATA_ATTR) are not on the list; the rows above judge them. marked writes alt and
+ * src only on img, and checked, disabled and type only on input, which are not kept, so on raw
+ * HTML each of them is reviewed here like any other attribute.
  */
 const MARKED_ATTRIBUTES = [
   ...['alt', 'align', 'checked', 'class', 'disabled', 'href', 'src', 'start', 'title', 'type'],
 ];
+const MARKED_ON_KEPT_ELEMENTS = ['align', 'class', 'href', 'start', 'title'];
+
+/** Every [tag, attribute] marked writes: the corpus, and every Renderer call of rendererCalls(). */
+function markedAttributePairs() {
+  const marked = realMarked();
+  const renderer = new marked.Renderer();
+  renderer.parser = { parse: () => 'x', parseInline: () => 'x', textRenderer: null };
+  const markup = [
+    ...MARKED_CORPUS.map(text => marked.parse(text, { gfm: true, breaks: false })),
+    ...Object.entries(rendererCalls()).flatMap(([method, tokens]) =>
+      tokens.map(token => renderer[method](token)),
+    ),
+  ];
+  const pairs = new Map();
+  (function collect(nodes) {
+    for (const node of nodes) {
+      if (typeof node === 'string') continue;
+      for (const [name] of node.attributes) pairs.set(`${node.tag} ${name}`, [node.tag, name]);
+      collect(node.children);
+    }
+  })(markup.flatMap(html => parseMarkup(html)));
+  return [...pairs.values()];
+}
+
 const KEPT_ATTRIBUTES = {
   'lays out a table, a list or a rule in the flow without sizing it (size, height, width and border are forbidden): a table scrolls inside .markdown (display block, overflow auto), so padded, spaced, spanning or unwrapped cells are scrolled to, not cut off; a value or reversed only numbers a list':
     [
@@ -657,6 +695,8 @@ const KEPT_ATTRIBUTES = {
   'on a link the kernel kept, which leaves the origin (where download is ignored) or is an in-page # link of the report':
     ['download'],
   'lets the reader drag the element, nothing more': ['draggable'],
+  'the numbering style of a list (ol type="a", "i" or "A"; ul and li type="square" or "circle"): marked writes it only on its task-list input, which is not kept, so on raw HTML it is reviewed here; it hides nothing, and leaving it off would renumber an honest report written in roman numerals or letters, a visible loss the owner decides on (visible-losses.txt)':
+    ['type'],
 };
 
 describe('Feature: the attributes and elements the review found surviving', () => {
@@ -811,7 +851,7 @@ describe('Feature: every attribute untrusted Markdown keeps is one marked writes
     assert.deepEqual([...found].sort(), [...MARKED_ATTRIBUTES].sort());
   });
 
-  it('Scenario: Given the ALLOWED_ATTR the kernel passes DOMPurify, when the attributes marked writes are set aside, then every other allowed attribute is listed in KEPT_ATTRIBUTES exactly once, and every allowed attribute is one the html profile of the DOMPurify the page loads knows', () => {
+  it('Scenario: Given the ALLOWED_ATTR the kernel passes DOMPurify, when the attributes marked writes on an element the kernel keeps are set aside, then every other allowed attribute is listed in KEPT_ATTRIBUTES exactly once, and every allowed attribute is one the html profile of the DOMPurify the page loads knows', () => {
     const { render, DOMPurify } = markdownPage();
     render('renderReportMarkdown', 'x');
     const allowed = [...DOMPurify.calls[0].config.ALLOWED_ATTR];
@@ -820,8 +860,29 @@ describe('Feature: every attribute untrusted Markdown keeps is one marked writes
     assert.equal(new Set(listed).size, listed.length, 'each attribute is listed once');
     const profile = purifyAllowlists().attributes;
     for (const name of allowed) assert.ok(profile.includes(name), name);
-    const unwritten = allowed.filter(name => !MARKED_ATTRIBUTES.includes(name));
+    const keptTags = DOMPurify.calls[0].config.ALLOWED_TAGS;
+    const onKept = new Set(
+      markedAttributePairs()
+        .filter(([tag]) => keptTags.includes(tag))
+        .map(([, name]) => name),
+    );
+    assert.deepEqual([...onKept].sort(), [...MARKED_ON_KEPT_ELEMENTS].sort());
+    const unwritten = allowed.filter(name => !onKept.has(name));
     assert.deepEqual(unwritten.sort(), [...listed].sort());
+  });
+
+  it('Scenario: Given every attribute marked writes, when the ones it writes only on img and input are read, then they are exactly alt, src, checked, disabled and type, and type is reviewed in KEPT_ATTRIBUTES while the other four are not allowed', () => {
+    const { render, DOMPurify } = markdownPage();
+    render('renderReportMarkdown', 'x');
+    const allowed = DOMPurify.calls[0].config.ALLOWED_ATTR;
+    const pairs = markedAttributePairs();
+    const onlyOnDropped = MARKED_ATTRIBUTES.filter(name =>
+      pairs.every(([tag, written]) => written !== name || ['img', 'input'].includes(tag)),
+    );
+    assert.deepEqual(onlyOnDropped.sort(), ['alt', 'checked', 'disabled', 'src', 'type']);
+    assert.ok(Object.values(KEPT_ATTRIBUTES).flat().includes('type'));
+    for (const name of ['alt', 'src', 'checked', 'disabled'])
+      assert.equal(allowed.includes(name), false, name);
   });
 });
 
