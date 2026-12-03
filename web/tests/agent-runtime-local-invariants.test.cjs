@@ -294,6 +294,34 @@ describe('Feature: Bash sort never starts a program the command names', () => {
   );
 });
 
+describe('Feature: Bash sort never writes a file', () => {
+  it(
+    'Scenario: Given any spelling of sort --output or --temporary-directory, or -o or -T inside ' +
+      'a short cluster, when Bash runs then it is refused before any process starts',
+    async t => {
+      const { repo } = fixture(t);
+      const commands = [
+        'sort --outp=new.txt src/a.js',
+        'sort --o=new.txt src/a.js',
+        'sort --ou=new.txt src/a.js',
+        'sort --outp new.txt src/a.js',
+        'sort src/a.js --o .git/config',
+        'sort -uo.git/config src/a.js',
+        'sort -uo .git/config src/a.js',
+        'sort -uonew.txt src/a.js',
+        'sort -so new.txt src/a.js',
+        'sort -nro new.txt src/a.js',
+        'sort -uT src src/a.js',
+        'sort -uTsrc src/a.js',
+        'sort -S 1 --t=src src/a.js',
+        'sort -S 1 --temp=src src/a.js',
+        'sort -S 1 --temporary-dir src src/a.js',
+      ];
+      await assertRefusedUnstarted(repo, commands, NOT_PERMITTED);
+    },
+  );
+});
+
 describe('Feature: tool child processes get a minimal environment', () => {
   const PARENT_HOME = path.join(os.tmpdir(), 'threatlint-pin-parent-home');
 

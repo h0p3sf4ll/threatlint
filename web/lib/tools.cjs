@@ -73,6 +73,20 @@ function abbreviates(arg, option) {
   return name.length > 2 && name.startsWith('--') && option.startsWith(name);
 }
 
+/**
+ * Whether a short-option cluster holds one of the letters in `refused`, read the way getopt reads
+ * it: left to right, and a letter in `valued` takes the rest of the cluster as its value, so the
+ * letters after it are not options. A value letter missing from `valued` can only refuse more.
+ */
+function clusterHas(arg, refused, valued) {
+  if (!/^-[^-]/.test(arg)) return false;
+  for (const letter of arg.slice(1)) {
+    if (refused.includes(letter)) return true;
+    if (valued.includes(letter)) return false;
+  }
+  return false;
+}
+
 // Per-program argument checks; each returns true when an argument set must be rejected.
 const PROGRAM_DENY = {
   // git grep -O / --open-files-in-pager runs a pager program; refuse it in a short cluster or an abbreviated long form.
@@ -81,13 +95,16 @@ const PROGRAM_DENY = {
     rest.some(arg => GIT_UNSAFE_FLAG.test(arg)) ||
     (rest[0] === 'grep' && rest.some(arg => /^(?:-[^-]*O|--op)/.test(arg))),
   find: rest => rest.some(arg => /^-(?:exec|execdir|ok|okdir|delete|fprint|fprintf|fls)/.test(arg)),
-  // sort pipes the data it sorts into --compress-program; getopt takes any unique abbreviation.
+  // sort pipes the data it sorts into --compress-program and writes --output and temporaries;
+  // getopt takes any unique abbreviation, and -o or -T anywhere in a cluster (-k, -S and -t take
+  // the rest of the cluster as their value, so "-to" sets the separator to o).
   sort: rest =>
     rest.some(
       arg =>
-        /^-[oT]/.test(arg) ||
+        clusterHas(arg, 'oT', 'kSt') ||
         abbreviates(arg, '--compress-program') ||
-        arg.startsWith('--temporary-directory'),
+        abbreviates(arg, '--output') ||
+        abbreviates(arg, '--temporary-directory'),
     ),
   uniq: rest => rest.filter(arg => !arg.startsWith('-')).length > 1,
   rg: rest => rest.some(arg => /^(?:--(?:pre|hostname-bin)|--no-ignore|--follow|-L$)/.test(arg)),
