@@ -28,15 +28,18 @@ gets a Copilot shell (the execute tool) by default.
 
 A check reports a missing or differing generated file, a file in a mirror folder that matches a
 mirror pattern but no rule or exception (other files, such as .DS_Store, are ignored), a listed
-exception whose file is gone, and a hand-maintained file that the generator would now reproduce.
-Writing never deletes or renames a file, never writes under src/threatlint/data or .claude/skills,
-and writes LF bytes on every system. This is a repository tool, run offline with the standard
-library; nothing ships it.
+exception whose file is gone, a hand-maintained file that the generator would now reproduce, and
+a mirror, mirror folder or exception file that is a symbolic link or junction. Writing refuses,
+before it writes anything, every input the check reports as a link, so it never writes outside the
+repository or under src/threatlint/data or .claude/skills; it never deletes or renames a file, and
+writes LF bytes on every system. This is a repository tool, run offline with the standard library;
+nothing ships it.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import tomllib
@@ -386,11 +389,71 @@ def _is_file(root: Path, path: str) -> bool:
     return (root / path).is_file()
 
 
+def _link_finder(root: Path) -> Callable[[str], str | None]:
+    """Return a function naming the first component of a path that is a link, or None.
+
+    The walk goes from the root down and stops at the first component that does not exist. A
+    component counts as a link when it is a symbolic link or a junction, or when its real path is
+    not its lexical one, which also catches any other redirecting Windows reparse point.
+    """
+    real_root = os.path.realpath(root)
+    seen: dict[str, bool] = {}
+
+    def is_link(component: str) -> bool | None:
+        if component not in seen:
+            target = root / component
+            if target.is_symlink() or target.is_junction():
+                seen[component] = True
+            elif not os.path.lexists(target):
+                return None
+            else:
+                lexical = os.path.join(real_root, *component.split("/"))
+                real = os.path.realpath(target)
+                seen[component] = os.path.normcase(real) != os.path.normcase(lexical)
+        return seen[component]
+
+    def first_link(path: str) -> str | None:
+        parts = path.split("/")
+        for index in range(1, len(parts) + 1):
+            component = "/".join(parts[:index])
+            linked = is_link(component)
+            if linked is None:
+                return None
+            if linked:
+                return component
+        return None
+
+    return first_link
+
+
+def _linked(root: Path, rendered: dict[str, bytes]) -> dict[str, str]:
+    """Each rendered or excepted mirror path that lies under a link, mapped to that link."""
+    first_link = _link_finder(root)
+    linked = {}
+    for path in sorted(set(rendered) | set(UNGENERATED_ALLOWED)):
+        link = first_link(path)
+        if link is not None:
+            linked[path] = link
+    return linked
+
+
 def check(root: Path) -> list[str]:
     """Every problem that makes the mirrors differ from their sources, sorted by path."""
     rendered = rendered_files(root)
     problems: list[tuple[str, str]] = []
+    linked = _linked(root, rendered)
+    links = set(linked.values())
+    for link in sorted(links):
+        problems.append(
+            (
+                link,
+                f"{link} is a symbolic link or junction: a mirror must be a real file in real "
+                "folders",
+            )
+        )
     for path, data in rendered.items():
+        if path in linked:
+            continue
         if path in HAND_MAINTAINED:
             if not _is_file(root, path):
                 problems.append((path, f"{path} is listed in HAND_MAINTAINED but is missing"))
@@ -409,14 +472,17 @@ def check(root: Path) -> list[str]:
     for path in sorted(set(HAND_MAINTAINED) - set(rendered)):
         problems.append((path, f"{path} is listed in HAND_MAINTAINED but no rule renders it"))
     for path in sorted(UNGENERATED_ALLOWED):
-        if not _is_file(root, path):
+        if path not in linked and not _is_file(root, path):
             problems.append((path, f"{path} is listed in UNGENERATED_ALLOWED but is missing"))
     known = set(rendered) | set(UNGENERATED_ALLOWED)
     known |= {f".github/scripts/{name}" for name in GITHUB_OWN_SCRIPTS}
+    first_link = _link_finder(root)
     for rule in MIRRORS:
         for found in sorted(root.glob(rule.pattern)):
             path = found.relative_to(root).as_posix()
-            if found.is_file() and path not in known:
+            if path in known or first_link(path) in links:
+                continue
+            if found.is_file() or found.is_symlink():
                 problems.append((path, f"{path} is unexpected: no rule or exception names it"))
     packaged, stubs = _skill_sets(root)
     for name in sorted(packaged - stubs):
@@ -428,10 +494,31 @@ def check(root: Path) -> list[str]:
     return [message for _, message in sorted(problems)]
 
 
+def _guard_targets(root: Path, rendered: dict[str, bytes], expected: dict[str, bytes]) -> None:
+    """Refuse, before anything is written, every input that check() reports as a link."""
+    linked = _linked(root, rendered)
+    if linked:
+        names = ", ".join(sorted(set(linked.values())))
+        raise MirrorError(
+            f"refusing to write: {names} is a symbolic link or junction; mirrors are written "
+            "only through real files and folders inside the repository"
+        )
+    real_root = Path(os.path.realpath(root))
+    for path in expected:
+        resolved = Path(os.path.realpath(root / path))
+        if not resolved.is_relative_to(real_root):
+            raise MirrorError(f"refusing to write: {path} resolves outside the repository")
+        if resolved.relative_to(real_root).as_posix().startswith((f"{DATA}/", f"{STUBS}/")):
+            raise MirrorError(f"refusing to write: {path} resolves to canonical text")
+
+
 def write(root: Path) -> list[str]:
     """Write each generated mirror that is missing or differs; return the paths written."""
+    rendered = rendered_files(root)
+    expected = {path: data for path, data in rendered.items() if path not in HAND_MAINTAINED}
+    _guard_targets(root, rendered, expected)
     written = []
-    for path, data in expected_files(root).items():
+    for path, data in expected.items():
         target = root / path
         if target.is_file() and target.read_bytes() == data:
             continue

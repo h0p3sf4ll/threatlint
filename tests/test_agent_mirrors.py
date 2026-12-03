@@ -12,6 +12,7 @@ Nothing here runs a scanner, a model or a network call.
 import ast
 import importlib.util
 import json
+import os
 import shutil
 import sys
 import tomllib
@@ -586,6 +587,118 @@ def test_given_drift_when_run_without_arguments_then_the_file_is_rewritten(mirro
     assert mirrors.main([], root=repo) == 0
     assert capsys.readouterr().out == "wrote .codex/agents/appsec-crypto-reviewer.toml\n"
     assert target.read_bytes() == committed
+
+
+# Links: a mirror is written and checked only as a real file in real folders of the checkout.
+
+LINKED = "{} is a symbolic link or junction: a mirror must be a real file in real folders"
+CANONICAL_FP = "src/threatlint/data/agents/appsec-fp-reviewer.md"
+
+
+def test_given_a_mirror_folder_linked_outside_when_written_then_it_refuses_and_nothing_changes(
+    mirrors, repo, symlink
+):
+    outside = repo.parent / "home" / ".claude" / "scripts"
+    outside.mkdir(parents=True)
+    shutil.rmtree(repo / ".claude/scripts")
+    symlink(repo / ".claude/scripts", outside, target_is_directory=True)
+    before = snapshot(repo.parent)
+
+    with pytest.raises(mirrors.MirrorError, match=r"refusing to write: \.claude/scripts is a"):
+        mirrors.write(repo)
+    assert snapshot(repo.parent) == before
+    assert list(outside.iterdir()) == []
+    assert mirrors.check(repo) == [LINKED.format(".claude/scripts")]
+
+
+@pytest.mark.parametrize(
+    "mirror",
+    [
+        ".claude/commands/fp-review.md",  # differs from its link target, so writing would follow it
+        ".claude/agents/appsec-fp-reviewer.md",  # matches its link target byte for byte
+    ],
+)
+def test_given_a_mirror_linked_to_a_canonical_file_when_written_then_the_canonical_bytes_stay(
+    mirrors, repo, symlink, mirror
+):
+    (repo / mirror).unlink()
+    symlink(repo / mirror, Path("../..", CANONICAL_FP))
+    canonical_bytes = (repo / CANONICAL_FP).read_bytes()
+    before = snapshot(repo.parent)
+
+    with pytest.raises(mirrors.MirrorError, match=f"refusing to write: {mirror} is a"):
+        mirrors.write(repo)
+    assert (repo / CANONICAL_FP).read_bytes() == canonical_bytes
+    assert snapshot(repo.parent) == before
+    assert mirrors.check(repo) == [LINKED.format(mirror)]
+
+
+def test_given_a_mirror_linked_to_a_hand_maintained_file_when_written_then_that_file_stays(
+    mirrors, repo, symlink
+):
+    mirror = ".codex/agents/appsec-crypto-reviewer.toml"
+    (repo / mirror).unlink()
+    symlink(repo / mirror, Path("appsec-fp-reviewer.toml"))
+    hand = {path: (repo / path).read_bytes() for path in mirrors.HAND_MAINTAINED}
+    before = snapshot(repo.parent)
+
+    with pytest.raises(mirrors.MirrorError, match=f"refusing to write: {mirror} is a"):
+        mirrors.write(repo)
+    assert {path: (repo / path).read_bytes() for path in mirrors.HAND_MAINTAINED} == hand
+    assert snapshot(repo.parent) == before
+    assert mirrors.check(repo) == [LINKED.format(mirror)]
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        ".codex/agents/appsec-fp-reviewer.toml",
+        ".agents/skills/source-command-red-team/SKILL.md",
+    ],
+)
+def test_given_a_listed_exception_that_is_a_link_when_checked_then_it_is_named_and_writing_stops(
+    mirrors, repo, symlink, exception
+):
+    copy = repo.parent / "elsewhere" / Path(exception).name
+    copy.parent.mkdir()
+    copy.write_bytes((repo / exception).read_bytes())
+    (repo / exception).unlink()
+    symlink(repo / exception, copy)
+    before = snapshot(repo.parent)
+
+    assert mirrors.check(repo) == [LINKED.format(exception)]
+    with pytest.raises(mirrors.MirrorError, match=f"refusing to write: {exception} is a"):
+        mirrors.write(repo)
+    assert snapshot(repo.parent) == before
+
+
+def test_given_a_stray_link_matching_a_mirror_pattern_when_checked_then_it_is_unexpected(
+    mirrors, repo, symlink
+):
+    symlink(repo / ".codex/agents/old-agent.toml", repo.parent / "missing.toml")
+
+    assert mirrors.check(repo) == [
+        ".codex/agents/old-agent.toml is unexpected: no rule or exception names it"
+    ]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="junctions exist only on Windows")
+def test_given_a_mirror_folder_that_is_a_junction_outside_when_written_then_it_refuses(
+    mirrors, repo
+):
+    import _winapi
+
+    outside = repo.parent / "home" / ".codex" / "skills"
+    outside.mkdir(parents=True)
+    shutil.rmtree(repo / ".codex/skills")
+    _winapi.CreateJunction(str(outside), str(repo / ".codex/skills"))
+    before = snapshot(repo.parent)
+
+    with pytest.raises(mirrors.MirrorError, match=r"refusing to write: \.codex/skills is a"):
+        mirrors.write(repo)
+    assert snapshot(repo.parent) == before
+    assert list(outside.iterdir()) == []
+    assert mirrors.check(repo) == [LINKED.format(".codex/skills")]
 
 
 def test_given_the_generator_when_its_imports_are_read_then_it_needs_only_the_standard_library():
