@@ -1,0 +1,144 @@
+'use strict';
+
+/**
+ * Feature: a program the Workbench starts by name gets no PYTHONPATH entry that names its working
+ * folder.
+ *
+ * Python makes every PYTHONPATH entry absolute against the working folder of the process that
+ * reads it, so an empty entry (a leading, doubled or trailing separator, as setx leaves them) or a
+ * relative one such as "." names that folder. The Workbench's own Python children get a filtered
+ * value (python-module-path.test.cjs), but a program it starts by name inherits the variable, and
+ * semgrep and aws are Python console scripts where pip, pipx or brew installed them: started with
+ * the Workbench's working folder, such a program would import a sitecustomize.py or a package of
+ * its own name from there.
+ *
+ * Each scenario starts a fresh node child, standing in for a Workbench entry point: it loads
+ * web/lib/program-search.cjs first, as every entry point does, then replaces
+ * child_process.execFile with a recorder (nothing real starts: the guard also refuses semgrep and
+ * aws by name), loads the module under test and reports the PYTHONPATH each recorded start would
+ * give its child (its own env, or the inherited process.env when it passes none).
+ */
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const LIB = path.join(ROOT, 'web', 'lib');
+const PROGRAM_SEARCH = path.join(LIB, 'program-search.cjs');
+const ABSOLUTE = path.join(os.tmpdir(), 'made-up-threatlint-python-folder');
+
+/** The whole PYTHONPATH value from entries. */
+const joined = entries => entries.join(path.delimiter);
+
+/**
+ * Runs `body` (the statements of an async function) in a fresh node child that loads
+ * program-search.cjs first, with PYTHONPATH set to `value` (removed when undefined) and a private
+ * Threatlint home. Returns { loaded, starts }: PYTHONPATH after the load (null when unset), and
+ * for each recorded execFile start its program and the PYTHONPATH its child gets.
+ */
+function workbenchChild(t, value, body, { cwd = os.tmpdir() } = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-inherited-pythonpath-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 10 }));
+  const env = { ...process.env, THREATLINT_HOME: home, THREATLINT_STATE_DIR: home };
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === 'PYTHONPATH') delete env[key];
+  }
+  if (value !== undefined) env.PYTHONPATH = value;
+  const code = `
+    require(${JSON.stringify(PROGRAM_SEARCH)});
+    const pythonPathOf = env => {
+      const key = Object.keys(env).find(name =>
+        process.platform === 'win32' ? name.toUpperCase() === 'PYTHONPATH' : name === 'PYTHONPATH');
+      return key === undefined ? null : env[key];
+    };
+    const loaded = pythonPathOf(process.env);
+    const childProcess = require('node:child_process');
+    const starts = [];
+    childProcess.execFile = (file, args, options, callback) => {
+      const done = typeof options === 'function' ? options : callback;
+      const own = options && typeof options === 'object' && options.env;
+      starts.push({ file, pythonPath: pythonPathOf(own || process.env) });
+      setImmediate(() => done(null, { stdout: '{"Parameters":[]}', stderr: '' }));
+      return { on() {} };
+    };
+    (async () => {
+      ${body}
+      console.log(JSON.stringify({ loaded, starts }));
+    })().catch(error => {
+      console.error(error);
+      process.exit(3);
+    });
+  `;
+  const child = spawnSync(process.execPath, ['-e', code], {
+    cwd,
+    env,
+    encoding: 'utf8',
+    timeout: 60_000,
+    windowsHide: true,
+  });
+  assert.equal(child.status, 0, `child failed: ${child.stderr || child.error}`);
+  return JSON.parse(child.stdout.trim().split('\n').at(-1));
+}
+
+const SEMGREP = `await require(${JSON.stringify(path.join(LIB, 'semgrep-preflight.cjs'))}).semgrepVersion();`;
+const AWS = `await require(${JSON.stringify(path.join(LIB, 'parameter-store.cjs'))})
+  .readParameters(['/made/up/name'], { region: 'us-east-1', profile: null });`;
+
+const CHILDREN = [
+  ['the Semgrep preflight starts semgrep --version', SEMGREP, 'semgrep'],
+  ['a Parameter Store read starts aws', AWS, 'aws'],
+];
+
+describe('Feature: a program the Workbench starts by name and its inherited PYTHONPATH', () => {
+  for (const [label, body, program] of CHILDREN) {
+    it(`Scenario: Defect, pinned as it is today: Given a PYTHONPATH with an empty entry, an absolute folder and ".", when ${label}, then the child gets that PYTHONPATH unchanged`, t => {
+      const value = joined(['', ABSOLUTE, '.']);
+      const { starts } = workbenchChild(t, value, body);
+      assert.deepEqual(starts, [{ file: program, pythonPath: value }]);
+    });
+
+    it(`Scenario: Given a PYTHONPATH of absolute folders only, when ${label}, then the child gets it unchanged`, t => {
+      const value = joined([ABSOLUTE, path.join(ABSOLUTE, 'second')]);
+      const { loaded, starts } = workbenchChild(t, value, body);
+      assert.equal(loaded, value);
+      assert.deepEqual(starts, [{ file: program, pythonPath: value }]);
+    });
+
+    it(`Scenario: Given no PYTHONPATH, when ${label}, then the child gets none`, t => {
+      const { loaded, starts } = workbenchChild(t, undefined, body);
+      assert.equal(loaded, null);
+      assert.deepEqual(starts, [{ file: program, pythonPath: null }]);
+    });
+  }
+});
+
+describe('Feature: a development checkout finds the package whatever PYTHONPATH the Workbench was given', () => {
+  it('Scenario: Given the Workbench started in the checkout with the relative PYTHONPATH src, when runCli starts the CLI, then its child gets the absolute src folder of the checkout first and no relative entry', t => {
+    const body = `
+      const { EventEmitter } = require('node:events');
+      const { PassThrough } = require('node:stream');
+      process.env.THREATLINT_PYTHON = ${JSON.stringify(path.join(ABSOLUTE, 'python'))};
+      const launcher = require(${JSON.stringify(path.join(LIB, 'python-cli.cjs'))});
+      const spawnImpl = (file, args, options) => {
+        starts.push({ file: 'python', pythonPath: options.env.PYTHONPATH, root: launcher.pythonPath() });
+        const child = new EventEmitter();
+        child.stdin = new PassThrough();
+        child.stdout = new PassThrough();
+        child.stderr = new PassThrough();
+        child.kill = () => true;
+        setImmediate(() => child.emit('close', 0));
+        return child;
+      };
+      await launcher.runCli(['--version'], { spawnImpl });
+    `;
+    const { starts } = workbenchChild(t, 'src', body, { cwd: ROOT });
+    assert.equal(starts.length, 1);
+    const [{ pythonPath, root }] = starts;
+    assert.equal(pythonPath, root);
+    assert.ok(path.isAbsolute(root), root);
+    assert.ok(fs.existsSync(path.join(root, 'threatlint', 'cli.py')), root);
+  });
+});
