@@ -24,9 +24,11 @@ TIMESTAMP=$(date +%s)
 python3 ~/.claude/scripts/appsec_api.py \
   --mode threat-model \
   --provider lmstudio \
-  --target "$ARGUMENTS" \
+  --target '<scope>' \
   --output /tmp/tm_local_${TIMESTAMP}.md
 ```
+
+`<scope>` is this command's argument, passed as data: put it inside single quotes with each single quote in it written as `'\''`, never inside double quotes, and write `''` when there is no argument. The argument is: $ARGUMENTS
 
 ### 3. Determine output directory and filename
 

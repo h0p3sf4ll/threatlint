@@ -9,10 +9,12 @@ The host invokes the installed snapshot runner from the repository root and choo
 python3 ~/.claude/scripts/appsec_api.py \
   --mode chain-findings \
   --provider lmstudio \
-  --target "$ARGUMENTS" \
+  --target '<scope>' \
   --findings "<prior-report-or-sarif-path>" \
   --output "<host-selected-report-path>.md"
 ```
+
+`<scope>` is this command's argument, passed as data: put it inside single quotes with each single quote in it written as `'\''`, never inside double quotes, and write `''` when there is no argument. The argument is: $ARGUMENTS
 
 Supply the findings to chain with `--findings` (a ThreatLint Markdown report, SARIF, or scanner JSON; maximum 5 MB, redact secrets). Combine several reports into one file first if needed. If LM Studio is unavailable, stop and report the prerequisite; do not install or start services.
 

@@ -19,9 +19,11 @@ TIMESTAMP=$(date +%s)
 python3 ~/.claude/scripts/appsec_api.py \
   --mode cicd-audit \
   --provider lmstudio \
-  --target "$ARGUMENTS" \
+  --target '<scope>' \
   --output /tmp/cicd_local_${TIMESTAMP}.md
 ```
+
+`<scope>` is this command's argument, passed as data: put it inside single quotes with each single quote in it written as `'\''`, never inside double quotes, and write `''` when there is no argument. The argument is: $ARGUMENTS
 
 ### 3. Save output
 Filename: `<repo-name>-<branch>-cicd-audit-local-YYYY-MM-DD.pdf` (or with sanitized target)

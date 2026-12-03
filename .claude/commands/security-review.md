@@ -10,7 +10,7 @@ Invoke the `appsec-code-reviewer` agent to produce a security-focused code revie
 
 - If `$ARGUMENTS` is empty or blank: review the current **working-tree diff** (`git diff HEAD` plus `git diff --cached`).
 - If `$ARGUMENTS` is a commit range or branch name (e.g., `main..feature/auth`, `abc123..def456`): review that range.
-- If `$ARGUMENTS` is a path: review only changes to that path (pass `-- $ARGUMENTS` to git diff).
+- If `$ARGUMENTS` is a path: review only changes to that path (pass the path to git diff after `--`, inside single quotes).
 - If `$ARGUMENTS` is a PR number (e.g., `#42` or `42`): fetch the PR diff via `gh pr diff 42` and review it.
 
 ## Instructions for the Agent

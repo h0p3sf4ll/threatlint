@@ -13,7 +13,7 @@ Determine the base and head commits from `$ARGUMENTS`:
 - Commit range (`base..head` or `abc123..def456`): use those SHAs directly.
 - Branch name (`main..feature/x`): resolve to SHAs with `git rev-parse`.
 - PR number (`42` or `#42`): fetch the diff with `gh pr view 42 --json baseRefOid,headRefOid` to get base and head SHAs.
-- Path (`-- src/api`): run `git log --oneline -1 -- <path>` to find the relevant commit, then use HEAD~1..HEAD as the range.
+- Path (`-- src/api`): run `git log --oneline -1 -- '<path>'` (the path inside single quotes) to find the relevant commit, then use HEAD~1..HEAD as the range.
 
 ## Steps
 

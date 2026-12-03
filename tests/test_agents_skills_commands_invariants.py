@@ -528,6 +528,41 @@ def test_given_a_cloud_command_when_read_then_no_shell_block_holds_the_raw_argum
     assert [block for block in _fenced_blocks(text) if "$ARGUMENTS" in block] == []
 
 
+# A local command passes its argument to the shell as data: the runner call holds a single-quoted
+# placeholder and the sentence after it hands the argument over (sign-off item CMD-01).
+ARGUMENT_AS_DATA = (
+    "`<scope>` is this command's argument, passed as data: put it inside single quotes with each "
+    "single quote in it written as `'\\''`, never inside double quotes, and write `''` when there "
+    "is no argument. The argument is: $ARGUMENTS"
+)
+
+
+@pytest.mark.parametrize("command", sorted(LOCAL_COMMAND_MODES))
+def test_given_a_local_command_when_read_then_no_shell_block_holds_the_raw_arguments(command):
+    text = (COMMANDS / f"{command}.md").read_text(encoding="utf-8")
+    assert [block for block in _fenced_blocks(text) if "$ARGUMENTS" in block] == []
+
+
+@pytest.mark.parametrize("command", sorted(set(LOCAL_COMMAND_MODES) - {"security-review-local"}))
+def test_given_a_local_command_with_a_target_when_read_then_the_argument_is_quoted_data(command):
+    text = (COMMANDS / f"{command}.md").read_text(encoding="utf-8")
+    assert re.findall(r"--target [^\n]*", text) == ["--target '<scope>' \\"]
+    assert text.split("\n").count(ARGUMENT_AS_DATA) == 1
+    runner = next(block for block in _fenced_blocks(text) if "--target" in block)
+    assert text.index(runner) < text.index(ARGUMENT_AS_DATA)
+
+
+def test_given_the_review_commands_when_given_a_path_then_git_receives_it_single_quoted():
+    local = (COMMANDS / "security-review-local.md").read_text(encoding="utf-8")
+    assert (
+        "run `git log --oneline -1 -- '<path>'` (the path inside single quotes) to find the "
+        "relevant commit" in local
+    )
+    cloud = (COMMANDS / "security-review.md").read_text(encoding="utf-8")
+    assert "(pass the path to git diff after `--`, inside single quotes)." in cloud
+    assert "-- $ARGUMENTS" not in cloud
+
+
 def test_given_the_cloud_commands_when_read_then_the_host_owned_report_set_is_exact():
     carriers = {
         name

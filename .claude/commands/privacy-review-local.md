@@ -9,9 +9,11 @@ The host invokes the installed snapshot runner from the repository root and choo
 python3 ~/.claude/scripts/appsec_api.py \
   --mode privacy-review \
   --provider lmstudio \
-  --target "$ARGUMENTS" \
+  --target '<scope>' \
   --output "<host-selected-report-path>.md"
 ```
+
+`<scope>` is this command's argument, passed as data: put it inside single quotes with each single quote in it written as `'\''`, never inside double quotes, and write `''` when there is no argument. The argument is: $ARGUMENTS
 
 For an explicitly supplied redacted UTF-8 SARIF/JSON/Markdown/text artifact, optionally add `--findings "<evidence-path>"` (maximum 5 MB). Never pass real personal data or credentials. If LM Studio is unavailable, stop and report the prerequisite; do not install or start services.
 

@@ -9,10 +9,12 @@ Use the installed snapshot runner from the repository root. The host, not the an
 python3 ~/.claude/scripts/appsec_api.py \
   --mode runtime-review \
   --provider lmstudio \
-  --target "$ARGUMENTS" \
+  --target '<scope>' \
   --findings "<explicit-redacted-evidence-path>" \
   --output "<host-selected-report-path>.md"
 ```
+
+`<scope>` is this command's argument, passed as data: put it inside single quotes with each single quote in it written as `'\''`, never inside double quotes, and write `''` when there is no argument. The argument is: $ARGUMENTS
 
 Only use an explicitly supplied UTF-8 SARIF/JSON/Markdown/text artifact (maximum 5 MB); omit `--findings` when none is supplied. Never include credentials, cookies, or session tokens. If LM Studio is unavailable or no model is loaded, stop and report the prerequisite; do not install or start services.
 
