@@ -94,10 +94,16 @@ const CHILDREN = [
 
 describe('Feature: a program the Workbench starts by name and its inherited PYTHONPATH', () => {
   for (const [label, body, program] of CHILDREN) {
-    it(`Scenario: Defect, pinned as it is today: Given a PYTHONPATH with an empty entry, an absolute folder and ".", when ${label}, then the child gets that PYTHONPATH unchanged`, t => {
-      const value = joined(['', ABSOLUTE, '.']);
-      const { starts } = workbenchChild(t, value, body);
-      assert.deepEqual(starts, [{ file: program, pythonPath: value }]);
+    it(`Scenario: Given a PYTHONPATH with an empty entry, an absolute folder and ".", when ${label}, then the child gets the absolute folder only`, t => {
+      const { loaded, starts } = workbenchChild(t, joined(['', ABSOLUTE, '.']), body);
+      assert.equal(loaded, ABSOLUTE);
+      assert.deepEqual(starts, [{ file: program, pythonPath: ABSOLUTE }]);
+    });
+
+    it(`Scenario: Given a PYTHONPATH with only an empty and a relative entry, when ${label}, then the child gets no PYTHONPATH`, t => {
+      const { loaded, starts } = workbenchChild(t, joined(['', 'lib', '']), body);
+      assert.equal(loaded, null);
+      assert.deepEqual(starts, [{ file: program, pythonPath: null }]);
     });
 
     it(`Scenario: Given a PYTHONPATH of absolute folders only, when ${label}, then the child gets it unchanged`, t => {
@@ -140,5 +146,50 @@ describe('Feature: a development checkout finds the package whatever PYTHONPATH 
     assert.equal(pythonPath, root);
     assert.ok(path.isAbsolute(root), root);
     assert.ok(fs.existsSync(path.join(root, 'threatlint', 'cli.py')), root);
+  });
+});
+
+describe('Feature: keepAbsolutePythonPath is the Workbench rule for PYTHONPATH on every system', () => {
+  const { absolutePythonPath, keepAbsolutePythonPath } = require(PROGRAM_SEARCH);
+
+  it('Scenario: Given Windows entries with empty, relative and drive-letter entries, when the rule is applied, then only the absolute ones stay, in order', () => {
+    assert.equal(
+      absolutePythonPath(';C:\\tools\\py;.;src;;D:\\lib;', 'win32'),
+      'C:\\tools\\py;D:\\lib',
+    );
+  });
+
+  it('Scenario: Given macOS or Linux entries separated by colons, when the rule is applied, then only the absolute ones stay', () => {
+    for (const platform of ['darwin', 'linux']) {
+      assert.equal(
+        absolutePythonPath(':/opt/py:.:src::/usr/lib/py:', platform),
+        '/opt/py:/usr/lib/py',
+      );
+    }
+  });
+
+  it('Scenario: Given Windows and PYTHONPATH spelled PythonPath, when env is cleaned, then that variable keeps only its absolute entries and no second spelling appears', () => {
+    const env = { Path: 'C:\\Windows', PythonPath: ';C:\\tools' };
+    assert.equal(keepAbsolutePythonPath(env, 'win32'), env);
+    assert.deepEqual(env, { Path: 'C:\\Windows', PythonPath: 'C:\\tools' });
+  });
+
+  it('Scenario: Given Linux and a lower-case pythonpath, when env is cleaned, then it is left alone because Linux names are case-sensitive', () => {
+    const env = { pythonpath: ':.', PYTHONPATH: '.:/opt/py' };
+    keepAbsolutePythonPath(env, 'linux');
+    assert.deepEqual(env, { pythonpath: ':.', PYTHONPATH: '/opt/py' });
+  });
+
+  it('Scenario: Given only relative or empty entries, when env is cleaned, then PYTHONPATH is removed', () => {
+    const env = { PYTHONPATH: '.:src:' };
+    keepAbsolutePythonPath(env, 'linux');
+    assert.deepEqual(env, {});
+  });
+
+  it('Scenario: Given an absolute value or no PYTHONPATH, when env is cleaned, then env is unchanged', () => {
+    assert.deepEqual(keepAbsolutePythonPath({ PYTHONPATH: '/opt/py' }, 'linux'), {
+      PYTHONPATH: '/opt/py',
+    });
+    assert.deepEqual(keepAbsolutePythonPath({ PATH: '/usr/bin' }, 'darwin'), { PATH: '/usr/bin' });
   });
 });

@@ -297,6 +297,14 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
 - An environment written from nothing or from an allow-list for a child goes
   through `withProgramSearch(env)`, so the child's own children keep the
   rule.
+- On every system, loading `web/lib/program-search.cjs` also keeps only the
+  absolute entries of `PYTHONPATH` in the process environment, and removes it
+  when none is left. Python makes an empty or relative entry absolute against
+  the working folder of the program that reads it, so a program the
+  Workbench starts by name (`semgrep`, `aws`, a user's own tool) that is a
+  Python console script would import from that folder. The Workbench's own
+  Python children still find the package: `web/lib/python-cli.cjs` puts its
+  absolute folder first.
 - Python: `src/threatlint/__init__.py` sets the variable at the package's
   first import, and every standalone script that imports `subprocess`
   (under `.github/scripts`, `src/threatlint/data/scripts`, `scripts`,
