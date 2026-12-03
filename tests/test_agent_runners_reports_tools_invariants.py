@@ -293,10 +293,22 @@ def test_given_a_grep_tool_call_when_it_runs_then_the_parent_environment_is_inhe
 
 
 def _command_of_length(length: int, letter: str) -> str:
-    """grep <pattern> src/app.py, with the pattern made of letter so that the command holds exactly
-    length characters (code points)."""
-    head, tail = "grep ", " src/app.py"
-    return head + letter * (length - len(head) - len(tail)) + tail
+    """grep -e <pattern> -e <pattern> ... src/app.py, each pattern made of letter, so that the
+    command holds exactly length characters (code points). No word is longer than 50 characters:
+    Linux and macOS refuse a name of more than 255 bytes themselves, before any rule of the tool,
+    and a letter can take four bytes."""
+    head, tail, flag, chunk = "grep", " src/app.py", " -e ", 50
+    room = length - len(head) - len(tail)
+    unit = len(flag) + chunk
+    words = []
+    while room >= 2 * unit:
+        words.append(flag + letter * chunk)
+        room -= unit
+    first = (room - 2 * len(flag)) // 2
+    second = room - 2 * len(flag) - first
+    assert 0 < first <= chunk and 0 < second <= chunk, (length, room)
+    words += [flag + letter * first, flag + letter * second]
+    return head + "".join(words) + tail
 
 
 # ASCII, a letter outside ASCII, a CJK character, and one outside the Basic Multilingual Plane
