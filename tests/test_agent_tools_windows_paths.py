@@ -1,0 +1,656 @@
+"""Feature: the command line's Bash tool and the way Windows reads a path word.
+
+_validate_bash asks the file system about words that look like paths before subprocess starts the
+program, which opens the word through Win32 name handling. These scenarios pin what keeps running
+on every system, what the Windows rules leave alone on Linux and macOS, and how the command line
+already reads a trimmed name on Windows. They ask the validator for its verdict only: no program
+starts, and no word that names a share or a device reaches a real file-system call.
+"""
+
+from __future__ import annotations
+
+import json
+import ntpath
+import os
+import re
+import stat
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from threatlint import agent_tools
+
+WINDOWS = os.name == "nt"
+OUTSIDE_REFUSAL = "Access outside the selected repository is denied"
+WORD_TABLE = json.loads(
+    (Path(__file__).parent / "fixtures" / "windows-path-words.json").read_text(encoding="ascii")
+)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "app.py").write_text("token = 'inside'\n", encoding="utf-8")
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "outside.txt").write_text("outside-secret", encoding="utf-8")
+    return root
+
+
+@pytest.mark.parametrize(
+    ("command", "tail"),
+    [
+        ("cat src/app.py", ["cat", "src/app.py"]),
+        # Unquoted, the backslash escapes the next letter (shlex): the word is srcapp.py.
+        ("cat src\\app.py", ["cat", "srcapp.py"]),
+        ("cut -d: -f2 src/app.py", ["cut", "-d:", "-f2", "src/app.py"]),
+        ("find . -name '*.py'", ["find", ".", "-name", "*.py"]),
+        ("git log -- 'src/*.py'", ["log", "--no-ext-diff", "--no-textconv", "--", "src/*.py"]),
+        ("grep -n 'a:b' src/app.py", ["grep", "-n", "a:b", "src/app.py"]),
+        (
+            "grep 'http://example.com/a.' src/app.py",
+            ["grep", "http://example.com/a.", "src/app.py"],
+        ),
+        (
+            "grep 'http://localhost:8080/api' src/app.py",
+            ["grep", "http://localhost:8080/api", "src/app.py"],
+        ),
+        ("grep key:value src/app.py", ["grep", "key:value", "src/app.py"]),
+        (r"grep '\d+' src/app.py", ["grep", r"\d+", "src/app.py"]),
+        ("git show HEAD:src/app.py", ["show", "--no-ext-diff", "--no-textconv", "HEAD:src/app.py"]),
+        ("cat ./src/../src/app.py", ["cat", "./src/../src/app.py"]),
+        # A reserved device name that is not the last name opens nothing special.
+        (
+            "grep 'http://con.example.com/x' src/app.py",
+            ["grep", "http://con.example.com/x", "src/app.py"],
+        ),
+        (
+            "grep 'https://example.com/aux/x' src/app.py",
+            ["grep", "https://example.com/aux/x", "src/app.py"],
+        ),
+        ("cat src/con/x", ["cat", "src/con/x"]),
+        # A file named by a value attached to an option.
+        ("grep --file=src/app.py x src/app.py", ["grep", "--file=src/app.py", "x", "src/app.py"]),
+        ("grep -fsrc/app.py src/app.py", ["grep", "-fsrc/app.py", "src/app.py"]),
+        # Listings that never look at what a link points at.
+        ("ls -l src", ["ls", "-l", "src"]),
+        ("ls -p src", ["ls", "-p", "src"]),
+        ("find . -type l", ["find", ".", "-type", "l"]),
+        ("find . -printf '%p %y'", ["find", ".", "-printf", "%p %y"]),
+    ],
+)
+def test_given_an_honest_command_with_slashes_colons_dots_or_patterns_when_validated_then_it_runs_as_given(
+    repo, command, tail
+):
+    argv = agent_tools._validate_bash(str(repo), command)
+    assert argv[-len(tail) :] == tail
+
+
+def test_given_an_absolute_path_inside_the_repository_with_its_own_drive_when_validated_then_it_runs(
+    repo,
+):
+    absolute = (repo / "src" / "app.py").as_posix()
+    spellings = [absolute] + ([absolute[0].lower() + absolute[1:]] if WINDOWS else [])
+    for spelling in spellings:
+        assert agent_tools._validate_bash(str(repo), f"cat '{spelling}'") == ["cat", spelling]
+
+
+@pytest.mark.skipif(WINDOWS, reason="these words are ordinary names only on POSIX")
+@pytest.mark.parametrize(
+    "command",
+    [
+        r"cat '\\host.invalid\share\x'",
+        r"grep '--file=\\host.invalid\share\x' x src/app.py",
+        "cat NUL",
+        "cat con",
+        "cat nul.txt",
+        "cat 'lnk.'",
+        "cat 'lnk '",
+        "cat 'lnk:x'",
+        "cat D:x",
+        r"cat 'C:..\x'",
+    ],
+)
+def test_given_words_windows_would_read_as_a_share_device_stream_or_trimmed_name_when_validated_on_posix_then_they_run(
+    repo, symlink, command
+):
+    symlink(repo / "lnk", repo.parent / "outside", target_is_directory=True)
+    assert agent_tools._validate_bash(str(repo), command)[0] in {"cat", "grep"}
+
+
+@pytest.fixture
+def junction(repo):
+    """repo/lnk, a junction to the outside folder (no administrator right is needed for one)."""
+    if not WINDOWS:
+        pytest.skip("junctions exist only on Windows; the POSIX rows cover links there")
+    import _winapi
+
+    link = repo / "lnk"
+    try:
+        _winapi.CreateJunction(str(repo.parent / "outside"), str(link))
+    except OSError as error:
+        pytest.skip(f"a junction cannot be created here ({error.__class__.__name__})")
+    return link
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat lnk",
+        "cat 'lnk.'",
+        "cat 'lnk..'",
+        "cat 'lnk '",
+        "cat 'lnk. '",
+        "cat 'lnk./outside.txt'",
+        r"cat 'lnk.\outside.txt'",
+    ],
+)
+def test_given_a_junction_out_spelled_with_trailing_dots_or_spaces_when_validated_on_windows_then_it_is_refused(
+    repo, junction, command
+):
+    # Path.exists and Path.resolve read the word through Win32, as the started program does, so
+    # the trimmed name reaches the junction and the containment check refuses it.
+    with pytest.raises(ValueError, match=OUTSIDE_REFUSAL):
+        agent_tools._validate_bash(str(repo), command)
+
+
+def _located(full: str) -> str:
+    """A GetFullPathNameW result with each name cut at a colon (the object a stream belongs to)."""
+    prefix = "".join(ntpath.splitroot(full)[:2])
+    names = (name.split(":", 1)[0] for name in full[len(prefix) :].split("\\"))
+    return prefix + "\\".join(name for name in names if name)
+
+
+@pytest.mark.skipif(
+    not WINDOWS,
+    reason="GetFullPathNameW exists only on Windows; both runtimes are tested against the table everywhere",
+)
+def test_given_every_form_in_the_shared_word_table_when_windows_reads_the_word_then_get_full_path_name_agrees():
+    import nt
+
+    root = WORD_TABLE["root"]
+    checked = 0
+    for row in WORD_TABLE["rows"]:
+        word = row["word"]
+        # A drive-relative word is left out: GetFullPathNameW reads it from this process's own
+        # folder on that drive, which it first checks exists, while the started program has none.
+        if row.get("refused") or re.match(r"[A-Za-z]:(?![\\/])", word):
+            continue
+        if word.startswith(("\\", "/")):
+            text = root[:2] + word  # rooted on the drive of the program's folder, the root's
+        elif re.match(r"[A-Za-z]:", word):
+            text = word
+        else:
+            text = root + "\\" + word
+        # nt._getfullpathname is GetFullPathNameW: lexical, it opens no file.
+        assert _located(nt._getfullpathname(text)) == row["form"], word
+        checked += 1
+    assert checked > 80
+
+
+# The pure reading takes the root as text only; this made-up root is never looked up.
+ROOT = r"C:\tl-fake\repo"
+SHARE_NAMESPACE_DEVICE = [
+    r"\\host.invalid\share\x",
+    "//host.invalid/share/x",
+    r"\/host.invalid/share/x",
+    r"/\host.invalid\share\x",
+    r"\\?\C:\x",
+    r"\\?\UNC\host.invalid\share\x",
+    r"\\.\pipe\x",
+    r"\\.\C:\x",
+    r"\??\C:\x",
+    "/??/C:/x",
+    "//?/C:/x",
+    "//./pipe/x",
+    "NUL",
+    "nul",
+    "CON",
+    "PRN",
+    "AUX",
+    "COM1",
+    "COM0",
+    "LPT9",
+    "COM" + chr(0xB9),
+    "CONIN$",
+    "CONOUT$",
+    "nul.txt",
+    "NUL.tar.gz",
+    "NUL:",
+    "nul ",
+    "nul.",
+    r"src\NUL",
+    "src/nul.txt",
+    "C:NUL",
+    # The last name the word leaves once "." and ".." are applied.
+    r"NUL\.",
+    "x/NUL/.",
+    "x/../con",
+]
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        "src/con/x",
+        "con/x",
+        r"src\aux\x",
+        "lpt1.txt/x",
+        "x/nul/..",
+        "http://con.example.com/x",
+        "https://example.com/aux/x",
+    ],
+)
+def test_given_a_device_name_that_is_not_the_last_name_when_read_for_windows_then_it_is_not_refused(
+    word,
+):
+    assert agent_tools._windows_reading(ROOT, word) is not None
+
+
+@pytest.mark.parametrize("word", SHARE_NAMESPACE_DEVICE)
+def test_given_a_word_that_names_a_share_namespace_or_device_when_read_for_windows_then_it_is_refused_on_every_system(
+    word,
+):
+    assert agent_tools._windows_reading(ROOT, word) is None
+
+
+def test_given_the_shared_word_table_when_read_for_windows_then_exactly_its_refused_rows_are_refused():
+    for row in WORD_TABLE["rows"]:
+        refused = agent_tools._windows_reading(WORD_TABLE["root"], row["word"]) is None
+        assert refused == bool(row.get("refused")), row["word"]
+
+
+@pytest.fixture
+def recorded_file_system(monkeypatch, repo):
+    """Every stat and realpath the validator makes, recorded. A call on the repository reaches
+    the real file system; any other is answered without being made: "present" (a path the test
+    adds to .present) or "missing" for stat, its own text for realpath. So a share or device word
+    never opens a connection, even on code that would try. subprocess.run is a recorder too: no
+    program starts."""
+    calls = []
+    started = []
+    present = set()
+    stat, realpath = os.stat, os.path.realpath
+    base = os.path.normcase(str(repo))
+
+    def within(path):
+        # A drive-relative word is never given to GetFullPathNameW, which may look up this
+        # process's folder on that drive.
+        if re.match(r"[A-Za-z]:(?![\\/])", os.fspath(path)):
+            return False
+        full = os.path.normcase(ntpath.abspath(os.fspath(path)) if WINDOWS else os.fspath(path))
+        return full == base or full.startswith(base + os.sep)
+
+    def recorded_stat(path, *args, **kwargs):
+        calls.append(os.fspath(path))
+        if within(path):
+            return stat(path, *args, **kwargs)
+        if os.fspath(path) in present:
+            return stat(str(repo))
+        raise FileNotFoundError(2, "recorded and not made", os.fspath(path))
+
+    def recorded_realpath(path, *args, **kwargs):
+        calls.append(os.fspath(path))
+        return realpath(path, *args, **kwargs) if within(path) else os.fspath(path)
+
+    def run(argv, **options):
+        started.append(argv)
+        return SimpleNamespace(stdout="ran", stderr="", returncode=0)
+
+    def install():
+        monkeypatch.setattr(os, "stat", recorded_stat)
+        monkeypatch.setattr(os, "lstat", recorded_stat)
+        monkeypatch.setattr(os.path, "realpath", recorded_realpath)
+        monkeypatch.setattr(agent_tools.subprocess, "run", run)
+
+    return SimpleNamespace(
+        install=install, calls=calls, started=started, present=present, undo=monkeypatch.undo
+    )
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows reads these words as shares and devices")
+@pytest.mark.parametrize("word", [w for w in SHARE_NAMESPACE_DEVICE if "$" not in w])
+@pytest.mark.parametrize("shape", ["cat '{}'", "grep '--file={}' x src/app.py"])
+def test_given_a_share_namespace_or_device_word_alone_or_attached_when_bash_runs_on_windows_then_it_is_refused_before_any_file_system_call(
+    repo, recorded_file_system, word, shape
+):
+    recorded_file_system.install()
+    result = agent_tools._tool_bash(str(repo), shape.format(word))
+    recorded_file_system.undo()
+    assert result == "Error: " + OUTSIDE_REFUSAL
+    assert recorded_file_system.started == []
+    assert recorded_file_system.calls == []
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows reads the word as a share")
+def test_given_an_ordinary_path_before_a_share_word_when_bash_runs_on_windows_then_no_file_system_call_is_made(
+    repo, recorded_file_system
+):
+    recorded_file_system.install()
+    result = agent_tools._tool_bash(str(repo), r"cat src/app.py '\\host.invalid\share\x'")
+    recorded_file_system.undo()
+    assert result == "Error: " + OUTSIDE_REFUSAL
+    assert recorded_file_system.started == []
+    assert recorded_file_system.calls == []
+
+
+def test_given_every_row_of_the_shared_word_table_when_read_for_windows_then_the_form_is_as_recorded_on_every_system():
+    assert len(WORD_TABLE["rows"]) > 100
+    for row in WORD_TABLE["rows"]:
+        expected = None if row.get("refused") else row["form"]
+        assert agent_tools._windows_reading(WORD_TABLE["root"], row["word"]) == expected, row[
+            "word"
+        ]
+
+
+@pytest.mark.parametrize(
+    ("root", "word", "form"),
+    [
+        (r"D:\work\repo", "D:x", r"D:\work\repo\x"),
+        (r"D:\work\repo", "c:x", "c:\\x"),
+        (r"D:\work\repo", r"d:..\x", r"D:\work\x"),
+        (r"\\server.invalid\share\repo", "C:x", "C:\\x"),
+        (r"\\server.invalid\share\repo", r"\x", r"\\server.invalid\share\x"),
+        ("C:/work/repo", "src/a.js", r"C:/work\repo\src\a.js"),
+    ],
+)
+def test_given_a_drive_relative_or_rooted_word_when_read_for_windows_then_it_is_read_as_the_started_program_reads_it(
+    root, word, form
+):
+    assert agent_tools._windows_reading(root, word) == form
+
+
+@pytest.mark.skipif(not WINDOWS, reason="drive-relative words exist only on Windows")
+def test_given_a_drive_relative_word_on_another_drive_when_bash_runs_on_windows_then_that_drive_root_is_looked_up(
+    repo, recorded_file_system
+):
+    # The started program has no folder of its own on Q:, so it opens Q:\secret.txt; this process
+    # may have one, which Path("Q:secret.txt").exists() would use instead.
+    recorded_file_system.present.add("Q:\\secret.txt")
+    recorded_file_system.install()
+    result = agent_tools._tool_bash(str(repo), "cat Q:secret.txt")
+    recorded_file_system.undo()
+    assert result == "Error: " + OUTSIDE_REFUSAL
+    assert recorded_file_system.started == []
+    assert "Q:\\secret.txt" in recorded_file_system.calls
+
+
+@pytest.mark.parametrize("command", ["cat 'lnk:x'", "cat 'lnk:x/outside.txt'"])
+def test_given_a_stream_on_a_junction_out_when_validated_on_windows_then_the_object_before_the_colon_is_checked(
+    repo, junction, command
+):
+    with pytest.raises(ValueError, match=OUTSIDE_REFUSAL):
+        agent_tools._validate_bash(str(repo), command)
+
+
+SHARES = [
+    r"\\host.invalid\share\x",
+    "//host.invalid/share/x",
+    r"\\?\UNC\host.invalid\share\x",
+    r"\\.\pipe\x",
+    "NUL",
+]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows reads these paths as shares and devices")
+@pytest.mark.parametrize("share", SHARES)
+def test_given_a_share_path_given_to_read_grep_or_glob_when_checked_on_windows_then_it_is_refused_before_any_file_system_call(
+    repo, recorded_file_system, share
+):
+    recorded_file_system.install()
+    replies = [
+        agent_tools._tool_read(str(repo), share),
+        agent_tools._tool_grep(str(repo), "x", share),
+        agent_tools._tool_glob(str(repo), share),
+    ]
+    recorded_file_system.undo()
+    assert replies == ["Error: " + OUTSIDE_REFUSAL] * 3
+    assert recorded_file_system.started == []
+    assert recorded_file_system.calls == []
+
+
+@pytest.mark.skipif(not WINDOWS, reason="a share path exists only on Windows")
+def test_given_a_repository_kept_on_a_share_when_a_path_inside_it_is_resolved_then_it_is_not_refused_for_naming_that_share(
+    recorded_file_system,
+):
+    # The made-up share is never looked up: the recorder answers realpath with the text itself.
+    root = r"\\server.invalid\share\repo"
+    recorded_file_system.install()
+    resolved = agent_tools._repository_path(root, root + r"\src\a.js")
+    recorded_file_system.undo()
+    assert str(resolved) == root + r"\src\a.js"
+
+
+@pytest.fixture
+def planted_share_link(monkeypatch, repo):
+    """repo/lnk read as a link a cloned repository planted: an empty file is made so that a
+    directory listing shows it, os.lstat calls it a link and os.readlink answers the target the
+    test sets. Any call that would follow it (os.stat, os.path.realpath) names lnk or a path through
+    it, so it is recorded in .followed and answered "missing" without being made. subprocess.run is
+    a recorder: no program starts."""
+    (repo / "lnk").write_text("", encoding="utf-8")
+    link = os.path.normcase(str(repo / "lnk"))
+    state = SimpleNamespace(target=None, followed=[], started=[])
+    real_stat, real_lstat, real_readlink, real_realpath = (
+        os.stat,
+        os.lstat,
+        os.readlink,
+        os.path.realpath,
+    )
+
+    def full(path):
+        return os.path.normcase(ntpath.normpath(ntpath.join(str(repo), os.fspath(path))))
+
+    def through(path):
+        # A stream of the link ("lnk:x") is a stream of what it points at.
+        return full(path) == link or full(path).startswith((link + os.sep, link + ":"))
+
+    def lstat(path, *args, **kwargs):
+        if full(path) == link:
+            return SimpleNamespace(st_mode=stat.S_IFLNK | 0o777, st_reparse_tag=0xA000000C)
+        if through(path):
+            state.followed.append(("lstat", os.fspath(path)))
+            raise FileNotFoundError(2, "followed and not made", os.fspath(path))
+        return real_lstat(path, *args, **kwargs)
+
+    def readlink(path, *args, **kwargs):
+        return state.target if full(path) == link else real_readlink(path, *args, **kwargs)
+
+    def stat_(path, *args, **kwargs):
+        if through(path):
+            state.followed.append(("stat", os.fspath(path)))
+            raise FileNotFoundError(2, "followed and not made", os.fspath(path))
+        return real_stat(path, *args, **kwargs)
+
+    def realpath(path, *args, **kwargs):
+        if through(path):
+            state.followed.append(("realpath", os.fspath(path)))
+            return os.fspath(path)
+        return real_realpath(path, *args, **kwargs)
+
+    def run(argv, **options):
+        state.started.append(argv)
+        return SimpleNamespace(stdout="ran", stderr="", returncode=0)
+
+    def install(target):
+        state.target = target
+        monkeypatch.setattr(os, "lstat", lstat)
+        monkeypatch.setattr(os, "readlink", readlink)
+        monkeypatch.setattr(os, "stat", stat_)
+        monkeypatch.setattr(os.path, "realpath", realpath)
+        monkeypatch.setattr(agent_tools.subprocess, "run", run)
+
+    state.install, state.undo = install, monkeypatch.undo
+    return state
+
+
+SHARE_TARGETS = [
+    r"\\host.invalid\share",
+    r"\\?\UNC\host.invalid\share",
+    r"\\.\pipe\x",
+]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows follows a link to a share over SMB")
+@pytest.mark.parametrize("target", SHARE_TARGETS)
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat lnk",
+        "cat lnk/x",
+        r"cat 'lnk\x'",
+        "wc src/app.py lnk",
+        "grep -r x lnk",
+        # A value attached to an option: grep opens lnk as its pattern file.
+        "grep --file=lnk x src/app.py",
+        "grep -flnk src/app.py",
+        "grep -f'lnk/x' src/app.py",
+    ],
+)
+def test_given_a_planted_link_to_a_share_when_bash_names_it_on_windows_then_it_is_refused_and_nothing_follows_it(
+    planted_share_link, target, command, repo
+):
+    planted_share_link.install(target)
+    result = agent_tools._tool_bash(str(repo), command)
+    planted_share_link.undo()
+    assert result == "Error: " + OUTSIDE_REFUSAL
+    assert planted_share_link.started == []
+    assert planted_share_link.followed == []
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows follows a link to a share over SMB")
+@pytest.mark.parametrize("target", SHARE_TARGETS)
+def test_given_a_planted_link_to_a_share_when_read_grep_or_glob_names_it_on_windows_then_it_is_refused_and_nothing_follows_it(
+    planted_share_link, target, repo
+):
+    planted_share_link.install(target)
+    replies = [
+        agent_tools._tool_read(str(repo), "lnk"),
+        agent_tools._tool_read(str(repo), "lnk/x"),
+        agent_tools._tool_grep(str(repo), "x", "lnk"),
+        agent_tools._tool_glob(str(repo), "lnk"),
+        agent_tools._tool_glob(str(repo), "*"),
+    ]
+    planted_share_link.undo()
+    assert replies == ["Error: " + OUTSIDE_REFUSAL] * 4 + ["src"]
+    assert planted_share_link.started == []
+    assert planted_share_link.followed == []
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows follows a link to a share over SMB")
+@pytest.mark.parametrize("target", SHARE_TARGETS)
+@pytest.mark.parametrize("name", ["lnk:x", "lnk::$DATA", "lnk:x/y"])
+def test_given_a_stream_of_a_planted_link_to_a_share_when_read_grep_or_glob_names_it_on_windows_then_it_is_refused_and_nothing_follows_it(
+    planted_share_link, target, name, repo
+):
+    # Win32 opens a stream of what lnk points at: the walk looks at lnk, not at "lnk:x".
+    planted_share_link.install(target)
+    replies = [
+        agent_tools._tool_read(str(repo), name),
+        agent_tools._tool_grep(str(repo), "x", name),
+        agent_tools._tool_glob(str(repo), name),
+    ]
+    planted_share_link.undo()
+    assert replies == ["Error: " + OUTSIDE_REFUSAL] * 3
+    assert planted_share_link.started == []
+    assert planted_share_link.followed == []
+
+
+@pytest.mark.parametrize("command", ["cat alias/app.py", "cat alias"])
+def test_given_a_junction_inside_the_repository_to_a_folder_inside_it_when_validated_on_windows_then_it_runs(
+    repo, command
+):
+    if not WINDOWS:
+        pytest.skip("junctions exist only on Windows; the POSIX link rows cover links there")
+    import _winapi
+
+    try:
+        _winapi.CreateJunction(str(repo / "src"), str(repo / "alias"))
+    except OSError as error:
+        pytest.skip(f"a junction cannot be created here ({error.__class__.__name__})")
+    assert agent_tools._validate_bash(str(repo), command)[0] == "cat"
+
+
+# An MSYS2 or Cygwin build (Git for Windows' cat, grep, head, sort) reads its own command line: in
+# a word left without quotes it strips single quotes ('..'/x reads ../x), expands braces, wildcards
+# and a leading ~ (~/.ssh/id_rsa reads the home folder), and reads more arguments from the file a
+# word starting with @ names. Inside double quotes it reads each character as written.
+REWRITTEN = [
+    "cat \"'..'/x\"",
+    "cat \"src/'..'/'..'/x\"",
+    "cat \"'//host.invalid/share/x'\"",
+    "cat '{..,q}/../x'",
+    "head -n 5 '{..,q}/{..,q}/../../x'",
+    "cat '~/.ssh/id_rsa'",
+    "cat '@//host.invalid/share/x'",
+    "cat '@src/app.py'",
+    "cat 'src/*.py'",
+    # Quotes, backslashes, spaces and an empty word read back exactly.
+    r"""grep '"name": "a\\b"' src/app.py""",
+    r"""grep 'a\"b' src/app.py""",
+    r"grep 'trailing\' src/app.py",
+    r"grep -e '' -e 'a b' src/app.py",
+]
+
+
+def _native_reading(command_line: str) -> list[str]:
+    """CommandLineToArgvW, which reads a command line by the rules a native program follows; it
+    works on the text alone (no file, no process)."""
+    import ctypes
+    from ctypes import wintypes
+
+    parse = ctypes.windll.shell32.CommandLineToArgvW
+    parse.restype = ctypes.POINTER(wintypes.LPWSTR)
+    count = ctypes.c_int()
+    words = parse(command_line, ctypes.byref(count))
+    try:
+        return [words[index] for index in range(count.value)]
+    finally:
+        ctypes.windll.kernel32.LocalFree(words)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only a Windows program reads its own command line")
+@pytest.mark.parametrize("command", REWRITTEN)
+def test_given_words_an_msys2_program_would_rewrite_when_bash_runs_on_windows_then_one_command_line_quotes_every_argument(
+    repo, recorded_file_system, command
+):
+    argv = agent_tools._validate_bash(str(repo), command)
+    recorded_file_system.install()
+    result = agent_tools._tool_bash(str(repo), command)
+    recorded_file_system.undo()
+    assert result == "ran"
+    [started] = recorded_file_system.started
+    assert started == agent_tools._windows_command_line(argv)
+    assert _native_reading(started) == argv
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only a Windows program reads its own command line")
+def test_given_a_grep_pattern_an_msys2_program_would_rewrite_when_the_grep_tool_runs_on_windows_then_every_argument_is_quoted(
+    repo, recorded_file_system
+):
+    recorded_file_system.install()
+    agent_tools._tool_grep(str(repo), "{..,q}'*'", "src")
+    recorded_file_system.undo()
+    [started] = recorded_file_system.started
+    argv = ["grep", "-rnE", "-e", "{..,q}'*'", "--", str((repo / "src").resolve())]
+    assert started == agent_tools._windows_command_line(argv)
+    assert _native_reading(started) == argv
+
+
+def test_given_arguments_when_quoted_for_a_windows_command_line_then_each_stands_in_double_quotes_on_every_system():
+    assert agent_tools._windows_command_line(
+        ["cat", "'..'/x", "", "a b", '"name"', r"a\"b", "trailing" + "\\", r"src\a.js"]
+    ) == (r'"cat" "' + "'..'/x" + r'" "" "a b" "\"name\"" "a\\\"b" "trailing\\" "src\a.js"')
+
+
+@pytest.mark.skipif(WINDOWS, reason="POSIX programs receive an argument vector")
+@pytest.mark.parametrize("command", REWRITTEN)
+def test_given_the_same_words_when_bash_runs_on_posix_then_the_argument_list_is_passed_as_it_is(
+    repo, recorded_file_system, command
+):
+    argv = agent_tools._validate_bash(str(repo), command)
+    recorded_file_system.install()
+    agent_tools._tool_bash(str(repo), command)
+    recorded_file_system.undo()
+    assert recorded_file_system.started == [argv]
