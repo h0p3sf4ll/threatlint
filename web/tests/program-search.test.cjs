@@ -1,0 +1,322 @@
+'use strict';
+
+/**
+ * Feature: a program that a reviewed repository brings with it is never started by its bare name.
+ *
+ * On Windows, Node (libuv) looks for a program named without a folder ('git') in the child's
+ * working folder before PATH, so a repository that holds its own git.exe would have that file run
+ * with the user's rights as soon as a tool starts git with the repository as working folder.
+ * macOS and Linux search the working folder only when PATH names it. web/lib/program-search.cjs
+ * sets NoDefaultCurrentDirectoryInExePath, which makes Windows search PATH only; every Node entry
+ * point loads it first (the closed list below) and every environment written from nothing for a
+ * child keeps it.
+ *
+ * The observable is "it started" against "not found": a copy of hostname.exe under a made-up name
+ * (tl-probe-<random>.exe, on no PATH) in the test's own temporary folder. A real program's name is
+ * never planted. Each scenario starts its own node child with the variable that switches the search
+ * off (NoDefaultCurrentDirectoryInExePath) removed, because a shell such as Git Bash exports it.
+ */
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const VARIABLE = 'NoDefaultCurrentDirectoryInExePath';
+const ROOT = path.resolve(__dirname, '..', '..');
+const MODULE = path.join(ROOT, 'web', 'lib', 'program-search.cjs');
+const WINDOWS_ONLY =
+  process.platform !== 'win32' &&
+  'Windows only: macOS and Linux never search the working folder for a bare program name';
+
+/** A copy of hostname.exe named tl-probe-<random>.exe in a temporary folder the test removes. */
+function plantedProgram(t) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-program-search-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10 }));
+  const name = `tl-probe-${crypto.randomBytes(4).toString('hex')}`;
+  const file = path.join(folder, `${name}.exe`);
+  fs.copyFileSync(path.join(process.env.SystemRoot, 'System32', 'hostname.exe'), file);
+  // The child-process guard allows exactly this made-up file, and only while it stays in the temporary folder.
+  require('./helpers/no-child-process.cjs').permit([file]);
+  return { folder, name };
+}
+
+/** This process's environment without the variable, in whatever case a shell spelled it. */
+function withoutVariable() {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === VARIABLE.toLowerCase()) delete env[key];
+  }
+  return env;
+}
+
+/**
+ * Starts a node child elsewhere (the temporary root), which runs `preamble` and then starts the
+ * made-up program by its bare name with the planted folder as working folder. Returns what it saw.
+ */
+function startByBareName({ folder, name }, preamble = '') {
+  const code = `${preamble}
+    const { spawnSync } = require('node:child_process');
+    const started = spawnSync(${JSON.stringify(name)}, [], {
+      cwd: ${JSON.stringify(folder)},
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    console.log(started.error ? 'not found: ' + started.error.code : 'started: ' + started.status);
+  `;
+  const child = spawnSync(process.execPath, ['-e', code], {
+    cwd: os.tmpdir(),
+    env: withoutVariable(),
+    encoding: 'utf8',
+    timeout: 60_000,
+  });
+  assert.equal(child.status, 0, `child failed: ${child.stderr || child.error}`);
+  return child.stdout.trim().split('\n').at(-1);
+}
+
+describe('Feature: Node starts a bare program name from PATH only on Windows', () => {
+  it(
+    'Scenario: Given program-search.cjs loaded first when a node child starts a program that ' +
+      'exists only in the working folder by its bare name then it is not found',
+    { skip: WINDOWS_ONLY },
+    t => {
+      const preamble = `require(${JSON.stringify(MODULE)});`;
+      assert.equal(startByBareName(plantedProgram(t), preamble), 'not found: ENOENT');
+    },
+  );
+
+  it(
+    'Scenario: Given a child without the variable that does not load program-search.cjs when it ' +
+      'starts the same program by its bare name then it starts, so the variable is the cause',
+    { skip: WINDOWS_ONLY },
+    t => {
+      assert.equal(startByBareName(plantedProgram(t)), 'started: 0');
+    },
+  );
+});
+
+describe('Feature: loading program-search.cjs sets the variable on Windows only', () => {
+  /** What a fresh node child without the variable (or with `start`) sees after requiring the module. */
+  function afterLoading(start) {
+    const env = withoutVariable();
+    if (start !== undefined) env[VARIABLE] = start;
+    const code = `require(${JSON.stringify(MODULE)}); console.log(JSON.stringify(process.env[${JSON.stringify(VARIABLE)}] ?? null));`;
+    const child = spawnSync(process.execPath, ['-e', code], {
+      cwd: os.tmpdir(),
+      env,
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    assert.equal(child.status, 0, `child failed: ${child.stderr || child.error}`);
+    return JSON.parse(child.stdout.trim().split('\n').at(-1));
+  }
+
+  it('Scenario: Given a process without the variable when the module loads then it is 1 on Windows and absent elsewhere', () => {
+    assert.equal(afterLoading(), process.platform === 'win32' ? '1' : null);
+  });
+
+  it('Scenario: Given a value the user already set when the module loads then that value is kept', () => {
+    assert.equal(afterLoading('0'), '0');
+  });
+});
+
+describe('Feature: withProgramSearch keeps the rule in an environment written from nothing', () => {
+  const { withProgramSearch } = require(MODULE);
+
+  it('Scenario: Given Windows and an env without the variable when it is applied then a copy holds the variable set to 1', () => {
+    const env = { PATH: 'C:\\Windows\\System32' };
+    const result = withProgramSearch(env, 'win32');
+    assert.deepEqual(result, { PATH: 'C:\\Windows\\System32', [VARIABLE]: '1' });
+    assert.deepEqual(env, { PATH: 'C:\\Windows\\System32' });
+  });
+
+  it('Scenario: Given Windows and the variable in another case when it is applied then the env is unchanged', () => {
+    const env = { PATH: 'C:\\bin', NODEFAULTCURRENTDIRECTORYINEXEPATH: '0' };
+    assert.deepEqual(withProgramSearch(env, 'win32'), env);
+  });
+
+  it('Scenario: Given macOS or Linux when it is applied then the env is unchanged', () => {
+    for (const platform of ['darwin', 'linux']) {
+      assert.deepEqual(withProgramSearch({ PATH: '/usr/bin' }, platform), { PATH: '/usr/bin' });
+    }
+  });
+});
+
+/** The variable a child gets on this platform: '1' on Windows, none elsewhere. */
+const EXPECTED = process.platform === 'win32' ? '1' : undefined;
+
+describe('Feature: every reduced child environment keeps the variable on Windows', () => {
+  /** Loads tools.cjs with child_process.execFile replaced by a recorder that never starts anything. */
+  function toolsWithRecorder() {
+    const modulePath = require.resolve('../lib/tools.cjs');
+    const childProcess = require('node:child_process');
+    const original = childProcess.execFile;
+    const calls = [];
+    delete require.cache[modulePath];
+    childProcess.execFile = (file, args, options, callback) => {
+      calls.push({ file, options });
+      process.nextTick(() => callback(null, { stdout: '', stderr: '' }));
+    };
+    try {
+      return { tools: require(modulePath), calls };
+    } finally {
+      childProcess.execFile = original;
+      delete require.cache[modulePath];
+    }
+  }
+
+  function repository(t) {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-program-search-repo-'));
+    t.after(() => fs.rmSync(repo, { recursive: true, force: true, maxRetries: 10 }));
+    fs.writeFileSync(path.join(repo, 'a.js'), 'const visible = 1;\n');
+    return repo;
+  }
+
+  it('Scenario: Given the Bash inspection tool when it starts git in a repository then its built env holds the variable on Windows', async t => {
+    const { tools, calls } = toolsWithRecorder();
+    await tools.executeTool('Bash', { command: 'git status' }, repository(t));
+    assert.equal(calls[0].options.env[VARIABLE], EXPECTED);
+  });
+
+  it('Scenario: Given the Grep inspection tool when it starts git in a repository then its built env holds the variable on Windows', async t => {
+    const { tools, calls } = toolsWithRecorder();
+    await tools.executeTool('Grep', { pattern: 'visible' }, repository(t));
+    assert.equal(calls[0].file, 'git');
+    assert.equal(calls[0].options.env[VARIABLE], EXPECTED);
+  });
+
+  it('Scenario: Given a parent env without the variable when Codex builds its allow-list env then it holds the variable on Windows', () => {
+    const codex = require('../lib/codex.cjs');
+    assert.equal(codex.childEnv({ PATH: '/usr/bin', HOME: '/home/reviewer' })[VARIABLE], EXPECTED);
+  });
+
+  it('Scenario: Given a parent env without the variable when a profile worker env is built then it holds the variable on Windows', t => {
+    const { profileEnvironment } = require('../lib/profile-workers.cjs');
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-program-search-home-'));
+    t.after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 10 }));
+    assert.equal(profileEnvironment(home, { PATH: '/usr/bin' })[VARIABLE], EXPECTED);
+  });
+});
+
+/**
+ * The closed list of Node entry points: each loads program-search.cjs before anything else. A new
+ * entry point (a file run with node, a bot, a script) is added here; NOT_ENTRY_POINTS names the
+ * files in the scanned folders that are modules or renderer preloads, each with its reason.
+ */
+const ENTRY_POINTS = Object.freeze([
+  'web/server.js',
+  'web/web-server.cjs',
+  'web/profile-worker.cjs',
+  'web/desktop/main.cjs',
+  'web/desktop/build-icon.cjs',
+  'web/examples/build-runtime-example.cjs',
+  'web/examples/demo-app.cjs',
+  'web/examples/mcp-client.cjs',
+  'web/scripts/bench-hot-paths.cjs',
+  'web/scripts/bench.cjs',
+  'web/scripts/build-videos.cjs',
+  'web/scripts/desktop-sync.cjs',
+  'web/scripts/format-proof.cjs',
+  'web/scripts/live-review-smoke.cjs',
+  'web/scripts/mcp-reference.cjs',
+  'web/scripts/mcp.cjs',
+  'web/scripts/profile-image-smoke.cjs',
+  'web/scripts/prompt-surfaces.cjs',
+  'web/scripts/video-narration.cjs',
+  'teams-app/bot.js',
+  '.github/scripts/main-release-notes.cjs',
+]);
+const NOT_ENTRY_POINTS = Object.freeze({
+  'web/desktop/preload.cjs': 'a sandboxed renderer preload, which has no process API',
+  'web/desktop/splash-preload.cjs': 'a sandboxed renderer preload, which has no process API',
+  'web/desktop/release-update.cjs': 'a module of desktop/main.cjs',
+  'web/desktop/security-policy.cjs': 'a module of desktop/main.cjs',
+  'web/desktop/update-source.cjs': 'a module of desktop/main.cjs',
+  'web/desktop/updater.cjs': 'a module of desktop/main.cjs',
+  'web/desktop/user-path.cjs': 'a module of desktop/main.cjs',
+});
+/** Folders whose JavaScript files are entry points unless NOT_ENTRY_POINTS says otherwise. */
+const SCANNED = [
+  'web',
+  'web/desktop',
+  'web/examples',
+  'web/scripts',
+  'teams-app',
+  '.github/scripts',
+];
+
+describe('Feature: every Node entry point loads program-search.cjs first', () => {
+  const acorn = require('acorn');
+
+  /** The module the first statement after the directives requires, as a repository path, or null. */
+  function firstRequire(entry) {
+    const file = path.join(ROOT, entry);
+    const program = acorn.parse(fs.readFileSync(file, 'utf8'), {
+      ecmaVersion: 'latest',
+      sourceType: 'script',
+      allowHashBang: true,
+      allowReturnOutsideFunction: true,
+    });
+    const first = program.body.find(node => !node.directive);
+    const call = first?.type === 'ExpressionStatement' ? first.expression : null;
+    if (
+      call?.type !== 'CallExpression' ||
+      call.callee.type !== 'Identifier' ||
+      call.callee.name !== 'require' ||
+      call.arguments[0]?.type !== 'Literal'
+    )
+      return null;
+    const target = path.resolve(path.dirname(file), call.arguments[0].value);
+    return path.relative(ROOT, target).split(path.sep).join('/');
+  }
+
+  it('Scenario: Given each listed entry point when its first statement is read then it requires web/lib/program-search.cjs', () => {
+    const wrong = ENTRY_POINTS.filter(
+      entry => firstRequire(entry) !== 'web/lib/program-search.cjs',
+    );
+    assert.deepEqual(
+      wrong,
+      [],
+      'these entry points must start with require(".../lib/program-search.cjs")',
+    );
+  });
+
+  it('Scenario: Given the scanned folders when their JavaScript files are listed then each is a listed entry point or a named module', () => {
+    const found = SCANNED.flatMap(folder =>
+      fs
+        .readdirSync(path.join(ROOT, folder), { withFileTypes: true })
+        .filter(item => item.isFile() && /\.(?:c?js)$/.test(item.name))
+        .map(item => `${folder}/${item.name}`),
+    );
+    const unlisted = found.filter(
+      file => !ENTRY_POINTS.includes(file) && !Object.hasOwn(NOT_ENTRY_POINTS, file),
+    );
+    assert.deepEqual(
+      unlisted,
+      [],
+      'add each to ENTRY_POINTS (and require program-search.cjs first) or to NOT_ENTRY_POINTS with its reason',
+    );
+    assert.deepEqual(
+      [...ENTRY_POINTS, ...Object.keys(NOT_ENTRY_POINTS)].filter(file => !found.includes(file)),
+      [],
+      'a listed file no longer exists',
+    );
+  });
+
+  it('Scenario: Given web/package.json when its node commands and main are read then each product script is a listed entry point', () => {
+    const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'web', 'package.json'), 'utf8'));
+    const targets = Object.values(manifest.scripts)
+      .flatMap(command =>
+        [...command.matchAll(/\bnode(?:\s+--\S+)*\s+([\w./-]+\.c?js)\b/g)].map(match => match[1]),
+      )
+      .concat(manifest.main)
+      .map(target => `web/${path.posix.normalize(target)}`)
+      .filter(
+        target => !target.startsWith('web/tests/') && !target.startsWith('web/node_modules/'),
+      );
+    assert.ok(targets.includes('web/server.js'));
+    assert.deepEqual([...new Set(targets.filter(target => !ENTRY_POINTS.includes(target)))], []);
+  });
+});

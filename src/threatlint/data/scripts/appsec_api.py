@@ -53,6 +53,10 @@ from _appsec_prompts import (
 )
 from _chat_content import fence  # noqa: E402 - sibling import after the sys.path insert above
 
+# Windows: start programs from PATH only, never from the current folder (docs/development.md).
+if os.name == "nt":
+    os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
+
 
 _SPECIALIST_MODES = {
     "runtime-review": "appsec-runtime-reviewer",

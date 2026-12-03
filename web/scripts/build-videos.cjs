@@ -17,6 +17,9 @@
  * docs/media/<id>.gif + <id>.png (README).
  */
 
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('../lib/program-search.cjs');
+
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');

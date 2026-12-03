@@ -13,6 +13,7 @@ from pathlib import Path
 
 from threatlint import semgrep_rule_text
 from threatlint.kernel import transport
+from threatlint.kernel.program_search import find_program
 
 
 def _login_verified(executable, env) -> bool:
@@ -62,7 +63,7 @@ def _pro_candidates(executable: str) -> list[Path]:
     suffix = ".exe" if os.name == "nt" else ""
     name = "semgrep-core-proprietary" + suffix
     candidates = []
-    on_path = shutil.which(name)
+    on_path = find_program(name, shutil.which)
     if on_path:
         candidates.append(Path(on_path))
     entry = Path(executable).resolve()
@@ -79,7 +80,7 @@ def _pro_candidates(executable: str) -> list[Path]:
 
 def engine_status(*, environment) -> dict:
     """Inspect installed binaries only; no login check, download, or repository scan."""
-    executable = shutil.which("semgrep")
+    executable = find_program("semgrep", shutil.which)
     status = {"cli_version": None, "pro_ready": False}
     if not executable:
         return status
@@ -123,7 +124,7 @@ def engine_status(*, environment) -> dict:
 
 
 def run(args, cwd=None, token=None, *, environment, error_type):
-    executable = shutil.which("semgrep")
+    executable = find_program("semgrep", shutil.which)
     if not executable:
         raise error_type("Semgrep CLI is required to validate the tuned rule")
     env = environment()
@@ -166,7 +167,7 @@ def scanner_status(*, environment, token=None) -> dict:
     env.update(SEMGREP_SEND_METRICS="off", SEMGREP_ENABLE_VERSION_CHECK="0")
     if token:
         env["SEMGREP_APP_TOKEN"] = token
-    executable = shutil.which("semgrep")
+    executable = find_program("semgrep", shutil.which)
     try:
         if not _login_verified(executable, env):
             return status

@@ -23,6 +23,7 @@ from pathlib import Path
 
 from . import gitlab_login, tls
 from .kernel import transport
+from .kernel.program_search import with_program_search
 from .avit_pr import (
     _AUTOMATION,
     _MAX_REVIEWERS,
@@ -305,6 +306,7 @@ def _commit_and_push(
         )
         for index, (key, value) in enumerate(settings):
             env[f"GIT_CONFIG_KEY_{index}"], env[f"GIT_CONFIG_VALUE_{index}"] = key, value
+        env = with_program_search(env)
         try:
             result = subprocess.run(
                 [

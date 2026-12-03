@@ -1,6 +1,9 @@
 'use strict';
 
 // Uses disposable Docker resources only. This verifies the image, not live Auth0 login.
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('../lib/program-search.cjs');
+
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');

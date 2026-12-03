@@ -2,6 +2,9 @@
 
 // From the checkout: node web/examples/mcp-client.cjs ABSOLUTE_REPO_PATH ABSOLUTE_STATE_DIR
 // Runs the model-free baseline scanner. State must be outside the scanned repository.
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('../lib/program-search.cjs');
+
 const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');

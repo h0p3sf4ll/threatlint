@@ -28,6 +28,11 @@ function buildFixture(t, { installFails = false, install = null, localBuild = ''
     'scripts/desktop-sync.cjs',
     fs.readFileSync(path.join(__dirname, '../scripts/desktop-sync.cjs')),
   );
+  // desktop-sync.cjs loads it first, like every entry point (tests/program-search.test.cjs).
+  write(
+    'lib/program-search.cjs',
+    fs.readFileSync(path.join(__dirname, '../lib/program-search.cjs')),
+  );
   write('package.json', JSON.stringify({ version: '1.0.0' }));
   write('desktop/build-icon.cjs', '');
   write(

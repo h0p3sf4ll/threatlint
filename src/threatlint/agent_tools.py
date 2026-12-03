@@ -9,6 +9,8 @@ import shlex
 import subprocess
 from pathlib import Path
 
+from threatlint.kernel.program_search import with_program_search
+
 
 _TOOLS = [
     {
@@ -249,6 +251,7 @@ def _tool_bash(repo_root: str, command: str) -> str:
         return f"Error: {exc}"
     env = {key: value for key, value in os.environ.items() if key in _SAFE_ENV_KEYS}
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env = with_program_search(env)
     try:
         result = subprocess.run(
             args,

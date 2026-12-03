@@ -468,6 +468,11 @@ describe('Feature: the desktop fingerprint covers web/public', () => {
       };
       const script = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'desktop-sync.cjs'));
       write('scripts/desktop-sync.cjs', script);
+      // desktop-sync.cjs loads it first, like every entry point (tests/program-search.test.cjs).
+      write(
+        'lib/program-search.cjs',
+        fs.readFileSync(path.join(__dirname, '..', 'lib', 'program-search.cjs')),
+      );
       write('package.json', JSON.stringify({ version: '1.0.0' }));
       write('public/app.js', "'use strict';\n");
       const current = () => {

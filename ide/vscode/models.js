@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
+const { childOptions, resolveProgram } = require('./program.js');
 
 const CLAUDE_ENV_KEYS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
 const DEFAULT_BASE_URL = 'https://api.anthropic.com';
@@ -99,11 +100,17 @@ async function listClaudeApiModels(config, fetchImpl = fetch) {
 }
 
 function runFile(file, args, { input, cwd, timeout } = {}) {
+  // A full path found on PATH alone (program.js), never a copy in the workspace folder.
+  const program = resolveProgram(file);
+  if (!program)
+    return Promise.reject(
+      Object.assign(new Error(`${file} was not found on PATH`), { code: 'ENOENT' }),
+    );
   return new Promise((resolve, reject) => {
     const child = execFile(
-      file,
+      program,
       args,
-      { cwd, timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+      childOptions({ cwd, timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }),
       (error, stdout, stderr) => {
         if (error)
           reject(Object.assign(new Error((stderr || error.message).trim()), { code: error.code }));

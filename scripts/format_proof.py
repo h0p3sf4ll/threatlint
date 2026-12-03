@@ -35,6 +35,7 @@ import ast
 import bisect
 import fnmatch
 import io
+import os
 import re
 import subprocess
 import sys
@@ -42,6 +43,10 @@ import tokenize
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+
+# Windows: start programs from PATH only, never from the current folder (docs/development.md).
+if os.name == "nt":
+    os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
 
 MINIMUM_PYTHON = (3, 12)
 DOCSTRING_OWNERS = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)

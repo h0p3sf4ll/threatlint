@@ -179,7 +179,7 @@ A JSON require is data, not an edge. The test reads files, not git.
 | Entry | everything outside `lib/`: `server.js`, `web-server.cjs`, `profile-worker.cjs`, `desktop/*.cjs` | anything |
 | Transport | `lib/routes/**`, `lib/gateway/**`, `lib/mcp.cjs`, `lib/mcp-*.cjs`, `lib/http.cjs`, `lib/socket.cjs`, `lib/management-gateway.cjs` | domain modules, Express, ws, zod, the MCP SDK, Auth0 |
 | Domain | every other file under `lib/`, including new ones | domain modules and other packages, but no transport package and no route module |
-| Kernel leaf | `lib/atomic-file.cjs`, `lib/child-lifecycle.cjs`, `lib/concurrency.cjs`, `lib/http.cjs`, `lib/prompt-cache.cjs` | Node built-ins only |
+| Kernel leaf | `lib/atomic-file.cjs`, `lib/child-lifecycle.cjs`, `lib/concurrency.cjs`, `lib/http.cjs`, `lib/program-search.cjs`, `lib/prompt-cache.cjs` | Node built-ins only |
 
 Strict rules, with no exceptions:
 
@@ -278,6 +278,43 @@ The allowlists only shrink:
 - A new module is domain by default. A new transport module or kernel leaf
   is added to `layerOf` or `KERNEL_LEAVES` in the commit that creates it,
   because the test cannot tell a file's role from its name.
+
+## Start programs from PATH only
+
+On Windows, a program started by its bare name (`git`, `py`) is looked for
+in a working folder before `PATH`: Node looks in the child's working folder,
+and Python's `subprocess` in the Python process's own current folder. A
+reviewed repository that holds `git.exe` would have it run with the user's
+rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
+`PATH` only; macOS and Linux need nothing.
+
+- Every Node entry point requires `web/lib/program-search.cjs` as its first
+  statement, which sets the variable on Windows. A new entry point (a file
+  run with `node`, a bot, a script under `web/scripts`, `web/examples` or
+  `.github/scripts`) is added to `ENTRY_POINTS` in
+  `web/tests/program-search.test.cjs`, which fails when one is missing, does
+  not start with that line, or is not listed.
+- An environment written from nothing or from an allow-list for a child goes
+  through `withProgramSearch(env)`, so the child's own children keep the
+  rule.
+- Python: `src/threatlint/__init__.py` sets the variable at the package's
+  first import, and every standalone script that imports `subprocess`
+  (under `.github/scripts`, `src/threatlint/data/scripts`, `scripts`,
+  `.claude/scripts` and `ci`) carries the same three lines after its
+  imports; `tests/test_program_search.py` lists them and fails on a new
+  script without them. An allow-list environment goes through
+  `threatlint.kernel.program_search.with_program_search(env)`.
+- Python looks a program up with `find_program(name, shutil.which)` from
+  the same module, never `shutil.which(name)` directly: `shutil.which`
+  still answers with a file in the current folder through an empty `PATH`
+  entry (a trailing `;`). The test fails on a direct call.
+- The VS Code extension shares its host with other extensions, so it sets
+  no variable: `ide/vscode/program.js` turns a configured bare name into the
+  full path Node would find on `PATH` alone, never in the workspace folder; a
+  configured path with a folder is used as it is. Every program it starts
+  gets its own environment from `childOptions` in the same module (a copy
+  with `NoDefaultCurrentDirectoryInExePath` on Windows), so that program's own
+  children follow the rule too.
 
 ## Find the right source
 

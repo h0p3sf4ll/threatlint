@@ -53,6 +53,7 @@ from threatlint.dast_records import (
 )
 from threatlint.dast_probe import SQL_ERRORS, assess, collect_probe
 from threatlint.dast_cli import STEPS, configure_parser
+from threatlint.kernel.program_search import find_program
 
 STATE_FILE = "dast-state.json"
 REPORT_FILE = "fp_review.md"
@@ -142,7 +143,7 @@ def clone(target: dict[str, str], directory: str) -> None:
     if target["scm"] != "local":
         sn.checkout_repository(target, directory)
         return
-    git = shutil.which("git") or "git"
+    git = find_program("git", shutil.which) or "git"
     result = subprocess.run(
         [
             git,

@@ -33,6 +33,9 @@
 // the module names it requires, its help reply listing "• `/command`" (sent before its first
 // await), its "Running **<agent>**" reply, and the client's messages.stream request.
 
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('../lib/program-search.cjs');
+
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');

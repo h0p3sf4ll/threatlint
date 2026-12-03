@@ -2,6 +2,9 @@
 
 // Discover the public protocol with inert services. Never start Workbench, open a
 // user profile, invoke a tool, or contact a provider while generating documentation.
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('../lib/program-search.cjs');
+
 const fs = require('node:fs');
 const path = require('node:path');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');

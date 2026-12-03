@@ -17,6 +17,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from threatlint.kernel.program_search import find_program, with_program_search
+
 RUN_TIMEOUT_S = 60 * 60
 MAX_OUTPUT_CHARS = 8 * 1024 * 1024
 
@@ -78,7 +80,7 @@ def executable() -> str | None:
         Path("/opt/homebrew/bin/copilot"),
         Path("/usr/local/bin/copilot"),
     )
-    return shutil.which("copilot") or next(
+    return find_program("copilot", shutil.which) or next(
         (str(path) for path in candidates if path.is_file() and os.access(path, os.X_OK)), None
     )
 
@@ -90,12 +92,14 @@ def login_status(copilot: str | None = None) -> LoginStatus:
 
 def child_env(env: dict[str, str] | None = None) -> dict[str, str]:
     source = env if env is not None else os.environ
-    return {
-        **{name: value for name, value in source.items() if name in CHILD_ENV_NAMES},
-        "COPILOT_ALLOW_ALL": "false",
-        "COPILOT_ASSISTED_APPROVAL": "false",
-        "COPILOT_AUTO_UPDATE": "false",
-    }
+    return with_program_search(
+        {
+            **{name: value for name, value in source.items() if name in CHILD_ENV_NAMES},
+            "COPILOT_ALLOW_ALL": "false",
+            "COPILOT_ASSISTED_APPROVAL": "false",
+            "COPILOT_AUTO_UPDATE": "false",
+        }
+    )
 
 
 def command(copilot: str, repo_root: str, model: str = "", *, images=()) -> list[str]:

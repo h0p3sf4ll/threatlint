@@ -14,6 +14,9 @@
  *                         or THREATLINT_SCAN_MODEL / org.json scanModel; see web/lib/model-policy.cjs)
  */
 
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('../web/lib/program-search.cjs');
+
 const restify = require('restify');
 const { BotFrameworkAdapter, TurnContext, ActivityHandler } = require('botbuilder');
 const Anthropic = require('@anthropic-ai/sdk');

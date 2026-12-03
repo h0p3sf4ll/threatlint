@@ -1,5 +1,8 @@
 'use strict';
 // stdout belongs exclusively to the MCP protocol. Workbench services use their existing local profile.
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('../lib/program-search.cjs');
+
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
 const workbench = require('../server.js');
 const server = workbench.createMcpServer();

@@ -8,6 +8,9 @@
  * in-memory Auth0 and Management transports, and the Grep tool gets a recording execFile, so no network,
  * scanner, model or real git process is used.
  */
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('../lib/program-search.cjs');
+
 const childProcess = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');

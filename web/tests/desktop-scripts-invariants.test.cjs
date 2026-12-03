@@ -108,6 +108,11 @@ describe('Feature: desktop build fingerprint', () => {
       path.join('web', 'scripts', 'desktop-sync.cjs'),
       fs.readFileSync(path.join(WEB, 'scripts', 'desktop-sync.cjs')),
     );
+    // desktop-sync.cjs loads it first, like every entry point (tests/program-search.test.cjs).
+    write(
+      path.join('web', 'lib', 'program-search.cjs'),
+      fs.readFileSync(path.join(WEB, 'lib', 'program-search.cjs')),
+    );
     write(path.join('web', 'package.json'), '{"version":"1.0.0"}');
     write(path.join('web', 'server.js'), 'server');
     write(path.join('web', 'lib', 'a.cjs'), 'lib a');
@@ -186,6 +191,8 @@ describe('Feature: headless MCP client example state directory', () => {
     });
     const examples = path.join(WEB, 'examples');
     const stubs = {
+      // Inert here: its effect is on the real process (tests/program-search.test.cjs).
+      '../lib/program-search.cjs': {},
       'node:fs': fs,
       'node:path': path,
       'node:timers/promises': { setTimeout: async () => {} },
@@ -328,6 +335,8 @@ describe('Feature: MCP reference generation uses inert services', () => {
       finish = resolve;
     });
     const stubs = {
+      // Inert here: its effect is on the real process (tests/program-search.test.cjs).
+      '../lib/program-search.cjs': {},
       'node:path': path,
       'node:fs': {
         existsSync: file => existing !== undefined && file === reference,
@@ -479,6 +488,8 @@ describe('Feature: profile image smoke cleans up only its own Docker volumes', (
     });
     const scripts = path.join(WEB, 'scripts');
     const stubs = {
+      // Inert here: its effect is on the real process (tests/program-search.test.cjs).
+      '../lib/program-search.cjs': {},
       'node:assert/strict': assert,
       'node:crypto': { randomUUID: () => uuids.shift() },
       'node:fs': fs,

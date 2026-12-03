@@ -199,6 +199,8 @@ async function startMain(
     },
   };
   const stubs = {
+    // Inert here: its effect is on the real process (tests/program-search.test.cjs).
+    '../lib/program-search.cjs': {},
     electron,
     'node:path': path,
     'node:fs/promises': {

@@ -24,6 +24,7 @@ from types import MappingProxyType
 
 from . import servicenow as sn, tls
 from .kernel import transport
+from .kernel.program_search import with_program_search
 from .avit_report import ResolveError, verdict_for
 from .finding_review import _structure, is_conservative, report_fields
 
@@ -75,6 +76,7 @@ def _git(
         }
     )
     env.update(extra or {})
+    env = with_program_search(env)
     command = [
         "git",
         "--no-pager",

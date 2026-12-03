@@ -6,6 +6,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { parse } = require('shell-quote');
 const { minimatch } = require('minimatch');
+const { withProgramSearch } = require('./program-search.cjs');
 const execFileAsync = promisify(execFile);
 
 const GIT_COMMANDS = new Set([
@@ -261,14 +262,14 @@ async function grepBatches(root, flags, pattern, files, index = 0, result = '') 
       timeout: 10_000,
       maxBuffer: 1024 * 1024,
       windowsHide: true,
-      env: {
+      env: withProgramSearch({
         PATH: process.env.PATH,
         HOME: process.env.HOME,
         LANG: 'en_US.UTF-8',
         GIT_CONFIG_NOSYSTEM: '1',
         GIT_CONFIG_GLOBAL: osNull(),
         GIT_TERMINAL_PROMPT: '0',
-      },
+      }),
     }));
   } catch (error) {
     if (error.code !== 1) throw new Error(error.message.slice(0, 300));
@@ -331,7 +332,7 @@ async function bashTool(root, input) {
     return 'Error: command not permitted; use one read-only command without shell operators';
   verifyCommandPaths(root, parsed.program, parsed.args);
   const args = parsed.program === 'git' ? gitArguments(parsed.args) : parsed.args;
-  const env = {
+  const env = withProgramSearch({
     PATH: process.env.PATH,
     HOME: process.env.HOME,
     LANG: 'en_US.UTF-8',
@@ -339,7 +340,7 @@ async function bashTool(root, input) {
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: osNull(),
     RG_CONFIG_PATH: '',
-  };
+  });
   const { stdout, stderr } = await execFileAsync(parsed.program, args, {
     cwd: root,
     env,

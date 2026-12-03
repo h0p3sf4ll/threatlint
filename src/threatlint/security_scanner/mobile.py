@@ -28,6 +28,7 @@ from pathlib import Path
 
 from .normalize import finding, MAX_FINDINGS
 from .snapshot import ScannerError
+from threatlint.kernel.program_search import find_program
 
 RULESET_SCHEMA = "threatlint.mobsf-ruleset/1"
 SEVERITY = {"ERROR": "HIGH", "WARNING": "MEDIUM", "INFO": "LOW"}
@@ -220,7 +221,7 @@ def run(root: str, profile: dict, runner) -> tuple[object, dict]:
     """Run mobsfscan on the snapshot directory with Threatlint's ruleset. `runner` is engines._run."""
     from threatlint.tls import tool_env  # noqa: PLC0415
 
-    executable = shutil.which("mobsfscan")
+    executable = find_program("mobsfscan", shutil.which)
     if not executable:
         raise FileNotFoundError("mobsfscan")
     ruleset = read_ruleset()

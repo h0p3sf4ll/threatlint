@@ -14,6 +14,7 @@ import urllib.parse
 
 from threatlint import github_app, github_app_config, tls
 from threatlint.github_app_payloads import GitHubAppError
+from threatlint.kernel.program_search import find_program
 
 _TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 _HOST = re.compile(
@@ -84,7 +85,7 @@ def endpoints() -> dict[str, str]:
 
 
 def _gh_cli_token(hostname: str) -> str:
-    executable = shutil.which("gh")
+    executable = find_program("gh", shutil.which)
     if not executable:
         return ""
     # gh applies its own token-env precedence, including GH_TOKEN for *.ghe.com.

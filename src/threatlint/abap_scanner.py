@@ -41,6 +41,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
+from threatlint.kernel.program_search import find_program
 
 TOOL = "OWASP ABAP Code Scanner"
 TOOL_URI = "https://owasp.org/abap-code-scanner/"
@@ -633,7 +634,7 @@ def run_scanner(
     target = Path(source).expanduser().resolve()
     if not target.exists():
         raise AbapError(f"{target} does not exist")
-    interpreter = python or shutil.which("python3") or sys.executable
+    interpreter = python or find_program("python3", shutil.which) or sys.executable
     work = Path(tempfile.mkdtemp(prefix="threatlint-abap-"))
     config = Path(config_path).expanduser().resolve() if config_path else scanner / "config.yml"
     command = [
