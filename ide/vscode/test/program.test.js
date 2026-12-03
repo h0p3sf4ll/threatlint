@@ -170,6 +170,21 @@ describe('Feature: the programs the extension starts and the host PYTHONPATH', (
     }
   });
 
+  it('Scenario: Given a macOS or Linux host PYTHONPATH with a backslash entry and a slash entry when a child environment is made then the backslash entry, a relative name there, is left out', () => {
+    for (const platform of ['darwin', 'linux']) {
+      const env = childEnv({ env: { PYTHONPATH: '\\py:/py://srv/py' }, platform });
+      assert.equal(env.PYTHONPATH, '/py://srv/py');
+    }
+  });
+
+  it('Scenario: Given a Windows host PYTHONPATH with a drive-relative entry, both separator styles and a share when a child environment is made then only the drive-absolute entries and the share stay', () => {
+    const host = { PYTHONPATH: 'C:lib;C:/py;D:\\lib;\\\\srv\\py;src' };
+    assert.equal(
+      childEnv({ env: host, platform: 'win32' }).PYTHONPATH,
+      'C:/py;D:\\lib;\\\\srv\\py',
+    );
+  });
+
   it('Scenario: Given a host PYTHONPATH of absolute folders only when a child environment is made then the child gets it unchanged', () => {
     assert.equal(
       childEnv({ env: { PYTHONPATH: 'C:\\py;D:\\lib' }, platform: 'win32' }).PYTHONPATH,

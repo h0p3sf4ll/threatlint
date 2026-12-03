@@ -16,9 +16,12 @@ reports the PYTHONPATH that start gives its child: its own env, or the inherited
 
 import ast
 import json
+import ntpath
 import os
+import posixpath
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src"
@@ -124,6 +127,80 @@ def test_given_the_kernel_module_when_its_imports_are_read_then_it_imports_only_
     )
     # Not even __future__: it is a module of its own, about 1 ms at the package's first import.
     assert imported == ["os"]
+
+
+def _both_copies():
+    from threatlint import tls
+    from threatlint.kernel import python_path
+
+    return (python_path, tls)
+
+
+def _fake_os(flavour, cwd, isabs=None):
+    """An os module of the given flavour ("nt" or "posix") working in cwd, so the rule's decisions on
+    each system can be read on any system; abspath joins onto cwd as the real one does."""
+    module = ntpath if flavour == "nt" else posixpath
+    path = types.SimpleNamespace(
+        isabs=isabs or module.isabs,
+        splitdrive=module.splitdrive,
+        normcase=module.normcase,
+        abspath=lambda entry: module.normpath(module.join(cwd, entry)),
+    )
+    return types.SimpleNamespace(
+        name=flavour, pathsep=module.pathsep, getcwd=lambda: cwd, path=path
+    )
+
+
+def _rule_on(monkeypatch, fake, value):
+    """The value each copy of the rule gives with fake as its os module."""
+    results = []
+    for module in _both_copies():
+        with monkeypatch.context() as patch:
+            patch.setattr(module, "os", fake)
+            results.append(module.child_pythonpath(value))
+    return results
+
+
+# macOS and Linux: entry, then what the rule gives with the command line working in /cli.
+_POSIX_ROWS = (
+    ("", ""),
+    (".", ""),
+    ("src", "/cli/src"),
+    ("../lib", "/lib"),
+    ("/opt/py", "/opt/py"),
+    ("//srv/py", "//srv/py"),
+    ("/cli", "/cli"),
+    ("\\py", "/cli/\\py"),
+)
+
+
+def test_given_each_posix_entry_when_both_copies_of_the_rule_apply_then_they_give_the_pinned_value(
+    monkeypatch,
+):
+    fake = _fake_os("posix", "/cli")
+    for entry, expected in _POSIX_ROWS:
+        assert _rule_on(monkeypatch, fake, entry) == [expected, expected], entry
+
+
+# Windows, with the command line working in R:\cli: entries whose reading every Python agrees on.
+_NT_ROWS = (
+    ("", ""),
+    (".", ""),
+    ("src", "R:\\cli\\src"),
+    ("C:\\py", "C:\\py"),
+    ("C:/py", "C:/py"),
+    ("\\\\srv\\py", "\\\\srv\\py"),
+    ("//srv/py", "//srv/py"),
+    ("R:lib", "R:\\cli\\lib"),
+)
+
+
+def test_given_each_windows_entry_when_both_copies_of_the_rule_apply_then_they_give_the_pinned_value(
+    monkeypatch,
+):
+    fake = _fake_os("nt", "R:\\cli")
+    for entry, expected in _NT_ROWS:
+        assert _rule_on(monkeypatch, fake, entry) == [expected, expected], entry
 
 
 def test_given_a_pythonpath_of_absolute_folders_only_when_guard_starts_git_in_a_repository_then_the_child_gets_it_unchanged(

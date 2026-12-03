@@ -194,10 +194,58 @@ describe('Feature: keepAbsolutePythonPath is the Workbench rule for PYTHONPATH o
   });
 });
 
+/**
+ * One table for both copies of the Workbench rule (web/lib/program-search.cjs and the extension's
+ * ide/vscode/program.js): a platform, one PYTHONPATH entry, and whether the rule keeps it.
+ */
+const ENTRY_ROWS = Object.freeze([
+  // Windows: a drive letter, a colon and a separator, in either separator style, or a share.
+  ['win32', 'C:\\py', true],
+  ['win32', 'C:/py', true],
+  ['win32', 'c:\\py', true],
+  ['win32', '\\\\srv\\py', true],
+  ['win32', '//srv/py', true],
+  ['win32', '\\\\?\\C:\\py', true],
+  ['win32', '', false],
+  ['win32', '.', false],
+  ['win32', 'src', false],
+  ['win32', '..\\lib', false],
+  ['win32', 'lib/py', false],
+  // Drive-relative: Python reads it against that drive's own working folder.
+  ['win32', 'C:py', false],
+  ['win32', 'C:', false],
+  // macOS and Linux: an entry that starts with a slash, nothing else; a backslash is a name.
+  ...['darwin', 'linux'].flatMap(platform => [
+    [platform, '/opt/py', true],
+    [platform, '//srv/py', true],
+    [platform, '/', true],
+    [platform, '', false],
+    [platform, '.', false],
+    [platform, 'src', false],
+    [platform, '../lib', false],
+    [platform, '\\py', false],
+    [platform, '\\\\srv\\py', false],
+  ]),
+]);
+
 describe('Feature: the VS Code extension applies the same PYTHONPATH rule as the Workbench', () => {
   // The extension is packaged on its own and cannot load web/lib, so program.js keeps a copy.
   const workbench = require(PROGRAM_SEARCH).absolutePythonPath;
   const extension = require(path.join(ROOT, 'ide', 'vscode', 'program.js')).absolutePythonPath;
+
+  for (const [label, rule] of [
+    ['the Workbench rule', workbench],
+    ["the extension's rule", extension],
+  ]) {
+    it(`Scenario: Given each entry of the shared table when ${label} is applied then it keeps exactly the entries the table marks`, () => {
+      for (const [platform, entry, kept] of ENTRY_ROWS)
+        assert.equal(
+          rule(entry, platform),
+          kept ? entry : '',
+          `${platform} ${JSON.stringify(entry)}`,
+        );
+    });
+  }
 
   it('Scenario: Given the same PYTHONPATH values on Windows, macOS and Linux, when both rules are applied, then they keep the same entries', () => {
     const entries = [
