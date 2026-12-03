@@ -24,6 +24,8 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+
 SRC = Path(__file__).resolve().parents[1] / "src"
 
 # Runs in the fresh interpreter: argv[1] is the repository folder.
@@ -201,6 +203,44 @@ def test_given_each_windows_entry_when_both_copies_of_the_rule_apply_then_they_g
     fake = _fake_os("nt", "R:\\cli")
     for entry, expected in _NT_ROWS:
         assert _rule_on(monkeypatch, fake, entry) == [expected, expected], entry
+
+
+def _isabs_before_3_13(entry):
+    """ntpath.isabs as Python 3.12 has it: a rooted entry without a drive counts as absolute."""
+    head = entry[:3].replace("/", "\\")
+    return head.startswith("\\") or head[1:3] == ":\\"
+
+
+# Windows, rooted entries without a drive: entry, the command line's folder, what the rule gives.
+# Python reads such an entry against the drive of the reading process's working folder, so the
+# rule treats it as relative: absolute on the command line's own drive (where the command line
+# itself read it), or left out when that names the command line's own folder.
+_NT_ROOTED_ROWS = (
+    ("\\py", "R:\\cli", "R:\\py"),
+    ("/py", "R:\\cli", "R:\\py"),
+    ("\\", "R:\\cli", "R:\\"),
+    ("\\cli", "R:\\cli", ""),
+    ("\\", "R:\\", ""),
+    ("/", "R:\\", ""),
+    (";".join(["\\py", "C:\\py", "", "R:lib"]), "R:\\cli", "R:\\py;C:\\py;R:\\cli\\lib"),
+)
+
+
+@pytest.mark.parametrize("isabs", [ntpath.isabs, _isabs_before_3_13], ids=["this", "3.12"])
+def test_given_a_windows_entry_rooted_without_a_drive_when_both_copies_of_the_rule_apply_then_it_is_made_absolute_on_the_command_line_drive_or_left_out(
+    monkeypatch, isabs
+):
+    for entry, cwd, expected in _NT_ROOTED_ROWS:
+        fake = _fake_os("nt", cwd, isabs)
+        assert _rule_on(monkeypatch, fake, entry) == [expected, expected], (entry, cwd)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows only: a rooted entry needs a drive there")
+def test_given_windows_and_a_rooted_entry_when_tool_env_cleans_pythonpath_then_the_child_gets_it_on_this_process_drive():
+    drive = os.path.splitdrive(os.getcwd())[0]
+    entry = "\\made-up-threatlint-python-folder"
+    for module in _both_copies():
+        assert module.child_pythonpath(entry) == drive + entry
 
 
 def test_given_a_pythonpath_of_absolute_folders_only_when_guard_starts_git_in_a_repository_then_the_child_gets_it_unchanged(

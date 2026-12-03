@@ -323,7 +323,10 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   `PYTHONPATH` in `os.environ` at the first import through
   `threatlint.kernel.python_path.child_pythonpath`: no empty entry, no entry
   naming the command line's own working folder, other relative entries made
-  absolute against it (so `PYTHONPATH=src` in a checkout keeps working).
+  absolute against it (so `PYTHONPATH=src` in a checkout keeps working). On
+  Windows a rooted entry without a drive (`\py`) counts as relative too: it
+  becomes `\py` on the command line's own drive, where the command line
+  itself read it, whatever drive a child works on.
   Every child that inherits or copies `os.environ` gets that value. The
   process itself has already read the variable, so a command line started
   inside a repository with an empty or relative entry has imported from it
