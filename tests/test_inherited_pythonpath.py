@@ -140,8 +140,10 @@ ROOT = SRC.parent
 # in the package __init__, which every module of the package imports first, so a start site needs
 # nothing of its own; what could undo it is code that sets the variable later or gives a child a value
 # of its own. A source that uses the key and is not listed fails here until it is reviewed.
+# It sees the key as a string and as a keyword (dict(os.environ, PYTHONPATH=x), env.update(PYTHONPATH=x)).
 # What this static read cannot see: an environment read from a file or a caller's argument that
-# carries a PYTHONPATH key, a computed key, os.putenv, and a child a third-party package starts.
+# carries a PYTHONPATH key, a computed key, keywords spread from a mapping (**options), os.putenv,
+# and a child a third-party package starts.
 # The standalone scripts (.github/scripts, src/threatlint/data/scripts, scripts) import the package
 # only inside their functions, so a child they start before that import inherits the value as it is:
 # in CI the workflows set an absolute PYTHONPATH, and scripts/bench.py and scripts/format_proof.py are
@@ -163,9 +165,48 @@ def _python_sources():
 
 
 def _uses_key(tree):
+    # The key as a string ("PYTHONPATH" in env, env["PYTHONPATH"], {"PYTHONPATH": ...}) or as a
+    # keyword (dict(os.environ, PYTHONPATH=x), os.environ.update(PYTHONPATH=x)).
     return any(
-        isinstance(node, ast.Constant) and node.value == "PYTHONPATH" for node in ast.walk(tree)
+        (isinstance(node, ast.Constant) and node.value == "PYTHONPATH")
+        or (isinstance(node, ast.keyword) and node.arg == "PYTHONPATH")
+        for node in ast.walk(tree)
     )
+
+
+def _is_rule(value):
+    callee = getattr(value, "func", None)
+    return isinstance(value, ast.Call) and getattr(callee, "id", None) in {
+        "child_pythonpath",
+        "_child_pythonpath",
+    }
+
+
+def _values_set_for_pythonpath(tree):
+    """(line, value) for each place that gives the key a value: env["PYTHONPATH"] = value, a
+    PYTHONPATH=value keyword (dict(...), env.update(...), a call's own keyword) and a
+    {"PYTHONPATH": value} literal."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if (
+                    isinstance(target, ast.Subscript)
+                    and isinstance(target.slice, ast.Constant)
+                    and target.slice.value == "PYTHONPATH"
+                ):
+                    yield node.lineno, node.value
+        elif isinstance(node, ast.keyword) and node.arg == "PYTHONPATH":
+            yield node.value.lineno, node.value
+        elif isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if isinstance(key, ast.Constant) and key.value == "PYTHONPATH":
+                    yield key.lineno, value
+
+
+def _wrong_pythonpath_values(source):
+    return [
+        line for line, value in _values_set_for_pythonpath(ast.parse(source)) if not _is_rule(value)
+    ]
 
 
 def test_given_every_python_source_when_its_syntax_tree_is_read_then_only_the_listed_ones_use_the_pythonpath_key():
@@ -177,6 +218,35 @@ def test_given_every_python_source_when_its_syntax_tree_is_read_then_only_the_li
     assert using == sorted(USES_PYTHONPATH)
 
 
+# Sources a new start site could be written as; each must be seen by the closed list and, inside the
+# package, fail unless the value is the rule applied.
+_KEYWORD_FORMS = (
+    "env = dict(os.environ, PYTHONPATH=value)\n",
+    "os.environ.update(PYTHONPATH=value)\n",
+    "subprocess.run(argv, env=dict(os.environ, PYTHONPATH=os.environ.get('X', '')))\n",
+)
+
+
+def test_given_a_new_source_that_sets_pythonpath_as_a_keyword_when_its_syntax_tree_is_read_then_the_closed_list_sees_it():
+    for source in _KEYWORD_FORMS:
+        assert _uses_key(ast.parse(source)), source
+
+
+def test_given_a_pythonpath_keyword_or_literal_whose_value_is_not_the_rule_when_the_package_check_reads_it_then_it_fails():
+    for source in (*_KEYWORD_FORMS, "env = {**os.environ, 'PYTHONPATH': value}\n"):
+        assert _wrong_pythonpath_values(source) == [1], source
+
+
+def test_given_a_pythonpath_keyword_or_literal_whose_value_is_the_rule_when_the_package_check_reads_it_then_it_passes():
+    for source in (
+        "env = dict(os.environ, PYTHONPATH=child_pythonpath(value))\n",
+        "os.environ.update(PYTHONPATH=_child_pythonpath(value))\n",
+        "env = {**os.environ, 'PYTHONPATH': child_pythonpath(value)}\n",
+        "env['PYTHONPATH'] = child_pythonpath(env['PYTHONPATH'])\n",
+    ):
+        assert _wrong_pythonpath_values(source) == [], source
+
+
 def test_given_the_listed_package_sources_when_they_assign_pythonpath_then_the_value_is_the_rule_applied():
     wrong = []
     for name in (
@@ -184,18 +254,6 @@ def test_given_the_listed_package_sources_when_they_assign_pythonpath_then_the_v
         "src/threatlint/tls.py",
         "src/threatlint/agent_batch.py",
     ):
-        tree = ast.parse((ROOT / name).read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Assign):
-                continue
-            for target in node.targets:
-                if (
-                    isinstance(target, ast.Subscript)
-                    and isinstance(target.slice, ast.Constant)
-                    and target.slice.value == "PYTHONPATH"
-                ):
-                    call = node.value
-                    callee = getattr(call, "func", None)
-                    if getattr(callee, "id", None) not in {"child_pythonpath", "_child_pythonpath"}:
-                        wrong.append(f"{name}:{node.lineno}")
+        source = (ROOT / name).read_text(encoding="utf-8")
+        wrong.extend(f"{name}:{line}" for line in _wrong_pythonpath_values(source))
     assert wrong == []
