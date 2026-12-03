@@ -429,6 +429,63 @@ const KEPT_UNWRITTEN_TAGS = {
     ['area', 'map', 'picture'],
 };
 
+// The methods of marked's Renderer: every piece of markup marked writes comes from one of them.
+const RENDERER_METHODS = [
+  ...['space', 'code', 'blockquote', 'html', 'def', 'heading', 'hr', 'list', 'listitem'],
+  ...['checkbox', 'paragraph', 'table', 'tablerow', 'tablecell', 'strong', 'em', 'codespan'],
+  ...['br', 'del', 'link', 'image', 'text'],
+];
+
+/** The calls of each Renderer method but html, with every optional field set and unset. */
+function rendererCalls() {
+  const aligns = ['left', 'center', 'right', null];
+  const cell = (header, align) => ({ tokens: [], header, align });
+  const items = [{ tokens: [] }];
+  return {
+    space: [{}],
+    code: [
+      { text: 'x', lang: 'js' },
+      { text: 'x', lang: '' },
+      { text: 'x', lang: 'js', escaped: true },
+    ],
+    blockquote: [{ tokens: [] }],
+    def: [{}],
+    heading: [1, 2, 3, 4, 5, 6].map(depth => ({ tokens: [], depth })),
+    hr: [{}],
+    list: [
+      { ordered: true, start: 1, items },
+      { ordered: true, start: 3, items },
+      { ordered: false, start: '', items },
+    ],
+    listitem: items,
+    checkbox: [{ checked: true }, { checked: false }],
+    paragraph: [{ tokens: [] }],
+    table: [
+      {
+        header: aligns.map(align => cell(true, align)),
+        rows: [aligns.map(align => cell(false, align))],
+      },
+    ],
+    tablerow: [{ text: 'x' }],
+    tablecell: [true, false].flatMap(header => aligns.map(align => cell(header, align))),
+    strong: [{ tokens: [] }],
+    em: [{ tokens: [] }],
+    codespan: [{ text: 'x' }],
+    br: [{}],
+    del: [{ tokens: [] }],
+    link: [
+      { href: 'https://x.test/', title: 't', tokens: [] },
+      { href: 'https://x.test/', title: null, tokens: [] },
+      { href: 'https://x.test/', title: null, text: 'https://x.test/', autolink: true },
+    ],
+    image: [
+      { href: 'https://x.test/i.png', title: 't', text: 'alt' },
+      { href: 'https://x.test/i.png', title: null, text: 'alt' },
+    ],
+    text: [{ text: 'x' }, { text: 'x', escaped: true }, { tokens: [] }],
+  };
+}
+
 describe('Feature: every element untrusted Markdown keeps is one marked writes or one reviewed', () => {
   it('Scenario: Given headings, code, tables, task lists, ordered and nested lists, links, images, emphasis, strike-through, rules, quotes and hard breaks, when the vendored marked parses them with the kernel options, then the tags it writes are exactly MARKED_TAGS', () => {
     const marked = realMarked();
@@ -443,6 +500,44 @@ describe('Feature: every element untrusted Markdown keeps is one marked writes o
       MARKED_CORPUS.flatMap(text => parseMarkup(marked.parse(text, { gfm: true, breaks: false }))),
     );
     assert.deepEqual([...found].sort(), [...MARKED_TAGS].sort());
+  });
+
+  it("Scenario: Given the vendored marked, when the own method names of its Renderer's prototype are read, then they are exactly RENDERER_METHODS, so a method a marked upgrade adds fails here until its markup is reviewed", () => {
+    const { Renderer } = realMarked();
+    const names = Object.getOwnPropertyNames(Renderer.prototype).filter(
+      name => name !== 'constructor',
+    );
+    assert.deepEqual(names.sort(), [...RENDERER_METHODS].sort());
+  });
+
+  it('Scenario: Given every Renderer method called with every optional field set and unset (code with and without a language, each heading depth, ordered lists from 1 and from 3 and unordered ones, checked and unchecked boxes, header and body cells in each alignment, links and images with and without a title), when the markup they write is read, then its tags are exactly MARKED_TAGS and its attributes exactly MARKED_ATTRIBUTES, and html returns its input unchanged', () => {
+    const { Renderer } = realMarked();
+    const renderer = new Renderer();
+    renderer.parser = { parse: () => 'x', parseInline: () => 'x', textRenderer: null };
+    const calls = rendererCalls();
+    assert.deepEqual(
+      [...Object.keys(calls), 'html'].sort(),
+      [...RENDERER_METHODS].sort(),
+      'every method but html is called',
+    );
+    const tags = new Set();
+    const attributes = new Set();
+    (function collect(nodes) {
+      for (const node of nodes) {
+        if (typeof node === 'string') continue;
+        tags.add(node.tag);
+        for (const [name] of node.attributes) attributes.add(name);
+        collect(node.children);
+      }
+    })(
+      Object.entries(calls).flatMap(([method, tokens]) =>
+        tokens.flatMap(token => parseMarkup(renderer[method](token))),
+      ),
+    );
+    assert.deepEqual([...tags].sort(), [...MARKED_TAGS].sort());
+    assert.deepEqual([...attributes].sort(), [...MARKED_ATTRIBUTES].sort());
+    const raw = '<details open><summary onclick="x()">s</summary></details>';
+    assert.equal(renderer.html({ text: raw }), raw);
   });
 
   it('Scenario: Given the html profile of the DOMPurify the page loads and the FORBID_TAGS the kernel passes it, when the tags marked writes are set aside, then every other tag the profile keeps is listed in KEPT_UNWRITTEN_TAGS exactly once, and no listed tag is forbidden', () => {
@@ -705,6 +800,16 @@ describe('Feature: untrusted Markdown that sizes a rule, a table or a cell', () 
     it(`Scenario: Given a GFM table with left, centred and right aligned columns, when ${entry} renders it, then every cell keeps its align attribute and the DOM holds exactly ALIGNED_MARKUP`, () => {
       const { render } = markdownPage();
       assert.equal(treeMarkup(render(entry, ALIGNED_TABLE)), ALIGNED_MARKUP);
+    });
+
+    // Defect, pinned as it is today: align on a raw table stays, and Chromium lays a table with
+    // align="left" or "right" out as a float, so the text after it flows beside the table. Left
+    // for the owner to decide: refusing align on a table alone needs a rule per element.
+    it(`Scenario: Given a raw table written with align="left", when ${entry} renders it, then the table keeps align="left" and its text`, () => {
+      const { render } = markdownPage();
+      const container = render(entry, '<table align="left"><tr><td>cell</td></tr></table>');
+      assert.equal(container.querySelector('table').getAttribute('align'), 'left');
+      assert.equal(container.textContent, 'cell');
     });
   }
 });
@@ -1316,6 +1421,16 @@ describe('Feature: the size of the text untrusted Markdown renders', () => {
       }
     });
 
+    // Defect, pinned as it is today: sup and sub are forbidden, so a power or a formula written in
+    // raw HTML loses its meaning: 2<sup>128</sup> reads as the number 2128 at the size of its line.
+    it(`Scenario: Given 2<sup>128</sup> and H<sub>2</sub>O, when ${entry} renders them, then no sup or sub reaches the DOM and the paragraph reads 2128 and H2O in its line`, () => {
+      const { render } = markdownPage();
+      const container = render(entry, 'Keys: 2<sup>128</sup> and H<sub>2</sub>O.');
+      assert.equal(container.querySelectorAll('sup, sub').length, 0);
+      assert.equal(container.querySelector('p').textContent, 'Keys: 2128 and H2O.');
+      assert.equal(container.querySelector('p').children.length, 0);
+    });
+
     it(`Scenario: Given code, h5 and h6 nested thirty or forty deep and mixed with small, sub, code and ruby annotations, when ${entry} renders them, then the sentence stays and no element of the fragment is smaller than TEXT_FLOOR in either container at either width`, () => {
       const { render } = markdownPage();
       for (const [given, markup] of DEEP_ROWS) {
@@ -1541,4 +1656,58 @@ describe('Feature: how deep untrusted Markdown nests below its container', () =>
       }
     });
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Honest Markdown, byte for byte
+// ---------------------------------------------------------------------------------------------
+
+/*
+ * What both entry points render for honest Markdown, pinned in a golden file: the corpora above,
+ * the raw HTML an honest report writes, and the example report the Workbench ships
+ * (web/examples/fp-review.md). The golden is the output of this fake DOM, the DOMPurify stand-in
+ * and its small markup reader, not Chromium's DOM: the reader does not close a paragraph when a
+ * block opens inside it, so the rendering proof's honest rows show raw blocks as Chromium parses
+ * them. A change to what untrusted Markdown keeps that changes an honest report fails here.
+ */
+const HONEST_GOLDEN = path.join(__dirname, 'fixtures', 'markdown-honest.golden.json');
+const EXAMPLE_REPORT = path.join(__dirname, '..', 'examples', 'fp-review.md');
+const HONEST_RAW_HTML = {
+  'line breaks in table cells':
+    '| Finding | Evidence |\n| - | - |\n| TM-001 | src/app.js:12<br>src/db.js:40 |',
+  'bold, italic, keyboard keys and a span':
+    'Press <kbd>Ctrl</kbd>+<kbd>C</kbd>, then <b>stop</b>, <i>wait</i> and read <span>this</span>.',
+  'a centred div': '<div align="center">Centred text</div>',
+  'a definition list': '<dl><dt>Severity</dt><dd>HIGH</dd><dt>Confidence</dt><dd>LIKELY</dd></dl>',
+  'an anchor with an id and a link to it': '<a id="fix"></a>\n\nSee [the fix](#fix).',
+  'a table with spanning cells':
+    '<table><tr><th colspan="2">Both</th></tr><tr><td rowspan="2">a</td><td>b</td></tr><tr><td>c</td></tr></table>',
+};
+
+/** Every honest case by name: the source text both entry points render. */
+function honestCases() {
+  const numbered = (prefix, texts) => texts.map((text, index) => [`${prefix} ${index + 1}`, text]);
+  return Object.fromEntries([
+    ...numbered('marked corpus', MARKED_CORPUS),
+    ...numbered('honest corpus', HONEST_CORPUS),
+    ...HONEST_NESTING.map(([given, text]) => [`honest nesting: ${given}`, text]),
+    ...Object.entries(HONEST_RAW_HTML).map(([given, text]) => [`honest raw HTML: ${given}`, text]),
+    ['the example report web/examples/fp-review.md', fs.readFileSync(EXAMPLE_REPORT, 'utf8')],
+  ]);
+}
+
+describe('Feature: honest Markdown renders byte for byte as the golden file records', () => {
+  it('Scenario: Given every honest case, when renderReportMarkdown and renderChatMarkdown render it, then the DOM of each is exactly the markup the golden file holds, and the chat markup differs from the report markup only by the in-page # links chat removes', () => {
+    const golden = JSON.parse(fs.readFileSync(HONEST_GOLDEN, 'utf8'));
+    const cases = honestCases();
+    assert.deepEqual(Object.keys(golden), Object.keys(cases));
+    const { render } = markdownPage();
+    for (const [name, text] of Object.entries(cases)) {
+      const report = treeMarkup(render('renderReportMarkdown', text));
+      const chat = treeMarkup(render('renderChatMarkdown', text));
+      assert.equal(report, golden[name].report, `${name}: report`);
+      assert.equal(chat, golden[name].chat, `${name}: chat`);
+      assert.equal(report.replace(/ href="#[^"]*"/g, ''), chat, `${name}: chat and report`);
+    }
+  });
 });
