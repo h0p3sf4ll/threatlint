@@ -313,9 +313,16 @@ def recorded_file_system(monkeypatch, repo):
     )
 
 
+SHARE_NAMESPACE = [w for w in SHARE_NAMESPACE_DEVICE if re.match(r"[\\/]{2}|[\\/]\?\?", w)]
+DEVICE = [w for w in SHARE_NAMESPACE_DEVICE if w not in SHARE_NAMESPACE]
+
+
 @pytest.mark.skipif(not WINDOWS, reason="Windows reads these words as shares and devices")
-@pytest.mark.parametrize("word", [w for w in SHARE_NAMESPACE_DEVICE if "$" not in w])
-@pytest.mark.parametrize("shape", ["cat '{}'", "grep '--file={}' x src/app.py"])
+@pytest.mark.parametrize(
+    ("word", "shape"),
+    [(w, "cat '{}'") for w in SHARE_NAMESPACE_DEVICE if "$" not in w]
+    + [(w, "grep '--file={}' x src/app.py") for w in SHARE_NAMESPACE],
+)
 def test_given_a_share_namespace_or_device_word_alone_or_attached_when_bash_runs_on_windows_then_it_is_refused_before_any_file_system_call(
     repo, recorded_file_system, word, shape
 ):
@@ -325,6 +332,21 @@ def test_given_a_share_namespace_or_device_word_alone_or_attached_when_bash_runs
     assert result == "Error: " + OUTSIDE_REFUSAL
     assert recorded_file_system.started == []
     assert recorded_file_system.calls == []
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows reads these words as devices")
+@pytest.mark.parametrize("word", [w for w in DEVICE if "$" not in w])
+def test_given_a_device_word_in_a_word_of_grep_when_bash_runs_on_windows_then_grep_starts_and_no_file_system_call_names_it(
+    repo, recorded_file_system, word
+):
+    # A word of grep is something to search for: the device test applies only to the operands of
+    # a program that opens every operand. The word itself is never looked up.
+    recorded_file_system.install()
+    result = agent_tools._tool_bash(str(repo), f"grep '--file={word}' x src/app.py")
+    recorded_file_system.undo()
+    assert result == "ran"
+    assert len(recorded_file_system.started) == 1
+    assert [call for call in recorded_file_system.calls if agent_tools._windows_refused(call)] == []
 
 
 @pytest.mark.skipif(not WINDOWS, reason="Windows reads the word as a share")
@@ -409,7 +431,10 @@ def test_given_a_share_path_given_to_read_grep_or_glob_when_checked_on_windows_t
         agent_tools._tool_glob(str(repo), share),
     ]
     recorded_file_system.undo()
-    assert replies == ["Error: " + OUTSIDE_REFUSAL] * 3
+    # A Glob pattern is something to match: a device name in it is never refused, and matches no
+    # file (it is never looked up). Read and Grep open the path, so a device path stays refused.
+    glob_reply = "(no matches)" if share == "NUL" else "Error: " + OUTSIDE_REFUSAL
+    assert replies == ["Error: " + OUTSIDE_REFUSAL] * 2 + [glob_reply]
     assert recorded_file_system.started == []
     assert recorded_file_system.calls == []
 
@@ -797,3 +822,66 @@ def test_given_a_device_name_as_a_file_to_open_or_a_share_word_anywhere_when_bas
     assert result == "Error: " + OUTSIDE_REFUSAL
     assert recorded_file_system.started == []
     assert [call for call in recorded_file_system.calls if agent_tools._windows_refused(call)] == []
+
+
+# Searches a reviewer of code writes: a device name as something to search for (a word of grep,
+# git or find, or a letter of an option cluster) and grep patterns that start with two
+# backslashes. None of these words is opened as a device or a share.
+HONEST_SEARCHES = [
+    "grep -rn con src",
+    "grep -rni 'con' src",
+    "grep -rn 'con.execute' src",
+    "grep -rn 'con.cursor()' src",
+    "grep -rn aux src",
+    "grep -rn 'aux.js' src",
+    "grep -rn nul src",
+    "grep -rn 'nul.h' src",
+    "grep -rn 'NUL:' src",
+    "grep -rn prn src",
+    "grep -rn 'prn.write' src",
+    "grep -rn COM1 src",
+    "grep -rn LPT1 src",
+    "grep -rn 'src/con' .",
+    "find . -name 'con.*'",
+    "git log --grep=con",
+    "git log --author=Con",
+    "git log -S nul",
+    "git grep -n 'con.execute'",
+    "ls -laux src",
+    r"grep -rnE '\\d+' src",
+    r"grep -rn '\\n' src",
+    r"grep -rn -- '\\d+' src",
+    r"grep -m 5 '\\d+' src",
+]
+
+
+@pytest.mark.parametrize("command", HONEST_SEARCHES)
+def test_given_a_search_for_a_device_name_or_a_pattern_starting_with_two_backslashes_when_bash_runs_then_it_starts_on_every_system(
+    repo, recorded_file_system, command
+):
+    args = shlex.split(command)
+    argv = agent_tools._harden_git(args) if args[0] == "git" else args
+    recorded_file_system.install()
+    result = agent_tools._tool_bash(str(repo), command)
+    recorded_file_system.undo()
+    assert result == "ran"
+    assert recorded_file_system.started == [
+        agent_tools._windows_command_line(argv) if WINDOWS else argv
+    ]
+    # Nothing looks up the device name or the pattern.
+    refused = [call for call in recorded_file_system.calls if agent_tools._windows_refused(call)]
+    assert refused == [] or not WINDOWS
+
+
+@pytest.mark.parametrize(
+    "pattern", ["**/aux.*", "**/nul.*", "NUL", "src/aux", "*/con", "src/nul.txt"]
+)
+def test_given_a_glob_pattern_naming_a_device_when_globbed_then_it_matches_nothing_on_every_system(
+    repo, recorded_file_system, pattern
+):
+    recorded_file_system.install()
+    result = agent_tools._tool_glob(str(repo), pattern)
+    recorded_file_system.undo()
+    assert result == "(no matches)"
+    refused = [call for call in recorded_file_system.calls if agent_tools._windows_refused(call)]
+    assert refused == [] or not WINDOWS

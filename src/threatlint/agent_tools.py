@@ -189,12 +189,74 @@ def _names_windows_device(parts: list[str]) -> bool:
     return _is_windows_device(parts[-1]) or bool(names) and _is_windows_device(names[-1])
 
 
-def _windows_refused(word: str) -> bool:
-    """Whether a word names a share, a namespace or a device on its text (see _windows_reading)."""
+def _windows_refused(word: str, devices: bool = True) -> bool:
+    """Whether a word names a share, a namespace or (unless devices is false) a device on its text
+    (see _windows_reading)."""
     if _WINDOWS_REFUSED_START.match(word):
         return True
-    return _names_windows_device(
+    return devices and _names_windows_device(
         re.split(r"[\\/]", word[2:] if _WINDOWS_DRIVE.match(word) else word)
+    )
+
+
+# \\?\, \\.\ or \??\ in either separator: a namespace, which names a device or a volume.
+_WINDOWS_NAMESPACE_START = re.compile(r"[\\/]{2}[?.](?:[\\/]|$)|[\\/]\?\?(?:[\\/]|$)")
+# The programs whose words are something to search for (a pattern, a revision, a name to match):
+# a device name among them is never refused. Every other program opens each operand as a file
+# (cat, head, tail, wc, ls, cut), so a device name there opens the device and is refused.
+_SEARCH_PROGRAMS = frozenset({"grep", "git", "find"})
+# grep's short options that take a value, the rest of the cluster or the next word (the letters
+# the Workbench's PROGRAM_DENY.grep reads clusters with).
+_GREP_VALUE_SHORT = "efmABCdD"
+
+
+def _device_tested(program: str, argument: str, operand: str) -> bool:
+    """Whether a device name in operand, one of the words of argument (_path_operands), is refused:
+    in a program that opens every operand, as the argument itself or as the value of a long option
+    (--name=value), never as letters of an option cluster (ls -laux)."""
+    if program in _SEARCH_PROGRAMS:
+        return False
+    if operand == argument:
+        return not argument.startswith("-")
+    return argument.startswith("--")
+
+
+def _grep_pattern_index(rest: list[str]) -> int | None:
+    """The index in rest (grep's arguments) of the word grep reads as its pattern, which it never
+    opens: the first word that is not an option or an option's value, when no -e, --regexp, -f or
+    --file names the patterns. None when there is none, or when it cannot be told from the option
+    letters known here: a long option written without "=" before it may take the next word."""
+    candidate = None
+    ended = False
+    value_next = False
+    for index, argument in enumerate(rest):
+        if value_next:
+            value_next = False
+        elif ended or argument == "-" or not argument.startswith("-"):
+            candidate = index if candidate is None else candidate
+        elif argument == "--":
+            ended = True
+        elif argument.startswith("--"):
+            name = argument.split("=", 1)[0]
+            if any(len(name) > 2 and option.startswith(name) for option in ("--regexp", "--file")):
+                return None
+            if "=" not in argument and candidate is None:
+                return None
+        else:
+            for position, letter in enumerate(argument[1:], start=1):
+                if letter in "ef":
+                    return None
+                if letter in _GREP_VALUE_SHORT:
+                    value_next = position == len(argument) - 1
+                    break
+    return candidate
+
+
+def _windows_refused_pattern(word: str) -> bool:
+    """A grep pattern is never opened, so the shape of a share (grep -rnE '\\\\d+') is not refused;
+    a namespace word, or a share word whose last name is a device, still is."""
+    return bool(_WINDOWS_NAMESPACE_START.match(word)) or bool(
+        _WINDOWS_REFUSED_START.match(word) and _names_windows_device(re.split(r"[\\/]", word))
     )
 
 
@@ -217,7 +279,7 @@ def _located_windows_names(names: list[str]) -> list[str]:
     return [located for located in (name.split(":", 1)[0] for name in names) if located]
 
 
-def _windows_reading(repo_root: str, word: str) -> str | None:
+def _windows_reading(repo_root: str, word: str, devices: bool = True) -> str | None:
     """How a Win32 program started in the root reads a path word, decided on its text alone and
     before any file-system call, or None when the word is refused on its text: a share or a
     namespace word reaches the network or a device when it is opened, and a reserved device name
@@ -228,9 +290,10 @@ def _windows_reading(repo_root: str, word: str) -> str | None:
     drive, and from that drive's own root on another, as the started program has no folder of its
     own there (this process may have one, which Path.exists would use). The Workbench's
     windowsReading (web/lib/tools.cjs) follows the same rule, and both are tested against every row
-    of tests/fixtures/windows-path-words.json.
+    of tests/fixtures/windows-path-words.json. With devices false a device name is read as a name
+    (for a word that is searched for, see _device_tested); nothing may look that form up.
     """
-    if _windows_refused(word):
+    if _windows_refused(word, devices):
         return None
     drive = word[:2] if _WINDOWS_DRIVE.match(word) else ""
     parts = re.split(r"[\\/]", word[len(drive) :])
@@ -266,12 +329,37 @@ def _path_operands(argument: str) -> list[str]:
     return [argument] + [argument[index:] for index in range(2, len(argument))]
 
 
-def _check_windows_words(arguments: list[str]) -> None:
-    """On Windows every word and attached value is read first, on its text alone: a share,
-    namespace or device word is refused before any file-system call could open it."""
-    for argument in arguments:
-        if any(_windows_refused(operand) for operand in _path_operands(argument) if operand):
+def _check_windows_words(program: str, arguments: list[str], pattern: int | None = None) -> None:
+    """On Windows every word and attached value is read first, on its text alone: a share or
+    namespace word is refused before any file-system call could open it, and so is a device word
+    where the program opens it (_device_tested). The word at index pattern is grep's pattern,
+    refused only as _windows_refused_pattern says."""
+    for index, argument in enumerate(arguments):
+        if index == pattern:
+            if _windows_refused_pattern(argument):
+                raise ValueError(_OUTSIDE)
+            continue
+        if any(
+            _windows_refused(operand, _device_tested(program, argument, operand))
+            for operand in _path_operands(argument)
+            if operand
+        ):
             raise ValueError(_OUTSIDE)
+
+
+def _check_windows_device_word(repo_root: str, reading: str) -> None:
+    """A word searched for whose last name is a device name is never looked up, as a lookup opens
+    the device; a program may still open it, so it must name a place inside the root on its text,
+    and the folder it names is checked as any path is."""
+    root = ntpath.normpath(repo_root)
+    full = ntpath.normpath(reading)
+    if full.lower() != root.lower() and not full.lower().startswith(
+        root.lower().rstrip("\\") + "\\"
+    ):
+        raise ValueError(_OUTSIDE)
+    folder = ntpath.dirname(full)
+    if folder.lower() != root.lower():
+        _repository_path(repo_root, folder)
 
 
 def _windows_refused_path(repo_root: str, file_path: str) -> bool:
@@ -399,29 +487,46 @@ def _check_file_list_option(program: str, argument: str) -> None:
         raise ValueError(_UNSAFE_OPTION)
 
 
-def _check_bash_argument(repo_root: str, argument: str) -> None:
+def _check_bash_argument(
+    repo_root: str, argument: str, program: str = "", pattern: bool = False
+) -> None:
     if argument.startswith(_BLOCKED_OPTION_PREFIXES) or argument in _BLOCKED_OPTIONS:
         raise ValueError("command not permitted — unsafe inspection option")
+    if pattern:
+        # grep's pattern (_grep_pattern_index, Windows only) is never opened, so never looked up.
+        return
     # On Windows a word is looked up in the form the started program opens, never as written.
     form = argument
     if _WINDOWS and not argument.startswith("-"):
-        reading = _windows_reading(repo_root, argument)
+        devices = _device_tested(program, argument, argument)
+        reading = _windows_reading(repo_root, argument, devices)
+        if reading is None:
+            raise ValueError(_OUTSIDE)
+        if not devices and _windows_refused(argument):
+            _check_windows_device_word(repo_root, reading)
+            return
         # A link on the way that leads to a share is refused before exists() could follow it.
-        if reading is None or _windows_link_reaches_share(repo_root, reading):
+        if _windows_link_reaches_share(repo_root, reading):
             raise ValueError(_OUTSIDE)
         form = reading
     elif _WINDOWS:
         # So is one on the way to a value attached to an option (grep --file=lnk, -flnk), which
         # the program opens, and to the whole argument (an operand after "--"), as the
-        # Workbench's verifyCommandPaths walks them.
+        # Workbench's verifyCommandPaths walks them. A device name searched for is never looked
+        # up: the folder it names is walked instead.
         for operand in filter(None, _path_operands(argument)):
-            reading = _windows_reading(repo_root, operand)
-            if reading is None or _windows_link_reaches_share(repo_root, reading):
+            devices = _device_tested(program, argument, operand)
+            reading = _windows_reading(repo_root, operand, devices)
+            if reading is None:
                 raise ValueError(_OUTSIDE)
-    looks_like_path = (
+            if not devices and _windows_refused(operand):
+                reading = ntpath.dirname(reading)
+            if _windows_link_reaches_share(repo_root, reading):
+                raise ValueError(_OUTSIDE)
+    # An option is never looked up as a whole ("--file=src\\NUL" would open the device).
+    if not argument.startswith("-") and (
         "/" in argument or argument in {".", ".."} or (Path(repo_root) / form).exists()
-    )
-    if not argument.startswith("-") and looks_like_path:
+    ):
         _repository_path(repo_root, form)
 
 
@@ -487,12 +592,13 @@ def _validate_bash(repo_root: str, command: str) -> list[str]:
     # it a switch and a file outside the root. Windows forbids a double quote in a file name.
     if _WINDOWS and args[0] == "find" and any('"' in argument for argument in args[1:]):
         raise ValueError(_UNSAFE_OPTION)
+    pattern = _grep_pattern_index(args[1:]) if _WINDOWS and args[0] == "grep" else None
     if _WINDOWS:
-        _check_windows_words(args[1:])
-    for argument in args[1:]:
+        _check_windows_words(args[0], args[1:], pattern)
+    for index, argument in enumerate(args[1:]):
         _check_symlink_following(args[0], argument)
         _check_file_list_option(args[0], argument)
-        _check_bash_argument(repo_root, argument)
+        _check_bash_argument(repo_root, argument, args[0], index == pattern)
     _check_git_grep_pager(args)
     return _harden_git(args) if args[0] == "git" else args
 
@@ -574,8 +680,17 @@ def _tool_grep(repo_root: str, pattern: str, path: str = ".", flags: str = "-rn"
 
 
 def _tool_glob(repo_root: str, pattern: str) -> str:
+    checked = pattern
+    if _WINDOWS and not _WINDOWS_REFUSED_START.match(pattern) and _windows_refused(pattern):
+        # On Windows a device name in a pattern is something to match, never refused, and never
+        # looked up, as a lookup opens the device: a literal last name matches no file, and for a
+        # wildcard one only the folder part of the pattern is checked.
+        last = re.split(r"[\\/]", pattern)[-1]
+        if not _glob_module.has_magic(last):
+            return "(no matches)"
+        checked = pattern[: len(pattern) - len(last)] or "."
     try:
-        _repository_path(repo_root, pattern)
+        _repository_path(repo_root, checked)
     except ValueError as exc:
         return f"Error: {exc}"
     matches = _glob_module.glob(os.path.join(repo_root, pattern), recursive=True)
