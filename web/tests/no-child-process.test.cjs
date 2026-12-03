@@ -1848,6 +1848,49 @@ describe('Feature: the suite policy names what a test may start and how it decla
     assert.equal(run.result.userName, '');
   });
 
+  it('Scenario: Given the review tools git table in a git env when it is judged then its signature programs, which name no program, are allowed, and any other value for them is still refused', () => {
+    const table = JSON.parse(
+      fs.readFileSync(
+        path.join(__dirname, '..', '..', 'tests', 'fixtures', 'git-env-table.json'),
+        'utf8',
+      ),
+    );
+    const pairs = rows =>
+      Object.assign(
+        { GIT_CONFIG_COUNT: String(rows.length) },
+        ...rows.map(([key, value], index) => ({
+          [`GIT_CONFIG_KEY_${index}`]: key,
+          [`GIT_CONFIG_VALUE_${index}`]: value,
+        })),
+      );
+    const keys = ['gpg.program', 'gpg.openpgp.program', 'gpg.x509.program', 'gpg.ssh.program'];
+    const envs = {
+      table: pairs(table.config),
+      each: keys.map(key => pairs([[key, '/dev/null/|']])),
+      // A program, another path below the null device, and the allowed value for another key.
+      other: [
+        ...keys.map(key => pairs([[key, 'calc']])),
+        ...keys.map(key => pairs([[key, '/dev/null/x']])),
+        pairs([['core.sshCommand', '/dev/null/|']]),
+      ],
+    };
+    const run = runGuarded([
+      "const judge = env => guard.verdict('git', ['status'], false, env).refused;",
+      `const envs = ${JSON.stringify(envs)};`,
+      'out.table = judge(envs.table);',
+      'out.each = envs.each.map(judge);',
+      'out.other = envs.other.map(judge);',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result.table, []);
+    assert.deepEqual(run.result.each, [[], [], [], []]);
+    assert.deepEqual(
+      run.result.other,
+      envs.other.map(() => ['git']),
+    );
+  });
+
   it('Scenario: Given a repository that turns on signing, signature display and fsmonitor when an allowed git starts there then its editor is the no-op, its pager is cat, and signing, signature display and fsmonitor are off', t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-neutral-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

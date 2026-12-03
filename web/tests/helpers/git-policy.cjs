@@ -17,7 +17,8 @@
  * options the fetch rule lists, commit -S or --gpg-sign and log or show --show-signature (gpg),
  * grep -O (a pager program), and git config <key> <value> that names a program for git to run (an
  * alias, core.fsmonitor, core.pager, an editor, a filter or diff driver, a credential helper,
- * gpg.program, any *.command), unless the value turns it off. A long option counts by any prefix,
+ * gpg.program, any *.command), unless the value turns it off (for the four signature programs,
+ * the review tools' /dev/null/|, which names no program). A long option counts by any prefix,
  * which git accepts as the option, and a short one anywhere in a bundle such as -qS. Its
  * environment is judged too: one that sets GIT_CONFIG_PARAMETERS, GIT_EXEC_PATH, GIT_SSH,
  * GIT_SSH_COMMAND, GIT_EXTERNAL_DIFF or GIT_ASKPASS (not empty) is refused, unless the value is
@@ -145,11 +146,19 @@ const GIT_LAUNCHER_KEYS = [
   /^uploadpack\.packobjectshook$/,
   /\.(command|cmd)$/,
 ];
+// The review tools' git table (tests/fixtures/git-env-table.json) gives each signature program
+// /dev/null/|, which names no program on any system, because an empty name is not inert on Windows
+// (git looks for a file named .exe on PATH). Exactly that value, and only for these four keys.
+const NO_SIGNATURE_PROGRAM = ['/dev/null/|'];
 const GIT_OFF_VALUES = {
   'core.fsmonitor': ['false'],
   'core.pager': ['cat'],
   'core.editor': [':'],
   'sequence.editor': [':'],
+  'gpg.program': NO_SIGNATURE_PROGRAM,
+  'gpg.openpgp.program': NO_SIGNATURE_PROGRAM,
+  'gpg.x509.program': NO_SIGNATURE_PROGRAM,
+  'gpg.ssh.program': NO_SIGNATURE_PROGRAM,
 };
 
 /** Why a configuration key and value make git run a program, or null. */
