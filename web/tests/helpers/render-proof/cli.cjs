@@ -866,6 +866,21 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
+    'the kernel allows nobr and inert: the completeness sweep sees both',
+    mutations.allowOneNameMore,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          [
+            '<nobr proof-row=sweep-tags not allowed>',
+            '<span proof-row=sweep-attributes inert not allowed>',
+            '<td proof-row=sweep-attributes inert not allowed>',
+          ].every(entry => problem.detail.includes(entry)),
+      ),
+  );
+  await mutated(
     'a payload that runs: untrusted script ran',
     mutations.payloadRan,
     ['local #workbench'],

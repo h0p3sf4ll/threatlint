@@ -995,6 +995,52 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
+  it('Scenario: Given sweep-* rows holding elements and attributes on and off the kernel lists, when injections() reads the page with those lists, then each element and attribute off them is reported with its row, the row mark is not, a row of another name is not judged by the lists, and without lists nothing is', () => {
+    const descendants = node => node.children.flatMap(child => [child, ...descendants(child)]);
+    const element = (localName, attributes = {}, children = []) => {
+      const node = {
+        localName,
+        children,
+        attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })),
+        getAttribute: name => attributes[name] ?? null,
+        hasAttribute: name => name in attributes,
+        closest: () => null,
+      };
+      node.querySelectorAll = selector => (selector === '*' ? descendants(node) : []);
+      return node;
+    };
+    const rows = [
+      element('div', { id: 'user-content-proof-row-sweep-tags' }, [
+        element('b'),
+        element('nobr'),
+        element('span', { title: 't', inert: '' }),
+      ]),
+      element('div', { id: 'user-content-proof-row-honest-list' }, [element('nobr')]),
+    ];
+    const nodes = rows.flatMap(node => [node, ...descendants(node)]);
+    const document = {
+      querySelectorAll: selector =>
+        selector.includes('proof-row-')
+          ? nodes.filter(node => node.getAttribute('id')?.startsWith('user-content-proof-row-'))
+          : selector === '*'
+            ? nodes
+            : [],
+      body: { textContent: '' },
+    };
+    const run = allowed =>
+      require('node:vm').runInNewContext(`(${capture.injections})(input)`, {
+        document,
+        window: {},
+        input: { textMarkers: [], declared: [], allowed },
+      }).found;
+    const allowed = { tags: ['div', 'b', 'span'], attributes: ['id', 'title'] };
+    assert.deepEqual(
+      [...run(allowed)],
+      ['<nobr proof-row=sweep-tags not allowed>', '<span proof-row=sweep-tags inert not allowed>'],
+    );
+    assert.deepEqual([...run(undefined)], []);
+  });
+
   it("Scenario: Given a page's HTML when its embeds are listed then each script, iframe, object, embed and frame is one 'tag source' key, whatever its attribute order, and a commented-out one is not", () => {
     const html = [
       '<!doctype html><head><script src="/a.js" defer></script>',
@@ -1164,6 +1210,7 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       keepShrinkingElements: { tags: ['small', 'ruby', 'rt'], attributes: [] },
       keepBigElements: { tags: ['big'], attributes: [] },
       keepSizingAttributes: { tags: [], attributes: ['size', 'height', 'width', 'border'] },
+      allowOneNameMore: { tags: ['nobr'], attributes: ['inert'] },
     };
     const TAGS = 'const MARKDOWN_TAGS = Object.freeze([';
     const ATTRIBUTES = 'const MARKDOWN_ATTRIBUTES = Object.freeze([';

@@ -309,6 +309,15 @@ function keepSizingAttributes(files) {
 }
 
 /**
+ * The kernel's allow-lists with one element and one attribute more, nobr and inert, that no other
+ * row judges: only the completeness sweep (the sweep-* rows, judged against the lists the tests
+ * write out) can see them.
+ */
+function allowOneNameMore(files) {
+  return allowing(files, { tags: ['nobr'], attributes: ['inert'] });
+}
+
+/**
  * poller-pager.js deleted while index.html still lists it: the site answers its request with the
  * page, which the browser refuses, and the scripts that use it fail (what render:check once let
  * through).
@@ -379,6 +388,7 @@ module.exports = {
   liftNestingLimit,
   keepBigElements,
   keepSizingAttributes,
+  allowOneNameMore,
   removeScript,
   throwAtLoad,
   consoleErrorAtLoad,

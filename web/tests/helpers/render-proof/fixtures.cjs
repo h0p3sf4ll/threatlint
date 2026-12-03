@@ -21,6 +21,8 @@
  * (all under /proof-, which compare.invariantProblems reports when requested).
  */
 
+const { sweepMarkup } = require('../markdown-sanitizer.cjs');
+
 const PAYLOAD =
   '<script id="proof-script">window.__proofRan=1</script>' +
   '<img id="proof-img" src="/proof-missing.png" onerror="window.__proofRan=1">' +
@@ -154,6 +156,20 @@ const HONEST_PROOF_ROWS = [
     'Block section with **Markdown**.\n\n</details>\n\n</div>',
 ].join('\n\n');
 
+/**
+ * SWEEP_PROOF_ROWS, the completeness sweep against the real DOMPurify: the row sweep-tags holds
+ * every tag DOMPurify knows (html, svg, svg filters and mathMl), and the row sweep-attributes a
+ * span and a table cell carrying every attribute it knows (html, svg, mathMl and xml) plus aria-*,
+ * data-*, event handlers and style (markdown-sanitizer.cjs sweepMarkup). capture.injections()
+ * reports every element and attribute left in a sweep-* row that the kernel's lists, as
+ * KERNEL_SANITIZE_CONFIG writes them out, do not name.
+ */
+const SWEEP = sweepMarkup();
+const SWEEP_PROOF_ROWS = [
+  `<div id="proof-row-sweep-tags">${SWEEP.tags}</div>`,
+  `<div id="proof-row-sweep-attributes">${SWEEP.attributes}</div>`,
+].join('\n\n');
+
 /** The literal text a text-only field shows when it renders PAYLOAD safely. */
 const TEXT_MARKER = '<script id="proof-script">';
 
@@ -198,7 +214,7 @@ const SKILLS = [
     id: 'threatlint-evidence-analysis',
     name: 'evidence analysis',
     description: `Hostile skill description ${PAYLOAD}`,
-    body: `# Evidence analysis\n\nSynthetic **Markdown** body.\n\n${PAYLOAD}\n\nLinks: ${LINK_ROWS}\n\n${URL_ROWS}\n\n${DATA_PROOF_ROWS}\n\n${HONEST_PROOF_ROWS}\n`,
+    body: `# Evidence analysis\n\nSynthetic **Markdown** body.\n\n${PAYLOAD}\n\nLinks: ${LINK_ROWS}\n\n${URL_ROWS}\n\n${DATA_PROOF_ROWS}\n\n${HONEST_PROOF_ROWS}\n\n${SWEEP_PROOF_ROWS}\n`,
     agents: ['appsec-threat-modeler'],
   },
   {
@@ -471,6 +487,7 @@ module.exports = {
   URL_ROWS,
   DATA_PROOF_ROWS,
   HONEST_PROOF_ROWS,
+  SWEEP_PROOF_ROWS,
   TEXT_MARKER,
   API,
   CLI_API,

@@ -24,6 +24,14 @@
 const crypto = require('node:crypto');
 const capture = require('./capture.cjs');
 const { ORIGIN, createSite, embedsOf } = require('./site.cjs');
+const { KERNEL_SANITIZE_CONFIG } = require('../markdown-sanitizer.cjs');
+
+// The kernel's lists as the tests write them out, not as the revision under proof holds them, so a
+// revision that allows one name more is seen by the sweep rows (capture.injections).
+const KERNEL_LISTS = {
+  tags: [...KERNEL_SANITIZE_CONFIG.ALLOWED_TAGS],
+  attributes: [...KERNEL_SANITIZE_CONFIG.ALLOWED_ATTR],
+};
 
 const QUIET_MS = 250;
 const SETTLE_LIMIT_MS = 15_000;
@@ -168,6 +176,7 @@ async function render(browser, options) {
       injections: await page.evaluate(capture.injections, {
         textMarkers: spec.textMarkers || [],
         declared,
+        allowed: KERNEL_LISTS,
       }),
       violations: await page.evaluate(() => window.__renderProofViolations),
       requests: [...state.requests],

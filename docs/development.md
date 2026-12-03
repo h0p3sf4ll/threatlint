@@ -695,7 +695,12 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   40 `blockquote` elements, and 31 `fieldset` elements that with their row
   reach the limit exactly and stay whole; no row nests deeper than 61, so
   the self-test still finishes when a mutation removes the limit), a
-  `depth-*` row whose text lost the sentence its `title` repeats, a payload
+  `depth-*` row whose text lost the sentence its `title` repeats, any
+  element or attribute left in a `sweep-*` row that the kernel's lists (as
+  `KERNEL_SANITIZE_CONFIG` writes them out) do not name (the rows hold every
+  tag and attribute DOMPurify knows, plus `aria-*`, `data-*`, event
+  handlers and `style`, so the allow-list is proven against the real
+  DOMPurify), a payload
   that ran, or an animation still running. The baseline is never guessed: without
   `--base` or `--base-dir`, or when git cannot read the commit (a shallow CI
   checkout), it stops with exit 2. `--list` prints its 48 pages, `--widths all`

@@ -264,11 +264,13 @@ function styles(selectors) {
  * named size-* whose element computes a font size under 8px (a nested run that shrinks a sentence
  * out of sight), or an element of a row more than the kernel's MARKDOWN_DEPTH levels below its
  * .markdown article (once per row, with the deepest level), or a row named depth-* whose text no
- * longer holds the sentence its title repeats. ran is true when a payload executed (it sets
+ * longer holds the sentence its title repeats, or an element or attribute in a row named sweep-*
+ * that allowed ({ tags, attributes }: the kernel's lists) does not name. ran is true when a
+ * payload executed (it sets
  * window.__proofRan). textMarkers lists literal payload texts that a text-only field must show as
  * text.
  */
-function injections({ textMarkers, declared }) {
+function injections({ textMarkers, declared, allowed }) {
   // What the URL parser does to an attribute value before it reads the scheme.
   const asParsed = value =>
     value.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, '').replace(/[\t\n\r]/g, '');
@@ -356,6 +358,20 @@ function injections({ textMarkers, declared }) {
       }
     }
     if (row.startsWith('tag-')) found.push(`<${rowElement.localName} proof-row=${row}>`);
+    // A sweep-* row holds every tag and attribute DOMPurify knows: whatever is left in it must be
+    // on the kernel's lists (allowed, as KERNEL_SANITIZE_CONFIG writes them out). The row's own id
+    // is its mark.
+    if (row.startsWith('sweep-') && allowed) {
+      for (const element of elements) {
+        const tag = `<${element.localName} proof-row=${row}`;
+        if (!allowed.tags.includes(element.localName)) found.push(`${tag} not allowed>`);
+        for (const attribute of element.attributes) {
+          const name = attribute.name.toLowerCase();
+          if (element === rowElement && name === 'id') continue;
+          if (!allowed.attributes.includes(name)) found.push(`${tag} ${name} not allowed>`);
+        }
+      }
+    }
     // small, and ruby with its annotation rt, draw text smaller than its parent, and big larger:
     // none may be left.
     for (const resizing of ['small', 'ruby', 'rt', 'big']) {

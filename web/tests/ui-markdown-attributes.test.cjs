@@ -27,6 +27,7 @@ const {
   purifyAllowlists,
   purifyStandIn,
   realMarked,
+  sweepMarkup,
   toFake,
 } = require('./helpers/markdown-sanitizer.cjs');
 
@@ -1760,6 +1761,50 @@ describe('Feature: the allow-list keeps exactly what the deny-list kept', () => 
       assert.equal(sanitize(html, allowList), sanitize(html, LEGACY_SANITIZE_CONFIG), text);
     }
   });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The completeness sweep, in the fake DOM
+// ---------------------------------------------------------------------------------------------
+
+/*
+ * Every tag and attribute DOMPurify knows, through both entry points with the stand-in. This
+ * checks that the stand-in and the kernel's passes obey the lists; the real DOMPurify is checked
+ * by the rendering proof's sweep-* rows in Chromium (render:check), which hold the same names.
+ */
+describe('Feature: in the fake DOM, nothing outside the kernel lists survives', () => {
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given every tag DOMPurify knows (html, svg, svg filters and mathMl), each written as <p>a<TAG>b</TAG>c</p>, when ${entry} renders it, then the tag reaches the DOM only if ALLOWED_TAGS names it, and its text stays unless DOMPurify's FORBID_CONTENTS drops it`, () => {
+      const { render, DOMPurify } = markdownPage();
+      render(entry, 'x');
+      const allowed = new Set(DOMPurify.calls[0].config.ALLOWED_TAGS);
+      const { forbidContents } = purifyAllowlists();
+      for (const tag of sweepMarkup().swept.tags) {
+        const container = render(entry, `<p>a<${tag}>b</${tag}>c</p>`);
+        const kept = container.querySelector(tag) !== null;
+        assert.equal(kept, allowed.has(tag), tag);
+        if (!kept && !forbidContents.includes(tag)) assert.match(container.textContent, /b/, tag);
+      }
+    });
+
+    it(`Scenario: Given every attribute DOMPurify knows (html, svg, mathMl and xml) plus aria-*, data-*, event handlers and style, each on a span and on a table cell, when ${entry} renders it, then it reaches the DOM only if ALLOWED_ATTR names it (class only as language-<word> on code, so never here; id and name prefixed user-content-), and the text stays`, () => {
+      const { render, DOMPurify } = markdownPage();
+      render(entry, 'x');
+      const allowed = new Set(DOMPurify.calls[0].config.ALLOWED_ATTR);
+      for (const name of sweepMarkup().swept.attributes) {
+        const markup = `<p><span ${name}="v">s</span></p><table><tr><td ${name}="v">t</td></tr></table>`;
+        const container = render(entry, markup);
+        for (const tag of ['span', 'td']) {
+          const element = container.querySelector(tag);
+          const value = element.getAttribute(name);
+          const expected = !allowed.has(name) || name === 'class' ? null : value;
+          assert.equal(value, expected, `${tag} ${name}`);
+          if (name === 'id' || name === 'name') assert.equal(value, 'user-content-v', name);
+        }
+        assert.equal(container.textContent.replace(/\s/g, ''), 'st', name);
+      }
+    });
+  }
 });
 
 // ---------------------------------------------------------------------------------------------
