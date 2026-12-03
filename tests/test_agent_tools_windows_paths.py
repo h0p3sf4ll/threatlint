@@ -14,6 +14,7 @@ import ntpath
 import os
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -167,3 +168,118 @@ def test_given_every_form_in_the_shared_word_table_when_windows_reads_the_word_t
         assert _located(nt._getfullpathname(text)) == row["form"], word
         checked += 1
     assert checked > 80
+
+
+# The pure reading takes the root as text only; this made-up root is never looked up.
+ROOT = r"C:\tl-fake\repo"
+SHARE_NAMESPACE_DEVICE = [
+    r"\\host.invalid\share\x",
+    "//host.invalid/share/x",
+    r"\/host.invalid/share/x",
+    r"/\host.invalid\share\x",
+    r"\\?\C:\x",
+    r"\\?\UNC\host.invalid\share\x",
+    r"\\.\pipe\x",
+    r"\\.\C:\x",
+    r"\??\C:\x",
+    "/??/C:/x",
+    "//?/C:/x",
+    "//./pipe/x",
+    "NUL",
+    "nul",
+    "CON",
+    "PRN",
+    "AUX",
+    "COM1",
+    "COM0",
+    "LPT9",
+    "COM" + chr(0xB9),
+    "CONIN$",
+    "CONOUT$",
+    "nul.txt",
+    "NUL.tar.gz",
+    "NUL:",
+    "nul ",
+    "nul.",
+    r"src\NUL",
+    "src/nul.txt",
+    "src/con/x",
+    "C:NUL",
+]
+
+
+@pytest.mark.parametrize("word", SHARE_NAMESPACE_DEVICE)
+def test_given_a_word_that_names_a_share_namespace_or_device_when_read_for_windows_then_it_is_refused_on_every_system(
+    word,
+):
+    assert agent_tools._windows_reading(ROOT, word) is None
+
+
+def test_given_the_shared_word_table_when_read_for_windows_then_exactly_its_refused_rows_are_refused():
+    for row in WORD_TABLE["rows"]:
+        refused = agent_tools._windows_reading(WORD_TABLE["root"], row["word"]) is None
+        assert refused == bool(row.get("refused")), row["word"]
+
+
+@pytest.fixture
+def recorded_file_system(monkeypatch, repo):
+    """Every stat and realpath the validator makes, recorded. A call on the repository reaches
+    the real file system; any other is answered "missing" (stat) or with its own text (realpath)
+    without being made, so a share or device word never opens a connection, even on code that
+    would try. subprocess.run is a recorder too: no program starts."""
+    calls = []
+    started = []
+    stat, realpath = os.stat, os.path.realpath
+    base = os.path.normcase(str(repo))
+
+    def within(path):
+        full = os.path.normcase(ntpath.abspath(os.fspath(path)) if WINDOWS else os.fspath(path))
+        return full == base or full.startswith(base + os.sep)
+
+    def recorded_stat(path, *args, **kwargs):
+        calls.append(os.fspath(path))
+        if within(path):
+            return stat(path, *args, **kwargs)
+        raise FileNotFoundError(2, "recorded and not made", os.fspath(path))
+
+    def recorded_realpath(path, *args, **kwargs):
+        calls.append(os.fspath(path))
+        return realpath(path, *args, **kwargs) if within(path) else os.fspath(path)
+
+    def run(argv, **options):
+        started.append(argv)
+        return SimpleNamespace(stdout="ran", stderr="", returncode=0)
+
+    def install():
+        monkeypatch.setattr(os, "stat", recorded_stat)
+        monkeypatch.setattr(os, "lstat", recorded_stat)
+        monkeypatch.setattr(os.path, "realpath", recorded_realpath)
+        monkeypatch.setattr(agent_tools.subprocess, "run", run)
+
+    return SimpleNamespace(install=install, calls=calls, started=started, undo=monkeypatch.undo)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows reads these words as shares and devices")
+@pytest.mark.parametrize("word", [w for w in SHARE_NAMESPACE_DEVICE if "$" not in w])
+@pytest.mark.parametrize("shape", ["cat '{}'", "grep '--file={}' x src/app.py"])
+def test_given_a_share_namespace_or_device_word_alone_or_attached_when_bash_runs_on_windows_then_it_is_refused_before_any_file_system_call(
+    repo, recorded_file_system, word, shape
+):
+    recorded_file_system.install()
+    result = agent_tools._tool_bash(str(repo), shape.format(word))
+    recorded_file_system.undo()
+    assert result == "Error: " + OUTSIDE_REFUSAL
+    assert recorded_file_system.started == []
+    assert recorded_file_system.calls == []
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows reads the word as a share")
+def test_given_an_ordinary_path_before_a_share_word_when_bash_runs_on_windows_then_no_file_system_call_is_made(
+    repo, recorded_file_system
+):
+    recorded_file_system.install()
+    result = agent_tools._tool_bash(str(repo), r"cat src/app.py '\\host.invalid\share\x'")
+    recorded_file_system.undo()
+    assert result == "Error: " + OUTSIDE_REFUSAL
+    assert recorded_file_system.started == []
+    assert recorded_file_system.calls == []

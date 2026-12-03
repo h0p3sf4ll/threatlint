@@ -144,13 +144,65 @@ _GIT_GREP_VALUE_LONG = (
     "after-context",
     "max-count",
 )
+_OUTSIDE = "Access outside the selected repository is denied"
+_WINDOWS = os.name == "nt"
+# Reserved DOS device names (any case, with any extension, trailing spaces or a stream): which of
+# them Win32 opens as the device, and in which folder, differs between Windows versions.
+_WINDOWS_DEVICES = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {
+        port + digit
+        for port in ("COM", "LPT")
+        for digit in "0123456789" + chr(0xB9) + chr(0xB2) + chr(0xB3)
+    }
+)
+# Two leading separators of either kind (a share, \\?\ or \\.\), or \??\: Windows reaches the
+# network or a device as soon as anything opens such a word.
+_WINDOWS_REFUSED_START = re.compile(r"[\\/]{2}|[\\/]\?\?(?:[\\/]|$)")
+_WINDOWS_DRIVE = re.compile(r"[A-Za-z]:")
+
+
+def _is_windows_device(part: str) -> bool:
+    name = re.split(r"[.:]", part.rstrip(". "), maxsplit=1)[0]
+    return name.rstrip(" ").upper() in _WINDOWS_DEVICES
+
+
+def _windows_reading(repo_root: str, word: str) -> str | None:
+    """How a Win32 program started in the root reads a path word, decided on its text alone and
+    before any file-system call, or None when the word is refused on its text: a share or a
+    namespace word reaches the network or a device when it is opened, and a reserved device name
+    opens the device. The Workbench's windowsReading (web/lib/tools.cjs) follows the same rule.
+    """
+    if _WINDOWS_REFUSED_START.match(word):
+        return None
+    parts = re.split(r"[\\/]", word[2:] if _WINDOWS_DRIVE.match(word) else word)
+    return None if any(_is_windows_device(part) for part in parts) else word
+
+
+def _path_operands(argument: str) -> list[str]:
+    """The words of an argument a program may open, as the Workbench's pathOperands reads them: a
+    value attached to an option (--name=value, or any tail of a short cluster) and the argument."""
+    if not argument.startswith("-"):
+        return [argument]
+    if argument.startswith("--"):
+        return [argument, argument.split("=", 1)[1]] if "=" in argument else [argument]
+    return [argument] + [argument[index:] for index in range(2, len(argument))]
+
+
+def _check_windows_words(repo_root: str, arguments: list[str]) -> None:
+    """On Windows every word and attached value is read first, on its text alone: a share,
+    namespace or device word is refused before any file-system call could open it."""
+    for argument in arguments:
+        operands = (operand for operand in _path_operands(argument) if operand)
+        if any(_windows_reading(repo_root, operand) is None for operand in operands):
+            raise ValueError(_OUTSIDE)
 
 
 def _repository_path(repo_root: str, file_path: str) -> Path:
     root = Path(repo_root).resolve()
     candidate = (root / file_path).resolve()
     if not candidate.is_relative_to(root):
-        raise ValueError("Access outside the selected repository is denied")
+        raise ValueError(_OUTSIDE)
     return candidate
 
 
@@ -257,6 +309,8 @@ def _validate_bash(repo_root: str, command: str) -> list[str]:
     if not args:
         raise ValueError("command not permitted")
     _check_bash_command(args)
+    if _WINDOWS:
+        _check_windows_words(repo_root, args[1:])
     for argument in args[1:]:
         _check_symlink_following(args[0], argument)
         _check_file_list_option(args[0], argument)
