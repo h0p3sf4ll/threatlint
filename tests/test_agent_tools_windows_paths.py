@@ -411,3 +411,87 @@ def test_given_a_repository_kept_on_a_share_when_a_path_inside_it_is_resolved_th
     resolved = agent_tools._repository_path(root, root + r"\src\a.js")
     recorded_file_system.undo()
     assert str(resolved) == root + r"\src\a.js"
+
+
+# An MSYS2 or Cygwin build (Git for Windows' cat, grep, head, sort) reads its own command line: in
+# a word left without quotes it strips single quotes ('..'/x reads ../x), expands braces, wildcards
+# and a leading ~ (~/.ssh/id_rsa reads the home folder), and reads more arguments from the file a
+# word starting with @ names. Inside double quotes it reads each character as written.
+REWRITTEN = [
+    "cat \"'..'/x\"",
+    "cat \"src/'..'/'..'/x\"",
+    "cat \"'//host.invalid/share/x'\"",
+    "cat '{..,q}/../x'",
+    "head -n 5 '{..,q}/{..,q}/../../x'",
+    "cat '~/.ssh/id_rsa'",
+    "cat '@//host.invalid/share/x'",
+    "cat '@src/app.py'",
+    "cat 'src/*.py'",
+    # Quotes, backslashes, spaces and an empty word read back exactly.
+    r"""grep '"name": "a\\b"' src/app.py""",
+    r"""grep 'a\"b' src/app.py""",
+    r"grep 'trailing\' src/app.py",
+    r"grep -e '' -e 'a b' src/app.py",
+]
+
+
+def _native_reading(command_line: str) -> list[str]:
+    """CommandLineToArgvW, which reads a command line by the rules a native program follows; it
+    works on the text alone (no file, no process)."""
+    import ctypes
+    from ctypes import wintypes
+
+    parse = ctypes.windll.shell32.CommandLineToArgvW
+    parse.restype = ctypes.POINTER(wintypes.LPWSTR)
+    count = ctypes.c_int()
+    words = parse(command_line, ctypes.byref(count))
+    try:
+        return [words[index] for index in range(count.value)]
+    finally:
+        ctypes.windll.kernel32.LocalFree(words)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only a Windows program reads its own command line")
+@pytest.mark.parametrize("command", REWRITTEN)
+def test_given_words_an_msys2_program_would_rewrite_when_bash_runs_on_windows_then_one_command_line_quotes_every_argument(
+    repo, recorded_file_system, command
+):
+    argv = agent_tools._validate_bash(str(repo), command)
+    recorded_file_system.install()
+    result = agent_tools._tool_bash(str(repo), command)
+    recorded_file_system.undo()
+    assert result == "ran"
+    [started] = recorded_file_system.started
+    assert started == agent_tools._windows_command_line(argv)
+    assert _native_reading(started) == argv
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only a Windows program reads its own command line")
+def test_given_a_grep_pattern_an_msys2_program_would_rewrite_when_the_grep_tool_runs_on_windows_then_every_argument_is_quoted(
+    repo, recorded_file_system
+):
+    recorded_file_system.install()
+    agent_tools._tool_grep(str(repo), "{..,q}'*'", "src")
+    recorded_file_system.undo()
+    [started] = recorded_file_system.started
+    argv = ["grep", "-rnE", "-e", "{..,q}'*'", "--", str((repo / "src").resolve())]
+    assert started == agent_tools._windows_command_line(argv)
+    assert _native_reading(started) == argv
+
+
+def test_given_arguments_when_quoted_for_a_windows_command_line_then_each_stands_in_double_quotes_on_every_system():
+    assert agent_tools._windows_command_line(
+        ["cat", "'..'/x", "", "a b", '"name"', r"a\"b", "trailing" + "\\", r"src\a.js"]
+    ) == (r'"cat" "' + "'..'/x" + r'" "" "a b" "\"name\"" "a\\\"b" "trailing\\" "src\a.js"')
+
+
+@pytest.mark.skipif(WINDOWS, reason="POSIX programs receive an argument vector")
+@pytest.mark.parametrize("command", REWRITTEN)
+def test_given_the_same_words_when_bash_runs_on_posix_then_the_argument_list_is_passed_as_it_is(
+    repo, recorded_file_system, command
+):
+    argv = agent_tools._validate_bash(str(repo), command)
+    recorded_file_system.install()
+    agent_tools._tool_bash(str(repo), command)
+    recorded_file_system.undo()
+    assert recorded_file_system.started == [argv]

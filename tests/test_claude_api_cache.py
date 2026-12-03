@@ -647,12 +647,14 @@ def _tool_turn(*calls):
 
 @pytest.fixture
 def silent_subprocess(monkeypatch):
-    """agent_tools.subprocess.run answers like a command that printed nothing; the argv are kept."""
+    """agent_tools.subprocess.run answers like a command that printed nothing; the program names
+    are kept. On Windows the tools pass one command line with every argument in double quotes."""
     commands = []
 
     def run(command, **kwargs):
-        commands.append(command)
-        return subprocess.CompletedProcess(command, 1 if command[0] == "grep" else 0, "", "")
+        program = command.split(" ", 1)[0].strip('"') if isinstance(command, str) else command[0]
+        commands.append(program)
+        return subprocess.CompletedProcess(command, 1 if program == "grep" else 0, "", "")
 
     monkeypatch.setattr(agent_tools.subprocess, "run", run)
     return commands
@@ -664,7 +666,7 @@ def test_given_a_silent_command_and_a_search_without_matches_when_run_then_the_t
     repo = _repo(tmp_path)
     assert claude_api._execute_tool(str(repo), "Bash", {"command": "ls"}) == ""
     assert claude_api._execute_tool(str(repo), "Grep", {"pattern": "absent", "path": "."}) == ""
-    assert [command[0] for command in silent_subprocess] == ["ls", "grep"]
+    assert silent_subprocess == ["ls", "grep"]
 
 
 @pytest.mark.parametrize("endpoint", ENDPOINTS)

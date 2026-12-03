@@ -418,6 +418,30 @@ def _validate_bash(repo_root: str, command: str) -> list[str]:
     return _harden_git(args) if args[0] == "git" else args
 
 
+def _quote_windows_argument(argument: str) -> str:
+    """One argument of a Windows command line, always in double quotes: a backslash stays literal
+    except before a double quote, so those are doubled, and a double quote is written \\" (the
+    rules of CommandLineToArgvW and the C runtime)."""
+    argument = re.sub(r'(\\*)"', r'\1\1\\"', argument)
+    return '"' + re.sub(r"(\\+)$", r"\1\1", argument) + '"'
+
+
+def _windows_command_line(args: list[str]) -> str:
+    """The command line the tools give a Windows program: every argument quoted."""
+    return " ".join(_quote_windows_argument(argument) for argument in args)
+
+
+def _run_program(args: list[str], **options) -> subprocess.CompletedProcess:
+    """Every program the tools start, started the same way. On Windows a program reads its own
+    command line, and an MSYS2 or Cygwin build (Git for Windows' cat, grep, sort and the rest)
+    strips single quotes, expands braces, wildcards and a leading ~, and reads more arguments from
+    the file a word starting with @ names, in every word list2cmdline leaves without quotes
+    ("'..'/x" reads ../x). Inside double quotes it reads every character as written, as a native
+    program does, so every argument is quoted: the program reads the word the checks read. The
+    Workbench's startProgram (web/lib/tools.cjs) does the same. Elsewhere args is passed as it is."""
+    return subprocess.run(_windows_command_line(args) if _WINDOWS else args, **options)
+
+
 def _tool_bash(repo_root: str, command: str) -> str:
     try:
         args = _validate_bash(repo_root, command)
@@ -427,7 +451,7 @@ def _tool_bash(repo_root: str, command: str) -> str:
     env["GIT_TERMINAL_PROMPT"] = "0"
     env = with_program_search(env)
     try:
-        result = subprocess.run(
+        result = _run_program(
             args,
             capture_output=True,
             env=env,
@@ -447,7 +471,7 @@ def _tool_grep(repo_root: str, pattern: str, path: str = ".", flags: str = "-rn"
     try:
         search = _repository_path(repo_root, path)
         safe_flags = "-rnEi" if "i" in flags else "-rnE"
-        result = subprocess.run(
+        result = _run_program(
             ["grep", safe_flags, "-e", pattern, "--", str(search)],
             capture_output=True,
             text=True,

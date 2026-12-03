@@ -23,6 +23,12 @@ COMMAND_REFUSAL = "Error: command not permitted — use Read, Grep, or Glob for 
 OUTSIDE_REFUSAL = "Error: Access outside the selected repository is denied"
 
 
+def _as_started(argv: list[str]) -> list[str] | str:
+    """What subprocess.run receives for argv: on Windows the tools pass one command line with every
+    argument in double quotes (agent_tools._windows_command_line), elsewhere the list itself."""
+    return agent_tools._windows_command_line(argv) if os.name == "nt" else argv
+
+
 @pytest.fixture
 def repo(tmp_path):
     root = tmp_path / "repo"
@@ -264,7 +270,15 @@ def test_given_provider_secrets_in_the_environment_when_bash_runs_then_the_child
     assert options["cwd"] == str(repo)
     assert options["timeout"] == 30
     assert options["capture_output"] is True
-    assert argv[:5] == ["git", "--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false"]
+    hardened = agent_tools._validate_bash(str(repo), "git status")
+    assert hardened[:5] == [
+        "git",
+        "--no-pager",
+        "--no-optional-locks",
+        "-c",
+        "core.fsmonitor=false",
+    ]
+    assert argv == _as_started(hardened)
 
 
 def test_given_a_grep_tool_call_when_it_runs_then_the_parent_environment_is_inherited(
@@ -329,14 +343,16 @@ def test_given_model_supplied_grep_flags_when_grep_runs_then_only_a_case_flag_su
 ):
     calls = recorded_run()
     agent_tools._tool_grep(str(repo), "--include=x", "src", flags)
-    assert calls[0][0] == [
-        "grep",
-        expected,
-        "-e",
-        "--include=x",
-        "--",
-        str((repo / "src").resolve()),
-    ]
+    assert calls[0][0] == _as_started(
+        [
+            "grep",
+            expected,
+            "-e",
+            "--include=x",
+            "--",
+            str((repo / "src").resolve()),
+        ]
+    )
 
 
 def test_given_a_grep_path_outside_the_repository_when_grep_runs_then_it_is_denied_unexecuted(
