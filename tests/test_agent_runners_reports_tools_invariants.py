@@ -578,3 +578,25 @@ def test_given_a_long_option_that_is_not_files0_from_when_validated_then_it_pass
     repo, command, argv
 ):
     assert agent_tools._validate_bash(str(repo), command) == argv
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git log --alternate-refs -p",
+        "git log --alternate-refs",
+        "git rev-list --alternate-refs",
+        "git rev-list --all --alternate-refs --count",
+        "git show --alternate-refs HEAD",
+        "git shortlog --alternate-refs",
+        "git blame --alternate-refs src/app.py",
+        "git rev-list --alternate=x",
+    ],
+)
+def test_given_git_alternate_refs_when_bash_runs_then_it_is_refused_unexecuted(
+    repo, recorded_run, command
+):
+    # git runs core.alternateRefsCommand from the repository's own configuration for it.
+    calls = recorded_run()
+    assert agent_tools._tool_bash(str(repo), command) == OPTION_REFUSAL
+    assert calls == []

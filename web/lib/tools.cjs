@@ -63,8 +63,9 @@ function safeResolvePath(repoPath, filePath) {
 
 const OUTPUT_OR_HOOK_FLAG =
   /^(-{1,2}(?:output|exec|ext-diff|textconv|config|files-from|pre|include|file-list|out)(?:=|$)|--(?:open|sort-files)|-[of]$)/;
+// --alternate-refs runs core.alternateRefsCommand from the repository's own configuration.
 const GIT_UNSAFE_FLAG =
-  /^(?:--(?:git-dir|work-tree|upload-pack|receive-pack|exec-path|output|no-index|ext-diff|textconv)|-[cC]$)/;
+  /^(?:--(?:git-dir|work-tree|upload-pack|receive-pack|exec-path|output|no-index|ext-diff|textconv|alternate)|-[cC]$)/;
 
 // Whether arg spells the long option, whole or as an abbreviation GNU getopt accepts (down to the
 // first letter), with or without an attached '=value'.

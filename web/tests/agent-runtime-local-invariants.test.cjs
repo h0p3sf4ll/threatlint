@@ -456,6 +456,30 @@ describe('Feature: Bash never reads a list of file names from a file', () => {
   );
 });
 
+describe('Feature: Bash git never runs the alternate-refs command of the repository', () => {
+  // --alternate-refs makes git run core.alternateRefsCommand from the repository's own
+  // configuration, through the shell, for each alternate object store.
+  const ALTERNATE_REFS = [
+    'git log --alternate-refs -p',
+    'git log --alternate-refs',
+    'git rev-list --alternate-refs',
+    'git rev-list --all --alternate-refs --count',
+    'git show --alternate-refs HEAD',
+    'git shortlog --alternate-refs',
+    'git blame --alternate-refs src/a.js',
+    'git rev-list --alternate=x',
+  ];
+
+  it(
+    'Scenario: Given git with --alternate-refs, or any option starting --alternate, when Bash ' +
+      'runs then it is refused before any process starts',
+    async t => {
+      const { repo } = fixture(t);
+      await assertRefusedUnstarted(repo, ALTERNATE_REFS, NOT_PERMITTED);
+    },
+  );
+});
+
 describe('Feature: a wildcard in a Bash operand is a literal name, checked like any path', () => {
   // execFile expands nothing, so 'x*' reaches the program as that name, which a POSIX repository
   // can give to a folder or a link.

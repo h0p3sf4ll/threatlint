@@ -117,6 +117,8 @@ _BLOCKED_OPTION_PREFIXES = (
     "--dereference",
     "--git-dir",
     "--work-tree",
+    # git --alternate-refs runs core.alternateRefsCommand from the repository's own configuration.
+    "--alternate",
 )
 _BLOCKED_OPTIONS = frozenset({"-o", "-f", "-C", "-c"})
 _SYMLINK_FOLLOWING_OPTIONS = ("-follow", "--der")
