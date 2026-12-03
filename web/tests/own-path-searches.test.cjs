@@ -230,13 +230,36 @@ describe('Feature: the Workbench searches PATH folders by their kind', () => {
 
   // A program found under a rooted folder without a drive is started by libuv on the drive of the
   // child's working folder (a repository), while the search looked on the Workbench's own drive.
-  for (const label of ['python()']) {
+  for (const label of ['python()', 'the Codex executable search']) {
     it(
       `Scenario: Given PATH with only a rooted folder that names no drive (\\tools, /tools, \\) that holds the program, when ${label} looks for it on Windows, then nothing is found`,
       { skip: !WINDOWS && 'Windows only: on macOS and Linux a slash folder is absolute' },
       t => {
         for (const folder of ['\\made-up-threatlint-tools', '/made-up-threatlint-tools', '\\'])
           assert.equal(SEARCHES[label](t, folder).found, null, folder);
+      },
+    );
+  }
+
+  // The fixed macOS folders after PATH are rooted folders without a drive on Windows.
+  for (const [label, specifier, program] of [
+    ['the Codex executable search', '../lib/codex.cjs', 'codex'],
+  ]) {
+    it(
+      `Scenario: Given an empty PATH and the program in /opt/homebrew/bin or /usr/local/bin, when ${label} looks for it on Windows, then nothing is found`,
+      { skip: !WINDOWS && 'Windows only: on macOS and Linux these folders are absolute' },
+      t => {
+        for (const folder of ['/opt/homebrew/bin', '/usr/local/bin']) {
+          const { executable } = require(specifier);
+          const file = path.join(folder, `${program}.exe`);
+          t.mock.method(fs, 'accessSync', candidate => {
+            if (candidate !== file)
+              throw Object.assign(new Error(`ENOENT: ${candidate}`), { code: 'ENOENT' });
+          });
+          const found = executable({ env: { PATH: '' }, home: HOME });
+          t.mock.restoreAll();
+          assert.equal(found, null, folder);
+        }
       },
     );
   }
