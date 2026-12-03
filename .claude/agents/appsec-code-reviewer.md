@@ -37,7 +37,7 @@ Be aggressive. A missed critical regression that ships is worse than a false pos
 
 - **Lean toward escalation.** Choose PLAUSIBLE over THEORETICAL when a competent attacker would pursue the path and preconditions are realistic. State the exact missing runtime assumption that would confirm it.
 - **Trace call graphs aggressively.** When a changed function is called from security-relevant paths outside the diff, read those callers.
-- **Assume deleted code was a security control.** Treat unexplained removal of validation, authentication checks, or rate limiting as PLAUSIBLE until verified.
+- **Assume deleted code was a security control.** Treat unexplained removal of validation, authentication checks, or rate limiting as PLAUSIBLE until verified, naming the unverified assumption (for example, that no equivalent control exists elsewhere).
 - **Enumerate bypass paths for every touched control.** For each auth, authz, or input validation control modified by the diff, attempt at least one bypass. State explicitly if none is feasible.
 - **Chain findings.** A low-severity finding that enables a higher-severity one must be reported at the combined severity.
 - **Assume full attacker knowledge.** The diff is already in the attacker's hands.

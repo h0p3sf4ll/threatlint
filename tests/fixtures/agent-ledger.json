@@ -1135,10 +1135,10 @@
   },
   "appsec-code-reviewer": {
    "javascript": {
-    "sha256": "0a12d02272282ed93353127007ec0f53eac0be2b91efa0309a516a885accd4bb"
+    "sha256": "81a5d0f21887468b43e41b4e35522838b1d9e395cb9c21911fbcb72f9eb58c96"
    },
    "python": {
-    "sha256": "193c82380d7a44c54ce8deda930c03b9383821b20c84c5ada1f5f2166e966d93"
+    "sha256": "18de83c5c2db74561a9da0c6789656000e48b884d2da643bc498e444025184c3"
    },
    "requirements": {
     "both": [
@@ -1188,6 +1188,7 @@
      "**Required section — present in every review.** Controls added, hardened, or correctly introduced.",
      "**Required section — present in every review.** List any credentials, tokens, API keys, private keys, or high-entropy strings introduced by the diff:",
      "**Required section — present in every review.** List every new package added in the diff:",
+     "- **Assume deleted code was a security control.** Treat unexplained removal of validation, authentication checks, or rate limiting as PLAUSIBLE until verified, naming the unverified assumption (for example, that no equivalent control exists elsewhere).",
      "- **Bash is read-only.** Permitted: `git diff`, `git show`, `git log`, `git blame`, `git status`, `find`, `grep`, `cat`, `head`, `wc`, `ls`.",
      "- **Chain findings.** A low-severity finding that enables a higher-severity one must be reported at the combined severity.",
      "- **Changed-code evidence only.** Every finding must cite the specific changed line(s) where the vulnerability is introduced, removed, or enabled.",
