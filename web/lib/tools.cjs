@@ -346,6 +346,12 @@ function linkReachesShare(root, arg) {
   const anchor = path.isAbsolute(arg) ? path.parse(arg).root : '';
   let current = anchor ? path.resolve(anchor) : root;
   let parts = arg.slice(anchor.length).split(/[\\/]/);
+  // The root's own folders were resolved when the tool started: a path written inside the root is
+  // walked from it.
+  if (anchor && !parts.includes('..') && inside(root, path.resolve(arg))) {
+    current = root;
+    parts = path.relative(root, path.resolve(arg)).split(path.sep);
+  }
   for (let hops = 0; parts.length;) {
     const part = parts.shift();
     if (part === '' || part === '.') continue;
@@ -399,7 +405,11 @@ function verifyCommandPaths(repoPath, program, args) {
   if (
     process.platform === 'win32' &&
     readings.some(
-      ({ form, walk }) => linkReachesShare(repoPath, form) || linkReachesShare(repoPath, walk),
+      ({ form, walk }) =>
+        linkReachesShare(repoPath, form) ||
+        // The walk is another path only where it holds '..' or Win32's trimming changed a name.
+        ((walk.split(/[\\/]/).includes('..') || path.resolve(repoPath, walk) !== form) &&
+          linkReachesShare(repoPath, walk)),
     )
   )
     throw new Error('Command path escapes through a symlink');

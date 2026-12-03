@@ -695,6 +695,39 @@ describe('Feature: on Windows a link that leads to a share is refused before any
   );
 
   it(
+    'Scenario: Given a path written inside the repository, relative or absolute, when Bash ' +
+      'checks it on Windows then the link walk looks at nothing above the root',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('the link walk runs only on Windows');
+        return;
+      }
+      const { repo } = fixture(t);
+      const absolute = path.join(repo, 'src', 'a.js').split(path.sep).join('/');
+      for (const command of ['cat src/a.js', `cat '${absolute}'`, 'sort -t: -k2 src/a.js']) {
+        const { tools } = loadToolsWithFakeExecFile();
+        const looked = [];
+        const lstat = fs.lstatSync;
+        fs.lstatSync = (p, ...rest) => {
+          looked.push(path.resolve(String(p)));
+          return lstat(p, ...rest);
+        };
+        try {
+          assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n');
+        } finally {
+          fs.lstatSync = lstat;
+        }
+        assert.ok(looked.length > 0, command);
+        assert.deepEqual(
+          looked.filter(p => !tools.inside(repo, p) || p === repo),
+          [],
+          command,
+        );
+      }
+    },
+  );
+
+  it(
     'Scenario: Given a junction inside the repository to a folder inside it when Bash reads ' +
       'through it on Windows then the program starts',
     async t => {
