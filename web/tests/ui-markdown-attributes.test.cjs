@@ -1764,6 +1764,188 @@ describe('Feature: the allow-list keeps exactly what the deny-list kept', () => 
 });
 
 // ---------------------------------------------------------------------------------------------
+// What of the application reaches a details, summary, sup or sub of rendered Markdown
+// ---------------------------------------------------------------------------------------------
+
+/*
+ * Rendered Markdown sits in four containers: #report-markdown and the cards of #report-findings
+ * in the report reader, #detail-content in the skill dialog and #chat-messages in chat. A rule or
+ * a script lookup that names details, summary, sup or sub reaches Markdown's own unless it is a
+ * .markdown rule (the Markdown's own), carries :where(:not(.markdown *)), or names a class or an
+ * id that no element on the way to a container has: Markdown keeps no class and every id it keeps
+ * starts user-content-, so the guard must sit on the application's own markup. The names on the
+ * way are read from index.html (each container and its ancestors), from the elements the scripts
+ * build around a container (MARKDOWN_WRAPPERS) and from the classes a script puts on body. An
+ * attribute alone guards nothing (a kernel-opened details has open, and body has
+ * data-experience).
+ */
+const MARKDOWN_HOSTS = ['report-markdown', 'report-findings', 'detail-content', 'chat-messages'];
+// The classes scripts give the elements they build between a host and its .markdown element, by
+// the script that builds them.
+const MARKDOWN_WRAPPERS = {
+  'workbench-reports.js': ['finding-card', 'markdown'],
+  'app.js': ['markdown'],
+  'chat.js': ['chat-message', 'user', 'assistant', 'chat-body', 'markdown'],
+};
+// Rules that reach Markdown's own disclosure elements by tag, as they are today.
+const BARE_DISCLOSURE_RULES = ['controls.css: summary'];
+// Script lookups of a disclosure element by tag alone, each on an element the script built.
+const OWN_DISCLOSURE_LOOKUPS = {
+  // userToggled(details) is called with the activity log details fpreview-run.js builds.
+  'fpreview-run.js': ["details.querySelector('summary')"],
+};
+const DISCLOSURE_TAG = /^(details|summary|sup|sub)(?![\w-])/;
+
+/** The class (.name) and id (#name) of every element on the way to a Markdown container. */
+function namesOnTheWay() {
+  const names = new Set();
+  const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
+  (function walk(nodes, above) {
+    for (const node of nodes) {
+      if (typeof node === 'string') continue;
+      const own = [];
+      for (const [name, value] of node.attributes) {
+        if (name === 'class')
+          own.push(
+            ...value
+              .split(/\s+/)
+              .filter(Boolean)
+              .map(c => `.${c}`),
+          );
+        if (name === 'id') own.push(`#${value}`);
+      }
+      const chain = [...above, ...own];
+      const id = node.attributes.find(([name]) => name === 'id')?.[1];
+      if (MARKDOWN_HOSTS.includes(id)) for (const name of chain) names.add(name);
+      walk(node.children, chain);
+    }
+  })(parseMarkup(html), []);
+  for (const [script, classes] of Object.entries(MARKDOWN_WRAPPERS)) {
+    const source = fs.readFileSync(path.join(PUBLIC, script), 'utf8');
+    for (const name of classes) {
+      assert.match(source, new RegExp(`'[^']*\\b${name}\\b[^']*'`), `${script}: ${name}`);
+      names.add(`.${name}`);
+    }
+  }
+  for (const script of fs.readdirSync(PUBLIC).filter(name => name.endsWith('.js'))) {
+    const source = fs.readFileSync(path.join(PUBLIC, script), 'utf8');
+    for (const match of source.matchAll(/body\.classList\.(?:add|toggle|remove)\(\s*'([^']+)'/g))
+      names.add(`.${match[1]}`);
+  }
+  return names;
+}
+
+/** Whether a selector naming a disclosure element cannot reach one of rendered Markdown. */
+function guarded(selector, onTheWay) {
+  if (/^\.markdown(?![\w-])/.test(selector)) return true;
+  if (selector.includes(':where(:not(.markdown *))')) return true;
+  const bare = selector.replace(/:(?:not|where|is|has)\([^()]*\)/g, '');
+  const names = bare.match(/[.#][A-Za-z_][\w-]*/g) || [];
+  return names.some(name => !onTheWay.has(name));
+}
+
+/** Every selector of the four stylesheets whose subject is details, summary, sup or sub. */
+function disclosureSelectors() {
+  const found = [];
+  for (const sheet of STYLESHEETS) {
+    const { rules } = parseCss(fs.readFileSync(path.join(PUBLIC, sheet), 'utf8'));
+    for (const rule of rules) {
+      for (const selector of rule.selector.split(/,(?![^(]*\))/)) {
+        const subject = selector
+          .trim()
+          .split(/\s*[\s>+~]\s*(?![^(]*\))/)
+          .at(-1);
+        if (DISCLOSURE_TAG.test(subject)) found.push(`${sheet}: ${selector.trim()}`);
+      }
+    }
+  }
+  return found;
+}
+
+/** Whether element can take keyboard focus by the browser's own rules, with no script. */
+function focusable(element) {
+  const tag = element.localName;
+  if (element.hasAttribute('tabindex') || element.hasAttribute('contenteditable')) return true;
+  if ((tag === 'a' || tag === 'area') && element.hasAttribute('href')) return true;
+  if (['button', 'select', 'textarea', 'iframe', 'embed', 'object'].includes(tag)) return true;
+  if (tag === 'input') return element.getAttribute('type') !== 'hidden';
+  if (tag === 'audio' || tag === 'video') return element.hasAttribute('controls');
+  if (tag === 'summary') {
+    const parent = element.parentElement;
+    return parent?.localName === 'details' && parent.querySelector('summary') === element;
+  }
+  // A details without a summary of its own gets the browser's, which takes focus.
+  if (tag === 'details') return ![...element.children].some(child => child.localName === 'summary');
+  return false;
+}
+
+describe("Feature: no rule or script of the application reaches a details, summary, sup or sub of rendered Markdown, and nothing in it takes focus but a link and a section's summary", () => {
+  it('Scenario: Given the four stylesheets, when every selector whose subject is details, summary, sup or sub is read, then each is a .markdown rule, is guarded by :where(:not(.markdown *)), or names a class or an id no element on the way to a Markdown container has, except exactly BARE_DISCLOSURE_RULES', () => {
+    const onTheWay = namesOnTheWay();
+    for (const name of ['#report-markdown', '#detail-content', '.markdown', '.sk-printing'])
+      assert.ok(onTheWay.has(name), `the names on the way include ${name}`);
+    const selectors = disclosureSelectors();
+    assert.ok(
+      selectors.includes('styles.css: .operations-details summary'),
+      'the reader sees them',
+    );
+    const reaching = selectors.filter(entry => !guarded(entry.replace(/^[^:]+: /, ''), onTheWay));
+    assert.deepEqual(reaching, BARE_DISCLOSURE_RULES);
+  });
+
+  it('Scenario: Given the public scripts, when every querySelector, querySelectorAll, closest and matches with a literal selector is read, then none names details, summary, sup or sub by tag alone except OWN_DISCLOSURE_LOOKUPS, each on an element its script built, and no script asks for them by getElementsByTagName', () => {
+    const onTheWay = namesOnTheWay();
+    const unguarded = {};
+    for (const script of fs.readdirSync(PUBLIC).filter(name => name.endsWith('.js'))) {
+      const source = fs.readFileSync(path.join(PUBLIC, script), 'utf8');
+      assert.doesNotMatch(source, /getElementsByTagName\(\s*'(?:details|summary|sup|sub)'/, script);
+      const calls =
+        /([\w$.]+)\.(?:querySelector|querySelectorAll|closest|matches)\(\s*(['"`])([^'"`]*)\2\s*\)/g;
+      for (const [call, , , selectorList] of source.matchAll(calls)) {
+        for (const selector of selectorList.split(',')) {
+          const compounds = selector.trim().split(/\s*[\s>+~]\s*/);
+          if (!compounds.some(compound => DISCLOSURE_TAG.test(compound))) continue;
+          if (guarded(selector.trim(), onTheWay)) continue;
+          (unguarded[script] ??= []).push(call);
+        }
+      }
+    }
+    assert.deepEqual(unguarded, OWN_DISCLOSURE_LOOKUPS);
+  });
+
+  it('Scenario: Given the elements and markup the scripts write around a Markdown container, when every .markdown producer of index.html and the public scripts is counted, then they are exactly the four containers whose ways namesOnTheWay reads, so a fifth fails here until its way is read too', () => {
+    const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
+    assert.equal((html.match(/class="markdown"/g) || []).length, 1);
+    assert.match(html, /<article id="report-markdown" class="markdown">/);
+    const producers = {};
+    for (const script of fs.readdirSync(PUBLIC).filter(name => name.endsWith('.js'))) {
+      const source = fs.readFileSync(path.join(PUBLIC, script), 'utf8');
+      const count = (source.match(/el\(\s*'[a-z]+',\s*'[^']*\bmarkdown\b[^']*'/g) || []).length;
+      if (count) producers[script] = count;
+    }
+    assert.deepEqual(producers, { 'app.js': 1, 'chat.js': 1, 'workbench-reports.js': 1 });
+  });
+
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given every hostile table, every rendering proof row, every honest case and every tag DOMPurify knows, when ${entry} renders them, then the only elements that take focus are links with an href and the first summary of a details (or a details without one, which gets the browser's)`, () => {
+      const { render } = markdownPage();
+      const texts = [
+        ...everyCorpus(),
+        ...sweepMarkup().swept.tags.map(tag => `<p>a<${tag}>b</${tag}>c</p>`),
+      ];
+      for (const text of texts) {
+        const container = render(entry, text);
+        for (const element of container.querySelectorAll('*')) {
+          if (!focusable(element)) continue;
+          const kind = element.localName === 'a' ? 'a[href]' : element.localName;
+          assert.ok(['a[href]', 'summary', 'details'].includes(kind), `${kind} in ${text}`);
+        }
+      }
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
 // The completeness sweep, in the fake DOM
 // ---------------------------------------------------------------------------------------------
 
