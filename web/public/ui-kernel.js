@@ -99,50 +99,48 @@
     }
   }
 
-  // What untrusted Markdown may keep. DOMPurify removes every element and every attribute not
-  // named here (an element's text stays, by its KEEP_CONTENT), so a name a DOMPurify upgrade adds
-  // is refused until it is listed. The first group of each list is what marked writes (but img,
-  // input and the attributes only they carry); every other name is reviewed, with why it may stay, in ui-markdown-attributes.test.cjs
-  // (KEPT_UNWRITTEN_TAGS, KEPT_ATTRIBUTES). Left off on purpose, though marked writes two of them
-  // or DOMPurify's html profile knows them: img, the media elements and the background attribute
-  // request their URLs at load, with no user action; input (marked's task-list box), button,
-  // dialog and the other form controls dress as the application's own controls; the hidden,
-  // popover and open attributes and their popover targets hide text or take an element out of its
-  // fragment's box; color and bgcolor paint text in the page's own background colour; rp, canvas,
-  // meter, progress and template hold text the browser never shows; marquee and font; small, and
-  // ruby with its annotation rt (half its parent's size), which the browser draws smaller than
-  // their parent, so a nested run shrinks a sentence out of sight (the stylesheet floors code, h5,
-  // h6, sup and sub instead); big, which the browser draws larger than its parent, so a nested run blows a sentence up
-  // to the browser's largest size (60 deep drew text 10,000px high); nobr, whose line never wraps,
-  // so a finding card cuts it off; role (an alert, a dialog or a button to assistive technology),
-  // inert (hidden from assistive technology and from find in page) and tabindex (a place in the
-  // page's focus order ahead of its controls); size, height, width and border, because an hr, a
-  // table or a cell made millions of pixels tall or wide pushes everything after it out of reach;
-  // style and srcset; for and headers, and every aria-* (ALLOW_ARIA_ATTR), which name an element
-  // by its id as written, so a label for a page control would act on it when clicked; and every
-  // data-* (ALLOW_DATA_ATTR), since the page's scripts select by [data-view], [data-go-view] and
-  // [data-tip]; and name, which on details makes an exclusive group, where opening one closes the
-  // others of the same name, so text could fold another section away; the landmarks header,
-  // footer, main, nav, aside, search and section, which carry the page's own structure to
-  // assistive technology (a banner, a navigation or a main region inside a report, as role would)
-  // and meet the bare nav and main rules of styles.css (the sidebar's flex column, the page's
-  // padding); and the form group fieldset with its legend, label and output, which outside a form
-  // has no rendering of its own but a fieldset's frame, and a fieldset lays out as two boxes;
-  // area and map, which work only through an img usemap (img is not kept), so they render
-  // nothing of their own and an area's href is a link no reader can reach; and every attribute
-  // that acts only on an element not kept (alt, src, checked and disabled, which marked writes
-  // only on img and input; those of the form controls, media, button, font, track, script, link
-  // and area) or only in a shadow tree or an editable element, which a fragment can make
-  // neither; and bdo, whose one use is a bidi override that draws the characters of a run in
-  // reverse, so a path or a finding id reads backwards (dir, which sets the direction of a
-  // passage an honest right-to-left report needs, stays: it reverses no left-to-right run).
-  // A removed element's text stays, except a template's, an audio's and a video's,
-  // which DOMPurify drops with them and the browser never showed.
+  // What untrusted Markdown may keep. DOMPurify removes every element and attribute not named
+  // here, and an element's text stays (KEEP_CONTENT), so a name a DOMPurify upgrade adds is refused
+  // until it is listed. The first group of each list is what marked writes on an element that
+  // stays; every other name is reviewed, with why it may stay, in ui-markdown-attributes.test.cjs
+  // (KEPT_UNWRITTEN_TAGS, KEPT_ATTRIBUTES), whose rows (NARROWED_ROWS, SURVIVOR_*_ROWS,
+  // SIZING_ROWS) and the rendering proof's hold the measures. Left off on purpose:
+  // - img, the media elements, background, src and srcset: request their URL at load, unasked.
+  // - input (marked's task-list box), button, dialog and the other form controls: dress as the
+  //   application's own controls.
+  // - hidden, popover, open and the popover targets: hide text or take it out of its box.
+  // - color, bgcolor, font and marquee: paint text in the page's own background colour, or move it.
+  // - rp, canvas, meter, progress and template: hold text the browser never shows.
+  // - small, ruby with its rt, and big: drawn smaller or larger than their parent, so a nested run
+  //   shrinks a sentence out of sight or blows it up (styles.css floors code, h5, h6, sup and sub).
+  // - nobr: its line never wraps, so a finding card cuts it off.
+  // - role, inert and tabindex: an alert or a control to assistive technology, hidden from it and
+  //   from find in page, or a place in the focus order ahead of the page's controls.
+  // - size, height, width and border: a rule or a table millions of pixels tall or wide pushes
+  //   everything after it out of reach.
+  // - style; for, headers and every aria-*, which name an element by its id as written; every
+  //   data-*, since the page's scripts select by [data-view], [data-go-view] and [data-tip].
+  // - name: on details it makes an exclusive group, so text could fold another section away.
+  // - the landmarks header, footer, main, nav, aside, search and section: they carry the page's
+  //   own structure to assistive technology, and meet the bare nav and main rules of styles.css.
+  // - the form group fieldset, legend, label and output: no rendering of its own outside a form.
+  // - area and map: they work only through an img usemap, so an area's href is a link no reader
+  //   can reach.
+  // - every attribute that acts only on an element not kept (alt, src, checked, disabled, and
+  //   those of the form controls, media, button, font, track, script, link and area), or only in
+  //   a shadow tree or an editable element, which a fragment can make neither.
+  // - bdo: its one use is a bidi override, which draws a path or a finding id backwards. dir, which
+  //   an honest right-to-left report needs, stays.
+  // A removed element's text stays, except a template's, an audio's and a video's, which DOMPurify
+  // drops with them and the browser never showed.
   const MARKDOWN_TAGS = Object.freeze([
     ...['a', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
     ...['hr', 'li', 'ol', 'p', 'pre', 'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr'],
     ...['ul'],
-    ...['abbr', 'acronym', 'address', 'article', 'b', 'bdi', 'blink', 'body'],
+    // DOMPurify's walk root: leaving it off sends every call through _sanitizeDisallowedNode's
+    // clone-the-root branch.
+    ...['body'],
+    ...['abbr', 'acronym', 'address', 'article', 'b', 'bdi', 'blink'],
     ...['caption', 'center', 'cite', 'col', 'colgroup', 'content', 'data', 'dd', 'decorator'],
     ...['dfn', 'dir', 'div', 'dl', 'dt', 'element', 'figcaption', 'figure', 'head', 'hgroup'],
     ...['html', 'i', 'ins', 'kbd', 'mark', 'menu', 'menuitem', 'picture', 'q', 's'],
@@ -155,11 +153,11 @@
     ...['sup', 'sub'],
   ]);
   const MARKDOWN_ATTRIBUTES = Object.freeze([
-    ...['align', 'class', 'href', 'start', 'title', 'type'],
+    ...['align', 'class', 'href', 'start', 'title'],
     ...['cellpadding', 'cellspacing', 'cite', 'clear', 'colspan', 'datetime', 'dir'],
     ...['download', 'draggable', 'hreflang', 'id', 'lang', 'noshade', 'nowrap', 'pubdate'],
     ...['radiogroup', 'rel', 'rev', 'reversed', 'rowspan', 'scope', 'span', 'summary'],
-    ...['translate', 'valign', 'value', 'xmlns'],
+    ...['translate', 'type', 'valign', 'value', 'xmlns'],
   ]);
 
   // The one sentence written when Markdown cannot be rendered: never the text, never the error's

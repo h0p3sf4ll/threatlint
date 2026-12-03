@@ -356,7 +356,10 @@ returns the parser's normalized href or `''`, and builds nothing.
   with no `USE_PROFILES` (a profile would override the lists) and
   `ALLOW_ARIA_ATTR` and `ALLOW_DATA_ATTR` false (DOMPurify checks both
   before the lists and defaults them to true). A name a DOMPurify upgrade
-  adds is refused until it is listed.
+  adds is refused until it is listed. `body` stays on the list although no
+  fragment keeps one: it is DOMPurify's walk root, and a root that is not
+  allowed sends every call through the branch that deep-clones its
+  children.
 - A collapsible section (`details` and `summary`) is kept and always shown
   open: the kernel's last pass sets `open` on every `details`, whatever the
   text wrote (`open` itself is not on the list, and no element keeps a
@@ -445,8 +448,11 @@ returns the parser's normalized href or `''`, and builds nothing.
   needs and which reverses no left-to-right run, stays. Their text stays.
   No attribute stays that acts only on an element Markdown does not keep
   (`alt`, `src`, the form, media and script attributes) or only in a shadow
-  tree or an editable element: 33 attributes remain, each reviewed in
-  `KEPT_ATTRIBUTES`. The elements a reader would see go (`ins`, `u`, `s`,
+  tree or an editable element: 33 attributes remain, the 5 marked writes
+  on an element that stays (`align`, `class`, `href`, `start`, `title`)
+  and 28 reviewed in `KEPT_ATTRIBUTES` (`type` among them: marked writes it
+  only on its task-list box, so on raw `ol`, `ul` and `li` it is reviewed
+  like any other). The elements a reader would see go (`ins`, `u`, `s`,
   `mark`, `abbr`, `dl`, `caption` and the like) stay until the owner
   decides.
 - Markdown that cannot be rendered is shown as plain text. When marked,
