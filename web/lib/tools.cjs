@@ -455,6 +455,31 @@ async function globTool(root, input) {
   return matches.slice(0, 1000).join('\n') || '(no matches within the 20,000-file inventory limit)';
 }
 
+/**
+ * One argument of a Windows command line, always in double quotes: a backslash stays literal except
+ * before a double quote, so those are doubled, and a double quote is written \" (the rules of
+ * CommandLineToArgvW and the C runtime).
+ */
+const quoteWindowsArgument = arg =>
+  `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
+
+/**
+ * Every program the tools start, started the same way. On Windows a program reads its own command
+ * line, and an MSYS2 or Cygwin build (Git for Windows' cat, grep, sort and the rest) strips single
+ * quotes, expands braces, wildcards and a leading ~, and reads more arguments from the file a word
+ * starting with @ names, in every word libuv leaves without quotes ('..'/x reads ../x). Inside
+ * double quotes it reads every character as written, as a native program does, so every argument
+ * is quoted here and execFile passes the line verbatim: the program reads the word the checks read.
+ * Elsewhere the arguments are passed as they are.
+ */
+function startProgram(program, args, options) {
+  if (process.platform !== 'win32') return execFileAsync(program, args, options);
+  return execFileAsync(program, args.map(quoteWindowsArgument), {
+    ...options,
+    windowsVerbatimArguments: true,
+  });
+}
+
 // Git ships the same bounded native regex search on Windows and POSIX; no standalone grep is required.
 // Run fixed-size batches one after another so output stays bounded and ordered.
 async function grepBatches(root, flags, pattern, files, index = 0, result = '') {
@@ -483,7 +508,7 @@ async function grepBatches(root, flags, pattern, files, index = 0, result = '') 
         .slice(index, index + GREP_BATCH)
         .map(file => path.relative(root, file).split(path.sep).join('/')),
     ];
-    ({ stdout } = await execFileAsync('git', args, {
+    ({ stdout } = await startProgram('git', args, {
       cwd: root,
       timeout: 10_000,
       maxBuffer: 1024 * 1024,
@@ -570,7 +595,7 @@ async function bashTool(root, input) {
     GIT_CONFIG_GLOBAL: osNull(),
     RG_CONFIG_PATH: '',
   });
-  const { stdout, stderr } = await execFileAsync(parsed.program, args, {
+  const { stdout, stderr } = await startProgram(parsed.program, args, {
     cwd: root,
     env,
     timeout: 30_000,

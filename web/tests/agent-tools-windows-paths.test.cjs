@@ -15,6 +15,7 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { readWindowsArgument, startedArguments } = require('./helpers/windows-command-line.cjs');
 
 const WINDOWS = process.platform === 'win32';
 
@@ -25,7 +26,7 @@ function loadToolsWithFakeExecFile() {
   const calls = [];
   delete require.cache[modulePath];
   childProcess.execFile = (file, args, options, callback) => {
-    calls.push({ file, args, options });
+    calls.push({ file, args: startedArguments(args, options), raw: args, options });
     process.nextTick(() => callback(null, { stdout: 'fake-output\n', stderr: '' }));
   };
   try {
@@ -141,6 +142,92 @@ async function withRecordedFileSystem(repo, fn) {
     Object.assign(fs, originals);
   }
 }
+
+describe('Feature: a started program reads each argument as the checks read it', () => {
+  // An MSYS2 or Cygwin build (Git for Windows' cat, grep, head, sort) reads its own command line:
+  // in a word left without quotes it strips single quotes ('..'/x reads ../x), expands braces,
+  // wildcards and a leading ~ (~/.ssh/id_rsa reads the home folder), and reads more arguments from
+  // the file that a word starting with @ names. Inside double quotes it reads each character.
+  const REWRITTEN = [
+    `cat "'..'/x"`,
+    `cat "src/'..'/'..'/x"`,
+    `cat "'//host.invalid/share/x'"`,
+    "cat '{..,q}/../x'",
+    "head -n 5 '{..,q}/{..,q}/../../x'",
+    "cat '~/.ssh/id_rsa'",
+    "cat '@//host.invalid/share/x'",
+    "cat '@src/a.js'",
+    "cat 'src/*.js'",
+    // Quotes, backslashes, spaces and an empty word read back exactly.
+    String.raw`grep '"name": "a\\b"' src/a.js`,
+    String.raw`grep 'a\"b' src/a.js`,
+    String.raw`grep 'trailing\' src/a.js`,
+    String.raw`grep -e '' -e 'src\a.js' src/a.js`,
+  ];
+
+  it(
+    'Scenario: Given words an MSYS2 program would rewrite when Bash runs on Windows then every ' +
+      'argument reaches the program in double quotes on a verbatim command line',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('only a Windows program reads its own command line; the POSIX row is below');
+        return;
+      }
+      const { repo } = fixture(t);
+      for (const command of REWRITTEN) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        const { result } = await withRecordedFileSystem(repo, () =>
+          tools.executeTool('Bash', { command }, repo),
+        );
+        assert.equal(result, 'fake-output\n', command);
+        const [call] = calls;
+        assert.equal(call.options.windowsVerbatimArguments, true, command);
+        assert.ok(
+          call.raw.every(arg => arg.startsWith('"') && arg.endsWith('"')),
+          command,
+        );
+        assert.deepEqual(call.raw.map(readWindowsArgument), tools.parseReadCommand(command).args);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a Grep pattern an MSYS2 program would rewrite when the Grep tool runs on ' +
+      'Windows then git receives every argument in double quotes on a verbatim command line',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('only a Windows program reads its own command line; the POSIX row is below');
+        return;
+      }
+      const { repo } = fixture(t);
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      await tools.executeTool('Grep', { pattern: "{..,q}'*'", path: 'src' }, repo);
+      const [call] = calls;
+      assert.equal(call.file, 'git');
+      assert.equal(call.options.windowsVerbatimArguments, true);
+      assert.ok(call.raw.every(arg => arg.startsWith('"') && arg.endsWith('"')));
+      assert.deepEqual(call.args.slice(-4), ['-e', "{..,q}'*'", '--', 'src/a.js']);
+    },
+  );
+
+  it(
+    'Scenario: Given the same words when Bash runs on Linux or macOS then the arguments are ' +
+      'passed as they are, with no Windows command-line option',
+    async t => {
+      if (WINDOWS) {
+        t.skip('POSIX programs receive an argument vector; the Windows rows are above');
+        return;
+      }
+      const { repo } = fixture(t);
+      for (const command of REWRITTEN) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n');
+        assert.equal(calls[0].options.windowsVerbatimArguments, undefined, command);
+        assert.deepEqual(calls[0].raw, tools.parseReadCommand(command).args, command);
+      }
+    },
+  );
+});
 
 const OUTSIDE_REPOSITORY = 'Tool error: Command path is outside the repository';
 // The pure reading takes the root as text only; this made-up root is never looked up.

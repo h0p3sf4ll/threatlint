@@ -6,6 +6,7 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { startedArguments } = require('./helpers/windows-command-line.cjs');
 
 /**
  * A private copy of tools.cjs whose execFile records each call and answers with `stdout`, so no git
@@ -17,7 +18,7 @@ function loadTools(stdout = 'fake-output\n') {
   const calls = [];
   delete require.cache[modulePath];
   childProcess.execFile = (file, args, options, callback) => {
-    calls.push({ file, args, options });
+    calls.push({ file, args: startedArguments(args, options), options });
     setImmediate(() => callback(null, { stdout, stderr: '' }));
   };
   try {
