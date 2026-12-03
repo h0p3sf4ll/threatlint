@@ -388,6 +388,59 @@ describe('Feature: Bash uniq never writes a file', () => {
   );
 });
 
+describe('Feature: a wildcard in a Bash operand is a literal name, checked like any path', () => {
+  // execFile expands nothing, so 'x*' reaches the program as that name, which a POSIX repository
+  // can give to a folder or a link.
+  it(
+    'Scenario: Given a wildcard operand that leaves the repository on its text when Bash runs ' +
+      'then it is refused before any process starts',
+    async t => {
+      const { repo, secret } = fixture(t);
+      const commands = [
+        "cat 'x*/../../outside/secret.txt'",
+        "head '*/../../outside/secret.txt'",
+        `cat "${secret.replace(/secret/, 'secr*')}"`,
+        "sort '--random-source=../outside/*' src/a.js",
+        "cat '../outside/*'",
+      ];
+      await assertRefusedUnstarted(repo, commands, OUTSIDE_REPOSITORY);
+    },
+  );
+
+  it(
+    'Scenario: Given a link named k* to an outside file when Bash cats it then it is refused ' +
+      'before any process starts',
+    async t => {
+      if (process.platform === 'win32') {
+        t.skip('Windows allows no * in a file name; the text rows above cover the check there');
+        return;
+      }
+      const { repo, secret } = fixture(t);
+      fs.symlinkSync(secret, path.join(repo, 'k*'));
+      fs.mkdirSync(path.join(repo, 'x*'));
+      await assertRefusedUnstarted(
+        repo,
+        ["cat 'k*'", "head -n 1 'k*'"],
+        'Tool error: Command path escapes through a symlink',
+      );
+      await assertRefusedUnstarted(repo, ["cat 'x*/../../outside/secret.txt'"], OUTSIDE_REPOSITORY);
+    },
+  );
+
+  it(
+    'Scenario: Given a wildcard pattern anchored at the root of the disk when Bash runs then it ' +
+      'is refused, as the same pattern without a wildcard already was',
+    async t => {
+      const { repo } = fixture(t);
+      await assertRefusedUnstarted(
+        repo,
+        ["rg -g '/src/a.js' visible", "rg -g '/src/*.js' visible"],
+        OUTSIDE_REPOSITORY,
+      );
+    },
+  );
+});
+
 describe('Feature: tool child processes get a minimal environment', () => {
   const PARENT_HOME = path.join(os.tmpdir(), 'threatlint-pin-parent-home');
 

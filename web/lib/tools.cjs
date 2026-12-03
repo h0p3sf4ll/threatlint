@@ -169,9 +169,8 @@ function pathOperands(arg) {
 
 function verifyCommandPaths(repoPath, program, args) {
   // Check explicit path-shaped arguments, including non-existent destinations, against symlinks.
-  const candidates = args
-    .flatMap(pathOperands)
-    .filter(arg => arg && !arg.includes('*') && looksLikePath(repoPath, arg));
+  // A wildcard is checked too: execFile expands nothing, so a quoted 'k*' is that literal name.
+  const candidates = args.flatMap(pathOperands).filter(arg => arg && looksLikePath(repoPath, arg));
   for (const arg of candidates) {
     const resolved = path.resolve(repoPath, arg);
     if (!inside(repoPath, resolved)) throw new Error('Command path is outside the repository');
