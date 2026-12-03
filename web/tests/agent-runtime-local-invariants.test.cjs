@@ -601,6 +601,43 @@ describe('Feature: Bash never follows links while it walks a folder', () => {
   );
 
   it(
+    'Scenario: Given rg -L inside a short cluster when Bash runs then it is refused before any ' +
+      'process starts',
+    async t => {
+      const { repo } = fixture(t);
+      await assertRefusedUnstarted(
+        repo,
+        [
+          'rg -L secret .',
+          'rg -nL secret .',
+          'rg -iL secret .',
+          'rg -Li secret .',
+          'rg -uL secret .',
+          'rg -nwL secret src',
+          'rg --follow secret .',
+        ],
+        NOT_PERMITTED,
+      );
+    },
+  );
+
+  it('Scenario: Given an L that is the value of an rg option when Bash runs then rg starts', async t => {
+    const { repo } = fixture(t);
+    for (const command of [
+      'rg -eL src',
+      'rg -e L src',
+      "rg -g 'L*' visible .",
+      "rg -n '-gL*' visible .",
+      'rg -tjs -n visible src',
+      'rg -n visible src',
+    ]) {
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n', command);
+      assert.equal(calls.length, 1, command);
+    }
+  });
+
+  it(
     'Scenario: Given a link inside the repository to an outside folder when Bash runs ls with an ' +
       'L in a short cluster then it is refused before any process starts',
     async t => {

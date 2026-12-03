@@ -140,7 +140,14 @@ const PROGRAM_DENY = {
       operands.slice(1).some(arg => arg !== '-')
     );
   },
-  rg: rest => rest.some(arg => /^(?:--(?:pre|hostname-bin)|--no-ignore|--follow|-L$)/.test(arg)),
+  // rg -L follows links in a short cluster too; -A, -B, -C, -E, -M, -T, -d, -e, -f, -g, -j, -m, -r
+  // and -t take the rest of a cluster as their value ("rg -eL" searches for L).
+  rg: rest =>
+    rest.some(
+      arg =>
+        /^(?:--(?:pre|hostname-bin)|--no-ignore|--follow|-L$)/.test(arg) ||
+        clusterHas(arg, 'L', 'ABCEMTdefgjmrt'),
+    ),
   // grep -R and every abbreviation of --dereference-recursive follow links, and so does BSD grep's
   // -S (macOS); -e, -f, -m, -A, -B, -C, -d and -D take the rest of a cluster as their value.
   grep: rest =>
