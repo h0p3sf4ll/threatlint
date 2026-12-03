@@ -861,7 +861,7 @@ def test_given_the_command_files_when_hashed_then_each_matches_the_command_golde
             "about": "sha256 and size of every slash-command file a model reads.",
             "files": actual,
         }
-        COMMAND_GOLDENS.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+        COMMAND_GOLDENS.write_bytes((json.dumps(document, indent=2) + "\n").encode("utf-8"))
     recorded = json.loads(COMMAND_GOLDENS.read_text(encoding="utf-8"))["files"]
     assert sorted(recorded) == sorted(actual), "a command file was added or removed"
     changed = [name for name in recorded if recorded[name] != actual[name]]
