@@ -149,13 +149,15 @@ function windowsReading(root, word) {
 function safeResolvePath(repoPath, filePath) {
   if (typeof filePath !== 'string' || !filePath || filePath.includes('\0')) return null;
   // On Windows a share, namespace or device path is refused on its text, before realpath could
-  // open it, unless it names a place inside the root (a repository kept on a share).
-  if (
-    process.platform === 'win32' &&
-    windowsReading(repoPath, filePath) === null &&
-    !inside(path.resolve(repoPath), path.resolve(repoPath, filePath))
-  )
-    return null;
+  // open it. A share path that names a place inside the root is the repository's own (one kept on
+  // a share), refused only when the rest of it names a device, as agent_tools.py
+  // _windows_refused_path reads it.
+  if (process.platform === 'win32' && windowsReading(repoPath, filePath) === null) {
+    const base = path.resolve(repoPath);
+    const full = path.resolve(base, filePath);
+    if (!inside(base, full) || windowsReading(base, path.relative(base, full)) === null)
+      return null;
+  }
   try {
     const root = fs.realpathSync(repoPath);
     const resolved = fs.realpathSync(path.resolve(root, filePath));

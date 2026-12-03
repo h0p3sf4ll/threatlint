@@ -398,6 +398,11 @@ describe('Feature: on Windows Read, Grep and evidence checks refuse a share path
     '//host.invalid/share/x',
     String.raw`\\?\UNC\host.invalid\share\x`,
     String.raw`\\.\pipe\x`,
+    // A device path inside the root is refused on its text too (agent_tools.py does the same).
+    'NUL',
+    String.raw`src\con`,
+    'COM1.txt',
+    'src/nul.txt',
   ];
 
   it(
@@ -459,6 +464,11 @@ describe('Feature: on Windows Read, Grep and evidence checks refuse a share path
           String.raw`\\server.invalid\share\repo\src\a.js`,
         );
         assert.equal(tools.safeResolvePath(root, 'src/a.js'), path.resolve(root, 'src/a.js'));
+        // The rest of a share path inside the root still may not name a device.
+        assert.equal(
+          tools.safeResolvePath(root, String.raw`\\server.invalid\share\repo\src\NUL`),
+          null,
+        );
       } finally {
         fs.realpathSync = original;
       }
