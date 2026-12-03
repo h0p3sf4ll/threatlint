@@ -1220,6 +1220,26 @@ def test_given_the_copilot_threat_delta_when_read_then_a_prior_finding_has_the_r
     assert rating_lines(block) == rating_lines(role_block)
 
 
+# Sign-off item POS-17: the Copilot fix verifier rates Confidence on the product's one scale.
+def test_given_the_copilot_fix_verifier_when_read_then_confidence_uses_the_one_scale():
+    copilot = copilot_copy("appsec-verify-fix")
+    assert re.findall(r"(?m)^\*\*Confidence\*\*: (.+)$", copilot) == [
+        "CONFIRMED / PLAUSIBLE / THEORETICAL"
+    ]
+    assert "**Confidence**: HIGH / MEDIUM / LOW" not in copilot
+
+
+# Sign-off item POS-19: a Copilot compliance finding carries a Confidence between its Severity and
+# its Evidence.
+def test_given_the_copilot_compliance_checker_when_read_then_a_finding_has_a_confidence_line():
+    copilot = copilot_copy("appsec-compliance-checker")
+    assert (
+        "**Severity**: CRITICAL / HIGH / MEDIUM / LOW\n"
+        "**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL\n"
+        "**Evidence**:"
+    ) in copilot
+
+
 def test_given_a_threat_delta_finding_in_its_template_when_summarised_then_its_ratings_are_read():
     page = one_pager.summary(threat_delta_report("DELTA-001", "REGRESSED", "HIGH", "CONFIRMED"))
     assert page["id"] == "DELTA-001"
