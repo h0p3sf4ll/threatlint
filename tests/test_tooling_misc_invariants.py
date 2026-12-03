@@ -596,8 +596,8 @@ def _site_parts():
 def test_given_a_server_that_does_not_serve_the_app_when_read_then_no_directive_compresses(
     name, part
 ):
-    text = (NGINX / name).read_text(encoding="utf-8")
-    directives = _nginx_directives(_site_parts()[part] if part else text)
+    text = _site_parts()[part] if part else (NGINX / name).read_text(encoding="utf-8")
+    directives = _nginx_directives(text)
 
     assert directives
     assert not [d for d, _ in directives if d.startswith("gzip")]
@@ -696,23 +696,26 @@ def test_given_the_pages_static_types_when_compared_then_every_text_type_is_in_g
     assert not ALREADY_COMPRESSED & set(gzip_types)
 
 
-# The site file's directives in order, compression aside: the HTTP redirect and ACME server, then the TLS
-# server with the WebSocket upgrade and unbuffered proxying.
+# The site file's directives in order with their arguments, compression aside: what precedes the TLS
+# server (the WebSocket upgrade map, the log format, and the HTTP server with the ACME root and the
+# redirect target), then the TLS server with the WebSocket upgrade and unbuffered proxying. "default"
+# and "''" are the two entries of the map block. Arguments are joined with single spaces.
 SITE_DIRECTIVES = [
-    "map",
-    "default",
-    "''",
-    "log_format",
+    "map $http_upgrade $threatlint_connection",
+    "default upgrade",
+    "'' close",
+    "log_format threatlint_web '$remote_addr [$time_local] \"$request_method $uri $server_protocol\" ' "
+    "'$status $body_bytes_sent \"$http_user_agent\"'",
     "server",
-    "listen",
-    "listen",
-    "server_name",
-    "location",
-    "root",
-    "default_type",
-    "try_files",
-    "location",
-    "return",
+    "listen 80",
+    "listen [::]:80",
+    "server_name app.threatlint.dev",
+    "location ^~ /.well-known/acme-challenge/",
+    "root /var/www/letsencrypt",
+    "default_type text/plain",
+    "try_files $uri =404",
+    "location /",
+    "return 301 https://app.threatlint.dev$request_uri",
     "server",
 ]
 TLS_DIRECTIVES = [
@@ -747,7 +750,7 @@ def test_given_the_site_file_when_compression_is_set_aside_then_every_directive_
         if not d.startswith("gzip")
     ]
 
-    assert [d for d, _ in kept] == SITE_DIRECTIVES + [line.split()[0] for line in TLS_DIRECTIVES]
+    assert [" ".join([d, *args]) for d, args in kept] == SITE_DIRECTIVES + TLS_DIRECTIVES
     assert tls == TLS_DIRECTIVES
 
 
