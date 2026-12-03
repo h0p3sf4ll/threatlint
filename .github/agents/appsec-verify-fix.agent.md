@@ -54,7 +54,7 @@ Begin with the document header:
 
 **[Finding ID]**: REMEDIATED / PARTIALLY FIXED / STILL PRESENT / REGRESSED
 
-**Confidence**: HIGH / MEDIUM / LOW
+**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL
 
 ---
 
