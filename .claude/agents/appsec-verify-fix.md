@@ -135,7 +135,7 @@ Result: [No matches / N matches found — list them]
 
 **Edge cases verified**: [List checked: null input, empty string, type confusion, encoding bypass, etc.]
 
-**Confidence**: HIGH / MEDIUM / LOW
+**Coverage**: HIGH / MEDIUM / LOW
 - HIGH: fix verified at all code paths, grep returned no matches
 - MEDIUM: fix verified at primary path; grep scope limited; full coverage uncertain
 - LOW: fix verified at one instance; scope of equivalent patterns not fully searchable

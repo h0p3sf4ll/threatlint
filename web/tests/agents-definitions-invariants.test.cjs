@@ -310,7 +310,7 @@ describe('Feature: the report shapes agents prescribe are the shapes the Workben
     'appsec-xshell-detector': [true, true],
     'appsec-compliance-checker': [true, false],
     'appsec-red-team': [false, true],
-    'appsec-verify-fix': [false, true],
+    'appsec-verify-fix': [false, false],
   };
   it(
     'Scenario: Given each composed prompt, when the parsed labels are looked up, then exactly the ' +
@@ -465,18 +465,18 @@ describe('Feature: the report shapes agents prescribe are the shapes the Workben
     },
   );
 
-  // Defect, pinned as it is today: verify-fix rates confidence HIGH / MEDIUM / LOW, which is not
-  // the CONFIRMED / PLAUSIBLE / THEORETICAL scale the parser reads.
+  // verify-fix names its HIGH / MEDIUM / LOW scale "Coverage", so it is never read as confidence.
   it(
-    'Scenario: Given a verify-fix verdict with its own confidence scale, when parsed, then the ' +
-      'verdict is read but the confidence is UNSPECIFIED',
+    'Scenario: Given a verify-fix verdict with its coverage scale, when parsed, then the ' +
+      'verdict is read and the coverage is not taken for a confidence',
     () => {
       const role = roleText('appsec-verify-fix');
-      assert.match(role, /^\*\*Confidence\*\*: HIGH \/ MEDIUM \/ LOW$/m);
+      assert.match(role, /^\*\*Coverage\*\*: HIGH \/ MEDIUM \/ LOW$/m);
+      assert.doesNotMatch(role, /^\*\*Confidence\*\*: HIGH \/ MEDIUM \/ LOW$/m);
       const report = findingReport('#### [VF-001] — SQL injection in search', [
         '**Verdict**: REMEDIATED',
         '**Severity**: HIGH',
-        '**Confidence**: HIGH',
+        '**Coverage**: HIGH',
         '**Fix confirmed at**: `db/queries.js:47`',
       ]);
       const [finding] = parseReport(report, 'appsec-verify-fix').findings;
