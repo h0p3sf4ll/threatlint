@@ -28,6 +28,7 @@ Run the checks that match your change (details in [docs/development.md](docs/dev
 python3 -m pytest -q                # Python package and agents
 npm --prefix web test               # Workbench
 npm --prefix web run docs:mcp:check # MCP tool reference
+python3 scripts/agent_mirrors.py --check # agent, command, skill and script mirrors
 ```
 
 The Workbench tests run under two guards, one refusing any connection or lookup off this machine and one refusing any program a test should not start, and the npm scripts load both for you; to run one test file under them, preload both yourself, from the repository root: `node --require ./web/tests/helpers/no-network.cjs --require ./web/tests/helpers/no-child-process.cjs --test web/tests/<name>.test.cjs` (see "Run the checks that match your change" in docs/development.md).
@@ -121,6 +122,17 @@ THREATLINT_UPDATE_PROMPT_GOLDENS=1 node web/scripts/prompt-surfaces.cjs --write-
 ```
 
 A new agent appears as a case on every per-agent surface; a new composing surface is one row in a renderer's surface table. `KNOWN_DRIFTS` in each renderer names the surfaces whose composition differs today (the CI runner without the package, the Teams bot): a golden pins them as they are and is not an approval. `CI_ENTRYPOINTS` in `scripts/prompt_surfaces.py` lists every CI job that runs `appsec_api.py` and which composition it sends; its test fails until a new job is added there.
+
+## Change an agent, command, skill stub or packaged script
+
+The canonical text lives in `src/threatlint/data`: the agents, commands and skills, `agent-skills.json` (each agent's skills, in order) and the scripts under `data/scripts`. The copies this checkout carries for assistants and CI jobs (`.claude/agents`, `.claude/commands`, `.claude/scripts`, `.agents/skills`, `.codex/agents`, `.codex/skills`, `.github/agents`, `.github/skills` and `.github/scripts`) are written by `scripts/agent_mirrors.py`. Edit only the canonical file (for a skill stub, the hand-written one under `.claude/skills`), run the generator, and commit what it writes:
+
+```bash
+python3 scripts/agent_mirrors.py           # rewrite every mirror that is missing or differs
+python3 scripts/agent_mirrors.py --check   # write nothing; list every file that differs
+```
+
+The check runs in `tests/test_agent_mirrors.py` and as its own CI step next to the MCP documentation check. The generator never deletes a file: it reports an unexpected one for you to remove. Files that follow no rule are named, each with its reason, in the generator's tables, and you edit them by hand: `HAND_MAINTAINED` lists the 14 independently written Copilot copies and the fp-reviewer Codex agent and skill, and `UNGENERATED_ALLOWED` lists the eight stale `.agents/skills/source-command-*` stubs. A new agent stops the generator until you classify its Copilot copy: add it to `COPILOT_GENERATED` (the copy then gets the read, search and execute tools) or write the copy yourself and list it in `HAND_MAINTAINED`. A new packaged script stops it until you list it in `GITHUB_SCRIPT_MIRRORS` or `CLAUDE_SCRIPT_MIRRORS`. The generator does not touch the rest of what a new agent needs: its registry entries, the agent counts the tests pin (`tests/test_agent_mirrors.py`, `tests/test_agents_definitions_invariants.py`), and the Copilot tables pinned there (`COPILOT_EXECUTE`, `COPILOT_PERMITTED`).
 
 ## Pull requests
 

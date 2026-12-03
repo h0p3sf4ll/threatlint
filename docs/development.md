@@ -309,7 +309,9 @@ browser, live-provider and native-desktop coverage.
 | GitHub/Azure integrations | [.github/](../.github/) · [azure-pipelines/](../azure-pipelines/) |
 
 Edit agent customizations deliberately: update their canonical definitions and
-check client mirrors and skill registration together. The
+skill registration together, then regenerate the client mirrors with
+`python3 scripts/agent_mirrors.py` (CONTRIBUTING.md, "Change an agent, command,
+skill stub or packaged script"). The
 [agent guide](agents.md) explains the user-facing contracts.
 
 ## Workbench front-end events

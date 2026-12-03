@@ -67,7 +67,7 @@ tests and actual runner configuration determine what a particular entry point en
 | Boundary | Responsibility | Implementation |
 | --- | --- | --- |
 | Canonical contracts | Specialist protocols, shared methods, domain skills | [agents](../src/threatlint/data/agents/), [skills](../src/threatlint/data/skills/), [registry](../src/threatlint/data/agent-skills.json), [contracts](../src/threatlint/data/agent-contracts.json) |
-| Native bundles | Client-specific agents, skills, commands, installation | [installation.py](../src/threatlint/installation.py), `.claude/`, `.github/agents/`, `.codex/skills/` |
+| Native bundles | Client-specific agents, skills, commands, installation; this checkout's mirrors, generated from the canonical files | [installation.py](../src/threatlint/installation.py), [agent_mirrors.py](../scripts/agent_mirrors.py), `.claude/`, `.agents/skills/`, `.codex/agents/`, `.codex/skills/`, `.github/agents/`, `.github/skills/` |
 | Python CLI | Parse request, select provider, assemble context, save report | [cli.py](../src/threatlint/cli.py), [run_context.py](../src/threatlint/run_context.py), [skills.py](../src/threatlint/skills.py) |
 | Python provider loops | Stream model output and dispatch tool requests | [agent_runner.py](../src/threatlint/agent_runner.py), [claude_api.py](../src/threatlint/claude_api.py), [responses_api.py](../src/threatlint/responses_api.py) |
 | Independent Python work | Bound explicit CLI scopes and same-turn tool inspection with cancellation draining | [agent_batch.py](../src/threatlint/agent_batch.py), [bounded_work.py](../src/threatlint/bounded_work.py), [inspection_batch.py](../src/threatlint/inspection_batch.py) |
