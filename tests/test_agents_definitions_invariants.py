@@ -562,6 +562,36 @@ def test_given_the_code_reviewer_posture_when_read_then_escalation_names_the_mis
     ) in text
 
 
+def agents_md():
+    return flat((ROOT / "AGENTS.md").read_text(encoding="utf-8"))
+
+
+# Sign-off item POS-07: AGENTS.md follows the chain analyst's rule, so a chain is rated at the
+# combined severity only when every link has evidence.
+def test_given_agents_md_when_read_then_only_evidenced_links_uplift_a_chain():
+    text = agents_md()
+    assert (
+        "- **Chain findings.** A low-severity finding that enables or amplifies another must be "
+        "modeled as a chained attack; rate it at the combined severity only when every link is "
+        "CONFIRMED or PLAUSIBLE with cited evidence; a THEORETICAL link keeps the component "
+        "maximum."
+    ) in text
+    assert "modeled as a chained attack at the combined severity." not in text
+
+
+# Sign-off item POS-08: AGENTS.md keeps an unexplained removed control PLAUSIBLE and names the
+# assumption that is not verified.
+def test_given_agents_md_when_read_then_a_removed_control_names_the_unverified_assumption():
+    text = agents_md()
+    assert (
+        "- When code is removed, investigate whether it was a defensive measure. Treat unexplained "
+        "removal of validation, authentication checks, or rate limiting as PLAUSIBLE until "
+        "verified otherwise, naming the unverified assumption (for example, that no equivalent "
+        "control exists elsewhere)."
+    ) in text
+    assert "as PLAUSIBLE until verified otherwise." not in text
+
+
 @pytest.mark.parametrize("agent", AGENTS)
 def test_given_an_agent_when_composed_then_severity_and_confidence_stay_separate(agent):
     prompt = flat(agent_prompt(agent))
