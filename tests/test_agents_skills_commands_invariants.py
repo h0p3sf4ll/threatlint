@@ -344,6 +344,23 @@ def test_given_the_threat_modeler_when_composed_then_only_evidenced_links_uplift
     assert "Combine them into a single higher-severity finding" not in prompt
 
 
+def test_given_the_deep_threat_model_command_when_read_then_a_category_may_hold_no_findings():
+    body = (COMMANDS / "threat-model-deep.md").read_text(encoding="utf-8")
+    command = _flat(body)
+    assert (
+        "The threat register must include at least one evaluated entry (a finding at its "
+        'evidenced confidence, or the "No findings" line below) for each applicable category:'
+    ) in command
+    assert "even if THEORETICAL or CLEAN" not in command
+    for heading in (
+        "### 2. Control Bypass Analysis",
+        "### 3. Attack Chain Construction",
+        "### 4. Coverage Breadth Requirements",
+        "### 6. Runtime Blindspot Inventory",
+    ):
+        assert re.search(rf"(?m)^{re.escape(heading)}$", body), heading
+
+
 def test_given_the_xshell_detector_when_composed_then_lines_without_a_fix_stay_findings():
     prompt = _prompt("appsec-xshell-detector")
     assert "Impacted lines with no fix are still findings." in prompt

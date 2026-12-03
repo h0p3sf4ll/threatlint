@@ -37,7 +37,7 @@ For **every defensive control** discovered in the codebase:
 - Show the full kill chain: initial foothold → privilege escalation → lateral movement → data access or persistence.
 
 ### 4. Coverage Breadth Requirements
-The threat register must include at least one evaluated finding (even if THEORETICAL or CLEAN) for each applicable category: injection, authentication, authorization, secrets/credentials, cryptography, error handling/info disclosure, CI/CD/supply chain, infrastructure/configuration.
+The threat register must include at least one evaluated entry (a finding at its evidenced confidence, or the "No findings" line below) for each applicable category: injection, authentication, authorization, secrets/credentials, cryptography, error handling/info disclosure, CI/CD/supply chain, infrastructure/configuration.
 
 If a category has no findings, document explicitly: "No findings — [specific reason tied to the reviewed code]."
 
