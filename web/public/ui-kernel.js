@@ -128,6 +128,8 @@
   // - the form group fieldset, legend, label and output: no rendering of its own outside a form.
   // - area and map: they work only through an img usemap, so an area's href is a link no reader
   //   can reach.
+  // - download: on a kept in-page # link it saves the Workbench's own page under a file name the
+  //   text chooses; no honest report needs it.
   // - every attribute that acts only on an element not kept (alt, src, checked, disabled, and
   //   those of the form controls, media, button, font, track, script, link and area), or only in
   //   a shadow tree or an editable element, which a fragment can make neither.
@@ -158,7 +160,7 @@
   const MARKDOWN_ATTRIBUTES = Object.freeze([
     ...['align', 'class', 'href', 'start', 'title'],
     ...['cellpadding', 'cellspacing', 'cite', 'clear', 'colspan', 'datetime', 'dir'],
-    ...['download', 'draggable', 'hreflang', 'id', 'lang', 'noshade', 'nowrap', 'pubdate'],
+    ...['draggable', 'hreflang', 'id', 'lang', 'noshade', 'nowrap', 'pubdate'],
     ...['radiogroup', 'rel', 'rev', 'reversed', 'rowspan', 'scope', 'span', 'summary'],
     ...['translate', 'type', 'valign', 'value', 'xmlns'],
   ]);

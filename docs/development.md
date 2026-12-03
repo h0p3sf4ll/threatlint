@@ -444,10 +444,12 @@ returns the parser's normalized href or `''`, and builds nothing.
   and which reverses no left-to-right run, stays. Their text stays. No
   attribute stays that acts only on an element Markdown does not keep
   (`alt`, `src`, the form, media and script attributes) or only in a shadow
-  tree or an editable element: 33 attributes remain, the 5 marked writes on
-  an element that stays (`align`, `class`, `href`, `start`, `title`) and 28
-  reviewed in `KEPT_ATTRIBUTES` (`type` among them: marked writes it only on
-  its task-list box, so on raw `ol`, `ul` and `li` it is reviewed like any
+  tree or an editable element, nor `download`, which on the report's
+  in-page `#` link saves the Workbench's own page under a file name the
+  text chooses: 32 attributes remain, the 5 marked writes on an element
+  that stays (`align`, `class`, `href`, `start`, `title`) and 27 reviewed
+  in `KEPT_ATTRIBUTES` (`type` among them: marked writes it only on its
+  task-list box, so on raw `ol`, `ul` and `li` it is reviewed like any
   other). The elements a reader would see go (`ins`, `u`, `s`, `mark`,
   `abbr`, `dl`, `caption` and the like) stay until the owner decides.
 - A bidi override character, U+202D (left-to-right) or U+202E

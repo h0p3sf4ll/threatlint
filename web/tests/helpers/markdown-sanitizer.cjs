@@ -365,7 +365,7 @@ const KERNEL_SANITIZE_CONFIG = Object.freeze({
   ALLOWED_ATTR: Object.freeze([
     ...['align', 'class', 'href', 'start', 'title'],
     ...['cellpadding', 'cellspacing', 'cite', 'clear', 'colspan', 'datetime', 'dir'],
-    ...['download', 'draggable', 'hreflang', 'id', 'lang', 'noshade', 'nowrap', 'pubdate'],
+    ...['draggable', 'hreflang', 'id', 'lang', 'noshade', 'nowrap', 'pubdate'],
     ...['radiogroup', 'rel', 'rev', 'reversed', 'rowspan', 'scope', 'span', 'summary'],
     ...['translate', 'type', 'valign', 'value', 'xmlns'],
   ]),

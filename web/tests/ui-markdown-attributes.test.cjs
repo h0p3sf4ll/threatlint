@@ -695,8 +695,6 @@ const KEPT_ATTRIBUTES = {
   ],
   'never requested and never shown: a citation, a date, a link relation (the kernel sets rel on a kept https link), an obsolete or XML attribute':
     ['cite', 'datetime', 'hreflang', 'pubdate', 'radiogroup', 'rel', 'rev', 'xmlns'],
-  'on a link the kernel kept, which leaves the origin (where download is ignored) or is an in-page # link of the report':
-    ['download'],
   'lets the reader drag the element, nothing more': ['draggable'],
   'the numbering style of a list (ol type="a", "i" or "A"; ul and li type="square" or "circle"): marked writes it only on its task-list input, which is not kept, so on raw HTML it is reviewed here; it hides nothing, and leaving it off would renumber an honest report written in roman numerals or letters, a visible loss the owner decides on (visible-losses.txt)':
     ['type'],
@@ -1802,7 +1800,10 @@ const NARROWED_ROWS = [
 // Attributes left off for acting only on an element that is not kept (img and input, which alone
 // carry marked's alt, src, checked and disabled; the form controls, media, button, font, track,
 // script, link and area) or only in a shadow tree or an editable element, which a fragment can
-// make neither. A row is [given, markup, the tag, the attribute]: the element and its text stay.
+// make neither; and download, which on the report's in-page # link saves the Workbench's own page
+// under a file name the text chooses (Chromium ignores it on a link to another origin), while no
+// honest report needs it and a reader sees nothing of it. A row is [given, markup, the tag, the
+// attribute]: the element and its text stay.
 const NARROWED_ATTRIBUTE_ROWS = [
   ['alt on a span', '<p><span alt="a">x</span></p>', 'span', 'alt'],
   ['src on a span', '<p><span src="https://x.test/i.png">x</span></p>', 'span', 'src'],
@@ -1819,6 +1820,18 @@ const NARROWED_ATTRIBUTE_ROWS = [
   ['a slot', '<p><span slot="s">x</span></p>', 'span', 'slot'],
   ['coords', '<p><span coords="0,0,1,1">x</span></p>', 'span', 'coords'],
   ['a usemap', '<p><span usemap="#m">x</span></p>', 'span', 'usemap'],
+  [
+    'download on an in-page link, which would save the page under a name the text chooses',
+    '<p><a href="#x" download="invoice.html">x</a></p>',
+    'a',
+    'download',
+  ],
+  [
+    'download on an https link',
+    '<p><a href="https://docs.example.test/report" download="invoice.html">x</a></p>',
+    'a',
+    'download',
+  ],
 ];
 
 describe('Feature: elements left off the allow-list for a named hazard or no rendering of their own', () => {
@@ -1834,7 +1847,7 @@ describe('Feature: elements left off the allow-list for a named hazard or no ren
       assert.equal(container.querySelector('span').textContent, 'src/app.js');
     });
 
-    it(`Scenario: Given each attribute of NARROWED_ATTRIBUTE_ROWS, which acts only on an element not kept or in a shadow tree or editable element, when ${entry} renders it, then the attribute is gone and the element and its text stay`, () => {
+    it(`Scenario: Given each attribute of NARROWED_ATTRIBUTE_ROWS, which acts only on an element not kept or in a shadow tree or editable element, or saves a link's target under a name the text chooses (download), when ${entry} renders it, then the attribute is gone and the element and its text stay`, () => {
       const { render } = markdownPage();
       for (const [given, markup, tag, attribute] of NARROWED_ATTRIBUTE_ROWS) {
         const element = render(entry, markup).querySelector(tag);
