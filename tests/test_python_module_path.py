@@ -1,0 +1,90 @@
+"""Feature: a Python child of the command line does not import modules from its working folder.
+
+"threatlint run --targets-file" reviews each scope in a child started as sys.executable -m
+threatlint, without a cwd: the child's working folder is the folder the command line runs in,
+usually the repository under review. A Python started with -m puts that folder first on sys.path.
+These scenarios build the child's command with child_command, check that run_child leaves cwd
+unset, and run the real interpreter with the same interpreter options (everything before -m) and
+environment in a temporary folder that holds a made-up tl_probe_<hex> module.
+"""
+
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
+from threatlint import agent_batch
+from threatlint.cli import build_parser
+
+
+def _batch_arguments(tmp_path):
+    targets = tmp_path / "targets.json"
+    targets.write_text('["src/auth"]', encoding="utf-8")
+    return build_parser().parse_args(
+        [
+            "run",
+            "auth-review",
+            "--targets-file",
+            str(targets),
+            "--output-dir",
+            str(tmp_path / "reports"),
+        ]
+    )
+
+
+def _replay(command, environment, folder, code):
+    options = command[1 : command.index("-m")]
+    return subprocess.run(
+        [sys.executable, *options, "-c", code],
+        cwd=folder,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def test_given_a_batch_scope_when_its_child_is_started_then_no_working_folder_is_set(tmp_path):
+    command, environment = agent_batch.child_command(
+        _batch_arguments(tmp_path), "src/auth", tmp_path / "scope-001"
+    )
+    started = {}
+
+    def popen(args, **kwargs):
+        # Records the start, then runs a child of this test that does nothing, with the same
+        # options, so run_child's own wait and clean-up act only on that child.
+        started.update(kwargs, args=args)
+        return subprocess.Popen([sys.executable, "-c", "pass"], **kwargs)
+
+    (tmp_path / "scope-001").mkdir()
+    agent_batch.run_child(
+        command, environment, tmp_path / "scope-001", _NeverCancelled(), popen=popen
+    )
+    assert started["args"] == command
+    assert "cwd" not in started
+
+
+class _NeverCancelled:
+    def is_set(self):
+        return False
+
+    def wait(self, _timeout):
+        return False
+
+
+# Defect, pinned as it is today: the child is started as python -m threatlint with no interpreter
+# option, so a made-up module in its working folder is imported in place of anything real.
+def test_given_a_made_up_module_in_the_working_folder_when_a_batch_child_starts_then_it_imports_it(
+    tmp_path,
+):
+    command, environment = agent_batch.child_command(
+        _batch_arguments(tmp_path), "src/auth", tmp_path / "scope-001"
+    )
+    folder = tmp_path / "working-folder"
+    folder.mkdir()
+    name = f"tl_probe_{secrets.token_hex(6)}"
+    (folder / f"{name}.py").write_text("", encoding="utf-8")
+    result = _replay(command, environment, folder, f"import {name}; print({name}.__file__)")
+    assert result.returncode == 0, result.stderr
+    assert Path(result.stdout.strip()).name == f"{name}.py"
