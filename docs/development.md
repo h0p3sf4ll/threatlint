@@ -441,7 +441,7 @@ returns the parser's normalized href or `''`, and builds nothing.
   fieldset's frame. Nor `area` and `map` (they work only through an `img`
   usemap), nor `bdo`, whose one use is a bidi override that draws a path or
   a finding id backwards; `dir`, which an honest right-to-left report needs,
-  stays (what it can reorder on screen is the defect below). Their text
+  stays (`dir="rtl"` becomes `dir="auto"`, below). Their text
   stays. No attribute stays that acts only on an element Markdown does not
   keep (`alt`, `src`, the form, media and script attributes) or only in a
   shadow tree or an editable element, nor `download`, which on the report's
@@ -472,10 +472,16 @@ returns the parser's normalized href or `''`, and builds nothing.
   cannot reorder Latin text on the left-to-right page; they are marked so
   that the set is one closed Unicode property. Honest right-to-left text
   that uses a mark shows its marker too. The kernel names the property, so
-  its source holds no invisible character. `dir="rtl"` alone still draws
-  `1 - 2` as `2 - 1` and `2.17.0 - 2.17.1` as `2.17.1 - 2.17.0`, with no
-  visible sign: pinned as it is today (`DIRECTION_ROWS` in
-  `ui-markdown-attributes.test.cjs`).
+  its source holds no invisible character.
+- `dir="rtl"`, in any letter case, becomes `dir="auto"`; every other value
+  stays as written. Measured in Chromium, `rtl` alone drew `1 - 2` as
+  `2 - 1`, `2.17.0 - 2.17.1` as `2.17.1 - 2.17.0` and `../../etc/passwd` as
+  `etc/passwd/../..`, with no visible sign. With `auto` an element is right
+  to left only when its first strong character is, as an honest Hebrew or
+  Arabic passage's is; one that starts with a Latin token (a path, a finding
+  id) is now laid out left to right, its list markers on the left and its
+  table columns from left to right (`DIR_VALUE_ROWS`, `DIRECTION_ROWS` and
+  `HONEST_RTL_KEPT` in `ui-markdown-attributes.test.cjs`).
 - What remains is visible. The characters of right-to-left scripts that
   honest Hebrew and Arabic text uses are neither marked nor removed: the
   letters, the punctuation that looks like ASCII punctuation (U+05F3,
@@ -484,18 +490,19 @@ returns the parser's normalized href or `''`, and builds nothing.
   U+0604, U+06DD, U+0890, U+0891, U+08E2). A visible character of a
   right-to-left script, a letter or one of these marks, still reorders the
   numbers and words next to it, as it does in every browser: anywhere
-  earlier in the same paragraph, and anywhere in a `dir="auto"` element or
-  a `bdi` whose earlier content has no Latin letter, its last character
-  included; also a letter scrolled out of view in a code block or a table,
-  or a single letter in an earlier block of a `dir` element. Geresh on both
-  sides of `1 - 2` draws `2 - 1`; one of those format characters on both
-  sides of `a -> b` draws `a >- b`; a fenced block holding Hebrew alef, 300
-  spaces and `1 - 2` draws `2 - 1` at its left with the letter scrolled out
-  of the box; in a `dir` element whose first block is an `h6` holding only
-  yod (which looks like an apostrophe), a later paragraph `1 - 2` is drawn
-  `2 - 1`; and a `dir="auto"` element, a `bdi` or a right-to-left table
-  whose numbers come first and whose last character is a geresh draws
-  `1 - 2` as `2 - 1` (the table its columns from right to left). Between two
+  earlier in the same paragraph, and anywhere in a `dir="auto"` element, a
+  `bdi` or a `dir="rtl"` element (now `auto`) whose earlier content has no
+  Latin letter, its last character included; also a letter scrolled out of
+  view in a code block or a table, or a single letter in an earlier block
+  of a `dir` element. Geresh on both sides of `1 - 2` draws `2 - 1`; one of
+  those format characters on both sides of `a -> b` draws `a >- b`; a
+  fenced block holding Hebrew alef, 300 spaces and `1 - 2` draws `2 - 1` at
+  its left with the letter scrolled out of the box; in a `dir` element
+  whose first block is an `h6` holding only yod (which looks like an
+  apostrophe), a later paragraph `1 - 2` is drawn `2 - 1`; and a `dir`
+  element, a `bdi` or a `dir` table whose numbers come first and whose last
+  character is a geresh draws `1 - 2` as `2 - 1` (the table its columns
+  from right to left). Between two
   of these characters or letters, a character that has a mirror image
   (`> < ( ) [ ]`) is drawn as its mirror image, as in every right-to-left
   run: measured by its glyph in Chromium on 2026-12-03, `score X>X 7` with

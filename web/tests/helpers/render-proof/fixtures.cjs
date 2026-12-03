@@ -129,9 +129,10 @@ function bidiRows() {
  * paragraph, a code span, a fenced block, a heading, a link's text and a table cell), and dir="rtl"
  * alone draws "../../etc/passwd", "1 - 2" and "2.17.0 - 2.17.1" reordered. The kernel now shows
  * every bidi control character as its marker, so the rows that wrote one are drawn as written;
- * dir="rtl" alone is kept as written, and the four rows it draws reordered (span-path,
- * span-lines, span-range, block) are a defect pinned in ui-markdown-attributes.test.cjs
- * (DIRECTION_ROWS). DRAWN_ORDER records how each row drawn otherwise than written is drawn, so
+ * and dir="rtl" in any letter case becomes dir="auto", so the four rows dir="rtl" alone drew
+ * reordered (span-path, span-lines, span-range, block), which start with a Latin letter, a digit
+ * or a slash, are drawn as written too (DIRECTION_ROWS in ui-markdown-attributes.test.cjs).
+ * DRAWN_ORDER records how each row drawn otherwise than written is drawn, so
  * capture.drawnOrder() sees a fix and a regression alike. The characters are built here, so the
  * source holds no invisible character.
  */
@@ -283,9 +284,9 @@ function residueCharacters() {
  * the numbers (reachRows). DRAWN_ORDER records how each is drawn: a visible character of a
  * right-to-left script, a letter or one of these marks, still reorders the numbers and words
  * next to it, as it does in every browser: anywhere earlier in the same paragraph, and anywhere
- * in a dir="auto" element or a bdi whose earlier content has no Latin letter, its last character
- * included; also a letter scrolled out of view in a code block or a table, or a single letter in
- * an earlier block of a dir element. Between two of these characters or letters, a character
+ * in a dir="auto" element, a bdi or a dir="rtl" element (now auto) whose earlier content has no
+ * Latin letter, its last character included; also a letter scrolled out of view in a code block
+ * or a table, or a single letter in an earlier block of a dir element. Between two of these characters or letters, a character
  * that has a mirror image (> < ( ) [ ]) is drawn as its mirror image, which drawnOrder does not
  * see, since the character keeps its place.
  */
@@ -319,11 +320,12 @@ function residueRows() {
  * and the letter 300 spaces to its right, out of the box), the same with 300 no-break spaces in
  * a table's header cell (nowrap), and a dir element whose first block is an h6 holding only yod
  * (which looks like an apostrophe) before a paragraph "1 - 2" and one "Lines 1 - 2 only.": the
- * yod makes the whole element right to left, with dir="rtl" (which the kernel may rewrite) and
- * with dir="auto". The same blocks in a div with no dir are drawn as written.
+ * yod makes the whole element right to left, with dir="rtl" (which the kernel rewrites to auto)
+ * and with dir="auto". The same blocks in a div with no dir are drawn as written.
  *
- * The letter need not come first either: under the HTML rule for dir="auto" (and a bdi) an
- * element takes the direction of its first strong character anywhere inside it, so one geresh
+ * The letter need not come first either: under the HTML rule for dir="auto" (and a bdi, and so
+ * every dir="rtl" the kernel rewrites to auto) an element takes the direction of its first strong
+ * character anywhere inside it, so one geresh
  * (U+05F3, which looks like an apostrophe) AFTER content with no strong character (numbers and
  * ASCII punctuation only) turns that earlier content around. Measured in Chromium on 2026-12-03:
  * a div with dir="rtl" or dir="auto" holding paragraphs "1 - 2", "2.17.0 - 2.17.1" and a last one
@@ -500,11 +502,6 @@ const DRAWN_ORDER = Object.freeze({
   // (direction-number-mark-*) are shown as markers, so the rows they reordered are drawn as
   // written; this one holds a Hebrew word.
   'direction-embedding-hebrew': 'Fix <U+202B>app.js<U+200F>/<U+200F>src<U+202C> first. {1}',
-  // Defects, pinned as they are today: Latin-only text that dir="rtl" alone draws reordered.
-  'direction-span-path': 'Open etc/passwd/../.. now.',
-  'direction-span-lines': 'Lines 2 - 1 only.',
-  'direction-span-range': 'Use 2.17.1 - 2.17.0 now.',
-  'direction-block': '.etc/passwd/',
   // Visible right-to-left letters, as every browser draws them: the words run from right to
   // left, and numbers and neutrals between two of them join their run.
   'direction-arabic-path': '{1} src/app.js {2}.',
@@ -532,9 +529,10 @@ const DRAWN_ORDER = Object.freeze({
   'honest-rtl-arabic-mark': '2 - 1 {1}<U+200F> {2}',
   'honest-rtl-list': 'src/app.js {1} | 2 - 1 {2}',
   'honest-rtl-table': 'src/app.js{1}',
-  'honest-rtl-latin-first': 'src/app.js {1} CVE-2024-1234',
-  'honest-rtl-latin-list': '{1} src/app.js | {2} 2 - 1',
-  'honest-rtl-latin-table': '{1}src/app.js',
+  // dir="rtl" becomes auto: these three start with a Latin token and are drawn left to right.
+  'honest-rtl-latin-first': 'CVE-2024-1234 {1} src/app.js',
+  'honest-rtl-latin-list': 'src/app.js {1} | 1 - 2 {2}',
+  'honest-rtl-latin-table': 'src/app.js{1}',
   // The residue table (residueRows): a visible character of a right-to-left script, a letter or
   // one of these marks, still reorders the numbers and words next to it, as it does in every
   // browser. The marks do not count in the order and the NKo apostrophes and tatweel are letters,
