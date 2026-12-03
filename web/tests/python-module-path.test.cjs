@@ -381,3 +381,82 @@ describe(
     });
   },
 );
+
+/**
+ * One save of the report writer with its default PDF converter, through its execFile seam where
+ * nothing real starts, in a store of this test's own temporary folder.
+ */
+async function startPdfConversion(t) {
+  const starts = [];
+  const execFile = (file, args, options, callback) => {
+    starts.push({ file, args, options });
+    callback(null, { stdout: '', stderr: '' });
+  };
+  const { createReportWriter } = loadWith('../lib/report-writer.cjs', 'execFile', execFile);
+  const { createStore } = require('../lib/store.cjs');
+  const store = createStore(temporary(t, 'threatlint-module-path-store-'));
+  const sessionId = store.create(store.directory);
+  await createReportWriter(store).save(
+    'appsec-fp-reviewer',
+    '# Finding Review\n\nSynthetic.\n',
+    sessionId,
+  );
+  assert.equal(starts.length, 1);
+  return starts[0];
+}
+
+/**
+ * Runs the real interpreter with the PDF conversion's interpreter options and environment (the
+ * inherited one when the start passes none), in `folder` standing in for the Workbench's own
+ * working folder, with -P -c code in place of md_to_pdf.py. A script child puts the script's own
+ * folder first on sys.path (data/scripts), never its working folder, and -P leaves out the folder
+ * Python would put first, so whatever the probe finds in the working folder reaches it through
+ * PYTHONPATH alone, as it would reach the converter. The child-process guard allows that probe
+ * and no other script.
+ */
+function replayScript(start, code, folder) {
+  const at = start.args.findIndex(arg => path.basename(arg) === 'md_to_pdf.py');
+  assert.ok(at >= 0, 'the conversion starts Python with the md_to_pdf.py script');
+  return childProcess.spawnSync(INTERPRETER, [...start.args.slice(0, at), '-P', '-c', code], {
+    cwd: folder,
+    env: start.options.env || process.env,
+    encoding: 'utf8',
+    timeout: 60_000,
+    windowsHide: true,
+  });
+}
+
+describe(
+  'Feature: the report writer PDF conversion ignores PYTHONPATH entries that name its working folder',
+  { skip: SKIP },
+  () => {
+    for (const [label, entry] of [
+      ['an empty entry', ''],
+      ['a "." entry', '.'],
+    ]) {
+      it(`Scenario: Defect, pinned as it is today: Given a PYTHONPATH with ${label}, when the report writer converts a report to PDF, then the converter imports a made-up module from the working folder`, async t => {
+        userPythonPath(t, [entry]);
+        const start = await startPdfConversion(t);
+        assert.equal(start.options.cwd, undefined, 'the converter inherits the Workbench folder');
+        const { folder, name } = plantProbe(t);
+        const result = replayScript(start, `import ${name}; print(${name}.__file__)`, folder);
+        assert.equal(result.status, 0, result.stderr);
+        assert.ok(sameFile(result.stdout.trim(), path.join(folder, `${name}.py`)), result.stdout);
+      });
+    }
+
+    it('Scenario: Given a PYTHONPATH with an empty entry and an absolute folder, when the report writer converts a report to PDF, then a module in that absolute folder is still imported', async t => {
+      const other = userPythonPath(t, ['']);
+      const name = `tl_probe_${crypto.randomBytes(6).toString('hex')}`;
+      fs.writeFileSync(path.join(other, `${name}.py`), '');
+      const folder = temporary(t, 'threatlint-module-path-');
+      const result = replayScript(
+        await startPdfConversion(t),
+        `import ${name}; print(${name}.__file__)`,
+        folder,
+      );
+      assert.equal(result.status, 0, result.stderr);
+      assert.ok(sameFile(result.stdout.trim(), path.join(other, `${name}.py`)), result.stdout);
+    });
+  },
+);
