@@ -106,7 +106,18 @@ const PROGRAM_DENY = {
         abbreviates(arg, '--output') ||
         abbreviates(arg, '--temporary-directory'),
     ),
-  uniq: rest => rest.filter(arg => !arg.startsWith('-')).length > 1,
+  // uniq INPUT OUTPUT truncates OUTPUT before it reads; '-' names standard input or output, and
+  // every word after '--' is an operand. Words that do not start with '-' count, as before.
+  uniq: rest => {
+    const ended = rest.indexOf('--');
+    const operands = rest.filter(
+      (arg, at) => !arg.startsWith('-') || arg === '-' || (ended >= 0 && at > ended),
+    );
+    return (
+      rest.filter(arg => !arg.startsWith('-')).length > 1 ||
+      operands.slice(1).some(arg => arg !== '-')
+    );
+  },
   rg: rest => rest.some(arg => /^(?:--(?:pre|hostname-bin)|--no-ignore|--follow|-L$)/.test(arg)),
   grep: rest => rest.some(arg => /^-[^-]*R/.test(arg) || arg === '--dereference-recursive'),
 };
