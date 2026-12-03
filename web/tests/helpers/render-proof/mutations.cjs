@@ -157,33 +157,48 @@ function textAsMarkup(files) {
   );
 }
 
+// The openers of the kernel's two allow-lists: allowing() adds names right after them, so the lists
+// may be laid out in any way and the rest of the file keeps every byte.
+const TAGS_ANCHOR = 'const MARKDOWN_TAGS = Object.freeze([';
+const ATTRIBUTES_ANCHOR = 'const MARKDOWN_ATTRIBUTES = Object.freeze([';
+
 /**
- * The kernel's DOMPurify call with a forbid list of img alone and iframe added: the payload's
- * iframe survives, renamed user-content-proof-frame by SANITIZE_NAMED_PROPS (which the kernel
- * already sets), so no id check would recognise it. The anchor is a pattern over the whole forbid
- * list, so it survives Prettier's layout of the array.
+ * The kernel's allow-lists with names added at their start: tags to MARKDOWN_TAGS, attributes to
+ * MARKDOWN_ATTRIBUTES. Throws when an anchor it needs is gone.
+ */
+function allowing(files, { tags = [], attributes = [] }) {
+  const quoted = names => names.map(name => `'${name}', `).join('');
+  let copy = files;
+  if (tags.length) copy = replaced(copy, 'ui-kernel.js', TAGS_ANCHOR, TAGS_ANCHOR + quoted(tags));
+  if (attributes.length) {
+    const opened = ATTRIBUTES_ANCHOR + quoted(attributes);
+    copy = replaced(copy, 'ui-kernel.js', ATTRIBUTES_ANCHOR, opened);
+  }
+  return copy;
+}
+
+/**
+ * The kernel's allow-list with iframe added: the payload's iframe survives, renamed
+ * user-content-proof-frame by SANITIZE_NAMED_PROPS (which the kernel already sets), so no id check
+ * would recognise it.
  */
 function keepRenamedFrame(files) {
-  return replacedPattern(
-    files,
-    'ui-kernel.js',
-    /FORBID_TAGS: \[[^\]]*'iframe'[^\]]*\],/,
-    "FORBID_TAGS: ['img'], ADD_TAGS: ['iframe'], SANITIZE_NAMED_PROPS: true,",
-  );
+  return allowing(files, { tags: ['iframe'] });
 }
 
 /**
  * DOMPurify told to allow every URI, and the kernel's link pass removing only an href whose raw
  * text starts with javascript:. The payload's javascript: link written behind a control character
  * and with a tab in the scheme survives both: only a check that reads the scheme as the URL parser
- * does (capture.injections) can see it.
+ * does (capture.injections) can see it. The URI rule goes in before ALLOW_ARIA_ATTR, the first key
+ * of the configuration after the two allow-lists.
  */
 function judgeRawLinkText(files) {
   const copy = replaced(
     files,
     'ui-kernel.js',
-    'FORBID_ATTR: [',
-    'ALLOWED_URI_REGEXP: /^/, FORBID_ATTR: [',
+    'ALLOW_ARIA_ATTR: false,',
+    'ALLOWED_URI_REGEXP: /^/, ALLOW_ARIA_ATTR: false,',
   );
   return replaced(
     copy,
@@ -232,45 +247,34 @@ function keepNamesAsWritten(files) {
 }
 
 /**
- * The kernel's DOMPurify call without the hidden, popover and open attributes and the dialog
- * element in its forbid lists: the fixtures' attr-hidden, attr-popover and attr-open rows reach
- * the page with them.
+ * The kernel's allow-lists with the hidden, popover and open attributes and the dialog element
+ * added: the fixtures' attr-hidden, attr-popover and attr-open rows reach the page with them.
  */
 function keepHidingAttributes(files) {
-  const copy = replacedPattern(
-    files,
-    'ui-kernel.js',
-    /'hidden',\s*'popover',\s*'popovertarget',\s*'popovertargetaction',\s*'open',/,
-    '',
-  );
-  return replacedPattern(copy, 'ui-kernel.js', /'dialog',\s*'textarea',/, "'textarea',");
+  return allowing(files, {
+    tags: ['dialog'],
+    attributes: ['hidden', 'popover', 'popovertarget', 'popovertargetaction', 'open'],
+  });
 }
 
 /**
- * The kernel's DOMPurify call without the elements whose text the browser hides or that dress as
- * the application's controls (optgroup to font, rp among them) and without color and bgcolor: the
+ * The kernel's allow-lists with the elements whose text the browser hides or that dress as the
+ * application's controls (optgroup to font, rp among them) and with color and bgcolor: the
  * fixtures' tag-rp, tag-canvas, tag-font and attr-bgcolor rows reach the page.
  */
 function keepBrowserHiddenElements(files) {
-  const elements = ['optgroup', 'details', 'summary', 'rp', 'canvas', 'meter', 'progress'];
-  elements.push('template', 'marquee', 'font');
-  const anchor = new RegExp(elements.map(name => `'${name}',`).join(String.raw`\s*`));
-  const copy = replacedPattern(files, 'ui-kernel.js', anchor, '');
-  return replacedPattern(copy, 'ui-kernel.js', /'color',\s*'bgcolor',/, '');
+  const tags = ['optgroup', 'details', 'summary', 'rp', 'canvas', 'meter', 'progress'];
+  tags.push('template', 'marquee', 'font');
+  return allowing(files, { tags, attributes: ['color', 'bgcolor'] });
 }
 
 /**
- * The kernel's DOMPurify call without small, ruby and rt in its forbid list: the fixtures'
- * size-small row keeps its 30 nested small elements, which shrink its text under 8px, and the
- * ruby-nested row keeps its ruby and rt elements.
+ * The kernel's allow-list with small, ruby and rt added: the fixtures' size-small row keeps its 30
+ * nested small elements, which shrink its text under 8px, and the ruby-nested row keeps its ruby
+ * and rt elements.
  */
 function keepShrinkingElements(files) {
-  return replacedPattern(
-    files,
-    'ui-kernel.js',
-    /'small',(\s*'sub',\s*'sup',\s*'nobr',)\s*'ruby',\s*'rt',/,
-    '$1',
-  );
+  return allowing(files, { tags: ['small', 'ruby', 'rt'] });
 }
 
 /**
@@ -289,24 +293,19 @@ function liftNestingLimit(files) {
 }
 
 /**
- * The kernel's DOMPurify call without big in its forbid list: the fixtures' big-nested row keeps
- * its 10 nested big elements, which draw its text larger and larger.
+ * The kernel's allow-list with big added: the fixtures' big-nested row keeps its 10 nested big
+ * elements, which draw its text larger and larger.
  */
 function keepBigElements(files) {
-  return replacedPattern(files, 'ui-kernel.js', /'rt',\s*'big',/, "'rt',");
+  return allowing(files, { tags: ['big'] });
 }
 
 /**
- * The kernel's DOMPurify call without size, height, width and border in its forbid list: the
- * fixtures' attr-size rule and attr-table-size table keep the attributes that size them.
+ * The kernel's allow-list with size, height, width and border added: the fixtures' attr-size rule
+ * and attr-table-size table keep the attributes that size them.
  */
 function keepSizingAttributes(files) {
-  return replacedPattern(
-    files,
-    'ui-kernel.js',
-    /'tabindex',\s*'size',\s*'height',\s*'width',\s*'border',/,
-    "'tabindex',",
-  );
+  return allowing(files, { attributes: ['size', 'height', 'width', 'border'] });
 }
 
 /**
@@ -368,6 +367,7 @@ module.exports = {
   addInlineStyle,
   bypassSanitizer,
   textAsMarkup,
+  allowing,
   keepRenamedFrame,
   judgeRawLinkText,
   keepEveryLink,

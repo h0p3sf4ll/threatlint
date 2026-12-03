@@ -328,7 +328,40 @@ const LEGACY_SANITIZE_CONFIG = Object.freeze({
  * ui-shell-pages-invariants.test.cjs). It is written out here, not read from the kernel, so a
  * change to the kernel's lists fails those pins until it is made here too, once for all of them.
  */
-const KERNEL_SANITIZE_CONFIG = LEGACY_SANITIZE_CONFIG;
+const KERNEL_SANITIZE_CONFIG = Object.freeze({
+  ALLOWED_TAGS: Object.freeze([
+    ...['a', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
+    ...['hr', 'li', 'ol', 'p', 'pre', 'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr'],
+    ...['ul'],
+    ...['abbr', 'acronym', 'address', 'area', 'article', 'aside', 'b', 'bdi', 'bdo', 'blink'],
+    ...['body', 'caption', 'center', 'cite', 'col', 'colgroup', 'content', 'data', 'dd'],
+    ...['decorator', 'dfn', 'dir', 'div', 'dl', 'dt', 'element', 'fieldset', 'figcaption'],
+    ...['figure', 'footer', 'head', 'header', 'hgroup', 'html', 'i', 'ins', 'kbd', 'label'],
+    ...['legend', 'main', 'map', 'mark', 'menu', 'menuitem', 'nav', 'output', 'picture', 'q'],
+    ...['s', 'samp', 'search', 'section', 'shadow', 'slot', 'spacer', 'span', 'strike'],
+    ...['tfoot', 'time', 'tt', 'u', 'var', 'wbr'],
+  ]),
+  ALLOWED_ATTR: Object.freeze([
+    ...['align', 'alt', 'checked', 'class', 'disabled', 'href', 'src', 'start', 'title'],
+    ...['type'],
+    ...['accept', 'action', 'autocapitalize', 'autocomplete', 'autopictureinpicture'],
+    ...['autoplay', 'capture', 'cellpadding', 'cellspacing', 'cite', 'clear', 'cols'],
+    ...['colspan', 'command', 'commandfor', 'controls', 'controlslist', 'coords'],
+    ...['crossorigin', 'datetime', 'decoding', 'default', 'dir', 'disablepictureinpicture'],
+    ...['disableremoteplayback', 'download', 'draggable', 'enctype', 'enterkeyhint'],
+    ...['exportparts', 'face', 'high', 'hreflang', 'id', 'inputmode', 'integrity', 'ismap'],
+    ...['kind', 'label', 'lang', 'list', 'loading', 'loop', 'low', 'max', 'maxlength'],
+    ...['media', 'method', 'min', 'minlength', 'multiple', 'muted', 'name', 'nonce'],
+    ...['noshade', 'novalidate', 'nowrap', 'optimum', 'part', 'pattern', 'placeholder'],
+    ...['playsinline', 'poster', 'preload', 'pubdate', 'radiogroup', 'readonly', 'rel'],
+    ...['required', 'rev', 'reversed', 'rows', 'rowspan', 'spellcheck', 'scope', 'selected'],
+    ...['shape', 'sizes', 'slot', 'span', 'srclang', 'step', 'summary', 'translate'],
+    ...['usemap', 'valign', 'value', 'wrap', 'xmlns'],
+  ]),
+  ALLOW_ARIA_ATTR: false,
+  ALLOW_DATA_ATTR: false,
+  SANITIZE_NAMED_PROPS: true,
+});
 
 module.exports = {
   CLOBBERING_NAMES,

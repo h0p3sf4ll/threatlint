@@ -348,19 +348,25 @@ returns the parser's normalized href or `''`, and builds nothing.
   A rule with one user stays in the script that owns it (the ServiceNow
   record and fix pull request links in `fpreview-run.js`). Markdown keeps a
   link written `https://` only when `checkedHttpsUrl` accepts it too, and
-  forbids the media elements and the `background` attribute, which request
+  keeps no media element and no `background` attribute, which request
   their URLs at load; `web/tests/ui-kernel.test.cjs` lists every URL-bearing
   attribute that still survives the sanitizer and what it can do.
+- DOMPurify gets an allow-list: Markdown keeps only the elements and
+  attributes the kernel's `MARKDOWN_TAGS` and `MARKDOWN_ATTRIBUTES` name,
+  with no `USE_PROFILES` (a profile would override the lists) and
+  `ALLOW_ARIA_ATTR` and `ALLOW_DATA_ATTR` false (DOMPurify checks both
+  before the lists and defaults them to true). A name a DOMPurify upgrade
+  adds is refused until it is listed.
 - Markdown keeps no `class` except the `language-<word>` marked writes on
   the code element of a fenced block, so untrusted text cannot borrow a
   stylesheet class (`hidden`, a fixed position, the look of a button).
-  These do the same without a class and are forbidden too: the `hidden`,
+  These do the same without a class and are not on the lists either: the `hidden`,
   `popover`, `popovertarget`, `popovertargetaction`, `open`, `color`,
   `bgcolor`, `role`, `inert` and `tabindex` attributes, and the `dialog`,
   `textarea`, `select`, `datalist`, `option`, `optgroup`, `details`,
   `summary`, `rp`, `canvas`, `meter`, `progress`, `template`, `marquee`,
   `font`, `small`, `sub`, `sup`, `nobr`, `ruby`, `rt` and `big` elements. A
-  forbidden element's text stays, in its line, except a template's, an
+  removed element's text stays, in its line, except a template's, an
   audio's and a video's, which DOMPurify drops with them and the browser
   never showed. So raw `<sub>`, `<sup>` and `<small>` in a model answer or
   report read at the size of the text around them (H2O written with `sub`
@@ -369,7 +375,7 @@ returns the parser's normalized href or `''`, and builds nothing.
   than its parent, so a nested run blew a sentence up to the browser's
   largest size (60 nested `big` elements drew text 10,000px high, in an
   article 148,500px tall).
-  The `size`, `height`, `width` and `border` attributes are forbidden too:
+  The `size`, `height`, `width` and `border` attributes are left off too:
   the browser takes them as pixels, so one kept attribute pushed everything
   after it out of reach (measured in Chromium, `<hr size="33554431">` put
   the next paragraph 33,554,385px further down, as `height` on a table, row
@@ -377,8 +383,8 @@ returns the parser's normalized href or `''`, and builds nothing.
   the page 2,000,038px wide; `<hr width="33554431">` made the page
   33,554,432px wide). marked writes none of them, and the `align` it writes
   on table cells stays.
-  Every other element and attribute the html profile keeps and marked never
-  writes is listed, with why it may stay, in `KEPT_UNWRITTEN_TAGS` and
+  Every other element and attribute on the lists that marked never writes
+  is listed, with why it may stay, in `KEPT_UNWRITTEN_TAGS` and
   `KEPT_ATTRIBUTES`. No `data-*` attribute is kept (`ALLOW_DATA_ATTR:
   false`), since page scripts select by `[data-view]`, `[data-go-view]` and
   `[data-tip]`. Nesting cannot shrink text out of sight: a `code` inside a `code`
@@ -388,7 +394,7 @@ returns the parser's normalized href or `''`, and builds nothing.
   and `name` starts
   `user-content-` (DOMPurify's `SANITIZE_NAMED_PROPS`), so none takes an id
   the page's scripts look up, and nothing names a page element by its id:
-  `for` and `headers` are forbidden and `aria-*` is not allowed
+  `for` and `headers` are not on the list and `aria-*` is not allowed
   (`ALLOW_ARIA_ATTR: false`). The prefix also means an in-report `#` link
   to an id written in raw HTML no longer resolves: `<a href="#fix">`
   points at `fix`, while the element is now `user-content-fix`.

@@ -5,8 +5,8 @@
  *
  * Model answers, finding and ticket text and report bodies become markup only through the
  * kernel's renderReportMarkdown and renderChatMarkdown. These scenarios run the vendored marked,
- * a stand-in for DOMPurify's attribute rules over its real html profile
- * (helpers/markdown-sanitizer.cjs) and the real web/public/ui-kernel.js in the fake DOM, and say
+ * a stand-in for DOMPurify's rules over the kernel's allow-list (helpers/markdown-sanitizer.cjs)
+ * and the real web/public/ui-kernel.js in the fake DOM, and say
  * what a fragment keeps. The fake DOM computes no styles, so a row says what survives sanitizing;
  * the rendering proof's Markdown fixture shows the effect in Chromium.
  *
@@ -22,6 +22,7 @@ const assert = require('node:assert/strict');
 const { DetailEvent, FakeElement, createDocument, loadPublicScript } = require('./helpers/dom.cjs');
 const { parseCss } = require('./helpers/css-reader.cjs');
 const {
+  LEGACY_SANITIZE_CONFIG,
   parseMarkup,
   purifyAllowlists,
   purifyStandIn,
@@ -388,9 +389,9 @@ describe('Feature: untrusted Markdown that hides itself by the browser rules or 
 });
 
 /*
- * Every element the html profile keeps that marked never writes, with why it may stay. A tag a
- * DOMPurify upgrade adds, or one taken out of FORBID_TAGS, fails the scenario below until it is
- * reviewed here. The reasons are the browser's own rendering rules (the fake DOM computes no
+ * Every element the kernel allows that marked never writes, with why it may stay. A tag added to
+ * the kernel's MARKDOWN_TAGS fails the scenario below until it is reviewed here; one a DOMPurify
+ * upgrade adds is refused, since DOMPurify keeps only the names listed. The reasons are the browser's own rendering rules (the fake DOM computes no
  * styles); the bare element rules of the stylesheets are checked by the scenario after it.
  */
 // Headings, code, tables, task lists, ordered and nested lists, links, images, emphasis,
@@ -540,22 +541,24 @@ describe('Feature: every element untrusted Markdown keeps is one marked writes o
     assert.equal(renderer.html({ text: raw }), raw);
   });
 
-  it('Scenario: Given the html profile of the DOMPurify the page loads and the FORBID_TAGS the kernel passes it, when the tags marked writes are set aside, then every other tag the profile keeps is listed in KEPT_UNWRITTEN_TAGS exactly once, and no listed tag is forbidden', () => {
+  it('Scenario: Given the ALLOWED_TAGS the kernel passes DOMPurify, when the tags marked writes are set aside, then every other allowed tag is listed in KEPT_UNWRITTEN_TAGS exactly once, every allowed tag is one the html profile of the DOMPurify the page loads knows, and img and input, which marked writes, are not allowed', () => {
     const { render, DOMPurify } = markdownPage();
     render('renderReportMarkdown', 'x');
-    const forbidden = new Set(DOMPurify.calls[0].config.FORBID_TAGS);
+    const allowed = [...DOMPurify.calls[0].config.ALLOWED_TAGS];
+    assert.equal(new Set(allowed).size, allowed.length, 'each tag is allowed once');
     const listed = Object.values(KEPT_UNWRITTEN_TAGS).flat();
     assert.equal(new Set(listed).size, listed.length, 'each tag is listed once');
-    for (const tag of listed) assert.equal(forbidden.has(tag), false, tag);
-    const kept = purifyAllowlists().tags.filter(tag => !forbidden.has(tag));
-    const unwritten = kept.filter(tag => !MARKED_TAGS.includes(tag));
+    const profile = purifyAllowlists().tags;
+    for (const tag of allowed) assert.ok(profile.includes(tag), tag);
+    const unwritten = allowed.filter(tag => !MARKED_TAGS.includes(tag));
     assert.deepEqual(unwritten.sort(), [...listed].sort());
+    for (const tag of ['img', 'input']) assert.equal(allowed.includes(tag), false, tag);
   });
 
   it('Scenario: Given the four stylesheets, when every rule whose selector names only elements is read, then none hides or displaces an element untrusted Markdown keeps', () => {
     const { render, DOMPurify } = markdownPage();
     render('renderReportMarkdown', 'x');
-    const forbidden = new Set(DOMPurify.calls[0].config.FORBID_TAGS);
+    const allowed = new Set(DOMPurify.calls[0].config.ALLOWED_TAGS);
     const checked = [];
     for (const sheet of STYLESHEETS) {
       const { rules } = parseCss(fs.readFileSync(path.join(PUBLIC, sheet), 'utf8'));
@@ -568,7 +571,7 @@ describe('Feature: every element untrusted Markdown keeps is one marked writes o
               .split(/[\s>+~]+/)
               .at(-1),
           )?.[0];
-          if (!tag || forbidden.has(tag)) continue;
+          if (!tag || !allowed.has(tag)) continue;
           checked.push(tag);
           const moves = rule.declarations.filter(item => hides(item) || displaces(item));
           assert.deepEqual(moves, [], `${sheet}: ${selector}`);
@@ -639,10 +642,10 @@ const SURVIVOR_KEPT = {
 };
 
 /*
- * Every attribute the html profile keeps that marked never writes, with why it may stay. An
- * attribute a DOMPurify upgrade adds, or one taken out of FORBID_ATTR, fails the scenario below
- * until it is reviewed here. aria-* (ALLOW_ARIA_ATTR) and data-* (ALLOW_DATA_ATTR) are not in the
- * profile's list; the rows above judge them.
+ * Every attribute the kernel allows that marked never writes, with why it may stay. An attribute
+ * added to the kernel's MARKDOWN_ATTRIBUTES fails the scenario below until it is reviewed here;
+ * one a DOMPurify upgrade adds is refused. aria-* (ALLOW_ARIA_ATTR) and data-* (ALLOW_DATA_ATTR)
+ * are not on the list; the rows above judge them.
  */
 const MARKED_ATTRIBUTES = [
   ...['alt', 'align', 'checked', 'class', 'disabled', 'href', 'src', 'start', 'title', 'type'],
@@ -830,15 +833,16 @@ describe('Feature: every attribute untrusted Markdown keeps is one marked writes
     assert.deepEqual([...found].sort(), [...MARKED_ATTRIBUTES].sort());
   });
 
-  it('Scenario: Given the html profile of the DOMPurify the page loads and the FORBID_ATTR the kernel passes it, when the attributes marked writes are set aside, then every other attribute the profile keeps is listed in KEPT_ATTRIBUTES exactly once, and no listed one is forbidden', () => {
+  it('Scenario: Given the ALLOWED_ATTR the kernel passes DOMPurify, when the attributes marked writes are set aside, then every other allowed attribute is listed in KEPT_ATTRIBUTES exactly once, and every allowed attribute is one the html profile of the DOMPurify the page loads knows', () => {
     const { render, DOMPurify } = markdownPage();
     render('renderReportMarkdown', 'x');
-    const forbidden = new Set(DOMPurify.calls[0].config.FORBID_ATTR);
+    const allowed = [...DOMPurify.calls[0].config.ALLOWED_ATTR];
+    assert.equal(new Set(allowed).size, allowed.length, 'each attribute is allowed once');
     const listed = Object.values(KEPT_ATTRIBUTES).flat();
     assert.equal(new Set(listed).size, listed.length, 'each attribute is listed once');
-    for (const name of listed) assert.equal(forbidden.has(name), false, name);
-    const kept = purifyAllowlists().attributes.filter(name => !forbidden.has(name));
-    const unwritten = kept.filter(name => !MARKED_ATTRIBUTES.includes(name));
+    const profile = purifyAllowlists().attributes;
+    for (const name of allowed) assert.ok(profile.includes(name), name);
+    const unwritten = allowed.filter(name => !MARKED_ATTRIBUTES.includes(name));
     assert.deepEqual(unwritten.sort(), [...listed].sort());
   });
 });
@@ -1708,6 +1712,52 @@ describe('Feature: honest Markdown renders byte for byte as the golden file reco
       assert.equal(report, golden[name].report, `${name}: report`);
       assert.equal(chat, golden[name].chat, `${name}: chat`);
       assert.equal(report.replace(/ href="#[^"]*"/g, ''), chat, `${name}: chat and report`);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The allow-list keeps what the deny-list kept
+// ---------------------------------------------------------------------------------------------
+
+/** Every Markdown text of the hostile tables, the rendering proof's rows and the honest cases. */
+function everyCorpus() {
+  const proof = require('./helpers/render-proof/fixtures.cjs');
+  const markupOf = rows => rows.map(row => row[1]);
+  const profile = purifyAllowlists();
+  return [
+    ...markupOf(UNCLASSED_ATTRIBUTE_ROWS),
+    ...markupOf(UNCLASSED_ELEMENT_ROWS),
+    ...markupOf(BROWSER_HIDDEN_ELEMENT_ROWS),
+    ...markupOf(COLOUR_ATTRIBUTE_ROWS),
+    ...markupOf(SURVIVOR_ATTRIBUTE_ROWS),
+    ...markupOf(SURVIVOR_ELEMENT_ROWS),
+    ...markupOf(SIZING_ROWS),
+    ...markupOf(NAMED_ROWS),
+    ...markupOf(REFERENCE_ROWS),
+    ...markupOf(NESTED_ROWS),
+    ...markupOf(DEEP_ROWS),
+    ...markupOf(DEEP_NESTING),
+    ...[proof.PAYLOAD, proof.LINK_ROWS, proof.URL_ROWS, proof.DATA_PROOF_ROWS],
+    proof.HONEST_PROOF_ROWS,
+    ...Object.values(honestCases()),
+    ...profile.tags.map(tag => `<p>a<${tag}>b</${tag}>c</p>`),
+    ...profile.attributes.map(
+      name => `<p><span ${name}="v">s</span></p><table><tr><td ${name}="v">t</td></tr></table>`,
+    ),
+  ];
+}
+
+describe('Feature: the allow-list keeps exactly what the deny-list kept', () => {
+  it('Scenario: Given the deny-list configuration the kernel passed before (LEGACY_SANITIZE_CONFIG) and the allow-list it passes now, when every hostile table, every rendering proof row, every honest case and every tag and attribute of the html profile go through the vendored marked and the stand-in with each, then the sanitised markup is byte for byte the same (the real DOMPurify sends a forbidden and a not-allowed name down the same path, and render:proof compares it in Chromium)', () => {
+    const { render, DOMPurify } = markdownPage();
+    render('renderReportMarkdown', 'x');
+    const allowList = DOMPurify.calls[0].config;
+    const marked = realMarked();
+    const { sanitize } = purifyStandIn();
+    for (const text of everyCorpus()) {
+      const html = marked.parse(String(text), { gfm: true, breaks: false });
+      assert.equal(sanitize(html, allowList), sanitize(html, LEGACY_SANITIZE_CONFIG), text);
     }
   });
 });

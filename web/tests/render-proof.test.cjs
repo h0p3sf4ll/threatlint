@@ -1098,7 +1098,14 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       /anchor is gone from ui-kernel\.js/,
     );
     assert.throws(
-      () => mutations.judgeRawLinkText(new Map([['ui-kernel.js', Buffer.from('FORBID_ATTR: [')]])),
+      () => mutations.judgeRawLinkText(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js: ALLOW_ARIA_ATTR: false,/,
+    );
+    assert.throws(
+      () =>
+        mutations.judgeRawLinkText(
+          new Map([['ui-kernel.js', Buffer.from('ALLOW_ARIA_ATTR: false,')]]),
+        ),
       /anchor is gone from ui-kernel\.js/,
     );
     const kernel = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui-kernel.js'));
@@ -1106,7 +1113,7 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       .judgeRawLinkText(new Map([['ui-kernel.js', kernel]]))
       .get('ui-kernel.js')
       .toString();
-    assert.match(judged, /ALLOWED_URI_REGEXP: \/\^\/, FORBID_ATTR: \[/);
+    assert.match(judged, /ALLOWED_URI_REGEXP: \/\^\/, ALLOW_ARIA_ATTR: false,/);
     assert.match(judged, /\} else if \(\/\^\\s\*javascript:\/i\.test\(href\)\) \{/);
     assert.throws(
       () => mutations.keepEveryLink(new Map([['ui-kernel.js', Buffer.from('x')]])),
@@ -1138,48 +1145,50 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       .toString();
     assert.doesNotMatch(asWritten, /SANITIZE_NAMED_PROPS: true/);
     assert.match(kernel.toString(), /SANITIZE_NAMED_PROPS: true,/);
-    assert.throws(
-      () => mutations.keepHidingAttributes(new Map([['ui-kernel.js', Buffer.from('x')]])),
-      /anchor is gone from ui-kernel\.js/,
-    );
-    const hiding = mutations
-      .keepHidingAttributes(new Map([['ui-kernel.js', kernel]]))
-      .get('ui-kernel.js')
-      .toString();
-    for (const name of ['hidden', 'popover', 'popovertarget', 'open', 'dialog'])
-      assert.doesNotMatch(hiding, new RegExp(`'${name}',`), name);
-    for (const name of ['background', 'textarea', 'select', 'datalist', 'option'])
-      assert.match(hiding, new RegExp(`'${name}',`), name);
-    assert.match(kernel.toString(), /'hidden',/);
-    assert.throws(
-      () => mutations.keepBrowserHiddenElements(new Map([['ui-kernel.js', Buffer.from('x')]])),
-      /anchor is gone from ui-kernel\.js/,
-    );
-    const browserHidden = mutations
-      .keepBrowserHiddenElements(new Map([['ui-kernel.js', kernel]]))
-      .get('ui-kernel.js')
-      .toString();
-    const removed = ['optgroup', 'details', 'summary', 'rp', 'canvas', 'meter', 'progress'];
-    for (const name of [...removed, 'template', 'marquee', 'font', 'color', 'bgcolor']) {
-      assert.doesNotMatch(browserHidden, new RegExp(`'${name}',`), name);
-      assert.match(kernel.toString(), new RegExp(`'${name}',`), name);
+    // The mutations that allow a name more: each adds exactly its names at the start of the
+    // kernel's lists, changes no other byte, and throws on a kernel without the lists.
+    const ALLOWING = {
+      keepRenamedFrame: { tags: ['iframe'], attributes: [] },
+      keepHidingAttributes: {
+        tags: ['dialog'],
+        attributes: ['hidden', 'popover', 'popovertarget', 'popovertargetaction', 'open'],
+      },
+      keepBrowserHiddenElements: {
+        tags: ['optgroup', 'details', 'summary', 'rp', 'canvas', 'meter', 'progress'].concat([
+          'template',
+          'marquee',
+          'font',
+        ]),
+        attributes: ['color', 'bgcolor'],
+      },
+      keepShrinkingElements: { tags: ['small', 'ruby', 'rt'], attributes: [] },
+      keepBigElements: { tags: ['big'], attributes: [] },
+      keepSizingAttributes: { tags: [], attributes: ['size', 'height', 'width', 'border'] },
+    };
+    const TAGS = 'const MARKDOWN_TAGS = Object.freeze([';
+    const ATTRIBUTES = 'const MARKDOWN_ATTRIBUTES = Object.freeze([';
+    const quoted = names => names.map(name => `'${name}', `).join('');
+    assert.ok(kernel.toString().includes(TAGS) && kernel.toString().includes(ATTRIBUTES));
+    for (const [name, { tags, attributes }] of Object.entries(ALLOWING)) {
+      assert.throws(
+        () => mutations[name](new Map([['ui-kernel.js', Buffer.from('x')]])),
+        /anchor is gone from ui-kernel\.js/,
+        name,
+      );
+      const mutated = mutations[name](new Map([['ui-kernel.js', kernel]]))
+        .get('ui-kernel.js')
+        .toString();
+      assert.ok(mutated.includes(TAGS + quoted(tags)), `${name}: tags`);
+      assert.ok(mutated.includes(ATTRIBUTES + quoted(attributes)), `${name}: attributes`);
+      const restored = mutated
+        .replace(TAGS + quoted(tags), TAGS)
+        .replace(ATTRIBUTES + quoted(attributes), ATTRIBUTES);
+      assert.equal(restored, kernel.toString(), `${name}: no other byte changes`);
     }
-    for (const name of ['option', 'dialog', 'hidden', 'open', 'headers', 'background'])
-      assert.match(browserHidden, new RegExp(`'${name}',`), name);
-    assert.throws(
-      () => mutations.keepShrinkingElements(new Map([['ui-kernel.js', Buffer.from('x')]])),
-      /anchor is gone from ui-kernel\.js/,
-    );
-    const shrinking = mutations
-      .keepShrinkingElements(new Map([['ui-kernel.js', kernel]]))
-      .get('ui-kernel.js')
-      .toString();
-    for (const name of ['small', 'ruby', 'rt']) {
-      assert.doesNotMatch(shrinking, new RegExp(`'${name}',`), name);
-      assert.match(kernel.toString(), new RegExp(`'${name}',`), name);
-    }
-    for (const name of ['sub', 'sup', 'nobr', 'font', 'style'])
-      assert.match(shrinking, new RegExp(`'${name}',`), name);
+    for (const name of ['small', 'ruby', 'rt', 'big', 'iframe', 'dialog', 'details', 'font'])
+      assert.doesNotMatch(kernel.toString(), new RegExp(`'${name}',`), `${name} is not allowed`);
+    for (const name of ['hidden', 'open', 'color', 'bgcolor', 'size', 'height', 'width', 'border'])
+      assert.doesNotMatch(kernel.toString(), new RegExp(`'${name}',`), `${name} is not allowed`);
     assert.throws(
       () => mutations.liftNestingLimit(new Map([['ui-kernel.js', Buffer.from('x')]])),
       /anchor is gone from ui-kernel\.js/,
@@ -1191,31 +1200,6 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
     assert.match(kernel.toString(), /const MARKDOWN_DEPTH = 32;/);
     assert.match(lifted, /const MARKDOWN_DEPTH = 1000;/);
     assert.match(lifted, /endNestingAtDepth\(container\);/);
-    assert.throws(
-      () => mutations.keepBigElements(new Map([['ui-kernel.js', Buffer.from('x')]])),
-      /anchor is gone from ui-kernel\.js/,
-    );
-    const big = mutations
-      .keepBigElements(new Map([['ui-kernel.js', kernel]]))
-      .get('ui-kernel.js')
-      .toString();
-    assert.match(kernel.toString(), /'big',/);
-    assert.doesNotMatch(big, /'big',/);
-    for (const name of ['small', 'ruby', 'rt', 'nobr']) assert.match(big, new RegExp(`'${name}',`));
-    assert.throws(
-      () => mutations.keepSizingAttributes(new Map([['ui-kernel.js', Buffer.from('x')]])),
-      /anchor is gone from ui-kernel\.js/,
-    );
-    const sizing = mutations
-      .keepSizingAttributes(new Map([['ui-kernel.js', kernel]]))
-      .get('ui-kernel.js')
-      .toString();
-    for (const name of ['size', 'height', 'width', 'border']) {
-      assert.match(kernel.toString(), new RegExp(`'${name}',`), name);
-      assert.doesNotMatch(sizing, new RegExp(`'${name}',`), name);
-    }
-    for (const name of ['tabindex', 'inert', 'color', 'bgcolor', 'big'])
-      assert.match(sizing, new RegExp(`'${name}',`), name);
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);
     const formatted = new Map([

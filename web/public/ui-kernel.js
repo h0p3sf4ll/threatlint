@@ -16,7 +16,8 @@
  *   place model or report Markdown becomes markup. One implementation, two named entry points,
  *   each bound to a frozen policy record that carries its name: the report reader keeps in-page
  *   # links, chat removes them. A link written https:// that checkedHttpsUrl also accepts opens
- *   in a new window without a referrer; every other link loses its href. No element keeps a
+ *   in a new window without a referrer; every other link loses its href. DOMPurify keeps only
+ *   the elements and attributes MARKDOWN_TAGS and MARKDOWN_ATTRIBUTES name. No element keeps a
  *   class except the language-<word> marked writes on the code of a fenced block, so untrusted
  *   text cannot borrow the stylesheets' classes, and every id and name starts user-content-.
  *   No element lies more than MARKDOWN_DEPTH levels below the container: deeper structure becomes
@@ -96,6 +97,61 @@
     }
   }
 
+  // What untrusted Markdown may keep. DOMPurify removes every element and every attribute not
+  // named here (an element's text stays, by its KEEP_CONTENT), so a name a DOMPurify upgrade adds
+  // is refused until it is listed. The first group of each list is what marked writes; every
+  // other name is reviewed, with why it may stay, in ui-markdown-attributes.test.cjs
+  // (KEPT_UNWRITTEN_TAGS, KEPT_ATTRIBUTES). Left off on purpose, though marked writes two of them
+  // or DOMPurify's html profile knows them: img, the media elements and the background attribute
+  // request their URLs at load, with no user action; input (marked's task-list box), button,
+  // dialog and the other form controls dress as the application's own controls; the hidden,
+  // popover and open attributes and their popover targets hide text or take an element out of its
+  // fragment's box; color and bgcolor paint text in the page's own background colour; rp, canvas,
+  // meter, progress and template hold text the browser never shows; details and summary are the
+  // application's own disclosure control; marquee and font; small, sub and sup, and ruby with its
+  // annotation rt (half its parent's size), which the browser draws smaller than their parent, so
+  // a nested run shrinks a sentence out of sight (the stylesheet floors code, h5 and h6 the same
+  // way); big, which the browser draws larger than its parent, so a nested run blows a sentence up
+  // to the browser's largest size (60 deep drew text 10,000px high); nobr, whose line never wraps,
+  // so a finding card cuts it off; role (an alert, a dialog or a button to assistive technology),
+  // inert (hidden from assistive technology and from find in page) and tabindex (a place in the
+  // page's focus order ahead of its controls); size, height, width and border, because an hr, a
+  // table or a cell made millions of pixels tall or wide pushes everything after it out of reach;
+  // style and srcset; for and headers, and every aria-* (ALLOW_ARIA_ATTR), which name an element
+  // by its id as written, so a label for a page control would act on it when clicked; and every
+  // data-* (ALLOW_DATA_ATTR), since the page's scripts select by [data-view], [data-go-view] and
+  // [data-tip]. A removed element's text stays, except a template's, an audio's and a video's,
+  // which DOMPurify drops with them and the browser never showed.
+  const MARKDOWN_TAGS = Object.freeze([
+    ...['a', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
+    ...['hr', 'li', 'ol', 'p', 'pre', 'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr'],
+    ...['ul'],
+    ...['abbr', 'acronym', 'address', 'area', 'article', 'aside', 'b', 'bdi', 'bdo', 'blink'],
+    ...['body', 'caption', 'center', 'cite', 'col', 'colgroup', 'content', 'data', 'dd'],
+    ...['decorator', 'dfn', 'dir', 'div', 'dl', 'dt', 'element', 'fieldset', 'figcaption'],
+    ...['figure', 'footer', 'head', 'header', 'hgroup', 'html', 'i', 'ins', 'kbd', 'label'],
+    ...['legend', 'main', 'map', 'mark', 'menu', 'menuitem', 'nav', 'output', 'picture', 'q'],
+    ...['s', 'samp', 'search', 'section', 'shadow', 'slot', 'spacer', 'span', 'strike'],
+    ...['tfoot', 'time', 'tt', 'u', 'var', 'wbr'],
+  ]);
+  const MARKDOWN_ATTRIBUTES = Object.freeze([
+    ...['align', 'alt', 'checked', 'class', 'disabled', 'href', 'src', 'start', 'title'],
+    ...['type'],
+    ...['accept', 'action', 'autocapitalize', 'autocomplete', 'autopictureinpicture'],
+    ...['autoplay', 'capture', 'cellpadding', 'cellspacing', 'cite', 'clear', 'cols'],
+    ...['colspan', 'command', 'commandfor', 'controls', 'controlslist', 'coords'],
+    ...['crossorigin', 'datetime', 'decoding', 'default', 'dir', 'disablepictureinpicture'],
+    ...['disableremoteplayback', 'download', 'draggable', 'enctype', 'enterkeyhint'],
+    ...['exportparts', 'face', 'high', 'hreflang', 'id', 'inputmode', 'integrity', 'ismap'],
+    ...['kind', 'label', 'lang', 'list', 'loading', 'loop', 'low', 'max', 'maxlength'],
+    ...['media', 'method', 'min', 'minlength', 'multiple', 'muted', 'name', 'nonce'],
+    ...['noshade', 'novalidate', 'nowrap', 'optimum', 'part', 'pattern', 'placeholder'],
+    ...['playsinline', 'poster', 'preload', 'pubdate', 'radiogroup', 'readonly', 'rel'],
+    ...['required', 'rev', 'reversed', 'rows', 'rowspan', 'spellcheck', 'scope', 'selected'],
+    ...['shape', 'sizes', 'slot', 'span', 'srclang', 'step', 'summary', 'translate'],
+    ...['usemap', 'valign', 'value', 'wrap', 'xmlns'],
+  ]);
+
   // The one sentence written when Markdown cannot be rendered: never the text, never the error's
   // message, since both can carry what the hostile text put there.
   const UNRENDERED = 'ThreatLint could not render this Markdown, so it is shown as plain text.';
@@ -117,96 +173,17 @@
   }
 
   function writeMarkdown(policy, container, text) {
-    // A fresh configuration object on every call: nothing DOMPurify keeps can be shared. Media
-    // elements and the background attribute are forbidden because they request their URLs at
-    // load, with no user action. These hide text, take an element out of its fragment's box or
-    // dress it as the application's own control with no class, so they are forbidden too: the
-    // hidden, popover and open attributes and their popover targets; color and bgcolor (text in
-    // the page's own background colour); dialog and the form controls; rp, canvas, meter,
-    // progress and template, whose text the browser never shows; details and summary (the
-    // application's own disclosure control); marquee and font; small, sub and sup, and ruby with
-    // its annotation rt (half its parent's size), which the browser draws smaller than their
-    // parent, so a nested run shrinks a sentence out of sight (the stylesheet floors code, h5 and
-    // h6 the same way); big, which the browser draws larger than its parent, so a nested run
-    // blows a sentence up to the browser's largest size (60 deep drew text 10,000px high); nobr,
-    // whose line never wraps, so a finding card cuts it off; role (an alert, a dialog or a button
-    // to assistive technology), inert (hidden from assistive technology and from find in page) and
-    // tabindex (a place in the page's focus order ahead of its controls); size, height, width and
-    // border, because an hr, a table or a cell made millions of pixels tall or wide pushes
-    // everything after it out of reach (width goes with them for hr; on a cell or a column the
-    // table's own scroll box holds it). A forbidden element's text stays, except a template's, an
-    // audio's and a video's, which DOMPurify drops with them and the browser never showed (a media
-    // element's text is fallback content). marked writes none of them, and every other element and
-    // attribute the html profile keeps is reviewed in ui-markdown-attributes.test.cjs
-    // (KEPT_UNWRITTEN_TAGS, KEPT_ATTRIBUTES).
-    // SANITIZE_NAMED_PROPS prefixes every id and name with
-    // user-content-, so untrusted text never takes an id the page's scripts look up, nor a name a
-    // document, form or window property answers to (marked itself writes neither). An attribute
-    // that names an element by its id keeps its value as written, so for and headers are forbidden
-    // and aria-* is not allowed (ALLOW_ARIA_ATTR): a label for a page control would act on it when
-    // clicked. No data-* is allowed either (ALLOW_DATA_ATTR): the page's scripts select by
-    // [data-view], [data-go-view] and [data-tip], so a fragment's span would act as a navigation
-    // item or a help anchor. marked writes none of them.
+    // A fresh configuration object, with fresh lists, on every call: nothing DOMPurify keeps can
+    // be shared. No USE_PROFILES: DOMPurify lets a profile override ALLOWED_TAGS and ALLOWED_ATTR.
+    // Both ALLOW_* stay false, because DOMPurify checks them before the allow-list and defaults
+    // them to true. SANITIZE_NAMED_PROPS prefixes every id and name with user-content-, so
+    // untrusted text never takes an id the page's scripts look up, nor a name a document, form or
+    // window property answers to (marked itself writes neither).
     container.innerHTML = DOMPurify.sanitize(
       marked.parse(String(text), { gfm: true, breaks: false }),
       {
-        USE_PROFILES: { html: true },
-        FORBID_TAGS: [
-          'img',
-          'style',
-          'form',
-          'input',
-          'button',
-          'iframe',
-          'object',
-          'audio',
-          'video',
-          'source',
-          'track',
-          'dialog',
-          'textarea',
-          'select',
-          'datalist',
-          'option',
-          'optgroup',
-          'details',
-          'summary',
-          'rp',
-          'canvas',
-          'meter',
-          'progress',
-          'template',
-          'marquee',
-          'font',
-          'small',
-          'sub',
-          'sup',
-          'nobr',
-          'ruby',
-          'rt',
-          'big',
-        ],
-        FORBID_ATTR: [
-          'style',
-          'srcset',
-          'background',
-          'hidden',
-          'popover',
-          'popovertarget',
-          'popovertargetaction',
-          'open',
-          'for',
-          'headers',
-          'color',
-          'bgcolor',
-          'role',
-          'inert',
-          'tabindex',
-          'size',
-          'height',
-          'width',
-          'border',
-        ],
+        ALLOWED_TAGS: [...MARKDOWN_TAGS],
+        ALLOWED_ATTR: [...MARKDOWN_ATTRIBUTES],
         ALLOW_ARIA_ATTR: false,
         ALLOW_DATA_ATTR: false,
         SANITIZE_NAMED_PROPS: true,
