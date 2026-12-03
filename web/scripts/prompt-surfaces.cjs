@@ -436,7 +436,10 @@ function withGuardSync(work) {
 
 // ── Surfaces ──────────────────────────────────────────────────────────────────────────────────────
 
-/** name -> { name, allowed: Set, cases(), render(case) -> Promise<{text, inputs}>, agentOf(case), defines } */
+/**
+ * name -> { name, allowed: Set, cases(), render(case) -> Promise<{text, inputs}>,
+ * agentOf(case, rendered), defines }; agentOf may read the case's own render result.
+ */
 const SURFACES = new Map();
 
 function surface(name) {
@@ -459,7 +462,7 @@ function checked(name, kase) {
 function valuesFor(found, kase, rendered) {
   // agentOf gives one agent, several (a run that chains agents), or none.
   const values = {};
-  for (const agent of [].concat(found.agentOf(kase) || []))
+  for (const agent of [].concat(found.agentOf(kase, rendered) || []))
     Object.assign(values, canonicalValues(agent, found.allowed));
   const inputs = Object.entries(rendered.inputs || {});
   if (inputs.length && !found.allowed.has('input'))
@@ -840,25 +843,28 @@ function teamsCases() {
   return teamsCommands;
 }
 
-// The agent each rendered case ran, from the bot's own "Running **<agent>**" reply.
-const teamsAgents = new Map();
-function teamsAgent(kase) {
-  if (!teamsAgents.has(kase)) throw new Error(`render ${kase} before asking for its agent`);
-  return teamsAgents.get(kase);
-}
-
+/** Each case's result carries the agent it ran, from the bot's own "Running **<agent>**" reply. */
 async function renderTeams(kase) {
   const [command, variant] = kase.split('.');
   const { replies, requests } = await teamsSay(
     variant ? `/${command} ${TEAMS_TARGET}` : `/${command}`,
   );
   if (requests.length !== 1) throw new Error(`${kase}: expected one model request`);
-  teamsAgents.set(kase, /^Running \*\*([a-z0-9-]+)\*\*/.exec(replies[0])[1]);
+  const running = /^Running \*\*([a-z0-9-]+)\*\*/.exec(replies[0] || '');
+  if (!running) throw new Error(`${kase}: the bot did not say which agent it runs`);
   const { system, ...request } = requests[0];
   return {
     text: parts(['request', JSON.stringify(request, null, 2)], ['system', system]),
     inputs: {},
+    agent: running[1],
   };
+}
+
+/** The agent a Teams case ran: read from that case's own render result, never from module state. */
+function teamsAgent(_kase, rendered) {
+  if (!rendered || typeof rendered.agent !== 'string')
+    throw new Error('a Teams case names its agent only in its own render result');
+  return rendered.agent;
 }
 
 // ── Scan-import triage (scan-import/model-triage.cjs), captured at the provider override ─────────

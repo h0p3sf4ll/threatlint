@@ -541,6 +541,15 @@ describe('Feature: no recorded requirement disappears from a composed agent prom
   if (UPDATE) rewriteGolden(prompts);
   const golden = readGolden();
 
+  it('Scenario: Given the agents module, when it is loaded, then it reads the repository data folder, as the prompt goldens kernel checks', () => {
+    const { DATA_DIR } = require('../lib/agents.cjs');
+    assert.equal(
+      path.resolve(DATA_DIR),
+      path.resolve(__dirname, '../../src/threatlint/data'),
+      'THREATLINT_DATA_DIR points away from the repository data; the ledger describes the repository',
+    );
+  });
+
   it(
     'Scenario: Given the golden, when it is read, then it covers exactly the 24 agents under the ' +
       'rule and notes written in this file',

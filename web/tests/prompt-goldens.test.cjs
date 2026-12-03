@@ -331,10 +331,19 @@ describe('Feature: the Teams bot and scan-import goldens', () => {
     const cases = kernel.SURFACES.get('js.teams').cases();
     const agents = [];
     for (const kase of cases.filter(item => !item.includes('.'))) {
-      await kernel.render('js.teams', kase);
-      agents.push(kernel.SURFACES.get('js.teams').agentOf(kase));
+      const rendered = await kernel.render('js.teams', kase);
+      agents.push(kernel.SURFACES.get('js.teams').agentOf(kase, rendered));
     }
     assert.deepEqual([...agents].sort(), Object.keys(SKILL_MAP).sort());
+  });
+
+  it('Scenario: Given a Teams case when its agent is asked then it comes from the render result of that case and never from an earlier render', () => {
+    const teams = kernel.SURFACES.get('js.teams');
+    assert.equal(
+      teams.agentOf('threat-model', { agent: 'appsec-auth-reviewer' }),
+      'appsec-auth-reviewer',
+    );
+    assert.throws(() => teams.agentOf('threat-model'), /own render result/);
   });
 
   it('Scenario: Given a Teams command with and without a target when rendered then both user messages are pinned literally', () => {
