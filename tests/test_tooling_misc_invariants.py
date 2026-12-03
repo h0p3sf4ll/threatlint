@@ -581,6 +581,65 @@ def test_given_the_nginx_site_files_when_read_then_no_directive_turns_on_compres
     assert not [d for d, _ in directives if d.startswith("gzip")]
 
 
+def _tls_server(text):
+    return text[text.index("listen 443 ssl;") :]
+
+
+# The site file's directives in order, compression aside: the HTTP redirect and ACME server, then the TLS
+# server with the WebSocket upgrade and unbuffered proxying.
+SITE_DIRECTIVES = [
+    "map",
+    "default",
+    "''",
+    "log_format",
+    "server",
+    "listen",
+    "listen",
+    "server_name",
+    "location",
+    "root",
+    "default_type",
+    "try_files",
+    "location",
+    "return",
+    "server",
+]
+TLS_DIRECTIVES = [
+    "listen 443 ssl",
+    "listen [::]:443 ssl",
+    "server_name app.threatlint.dev",
+    "server_tokens off",
+    "ssl_certificate /etc/letsencrypt/live/app.threatlint.dev/fullchain.pem",
+    "ssl_certificate_key /etc/letsencrypt/live/app.threatlint.dev/privkey.pem",
+    "ssl_protocols TLSv1.2 TLSv1.3",
+    "access_log /var/log/nginx/threatlint-web.access.log threatlint_web",
+    "client_max_body_size 40m",
+    "location /",
+    "proxy_pass http://127.0.0.1:3000",
+    "proxy_http_version 1.1",
+    "proxy_set_header Host $host",
+    "proxy_set_header Upgrade $http_upgrade",
+    "proxy_set_header Connection $threatlint_connection",
+    'proxy_set_header Proxy ""',
+    "proxy_read_timeout 3600s",
+    "proxy_send_timeout 3600s",
+    "proxy_buffering off",
+]
+
+
+def test_given_the_site_file_when_compression_is_set_aside_then_every_directive_keeps_its_order():
+    text = (NGINX / "threatlint-web.conf").read_text(encoding="utf-8")
+    kept = [(d, args) for d, args in _nginx_directives(text) if not d.startswith("gzip")]
+    tls = [
+        " ".join([d, *args])
+        for d, args in _nginx_directives(_tls_server(text))
+        if not d.startswith("gzip")
+    ]
+
+    assert [d for d, _ in kept] == SITE_DIRECTIVES + [line.split()[0] for line in TLS_DIRECTIVES]
+    assert tls == TLS_DIRECTIVES
+
+
 def test_given_an_unknown_host_when_nginx_answers_then_it_drops_the_connection():
     lines = [
         line.strip()
