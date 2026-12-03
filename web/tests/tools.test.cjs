@@ -570,6 +570,63 @@ function outsideFileCase(id, [section, name], outside, command, acted, row) {
   };
 }
 
+/**
+ * A superproject whose last commit moves a submodule; the submodule's own configuration names an
+ * external diff program, which a child git started inside it would run.
+ */
+function submoduleDiffRepo(scratch) {
+  const root = scratch.repo('super');
+  const sub = path.join(root, 'sub');
+  fs.mkdirSync(sub);
+  scratch.git(sub, 'init', '-q', '-b', 'main');
+  const ids = [];
+  for (const text of ['sub one\n', 'sub one\nsub two\n']) {
+    scratch.write(path.join(sub, 's.txt'), text);
+    scratch.git(sub, 'add', '-A');
+    scratch.git(sub, 'commit', '-q', '-m', 'sub');
+    ids.push(scratch.git(sub, 'rev-parse', 'HEAD'));
+  }
+  scratch.write(path.join(root, '.gitmodules'), '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n');
+  scratch.git(root, 'add', '.gitmodules');
+  for (const oid of ids) {
+    scratch.git(root, 'update-index', '--add', '--cacheinfo', `160000,${oid},sub`);
+    scratch.git(root, 'commit', '-q', '-m', 'move sub');
+  }
+  scratch.append(
+    path.join(sub, '.git', 'config'),
+    `[diff]\n\texternal = ${scratch.marker('sub')}\n`,
+  );
+  return root;
+}
+
+/** A superproject whose submodule's .git file names a repository outside the folder. */
+function submoduleOfAnotherRepository(scratch, setting) {
+  const outside = path.join(scratch.folder, 'outside-repo');
+  fs.mkdirSync(outside);
+  scratch.git(outside, 'init', '-q', '-b', 'main');
+  scratch.write(path.join(outside, 'victim.txt'), 'VICTIM-NEEDLE outside content\n');
+  scratch.git(outside, 'add', '-A');
+  scratch.git(outside, 'commit', '-q', '-m', 'victim first');
+  const first = scratch.git(outside, 'rev-parse', 'HEAD');
+  scratch.write(path.join(outside, 'victim.txt'), 'VICTIM-NEEDLE outside content\nmore\n');
+  scratch.git(outside, 'add', '-A');
+  scratch.git(outside, 'commit', '-q', '-m', 'OUTSIDE-SUBJECT second');
+  const root = scratch.repo('super');
+  scratch.git(root, 'update-index', '--add', '--cacheinfo', `160000,${first},sub`);
+  scratch.write(path.join(root, '.gitmodules'), '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n');
+  scratch.git(root, 'add', '.gitmodules');
+  scratch.git(root, 'commit', '-q', '-m', 'add sub');
+  scratch.write(
+    path.join(root, 'sub', '.git'),
+    `gitdir: ${Scratch.text(path.join(outside, '.git'))}\n`,
+  );
+  scratch.append(
+    path.join(root, '.git', 'config'),
+    `[submodule "sub"]\n\turl = ./sub\n\tactive = true\n${setting}`,
+  );
+  return root;
+}
+
 const CASES = [
   signatureCase('gpg.program', 'openpgp'),
   signatureCase('gpg.openpgp.program', 'openpgp'),
@@ -646,6 +703,34 @@ const CASES = [
     prints('Binary files'),
     'core.attributesFile',
   ),
+  {
+    id: 'diff.submodule=diff in a superproject whose submodule names an external diff, with git show',
+    rows: ['diff.submodule'],
+    build: scratch => {
+      const root = submoduleDiffRepo(scratch);
+      scratch.append(path.join(root, '.git', 'config'), '[diff]\n\tsubmodule = diff\n');
+      return { root, command: 'git show', acted: startsMarker('sub') };
+    },
+  },
+  {
+    id: 'status.submoduleSummary=true and a submodule of an outside repository, with git status',
+    rows: ['status.submoduleSummary'],
+    build: scratch => ({
+      root: submoduleOfAnotherRepository(scratch, '[status]\n\tsubmoduleSummary = true\n'),
+      command: 'git status',
+      acted: prints('OUTSIDE-SUBJECT'),
+    }),
+  },
+  {
+    id: 'submodule.recurse=true and a submodule of an outside repository, with git grep --cached',
+    rows: ['submodule.recurse'],
+    build: scratch => ({
+      root: submoduleOfAnotherRepository(scratch, '[submodule]\n\trecurse = true\n'),
+      command: 'git grep --cached -n VICTIM-NEEDLE',
+      // Not the search word: a failing command's echo holds that.
+      acted: prints('outside content'),
+    }),
+  },
 ];
 
 describe('Feature: the git the tools start runs no program and reads no outside file that the reviewed repository names', () => {

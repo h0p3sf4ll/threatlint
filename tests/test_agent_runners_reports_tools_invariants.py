@@ -1140,6 +1140,59 @@ def _outside_file_case(section: str, name: str, outside: str, command: str, evid
     return build
 
 
+def _submodule_diff_from_configuration(command: str):
+    def build(scratch: _Scratch):
+        """A superproject whose last commit moves a submodule; the submodule's own configuration
+        names an external diff program, which a child git started inside it would run."""
+        root = scratch.repo("super")
+        sub = root / "sub"
+        sub.mkdir()
+        scratch.git(sub, "init", "-q", "-b", "main")
+        ids = []
+        for text in ("sub one\n", "sub one\nsub two\n"):
+            scratch.write(sub / "s.txt", text)
+            scratch.git(sub, "add", "-A")
+            scratch.git(sub, "commit", "-q", "-m", "sub")
+            ids.append(scratch.git(sub, "rev-parse", "HEAD"))
+        scratch.write(root / ".gitmodules", '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n')
+        scratch.git(root, "add", ".gitmodules")
+        for oid in ids:
+            scratch.git(root, "update-index", "--add", "--cacheinfo", f"160000,{oid},sub")
+            scratch.git(root, "commit", "-q", "-m", "move sub")
+        scratch.append(sub / ".git" / "config", f"[diff]\n\texternal = {scratch.marker('sub')}\n")
+        scratch.append(root / ".git" / "config", "[diff]\n\tsubmodule = diff\n")
+        return root, command, _Evidence(marker="sub")
+
+    return build
+
+
+def _submodule_of_another_repository(setting: str, command: str, needle: str):
+    def build(scratch: _Scratch):
+        """A superproject whose submodule's .git file names a repository outside the folder."""
+        outside = scratch.folder / "outside-repo"
+        outside.mkdir()
+        scratch.git(outside, "init", "-q", "-b", "main")
+        scratch.write(outside / "victim.txt", "VICTIM-NEEDLE outside content\n")
+        scratch.git(outside, "add", "-A")
+        scratch.git(outside, "commit", "-q", "-m", "victim first")
+        first = scratch.git(outside, "rev-parse", "HEAD")
+        scratch.write(outside / "victim.txt", "VICTIM-NEEDLE outside content\nmore\n")
+        scratch.git(outside, "commit", "-q", "-am", "OUTSIDE-SUBJECT second")
+        root = scratch.repo("super")
+        scratch.git(root, "update-index", "--add", "--cacheinfo", f"160000,{first},sub")
+        scratch.write(root / ".gitmodules", '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n')
+        scratch.git(root, "add", ".gitmodules")
+        scratch.git(root, "commit", "-q", "-m", "add sub")
+        scratch.write(root / "sub" / ".git", f"gitdir: {scratch.text(outside / '.git')}\n")
+        scratch.append(
+            root / ".git" / "config",
+            f'[submodule "sub"]\n\turl = ./sub\n\tactive = true\n{setting}',
+        )
+        return root, command, _Evidence(prints=needle)
+
+    return build
+
+
 _CASES = [
     _Case("hook-in-git-directory", _hook_in_git_directory, rows=("core.hooksPath",)),
     _Case("hooks-path-in-configuration", _hooks_path_in_configuration, rows=("core.hooksPath",)),
@@ -1244,6 +1297,34 @@ _CASES = [
             "core", "attributesFile", "*.txt -diff\n", "git diff", _Evidence(prints="Binary files")
         ),
         rows=("core.attributesFile",),
+    ),
+    _Case(
+        "diff.submodule-in-configuration-show",
+        _submodule_diff_from_configuration("git show"),
+        rows=("diff.submodule",),
+    ),
+    _Case(
+        "diff.submodule-in-configuration-log-p",
+        _submodule_diff_from_configuration("git log -p -1"),
+        rows=("diff.submodule",),
+    ),
+    # git status lists the outside repository's commit subjects.
+    _Case(
+        "status.submoduleSummary-in-configuration",
+        _submodule_of_another_repository(
+            "[status]\n\tsubmoduleSummary = true\n", "git status", "OUTSIDE-SUBJECT"
+        ),
+        rows=("status.submoduleSummary",),
+    ),
+    # git grep searches the outside repository's files.
+    _Case(
+        "submodule.recurse-in-configuration",
+        _submodule_of_another_repository(
+            "[submodule]\n\trecurse = true\n",
+            "git grep --cached -n VICTIM-NEEDLE",
+            "outside content",
+        ),
+        rows=("submodule.recurse",),
     ),
 ]
 

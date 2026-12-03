@@ -9,7 +9,10 @@
     ["log.showSignature", "false"],
     ["format.pretty", "medium"],
     ["log.diffMerges", "separate"],
+    ["diff.submodule", "short"],
     ["diff.orderFile", "/dev/null"],
+    ["status.submoduleSummary", "false"],
+    ["submodule.recurse", "false"],
     ["mailmap.file", ""],
     ["core.excludesFile", ""],
     ["core.attributesFile", ""]

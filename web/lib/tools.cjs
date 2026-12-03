@@ -598,11 +598,17 @@ const GIT_CONFIG_TABLE = Object.freeze([
   ['log.showSignature', 'false'],
   ['format.pretty', 'medium'],
   ['log.diffMerges', 'separate'],
+  // Submodules (the next two rows too): no child git inside a submodule diffs its change (it would
+  // run the submodule's own diff drivers), lists its commits, or searches its files; a submodule's
+  // .git file can name a repository outside the folder.
+  ['diff.submodule', 'short'],
   // No file outside the repository is read for these: an order file (the null device, since an
   // empty value makes git fail; Git for Windows opens the exact text /dev/null as its null device),
   // a mailmap, an ignore file and an attributes file (empty: none). The user's own ignore and
   // attributes files under HOME are not read either.
   ['diff.orderFile', '/dev/null'],
+  ['status.submoduleSummary', 'false'],
+  ['submodule.recurse', 'false'],
   ['mailmap.file', ''],
   ['core.excludesFile', ''],
   ['core.attributesFile', ''],
