@@ -396,8 +396,8 @@ def test_given_a_packaged_agent_when_its_frontmatter_is_read_then_it_runs_read_o
 def test_given_a_local_command_when_read_then_it_runs_the_single_shot_snapshot_runner(command):
     text = (COMMANDS / f"{command}.md").read_text(encoding="utf-8")
     mode = LOCAL_COMMAND_MODES[command]
-    # The home-directory path is pinned as today's behaviour, not as a requirement: a fix for
-    # project-local installs (threatlint install --local) should update this line.
+    # The packaged command calls the user-wide install's runner; threatlint install --local
+    # rewrites this path to the project's .claude/scripts/ when it installs the command.
     assert "~/.claude/scripts/appsec_api.py" in text
     assert re.findall(r"--mode ([a-z-]+)", text) == [mode]
     assert "--provider lmstudio" in text

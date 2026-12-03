@@ -1,8 +1,8 @@
 """Feature: shared transports, credential stores and installed files keep their wire contracts.
 
 The ServiceNow opener that integrations share never follows a redirect, the Semgrep token file
-keeps the keys the Workbench reads, and a local install renders agents with platform newlines
-while copying every other file byte for byte. Modules that build a TLS opener at import are
+keeps the keys the Workbench reads, and a local install renders agents with platform newlines and
+points its commands at the project's own scripts while copying every other file byte for byte. Modules that build a TLS opener at import are
 imported inside tests so the CA bundle lands in the isolated THREATLINT_HOME.
 """
 
@@ -155,7 +155,7 @@ def test_given_a_workbench_written_semgrep_file_when_the_cli_reads_it_then_the_t
     assert sp.saved_token() == ("w" * 40, str(store))
 
 
-def test_given_a_local_claude_install_when_written_then_agents_render_and_others_copy_bytes(
+def test_given_a_local_claude_install_when_written_then_agents_and_commands_render_others_copy(
     tmp_path,
 ):
     from threatlint import installation
@@ -177,8 +177,15 @@ def test_given_a_local_claude_install_when_written_then_agents_render_and_others
         # Path.write_text translates "\n" to os.linesep: CRLF on Windows, LF elsewhere.
         expected = text.replace("\n", os.linesep).encode("utf-8")
         assert (base / "agents" / source.name).read_bytes() == expected, source.name
+    # A project install calls the scripts installed beside it: only that path differs from the
+    # packaged command, and the bytes stay LF on every platform.
+    for source in sorted(installation._COMMANDS_SRC.iterdir()):
+        installed = (base / "commands" / source.name).read_bytes()
+        expected = source.read_bytes().replace(b"~/.claude/scripts/", b".claude/scripts/")
+        assert installed == expected, source.name
+        assert b"\r" not in installed, source.name
+        assert b"~/.claude/scripts/" not in installed, source.name
     copies = [
-        (installation._COMMANDS_SRC, base / "commands"),
         (installation._SCRIPTS_SRC, base / "scripts"),
         (installation._SKILLS_SRC, base / "skills"),
     ]
@@ -191,3 +198,27 @@ def test_given_a_local_claude_install_when_written_then_agents_render_and_others
         assert not list(target_dir.rglob("__pycache__")), str(target_dir)
     for name in ("agent-skills.json", "agent-contracts.json"):
         assert (base / name).read_bytes() == (installation._DATA / name).read_bytes()
+
+
+def test_given_a_user_wide_claude_install_when_written_then_commands_keep_their_packaged_bytes(
+    tmp_path, monkeypatch
+):
+    from threatlint import installation
+
+    # The user-wide destination is the home folder; the seam points it at a temporary one.
+    base = tmp_path / "home" / ".claude"
+    monkeypatch.setattr(installation, "_claude_base", lambda args: base)
+    args = argparse.Namespace(
+        local=False,
+        directory=None,
+        yes=True,
+        quiet=True,
+        lmstudio=False,
+        copilot=False,
+        codex=False,
+    )
+    assert installation.cmd_install(args) == 0
+    sources = sorted(path for path in installation._COMMANDS_SRC.iterdir() if path.is_file())
+    assert any(b"~/.claude/scripts/" in source.read_bytes() for source in sources)
+    for source in sources:
+        assert (base / "commands" / source.name).read_bytes() == source.read_bytes(), source.name
