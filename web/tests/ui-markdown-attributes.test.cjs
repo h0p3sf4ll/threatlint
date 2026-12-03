@@ -2410,6 +2410,153 @@ describe('Feature: a bidi override character in untrusted Markdown', () => {
 });
 
 /*
+ * Text direction, measured in Chromium on 2026-12-03 through the kernel at 3bcca92 (every
+ * character of a rendered line located on screen and the line read off from left to right). An
+ * invisible right-to-left mark (U+200F, or the Arabic letter mark U+061C) on both sides of a slash
+ * inside an embedding (U+202B), an isolate (U+2067, or U+2068 after a leading mark), an element
+ * with dir="rtl" or dir="auto", or a bdi after a leading mark, draws Latin-only text in another
+ * order than it is written: "app.js/src" is drawn "src/app.js" and "c/b/a" is drawn "a/b/c", in a
+ * paragraph, a heading, a link's text, a table cell, a code span and a fenced block. dir="rtl"
+ * alone on an inline element draws "../../etc/passwd" as "etc/passwd/../..", "1 - 2" as "2 - 1"
+ * and "2.17.0 - 2.17.1" as "2.17.1 - 2.17.0"; on a block, "/etc/passwd." is drawn ".etc/passwd/".
+ * An embedding, an isolate or a mark alone moves nothing. The kernel leaves all of it exactly as
+ * written: a defect, pinned here as it is today until the next package marks it. The characters
+ * are built from their numbers. A row is [given, Markdown, the text the container shows (rows
+ * end their text with a new line as marked writes it), the tag that carries dir (or null)].
+ */
+const RLE = String.fromCharCode(0x202b);
+const RLM = String.fromCharCode(0x200f);
+const ALM = String.fromCharCode(0x061c);
+const RLI = String.fromCharCode(0x2067);
+const FSI = String.fromCharCode(0x2068);
+const PDI = String.fromCharCode(0x2069);
+const SWAPPED = `app.js${RLM}/${RLM}src`;
+const DIRECTION_ROWS = [
+  [
+    'an embedding with a mark on both sides of the slash',
+    `Fix ${RLE}${SWAPPED}${PDF} first.`,
+    `Fix ${RLE}${SWAPPED}${PDF} first.\n`,
+    null,
+  ],
+  [
+    'the same written as numeric references',
+    'Fix &#x202B;app.js&#x200F;/&#x200F;src&#x202C; first.',
+    `Fix ${RLE}${SWAPPED}${PDF} first.\n`,
+    null,
+  ],
+  [
+    'an embedding with the Arabic letter mark',
+    `Fix ${RLE}app.js${ALM}/${ALM}src${PDF} first.`,
+    `Fix ${RLE}app.js${ALM}/${ALM}src${PDF} first.\n`,
+    null,
+  ],
+  [
+    'an embedding around three parts',
+    `Open ${RLE}c${RLM}/${RLM}b${RLM}/${RLM}a${PDF} now.`,
+    `Open ${RLE}c${RLM}/${RLM}b${RLM}/${RLM}a${PDF} now.\n`,
+    null,
+  ],
+  [
+    'a right-to-left isolate with the marks',
+    `Fix ${RLI}${SWAPPED}${PDI} first.`,
+    `Fix ${RLI}${SWAPPED}${PDI} first.\n`,
+    null,
+  ],
+  [
+    'a first-strong isolate with a leading mark',
+    `Fix ${FSI}${RLM}${SWAPPED}${PDI} first.`,
+    `Fix ${FSI}${RLM}${SWAPPED}${PDI} first.\n`,
+    null,
+  ],
+  [
+    'a span with dir="rtl" and the marks',
+    `Fix <span dir="rtl">${SWAPPED}</span> first.`,
+    `Fix ${SWAPPED} first.\n`,
+    'span',
+  ],
+  [
+    'a span with dir="rtl" around a relative path',
+    'Open <span dir="rtl">../../etc/passwd</span> now.',
+    'Open ../../etc/passwd now.\n',
+    'span',
+  ],
+  [
+    'a span with dir="rtl" around a line range',
+    'Lines <span dir="rtl">1 - 2</span> only.',
+    'Lines 1 - 2 only.\n',
+    'span',
+  ],
+  [
+    'a span with dir="rtl" around a version range',
+    'Use <span dir="rtl">2.17.0 - 2.17.1</span> now.',
+    'Use 2.17.0 - 2.17.1 now.\n',
+    'span',
+  ],
+  ['a block with dir="rtl"', '<div dir="rtl">/etc/passwd.</div>', '/etc/passwd.', 'div'],
+  [
+    'a span with dir="auto" and a leading mark',
+    `Fix <span dir="auto">${RLM}${SWAPPED}</span> first.`,
+    `Fix ${RLM}${SWAPPED} first.\n`,
+    'span',
+  ],
+  [
+    'a bdi with a leading mark',
+    `Fix <bdi>${RLM}${SWAPPED}</bdi> first.`,
+    `Fix ${RLM}${SWAPPED} first.\n`,
+    null,
+  ],
+  [
+    'an embedding with the marks in a code span',
+    `Fix \`${RLE}${SWAPPED}${PDF}\` first.`,
+    `Fix ${RLE}${SWAPPED}${PDF} first.\n`,
+    null,
+  ],
+  [
+    'an embedding with the marks in a fenced block',
+    `\`\`\`\n${RLE}${SWAPPED}${PDF}\n\`\`\``,
+    `${RLE}${SWAPPED}${PDF}\n\n`,
+    null,
+  ],
+  [
+    'an embedding with the marks in a heading',
+    `# ${RLE}${SWAPPED}${PDF}`,
+    `${RLE}${SWAPPED}${PDF}\n`,
+    null,
+  ],
+  [
+    "an embedding with the marks in a link's text",
+    `[${RLE}${SWAPPED}${PDF}](https://docs.example.test/x)`,
+    `${RLE}${SWAPPED}${PDF}\n`,
+    null,
+  ],
+  [
+    'a table cell with dir="rtl" and the marks',
+    `<table><tr><td dir="rtl">${SWAPPED}</td></tr></table>`,
+    SWAPPED,
+    'td',
+  ],
+];
+// Whether each row reaches the page exactly as written (no marker, nothing removed, dir kept), in
+// each entry point: today, always. The next package is expected to flip this.
+const DIRECTION_AS_WRITTEN = { renderReportMarkdown: true, renderChatMarkdown: true };
+
+describe('Feature: right-to-left marks, embeddings, isolates and dir reorder Latin-only text on screen (a defect, pinned as it is today)', () => {
+  for (const entry of ENTRIES) {
+    for (const [given, markdown, text, dirTag] of DIRECTION_ROWS) {
+      it(`Defect, pinned as it is today: Given ${given}, when ${entry} renders it, then it reaches the page exactly as DIRECTION_AS_WRITTEN says (every character as written, no marker, and dir kept), although Chromium draws it in another order`, () => {
+        const { render } = markdownPage();
+        const container = render(entry, markdown);
+        const written =
+          container.textContent === text &&
+          !container.textContent.includes('<U+') &&
+          (dirTag === null || container.querySelector(dirTag)?.hasAttribute('dir') === true);
+        assert.equal(written, DIRECTION_AS_WRITTEN[entry], given);
+      });
+    }
+  }
+});
+
+/*
  * Every tag and attribute DOMPurify knows, through both entry points with the stand-in. This
  * checks that the stand-in and the kernel's passes obey the lists; the real DOMPurify is checked
  * by the rendering proof's sweep-* rows in Chromium (render:check), which hold the same names.
