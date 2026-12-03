@@ -37,6 +37,18 @@ SEVERITY_COLORS = {
     "severity:info": "6b7280",
 }
 
+# The rule of ci/gitlab_mr_comment.py and ci/bitbucket_pr_comment.py; this script runs standalone, so it keeps its
+# own copy.
+_MENTION = re.compile(r"@(?=[A-Za-z0-9_])")
+
+
+def neutralize(markdown):
+    """Stop report text from notifying anyone: every "@" before a name gets a zero-width space (@name, @org/team).
+
+    Code spans and fences get it too, so a span or fence the report fakes or leaves open cannot shield a mention.
+    """
+    return _MENTION.sub("@\u200b", markdown)
+
 
 def extract_findings(report_path):
     with open(report_path, encoding="utf-8") as f:
@@ -133,6 +145,12 @@ def issue_already_open(finding_id):
 
 
 def create_issue(finding, pr_number="", run_url=""):
+    # The title and body come from a model's report: no name in them may notify anyone.
+    finding = {
+        **finding,
+        "title": neutralize(finding["title"]),
+        "body": neutralize(finding["body"]),
+    }
     title = f"[{finding['severity']}] {finding['id']}: {finding['title']}"
 
     date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")

@@ -433,6 +433,94 @@ def test_given_a_prompted_heading_when_issues_are_extracted_then_fc_and_ts_are_d
     assert [item["id"] for item in found] == expected
 
 
+# The issue creator files a model's finding text as a GitHub issue, so a name with an at-sign in
+# it would notify that person or team. It defuses every mention with a zero-width space, as the
+# GitLab and Bitbucket posters do (ci/gitlab_mr_comment.py, ci/bitbucket_pr_comment.py), in
+# code spans and fences too, since a fence the report fakes or leaves open cannot shield one.
+ZERO_WIDTH_SPACE = chr(0x200B)
+FENCE = "`" * 3
+
+
+def _filed_issue(monkeypatch, title, body):
+    """Run create_issue against a fake gh; return the title and body it would file."""
+    module = load_script("create_issues")
+    calls = []
+
+    def gh(*args):
+        calls.append(args)
+        return 0, "[]" if args[:2] == ("label", "list") else "https://github.test/issues/1", ""
+
+    monkeypatch.setattr(module, "gh", gh)
+    finding = {
+        "id": "CR-001",
+        "title": title,
+        "severity": "HIGH",
+        "confidence": "CONFIRMED",
+        "body": body,
+    }
+    assert module.create_issue(finding, pr_number="7", run_url="https://github.test/run/1")
+    (create,) = [args for args in calls if args[:2] == ("issue", "create")]
+    return create[create.index("--title") + 1], create[create.index("--body") + 1]
+
+
+@pytest.mark.parametrize(
+    "text,defused",
+    [
+        ("cc @alice", "cc @" + ZERO_WIDTH_SPACE + "alice"),
+        ("cc @acme/security-team", "cc @" + ZERO_WIDTH_SPACE + "acme/security-team"),
+        ("see `@inline` here", "see `@" + ZERO_WIDTH_SPACE + "inline` here"),
+        (
+            f"{FENCE}\nowner = @fenced\n{FENCE}",
+            f"{FENCE}\nowner = @" + ZERO_WIDTH_SPACE + f"fenced\n{FENCE}",
+        ),
+        ("mail user@host", "mail user@" + ZERO_WIDTH_SPACE + "host"),
+    ],
+    ids=["at-name", "at-team", "code-span", "code-block", "address"],
+)
+def test_given_a_finding_with_a_mention_when_its_issue_is_filed_then_no_mention_survives(
+    monkeypatch, text, defused
+):
+    title, body = _filed_issue(
+        monkeypatch, f"Leak reported by {text}", f"#### Evidence\n\n{text}\n"
+    )
+
+    assert title == f"[HIGH] CR-001: Leak reported by {defused}"
+    assert f"\n{defused}\n" in body
+    assert f"## CR-001: Leak reported by {defused}\n" in body
+    assert re.search(r"@(?=[A-Za-z0-9_])", title + body) is None
+
+
+def test_given_a_finding_without_a_mention_when_its_issue_is_filed_then_the_text_is_unchanged(
+    monkeypatch,
+):
+    title, body = _filed_issue(monkeypatch, "SQL built from input", "Evidence: app.py:4\n")
+
+    assert title == "[HIGH] CR-001: SQL built from input"
+    assert body.endswith("\n\n---\n\nEvidence: app.py:4\n")
+    assert "| **Workflow run** | [Actions run](https://github.test/run/1) |" in body
+    assert ZERO_WIDTH_SPACE not in title + body
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "https://evil.example/login",
+        "[the fix](https://evil.example/patch)",
+        "<https://evil.example/autolink>",
+    ],
+    ids=["bare-link", "markdown-link", "autolink"],
+)
+def test_given_a_finding_with_a_link_when_its_issue_is_filed_then_the_link_stays_a_link(
+    monkeypatch, link
+):
+    """Defect, pinned as it is today: no poster in this repository defuses links, so a link in a
+    model's finding is filed as written and GitHub draws it as a link."""
+    title, body = _filed_issue(monkeypatch, f"See {link}", f"Fix: {link}\n")
+
+    assert title == f"[HIGH] CR-001: See {link}"
+    assert f"Fix: {link}\n" in body
+
+
 def _sarif_uploads(text):
     return [step for step in steps("\n".join(jobs(text).values())) if "upload-sarif@" in step]
 
