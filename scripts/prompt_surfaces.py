@@ -32,6 +32,14 @@ every file a renderer writes lands under its own temporary folder: an audit hook
 write while a renderer runs, and an installer runs only with its destination and its home lookup
 pointed at that folder.
 
+Tests a move will disturb: the renderers reach production code by name, so moving or renaming one of
+these breaks this file although behaviour is unchanged (fix it in the same commit): appsec_api.main,
+call_api, gather_repo_context, get_diff, get_changed_files, secrets and _MODE_TO_AGENT in the shipped
+CI runner; cli.build_parser, cmd_run, _resolve_provider, _git_output, _semgrep_version and _run_model;
+run_agent's popen and codex/copilot options in codex_cli and copilot_cli; _open in agent_runner and
+claude_api; installation.cmd_install and its module-level Path; run_context._MODE_TO_AGENT;
+agent_tools._TOOLS; and threatlint.skills (agent_prompt, markdown_body).
+
 Regenerating the goldens is a separate command that also needs THREATLINT_UPDATE_PROMPT_GOLDENS=1 (not
 THREATLINT_UPDATE_GOLDEN, which the requirement ledger uses). A golden never changes to make a test
 pass: it changes only together with a change in what a model is told. Standard library only.

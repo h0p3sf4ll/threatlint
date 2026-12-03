@@ -20,6 +20,16 @@
 // connection; the only files written are under a temporary folder the renderer makes and removes.
 // Regenerating needs THREATLINT_UPDATE_PROMPT_GOLDENS=1 (not THREATLINT_UPDATE_GOLDEN, which the
 // requirement ledger uses); a golden never changes to make a test pass.
+//
+// Tests a move will disturb: these renderers reach production code by name, so moving or renaming
+// one of these breaks this file although behaviour is unchanged (fix it in the same commit):
+// agents.cjs (AGENTS, SKILLS, SKILL_MAP, CONTRACTS, DATA_DIR, parseMarkdown), codex.cjs (runCodex
+// and its spawnImpl, codexPath and env options), pipeline.cjs (createPipeline's override, sessions,
+// reports and integrations options; buildUserMessage), providers.cjs (TOOL_SCHEMAS), chat.cjs
+// (SYSTEM_PROMPT), scan-import.cjs (parseScanReport, triage and its override option) with the
+// fixture web/tests/fixtures/scan-import/invicti.json, and teams-app/bot.js through its behaviour:
+// the module names it requires, its help reply listing "• `/command`" (sent before its first
+// await), its "Running **<agent>**" reply, and the client's messages.stream request.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
