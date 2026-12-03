@@ -71,8 +71,8 @@ describe('Feature: the Bash inspection tool path boundary', () => {
     async t => {
       const { repo, secret } = fixture(t);
       const commands = [
-        `wc --files0-from="${secret}"`,
-        'wc --files0-from=../outside/secret.txt',
+        `sort --random-source="${secret}" src/a.js`,
+        'sort --random-source=../outside/secret.txt src/a.js',
         `grep --file="${secret}" src/a.js`,
         'grep -f../outside/secret.txt src/a.js',
         'grep -nf../outside/secret.txt src/a.js',
@@ -110,7 +110,7 @@ describe('Feature: the Bash inspection tool path boundary', () => {
         'cat -- --x/../../outside/secret.txt',
         'cat -- --x/../../../outside/secret.txt',
         'head -- --x/../../outside/secret.txt',
-        'wc -- --files0-from=../outside/secret.txt',
+        'cat -- --x=../outside/secret.txt',
       ];
       for (const command of commands) {
         const { tools, calls } = loadToolsWithFakeExecFile();
@@ -135,7 +135,7 @@ describe('Feature: the Bash inspection tool path boundary', () => {
         t.skip('symlinks cannot be created on this host');
         return;
       }
-      for (const command of ['wc --files0-from=link', 'grep -flink src/a.js']) {
+      for (const command of ['sort --random-source=link src/a.js', 'grep -flink src/a.js']) {
         const { tools, calls } = loadToolsWithFakeExecFile();
         assert.equal(
           await tools.executeTool('Bash', { command }, repo),
@@ -150,10 +150,14 @@ describe('Feature: the Bash inspection tool path boundary', () => {
   it('Scenario: Given an inside path attached to a flag when Bash runs then the command starts', async t => {
     const { repo } = fixture(t);
     const { tools, calls } = loadToolsWithFakeExecFile();
-    const result = await tools.executeTool('Bash', { command: 'wc --files0-from=src/a.js' }, repo);
+    const result = await tools.executeTool(
+      'Bash',
+      { command: 'sort --random-source=src/a.js src/a.js' },
+      repo,
+    );
     assert.equal(result, 'fake-output\n');
     assert.equal(calls.length, 1);
-    assert.deepEqual(calls[0].args, ['--files0-from=src/a.js']);
+    assert.deepEqual(calls[0].args, ['--random-source=src/a.js', 'src/a.js']);
   });
 
   it(
@@ -380,6 +384,54 @@ describe('Feature: Bash uniq never writes a file', () => {
     async t => {
       const { repo } = fixture(t);
       for (const command of ['uniq src/a.js', 'uniq -c src/a.js', 'uniq src/a.js -']) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n', command);
+        assert.equal(calls.length, 1, command);
+      }
+    },
+  );
+});
+
+describe('Feature: Bash never reads a list of file names from a file', () => {
+  // A list committed to the repository can name files outside it; the path check sees only the
+  // list's own name.
+  it(
+    'Scenario: Given any spelling of sort or wc --files0-from, or of file -f / --files-from, ' +
+      'when Bash runs then it is refused before any process starts',
+    async t => {
+      const { repo } = fixture(t);
+      fs.writeFileSync(path.join(repo, 'src', 'list'), '../outside/secret.txt\n');
+      const commands = [
+        'sort --files0-from=src/list',
+        'sort --files0-from src/list',
+        'sort --fil=src/list',
+        'sort --files0=src/list',
+        'sort --files0-fr src/list',
+        'wc --files0-from=src/list',
+        'wc --files0-from src/list',
+        'wc --f=src/list',
+        'wc --fil src/list',
+        'wc -l --files0-f=src/list',
+        'file -f src/list',
+        'file -fsrc/list',
+        'file -bf src/list',
+        'file -bfsrc/list',
+        'file --files-from=src/list',
+        'file --files-from src/list',
+        'file --files-fr=src/list',
+        'file --f src/list',
+        'file --fil=src/list',
+      ];
+      await assertRefusedUnstarted(repo, commands, NOT_PERMITTED);
+    },
+  );
+
+  it(
+    'Scenario: Given an f that is the value of file -F, -m, -e or -P when Bash runs then file ' +
+      'starts',
+    async t => {
+      const { repo } = fixture(t);
+      for (const command of ['file -Ff src/a.js', 'file -F f src/a.js', 'file -bF: src/a.js']) {
         const { tools, calls } = loadToolsWithFakeExecFile();
         assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n', command);
         assert.equal(calls.length, 1, command);

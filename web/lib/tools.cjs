@@ -104,11 +104,21 @@ const PROGRAM_DENY = {
         clusterHas(arg, 'oT', 'kSt') ||
         abbreviates(arg, '--compress-program') ||
         abbreviates(arg, '--output') ||
-        abbreviates(arg, '--temporary-directory'),
+        abbreviates(arg, '--temporary-directory') ||
+        abbreviates(arg, '--files0-from'),
     ),
-  // file -C / --compile writes a compiled magic file into the working folder; -m, -e, -f, -F and
-  // -P take the rest of a cluster as their value.
-  file: rest => rest.some(arg => clusterHas(arg, 'C', 'mefFP') || abbreviates(arg, '--compile')),
+  // --files0-from (sort, wc) and file -f / --files-from read the names to open from a list file,
+  // which can name files outside the repository.
+  wc: rest => rest.some(arg => abbreviates(arg, '--files0-from')),
+  // file -C / --compile writes a compiled magic file into the working folder; -m, -e, -F and -P
+  // take the rest of a cluster as their value.
+  file: rest =>
+    rest.some(
+      arg =>
+        clusterHas(arg, 'Cf', 'meFP') ||
+        abbreviates(arg, '--compile') ||
+        abbreviates(arg, '--files-from'),
+    ),
   // uniq INPUT OUTPUT truncates OUTPUT before it reads; '-' names standard input or output, and
   // every word after '--' is an operand. Words that do not start with '-' count, as before.
   uniq: rest => {
