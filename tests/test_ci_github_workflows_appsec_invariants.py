@@ -573,8 +573,9 @@ def test_given_a_finding_with_a_link_when_its_issue_is_filed_then_the_link_stays
     [
         ("flagged by @alice", "flagged by @" + ZERO_WIDTH_SPACE + "alice"),
         ("owned by `@acme/security`", "owned by `@" + ZERO_WIDTH_SPACE + "acme/security`"),
-    ],
-    ids=["at-name", "at-team-in-code-span"],
+    ]
+    + ENTITY_MENTIONS,
+    ids=["at-name", "at-team-in-code-span"] + ENTITY_MENTION_IDS,
 )
 def test_given_a_top_issue_with_a_mention_when_the_pr_summary_is_built_then_no_mention_survives(
     text, defused
@@ -586,6 +587,16 @@ def test_given_a_top_issue_with_a_mention_when_the_pr_summary_is_built_then_no_m
 
     assert f"- **[CR-001]** Leak {defused}" in comment.split("\n")
     assert _mentions(comment) == []
+
+
+def test_given_html_references_that_spell_no_mention_when_the_pr_summary_is_built_then_they_are_unchanged():
+    module = load_script("post_pr_comment")
+    report = f"**HIGH**\n\n### Top Issues\n\n- **[CR-001]** Leak {NOT_A_MENTION}\n"
+
+    comment = module.build_comment(module.extract_summary(report), "https://github.test/run/1")
+
+    assert f"- **[CR-001]** Leak {NOT_A_MENTION}" in comment.split("\n")
+    assert ZERO_WIDTH_SPACE not in comment
 
 
 def _sarif_uploads(text):
