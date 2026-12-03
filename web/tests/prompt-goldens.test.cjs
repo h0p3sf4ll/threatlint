@@ -485,6 +485,34 @@ describe('Feature: a renderer starts no process and opens no connection', () => 
       assert.deepEqual(listing(outside), [['kept.txt', 'kept']]);
     });
 
+  // Each way a renderer could remove an empty folder it did not make (one the test made, outside any
+  // render); the folder must still exist afterwards.
+  const removals = {
+    rmdirSync: folder => fs.rmdirSync(folder),
+    rmSync: folder => fs.rmSync(folder, { recursive: true, force: true }),
+    'fs.promises.rmdir': folder => fs.promises.rmdir(folder),
+    'fs.promises.rm': folder => fs.promises.rm(folder, { recursive: true, force: true }),
+  };
+  for (const [name, removal] of Object.entries(removals))
+    it(`Scenario: Given a renderer that removes a folder it did not make through ${name} when rendered then the render fails even though the renderer caught the refusal and the folder is still there`, async t => {
+      const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-guard-test-'));
+      t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+      const found = sampleSurface({
+        render: async () => {
+          try {
+            await removal(folder);
+          } catch {
+            // code under test that swallows the refusal still fails the render
+          }
+          return { text: sampleExpansion(), inputs: {} };
+        },
+      });
+      await withSurface(found, () =>
+        assert.rejects(kernel.render('js.sample', 'one'), /guard violated: .*outside/),
+      );
+      assert.equal(fs.statSync(folder).isDirectory(), true);
+    });
+
   it('Scenario: Given a renderer that writes, renames and removes files in its temporary folder when rendered then the render succeeds and the folder is gone afterwards', async () => {
     let kept = null;
     const found = sampleSurface({
@@ -504,6 +532,65 @@ describe('Feature: a renderer starts no process and opens no connection', () => 
       assert.equal((await kernel.render('js.sample', 'one')).text, sampleExpansion());
     });
     assert.equal(fs.existsSync(kept), false);
+  });
+
+  // What fs.rmSync does on Node 22, where it is written in JavaScript (lib/internal/fs/rimraf.js,
+  // loaded on first use, after the guard wrapped fs): the folder goes through the public, guarded
+  // fs.rmdirSync, its files through fs.unlinkSync. Node 24's fs.rmSync is native and calls neither.
+  const removeThroughPublicFunctions = folder => {
+    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+      const child = path.join(folder, entry.name);
+      if (entry.isDirectory()) removeThroughPublicFunctions(child);
+      else fs.unlinkSync(child);
+    }
+    fs.rmdirSync(folder);
+  };
+
+  it("Scenario: Given a render whose temporary folder is removed through the public fs functions, as Node 22's fs.rmSync does, when the render ends then it succeeds and the folder is gone", async () => {
+    let kept = null;
+    const found = sampleSurface({
+      render: () =>
+        kernel.withScratch(
+          async scratch => {
+            kept = scratch;
+            fs.mkdirSync(path.join(scratch, 'a'));
+            fs.writeFileSync(path.join(scratch, 'a', 'one.txt'), 'x');
+            fs.writeFileSync(path.join(scratch, 'two.txt'), 'y');
+            return { text: sampleExpansion(), inputs: {} };
+          },
+          { remove: removeThroughPublicFunctions },
+        ),
+    });
+    await withSurface(found, async () => {
+      assert.equal((await kernel.render('js.sample', 'one')).text, sampleExpansion());
+    });
+    assert.equal(fs.existsSync(kept), false);
+  });
+
+  it('Scenario: Given a temporary folder whose removal also removes a folder the render did not make when the render ends then the render fails and that folder is still there', async t => {
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-guard-test-'));
+    t.after(() => fs.rmSync(other, { recursive: true, force: true }));
+    let kept = null;
+    const found = sampleSurface({
+      render: () =>
+        kernel.withScratch(
+          async scratch => {
+            kept = scratch;
+            return { text: sampleExpansion(), inputs: {} };
+          },
+          {
+            remove: folder => {
+              removeThroughPublicFunctions(folder);
+              fs.rmdirSync(other);
+            },
+          },
+        ),
+    });
+    await withSurface(found, () =>
+      assert.rejects(kernel.render('js.sample', 'one'), /guard violated: fs\.rmdirSync outside/),
+    );
+    assert.equal(fs.existsSync(kept), false);
+    assert.equal(fs.statSync(other).isDirectory(), true);
   });
 
   it('Scenario: Given no render is running when a module writes anywhere then the guard lets it through', t => {

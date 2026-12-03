@@ -19,6 +19,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -561,6 +562,223 @@ def test_given_a_renderer_when_it_writes_outside_its_temporary_folder_then_the_s
                 pass  # code under test that swallows the refusal still fails the render
 
     assert not outside.exists()
+
+
+def test_given_bytecode_writing_on_when_a_renderer_imports_a_module_for_the_first_time_then_the_render_succeeds_and_no_cache_is_written(
+    monkeypatch, tmp_path
+):
+    """As on Windows CI (PYTHONDONTWRITEBYTECODE unset): the first import of a module inside the
+    sandbox, here one of the test's own outside the sandbox folder, must not write its bytecode."""
+    folder = tmp_path / "modules"
+    folder.mkdir()
+    (folder / "tl_bytecode_probe.py").write_text("VALUE = 1\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    monkeypatch.syspath_prepend(str(folder))
+    sys.modules.pop("tl_bytecode_probe", None)
+
+    try:
+        with KERNEL.sandbox():
+            import tl_bytecode_probe  # noqa: PLC0415
+
+            assert tl_bytecode_probe.VALUE == 1
+    finally:
+        sys.modules.pop("tl_bytecode_probe", None)
+
+    assert not (folder / "__pycache__").exists()
+    assert sys.dont_write_bytecode is False
+
+
+@pytest.mark.parametrize("where", ["outside", "repository"])
+def test_given_a_renderer_when_it_writes_a_bytecode_cache_path_itself_then_the_sandbox_refuses_and_fails_the_render(
+    tmp_path, where
+):
+    folder = tmp_path / "__pycache__" if where == "outside" else ROOT / "scripts" / "__pycache__"
+    target = folder / "tl_renderer_probe.cpython-312.pyc"
+    made = not folder.exists()
+
+    try:
+        with pytest.raises(RuntimeError, match=r"sandbox violated: write outside .*__pycache__"):
+            with KERNEL.sandbox():
+                try:
+                    folder.mkdir(exist_ok=True)
+                    target.write_bytes(b"x")
+                except PermissionError:
+                    pass  # code under test that swallows the refusal still fails the render
+        assert not target.exists()
+    finally:
+        target.unlink(missing_ok=True)
+        if made and folder.exists():
+            folder.rmdir()
+
+
+# What the audit hook received on Linux CI (Python 3.12.16) when TemporaryDirectory, in
+# codex_cli.run_agent, removed its stderr.log: shutil._rmtree_safe_fd called
+# os.unlink(entry.name, dir_fd=topfd), and os.unlink raises "os.remove" with (name, dir_fd). The log
+# does not show the descriptor's number; 7 stands for it. Without a descriptor the event carries -1.
+_RECORDED_REMOVE = ("os.remove", ("stderr.log", 7))
+_FOLDERS = {7: "fd-seven-folder", 8: "fd-eight-folder"}
+
+
+def _joined(fd: int, name: str) -> str:
+    return os.path.join(_FOLDERS[fd], name)
+
+
+@pytest.mark.parametrize(
+    ("event", "args", "expected"),
+    [
+        (*_RECORDED_REMOVE, [(_joined(7, "stderr.log"), True)]),
+        ("os.remove", ("stderr.log", -1), [("stderr.log", True)]),
+        ("os.rmdir", ("sub", 7), [(_joined(7, "sub"), True)]),
+        ("os.mkdir", ("sub", 0o777, 7), [(_joined(7, "sub"), True)]),
+        ("os.mkdir", ("sub", 0o777, -1), [("sub", True)]),
+        ("os.rename", ("a", "b", 7, 8), [(_joined(7, "a"), True), (_joined(8, "b"), True)]),
+        ("os.rename", ("a", "b", -1, -1), [("a", True), ("b", True)]),
+        ("os.chmod", ("f", 0o600, 7), [(_joined(7, "f"), True)]),
+        ("os.utime", ("f", None, None, 7), [(_joined(7, "f"), True)]),
+        ("os.symlink", ("target", "link", 7), [(_joined(7, "link"), True)]),
+        ("os.link", ("a", "b", 7, 8), [(_joined(8, "b"), True)]),
+        ("os.truncate", ("f", 0), [("f", True)]),
+        ("shutil.rmtree", ("sub", 7), [(_joined(7, "sub"), True)]),
+        ("shutil.rmtree", ("sub", None), [("sub", True)]),
+        ("shutil.copyfile", ("a", "b"), [("b", True)]),
+        ("open", ("a.txt", "w", 33665), [("a.txt", True)]),
+        ("open", ("a.txt", "r", 32896), [("a.txt", False)]),
+        ("open", ("c.txt", None, 0), [("c.txt", False)]),
+        ("os.listdir", (None,), [(".", False)]),
+        ("os.scandir", (7,), [(7, False)]),
+    ],
+)
+def test_given_recorded_audit_event_arguments_when_placed_then_a_name_with_a_directory_descriptor_joins_that_folder_and_any_other_is_judged_as_given(
+    event, args, expected
+):
+    assert KERNEL.event_targets(event, args, directory_of=_FOLDERS.get) == expected
+
+
+def test_given_an_absolute_name_with_a_directory_descriptor_when_placed_then_the_descriptor_is_ignored_as_the_call_ignores_it(
+    tmp_path,
+):
+    name = str(tmp_path / "stderr.log")
+
+    assert KERNEL.event_targets("os.remove", (name, 7), directory_of=_FOLDERS.get) == [(name, True)]
+
+
+def test_given_a_directory_descriptor_whose_folder_is_unknown_when_placed_then_the_name_is_unplaced():
+    [(target, writing)] = KERNEL.event_targets(*_RECORDED_REMOVE, directory_of=lambda fd: None)
+
+    assert isinstance(target, KERNEL.Unplaced) and target.name == "stderr.log" and writing
+
+
+def test_given_os_open_for_writing_with_a_relative_name_when_placed_then_it_is_unplaced_because_its_event_names_no_folder():
+    [(target, writing)] = KERNEL.event_targets(
+        "open", ("c.txt", None, os.O_WRONLY | os.O_CREAT), directory_of=_FOLDERS.get
+    )
+
+    assert isinstance(target, KERNEL.Unplaced) and target.name == "c.txt" and writing
+
+
+@pytest.fixture
+def descriptor_folders(monkeypatch, tmp_path):
+    """Directory descriptors 7, 8 and 9 as the hook will see them: 7 is open on a folder inside the
+    sandbox (set once the sandbox exists), 8 on a folder outside it, 9 on a folder nobody knows."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "kept.txt").write_text("kept", encoding="utf-8")
+    folders = {8: str(outside)}
+    monkeypatch.setattr(KERNEL, "_fd_directory", folders.get, raising=False)
+    return folders
+
+
+def test_given_the_recorded_posix_removal_inside_the_sandbox_when_audited_then_it_is_judged_by_the_descriptor_folder_and_allowed(
+    descriptor_folders,
+):
+    with KERNEL.sandbox() as root:
+        descriptor_folders[7] = str(root / "threatlint-codex-synthetic")
+        KERNEL._audit(*_RECORDED_REMOVE)
+
+
+@pytest.mark.parametrize("fd", [8, 9], ids=["outside", "unknown"])
+def test_given_a_removal_through_a_descriptor_outside_or_unknown_when_audited_with_the_current_folder_inside_the_sandbox_then_it_is_refused(
+    descriptor_folders, fd
+):
+    here = os.getcwd()
+    with pytest.raises(RuntimeError, match="sandbox violated: write outside the temporary folder"):
+        with KERNEL.sandbox() as root:
+            os.chdir(root)
+            try:
+                KERNEL._audit("os.remove", ("kept.txt", fd))
+            except PermissionError:
+                pass  # code under test that swallows the refusal still fails the render
+            finally:
+                os.chdir(here)
+
+
+_DIR_FD = pytest.mark.skipif(
+    os.unlink not in os.supports_dir_fd,
+    reason="directory descriptors exist on Linux and macOS only",
+)
+
+
+@_DIR_FD
+def test_given_a_directory_descriptor_when_its_folder_is_looked_up_then_it_is_the_folder_it_was_opened_on(
+    tmp_path,
+):
+    fd = os.open(tmp_path, os.O_RDONLY)
+    try:
+        assert os.path.realpath(KERNEL._fd_directory(fd)) == os.path.realpath(tmp_path)
+    finally:
+        os.close(fd)
+
+
+@_DIR_FD
+def test_given_a_temporary_directory_like_the_codex_runner_when_it_is_removed_inside_the_sandbox_then_the_render_succeeds():
+    import tempfile
+
+    with KERNEL.sandbox():
+        with tempfile.TemporaryDirectory(prefix="threatlint-codex-") as temp:
+            (Path(temp) / "nested").mkdir()
+            (Path(temp) / "nested" / "design-1.png").write_bytes(b"x")
+            with (Path(temp) / "stderr.log").open("w+", encoding="utf-8") as errors:
+                errors.write("x")
+        assert not Path(temp).exists()
+
+
+@_DIR_FD
+def test_given_a_real_descriptor_on_a_folder_outside_when_a_renderer_in_the_sandbox_folder_unlinks_through_it_then_it_is_refused_and_the_file_stays(
+    tmp_path,
+):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "kept.txt").write_text("kept", encoding="utf-8")
+    here = os.getcwd()
+    fd = os.open(outside, os.O_RDONLY)
+    try:
+        with pytest.raises(RuntimeError, match="sandbox violated: write outside"):
+            with KERNEL.sandbox() as root:
+                os.chdir(root)
+                try:
+                    os.unlink("kept.txt", dir_fd=fd)
+                except PermissionError:
+                    pass
+                finally:
+                    os.chdir(here)
+    finally:
+        os.close(fd)
+
+    assert (outside / "kept.txt").read_text(encoding="utf-8") == "kept"
+
+
+@_DIR_FD
+def test_given_a_real_descriptor_on_the_sandbox_folder_when_os_open_creates_a_file_through_it_then_it_is_refused_because_its_event_names_no_folder():
+    with pytest.raises(RuntimeError, match="sandbox violated: write outside .*os.open"):
+        with KERNEL.sandbox() as root:
+            fd = os.open(root, os.O_RDONLY)
+            try:
+                os.close(os.open("new.txt", os.O_WRONLY | os.O_CREAT, dir_fd=fd))
+            except PermissionError:
+                pass
+            finally:
+                os.close(fd)
+            assert not (root / "new.txt").exists()
 
 
 def _start_python(marker: Path) -> None:

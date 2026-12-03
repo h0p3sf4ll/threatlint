@@ -193,17 +193,24 @@ const FS_ORIGINAL = Object.freeze({ mkdtempSync: fs.mkdtempSync, rmSync: fs.rmSy
 
 /**
  * Run `work` with a temporary folder that is removed afterwards, whatever happens. While it lives,
- * it is a folder a guarded render may write in.
+ * and until its removal has finished, it is a folder a guarded render may write in: Node 22's
+ * fs.rmSync is written in JavaScript and removes the folder and its files through the public
+ * fs.rmdirSync and fs.unlinkSync, which the guard has wrapped (Node 24's is native and calls
+ * neither). `remove(folder, options)` removes it (default: fs.rmSync as it was before the guard
+ * wrapped it); a test passes one that removes through the public fs functions.
  */
-async function withScratch(work) {
+async function withScratch(work, { remove = FS_ORIGINAL.rmSync } = {}) {
   const root = FS_ORIGINAL.mkdtempSync(path.join(os.tmpdir(), TEMPORARY_PREFIX));
   const key = comparable(fs.realpathSync.native(root));
   GUARD.roots.add(key);
   try {
     return await work(root);
   } finally {
-    GUARD.roots.delete(key);
-    FS_ORIGINAL.rmSync(root, { recursive: true, force: true });
+    try {
+      remove(root, { recursive: true, force: true });
+    } finally {
+      GUARD.roots.delete(key);
+    }
   }
 }
 

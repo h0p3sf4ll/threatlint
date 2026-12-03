@@ -66,6 +66,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
+try:
+    import fcntl  # Linux and macOS: what a directory descriptor is open on (macOS F_GETPATH)
+except ImportError:  # Windows
+    fcntl = None
+
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "src" / "threatlint" / "data"
 GOLDENS = ROOT / "tests" / "fixtures" / "prompts"
@@ -319,19 +324,23 @@ def write_goldens(environ: Mapping[str, str] = os.environ, root: Path = GOLDENS)
 # Installer destinations under a home folder: a renderer never reads or writes them.
 HOME_CONFIG_DIRS = (".claude", ".codex", ".copilot", ".lmstudio")
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+# event -> one (name position, directory descriptor position or None) pair per name the event
+# changes. The descriptor is -1 (None for shutil.rmtree) when the call gave none; otherwise a
+# relative name is relative to it, as when shutil.rmtree and TemporaryDirectory on Linux and macOS
+# remove a folder's entries with os.unlink(entry, dir_fd=...).
 _PATH_EVENTS = {
-    "os.mkdir": (0,),
-    "os.remove": (0,),
-    "os.rmdir": (0,),
-    "os.rename": (0, 1),
-    "os.replace": (0, 1),
-    "os.chmod": (0,),
-    "os.truncate": (0,),
-    "os.symlink": (1,),
-    "os.link": (1,),
-    "os.utime": (0,),
-    "shutil.copyfile": (1,),
-    "shutil.rmtree": (0,),
+    "os.mkdir": ((0, 2),),
+    "os.remove": ((0, 1),),
+    "os.rmdir": ((0, 1),),
+    "os.rename": ((0, 2), (1, 3)),
+    "os.replace": ((0, 2), (1, 3)),
+    "os.chmod": ((0, 2),),
+    "os.truncate": ((0, None),),
+    "os.symlink": ((1, 2),),
+    "os.link": ((1, 3),),
+    "os.utime": ((0, 3),),
+    "shutil.copyfile": ((1, None),),
+    "shutil.rmtree": ((0, 1),),
 }
 # A renderer starts no process and opens no connection: these events are refused outright (the
 # audit event fires before the process starts or the socket connects, loopback included).
@@ -374,17 +383,90 @@ def _inside(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
 
+@dataclass(frozen=True)
+class Unplaced:
+    """A name the hook cannot place: it is relative to a directory descriptor whose folder is not
+    known. A write to it is refused, since it may land anywhere."""
+
+    name: str
+    why: str
+
+
+def _fd_directory(fd: int) -> str | None:
+    """The folder a directory descriptor is open on (Linux: /proc/self/fd, macOS: F_GETPATH), or
+    None when this system cannot say. Windows has no directory descriptors."""
+    try:
+        if fcntl is not None and hasattr(fcntl, "F_GETPATH"):
+            raw = fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024))
+            found = os.fsdecode(raw.split(b"\0", 1)[0])
+        else:
+            found = os.readlink(f"/proc/self/fd/{fd}")
+    except (OSError, ValueError):
+        return None
+    if not os.path.isabs(found) or found.endswith(" (deleted)"):
+        return None
+    return found
+
+
+def _placed(name, dir_fd, directory_of: Callable[[int], str | None]):
+    """Where a name an event carries points. A name that came with a directory descriptor (an int
+    of 0 or more) and is not absolute is joined to the folder the descriptor is open on, never to
+    the current folder; Unplaced when that folder is not known. Any other name is the call's own
+    and is judged as given (a relative one against the current folder, where the call resolves it)."""
+    if isinstance(name, int) or name is None:
+        return name
+    text = os.fsdecode(name)
+    if isinstance(dir_fd, bool) or not isinstance(dir_fd, int) or dir_fd < 0:
+        return text
+    if os.path.isabs(text):
+        return text
+    directory = directory_of(dir_fd)
+    if directory is None:
+        return Unplaced(text, f"relative to directory descriptor {dir_fd}, whose folder is unknown")
+    return os.path.join(directory, text)
+
+
+def event_targets(event: str, args: tuple, directory_of=None) -> list[tuple[object, bool]]:
+    """The names one audit event touches, each placed where it points and paired with whether the
+    call changes it. `directory_of(fd)` gives a directory descriptor's folder (default: the real
+    lookup). os.open's event carries no directory descriptor, so a relative name it opens for
+    writing is Unplaced: it may be relative to one."""
+    directory_of = directory_of or _fd_directory
+    if event == "open" and args and isinstance(args[0], (str, bytes, os.PathLike)):
+        mode = args[1] if len(args) > 1 else None
+        flags = args[2] if len(args) > 2 else 0
+        writing = (isinstance(mode, str) and any(flag in mode for flag in "wax+")) or (
+            isinstance(flags, int) and bool(flags & _WRITE_FLAGS)
+        )
+        name = os.fsdecode(args[0])
+        if mode is None and writing and not os.path.isabs(name):
+            return [(Unplaced(name, "opened by os.open, whose event names no folder"), True)]
+        return [(name, writing)]
+    if event in _PATH_EVENTS:
+        targets = []
+        for at, fd_at in _PATH_EVENTS[event]:
+            if at < len(args):
+                dir_fd = args[fd_at] if fd_at is not None and fd_at < len(args) else None
+                targets.append((_placed(args[at], dir_fd, directory_of), True))
+        return targets
+    if event in ("os.listdir", "os.scandir") and args:
+        return [(args[0] if args[0] is not None else ".", False)]
+    return []
+
+
 def _check(path, writing: bool) -> None:
     if isinstance(path, int) or path is None:
         return
+    if isinstance(path, Unplaced):
+        if not writing:
+            return
+        _GUARD["violations"].append(f"write outside the temporary folder: {path.name} ({path.why})")
+        raise PermissionError(f"renderer write the sandbox cannot place: {path.name} ({path.why})")
     real = _real(path)
     if any(_inside(real, home) for home in _GUARD["homes"]):
         _GUARD["violations"].append(f"home configuration touched: {real}")
         raise PermissionError(f"renderer touched a home configuration folder: {real}")
     if not writing or _inside(real, _GUARD["root"]):
-        return
-    # Python's own bytecode cache for the modules a renderer imports on first use.
-    if _inside(real, _real(ROOT)) and "__pycache__" in Path(real).parts:
         return
     _GUARD["violations"].append(f"write outside the temporary folder: {real}")
     raise PermissionError(f"renderer write outside its temporary folder: {real}")
@@ -403,19 +485,9 @@ def _audit(event: str, args: tuple) -> None:
         _refuse("process start", event, args)
     elif event in _NETWORK_EVENTS:
         _refuse("network access", event, args)
-    elif event == "open" and args and isinstance(args[0], (str, bytes, os.PathLike)):
-        mode = args[1] if len(args) > 1 else None
-        flags = args[2] if len(args) > 2 else 0
-        writing = (isinstance(mode, str) and any(flag in mode for flag in "wax+")) or (
-            isinstance(flags, int) and bool(flags & _WRITE_FLAGS)
-        )
-        _check(args[0], writing)
-    elif event in _PATH_EVENTS:
-        for index in _PATH_EVENTS[event]:
-            if index < len(args):
-                _check(args[index], True)
-    elif event in ("os.listdir", "os.scandir") and args:
-        _check(args[0] if args[0] is not None else ".", False)
+    else:
+        for target, writing in event_targets(event, args):
+            _check(target, writing)
 
 
 @contextlib.contextmanager
@@ -427,9 +499,17 @@ def sandbox() -> Iterator[Path]:
     fork, and _winapi.CreateProcess, which multiprocessing uses on Windows) and network access
     (socket connect, name lookups, urllib and http.client opens), so a renamed fake cannot let the
     real Semgrep or Codex CLI start or a prompt reach a provider. tempfile's default folder points
-    into the sandbox, so code that makes its own temporary files writes there too. A recorded
-    violation fails the render even when the code under test swallowed the error. Known limits, as
-    the hook sees only audit events: a direct ctypes call, a direct _posixsubprocess.fork_exec call
+    into the sandbox, so code that makes its own temporary files writes there too. The interpreter
+    writes no bytecode cache while the block runs (sys.dont_write_bytecode, restored afterwards), so
+    the first import of a module, the standard library's included, writes nothing next to its source
+    and any write to a __pycache__ path is the renderer's own and refused. A recorded violation
+    fails the render even when the code under test swallowed the error. A name relative to a
+    directory descriptor (shutil.rmtree and TemporaryDirectory on Linux and macOS remove entries
+    with os.unlink(name, dir_fd=...)) is judged by the folder that descriptor is open on, never by
+    the current folder (event_targets). Known limits, as the hook sees only audit events: os.open's
+    event names no directory descriptor, so a relative name it opens for writing is refused and one
+    it opens for reading is judged by the current folder; a direct ctypes call, a direct
+    _posixsubprocess.fork_exec call
     (multiprocessing's spawn and forkserver start methods on Linux and macOS, not verified here)
     and asyncio's Proactor loop on Windows, which connects through _overlapped.ConnectEx without a
     socket.connect event when the address is a numeric IP."""
@@ -441,18 +521,21 @@ def sandbox() -> Iterator[Path]:
     home = Path(os.path.expanduser("~"))
     root = Path(tempfile.mkdtemp(prefix=TEMPORARY_PREFIX)).resolve()
     saved_tempdir = tempfile.tempdir
+    saved_bytecode = sys.dont_write_bytecode
     _GUARD.update(
         root=_real(root),
         homes=tuple(_real(home / name) for name in HOME_CONFIG_DIRS),
         violations=[],
     )
     tempfile.tempdir = str(root)
+    sys.dont_write_bytecode = True
     try:
         yield root
     finally:
         violations = list(_GUARD["violations"])
         _GUARD.update(root=None, homes=(), violations=[])
         tempfile.tempdir = saved_tempdir
+        sys.dont_write_bytecode = saved_bytecode
         shutil.rmtree(root, ignore_errors=True)
     if violations:
         raise RuntimeError("renderer sandbox violated: " + "; ".join(violations))
