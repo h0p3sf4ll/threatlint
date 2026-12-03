@@ -2386,7 +2386,7 @@ describe('Feature: in the fake DOM, nothing outside the kernel lists survives', 
       }
     });
 
-    it(`Scenario: Given every attribute DOMPurify knows (html, svg, mathMl and xml) plus aria-*, data-*, event handlers and style, each on a span and on a table cell, when ${entry} renders it, then it reaches the DOM only if ALLOWED_ATTR names it (class only as language-<word> on code, so never here; id prefixed user-content-), and the text stays`, () => {
+    it(`Scenario: Given every attribute DOMPurify knows (html, svg, mathMl and xml) plus aria-*, data-*, event handlers and style, each on a span and on a table cell, when ${entry} renders it, then it reaches the DOM only if ALLOWED_ATTR names it, and then with the value as written (class only as language-<word> on code, so never here; id prefixed user-content-), and the text stays`, () => {
       const { render, DOMPurify } = markdownPage();
       render(entry, 'x');
       const allowed = new Set(DOMPurify.calls[0].config.ALLOWED_ATTR);
@@ -2395,10 +2395,10 @@ describe('Feature: in the fake DOM, nothing outside the kernel lists survives', 
         const container = render(entry, markup);
         for (const tag of ['span', 'td']) {
           const element = container.querySelector(tag);
-          const value = element.getAttribute(name);
-          const expected = !allowed.has(name) || name === 'class' ? null : value;
-          assert.equal(value, expected, `${tag} ${name}`);
-          if (name === 'id') assert.equal(value, 'user-content-v', name);
+          // Refused, or class off code: gone. id: prefixed. Any other allowed name: as written.
+          const expected =
+            !allowed.has(name) || name === 'class' ? null : name === 'id' ? 'user-content-v' : 'v';
+          assert.equal(element.getAttribute(name), expected, `${tag} ${name}`);
         }
         assert.equal(container.textContent.replace(/\s/g, ''), 'st', name);
       }
