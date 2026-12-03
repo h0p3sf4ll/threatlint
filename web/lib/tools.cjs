@@ -500,7 +500,9 @@ function verifyCommandPaths(repoPath, program, args) {
       : { form, walk },
   );
   // A link on the way to any of them that leads to a share is refused before existsSync or
-  // realpath below could follow it, and before the program could open it (linkReachesShare).
+  // realpath below could follow it (linkReachesShare): no check here follows such a link. A
+  // program can still follow a link that no word names (ls -F or --color, find -xtype, rg through
+  // a linked ignore file).
   if (
     windows &&
     walks.some(
@@ -640,12 +642,15 @@ const quoteWindowsArgument = arg =>
  * quotes, expands braces, wildcards and a leading ~, and reads more arguments from the file a word
  * starting with @ names, in every word libuv leaves without quotes ('..'/x reads ../x). Inside
  * double quotes it reads every character as written, as a native program does, so every argument
- * is quoted here and execFile passes the line verbatim: the program reads the word the checks read.
- * Elsewhere the arguments are passed as they are. On every system the child's input pipe is closed
- * at once (execFile takes no stdio option): no program the tools start reads standard input, and
- * one that reads it when given no file (cat, sort, the Windows find.exe that takes "find ." as a
- * search string) sees the end of input instead of waiting for the timeout. agent_tools.py
- * _run_program gives its child the null device.
+ * is quoted here and execFile passes the line verbatim: the program reads the word the checks read,
+ * except that an MSYS2 program reads a run of backslashes that is not before a quote halved
+ * ('a\\b' arrives as 'a\b') and receives only the first 8,186 characters of a word (tokenize
+ * refuses a command over 8,000), and that the Windows find.exe splits a word at a double quote
+ * (PROGRAM_DENY.find refuses one). Elsewhere the arguments are passed as they are. On every system
+ * the child's input pipe is closed at once (execFile takes no stdio option): no program the tools
+ * start reads standard input, and one that reads it when given no file (cat, sort, the Windows
+ * find.exe that takes "find ." as a search string) sees the end of input instead of waiting for
+ * the timeout. agent_tools.py _run_program gives its child the null device.
  */
 function startProgram(program, args, options) {
   const started =

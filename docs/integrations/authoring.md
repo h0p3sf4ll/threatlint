@@ -62,6 +62,10 @@ Use the shared helpers in `threatlint.integrations.common` instead of writing yo
 on the validated host, and errors never contain tokens), `context_from_repository_url`, and
 `IntegrationError` for any failure the user can act on.
 
+A host that imports your integration as a library should know that the first `import threatlint`
+rewrites `PYTHONPATH` in its own environment for every child it starts afterwards; see "Start programs
+from PATH only" in [development.md](../development.md).
+
 A minimal skeleton:
 
 ```python

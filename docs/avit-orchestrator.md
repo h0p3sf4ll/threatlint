@@ -36,6 +36,10 @@ result = orch.run_canary(synthetic_handler, canary_size=10)
 print(result)
 ```
 
+The first `import threatlint` rewrites `PYTHONPATH` in the host's own environment for every
+child it starts afterwards; see "Start programs from PATH only" in
+[development.md](development.md).
+
 This marks up to ten entries `completed` **in the local queue only**. A passing
 synthetic canary proves queue execution, not real review quality or ServiceNow
 resolution. Re-running the example requeues completed numbers; use a fresh directory

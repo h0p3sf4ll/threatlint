@@ -74,7 +74,7 @@ def repo(tmp_path):
         # A file named by a value attached to an option.
         ("grep --file=src/app.py x src/app.py", ["grep", "--file=src/app.py", "x", "src/app.py"]),
         ("grep -fsrc/app.py src/app.py", ["grep", "-fsrc/app.py", "src/app.py"]),
-        # Listings that never look at what a link points at.
+        # Listings that report a link without following it (lstat).
         ("ls -l src", ["ls", "-l", "src"]),
         ("ls -p src", ["ls", "-p", "src"]),
         ("find . -type l", ["find", ".", "-type", "l"]),

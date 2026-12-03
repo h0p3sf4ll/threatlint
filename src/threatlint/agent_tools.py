@@ -622,7 +622,11 @@ def _run_program(args: list[str], **options) -> subprocess.CompletedProcess:
     strips single quotes, expands braces, wildcards and a leading ~, and reads more arguments from
     the file a word starting with @ names, in every word list2cmdline leaves without quotes
     ("'..'/x" reads ../x). Inside double quotes it reads every character as written, as a native
-    program does, so every argument is quoted: the program reads the word the checks read. The
+    program does, so every argument is quoted: the program reads the word the checks read, except
+    that an MSYS2 program reads a run of backslashes that is not before a quote halved ("a\\\\b"
+    arrives as "a\\b", so _tool_grep gives a share root in its forward-slash form) and receives
+    only the first 8,186 characters of a word (_validate_bash refuses a longer command), and that
+    the Windows find.exe splits a word at a double quote (_validate_bash refuses one). The
     Workbench's startProgram (web/lib/tools.cjs) does the same. Elsewhere args is passed as it is.
     Standard input is the null device on every system: no program the tools start reads it, and
     one that reads it when given no file (cat, grep with a pattern only, the Windows find.exe that

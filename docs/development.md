@@ -87,7 +87,9 @@ Python or a browser starts in turn is invisible to it. It has three parts: the
 preload intercepts and records every start and signal, `shell-words.cjs` reads
 a call into the programs it would run, and `git-policy.cjs` decides what git
 may do and the environment it starts with (`test-git.cjs` takes the same
-neutral environment from it).
+neutral environment from it). Two helpers serve them: `program-name.cjs`
+reads the name of the program a call starts, and `windows-command-line.cjs`
+reads a verbatim Windows command line back into its words.
 
 Desktop and browser smoke checks are separate:
 
@@ -333,7 +335,9 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   before this runs; the rewrite protects children whose working folder is
   another one. Relative entries are made absolute against the folder the
   process is in at that first import, so a host that uses the package as a
-  library imports `threatlint` before it changes folder.
+  library imports `threatlint` before it changes folder. The folder is read
+  only when a relative entry is met; when it cannot be read (it was deleted),
+  the relative entries are left out and the absolute ones kept.
   `tls.child_pythonpath` (applied by `tls.tool_env`) is an identical copy of
   the rule: kernel leaves import only the standard library and `tls` is one
   of them, so neither can import the other, and the package cannot import
@@ -366,6 +370,56 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   into its own, so it takes the user's `PYTHONPATH` as it is, and it is
   allowed only as a named exception with its reason
   (`VSCODE_START_EXCEPTIONS`).
+
+## Windows path rules of the read-only tools
+
+The read-only agent tools (`src/threatlint/agent_tools.py` on the command
+line, `web/lib/tools.cjs` in the Workbench) check every word a program may
+open before they start it. On Windows they read each word as a Win32 program
+does, and decide on its text before any file-system call.
+
+- A word or an attached option value that starts with two separators of
+  either kind (a share, `\\?\`, `\\.\`) or with `\??\` is refused in every
+  word: opening it would reach the network or a device. A repository kept on
+  a share may still name its own paths.
+- A word whose last name is a reserved device name (`con`, `nul`, `aux`,
+  `prn`, `com1`, `lpt1`, with or without an extension) is refused where the
+  program opens it: an operand of every program but grep, rg, git and find,
+  or the value of a long option. A word searched for (a word of grep, rg,
+  git or find, the letters of an option cluster, a Glob pattern) is not
+  refused and is never looked up. Read, the Grep tool's path and an evidence
+  item keep the refusal.
+- The first operand of grep (and of rg in the Workbench) is its pattern when
+  no `-e`, `--regexp`, `-f` or `--file` is given and no long option written
+  without `=` stands before it. It is not checked as a path, so
+  `grep -rnE '\\d+' src` runs; a namespace pattern stays refused.
+- Every other word is checked in the form `GetFullPathNameW` makes of it
+  (`.` and `..` applied, trailing dots and spaces trimmed, cut at a stream
+  colon), and the links on the way are walked with `lstat` and `readlink`: a
+  link whose target names a share is refused before anything follows it.
+- Every program a tool starts goes through one function, `_run_program` on
+  the command line and `startProgram` in the Workbench: every argument in
+  double quotes on a verbatim command line, no standard input (the null
+  device, or the input pipe closed at once) and an allow-list environment.
+  Start no tool program any other way.
+- An MSYS2 or Cygwin program (Git for Windows' `grep`, `cat`, `sort`) reads
+  a run of backslashes inside double quotes halved (`a\\b` arrives as
+  `a\b`) and receives only the first 8,186 characters of a quoted word. So a
+  path a tool writes itself carries no run of backslashes (the command
+  line's Grep hands grep a share root as `//server/share/...`), and both
+  Bash tools refuse a command longer than 8,000 characters. The Windows
+  `find.exe`, which the command line always gets, splits a word at a double
+  quote, so a find argument that holds one is refused on Windows.
+- The rows: `tests/fixtures/windows-path-words.json` (the readings both
+  runtimes must agree on), `tests/test_agent_tools_windows_paths.py` and
+  `web/tests/agent-tools-windows-paths.test.cjs`. They run the validators
+  over a recording file system that never hands a share, namespace or
+  device path to a real call.
+- Still open: a program can follow a link that no word names (`ls -F` or
+  `--color`, `find -xtype`, `rg` through a linked ignore file); a link whose
+  target is an ordinary mapped drive letter is followed; and a device name
+  among the words of grep, rg, git or find reaches the program, which may
+  open the local device until the 30-second timeout.
 
 ## Find the right source
 
