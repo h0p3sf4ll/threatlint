@@ -235,8 +235,8 @@ function updater(
   };
 }
 
-describe('Feature: the desktop updater looks for the node of the user PATH itself (defect, pinned as it is today)', () => {
-  it('Scenario: Given a user PATH with an empty and a "." entry and a node beside the process, when the source update prepares its runtime, then that relative node is chosen', async t => {
+describe('Feature: the desktop updater looks for the node of the user PATH in absolute folders only', () => {
+  it('Scenario: Given a user PATH with an empty and a "." entry and a node beside the process, when the source update prepares its runtime, then the Node bundled with Electron runs the scripts instead', async t => {
     // A fake file system answers that a node exists as a bare relative name, i.e. in the
     // process's working folder; nothing is planted under a real program's name.
     const fixture = updater(t, {
@@ -245,8 +245,8 @@ describe('Feature: the desktop updater looks for the node of the user PATH itsel
     });
     assert.equal(await fixture.update(), true);
     assert.equal(fixture.runtimes.length, 1, 'one desktop-sync script ran');
-    assert.equal(fixture.runtimes[0].node, 'node');
-    assert.equal(fixture.runtimes[0].env.ELECTRON_RUN_AS_NODE, undefined);
+    assert.equal(fixture.runtimes[0].node, path.join(fixture.installed, 'threatlint'));
+    assert.equal(fixture.runtimes[0].env.ELECTRON_RUN_AS_NODE, '1');
   });
 });
 

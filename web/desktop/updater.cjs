@@ -59,7 +59,9 @@ function createSplash() {
 function userEnvironment() {
   const env = { ...process.env, PATH: userPath() };
   delete env.THREATLINT_LOCAL_DESKTOP_BUILD;
+  // Absolute folders only: an empty or relative PATH entry names the working folder.
   const node = env.PATH.split(path.delimiter)
+    .filter(dir => path.isAbsolute(dir))
     .map(dir => path.join(dir, process.platform === 'win32' ? 'node.exe' : 'node'))
     .find(file => fs.existsSync(file));
   if (node) {
