@@ -351,7 +351,10 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   `web/tests/inherited-pythonpath.test.cjs` compares with the extension's
   copy. The same test reads every source of the extension and fails on a
   process start that does not pass `childOptions(...)` and on a source that
-  loads `child_process` and is not in its closed list.
+  loads `child_process` and is not in its closed list. A terminal or a task
+  started through the VS Code API counts as such a start: it takes the
+  user's `PYTHONPATH` as it is, so it is allowed only as a named exception
+  with its reason (`VSCODE_START_EXCEPTIONS`).
 
 ## Find the right source
 
