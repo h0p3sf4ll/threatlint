@@ -304,6 +304,7 @@ describe('Feature: the report shapes agents prescribe are the shapes the Workben
     'appsec-fp-reviewer': [true, true],
     'appsec-iac-reviewer': [true, true],
     'appsec-secrets-scanner': [true, true],
+    'appsec-threat-delta': [true, true],
     'appsec-threat-modeler': [true, true],
     'appsec-xshell-detector': [true, true],
     'appsec-compliance-checker': [true, true],
@@ -483,26 +484,28 @@ describe('Feature: the report shapes agents prescribe are the shapes the Workben
     },
   );
 
-  // Defect, pinned as it is today: threat-delta writes "Prior Severity" and "Current Severity",
-  // which the parser does not read; its WONT FIX verdict is read as the disposition.
   it(
-    'Scenario: Given a threat-delta finding written to its template, when parsed, then severity ' +
-      'is UNSPECIFIED and WONT FIX is read as the disposition',
+    'Scenario: Given a threat-delta finding written to its template, when parsed, then its ' +
+      'current severity, confidence and WONT FIX verdict are read',
     () => {
       const role = roleText('appsec-threat-delta');
       assert.match(role, /^\*\*Prior Severity\*\*: /m);
-      assert.match(role, /^\*\*Current Severity\*\*: /m);
+      assert.doesNotMatch(role, /^\*\*Current Severity\*\*: /m);
       assert.match(role, /^\| \*\*WONT FIX \/ ACCEPTED\*\* \|/m);
       assert.match(role, /^\*\*Verdict\*\*: \*\*.* \/ WONT FIX \/ CANT ASSESS\*\*$/m);
+      assert.match(role, /^\*\*Severity\*\*: CRITICAL \/ HIGH \/ MEDIUM \/ LOW \/ INFO \(/m);
+      assert.match(role, /^\*\*Confidence\*\*: CONFIRMED \/ PLAUSIBLE \/ THEORETICAL \(/m);
       const report = findingReport('#### [DELTA-001] — Open redirect', [
         '**Prior Severity**: HIGH',
         '**Verdict**: WONT FIX',
-        '**Current Severity**: Same',
+        '**Severity**: HIGH (Same versus prior)',
+        '**Confidence**: CONFIRMED (evidence quality for this verdict and severity)',
         '**Evidence**: `src/redirect.js:9`',
       ]);
       const [finding] = parseReport(report, 'appsec-threat-delta').findings;
       assert.equal(finding.id, 'DELTA-001');
-      assert.equal(finding.severity, 'UNSPECIFIED');
+      assert.equal(finding.severity, 'HIGH');
+      assert.equal(finding.confidence, 'CONFIRMED');
       assert.equal(finding.disposition, 'WONT FIX');
     },
   );

@@ -1105,13 +1105,19 @@ def template_block(agent, start, end):
     return body[first : body.index(end, first)]
 
 
-def gate_findings(report):
-    """The CI gate's reading of a report (the packaged gate_report.py, loaded without running it)."""
+def gate_module():
+    """The packaged CI gate, gate_report.py, loaded without running it."""
     path = DATA / "scripts" / "gate_report.py"
     spec = importlib.util.spec_from_file_location("definitions_gate_report", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return [(item.id, item.severity, item.confidence) for item in module.parse_findings(report)]
+    return module
+
+
+def gate_findings(report):
+    """The CI gate's reading of a report: (id, severity, confidence) per finding."""
+    findings = gate_module().parse_findings(report)
+    return [(item.id, item.severity, item.confidence) for item in findings]
 
 
 def test_given_a_compliance_finding_in_its_template_when_gated_then_severity_and_confidence_are_read():
@@ -1139,26 +1145,50 @@ def test_given_a_code_reviewer_finding_in_its_template_when_summarised_then_labe
     assert (page["id"], page["severity"], page["confidence"]) == ("CR-001", "HIGH", "CONFIRMED")
 
 
-# Defect, pinned as it is today: the threat-delta template labels its severity fields "Prior
-# Severity" and "Current Severity", neither of which the one-pager reads, and has no Confidence,
-# so a finding written to the template has no severity or confidence there.
-def test_given_a_threat_delta_finding_in_its_template_when_summarised_then_severity_is_lost():
+def threat_delta_report(finding_id, verdict, severity, confidence):
+    """A threat-delta report with one finding written to the role's own template block."""
     block = template_block("appsec-threat-delta", "#### [Prior ID or DELTA-NNN]", "**Evidence**:")
     assert "**Prior Severity**:" in block
     finding = (
-        block.replace("[Prior ID or DELTA-NNN] — *Finding Title*", "[DELTA-001] — Open redirect")
+        block.replace(
+            "[Prior ID or DELTA-NNN] — *Finding Title*", f"[{finding_id}] — Open redirect"
+        )
         .replace("[From prior report]", "HIGH")
         .replace(
             "**RESOLVED / PARTIALLY FIXED / STILL PRESENT / REGRESSED / NEW / WONT FIX / "
             "CANT ASSESS**",
-            "REGRESSED",
+            verdict,
         )
-        .replace("[Same / Escalated / Downgraded]", "Same")
+        .replace("CRITICAL / HIGH / MEDIUM / LOW / INFO", severity)
+        .replace("CONFIRMED / PLAUSIBLE / THEORETICAL", confidence)
     )
-    assert "**Verdict**: REGRESSED\n" in finding
-    report = "# Threat Delta Report: demo\n**Date**: 2026-01-01\n\n## TIER 2\n\n" + finding
-    page = one_pager.summary(report)
+    assert f"**Verdict**: {verdict}\n" in finding
+    assert f"**Severity**: {severity} (current severity:" in finding
+    assert f"**Confidence**: {confidence} (evidence quality" in finding
+    return "# Threat Delta Report: demo\n**Date**: 2026-01-01\n\n## TIER 2\n\n" + finding
+
+
+def test_given_a_threat_delta_finding_in_its_template_when_summarised_then_its_ratings_are_read():
+    page = one_pager.summary(threat_delta_report("DELTA-001", "REGRESSED", "HIGH", "CONFIRMED"))
     assert page["id"] == "DELTA-001"
-    assert page["severity"] == "UNSPECIFIED"
-    assert page["confidence"] == ""
+    assert page["severity"] == "HIGH"
+    assert page["confidence"] == "CONFIRMED"
     assert page["disposition"] == "REPORTED FINDING"
+
+
+def test_given_a_resolved_threat_delta_finding_when_gated_then_its_info_rating_passes():
+    report = threat_delta_report("TM-003", "RESOLVED", "INFO", "CONFIRMED")
+    gate = gate_module()
+    findings = gate.parse_findings(report)
+    assert gate_findings(report) == [("TM-003", "INFO", "CONFIRMED")]
+    assert gate.gated(findings, "HIGH", "PLAUSIBLE") == []
+    assert gate.unreadable(findings, "HIGH", "PLAUSIBLE") == []
+
+
+def test_given_a_still_present_threat_delta_finding_when_gated_then_its_rating_is_gated():
+    report = threat_delta_report("TM-003", "STILL PRESENT", "HIGH", "CONFIRMED")
+    gate = gate_module()
+    findings = gate.parse_findings(report)
+    assert gate_findings(report) == [("TM-003", "HIGH", "CONFIRMED")]
+    assert [item.id for item in gate.gated(findings, "HIGH", "PLAUSIBLE")] == ["TM-003"]
+    assert gate.unreadable(findings, "HIGH", "PLAUSIBLE") == []

@@ -123,7 +123,8 @@ For each prior finding and each new finding:
 
 **Prior Severity**: [From prior report]
 **Verdict**: **RESOLVED / PARTIALLY FIXED / STILL PRESENT / REGRESSED / NEW / WONT FIX / CANT ASSESS**
-**Current Severity**: [Same / Escalated / Downgraded]
+**Severity**: CRITICAL / HIGH / MEDIUM / LOW / INFO (current severity: INFO when RESOLVED, the prior severity when CANT ASSESS; add Same / Escalated / Downgraded versus prior)
+**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL (evidence quality for this verdict and severity; the prior confidence when CANT ASSESS)
 **Evidence**: `path/to/file:NN` — [quoted current code confirming verdict]
 
 **Verdict Rationale**: One to three sentences explaining exactly what was observed that led to this verdict.

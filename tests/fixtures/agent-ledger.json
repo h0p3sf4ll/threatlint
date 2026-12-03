@@ -2878,10 +2878,10 @@
   },
   "appsec-threat-delta": {
    "javascript": {
-    "sha256": "34f5884075b2db0a5f802b88d85f20969221f1414d18b1b78172c86ab206a4c0"
+    "sha256": "e047180742bbdbc16facefec8dd0f23b9d603db7572e9b42b5bf88b66f4b2a69"
    },
    "python": {
-    "sha256": "04916abf93865073d793647dda69cafc6359157f20f625b68fdab94233197a7c"
+    "sha256": "ef23726a7b54c6f2472f3a531548d594d00e0ee90677327ed35c51d4cdf666e2"
    },
    "requirements": {
     "both": [
