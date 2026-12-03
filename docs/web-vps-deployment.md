@@ -137,9 +137,10 @@ What is not compressed, and why:
 
 - **API answers** (`application/json` and the other API types). They carry tokens next to text the requester controls. Compressing the two together over TLS lets an observer guess a token from the response sizes (the BREACH attack).
 - **Event streams** (`text/event-stream`): a compressed stream stalls.
-- **Images, video, PDF and Office files**: they are compressed already.
+- **Report and API downloads** (`text/plain`, `text/csv`, `text/markdown`).
+- **Raster images, video, PDF and Office files**: they are compressed already.
 
-nginx always compresses `text/html` once gzip is on. That is safe because every HTML response is a static file (`index.html`, `login.html`) or a fixed page with no secret in it; `web/tests/deploy-compression-pins.test.cjs` keeps that true.
+nginx always compresses `text/html` once gzip is on. That is safe because every HTML response is a static file (`index.html`, `login.html`), a fixed page or a report export with no secret and no request input in it; `web/tests/deploy-compression-pins.test.cjs` keeps that true.
 
 `scripts/update-app-server.sh` does not touch nginx. To apply a changed site file, first update the release, then as root:
 
@@ -148,10 +149,11 @@ sudo diff -u /etc/nginx/sites-available/threatlint-web /opt/threatlint/current/d
 sudo cp /etc/nginx/sites-available/threatlint-web /root/threatlint-web.nginx.bak
 sudo install -o root -g root -m 0644 /opt/threatlint/current/deploy/nginx/threatlint-web.conf /etc/nginx/sites-available/threatlint-web
 sudo nginx -t
+sudo nginx -T | grep gzip
 sudo systemctl reload nginx
 ```
 
-The diff should show only the compression lines. If it shows anything else, the server's copy has local changes: review them before installing. If `nginx -t` fails, put the backup back with `sudo install -o root -g root -m 0644 /root/threatlint-web.nginx.bak /etc/nginx/sites-available/threatlint-web` and do not reload.
+The diff should show only the compression lines. If it shows anything else, the server's copy has local changes: review them before installing. `nginx -T` prints the whole configuration nginx loads, with every included file; the `grep` output should hold the site file's six directives, from `gzip on;` to `gzip_types text/css text/javascript image/svg+xml;` (the comments and the distribution's `nginx.conf` can add other `gzip` lines). If they are missing, the site is not enabled: check its link in `/etc/nginx/sites-enabled`. If `nginx -t` fails, put the backup back with `sudo install -o root -g root -m 0644 /root/threatlint-web.nginx.bak /etc/nginx/sites-available/threatlint-web` and do not reload.
 
 Check it from any machine. Send `Accept-Encoding: gzip` and look for `Content-Encoding: gzip` and `Vary: Accept-Encoding` in the answer:
 
