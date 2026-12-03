@@ -784,6 +784,25 @@ const CASES = [
       acted: startsMarker('uploadpack'),
     }),
   },
+  {
+    // core.unsetenvvars takes the table and both variables from every program git starts, so the
+    // child git describe of %(describe) fetches the object a tag names from the promisor remote.
+    id: 'core.unsetenvvars naming the table in a partial clone, with git log --format=%(describe)',
+    rows: ['core.unsetenvvars'],
+    since: [2, 32],
+    windowsOnly:
+      'core.unsetenvvars is a Git for Windows setting; git on Linux and macOS ignores it',
+    build: scratch => {
+      const unset = 'GIT_NO_LAZY_FETCH,GIT_ALLOW_PROTOCOL,GIT_CONFIG_COUNT';
+      const root = partialClone(scratch, `[core]\n\tunsetenvvars = ${unset}\n`);
+      scratch.write(path.join(root, '.git', 'refs', 'tags', 'ghost'), `${'a'.repeat(40)}\n`);
+      return {
+        root,
+        command: "git log -1 '--format=%(describe)'",
+        acted: startsMarker('uploadpack'),
+      };
+    },
+  },
 ];
 
 describe('Feature: the git the tools start runs no program and reads no outside file that the reviewed repository names', () => {

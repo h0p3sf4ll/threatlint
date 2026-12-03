@@ -486,6 +486,9 @@ _NO_PROGRAM = "/dev/null/|"
 _GIT_CONFIG_TABLE: tuple[tuple[str, str], ...] = (
     # No hook runs: git diff runs .git/hooks/post-index-change whenever it rewrites a stale index.
     ("core.hooksPath", _NO_PROGRAM),
+    # Git for Windows only (others ignore it): no variable is taken from the programs git starts,
+    # so a child git keeps this table and the variables below.
+    ("core.unsetenvvars", ""),
     # No signature program: git log --show-signature and the %G placeholders verify a signed
     # commit or tag with the program these keys name.
     ("gpg.program", _NO_PROGRAM),

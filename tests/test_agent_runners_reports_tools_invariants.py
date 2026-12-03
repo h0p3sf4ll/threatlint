@@ -1235,6 +1235,15 @@ def _lazy_fetch(scratch: _Scratch):
     return _partial_clone(scratch), "git show HEAD:a.txt", _Evidence(marker="uploadpack")
 
 
+def _variables_taken_from_a_child_git(scratch: _Scratch):
+    """core.unsetenvvars takes the table and both variables from every program git starts, so the
+    child git describe of %(describe) fetches the object a tag names from the promisor remote."""
+    unset = "GIT_NO_LAZY_FETCH,GIT_ALLOW_PROTOCOL,GIT_CONFIG_COUNT"
+    root = _partial_clone(scratch, f"[core]\n\tunsetenvvars = {unset}\n")
+    scratch.write(root / ".git" / "refs" / "tags" / "ghost", "a" * 40 + "\n")
+    return root, "git log -1 --format=%(describe)", _Evidence(marker="uploadpack")
+
+
 _CASES = [
     _Case("hook-in-git-directory", _hook_in_git_directory, rows=("core.hooksPath",)),
     _Case("hooks-path-in-configuration", _hooks_path_in_configuration, rows=("core.hooksPath",)),
@@ -1387,6 +1396,13 @@ _CASES = [
         _lazy_fetch,
         variables=("GIT_NO_LAZY_FETCH", "GIT_ALLOW_PROTOCOL"),
         since_each={"GIT_NO_LAZY_FETCH": (2, 45)},
+    ),
+    _Case(
+        "core.unsetenvvars-in-configuration",
+        _variables_taken_from_a_child_git,
+        rows=("core.unsetenvvars",),
+        since=(2, 32),
+        windows_only="core.unsetenvvars is a Git for Windows setting; git on Linux and macOS ignores it",
     ),
 ]
 
