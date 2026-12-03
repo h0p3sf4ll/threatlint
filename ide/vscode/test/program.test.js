@@ -192,6 +192,40 @@ describe('Feature: the programs the extension starts and the host PYTHONPATH', (
     assert.equal(Object.hasOwn(none, 'PYTHONPATH'), false);
   });
 
+  it('Scenario: Given Linux and a caller env whose PYTHONPATH ends in an empty entry when child options are made then the child gets that env with the empty entry left out and the caller env is unchanged', () => {
+    const env = { PATH: '/usr/bin', PYTHONPATH: '/ws:' };
+    const options = { cwd: '/ws', env };
+    const made = childOptions(options, { env: { PATH: '/host/bin' }, platform: 'linux' });
+    assert.deepEqual(made, { cwd: '/ws', env: { PATH: '/usr/bin', PYTHONPATH: '/ws' } });
+    assert.deepEqual(options, { cwd: '/ws', env: { PATH: '/usr/bin', PYTHONPATH: '/ws:' } });
+    assert.equal(options.env, env);
+  });
+
+  it('Scenario: Given Windows and a caller env when child options are made then that env is kept, gains the search variable, and the host env is not used', () => {
+    const env = { PATH: 'C:\\tools', PYTHONPATH: '\\py;C:\\py', FOO: '1' };
+    const made = childOptions({ cwd: 'C:\\ws', env }, { env: { HOST: 'yes' }, platform: 'win32' });
+    assert.deepEqual(made, {
+      cwd: 'C:\\ws',
+      env: {
+        PATH: 'C:\\tools',
+        PYTHONPATH: 'C:\\py',
+        FOO: '1',
+        NoDefaultCurrentDirectoryInExePath: '1',
+      },
+    });
+    assert.deepEqual(env, { PATH: 'C:\\tools', PYTHONPATH: '\\py;C:\\py', FOO: '1' });
+  });
+
+  it('Scenario: Given a caller env with only relative PYTHONPATH entries when child options are made on this system then the child gets none and process.env is the same object with the same values', () => {
+    const host = process.env;
+    const before = { ...process.env };
+    const made = childOptions({ env: { PATH: '/made/up/bin', PYTHONPATH: '.' } });
+    assert.equal(Object.hasOwn(made.env, 'PYTHONPATH'), false);
+    assert.equal(made.env.PATH, '/made/up/bin');
+    assert.equal(process.env, host);
+    assert.deepEqual({ ...process.env }, before);
+  });
+
   it('Scenario: Given a host PYTHONPATH of absolute folders only when a child environment is made then the child gets it unchanged', () => {
     assert.equal(
       childEnv({ env: { PYTHONPATH: 'C:\\py;D:\\lib' }, platform: 'win32' }).PYTHONPATH,

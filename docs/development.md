@@ -344,7 +344,8 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   full path Node would find on `PATH` alone, never in the workspace folder; a
   configured path with a folder is used as it is. Every program it starts
   gets its own environment from `childOptions` in the same module (a copy
-  with `NoDefaultCurrentDirectoryInExePath` on Windows), so that program's own
+  with `NoDefaultCurrentDirectoryInExePath` on Windows, of the `env` the
+  start passes when it passes one), so that program's own
   children follow the rule too. On every system that copy also keeps only the
   absolute entries of `PYTHONPATH`, the Workbench's rule, which
   `web/tests/inherited-pythonpath.test.cjs` compares with the extension's

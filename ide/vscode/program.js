@@ -115,10 +115,15 @@ function childEnv({ env = process.env, platform = process.platform } = {}) {
   return copy;
 }
 
-/** execFile options plus the child's own environment from childEnv, when there is one. */
-function childOptions(options, seams) {
-  const env = childEnv(seams);
-  return env ? { ...options, env } : options;
+/**
+ * execFile options with the child's own environment from childEnv, built from the env the caller
+ * passes in options when there is one, else from the host's (seams.env, process.env by default).
+ * Neither the options nor either environment is changed. The options come back as they are on
+ * macOS and Linux when that environment needs no change.
+ */
+function childOptions(options, { env = process.env, platform = process.platform } = {}) {
+  const own = childEnv({ env: options.env ?? env, platform });
+  return own ? { ...options, env: own } : options;
 }
 
 module.exports = { absolutePythonPath, childEnv, childOptions, resolveProgram };
