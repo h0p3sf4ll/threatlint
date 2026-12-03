@@ -344,13 +344,13 @@ password) and `checkedPlainHttpsUrl` (also no query or fragment). Each
 returns the parser's normalized href or `''`, and builds nothing.
 
 - A link to a value from outside (a finding, a ticket, organisation
-  configuration, a status) takes its `href` from one of those two checks.
-  A rule with one user stays in the script that owns it (the ServiceNow
-  record and fix pull request links in `fpreview-run.js`). Markdown keeps a
-  link written `https://` only when `checkedHttpsUrl` accepts it too, and
-  keeps no media element and no `background` attribute, which request
-  their URLs at load; `web/tests/ui-kernel.test.cjs` lists every URL-bearing
-  attribute that still survives the sanitizer and what it can do.
+  configuration, a status) takes its `href` from one of those two checks. A
+  rule with one user stays in the script that owns it (the ServiceNow record
+  and fix pull request links in `fpreview-run.js`). Markdown keeps a link
+  written `https://` only when `checkedHttpsUrl` accepts it too, and keeps
+  no media element and no `background` attribute, which request their URLs
+  at load; `web/tests/ui-kernel.test.cjs` lists every URL-bearing attribute
+  that still survives the sanitizer and what it can do.
 - DOMPurify gets an allow-list: Markdown keeps only the elements and
   attributes the kernel's `MARKDOWN_TAGS` and `MARKDOWN_ATTRIBUTES` name,
   with no `USE_PROFILES` (a profile would override the lists) and
@@ -358,8 +358,7 @@ returns the parser's normalized href or `''`, and builds nothing.
   before the lists and defaults them to true). A name a DOMPurify upgrade
   adds is refused until it is listed. `body` stays on the list although no
   fragment keeps one: it is DOMPurify's walk root, and a root that is not
-  allowed sends every call through the branch that deep-clones its
-  children.
+  allowed sends every call through the branch that deep-clones its children.
 - A collapsible section (`details` and `summary`) is kept and always shown
   open: the kernel's last pass sets `open` on every `details`, whatever the
   text wrote (`open` itself is not on the list, and no element keeps a
@@ -371,96 +370,92 @@ returns the parser's normalized href or `''`, and builds nothing.
   link and a section's summary take focus.
 - Markdown keeps no `class` except the `language-<word>` marked writes on
   the code element of a fenced block, so untrusted text cannot borrow a
-  stylesheet class (`hidden`, a fixed position, the look of a button).
-  These do the same without a class and are not on the lists either: the `hidden`,
+  stylesheet class (`hidden`, a fixed position, the look of a button). These
+  do the same without a class and are not on the lists either: the `hidden`,
   `popover`, `popovertarget`, `popovertargetaction`, `open`, `color`,
   `bgcolor`, `role`, `inert` and `tabindex` attributes, and the `dialog`,
   `textarea`, `select`, `datalist`, `option`, `optgroup`, `rp`, `canvas`,
-  `meter`, `progress`, `template`, `marquee`,
-  `font`, `small`, `nobr`, `ruby`, `rt` and `big` elements. A
-  removed element's text stays, in its line, except a template's, an
-  audio's and a video's, which DOMPurify drops with them and the browser
-  never showed. So raw `<small>` in a model answer or report reads at the
-  size of the text around it, and a ruby annotation reads inline after its
-  base text. Raw `<sup>` and `<sub>` are kept: `2<sup>128</sup>` reads as
-  two to the power 128, raised, and `H<sub>2</sub>O` as a formula, at
-  `max(0.83em, 8px)`; one inside another is drawn at its parent's size and
-  place (`vertical-align: baseline`), so a nested run neither shrinks nor
-  climbs (copied text still reads 2128). Raw
+  `meter`, `progress`, `template`, `marquee`, `font`, `small`, `nobr`,
+  `ruby`, `rt` and `big` elements. A removed element's text stays, in its
+  line, except a template's, an audio's and a video's, which DOMPurify drops
+  with them and the browser never showed. So raw `<small>` in a model answer
+  or report reads at the size of the text around it, and a ruby annotation
+  reads inline after its base text. Raw `<sup>` and `<sub>` are kept:
+  `2<sup>128</sup>` reads as two to the power 128, raised, and
+  `H<sub>2</sub>O` as a formula, at `max(0.83em, 8px)`; one inside another
+  is drawn at its parent's size and place (`vertical-align: baseline`), so a
+  nested run neither shrinks nor climbs (copied text still reads 2128). Raw
   `<big>` reads at the size of its line too: the browser draws it larger
   than its parent, so a nested run blew a sentence up to the browser's
   largest size (60 nested `big` elements drew text 10,000px high, in an
-  article 148,500px tall).
-  The `size`, `height`, `width` and `border` attributes are left off too:
-  the browser takes them as pixels, so one kept attribute pushed everything
-  after it out of reach (measured in Chromium, `<hr size="33554431">` put
-  the next paragraph 33,554,385px further down, as `height` on a table, row
-  or cell did; `<table border="1000000">` put it 2,000,106px down and made
-  the page 2,000,038px wide; `<hr width="33554431">` made the page
-  33,554,432px wide). marked writes none of them, and the `align` it writes
-  on table cells stays.
-  Every other element and attribute on the lists that marked never writes
-  is listed, with why it may stay, in `KEPT_UNWRITTEN_TAGS` and
-  `KEPT_ATTRIBUTES`. No `data-*` attribute is kept (`ALLOW_DATA_ATTR:
-  false`), since page scripts select by `[data-view]`, `[data-go-view]` and
-  `[data-tip]`. Nesting cannot shrink text out of sight: a `code` inside a `code`
-  keeps its parent's size, and `.markdown code`, `h5`, `h6`, `sup` and `sub` keep their
-  ratio with an 8px floor, under every size honest Markdown has (the test
-  works the sizes out from `styles.css` with the CSS reader). No element
-  keeps a `name` (on `details` it makes an exclusive group, where opening
-  one section closes the others), and every `id` starts
-  `user-content-` (DOMPurify's `SANITIZE_NAMED_PROPS`), so none takes an id
-  the page's scripts look up, and nothing names a page element by its id:
-  `for` and `headers` are not on the list and `aria-*` is not allowed
-  (`ALLOW_ARIA_ATTR: false`). The prefix also means an in-report `#` link
-  to an id written in raw HTML no longer resolves: `<a href="#fix">`
-  points at `fix`, while the element is now `user-content-fix`.
+  article 148,500px tall). The `size`, `height`, `width` and `border`
+  attributes are left off too: the browser takes them as pixels, so one kept
+  attribute pushed everything after it out of reach (measured in Chromium,
+  `<hr size="33554431">` put the next paragraph 33,554,385px further down,
+  as `height` on a table, row or cell did; `<table border="1000000">` put it
+  2,000,106px down and made the page 2,000,038px wide;
+  `<hr width="33554431">` made the page 33,554,432px wide). marked writes
+  none of them, and the `align` it writes on table cells stays. Every other
+  element and attribute on the lists that marked never writes is listed,
+  with why it may stay, in `KEPT_UNWRITTEN_TAGS` and `KEPT_ATTRIBUTES`. No
+  `data-*` attribute is kept (`ALLOW_DATA_ATTR: false`), since page scripts
+  select by `[data-view]`, `[data-go-view]` and `[data-tip]`. Nesting cannot
+  shrink text out of sight: a `code` inside a `code` keeps its parent's
+  size, and `.markdown code`, `h5`, `h6`, `sup` and `sub` keep their ratio
+  with an 8px floor, under every size honest Markdown has (the test works
+  the sizes out from `styles.css` with the CSS reader). No element keeps a
+  `name` (on `details` it makes an exclusive group, where opening one
+  section closes the others), and every `id` starts `user-content-`
+  (DOMPurify's `SANITIZE_NAMED_PROPS`), so none takes an id the page's
+  scripts look up, and nothing names a page element by its id: `for` and
+  `headers` are not on the list and `aria-*` is not allowed
+  (`ALLOW_ARIA_ATTR: false`). The prefix also means an in-report `#` link to
+  an id written in raw HTML no longer resolves: `<a href="#fix">` points at
+  `fix`, while the element is now `user-content-fix`.
   `web/tests/ui-markdown-attributes.test.cjs` builds its table from the
   stylesheets, so a new rule joins it.
 - Untrusted Markdown nests no deeper than 32 elements below its container
-  (`MARKDOWN_DEPTH` in the kernel). Chromium crashes the whole tab
-  somewhere between about 160 and 200 nested block elements, with or
-  without the stylesheets: `> ` written 200 times and one word (411 bytes)
-  crashes it while 150 levels render, a list nested 100 levels crashes (50
-  render), and raw `div` nested 200 deep crashes (100 render); inline
-  nesting (`span`, `em`) 500 deep does not. (The 8px floor above closed a
-  second crash: 30 nested `h6` and `b` drew text about 0.0001px high, which
-  also crashed the tab.) Right after the sanitised write, before the class
-  and link passes and before anything reads layout, an iterative walk (the
-  HTML parser builds up to 512 levels) replaces the children of every
-  element 32 levels down that still has element children with that
-  element's text: the words stay, in order, and a link or a class below
-  that level goes with its element. Honest reports nest lists and quotes a
-  handful of levels (the deepest tracked Markdown in the repository nests
-  7). The limit counts elements, and the browser lays some elements out as
-  more than one box (a `details`, whose content has a box of its own), so
-  the layout the limit lets through is deeper than 32: the rendering proof
-  nests `details` elements to the limit itself and requires the page to
-  render them, open.
+  (`MARKDOWN_DEPTH` in the kernel). Chromium crashes the whole tab somewhere
+  between about 160 and 200 nested block elements, with or without the
+  stylesheets: `> ` written 200 times and one word (411 bytes) crashes it
+  while 150 levels render, a list nested 100 levels crashes (50 render), and
+  raw `div` nested 200 deep crashes (100 render); inline nesting (`span`,
+  `em`) 500 deep does not. (The 8px floor above closed a second crash: 30
+  nested `h6` and `b` drew text about 0.0001px high, which also crashed the
+  tab.) Right after the sanitised write, before the class and link passes
+  and before anything reads layout, an iterative walk (the HTML parser
+  builds up to 512 levels) replaces the children of every element 32 levels
+  down that still has element children with that element's text: the words
+  stay, in order, and a link or a class below that level goes with its
+  element. Honest reports nest lists and quotes a handful of levels (the
+  deepest tracked Markdown in the repository nests 7). The limit counts
+  elements, and the browser lays some elements out as more than one box (a
+  `details`, whose content has a box of its own), so the layout the limit
+  lets through is deeper than 32: the rendering proof nests `details`
+  elements to the limit itself and requires the page to render them, open.
 - Markdown keeps no landmark (`header`, `footer`, `main`, `nav`, `aside`,
   `search`, `section`): each would carry the page's own structure to
   assistive technology, as `role` would, and `nav` and `main` meet the bare
   rules of `styles.css`. Nor the form group (`fieldset`, `legend`, `label`,
   `output`), which outside a form renders nothing of its own but a
   fieldset's frame. Nor `area` and `map` (they work only through an `img`
-  usemap), nor `bdo`, whose one use is a bidi override that draws a path
-  or a finding id backwards; `dir`, which an honest right-to-left report
-  needs and which reverses no left-to-right run, stays. Their text stays.
-  No attribute stays that acts only on an element Markdown does not keep
+  usemap), nor `bdo`, whose one use is a bidi override that draws a path or
+  a finding id backwards; `dir`, which an honest right-to-left report needs
+  and which reverses no left-to-right run, stays. Their text stays. No
+  attribute stays that acts only on an element Markdown does not keep
   (`alt`, `src`, the form, media and script attributes) or only in a shadow
-  tree or an editable element: 33 attributes remain, the 5 marked writes
-  on an element that stays (`align`, `class`, `href`, `start`, `title`)
-  and 28 reviewed in `KEPT_ATTRIBUTES` (`type` among them: marked writes it
-  only on its task-list box, so on raw `ol`, `ul` and `li` it is reviewed
-  like any other). The elements a reader would see go (`ins`, `u`, `s`,
-  `mark`, `abbr`, `dl`, `caption` and the like) stay until the owner
-  decides.
+  tree or an editable element: 33 attributes remain, the 5 marked writes on
+  an element that stays (`align`, `class`, `href`, `start`, `title`) and 28
+  reviewed in `KEPT_ATTRIBUTES` (`type` among them: marked writes it only on
+  its task-list box, so on raw `ol`, `ul` and `li` it is reviewed like any
+  other). The elements a reader would see go (`ins`, `u`, `s`, `mark`,
+  `abbr`, `dl`, `caption` and the like) stay until the owner decides.
 - A bidi override character, U+202D (left-to-right) or U+202E
   (right-to-left), is shown as a visible marker, `<U+202D>` or `<U+202E>`,
   in the text and the titles of rendered Markdown and in the plain-text
-  fallback. Each draws every character after it in one direction, so a
-  path written reversed after one reads `src/app.js` on screen while the
-  text underneath does not; dropping `bdo` did not close that, since the
+  fallback. Each draws every character after it in one direction, so a path
+  written reversed after one reads `src/app.js` on screen while the text
+  underneath does not; dropping `bdo` did not close that, since the
   character passes marked and DOMPurify as a numeric reference or raw, even
   inside code. The embeddings (U+202A, U+202B), the isolates (U+2066 to
   U+2069) and `dir` reorder whole runs, as honest right-to-left text does,
@@ -468,13 +463,12 @@ returns the parser's normalized href or `''`, and builds nothing.
   source holds no invisible character.
 - Markdown that cannot be rendered is shown as plain text. When marked,
   DOMPurify or one of the kernel's own passes throws (`> ` written 6000
-  times makes marked throw `RangeError: Maximum call stack size
-  exceeded`), the container's text becomes the source text (with each bidi
-  override character shown as its marker), exactly as when marked or
-  DOMPurify is missing, so no half-written markup or markup of an earlier
-  render is left. One `console.warn` carries a fixed
-  sentence, never the text or the error's message, and the entry point
-  returns normally.
+  times makes marked throw `RangeError: Maximum call stack size exceeded`),
+  the container's text becomes the source text (with each bidi override
+  character shown as its marker), exactly as when marked or DOMPurify is
+  missing, so no half-written markup or markup of an earlier render is left.
+  One `console.warn` carries a fixed sentence, never the text or the error's
+  message, and the entry point returns normally.
 - Every place a script sets `href`, `src`, `poster`, `srcset`, `formAction`
   or `ping`, opens a window or moves `location` is listed in `URL_SINKS` in
   `web/tests/ui-kernel-architecture.test.cjs` for its file, with why its
@@ -724,42 +718,38 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   pass. It reports every difference of a section and page (the first 20, and
   how many more), and the tree comparison pairs children, so an added comment
   or element is one difference and the rest of its parent is still compared.
-  It also fails, naming the page, when the head
-  shows an uncaught error in the page, a script or stylesheet that did not load,
-  a console error, any CSP violation, any request that leaves the page's origin, an element
-  that runs or embeds content (script, frame, object, embed) the page's own
-  HTML does not declare, an `on*` handler or `javascript:` URL, a URL on
-  fixture markup that is neither https nor an in-page fragment, a class, an id
-  or name not prefixed `user-content-`, or a
-  `hidden`, `popover`, `open` (but on a `details`), `color`, `bgcolor`,
-  `size`, `height`, `width` or `border` attribute left on a
+  It also fails, naming the page, when the head shows an uncaught error in the
+  page, a script or stylesheet that did not load, a console error, any CSP
+  violation, any request that leaves the page's origin, an element that runs or
+  embeds content (script, frame, object, embed) the page's own HTML does not
+  declare, an `on*` handler or `javascript:` URL, a URL on fixture markup that
+  is neither https nor an in-page fragment, a class, an id or name not prefixed
+  `user-content-`, or a `hidden`, `popover`, `open` (but on a `details`),
+  `color`, `bgcolor`, `size`, `height`, `width` or `border` attribute left on a
   fixture row or on any element inside it (the fixtures mark each row with the
-  id `proof-row-<row>`, which the sanitiser renames `user-content-proof-row-<row>`,
-  and the proof finds the rows by that id), a `details` there without
-  `open`, any element of a `tag-*` row (a
-  forbidden element), a `small`, `ruby`, `rt` or `big` element on or inside
-  a row, a `sup` or `sub` inside another that is not at its parent's
-  baseline or an outermost one that is not raised or lowered, text in a `size-*` row whose element computes a font size under
-  8px, an element of a row more than 32 levels below its `.markdown`
-  article (the kernel's nesting limit; the `depth-*` rows nest 60 `div` and
-  40 `blockquote` elements, and 31 `details` elements that with their row
-  reach the limit exactly and stay whole; no row nests
-  deeper than 61, so
-  the self-test still finishes when a mutation removes the limit), a
-  `depth-*` row whose text lost the sentence its `title` repeats, a
-  `bidi-*` row whose text or a `title` in it still holds U+202D or U+202E
-  (the rows write the override as a reference, raw, in a code span and in
-  a title), any
-  element or attribute left in a `sweep-*` row that the kernel's lists (as
-  `KERNEL_SANITIZE_CONFIG` writes them out) do not name (the rows hold every
-  tag and attribute DOMPurify knows, plus `aria-*`, `data-*`, event
+  id `proof-row-<row>`, which the sanitiser renames
+  `user-content-proof-row-<row>`, and the proof finds the rows by that id), a
+  `details` there without `open`, any element of a `tag-*` row (a forbidden
+  element), a `small`, `ruby`, `rt` or `big` element on or inside a row, a
+  `sup` or `sub` inside another that is not at its parent's baseline or an
+  outermost one that is not raised or lowered, text in a `size-*` row whose
+  element computes a font size under 8px, an element of a row more than 32
+  levels below its `.markdown` article (the kernel's nesting limit; the
+  `depth-*` rows nest 60 `div` and 40 `blockquote` elements, and 31 `details`
+  elements that with their row reach the limit exactly and stay whole; no row
+  nests deeper than 61, so the self-test still finishes when a mutation removes
+  the limit), a `depth-*` row whose text lost the sentence its `title` repeats,
+  a `bidi-*` row whose text or a `title` in it still holds U+202D or U+202E
+  (the rows write the override as a reference, raw, in a code span and in a
+  title), any element or attribute left in a `sweep-*` row that the kernel's
+  lists (as `KERNEL_SANITIZE_CONFIG` writes them out) do not name (the rows
+  hold every tag and attribute DOMPurify knows, plus `aria-*`, `data-*`, event
   handlers and `style`, so the allow-list is proven against the real
-  DOMPurify), a payload
-  that ran, or an animation still running. The baseline is never guessed: without
-  `--base` or `--base-dir`, or when git cannot read the commit (a shallow CI
-  checkout), it stops with exit 2. `--list` prints its 48 pages, `--widths all`
-  uses one width per stylesheet breakpoint band, and `--out <folder>` keeps
-  the report and the screenshots that differ.
+  DOMPurify), a payload that ran, or an animation still running. The baseline
+  is never guessed: without `--base` or `--base-dir`, or when git cannot read
+  the commit (a shallow CI checkout), it stops with exit 2. `--list` prints its
+  48 pages, `--widths all` uses one width per stylesheet breakpoint band, and
+  `--out <folder>` keeps the report and the screenshots that differ.
   `--head <commit>` reads the head from git exactly as `--base` is read, so `--base <parent> --head <commit>` proves a commit against its parent, whatever uncommitted work the checkout holds.
 - `npm --prefix web run render:check` needs no baseline: it runs the proof's
   self-test, then renders every page twice (without the second pass). Because
