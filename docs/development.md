@@ -367,6 +367,72 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   allowed only as a named exception with its reason
   (`VSCODE_START_EXCEPTIONS`).
 
+## The git settings the review tools fix
+
+A reviewed folder can bring its own `.git` (a downloaded or unpacked folder),
+and git runs programs and reads files that it names. Until the full git
+isolation lands, every git the review tools start gets a constant table of
+settings through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<i>` and
+`GIT_CONFIG_VALUE_<i>`, plus `GIT_NO_LAZY_FETCH=1` and
+`GIT_ALLOW_PROTOCOL=none`. An environment pair wins over every configuration
+file, so the argument list each git starts with, which the Workbench echoes
+when a command fails, stays as it is. It is an interim layer: the full
+isolation replaces it.
+
+- Where it lives: `gitEnvironment` in `web/lib/tools.cjs` (the Bash tool's
+  git and the Grep tool's `git grep --no-index`) and `_git_environment` in
+  `src/threatlint/agent_tools.py` (the Bash tool's git; the command line's
+  Grep tool starts `grep`). Programs that are not git keep their
+  environment. `tests/fixtures/git-env-table.json` holds the table, and both
+  suites compare their runtime with it.
+- The rows: no hook (`core.hooksPath`), no signature program
+  (`gpg.program`, `gpg.openpgp.program`, `gpg.x509.program`,
+  `gpg.ssh.program`), git's own output defaults (`log.showSignature=false`,
+  `format.pretty=medium`, `log.diffMerges=separate`), no child git in a
+  submodule (`diff.submodule=short`, `status.submoduleSummary=false`,
+  `submodule.recurse=false`), no outside file (`diff.orderFile`,
+  `mailmap.file`, `core.excludesFile`, `core.attributesFile`), no folder
+  shaped like a git directory (`safe.bareRepository=explicit`), and on
+  Windows no variable taken from a child git (`core.unsetenvvars=`).
+- The values that name a path are the same text on every system.
+  `core.hooksPath` and the four signature programs are `/dev/null/|`: on
+  Linux and macOS (and for a Cygwin or MSYS2 git) `/dev/null` is a device,
+  so nothing exists below it; Git for Windows reads the text as
+  `\dev\null\|` on the drive of its working folder, and Windows forbids `|`
+  in a file name, so nothing exists there even in a drive's root. It holds a
+  separator, so git never searches `PATH` for it; an empty program name is
+  not used because Git for Windows looks for a file named `.exe` on `PATH`
+  for it. `diff.orderFile` is `/dev/null`, since an empty value makes git
+  fail: the null device on Linux and macOS, and on Windows the exact text
+  Git for Windows opens as its null device.
+- Each row has a test with real git in a scratch repository and a marker
+  script (or a made-up outside file): without the row git acts, with it
+  not. The Workbench suite's process guard gives every git
+  `core.hooksPath` and `log.showSignature=false` itself, so those two rows
+  are proven by the command line suite. Honest repositories (history, a
+  submodule, Git LFS-style filter settings) answer the same with and
+  without the table.
+- What the table does not close, each measured on Git for Windows 2.50.1:
+  a repository's filter programs (`filter.<driver>.clean`, `smudge` and
+  `process` with `.gitattributes`) still run on `git status`, `git diff`,
+  `git blame` and `git ls-files -m` of a changed file, and `git status`
+  still asks a submodule whether it is dirty, with that submodule's own
+  filters; text-conversion drivers run on `git blame` and `git status -v`;
+  links inside `.git` (`info/grafts`, `shallow`, `rebase-merge/*` linked to
+  an outside file) print that file; a crafted index entry (`../x`, or a path
+  below a link that leads outside) makes `git diff` and `git grep` print an
+  outside file; an alternates file or a `.git` file that names another
+  repository's objects or git directory serves them; `core.worktree` in
+  `.git/config` makes `git diff` and `git status` show an outside folder;
+  `include.path` makes git parse any file as configuration; options the
+  model passes (`--remerge-diff`, `--submodule=diff`,
+  `--recurse-submodules`) undo a row.
+- Git older than 2.31 ignores `GIT_CONFIG_COUNT`, so the table has no effect
+  there; nothing else changes for such a user, and the tools do not read
+  git's version. `safe.bareRepository` needs git 2.38 and
+  `GIT_NO_LAZY_FETCH` 2.45 (`GIT_ALLOW_PROTOCOL=none` stops a lazy fetch on
+  older git alone).
+
 ## Find the right source
 
 The new platform boundaries are documented in [Security platform](security-platform.md).
