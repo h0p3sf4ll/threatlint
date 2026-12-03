@@ -413,6 +413,31 @@ function linkReachesShare(root, arg) {
   return false;
 }
 
+// The names rg opens in each folder it walks, and in the folders above a searched path, with an
+// ordinary open that follows a link (compared in lower case, as NTFS compares names).
+const RG_IGNORE_FILES = new Set(['.gitignore', '.ignore', '.rgignore']);
+
+/**
+ * On Windows, whether the repository holds a link named like one of rg's ignore files that leads
+ * to a share (linkReachesShare): rg would open it, and with it the share, with no word naming it.
+ * Folders are listed without following any link, as rg walks them; .git is left out, since a clone
+ * plants nothing there.
+ */
+function ignoreFileReachesShare(root) {
+  const folders = [root];
+  while (folders.length) {
+    const folder = folders.pop();
+    for (const entry of readDirectory(folder)) {
+      const full = path.join(folder, entry.name);
+      if (entry.isSymbolicLink()) {
+        if (RG_IGNORE_FILES.has(entry.name.toLowerCase()) && linkReachesShare(root, full))
+          return true;
+      } else if (entry.isDirectory() && entry.name.toLowerCase() !== '.git') folders.push(full);
+    }
+  }
+  return false;
+}
+
 // A value attached to a flag is a possible path: --flag=value, or any tail of a short cluster (-fFILE, -nfFILE).
 // The whole argument is one too: after a '--' marker, '--x/../file' is a bare operand.
 function pathOperands(arg) {
@@ -446,6 +471,8 @@ function verifyCommandPaths(repoPath, program, args) {
           linkReachesShare(repoPath, walk)),
     )
   )
+    throw new Error('Command path escapes through a symlink');
+  if (process.platform === 'win32' && program === 'rg' && ignoreFileReachesShare(repoPath))
     throw new Error('Command path escapes through a symlink');
   const candidates = readings.filter(({ form, walk }, index) =>
     looksLikePath(repoPath, operands[index], form, walk),

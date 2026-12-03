@@ -619,7 +619,8 @@ describe('Feature: on Windows Read, Grep and evidence checks refuse a share path
 
 /**
  * Runs fn as if repo/<name> (lnk unless named) were a link a cloned repository planted, pointing at
- * `target`: lstat says it is a link and readlink answers the target, while nothing is created. Any other call that names the link, a stream of it or a path through
+ * `target`: lstat says it is a link, readlink answers the target and a listing of repo shows it,
+ * while nothing is created. Any other call that names the link, a stream of it or a path through
  * it (existsSync, realpath, stat) would follow the link to the share, so it is recorded in
  * `followed` and answered "missing" without being made. Other calls on the repository reach the
  * real file system.
@@ -641,6 +642,7 @@ async function withPlantedShareLink(repo, target, fn, name = 'lnk') {
     statSync: fs.statSync,
     lstatSync: fs.lstatSync,
     readlinkSync: fs.readlinkSync,
+    readdirSync: fs.readdirSync,
   };
   const missing = p =>
     Object.assign(new Error(`ENOENT: followed and not made: ${p}`), { code: 'ENOENT' });
@@ -660,6 +662,13 @@ async function withPlantedShareLink(repo, target, fn, name = 'lnk') {
     return following('lstatSync')(p, ...rest);
   };
   fs.readlinkSync = (p, ...rest) => (isLink(p) ? target : following('readlinkSync')(p, ...rest));
+  fs.readdirSync = (p, ...rest) => {
+    const entries = originals.readdirSync(p, ...rest);
+    if (path.resolve(String(p)).toLowerCase() !== repo.toLowerCase() || !rest[0]?.withFileTypes)
+      return entries;
+    const entry = { name, isSymbolicLink: () => true, isDirectory: () => false };
+    return [...entries, Object.assign(entry, { isFile: () => false })];
+  };
   const statPromise = fs.promises.stat;
   fs.promises.stat = async (p, ...rest) => {
     if (!through(p)) return statPromise(p, ...rest);
@@ -861,6 +870,41 @@ describe('Feature: on Windows a link that leads to a share is refused before any
         assert.equal(calls.length, 0, command);
         assert.deepEqual(followed, [], command);
       }
+    },
+  );
+
+  it(
+    'Scenario: Given a planted ignore-file link to a share when rg searches on Windows then the ' +
+      'command is refused and no program starts',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('Windows follows a link to a share over SMB; POSIX has no such target');
+        return;
+      }
+      // rg opens the .gitignore, .ignore and .rgignore of each folder it walks, and of the
+      // folders above a searched path, with an ordinary open that follows a link.
+      const { repo } = fixture(t);
+      for (const name of ['.gitignore', '.ignore', '.rgignore', '.GitIgnore']) {
+        for (const command of ['rg x .', 'rg x', 'rg x src', 'rg --files']) {
+          const { tools, calls } = loadToolsWithFakeExecFile();
+          const { result, followed } = await withPlantedShareLink(
+            repo,
+            String.raw`\\host.invalid\share`,
+            () => tools.executeTool('Bash', { command }, repo),
+            name,
+          );
+          assert.equal(result, ESCAPES, `${name} ${command}`);
+          assert.equal(calls.length, 0, `${name} ${command}`);
+          assert.deepEqual(followed, [], `${name} ${command}`);
+        }
+      }
+      // A link by another name is not opened by rg, which does not follow links: rg runs.
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      const { result } = await withPlantedShareLink(repo, String.raw`\\host.invalid\share`, () =>
+        tools.executeTool('Bash', { command: 'rg x .' }, repo),
+      );
+      assert.equal(result, 'fake-output\n');
+      assert.equal(calls.length, 1);
     },
   );
 });
