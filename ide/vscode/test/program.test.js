@@ -91,6 +91,19 @@ describe('Feature: the VS Code extension starts its programs from PATH only', ()
     }
   });
 
+  it('Scenario: Given PATH with a rooted folder that names no drive when a bare name is resolved on Windows then nothing is looked up there and nothing is found, because the started program would be read on the drive of the workspace folder', () => {
+    for (const folder of ['\\tools', '/tools', '\\', '"\\tools"']) {
+      const looked = [];
+      const found = resolveProgram('tl', {
+        env: { PATH: folder },
+        platform: 'win32',
+        exists: candidate => looked.push(candidate) > 0,
+      });
+      assert.equal(found, null, folder);
+      assert.deepEqual(looked, [], folder);
+    }
+  });
+
   it('Scenario: Given a configured path with a folder when resolved on Windows then it is used as it is', () => {
     for (const configured of ['C:\\Python\\Scripts\\threatlint.exe', '.\\bin\\threatlint.exe']) {
       assert.equal(

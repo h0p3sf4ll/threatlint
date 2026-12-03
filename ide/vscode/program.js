@@ -31,7 +31,10 @@ function pathValue(env) {
 /**
  * The program to start for a configured name: on Windows a bare name becomes the first file that
  * Node would find for it on PATH (name.com, then name.exe; an extension given is tried first),
- * searching only absolute PATH entries and never the working folder, or null when there is none.
+ * searching only absolute PATH entries (isAbsoluteEntry) and never the working folder, or null
+ * when there is none. A rooted entry without a drive is not absolute there: libuv starts a program
+ * found under it on the drive of the child's working folder, the workspace, while the search
+ * looked on the host's.
  */
 function resolveProgram(
   configured,
@@ -43,7 +46,7 @@ function resolveProgram(
   const names = [...(path.win32.extname(name) ? [name] : []), `${name}.com`, `${name}.exe`];
   for (const entry of pathValue(env).split(';')) {
     const folder = entry.trim().replace(/^"(.*)"$/, '$1');
-    if (!folder || !path.win32.isAbsolute(folder)) continue;
+    if (!isAbsoluteEntry(folder, 'win32')) continue;
     const found = names.map(file => path.win32.join(folder, file)).find(exists);
     if (found) return found;
   }
@@ -53,7 +56,8 @@ function resolveProgram(
 const SEARCH_RULE = 'NoDefaultCurrentDirectoryInExePath';
 
 /**
- * Whether a PYTHONPATH entry names the same folder whatever the reading process's working folder.
+ * Whether a PYTHONPATH or PATH entry names the same folder whatever the reading process's working
+ * folder.
  * On Windows only a drive letter, a colon and a separator (C:\py, C:/py) or a share (two
  * separators and a host name) does: Python reads a rooted entry without a drive (\py, /py, \)
  * against the drive of its working folder and a drive-relative one (C:py) against that drive's

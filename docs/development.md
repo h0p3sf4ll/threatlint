@@ -348,7 +348,9 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   entry (a trailing `;`). The test fails on a direct call.
 - The VS Code extension shares its host with other extensions, so it sets
   no variable: `ide/vscode/program.js` turns a configured bare name into the
-  full path Node would find on `PATH` alone, never in the workspace folder; a
+  full path Node would find on `PATH` alone, never in the workspace folder,
+  searching only folders with a drive letter or shares (Node starts a
+  program found under `\tools` on the drive of the workspace folder); a
   configured path with a folder is used as it is. Every program it starts
   gets its own environment from `childOptions` in the same module (a copy
   with `NoDefaultCurrentDirectoryInExePath` on Windows, of the `env` the
