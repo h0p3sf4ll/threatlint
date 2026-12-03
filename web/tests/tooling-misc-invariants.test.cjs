@@ -52,7 +52,7 @@ function freshAgents(dataDir) {
 const TEAMS_NOTE =
   'This Teams runner has no repository inspection tools. Analyze only evidence explicitly supplied in the conversation. Do not claim a repository was inspected or findings verified when source is unavailable; identify the evidence needed or recommend the desktop/CLI runner. No runtime or browser tools are available: do not collect captures, send requests, log in, automate SSO/MFA, or execute tests. Missing source/auth/runtime evidence is a limitation, not a verified result; proposed validation is NOT RUN.';
 
-function loadBot({ env = {}, dirname = TEAMS_DIR, stream, agents } = {}) {
+function loadBot({ env = {}, stream, agents } = {}) {
   const seen = { requests: [], adapterOptions: null, streams: [], handlers: {}, logs: [] };
   class ActivityHandler {
     onMessage(handler) {
@@ -114,7 +114,7 @@ function loadBot({ env = {}, dirname = TEAMS_DIR, stream, agents } = {}) {
     },
   };
   const processEnv = { ...BOT_CREDENTIALS, ...env };
-  wrapper(module.exports, fakeRequire, module, BOT_FILE, dirname, { env: processEnv }, quiet);
+  wrapper(module.exports, fakeRequire, module, BOT_FILE, TEAMS_DIR, { env: processEnv }, quiet);
   return { seen, exports: module.exports };
 }
 

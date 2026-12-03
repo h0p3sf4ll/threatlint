@@ -32,6 +32,11 @@ It reads the agent definitions once at start and refuses to start if they are
 broken; restart it after editing an agent file. Copying only `teams-app/` is not a
 complete deployment.
 
+`THREATLINT_DATA_DIR` is an operator setting: whatever folder it names supplies
+every prompt the bot sends, so set it only to a folder you control, and make sure
+a Teams host does not inherit one meant for a Workbench. The bot reads
+`agents/<name>.md` there for every name in that folder's `agent-skills.json`.
+
 ## Set up the bot
 
 1. Create an Azure Bot registration. Set the messaging endpoint to
