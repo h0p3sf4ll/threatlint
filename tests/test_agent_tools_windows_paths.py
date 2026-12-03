@@ -889,3 +889,104 @@ def test_given_a_glob_pattern_naming_a_device_when_globbed_then_it_matches_nothi
     assert result == "(no matches)"
     refused = [call for call in recorded_file_system.calls if agent_tools._windows_refused(call)]
     assert refused == [] or not WINDOWS
+
+
+class _ListedEntry:
+    """An os.DirEntry as a listing reports it: its name and whether it is a link, a junction or
+    another reparse point, answered without opening it."""
+
+    def __init__(self, name: str, kind: str):
+        self.name = name
+        self.kind = kind
+
+    def is_symlink(self):
+        return self.kind == "symlink"
+
+    def is_junction(self):
+        return self.kind == "junction"
+
+    def stat(self, *, follow_symlinks=True):
+        assert follow_symlinks is False, "a listed entry is never followed"
+        reparse = self.kind != "file"
+        return SimpleNamespace(st_file_attributes=0x400 if reparse else 0x20, st_mode=0)
+
+
+@pytest.fixture
+def listed_entry(monkeypatch, repo):
+    """os.scandir of repo/src also lists the entry a test plants, as a cloned tree could hold it
+    (a reserved device name made by MSYS2 tar or core.protectNTFS=false). Nothing is made on
+    disk: Win32 would open the device for such a name."""
+    real_scandir = os.scandir
+    folder = os.path.normcase(str(repo / "src"))
+    planted = []
+
+    class Listing:
+        def __init__(self, path):
+            self.inner = real_scandir(path)
+            self.extra = planted if os.path.normcase(os.fspath(path)) == folder else []
+
+        def __enter__(self):
+            return iter([*self.inner, *self.extra])
+
+        def __exit__(self, *exc):
+            self.inner.close()
+
+        def __iter__(self):
+            return iter([*self.inner, *self.extra])
+
+    def plant(name, kind):
+        planted.append(_ListedEntry(name, kind))
+        monkeypatch.setattr(os, "scandir", Listing)
+
+    return plant
+
+
+PLANTED_DEVICE_LINKS = [
+    ("aux.txt", "symlink", "grep -h '' src/aux.txt"),
+    ("aux.txt", "junction", "grep -rn x src/aux.txt"),
+    ("aux.txt", "reparse", "grep -h '' src/aux.txt"),
+    ("aux.txt", "symlink", "grep -h '' src/AUX.TXT"),
+    ("aux.txt", "symlink", "grep -h '' 'src/aux.txt:x'"),
+    ("aux.txt" + chr(0xF03A) + "x", "symlink", "grep -h '' 'src/aux.txt:x'"),
+    ("con", "symlink", "grep --exclude-from=src/con x ."),
+    ("con", "symlink", "grep -fsrc/con src/app.py"),
+    ("nul", "junction", "find src/nul -type f"),
+    ("aux.txt", "symlink", "git log -- src/aux.txt"),
+]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows reads these words as devices")
+@pytest.mark.parametrize(("name", "kind", "command"), PLANTED_DEVICE_LINKS)
+def test_given_a_planted_link_named_as_a_device_when_a_search_names_it_on_windows_then_it_is_refused_and_nothing_opens_it(
+    repo, recorded_file_system, listed_entry, name, kind, command
+):
+    # An MSYS2 program opens a device name as an ordinary name, so it would follow such a link.
+    listed_entry(name, kind)
+    recorded_file_system.install()
+    result = agent_tools._tool_bash(str(repo), command)
+    recorded_file_system.undo()
+    assert result == "Error: " + OUTSIDE_REFUSAL
+    assert recorded_file_system.started == []
+    assert [call for call in recorded_file_system.calls if agent_tools._windows_refused(call)] == []
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows reads these words as devices")
+@pytest.mark.parametrize(
+    ("name", "kind", "command"),
+    [
+        ("aux.txt", "file", "grep -h '' src/aux.txt"),
+        ("con", "file", "grep --exclude-from=src/con x ."),
+        ("aux.txt", "symlink", "grep -rn con src"),
+        ("aux.txt", "symlink", "grep -h '' src/nul"),
+    ],
+)
+def test_given_a_plain_entry_or_a_link_with_another_name_when_a_search_names_a_device_on_windows_then_it_runs(
+    repo, recorded_file_system, listed_entry, name, kind, command
+):
+    listed_entry(name, kind)
+    recorded_file_system.install()
+    result = agent_tools._tool_bash(str(repo), command)
+    recorded_file_system.undo()
+    assert result == "ran"
+    assert len(recorded_file_system.started) == 1
+    assert [call for call in recorded_file_system.calls if agent_tools._windows_refused(call)] == []

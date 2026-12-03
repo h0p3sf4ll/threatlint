@@ -360,6 +360,44 @@ def _check_windows_device_word(repo_root: str, reading: str) -> None:
     folder = ntpath.dirname(full)
     if folder.lower() != root.lower():
         _repository_path(repo_root, folder)
+    if _windows_device_link(full):
+        raise ValueError(_OUTSIDE)
+
+
+def _listed_windows_name(name: str) -> str:
+    """A listed name compared as a word's last name: Cygwin's private-use spelling of a character
+    Win32 forbids (U+F000 plus the character, a colon among them) read back, cut at a colon,
+    trimmed of trailing dots and spaces, in lower case."""
+    name = "".join(chr(ord(c) - 0xF000) if 0xF000 <= ord(c) <= 0xF07F else c for c in name)
+    return name.split(":", 1)[0].rstrip(". ").lower()
+
+
+def _windows_device_link(full: str) -> bool:
+    """Whether the folder of full, a word searched for whose last name is a device name, holds a
+    link, a junction or another reparse point under that name. An MSYS2 program opens such a name
+    as an ordinary name (through NT paths), so it would follow that entry. The folder is listed:
+    os.DirEntry answers is_symlink, is_junction and stat(follow_symlinks=False) from the listing on
+    Windows and opens no entry, so the device is never opened. A folder that cannot be listed for
+    another reason than its absence is refused."""
+    folder, name = ntpath.split(full)
+    wanted = name.rstrip(". ").lower()
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if _listed_windows_name(entry.name) != wanted:
+                    continue
+                attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+                if (
+                    entry.is_symlink()
+                    or entry.is_junction()
+                    or attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                ):
+                    return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return False
 
 
 def _windows_refused_path(repo_root: str, file_path: str) -> bool:
@@ -521,6 +559,8 @@ def _check_bash_argument(
             if reading is None:
                 raise ValueError(_OUTSIDE)
             if not devices and _windows_refused(operand):
+                if _windows_device_link(reading):
+                    raise ValueError(_OUTSIDE)
                 reading = ntpath.dirname(reading)
             if _windows_link_reaches_share(repo_root, reading):
                 raise ValueError(_OUTSIDE)
