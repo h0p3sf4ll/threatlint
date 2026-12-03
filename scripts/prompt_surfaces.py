@@ -390,9 +390,9 @@ def _inside(path: str, root: str) -> bool:
 @dataclass(frozen=True)
 class Unplaced:
     """A name the hook cannot place, so it may land anywhere: one relative to a directory
-    descriptor whose folder is not known, or a relative name that os.open opens for writing (its
-    audit event names no directory descriptor). event_targets makes one only for a write, and the
-    hook refuses every one."""
+    descriptor whose folder is not known, or a relative name that os.open opens (its audit event
+    names no directory descriptor) for writing, or for reading through a home configuration
+    folder's name. The hook refuses every one."""
 
     name: str
     why: str
@@ -445,8 +445,13 @@ def event_targets(event: str, args: tuple, directory_of=None) -> list[tuple[obje
             isinstance(flags, int) and bool(flags & _WRITE_FLAGS)
         )
         name = os.fsdecode(args[0])
-        if mode is None and writing and not os.path.isabs(name):
-            return [(Unplaced(name, "opened by os.open, whose event names no folder"), True)]
+        if mode is None and not os.path.isabs(name):
+            if writing:
+                return [(Unplaced(name, "opened by os.open, whose event names no folder"), True)]
+            parts = {part.casefold() for part in re.split(r"[\\/]", name)}
+            if parts & set(HOME_CONFIG_DIRS):
+                why = "read by os.open through a home configuration folder's name, from no known folder"
+                return [(Unplaced(name, why), False)]
         return [(name, writing)]
     if event in _PATH_EVENTS:
         targets = []
@@ -464,8 +469,11 @@ def _check(path, writing: bool) -> None:
     if isinstance(path, int) or path is None:
         return
     if isinstance(path, Unplaced):
-        _GUARD["violations"].append(f"write the sandbox cannot place: {path.name} ({path.why})")
-        raise PermissionError(f"renderer write the sandbox cannot place: {path.name} ({path.why})")
+        what = (
+            f"{'write' if writing else 'read'} the sandbox cannot place: {path.name} ({path.why})"
+        )
+        _GUARD["violations"].append(what)
+        raise PermissionError(f"renderer {what}")
     real = _real(path)
     if any(_inside(real, home) for home in _GUARD["homes"]):
         _GUARD["violations"].append(f"home configuration touched: {real}")
@@ -512,8 +520,9 @@ def sandbox() -> Iterator[Path]:
     directory descriptor (shutil.rmtree and TemporaryDirectory on Linux and macOS remove entries
     with os.unlink(name, dir_fd=...)) is judged by the folder that descriptor is open on, never by
     the current folder (event_targets). Known limits, as the hook sees only audit events: os.open's
-    event names no directory descriptor, so a relative name it opens for writing is refused and one
-    it opens for reading is judged by the current folder; a change of a file's mode or times through
+    event names no directory descriptor, so a relative name it opens for writing is refused, and so
+    is one it opens for reading through a home configuration folder's name (.claude, .codex,
+    .copilot, .lmstudio), while any other relative read is judged by the current folder; a change of a file's mode or times through
     a file descriptor (os.chmod(fd), os.utime(fd)), which works on a descriptor opened read-only and
     whose event names no path, is not judged; a direct ctypes call, a direct
     _posixsubprocess.fork_exec call (multiprocessing's spawn and forkserver start methods on Linux

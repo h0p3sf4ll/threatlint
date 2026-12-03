@@ -806,6 +806,22 @@ def test_given_os_open_for_writing_with_a_relative_name_when_placed_then_it_is_u
     assert isinstance(target, KERNEL.Unplaced) and target.name == "c.txt" and writing
 
 
+@pytest.mark.parametrize("name", [".claude/settings.json", "x/.codex/config.toml", ".LMSTUDIO"])
+def test_given_os_open_reading_a_relative_name_through_a_home_configuration_folder_when_audited_then_the_sandbox_refuses_it(
+    name,
+):
+    """os.open's event names no directory descriptor, so a relative read such as
+    os.open(".claude/settings.json", O_RDONLY, dir_fd=<the home folder>) cannot be placed; one that
+    passes through a home configuration folder's name is refused instead of being judged against
+    the current folder."""
+    with pytest.raises(RuntimeError, match="sandbox violated: read the sandbox cannot place: "):
+        with KERNEL.sandbox():
+            try:
+                KERNEL._audit("open", (name, None, os.O_RDONLY))
+            except PermissionError:
+                pass  # code under test that swallows the refusal still fails the render
+
+
 @pytest.fixture
 def descriptor_folders(monkeypatch, tmp_path):
     """Directory descriptors 7, 8 and 9 as the hook will see them: 7 is open on a folder inside the
@@ -912,6 +928,25 @@ def test_given_a_real_descriptor_on_the_sandbox_folder_when_os_open_creates_a_fi
             finally:
                 os.close(fd)
             assert not (root / "new.txt").exists()
+
+
+@_DIR_FD
+def test_given_a_real_descriptor_on_a_home_folder_when_os_open_reads_its_claude_settings_through_it_then_it_is_refused(
+    tmp_path,
+):
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    (home / ".claude" / "settings.json").write_text("{}", encoding="utf-8")
+    fd = os.open(home, os.O_RDONLY)
+    try:
+        with pytest.raises(RuntimeError, match="sandbox violated: read the sandbox cannot place"):
+            with KERNEL.sandbox():
+                try:
+                    os.close(os.open(".claude/settings.json", os.O_RDONLY, dir_fd=fd))
+                except PermissionError:
+                    pass
+    finally:
+        os.close(fd)
 
 
 def _start_python(marker: Path) -> None:
