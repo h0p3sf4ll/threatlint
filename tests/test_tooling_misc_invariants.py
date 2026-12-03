@@ -564,6 +564,23 @@ def test_given_the_nginx_proxy_when_it_forwards_then_the_proxy_header_is_cleared
     assert "ssl_protocols TLSv1.2 TLSv1.3;" in tls_server
 
 
+def _nginx_directives(text):
+    """Each directive of an nginx file as (name, arguments), comments dropped, blocks flattened."""
+    lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+    statements = re.split(r"[;{}]", "\n".join(lines))
+    return [(words[0], words[1:]) for words in (s.split() for s in statements) if words]
+
+
+@pytest.mark.parametrize(
+    "name", ["threatlint-web.conf", "threatlint-web.http.conf", "default-server.conf"]
+)
+def test_given_the_nginx_site_files_when_read_then_no_directive_turns_on_compression(name):
+    directives = _nginx_directives((NGINX / name).read_text(encoding="utf-8"))
+
+    assert directives
+    assert not [d for d, _ in directives if d.startswith("gzip")]
+
+
 def test_given_an_unknown_host_when_nginx_answers_then_it_drops_the_connection():
     lines = [
         line.strip()
