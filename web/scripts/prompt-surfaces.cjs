@@ -230,11 +230,20 @@ async function withScratch(work, { remove = FS_ORIGINAL.rmSync } = {}) {
 // test caught it, so a fake that a move or rename leaves unapplied fails here instead of starting the
 // real Semgrep or Codex CLI or writing into the home folder. The wrappers are installed once, when
 // this file loads, and call the original whenever no render runs, so a module a render loads keeps
-// working afterwards. Not covered: a module loaded before this file that kept its own reference to
-// a synchronous child_process function or to an fs function (the asynchronous child_process ones
-// still end in the prototype), and a write through a file descriptor opened before the render.
+// working afterwards.
+//
+// Each top-level withGuard call is its own render, held in an AsyncLocalStorage store: renders that
+// overlap each keep their own guard and refusals, and the timers, promises and callbacks a render
+// starts inherit its store, so a process start, connection or write they make after the render has
+// returned is refused too (only where it happens: the render has already been judged). The folders
+// withScratch makes are writable to every render while they exist. Not covered: a module loaded
+// before this file that kept its own reference to a synchronous child_process function or to an fs
+// function (the asynchronous child_process ones still end in the prototype); a write through a file
+// descriptor opened before the render; work that does not carry the render's async context, such
+// as a callback of an event emitter, stream or socket made before the render and fired after it;
+// and a worker thread (worker_threads), whose own copies of these modules are not wrapped.
 
-const GUARD = { active: false, violations: [], roots: new Set() };
+const GUARD = { renders: new (require('node:async_hooks').AsyncLocalStorage)(), roots: new Set() };
 
 /** A path in the form the guard compares: Windows paths ignore case. */
 function comparable(file) {
@@ -322,11 +331,12 @@ function guardWrite(target, name, label, positions) {
   const original = target[name];
   if (typeof original !== 'function') return;
   const guarded = function (...args) {
-    if (GUARD.active && (!OPENS.has(name) || opensForWriting(args[1])))
+    const render = GUARD.renders.getStore();
+    if (render && (!OPENS.has(name) || opensForWriting(args[1])))
       for (const index of positions) {
         const real = writeTarget(args[index]);
         if (real !== null && !insideScratch(real))
-          refuse(`${label} outside the temporary folder: ${real}`);
+          refuse(render, `${label} outside the temporary folder: ${real}`);
       }
     return original.apply(this, args);
   };
@@ -335,9 +345,10 @@ function guardWrite(target, name, label, positions) {
   target[name] = guarded;
 }
 
-function refuse(what) {
-  GUARD.violations.push(what);
-  const error = new Error(`prompt renderer guard refused ${what}`);
+function refuse(render, what) {
+  render.violations.push(what);
+  const after = render.open ? '' : ' after its render returned';
+  const error = new Error(`prompt renderer guard refused ${what}${after}`);
   error.code = 'ERR_PROMPT_RENDER_GUARD';
   throw error;
 }
@@ -346,7 +357,8 @@ function guardFunction(target, name, label) {
   const original = target[name];
   if (typeof original !== 'function') return;
   const guarded = function (...args) {
-    if (GUARD.active) refuse(label);
+    const render = GUARD.renders.getStore();
+    if (render) refuse(render, label);
     return original.apply(this, args);
   };
   const { promisify } = require('node:util');
@@ -383,46 +395,43 @@ function installGuard() {
 }
 installGuard();
 
-/** Run `work` (sync or async) with the guard on; a recorded refusal fails it. Nested calls share one. */
-async function withGuard(work) {
-  if (GUARD.active) return work();
-  GUARD.active = true;
-  GUARD.violations = [];
-  let failure = null;
-  let result;
-  try {
-    result = await work();
-  } catch (error) {
-    failure = error;
-  } finally {
-    GUARD.active = false;
-  }
-  const violations = GUARD.violations.splice(0);
+/** Close a render: a recorded refusal fails it, before the work's own error or result. */
+function settle(render, outcome) {
+  render.open = false;
+  const violations = render.violations.splice(0);
   if (violations.length)
     throw new Error(`prompt renderer guard violated: ${violations.join('; ')}`);
-  if (failure) throw failure;
-  return result;
+  if (outcome.failed) throw outcome.error;
+  return outcome.value;
+}
+
+/**
+ * Run `work` (sync or async) as one guarded render; a recorded refusal fails it. A call made inside
+ * a render joins that render; overlapping top-level calls are separate renders.
+ */
+async function withGuard(work) {
+  if (GUARD.renders.getStore()) return work();
+  const render = { violations: [], open: true };
+  let outcome;
+  try {
+    outcome = { value: await GUARD.renders.run(render, work) };
+  } catch (error) {
+    outcome = { failed: true, error };
+  }
+  return settle(render, outcome);
 }
 
 /** withGuard for synchronous work, such as reading the Teams bot's commands. */
 function withGuardSync(work) {
-  if (GUARD.active) return work();
-  GUARD.active = true;
-  GUARD.violations = [];
-  let failure = null;
-  let result;
+  if (GUARD.renders.getStore()) return work();
+  const render = { violations: [], open: true };
+  let outcome;
   try {
-    result = work();
+    outcome = { value: GUARD.renders.run(render, work) };
   } catch (error) {
-    failure = error;
-  } finally {
-    GUARD.active = false;
+    outcome = { failed: true, error };
   }
-  const violations = GUARD.violations.splice(0);
-  if (violations.length)
-    throw new Error(`prompt renderer guard violated: ${violations.join('; ')}`);
-  if (failure) throw failure;
-  return result;
+  return settle(render, outcome);
 }
 
 // ── Surfaces ──────────────────────────────────────────────────────────────────────────────────────

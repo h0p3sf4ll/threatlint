@@ -393,6 +393,49 @@ describe('Feature: a renderer starts no process and opens no connection', () => 
       assert.equal(fs.existsSync(marker), false);
     });
 
+  it('Scenario: Given two overlapping renders when the second starts node after the first has finished then the child never starts and only the second render fails', async t => {
+    const marker = tempMarker(t);
+    const [first, second] = await Promise.allSettled([
+      kernel.withGuard(async () => 'first'),
+      kernel.withGuard(async () => {
+        await new Promise(resolve => setTimeout(resolve, 20));
+        try {
+          starts.spawnSync(marker);
+        } catch {
+          // code under test that swallows the refusal still fails its own render
+        }
+        return 'second';
+      }),
+    ]);
+    assert.deepEqual(first, { status: 'fulfilled', value: 'first' });
+    assert.equal(second.status, 'rejected');
+    assert.match(second.reason.message, /guard violated: child_process\.spawnSync/);
+    assert.equal(fs.existsSync(marker), false);
+  });
+
+  it('Scenario: Given a render that leaves a timer behind when the timer starts node after the render returned then the child never starts', async t => {
+    const marker = tempMarker(t);
+    let settle;
+    const deferred = new Promise(resolve => {
+      settle = resolve;
+    });
+    const value = await kernel.withGuard(() => {
+      setTimeout(() => {
+        try {
+          starts.spawnSync(marker);
+          settle(null);
+        } catch (error) {
+          settle(error);
+        }
+      }, 20);
+      return 'value';
+    });
+    assert.equal(value, 'value');
+    const refusal = await deferred;
+    assert.match(String(refusal && refusal.message), /guard refused child_process\.spawnSync/);
+    assert.equal(fs.existsSync(marker), false);
+  });
+
   const reaches = {
     fetch: () => fetch('http://127.0.0.1:9/'),
     'net.connect': () =>
