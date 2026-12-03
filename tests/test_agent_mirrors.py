@@ -2,9 +2,11 @@
 
 src/threatlint/data holds the canonical agents, commands, skills and scripts. This checkout also
 carries copies that assistants and CI jobs read from the repository itself: .claude, .agents,
-.codex, .github/agents, .github/skills, .github/scripts and .claude/scripts. These pins describe
-those copies as they are today, byte for byte where a copy follows a rule, and name the files that
-do not follow one as defects. Nothing here runs a scanner, a model or a network call.
+.codex, .github/agents, .github/skills, .github/scripts and .claude/scripts.
+scripts/agent_mirrors.py writes them, and its drift gate below is the one parity check for every
+copy. The pins above it describe the text a model reads in the derived copies (the Codex pointer,
+the Copilot header), the closed file sets, and the files that follow no rule, named as defects.
+Nothing here runs a scanner, a model or a network call.
 """
 
 import ast
@@ -20,7 +22,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "src" / "threatlint" / "data"
 AGENTS = sorted(path.stem for path in (DATA / "agents").glob("*.md"))
-PACKAGED_SKILLS = sorted(path.name for path in (DATA / "skills").iterdir() if path.is_dir())
 
 SOURCE_COMMAND_STUBS = {
     f"source-command-{name}"
@@ -91,36 +92,10 @@ def canonical(agent):
     return (DATA / "agents" / f"{agent}.md").read_text(encoding="utf-8")
 
 
-def test_given_the_packaged_commands_when_the_claude_copies_are_read_then_all_are_byte_equal():
-    packaged = sorted((DATA / "commands").glob("*.md"))
-
-    assert len(packaged) == 46
-    assert tracked_names(".claude/commands", "*.md") == {path.name for path in packaged}
-    for source in packaged:
-        assert (ROOT / ".claude" / "commands" / source.name).read_bytes() == source.read_bytes()
-
-
-def test_given_the_packaged_skills_when_the_stub_folders_are_listed_then_each_has_one_stub():
-    for folder in (".claude/skills", ".github/skills"):
-        assert sorted(path.parent.name for path in (ROOT / folder).glob("*/SKILL.md")) == (
-            PACKAGED_SKILLS
-        )
-    stubs = {path.parent.name for path in (ROOT / ".agents" / "skills").glob("*/SKILL.md")}
-    assert sorted(stubs - SOURCE_COMMAND_STUBS) == PACKAGED_SKILLS
-
-
-@pytest.mark.parametrize("client", [".agents", ".github"])
-def test_given_the_claude_skill_stubs_when_another_client_copy_is_read_then_it_is_byte_equal(
-    client,
-):
-    for skill in PACKAGED_SKILLS:
-        stub = (ROOT / ".claude" / "skills" / skill / "SKILL.md").read_bytes()
-        assert (ROOT / client / "skills" / skill / "SKILL.md").read_bytes() == stub, skill
-
-
 def test_given_the_agents_skill_folder_when_listed_then_eight_stale_source_command_stubs_remain():
     # Defect, pinned as it is today: eight migration leftovers tell an assistant to save a Word
-    # document through md_to_docx.py, a script that no longer exists; the packaged commands save PDF.
+    # document through md_to_docx.py, a script that no longer exists; the packaged commands save
+    # PDF.
     found = {
         path.parent.name for path in (ROOT / ".agents" / "skills").glob("source-command-*/SKILL.md")
     }
@@ -216,16 +191,9 @@ def test_given_the_script_mirrors_when_listed_then_copies_and_own_scripts_are_cl
     )
     assert packaged == GITHUB_SCRIPT_COPIES | {"md_to_pdf.py"}
     assert tracked_names(".claude/scripts", "*.py") == {"md_to_pdf.py"}
-    for name in sorted(GITHUB_SCRIPT_COPIES):
-        assert (ROOT / ".github" / "scripts" / name).read_bytes() == (
-            DATA / "scripts" / name
-        ).read_bytes(), name
-    assert (ROOT / ".claude" / "scripts" / "md_to_pdf.py").read_bytes() == (
-        DATA / "scripts" / "md_to_pdf.py"
-    ).read_bytes()
 
 
-# ── The generator: scripts/agent_mirrors.py ──────────────────────────────────────────────────
+# The generator: scripts/agent_mirrors.py
 
 SCRIPT = ROOT / "scripts" / "agent_mirrors.py"
 COPIED = (

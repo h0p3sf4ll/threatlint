@@ -296,16 +296,11 @@ def test_pr_summary_is_compact_sorted_escaped_and_action_is_trusted(tmp_path):
         suggestion_payload(plan, "f" * 40)
 
 
-def test_cli_is_registered_and_scripts_are_mirrored():
+def test_cli_is_registered_with_its_integration_handler():
     from threatlint.cli import build_parser
 
     args = build_parser().parse_args(["security-scanner", "scan", "--engine", "semgrep"])
     assert args.engine == ["semgrep"] and callable(args.integration_handler)
-    root = Path(__file__).resolve().parents[1]
-    for name in ("security_scanner_pr.py", "security_scanner_fix.py"):
-        assert (root / ".github/scripts" / name).read_bytes() == (
-            root / "src/threatlint/data/scripts" / name
-        ).read_bytes()
 
 
 def test_workflow_has_no_issue_comment_execution_or_target_install():

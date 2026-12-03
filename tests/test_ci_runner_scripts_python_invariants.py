@@ -200,11 +200,11 @@ def test_given_a_ci_folder_script_when_imports_are_read_then_it_needs_only_the_s
     assert tops <= set(sys.stdlib_module_names) | {"__future__"}
 
 
-def test_given_the_pdf_renderer_copies_when_compared_then_all_three_are_identical_lf_files():
+def test_given_the_pdf_renderer_when_its_copies_are_listed_then_github_has_none_and_lf_holds():
     packaged = (PACKAGED / "md_to_pdf.py").read_bytes()
 
-    # .claude/scripts holds a third copy; .github/scripts deliberately has none.
-    assert (ROOT / ".claude" / "scripts" / "md_to_pdf.py").read_bytes() == packaged
+    # .claude/scripts holds a copy (scripts/agent_mirrors.py checks its bytes); .github/scripts
+    # deliberately has none.
     assert not (MIRRORED / "md_to_pdf.py").exists()
     assert b"\r\n" not in packaged
 

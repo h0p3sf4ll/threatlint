@@ -105,13 +105,6 @@ def test_specialist_routing_and_ordered_workflows(mode):
     assert [skill.strip() for skill in declared.group(1).split(",")] == expected
 
 
-def test_canonical_and_claude_agents_match():
-    for source in (DATA / "agents").glob("*.md"):
-        assert source.read_text(encoding="utf-8") == (
-            ROOT / ".claude" / "agents" / source.name
-        ).read_text(encoding="utf-8")
-
-
 def test_native_skill_entry_points_resolve_to_canonical_workflows():
     for client in (".claude", ".github"):
         for folder in SKILLS.iterdir():
@@ -128,7 +121,6 @@ def test_native_specialist_commands_route_without_granting_runtime_actions(mode)
     for suffix in ("", "-local"):
         source = DATA / "commands" / f"{mode}{suffix}.md"
         raw = source.read_text(encoding="utf-8")
-        assert raw == (ROOT / ".claude" / "commands" / source.name).read_text(encoding="utf-8")
         assert "NOT RUN" in raw
         assert "host-owned" in raw
         if suffix:
@@ -258,13 +250,6 @@ def snapshot_runner(request):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-def test_snapshot_runner_copies_are_identical():
-    for name in ("appsec_api.py", "gate_report.py", "threatlint_chat.py"):
-        assert (ROOT / ".github/scripts" / name).read_bytes() == (
-            ROOT / "src/threatlint/data/scripts" / name
-        ).read_bytes(), name
 
 
 def test_snapshot_runners_include_the_real_skills(snapshot_runner):

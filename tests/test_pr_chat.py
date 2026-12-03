@@ -56,20 +56,6 @@ class FakeHttp:
         raise AssertionError(f"unexpected request {request.get_method()} {request.full_url}")
 
 
-@pytest.mark.parametrize(
-    "name",
-    sorted(
-        source.name
-        for source in (ROOT / "src/threatlint/data/scripts").glob("*.py")
-        if source.name not in ("md_to_docx.py", "md_to_pdf.py")
-    ),
-)
-def test_mirrored_script_is_identical(name):
-    assert (ROOT / ".github/scripts" / name).read_bytes() == (
-        ROOT / "src/threatlint/data/scripts" / name
-    ).read_bytes()
-
-
 # ── Triggering ────────────────────────────────────────────────────────────────
 
 

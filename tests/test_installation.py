@@ -220,8 +220,6 @@ def test_copilot_install_routes_avit_and_isst_through_shared_headless_cli(tmp_pa
 
 def test_claude_fp_command_uses_shared_headless_workflow():
     canonical = installation._COMMANDS_SRC / "fp-review.md"
-    local = Path(__file__).resolve().parents[1] / ".claude" / "commands" / "fp-review.md"
-    assert canonical.read_text(encoding="utf-8") == local.read_text(encoding="utf-8")
     assert (
         "threatlint run fp-review --provider claude-code --isst <ISST> --resolve-avits --yes"
         in canonical.read_text(encoding="utf-8")
