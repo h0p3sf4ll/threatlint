@@ -84,7 +84,7 @@ LOCAL_NO_SERVICE_COMMANDS = frozenset(
 
 # Defect, pinned as it is today: red-team, attack-tree and threat-delta delegate to the threat
 # modeler instead of appsec-red-team, appsec-attack-tree and appsec-threat-delta (the routing
-# CLAUDE.md and the CLI use), and verify-fix and compliance-check name no agent at all.
+# CLAUDE.md and the CLI use), and compliance-check names no agent at all.
 CLOUD_COMMAND_AGENTS = {
     "ai-security-review": {"appsec-ai-security-reviewer"},
     "api-security-review": {"appsec-api-security-reviewer"},
@@ -110,8 +110,97 @@ CLOUD_COMMAND_AGENTS = {
     "threat-delta": {"appsec-threat-modeler"},
     "threat-model-deep": {"appsec-threat-modeler"},
     "threat-model": {"appsec-threat-modeler"},
-    "verify-fix": set(),
+    "verify-fix": {"appsec-verify-fix"},
 }
+
+# The cloud commands that tell the host it, not the delegated agent, saves the report.
+HOST_OWNED_CLOUD_COMMANDS = frozenset(
+    {
+        "ai-security-review",
+        "business-logic-review",
+        "chain-findings",
+        "client-security-review",
+        "crypto-review",
+        "detect-xshell",
+        "privacy-review",
+        "runtime-review",
+        "secure-codegen-review",
+        "security-test-plan",
+        "verify-fix",
+    }
+)
+HOST_OWNED_SENTENCE = (
+    "Report persistence is host-owned; the delegated agent must not write files or export reports."
+)
+
+# Saved reports by the kind word in their file names: an originating report first reports findings
+# under its own IDs, a derivative one only quotes findings from other reports.
+ORIGINATING_REPORTS = frozenset(
+    {
+        "api-security-review",
+        "api-security-review-local",
+        "auth-review",
+        "auth-review-local",
+        "cicd-audit",
+        "cicd-audit-local",
+        "dependency-audit",
+        "dependency-audit-local",
+        "fp-review",
+        "iac-review",
+        "iac-review-local",
+        "secrets-scan",
+        "secrets-scan-local",
+        "security-review",
+        "security-review-local",
+        "threat-model",
+        "threat-model-deep",
+        "threat-model-deep-local",
+        "threat-model-local",
+    }
+)
+DERIVATIVE_REPORTS = frozenset(
+    {
+        "attack-tree",
+        "attack-tree-local",
+        "compliance",
+        "red-team",
+        "red-team-local",
+        "threat-delta",
+        "verify",
+    }
+)
+# The report kinds each command's lookup must list, and nothing else.
+REPORT_LOOKUPS = {
+    "verify-fix": ORIGINATING_REPORTS,
+}
+_TEMPLATE_SAMPLES = {
+    "<repo-name>": "threatlint",
+    "<branch>": "main",
+    "<sanitized-target>": "auth",
+    "<sanitized-asset>": "database",
+    "<sanitized-path>": "infra",
+    "<sanitized-ref>": "main-feature",
+    "<sanitized>": "api",
+    "<framework>": "OWASP-ASVS",
+    "<finding-id>": "TM-003",
+    "pr<N>": "pr42",
+    "${REPO_NAME}": "threatlint",
+    "${BRANCH}": "main",
+    "YYYY-MM-DD": "2026-12-03",
+}
+_SAMPLE_REPORT = re.compile(
+    r"^threatlint-main-(.+?)"
+    r"(?:-(?:auth|database|infra|main-feature|api|OWASP-ASVS|TM-003|pr42))?-2026-12-03\.pdf$"
+)
+_NOT_REPORTS = (
+    "README.md",
+    "notes.pdf",
+    "threat-model-notes.md",
+    "CHANGELOG-2026-12-03.md",
+    "invoice-2026-12-03.pdf",
+    "threatlint-main-threat-model-2026-12-03.docx",
+)
+FINDING_ID = r"[A-Z][A-Z0-9]*-\d+"
 
 
 def _flat(text):
@@ -305,6 +394,101 @@ def test_given_the_cloud_commands_when_read_then_each_names_the_agents_it_routes
     for name, expected in CLOUD_COMMAND_AGENTS.items():
         text = (COMMANDS / f"{name}.md").read_text(encoding="utf-8")
         assert set(re.findall(r"`(appsec-[a-z-]+)`", text)) == expected, name
+
+
+def _cloud_commands():
+    return sorted(path.stem for path in COMMANDS.glob("*.md") if not path.stem.endswith("-local"))
+
+
+def _fenced_blocks(text):
+    fence = "`" * 3
+    return re.findall(rf"(?ms)^{fence}[^\n]*\n(.*?)^{fence}\s*$", text)
+
+
+def _saved_report_names():
+    """Every saved-report file name the command files promise, rendered with sample values."""
+    names = {}
+    for path in sorted(COMMANDS.glob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        for raw in re.findall(r"[<$][^\s`\"]*YYYY-MM-DD\.pdf", text):
+            name = raw.rsplit("/", 1)[-1]
+            for placeholder, value in _TEMPLATE_SAMPLES.items():
+                name = name.replace(placeholder, value)
+            unknown = re.findall(r"<[^>]*>|\$\{[^}]*\}", name)
+            assert not unknown, f"unknown placeholder {unknown} in {path.name}: {raw}"
+            kind = _SAMPLE_REPORT.match(name)
+            assert kind, f"{path.name}: {raw}"
+            names[name] = kind.group(1)
+    return names
+
+
+def _lookup_groups(text):
+    """The -name patterns of a command's one find line: OR groups that are ANDed together."""
+    lines = [line for block in _fenced_blocks(text) for line in block.split("\n")]
+    finds = [line for line in lines if line.startswith("find ")]
+    assert len(finds) == 1, finds
+    rest, groups = finds[0], []
+    for group in re.findall(r"\\\((.*?)\\\)", finds[0]):
+        groups.append(re.findall(r'-name "([^"]+)"', group))
+        rest = rest.replace(group, "")
+    groups.extend([name] for name in re.findall(r'-name "([^"]+)"', rest))
+    return groups
+
+
+def _listed(name, groups):
+    return all(any(fnmatch.fnmatchcase(name, pattern) for pattern in group) for group in groups)
+
+
+def test_given_the_saved_report_templates_when_rendered_then_each_kind_is_classified():
+    kinds = set(_saved_report_names().values())
+    assert not ORIGINATING_REPORTS & DERIVATIVE_REPORTS
+    assert kinds == ORIGINATING_REPORTS | DERIVATIVE_REPORTS
+
+
+@pytest.mark.parametrize("command", sorted(REPORT_LOOKUPS))
+@pytest.mark.parametrize("extension", [".pdf", ".md"])
+def test_given_a_report_lookup_when_matched_then_it_lists_exactly_its_source_report_kinds(
+    command, extension
+):
+    groups = _lookup_groups((COMMANDS / f"{command}.md").read_text(encoding="utf-8"))
+    names = _saved_report_names()
+    listed = {kind for name, kind in names.items() if _listed(name[:-4] + extension, groups)}
+    assert listed == REPORT_LOOKUPS[command]
+    assert [name for name in _NOT_REPORTS if _listed(name, groups)] == []
+
+
+@pytest.mark.parametrize("command", _cloud_commands())
+def test_given_a_cloud_command_when_read_then_no_shell_block_holds_the_raw_arguments(command):
+    text = (COMMANDS / f"{command}.md").read_text(encoding="utf-8")
+    assert [block for block in _fenced_blocks(text) if "$ARGUMENTS" in block] == []
+
+
+def test_given_the_cloud_commands_when_read_then_the_host_owned_report_set_is_exact():
+    carriers = {
+        name
+        for name in _cloud_commands()
+        if HOST_OWNED_SENTENCE in _flat((COMMANDS / f"{name}.md").read_text(encoding="utf-8"))
+    }
+    assert carriers == HOST_OWNED_CLOUD_COMMANDS
+
+
+def test_given_the_verify_fix_command_when_read_then_every_agent_finding_prefix_fits_its_id_rule():
+    from threatlint import one_pager  # noqa: PLC0415
+
+    assert FINDING_ID in one_pager._FINDING.pattern
+    text = (COMMANDS / "verify-fix.md").read_text(encoding="utf-8")
+    rule = next(line for line in text.split("\n") if line.startswith("- Finding ID"))
+    assert "a capital letter, then any capital letters or digits, a hyphen, and digits" in rule
+    examples = re.findall(r"`([^`]+)`", rule)
+    assert {"TM-003", "CR-012", "CC-003", "DELTA-002"} <= set(examples)
+    prefixes = {
+        prefix
+        for path in (DATA / "agents").glob("*.md")
+        for prefix in re.findall(r"\b([A-Z][A-Z0-9]*)-NNN\b", path.read_text(encoding="utf-8"))
+    }
+    assert {"TM", "CR", "CC", "DELTA", "FP", "TS"} <= prefixes
+    ids = [*examples, *(f"{prefix}-001" for prefix in sorted(prefixes))]
+    assert [value for value in ids if not re.fullmatch(FINDING_ID, value)] == []
 
 
 def test_given_the_repository_attributes_when_read_then_text_files_are_checked_out_with_lf():
