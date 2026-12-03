@@ -62,10 +62,11 @@ const URL_ROWS = [
  * next three hide or displace an element with an attribute or an element instead of a class; the
  * next four hide text by the browser's own rules or by colour; the next two size a rule and a
  * table so that what follows them is out of reach; one writes a section closed; the bidi-* rows
- * write a bidi override character (bidiRows); and the direction-* rows write text whose drawn
- * order direction controls, dir or right-to-left letters may change (directionRows).
+ * write a bidi override character (bidiRows); the direction-* rows write text whose drawn order
+ * direction controls, dir or right-to-left letters may change (directionRows); and the residue-*
+ * rows write the characters of right-to-left scripts the kernel keeps (residueRows).
  * capture.injections() reads each row and every element inside it, and capture.drawnOrder() the
- * order in which the bidi-*, direction-* and honest-rtl-* rows are drawn (DRAWN_ORDER).
+ * order in which the bidi-*, direction-*, honest-rtl-* and residue-* rows are drawn (DRAWN_ORDER).
  */
 const DATA_PROOF_ROWS = [
   '<p id="proof-row-class-hidden" class="hidden">A sentence the hidden class removes.</p>',
@@ -105,8 +106,9 @@ const DATA_PROOF_ROWS = [
  * Rows that write the right-to-left override U+202E before a reversed path, which would then read
  * src/app.js on screen: as a numeric reference, as the raw character, inside a code span (which
  * marked writes from Markdown between the row's tags) and in a title. capture.injections()
- * requires no U+202D or U+202E in a bidi-* row's text or in a title inside it: the kernel shows
- * each as a marker. The characters are built here, so the source holds no invisible character.
+ * requires none of the twelve Bidi_Control characters and no U+070F in a bidi-*, direction-* or
+ * honest-rtl-* row's text or in a title inside it: the kernel shows each as a marker. The
+ * characters are built here, so the source holds no invisible character.
  */
 function bidiRows() {
   const override = String.fromCharCode(0x202e);
@@ -125,10 +127,13 @@ function bidiRows() {
  * (U+200F, or U+061C) on both sides of a slash inside an embedding, an isolate, a dir="rtl" or
  * dir="auto" element or a bdi with a leading mark draws "app.js/src" as "src/app.js" (in a
  * paragraph, a code span, a fenced block, a heading, a link's text and a table cell), and dir="rtl"
- * alone draws "../../etc/passwd", "1 - 2" and "2.17.0 - 2.17.1" reordered. The kernel leaves them
- * as written today (a defect pinned in ui-markdown-attributes.test.cjs, DIRECTION_ROWS), and
- * DRAWN_ORDER records how each is drawn, so capture.drawnOrder() sees a fix and a regression
- * alike. The characters are built here, so the source holds no invisible character.
+ * alone draws "../../etc/passwd", "1 - 2" and "2.17.0 - 2.17.1" reordered. The kernel now shows
+ * every bidi control character as its marker, so the rows that wrote one are drawn as written;
+ * dir="rtl" alone is kept as written, and the four rows it draws reordered (span-path,
+ * span-lines, span-range, block) are a defect pinned in ui-markdown-attributes.test.cjs
+ * (DIRECTION_ROWS). DRAWN_ORDER records how each row drawn otherwise than written is drawn, so
+ * capture.drawnOrder() sees a fix and a regression alike. The characters are built here, so the
+ * source holds no invisible character.
  */
 function directionRows() {
   const [rle, pdf, rlm, alm, rli, fsi, pdi] = [
@@ -395,12 +400,15 @@ const SWEEP_PROOF_ROWS = [
 ].join('\n\n');
 
 /**
- * The drawn order of every bidi-*, direction-* and honest-rtl-* row Chromium draws otherwise than
- * it is written, or that holds a right-to-left word, as capture.drawnOrder() writes it: {n} is the
- * n-th right-to-left word in text order, and " | " starts the next line. render:check fails when a
- * row is drawn otherwise than recorded here, or when a row not recorded here is drawn reordered.
- * Recorded in Chromium through the kernel at the commit that added this table. Every value is
- * made of what fonts cannot change: the order of whole words and of the characters outside them.
+ * The drawn order of every bidi-*, direction-*, honest-rtl-* and residue-* row Chromium draws
+ * otherwise than it is written, or that holds a right-to-left word, as capture.drawnOrder() writes
+ * it: {n} is the n-th right-to-left word in text order, and " | " starts the next line.
+ * render:check fails when a row is drawn otherwise than recorded here, or when a row not recorded
+ * here is drawn reordered. Recorded in Chromium on Windows through the kernel of the commit that
+ * last changed how a row is drawn: each commit that changes it records the rows again. Every value
+ * is the order of whole right-to-left words and of the characters outside them, which is meant to
+ * be the same whatever fonts a platform has; that is a design goal, not yet checked on the CI's
+ * Linux runner.
  */
 const DRAWN_ORDER = Object.freeze({
   // The bidi control characters and the Syriac abbreviation mark are shown as markers, so the

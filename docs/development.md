@@ -762,18 +762,23 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   nests deeper than 61, so the self-test still finishes when a mutation removes
   the limit), a `depth-*` row whose text lost the sentence its `title` repeats,
   a `bidi-*`, `direction-*` or `honest-rtl-*` row whose text or a `title`
-  in it still holds a bidi control character (the rows write them as a
-  reference, raw, in a code span and in a title), one such row or a
-  `residue-*` row drawn in another order than `DRAWN_ORDER` in `fixtures.cjs`
-  records, or, when not recorded,
+  in it still holds a bidi control character or another character the kernel
+  marks (the rows write them as a reference, raw, in a code span and in a
+  title), one such row or a `residue-*` row drawn in another order than
+  `DRAWN_ORDER` in `fixtures.cjs` records, or, when not recorded,
   one whose characters outside right-to-left words (Latin letters, ASCII
   digits, neutrals, a marker) are drawn from left to right in another order
   than written, or that holds a right-to-left word at all (`capture.drawnOrder`
-  locates every character with a one-character `Range`; a run of characters
-  of the right-to-left blocks counts as one word, so joined Arabic letters and
-  fonts never decide the order, and what it compares is the same on Linux and
-  Windows; it reads them at 1280 px and wider, where every row fits its line,
-  since where a line breaks depends on the fonts), any element or attribute
+  locates every character with a one-character `Range`; in the right-to-left
+  blocks only letters and digits (`\p{L}`, `\p{N}`) make a word, each run of
+  them in one text node one word, so joined Arabic letters never decide the
+  order; every other character of those blocks, punctuation, a format
+  character or a combining mark, counts in neither order, since whether a
+  font draws it differs between platforms. Comparing only that is meant to
+  give the same verdict on Linux as on Windows, a design goal not yet checked
+  on the CI's ubuntu runner. It reads them at 1280 px and wider, where every
+  row fits its line, since where a line breaks depends on the fonts), any
+  element or attribute
   left in a `sweep-*` row that the kernel's
   lists (as `KERNEL_SANITIZE_CONFIG` writes them out) do not name (the rows
   hold every tag and attribute DOMPurify knows, plus `aria-*`, `data-*`, event

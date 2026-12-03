@@ -21,8 +21,8 @@
  *   class except the language-<word> marked writes on the code of a fenced block, so untrusted
  *   text cannot borrow the stylesheets' classes, every id starts user-content- and no element
  *   keeps a name. Every details is shown open. Every bidi control character (the twelve with
- *   the Unicode property Bidi_Control) is shown as a visible marker, such as <U+202E> or
- *   <U+061C>, in the text and titles.
+ *   the Unicode property Bidi_Control), and the Syriac abbreviation mark U+070F, is shown as a
+ *   visible marker, such as <U+202E> or <U+061C>, in the text and titles.
  *   No element lies more than MARKDOWN_DEPTH levels below the container: deeper structure becomes
  *   the text of the element at that level. Without marked or DOMPurify, or when either or one of
  *   the kernel's passes throws, the text is shown as text (a throw also writes one fixed
@@ -202,7 +202,7 @@
   function plainText(text) {
     return text == null ? text : shownDirectionMarks(text);
   }
-  /** Rewrites every bidi control character in the text nodes and titles below container. */
+  /** Marks each DIRECTION_CHARACTERS character in the text nodes and titles below container. */
   function showDirectionMarks(container) {
     if (HAS_DIRECTION_MARK.test(container.textContent)) {
       for (const element of [container, ...container.querySelectorAll('*')]) {
@@ -253,8 +253,9 @@
     // The fragment ends at MARKDOWN_DEPTH before the browser lays it out: nothing here reads
     // layout.
     endNestingAtDepth(container);
-    // After the depth walk, which turns what lies below the limit into text: no override
-    // character is left in a text node or a title.
+    // After the depth walk, which turns what lies below the limit into text: no bidi control
+    // character and no other character DIRECTION_CHARACTERS names is left in a text node or a
+    // title.
     showDirectionMarks(container);
     // Untrusted Markdown keeps no class but the one the renderer writes, so it cannot borrow a rule
     // of the stylesheets: hidden, a fixed position, or the look of the application's own controls.

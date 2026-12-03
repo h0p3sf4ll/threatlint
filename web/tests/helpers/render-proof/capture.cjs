@@ -269,7 +269,8 @@ function styles(selectors) {
  * out of sight), or an element of a row more than the kernel's MARKDOWN_DEPTH levels below its
  * .markdown article (once per row, with the deepest level), or a row named depth-* whose text no
  * longer holds the sentence its title repeats, or a row named bidi-*, direction-* or honest-rtl-*
- * whose text or a title inside it still holds a bidi control character (direction-mark), or an
+ * whose text or a title inside it still holds a bidi control character or U+070F (direction-mark),
+ * or an
  * element or attribute in a row named sweep-*
  * that allowed ({ tags, attributes }: the kernel's lists) does not name. ran is true when a
  * payload executed (it sets
