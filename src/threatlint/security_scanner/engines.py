@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import ntpath
 import os
 import re
 import shutil
@@ -284,8 +285,14 @@ def _run(args: list[str], root: str, env: dict):
                 except ProcessLookupError:
                     pass
             elif process.poll() is None:
+                # By its full path under the system folder, never by a bare name.
+                taskkill = ntpath.join(
+                    os.environ.get("SYSTEMROOT") or r"C:\Windows",
+                    "System32",
+                    "taskkill.exe",
+                )
                 subprocess.run(
-                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                    [taskkill, "/PID", str(process.pid), "/T", "/F"],
                     capture_output=True,
                     timeout=10,
                     check=False,

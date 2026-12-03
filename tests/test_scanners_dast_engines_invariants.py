@@ -7,6 +7,7 @@ normalisation, reviewed exception manifests, snapshot budgets and the CI-facing 
 import ast
 import hashlib
 import json
+import ntpath
 import os
 import subprocess
 import sys
@@ -21,6 +22,8 @@ from threatlint.security_scanner.snapshot import ScannerCancelled, ScannerError
 
 ROOT = Path(__file__).resolve().parents[1]
 PID = 4242
+# The tree kill names taskkill under the system folder of this process's environment.
+TASKKILL = ntpath.join(os.environ.get("SYSTEMROOT") or r"C:\Windows", "System32", "taskkill.exe")
 
 
 class _OsProxy:
@@ -144,7 +147,7 @@ def test_given_cancellation_while_waiting_when_run_then_it_propagates_after_the_
     if os_name == "posix":
         assert killed == [(PID, "SIGKILL")]
     else:
-        assert [args for args, _ in taskkills] == [["taskkill", "/PID", str(PID), "/T", "/F"]]
+        assert [args for args, _ in taskkills] == [[TASKKILL, "/PID", str(PID), "/T", "/F"]]
     # The final reap after the kill.
     assert engine.waits == 3
 
@@ -165,10 +168,31 @@ def test_given_the_300_second_deadline_passes_when_run_then_it_fails_and_kills_t
         assert killed == []
         assert taskkills == [
             (
-                ["taskkill", "/PID", str(PID), "/T", "/F"],
+                [TASKKILL, "/PID", str(PID), "/T", "/F"],
                 {"capture_output": True, "timeout": 10, "check": False},
             )
         ]
+
+
+@pytest.mark.parametrize(
+    ("system_root", "expected"),
+    [
+        (r"D:\SyntheticRoot", r"D:\SyntheticRoot\System32\taskkill.exe"),
+        (None, r"C:\Windows\System32\taskkill.exe"),
+    ],
+)
+def test_given_windows_and_a_system_root_when_the_tree_is_killed_then_taskkill_is_named_by_its_full_path(
+    monkeypatch, tmp_path, system_root, expected
+):
+    if system_root is None:
+        monkeypatch.delenv("SYSTEMROOT", raising=False)
+    else:
+        monkeypatch.setenv("SYSTEMROOT", system_root)
+    engine = _FakeEngine(["running", ScannerCancelled("synthetic SIGTERM")])
+    _killed, taskkills = _install(monkeypatch, engine, "nt")
+    with pytest.raises(ScannerCancelled):
+        engines._run(["engine"], str(tmp_path), {})
+    assert [args for args, _ in taskkills] == [[expected, "/PID", str(PID), "/T", "/F"]]
 
 
 class _LateWriter(_FakeEngine):
