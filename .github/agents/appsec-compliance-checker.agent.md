@@ -75,6 +75,7 @@ For each finding, produce a control mapping block:
 #### [Finding ID] — *Finding Title*
 
 **Severity**: CRITICAL / HIGH / MEDIUM / LOW
+**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL
 **Evidence**: `path/to/file.ext:NN`
 
 | Framework | Section | Control ID | Control Title | Gap Type |
