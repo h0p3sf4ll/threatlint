@@ -454,11 +454,14 @@ returns the parser's normalized href or `''`, and builds nothing.
   `abbr`, `dl`, `caption` and the like) stay until the owner decides.
 - Every bidi control character, the twelve code points with the Unicode
   property `Bidi_Control` (U+061C, U+200E, U+200F, U+202A to U+202E and
-  U+2066 to U+2069), and the Syriac abbreviation mark U+070F (a format
+  U+2066 to U+2069), the Syriac abbreviation mark U+070F (a format
   character of class AL that Chromium draws 0.3 px wide while it swaps
-  `1 - 2` around it), is shown as a visible marker, such as `<U+202E>` or
-  `<U+061C>` (upper case, at least four digits), in the text and the titles
-  of rendered Markdown and in the plain-text fallback. They are invisible
+  `1 - 2` around it) and the Arabic number mark above U+0605 (a format
+  character of class AN that Chromium draws 0 px wide while, on both sides of
+  `a -> b`, it draws `a >- b`), is shown as a visible marker, such as
+  `<U+202E>` or `<U+061C>` (upper case, at least four digits), in the text
+  and the titles of rendered Markdown and in the plain-text fallback. They
+  are invisible
   and set the direction text is drawn in: an override draws a path written
   reversed as `src/app.js`, and, measured in Chromium on 2026-12-03, a
   right-to-left mark (U+200F or U+061C) on both sides of a slash inside an
@@ -477,11 +480,12 @@ returns the parser's normalized href or `''`, and builds nothing.
   honest Hebrew and Arabic text uses are neither marked nor removed: the
   letters, the punctuation that looks like ASCII punctuation (U+05F3,
   U+05F4, U+05BE, U+05C0, U+05C3, U+06D4, U+07F4, U+07F5, U+0640) and the
-  format characters of class AN that are drawn or changed no order (U+0600
-  to U+0605, U+06DD, U+0890, U+0891, U+08E2). A visible character of a
+  format characters of class AN that Chromium draws visibly (U+0600 to
+  U+0604, U+06DD, U+0890, U+0891, U+08E2). A visible character of a
   right-to-left script, a letter or one of these marks, still reorders the
   numbers and words next to it, as it does in every browser: geresh on both
-  sides of `1 - 2` draws `2 - 1`. The rendering proof's `residue-*` rows
+  sides of `1 - 2` draws `2 - 1`, and one of those format characters on both
+  sides of `a -> b` draws `a >- b`. The rendering proof's `residue-*` rows
   record each (`DRAWN_ORDER`).
 - Markdown that cannot be rendered is shown as plain text. When marked,
   DOMPurify or one of the kernel's own passes throws (`> ` written 6000

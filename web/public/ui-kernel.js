@@ -21,8 +21,8 @@
  *   class except the language-<word> marked writes on the code of a fenced block, so untrusted
  *   text cannot borrow the stylesheets' classes, every id starts user-content- and no element
  *   keeps a name. Every details is shown open. Every bidi control character (the twelve with
- *   the Unicode property Bidi_Control), and the Syriac abbreviation mark U+070F, is shown as a
- *   visible marker, such as <U+202E> or <U+061C>, in the text and titles.
+ *   the Unicode property Bidi_Control), and the format characters U+070F and U+0605, is shown
+ *   as a visible marker, such as <U+202E> or <U+061C>, in the text and titles.
  *   No element lies more than MARKDOWN_DEPTH levels below the container: deeper structure becomes
  *   the text of the element at that level. Without marked or DOMPurify, or when either or one of
  *   the kernel's passes throws, the text is shown as text (a throw also writes one fixed
@@ -180,15 +180,18 @@
   // visible marker, <U+XXXX> with at least four hexadecimal digits, in the text and titles of
   // rendered Markdown and in the plain-text fallback. The left-to-right ones cannot reorder Latin
   // text on this left-to-right page; they are marked too, so the set is one closed Unicode
-  // property. One format character more is marked: the Syriac abbreviation mark U+070F, of class
-  // AL, which Chromium draws 0.3px wide while it draws "1 - 2" around it as "2 - 1". The other
-  // format characters of a right-to-left class are drawn visibly or change no order, and stay
+  // property. Two format characters more are marked, each drawn as nothing visible while it
+  // changes the drawn order: the Syriac abbreviation mark U+070F, of class AL, which Chromium
+  // draws 0.3px wide while it draws "1 - 2" around it as "2 - 1", and the Arabic number mark
+  // above U+0605, of class AN, drawn 0px wide, which on both sides of "a -> b" draws it
+  // "a >- b". The other format characters of a right-to-left class are drawn visibly, and stay
   // (RTL_FORMAT in ui-markdown-attributes.test.cjs). dir="rtl" alone still draws "1 - 2" as
   // "2 - 1" (pinned there in DIRECTION_ROWS). The patterns name the property and build U+070F
-  // from its number, so the source holds no invisible character; the one that tests has no g flag,
-  // since a global pattern carries lastIndex from one text node or title to the next. One read of
-  // textContent (native in the browser) spares the walk when no text holds one.
-  const DIRECTION_CHARACTERS = `[\\p{Bidi_Control}${String.fromCharCode(0x070f)}]`;
+  // and U+0605 from their numbers, so the source holds no invisible character; the one that
+  // tests has no g flag, since a global pattern carries lastIndex from one text node or title to
+  // the next. One read of textContent (native in the browser) spares the walk when no text holds
+  // one.
+  const DIRECTION_CHARACTERS = `[\\p{Bidi_Control}${String.fromCharCode(0x070f, 0x0605)}]`;
   const DIRECTION_MARKS = new RegExp(DIRECTION_CHARACTERS, 'gu');
   const HAS_DIRECTION_MARK = new RegExp(DIRECTION_CHARACTERS, 'u');
   /** value as a string, each direction character written as its visible marker. */

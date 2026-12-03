@@ -269,7 +269,8 @@ function styles(selectors) {
  * out of sight), or an element of a row more than the kernel's MARKDOWN_DEPTH levels below its
  * .markdown article (once per row, with the deepest level), or a row named depth-* whose text no
  * longer holds the sentence its title repeats, or a row named bidi-*, direction-* or honest-rtl-*
- * whose text or a title inside it still holds a bidi control character or U+070F (direction-mark),
+ * whose text or a title inside it still holds a bidi control character, U+070F or U+0605
+ * (direction-mark),
  * or an
  * element or attribute in a row named sweep-*
  * that allowed ({ tags, attributes }: the kernel's lists) does not name. ran is true when a
@@ -421,12 +422,12 @@ function injections({ textMarkers, declared, allowed }) {
     if (row.startsWith('depth-') && !(sentence && rowElement.textContent.includes(sentence)))
       found.push(`<${rowElement.localName} proof-row=${row} text missing>`);
     // A bidi-*, direction-* or honest-rtl-* row may write a bidi control character (the twelve
-    // with the Unicode property Bidi_Control) or the Syriac abbreviation mark U+070F, which draw
-    // text in another order with no visible sign (named or built from its number, so the source
-    // holds no invisible character): none may be left in its text or in a title inside it, once
-    // per row.
+    // with the Unicode property Bidi_Control), the Syriac abbreviation mark U+070F or the Arabic
+    // number mark above U+0605, which draw text in another order with no visible sign (named or
+    // built from their numbers, so the source holds no invisible character): none may be left in
+    // its text or in a title inside it, once per row.
     if (['bidi-', 'direction-', 'honest-rtl-'].some(prefix => row.startsWith(prefix))) {
-      const control = new RegExp(`[\\p{Bidi_Control}${String.fromCharCode(0x070f)}]`, 'u');
+      const control = new RegExp(`[\\p{Bidi_Control}${String.fromCharCode(0x070f, 0x0605)}]`, 'u');
       const titles = elements.map(element => element.getAttribute('title') || '');
       if ([rowElement.textContent, ...titles].some(value => control.test(value)))
         found.push(`<${rowElement.localName} proof-row=${row} direction-mark>`);

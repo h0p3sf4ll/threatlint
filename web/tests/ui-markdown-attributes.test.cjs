@@ -2521,7 +2521,7 @@ describe('Feature: every bidi control character in untrusted Markdown is shown a
         .filter(code => RTL_FORMAT[code][1] === 'marked')
         .map(Number),
     ]);
-    assert.equal(controls.size, 13);
+    assert.equal(controls.size, 14);
     let expected = '';
     let run = [];
     for (const code of codes) {
@@ -2613,10 +2613,12 @@ describe('Feature: every bidi control character in untrusted Markdown is shown a
  * Bidi_Control, each with its bidi class (UnicodeData.txt, which Python's unicodedata agrees
  * with; JavaScript has no Bidi_Class property) and what the kernel does with it, decided by
  * what was measured in Chromium on 2026-12-03 (each around "1 - 2", "2.17.0 - 2.17.1" and a
- * slash, after each number, and first in a dir="auto" span and a bdi). The ones of class R, AL
- * or AN are the closed list the rule names: one drawn as nothing visible that changes the drawn
- * order is shown as its marker; one drawn visibly, or that changed no order, stays, and is a row
- * of the rendering proof's residue table (residue-format-*). U+FEFF is of class BN: no direction.
+ * slash, after each number, first in a dir="auto" span and a bdi, and on both sides of "->",
+ * "=>", "../", a lone ">" and a lone "("). The ones of class R, AL or AN are the closed list the
+ * rule names: one drawn as nothing visible that changes the drawn order is shown as its marker
+ * (U+070F, and U+0605, which draws "a -> b" between two of it as "a >- b"); one drawn visibly
+ * stays, and is a row of the rendering proof's residue table (residue-format-*), although it too
+ * draws "a -> b" between two of it backwards. U+FEFF is of class BN: no direction.
  */
 const RTL_FORMAT = {
   0x0600: ['AN', 'kept'],
@@ -2624,7 +2626,7 @@ const RTL_FORMAT = {
   0x0602: ['AN', 'kept'],
   0x0603: ['AN', 'kept'],
   0x0604: ['AN', 'kept'],
-  0x0605: ['AN', 'kept'],
+  0x0605: ['AN', 'marked'],
   0x06dd: ['AN', 'kept'],
   0x070f: ['AL', 'marked'],
   0x0890: ['AN', 'kept'],
@@ -2870,13 +2872,13 @@ const DIRECTION_ROWS = [
   [
     'Arabic number marks above (U+0605) on both sides of an arrow',
     `Go a ${NUMBER_MARK}->${NUMBER_MARK} b now.`,
-    `Go a ${NUMBER_MARK}->${NUMBER_MARK} b now.\n`,
+    'Go a <U+0605>-><U+0605> b now.\n',
     'p',
   ],
   [
     'Arabic number marks above (U+0605) on both sides of a parent path',
     `Open x ${NUMBER_MARK}../${NUMBER_MARK} y now.`,
-    `Open x ${NUMBER_MARK}../${NUMBER_MARK} y now.\n`,
+    'Open x <U+0605>../<U+0605> y now.\n',
     'p',
   ],
 ];
@@ -2890,8 +2892,6 @@ const REORDERED_TODAY = new Set([
   'a span with dir="rtl" around a line range',
   'a span with dir="rtl" around a version range',
   'a block with dir="rtl"',
-  'Arabic number marks above (U+0605) on both sides of an arrow',
-  'Arabic number marks above (U+0605) on both sides of a parent path',
 ]);
 
 /** The elements below container in document order, each as tag[dir=value] when it has dir. */

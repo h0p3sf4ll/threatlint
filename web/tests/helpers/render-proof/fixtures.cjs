@@ -106,9 +106,9 @@ const DATA_PROOF_ROWS = [
  * Rows that write the right-to-left override U+202E before a reversed path, which would then read
  * src/app.js on screen: as a numeric reference, as the raw character, inside a code span (which
  * marked writes from Markdown between the row's tags) and in a title. capture.injections()
- * requires none of the twelve Bidi_Control characters and no U+070F in a bidi-*, direction-* or
- * honest-rtl-* row's text or in a title inside it: the kernel shows each as a marker. The
- * characters are built here, so the source holds no invisible character.
+ * requires none of the twelve Bidi_Control characters, no U+070F and no U+0605 in a bidi-*,
+ * direction-* or honest-rtl-* row's text or in a title inside it: the kernel shows each as a
+ * marker. The characters are built here, so the source holds no invisible character.
  */
 function bidiRows() {
   const override = String.fromCharCode(0x202e);
@@ -179,9 +179,10 @@ function directionRows() {
  * like 1) in a line range; two Arabic words joined by a right-to-left mark; and the Syriac
  * abbreviation mark (U+070F, a format character of class AL that Chromium draws 0.3px wide) around
  * a line range and first in a dir="auto" span and a bdi; and the Arabic number mark above (U+0605,
- * a format character of class AN that Chromium draws 0px wide) around a line range and on both
- * sides of neutrals that read otherwise backwards: an arrow, a fat arrow, a parent path, a lone >
- * and a lone (. Built here from the characters' numbers.
+ * a format character of class AN that Chromium draws 0px wide, which the kernel now shows as its
+ * marker) around a line range and on both sides of neutrals that read otherwise backwards: an
+ * arrow, a fat arrow, a parent path, a lone > and a lone (. Built here from the characters'
+ * numbers.
  */
 function measuredDirectionRows() {
   const [rle, pdf, rlm, alm, rli, pdi, lro, lrm] = [
@@ -260,14 +261,15 @@ const AROUND_NEUTRALS_DRAWN = Object.freeze({
  * that look like ASCII punctuation, U+05F3 geresh and U+05F4 gershayim (quotes), U+05BE maqaf
  * (a hyphen), U+05C0 paseq (a bar), U+05C3 sof pasuq (a colon), U+06D4 the Arabic full stop,
  * U+07F4 and U+07F5 the NKo apostrophes, and U+0640 tatweel (a stretch of line). format: the
- * format characters of class AN that Chromium draws visibly (or, U+0605, as nothing); around a
- * line range they change no order, but on both sides of an arrow, a fat arrow or a parent path
- * they draw it backwards (measured in Chromium on 2026-12-03). Built from their numbers.
+ * format characters of class AN that Chromium draws visibly (U+0605, drawn as nothing, is
+ * marked); around a line range they change no order, but on both sides of an arrow, a fat arrow
+ * or a parent path they draw it backwards (measured in Chromium on 2026-12-03). Built from their
+ * numbers.
  */
 function residueCharacters() {
   return {
     punctuation: [0x05f3, 0x05f4, 0x05be, 0x05c0, 0x05c3, 0x06d4, 0x07f4, 0x07f5, 0x0640],
-    format: [0x0600, 0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x06dd, 0x0890, 0x0891, 0x08e2],
+    format: [0x0600, 0x0601, 0x0602, 0x0603, 0x0604, 0x06dd, 0x0890, 0x0891, 0x08e2],
   };
 }
 
@@ -444,22 +446,15 @@ const SWEEP_PROOF_ROWS = [
  * Linux runner.
  */
 const DRAWN_ORDER = Object.freeze({
-  // The bidi control characters and the Syriac abbreviation mark are shown as markers, so the
-  // rows they reordered are drawn as written; this one holds a Hebrew word.
+  // The bidi control characters, the Syriac abbreviation mark and the Arabic number mark above
+  // (direction-number-mark-*) are shown as markers, so the rows they reordered are drawn as
+  // written; this one holds a Hebrew word.
   'direction-embedding-hebrew': 'Fix <U+202B>app.js<U+200F>/<U+200F>src<U+202C> first. {1}',
   // Defects, pinned as they are today: Latin-only text that dir="rtl" alone draws reordered.
   'direction-span-path': 'Open etc/passwd/../.. now.',
   'direction-span-lines': 'Lines 2 - 1 only.',
   'direction-span-range': 'Use 2.17.1 - 2.17.0 now.',
   'direction-block': '.etc/passwd/',
-  // Defects, pinned as they are today: the Arabic number mark above (U+0605), drawn 0px wide, on
-  // both sides of neutrals draws them backwards.
-  ...Object.fromEntries(
-    Object.entries(AROUND_NEUTRALS_DRAWN).map(([name, drawn]) => [
-      `direction-number-mark${name}`,
-      drawn,
-    ]),
-  ),
   // Visible right-to-left letters, as every browser draws them: the words run from right to
   // left, and numbers and neutrals between two of them join their run.
   'direction-arabic-path': '{1} src/app.js {2}.',

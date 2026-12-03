@@ -877,7 +877,7 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
-  it('Scenario: Given bidi-*, direction-* and honest-rtl-* rows whose text or a title inside holds a bidi control character, and others that show markers or are rows of another name, when injections() reads the page, then each such row still holding a control is reported once as direction-mark, and the others are not', () => {
+  it('Scenario: Given bidi-*, direction-* and honest-rtl-* rows whose text or a title inside holds a bidi control character or a format character the kernel marks, and others that show markers or are rows of another name, when injections() reads the page, then each such row still holding a control is reported once as direction-mark, and the others are not', () => {
     const [ltr, rtl, rlm, alm, pdi] = [0x202d, 0x202e, 0x200f, 0x061c, 0x2069].map(code =>
       String.fromCharCode(code),
     );
@@ -906,6 +906,7 @@ describe('Feature: the rendering proof compares two revisions section by section
       row('p', 'direction-title', [element('abbr', { title: `x${pdi}` }, [], 'X')], 'X'),
       row('p', 'honest-rtl-mark', [], `src/app.js${alm}.`),
       row('p', 'direction-syriac', [], `Lines ${String.fromCharCode(0x070f)}1 - 2 only.`),
+      row('p', 'direction-number', [], `Go a ${String.fromCharCode(0x0605)}-> b now.`),
       row('p', 'direction-marked', [], 'Lines <U+200F>1 - 2<U+200F> only.'),
       row('p', 'plain', [], `Not a bidi row ${rtl}${rlm}.`),
     ];
@@ -935,6 +936,7 @@ describe('Feature: the rendering proof compares two revisions section by section
         '<p proof-row=direction-title direction-mark>',
         '<p proof-row=honest-rtl-mark direction-mark>',
         '<p proof-row=direction-syriac direction-mark>',
+        '<p proof-row=direction-number direction-mark>',
       ],
     );
   });
