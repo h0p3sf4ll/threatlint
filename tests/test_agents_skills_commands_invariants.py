@@ -82,8 +82,8 @@ LOCAL_NO_SERVICE_COMMANDS = frozenset(
     }
 )
 
-# Defect, pinned as it is today: red-team and attack-tree delegate to the threat modeler instead
-# of appsec-red-team and appsec-attack-tree (the routing CLAUDE.md and the CLI use).
+# Defect, pinned as it is today: attack-tree delegates to the threat modeler instead of
+# appsec-attack-tree (the routing CLAUDE.md and the CLI use).
 CLOUD_COMMAND_AGENTS = {
     "ai-security-review": {"appsec-ai-security-reviewer"},
     "api-security-review": {"appsec-api-security-reviewer"},
@@ -100,7 +100,7 @@ CLOUD_COMMAND_AGENTS = {
     "fp-review": {"appsec-fp-reviewer"},
     "iac-review": {"appsec-iac-reviewer"},
     "privacy-review": {"appsec-privacy-reviewer"},
-    "red-team": {"appsec-threat-modeler"},
+    "red-team": {"appsec-red-team"},
     "runtime-review": {"appsec-runtime-reviewer"},
     "secrets-scan": {"appsec-secrets-scanner"},
     "secure-codegen-review": {"appsec-secure-codegen-reviewer"},
@@ -123,6 +123,7 @@ HOST_OWNED_CLOUD_COMMANDS = frozenset(
         "crypto-review",
         "detect-xshell",
         "privacy-review",
+        "red-team",
         "runtime-review",
         "secure-codegen-review",
         "security-test-plan",
@@ -494,6 +495,13 @@ def test_given_a_command_that_hands_reports_on_when_read_then_they_stay_untruste
 def test_given_the_compliance_command_when_delegating_then_only_the_named_framework_is_assessed():
     text = _flat((COMMANDS / "compliance-check.md").read_text(encoding="utf-8"))
     assert "and ask it to assess the named framework only." in text
+
+
+def test_given_the_red_team_command_when_read_then_its_proposed_tests_are_labelled_not_run():
+    text = _flat((COMMANDS / "red-team.md").read_text(encoding="utf-8"))
+    assert (
+        "Propose purple-team test cases and detection rules; these are proposals **NOT RUN**"
+    ) in text
 
 
 def test_given_the_threat_delta_command_when_given_a_git_ref_then_git_verifies_it_first():
