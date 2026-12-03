@@ -400,6 +400,105 @@ def _windows_device_link(full: str) -> bool:
     return False
 
 
+# The characters Win32 forbids in a name that Git for Windows' MSYS2 runtime stores as U+F000 plus
+# the character, as Cygwin's table lists them (measured with a renamed copy of its touch.exe for
+# all but the double quote, in a relative word and in an absolute Win32 path alike). It keeps a
+# trailing dot or space as written, an NT name Win32 cannot reach.
+_MSYS2_TRANSPOSED = ':*?<>|"'
+
+
+def _msys2_reading(repo_root: str, word: str) -> str:
+    """The absolute path an MSYS2 program started in the root opens for a word that
+    _windows_reading did not refuse: "." and ".." applied as Win32 applies them, but no name
+    trimmed or cut at a colon, and each character of _MSYS2_TRANSPOSED (but a drive's colon)
+    spelled as that runtime stores it."""
+    drive = word[:2] if _WINDOWS_DRIVE.match(word) else ""
+    parts = re.split(r"[\\/]", word[len(drive) :])
+    anchored = len(parts) > 1 and parts[0] == ""
+    if anchored:
+        parts = parts[1:]
+    root_drive = repo_root[:2] if _WINDOWS_DRIVE.match(repo_root) else ""
+    if drive and (anchored or drive.upper() != root_drive.upper()):
+        base = drive + "\\"
+    elif anchored:
+        base = "".join(ntpath.splitroot(repo_root)[:2])
+    else:
+        base = repo_root
+    prefix = "".join(ntpath.splitroot(base)[:2])
+    names = [name for name in re.split(r"[\\/]", base[len(prefix) :]) if name]
+    for part in parts:
+        if part == "..":
+            if names:
+                names.pop()
+        elif part not in ("", ".", ".."):
+            names.append(part)
+    spelled = (
+        "".join(chr(0xF000 + ord(c)) if c in _MSYS2_TRANSPOSED else c for c in name)
+        for name in names
+    )
+    return prefix + "\\".join(spelled)
+
+
+def _listed_nt_entry(folder: str, name: str, last: bool) -> bool:
+    """Whether folder lists an entry spelled exactly name (in any case), which Win32 cannot open by
+    that name: a link, junction or other reparse point, or, when name is not the last one, any
+    entry, as nothing below it can be walked. A folder that cannot be listed for another reason
+    than its absence counts as holding one."""
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name.lower() != name.lower():
+                    continue
+                attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+                if (
+                    not last
+                    or entry.is_symlink()
+                    or entry.is_junction()
+                    or attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                ):
+                    return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return False
+
+
+def _check_msys2_reading(repo_root: str, word: str, reading: str) -> None:
+    """On Windows, the path an MSYS2 program opens for word (_msys2_reading) is checked where it is
+    another place than reading, the Win32 form every other check looked at: "src:x" is the stream
+    of src to Win32 and the entry src<U+F03A>x to grep, "lnk." is lnk to Win32 and the NT entry
+    "lnk." to grep. Such a path inside the root is walked for a link to a share before anything
+    lists or follows it; a name Win32 cannot reach (a trailing dot or space) is looked for in its
+    folder's listing (_listed_nt_entry); a device name is never looked up (its folder is checked
+    and listed as for _check_windows_device_word); any other path that exists must resolve inside
+    the root. A path outside the root is left to the checks of reading."""
+    spelled = _msys2_reading(repo_root, word)
+    root = ntpath.normpath(repo_root)
+    if spelled == reading or not spelled.lower().startswith(root.lower().rstrip("\\") + "\\"):
+        return
+    prefix = "".join(ntpath.splitroot(spelled)[:2])
+    names = [name for name in spelled[len(prefix) :].split("\\") if name]
+    folder = prefix
+    for index, name in enumerate(names):
+        if name.endswith((".", " ")):
+            if _windows_link_reaches_share(repo_root, folder) or _listed_nt_entry(
+                folder, name, index == len(names) - 1
+            ):
+                raise ValueError(_OUTSIDE)
+            return
+        folder = ntpath.join(folder, name)
+    if _is_windows_device(names[-1]):
+        if _windows_link_reaches_share(repo_root, ntpath.dirname(spelled)):
+            raise ValueError(_OUTSIDE)
+        _check_windows_device_word(repo_root, spelled)
+        return
+    if _windows_link_reaches_share(repo_root, spelled):
+        raise ValueError(_OUTSIDE)
+    if Path(spelled).exists():
+        _repository_path(repo_root, spelled)
+
+
 def _windows_refused_path(repo_root: str, file_path: str) -> bool:
     """_windows_refused for a path given to Read, Grep or Glob. A share path that names a place
     inside the root on its text is the repository's own (a repository kept on a share), refused
@@ -543,10 +642,13 @@ def _check_bash_argument(
             raise ValueError(_OUTSIDE)
         if not devices and _windows_refused(argument):
             _check_windows_device_word(repo_root, reading)
+            _check_msys2_reading(repo_root, argument, reading)
             return
         # A link on the way that leads to a share is refused before exists() could follow it.
         if _windows_link_reaches_share(repo_root, reading):
             raise ValueError(_OUTSIDE)
+        # An MSYS2 program may open another path than reading ("src:x", "lnk.").
+        _check_msys2_reading(repo_root, argument, reading)
         form = reading
     elif _WINDOWS:
         # So is one on the way to a value attached to an option (grep --file=lnk, -flnk), which
@@ -565,6 +667,7 @@ def _check_bash_argument(
                 raise ValueError(_OUTSIDE)
             if searched:
                 _check_windows_device_word(repo_root, reading)
+            _check_msys2_reading(repo_root, operand, reading)
     # An option is never looked up as a whole ("--file=src\\NUL" would open the device).
     if not argument.startswith("-") and (
         "/" in argument or argument in {".", ".."} or (Path(repo_root) / form).exists()
@@ -711,6 +814,11 @@ def _tool_bash(repo_root: str, command: str) -> str:
 def _tool_grep(repo_root: str, pattern: str, path: str = ".", flags: str = "-rn") -> str:
     try:
         search = _repository_path(repo_root, path)
+        # grep is an MSYS2 program on Windows: the path it opens is checked too (it reads the
+        # absolute path resolve() writes with the same spelling as a relative word).
+        reading = _windows_reading(repo_root, path) if _WINDOWS else None
+        if reading is not None:
+            _check_msys2_reading(repo_root, path, reading)
         safe_flags = "-rnEi" if "i" in flags else "-rnE"
         # An MSYS2 grep reads a run of backslashes in a quoted word halved, so a path under a share
         # root (\\server\share\repo) is given in its forward-slash form, which every Windows

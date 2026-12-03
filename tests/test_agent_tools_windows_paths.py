@@ -1035,3 +1035,166 @@ def test_given_a_plain_entry_or_a_link_with_another_name_when_a_search_names_a_d
     assert result == "ran"
     assert len(recorded_file_system.started) == 1
     assert [call for call in recorded_file_system.calls if agent_tools._windows_refused(call)] == []
+
+
+def _msys2_name(name: str) -> str:
+    """name as Git for Windows' MSYS2 runtime stores it: each character Win32 forbids in a name as
+    U+F000 plus the character (measured with a renamed copy of its touch.exe)."""
+    return "".join(chr(0xF000 + ord(c)) if c in ':*?<>|"' else c for c in name)
+
+
+@pytest.fixture
+def msys2_junction(repo, monkeypatch):
+    """A junction to the outside folder under the name an MSYS2 program opens for a word, as a
+    tree extracted by MSYS2 tar or checked out with core.symlinks could hold it (no administrator
+    right is needed for a junction). subprocess.run is a recorder: no program starts."""
+    if not WINDOWS:
+        pytest.skip("junctions exist only on Windows")
+    import _winapi
+
+    made, started = [], []
+
+    def plant(relative):
+        link = repo.joinpath(*relative.split("/"))
+        try:
+            _winapi.CreateJunction(str(repo.parent / "outside"), str(link))
+        except OSError as error:
+            pytest.skip(f"a junction cannot be created here ({error.__class__.__name__})")
+        made.append(link)
+
+    def run(argv, **options):
+        started.append(argv)
+        return SimpleNamespace(stdout="ran", stderr="", returncode=0)
+
+    monkeypatch.setattr(agent_tools.subprocess, "run", run)
+    yield SimpleNamespace(plant=plant, started=started)
+    for link in made:
+        os.rmdir(link)
+
+
+MSYS2_JUNCTIONS = [
+    (_msys2_name("src:x"), "grep -h '' 'src:x/outside.txt'"),
+    ("src/" + _msys2_name("lnk:x"), "cat 'src/lnk:x'"),
+    ("src/" + _msys2_name("lnk:x"), "cat 'src/lnk:x/outside.txt'"),
+    ("src/" + _msys2_name("lnk?"), "grep -h '' 'src/lnk?'"),
+    ("src/" + _msys2_name("lnk*"), "grep -h '' 'src/lnk*/outside.txt'"),
+    ("src/" + _msys2_name('lnk"'), "cat 'src/lnk\"/outside.txt'"),
+    ("src/" + _msys2_name("a:b?"), "head 'src/a:b?/outside.txt'"),
+    # A value attached to an option, which grep opens as its pattern file.
+    ("src/" + _msys2_name("lnk:x"), "grep --file='src/lnk:x/outside.txt' x src/app.py"),
+    ("src/" + _msys2_name("lnk:x"), "grep -fsrc/lnk:x/outside.txt src/app.py"),
+]
+
+
+@pytest.mark.parametrize(("planted", "command"), MSYS2_JUNCTIONS)
+def test_given_a_junction_out_under_the_name_an_msys2_program_opens_when_bash_names_it_on_windows_then_it_is_refused(
+    repo, msys2_junction, planted, command
+):
+    # Win32 reads "src:x" as a stream of src and fails on "lnk?"; an MSYS2 program opens the entry
+    # src<U+F03A>x or lnk<U+F03F> and follows the junction there.
+    msys2_junction.plant(planted)
+    assert agent_tools._tool_bash(str(repo), command) == "Error: " + OUTSIDE_REFUSAL
+    assert msys2_junction.started == []
+
+
+@pytest.mark.parametrize("character", list(':*?<>|"'))
+def test_given_a_junction_out_under_the_name_an_msys2_grep_opens_when_the_grep_tool_names_it_on_windows_then_it_is_refused(
+    repo, msys2_junction, character
+):
+    msys2_junction.plant("src/" + _msys2_name("lnk" + character))
+    path = "src/lnk" + character
+    assert agent_tools._tool_grep(str(repo), "x", path) == "Error: " + OUTSIDE_REFUSAL
+    assert msys2_junction.started == []
+
+
+def test_given_a_device_name_under_a_junction_out_spelled_for_msys2_when_a_search_names_it_on_windows_then_it_is_refused_and_nothing_opens_it(
+    repo, msys2_junction, recorded_file_system
+):
+    msys2_junction.plant(_msys2_name("src:x"))
+    recorded_file_system.install()
+    result = agent_tools._tool_bash(str(repo), "grep -h '' 'src:x/aux.txt'")
+    recorded_file_system.undo()
+    assert result == "Error: " + OUTSIDE_REFUSAL
+    assert recorded_file_system.started == []
+    assert [call for call in recorded_file_system.calls if agent_tools._windows_refused(call)] == []
+
+
+MSYS2_NT_ENTRIES = [
+    ("lnk.", "symlink", "cat 'src/lnk.'"),
+    ("lnk.", "junction", "grep -h '' 'src/lnk.'"),
+    ("lnk ", "symlink", "cat 'src/lnk '"),
+    ("lnk..", "reparse", "wc 'src/lnk..'"),
+    ("LNK.", "symlink", "cat 'src/lnk.'"),
+    # Nothing below a name Win32 cannot reach can be walked.
+    ("d.", "file", "grep -h '' 'src/d./x'"),
+    ("lnk.", "symlink", "grep --file=src/lnk. x src/app.py"),
+]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only Win32 trims a trailing dot or space")
+@pytest.mark.parametrize(("name", "kind", "command"), MSYS2_NT_ENTRIES)
+def test_given_an_entry_with_a_trailing_dot_or_space_when_bash_names_it_on_windows_then_it_is_refused(
+    repo, recorded_file_system, listed_entry, name, kind, command
+):
+    # Win32 reads "lnk." as lnk; an MSYS2 program opens the NT entry "lnk." itself.
+    listed_entry(name, kind)
+    recorded_file_system.install()
+    result = agent_tools._tool_bash(str(repo), command)
+    recorded_file_system.undo()
+    assert result == "Error: " + OUTSIDE_REFUSAL
+    assert recorded_file_system.started == []
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only Win32 trims a trailing dot or space")
+def test_given_a_link_with_a_trailing_dot_when_the_grep_tool_names_it_on_windows_then_it_is_refused(
+    repo, recorded_file_system, listed_entry
+):
+    listed_entry("lnk.", "symlink")
+    recorded_file_system.install()
+    result = agent_tools._tool_grep(str(repo), "x", "src/lnk.")
+    recorded_file_system.undo()
+    assert result == "Error: " + OUTSIDE_REFUSAL
+    assert recorded_file_system.started == []
+
+
+MSYS2_HONEST = [
+    "cat src/app.py.",
+    "grep -h '' 'src/app.py:x'",
+    "grep -rn 'TODO:' src",
+    "grep -rnE 'a*b?' src",
+    "grep -rn 'https://example.com' src",
+    "grep -rn --include=*.py x .",
+    "find . -name '*.py'",
+    "git log --grep=fix:",
+]
+
+
+@pytest.mark.parametrize("command", MSYS2_HONEST)
+def test_given_a_word_an_msys2_program_spells_differently_but_nothing_planted_when_bash_runs_then_it_starts_on_every_system(
+    repo, recorded_file_system, command
+):
+    recorded_file_system.install()
+    result = agent_tools._tool_bash(str(repo), command)
+    recorded_file_system.undo()
+    assert result == "ran"
+    assert len(recorded_file_system.started) == 1
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only Win32 trims a trailing dot or space")
+@pytest.mark.parametrize(
+    ("name", "kind", "command"),
+    [
+        ("lnk.", "file", "cat 'src/lnk.'"),
+        ("lnk", "symlink", "cat 'src/app.py.'"),
+        (_msys2_name("lnk:x"), "file", "cat 'src/app.py:x'"),
+    ],
+)
+def test_given_a_plain_entry_with_a_trailing_dot_or_a_link_with_another_name_when_bash_runs_on_windows_then_it_starts(
+    repo, recorded_file_system, listed_entry, name, kind, command
+):
+    listed_entry(name, kind)
+    recorded_file_system.install()
+    result = agent_tools._tool_bash(str(repo), command)
+    recorded_file_system.undo()
+    assert result == "ran"
+    assert len(recorded_file_system.started) == 1
