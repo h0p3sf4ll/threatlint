@@ -468,6 +468,37 @@ def _harden_git(args: list[str]) -> list[str]:
     return hardened + rest
 
 
+# The interim git isolation (docs/development.md, "The git settings the review tools fix"): every
+# git the Bash tool starts gets this constant table of settings through GIT_CONFIG_COUNT,
+# GIT_CONFIG_KEY_<i> and GIT_CONFIG_VALUE_<i>, so a reviewed folder's own .git cannot name a program
+# or a file outside it for these keys, and its argument list stays as it is (an environment pair
+# wins over every configuration file). The full isolation replaces it. tests/fixtures/
+# git-env-table.json holds the same table, and the Workbench's gitEnvironment (web/lib/tools.cjs)
+# gives the same one. Git older than 2.31 ignores the pairs.
+#
+# _NO_PROGRAM names neither a program nor a folder that can hold one, on any system: on Linux and
+# macOS (and for a Cygwin or MSYS2 git) /dev/null is a device, so nothing exists below it; Git for
+# Windows reads it as \dev\null\| on the drive of its working folder (it maps only the exact text
+# /dev/null to its null device), and Windows forbids | in a file name, so nothing exists there even
+# when the reviewed folder is a drive's root. It holds a separator, so git never looks for it on
+# PATH: an empty program name is not inert on Windows, where git looks for a file named .exe there.
+_NO_PROGRAM = "/dev/null/|"
+_GIT_CONFIG_TABLE: tuple[tuple[str, str], ...] = (
+    # No hook runs: git diff runs .git/hooks/post-index-change whenever it rewrites a stale index.
+    ("core.hooksPath", _NO_PROGRAM),
+)
+_GIT_TABLE_VARIABLES: dict[str, str] = {}
+
+
+def _git_environment(env: dict[str, str]) -> dict[str, str]:
+    """The environment every git the tools start gets: env and the git table."""
+    table = {"GIT_CONFIG_COUNT": str(len(_GIT_CONFIG_TABLE))}
+    for index, (key, value) in enumerate(_GIT_CONFIG_TABLE):
+        table[f"GIT_CONFIG_KEY_{index}"] = key
+        table[f"GIT_CONFIG_VALUE_{index}"] = value
+    return {**env, **table, **_GIT_TABLE_VARIABLES}
+
+
 def _validate_bash(repo_root: str, command: str) -> list[str]:
     """Return the argv to execute, or raise ValueError when the command is outside policy."""
     # An MSYS2 program receives only the first 8,186 characters of a quoted word, so a longer word
@@ -535,6 +566,8 @@ def _tool_bash(repo_root: str, command: str) -> str:
     env = {key: value for key, value in os.environ.items() if key in _SAFE_ENV_KEYS}
     env["GIT_TERMINAL_PROMPT"] = "0"
     env = with_program_search(env)
+    if args[0] == "git":
+        env = _git_environment(env)
     try:
         result = _run_program(
             args,

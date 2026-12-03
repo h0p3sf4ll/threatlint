@@ -566,6 +566,39 @@ function startProgram(program, args, options) {
   return started;
 }
 
+/**
+ * The interim git isolation (docs/development.md, "The git settings the review tools fix"): every
+ * git the tools start gets this constant table of settings through GIT_CONFIG_COUNT,
+ * GIT_CONFIG_KEY_<i> and GIT_CONFIG_VALUE_<i>, so a reviewed folder's own .git cannot name a program
+ * or a file outside it for these keys, and the argument list stays as it is (an environment pair
+ * wins over every configuration file). The full isolation replaces it. tests/fixtures/
+ * git-env-table.json holds the same table, and agent_tools.py _git_environment gives the same one.
+ * Git older than 2.31 ignores the pairs.
+ *
+ * NO_PROGRAM names neither a program nor a folder that can hold one, on any system: on Linux and
+ * macOS (and for a Cygwin or MSYS2 git) /dev/null is a device, so nothing exists below it; Git for
+ * Windows reads it as \dev\null\| on the drive of its working folder (it maps only the exact text
+ * /dev/null to its null device), and Windows forbids | in a file name, so nothing exists there even
+ * when the reviewed folder is a drive's root. It holds a separator, so git never looks for it on
+ * PATH: an empty program name is not inert on Windows, where git looks for a file named .exe there.
+ */
+const NO_PROGRAM = '/dev/null/|';
+const GIT_CONFIG_TABLE = Object.freeze([
+  // No hook runs: git diff runs .git/hooks/post-index-change whenever it rewrites a stale index.
+  ['core.hooksPath', NO_PROGRAM],
+]);
+const GIT_TABLE_VARIABLES = Object.freeze({});
+
+/** The environment every git the tools start gets: env and the git table. */
+function gitEnvironment(env) {
+  const table = { GIT_CONFIG_COUNT: String(GIT_CONFIG_TABLE.length) };
+  GIT_CONFIG_TABLE.forEach(([key, value], index) => {
+    table[`GIT_CONFIG_KEY_${index}`] = key;
+    table[`GIT_CONFIG_VALUE_${index}`] = value;
+  });
+  return { ...env, ...table, ...GIT_TABLE_VARIABLES };
+}
+
 // Git ships the same bounded native regex search on Windows and POSIX; no standalone grep is required.
 // Run fixed-size batches one after another so output stays bounded and ordered.
 async function grepBatches(root, flags, pattern, files, index = 0, result = '') {
@@ -599,14 +632,16 @@ async function grepBatches(root, flags, pattern, files, index = 0, result = '') 
       timeout: 10_000,
       maxBuffer: 1024 * 1024,
       windowsHide: true,
-      env: withProgramSearch({
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
-        LANG: 'en_US.UTF-8',
-        GIT_CONFIG_NOSYSTEM: '1',
-        GIT_CONFIG_GLOBAL: osNull(),
-        GIT_TERMINAL_PROMPT: '0',
-      }),
+      env: gitEnvironment(
+        withProgramSearch({
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          LANG: 'en_US.UTF-8',
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: osNull(),
+          GIT_TERMINAL_PROMPT: '0',
+        }),
+      ),
     }));
   } catch (error) {
     if (error.code !== 1) throw new Error(error.message.slice(0, 300));
@@ -683,7 +718,7 @@ async function bashTool(root, input) {
   });
   const { stdout, stderr } = await startProgram(parsed.program, args, {
     cwd: root,
-    env,
+    env: parsed.program === 'git' ? gitEnvironment(env) : env,
     timeout: 30_000,
     maxBuffer: 2 * 1024 * 1024,
     windowsHide: true,

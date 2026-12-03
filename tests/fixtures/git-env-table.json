@@ -1,0 +1,5 @@
+{
+  "about": "The interim git table: the settings every git the review tools start gets through GIT_CONFIG_COUNT, GIT_CONFIG_KEY_<i> and GIT_CONFIG_VALUE_<i>, in this order, and the variables beside them. Both runtimes are tested against this file (web/lib/tools.cjs gitEnvironment, src/threatlint/agent_tools.py _git_environment); docs/development.md, 'The git settings the review tools fix', says why each row is there.",
+  "config": [["core.hooksPath", "/dev/null/|"]],
+  "environment": {}
+}

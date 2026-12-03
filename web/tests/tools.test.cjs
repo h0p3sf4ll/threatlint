@@ -220,6 +220,24 @@ const grepEnvironment = home => ({
   ...PROGRAM_SEARCH,
 });
 
+// The interim git table both runtimes give every git they start (agent_tools.py reads it too).
+const GIT_TABLE = JSON.parse(
+  fs.readFileSync(
+    path.join(__dirname, '..', '..', 'tests', 'fixtures', 'git-env-table.json'),
+    'utf8',
+  ),
+);
+
+/** What the git table adds to a git's environment. */
+function tableEnvironment() {
+  const env = { GIT_CONFIG_COUNT: String(GIT_TABLE.config.length) };
+  GIT_TABLE.config.forEach(([key, value], index) => {
+    env[`GIT_CONFIG_KEY_${index}`] = key;
+    env[`GIT_CONFIG_VALUE_${index}`] = value;
+  });
+  return { ...env, ...GIT_TABLE.environment };
+}
+
 describe('Feature: every git the tools start keeps its argument list and its environment', () => {
   it('Scenario: Given the Bash validator when its git subcommands are listed then every one is pinned below', () => {
     const { tools } = loadToolsWithRecorder();
@@ -241,7 +259,7 @@ describe('Feature: every git the tools start keeps its argument list and its env
       assert.equal(calls.length, 1);
       assert.equal(calls[0].file, 'git');
       assert.deepEqual(calls[0].args, [...GIT_PREFIX, ...words]);
-      assert.deepEqual(calls[0].options.env, bashEnvironment(HOME));
+      assert.deepEqual(calls[0].options.env, { ...bashEnvironment(HOME), ...tableEnvironment() });
     });
   }
 
@@ -275,7 +293,7 @@ describe('Feature: every git the tools start keeps its argument list and its env
       '--',
       'src/example.js',
     ]);
-    assert.deepEqual(calls[0].options.env, grepEnvironment(HOME));
+    assert.deepEqual(calls[0].options.env, { ...grepEnvironment(HOME), ...tableEnvironment() });
   });
 
   for (const command of ['cat src/example.js', 'rg visible src', 'ls src']) {
@@ -287,4 +305,20 @@ describe('Feature: every git the tools start keeps its argument list and its env
       assert.deepEqual(calls[0].options.env, bashEnvironment(HOME));
     });
   }
+
+  it(
+    'Scenario: Given the git table when a hook row is read then it is in the environment of every ' +
+      'git, which is how the command line suite proves it: this suite cannot, because the ' +
+      'process guard gives every git core.hooksPath=/dev/null after the entries of the call',
+    async t => {
+      withParentEnvironment(t);
+      const { tools, calls } = loadToolsWithRecorder();
+      await tools.executeTool('Bash', { command: 'git diff' }, directory);
+      await tools.executeTool('Grep', { pattern: 'visible' }, directory);
+      for (const { options } of calls) {
+        assert.equal(options.env.GIT_CONFIG_KEY_0, 'core.hooksPath');
+        assert.equal(options.env.GIT_CONFIG_VALUE_0, '/dev/null/|');
+      }
+    },
+  );
 });

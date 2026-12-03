@@ -7,13 +7,23 @@ silent truncation, so a refactor cannot change it unnoticed.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import re
 import subprocess
+import zlib
+from dataclasses import dataclass, field
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from threatlint import agent_tools
+
+_GIT_TABLE = json.loads(
+    (Path(__file__).parent / "fixtures" / "git-env-table.json").read_text(encoding="utf-8")
+)
 
 OUTSIDE_SECRET = "outside-secret-value"
 SHELL_REFUSAL = "Error: command not permitted — shell syntax is not allowed"
@@ -262,7 +272,7 @@ def test_given_provider_secrets_in_the_environment_when_bash_runs_then_the_child
     # On Windows the allow-list env also keeps the program-search variable (kernel/program_search.py).
     windows = {"NoDefaultCurrentDirectoryInExePath"} if os.name == "nt" else set()
     allowed = {"PATH", "HOME", "LANG", "SYSTEMROOT", "WINDIR", "GIT_TERMINAL_PROMPT"}
-    assert set(env) <= allowed | windows
+    assert set(env) <= allowed | windows | set(_table_environment())
     assert env.get("NoDefaultCurrentDirectoryInExePath") == ("1" if windows else None)
     assert env["GIT_TERMINAL_PROMPT"] == "0"
     assert env["LANG"] == "C.UTF-8"
@@ -342,6 +352,20 @@ def _base_environment(values: dict[str, str]) -> dict[str, str]:
     return env
 
 
+def _table_environment() -> dict[str, str]:
+    """What the git table adds to a git's environment (tests/fixtures/git-env-table.json)."""
+    env = {"GIT_CONFIG_COUNT": str(len(_GIT_TABLE["config"]))}
+    for index, (key, value) in enumerate(_GIT_TABLE["config"]):
+        env[f"GIT_CONFIG_KEY_{index}"] = key
+        env[f"GIT_CONFIG_VALUE_{index}"] = value
+    return {**env, **_GIT_TABLE["environment"]}
+
+
+def test_given_the_git_table_when_compared_with_the_shared_fixture_then_both_runtimes_hold_it():
+    assert [list(row) for row in agent_tools._GIT_CONFIG_TABLE] == _GIT_TABLE["config"]
+    assert agent_tools._GIT_TABLE_VARIABLES == _GIT_TABLE["environment"]
+
+
 def test_given_the_git_subcommands_the_validator_allows_then_the_list_is_pinned():
     assert {words[0] for _, words in _GIT_STARTS} == set(agent_tools._GIT_SUBCOMMANDS)
 
@@ -364,7 +388,7 @@ def test_given_an_allowed_git_command_when_bash_starts_git_then_its_environment_
     calls = recorded_run(stdout="ok")
     agent_tools._tool_bash(str(repo), command)
     [(_argv, options)] = calls
-    assert options["env"] == _base_environment(values)
+    assert options["env"] == {**_base_environment(values), **_table_environment()}
 
 
 @pytest.mark.parametrize("command", ["cat src/app.py", "grep -rn token src", "ls src"])
@@ -840,3 +864,198 @@ def test_given_an_allowed_git_command_when_validated_then_the_alternate_refs_com
     argv = agent_tools._validate_bash(str(repo), command)
     assert argv[5:7] == ["-c", "core.alternateRefsCommand="]
     assert argv[7] == command.split()[1]
+
+
+# The git table, proven with real git. Each case builds a scratch repository in the test's own
+# temporary folder whose configuration or git directory names a marker script (a made-up file
+# there whose only effect is to write a marker file there) or a made-up outside file, then runs the
+# Bash tool's own start of git. Without the rows that close the case git starts the marker or
+# prints what the outside file holds; with any one of those rows it does not.
+_FULL_TABLE = tuple(agent_tools._GIT_CONFIG_TABLE)
+_FULL_VARIABLES = dict(agent_tools._GIT_TABLE_VARIABLES)
+_FUTURE = 2_000_000_000
+
+
+def _git_version() -> tuple[int, int]:
+    result = subprocess.run(["git", "--version"], capture_output=True, text=True, check=False)
+    found = re.search(r"(\d+)\.(\d+)", result.stdout)
+    return (int(found[1]), int(found[2])) if found else (0, 0)
+
+
+class _Scratch:
+    """A temporary folder with marker scripts, made-up outside files and scratch repositories. Its
+    own git calls read no system or global configuration; the tool's git reads a private HOME."""
+
+    def __init__(self, folder: Path, monkeypatch):
+        self.folder = folder
+        home = folder / "home"
+        home.mkdir()
+        empty = folder / "empty-global"
+        empty.write_text("", encoding="utf-8")
+        (folder / "markers").mkdir()
+        # The Bash tool passes HOME on: a home of its own, so no developer setting is read.
+        monkeypatch.setenv("HOME", str(home))
+        self.env = {
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": str(home),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": str(empty),
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_AUTHOR_NAME": "Scratch Author",
+            "GIT_AUTHOR_EMAIL": "author@scratch.invalid",
+            "GIT_COMMITTER_NAME": "Scratch Author",
+            "GIT_COMMITTER_EMAIL": "author@scratch.invalid",
+            "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z",
+            "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
+        }
+        if os.name == "nt":
+            self.env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "")
+
+    @staticmethod
+    def text(path: Path | str) -> str:
+        """A path as git and a POSIX shell read it on every system: forward slashes."""
+        return str(path).replace("\\", "/")
+
+    def git(self, cwd: Path, *args: str, data: bytes | None = None) -> str:
+        result = subprocess.run(
+            ["git", *args], cwd=cwd, env=self.env, input=data, capture_output=True, check=False
+        )
+        assert result.returncode == 0, result.stderr.decode(errors="replace")
+        return result.stdout.decode().strip()
+
+    @staticmethod
+    def write(path: Path, text: str) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        return path
+
+    @staticmethod
+    def append(path: Path, text: str) -> None:
+        with path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+
+    def marker_at(self, path: Path, name: str) -> str:
+        """A marker script at path whose whole effect is to write markers/<name>."""
+        marker = self.text(self.folder / "markers" / name)
+        self.write(path, f'#!/bin/sh\necho "$0 $*" >> "{marker}"\n')
+        path.chmod(0o755)
+        return self.text(path)
+
+    def marker(self, name: str) -> str:
+        return self.marker_at(self.folder / "bin" / f"tlmark-{name}", name)
+
+    def markers(self) -> list[str]:
+        return sorted(entry.name for entry in (self.folder / "markers").iterdir())
+
+    def clear(self) -> None:
+        for entry in (self.folder / "markers").iterdir():
+            entry.unlink()
+
+    def repo(self, name: str) -> Path:
+        """A repository with two committed files and a clean work tree."""
+        root = self.folder / name
+        root.mkdir()
+        self.git(root, "init", "-q", "-b", "main")
+        self.write(root / "a.txt", "alpha one\n")
+        self.write(root / "b.txt", "beta one\n")
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-q", "-m", "base")
+        return root
+
+    @staticmethod
+    def loose(git_dir: Path, kind: str, body: bytes) -> str:
+        """Writes one loose object by hand, as git hash-object -w would, and returns its id."""
+        data = f"{kind} {len(body)}".encode() + b"\0" + body
+        oid = hashlib.sha1(data).hexdigest()
+        path = git_dir / "objects" / oid[:2] / oid[2:]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(zlib.compress(data))
+        return oid
+
+
+@dataclass(frozen=True)
+class _Evidence:
+    """What shows that git acted: a marker it started, text it printed, or text it left out."""
+
+    marker: str = ""
+    prints: str = ""
+    hides: str = ""
+
+    def acted(self, scratch: _Scratch, output: str) -> bool:
+        if self.marker:
+            return self.marker in scratch.markers()
+        if self.prints:
+            return self.prints in output
+        return self.hides not in output
+
+
+@dataclass(frozen=True)
+class _Case:
+    """One hostile setting: the rows that each stop it, the variables that each stop it, the git
+    version it needs, and why it runs on Windows only (empty when it runs everywhere)."""
+
+    id: str
+    build: object
+    rows: tuple[str, ...] = ()
+    variables: tuple[str, ...] = ()
+    since: tuple[int, int] = (2, 31)
+    windows_only: str = ""
+    notes: list[str] = field(default_factory=list)
+
+
+def _hook_in_git_directory(scratch: _Scratch):
+    root = scratch.repo("hook")
+    scratch.marker_at(root / ".git" / "hooks" / "post-index-change", "hook")
+    # An unpacked folder: the file's time stamp differs from the index, so git diff rewrites the
+    # index and runs post-index-change.
+    os.utime(root / "a.txt", (_FUTURE, _FUTURE))
+    return root, "git diff", _Evidence(marker="hook")
+
+
+def _hooks_path_in_configuration(scratch: _Scratch):
+    root = scratch.repo("hooks-path")
+    hooks = scratch.folder / "hostile-hooks"
+    scratch.marker_at(hooks / "post-index-change", "hook")
+    scratch.append(root / ".git" / "config", f"[core]\n\thooksPath = {scratch.text(hooks)}\n")
+    os.utime(root / "a.txt", (_FUTURE, _FUTURE))
+    return root, "git diff --stat", _Evidence(marker="hook")
+
+
+_CASES = [
+    _Case("hook-in-git-directory", _hook_in_git_directory, rows=("core.hooksPath",)),
+    _Case("hooks-path-in-configuration", _hooks_path_in_configuration, rows=("core.hooksPath",)),
+]
+
+
+@pytest.mark.parametrize("case", _CASES, ids=lambda case: case.id)
+def test_given_a_repository_that_names_a_program_or_an_outside_file_when_bash_starts_git_then_each_table_row_for_it_stops_it(
+    tmp_path, monkeypatch, case
+):
+    if case.windows_only and os.name != "nt":
+        pytest.skip(case.windows_only)
+    if _git_version() < case.since:
+        pytest.skip(f"the case needs git {case.since[0]}.{case.since[1]} or later")
+    runs = []
+
+    def acted(drop_rows: set[str], drop_variables: set[str]) -> bool:
+        # A fresh scratch folder for every run: a run can change the repository (git diff rewrites
+        # a stale index, and then has no reason to run post-index-change again).
+        folder = tmp_path / f"run{len(runs)}"
+        folder.mkdir()
+        scratch = _Scratch(folder, monkeypatch)
+        root, command, evidence = case.build(scratch)
+        table = tuple(row for row in _FULL_TABLE if row[0] not in drop_rows)
+        variables = {k: v for k, v in _FULL_VARIABLES.items() if k not in drop_variables}
+        monkeypatch.setattr(agent_tools, "_GIT_CONFIG_TABLE", table)
+        monkeypatch.setattr(agent_tools, "_GIT_TABLE_VARIABLES", variables)
+        output = agent_tools._tool_bash(str(root), command)
+        runs.append(output)
+        return evidence.acted(scratch, output)
+
+    rows, variables = set(case.rows), set(case.variables)
+    assert acted(rows, variables), "without the rows and variables of the case git does not act"
+    for row in rows:
+        assert not acted(rows - {row}, variables), f"{row} alone does not stop it"
+    for variable in variables:
+        assert not acted(rows, variables - {variable}), f"{variable} alone does not stop it"
+    assert not acted(set(), set()), "the whole table does not stop it"
