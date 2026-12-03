@@ -543,14 +543,22 @@ const quoteWindowsArgument = arg =>
  * starting with @ names, in every word libuv leaves without quotes ('..'/x reads ../x). Inside
  * double quotes it reads every character as written, as a native program does, so every argument
  * is quoted here and execFile passes the line verbatim: the program reads the word the checks read.
- * Elsewhere the arguments are passed as they are.
+ * Elsewhere the arguments are passed as they are. On every system the child's input pipe is closed
+ * at once (execFile takes no stdio option): no program the tools start reads standard input, and
+ * one that reads it when given no file (cat, sort, the Windows find.exe that takes "find ." as a
+ * search string) sees the end of input instead of waiting for the timeout. agent_tools.py
+ * _run_program gives its child the null device.
  */
 function startProgram(program, args, options) {
-  if (process.platform !== 'win32') return execFileAsync(program, args, options);
-  return execFileAsync(program, args.map(quoteWindowsArgument), {
-    ...options,
-    windowsVerbatimArguments: true,
-  });
+  const started =
+    process.platform === 'win32'
+      ? execFileAsync(program, args.map(quoteWindowsArgument), {
+          ...options,
+          windowsVerbatimArguments: true,
+        })
+      : execFileAsync(program, args, options);
+  started.child?.stdin?.destroy();
+  return started;
 }
 
 // Git ships the same bounded native regex search on Windows and POSIX; no standalone grep is required.

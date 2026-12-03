@@ -266,6 +266,63 @@ describe('Feature: a started program reads each argument as the checks read it',
   );
 });
 
+/**
+ * A private copy of tools.cjs whose execFile is a recorder with Node's own promise form: the
+ * promise carries the started child, here a stand-in whose input pipe records what is done to it.
+ */
+function loadToolsWithRecordedChild() {
+  const modulePath = require.resolve('../lib/tools.cjs');
+  const original = childProcess.execFile;
+  const starts = [];
+  delete require.cache[modulePath];
+  const recorder = () => {
+    throw new Error('the callback form is not used');
+  };
+  recorder[require('node:util').promisify.custom] = (file, args, options) => {
+    const start = { file, args: startedArguments(args, options), input: [] };
+    starts.push(start);
+    const promise = Promise.resolve({ stdout: 'fake-output\n', stderr: '' });
+    promise.child = {
+      stdin: {
+        destroy: () => start.input.push('destroyed'),
+        end: () => start.input.push('ended'),
+      },
+    };
+    return promise;
+  };
+  childProcess.execFile = recorder;
+  try {
+    return { tools: require(modulePath), starts };
+  } finally {
+    childProcess.execFile = original;
+    delete require.cache[modulePath];
+  }
+}
+
+describe('Feature: a program the tools start gets no standard input', () => {
+  it(
+    'Scenario: Given a Bash or Grep call when its program starts then the input pipe is closed ' +
+      'at once, on every system, so a program that reads it sees the end of input',
+    async t => {
+      const { repo } = fixture(t);
+      // Each Bash command but the first reads standard input when it is given no file.
+      for (const [name, input] of [
+        ['Bash', { command: 'cat src/a.js' }],
+        ['Bash', { command: 'cat' }],
+        ['Bash', { command: 'find .' }],
+        ['Bash', { command: 'sort' }],
+        ['Bash', { command: 'git log' }],
+        ['Grep', { pattern: 'visible' }],
+      ]) {
+        const { tools, starts } = loadToolsWithRecordedChild();
+        assert.equal(await tools.executeTool(name, input, repo), 'fake-output\n', name);
+        assert.equal(starts.length, 1, JSON.stringify(input));
+        assert.deepEqual(starts[0].input, ['destroyed'], JSON.stringify(input));
+      }
+    },
+  );
+});
+
 const OUTSIDE_REPOSITORY = 'Tool error: Command path is outside the repository';
 // The pure reading takes the root as text only; this made-up root is never looked up.
 const ROOT = String.raw`C:\tl-fake\repo`;
