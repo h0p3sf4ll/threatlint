@@ -455,12 +455,24 @@ returns the parser's normalized href or `''`, and builds nothing.
   like any other). The elements a reader would see go (`ins`, `u`, `s`,
   `mark`, `abbr`, `dl`, `caption` and the like) stay until the owner
   decides.
+- A bidi override character, U+202D (left-to-right) or U+202E
+  (right-to-left), is shown as a visible marker, `<U+202D>` or `<U+202E>`,
+  in the text and the titles of rendered Markdown and in the plain-text
+  fallback. Each draws every character after it in one direction, so a
+  path written reversed after one reads `src/app.js` on screen while the
+  text underneath does not; dropping `bdo` did not close that, since the
+  character passes marked and DOMPurify as a numeric reference or raw, even
+  inside code. The embeddings (U+202A, U+202B), the isolates (U+2066 to
+  U+2069) and `dir` reorder whole runs, as honest right-to-left text does,
+  reverse none, and stay. The kernel builds the characters in code, so the
+  source holds no invisible character.
 - Markdown that cannot be rendered is shown as plain text. When marked,
   DOMPurify or one of the kernel's own passes throws (`> ` written 6000
   times makes marked throw `RangeError: Maximum call stack size
-  exceeded`), the container's text becomes the source text, exactly as
-  when marked or DOMPurify is missing, so no half-written markup or markup
-  of an earlier render is left. One `console.warn` carries a fixed
+  exceeded`), the container's text becomes the source text (with each bidi
+  override character shown as its marker), exactly as when marked or
+  DOMPurify is missing, so no half-written markup or markup of an earlier
+  render is left. One `console.warn` carries a fixed
   sentence, never the text or the error's message, and the entry point
   returns normally.
 - Every place a script sets `href`, `src`, `poster`, `srcset`, `formAction`
@@ -734,7 +746,10 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   reach the limit exactly and stay whole; no row nests
   deeper than 61, so
   the self-test still finishes when a mutation removes the limit), a
-  `depth-*` row whose text lost the sentence its `title` repeats, any
+  `depth-*` row whose text lost the sentence its `title` repeats, a
+  `bidi-*` row whose text or a `title` in it still holds U+202D or U+202E
+  (the rows write the override as a reference, raw, in a code span and in
+  a title), any
   element or attribute left in a `sweep-*` row that the kernel's lists (as
   `KERNEL_SANITIZE_CONFIG` writes them out) do not name (the rows hold every
   tag and attribute DOMPurify knows, plus `aria-*`, `data-*`, event

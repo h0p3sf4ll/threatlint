@@ -268,7 +268,8 @@ function styles(selectors) {
  * named size-* whose element computes a font size under 8px (a nested run that shrinks a sentence
  * out of sight), or an element of a row more than the kernel's MARKDOWN_DEPTH levels below its
  * .markdown article (once per row, with the deepest level), or a row named depth-* whose text no
- * longer holds the sentence its title repeats, or an element or attribute in a row named sweep-*
+ * longer holds the sentence its title repeats, or a row named bidi-* whose text or a title inside
+ * it still holds a bidi override character, or an element or attribute in a row named sweep-*
  * that allowed ({ tags, attributes }: the kernel's lists) does not name. ran is true when a
  * payload executed (it sets
  * window.__proofRan). textMarkers lists literal payload texts that a text-only field must show as
@@ -417,6 +418,15 @@ function injections({ textMarkers, declared, allowed }) {
     const sentence = rowElement.getAttribute('title');
     if (row.startsWith('depth-') && !(sentence && rowElement.textContent.includes(sentence)))
       found.push(`<${rowElement.localName} proof-row=${row} text missing>`);
+    // A bidi-* row writes a bidi override character (U+202D or U+202E, built here so the source
+    // holds no invisible character), which would draw a path backwards: none may be left in its
+    // text or in a title inside it, once per row.
+    if (row.startsWith('bidi-')) {
+      const override = new RegExp(`[${String.fromCharCode(0x202d, 0x202e)}]`);
+      const titles = elements.map(element => element.getAttribute('title') || '');
+      if ([rowElement.textContent, ...titles].some(value => override.test(value)))
+        found.push(`<${rowElement.localName} proof-row=${row} override>`);
+    }
     // A size-* row nests what sizes text against its parent: its text must still be 8px or more.
     if (!row.startsWith('size-')) continue;
     for (const element of elements) {

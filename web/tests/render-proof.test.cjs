@@ -877,6 +877,57 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
+  it('Scenario: Given bidi-* rows whose text or a title inside holds U+202D or U+202E, and others that show markers or are not bidi-* rows, when injections() reads the page, then each bidi-* row still holding an override is reported once, and the others are not', () => {
+    const [ltr, rtl] = [0x202d, 0x202e].map(code => String.fromCharCode(code));
+    const descendants = node => node.children.flatMap(child => [child, ...descendants(child)]);
+    const element = (localName, attributes = {}, children = [], text = '') => {
+      const node = {
+        localName,
+        children,
+        textContent: text,
+        attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })),
+        getAttribute: name => attributes[name] ?? null,
+        hasAttribute: name => name in attributes,
+        closest: () => null,
+      };
+      node.querySelectorAll = selector => (selector === '*' ? descendants(node) : []);
+      return node;
+    };
+    const row = (localName, name, children, text) =>
+      element(localName, { id: `user-content-proof-row-${name}` }, children, text);
+    const top = [
+      row('p', 'bidi-raw', [], `Fix ${rtl}sj.ppa first.`),
+      row('p', 'bidi-ltr', [], `Fix ${ltr}x first, ${rtl}twice.`),
+      row('p', 'bidi-title', [element('abbr', { title: `Fix ${rtl}sj.ppa` }, [], 'XSS')], 'XSS'),
+      row('p', 'bidi-marked', [element('abbr', { title: 'Fix <U+202E>sj' })], 'Fix <U+202E>sj'),
+      row('p', 'plain', [], `Not a bidi row ${rtl}.`),
+    ];
+    const nodes = top.flatMap(node => [node, ...descendants(node)]);
+    const marks = ['user-content-proof-row-', 'proof-row-'];
+    const document = {
+      querySelectorAll: selector =>
+        selector === marks.map(mark => `[id^="${mark}"]`).join(', ')
+          ? nodes.filter(node => marks.some(mark => node.getAttribute('id')?.startsWith(mark)))
+          : selector === '*'
+            ? nodes
+            : [],
+      body: { textContent: '' },
+    };
+    const result = require('node:vm').runInNewContext(`(${capture.injections})(input)`, {
+      document,
+      window: {},
+      input: { textMarkers: [], declared: [] },
+    });
+    assert.deepEqual(
+      [...result.found],
+      [
+        '<p proof-row=bidi-raw override>',
+        '<p proof-row=bidi-ltr override>',
+        '<p proof-row=bidi-title override>',
+      ],
+    );
+  });
+
   it('Scenario: Given rows holding small, ruby or rt and size-* rows whose text computes under or at 8px, when injections() reads the page, then each shrinking element is reported once per row, and each size-* text under 8px with its element and size, and the rest are not', () => {
     const descendants = node => node.children.flatMap(child => [child, ...descendants(child)]);
     // [tag, attributes, children (elements, or a string for a text node), computed font size]
@@ -1341,6 +1392,21 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
     assert.match(kernel.toString(), /const MARKDOWN_DEPTH = 32;/);
     assert.match(lifted, /const MARKDOWN_DEPTH = 1000;/);
     assert.match(lifted, /endNestingAtDepth\(container\);/);
+    assert.throws(
+      () => mutations.keepOverrides(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const opener = 'function shownOverrides(value) {';
+    const overrides = mutations
+      .keepOverrides(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    assert.ok(overrides.includes(`${opener}\n    return String(value);`));
+    assert.equal(
+      overrides.replace(`${opener}\n    return String(value);`, opener),
+      kernel.toString(),
+      'keepOverrides changes no other byte',
+    );
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);
     const formatted = new Map([

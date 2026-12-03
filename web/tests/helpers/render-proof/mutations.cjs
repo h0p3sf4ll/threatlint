@@ -277,6 +277,15 @@ function keepDetailsClosed(files) {
 }
 
 /**
+ * The kernel's override markers write nothing: shownOverrides returns its value unchanged, so the
+ * fixtures' bidi-* rows keep their U+202E in their text and title.
+ */
+function keepOverrides(files) {
+  const opener = 'function shownOverrides(value) {';
+  return replaced(files, 'ui-kernel.js', opener, `${opener}\n    return String(value);`);
+}
+
+/**
  * The kernel's allow-list with small, ruby and rt added: the fixtures' size-small row keeps its 30
  * nested small elements, which shrink its text under 8px, and the ruby-nested row keeps its ruby
  * and rt elements.
@@ -406,6 +415,7 @@ module.exports = {
   keepHidingAttributes,
   keepBrowserHiddenElements,
   keepDetailsClosed,
+  keepOverrides,
   keepShrinkingElements,
   liftNestingLimit,
   keepBigElements,

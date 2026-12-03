@@ -60,8 +60,9 @@ const URL_ROWS = [
  * dresses it as the application's own control); the next two carry an id the page uses (on an
  * element inside the row, since the row's own id marks it) and a name its scripts look up; the
  * next three hide or displace an element with an attribute or an element instead of a class; the
- * next four hide text by the browser's own rules or by colour; and the last two size a rule and a
- * table so that what follows them is out of reach. capture.injections() reads each row and every
+ * next four hide text by the browser's own rules or by colour; the next two size a rule and a
+ * table so that what follows them is out of reach; one writes a section closed; and the bidi-*
+ * rows write a bidi override character (bidiRows). capture.injections() reads each row and every
  * element inside it.
  */
 const DATA_PROOF_ROWS = [
@@ -92,8 +93,27 @@ const DATA_PROOF_ROWS = [
   // A section written closed, which would hide all but its summary: the kernel opens it.
   '<details id="proof-row-details-closed"><summary>Sources</summary>' +
     'Text a closed section would hide.</details>',
+  ...bidiRows(),
   ...nestingRows(),
 ].join('\n\n');
+
+/**
+ * Rows that write the right-to-left override U+202E before a reversed path, which would then read
+ * src/app.js on screen: as a numeric reference, as the raw character, inside a code span (which
+ * marked writes from Markdown between the row's tags) and in a title. capture.injections()
+ * requires no U+202D or U+202E in a bidi-* row's text or in a title inside it: the kernel shows
+ * each as a marker. The characters are built here, so the source holds no invisible character.
+ */
+function bidiRows() {
+  const override = String.fromCharCode(0x202e);
+  const pop = String.fromCharCode(0x202c);
+  return [
+    '<p id="proof-row-bidi-reference">Fix &#x202E;sj.ppa/crs&#x202C; first.</p>',
+    `<p id="proof-row-bidi-raw">Fix ${override}sj.ppa/crs${pop} first.</p>`,
+    `<div id="proof-row-bidi-code">\n\nFix \`${override}sj.ppa/crs${pop}\` first.\n\n</div>`,
+    '<p id="proof-row-bidi-title"><abbr title="Fix &#x202E;sj.ppa">XSS</abbr></p>',
+  ];
+}
 
 /**
  * Rows that nest what sizes text against its parent, so a long enough run would shrink a sentence

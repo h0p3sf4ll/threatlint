@@ -20,11 +20,12 @@
  *   the elements and attributes MARKDOWN_TAGS and MARKDOWN_ATTRIBUTES name. No element keeps a
  *   class except the language-<word> marked writes on the code of a fenced block, so untrusted
  *   text cannot borrow the stylesheets' classes, every id starts user-content- and no element
- *   keeps a name. Every details is shown open.
+ *   keeps a name. Every details is shown open. A bidi override character (U+202D, U+202E) is
+ *   shown as a visible marker, <U+202D> or <U+202E>, in the text and titles.
  *   No element lies more than MARKDOWN_DEPTH levels below the container: deeper structure becomes
  *   the text of the element at that level. Without marked or DOMPurify, or when either or one of
  *   the kernel's passes throws, the text is shown as text (a throw also writes one fixed
- *   console.warn).
+ *   console.warn), with each bidi override character shown as its marker.
  * - checkedHttpsUrl(value) and checkedPlainHttpsUrl(value): the only rules for which value may
  *   become the target of a link that leaves the page. Each returns the URL parser's normalized
  *   href, or '' when it refuses: the first accepts an absolute https URL with no username or
@@ -129,8 +130,9 @@
   // - every attribute that acts only on an element not kept (alt, src, checked, disabled, and
   //   those of the form controls, media, button, font, track, script, link and area), or only in
   //   a shadow tree or an editable element, which a fragment can make neither.
-  // - bdo: its one use is a bidi override, which draws a path or a finding id backwards. dir, which
-  //   an honest right-to-left report needs, stays.
+  // - bdo: its one use is a bidi override, which draws a path or a finding id backwards (the same
+  //   override written as a character is shown as a marker: showOverrides). dir, which an honest
+  //   right-to-left report needs, stays.
   // A removed element's text stays, except a template's, an audio's and a video's, which DOMPurify
   // drops with them and the browser never showed.
   const MARKDOWN_TAGS = Object.freeze([
@@ -164,9 +166,48 @@
   // message, since both can carry what the hostile text put there.
   const UNRENDERED = 'ThreatLint could not render this Markdown, so it is shown as plain text.';
 
+  // The bidi override characters U+202D and U+202E draw every character after them in one
+  // direction, whatever it is, so a path or a finding id written after one reads backwards on
+  // screen while the text underneath does not. bdo is not kept, but the same override written as
+  // a character passes marked, DOMPurify and the kernel's other passes, as a reference or raw,
+  // even in code. Each becomes a visible marker, <U+202D> or <U+202E>, in the text and titles of
+  // rendered Markdown and in the plain-text fallback. The embeddings and isolates, like dir,
+  // reorder whole runs as honest right-to-left text does, reverse none, and stay. Built in code:
+  // the source holds no invisible character. One read of textContent (native in the browser)
+  // spares the walk when no text holds one.
+  const OVERRIDE_CHARACTERS = String.fromCharCode(0x202d, 0x202e);
+  const OVERRIDES = new RegExp(`[${OVERRIDE_CHARACTERS}]`, 'g');
+  const HAS_OVERRIDE = new RegExp(`[${OVERRIDE_CHARACTERS}]`);
+  /** value as a string, each override character written as its visible marker. */
+  function shownOverrides(value) {
+    return String(value).replace(
+      OVERRIDES,
+      character => `<U+${character.charCodeAt(0).toString(16).toUpperCase()}>`,
+    );
+  }
+  /** The plain-text fallback's text: null and undefined stay as they are (no text). */
+  function plainText(text) {
+    return text == null ? text : shownOverrides(text);
+  }
+  /** Rewrites every override character in the text nodes and titles below container. */
+  function showOverrides(container) {
+    if (HAS_OVERRIDE.test(container.textContent)) {
+      for (const element of [container, ...container.querySelectorAll('*')]) {
+        for (const node of element.childNodes) {
+          if (node.nodeType === 3 && HAS_OVERRIDE.test(node.data))
+            node.data = shownOverrides(node.data);
+        }
+      }
+    }
+    for (const element of container.querySelectorAll('[title]')) {
+      const title = element.getAttribute('title');
+      if (HAS_OVERRIDE.test(title)) element.setAttribute('title', shownOverrides(title));
+    }
+  }
+
   function renderMarkdown(policy, container, text) {
     if (!window.marked || !window.DOMPurify) {
-      container.textContent = text;
+      container.textContent = plainText(text);
       return;
     }
     // marked overflows its stack on Markdown nested thousands of levels deep ("> " written 6000
@@ -175,7 +216,7 @@
     try {
       writeMarkdown(policy, container, text);
     } catch {
-      container.textContent = text;
+      container.textContent = plainText(text);
       console.warn(UNRENDERED);
     }
   }
@@ -199,6 +240,9 @@
     // The fragment ends at MARKDOWN_DEPTH before the browser lays it out: nothing here reads
     // layout.
     endNestingAtDepth(container);
+    // After the depth walk, which turns what lies below the limit into text: no override
+    // character is left in a text node or a title.
+    showOverrides(container);
     // Untrusted Markdown keeps no class but the one the renderer writes, so it cannot borrow a rule
     // of the stylesheets: hidden, a fixed position, or the look of the application's own controls.
     // The element and its text stay. Only the depth walk runs between the write above and this

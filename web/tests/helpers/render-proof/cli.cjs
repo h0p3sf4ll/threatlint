@@ -822,6 +822,22 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
+    'Markdown keeps its bidi override characters: the bidi rows are seen',
+    mutations.keepOverrides,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          [
+            '<p proof-row=bidi-reference override>',
+            '<p proof-row=bidi-raw override>',
+            '<div proof-row=bidi-code override>',
+            '<p proof-row=bidi-title override>',
+          ].every(entry => problem.detail.includes(entry)),
+      ),
+  );
+  await mutated(
     'Markdown keeps small, ruby and rt: the shrunk text and the annotation elements are seen',
     mutations.keepShrinkingElements,
     ['local #skills detail'],
