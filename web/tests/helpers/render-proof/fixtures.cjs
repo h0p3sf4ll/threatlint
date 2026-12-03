@@ -128,6 +128,32 @@ function nestingRows() {
   ];
 }
 
+/**
+ * HONEST_PROOF_ROWS: raw HTML an honest report writes, each in a row marked proof-row-honest-<row>,
+ * so render:proof --base shows how Chromium parses and lays out what the kernel keeps of it (the
+ * fake DOM's markup reader does not close a paragraph when a block opens inside it): a definition
+ * list, a centred div, a table with spanning cells and line breaks in a cell, phrasing elements
+ * marked never writes, a power and a formula, and a collapsible section written inline in a
+ * paragraph (marked wraps it in p, which a details start tag closes in Chromium) and as a block.
+ * capture.injections() judges them as it judges every row.
+ */
+const HONEST_PROOF_ROWS = [
+  '<div id="proof-row-honest-list"><dl><dt>Severity</dt><dd>HIGH</dd>' +
+    '<dt>Confidence</dt><dd>LIKELY</dd></dl></div>',
+  '<div id="proof-row-honest-centred"><div align="center">Centred text.</div></div>',
+  '<table id="proof-row-honest-table"><tbody><tr><th colspan="2">Both columns</th></tr>' +
+    '<tr><td rowspan="2">Two rows</td><td>src/app.js:12<br>src/db.js:40</td></tr>' +
+    '<tr><td>Third cell</td></tr></tbody></table>',
+  '<p id="proof-row-honest-phrasing">Press <kbd>Ctrl</kbd>+<kbd>C</kbd>: <b>bold</b>, ' +
+    '<i>italic</i>, <span>span</span>, <ins>inserted</ins>, <u>underlined</u>, <s>struck</s>, ' +
+    '<mark>marked</mark> and <abbr title="Cross-site scripting">XSS</abbr>.</p>',
+  '<p id="proof-row-honest-scripts">Keys: 2<sup>128</sup> and H<sub>2</sub>O.</p>',
+  '<div id="proof-row-honest-details-inline">\n\nBefore <details><summary>Sources</summary>' +
+    'Inline section text.</details> after.\n\n</div>',
+  '<div id="proof-row-honest-details-block">\n\n<details>\n<summary>Evidence</summary>\n\n' +
+    'Block section with **Markdown**.\n\n</details>\n\n</div>',
+].join('\n\n');
+
 /** The literal text a text-only field shows when it renders PAYLOAD safely. */
 const TEXT_MARKER = '<script id="proof-script">';
 
@@ -172,7 +198,7 @@ const SKILLS = [
     id: 'threatlint-evidence-analysis',
     name: 'evidence analysis',
     description: `Hostile skill description ${PAYLOAD}`,
-    body: `# Evidence analysis\n\nSynthetic **Markdown** body.\n\n${PAYLOAD}\n\nLinks: ${LINK_ROWS}\n\n${URL_ROWS}\n\n${DATA_PROOF_ROWS}\n`,
+    body: `# Evidence analysis\n\nSynthetic **Markdown** body.\n\n${PAYLOAD}\n\nLinks: ${LINK_ROWS}\n\n${URL_ROWS}\n\n${DATA_PROOF_ROWS}\n\n${HONEST_PROOF_ROWS}\n`,
     agents: ['appsec-threat-modeler'],
   },
   {
@@ -444,6 +470,7 @@ module.exports = {
   LINK_ROWS,
   URL_ROWS,
   DATA_PROOF_ROWS,
+  HONEST_PROOF_ROWS,
   TEXT_MARKER,
   API,
   CLI_API,
