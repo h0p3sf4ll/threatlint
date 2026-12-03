@@ -292,6 +292,92 @@ def test_given_a_grep_tool_call_when_it_runs_then_the_parent_environment_is_inhe
     assert calls[0][1]["cwd"] == str(repo)
 
 
+# Every git subcommand the validator allows, with arguments, and the words the tool puts before
+# them: the argument list git starts with, byte for byte.
+_GIT_PREFIX = [
+    "git",
+    "--no-pager",
+    "--no-optional-locks",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.alternateRefsCommand=",
+]
+_GIT_STARTS = [
+    ("git log --oneline -3", ["log", "--no-ext-diff", "--no-textconv", "--oneline", "-3"]),
+    ("git show HEAD --stat", ["show", "--no-ext-diff", "--no-textconv", "HEAD", "--stat"]),
+    ("git diff HEAD -- src", ["diff", "--no-ext-diff", "--no-textconv", "HEAD", "--", "src"]),
+    ("git ls-files -s", ["ls-files", "-s"]),
+    ("git status --porcelain", ["status", "--porcelain"]),
+    ("git blame src/app.py", ["blame", "src/app.py"]),
+    ("git rev-parse HEAD", ["rev-parse", "HEAD"]),
+    ("git ls-tree -r HEAD", ["ls-tree", "-r", "HEAD"]),
+    ("git describe --always", ["describe", "--always"]),
+    ("git shortlog -s HEAD", ["shortlog", "-s", "HEAD"]),
+    ("git grep -n token", ["grep", "-n", "token"]),
+    ("git rev-list --count HEAD", ["rev-list", "--count", "HEAD"]),
+]
+
+
+def _parent_environment(monkeypatch) -> dict[str, str]:
+    """Known values for the variables the tool passes on, and one it must not."""
+    values = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": "/synthetic/home",
+        "LANG": "C.UTF-8",
+        "SYSTEMROOT": os.environ.get("SYSTEMROOT", "/synthetic/systemroot"),
+        "WINDIR": os.environ.get("WINDIR", "/synthetic/windir"),
+    }
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("THREATLINT_PIN_PARENT_SECRET", "parent-secret-value")
+    return values
+
+
+def _base_environment(values: dict[str, str]) -> dict[str, str]:
+    """The environment every program of the Bash tool started with before the git table."""
+    env = {**values, "GIT_TERMINAL_PROMPT": "0"}
+    if os.name == "nt":
+        env["NoDefaultCurrentDirectoryInExePath"] = "1"
+    return env
+
+
+def test_given_the_git_subcommands_the_validator_allows_then_the_list_is_pinned():
+    assert {words[0] for _, words in _GIT_STARTS} == set(agent_tools._GIT_SUBCOMMANDS)
+
+
+@pytest.mark.parametrize(("command", "words"), _GIT_STARTS)
+def test_given_an_allowed_git_command_when_bash_starts_git_then_its_argument_list_is_main_s(
+    repo, recorded_run, command, words
+):
+    calls = recorded_run(stdout="ok")
+    assert agent_tools._tool_bash(str(repo), command) == "ok"
+    [(argv, _options)] = calls
+    assert argv == _as_started(_GIT_PREFIX + words)
+
+
+@pytest.mark.parametrize(("command", "words"), _GIT_STARTS)
+def test_given_an_allowed_git_command_when_bash_starts_git_then_its_environment_is_pinned(
+    repo, recorded_run, monkeypatch, command, words
+):
+    values = _parent_environment(monkeypatch)
+    calls = recorded_run(stdout="ok")
+    agent_tools._tool_bash(str(repo), command)
+    [(_argv, options)] = calls
+    assert options["env"] == _base_environment(values)
+
+
+@pytest.mark.parametrize("command", ["cat src/app.py", "grep -rn token src", "ls src"])
+def test_given_a_program_that_is_not_git_when_bash_starts_it_then_its_environment_is_unchanged(
+    repo, recorded_run, monkeypatch, command
+):
+    values = _parent_environment(monkeypatch)
+    calls = recorded_run(stdout="ok")
+    agent_tools._tool_bash(str(repo), command)
+    [(_argv, options)] = calls
+    assert options["env"] == _base_environment(values)
+
+
 def _command_of_length(length: int, letter: str) -> str:
     """grep -e <pattern> -e <pattern> ... src/app.py, each pattern made of letter, so that the
     command holds exactly length characters (code points). No word is longer than 50 characters:

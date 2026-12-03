@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { isCommandSafe, safeResolvePath, executeTool } = require('../lib/tools.cjs');
+const { startedArguments } = require('./helpers/windows-command-line.cjs');
 
 let directory, outside;
 before(() => {
@@ -126,4 +127,164 @@ describe('Actual repository tool boundary', () => {
     assert.match(result, /outside/);
     assert.doesNotMatch(result, /outside-secret/);
   });
+});
+
+/**
+ * A private copy of tools.cjs whose execFile is a recorder, so no program starts. tools.cjs binds
+ * execFile when it loads, so the fake is in place for that require only.
+ */
+function loadToolsWithRecorder() {
+  const childProcess = require('node:child_process');
+  const modulePath = require.resolve('../lib/tools.cjs');
+  const original = childProcess.execFile;
+  const calls = [];
+  delete require.cache[modulePath];
+  childProcess.execFile = (file, args, options, callback) => {
+    calls.push({ file, args: startedArguments(args, options), options });
+    process.nextTick(() => callback(null, { stdout: 'ok\n', stderr: '' }));
+  };
+  try {
+    return { tools: require(modulePath), calls };
+  } finally {
+    childProcess.execFile = original;
+    delete require.cache[modulePath];
+  }
+}
+
+// Every git subcommand the Bash validator allows, with arguments, and the words the tool puts
+// before them: the argument list git starts with, which a failing command echoes to the model.
+const GIT_PREFIX = [
+  '--no-pager',
+  '--no-optional-locks',
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.pager=cat',
+  '-c',
+  'core.alternateRefsCommand=',
+];
+const GIT_STARTS = [
+  ['git log --oneline -3', ['log', '--no-ext-diff', '--no-textconv', '--oneline', '-3']],
+  ['git show HEAD --stat', ['show', '--no-ext-diff', '--no-textconv', 'HEAD', '--stat']],
+  ['git diff HEAD -- src', ['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', 'src']],
+  ['git ls-files -s', ['ls-files', '-s']],
+  ['git status --porcelain', ['status', '--porcelain']],
+  ['git blame src/example.js', ['blame', 'src/example.js']],
+  ['git rev-parse HEAD', ['rev-parse', 'HEAD']],
+  ['git ls-tree -r HEAD', ['ls-tree', '-r', 'HEAD']],
+  ['git describe --always', ['describe', '--always']],
+  ['git shortlog -s HEAD', ['shortlog', '-s', 'HEAD']],
+  ['git grep -n visible', ['grep', '-n', 'visible']],
+  ['git rev-list --count HEAD', ['rev-list', '--count', 'HEAD']],
+  ['git check-ignore -v src/example.js', ['check-ignore', '-v', 'src/example.js']],
+];
+const OS_NULL = process.platform === 'win32' ? 'NUL' : '/dev/null';
+const PROGRAM_SEARCH =
+  process.platform === 'win32' ? { NoDefaultCurrentDirectoryInExePath: '1' } : {};
+
+/** Known values for the variables the tools pass on, and one they must not, for one test. */
+function withParentEnvironment(t) {
+  const values = { HOME: path.join(os.tmpdir(), 'threatlint-pin-home'), SECRET: 'parent-secret' };
+  const previous = { HOME: process.env.HOME, SECRET: process.env.THREATLINT_PIN_PARENT_SECRET };
+  process.env.HOME = values.HOME;
+  process.env.THREATLINT_PIN_PARENT_SECRET = values.SECRET;
+  t.after(() => {
+    if (previous.HOME === undefined) delete process.env.HOME;
+    else process.env.HOME = previous.HOME;
+    if (previous.SECRET === undefined) delete process.env.THREATLINT_PIN_PARENT_SECRET;
+    else process.env.THREATLINT_PIN_PARENT_SECRET = previous.SECRET;
+  });
+  return values;
+}
+
+/** The environment the Bash tool started every program with before the git table. */
+const bashEnvironment = home => ({
+  PATH: process.env.PATH,
+  HOME: home,
+  LANG: 'en_US.UTF-8',
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: OS_NULL,
+  RG_CONFIG_PATH: '',
+  ...PROGRAM_SEARCH,
+});
+
+/** The environment the Grep tool started its git with before the git table. */
+const grepEnvironment = home => ({
+  PATH: process.env.PATH,
+  HOME: home,
+  LANG: 'en_US.UTF-8',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: OS_NULL,
+  GIT_TERMINAL_PROMPT: '0',
+  ...PROGRAM_SEARCH,
+});
+
+describe('Feature: every git the tools start keeps its argument list and its environment', () => {
+  it('Scenario: Given the Bash validator when its git subcommands are listed then every one is pinned below', () => {
+    const { tools } = loadToolsWithRecorder();
+    for (const [command, words] of GIT_STARTS)
+      assert.deepEqual(
+        tools.parseReadCommand(command),
+        { program: 'git', args: command.split(' ').slice(1) },
+        words[0],
+      );
+    assert.equal(tools.parseReadCommand('git cat-file -p HEAD'), null);
+    assert.equal(new Set(GIT_STARTS.map(([, words]) => words[0])).size, 13);
+  });
+
+  for (const [command, words] of GIT_STARTS) {
+    it(`Scenario: Given "${command}" when the Bash tool starts git then the argument list and the environment are pinned`, async t => {
+      const { HOME } = withParentEnvironment(t);
+      const { tools, calls } = loadToolsWithRecorder();
+      assert.equal(await tools.executeTool('Bash', { command }, directory), 'ok\n');
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].file, 'git');
+      assert.deepEqual(calls[0].args, [...GIT_PREFIX, ...words]);
+      assert.deepEqual(calls[0].options.env, bashEnvironment(HOME));
+    });
+  }
+
+  it('Scenario: Given a Grep call when the Grep tool starts git then the argument list and the environment are pinned', async t => {
+    const { HOME } = withParentEnvironment(t);
+    const { tools, calls } = loadToolsWithRecorder();
+    await tools.executeTool(
+      'Grep',
+      { pattern: 'visible', flags: 'i', path: 'src/example.js' },
+      directory,
+    );
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].file, 'git');
+    assert.deepEqual(calls[0].args, [
+      '--no-pager',
+      '--no-optional-locks',
+      '--literal-pathspecs',
+      '-c',
+      'core.fsmonitor=false',
+      '-c',
+      'core.pager=cat',
+      'grep',
+      '--no-index',
+      '-n',
+      '-H',
+      '-I',
+      '-E',
+      '-i',
+      '-e',
+      'visible',
+      '--',
+      'src/example.js',
+    ]);
+    assert.deepEqual(calls[0].options.env, grepEnvironment(HOME));
+  });
+
+  for (const command of ['cat src/example.js', 'rg visible src', 'ls src']) {
+    it(`Scenario: Given "${command}" when the Bash tool starts a program that is not git then its environment is unchanged`, async t => {
+      const { HOME } = withParentEnvironment(t);
+      const { tools, calls } = loadToolsWithRecorder();
+      await tools.executeTool('Bash', { command }, directory);
+      assert.equal(calls.length, 1);
+      assert.deepEqual(calls[0].options.env, bashEnvironment(HOME));
+    });
+  }
 });
