@@ -1283,10 +1283,10 @@
   },
   "appsec-compliance-checker": {
    "javascript": {
-    "sha256": "1bf216190687a13fd2839674dce98ab71540df843c8c63f5f2a2b389e94624c1"
+    "sha256": "564baf2fbc9c52e4221407b83fcecb941fca578171a469baede27fafc071efe8"
    },
    "python": {
-    "sha256": "dc8f0895f0b8327a2410808689f7a631ee1ef6764adff64bbec5a8ab0fe80b23"
+    "sha256": "fd60dc20e50e15db070278e5aef8be1662b3009c4b09ccfc1409955d23c2ece2"
    },
    "requirements": {
     "both": [

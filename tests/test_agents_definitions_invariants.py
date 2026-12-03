@@ -9,6 +9,7 @@ embedded commands checked against the enforcing Bash policy, the host copies and
 the one-pager parses. Nothing here runs a scanner, a model or a network call.
 """
 
+import importlib.util
 import re
 import tomllib
 from pathlib import Path
@@ -1093,6 +1094,28 @@ def template_block(agent, start, end):
     body = role(agent)
     first = body.index(start)
     return body[first : body.index(end, first)]
+
+
+def gate_findings(report):
+    """The CI gate's reading of a report (the packaged gate_report.py, loaded without running it)."""
+    path = DATA / "scripts" / "gate_report.py"
+    spec = importlib.util.spec_from_file_location("definitions_gate_report", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return [(item.id, item.severity, item.confidence) for item in module.parse_findings(report)]
+
+
+def test_given_a_compliance_finding_in_its_template_when_gated_then_severity_and_confidence_are_read():
+    block = template_block(
+        "appsec-compliance-checker", "#### [Finding ID or CC-NNN]", "| Framework |"
+    )
+    finding = (
+        block.replace("[Finding ID or CC-NNN] — *Finding Title*", "[CC-007] — Missing MFA")
+        .replace("CRITICAL / HIGH / MEDIUM / LOW / INFO", "HIGH")
+        .replace("CONFIRMED / PLAUSIBLE / THEORETICAL", "PLAUSIBLE")
+    )
+    report = "# Compliance Report: demo\n**Date**: 2026-01-01\n\n## TIER 2\n\n" + finding
+    assert gate_findings(report) == [("CC-007", "HIGH", "PLAUSIBLE")]
 
 
 def test_given_a_code_reviewer_finding_in_its_template_when_summarised_then_labels_are_read():

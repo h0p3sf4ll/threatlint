@@ -190,15 +190,13 @@ function templateBlock(id) {
 }
 
 // What the parser reads from each agent's own template block once its scale is filled in.
-// Defect, pinned as it is today: the compliance checker's block has no **Confidence** label and
-// its severity placeholder names no scale, so both come out UNSPECIFIED.
 const BLOCK_VALUES = {
   'appsec-api-security-reviewer': ['HIGH', 'PLAUSIBLE'],
   'appsec-auth-reviewer': ['HIGH', 'PLAUSIBLE'],
   'appsec-chain-analyst': ['HIGH', 'PLAUSIBLE'],
   'appsec-cicd-auditor': ['HIGH', 'PLAUSIBLE'],
   'appsec-code-reviewer': ['HIGH', 'PLAUSIBLE'],
-  'appsec-compliance-checker': ['UNSPECIFIED', 'UNSPECIFIED'],
+  'appsec-compliance-checker': ['HIGH', 'PLAUSIBLE'],
   'appsec-dependency-auditor': ['HIGH', 'PLAUSIBLE'],
   'appsec-fp-reviewer': ['HIGH', 'PLAUSIBLE'],
   'appsec-iac-reviewer': ['HIGH', 'PLAUSIBLE'],
@@ -308,7 +306,7 @@ describe('Feature: the report shapes agents prescribe are the shapes the Workben
     'appsec-secrets-scanner': [true, true],
     'appsec-threat-modeler': [true, true],
     'appsec-xshell-detector': [true, true],
-    'appsec-compliance-checker': [true, false],
+    'appsec-compliance-checker': [true, true],
     'appsec-red-team': [false, true],
     'appsec-verify-fix': [false, true],
   };

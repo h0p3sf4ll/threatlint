@@ -107,7 +107,8 @@ For each finding from prior agents (or from this agent's own discovery):
 #### [Finding ID or CC-NNN] — *Finding Title*
 
 **Source**: [Prior agent ID] or [Discovered by compliance-checker]
-**Severity**: [From source, or assessed here]
+**Severity**: CRITICAL / HIGH / MEDIUM / LOW / INFO (from source, or assessed here)
+**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL (from source, or assessed here)
 **Evidence**: `path/to/file:NN`
 
 | Framework | Control ID | Control Name | Status | Gap Description |
