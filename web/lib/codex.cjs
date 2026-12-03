@@ -66,7 +66,8 @@ function executable({
     '/opt/homebrew/bin',
     '/usr/local/bin',
   ];
-  const candidates = dirs.filter(Boolean).map(dir => path.join(dir, name));
+  // Absolute folders only: an empty or relative PATH entry ('.') names the working folder.
+  const candidates = dirs.filter(dir => path.isAbsolute(dir)).map(dir => path.join(dir, name));
   if (platform === 'darwin') {
     candidates.push(appPath);
   }
@@ -82,13 +83,20 @@ function executable({
   );
 }
 
-function childEnv(env = process.env) {
+// Windows compares variable names without regard to case: a process started from Explorer or cmd
+// spells them Path, SystemRoot, windir and ComSpec. Elsewhere a name matches only as spelled.
+const WINDOWS_CHILD_ENV_NAMES = new Set([...CHILD_ENV_NAMES].map(name => name.toUpperCase()));
+
+function childEnv(env = process.env, platform = process.platform) {
+  const allowed =
+    platform === 'win32'
+      ? name => WINDOWS_CHILD_ENV_NAMES.has(name.toUpperCase())
+      : name => CHILD_ENV_NAMES.has(name);
   return withProgramSearch(
     Object.fromEntries(
-      Object.entries(env).filter(
-        ([name, value]) => CHILD_ENV_NAMES.has(name) && typeof value === 'string',
-      ),
+      Object.entries(env).filter(([name, value]) => allowed(name) && typeof value === 'string'),
     ),
+    platform,
   );
 }
 

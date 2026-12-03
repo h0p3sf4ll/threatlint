@@ -16,12 +16,21 @@ const execFileAsync = promisify(execFile);
 const CONVERSION_TIMEOUT_MS = 60_000;
 const { UNAVAILABLE: PDF_UNAVAILABLE } = require('./report-document.cjs');
 
-/** The bundled converter needs only the Python standard library. */
+/**
+ * The bundled converter needs only the Python standard library. It inherits the Workbench's
+ * working folder, which an empty or relative PYTHONPATH entry would put ahead of the standard
+ * library, so only the absolute entries are passed on.
+ */
 async function convertMarkdownToPdf(mdPath, pdfPath) {
+  const launcher = require('./python-cli.cjs');
   await execFileAsync(
-    require('./python-cli.cjs').python(),
+    launcher.python(),
     [path.join(DATA_DIR, 'scripts/md_to_pdf.py'), mdPath, pdfPath],
-    { timeout: CONVERSION_TIMEOUT_MS, windowsHide: true },
+    {
+      timeout: CONVERSION_TIMEOUT_MS,
+      windowsHide: true,
+      env: { ...process.env, PYTHONPATH: launcher.absolutePythonPath(process.env.PYTHONPATH) },
+    },
   );
 }
 

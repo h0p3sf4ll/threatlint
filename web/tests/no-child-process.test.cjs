@@ -1605,6 +1605,39 @@ describe('Feature: the suite policy names what a test may start and how it decla
     );
   });
 
+  it('Scenario: Given python permitted when an interpreter runs the module-path probe or the one-pager after the options -P or -u, or another import, extra code or another option then only the probe and the one-pager are allowed', () => {
+    const code = 'from threatlint.cli import main; main()';
+    const probe = 'import tl_probe_0123456789ab; print(tl_probe_0123456789ab.__file__)';
+    const cases = [
+      ['python3', ['-c', probe]],
+      ['py', ['-P', '-c', probe]],
+      ['python', ['-P', '-u', '-c', 'import threatlint; print(threatlint.__file__)']],
+      ['python3', ['-P', '-c', code, 'one-pager', 'r.md', 'o.pdf']],
+      ['python3', ['-c', 'import json; print(json.__file__)']],
+      ['python3', ['-c', 'import tl_probe_0123456789ab; print(threatlint.__file__)']],
+      ['python3', ['-c', probe, 'extra']],
+      ['python3', ['-I', '-c', probe]],
+      ['python3', ['-P', '-c', code, 'aws', 'login']],
+    ];
+    const run = runGuarded([
+      "guard.permit(['python']);",
+      `out.refused = ${JSON.stringify(cases)}.map(([file, args]) => guard.verdict(file, args, false).refused);`,
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result.refused, [
+      [],
+      [],
+      [],
+      [],
+      ['python3'],
+      ['python3'],
+      ['python3'],
+      ['python3'],
+      ['python3'],
+    ]);
+  });
+
   it('Scenario: Given git fetch from the absolute path of a local directory, a missing one, a remote name, a URL or a transport when each is judged then only the local directory is allowed', () => {
     const run = runGuarded([
       "const local = require('node:os').tmpdir();",

@@ -76,9 +76,10 @@ function executable({ env = process.env, home = os.homedir() } = {}) {
     '/opt/homebrew/bin',
     '/usr/local/bin',
   ];
+  // Absolute folders only: an empty or relative PATH entry ('.') names the working folder.
   return (
     dirs
-      .filter(Boolean)
+      .filter(dir => path.isAbsolute(dir))
       .map(dir => path.join(dir, name))
       .find(file => {
         try {
@@ -94,9 +95,16 @@ function executable({ env = process.env, home = os.homedir() } = {}) {
 // Never set CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: it tells the CLI the host owns authentication, so the CLI ignores
 // the user's claude.ai login and reports "not signed in". Settings-file overrides are already excluded from runs by
 // --restricted, which ignores user, project, and local settings.
-function childEnv(env = process.env) {
+// On Windows a variable name matches in any case (Anthropic_Api_Key is ANTHROPIC_API_KEY to the CLI).
+function childEnv(env = process.env, platform = process.platform) {
   const copy = { ...env };
-  for (const name of [...STRIPPED_ENV, 'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST']) delete copy[name];
+  const stripped = [...STRIPPED_ENV, 'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST'];
+  if (platform !== 'win32') {
+    for (const name of stripped) delete copy[name];
+    return copy;
+  }
+  const upper = new Set(stripped.map(name => name.toUpperCase()));
+  for (const name of Object.keys(copy)) if (upper.has(name.toUpperCase())) delete copy[name];
   return copy;
 }
 

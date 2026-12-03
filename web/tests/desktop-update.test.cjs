@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const { spawnSync } = require('node:child_process');
-const { it } = require('node:test');
+const { describe, it } = require('node:test');
 const { REPOSITORY, prepareSource, clearAssetCaches } = require('../desktop/update-source.cjs');
 const { gitEnvironment } = require('./helpers/test-git.cjs');
 
@@ -124,13 +124,16 @@ function updater(
     platform = 'linux',
     helperExit = 0,
     release,
+    userPath = () => process.env.PATH,
+    existsSync = fs.existsSync,
   } = {},
 ) {
   // Without a release stub these tests exercise the source-rebuild path (THREATLINT_UPDATE_FROM_SOURCE=1).
   env = release ? env : { THREATLINT_UPDATE_FROM_SOURCE: '1', ...env };
   const root = temporary(t),
     calls = [],
-    logs = [];
+    logs = [],
+    runtimes = [];
   const installed = path.join(root, 'installed');
   const staged = path.join(root, 'staged');
   for (const directory of [installed, staged]) fs.mkdirSync(directory);
@@ -169,7 +172,8 @@ function updater(
     },
     require: name => {
       if (name === 'electron') return electron;
-      if (name === './user-path.cjs') return { userPath: () => process.env.PATH };
+      if (name === './user-path.cjs') return { userPath };
+      if (name === 'node:fs') return { ...fs, existsSync };
       if (name === './release-update.cjs')
         return {
           NEW_APPIMAGE: '.threatlint-new',
@@ -198,6 +202,7 @@ function updater(
             }
             assert.equal(Object.hasOwn(options.env, 'THREATLINT_LOCAL_DESKTOP_BUILD'), false);
             calls.push(['script', ...args]);
+            runtimes.push({ node: _node, env: options.env });
             const child = new EventEmitter();
             child.stdout = new EventEmitter();
             child.stderr = new EventEmitter();
@@ -226,8 +231,24 @@ function updater(
     calls,
     installed,
     logs,
+    runtimes,
   };
 }
+
+describe('Feature: the desktop updater looks for the node of the user PATH in absolute folders only', () => {
+  it('Scenario: Given a user PATH with an empty and a "." entry and a node beside the process, when the source update prepares its runtime, then the Node bundled with Electron runs the scripts instead', async t => {
+    // A fake file system answers that a node exists as a bare relative name, i.e. in the
+    // process's working folder; nothing is planted under a real program's name.
+    const fixture = updater(t, {
+      userPath: () => ['', '.'].join(path.delimiter),
+      existsSync: file => file === 'node',
+    });
+    assert.equal(await fixture.update(), true);
+    assert.equal(fixture.runtimes.length, 1, 'one desktop-sync script ran');
+    assert.equal(fixture.runtimes[0].node, path.join(fixture.installed, 'threatlint'));
+    assert.equal(fixture.runtimes[0].env.ELECTRON_RUN_AS_NODE, '1');
+  });
+});
 
 it('fetches before comparing fingerprints even without the original build checkout', async t => {
   const fixture = updater(t, { env: { THREATLINT_LOCAL_DESKTOP_BUILD: '1' }, localBuild: 'true' });

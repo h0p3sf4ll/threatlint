@@ -406,6 +406,7 @@ describe('Feature: scanner review batches', () => {
 });
 
 describe('Feature: the Python CLI launcher', () => {
+  const EXISTING_PYTHONPATH = path.resolve('/existing-python-path');
   function fakeSpawn(calls) {
     return (file, args, options) => {
       const child = new EventEmitter();
@@ -435,7 +436,8 @@ describe('Feature: the Python CLI launcher', () => {
     async t => {
       withEnvironment(t, {
         THREATLINT_PYTHON: 'fixture-python',
-        PYTHONPATH: 'existing-python-path',
+        // Absolute: a relative entry names the child's working folder and is left out.
+        PYTHONPATH: EXISTING_PYTHONPATH,
       });
       const calls = [];
       const outcome = await avitBatch.runCli(['avit', 'fetch', 'AVIT0000001'], {
@@ -446,14 +448,14 @@ describe('Feature: the Python CLI launcher', () => {
       assert.deepEqual(outcome, { code: 0, stdout: 'ok\n', stderr: '' });
       const [{ file, args, options, stdin }] = calls;
       assert.equal(file, 'fixture-python');
-      const launcher = ['-c', 'from threatlint.cli import main; main()'];
+      const launcher = ['-P', '-c', 'from threatlint.cli import main; main()'];
       assert.deepEqual(args, [...launcher, 'avit', 'fetch', 'AVIT0000001']);
       assert.deepEqual(stdin, ['pat-secret-value-0001\n']);
       const argv = args.join(' ');
       assert.ok(!argv.includes('pat-secret-value-0001') && !argv.includes('snow-secret-0001'));
       assert.ok(!Object.values(options.env).includes('pat-secret-value-0001'));
       const source = path.resolve(__dirname, '..', '..', 'src');
-      assert.equal(options.env.PYTHONPATH, [source, 'existing-python-path'].join(path.delimiter));
+      assert.equal(options.env.PYTHONPATH, [source, EXISTING_PYTHONPATH].join(path.delimiter));
       assert.equal(options.env.PYTHONIOENCODING, 'utf-8');
       assert.equal(options.env.THREATLINT_SNOW_CLIENT_SECRET, 'snow-secret-0001');
     },

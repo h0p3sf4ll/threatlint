@@ -44,6 +44,9 @@ describe('Feature: avit-batch re-exports the launcher it no longer owns', () => 
       'lastLine',
       'errorOf',
       'setupStatus',
+      'pythonArgs',
+      'childPythonPath',
+      'absolutePythonPath',
     ]);
   });
 });
@@ -89,7 +92,11 @@ describe('Feature: the interpreter stub reaches each call-time reader', () => {
     });
     await result;
     assert.equal(spawned.executable, 'stub-python');
-    assert.deepEqual(spawned.args.slice(0, 2), ['-c', 'from threatlint.cli import main; main()']);
+    assert.deepEqual(spawned.args.slice(0, 3), [
+      '-P',
+      '-c',
+      'from threatlint.cli import main; main()',
+    ]);
   });
 
   it('Scenario: Given python() is replaced and no interpreter is configured, when AWS sign-in starts, then the replacement is the executable', async t => {
@@ -122,7 +129,8 @@ describe('Feature: the interpreter stub reaches each call-time reader', () => {
     });
     manager.login();
     assert.equal(spawned.executable, 'stub-python');
-    assert.deepEqual(spawned.args.slice(0, 3), [
+    assert.deepEqual(spawned.args.slice(0, 4), [
+      '-P',
       '-u',
       '-c',
       'from threatlint.cli import main; main()',

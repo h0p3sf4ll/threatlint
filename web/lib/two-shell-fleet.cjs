@@ -214,14 +214,16 @@ function spawnCli(args, { env, signal, onStderrLine, command, spawnImpl = spawn 
   if (signal?.aborted)
     return Promise.reject(Object.assign(new Error('Run cancelled'), { name: 'AbortError' }));
   const batch = require('./python-cli.cjs');
-  const [executable, ...prefix] = command || [
-    batch.python(),
-    '-c',
-    'from threatlint.cli import main; main()',
-  ];
-  const pythonpath = [batch.pythonPath(), process.env.PYTHONPATH]
-    .filter(Boolean)
-    .join(path.delimiter);
+  let executable, prefix;
+  try {
+    [executable, ...prefix] = command || [
+      batch.python(),
+      ...batch.pythonArgs(['-c', 'from threatlint.cli import main; main()']),
+    ];
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  const pythonpath = batch.childPythonPath(process.env.PYTHONPATH);
   return new Promise((resolve, reject) => {
     const child = spawnImpl(executable, [...prefix, ...args], {
       env: { ...process.env, PYTHONPATH: pythonpath, PYTHONIOENCODING: 'utf-8', ...env },

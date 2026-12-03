@@ -19,6 +19,7 @@ from pathlib import Path
 from .bounded_work import run_bounded
 from .run_context import _MODE_TO_AGENT
 from .skills import agent_contracts
+from .tls import child_pythonpath as _child_pythonpath
 
 MAX_TARGET_BYTES = 256_000
 CHILD_TIMEOUT_SECONDS = 7200
@@ -85,8 +86,11 @@ def load_targets(args) -> list[str]:
 
 
 def child_command(args, target: str, output: Path) -> tuple[list[str], dict[str, str]]:
+    # -P: with -m, Python would put the working folder (usually the reviewed repository) first on
+    # sys.path, so a threatlint/ folder there would be imported. PYTHONPATH still applies.
     command = [
         sys.executable,
+        "-P",
         "-m",
         "threatlint",
         "run",
@@ -108,6 +112,8 @@ def child_command(args, target: str, output: Path) -> tuple[list[str], dict[str,
             ["--design", *(str(Path(item).expanduser().resolve()) for item in args.design)]
         )
     environment = dict(os.environ)
+    if "PYTHONPATH" in environment:
+        environment["PYTHONPATH"] = _child_pythonpath(environment["PYTHONPATH"])
     key = getattr(args, "api_key", None)
     if key:
         # Preserve normal provider validation, including native clients rejecting API keys.

@@ -53,7 +53,10 @@
  *
  * Python. An allowed Python interpreter runs only src/threatlint/data/scripts/md_to_pdf.py or -c
  * "from threatlint.cli import main; main()" one-pager, which start no program and open no
- * connection.
+ * connection, or the module-path probe of python-module-path.test.cjs (-c "import X;
+ * print(X.__file__)" for X a made-up tl_probe_<12 hex> module or threatlint itself), which imports
+ * one module and prints where it came from. The -c forms may follow the interpreter options -P and
+ * -u, which the Workbench's own children pass.
  *
  * Signals. Ending a process needs no new process, so the guard also wraps process.kill. A test may
  * send signal 0 (a probe that ends nothing) to any id; any signal to a child this guard let start
@@ -173,11 +176,21 @@ const REPOSITORY = path.resolve(__dirname, '..', '..', '..');
 const MD_TO_PDF = path.join(REPOSITORY, 'src', 'threatlint', 'data', 'scripts', 'md_to_pdf.py');
 const CLI_CODE = 'from threatlint.cli import main; main()';
 const PYTHON = /^(python(\d+(\.\d+)*)?|py)$/;
+// Interpreter options a Workbench Python child passes before -c: -P keeps its working folder off
+// the module path, -u unbuffers its output. Neither starts anything.
+const INTERPRETER_OPTIONS = new Set(['-P', '-u']);
+// The module-path pins import one module and print where it came from: a made-up module in their
+// own temporary folder, or threatlint (whose package import sets one variable and starts nothing).
+const MODULE_PATH_PROBE = /^import (tl_probe_[0-9a-f]{12}|threatlint); print\(\1\.__file__\)$/;
 
 /** Why a permitted Python interpreter may not run these arguments, or null. */
 function pythonProblem(args) {
   if (args[0] && isAbsoluteEntry(args[0]) && samePath(args[0], MD_TO_PDF)) return null;
-  if (args[0] === '-c' && args[1] === CLI_CODE && args[2] === 'one-pager') return null;
+  let at = 0;
+  while (INTERPRETER_OPTIONS.has(args[at])) at++;
+  const [flag, code, command] = args.slice(at);
+  if (flag === '-c' && code === CLI_CODE && command === 'one-pager') return null;
+  if (flag === '-c' && MODULE_PATH_PROBE.test(code ?? '') && args.length === at + 2) return null;
   return (
     `python ${args.slice(0, 3).join(' ')}, which is not the bundled md_to_pdf.py or the ` +
     'threatlint one-pager command, the only Python a test may run'

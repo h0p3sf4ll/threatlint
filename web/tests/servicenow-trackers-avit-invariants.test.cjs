@@ -207,8 +207,9 @@ function discoverPython(dirs) {
   const modulePath = path.join(__dirname, '..', 'lib', 'avit-batch.cjs');
   const script =
     `const m = require(${JSON.stringify(modulePath)});` +
-    'const first = m.python(); process.env.PATH = "";' +
-    'process.stdout.write(JSON.stringify([first, m.python()]));';
+    'const call = () => { try { return m.python(); } catch (error) { return { error: error.code }; } };' +
+    'const first = call(); process.env.PATH = "";' +
+    'process.stdout.write(JSON.stringify([first, call()]));';
   const result = spawnSync(process.execPath, ['-e', script], {
     env,
     encoding: 'utf8',
@@ -237,11 +238,11 @@ describe('Feature: Python workflow processes receive secrets through env and std
 
   it(
     'Scenario: Given no override and no interpreter on PATH, when python() runs, ' +
-      'then it falls back to the platform default name',
+      'then it says that no interpreter was found instead of naming one the spawn would search PATH for',
     t => {
       const empty = pathFixture(t, {});
       const [chosen] = discoverPython([empty]);
-      assert.equal(chosen, WINDOWS ? 'python' : 'python3');
+      assert.deepEqual(chosen, { error: 'THREATLINT_PYTHON_NOT_FOUND' });
     },
   );
 
@@ -306,7 +307,12 @@ describe('Feature: Python workflow processes receive secrets through env and std
       const result = await pythonCli.runCli(args, { env, input: 'fixture-pat-0001', spawnImpl });
       assert.equal(result.code, 0);
       assert.equal(spawned.file, 'stub-python');
-      assert.deepEqual(spawned.args, ['-c', 'from threatlint.cli import main; main()', ...args]);
+      assert.deepEqual(spawned.args, [
+        '-P',
+        '-c',
+        'from threatlint.cli import main; main()',
+        ...args,
+      ]);
       assert.equal(stdin, 'fixture-pat-0001\n');
       assert.equal(spawned.options.env.THREATLINT_SNOW_CLIENT_SECRET, RUN_SECRET);
       assert.equal(spawned.options.env.PYTHONIOENCODING, 'utf-8');
@@ -658,6 +664,7 @@ describe('Feature: Sidekick jobs cancel through a polled file, never by signal o
       t.after(() => rm(cancelFile));
       assert.equal(spawned.file, 'stub-python');
       assert.deepEqual(spawned.args, [
+        '-P',
         '-c',
         'from threatlint.cli import main; main()',
         'sidekick',
