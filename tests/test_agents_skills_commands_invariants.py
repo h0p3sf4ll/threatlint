@@ -82,12 +82,11 @@ LOCAL_NO_SERVICE_COMMANDS = frozenset(
     }
 )
 
-# Defect, pinned as it is today: attack-tree delegates to the threat modeler instead of
-# appsec-attack-tree (the routing CLAUDE.md and the CLI use).
+# The agent each cloud command delegates to, as CLAUDE.md and the CLI route the same work.
 CLOUD_COMMAND_AGENTS = {
     "ai-security-review": {"appsec-ai-security-reviewer"},
     "api-security-review": {"appsec-api-security-reviewer"},
-    "attack-tree": {"appsec-threat-modeler"},
+    "attack-tree": {"appsec-attack-tree"},
     "auth-review": {"appsec-auth-reviewer"},
     "business-logic-review": {"appsec-business-logic-reviewer"},
     "chain-findings": {"appsec-chain-analyst"},
@@ -116,6 +115,7 @@ CLOUD_COMMAND_AGENTS = {
 HOST_OWNED_CLOUD_COMMANDS = frozenset(
     {
         "ai-security-review",
+        "attack-tree",
         "business-logic-review",
         "chain-findings",
         "client-security-review",

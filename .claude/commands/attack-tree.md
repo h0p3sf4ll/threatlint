@@ -4,46 +4,16 @@ argument-hint: "Asset to attack-tree: database, payment-service, admin-panel, au
 model: claude-opus-5-5
 ---
 
-Build a formal attack tree for the named asset. Use the `appsec-threat-modeler` agent for deep repository analysis, then structure the results as an attack tree.
+Delegate to the `appsec-attack-tree` agent. Pass `$ARGUMENTS` as the asset whose compromise is the root goal.
 
-## Steps
+The agent will:
+1. Decompose the root goal into AND/OR attack paths down to leaf conditions, each leaf with `file:line` evidence
+2. Mark every defense on a path, enumerate its bypasses, and mark infeasible bypasses BLOCKED
+3. Rank the leaf nodes and name the mitigations that cut the most paths
 
-### 1. Delegate to threat modeler
+After the agent completes, save the report as a PDF. Report persistence is host-owned; the delegated agent must not write files or export reports.
 
-Invoke the `appsec-threat-modeler` agent with the asset name from `$ARGUMENTS`. Ask it to:
-
-- Map all possible attack paths to this specific asset
-- For each path: identify the root goal, intermediate nodes, leaf conditions, AND/OR node type, and mitigating controls
-- Enumerate at least one bypass path for every control encountered
-- Assess each path's feasibility and required attacker position
-
-### 2. Structure the attack tree
-
-After the threat modeler completes, format the results as a structured attack tree:
-
-```
-GOAL: Compromise <asset name>
-├── [OR] Path 1: Direct API exploitation
-│   ├── [AND] Condition 1: Reach API endpoint
-│   │   └── Control: Rate limiting → Bypass: IP rotation
-│   └── [AND] Condition 2: Exploit IDOR
-│       └── Control: None confirmed → Status: CONFIRMED
-├── [OR] Path 2: Credential theft
-│   ├── [AND] Condition 1: Extract token from response
-│   └── [AND] Condition 2: Reuse token
-│       └── Control: Token expiry → Bypass: 24h window
-└── [OR] Path 3: Supply chain entry
-    └── [AND] Condition: Compromise build pipeline
-        └── Control: None → Status: PLAUSIBLE
-```
-
-For each leaf node:
-- Confidence: CONFIRMED / PLAUSIBLE / THEORETICAL
-- Effort: Immediate / Days / Weeks
-- Mitigating control (present or absent)
-- Priority: rank leaf nodes by effort × impact
-
-### 3. Save output
+## Output
 
 Filename: `<repo-name>-<branch>-attack-tree-<sanitized-asset>-YYYY-MM-DD.pdf`
 Directory: current working directory
