@@ -27,11 +27,13 @@ how agent_prompt is composed instead of shrinking to one marker. A case's marker
 own agent and that agent's skills.
 
 Renderers call production code with fakes, at the model-call boundary where one exists (the call to
-the provider client, the stdin a CLI receives). Every renderer runs in a sandbox whose audit hook
-refuses and records each process start, network access and write outside the renderer's own
-temporary folder that raises an audit event (sandbox() names the known limits), so a fake that a move or rename leaves unapplied fails the render instead of
+the provider client, the stdin a CLI receives). Each renderer imports and calls the threatlint
+package inside a sandbox whose audit hook refuses and records each process start, network access
+and write outside the renderer's own temporary folder that raises an audit event (sandbox() names
+the known limits), so a fake that a move or rename leaves unapplied fails the render instead of
 starting the real tool; an installer runs only with its destination and its home lookup pointed at
-that folder.
+that folder. Two things run outside a sandbox: loading the shipped CI runner, which happens once,
+when its cases are first listed (_appsec_api), and the kernel's reads of the canonical text.
 
 Tests a move will disturb: the renderers reach production code by name, so moving or renaming one of
 these breaks this file although behaviour is unchanged (fix it in the same commit): appsec_api.main,
@@ -61,6 +63,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -371,7 +374,7 @@ _NETWORK_EVENTS = frozenset(
         "webbrowser.open",
     }
 )
-_GUARD: dict = {"root": None, "homes": (), "violations": []}
+_GUARD: dict = {"root": None, "homes": (), "violations": [], "bystanders": frozenset()}
 _HOOKED: list[bool] = []
 
 
@@ -479,7 +482,7 @@ def _refuse(kind: str, event: str, args: tuple) -> None:
 
 
 def _audit(event: str, args: tuple) -> None:
-    if _GUARD["root"] is None:
+    if _GUARD["root"] is None or threading.current_thread() in _GUARD["bystanders"]:
         return
     if event in _PROCESS_EVENTS:
         _refuse("process start", event, args)
@@ -512,7 +515,11 @@ def sandbox() -> Iterator[Path]:
     _posixsubprocess.fork_exec call
     (multiprocessing's spawn and forkserver start methods on Linux and macOS, not verified here)
     and asyncio's Proactor loop on Windows, which connects through _overlapped.ConnectEx without a
-    socket.connect event when the address is a numeric IP."""
+    socket.connect event when the address is a numeric IP.
+
+    The hook judges the events of the thread that opened the sandbox and of every thread started
+    while it is open; a thread that was already running (another test's lingering background
+    thread, say) is a bystander whose events are neither refused nor recorded."""
     if not _HOOKED:
         sys.addaudithook(_audit)
         _HOOKED.append(True)
@@ -522,10 +529,12 @@ def sandbox() -> Iterator[Path]:
     root = Path(tempfile.mkdtemp(prefix=TEMPORARY_PREFIX)).resolve()
     saved_tempdir = tempfile.tempdir
     saved_bytecode = sys.dont_write_bytecode
+    opener = threading.current_thread()
     _GUARD.update(
         root=_real(root),
         homes=tuple(_real(home / name) for name in HOME_CONFIG_DIRS),
         violations=[],
+        bystanders=frozenset(thread for thread in threading.enumerate() if thread is not opener),
     )
     tempfile.tempdir = str(root)
     sys.dont_write_bytecode = True
@@ -533,7 +542,7 @@ def sandbox() -> Iterator[Path]:
         yield root
     finally:
         violations = list(_GUARD["violations"])
-        _GUARD.update(root=None, homes=(), violations=[])
+        _GUARD.update(root=None, homes=(), violations=[], bystanders=frozenset())
         tempfile.tempdir = saved_tempdir
         sys.dont_write_bytecode = saved_bytecode
         shutil.rmtree(root, ignore_errors=True)
@@ -878,11 +887,11 @@ def _cli_capture(
     case: str, provider: str, boundary: Callable[[list], contextlib.AbstractContextManager]
 ):
     """Run `threatlint run` for one case with fakes; `boundary` records what reaches the model."""
-    from threatlint import cli  # noqa: PLC0415
-
     mode, _, variant = case.partition(".")
     seen: list = []
     with sandbox() as root, _restored_imports(), contextlib.redirect_stdout(io.StringIO()):
+        from threatlint import cli  # noqa: PLC0415
+
         argv = ["run", mode, "--provider", provider, "--model", CLI_MODEL]
         argv += ["--output-dir", str(root / "reports")]
         inputs: dict[str, str] = {}
@@ -1165,13 +1174,13 @@ def _dast_state(work: Path) -> dict:
 
 
 def _render_dast_review(case: str) -> Rendered:
-    from threatlint import cli, dast  # noqa: PLC0415
-
     provider, module_name = DAST_RUNNERS[case]
     seen: list = []
     args = SimpleNamespace(review_provider=provider, api_key="", base_url="", model=CLI_MODEL)
     state = _hostile_dast_state if case == "hostile" else _dast_state
     with sandbox() as root, contextlib.redirect_stdout(io.StringIO()):
+        from threatlint import cli, dast  # noqa: PLC0415
+
         fakes = {"_resolve_provider": lambda _args: CLI_PROVIDERS[provider]}
         with _patched(cli, **fakes), _record_http(module_name)(seen):
             try:
@@ -1252,11 +1261,11 @@ def _home_in(root: Path, client: str) -> Iterator[Path]:
 def installed_bytes(client: str) -> dict[str, bytes]:
     """Every file one installer writes, by its path under the sandbox, as raw bytes (cached)."""
     if client not in _INSTALLED:
-        from threatlint import cli, installation  # noqa: PLC0415
-
         flags, _pattern = INSTALLERS[client]
         files: dict[str, bytes] = {}
         with sandbox() as root, contextlib.redirect_stdout(io.StringIO()), _home_in(root, client):
+            from threatlint import cli, installation  # noqa: PLC0415
+
             repository = root / "repository"
             repository.mkdir()
             argv = ["install", *flags, "--yes", "--quiet"]

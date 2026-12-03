@@ -622,6 +622,56 @@ def test_given_a_renderer_when_it_writes_outside_its_temporary_folder_then_the_s
     assert not outside.exists()
 
 
+def _thread_writing(target: Path, refusals: list):
+    """A thread that waits for its go signal, then writes `target`, keeping any refusal it meets."""
+    import threading
+
+    go = threading.Event()
+
+    def write() -> None:
+        go.wait(30)
+        try:
+            target.write_text("x", encoding="utf-8")
+        except PermissionError as error:
+            refusals.append(error)
+
+    return threading.Thread(target=write, daemon=True), go
+
+
+def test_given_a_thread_that_was_running_before_the_sandbox_opened_when_it_writes_outside_then_the_render_is_not_failed_by_it(
+    tmp_path,
+):
+    """Another test's lingering background thread is not the renderer: its events are not judged."""
+    outside = tmp_path / "other-thread.txt"
+    refusals: list = []
+    thread, go = _thread_writing(outside, refusals)
+    thread.start()
+
+    with KERNEL.sandbox():
+        go.set()
+        thread.join(30)
+
+    assert refusals == []
+    assert outside.read_text(encoding="utf-8") == "x"
+
+
+def test_given_a_thread_the_renderer_starts_inside_the_sandbox_when_it_writes_outside_then_the_sandbox_refuses_and_fails_the_render(
+    tmp_path,
+):
+    outside = tmp_path / "renderer-thread.txt"
+    refusals: list = []
+
+    with pytest.raises(RuntimeError, match="sandbox violated: write outside"):
+        with KERNEL.sandbox():
+            thread, go = _thread_writing(outside, refusals)
+            thread.start()
+            go.set()
+            thread.join(30)
+
+    assert len(refusals) == 1
+    assert not outside.exists()
+
+
 def test_given_bytecode_writing_on_when_a_renderer_imports_a_module_for_the_first_time_then_the_render_succeeds_and_no_cache_is_written(
     monkeypatch, tmp_path
 ):
