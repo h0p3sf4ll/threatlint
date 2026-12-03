@@ -88,21 +88,6 @@ HAND_MAINTAINED: dict[str, str] = {
 }
 
 UNGENERATED_ALLOWED: dict[str, str] = {
-    **{
-        f".agents/skills/source-command-{name}/SKILL.md": (
-            "defect, kept as it is today: a stale migration leftover with no canonical source; "
-            "removing or rewriting it waits for the owner's sign-off"
-        )
-        for name in (
-            "api-security-review",
-            "auth-review",
-            "cicd-audit",
-            "dependency-audit",
-            "iac-review",
-            "red-team",
-            "secrets-scan",
-        )
-    },
     ".agents/skills/source-command-fp-review/SKILL.md": (
         "the packaged fp-review command with the codex provider, written by hand; the only Codex "
         "skill that routes SCTASK records (sign-off item CMD-04)"

@@ -26,19 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "src" / "threatlint" / "data"
 AGENTS = sorted(path.stem for path in (DATA / "agents").glob("*.md"))
 
-SOURCE_COMMAND_STUBS = {
-    f"source-command-{name}"
-    for name in (
-        "api-security-review",
-        "auth-review",
-        "cicd-audit",
-        "dependency-audit",
-        "fp-review",
-        "iac-review",
-        "red-team",
-        "secrets-scan",
-    )
-}
+SOURCE_COMMAND_STUBS = {"source-command-fp-review"}
 COPILOT_FIXED_HEADER = {
     "appsec-ai-security-reviewer",
     "appsec-business-logic-reviewer",
@@ -95,18 +83,14 @@ def canonical(agent):
     return (DATA / "agents" / f"{agent}.md").read_text(encoding="utf-8")
 
 
-def test_given_the_agents_skill_folder_when_listed_then_seven_of_eight_command_stubs_are_stale():
-    # Defect, pinned as it is today: seven migration leftovers tell an assistant to save a Word
-    # document through md_to_docx.py, a script that no longer exists; the packaged commands save
-    # PDF. The fp-review stub was repaired (sign-off item CMD-04).
+def test_given_the_agents_skill_folder_when_listed_then_only_the_fp_review_command_skill_remains():
+    # The seven stale migration leftovers were removed (sign-off item MIR-03); the fp-review
+    # command skill stays, repaired by sign-off item CMD-04.
     found = {
         path.parent.name for path in (ROOT / ".agents" / "skills").glob("source-command-*/SKILL.md")
     }
 
     assert found == SOURCE_COMMAND_STUBS
-    for name in sorted(found):
-        text = (ROOT / ".agents" / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
-        assert ("md_to_docx.py" in text) is (name != "source-command-fp-review"), name
 
 
 def test_given_the_codex_fp_review_stub_when_read_then_it_runs_only_commands_the_cli_accepts():
@@ -144,7 +128,7 @@ def test_given_a_codex_agent_copy_when_parsed_then_it_has_exactly_three_keys(age
 @pytest.mark.parametrize(
     ("folder", "pattern", "count"),
     [
-        (".agents/skills", "*/SKILL.md", 36),
+        (".agents/skills", "*/SKILL.md", 29),
         (".github/skills", "*/SKILL.md", 28),
         (".codex/skills", "*/SKILL.md", 24),
         (".claude/skills", "*/SKILL.md", 28),
@@ -433,10 +417,10 @@ def test_given_a_listed_exception_whose_file_is_gone_when_checked_then_it_is_rep
     mirrors, repo
 ):
     (repo / ".github/agents/appsec-iac-reviewer.agent.md").unlink()
-    (repo / ".agents/skills/source-command-red-team/SKILL.md").unlink()
+    (repo / ".agents/skills/source-command-fp-review/SKILL.md").unlink()
 
     assert mirrors.check(repo) == [
-        ".agents/skills/source-command-red-team/SKILL.md is listed in UNGENERATED_ALLOWED but is "
+        ".agents/skills/source-command-fp-review/SKILL.md is listed in UNGENERATED_ALLOWED but is "
         "missing",
         ".github/agents/appsec-iac-reviewer.agent.md is listed in HAND_MAINTAINED but is missing",
     ]
@@ -681,7 +665,7 @@ def test_given_a_mirror_linked_to_a_hand_maintained_file_when_written_then_that_
     "exception",
     [
         ".github/agents/appsec-fp-reviewer.agent.md",
-        ".agents/skills/source-command-red-team/SKILL.md",
+        ".agents/skills/source-command-fp-review/SKILL.md",
     ],
 )
 def test_given_a_listed_exception_that_is_a_link_when_checked_then_it_is_named_and_writing_stops(
