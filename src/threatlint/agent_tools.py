@@ -121,6 +121,11 @@ _BLOCKED_OPTION_PREFIXES = (
 _BLOCKED_OPTIONS = frozenset({"-o", "-f", "-C", "-c"})
 _SYMLINK_FOLLOWING_OPTIONS = ("-follow", "--der")
 _SYMLINK_FOLLOWING_FLAGS = {"grep": "RS", "ls": "L"}
+# Long options that read the names of the files to open from a list file, which can name files
+# outside the repository; getopt takes any unique prefix, so every prefix down to "--f" counts.
+_FILE_LIST_OPTIONS = {"wc": "--files0-from"}
+# The option refusal, as _check_bash_argument words it (the dash is built in code).
+_UNSAFE_OPTION = f"command not permitted {chr(0x2014)} unsafe inspection option"
 _SAFE_ENV_KEYS = frozenset({"PATH", "HOME", "LANG", "SYSTEMROOT", "WINDIR"})
 # git grep -O / --open-files-in-pager runs a pager program: a short cluster holding O, or a long
 # form abbreviated to --op or longer (the Workbench's rule in web/lib/tools.cjs).
@@ -178,6 +183,13 @@ def _check_symlink_following(program: str, argument: str) -> None:
     )
     if in_cluster or argument.startswith(_SYMLINK_FOLLOWING_OPTIONS):
         raise ValueError("command not permitted — unsafe inspection option")
+
+
+def _check_file_list_option(program: str, argument: str) -> None:
+    name = argument.split("=", 1)[0]
+    option = _FILE_LIST_OPTIONS.get(program, "")
+    if option and len(name) > 2 and name.startswith("--") and option.startswith(name):
+        raise ValueError(_UNSAFE_OPTION)
 
 
 def _check_bash_argument(repo_root: str, argument: str) -> None:
@@ -240,6 +252,7 @@ def _validate_bash(repo_root: str, command: str) -> list[str]:
     _check_bash_command(args)
     for argument in args[1:]:
         _check_symlink_following(args[0], argument)
+        _check_file_list_option(args[0], argument)
         _check_bash_argument(repo_root, argument)
     _check_git_grep_pager(args)
     return _harden_git(args) if args[0] == "git" else args

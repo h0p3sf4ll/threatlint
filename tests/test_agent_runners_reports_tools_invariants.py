@@ -541,3 +541,40 @@ def test_given_find_files0_from_when_bash_runs_then_it_is_refused_unexecuted(
     calls = recorded_run()
     assert agent_tools._tool_bash(str(repo), command) == OPTION_REFUSAL
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "wc --f=src/list",
+        "wc --fi=src/list",
+        "wc --fil src/list",
+        "wc --file=src/list",
+        "wc -l --files0-f=src/list",
+        "wc --files0-from=src/list",
+    ],
+)
+def test_given_any_spelling_of_wc_files0_from_when_bash_runs_then_it_is_refused_unexecuted(
+    repo, recorded_run, command
+):
+    # wc opens the files the list names, which can lie outside the root; getopt takes any prefix.
+    (repo / "src" / "list").write_text("../outside.txt", encoding="utf-8")
+    calls = recorded_run()
+    assert agent_tools._tool_bash(str(repo), command) == OPTION_REFUSAL
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("command", "argv"),
+    [
+        ("wc -l src/app.py", ["wc", "-l", "src/app.py"]),
+        (
+            "grep --fixed-strings token src/app.py",
+            ["grep", "--fixed-strings", "token", "src/app.py"],
+        ),
+    ],
+)
+def test_given_a_long_option_that_is_not_files0_from_when_validated_then_it_passes(
+    repo, command, argv
+):
+    assert agent_tools._validate_bash(str(repo), command) == argv
