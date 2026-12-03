@@ -387,8 +387,11 @@ does, and decide on its text before any file-system call.
   program opens it: an operand of every program but grep, rg, git and find,
   or the value of a long option. A word searched for (a word of grep, rg,
   git or find, the letters of an option cluster, a Glob pattern) is not
-  refused and is never looked up. Read, the Grep tool's path and an evidence
-  item keep the refusal.
+  refused and is never looked up. Its folder is listed instead, and the word
+  is refused when the folder holds a link, a junction or another reparse
+  point under that name: an MSYS2 program opens a device name as an ordinary
+  name and would follow it. Read, the Grep tool's path and an evidence item
+  keep the refusal.
 - The first operand of grep (and of rg in the Workbench) is its pattern when
   no `-e`, `--regexp`, `-f` or `--file` is given and no long option written
   without `=` stands before it; rg has no pattern when `--files` or

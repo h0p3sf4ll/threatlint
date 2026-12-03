@@ -461,6 +461,44 @@ const windowsRefusedPattern = word =>
   WINDOWS_NAMESPACE_START.test(word) ||
   (WINDOWS_REFUSED_START.test(word) && namesWindowsDevice(word.split(/[\\/]/)));
 
+/**
+ * A listed name compared as a word's last name: Cygwin's private-use spelling of a character Win32
+ * forbids (U+F000 plus the character, a colon among them) read back, cut at a colon, trimmed of
+ * trailing dots and spaces, in lower case (agent_tools.py _listed_windows_name).
+ */
+const listedWindowsName = name =>
+  [...name]
+    .map(ch => {
+      const code = ch.charCodeAt(0);
+      return code >= 0xf000 && code <= 0xf07f ? String.fromCharCode(code - 0xf000) : ch;
+    })
+    .join('')
+    .split(':', 1)[0]
+    .replace(/[. ]+$/, '')
+    .toLowerCase();
+
+/**
+ * Whether the folder of `form`, a word searched for whose last name is a device name, holds a link,
+ * a junction or another reparse point under that name. An MSYS2 program opens such a name as an
+ * ordinary name (through NT paths), so it would follow that entry. The folder is listed: the
+ * listing reports each entry's reparse attribute (libuv calls every reparse point a link) and opens
+ * no entry, so the device is never opened. A folder that cannot be listed for another reason than
+ * its absence is refused (agent_tools.py _windows_device_link).
+ */
+function windowsDeviceLink(form) {
+  const wanted = path.win32
+    .basename(form)
+    .replace(/[. ]+$/, '')
+    .toLowerCase();
+  let entries;
+  try {
+    entries = fs.readdirSync(path.win32.dirname(form), { withFileTypes: true });
+  } catch (error) {
+    return !['ENOENT', 'ENOTDIR'].includes(error.code);
+  }
+  return entries.some(entry => listedWindowsName(entry.name) === wanted && entry.isSymbolicLink());
+}
+
 // A value attached to a flag is a possible path: --flag=value, or any tail of a short cluster (-fFILE, -nfFILE).
 // The whole argument is one too: after a '--' marker, '--x/../file' is a bare operand.
 function pathOperands(arg) {
@@ -542,7 +580,8 @@ function verifyCommandPaths(repoPath, program, args) {
           repoPath,
           openedPath(repoPath, path.relative(repoPath, path.resolve(repoPath, folders.form))),
         )) ||
-      (!searched[index] && fs.existsSync(resolved) && !safeResolvePath(repoPath, form))
+      (!searched[index] && fs.existsSync(resolved) && !safeResolvePath(repoPath, form)) ||
+      (searched[index] && windowsDeviceLink(form))
     )
       throw new Error('Command path escapes through a symlink');
   }

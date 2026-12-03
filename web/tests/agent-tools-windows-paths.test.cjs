@@ -1073,3 +1073,101 @@ describe('Feature: a device name searched for, and a pattern shaped like a share
     },
   );
 });
+
+/**
+ * Runs fn over the recording file system, with fs.readdirSync of repo/src also listing the entry a
+ * test plants, as a cloned tree could hold it (a device name made by MSYS2 tar or with
+ * core.protectNTFS=false). Nothing is made on disk: Win32 would open the device for such a name.
+ */
+async function withListedEntry(repo, name, link, fn) {
+  const original = fs.readdirSync;
+  const folder = path.join(repo, 'src').toLowerCase();
+  fs.readdirSync = (p, ...rest) => {
+    const entries = original(p, ...rest);
+    if (path.resolve(String(p)).toLowerCase() !== folder) return entries;
+    const planted = {
+      name,
+      isSymbolicLink: () => link,
+      isDirectory: () => false,
+      isFile: () => !link,
+    };
+    return [...entries, planted];
+  };
+  try {
+    return await withRecordedFileSystem(repo, fn);
+  } finally {
+    fs.readdirSync = original;
+  }
+}
+
+describe('Feature: on Windows a device name searched for is refused when it names a link', () => {
+  // An MSYS2 program opens a device name as an ordinary name (through NT paths), so it would
+  // follow a link under that name; the folder is listed and such an entry refuses the word.
+  const COLON = String.fromCharCode(0xf03a);
+  const PLANTED = [
+    ['aux.txt', "grep -h '' src/aux.txt"],
+    ['aux.txt', "grep -h '' src/AUX.TXT"],
+    ['aux.txt', "grep -h '' 'src/aux.txt:x'"],
+    [`aux.txt${COLON}x`, "grep -h '' 'src/aux.txt:x'"],
+    ['con', 'grep --exclude-from=src/con x .'],
+    ['con', 'grep -fsrc/con src/a.js'],
+    ['nul', 'rg -n x src/nul'],
+    ['nul', 'find src/nul -type f'],
+    ['aux.txt', 'git log -- src/aux.txt'],
+  ];
+
+  it(
+    'Scenario: Given a planted link named as a device when a search names it on Windows then ' +
+      'it is refused, nothing starts and no file-system call names it',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('Windows reads these words as devices');
+        return;
+      }
+      const { repo } = fixture(t);
+      for (const [name, command] of PLANTED) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        const { result, calls: touched } = await withListedEntry(repo, name, true, () =>
+          tools.executeTool('Bash', { command }, repo),
+        );
+        assert.equal(result, ESCAPES, `${name} ${command}`);
+        assert.equal(calls.length, 0, `${name} ${command}`);
+        assert.deepEqual(
+          touched.filter(p => refusedOnText(repo, p)),
+          [],
+          command,
+        );
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a plain entry under a device name or a link under another name when a ' +
+      'search names a device on Windows then its program starts',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('Windows reads these words as devices');
+        return;
+      }
+      const { repo } = fixture(t);
+      for (const [name, link, command] of [
+        ['aux.txt', false, "grep -h '' src/aux.txt"],
+        ['con', false, 'grep --exclude-from=src/con x .'],
+        ['aux.txt', true, 'grep -rn con src'],
+        ['aux.txt', true, "grep -h '' src/nul"],
+      ]) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        const { result, calls: touched } = await withListedEntry(repo, name, link, () =>
+          tools.executeTool('Bash', { command }, repo),
+        );
+        assert.equal(result, 'fake-output\n', `${name} ${command}`);
+        assert.equal(calls.length, 1, `${name} ${command}`);
+        assert.deepEqual(
+          touched.filter(p => refusedOnText(repo, p)),
+          [],
+          command,
+        );
+      }
+    },
+  );
+});
