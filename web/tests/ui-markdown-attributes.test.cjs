@@ -2113,18 +2113,25 @@ function guarded(selector, onTheWay) {
   return names.some(name => !onTheWay.has(name));
 }
 
-/** Every selector of the four stylesheets whose subject is details, summary, sup or sub. */
-function disclosureSelectors() {
+/**
+ * Every selector of the stylesheets (by default the four in web/public, or the sheets given as
+ * { name: text }) with a compound, its subject or any other, that names details, summary, sup or
+ * sub by tag: "details > *" and "details[open] p" act on rendered Markdown through the tag as
+ * surely as "summary" does.
+ */
+function disclosureSelectors(sheets = null) {
   const found = [];
-  for (const sheet of STYLESHEETS) {
-    const { rules } = parseCss(fs.readFileSync(path.join(PUBLIC, sheet), 'utf8'));
-    for (const rule of rules) {
+  const texts =
+    sheets ??
+    Object.fromEntries(
+      STYLESHEETS.map(sheet => [sheet, fs.readFileSync(path.join(PUBLIC, sheet), 'utf8')]),
+    );
+  for (const [sheet, text] of Object.entries(texts)) {
+    for (const rule of parseCss(text).rules) {
       for (const selector of rule.selector.split(/,(?![^(]*\))/)) {
-        const subject = selector
-          .trim()
-          .split(/\s*[\s>+~]\s*(?![^(]*\))/)
-          .at(-1);
-        if (DISCLOSURE_TAG.test(subject)) found.push(`${sheet}: ${selector.trim()}`);
+        const compounds = selector.trim().split(/\s*[\s>+~]\s*(?![^(]*\))/);
+        if (compounds.some(compound => DISCLOSURE_TAG.test(compound)))
+          found.push(`${sheet}: ${selector.trim()}`);
       }
     }
   }
@@ -2149,7 +2156,7 @@ function focusable(element) {
 }
 
 describe("Feature: no rule or script of the application reaches a details, summary, sup or sub of rendered Markdown, and nothing in it takes focus but a link and a section's summary", () => {
-  it('Scenario: Given the four stylesheets, when every selector whose subject is details, summary, sup or sub is read, then each is a .markdown rule, is guarded by :where(:not(.markdown *)), or names a class or an id no element on the way to a Markdown container has, except exactly BARE_DISCLOSURE_RULES', () => {
+  it('Scenario: Given the four stylesheets, when every selector with a compound (its subject or any other) that names details, summary, sup or sub is read, then each is a .markdown rule, is guarded by :where(:not(.markdown *)), or names a class or an id no element on the way to a Markdown container has, except exactly BARE_DISCLOSURE_RULES', () => {
     const onTheWay = namesOnTheWay();
     for (const name of ['#report-markdown', '#detail-content', '.markdown', '.sk-printing'])
       assert.ok(onTheWay.has(name), `the names on the way include ${name}`);
@@ -2160,6 +2167,29 @@ describe("Feature: no rule or script of the application reaches a details, summa
     );
     const reaching = selectors.filter(entry => !guarded(entry.replace(/^[^:]+: /, ''), onTheWay));
     assert.deepEqual(reaching, BARE_DISCLOSURE_RULES);
+  });
+
+  it('Scenario: Given a scratch copy of styles.css with "details > *" and "details[open] p" added, whose subjects are not disclosure elements, when the pin above reads it, then both are reported as reaching rendered Markdown, and a .markdown or guarded rule beside them is not', () => {
+    const onTheWay = namesOnTheWay();
+    const added = ['details > *', 'details[open] p'];
+    const beside = ['.markdown details > *', 'details:where(:not(.markdown *)) p'];
+    const scratch = `${fs.readFileSync(path.join(PUBLIC, 'styles.css'), 'utf8')}\n${[
+      ...added,
+      ...beside,
+    ]
+      .map(selector => `${selector} { display: none; }`)
+      .join('\n')}\n`;
+    for (const selector of added)
+      assert.doesNotMatch(selector.split(/\s*[\s>+~]\s*/).at(-1), DISCLOSURE_TAG, selector);
+    const reaching = disclosureSelectors({ 'styles.css': scratch }).filter(
+      entry => !guarded(entry.replace(/^[^:]+: /, ''), onTheWay),
+    );
+    // The CSS reader writes a combinator without the spaces around it.
+    const compact = selector => selector.replace(/\s*([>+~])\s*/g, '$1');
+    assert.deepEqual(
+      reaching,
+      added.map(selector => `styles.css: ${compact(selector)}`),
+    );
   });
 
   it('Scenario: Given the public scripts, when every querySelector, querySelectorAll, closest and matches with a literal selector is read, then none names details, summary, sup or sub by tag alone except OWN_DISCLOSURE_LOOKUPS, each on an element its script built, and no script asks for them by getElementsByTagName', () => {
