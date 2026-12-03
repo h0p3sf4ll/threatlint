@@ -322,6 +322,37 @@ describe('Feature: Bash sort never writes a file', () => {
   );
 });
 
+describe('Feature: Bash file never writes a file', () => {
+  // file -C / --compile writes <magic file name>.mgc into the working folder, the repository.
+  it(
+    'Scenario: Given any spelling of file --compile when Bash runs then it is refused before ' +
+      'any process starts',
+    async t => {
+      const { repo } = fixture(t);
+      const commands = [
+        'file -C',
+        'file -C -m src/a.js',
+        'file -Cm src/a.js',
+        'file -bC -m src/a.js',
+        'file --compile -m src/a.js',
+        'file --comp -m src/a.js',
+        'file --co=x -m src/a.js',
+      ];
+      await assertRefusedUnstarted(repo, commands, NOT_PERMITTED);
+    },
+  );
+
+  it('Scenario: Given a C that is the value of -m, -e, -F or -P when Bash runs then file starts', async t => {
+    const { repo } = fixture(t);
+    fs.writeFileSync(path.join(repo, 'C'), '0 string x X\n');
+    for (const command of ['file -mC src/a.js', 'file -FC src/a.js', 'file -b -F C src/a.js']) {
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n', command);
+      assert.equal(calls.length, 1, command);
+    }
+  });
+});
+
 describe('Feature: Bash uniq never writes a file', () => {
   // uniq INPUT OUTPUT opens OUTPUT for writing before it reads a line; '-' as INPUT is standard
   // input, and every word after '--' is an operand, whatever it starts with.

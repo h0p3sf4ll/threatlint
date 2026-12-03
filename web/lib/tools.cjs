@@ -106,6 +106,9 @@ const PROGRAM_DENY = {
         abbreviates(arg, '--output') ||
         abbreviates(arg, '--temporary-directory'),
     ),
+  // file -C / --compile writes a compiled magic file into the working folder; -m, -e, -f, -F and
+  // -P take the rest of a cluster as their value.
+  file: rest => rest.some(arg => clusterHas(arg, 'C', 'mefFP') || abbreviates(arg, '--compile')),
   // uniq INPUT OUTPUT truncates OUTPUT before it reads; '-' names standard input or output, and
   // every word after '--' is an operand. Words that do not start with '-' count, as before.
   uniq: rest => {
