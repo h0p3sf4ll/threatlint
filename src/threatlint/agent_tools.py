@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import glob as _glob_module
+import ntpath
 import os
 import re
 import shlex
@@ -156,6 +157,7 @@ _WINDOWS_DEVICES = frozenset(
         for digit in "0123456789" + chr(0xB9) + chr(0xB2) + chr(0xB3)
     }
 )
+_WINDOWS_DEVICE_STEMS = frozenset(name[:3] for name in _WINDOWS_DEVICES)
 # Two leading separators of either kind (a share, \\?\ or \\.\), or \??\: Windows reaches the
 # network or a device as soon as anything opens such a word.
 _WINDOWS_REFUSED_START = re.compile(r"[\\/]{2}|[\\/]\?\?(?:[\\/]|$)")
@@ -163,20 +165,76 @@ _WINDOWS_DRIVE = re.compile(r"[A-Za-z]:")
 
 
 def _is_windows_device(part: str) -> bool:
+    if part[:3].upper() not in _WINDOWS_DEVICE_STEMS:
+        return False
     name = re.split(r"[.:]", part.rstrip(". "), maxsplit=1)[0]
     return name.rstrip(" ").upper() in _WINDOWS_DEVICES
+
+
+def _windows_refused(word: str) -> bool:
+    """Whether a word names a share, a namespace or a device on its text (see _windows_reading)."""
+    if _WINDOWS_REFUSED_START.match(word):
+        return True
+    parts = re.split(r"[\\/]", word[2:] if _WINDOWS_DRIVE.match(word) else word)
+    return any(_is_windows_device(part) for part in parts)
+
+
+def _trimmed_windows_names(names: list[str], last_is_name: bool) -> list[str]:
+    """Win32's trimming of names (GetFullPathNameW): the last one loses every trailing dot and
+    space, any other one a single trailing dot; "." and ".." stay."""
+    trimmed = []
+    for index, name in enumerate(names):
+        if name not in (".", "..") and index == len(names) - 1 and last_is_name:
+            name = name.rstrip(". ")
+        elif name not in (".", "..") and name.endswith(".") and not name.endswith(".."):
+            name = name[:-1]
+        trimmed.append(name)
+    return trimmed
+
+
+def _located_windows_names(names: list[str]) -> list[str]:
+    """A colon and what follows it select a stream of the object named before it: that object is
+    the one every check looks at."""
+    return [located for located in (name.split(":", 1)[0] for name in names) if located]
 
 
 def _windows_reading(repo_root: str, word: str) -> str | None:
     """How a Win32 program started in the root reads a path word, decided on its text alone and
     before any file-system call, or None when the word is refused on its text: a share or a
     namespace word reaches the network or a device when it is opened, and a reserved device name
-    opens the device. The Workbench's windowsReading (web/lib/tools.cjs) follows the same rule.
+    opens the device.
+
+    Otherwise the absolute path GetFullPathNameW makes of the word: "." and ".." applied, then the
+    names trimmed and cut at a colon; a drive-relative word is read from the root on the root's
+    drive, and from that drive's own root on another, as the started program has no folder of its
+    own there (this process may have one, which Path.exists would use). The Workbench's
+    windowsReading (web/lib/tools.cjs) follows the same rule, and both are tested against every row
+    of tests/fixtures/windows-path-words.json.
     """
-    if _WINDOWS_REFUSED_START.match(word):
+    if _windows_refused(word):
         return None
-    parts = re.split(r"[\\/]", word[2:] if _WINDOWS_DRIVE.match(word) else word)
-    return None if any(_is_windows_device(part) for part in parts) else word
+    drive = word[:2] if _WINDOWS_DRIVE.match(word) else ""
+    parts = re.split(r"[\\/]", word[len(drive) :])
+    anchored = len(parts) > 1 and parts[0] == ""
+    if anchored:
+        parts = parts[1:]
+    root_drive = repo_root[:2] if _WINDOWS_DRIVE.match(repo_root) else ""
+    if drive and (anchored or drive.upper() != root_drive.upper()):
+        base = drive + "\\"
+    elif anchored:
+        base = "".join(ntpath.splitroot(repo_root)[:2])
+    else:
+        base = repo_root
+    prefix = "".join(ntpath.splitroot(base)[:2])
+    names = [name for name in re.split(r"[\\/]", base[len(prefix) :]) if name]
+    for part in parts:
+        if part == "..":
+            if names:
+                names.pop()
+        elif part not in ("", ".", ".."):
+            names.append(part)
+    ends_in_name = not (len(parts) > 1 and parts[-1] == "")
+    return prefix + "\\".join(_located_windows_names(_trimmed_windows_names(names, ends_in_name)))
 
 
 def _path_operands(argument: str) -> list[str]:
@@ -189,12 +247,11 @@ def _path_operands(argument: str) -> list[str]:
     return [argument] + [argument[index:] for index in range(2, len(argument))]
 
 
-def _check_windows_words(repo_root: str, arguments: list[str]) -> None:
+def _check_windows_words(arguments: list[str]) -> None:
     """On Windows every word and attached value is read first, on its text alone: a share,
     namespace or device word is refused before any file-system call could open it."""
     for argument in arguments:
-        operands = (operand for operand in _path_operands(argument) if operand)
-        if any(_windows_reading(repo_root, operand) is None for operand in operands):
+        if any(_windows_refused(operand) for operand in _path_operands(argument) if operand):
             raise ValueError(_OUTSIDE)
 
 
@@ -251,11 +308,18 @@ def _check_file_list_option(program: str, argument: str) -> None:
 def _check_bash_argument(repo_root: str, argument: str) -> None:
     if argument.startswith(_BLOCKED_OPTION_PREFIXES) or argument in _BLOCKED_OPTIONS:
         raise ValueError("command not permitted — unsafe inspection option")
+    # On Windows a word is looked up in the form the started program opens, never as written.
+    form = argument
+    if _WINDOWS and not argument.startswith("-"):
+        reading = _windows_reading(repo_root, argument)
+        if reading is None:
+            raise ValueError(_OUTSIDE)
+        form = reading
     looks_like_path = (
-        "/" in argument or argument in {".", ".."} or (Path(repo_root) / argument).exists()
+        "/" in argument or argument in {".", ".."} or (Path(repo_root) / form).exists()
     )
     if not argument.startswith("-") and looks_like_path:
-        _repository_path(repo_root, argument)
+        _repository_path(repo_root, form)
 
 
 def _takes_next_argument(argument: str) -> bool:
@@ -310,7 +374,7 @@ def _validate_bash(repo_root: str, command: str) -> list[str]:
         raise ValueError("command not permitted")
     _check_bash_command(args)
     if _WINDOWS:
-        _check_windows_words(repo_root, args[1:])
+        _check_windows_words(args[1:])
     for argument in args[1:]:
         _check_symlink_following(args[0], argument)
         _check_file_list_option(args[0], argument)

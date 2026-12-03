@@ -224,15 +224,21 @@ def test_given_the_shared_word_table_when_read_for_windows_then_exactly_its_refu
 @pytest.fixture
 def recorded_file_system(monkeypatch, repo):
     """Every stat and realpath the validator makes, recorded. A call on the repository reaches
-    the real file system; any other is answered "missing" (stat) or with its own text (realpath)
-    without being made, so a share or device word never opens a connection, even on code that
-    would try. subprocess.run is a recorder too: no program starts."""
+    the real file system; any other is answered without being made: "present" (a path the test
+    adds to .present) or "missing" for stat, its own text for realpath. So a share or device word
+    never opens a connection, even on code that would try. subprocess.run is a recorder too: no
+    program starts."""
     calls = []
     started = []
+    present = set()
     stat, realpath = os.stat, os.path.realpath
     base = os.path.normcase(str(repo))
 
     def within(path):
+        # A drive-relative word is never given to GetFullPathNameW, which may look up this
+        # process's folder on that drive.
+        if re.match(r"[A-Za-z]:(?![\\/])", os.fspath(path)):
+            return False
         full = os.path.normcase(ntpath.abspath(os.fspath(path)) if WINDOWS else os.fspath(path))
         return full == base or full.startswith(base + os.sep)
 
@@ -240,6 +246,8 @@ def recorded_file_system(monkeypatch, repo):
         calls.append(os.fspath(path))
         if within(path):
             return stat(path, *args, **kwargs)
+        if os.fspath(path) in present:
+            return stat(str(repo))
         raise FileNotFoundError(2, "recorded and not made", os.fspath(path))
 
     def recorded_realpath(path, *args, **kwargs):
@@ -256,7 +264,9 @@ def recorded_file_system(monkeypatch, repo):
         monkeypatch.setattr(os.path, "realpath", recorded_realpath)
         monkeypatch.setattr(agent_tools.subprocess, "run", run)
 
-    return SimpleNamespace(install=install, calls=calls, started=started, undo=monkeypatch.undo)
+    return SimpleNamespace(
+        install=install, calls=calls, started=started, present=present, undo=monkeypatch.undo
+    )
 
 
 @pytest.mark.skipif(not WINDOWS, reason="Windows reads these words as shares and devices")
@@ -283,3 +293,52 @@ def test_given_an_ordinary_path_before_a_share_word_when_bash_runs_on_windows_th
     assert result == "Error: " + OUTSIDE_REFUSAL
     assert recorded_file_system.started == []
     assert recorded_file_system.calls == []
+
+
+def test_given_every_row_of_the_shared_word_table_when_read_for_windows_then_the_form_is_as_recorded_on_every_system():
+    assert len(WORD_TABLE["rows"]) > 100
+    for row in WORD_TABLE["rows"]:
+        expected = None if row.get("refused") else row["form"]
+        assert agent_tools._windows_reading(WORD_TABLE["root"], row["word"]) == expected, row[
+            "word"
+        ]
+
+
+@pytest.mark.parametrize(
+    ("root", "word", "form"),
+    [
+        (r"D:\work\repo", "D:x", r"D:\work\repo\x"),
+        (r"D:\work\repo", "c:x", "c:\\x"),
+        (r"D:\work\repo", r"d:..\x", r"D:\work\x"),
+        (r"\\server.invalid\share\repo", "C:x", "C:\\x"),
+        (r"\\server.invalid\share\repo", r"\x", r"\\server.invalid\share\x"),
+        ("C:/work/repo", "src/a.js", r"C:/work\repo\src\a.js"),
+    ],
+)
+def test_given_a_drive_relative_or_rooted_word_when_read_for_windows_then_it_is_read_as_the_started_program_reads_it(
+    root, word, form
+):
+    assert agent_tools._windows_reading(root, word) == form
+
+
+@pytest.mark.skipif(not WINDOWS, reason="drive-relative words exist only on Windows")
+def test_given_a_drive_relative_word_on_another_drive_when_bash_runs_on_windows_then_that_drive_root_is_looked_up(
+    repo, recorded_file_system
+):
+    # The started program has no folder of its own on Q:, so it opens Q:\secret.txt; this process
+    # may have one, which Path("Q:secret.txt").exists() would use instead.
+    recorded_file_system.present.add("Q:\\secret.txt")
+    recorded_file_system.install()
+    result = agent_tools._tool_bash(str(repo), "cat Q:secret.txt")
+    recorded_file_system.undo()
+    assert result == "Error: " + OUTSIDE_REFUSAL
+    assert recorded_file_system.started == []
+    assert "Q:\\secret.txt" in recorded_file_system.calls
+
+
+@pytest.mark.parametrize("command", ["cat 'lnk:x'", "cat 'lnk:x/outside.txt'"])
+def test_given_a_stream_on_a_junction_out_when_validated_on_windows_then_the_object_before_the_colon_is_checked(
+    repo, junction, command
+):
+    with pytest.raises(ValueError, match=OUTSIDE_REFUSAL):
+        agent_tools._validate_bash(str(repo), command)
