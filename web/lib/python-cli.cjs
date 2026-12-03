@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { superviseChild } = require('./child-lifecycle.cjs');
+const programSearch = require('./program-search.cjs');
 
 const CLI_TIMEOUT_MS = 20 * 60_000;
 
@@ -35,12 +36,12 @@ function pythonArgs(args) {
 /**
  * The absolute entries of a PYTHONPATH value. Python makes every entry absolute against the
  * child's working folder, so an empty entry (a leading, doubled or trailing separator) or a
- * relative one such as "." names that folder again, which -P cannot leave out.
+ * relative one such as "." names that folder again, which -P cannot leave out. The rule is the
+ * one program-search.cjs applies to the whole process at load, kept in that one place.
  */
 function absoluteEntries(value) {
-  return String(value || '')
-    .split(path.delimiter)
-    .filter(entry => path.isAbsolute(entry));
+  const kept = programSearch.absolutePythonPath(value);
+  return kept ? kept.split(path.delimiter) : [];
 }
 
 /** The PYTHONPATH of a Workbench Python child: the package, then the absolute entries of extra. */
