@@ -131,6 +131,23 @@ HOST_OWNED_CLOUD_COMMANDS = frozenset(
         "verify-fix",
     }
 )
+# Defect, pinned as it is today: these delegating cloud commands lack the host-owned sentence.
+# Adding it changes what a model is told, which needs the owner's sign-off. A new delegating
+# command must carry the sentence or be added here on purpose.
+KNOWN_LACKING_HOST_OWNED = frozenset(
+    {
+        "api-security-review",
+        "auth-review",
+        "cicd-audit",
+        "dependency-audit",
+        "fp-review",
+        "iac-review",
+        "secrets-scan",
+        "security-review",
+        "threat-model-deep",
+        "threat-model",
+    }
+)
 HOST_OWNED_SENTENCE = (
     "Report persistence is host-owned; the delegated agent must not write files or export reports."
 )
@@ -476,6 +493,19 @@ def test_given_the_cloud_commands_when_read_then_the_host_owned_report_set_is_ex
         if HOST_OWNED_SENTENCE in _flat((COMMANDS / f"{name}.md").read_text(encoding="utf-8"))
     }
     assert carriers == HOST_OWNED_CLOUD_COMMANDS
+
+
+def test_given_the_delegating_cloud_commands_when_read_then_only_the_known_ones_lack_host_owned():
+    delegating = {name for name, agents in CLOUD_COMMAND_AGENTS.items() if agents}
+    assert set(_cloud_commands()) == delegating
+    lacking = {
+        name
+        for name in _cloud_commands()
+        if HOST_OWNED_SENTENCE not in _flat((COMMANDS / f"{name}.md").read_text(encoding="utf-8"))
+    }
+    assert lacking == KNOWN_LACKING_HOST_OWNED
+    assert delegating - HOST_OWNED_CLOUD_COMMANDS == KNOWN_LACKING_HOST_OWNED
+    assert HOST_OWNED_CLOUD_COMMANDS.isdisjoint(KNOWN_LACKING_HOST_OWNED)
 
 
 @pytest.mark.parametrize(
