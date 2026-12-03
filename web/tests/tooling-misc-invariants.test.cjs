@@ -19,6 +19,9 @@ const VSCODE_DIR = path.join(REPO, 'ide', 'vscode');
 const EXTENSION = path.join(VSCODE_DIR, 'extension.js');
 const MODELS = path.join(VSCODE_DIR, 'models.js');
 const WEB = path.join(__dirname, '..');
+// Configured paths that name a folder, which the extension starts as they are on every platform.
+const CUSTOM_THREATLINT = path.join(os.tmpdir(), 'threatlint-tools', 'custom-threatlint');
+const CUSTOM_CLAUDE = path.join(os.tmpdir(), 'threatlint-tools', 'custom-claude');
 
 function temporary(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-tooling-misc-'));
@@ -68,6 +71,8 @@ function loadBot({ env = {}, dirname = TEAMS_DIR, stream } = {}) {
       }
     },
     '../web/lib/model-policy.cjs': { scanModel: () => 'policy-scan-model' },
+    // Inert here: its effect is on the real process (web/tests/program-search.test.cjs).
+    '../web/lib/program-search.cjs': {},
   };
   const fakeRequire = id => {
     seen.requests.push(id);
@@ -446,8 +451,8 @@ function extensionState(overrides = {}) {
     log: [],
     on: {},
     settings: {
-      executable: 'custom-threatlint',
-      claudeExecutable: 'custom-claude',
+      executable: CUSTOM_THREATLINT,
+      claudeExecutable: CUSTOM_CLAUDE,
       minimumSeverity: 'low',
       workbenchUrl: 'http://127.0.0.1:3000',
       scanOnOpen: false,
@@ -479,6 +484,24 @@ function editorFor(fileUri, file, line) {
 }
 
 const execs = state => state.log.filter(entry => entry[0] === 'exec').map(entry => entry[1]);
+
+const SEARCH_RULE = 'NoDefaultCurrentDirectoryInExePath';
+const hasSearchRule = env =>
+  Object.keys(env).some(name => name.toUpperCase() === SEARCH_RULE.toUpperCase());
+
+/**
+ * A child's options without `env`, after checking it: on Windows a copy of this process's
+ * environment that carries NoDefaultCurrentDirectoryInExePath; elsewhere none (inherited).
+ */
+function withoutChildEnv(options) {
+  const { env, ...rest } = options;
+  if (process.platform !== 'win32') assert.equal('env' in options, false);
+  else {
+    assert.notEqual(env, process.env);
+    assert.equal(hasSearchRule(env), true);
+  }
+  return rest;
+}
 const asked = state => state.log.filter(entry => entry[0] === 'ask').length;
 
 describe('Feature: VS Code extension starts CLIs without a shell', () => {
@@ -493,7 +516,7 @@ describe('Feature: VS Code extension starts CLIs without a shell', () => {
       await commands.get('threatlint.scanFile')();
 
       const [call] = execs(state);
-      assert.equal(call.file, 'custom-threatlint');
+      assert.equal(call.file, CUSTOM_THREATLINT);
       assert.deepEqual(call.args, ['guard', '--format', 'json', '--fail-on', 'none', file]);
       const options = {
         cwd: state.folder,
@@ -501,7 +524,7 @@ describe('Feature: VS Code extension starts CLIs without a shell', () => {
         timeout: 120_000,
         windowsHide: true,
       };
-      assert.deepEqual(call.options, options);
+      assert.deepEqual(withoutChildEnv(call.options), options);
     },
   );
 
@@ -514,9 +537,9 @@ describe('Feature: VS Code extension starts CLIs without a shell', () => {
       commands.get('threatlint.installInstructions')();
 
       const [call] = execs(state);
-      assert.equal(call.file, 'custom-threatlint');
+      assert.equal(call.file, CUSTOM_THREATLINT);
       assert.deepEqual(call.args, ['ide', 'install', '--target', state.folder]);
-      assert.deepEqual(call.options, { windowsHide: true });
+      assert.deepEqual(withoutChildEnv(call.options), { windowsHide: true });
     },
   );
 });
@@ -563,7 +586,7 @@ describe('Feature: VS Code explain asks before any source leaves the editor', ()
       assert.deepEqual(kinds, ['guard', 'ask', 'store', '--version', '-p', 'document']);
       assert.deepEqual(stored.get('threatlint.modelConsent'), ['claude-cli']);
       const ask = execs(state)[2];
-      assert.equal(ask.file, 'custom-claude');
+      assert.equal(ask.file, CUSTOM_CLAUDE);
       const args = [
         '-p',
         '--model',
@@ -664,6 +687,135 @@ describe('Feature: VS Code settings that choose binaries and URLs', () => {
   }
 });
 
+describe('Feature: VS Code never starts a program from the workspace folder', () => {
+  const WINDOWS_ONLY =
+    process.platform !== 'win32' &&
+    'Windows only: macOS and Linux never search the working folder for a bare program name';
+
+  /**
+   * A workspace that holds tl-probe-<random>.exe and, when `onPath`, a second folder put first on
+   * this process's PATH that holds a copy too. Nothing is started: execFile is the harness recorder.
+   */
+  function planted(t, { onPath }) {
+    const root = temporary(t);
+    const name = `tl-probe-${require('node:crypto').randomBytes(4).toString('hex')}`;
+    const workspace = path.join(root, 'workspace');
+    const tools = path.join(root, 'tools');
+    for (const folder of [workspace, tools]) fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(workspace, `${name}.exe`), '');
+    if (onPath) fs.writeFileSync(path.join(tools, `${name}.exe`), '');
+    const previous = process.env.PATH;
+    process.env.PATH = `${tools};${previous}`;
+    t.after(() => {
+      process.env.PATH = previous;
+    });
+    const state = extensionState({ folder: workspace });
+    state.settings.executable = name;
+    state.settings.claudeExecutable = name;
+    return { state, name, tools, workspace };
+  }
+
+  it(
+    'Scenario: Given a bare executable in the workspace and on PATH when a file is scanned then ' +
+      'the full PATH copy starts',
+    { skip: WINDOWS_ONLY },
+    async t => {
+      const { state, name, tools, workspace } = planted(t, { onPath: true });
+      const { commands, fileUri } = loadExtension(t, state);
+      state.editor = editorFor(fileUri, path.join(workspace, 'app.js'), 0);
+
+      await commands.get('threatlint.scanFile')();
+
+      assert.deepEqual(
+        execs(state).map(call => call.file),
+        [path.join(tools, `${name}.exe`)],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a bare executable only in the workspace when a file is scanned or ' +
+      'instructions installed then nothing starts',
+    { skip: WINDOWS_ONLY },
+    async t => {
+      const { state, workspace } = planted(t, { onPath: false });
+      const { commands, fileUri } = loadExtension(t, state);
+      state.editor = editorFor(fileUri, path.join(workspace, 'app.js'), 0);
+
+      await commands.get('threatlint.scanFile')();
+      await commands.get('threatlint.installInstructions')();
+
+      assert.deepEqual(execs(state), []);
+    },
+  );
+
+  it(
+    'Scenario: Given a bare Claude CLI name in the workspace and on PATH when a finding is ' +
+      'explained then the full PATH copy runs',
+    { skip: WINDOWS_ONLY },
+    async t => {
+      const { state, name, tools, workspace } = planted(t, { onPath: true });
+      const model = { vendor: 'claude-cli', id: 'opus', name: 'Opus (latest)' };
+      state.globalState = { 'threatlint.model': model, 'threatlint.modelConsent': ['claude-cli'] };
+      const loaded = loadExtension(t, state);
+      const file = path.join(workspace, 'app.js');
+      state.editor = editorFor(loaded.fileUri, file, 4);
+      state.reply = (_file, args) => ({ stdout: args[0] === 'guard' ? finding(file) : 'ok' });
+      await loaded.commands.get('threatlint.scanFile')();
+
+      await loaded.commands.get('threatlint.explainFinding')();
+
+      const full = path.join(tools, `${name}.exe`);
+      assert.deepEqual(
+        execs(state).map(call => [call.file, call.args[0]]),
+        [
+          [full, 'guard'],
+          [full, '--version'],
+          [full, '-p'],
+        ],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given an extension host without NoDefaultCurrentDirectoryInExePath when a file is ' +
+      'scanned, a finding explained and instructions installed then every child gets it in its own ' +
+      'environment and the host environment stays without it',
+    { skip: WINDOWS_ONLY },
+    async t => {
+      const previous = process.env[SEARCH_RULE];
+      delete process.env[SEARCH_RULE];
+      t.after(() => {
+        if (previous !== undefined) process.env[SEARCH_RULE] = previous;
+      });
+      const state = extensionState();
+      const model = { vendor: 'claude-cli', id: 'opus', name: 'Opus (latest)' };
+      state.globalState = { 'threatlint.model': model, 'threatlint.modelConsent': ['claude-cli'] };
+      const loaded = loadExtension(t, state);
+      const file = path.join(state.folder, 'app.js');
+      state.editor = editorFor(loaded.fileUri, file, 4);
+      state.reply = (_file, args) => ({ stdout: args[0] === 'guard' ? finding(file) : 'ok' });
+
+      await loaded.commands.get('threatlint.scanFile')();
+      await loaded.commands.get('threatlint.explainFinding')();
+      await loaded.commands.get('threatlint.installInstructions')();
+
+      const calls = execs(state);
+      assert.deepEqual(
+        calls.map(call => call.args[0]),
+        ['guard', '--version', '-p', 'ide'],
+      );
+      for (const call of calls) {
+        assert.equal(call.options.env?.[SEARCH_RULE], '1', call.args[0]);
+        // A plain object is case-sensitive: Windows may spell the name Path.
+        const pathName = Object.keys(call.options.env).find(name => name.toUpperCase() === 'PATH');
+        assert.equal(call.options.env[pathName], process.env.PATH, call.args[0]);
+      }
+      assert.equal(hasSearchRule(process.env), false);
+    },
+  );
+});
+
 describe('Feature: VS Code runs no program in an untrusted workspace', () => {
   // Restricted Mode activates the extension, and Windows looks for a bare program name such as
   // "threatlint" in the workspace folder before PATH, so nothing may be started until trusted.
@@ -762,7 +914,7 @@ describe('Feature: VS Code runs no program in an untrusted workspace', () => {
 
       const calls = execs(state);
       assert.equal(calls.length, 1);
-      assert.equal(calls[0].file, 'custom-threatlint');
+      assert.equal(calls[0].file, CUSTOM_THREATLINT);
       assert.deepEqual(calls[0].args.slice(-1), [file]);
     },
   );
@@ -899,14 +1051,21 @@ describe('Feature: desktop staleness covers everything the desktop build ships',
       const script = path.join(web, 'scripts', 'desktop-sync.cjs');
       fs.mkdirSync(path.dirname(script), { recursive: true });
       fs.copyFileSync(path.join(WEB, 'scripts', 'desktop-sync.cjs'), script);
-      for (const entry of entries) {
-        fs.mkdirSync(path.dirname(target(entry)), { recursive: true });
-        fs.writeFileSync(target(entry), 'v1');
-      }
+      // desktop-sync.cjs loads it first, like every entry point (tests/program-search.test.cjs).
+      // The script loads before the tree holds a package.json, whose bytes here are not JSON.
+      fs.mkdirSync(path.join(web, 'lib'), { recursive: true });
+      fs.copyFileSync(
+        path.join(WEB, 'lib', 'program-search.cjs'),
+        path.join(web, 'lib', 'program-search.cjs'),
+      );
       t.after(() => {
         delete require.cache[script];
       });
       const { fingerprint } = require(script);
+      for (const entry of entries) {
+        fs.mkdirSync(path.dirname(target(entry)), { recursive: true });
+        fs.writeFileSync(target(entry), 'v1');
+      }
       const before = fingerprint();
 
       assert.ok(entries.includes('examples'));

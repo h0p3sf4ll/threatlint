@@ -23,6 +23,10 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 
+# Windows: start programs from PATH only, never from the current folder (docs/development.md).
+if os.name == "nt":
+    os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
+
 SEVERITY_RANK = {"CRITICAL": 5, "HIGH": 4, "MEDIUM": 3, "LOW": 2, "INFO": 1}
 
 SEVERITY_COLORS = {

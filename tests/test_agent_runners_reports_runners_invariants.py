@@ -13,6 +13,7 @@ import io
 import json
 import pathlib
 import re
+import sys
 import tempfile
 import types
 
@@ -415,7 +416,9 @@ def test_given_github_tokens_when_child_envs_are_built_then_only_copilot_keeps_t
     assert copilot["COPILOT_ALLOW_ALL"] == "false"
     assert copilot["COPILOT_ASSISTED_APPROVAL"] == "false"
     assert copilot["COPILOT_AUTO_UPDATE"] == "false"
-    assert codex == {"PATH": "/usr/bin"}
+    # On Windows the allow-list env also keeps the program-search variable (kernel/program_search.py).
+    windows = {"NoDefaultCurrentDirectoryInExePath": "1"} if sys.platform == "win32" else {}
+    assert codex == {"PATH": "/usr/bin", **windows}
 
 
 class _ClaudeProcess:

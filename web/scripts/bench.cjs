@@ -15,6 +15,9 @@
  * The server hot-path entries (rbac-*, intel-overview*, agent-tools-*) live in web/scripts/bench-hot-paths.cjs;
  * their baseline on unchanged code is benchmarks/baseline-2026-11-30-win32-node-hot-paths.json.
  */
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('../lib/program-search.cjs');
+
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');

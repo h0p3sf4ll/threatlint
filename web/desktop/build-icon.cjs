@@ -1,5 +1,8 @@
 'use strict';
 /** Generate reproducible PNG/ICNS/ICO build assets without network access or native tools. */
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('../lib/program-search.cjs');
+
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');

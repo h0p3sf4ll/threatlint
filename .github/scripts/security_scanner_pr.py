@@ -12,6 +12,10 @@ import re
 import subprocess
 from pathlib import Path
 
+# Windows: start programs from PATH only, never from the current folder (docs/development.md).
+if os.name == "nt":
+    os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
+
 
 def github_api(endpoint, *, method="GET", payload=None):
     args = ["gh", "api", "--method", method, endpoint]

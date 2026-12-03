@@ -45,6 +45,7 @@ const KERNEL_LEAVES = Object.freeze([
   'lib/child-lifecycle.cjs',
   'lib/concurrency.cjs',
   'lib/http.cjs',
+  'lib/program-search.cjs',
   'lib/prompt-cache.cjs',
 ]);
 /** Packages that tie code to HTTP, WebSocket, MCP or Auth0: entry and transport modules only. */

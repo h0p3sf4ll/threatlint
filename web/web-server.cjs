@@ -1,5 +1,8 @@
 'use strict';
 
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('./lib/program-search.cjs');
+
 const express = require('express');
 const http = require('node:http');
 const { createAuth } = require('./lib/web-auth.cjs');

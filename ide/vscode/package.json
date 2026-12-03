@@ -9,7 +9,7 @@
   "categories": ["Linters", "Other"],
   "keywords": ["security", "appsec", "sast", "ai", "copilot", "secure-by-default"],
   "main": "./extension.js",
-  "scripts": { "test": "node --test test/models.test.js" },
+  "scripts": { "test": "node --test test/models.test.js test/program.test.js" },
   "activationEvents": ["onStartupFinished"],
   "capabilities": {
     "untrustedWorkspaces": {

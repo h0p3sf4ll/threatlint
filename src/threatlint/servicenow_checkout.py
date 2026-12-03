@@ -15,6 +15,7 @@ import urllib.request
 
 from threatlint import tls
 from threatlint.kernel import transport
+from threatlint.kernel.program_search import find_program
 
 _ADO_ORG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,49}")
 _ADO_NAME = re.compile(r"[^/\\:*?\"<>|#%&\x00-\x1f]{1,64}")
@@ -144,7 +145,7 @@ def checkout_failure(stderr, target):
 
 
 def run_tool(name: str, args: list[str], timeout: int = 60) -> str:
-    executable = shutil.which(name)
+    executable = find_program(name, shutil.which)
     if not executable:
         return ""
     try:
@@ -327,7 +328,7 @@ def checkout_repository(
     """Try a bounded full clone, then the provider-appropriate narrow fallback."""
     if os.path.exists(directory) and os.listdir(directory):
         raise error_type(f"Checkout directory is not empty: {directory}")
-    git = shutil.which("git")
+    git = find_program("git", shutil.which)
     if not git:
         raise error_type("git is required to check out the AVIT repository")
     command = [

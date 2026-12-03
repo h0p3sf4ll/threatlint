@@ -8,6 +8,7 @@ import shutil
 import subprocess
 
 from threatlint import parameter_store, tls
+from threatlint.kernel.program_search import find_program
 
 
 def client_parameters() -> tuple[str, str]:
@@ -46,7 +47,7 @@ def read_parameter_store(profile, *, client_parameters, access_help, region, tim
             parameter_store.validate_reference(name, profile, region)
     except parameter_store.ParameterStoreError as exc:
         raise error_type(str(exc)) from None
-    aws = shutil.which("aws")
+    aws = find_program("aws", shutil.which)
     if not aws:
         raise error_type(
             "The AWS CLI v2 was not found on PATH, so Parameter Store cannot be read.\n"

@@ -30,6 +30,10 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+# Windows: start programs from PATH only, never from the current folder (docs/development.md).
+if os.name == "nt":
+    os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
+
 SCHEMA = "threatlint.bench/v1"
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RUNS = 5

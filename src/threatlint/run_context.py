@@ -18,6 +18,7 @@ from .installation import _AGENTS_SRC, _CLAUDE_DIR
 from .servicenow import ServiceNowError, collect_avits, requested_avits
 from .skills import findings_context, findings_text
 from .terminal import _bold, _red
+from threatlint.kernel.program_search import find_program
 
 
 _MODE_TO_AGENT: dict[str, str] = {
@@ -101,7 +102,7 @@ _SEMGREP_INSTALL = (
 
 def _semgrep_version() -> str | None:
     """Installed Semgrep version, or None when the CLI is unavailable."""
-    executable = shutil.which("semgrep")
+    executable = find_program("semgrep", shutil.which)
     if not executable:
         return None
     try:

@@ -22,6 +22,9 @@
 // file, a changed file mode, and every changed path that is not .js, .cjs or .mjs.
 // The command exits 1 when any path fails and 2 on a usage error.
 
+// Before anything can start a program: on Windows, search PATH only, never a working folder.
+require('../lib/program-search.cjs');
+
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');

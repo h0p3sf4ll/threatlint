@@ -204,9 +204,10 @@ def _checkout_commit(target: dict, directory: str, commit: str) -> bool:
     """Detach at the recorded commit when it is reachable (fetching just that commit once); warn and keep the branch otherwise."""
     import re  # noqa: PLC0415
     import shutil  # noqa: PLC0415
+    from threatlint.kernel.program_search import find_program  # noqa: PLC0415
     import subprocess  # noqa: PLC0415
 
-    git = shutil.which("git")
+    git = find_program("git", shutil.which)
     if (
         not git
         or not re.fullmatch(r"[0-9a-fA-F]{7,40}", commit)

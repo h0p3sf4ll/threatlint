@@ -22,6 +22,7 @@ from pathlib import Path
 
 from . import bitbucket_login, tls
 from .kernel import transport
+from .kernel.program_search import with_program_search
 from .scm import bitbucket as bitbucket_scm
 from .scm.spec import setup_instruction
 from .avit_pr import (
@@ -376,6 +377,7 @@ def _commit_and_push(
         )
         for index, (key, value) in enumerate(settings):
             env[f"GIT_CONFIG_KEY_{index}"], env[f"GIT_CONFIG_VALUE_{index}"] = key, value
+        env = with_program_search(env)
         try:
             result = subprocess.run(
                 [

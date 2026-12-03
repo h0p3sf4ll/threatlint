@@ -21,6 +21,7 @@ from threatlint.assurance.sast import _severity
 
 from .normalize import finding, MAX_FINDINGS
 from .snapshot import ScannerError
+from threatlint.kernel.program_search import find_program
 
 
 class EngineUnavailable(ScannerError):
@@ -315,7 +316,7 @@ def _run_semgrep(root: str, profile: dict | None = None):
     environment.update(SEMGREP_SEND_METRICS="off", SEMGREP_ENABLE_VERSION_CHECK="0")
     completed = _run(
         [
-            shutil.which("semgrep") or "semgrep",
+            find_program("semgrep", shutil.which) or "semgrep",
             "scan",
             *flags,
             "--config",
@@ -355,7 +356,7 @@ def _run_trivy(root: str, profile: dict | None = None):
         ignore.write_text(json.dumps(policy), encoding="utf-8")
         completed = _run(
             [
-                shutil.which("trivy") or "trivy",
+                find_program("trivy", shutil.which) or "trivy",
                 "fs",
                 "--config",
                 str(config),
@@ -374,7 +375,9 @@ def _run_trivy(root: str, profile: dict | None = None):
         version = "{}"
         try:
             metadata = _run(
-                [shutil.which("trivy") or "trivy", "version", "--format", "json"], root, environment
+                [find_program("trivy", shutil.which) or "trivy", "version", "--format", "json"],
+                root,
+                environment,
             )
             if metadata.returncode == 0:
                 version = metadata.stdout
@@ -559,7 +562,7 @@ def external_scans(
                 statuses.append(status)
                 continue
             status.update(fields)
-        if not which(spec.executable):
+        if not find_program(spec.executable, which):
             status.update(
                 status="unavailable",
                 detail=f"{spec.executable} is not installed; its detection coverage was not evaluated.{spec.install_hint}",

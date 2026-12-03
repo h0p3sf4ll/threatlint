@@ -32,6 +32,7 @@ import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from threatlint.kernel.program_search import find_program
 
 READ_ONLY_TOOLS = ("Read", "Grep", "Glob")
 STRIPPED_ENV = (
@@ -78,7 +79,7 @@ class LoginStatus:
 def executable() -> str | None:
     """The ``claude`` CLI: PATH first, then the installer's usual locations."""
     home = Path.home()
-    return shutil.which("claude") or next(
+    return find_program("claude", shutil.which) or next(
         (
             str(path)
             for path in (

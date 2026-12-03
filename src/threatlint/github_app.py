@@ -61,6 +61,7 @@ from threatlint.github_app_config import (
     write_config,
 )
 from threatlint.github_app_cli import PERMISSIONS_HELP, _ask, add_github_parser, cmd_github, login
+from threatlint.kernel.program_search import find_program
 
 TOKEN_ENV_NAMES = ("GH_TOKEN", "GITHUB_TOKEN")
 REFRESH_MARGIN_S = 300
@@ -77,7 +78,7 @@ def configured() -> bool:
 
 
 def _openssl() -> str:
-    for candidate in ("/usr/bin/openssl", shutil.which("openssl") or ""):
+    for candidate in ("/usr/bin/openssl", find_program("openssl", shutil.which) or ""):
         if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return candidate
     raise GitHubAppError("The `openssl` command is required to sign the GitHub App JWT")
@@ -249,7 +250,7 @@ def clear_cache() -> None:
 
 
 def _gh_cli_token() -> str:
-    executable = shutil.which("gh")
+    executable = find_program("gh", shutil.which)
     if not executable:
         return ""
     try:
@@ -295,7 +296,7 @@ def source() -> str:
     for name in TOKEN_ENV_NAMES:
         if os.environ.get(name):
             return name
-    return "gh auth token" if shutil.which("gh") else ""
+    return "gh auth token" if find_program("gh", shutil.which) else ""
 
 
 def installation_repositories(

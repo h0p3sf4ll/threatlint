@@ -8,6 +8,10 @@ import re
 import subprocess
 from pathlib import Path
 
+# Windows: start programs from PATH only, never from the current folder (docs/development.md).
+if os.name == "nt":
+    os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
+
 
 def run(args, *, cwd, env=None):
     result = subprocess.run(

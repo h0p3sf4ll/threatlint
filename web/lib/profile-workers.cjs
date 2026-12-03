@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const http = require('node:http');
 const { fork, spawn, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
+const { withProgramSearch } = require('./program-search.cjs');
 const exec = promisify(execFile);
 const ENTRY = path.join(__dirname, '../profile-worker.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -145,7 +146,7 @@ function profileEnvironment(directory, parent = process.env) {
   ]) {
     if (parent[key]) env[key] = parent[key];
   }
-  return {
+  return withProgramSearch({
     ...env,
     HOME: directory,
     USERPROFILE: directory,
@@ -169,7 +170,7 @@ function profileEnvironment(directory, parent = process.env) {
     GIT_CONFIG_NOSYSTEM: '1',
     THREATLINT_PROFILE_WORKER: '1',
     PORT: '0',
-  };
+  });
 }
 
 function containerArguments({ name, network, volume, image }) {

@@ -18,6 +18,10 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 
+# Windows: start programs from PATH only, never from the current folder (docs/development.md).
+if os.name == "nt":
+    os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
+
 
 # threatlint_chat.py locates the latest report comment on a PR by this hidden marker.
 REPORT_MARKER = "<!-- threatlint:report -->"

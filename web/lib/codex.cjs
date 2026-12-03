@@ -10,6 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
 const { superviseChild } = require('./child-lifecycle.cjs');
+const { withProgramSearch } = require('./program-search.cjs');
 
 const STATUS_TIMEOUT_MS = 15_000;
 const RUN_TIMEOUT_MS = Number(process.env.THREATLINT_CODEX_TIMEOUT_MS) || 60 * 60_000;
@@ -82,9 +83,11 @@ function executable({
 }
 
 function childEnv(env = process.env) {
-  return Object.fromEntries(
-    Object.entries(env).filter(
-      ([name, value]) => CHILD_ENV_NAMES.has(name) && typeof value === 'string',
+  return withProgramSearch(
+    Object.fromEntries(
+      Object.entries(env).filter(
+        ([name, value]) => CHILD_ENV_NAMES.has(name) && typeof value === 'string',
+      ),
     ),
   );
 }
