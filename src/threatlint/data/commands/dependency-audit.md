@@ -12,7 +12,7 @@ The agent will:
 3. Produce a Dependency Inventory table
 4. Report findings with package name, manifest location, attack vector, and specific remediation steps
 
-After the agent completes, save the report as a PDF.
+After the agent completes, save the report as a PDF. Report persistence is host-owned; the delegated agent must not write files or export reports.
 
 ## Output
 

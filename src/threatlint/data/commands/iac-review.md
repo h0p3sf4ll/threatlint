@@ -12,7 +12,7 @@ The agent will:
 3. Construct an IaC Inventory and Prioritized Remediation Roadmap
 4. Produce a report with resource name, misconfiguration detail, blast radius, and exact attribute to change
 
-After the agent completes, save the report as a PDF.
+After the agent completes, save the report as a PDF. Report persistence is host-owned; the delegated agent must not write files or export reports.
 
 ## Output
 

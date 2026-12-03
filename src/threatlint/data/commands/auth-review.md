@@ -13,7 +13,7 @@ The agent will:
 4. Produce a Coverage Matrix and Privilege Escalation Path map
 5. Report findings with component, file location, exploit path, and specific library/API remediation
 
-After the agent completes, save the report as a PDF.
+After the agent completes, save the report as a PDF. Report persistence is host-owned; the delegated agent must not write files or export reports.
 
 ## Output
 

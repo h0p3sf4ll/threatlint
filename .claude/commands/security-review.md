@@ -26,6 +26,8 @@ Tell the agent:
 
 ## Output: Save as PDF
 
+Report persistence is host-owned; the delegated agent must not write files or export reports.
+
 After the agent delivers its report, save the full report as a PDF:
 
 1. **Output directory**: the root of the current git repository (`git rev-parse --show-toplevel`). Fall back to the current working directory if not in a git repo.

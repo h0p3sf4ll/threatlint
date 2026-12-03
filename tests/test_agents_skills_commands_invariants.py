@@ -115,39 +115,35 @@ CLOUD_COMMAND_AGENTS = {
 HOST_OWNED_CLOUD_COMMANDS = frozenset(
     {
         "ai-security-review",
+        "api-security-review",
         "attack-tree",
+        "auth-review",
         "business-logic-review",
         "chain-findings",
+        "cicd-audit",
         "client-security-review",
         "compliance-check",
         "crypto-review",
+        "dependency-audit",
         "detect-xshell",
+        "fp-review",
+        "iac-review",
         "privacy-review",
         "red-team",
         "runtime-review",
+        "secrets-scan",
         "secure-codegen-review",
+        "security-review",
         "security-test-plan",
         "threat-delta",
+        "threat-model-deep",
+        "threat-model",
         "verify-fix",
     }
 )
-# Defect, pinned as it is today: these delegating cloud commands lack the host-owned sentence.
-# Adding it changes what a model is told, which needs the owner's sign-off. A new delegating
-# command must carry the sentence or be added here on purpose.
-KNOWN_LACKING_HOST_OWNED = frozenset(
-    {
-        "api-security-review",
-        "auth-review",
-        "cicd-audit",
-        "dependency-audit",
-        "fp-review",
-        "iac-review",
-        "secrets-scan",
-        "security-review",
-        "threat-model-deep",
-        "threat-model",
-    }
-)
+# No delegating cloud command lacks the host-owned sentence (sign-off item RN-01). A new
+# delegating command must carry the sentence or be added here on purpose.
+KNOWN_LACKING_HOST_OWNED = frozenset()
 HOST_OWNED_SENTENCE = (
     "Report persistence is host-owned; the delegated agent must not write files or export reports."
 )

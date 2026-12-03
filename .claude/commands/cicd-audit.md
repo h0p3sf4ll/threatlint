@@ -12,7 +12,7 @@ The agent will:
 3. Produce a Secret Exposure Map and Action Provenance Audit table
 4. Report findings with workflow file, trigger, attack path, and exact YAML fix
 
-After the agent completes, save the report as a PDF.
+After the agent completes, save the report as a PDF. Report persistence is host-owned; the delegated agent must not write files or export reports.
 
 ## Output
 

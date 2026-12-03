@@ -12,7 +12,7 @@ The agent will:
 3. Assess each finding's production risk and service impact
 4. Produce a report with rotation and removal steps for each finding
 
-After the agent completes, save the report as a PDF.
+After the agent completes, save the report as a PDF. Report persistence is host-owned; the delegated agent must not write files or export reports.
 
 ## Output
 

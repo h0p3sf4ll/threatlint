@@ -62,6 +62,8 @@ Do not modify the workspace.
 
 ## Output: Save as PDF
 
+Report persistence is host-owned; the delegated agent must not write files or export reports.
+
 After the agent delivers its report, save the full report as a PDF:
 
 1. **Determine the output directory.**

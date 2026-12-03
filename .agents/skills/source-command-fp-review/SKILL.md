@@ -65,6 +65,8 @@ The agent must keep the workspace read-only and label unrun validation
 **NOT RUN**. For a false positive, require the original Semgrep rule before
 claiming an exact tuned patch; never invent a rule or a passing test result.
 
+Report persistence is host-owned; the delegated agent must not write files or export reports.
+
 Save a findings-file report as a PDF in the repository root, or the
 current directory when there is no repository. Use the filename
 `<repo-name>-<branch>-fp-review-YYYY-MM-DD.pdf` and the bundled

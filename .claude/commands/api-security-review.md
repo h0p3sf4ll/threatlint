@@ -12,7 +12,7 @@ The agent will:
 3. Produce an API Endpoint Inventory and OWASP API Top 10 Coverage Matrix
 4. Report findings with endpoint, handler file location, exploit path, and framework-specific remediation
 
-After the agent completes, save the report as a PDF.
+After the agent completes, save the report as a PDF. Report persistence is host-owned; the delegated agent must not write files or export reports.
 
 ## Output
 
