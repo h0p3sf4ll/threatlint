@@ -93,10 +93,22 @@ def test_given_a_stream_still_arriving_after_599_seconds_when_read_then_the_repo
     assert _run(monkeypatch, 599) == ("Report.", [600])
 
 
-def test_given_a_stream_still_arriving_after_601_seconds_when_read_then_it_is_refused(
+def test_given_a_stream_still_arriving_after_601_seconds_when_read_then_the_report_is_kept(
     monkeypatch,
 ):
-    assert _run(monkeypatch, 601) == (f"ERROR: {LIMIT_MESSAGE}", [600])
+    assert _run(monkeypatch, 601) == ("Report.", [600])
+
+
+def test_given_a_stream_still_arriving_after_3599_seconds_when_read_then_the_report_is_kept(
+    monkeypatch,
+):
+    assert _run(monkeypatch, 3599) == ("Report.", [600])
+
+
+def test_given_a_stream_still_arriving_after_3601_seconds_when_read_then_it_is_refused(
+    monkeypatch,
+):
+    assert _run(monkeypatch, 3601) == (f"ERROR: {LIMIT_MESSAGE}", [600])
 
 
 def test_given_a_stream_larger_than_the_byte_cap_when_read_then_it_is_refused_with_the_same_text(

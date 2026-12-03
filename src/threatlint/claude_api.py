@@ -22,6 +22,9 @@ ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
 _MAX_AGENT_ITERATIONS = 80
 _MAX_OUTPUT_TOKENS = 16000
 _MODEL_REQUEST_TIMEOUT_S = 600
+# One turn's stream, first byte to last. The socket timeout above ends a silent peer; this ends
+# one that keeps sending.
+_MAX_STREAM_SECONDS = 3600
 _MAX_STREAM_BYTES = 32 * 1024 * 1024
 _MAX_EVENT_CHARS = 2 * 1024 * 1024
 _MAX_CONTENT_BLOCKS = 1000
@@ -59,7 +62,7 @@ def _events(chunks: Iterable[bytes]):
     try:
         for raw in chunks:
             total += len(raw)
-            if total > _MAX_STREAM_BYTES or time.monotonic() - started > _MODEL_REQUEST_TIMEOUT_S:
+            if total > _MAX_STREAM_BYTES or time.monotonic() - started > _MAX_STREAM_SECONDS:
                 raise MessagesError("Model stream exceeded the response limit.")
             buffer += decoder.decode(raw)
             while "\n" in buffer:
