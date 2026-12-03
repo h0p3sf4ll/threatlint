@@ -586,6 +586,12 @@ const NO_PROGRAM = '/dev/null/|';
 const GIT_CONFIG_TABLE = Object.freeze([
   // No hook runs: git diff runs .git/hooks/post-index-change whenever it rewrites a stale index.
   ['core.hooksPath', NO_PROGRAM],
+  // No signature program: git log --show-signature and the %G placeholders verify a signed commit
+  // or tag with the program these keys name.
+  ['gpg.program', NO_PROGRAM],
+  ['gpg.openpgp.program', NO_PROGRAM],
+  ['gpg.x509.program', NO_PROGRAM],
+  ['gpg.ssh.program', NO_PROGRAM],
 ]);
 const GIT_TABLE_VARIABLES = Object.freeze({});
 

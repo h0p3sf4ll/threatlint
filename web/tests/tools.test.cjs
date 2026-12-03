@@ -322,3 +322,293 @@ describe('Feature: every git the tools start keeps its argument list and its env
     },
   );
 });
+
+/*
+ * The git table, proven with real git (tests/test_agent_runners_reports_tools_invariants.py proves
+ * the same rows for the command line). Each case builds a scratch repository in the test's own
+ * temporary folder whose configuration or git directory names a marker script (a made-up file
+ * there whose only effect is to write a marker file there) or a made-up outside file, then runs the
+ * Bash tool's own start of git. Without the rows that close the case git starts the marker or
+ * prints what the outside file holds; with any one of those rows it does not. The process guard
+ * gives every git core.hooksPath=/dev/null and log.showSignature=false after the call's entries,
+ * so those two rows are proven in the command line suite only.
+ */
+const childProcess = require('node:child_process');
+const crypto = require('node:crypto');
+const { promisify } = require('node:util');
+const zlib = require('node:zlib');
+
+const WINDOWS = process.platform === 'win32';
+
+/** env without the named table rows and variables, the pairs that stay numbered again. */
+function withoutRows(env, dropRows, dropVariables) {
+  const rest = { ...env };
+  const kept = [];
+  for (let index = 0; index < Number(env.GIT_CONFIG_COUNT ?? 0); index++) {
+    const key = env[`GIT_CONFIG_KEY_${index}`];
+    const value = env[`GIT_CONFIG_VALUE_${index}`];
+    delete rest[`GIT_CONFIG_KEY_${index}`];
+    delete rest[`GIT_CONFIG_VALUE_${index}`];
+    if (!dropRows.includes(key)) kept.push([key, value]);
+  }
+  for (const name of dropVariables) delete rest[name];
+  kept.forEach(([key, value], index) => {
+    rest[`GIT_CONFIG_KEY_${index}`] = key;
+    rest[`GIT_CONFIG_VALUE_${index}`] = value;
+  });
+  rest.GIT_CONFIG_COUNT = String(kept.length);
+  return rest;
+}
+
+/** A private copy of tools.cjs that starts real git, with the named rows and variables taken out. */
+function loadToolsWithout(dropRows = [], dropVariables = []) {
+  const modulePath = require.resolve('../lib/tools.cjs');
+  const original = childProcess.execFile;
+  const started = promisify(original);
+  const wrapper = (...args) => original(...args);
+  wrapper[promisify.custom] = (file, args, options) =>
+    started(
+      file,
+      args,
+      file === 'git'
+        ? { ...options, env: withoutRows(options.env, dropRows, dropVariables) }
+        : options,
+    );
+  delete require.cache[modulePath];
+  childProcess.execFile = wrapper;
+  try {
+    return require(modulePath);
+  } finally {
+    childProcess.execFile = original;
+    delete require.cache[modulePath];
+  }
+}
+
+function gitVersion() {
+  const found = /(\d+)\.(\d+)/.exec(
+    childProcess.execFileSync('git', ['--version'], { encoding: 'utf8', windowsHide: true }),
+  );
+  return found ? [Number(found[1]), Number(found[2])] : [0, 0];
+}
+
+const below = ([major, minor], [needMajor, needMinor]) =>
+  major < needMajor || (major === needMajor && minor < needMinor);
+
+/** A temporary folder with marker scripts, made-up outside files and scratch repositories. */
+class Scratch {
+  constructor(folder) {
+    this.folder = folder;
+    fs.mkdirSync(path.join(folder, 'markers'), { recursive: true });
+    this.env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Scratch Author',
+      GIT_AUTHOR_EMAIL: 'author@scratch.invalid',
+      GIT_COMMITTER_NAME: 'Scratch Author',
+      GIT_COMMITTER_EMAIL: 'author@scratch.invalid',
+      GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z',
+      GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z',
+    };
+  }
+
+  /** A path as git and a POSIX shell read it on every system: forward slashes. */
+  static text(file) {
+    return String(file).split(path.sep).join('/');
+  }
+
+  git(cwd, ...args) {
+    return childProcess
+      .execFileSync('git', args, { cwd, env: this.env, encoding: 'utf8', windowsHide: true })
+      .trim();
+  }
+
+  write(file, text) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+    return file;
+  }
+
+  append(file, text) {
+    fs.appendFileSync(file, text);
+  }
+
+  /** A marker script at file whose whole effect is to write markers/<name>. */
+  markerAt(file, name) {
+    const marker = Scratch.text(path.join(this.folder, 'markers', name));
+    this.write(file, `#!/bin/sh\necho "$0 $*" >> "${marker}"\n`);
+    fs.chmodSync(file, 0o755);
+    return Scratch.text(file);
+  }
+
+  marker(name) {
+    return this.markerAt(path.join(this.folder, 'bin', `tlmark-${name}`), name);
+  }
+
+  markers() {
+    return fs.readdirSync(path.join(this.folder, 'markers')).sort();
+  }
+
+  /** A repository with two committed files and a clean work tree. */
+  repo(name) {
+    const root = path.join(this.folder, name);
+    fs.mkdirSync(root);
+    this.git(root, 'init', '-q', '-b', 'main');
+    this.write(path.join(root, 'a.txt'), 'alpha one\n');
+    this.write(path.join(root, 'b.txt'), 'beta one\n');
+    this.git(root, 'add', '-A');
+    this.git(root, 'commit', '-q', '-m', 'base');
+    return root;
+  }
+
+  /** Writes one loose object by hand, as git hash-object -w would, and returns its id. */
+  loose(gitDir, kind, body) {
+    const data = Buffer.concat([Buffer.from(`${kind} ${body.length}\0`), body]);
+    const oid = crypto.createHash('sha1').update(data).digest('hex');
+    this.write(path.join(gitDir, 'objects', oid.slice(0, 2), oid.slice(2)), zlib.deflateSync(data));
+    return oid;
+  }
+}
+
+// What shows that git acted: a marker it started.
+const startsMarker = name => scratch => scratch.markers().includes(name);
+
+// The armour lines of a signature block git verifies with each signature program; the signature
+// itself is made up, so no signing program runs to make it.
+const SIGNATURES = {
+  openpgp: ['-----BEGIN PGP SIGNATURE-----', '-----END PGP SIGNATURE-----'],
+  x509: ['-----BEGIN SIGNED MESSAGE-----', '-----END SIGNED MESSAGE-----'],
+  ssh: ['-----BEGIN SSH SIGNATURE-----', '-----END SSH SIGNATURE-----'],
+};
+// gpg.program and gpg.openpgp.program set the same program, the one read last winning, so either
+// row alone stops a hostile value of either key.
+const OPENPGP_ROWS = ['gpg.program', 'gpg.openpgp.program'];
+
+/** A repository whose HEAD is a commit with a made-up signature of that kind, written by hand. */
+function signedRepo(scratch, name, kind) {
+  const root = scratch.repo(name);
+  const [begin, end] = SIGNATURES[kind];
+  const tree = scratch.git(root, 'rev-parse', 'HEAD^{tree}');
+  const parent = scratch.git(root, 'rev-parse', 'HEAD');
+  const who = 'Scratch Author <author@scratch.invalid> 1767225600 +0000';
+  const body =
+    `tree ${tree}\nparent ${parent}\nauthor ${who}\ncommitter ${who}\n` +
+    `gpgsig ${begin}\n \n made-up-signature-bytes\n ${end}\n\nsigned\n`;
+  const commit = scratch.loose(path.join(root, '.git'), 'commit', Buffer.from(body));
+  scratch.write(path.join(root, '.git', 'refs', 'heads', 'main'), `${commit}\n`);
+  return root;
+}
+
+function signatureCase(key, kind) {
+  const [name, subsection] = key.split('.').length === 3 ? key.split('.') : ['gpg', ''];
+  return {
+    id: `${key} in the repository and a signed commit, with git log --format=%G?`,
+    rows: kind === 'openpgp' ? OPENPGP_ROWS : [key],
+    since: kind === 'ssh' ? [2, 34] : [2, 31],
+    build: scratch => {
+      const root = signedRepo(scratch, 'signed', kind);
+      const header = subsection ? `[${name} "${subsection}"]` : `[${name}]`;
+      const config = path.join(root, '.git', 'config');
+      scratch.append(config, `${header}\n\tprogram = ${scratch.marker('gpg')}\n`);
+      if (kind === 'ssh') {
+        // git asks the ssh program only once an allowed-signers file is configured.
+        const signers = scratch.write(path.join(scratch.folder, 'allowed-signers'), 'a@b x AAAA\n');
+        scratch.append(config, `[gpg "ssh"]\n\tallowedSignersFile = ${Scratch.text(signers)}\n`);
+      }
+      return { root, command: "git log '--format=%G?'", acted: startsMarker('gpg') };
+    },
+  };
+}
+
+const CASES = [
+  signatureCase('gpg.program', 'openpgp'),
+  signatureCase('gpg.openpgp.program', 'openpgp'),
+  signatureCase('gpg.x509.program', 'x509'),
+  signatureCase('gpg.ssh.program', 'ssh'),
+];
+
+describe('Feature: the git the tools start runs no program and reads no outside file that the reviewed repository names', () => {
+  const version = gitVersion();
+
+  for (const testCase of CASES) {
+    it(`Scenario: Given ${testCase.id} when the Bash tool starts git then git acts without the rows of the case, and each row alone stops it`, async t => {
+      if (testCase.windowsOnly && !WINDOWS) return t.skip(testCase.windowsOnly);
+      const since = testCase.since ?? [2, 31];
+      if (below(version, since)) return t.skip(`the case needs git ${since.join('.')} or later`);
+      const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-git-table-')));
+      t.after(() =>
+        fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
+      );
+      let runs = 0;
+      // A fresh scratch folder for every run: a run can change the repository.
+      const acted = async (dropRows, dropVariables) => {
+        const scratch = new Scratch(path.join(top, `run${runs++}`));
+        const built = testCase.build(scratch);
+        const tools = loadToolsWithout(dropRows, dropVariables);
+        const output = await tools.executeTool('Bash', { command: built.command }, built.root);
+        return built.acted(scratch, output);
+      };
+      const rows = testCase.rows ?? [];
+      const variables = testCase.variables ?? [];
+      assert.equal(await acted(rows, variables), true, 'without the rows of the case git acts');
+      for (const row of rows) {
+        const others = rows.filter(other => other !== row);
+        assert.equal(await acted(others, variables), false, `${row} alone stops it`);
+      }
+      for (const variable of variables) {
+        const others = variables.filter(other => other !== variable);
+        assert.equal(await acted(rows, others), false, `${variable} alone stops it`);
+      }
+      assert.equal(await acted([], []), false, 'the whole table stops it');
+    });
+  }
+
+  it('Scenario: Given a file named .exe on PATH when a signature program is empty then Windows git finds it, and the table value finds nothing', async t => {
+    if (!WINDOWS)
+      return t.skip(
+        "only Git for Windows looks for <name>.exe on PATH, so only there is '' not inert",
+      );
+    const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-git-table-')));
+    t.after(() =>
+      fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
+    );
+    const scratch = new Scratch(top);
+    const root = signedRepo(scratch, 'signed', 'openpgp');
+    // A made-up file named .exe in a folder of PATH (not a program: git cannot start it).
+    const folder = path.join(top, 'path-folder');
+    scratch.write(path.join(folder, '.exe'), 'not a program\n');
+    const original = process.env.PATH;
+    t.after(() => {
+      process.env.PATH = original;
+    });
+    const outcome = async (empty, onPath) => {
+      process.env.PATH = onPath ? `${folder}${path.delimiter}${original}` : original;
+      const childProcessModule = require('node:child_process');
+      const real = childProcessModule.execFile;
+      const started = promisify(real);
+      const wrapper = (...args) => real(...args);
+      // The tool's own start, with the four signature rows emptied when empty is set.
+      wrapper[promisify.custom] = (file, args, options) => {
+        const env = { ...options.env };
+        for (let index = 0; index < Number(env.GIT_CONFIG_COUNT); index++)
+          if (empty && env[`GIT_CONFIG_KEY_${index}`].startsWith('gpg.'))
+            env[`GIT_CONFIG_VALUE_${index}`] = '';
+        return started(file, args, { ...options, env });
+      };
+      const modulePath = require.resolve('../lib/tools.cjs');
+      delete require.cache[modulePath];
+      childProcessModule.execFile = wrapper;
+      let tools;
+      try {
+        tools = require(modulePath);
+      } finally {
+        childProcessModule.execFile = real;
+        delete require.cache[modulePath];
+      }
+      return tools.executeTool('Bash', { command: "git log '--format=%G?'" }, root);
+    };
+    // An empty name: git finds .exe on PATH and tries to start it, so what it prints depends on it.
+    assert.notEqual(await outcome(true, true), await outcome(true, false));
+    // The table's value: nothing on PATH changes what git does.
+    assert.equal(await outcome(false, true), await outcome(false, false));
+    assert.match(await outcome(false, true), /cannot spawn \/dev\/null\/\|/);
+  });
+});

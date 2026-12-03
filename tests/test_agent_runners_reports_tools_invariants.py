@@ -1021,9 +1021,73 @@ def _hooks_path_in_configuration(scratch: _Scratch):
     return root, "git diff --stat", _Evidence(marker="hook")
 
 
+# The armour lines of a signature block git verifies with each signature program; the signature
+# itself is made up, so no signing program runs to make it.
+_SIGNATURES = {
+    "openpgp": ("-----BEGIN PGP SIGNATURE-----", "-----END PGP SIGNATURE-----"),
+    "x509": ("-----BEGIN SIGNED MESSAGE-----", "-----END SIGNED MESSAGE-----"),
+    "ssh": ("-----BEGIN SSH SIGNATURE-----", "-----END SSH SIGNATURE-----"),
+}
+# gpg.program and gpg.openpgp.program set the same program, the one read last winning, so either
+# row alone stops a hostile value of either key.
+_OPENPGP_ROWS = ("gpg.program", "gpg.openpgp.program")
+
+
+def _signed_repo(scratch: _Scratch, name: str, kind: str) -> Path:
+    """A repository whose HEAD is a commit with a made-up signature of that kind, written by hand."""
+    root = scratch.repo(name)
+    begin, end = _SIGNATURES[kind]
+    tree = scratch.git(root, "rev-parse", "HEAD^{tree}")
+    parent = scratch.git(root, "rev-parse", "HEAD")
+    who = "Scratch Author <author@scratch.invalid> 1767225600 +0000"
+    body = (
+        f"tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n"
+        f"gpgsig {begin}\n \n made-up-signature-bytes\n {end}\n\nsigned\n"
+    )
+    commit = scratch.loose(root / ".git", "commit", body.encode())
+    scratch.write(root / ".git" / "refs" / "heads" / "main", commit + "\n")
+    return root
+
+
+def _signature_case(kind: str, section: str, command: str):
+    def build(scratch: _Scratch):
+        root = _signed_repo(scratch, "signed", kind)
+        name, _, subsection = section.partition(".")
+        header = f'[{name} "{subsection}"]' if subsection else f"[{name}]"
+        scratch.append(root / ".git" / "config", f"{header}\n\tprogram = {scratch.marker('gpg')}\n")
+        if kind == "ssh":
+            # git asks the ssh program only once an allowed-signers file is configured.
+            signers = scratch.write(scratch.folder / "allowed-signers", "a@b ssh-ed25519 AAAA\n")
+            scratch.append(
+                root / ".git" / "config",
+                f'[gpg "ssh"]\n\tallowedSignersFile = {scratch.text(signers)}\n',
+            )
+        return root, command, _Evidence(marker="gpg")
+
+    return build
+
+
 _CASES = [
     _Case("hook-in-git-directory", _hook_in_git_directory, rows=("core.hooksPath",)),
     _Case("hooks-path-in-configuration", _hooks_path_in_configuration, rows=("core.hooksPath",)),
+    *(
+        _Case(
+            f"{key}-{form}",
+            _signature_case(kind, key.rpartition(".")[0], command),
+            rows=_OPENPGP_ROWS if kind == "openpgp" else (key,),
+            since=(2, 34) if kind == "ssh" else (2, 31),
+        )
+        for key, kind in [
+            ("gpg.program", "openpgp"),
+            ("gpg.openpgp.program", "openpgp"),
+            ("gpg.x509.program", "x509"),
+            ("gpg.ssh.program", "ssh"),
+        ]
+        for form, command in [
+            ("format", "git log --format=%G?"),
+            ("show-signature", "git log --show-signature -1"),
+        ]
+    ),
 ]
 
 
@@ -1059,3 +1123,36 @@ def test_given_a_repository_that_names_a_program_or_an_outside_file_when_bash_st
     for variable in variables:
         assert not acted(rows, variables - {variable}), f"{variable} alone does not stop it"
     assert not acted(set(), set()), "the whole table does not stop it"
+
+
+def test_given_the_signature_rows_then_each_names_a_path_through_the_null_device_and_never_an_empty_name():
+    rows = dict(_FULL_TABLE)
+    for key in ("gpg.program", "gpg.openpgp.program", "gpg.x509.program", "gpg.ssh.program"):
+        assert rows[key] == agent_tools._NO_PROGRAM == "/dev/null/|"
+
+
+def test_given_a_file_named_exe_on_path_when_a_signature_program_is_empty_then_windows_git_finds_it_and_the_table_value_finds_nothing(
+    tmp_path, monkeypatch
+):
+    if os.name != "nt":
+        pytest.skip(
+            "only Git for Windows looks for <name>.exe on PATH, so only there is '' not inert"
+        )
+    scratch = _Scratch(tmp_path, monkeypatch)
+    root = _signed_repo(scratch, "signed", "openpgp")
+    # A made-up file named .exe in a folder of PATH (not a program: git cannot start it).
+    folder = tmp_path / "path-folder"
+    scratch.write(folder / ".exe", "not a program\n")
+    path = os.environ["PATH"]
+
+    def outcome(value: str, on_path: bool) -> str:
+        table = tuple((k, value if k.startswith("gpg.") else v) for k, v in _FULL_TABLE)
+        monkeypatch.setattr(agent_tools, "_GIT_CONFIG_TABLE", table)
+        monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{path}" if on_path else path)
+        return agent_tools._tool_bash(str(root), "git log --format=%G?")
+
+    # An empty name: git finds .exe on PATH and tries to start it, so what it prints depends on it.
+    assert outcome("", True) != outcome("", False)
+    # The table's value: nothing on PATH can change what git does.
+    assert outcome("/dev/null/|", True) == outcome("/dev/null/|", False)
+    assert "cannot spawn /dev/null/|" in outcome("/dev/null/|", True)
