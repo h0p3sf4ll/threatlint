@@ -297,6 +297,21 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
 - An environment written from nothing or from an allow-list for a child goes
   through `withProgramSearch(env)`, so the child's own children keep the
   rule.
+- On every system, loading `web/lib/program-search.cjs` also keeps only the
+  absolute entries of `PYTHONPATH` in the process environment, and removes it
+  when none is left. On Windows an entry is absolute only with a drive
+  letter, a colon and a separator (`C:\py`) or as a share (`\\host\share`):
+  a rooted entry without a drive (`\py`) names a folder on the drive of the
+  reader's working folder, and a drive-relative one (`C:py`) that drive's
+  own folder. Python makes an empty or relative entry absolute against
+  the working folder of the program that reads it, so a program the
+  Workbench starts by name (`semgrep`, `aws`, a user's own tool) that is a
+  Python console script would import from that folder. The Workbench's own
+  Python children still find the package: `web/lib/python-cli.cjs` puts its
+  absolute folder first. Nothing else may set `PYTHONPATH`:
+  `web/tests/inherited-pythonpath.test.cjs` holds the closed list of sources
+  that name it and fails on a new one, on a write to it, and on a child
+  value that is not `childPythonPath` or `absolutePythonPath`.
 - Python: `src/threatlint/__init__.py` sets the variable at the package's
   first import, and every standalone script that imports `subprocess`
   (under `.github/scripts`, `src/threatlint/data/scripts`, `scripts`,
@@ -304,17 +319,53 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   imports; `tests/test_program_search.py` lists them and fails on a new
   script without them. An allow-list environment goes through
   `threatlint.kernel.program_search.with_program_search(env)`.
+- Python, every system: `src/threatlint/__init__.py` also rewrites
+  `PYTHONPATH` in `os.environ` at the first import through
+  `threatlint.kernel.python_path.child_pythonpath`: no empty entry, no entry
+  naming the command line's own working folder, other relative entries made
+  absolute against it (so `PYTHONPATH=src` in a checkout keeps working). On
+  Windows a rooted entry without a drive (`\py`) counts as relative too: it
+  becomes `\py` on the command line's own drive, where the command line
+  itself read it, whatever drive a child works on.
+  Every child that inherits or copies `os.environ` gets that value. The
+  process itself has already read the variable, so a command line started
+  inside a repository with an empty or relative entry has imported from it
+  before this runs; the rewrite protects children whose working folder is
+  another one. Relative entries are made absolute against the folder the
+  process is in at that first import, so a host that uses the package as a
+  library imports `threatlint` before it changes folder.
+  `tls.child_pythonpath` (applied by `tls.tool_env`) is an identical copy of
+  the rule: kernel leaves import only the standard library and `tls` is one
+  of them, so neither can import the other, and the package cannot import
+  `tls` at its first import without loading `ssl`.
+  `test_given_the_kernel_copy_of_child_pythonpath_when_its_syntax_tree_is_compared_with_tls_then_they_are_identical`
+  in `tests/test_inherited_pythonpath.py` fails when the two differ in any
+  way, docstring included. The same test file holds the closed list of
+  Python sources that use the `PYTHONPATH` key and fails on a new one.
 - Python looks a program up with `find_program(name, shutil.which)` from
   the same module, never `shutil.which(name)` directly: `shutil.which`
   still answers with a file in the current folder through an empty `PATH`
   entry (a trailing `;`). The test fails on a direct call.
 - The VS Code extension shares its host with other extensions, so it sets
   no variable: `ide/vscode/program.js` turns a configured bare name into the
-  full path Node would find on `PATH` alone, never in the workspace folder; a
+  full path Node would find on `PATH` alone, never in the workspace folder,
+  searching only folders with a drive letter or shares (Node starts a
+  program found under `\tools` on the drive of the workspace folder); a
   configured path with a folder is used as it is. Every program it starts
   gets its own environment from `childOptions` in the same module (a copy
-  with `NoDefaultCurrentDirectoryInExePath` on Windows), so that program's own
-  children follow the rule too.
+  with `NoDefaultCurrentDirectoryInExePath` on Windows, of the `env` the
+  start passes when it passes one), so that program's own
+  children follow the rule too. On every system that copy also keeps only the
+  absolute entries of `PYTHONPATH`, the Workbench's rule, which
+  `web/tests/inherited-pythonpath.test.cjs` compares with the extension's
+  copy. The same test reads every source of the extension and fails on a
+  process start that does not pass `childOptions(...)` and on a source that
+  loads `child_process` and is not in its closed list. A terminal or a task
+  started through the VS Code API counts as such a start even when it
+  passes `childOptions(...)`: VS Code merges the environment it is given
+  into its own, so it takes the user's `PYTHONPATH` as it is, and it is
+  allowed only as a named exception with its reason
+  (`VSCODE_START_EXCEPTIONS`).
 
 ## Find the right source
 

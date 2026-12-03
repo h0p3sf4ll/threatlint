@@ -9,7 +9,8 @@
  * macOS and Linux search the working folder only when PATH names it. web/lib/program-search.cjs
  * sets NoDefaultCurrentDirectoryInExePath, which makes Windows search PATH only; every Node entry
  * point loads it first (the closed list below) and every environment written from nothing for a
- * child keeps it.
+ * child keeps it. On every system, loading it also keeps only the absolute entries of PYTHONPATH
+ * (web/tests/inherited-pythonpath.test.cjs has the scenarios for the children that inherit it).
  *
  * The observable is "it started" against "not found": a copy of hostname.exe under a made-up name
  * (tl-probe-<random>.exe, on no PATH) in the test's own temporary folder. A real program's name is
@@ -119,6 +120,22 @@ describe('Feature: loading program-search.cjs sets the variable on Windows only'
 
   it('Scenario: Given a value the user already set when the module loads then that value is kept', () => {
     assert.equal(afterLoading('0'), '0');
+  });
+});
+
+describe('Feature: loading program-search.cjs keeps only absolute PYTHONPATH entries on every system', () => {
+  it('Scenario: Given a PYTHONPATH with an empty, a relative and an absolute entry when the module loads in a fresh node child then only the absolute entry is left', () => {
+    const absolute = path.join(os.tmpdir(), 'made-up-threatlint-python-folder');
+    const env = { ...process.env, PYTHONPATH: ['', '.', absolute].join(path.delimiter) };
+    const code = `require(${JSON.stringify(MODULE)}); console.log(JSON.stringify(process.env.PYTHONPATH ?? null));`;
+    const child = spawnSync(process.execPath, ['-e', code], {
+      cwd: os.tmpdir(),
+      env,
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    assert.equal(child.status, 0, `child failed: ${child.stderr || child.error}`);
+    assert.equal(JSON.parse(child.stdout.trim().split('\n').at(-1)), absolute);
   });
 });
 

@@ -100,6 +100,172 @@ describe('Feature: the Workbench searches PATH for a program itself', () => {
   });
 });
 
+/**
+ * What python() answers for a PATH of `value`, with a fake file system in which only `file`
+ * exists and a fake keyring probe: { chosen } or { error }, and the files it probed.
+ */
+function pythonFor(t, value, file) {
+  const launcher = fresh('../lib/python-cli.cjs');
+  t.mock.method(fs, 'existsSync', candidate => candidate === file);
+  const probes = [];
+  t.mock.method(childProcess, 'spawnSync', candidate => {
+    probes.push(candidate);
+    return { status: 0, stdout: '0\n' };
+  });
+  const saved = { PATH: process.env.PATH, THREATLINT_PYTHON: process.env.THREATLINT_PYTHON };
+  process.env.PATH = value;
+  delete process.env.THREATLINT_PYTHON;
+  try {
+    return { chosen: launcher.python(), probes };
+  } catch (error) {
+    return { error, probes };
+  } finally {
+    process.env.PATH = saved.PATH;
+    if (saved.THREATLINT_PYTHON === undefined) delete process.env.THREATLINT_PYTHON;
+    else process.env.THREATLINT_PYTHON = saved.THREATLINT_PYTHON;
+    t.mock.restoreAll();
+  }
+}
+
+/**
+ * A PATH folder written in double quotes ("C:\Program Files\Python312"): some installers and hand
+ * edits write entries so, and cmd and libuv's own Windows search strip one pair of quotes.
+ */
+describe('Feature: python() and a PATH folder written in double quotes', () => {
+  const QUOTE = '"';
+  const bin = path.resolve('/made-up-threatlint-quoted-bin');
+  const name = WINDOWS ? 'python.exe' : 'python3';
+
+  it('Scenario: Given PATH with only a quoted absolute folder that holds python, when python() looks for an interpreter, then on Windows it returns that python by its full path without quotes (elsewhere a quote is part of the folder name, as the system search reads it, and nothing is found)', t => {
+    const file = path.join(bin, name);
+    const outcome = pythonFor(t, QUOTE + bin + QUOTE, file);
+    if (WINDOWS) {
+      assert.equal(outcome.error, undefined);
+      assert.equal(outcome.chosen, file);
+      assert.deepEqual(outcome.probes, [file]);
+    } else {
+      assert.equal(outcome.chosen, undefined);
+      assertNotFound(outcome.error);
+    }
+  });
+
+  for (const [label, entry] of [
+    ['a quoted relative folder', `${QUOTE}.${QUOTE}`],
+    ['a quoted empty entry', QUOTE + QUOTE],
+    ['a lone quote', QUOTE],
+  ]) {
+    it(`Scenario: Given PATH with only ${label} and a python beside the process, when python() looks for an interpreter, then it probes nothing and says that no interpreter was found`, t => {
+      const outcome = pythonFor(t, entry, name);
+      assert.deepEqual(outcome.probes, []);
+      assertNotFound(outcome.error);
+    });
+  }
+});
+
+/**
+ * PATH folders by kind. On Windows a folder names the same place for every process only with a
+ * drive letter, a colon and a separator (C:\tools, C:/tools) or as a share (\\host\share); a
+ * drive-relative folder (C:tools) and a relative one name the working folder's. On macOS and
+ * Linux a folder is absolute when it starts with a slash, and a backslash is part of a relative
+ * name. Each search answers through a fake file system in which only its program in that one
+ * folder exists; nothing starts and no share is reached.
+ */
+const TOOLS = path.resolve('/made-up-threatlint-tools');
+const DRIVE_OR_SHARE_FOLDERS = WINDOWS
+  ? [TOOLS, TOOLS.replaceAll('\\', '/'), '\\\\made-up-threatlint-host\\tools']
+  : [TOOLS];
+const RELATIVE_FOLDERS = WINDOWS
+  ? [`${TOOLS.slice(0, 2)}made-up-threatlint-tools`, 'made-up-threatlint-tools', '.']
+  : ['\\made-up-threatlint-tools', 'made-up-threatlint-tools', '.'];
+
+/** fs.lstatSync answering that nothing exists, so python()'s link fallback reaches no real file. */
+function noLinks(t) {
+  t.mock.method(fs, 'lstatSync', (file, options) => {
+    if (options?.throwIfNoEntry === false) return undefined;
+    throw Object.assign(new Error(`ENOENT: ${file}`), { code: 'ENOENT' });
+  });
+}
+
+/** An executable search of codex.cjs or claude-code.cjs with PATH set to folder: what it finds. */
+function executableFor(t, specifier, program, folder) {
+  const { executable } = require(specifier);
+  const file = path.join(folder, WINDOWS ? `${program}.exe` : program);
+  t.mock.method(fs, 'accessSync', candidate => {
+    if (candidate !== file)
+      throw Object.assign(new Error(`ENOENT: ${candidate}`), { code: 'ENOENT' });
+  });
+  try {
+    return { file, found: executable({ env: { PATH: folder }, home: HOME }) };
+  } finally {
+    t.mock.restoreAll();
+  }
+}
+
+/** Each Workbench search with PATH set to only folder: the file it would find and what it finds. */
+const SEARCHES = {
+  'python()': (t, folder) => {
+    const file = path.join(folder, WINDOWS ? 'python.exe' : 'python3');
+    noLinks(t);
+    return { file, found: pythonFor(t, folder, file).chosen ?? null };
+  },
+  'the Codex executable search': (t, folder) =>
+    executableFor(t, '../lib/codex.cjs', 'codex', folder),
+  'the Claude Code executable search': (t, folder) =>
+    executableFor(t, '../lib/claude-code.cjs', 'claude', folder),
+};
+
+describe('Feature: the Workbench searches PATH folders by their kind', () => {
+  for (const [label, search] of Object.entries(SEARCHES)) {
+    it(`Scenario: Given PATH with only a drive-absolute folder in either separator style or a share (macOS, Linux: a folder that starts with a slash) that holds the program, when ${label} looks for it, then it is found there`, t => {
+      for (const folder of DRIVE_OR_SHARE_FOLDERS) {
+        const { file, found } = search(t, folder);
+        assert.equal(found, file, folder);
+      }
+    });
+
+    it(`Scenario: Given PATH with only a drive-relative, a relative or a "." folder (macOS, Linux: a backslash folder, a relative one or ".") that holds the program, when ${label} looks for it, then nothing is found`, t => {
+      for (const folder of RELATIVE_FOLDERS) assert.equal(search(t, folder).found, null, folder);
+    });
+  }
+
+  // A program found under a rooted folder without a drive is started by libuv on the drive of the
+  // child's working folder (a repository), while the search looked on the Workbench's own drive.
+  for (const label of Object.keys(SEARCHES)) {
+    it(
+      `Scenario: Given PATH with only a rooted folder that names no drive (\\tools, /tools, \\) that holds the program, when ${label} looks for it on Windows, then nothing is found`,
+      { skip: !WINDOWS && 'Windows only: on macOS and Linux a slash folder is absolute' },
+      t => {
+        for (const folder of ['\\made-up-threatlint-tools', '/made-up-threatlint-tools', '\\'])
+          assert.equal(SEARCHES[label](t, folder).found, null, folder);
+      },
+    );
+  }
+
+  // The fixed macOS folders after PATH are rooted folders without a drive on Windows.
+  for (const [label, specifier, program] of [
+    ['the Codex executable search', '../lib/codex.cjs', 'codex'],
+    ['the Claude Code executable search', '../lib/claude-code.cjs', 'claude'],
+  ]) {
+    it(
+      `Scenario: Given an empty PATH and the program in /opt/homebrew/bin or /usr/local/bin, when ${label} looks for it on Windows, then nothing is found`,
+      { skip: !WINDOWS && 'Windows only: on macOS and Linux these folders are absolute' },
+      t => {
+        for (const folder of ['/opt/homebrew/bin', '/usr/local/bin']) {
+          const { executable } = require(specifier);
+          const file = path.join(folder, `${program}.exe`);
+          t.mock.method(fs, 'accessSync', candidate => {
+            if (candidate !== file)
+              throw Object.assign(new Error(`ENOENT: ${candidate}`), { code: 'ENOENT' });
+          });
+          const found = executable({ env: { PATH: '' }, home: HOME });
+          t.mock.restoreAll();
+          assert.equal(found, null, folder);
+        }
+      },
+    );
+  }
+});
+
 /** Runs work with PATH set to value and no THREATLINT_PYTHON, then puts both back. */
 async function withSearchPath(value, work) {
   const saved = { PATH: process.env.PATH, THREATLINT_PYTHON: process.env.THREATLINT_PYTHON };

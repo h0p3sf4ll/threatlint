@@ -381,7 +381,14 @@ def test_given_a_fresh_interpreter_when_the_registry_is_imported_then_no_runner_
     result = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True
     )
-    assert result.stdout.strip() == "['threatlint', 'threatlint.model_providers']"
+    assert result.stdout.strip() == str(
+        [
+            "threatlint",
+            "threatlint.kernel",
+            "threatlint.kernel.python_path",
+            "threatlint.model_providers",
+        ]
+    )
 
 
 def test_given_a_row_whose_default_model_source_has_no_branch_when_the_run_model_is_chosen_then_it_raises(

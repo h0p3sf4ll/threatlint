@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { superviseChild } = require('./child-lifecycle.cjs');
+const programSearch = require('./program-search.cjs');
 
 const CLI_TIMEOUT_MS = 20 * 60_000;
 
@@ -35,12 +36,12 @@ function pythonArgs(args) {
 /**
  * The absolute entries of a PYTHONPATH value. Python makes every entry absolute against the
  * child's working folder, so an empty entry (a leading, doubled or trailing separator) or a
- * relative one such as "." names that folder again, which -P cannot leave out.
+ * relative one such as "." names that folder again, which -P cannot leave out. The rule is the
+ * one program-search.cjs applies to the whole process at load, kept in that one place.
  */
 function absoluteEntries(value) {
-  return String(value || '')
-    .split(path.delimiter)
-    .filter(entry => path.isAbsolute(entry));
+  const kept = programSearch.absolutePythonPath(value);
+  return kept ? kept.split(path.delimiter) : [];
 }
 
 /** The PYTHONPATH of a Workbench Python child: the package, then the absolute entries of extra. */
@@ -63,10 +64,15 @@ function python() {
   if (chosenPython) return chosenPython;
   const { spawnSync } = require('node:child_process');
   const names = process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'];
-  // Absolute folders only: an empty or relative PATH entry names the working folder.
+  // Absolute folders only: an empty or relative PATH entry names the working folder, and on
+  // Windows a rooted one without a drive (\tools) names a folder on the drive of the child's
+  // working folder, where libuv would start what was found on this process's drive. On Windows
+  // one pair of surrounding double quotes is taken off first, as libuv's own search and cmd do
+  // ("C:\Program Files\Python312"); what is inside must still be absolute.
   const files = String(process.env.PATH || '')
     .split(path.delimiter)
-    .filter(dir => path.isAbsolute(dir))
+    .map(dir => (process.platform === 'win32' ? dir.replace(/^"(.*)"$/, '$1') : dir))
+    .filter(dir => programSearch.isAbsoluteEntry(dir, process.platform))
     .flatMap(dir =>
       names.map(name => path.join(dir, process.platform === 'win32' ? `${name}.exe` : name)),
     );
