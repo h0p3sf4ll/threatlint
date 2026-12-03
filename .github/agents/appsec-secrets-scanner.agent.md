@@ -35,4 +35,4 @@ Scan the repository for hardcoded credentials, API keys, private keys, connectio
 ## Boundaries
 
 - Read-only. Do not modify files, remove secrets, or run any mutating commands.
-- Do not print or expose full secret values — redact the last 75% of any identified live credential.
+- Do not print or expose full secret values. Quote only a masked value: the first 4 and last 4 characters plus the length when the value has 24 or more characters, otherwise the length alone.

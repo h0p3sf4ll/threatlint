@@ -2458,10 +2458,10 @@
   },
   "appsec-secrets-scanner": {
    "javascript": {
-    "sha256": "482995fe657e0eee7db3006e2dba1a318425c94d199312bed97058368db9b7f4"
+    "sha256": "e8aa27b427a744bf1938b5fd9e102be3bfeb2eef5fe8ca3db78b7de8b664341c"
    },
    "python": {
-    "sha256": "482995fe657e0eee7db3006e2dba1a318425c94d199312bed97058368db9b7f4"
+    "sha256": "e8aa27b427a744bf1938b5fd9e102be3bfeb2eef5fe8ca3db78b7de8b664341c"
    },
    "requirements": {
     "both": [
@@ -2583,7 +2583,7 @@
      "git grep -i \"api_key\\|secret\\|password\\|token\\|private_key\" $(git rev-list --all) | head -200",
      "git log --all --full-history --oneline | head -100",
      "git log --all -p --follow -- \"*.env\" \"*.key\" \"*.pem\" \"*secret*\" \"*credential*\" | head -500",
-     "| Evidence | Partial value (redact last 75% of any live secret — show only enough to identify) |",
+     "| Evidence | Masked value only: the first 4 and last 4 characters plus the length when the value has 24 or more characters, otherwise the length alone. Never the complete value. |",
      "| Production Risk | Yes (production config) / Likely (non-test context) / Unknown / No (test fixture) |",
      "| Required Action | Rotate immediately / Revoke and reissue / Remove and rotate / Add to .gitignore |"
     ],

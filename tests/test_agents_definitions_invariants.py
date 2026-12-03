@@ -517,28 +517,32 @@ def test_given_an_agent_role_when_read_then_it_states_its_safety_rule(agent, sen
     assert flat(sentence) in flat_role(agent)
 
 
-# Defect, pinned as it is today: the secrets scanner's finding template tells the model to show
-# the first quarter of a live secret, while the FP reviewer and the secrets-triage skill allow
-# only a masked value and a fingerprint.
-def test_given_the_secrets_scanner_template_when_read_then_it_still_shows_a_partial_secret():
-    text = flat_role("appsec-secrets-scanner")
-    assert (
-        "| Evidence | Partial value (redact last 75% of any live secret — show only enough to "
-        "identify) |"
-    ) in text
-    assert "masked value" not in text
+SECRETS_EVIDENCE_ROW = (
+    "| Evidence | Masked value only: the first 4 and last 4 characters plus the length when the "
+    "value has 24 or more characters, otherwise the length alone. Never the complete value. |"
+)
 
 
-# Defect, pinned as it is today: the Copilot copy of the secrets scanner carries the same rule, so
-# a fix must reach both the canonical role and this copy.
-def test_given_the_copilot_secrets_scanner_when_read_then_it_still_shows_a_partial_secret():
+# The secrets scanner's finding template asks for the masked value the product's own mask()
+# gives (sign-off item CON-01), no longer the first quarter of a live secret.
+def test_given_the_secrets_scanner_template_when_read_then_it_shows_only_a_masked_value():
+    body = role("appsec-secrets-scanner")
+    rows = [line for line in body.splitlines() if line.startswith("| Evidence |")]
+    assert rows == [SECRETS_EVIDENCE_ROW]
+    assert rows[0].count("|") == 3  # still a two-column row
+    assert "75%" not in body
+
+
+# The Copilot copy carries the same rule as a sentence, so the change reached it too.
+def test_given_the_copilot_secrets_scanner_when_read_then_it_quotes_only_a_masked_value():
     path = ROOT / ".github" / "agents" / "appsec-secrets-scanner.agent.md"
     text = flat(path.read_text(encoding="utf-8"))
     assert (
-        "Do not print or expose full secret values — redact the last 75% of any identified live "
-        "credential."
+        "Do not print or expose full secret values. Quote only a masked value: the first 4 and "
+        "last 4 characters plus the length when the value has 24 or more characters, otherwise "
+        "the length alone."
     ) in text
-    assert "masked value" not in text
+    assert "75%" not in text
 
 
 # The code reviewer's posture follows the chain analyst's rule: a chain is rated at the combined
