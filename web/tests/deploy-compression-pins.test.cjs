@@ -306,6 +306,22 @@ describe('Feature: the response-call scan sees each way a body can go out', () =
     assert.deepEqual(scanThrowaway(t, `${lines.join('\n')}\n`), { 'page.cjs': lines });
   });
 
+  it('Scenario: Given a throwaway file that sets an HTML type with append or attachment and sends json when it is scanned then no call is reported', t => {
+    // Defect, pinned as it is today: Express's res.append('Content-Type', ...) and
+    // res.attachment('page.html') set the type, the json body that follows keeps it, and the scan
+    // sees none of the three.
+    const lines = [
+      "res.append('Content-Type', type).json(req.query.q + csrfToken);",
+      "res.attachment('page.html').json(req.query.q + csrfToken);",
+    ];
+    assert.deepEqual(scanThrowaway(t, `${lines.join('\n')}\n`), {});
+  });
+
+  it('Scenario: Given a throwaway file that appends the literal HTML type and sends json when it is scanned then the call is reported once', t => {
+    const line = "res.append('Content-Type', 'text/html').json(x);";
+    assert.deepEqual(scanThrowaway(t, `${line}\n`), { 'page.cjs': [line] });
+  });
+
   it('Scenario: Given a throwaway file that ends a request, a socket, a child and a decoder when it is scanned then nothing is reported', t => {
     const lines = [
       'request.end(payload);',
