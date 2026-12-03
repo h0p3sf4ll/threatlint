@@ -631,11 +631,20 @@ def test_given_the_threat_delta_role_when_read_then_it_defines_seven_verdicts():
     ]
 
 
-# Defect, pinned as it is today: the threat-delta finding template offers only five of the seven
-# defined verdicts, so WONT FIX / ACCEPTED and CANT ASSESS have no place in a finding.
-def test_given_the_threat_delta_template_when_read_then_it_offers_only_five_verdicts():
-    lines = re.findall(r"(?m)^\*\*Current Verdict\*\*: (.+)$", role("appsec-threat-delta"))
-    assert lines == ["**RESOLVED / PARTIALLY FIXED / STILL PRESENT / REGRESSED / NEW**"]
+# The threat-delta finding template offers each verdict its table defines, in the table's order;
+# the table's row "WONT FIX / ACCEPTED" is written "WONT FIX" in a finding.
+def test_given_the_threat_delta_template_when_read_then_its_verdict_line_offers_the_seven_verdicts():
+    body = role("appsec-threat-delta")
+    lines = re.findall(r"(?m)^\*\*Verdict\*\*: \*\*(.+)\*\*$", body)
+    assert len(lines) == 1
+    offered = lines[0].split(" / ")
+    table = [
+        name.replace("WONT FIX / ACCEPTED", "WONT FIX")
+        for name in verdict_table("appsec-threat-delta")
+    ]
+    assert offered == table
+    assert len(offered) == 7
+    assert "**Current Verdict**" not in body
 
 
 def test_given_the_verify_fix_role_when_read_then_it_has_four_verdicts_and_one_verdict_line():
@@ -1130,18 +1139,23 @@ def test_given_a_code_reviewer_finding_in_its_template_when_summarised_then_labe
     assert (page["id"], page["severity"], page["confidence"]) == ("CR-001", "HIGH", "CONFIRMED")
 
 
-# Defect, pinned as it is today: the threat-delta template labels its fields "Prior Severity",
-# "Current Severity" and "Current Verdict", none of which the one-pager reads, so a finding
-# written to the template has no severity or confidence there.
+# Defect, pinned as it is today: the threat-delta template labels its severity fields "Prior
+# Severity" and "Current Severity", neither of which the one-pager reads, and has no Confidence,
+# so a finding written to the template has no severity or confidence there.
 def test_given_a_threat_delta_finding_in_its_template_when_summarised_then_severity_is_lost():
     block = template_block("appsec-threat-delta", "#### [Prior ID or DELTA-NNN]", "**Evidence**:")
     assert "**Prior Severity**:" in block
     finding = (
         block.replace("[Prior ID or DELTA-NNN] — *Finding Title*", "[DELTA-001] — Open redirect")
         .replace("[From prior report]", "HIGH")
-        .replace("**RESOLVED / PARTIALLY FIXED / STILL PRESENT / REGRESSED / NEW**", "REGRESSED")
+        .replace(
+            "**RESOLVED / PARTIALLY FIXED / STILL PRESENT / REGRESSED / NEW / WONT FIX / "
+            "CANT ASSESS**",
+            "REGRESSED",
+        )
         .replace("[Same / Escalated / Downgraded]", "Same")
     )
+    assert "**Verdict**: REGRESSED\n" in finding
     report = "# Threat Delta Report: demo\n**Date**: 2026-01-01\n\n## TIER 2\n\n" + finding
     page = one_pager.summary(report)
     assert page["id"] == "DELTA-001"

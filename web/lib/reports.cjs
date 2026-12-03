@@ -105,7 +105,7 @@ function findingFromHeading(heading, text, headings, agentId) {
     /\b(CONFIRMED|PLAUSIBLE|THEORETICAL)\b/i.exec(field(body, 'Confidence'))?.[1]?.toUpperCase() ||
     'UNSPECIFIED';
   let disposition =
-    /TRUE POSITIVE|FALSE POSITIVE|AMBIGUOUS|PARTIALLY FIXED|STILL PRESENT|REMEDIATED|REGRESSED|RESOLVED|NEW|CANT ASSESS/i
+    /TRUE POSITIVE|FALSE POSITIVE|AMBIGUOUS|PARTIALLY FIXED|STILL PRESENT|REMEDIATED|REGRESSED|RESOLVED|NEW|CANT ASSESS|WONT FIX/i
       .exec(field(body, 'Disposition|Verdict'))?.[0]
       ?.toUpperCase() || '';
   const rawDisposition = field(body, 'Disposition|Verdict');

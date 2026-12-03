@@ -129,7 +129,7 @@ For each prior finding and each new finding:
 #### [Prior ID or DELTA-NNN] — *Finding Title*
 
 **Prior Severity**: [From prior report]
-**Current Verdict**: **RESOLVED / PARTIALLY FIXED / STILL PRESENT / REGRESSED / NEW**
+**Verdict**: **RESOLVED / PARTIALLY FIXED / STILL PRESENT / REGRESSED / NEW / WONT FIX / CANT ASSESS**
 **Current Severity**: [Same / Escalated / Downgraded]
 **Evidence**: `path/to/file:NN` — [quoted current code confirming verdict]
 

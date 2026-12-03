@@ -484,25 +484,26 @@ describe('Feature: the report shapes agents prescribe are the shapes the Workben
   );
 
   // Defect, pinned as it is today: threat-delta writes "Prior Severity" and "Current Severity",
-  // which the parser does not read, and its WONT FIX / ACCEPTED verdict is not a known disposition.
+  // which the parser does not read; its WONT FIX verdict is read as the disposition.
   it(
     'Scenario: Given a threat-delta finding written to its template, when parsed, then severity ' +
-      'is UNSPECIFIED and WONT FIX is not read as a disposition',
+      'is UNSPECIFIED and WONT FIX is read as the disposition',
     () => {
       const role = roleText('appsec-threat-delta');
       assert.match(role, /^\*\*Prior Severity\*\*: /m);
       assert.match(role, /^\*\*Current Severity\*\*: /m);
       assert.match(role, /^\| \*\*WONT FIX \/ ACCEPTED\*\* \|/m);
+      assert.match(role, /^\*\*Verdict\*\*: \*\*.* \/ WONT FIX \/ CANT ASSESS\*\*$/m);
       const report = findingReport('#### [DELTA-001] — Open redirect', [
         '**Prior Severity**: HIGH',
-        '**Verdict**: WONT FIX / ACCEPTED',
+        '**Verdict**: WONT FIX',
         '**Current Severity**: Same',
         '**Evidence**: `src/redirect.js:9`',
       ]);
       const [finding] = parseReport(report, 'appsec-threat-delta').findings;
       assert.equal(finding.id, 'DELTA-001');
       assert.equal(finding.severity, 'UNSPECIFIED');
-      assert.equal(finding.disposition, '');
+      assert.equal(finding.disposition, 'WONT FIX');
     },
   );
 });

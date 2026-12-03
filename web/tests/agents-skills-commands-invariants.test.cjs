@@ -402,16 +402,54 @@ describe('Feature: the verdict words agents are told to use are the words the pa
     },
   );
 
-  // Defect, pinned as it is today: the threat-delta report template labels the field
-  // "Current Verdict", which the parser does not read, so its verdict is lost.
   it(
     'Scenario: Given a threat-delta finding written to its template label, when parsed, then ' +
+      'its verdict is read as the disposition',
+    () => {
+      const prompt = AGENTS['appsec-threat-delta'].systemPrompt;
+      assert.ok(
+        prompt.includes(
+          '\n**Verdict**: **RESOLVED / PARTIALLY FIXED / STILL PRESENT / REGRESSED / NEW / ' +
+            'WONT FIX / CANT ASSESS**\n',
+        ),
+      );
+      assert.doesNotMatch(prompt, /\*\*Current Verdict\*\*:/);
+      const report = finding('TD', 'Verdict', 'RESOLVED');
+      const [parsed] = parseReport(report, 'appsec-threat-delta').findings;
+      assert.equal(parsed.disposition, 'RESOLVED');
+    },
+  );
+
+  it(
+    'Scenario: Given a threat-delta finding with the accepted-risk verdict, when parsed, then ' +
+      'WONT FIX and the table name WONT FIX / ACCEPTED are both read as WONT FIX',
+    () => {
+      assert.ok(
+        AGENTS['appsec-threat-delta'].systemPrompt.includes('\n| **WONT FIX / ACCEPTED** | '),
+      );
+      for (const word of ['WONT FIX', 'WONT FIX / ACCEPTED']) {
+        const [parsed] = parseReport(
+          finding('TD', 'Verdict', word),
+          'appsec-threat-delta',
+        ).findings;
+        assert.equal(parsed.disposition, 'WONT FIX', word);
+      }
+    },
+  );
+
+  // Defect, pinned as it is today: the parser knows the spelling the template offers, not the
+  // apostrophe form or the table's second name alone, so those verdicts are not read.
+  it(
+    "Scenario: Given a threat-delta finding with WON'T FIX or ACCEPTED alone, when parsed, then " +
       'no disposition is read',
     () => {
-      assert.match(AGENTS['appsec-threat-delta'].systemPrompt, /\*\*Current Verdict\*\*:/);
-      const report = finding('TD', 'Current Verdict', 'RESOLVED');
-      const [parsed] = parseReport(report, 'appsec-threat-delta').findings;
-      assert.equal(parsed.disposition, '');
+      for (const word of ["WON'T FIX", 'ACCEPTED']) {
+        const [parsed] = parseReport(
+          finding('TD', 'Verdict', word),
+          'appsec-threat-delta',
+        ).findings;
+        assert.equal(parsed.disposition, '', word);
+      }
     },
   );
 
