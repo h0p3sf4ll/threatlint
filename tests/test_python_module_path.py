@@ -102,7 +102,7 @@ def _probe(folder):
 
 def _batch_child_with_pythonpath(tmp_path, monkeypatch, entries):
     other = tmp_path / "other-folder"
-    other.mkdir()
+    other.mkdir(exist_ok=True)
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join([*entries, str(other)]))
     command, environment = agent_batch.child_command(
         _batch_arguments(tmp_path), "src/auth", tmp_path / "scope-001"
@@ -110,18 +110,19 @@ def _batch_child_with_pythonpath(tmp_path, monkeypatch, entries):
     return command, environment, other
 
 
-# Defect, pinned as it is today: the batch child inherits the empty entry and imports the made-up
-# module from its working folder.
-def test_given_a_pythonpath_with_an_empty_entry_when_a_batch_child_starts_then_it_imports_from_the_working_folder(
+def test_given_a_pythonpath_with_an_empty_or_dot_entry_when_a_batch_child_starts_then_it_does_not_import_from_the_working_folder(
     tmp_path, monkeypatch
 ):
-    command, environment, _other = _batch_child_with_pythonpath(tmp_path, monkeypatch, [""])
     folder = tmp_path / "working-folder"
     folder.mkdir()
     name = _probe(folder)
-    result = _replay(command, environment, folder, f"import {name}; print({name}.__file__)")
-    assert result.returncode == 0, result.stderr
-    assert Path(result.stdout.strip()).resolve() == (folder / f"{name}.py").resolve()
+    # The child's working folder is the one the command line runs in.
+    monkeypatch.chdir(folder)
+    for entries in ([""], ["."], ["", "."]):
+        command, environment, _other = _batch_child_with_pythonpath(tmp_path, monkeypatch, entries)
+        result = _replay(command, environment, folder, f"import {name}; print({name}.__file__)")
+        assert result.returncode != 0, (entries, result.stdout)
+        assert f"ModuleNotFoundError: No module named '{name}'" in result.stderr
 
 
 def test_given_a_pythonpath_with_an_absolute_folder_when_a_batch_child_starts_then_a_module_there_is_imported(
