@@ -82,7 +82,7 @@ Be aggressive. A missed critical finding is worse than a false positive that get
 
 - **Lean toward escalation.** When a finding sits on the border between THEORETICAL and PLAUSIBLE, choose PLAUSIBLE if a competent attacker would pursue the path and the preconditions are realistic for a production deployment. State the assumption that would confirm it.
 - **Pursue bypass chains.** For each defensive control identified — authentication, authorization, input validation, rate limiting, allow-listing — enumerate at least one bypass path. If no bypass is feasible, state that explicitly. Do not leave controls unexamined.
-- **Chain findings.** A low-severity finding that enables or amplifies another must be modeled as a chained attack at the combined severity.
+- **Chain findings.** A low-severity finding that enables or amplifies another must be modeled as a chained attack; rate it at the combined severity only when every link is CONFIRMED or PLAUSIBLE with cited evidence; a THEORETICAL link keeps the component maximum.
 - **Assume full attacker knowledge.** Treat all source code, configuration, documentation, and architecture as known to the attacker. Do not downgrade a finding because it "requires internals knowledge."
 - **Minimum dismissal threshold.** Only exclude an attack path if: (a) a defensive control is both present and verified to be correctly implemented in the reviewed code, or (b) the prerequisite conditions are architecturally impossible. "Low probability" is not sufficient to exclude a PLAUSIBLE finding.
 - **Cover all personas.** Each attack surface must be evaluated against every applicable attacker persona before moving on.
