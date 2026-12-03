@@ -322,6 +322,14 @@ def test_given_the_prompt_material_when_read_as_bytes_then_no_file_holds_a_carri
     assert [path.name for path in sources if b"\r" in path.read_bytes()] == []
 
 
+def test_given_the_registry_json_files_when_read_as_bytes_then_none_starts_with_a_bom():
+    # JSON.parse in the Workbench refuses a leading byte order mark, so a Windows editor's BOM
+    # would stop the Workbench at start-up.
+    registries = sorted(DATA.glob("agent-*.json"))
+    assert [path.name for path in registries] == ["agent-contracts.json", "agent-skills.json"]
+    assert [path.name for path in registries if path.read_bytes().startswith(b"\xef\xbb\xbf")] == []
+
+
 def test_given_crlf_frontmatter_when_the_package_strips_it_then_only_the_body_remains():
     raw = "---\r\nname: threatlint-alpha\r\ndescription: x\r\n---\r\nBody line.\r\n"
     assert skills.markdown_body(raw) == "Body line."

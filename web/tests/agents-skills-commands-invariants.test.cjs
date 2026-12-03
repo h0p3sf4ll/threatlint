@@ -13,6 +13,13 @@ const { parseReport } = require('../lib/reports.cjs');
 const BOT_FILE = path.resolve(__dirname, '../../teams-app/bot.js');
 const AGENT = 'appsec-threat-modeler';
 const CONTRACT = { evidenceMode: 'source', inputs: 'In', outputs: 'Out', boundaries: 'No' };
+const ROLE = {
+  label: 'Threat model',
+  category: 'Analysis',
+  initials: 'TM',
+  description: 'Map it.',
+  deliverable: 'A model.',
+};
 
 const temps = [];
 after(() => {
@@ -27,7 +34,7 @@ function tempDir() {
   return dir;
 }
 
-// A one-agent data folder; options override one part of the registry.
+// A one-agent data folder with its roles file; options override one part of the registry.
 function dataDir(options = {}) {
   const nl = options.newline || '\n';
   const skillId = options.skillId || 'threatlint-alpha';
@@ -40,6 +47,8 @@ function dataDir(options = {}) {
   const registry = { schemaVersion: options.schema ?? 1, reportStyle: 'Plain.', agents: contracts };
   fs.writeFileSync(path.join(dir, 'agent-skills.json'), JSON.stringify(skills));
   fs.writeFileSync(path.join(dir, 'agent-contracts.json'), JSON.stringify(registry));
+  const roles = options.roles || { schemaVersion: 1, agents: { [AGENT]: { ...ROLE } } };
+  fs.writeFileSync(path.join(dir, 'agent-roles.json'), JSON.stringify(roles));
   const agent = options.agentRaw ?? `---${nl}name: ${AGENT}${nl}---${nl}AGENT BODY${nl}`;
   fs.writeFileSync(path.join(dir, 'agents', `${AGENT}.md`), agent);
   const skill =
@@ -108,12 +117,12 @@ describe('Feature: the Workbench agent registry fails closed on a bad contract o
   );
 
   const refusals = [
-    ['schema version 2', { schema: 2 }, /cover exactly the canonical agent registry/],
-    ['no contract for the agent', { contracts: {} }, /cover exactly/],
+    ['schema version 2', { schema: 2 }, /Agent contracts must cover exactly the canonical/],
+    ['no contract for the agent', { contracts: {} }, /Agent contracts must cover exactly/],
     [
       'an extra contract',
       { contracts: { [AGENT]: CONTRACT, 'appsec-extra': CONTRACT } },
-      /cover exactly/,
+      /Agent contracts must cover exactly/,
     ],
     [
       'an unknown evidence mode',
