@@ -216,8 +216,7 @@ function spawnCli(args, { env, signal, onStderrLine, command, spawnImpl = spawn 
   const batch = require('./python-cli.cjs');
   const [executable, ...prefix] = command || [
     batch.python(),
-    '-c',
-    'from threatlint.cli import main; main()',
+    ...batch.pythonArgs(['-c', 'from threatlint.cli import main; main()']),
   ];
   const pythonpath = [batch.pythonPath(), process.env.PYTHONPATH]
     .filter(Boolean)

@@ -446,7 +446,7 @@ describe('Feature: the Python CLI launcher', () => {
       assert.deepEqual(outcome, { code: 0, stdout: 'ok\n', stderr: '' });
       const [{ file, args, options, stdin }] = calls;
       assert.equal(file, 'fixture-python');
-      const launcher = ['-c', 'from threatlint.cli import main; main()'];
+      const launcher = ['-P', '-c', 'from threatlint.cli import main; main()'];
       assert.deepEqual(args, [...launcher, 'avit', 'fetch', 'AVIT0000001']);
       assert.deepEqual(stdin, ['pat-secret-value-0001\n']);
       const argv = args.join(' ');

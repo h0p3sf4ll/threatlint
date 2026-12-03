@@ -312,7 +312,7 @@ describe('Feature: the Python bridge child is hidden and finds its package on PY
     await runtime.start(config());
     const [child] = children;
     assert.equal(child.command, FAKE_PYTHON);
-    assert.deepEqual(child.args, ['-m', 'threatlint.runtime_workbench']);
+    assert.deepEqual(child.args, ['-P', '-m', 'threatlint.runtime_workbench']);
     assert.equal(child.options.windowsHide, true);
     assert.equal(
       child.options.env.PYTHONPATH,

@@ -21,6 +21,17 @@ function pythonPath() {
   return path.resolve(__dirname, '../../src');
 }
 
+/**
+ * The arguments of a Workbench Python child: -P, then args. A Python started with -c or -m puts
+ * its working folder first on its module path, and these children inherit the Workbench's own
+ * folder, which may be a repository: a threatlint/ folder or a json.py there would be imported in
+ * place of the real one. -P (Python 3.11+; the project requires 3.12) leaves that folder out.
+ * PYTHONPATH still applies, so the package is found as before. Every -c or -m child starts so.
+ */
+function pythonArgs(args) {
+  return ['-P', ...args];
+}
+
 // The OS keychain needs keyring; prefer an interpreter on PATH that has it (PDF export needs only the standard library).
 let chosenPython;
 function python() {
@@ -37,7 +48,7 @@ function python() {
   const score = file => {
     const probe = spawnSync(
       file,
-      ['-c', 'import importlib.util as u;print(int(bool(u.find_spec("keyring"))))'],
+      pythonArgs(['-c', 'import importlib.util as u;print(int(bool(u.find_spec("keyring"))))']),
       { encoding: 'utf8', timeout: 10_000, windowsHide: true },
     );
     return Number(probe.stdout?.trim()) || 0;
@@ -53,10 +64,14 @@ function runCli(args, { env = {}, signal, input, spawnImpl = spawn } = {}) {
   const python = module.exports.python();
   const pythonpath = [pythonPath(), process.env.PYTHONPATH].filter(Boolean).join(path.delimiter);
   return new Promise((resolve, reject) => {
-    const child = spawnImpl(python, ['-c', 'from threatlint.cli import main; main()', ...args], {
-      env: { ...process.env, PYTHONPATH: pythonpath, PYTHONIOENCODING: 'utf-8', ...env },
-      windowsHide: true,
-    });
+    const child = spawnImpl(
+      python,
+      pythonArgs(['-c', 'from threatlint.cli import main; main()', ...args]),
+      {
+        env: { ...process.env, PYTHONPATH: pythonpath, PYTHONIOENCODING: 'utf-8', ...env },
+        windowsHide: true,
+      },
+    );
     let stdout = '',
       stderr = '';
     const lifecycle = superviseChild(child, {
@@ -113,4 +128,4 @@ async function setupStatus(cli = runCli, env = {}) {
   }
 }
 
-module.exports = { pythonPath, python, runCli, lastLine, errorOf, setupStatus };
+module.exports = { pythonPath, python, runCli, lastLine, errorOf, setupStatus, pythonArgs };

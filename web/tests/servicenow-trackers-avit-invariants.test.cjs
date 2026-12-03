@@ -306,7 +306,12 @@ describe('Feature: Python workflow processes receive secrets through env and std
       const result = await pythonCli.runCli(args, { env, input: 'fixture-pat-0001', spawnImpl });
       assert.equal(result.code, 0);
       assert.equal(spawned.file, 'stub-python');
-      assert.deepEqual(spawned.args, ['-c', 'from threatlint.cli import main; main()', ...args]);
+      assert.deepEqual(spawned.args, [
+        '-P',
+        '-c',
+        'from threatlint.cli import main; main()',
+        ...args,
+      ]);
       assert.equal(stdin, 'fixture-pat-0001\n');
       assert.equal(spawned.options.env.THREATLINT_SNOW_CLIENT_SECRET, RUN_SECRET);
       assert.equal(spawned.options.env.PYTHONIOENCODING, 'utf-8');
@@ -658,6 +663,7 @@ describe('Feature: Sidekick jobs cancel through a polled file, never by signal o
       t.after(() => rm(cancelFile));
       assert.equal(spawned.file, 'stub-python');
       assert.deepEqual(spawned.args, [
+        '-P',
         '-c',
         'from threatlint.cli import main; main()',
         'sidekick',

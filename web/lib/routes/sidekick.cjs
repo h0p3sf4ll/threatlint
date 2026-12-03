@@ -34,7 +34,12 @@ function registerSidekickRoutes(app, { integrations = {} } = {}) {
     return new Promise((resolve, reject) => {
       const child = spawn(
         pythonCli.python(),
-        ['-c', 'from threatlint.cli import main; main()', 'sidekick', ...args],
+        pythonCli.pythonArgs([
+          '-c',
+          'from threatlint.cli import main; main()',
+          'sidekick',
+          ...args,
+        ]),
         {
           env: { ...process.env, PYTHONPATH: pythonpath, PYTHONIOENCODING: 'utf-8' },
           windowsHide: true,

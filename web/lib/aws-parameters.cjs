@@ -280,7 +280,7 @@ function createAwsParameters({
     const root = pythonPath || workflow().pythonPath();
     const child = spawnImpl(
       python || workflow().python(),
-      ['-u', '-c', 'from threatlint.cli import main; main()', ...args],
+      workflow().pythonArgs(['-u', '-c', 'from threatlint.cli import main; main()', ...args]),
       {
         env: {
           ...env,
