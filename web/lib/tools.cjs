@@ -213,10 +213,15 @@ const PROGRAM_DENY = {
     rest.some(arg => GIT_UNSAFE_FLAG.test(arg)) ||
     (rest[0] === 'grep' && rest.some(arg => /^(?:-[^-]*O|--op)/.test(arg))),
   // find -files0-from (findutils 4.9+) reads its starting points from a list file; -follow walks
-  // through links (agent_tools.py _SYMLINK_FOLLOWING_OPTIONS refuses it too).
+  // through links (agent_tools.py _SYMLINK_FOLLOWING_OPTIONS refuses it too). On Windows the
+  // find.exe of System32 splits a quoted word at an embedded double quote and takes no backslash as
+  // an escape, so one such word could hand it a switch and a file outside the root (agent_tools.py
+  // refuses it too); Windows forbids a double quote in a file name.
   find: rest =>
-    rest.some(arg =>
-      /^-(?:exec|execdir|ok|okdir|delete|fprint|fprintf|fls|files0-from|follow)/.test(arg),
+    rest.some(
+      arg =>
+        /^-(?:exec|execdir|ok|okdir|delete|fprint|fprintf|fls|files0-from|follow)/.test(arg) ||
+        (process.platform === 'win32' && arg.includes('"')),
     ),
   // ls -L / --dereference reports what links point at; an L anywhere in a short cluster counts, as
   // in agent_tools.py _SYMLINK_FOLLOWING_FLAGS, because BSD ls (macOS) -I, -T and -w take no value.

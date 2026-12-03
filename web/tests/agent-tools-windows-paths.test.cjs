@@ -323,6 +323,60 @@ describe('Feature: a program the tools start gets no standard input', () => {
   );
 });
 
+describe('Feature: on Windows find gets no argument with a double quote', () => {
+  // The Windows find.exe (which the Workbench gets when Git's usr/bin is not on PATH) does not read
+  // its command line by the C runtime's rules: it splits a quoted word at an embedded double quote
+  // and takes no backslash as an escape, so the first word gives it the /V switch and a file
+  // outside the repository, whose every line it prints.
+  const FIND_WITH_A_QUOTE = [
+    `find NOMATCH 'zz" /V ../secret.txt "'`,
+    `find NOMATCH 'zz" /V C:/outside/secret.txt "'`,
+    `find . -name '"x'`,
+    `find . -name 'x"'`,
+    `find . -name 'a"b"c'`,
+    `find '"src'`,
+  ];
+
+  it(
+    'Scenario: Given a find argument with a double quote when Bash runs on Windows then the ' +
+      'command is refused with the option sentence and no program starts',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('only the Windows find.exe splits a word at a double quote; POSIX row below');
+        return;
+      }
+      const { repo } = fixture(t);
+      for (const command of FIND_WITH_A_QUOTE) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(
+          await tools.executeTool('Bash', { command }, repo),
+          'Error: command not permitted; use one read-only command without shell operators',
+          command,
+        );
+        assert.equal(calls.length, 0, command);
+      }
+    },
+  );
+
+  it('Scenario: Given find commands without a double quote when Bash runs then find starts', async t => {
+    const { repo } = fixture(t);
+    await assertRuns(repo, ["find . -name '*.py'", 'find src -type f']);
+  });
+
+  it(
+    'Scenario: Given a find pattern with a double quote when Bash runs on Linux or macOS then ' +
+      'find starts',
+    async t => {
+      if (WINDOWS) {
+        t.skip('GNU find on POSIX reads a double quote as part of a pattern');
+        return;
+      }
+      const { repo } = fixture(t);
+      await assertRuns(repo, [`find . -name 'a"b'`]);
+    },
+  );
+});
+
 const OUTSIDE_REPOSITORY = 'Tool error: Command path is outside the repository';
 // The pure reading takes the root as text only; this made-up root is never looked up.
 const ROOT = String.raw`C:\tl-fake\repo`;
