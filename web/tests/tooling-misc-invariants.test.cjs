@@ -330,6 +330,48 @@ describe('Feature: Teams bot wiring and prompt', () => {
     );
   }
 
+  /** A synthetic data folder whose registry holds only appsec-code-reviewer. */
+  function writeOneAgentData(data, newline = '\n') {
+    const agent = 'appsec-code-reviewer';
+    const contract = { evidenceMode: 'source', inputs: 'In', outputs: 'Out', boundaries: 'No' };
+    const role = {
+      label: 'Code review',
+      category: 'Analysis',
+      initials: 'CR',
+      description: 'Review it.',
+      deliverable: 'A review.',
+    };
+    const write = (name, text) => fs.writeFileSync(path.join(data, name), text);
+    fs.mkdirSync(path.join(data, 'agents'));
+    fs.mkdirSync(path.join(data, 'skills', 'threatlint-x'), { recursive: true });
+    write('agent-skills.json', JSON.stringify({ [agent]: ['threatlint-x'] }));
+    const contracts = {
+      schemaVersion: 1,
+      reportStyle: 'Plain.',
+      agents: { [agent]: contract },
+    };
+    write('agent-contracts.json', JSON.stringify(contracts));
+    write('agent-roles.json', JSON.stringify({ schemaVersion: 1, agents: { [agent]: role } }));
+    const lines = text => text.replaceAll('\n', newline);
+    write(path.join('agents', `${agent}.md`), lines(`---\nname: ${agent}\n---\nAgent body\n`));
+    const skill = lines('---\nname: threatlint-x\ndescription: "Use it"\n---\nSkill body\n');
+    write(path.join('skills', 'threatlint-x', 'SKILL.md'), skill);
+  }
+
+  // A command whose agent the loaded registry does not hold gets a fixed reply and no model call.
+  it("Scenario: Given a registry without the command's agent when the command arrives then the bot replies that the agent is not found", async t => {
+    const data = temporary(t);
+    writeOneAgentData(data);
+    const { seen } = loadBot({ agents: () => freshAgents(data) });
+
+    const sent = await say(seen, '/threat-model src/app.py');
+
+    assert.equal(seen.streams.length, 0);
+    assert.deepEqual(sent, [
+      'Agent `appsec-threat-modeler` not found. Ensure the threatlint agents are installed.',
+    ]);
+  });
+
   // The bot composes through web/lib/agents.cjs, which reads the agent files once at load.
   for (const [label, newline] of [
     ['LF', '\n'],
@@ -340,30 +382,7 @@ describe('Feature: Teams bot wiring and prompt', () => {
         ' then no frontmatter reaches the prompt',
       async t => {
         const data = temporary(t);
-        const agent = 'appsec-code-reviewer';
-        const contract = { evidenceMode: 'source', inputs: 'In', outputs: 'Out', boundaries: 'No' };
-        const role = {
-          label: 'Code review',
-          category: 'Analysis',
-          initials: 'CR',
-          description: 'Review it.',
-          deliverable: 'A review.',
-        };
-        const write = (name, text) => fs.writeFileSync(path.join(data, name), text);
-        fs.mkdirSync(path.join(data, 'agents'));
-        fs.mkdirSync(path.join(data, 'skills', 'threatlint-x'), { recursive: true });
-        write('agent-skills.json', JSON.stringify({ [agent]: ['threatlint-x'] }));
-        const contracts = {
-          schemaVersion: 1,
-          reportStyle: 'Plain.',
-          agents: { [agent]: contract },
-        };
-        write('agent-contracts.json', JSON.stringify(contracts));
-        write('agent-roles.json', JSON.stringify({ schemaVersion: 1, agents: { [agent]: role } }));
-        const lines = text => text.replaceAll('\n', newline);
-        write(path.join('agents', `${agent}.md`), lines(`---\nname: ${agent}\n---\nAgent body\n`));
-        const skill = lines('---\nname: threatlint-x\ndescription: "Use it"\n---\nSkill body\n');
-        write(path.join('skills', 'threatlint-x', 'SKILL.md'), skill);
+        writeOneAgentData(data, newline);
         const { seen } = loadBot({ agents: () => freshAgents(data) });
 
         await say(seen, '/security-review');

@@ -1197,3 +1197,37 @@ def test_given_an_invalid_skill_id_when_the_fallback_composes_then_it_refuses_be
     assert "Invalid skill ID in registry for appsec-threat-modeler" in result.stderr
     assert "SMUGGLED OUTSIDE TEXT" not in result.stdout
     assert str(tmp_path) not in result.stderr.strip().splitlines()[-1]
+
+
+def test_given_a_bad_second_skill_id_and_no_first_skill_file_when_composed_then_the_id_is_refused(
+    standalone,
+):
+    # Every skill ID is checked before any skill file is opened: the missing first file is
+    # never reached, so the refusal names the ID, not a missing file.
+    data, write, run = standalone
+    write(skill_ids=("threatlint-alpha", "../escape"))
+    (data / "skills" / "threatlint-alpha" / "SKILL.md").unlink()
+    result = run()
+    assert result.returncode != 0
+    assert "Invalid skill ID in registry for appsec-threat-modeler" in result.stderr
+    assert "FileNotFoundError" not in result.stderr
+
+
+def test_given_a_loose_contract_registry_when_the_fallback_composes_then_it_proceeds(standalone):
+    """Defect, pinned as it is today: unlike threatlint.skills, the fallback does not check the
+    contract registry beyond its schema version. An unknown evidenceMode, a blank field and an
+    entry for an agent outside the skill registry reach the prompt or are ignored."""
+    data, _, run = standalone
+    contract = {"evidenceMode": "telepathy", "inputs": "", "outputs": "OUT", "boundaries": "RO"}
+    registry = {
+        "schemaVersion": 1,
+        "agents": {"appsec-threat-modeler": contract, "appsec-not-registered": contract},
+    }
+    (data / "agent-contracts.json").write_text(json.dumps(registry), encoding="utf-8")
+    result = run()
+    assert result.returncode == 0, result.stderr
+    prompt = json.loads(result.stdout)
+    assert (
+        "## Execution and Handoff Contract\n\nInputs: \n\nOutputs: OUT\n\nBoundaries: RO" in prompt
+    )
+    assert "telepathy" not in prompt and "appsec-not-registered" not in prompt
