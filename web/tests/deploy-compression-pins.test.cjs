@@ -11,6 +11,19 @@
  *    HTML response carries a secret (a token, a session or CSRF value) next to text the requester
  *    controls. The inventory below lists every place the gateway or the Workbench can produce a response
  *    body that could be HTML, and why each one is safe; a new one fails here until it is classified.
+ *    The scan reads web-server.cjs, server.js and every file under web/lib, and sees .send, .sendFile,
+ *    .redirect, .download, .render, .format, .end, .write, .writeHead, .type and .contentType calls,
+ *    a Content-Type set by name with .setHeader, .set or .header, express.static and the text
+ *    text/html. It skips end and write on a socket, a WebSocket, an outgoing request (request, req,
+ *    upstream), a child's stdin or a text decoder. It counts how often each line stands in its file,
+ *    so a second identical call fails too.
+ *    What it still cannot see: a body piped or streamed into a response (the gateway's worker relay
+ *    pipes the worker's answer; the worker runs server.js, whose calls are listed); a Content-Type
+ *    given only in a headers object (res.set({...})) or under a computed header name; a response
+ *    reached under one of the skipped names, through a computed method (res[name]()) or a
+ *    destructured one; Express's and its middleware's own answers (the escaped "Cannot GET" page,
+ *    serve-static's redirects) and any code under node_modules; and files outside the three places
+ *    above (profile-worker.cjs only starts server.js; web/desktop is not behind nginx).
  *
  * The Workbench runs in the shared harness (offline integrations, a private home) and the gateway with
  * a refused identity provider and a fake worker pool, both on loopback. No browser, scanner or network.
@@ -122,14 +135,24 @@ describe('Feature: the static Content-Types that nginx compresses are pinned', (
 
 /**
  * Every call in the gateway, the Workbench and web/lib that can send a response body Express would label
- * text/html, and why it carries no secret next to requester-controlled text. A call that sets its own
- * non-HTML type is listed as well, so that dropping the type shows up here. Keyed by file, then by the
- * trimmed source line of the call, which is pinned as it is today.
+ * text/html, or set a response's type, and why it carries no secret next to requester-controlled text.
+ * A call that sets its own non-HTML type is listed as well, so that dropping the type shows up here.
+ * Keyed by file, then by the trimmed source line of the call, which is pinned as it is today. A line
+ * that stands more than once in its file says how often: { times, why }.
  */
 const RESPONSE_CALLS = {
   'web-server.cjs': {
     "return res.redirect('/login');":
       'redirect: a fixed location, Express escapes it into a fixed body',
+  },
+  'lib/http.cjs': {
+    'if (payload === undefined) res.status(204).end();': 'empty body: 204',
+  },
+  'lib/gateway/worker-proxy.cjs': {
+    'res.writeHead(response.statusCode, relayedHeaders(response.headers, securityHeaders));':
+      "relay: a signed-in profile's worker answer, whose body is piped as it is. The worker is " +
+      'profile-worker.cjs running server.js, so its HTML answers are the ones listed here; the ' +
+      'gateway adds only its fixed security headers',
   },
   'server.js': {
     "res.sendFile(path.join(__dirname, 'node_modules/marked/lib/marked.umd.js'), SEND_FILE),":
@@ -145,23 +168,38 @@ const RESPONSE_CALLS = {
     'res.sendFile(': 'static file: the Auth0 SPA SDK',
     'res.sendFile(path.join(PUBLIC, file), SEND_FILE);':
       'static files: the sign-in page and its assets',
-    "return res.sendFile(path.join(PUBLIC, 'login.html'), SEND_FILE);": 'static file: login.html',
+    "return res.sendFile(path.join(PUBLIC, 'login.html'), SEND_FILE);": {
+      times: 2,
+      why: 'static file: login.html (the Auth0 callback on / and a company sign-in page)',
+    },
     "if (!company) return res.status(404).send('Company workspace not found');": 'fixed text',
     "if (req.path.endsWith('/login')) return res.redirect(`/c/${company.slug}/`);":
       'redirect: the slug comes from the company registry, Express escapes it',
   },
   'lib/routes/insights.cjs': {
+    "res.setHeader('Content-Type', 'text/csv; charset=utf-8');":
+      'own type: text/csv, for the send below',
     "res.send([CSV_COLUMNS.join(','), ...rows].join('\\n'));": 'own type: text/csv',
+    'res.status(dashboards.remove(req.params.id) ? 204 : 404).end(),': 'empty body: 204 or 404',
+    'res.status(conversations.remove(req.params.id) ? 204 : 404).end(),': 'empty body: 204 or 404',
+  },
+  'lib/routes/sources.cjs': {
+    'res.status(disconnect(req.params.id) ? 204 : 404).end(),': 'empty body: 204 or 404',
   },
   'lib/routes/runtime.cjs': {
+    "res.setHeader('Content-Type', contentType);":
+      "the export's own type from runtime.exportScan, for the send below",
     'res.send(body);':
       'own type: json, markdown, or an HTML report of a scan the user ran, with no credential ' +
       'in it (web/tests/runtime.test.cjs pins that) and no request input',
   },
   'lib/routes/two-shell.cjs': {
+    "res.setHeader('Content-Type', report.contentType);":
+      'own type: application/json, the only format two-shell-fleet.cjs report() accepts',
     'res.status(200).send(report.body);': 'own type: application/json',
   },
   'lib/routes/workspace.cjs': {
+    ".type('application/pdf')": 'own type: application/pdf, for the send below',
     '.send(pdf);': 'own type: application/pdf',
     'return res.download(filePath, `${name || `threatlint-${agentId}-${ts}`}.${fmt}`, {':
       'download: md, pdf or docx by extension',
@@ -179,10 +217,22 @@ const RESPONSE_CALLS = {
       'the runtime HTML report served by lib/routes/runtime.cjs',
   },
 };
-// A response call, an HTML type or a static mount. Calls on a socket, a WebSocket or a child are not HTTP.
-const RESPONSE =
-  /\.(?:send|sendFile|redirect|download|render|format)\(|express\.static\(|text\/html/g;
-const NOT_HTTP = /(?:socket|ws|client|webContents|stdin|onePager|one-pager\.cjs'\))$/;
+// A response call (one that sends a body, ends or writes one, sets the type, or writes the head), a
+// Content-Type set by name, an HTML type or a static mount.
+const RESPONSE = new RegExp(
+  [
+    String.raw`\.(?:send|sendFile|redirect|download|render|format|end|write|writeHead|type|contentType)\(`,
+    String.raw`\.(?:setHeader|set|header)\(\s*['"\x60]content-type['"\x60]`,
+    String.raw`express\.static\(`,
+    String.raw`text\/html`,
+  ].join('|'),
+  'gi',
+);
+// What a call is made on when it is not an HTTP response: a raw socket or a WebSocket (the upgrade and
+// its 101 or refusal), an outgoing request or connection (request, req, upstream: a request body, never
+// an answer), a child's stdin, a text decoder, an Electron window, and the PDF renderer.
+const NOT_HTTP =
+  /(?:^|[^\w$])(?:socket|ws|client|webContents|stdin|decoder|request|req|upstream|onePager)$|one-pager\.cjs'\)$/;
 
 function sourceFiles(root = WEB) {
   const files = ['web-server.cjs', 'server.js'];
@@ -197,14 +247,20 @@ function sourceFiles(root = WEB) {
   return files;
 }
 
-/** The trimmed source line of each response call in the given files under root, per file. */
+/**
+ * The trimmed source line of each response call in the given files under root, per file: once for
+ * each line of the file that holds one or more calls, so a line that stands twice is listed twice.
+ */
 function responseCalls(root = WEB, files = sourceFiles(root)) {
   const found = {};
   for (const file of files) {
     const text = fs.readFileSync(path.join(root, file), 'utf8');
+    const seen = new Set();
     for (const match of text.matchAll(RESPONSE)) {
       if (NOT_HTTP.test(text.slice(Math.max(0, match.index - 40), match.index).trimEnd())) continue;
       const start = text.lastIndexOf('\n', match.index) + 1;
+      if (seen.has(start)) continue;
+      seen.add(start);
       const end = text.indexOf('\n', match.index);
       const line = text.slice(start, end === -1 ? undefined : end).trim();
       (found[file] ||= []).push(line);
@@ -213,11 +269,14 @@ function responseCalls(root = WEB, files = sourceFiles(root)) {
   return found;
 }
 
-/** What the inventory scenario compares for each file: its response call lines, sorted, once each. */
+/** What the inventory scenario compares for each file: how many times each response call line stands. */
 function compared(found) {
-  return Object.fromEntries(
-    Object.entries(found).map(([file, lines]) => [file, [...new Set(lines)].sort()]),
-  );
+  const counts = {};
+  for (const [file, lines] of Object.entries(found)) {
+    const lineCounts = (counts[file] = {});
+    for (const line of lines) lineCounts[line] = (lineCounts[line] || 0) + 1;
+  }
+  return counts;
 }
 
 /** Scans one throwaway file in a temporary folder of this test, as the inventory scans web/. */
@@ -229,33 +288,57 @@ function scanThrowaway(t, source) {
 }
 
 describe('Feature: the response-call scan sees each way a body can go out', () => {
-  it('Scenario: Given a throwaway file that sends a page with res.type html and end when it is scanned then no call is reported', t => {
-    // Defect, pinned as it is today: the scan does not see res.type('html') or end( at all.
-    const found = scanThrowaway(t, "app.get('/x', (req, res) => res.type('html').end(page));\n");
-    assert.deepEqual(found, {});
+  it('Scenario: Given a throwaway file that sends a page with res.type html and end when it is scanned then the call is reported once', t => {
+    const line = "app.get('/x', (req, res) => res.type('html').end(page));";
+    assert.deepEqual(scanThrowaway(t, `${line}\n`), { 'page.cjs': [line] });
   });
 
-  it('Scenario: Given a throwaway file with one response call on two lines when it is compared then the call counts once', t => {
-    // Defect, pinned as it is today: a second identical call is compared as one, so it passes unseen.
+  it('Scenario: Given a throwaway file that sets an HTML type in each other way when it is scanned then every call is reported', t => {
+    const lines = [
+      "res.contentType('html');",
+      'res.end(page);',
+      "res.setHeader('Content-Type', type);",
+      'res.write(chunk);',
+      "res.set('content-type', type);",
+      "res.header('Content-Type', type);",
+      'res.writeHead(200, headers);',
+    ];
+    assert.deepEqual(scanThrowaway(t, `${lines.join('\n')}\n`), { 'page.cjs': lines });
+  });
+
+  it('Scenario: Given a throwaway file that ends a request, a socket, a child and a decoder when it is scanned then nothing is reported', t => {
+    const lines = [
+      'request.end(payload);',
+      'req.write(body);',
+      'upstream.write(head);',
+      "socket.end('HTTP/1.1 403 Forbidden');",
+      'child.stdin.end(input);',
+      'buffer += decoder.end();',
+    ];
+    assert.deepEqual(scanThrowaway(t, `${lines.join('\n')}\n`), {});
+  });
+
+  it('Scenario: Given a throwaway file with one response call on two lines when it is compared then the call counts twice', t => {
     const line = 'res.sendFile(path.join(PUBLIC, file), SEND_FILE);';
     const found = scanThrowaway(t, `${line}\n${line}\n`);
-    assert.deepEqual(compared(found), { 'page.cjs': [line] });
+    assert.deepEqual(compared(found), { 'page.cjs': { [line]: 2 } });
   });
 });
 
 describe('Feature: every response nginx would compress as text/html is a static file or a fixed page', () => {
   it('Scenario: Given the gateway, the Workbench and web/lib when every response call is listed then it is exactly the classified inventory', () => {
     const expected = Object.fromEntries(
-      Object.entries(RESPONSE_CALLS).map(([file, lines]) => [file, Object.keys(lines)]),
+      Object.entries(RESPONSE_CALLS).map(([file, lines]) => [
+        file,
+        Object.fromEntries(
+          Object.entries(lines).map(([line, why]) => [
+            line,
+            typeof why === 'string' ? 1 : why.times,
+          ]),
+        ),
+      ]),
     );
-    const found = compared(responseCalls());
-    assert.deepEqual(
-      Object.fromEntries(Object.keys(expected).map(file => [file, (found[file] || []).sort()])),
-      Object.fromEntries(
-        Object.entries(expected).map(([file, lines]) => [file, [...lines].sort()]),
-      ),
-    );
-    assert.deepEqual(Object.keys(found).sort(), Object.keys(expected).sort());
+    assert.deepEqual(compared(responseCalls()), expected);
   });
 
   it('Scenario: Given the Workbench harness when the app shell is fetched with a query and a cookie then the answer is index.html byte for byte', async t => {
