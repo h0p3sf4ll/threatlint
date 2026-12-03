@@ -13,6 +13,7 @@ import json
 import ntpath
 import os
 import re
+import shlex
 import stat
 from pathlib import Path
 from types import SimpleNamespace
@@ -515,6 +516,56 @@ def test_given_a_planted_link_to_a_share_when_bash_names_it_on_windows_then_it_i
     result = agent_tools._tool_bash(str(repo), command)
     planted_share_link.undo()
     assert result == "Error: " + OUTSIDE_REFUSAL
+    assert planted_share_link.started == []
+    assert planted_share_link.followed == []
+
+
+# ls with a type indicator or colours stats what each link it lists points at, and find's -xtype,
+# %Y and access tests (-readable, -writable) follow each link it finds: no word names the link, so
+# the link walk never sees it. (-executable is refused on every system by the -exec prefix.)
+LINK_TARGET_COMMANDS = [
+    "ls -lF .",
+    "ls -F",
+    "ls -laF src",
+    "ls --classify",
+    "ls -l --file-type",
+    "ls --fi",
+    "ls --indicator-style=classify",
+    "ls --color=always",
+    "ls --colour",
+    "find . -xtype l",
+    "find . -printf '%Y %p'",
+    "find . -printf '%-3Y'",
+    "find . -readable",
+    "find . -writable",
+]
+
+
+@pytest.mark.parametrize("command", LINK_TARGET_COMMANDS)
+def test_given_a_listing_option_that_looks_at_what_each_link_points_at_when_checked_for_windows_then_it_is_refused_on_every_system(
+    command,
+):
+    with pytest.raises(ValueError, match="^command not permitted . unsafe inspection option$"):
+        agent_tools._check_windows_link_targets(shlex.split(command))
+
+
+@pytest.mark.skipif(WINDOWS, reason="the POSIX rows show these options are left alone there")
+@pytest.mark.parametrize("command", LINK_TARGET_COMMANDS)
+def test_given_a_listing_option_that_looks_at_what_each_link_points_at_when_validated_on_posix_then_it_runs(
+    repo, command
+):
+    assert agent_tools._validate_bash(str(repo), command) == shlex.split(command)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows follows a link to a share over SMB")
+@pytest.mark.parametrize("command", LINK_TARGET_COMMANDS)
+def test_given_a_planted_link_to_a_share_when_ls_or_find_would_look_at_what_it_points_at_on_windows_then_it_is_refused_and_no_program_starts(
+    planted_share_link, command, repo
+):
+    planted_share_link.install(r"\\host.invalid\share")
+    result = agent_tools._tool_bash(str(repo), command)
+    planted_share_link.undo()
+    assert result == "Error: " + agent_tools._UNSAFE_OPTION
     assert planted_share_link.started == []
     assert planted_share_link.followed == []
 

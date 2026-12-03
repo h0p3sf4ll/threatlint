@@ -397,6 +397,48 @@ def _check_file_list_option(program: str, argument: str) -> None:
         raise ValueError(_UNSAFE_OPTION)
 
 
+_WINDOWS_LINK_TARGET_LS_OPTIONS = (
+    "--classify",
+    "--file-type",
+    "--indicator-style",
+    "--color",
+    "--colour",
+)
+_WINDOWS_LINK_TARGET_FIND_TESTS = frozenset({"-xtype", "-readable", "-writable"})
+_PRINTF_TYPE_DIRECTIVE = re.compile(r"%[-+ #0-9.]*Y")
+
+
+def _check_windows_link_targets(args: list[str]) -> None:
+    """On Windows a repository can hold a link to \\\\host\\share, and these options make the
+    program open what each link it lists or finds points at, with no word naming the link for the
+    link walk: ls stats a link's target for a type indicator (-F, --classify, --file-type,
+    --indicator-style, any getopt abbreviation) and for a colour database that colours orphans;
+    find follows each link for -xtype, the %Y of -printf, and -readable and -writable (-executable
+    is refused everywhere by the -exec prefix). The Workbench's WINDOWS_LINK_TARGET_DENY refuses
+    the same options."""
+    program, rest = args[0], args[1:]
+    for index, argument in enumerate(rest):
+        name = argument.split("=", 1)[0]
+        if program == "ls" and (
+            (argument.startswith("-") and not argument.startswith("--") and "F" in argument)
+            or (
+                len(name) > 2
+                and name.startswith("--")
+                and any(option.startswith(name) for option in _WINDOWS_LINK_TARGET_LS_OPTIONS)
+            )
+        ):
+            raise ValueError(_UNSAFE_OPTION)
+        if program == "find" and (
+            argument in _WINDOWS_LINK_TARGET_FIND_TESTS
+            or (
+                argument == "-printf"
+                and index + 1 < len(rest)
+                and _PRINTF_TYPE_DIRECTIVE.search(rest[index + 1])
+            )
+        ):
+            raise ValueError(_UNSAFE_OPTION)
+
+
 def _check_bash_argument(repo_root: str, argument: str) -> None:
     if argument.startswith(_BLOCKED_OPTION_PREFIXES) or argument in _BLOCKED_OPTIONS:
         raise ValueError("command not permitted — unsafe inspection option")
@@ -476,6 +518,7 @@ def _validate_bash(repo_root: str, command: str) -> list[str]:
     _check_bash_command(args)
     if _WINDOWS:
         _check_windows_words(args[1:])
+        _check_windows_link_targets(args)
     for argument in args[1:]:
         _check_symlink_following(args[0], argument)
         _check_file_list_option(args[0], argument)
