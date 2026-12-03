@@ -1856,7 +1856,7 @@ describe('Feature: the suite policy names what a test may start and how it decla
     });
   });
 
-  it('Scenario: Given git with -c core.fsmonitor=false or core.pager=cat when it is judged then it is allowed, and any other -c is still refused', () => {
+  it('Scenario: Given git with -c core.fsmonitor=false, core.pager=cat or an empty core.alternateRefsCommand when it is judged then it is allowed, and any other -c is still refused', () => {
     const run = runGuarded([
       'out.refused = [',
       "  ['--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.pager=cat', 'grep', '-n', 'x'],",
@@ -1864,11 +1864,14 @@ describe('Feature: the suite policy names what a test may start and how it decla
       "  ['-c', 'core.fsmonitor=true', 'status'],",
       "  ['-c', 'core.pager=less', 'log'],",
       "  ['-c', 'core.fsmonitor=false', '-c', 'alias.x=!semgrep', 'x'],",
+      "  ['-c', 'core.pager=cat', '-c', 'core.alternateRefsCommand=', 'log'],",
+      "  ['-c', 'core.alternateRefsCommand=semgrep', 'log'],",
+      "  ['-c', 'core.alternateRefsCommand', 'log'],",
       "].map(args => guard.verdict('git', args, false).refused);",
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
-    assert.deepEqual(run.result.refused, [[], [], ['git'], ['git'], ['git']]);
+    assert.deepEqual(run.result.refused, [[], [], ['git'], ['git'], ['git'], [], ['git'], ['git']]);
   });
 
   it('Scenario: Given process.env names a global git configuration and a hooks path when an allowed git starts with or without its own env then it reads no global configuration and its hooks path is the null device', t => {

@@ -81,7 +81,7 @@ def test_given_any_shell_metacharacter_when_bash_runs_then_it_is_refused_unexecu
 def test_given_an_allowlisted_git_subcommand_when_validated_then_it_is_accepted(repo, subcommand):
     argv = agent_tools._validate_bash(str(repo), f"git {subcommand}")
     assert argv[0] == "git"
-    assert argv[5] == subcommand
+    assert argv[7] == subcommand
 
 
 @pytest.mark.parametrize(
@@ -173,6 +173,8 @@ def test_given_a_diffing_git_subcommand_when_validated_then_git_is_hardened_with
         "--no-optional-locks",
         "-c",
         "core.fsmonitor=false",
+        "-c",
+        "core.alternateRefsCommand=",
         subcommand,
         "--no-ext-diff",
         "--no-textconv",
@@ -191,6 +193,8 @@ def test_given_another_git_subcommand_when_validated_then_only_the_global_harden
         "--no-optional-locks",
         "-c",
         "core.fsmonitor=false",
+        "-c",
+        "core.alternateRefsCommand=",
         subcommand,
     ]
 
@@ -497,3 +501,119 @@ def test_given_the_tool_schemas_when_offered_to_models_then_the_names_and_parame
         "Grep": (["pattern"], ["flags", "path", "pattern"]),
         "Glob": (["pattern"], ["pattern"]),
     }
+
+
+@pytest.mark.parametrize(
+    ("command", "tail"),
+    [
+        ("cat src/app.py", ["cat", "src/app.py"]),
+        ("wc -l src/app.py", ["wc", "-l", "src/app.py"]),
+        ("find . -name '*.py'", ["find", ".", "-name", "*.py"]),
+        ("find src -name '*.py' -type f", ["find", "src", "-name", "*.py", "-type", "f"]),
+        ("grep -rn token src", ["grep", "-rn", "token", "src"]),
+        ("git log -p", ["log", "--no-ext-diff", "--no-textconv", "-p"]),
+        ("git rev-list --all", ["rev-list", "--all"]),
+        ("git log -- '*.py'", ["log", "--no-ext-diff", "--no-textconv", "--", "*.py"]),
+        ("git ls-files 'src/*.py'", ["ls-files", "src/*.py"]),
+    ],
+)
+def test_given_an_honest_inspection_command_when_validated_then_it_runs_with_its_arguments(
+    repo, command, tail
+):
+    argv = agent_tools._validate_bash(str(repo), command)
+    assert argv[-len(tail) :] == tail
+
+
+def test_given_a_wildcard_operand_that_climbs_out_when_bash_runs_then_it_is_refused_unexecuted(
+    repo, recorded_run
+):
+    calls = recorded_run()
+    assert agent_tools._tool_bash(str(repo), "cat 'x*/../../outside.txt'") == OUTSIDE_REFUSAL
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find -files0-from src/list",
+        "find -files0-from src/list -ls",
+        "find -files0-from src/list -name outside.txt",
+        "find -maxdepth 1 -files0-from src/list",
+    ],
+)
+def test_given_find_files0_from_when_bash_runs_then_it_is_refused_unexecuted(
+    repo, recorded_run, command
+):
+    # find reads its starting points from the list, which can name folders outside the root.
+    (repo / "src" / "list").write_text("../..", encoding="utf-8")
+    calls = recorded_run()
+    assert agent_tools._tool_bash(str(repo), command) == OPTION_REFUSAL
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "wc --f=src/list",
+        "wc --fi=src/list",
+        "wc --fil src/list",
+        "wc --file=src/list",
+        "wc -l --files0-f=src/list",
+        "wc --files0-from=src/list",
+    ],
+)
+def test_given_any_spelling_of_wc_files0_from_when_bash_runs_then_it_is_refused_unexecuted(
+    repo, recorded_run, command
+):
+    # wc opens the files the list names, which can lie outside the root; getopt takes any prefix.
+    (repo / "src" / "list").write_text("../outside.txt", encoding="utf-8")
+    calls = recorded_run()
+    assert agent_tools._tool_bash(str(repo), command) == OPTION_REFUSAL
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("command", "argv"),
+    [
+        ("wc -l src/app.py", ["wc", "-l", "src/app.py"]),
+        (
+            "grep --fixed-strings token src/app.py",
+            ["grep", "--fixed-strings", "token", "src/app.py"],
+        ),
+    ],
+)
+def test_given_a_long_option_that_is_not_files0_from_when_validated_then_it_passes(
+    repo, command, argv
+):
+    assert agent_tools._validate_bash(str(repo), command) == argv
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git log --alternate-refs -p",
+        "git log --alternate-refs",
+        "git rev-list --alternate-refs",
+        "git rev-list --all --alternate-refs --count",
+        "git show --alternate-refs HEAD",
+        "git shortlog --alternate-refs",
+        "git blame --alternate-refs src/app.py",
+        "git rev-list --alternate=x",
+    ],
+)
+def test_given_git_alternate_refs_when_bash_runs_then_it_is_refused_unexecuted(
+    repo, recorded_run, command
+):
+    # git runs core.alternateRefsCommand from the repository's own configuration for it.
+    calls = recorded_run()
+    assert agent_tools._tool_bash(str(repo), command) == OPTION_REFUSAL
+    assert calls == []
+
+
+@pytest.mark.parametrize("command", ["git log -p", "git rev-list --all", "git status"])
+def test_given_an_allowed_git_command_when_validated_then_the_alternate_refs_command_is_emptied(
+    repo, command
+):
+    argv = agent_tools._validate_bash(str(repo), command)
+    assert argv[5:7] == ["-c", "core.alternateRefsCommand="]
+    assert argv[7] == command.split()[1]

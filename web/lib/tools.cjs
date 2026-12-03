@@ -64,8 +64,30 @@ function safeResolvePath(repoPath, filePath) {
 
 const OUTPUT_OR_HOOK_FLAG =
   /^(-{1,2}(?:output|exec|ext-diff|textconv|config|files-from|pre|include|file-list|out)(?:=|$)|--(?:open|sort-files)|-[of]$)/;
+// --alternate-refs runs core.alternateRefsCommand from the repository's own configuration.
 const GIT_UNSAFE_FLAG =
-  /^(?:--(?:git-dir|work-tree|upload-pack|receive-pack|exec-path|output|no-index|ext-diff|textconv)|-[cC]$)/;
+  /^(?:--(?:git-dir|work-tree|upload-pack|receive-pack|exec-path|output|no-index|ext-diff|textconv|alternate)|-[cC]$)/;
+
+// Whether arg spells the long option, whole or as an abbreviation GNU getopt accepts (down to the
+// first letter), with or without an attached '=value'.
+function abbreviates(arg, option) {
+  const name = arg.split('=', 1)[0];
+  return name.length > 2 && name.startsWith('--') && option.startsWith(name);
+}
+
+/**
+ * Whether a short-option cluster holds one of the letters in `refused`, read the way getopt reads
+ * it: left to right, and a letter in `valued` takes the rest of the cluster as its value, so the
+ * letters after it are not options. A value letter missing from `valued` can only refuse more.
+ */
+function clusterHas(arg, refused, valued) {
+  if (!/^-[^-]/.test(arg)) return false;
+  for (const letter of arg.slice(1)) {
+    if (refused.includes(letter)) return true;
+    if (valued.includes(letter)) return false;
+  }
+  return false;
+}
 
 // Per-program argument checks; each returns true when an argument set must be rejected.
 const PROGRAM_DENY = {
@@ -74,17 +96,68 @@ const PROGRAM_DENY = {
     !GIT_COMMANDS.has(rest[0]) ||
     rest.some(arg => GIT_UNSAFE_FLAG.test(arg)) ||
     (rest[0] === 'grep' && rest.some(arg => /^(?:-[^-]*O|--op)/.test(arg))),
-  find: rest => rest.some(arg => /^-(?:exec|execdir|ok|okdir|delete|fprint|fprintf|fls)/.test(arg)),
+  // find -files0-from (findutils 4.9+) reads its starting points from a list file; -follow walks
+  // through links (agent_tools.py _SYMLINK_FOLLOWING_OPTIONS refuses it too).
+  find: rest =>
+    rest.some(arg =>
+      /^-(?:exec|execdir|ok|okdir|delete|fprint|fprintf|fls|files0-from|follow)/.test(arg),
+    ),
+  // ls -L / --dereference reports what links point at; an L anywhere in a short cluster counts, as
+  // in agent_tools.py _SYMLINK_FOLLOWING_FLAGS, because BSD ls (macOS) -I, -T and -w take no value.
+  ls: rest => rest.some(arg => /^-[^-]*L/.test(arg) || arg.startsWith('--der')),
+  // sort pipes the data it sorts into --compress-program and writes --output and temporaries;
+  // getopt takes any unique abbreviation, and -o or -T anywhere in a cluster (-k, -S and -t take
+  // the rest of the cluster as their value, so "-to" sets the separator to o).
   sort: rest =>
     rest.some(
       arg =>
-        /^-[oT]/.test(arg) ||
-        arg.startsWith('--compress-program') ||
-        arg.startsWith('--temporary-directory'),
+        clusterHas(arg, 'oT', 'kSt') ||
+        abbreviates(arg, '--compress-program') ||
+        abbreviates(arg, '--output') ||
+        abbreviates(arg, '--temporary-directory') ||
+        abbreviates(arg, '--files0-from'),
     ),
-  uniq: rest => rest.filter(arg => !arg.startsWith('-')).length > 1,
-  rg: rest => rest.some(arg => /^(?:--(?:pre|hostname-bin)|--no-ignore|--follow|-L$)/.test(arg)),
-  grep: rest => rest.some(arg => /^-[^-]*R/.test(arg) || arg === '--dereference-recursive'),
+  // --files0-from (sort, wc) and file -f / --files-from read the names to open from a list file,
+  // which can name files outside the repository.
+  wc: rest => rest.some(arg => abbreviates(arg, '--files0-from')),
+  // file -C / --compile writes a compiled magic file into the working folder; -m, -e, -F and -P
+  // take the rest of a cluster as their value.
+  file: rest =>
+    rest.some(
+      arg =>
+        clusterHas(arg, 'Cf', 'meFP') ||
+        abbreviates(arg, '--compile') ||
+        abbreviates(arg, '--files-from'),
+    ),
+  // uniq INPUT OUTPUT truncates OUTPUT before it reads; '-' names standard input or output, and
+  // every word after '--' is an operand. Words that do not start with '-' count, as before.
+  uniq: rest => {
+    const ended = rest.indexOf('--');
+    const operands = rest.filter(
+      (arg, at) => !arg.startsWith('-') || arg === '-' || (ended >= 0 && at > ended),
+    );
+    return (
+      rest.filter(arg => !arg.startsWith('-')).length > 1 ||
+      operands.slice(1).some(arg => arg !== '-')
+    );
+  },
+  // rg -L follows links in a short cluster too; -A, -B, -C, -E, -M, -T, -d, -e, -f, -g, -j, -m, -r
+  // and -t take the rest of a cluster as their value ("rg -eL" searches for L).
+  rg: rest =>
+    rest.some(
+      arg =>
+        /^(?:--(?:pre|hostname-bin)|--no-ignore|--follow|-L$)/.test(arg) ||
+        clusterHas(arg, 'L', 'ABCEMTdefgjmrt'),
+    ),
+  // grep -R and every abbreviation of --dereference-recursive follow links, and so does BSD grep's
+  // -S (macOS); -e, -f, -m, -A, -B, -C, -d and -D take the rest of a cluster as their value.
+  grep: rest =>
+    rest.some(
+      arg =>
+        /^-[^-]*R/.test(arg) ||
+        clusterHas(arg, 'S', 'efmABCdD') ||
+        abbreviates(arg, '--dereference-recursive'),
+    ),
 };
 
 function tokenize(command) {
@@ -114,10 +187,37 @@ function isCommandSafe(command) {
   return !!parseReadCommand(command);
 }
 
+// A word holding '/' is checked whatever else it holds ('[' and '://' included): a pattern or a
+// URL passes the checks below whenever it stays inside the root.
 function looksLikePath(repoPath, arg) {
   if (/^(?:\/|\.\.?$|\.\.?[\\/]|~[\\/])/.test(arg)) return true;
   if (fs.existsSync(path.resolve(repoPath, arg))) return true;
-  return arg.includes('/') && !arg.includes('://') && !arg.includes('[');
+  return arg.includes('/');
+}
+
+/**
+ * Where a program really opens a path: each existing part is resolved, links included, before a
+ * following '..' applies, as a POSIX kernel reads it (path.resolve drops 'link/..' on the text).
+ * A part that cannot be resolved ends the walk and the rest is read on its text.
+ */
+function openedPath(root, arg) {
+  const anchor = path.isAbsolute(arg) ? path.parse(arg).root : '';
+  const parts = arg.slice(anchor.length).split(process.platform === 'win32' ? /[\\/]/ : '/');
+  let current = anchor ? path.resolve(anchor) : root;
+  for (const [index, part] of parts.entries()) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      current = path.dirname(current);
+      continue;
+    }
+    const next = path.join(current, part);
+    try {
+      current = fs.realpathSync(next);
+    } catch {
+      return path.resolve(next, ...parts.slice(index + 1));
+    }
+  }
+  return current;
 }
 
 // A value attached to a flag is a possible path: --flag=value, or any tail of a short cluster (-fFILE, -nfFILE).
@@ -131,13 +231,15 @@ function pathOperands(arg) {
 
 function verifyCommandPaths(repoPath, program, args) {
   // Check explicit path-shaped arguments, including non-existent destinations, against symlinks.
-  const candidates = args
-    .flatMap(pathOperands)
-    .filter(arg => arg && !arg.includes('*') && looksLikePath(repoPath, arg));
+  // A wildcard is checked too: execFile expands nothing, so a quoted 'k*' is that literal name.
+  const candidates = args.flatMap(pathOperands).filter(arg => arg && looksLikePath(repoPath, arg));
   for (const arg of candidates) {
     const resolved = path.resolve(repoPath, arg);
     if (!inside(repoPath, resolved)) throw new Error('Command path is outside the repository');
-    if (fs.existsSync(resolved) && !safeResolvePath(repoPath, arg))
+    if (
+      !inside(repoPath, openedPath(repoPath, arg)) ||
+      (fs.existsSync(resolved) && !safeResolvePath(repoPath, arg))
+    )
       throw new Error('Command path escapes through a symlink');
   }
   if (program === 'find' && args.includes('-L'))
@@ -320,6 +422,9 @@ function gitArguments(args) {
     'core.fsmonitor=false',
     '-c',
     'core.pager=cat',
+    // Empty: git never runs the repository's own alternate-refs command (see GIT_UNSAFE_FLAG).
+    '-c',
+    'core.alternateRefsCommand=',
     subcommand,
     ...noExternalDiff,
     ...rest,
