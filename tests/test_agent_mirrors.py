@@ -143,6 +143,10 @@ def test_given_a_skill_mirror_folder_when_read_as_bytes_then_no_file_holds_a_car
     assert [path.parent.name for path in files if b"\r" in path.read_bytes()] == []
 
 
+# The template pins below (the Codex pointer and the Copilot fixed header) restate on purpose text
+# that the generator's templates also produce. The drift gate only proves that the files match the
+# templates; these pins hold the model-read template text itself, so an unreviewed change to a
+# template in scripts/agent_mirrors.py fails here even after the mirrors are regenerated.
 def codex_pointer(agent, skills):
     links = "".join(
         f"- [{skill}](../../../src/threatlint/data/skills/{skill}/SKILL.md)\n" for skill in skills
@@ -682,6 +686,34 @@ def test_given_a_listed_exception_that_is_a_link_when_checked_then_it_is_named_a
     with pytest.raises(mirrors.MirrorError, match=f"refusing to write: {exception} is a"):
         mirrors.write(repo)
     assert snapshot(repo.parent) == before
+
+
+def test_given_two_linked_mirror_folders_when_written_then_the_refusal_names_both_in_one_sentence(
+    mirrors, repo, symlink
+):
+    for folder in (".claude/scripts", ".codex/skills"):
+        outside = repo.parent / "home" / folder
+        outside.mkdir(parents=True)
+        shutil.rmtree(repo / folder)
+        symlink(repo / folder, outside, target_is_directory=True)
+
+    with pytest.raises(mirrors.MirrorError) as refused:
+        mirrors.write(repo)
+    assert str(refused.value).startswith(
+        "refusing to write: .claude/scripts, .codex/skills are symbolic links or junctions; "
+    )
+
+
+def test_given_a_rule_that_targets_canonical_text_when_rendered_then_the_error_names_the_rule(
+    mirrors, repo, monkeypatch
+):
+    rule = mirrors.Rule("demo", "x/*", lambda sources, agents: {CANONICAL_FP: "x"})
+    monkeypatch.setattr(mirrors, "MIRRORS", (rule,))
+
+    with pytest.raises(
+        mirrors.MirrorError, match=f"^the demo rule targets canonical .*{CANONICAL_FP}"
+    ):
+        mirrors.rendered_files(repo)
 
 
 def test_given_a_stray_link_matching_a_mirror_pattern_when_checked_then_it_is_unexpected(

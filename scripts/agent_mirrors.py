@@ -385,22 +385,29 @@ def rendered_files(
     agents = load_agents(sources)
     rendered: dict[str, str] = {}
     for rule in MIRRORS:
-        rendered |= rule.produce(sources, agents)
-    for path in rendered:
-        if path.startswith((f"{DATA}/", f"{STUBS}/")) or ".." in path.split("/"):
-            raise MirrorError(f"a rule targets canonical or outside text: {path}")
+        produced = rule.produce(sources, agents)
+        for path in produced:
+            if path.startswith((f"{DATA}/", f"{STUBS}/")) or ".." in path.split("/"):
+                raise MirrorError(f"the {rule.name} rule targets canonical or outside text: {path}")
+        rendered |= produced
     return {path: rendered[path].encode("utf-8") for path in sorted(rendered)}
+
+
+def _generated(rendered: dict[str, bytes]) -> dict[str, bytes]:
+    """The rendered files the generator writes: every one but the hand-maintained files."""
+    return {path: data for path, data in rendered.items() if path not in HAND_MAINTAINED}
 
 
 def expected_files(root: Path) -> dict[str, bytes]:
     """The generated mirrors and their exact bytes; hand-maintained files are left out."""
-    return {
-        path: data for path, data in rendered_files(root).items() if path not in HAND_MAINTAINED
-    }
+    return _generated(rendered_files(root))
 
 
-def _is_file(root: Path, path: str) -> bool:
-    return (root / path).is_file()
+def _are_links(names: list[str]) -> str:
+    """'a is a symbolic link or junction', or 'a, b are symbolic links or junctions'."""
+    if len(names) == 1:
+        return f"{names[0]} is a symbolic link or junction"
+    return f"{', '.join(names)} are symbolic links or junctions"
 
 
 def _link_finder(root: Path) -> Callable[[str], str | None]:
@@ -440,9 +447,8 @@ def _link_finder(root: Path) -> Callable[[str], str | None]:
     return first_link
 
 
-def _linked(root: Path, rendered: dict[str, bytes]) -> dict[str, str]:
+def _linked(rendered: dict[str, bytes], first_link: Callable[[str], str | None]) -> dict[str, str]:
     """Each rendered or excepted mirror path that lies under a link, mapped to that link."""
-    first_link = _link_finder(root)
     linked = {}
     for path in sorted(set(rendered) | set(UNGENERATED_ALLOWED)):
         link = first_link(path)
@@ -467,10 +473,11 @@ def _hard_linked(root: Path, paths) -> list[str]:
 
 def check(root: Path) -> list[str]:
     """Every problem that makes the mirrors differ from their sources, sorted by path."""
-    rendered = rendered_files(root)
+    first_link = _link_finder(root)  # one walk, shared by the sources, the mirrors and the strays
+    rendered = rendered_files(root, first_link)
     problems: list[tuple[str, str]] = []
-    linked = _linked(root, rendered)
-    generated = [path for path in rendered if path not in HAND_MAINTAINED and path not in linked]
+    linked = _linked(rendered, first_link)
+    generated = [path for path in _generated(rendered) if path not in linked]
     shared = set(_hard_linked(root, generated))
     for path in sorted(shared):
         problems.append(
@@ -489,7 +496,7 @@ def check(root: Path) -> list[str]:
         if path in linked or path in shared:
             continue
         if path in HAND_MAINTAINED:
-            if not _is_file(root, path):
+            if not (root / path).is_file():
                 problems.append((path, f"{path} is listed in HAND_MAINTAINED but is missing"))
             elif (root / path).read_bytes() == data:
                 problems.append(
@@ -499,18 +506,17 @@ def check(root: Path) -> list[str]:
                         "remove it from HAND_MAINTAINED",
                     )
                 )
-        elif not _is_file(root, path):
+        elif not (root / path).is_file():
             problems.append((path, f"{path} is missing"))
         elif (root / path).read_bytes() != data:
             problems.append((path, f"{path} differs"))
     for path in sorted(set(HAND_MAINTAINED) - set(rendered)):
         problems.append((path, f"{path} is listed in HAND_MAINTAINED but no rule renders it"))
     for path in sorted(UNGENERATED_ALLOWED):
-        if path not in linked and not _is_file(root, path):
+        if path not in linked and not (root / path).is_file():
             problems.append((path, f"{path} is listed in UNGENERATED_ALLOWED but is missing"))
     known = set(rendered) | set(UNGENERATED_ALLOWED)
     known |= {f".github/scripts/{name}" for name in GITHUB_OWN_SCRIPTS}
-    first_link = _link_finder(root)
     for rule in MIRRORS:
         for found in sorted(root.glob(rule.pattern)):
             path = found.relative_to(root).as_posix()
@@ -528,21 +534,28 @@ def check(root: Path) -> list[str]:
     return [message for _, message in sorted(problems)]
 
 
-def _guard_targets(root: Path, rendered: dict[str, bytes], expected: dict[str, bytes]) -> None:
-    """Refuse, before anything is written, every input that check() reports as a link."""
-    linked = _linked(root, rendered)
+def _guard_targets(
+    root: Path,
+    rendered: dict[str, bytes],
+    expected: dict[str, bytes],
+    first_link: Callable[[str], str | None],
+) -> None:
+    """Refuse, before anything is written, every input that check() reports as a link or a hard
+    link."""
+    linked = _linked(rendered, first_link)
     if linked:
-        names = ", ".join(sorted(set(linked.values())))
         raise MirrorError(
-            f"refusing to write: {names} is a symbolic link or junction; mirrors are written "
+            f"refusing to write: {_are_links(sorted(set(linked.values())))}; mirrors are written "
             "only through real files and folders inside the repository"
         )
     shared = _hard_linked(root, expected)
     if shared:
         raise MirrorError(
-            f"refusing to write: {', '.join(shared)} has more than one hard link; a mirror is "
-            "written only as a file of its own"
+            f"refusing to write: {', '.join(shared)} {'has' if len(shared) == 1 else 'have'} "
+            "more than one hard link; a mirror is written only as a file of its own"
         )
+    # Defence in depth: the link walk above already implies both refusals below, so no test can
+    # reach them; they stay so that a gap in that walk still cannot write outside or into sources.
     real_root = Path(os.path.realpath(root))
     for path in expected:
         resolved = Path(os.path.realpath(root / path))
@@ -554,9 +567,10 @@ def _guard_targets(root: Path, rendered: dict[str, bytes], expected: dict[str, b
 
 def write(root: Path) -> list[str]:
     """Write each generated mirror that is missing or differs; return the paths written."""
-    rendered = rendered_files(root)
-    expected = {path: data for path, data in rendered.items() if path not in HAND_MAINTAINED}
-    _guard_targets(root, rendered, expected)
+    first_link = _link_finder(root)
+    rendered = rendered_files(root, first_link)
+    expected = _generated(rendered)
+    _guard_targets(root, rendered, expected, first_link)
     written = []
     for path, data in expected.items():
         target = root / path
